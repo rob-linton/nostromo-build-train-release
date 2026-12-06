@@ -1,0 +1,8 @@
+--- /var/tmp/example-lane/rr/automerge-loop2.sh	2026-12-05 15:56:36.317232031 +1100
++++ train/patches/loop-guards/automerge-loop2.sh.new	2026-12-06 21:30:07.738252135 +1100
+@@ -1,4 +1,5 @@
+ #!/bin/bash
++. /var/tmp/example-lane/rr/one-copy.sh merge-main "$@"   # Program D D-3: one copy (a second start is refused, rc 75)
+ # L6 2 Dec (Captain 00:34 order, XO: "after a merge the automerge loop carries on down its queue"): like automerge-loop.sh,
+ # but a merge no longer exits. After a merge the line leaves the queue, the merge line goes to rr/automerge-merged.txt
+ # (the operator reports SHAs from there and automerge.log), and the queue is re-read at once (the next PR sims against

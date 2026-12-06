@@ -1,0 +1,11 @@
+--- /var/tmp/example-lane/rr/slot-mover.py	2026-12-04 11:05:12.544081793 +1100
++++ train/patches/loop-guards/slot-mover.py.new	2026-12-06 21:30:07.773457047 +1100
+@@ -11,6 +11,8 @@
+ Usage: slot-mover.py [--once] [--self-test]     (loop: every 120 s until a 115-min cap, then exit 5 to be re-armed)
+ """
+ import glob, json, os, re, shutil, subprocess, sys, time
++if os.environ.get("TRAIN_LOOP_HELD") != "slot-mover" and not {"--once", "--self-test"} & set(sys.argv[1:]):   # Program D D-3: one copy
++    os.execvp("bash", ["bash", os.path.join("/var/tmp/example-lane/rr", "one-copy.sh"), "slot-mover", sys.executable, *sys.argv])
+ 
+ RR = "/var/tmp/example-lane/rr"
+ QUEUED_MIN_S, PERIOD_S, CAP_S, MAX_AGE_S = 120, 60, 115 * 60, 6 * 3600   # XO 3 Dec 02:4xZ: QUEUED_MIN 300 -> 120 s; L6 3 Dec 14:xxZ: PERIOD 120 -> 60 s (rounds now take seconds, see one_round)
