@@ -2013,7 +2013,7 @@ LK_DENY = ['LAKEKEEPER_FIPS_DIR', 'LAKEKEEPER_WORK_DIR', 'LAKEKEEPER_CRATES_URL'
            'RUSTUP_TOOLCHAIN', 'CARGO_BUILD_JOBS', 'LK_FIPS_MIN_SYMBOLS_OVERRIDE']
 def lk_fips_t(newest, logs):
     """Pure. (need, notes) for the tools/lakekeeper-fips unit."""
-    u = LK_UNIT; nw = newest.get(LK_LABEL)
+    u = LK_UNIT; nw = newest.get(LK_LABEL) if isinstance(newest, dict) else None   # L9 7 Dec: rows_verdict returns 0 when there is no job log (crashed rounds 167-195)
     if not nw: return [f'T: unit {u}: no {LK_LABEL} step at this head (its test is the build: scripts/build-lakekeeper.sh + check-lakekeeper-fips-binary.sh)'], []
     rc, f = nw[0], nw[1]; L = logs.get(f) or {}; lk = L.get('lk')
     if rc != 0: return [f'T: unit {u}: the newest {LK_LABEL} step at this head is rc {rc} ({f})'], []
