@@ -24,9 +24,18 @@ gate_launched() { local p=$1 h8=$2 H=$3 g=$4 f a
 # one slotpick try per pass, under the per-PR lock (fd 8, inherited), so no other pass relaunches the PR while it waits.
 # .autocover-wait-<PR>-<h8> tells L6's launchers (lp.sh pick) to yield for 20 min, so a waiting cover wins the next PACE window.
 cover_finish() {
-  local p=$1 H=$2 h8=$3 k=$4 hm=$5 wf=$6 W=$7 o nl ng ntl
+  local p=$1 H=$2 h8=$3 k=$4 hm=$5 wf=$6 W=$7 o nl ng ntl lr lk
   o=$(SLOTPICK_HOLD_WAIT_S=$W bash $RR/queue-X-coversplit.sh $p $H "$k" 8>&- 2>&1 | grep -oE '[a-z0-9]+-[0-9a-f]{8}-[a-z0-9]+ DETACHED-LAUNCH rc=0|NO LAUNCH LINE|TL-NOFIX-NOT-LAUNCHED|Error.*' | sed 's/ DETACHED-LAUNCH rc=0//' | tr '\n' ' ')
   rm -f "$wf"; echo "$now LAUNCH #$p $h8 gates: $k -> $o (ended $(date -u +%TZ))" >> "$LOG"
+  # L6 7 Dec (option B phase 1; -54 contract): after an actual whole-crate launch (switch record|on) report it with --launched, keep
+  # its key for the retarget check, and drop the one-time force file
+  if [ "${WC_MODE:-off}" != off ] && grep -q "g$(printf '%s' scripts/check-tests-lane.sh | md5sum | cut -c1-4)-$h8-" <<< "$o"; then
+    rm -f "$RR/launch/.wholecrate-force-$p-$h8"
+    lr=$(timeout 60 python3 "${WC_DUE:-$RR/wholecrate-due.py}" --launched "$p" "$H" 2>/dev/null </dev/null | tail -n 1)
+    lk=$(grep -oE 'key=[^ ]+' <<< "$lr" | head -n 1 | cut -c5-)
+    # review HIGH-1: only a launch that followed a DUE keeps its key, and never a placeholder key (":?", no key known)
+    [ "${WC_DUELAUNCH:-0}" = 1 ] && [ -n "$lk" ] && [ "$lk" != - ] && [[ "$lk" != *:\? ]] && echo "$lk" > "$RR/launch/.wholecrate-key-$p-$h8"
+    echo "$now WC-LAUNCHED #$p $h8: ${lr:-no answer from --launched}" >> "$LOG"; fi
   nl=$(grep -oE '[a-z0-9]+-[0-9a-f]{8}-[a-z0-9]+' <<< "$o" | wc -l); ng=$(wc -w <<< "$k")
   ntl=$(grep -o 'TL-NOFIX-NOT-LAUNCHED' <<< "$o" | wc -l)
   [ "$ntl" -gt 0 ] && echo "$now TL-NOFIX #$p $h8: tests-lane cover not launched, the head lacks the tests-lane fix: needs a rebase onto main (no retry)" >> "$LOG"
@@ -37,20 +46,25 @@ cover_launch() {
   local p=$1 H=$2 h8=$3 k k2 g kk o nl ng hm="$RR/launch/.autocover-held-$1-$3"
   k=$(python3 $RR/armcover-list.py $p $H 2>&1 | tail -n 1)
   case "$k" in scripts/*|Documentation/*) ;; *) echo "$now NONE #$p $h8 ($k)" >> "$LOG"; rm -f "$hm"; return;; esac
-  k=$(tlhold_filter "$p" "$k"); [ -n "$k" ] || { echo "$now NONE #$p $h8 (TL-HOLD-INT left no gate)" >> "$LOG"; rm -f "$hm"; return; }
+  k=$(tlhold_filter "$p" "$k" "$H"); [ -n "$k" ] || { echo "$now NONE #$p $h8 (TL-HOLD-INT left no gate)" >> "$LOG"; rm -f "$hm"; return; }
   # L6 6 Dec (XO; L9 finding 12:16Z): EVERY cover_launch, held or new-arm, launches only the gates with no launch record at this
   # sha (a hand row's or an earlier cover's). Before, only a held PR was filtered: the new-arm pass launched cover15926gf384 six
   # minutes after l1tl15926 ran the same gate at the same head, and it held the ordered head at TL-CAP for 11+ minutes.
-  k2=; for g in $k; do gate_launched "$p" "$h8" "$H" "$g" || k2="$k2 $g"; done; k=${k2# }
+  # L6 7 Dec (option B phase 1): a DUE under a new key (base retargeted) has a force file and passes gate_launched once; the
+  # file goes when cover_finish sees that gate launched. The ready file (this pass's DUE) gives the launch the "wcready" hint word.
+  k2=; for g in $k; do
+    if [ "$g" = scripts/check-tests-lane.sh ] && [ -e "$RR/launch/.wholecrate-force-$p-$h8" ]; then k2="$k2 $g"; continue; fi
+    gate_launched "$p" "$h8" "$H" "$g" || k2="$k2 $g"; done; k=${k2# }
+  ut=; wd=0; if [ -e "$RR/launch/.wholecrate-ready-$p-$h8" ]; then [ "$k" = scripts/check-tests-lane.sh ] && ut=wcready; [[ " $k " == *" scripts/check-tests-lane.sh "* ]] && wd=1; rm -f "$RR/launch/.wholecrate-ready-$p-$h8"; fi
   if [ -z "$k" ]; then
     if [ -e "$hm" ]; then echo "$now HELD-DONE #$p $h8 every gate has a launch record" >> "$LOG"; rm -f "$hm"
     else echo "$now NEW-DONE #$p $h8 every gate has a launch record (no cover launched)" >> "$LOG"; fi; return; fi
-  if [ "${AUTOCOVER_DRY:-0}" = 1 ]; then echo "$now DRY #$p $h8 would launch: $k" >> "$LOG"; return; fi
+  if [ "${AUTOCOVER_DRY:-0}" = 1 ]; then echo "$now DRY #$p $h8 would launch: $k${ut:+ hint=$ut}" >> "$LOG"; return; fi
   # (a) L6 5 Dec (XO): the marker goes down BEFORE the launch, so a pass killed mid-launch leaves it and the held loop retries
   # only the gates with no launch record; it is removed once every gate has one (cover_finish, or HELD-DONE).
   : > "$hm"; : > "$RR/launch/.autocover-wait-$p-$h8"
-  export RR LOG now; setsid bash -c "$(declare -f cover_finish); cover_finish \"\$@\"" _ "$p" "$H" "$h8" "$k" "$hm" "$RR/launch/.autocover-wait-$p-$h8" "${AUTOCOVER_WAIT_S:-14400}" </dev/null >/dev/null 2>&1 &
-  echo "$now LAUNCH-BG #$p $h8 gates: $k (waits up to ${AUTOCOVER_WAIT_S:-14400}s for slots, pid $!)" >> "$LOG"
+  export RR LOG now; U_TAG="$ut" WC_MODE="$(wc_mode)" WC_DUE="${WC_DUE:-}" WC_DUELAUNCH=$wd setsid bash -c "$(declare -f cover_finish); cover_finish \"\$@\"" _ "$p" "$H" "$h8" "$k" "$hm" "$RR/launch/.autocover-wait-$p-$h8" "${AUTOCOVER_WAIT_S:-14400}" </dev/null >/dev/null 2>&1 &
+  echo "$now LAUNCH-BG #$p $h8 gates: $k${ut:+ hint=$ut} (waits up to ${AUTOCOVER_WAIT_S:-14400}s for slots, pid $!)" >> "$LOG"
 }
 for j in $(find "$HA" -maxdepth 1 -name 'l6-*-res-*-par.json' -newer "$ST" 2>/dev/null); do
   p=$(basename "$j" | sed -E 's/^l6-([0-9]+)-res-.*/\1/'); L=$HA/run-$p-par.log; [ -f "$L" ] || continue
@@ -87,3 +101,29 @@ for hm in $(ls -tr "$RR"/launch/.autocover-held-* 2>/dev/null); do   # held PRs:
   exec 8>"$RR/launch/.autocover-$p.lock"; flock -n 8 || continue
   cover_launch "$p" "$H" "$h8"
 done
+# L6 7 Dec (option B phase 1, XO; TEST-SCOPE-B section 4): whole-crate held markers (tlhold-int.sh wc_filter). record/on: every
+# pass re-asks them through cover_launch, least recently tried first, at most WC_MAX_PER_PASS (8). A marker at a moved head or a
+# closed PR is dropped. A marker older than WC_MAX_AGE_S (24 h), once its PR lock is held: under "on" its PR goes through
+# cover_launch as today (WC_TODAY=1, WC-EXPIRED-FALLBACK, review HIGH-2: a held gate is never dropped unlaunched); under
+# "record" (today's launch already happened) it is dropped.
+# Switch removed (the undo): each marker is dropped and its PR goes through cover_launch once more, so a held gate launches as today.
+wm_mode=$(wc_mode); wn=0
+for wm in $(ls -tr "$RR"/launch/.wholecrate-held-* 2>/dev/null); do
+  [ -e "$wm" ] || continue; [ "$wn" -lt "${WC_MAX_PER_PASS:-8}" ] || break
+  b=${wm##*/.wholecrate-held-}; p=${b%-*}; h8=${b##*-}
+  H=${AUTOCOVER_HEAD:-$(git -C $G ls-remote origin refs/pull/$p/head 2>/dev/null | cut -f1)}
+  [ -n "$H" ] || continue
+  [ "${H:0:8}" = "$h8" ] || { echo "$now WC-STALE #$p $h8: head is now ${H:0:8}; marker dropped" >> "$LOG"; rm -f "$wm"; continue; }
+  [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 400 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
+  if [ "$OPEN" = "  " ]; then unset OPEN; else case "$OPEN" in *" $p "*) ;; *) echo "$now WC-CLOSED #$p $h8: PR is not open; marker dropped" >> "$LOG"; rm -f "$wm"; continue;; esac; fi
+  read -r wfirst _ 2>/dev/null < "$wm"; [[ "${wfirst:-}" =~ ^[0-9]+$ ]] || wfirst=$(date +%s)
+  exec 8>"$RR/launch/.autocover-$p.lock"; flock -n 8 || continue
+  wn=$((wn + 1))
+  if [ "$wm_mode" != off ] && [ $(( $(date +%s) - wfirst )) -ge "${WC_MAX_AGE_S:-86400}" ]; then rm -f "$wm"
+    if [ "$wm_mode" = on ]; then echo "$now WC-EXPIRED-FALLBACK #$p $h8: held 24 h+; launches as today" >> "$LOG"; WC_TODAY=1 cover_launch "$p" "$H" "$h8"
+    else echo "$now WC-EXPIRED #$p $h8: record marker dropped (today's launch already happened)" >> "$LOG"; fi; continue; fi
+  touch "$wm"
+  if [ "$wm_mode" = off ]; then rm -f "$wm"; echo "$now WC-UNDO #$p $h8: switch off, marker dropped; cover_launch as today" >> "$LOG"; fi
+  cover_launch "$p" "$H" "$h8"
+done
+rm -f "$RR/launch/.wholecrate-spent-$$"
