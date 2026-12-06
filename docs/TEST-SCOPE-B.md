@@ -267,7 +267,11 @@ What this sets for the design:
   `scripts/check-tests-lane.sh`, never from "OWN-T", which a small row satisfies.
 - The rule "a green selected run is never evidence that a crate was tested" (section 6) must be tested against exactly
   this shape: a head whose only crate evidence is a small green row and a selected green row must be refused.
-- Two of the eight are the re-run pattern: a red, then a green at the same commit, with nothing recording why the
-  second run was believed over the first. The tests concerned are timed (`mcp_governed_retrieval_load_tests` is red on
-  four of these commits). The host-load rule in section 2 (a red above 85 is re-run) needs its other half written down:
-  a green after a red at the same commit is credited only when the red row's host load is on record as the reason.
+
+Recorded as an observation, not a requirement (the observer, 7 Dec 00:28 AEDT: a stricter rule for crediting a green
+re-run would be a new merge rule, and that is the operator's to make, on evidence): two of the eight are the re-run
+pattern, a red and then a green at the same commit, with nothing recording why the second run was believed over the
+first. The two red rows in the store started and ended at host loads of 60 to 63 and 55 to 22, below the 85 at which a
+red is re-run. The timed test `mcp_governed_retrieval_load_tests` is red on four of the eight commits; the observer has
+asked that it go to its owning lane after the cut as a test defect. A week's table of red-then-green pairs with the
+host load beside each is the evidence the operator could rule on; it is not built.
