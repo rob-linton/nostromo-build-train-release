@@ -104,8 +104,10 @@ fresh l; printf '#!/bin/bash\nprintf "%%s\\n" "$@" >> "$REC"\nHOME=$FIX/$1 bash 
 ( usefix "$R"; REC="$R/rec" bash "$R/slotpick.sh" b c 9 4 2g >/dev/null 2>&1 ); cp "$HERE/../slotpick.sh" "$D/slotpick.sh"; rm -f "$D/ledger"; REC="$D/rec" bash "$D/slotpick.sh" b c 9 4 2g >/dev/null 2>&1
 ok "L  the helper gets the same arguments from both (host, run, the read command: $(wc -c < "$D/rec") bytes)" '[ -s "$D/rec" ] && cmp -s "$D/rec" "$R/rec"'
 # M. the ledger lock is busy past SLOTPICK_LOCK_WAIT: both warn and pick without it, and write the same ledger
-fresh m; cp "$HERE/../slotpick.sh" "$D/slotpick.sh"; for d in "$D" "$R"; do : > "$d/ledger.lock"; flock "$d/ledger.lock" sleep 3 & done; sleep 0.3
-exp=$( (usefix "$R"; SLOTPICK_LOCK_WAIT=1 bash "$R/slotpick.sh" b c 9 4 2>"$R/err") ); exprc=$?; SLOTPICK_LOCK_WAIT=1 call b c 9 4; wait
+# (6 Dec: the holders slept 3 s; on a loaded box the bash call took longer than that, the engine then found the lock free,
+# printed no warning and the case failed 3 runs in 10 (reproduced on purpose with holders of 1 s). Each holder now keeps its lock until both callers have answered.)
+fresh m; cp "$HERE/../slotpick.sh" "$D/slotpick.sh"; MLK=; for d in "$D" "$R"; do : > "$d/ledger.lock"; flock "$d/ledger.lock" sleep 120 & MLK="$MLK $!"; done; sleep 0.3
+exp=$( (usefix "$R"; SLOTPICK_LOCK_WAIT=1 bash "$R/slotpick.sh" b c 9 4 2>"$R/err") ); exprc=$?; SLOTPICK_LOCK_WAIT=1 call b c 9 4; for p in $MLK; do pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; done; wait 2>/dev/null
 ok "M  lock busy: the engine waits the same second, warns and picks as bash does ($out), same stderr and ledger text" '[ "$out" = "$exp" ] && [ $rc = "$exprc" ] && grep -q "WARN: ledger lock busy 1 s; picking without it" "$D/err" && [ "$(sed -E "s/[0-9]{10}/E/" "$D/ledger")" = "$(sed -E "s/[0-9]{10}/E/" "$R/ledger")" ] && cmp -s "$D/err" "$R/err"'
 # N. lane 6's review of 6 Dec (H1, M1, M2, L2, L5)
 # H1: the caller gives up while the engine is deciding: the engine must write NOTHING. Both ways.
