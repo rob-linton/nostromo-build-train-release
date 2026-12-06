@@ -465,8 +465,21 @@ The work to Wednesday, in order of what each buys:
    base not main, 90 runs, **77 whole backend**; about 105 minutes each against about 42; roughly 135 slot-hours a day,
    a quarter of all row time. Fix proposed to the XO through the observer: the base is the pull request's own base
    branch, read from GitHub by the launcher, accepted by the script only for main, integration/* or PR/*, printed in the
-   receipt and checked by the signer. Estimated saving 95 to 135 slot-hours a day. Owners: the product repo's script
-   (a lane the XO names), lane 6 (the cover launcher), lane 9 (the signer's receipt check).
+   receipt and checked by the signer. ~~Estimated saving 95 to 135 slot-hours a day.~~ **Measured the same evening:
+   about 18 slot-hours a day (3%).** A run scoped to `sample_project-api` takes a median 110 minutes, the same as the whole
+   backend (106); scoped without that crate is 31. Against their own base the 77 runs become 48 scoped with
+   sample_project-api, 15 still whole (manifest or lock in the change), 13 scoped without it, 1 nothing. The first figure
+   was a difference of two medians, given before the fix was replayed over the real cases; lanes were directed on it
+   and corrections were sent. Owners: lane 5 (draft in `train/patches/tests-lane-base/`), lane 6 (launcher), lane 9
+   (signer). Still right, and small.
+0b. **Selection inside `sample_project-api`** (the real cause of "full suite on every change", on main as well): the check
+   stops at the crate, and that one crate holds nearly the whole suite: about 184 of the check's 202 slot-hours on the
+   census day were whole-backend or sample_project-api runs. The operator's ruling needs a per-change run of that crate to
+   be its unit tests plus the test programs the change touches (the test files it changed; binaries mapped from changed
+   source by the script's own reader table or a path rule), with the rest left to GitHub's two daily full runs and the
+   pre-cut run. It changes what a per-change run covers: the design goes to the observer and the XO before anyone
+   builds it. Not yet sized: how many sample_project-api runs changed only test files, and how the 110 minutes splits
+   between building and running.
 1. **Kept worktree (change-revision-def9a821f) on every slot.** Blocked at the signer on the slow self-test step; lane 5's fixes to that
    step (change-revision-64e5cd6a7, change-revision-7568dcca3) are queued for main, then a main sync of change-revision-def9a821f. Target: merged Monday, two-slot trial Monday
    (`v3ctl.py slots`), rolled out Tuesday. Owners: lane 8 (the change), lane 6 (signing, slots), build-train (the

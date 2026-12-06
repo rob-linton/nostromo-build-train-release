@@ -19,6 +19,12 @@ Re-run any time: `python3 train/bin/census.py 24` (read-only, from the event sto
    widens the run to everything. From the kept step logs of 24 hours (163 runs): base main 52 runs, 6 whole backend;
    base not main 90 runs, 77 whole backend. Fix: measure against the pull request's own base branch (draft patch in
    `train/patches/tests-lane-base/`; owners named by the XO).
+   **Measured size of that fix: about 18 slot-hours a day (3%), not the 95 to 135 first estimated.** By how wide the
+   check ran (single-step rows, same day): whole backend 90 runs, median 105.8 minutes; scoped with `sample_project-api`
+   13 runs, median 110.3; scoped without it 35 runs, median 31.3; nothing to run 8 runs, 0.6. A run scoped to
+   `sample_project-api` costs as much as the whole backend, and against their own base 48 of the 77 runs would be scoped
+   to it. **The cause of "full suite on every change" is that the check stops at the crate and one crate holds nearly
+   the whole suite.** The fix that matters is selection inside that crate (plan item 0b).
 2. **No other step shows that widening** (second table: every other step costs the same on both kinds of change).
 3. **Two thirds of all row time is on changes that do not target main** (the chat programme). Anything that measures
    against main instead of the change's base costs twice over.
