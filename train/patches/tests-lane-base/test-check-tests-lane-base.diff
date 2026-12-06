@@ -1,0 +1,89 @@
+--- orig-test-4d873e64.sh	2026-12-06 22:02:46.765775592 +1100
++++ new-test.sh	2026-12-06 22:06:02.919812490 +1100
+@@ -377,6 +377,86 @@
+ if [ "$rc" = 0 ] && grep -q 'FEATURE-POLICY ok:' <<<"$out"; then echo "  PASS  G040 census on the real tree => 0 ($(grep 'FEATURE-POLICY ok:' <<<"$out"))"; oks=$((oks + 1))
+ else echo "  FAIL  G040 census on the real tree (rc=$rc): $(tail -3 <<<"$out" | tr '\n' ' ')"; fails=$((fails + 1)); fi
+ 
++# ── the base branch (CHECK_TESTS_LANE_BASE; operator ruling 5 Dec 2026, found 6 Dec 2026) ─────────────────────────
++# A change that targets a branch other than main must be measured from THAT branch. Measured from main it carries
++# the whole branch's difference from main, the workspace manifest included, and the lane widens to --all: 77 of 90
++# such train rows in one day ran the whole backend. Own scratch repo: main, an integration branch that changed the
++# workspace manifest and crate bar, and a pull-request head on top of it.
++S2="$(mktemp -d -p "${TMPDIR:-/tmp}")" || nodata "mktemp (base arms)"
++trap 'rm -rf "$S" "$S2"' EXIT
++g2() { git -C "$S2" -c core.hooksPath=/dev/null -c user.name=ctl-selftest \
++         -c user.email=ctl-selftest@invalid -c commit.gpgsign=false "$@"; }
++mkdir -p "$S2/scripts" "$S2/backend/crates/foo/src" "$S2/backend/crates/bar/src" "$S2/docs" || nodata "base arms: dirs"
++cp "$LANE" "$S2/scripts/check-tests-lane.sh" || nodata "base arms: copy lane"
++cp "$S/scripts/test-lane.sh" "$S/scripts/ci-isolated-test-runner.sh" "$S/scripts/check-tests-lane-readers.py" "$S2/scripts/" || nodata "base arms: stubs"
++printf '# reviewed list (self-test)\n' > "$S2/scripts/lane-ignored-tests.tsv"
++printf '# self-test table\n' > "$S2/scripts/check-tests-lane-readers.tsv"
++printf '[workspace]\nmembers = [\n    "crates/bar",\n    "crates/foo",\n]\n' > "$S2/backend/Cargo.toml"
++for c in foo bar; do printf '[package]\nname = "%s"\n' "$c" > "$S2/backend/crates/$c/Cargo.toml"; echo 'pub fn a() {}' > "$S2/backend/crates/$c/src/lib.rs"; done
++echo doc > "$S2/docs/a.md"
++if ! { g2 init -q -b main && g2 add -A && g2 commit -q -m main0; }; then nodata "base arms: main commit"; fi
++M0="$(g2 rev-parse HEAD)"; g2 update-ref refs/remotes/origin/main "$M0" || nodata "base arms: origin/main"
++g2 checkout -q -b work || nodata "base arms: work branch"
++echo 'pub fn early() {}' >> "$S2/backend/crates/bar/src/lib.rs"; g2 commit -q -am "integration: bar" || nodata "base arms: I0"
++I0="$(g2 rev-parse HEAD)"
++printf '\n# a dependency the integration branch added\n' >> "$S2/backend/Cargo.toml"; g2 commit -q -am "integration: manifest" || nodata "base arms: I1"
++I1="$(g2 rev-parse HEAD)"; g2 update-ref refs/remotes/origin/integration/x "$I1" || nodata "base arms: origin/integration/x"
++echo 'chat-only change' >> "$S2/docs/a.md"; g2 commit -q -am "pr: docs only" || nodata "base arms: P1"
++P1="$(g2 rev-parse HEAD)"
++bx() { # bx <label> <want-rc> <regex> <base value or - for unset> [lane args...]
++  local label="$1" want="$2" re="$3" b="$4" out rc; shift 4
++  if [ "$b" = - ]; then out="$(env -u CHECK_TESTS_LANE_BASE STUB_RUN_RC=4 bash "$S2/scripts/check-tests-lane.sh" "$@" 2>&1)"; rc=$?
++  else out="$(env CHECK_TESTS_LANE_BASE="$b" STUB_RUN_RC=4 bash "$S2/scripts/check-tests-lane.sh" "$@" 2>&1)"; rc=$?; fi
++  if [ "$rc" = "$want" ] && grep -qE "$re" <<<"$out"; then echo "  PASS  $label"; oks=$((oks + 1))
++  else echo "  FAIL  $label (rc=$rc want=$want; want /$re/)"; while IFS= read -r l; do printf '        | %s\n' "$l"; done < <(tail -6 <<<"$out"); fails=$((fails + 1)); fi
++}
++bx "BASE unset, a docs-only change on an integration branch: measured from main it is the WHOLE backend (the defect, kept as the default)" \
++  0 "PLAN mode=all reason=backend/Cargo.toml" - --plan
++bx "BASE=integration/x, the same head: nothing of the backend changed => nothing to run (the plan says so)" \
++  0 "the lib/integration lane has nothing to run" integration/x --plan
++bx "BASE=integration/x, a real run of that head: nothing to run, exit 0" \
++  0 "nothing to run" integration/x
++echo 'pub fn mine() {}' >> "$S2/backend/crates/foo/src/lib.rs"; g2 commit -q -am "pr: foo" || nodata "base arms: P2"
++P2="$(g2 rev-parse HEAD)"
++bx "BASE=integration/x, the change touches crate foo: exactly foo is planned (not bar, which the branch changed earlier)" \
++  0 "PLAN mode=scoped crates=1" integration/x --plan
++out="$(env CHECK_TESTS_LANE_BASE=integration/x bash "$S2/scripts/check-tests-lane.sh" --plan 2>&1)"
++if grep -q 'PLAN crate=foo ' <<<"$out" && ! grep -q 'PLAN crate=bar ' <<<"$out"; then echo "  PASS  BASE=integration/x names foo and not bar"; oks=$((oks + 1))
++else echo "  FAIL  BASE=integration/x plan: $(tr '\n' ' ' <<<"$out" | cut -c1-300)"; fails=$((fails + 1)); fi
++bx "BASE unset, that head: still the whole backend from main" 0 "PLAN mode=all reason=backend/Cargo.toml" - --plan
++bx "the diff base line names the branch and its sha" 0 \
++  "diff base $(g2 rev-parse --short "$I1") \(merge-base of HEAD and origin/integration/x; origin/integration/x=$(g2 rev-parse --short=10 "$I1")" integration/x --plan
++bx "the receipt line carries branch, ref sha, merge-base, head and where the base came from" 0 \
++  "^CHECK-TESTS-LANE-BASE branch=integration/x ref=origin/integration/x ref_sha=$I1 merge_base=$I1 head=$P2 source=CHECK_TESTS_LANE_BASE$" integration/x --plan
++bx "BASE unset: the old diff-base line is unchanged, and the receipt line says main by default" 0 \
++  "diff base $(g2 rev-parse --short "$M0") \(merge-base of HEAD and origin/main; origin/main=$(g2 rev-parse --short=10 "$M0")" - --plan
++bx "BASE unset: receipt line source=default" 0 "^CHECK-TESTS-LANE-BASE branch=main ref=origin/main ref_sha=$M0 merge_base=$M0 head=$P2 source=default$" - --plan
++bx "BASE=main set explicitly is main" 0 "PLAN mode=all reason=backend/Cargo.toml" main --plan
++g2 update-ref refs/remotes/origin/PR/stack "$P1" || nodata "base arms: origin/PR/stack"
++bx "BASE=PR/stack (a stacked pull request): measured from that branch => foo only" 0 "PLAN mode=scoped crates=1" PR/stack --plan
++# a base ref left behind the branch widens (over-run), never narrows
++g2 update-ref refs/remotes/origin/integration/x "$I0" || nodata "base arms: stale base"
++bx "a STALE base ref (before the branch's manifest change) widens to the whole backend: over-run, never under-run" \
++  0 "PLAN mode=all reason=backend/Cargo.toml" integration/x --plan
++g2 update-ref refs/remotes/origin/integration/x "$I1" || nodata "base arms: restore base"
++# refusals: each is could-not-look (exit 2), never "nothing to run"
++for bad in HEAD "$I1" feature/x integration/ PR/ 'integration/x..main' 'integration/x main' '../main' '-main' origin/main 'integration//x' refs/remotes/origin/main; do
++  bx "BASE='$bad' is refused (could not look)" 2 "is not main, integration/<name> or PR/<name>" "$bad" --plan
++done
++bx "BASE=integration/nope (no such remote ref) is could-not-look" 2 "the base ref origin/integration/nope does not resolve" integration/nope --plan
++g2 branch -q integration/local-only "$I1" || nodata "base arms: local branch"
++bx "a LOCAL branch of that name is not a base: only origin/<name> counts" 2 "the base ref origin/integration/local-only does not resolve" integration/local-only --plan
++g2 update-ref refs/remotes/origin/integration/x "$P2" || nodata "base arms: base at HEAD"
++bx "a base ref that already CONTAINS HEAD is refused (it would empty the committed scope)" 2 \
++  "the base ref origin/integration/x already contains HEAD" integration/x --plan
++bx "the same refusal on a real run: exit 2, never 'nothing to run'" 2 "already contains HEAD" integration/x
++g2 update-ref refs/remotes/origin/integration/x "$I1" || nodata "base arms: restore base 2"
++g2 update-ref refs/remotes/origin/main "$P2" || nodata "base arms: main at HEAD"
++bx "BASE=main set, and origin/main contains HEAD: refused too" 2 "the base ref origin/main already contains HEAD" main --plan
++bx "BASE unset with origin/main at HEAD: as before this change (no committed scope; not this variable's business)" \
++  0 "nothing to run" - --plan
++g2 update-ref refs/remotes/origin/main "$M0" || nodata "base arms: restore main"
++
+ # ── no origin/main: could not look ────────────────────────────────────────────────────────────────
+ g update-ref -d refs/remotes/origin/main || nodata "delete origin/main"
+ expect "no origin/main => exit 2 (could not look), never 'nothing to run'" 2 \

@@ -1,0 +1,702 @@
+#!/usr/bin/env bash
+# check-tests-lane.sh — the LOCAL execution lane for the backend unit (`--lib`) + integration
+# (`crates/*/tests/*.rs`) test classes, diff-scoped, against the dev PostgreSQL + Redis.
+#
+# WHY THIS EXISTS. The 13-job `ci-nightly.yml` that used to run the backend tests was deleted on
+# 2026-08-20 (#5800; operator directive: it had grown into a fragile, full-stack overnight suite that
+# required a live environment). It was re-created STATIC-ONLY on 2026-08-25 (#6261) and runs no tests.
+# Unit + integration tests were always meant to run LOCALLY as part of the standard ship flow; this
+# script is where they now run.
+#
+# IGNORED TESTS (WS-09 G071). `#[ignore]` means "never run by default". The integration pass runs
+# NON-ignored tests only (`--test-args ""`, matching .claude/commands/check-tests.md: default =
+# unit + non-ignored integration; never a scope-wide --include-ignored). Then ONE reviewed, by-name
+# `--ignored` pass runs the binaries listed in scripts/lane-ignored-tests.tsv — the ignored suites that
+# need nothing but the lane's own PostgreSQL + Redis — with every VECTORDROP_M8_* variable unset. An
+# ignored test that is not listed (a 30-minute live harness, a designed-RED repro, a load proof, a
+# bench, anything needing an external service) NEVER runs here: it runs by exact name through its own
+# runner or the operator (scripts/check-no-ignore-allowlist.sh names each executor). A listed file that
+# no longer exists, or a list the lane cannot parse, is could-not-look (exit 2). It is the creditable lane that `scripts/check-test-lane-coverage.py` maps
+# the `rust unit (LIB…)` and `rust integration` classes to — it substring-searches THIS file for
+# the two command signatures below, so keep them literal.
+#
+# SCOPE. Backend lib + integration ONLY (the ~709 + ~671 files ci-nightly used to run and that
+# nothing else now executes). Adjacent classes already have lanes: BIN-target units run in
+# check-bin-target-tests.sh; non-backend workspaces in check-consumer-workspaces-test.sh; the
+# Playwright suites run SEPARATELY in e2e/ (E2ETesting skill), not here (operator directive
+# 2026-08-20).
+#
+# INFRA. Dev PostgreSQL + Redis ONLY — NO .deb, NO full-stack bring-up. Each run gets a
+# session-isolated DB+Redis lane via scripts/test-lane.sh (unit) and a per-binary cloned DB via
+# scripts/ci-isolated-test-runner.sh (integration).
+#
+# FEATURES. `s3,azure` is the production feature set, but it is defined by only a few crates
+# (sample_project-api, sample_project-storage[-construction], sample_storage-api). `cargo test -p <crate>
+# --features s3,azure` ERRORS for any crate that does not define them, so a scoped run detects each
+# crate's features from its Cargo.toml and applies s3,azure ONLY where defined.
+#
+# FULL TEST SURFACE (2026-10-03, [S6.6] #9049). The lane also turns on SURFACE_FEATURES, every one a crate
+# defines (scoped: `<feature>`; whole-backend: `<crate>/<feature>`). Without them 18 binaries failed on every
+# run and 30 test files compiled to nothing (`#![cfg(feature = "test-license-injection")]`), so a lane run
+# never saw that surface. The first two are test-only and change nothing else:
+#   test-license-injection  lets a test verify a licence it signed with its own key: one env read inside
+#                           #[cfg(feature)] (sample_project-auth/src/license.rs); with the env unset the
+#                           embedded key is used. Release builds never pass the feature.
+#   dev-mock-storage        the in-memory sampleci-storaged client. build.rs already forces it on for every macOS
+#                           build; no test asserts the daemon is absent.
+# The other two are each one crate's WHOLE shipped surface (2026-10-03, S2.12): the crate's lib is
+# `default = []` and its [[bin]] has `required-features`, so without the feature `-p <crate>` compiles its
+# gated test files to empty binaries (22 of 23 in sampleci-inference, 45 of 46 in sampleci-mcp) and the lane
+# reported them green having run nothing. With the feature the lane builds the crate the way it ships:
+#   inference-engine        sampleci-inference only. Nothing depends on sampleci-inference, so `--all` changes no
+#                           other crate.
+#   mcp-server              sampleci-mcp only. A workspace build already had it on (sample_project-api's dev-dependency
+#                           on sampleci-mcp), so `--all` is unchanged; the scoped `-p sampleci-mcp` run was not.
+# And one more test-only switch (2026-10-28, #81021; XO directive 3: no gated-off component during verification):
+#   test-harness            sample_project-api only. Builds the test-only `dlm-gateway-probe` bin (`required-features`)
+#                           and turns on `pr_2026_07_22_nas_dlm_two_gateway_tests.rs`; the stress test spawns the
+#                           same bin. Without it the probe did not exist, so one file compiled to nothing and the
+#                           other failed `NotFound`. No release build passes it.
+# `--print-features <crate>|--workspace` prints the list the lane uses, so a verification recipe that drives
+# the runner directly takes the same features instead of a copy that can drift.
+#
+# COMMAND SIGNATURES (the coverage checker credits this lane by finding these literal strings; the
+# real invocations below run exactly these):
+#   unit        : cargo test --lib --all      (run scoped as `--lib -p <crate>`; whole-diff = --all)
+#   integration : --test '*'                  (crates/*/tests/*.rs, via ci-isolated-test-runner.sh)
+#
+# USAGE
+#   scripts/check-tests-lane.sh                            # auto-detect changed backend crates, scoped
+#                  (scope = committed since merge-base(HEAD, origin/main) + working tree + index +
+#                   untracked; the base SHA is printed; no fetch — a stale origin/main widens it)
+#   CHECK_TESTS_LANE_BASE=<branch> scripts/check-tests-lane.sh   # the same, measured from the pull request's OWN base
+#                  branch (origin/<branch>: main, integration/<name> or PR/<name>). Set by the build train's
+#                  launcher from GitHub, never by hand; unset = main. See "THE BASE BRANCH" at the scope block.
+#   scripts/check-tests-lane.sh --all                      # whole backend lib + integration (heavy)
+#   scripts/check-tests-lane.sh -p sample_project-api -p sample_project-iceberg   # explicit crates
+#   scripts/check-tests-lane.sh --self-test                # stub-runner self-test (scripts/test-check-tests-lane.sh)
+#   scripts/check-tests-lane.sh --print-features sample_project-api   # the features the lane uses (or --workspace)
+#   scripts/check-tests-lane.sh --plan [--files F...|-p C|--all]   # dry run: the crates the lane WOULD run, each with
+#                  the reason it was added and its features; no cargo call (G040). With no --files/-p/--all it plans
+#                  the auto-detected branch scope. `backend/migrations/**` or any `*.sql` adds the 6-crate DB set
+#                  (check-tests.md "Changed path" table), in the plan AND in a real scoped run (one mapping, #7440).
+#   scripts/check-tests-lane.sh --check-feature-policy   # every crate-level `#![cfg(feature = "x")]` gate in
+#                  backend/crates/*/tests/*.rs needs a scripts/test-feature-policy.tsv row whose decision matches
+#                  the lane (enable = SURFACE_FEATURES turns it on, default = the crate's default features, exclude
+#                  = neither: those files compile to nothing here). 0 ok · 1 a gate with no row / a row that lies ·
+#                  2 the tsv is missing or malformed, or no gate was found (could not look).
+#
+# EXIT: 0 everything in scope ran and passed (or nothing was in scope) · 1 a test FAILED · 2
+# could-not-look / vacuous (e.g. --all selected zero binaries — a broken detector — the runner
+# REFUSED to run a crate's integration tests, or the auto-detect merge-base could not be computed:
+# never a pass).
+# A bin-only crate (no lib target) skips the `--lib` step; a crate with no integration test targets
+# is "nothing to run" (runner exit 4) — both legitimate, both said out loud. In the reviewed --ignored
+# pass a runner exit 4 is NOT ok: the listed files were checked to exist, so selecting none of them
+# means the pass could not look (exit 2).
+#
+# NIST CM-3, SA-11.
+set -uo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO" || { echo "check-tests-lane: cannot cd to $REPO" >&2; exit 2; }
+
+# The integration harness hard-requires these; default them without clobbering a caller's values.
+export KMS_PASSPHRASE="${KMS_PASSPHRASE:-test-passphrase-for-integration}"
+export DB_REQUIRE_TLS="${DB_REQUIRE_TLS:-false}"
+# REQUIRE_REDIS is not defaulted. ci.yml runs these suites with it unset, the harnesses set it themselves for the arms
+# that need it, and the single-node suites (the four revocation-error-denies suites and the refresh pivot's dev arm)
+# refuse to run when it is set from outside. Defaulted to `true` here, every whole-backend run failed them. A caller's
+# own value is still inherited, and said out loud.
+[ -z "${REQUIRE_REDIS+x}" ] || echo "check-tests-lane: REQUIRE_REDIS=${REQUIRE_REDIS} is inherited from the caller; the single-node suites refuse to run with it set" >&2
+export DATABASE_URL="${DATABASE_URL:-postgresql://localhost/sample_project}"
+export REDIS_URL="${REDIS_URL:-redis://localhost:6379}"
+
+rc=0
+
+# Disk-bounded integration builds (DoD-3 / OD-08, 2026-10-28). ci-isolated-test-runner.sh builds, runs and deletes
+# CHECK_TESTS_LANE_BATCH binaries at a time (default 25; 0 = link every binary before the first runs, the old way).
+# Linking them all at once, a sample_project-api lane added over 73 GB on a 290 GB build VM and was stopped at 91%. The
+# tests that run and their verdicts do not change.
+LANE_BATCH="${CHECK_TESTS_LANE_BATCH:-25}"
+case "$LANE_BATCH" in
+  ''|*[!0-9]*) echo "check-tests-lane: CHECK_TESTS_LANE_BATCH must be a whole number (0 = build all first), got '$LANE_BATCH'" >&2; exit 2 ;;
+esac
+LANE_BATCH=$((10#$LANE_BATCH))
+BATCH_ARGS=()
+if [ "$LANE_BATCH" -gt 0 ]; then BATCH_ARGS=(--batch "$LANE_BATCH"); fi
+
+# One test at a time inside each test binary, unit and integration, as ci.yml runs them (`--lib` and `--tests`, both
+# with `-- --test-threads=1`). The tests of one binary share that binary's database and Redis db, and many change a
+# shared setting (the password policy, an auth toggle). libtest's default is one thread per CPU, so on a 96-CPU build
+# host they all ran at once and failed on each other's state: "Password is too short (minimum 21 characters)" from a
+# neighbour's policy, an audit count of 4 for 1. The unit pass failed the same way in 7 of 13 lane runs (2 Dec 2026):
+# "Too many open files" in sample_project-storage (96 tests at once under a 1024 open-file limit), a log-capture test in
+# sample_project-inference that read a neighbour's line, three stream-scanner tests in sample_project-api.
+# CHECK_TESTS_LANE_TEST_THREADS overrides it. It is passed as RUST_TEST_THREADS, which libtest reads when no
+# --test-threads is given, so the runner's argv (`--test-args ""`, non-ignored only) and the unit pass's cargo line
+# are unchanged, and a caller's own RUST_TEST_THREADS decides neither. The integration binaries still run K at a
+# time, each in its own database. The reviewed --ignored pass is left as it was.
+LANE_TEST_THREADS="${CHECK_TESTS_LANE_TEST_THREADS:-1}"
+case "$LANE_TEST_THREADS" in
+  ''|*[!0-9]*) echo "check-tests-lane: CHECK_TESTS_LANE_TEST_THREADS must be a whole number, 1 or more, got '$LANE_TEST_THREADS'" >&2; exit 2 ;;
+esac
+LANE_TEST_THREADS=$((10#$LANE_TEST_THREADS))
+if [ "$LANE_TEST_THREADS" -lt 1 ]; then echo "check-tests-lane: CHECK_TESTS_LANE_TEST_THREADS must be a whole number, 1 or more, got '0'" >&2; exit 2; fi
+
+# A Redis server per slot, so a binary hears only its own PUBLISHes, as under ci.yml where one binary runs at a time.
+# A Redis logical database separates keys, not PUBLISH/SUBSCRIBE: on one shared server the settings-invalidate wire
+# test read "storage" from the storage-settings binary in the next slot (2 of 8 whole-backend runs, 2 Dec 2026). The
+# runner starts and stops the servers itself and needs redis-server on PATH. CHECK_TESTS_LANE_REDIS_PER_SLOT=0 goes
+# back to the caller's Redis.
+LANE_REDIS_PER_SLOT="${CHECK_TESTS_LANE_REDIS_PER_SLOT:-1}"
+case "$LANE_REDIS_PER_SLOT" in
+  0|1) ;;
+  *) echo "check-tests-lane: CHECK_TESTS_LANE_REDIS_PER_SLOT must be 0 or 1, got '$LANE_REDIS_PER_SLOT'" >&2; exit 2 ;;
+esac
+REDIS_ARGS=()
+if [ "$LANE_REDIS_PER_SLOT" = 1 ]; then REDIS_ARGS=(--redis-per-slot); fi
+
+# The tck_NN tests of sample_project-iceberg's tck_conformance need a live Lakekeeper + sampleci-iceberg stack, which the
+# hosts this lane runs on do not have. ci.yml's Iceberg job leaves them out with `-- --skip tck_` and says why in its
+# header; the lane does the same for that one binary (its other tests run) and says so in its output. Without this
+# the binary failed in every whole-backend run: the TCK fails, never skips, when its stack is absent (ICE-S0-3).
+# CHECK_TESTS_LANE_RUN_TCK=1 runs them, for a host where the stack is up.
+LANE_RUN_TCK="${CHECK_TESTS_LANE_RUN_TCK:-0}"
+case "$LANE_RUN_TCK" in
+  0|1) ;;
+  *) echo "check-tests-lane: CHECK_TESTS_LANE_RUN_TCK must be 0 or 1, got '$LANE_RUN_TCK'" >&2; exit 2 ;;
+esac
+TCK_ARGS=()
+if [ "$LANE_RUN_TCK" = 0 ]; then TCK_ARGS=(--bin-test-args "tck_conformance=--skip tck_"); fi
+tck_note() { # tck_note <crate|all>: say once, where the TCK's crate is in scope, that its stack-only tests were left out
+  if [ "$LANE_RUN_TCK" = 0 ] && { [ "$1" = all ] || [ "$1" = sample_project-iceberg ]; }; then
+    echo "check-tests-lane: NOT RUN: the tck_NN tests of tck_conformance (sample_project-iceberg) need a live Lakekeeper + sampleci-iceberg stack; ci.yml leaves them out the same way (--skip tck_). The binary's other tests run. CHECK_TESTS_LANE_RUN_TCK=1 runs them."
+  fi
+}
+
+# The test surface every run builds (see FEATURES above). A crate gets each entry it defines.
+# `engine` (PR-7 #9515, XO 9 Oct): sample_project-arrow-flight's DataFusion engine, behind which its Flight server and the
+# decision-stream proofs (resolver suite d1b, the Flight acknowledgement test) live. Only that crate defines it, so the
+# heavy compile is paid only when a change touches it (or on --all).
+SURFACE_FEATURES=(test-license-injection dev-mock-storage inference-engine mcp-server engine test-harness)
+
+# The DB set a migration or any SQL change runs (.claude/commands/check-tests.md, "Changed path" table; G040).
+DB_CRATES=(sample_project-db sample_project-api sample_storage-api vectordrop-api sample_project-audit sample_project-policy)
+
+# scope_from_files — read changed paths on stdin; add to CRATES (with a reason in CRATE_WHY) or set MODE=all. The ONE
+# mapping both a real scoped run and --plan use, so the plan cannot disagree with the run.
+declare -A CRATE_WHY=()
+scope_from_files() {
+  local f c
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    case "$f" in
+      backend/Cargo.toml|backend/Cargo.lock) MODE="all"; ALL_WHY="$f" ;;
+      backend/crates/*/*) c="${f#backend/crates/}"; c="${c%%/*}"; CRATES+=("$c"); CRATE_WHY[$c]="${CRATE_WHY[$c]:-$f}" ;;
+      backend/migrations/*|*.sql)
+        for c in "${DB_CRATES[@]}"; do CRATES+=("$c"); CRATE_WHY[$c]="${CRATE_WHY[$c]:-$f (DB set)}"; done ;;
+    esac
+    case "$f" in backend/*) ;; *) OUTSIDE_PATHS+=("$f") ;; esac
+  done
+}
+
+# readers_from_paths: a changed file OUTSIDE backend/ that a backend test reads selects that test
+# (scripts/check-tests-lane-readers.tsv; observer ruling 5 Dec 2026). A row naming a binary runs just that binary
+# (READER_BINS); a `*` row runs the whole crate. An unreadable table is could-not-look (exit 2), never "nothing".
+declare -a OUTSIDE_PATHS=()
+declare -A READER_BINS=() READER_WHY=()
+readers_from_paths() {
+  [ ${#OUTSIDE_PATHS[@]} -gt 0 ] || return 0
+  local out line _r c b f
+  if ! out="$(printf '%s\n' "${OUTSIDE_PATHS[@]}" | python3 "$REPO/scripts/check-tests-lane-readers.py" --select)"; then
+    echo "check-tests-lane: could not read scripts/check-tests-lane-readers.tsv: could not look." >&2
+    printf '%s\n' "$out" >&2
+    exit 2
+  fi
+  while IFS=' ' read -r _r c b f; do
+    [ "$_r" = READ ] || continue
+    if [ "$b" = "*" ]; then
+      CRATES+=("$c"); CRATE_WHY[$c]="${CRATE_WHY[$c]:-$f (a test of this crate reads it)}"
+    else
+      case " ${READER_BINS[$c]:-} " in *" $b "*) ;; *) READER_BINS[$c]="${READER_BINS[$c]:-}${READER_BINS[$c]:+ }$b" ;; esac
+      READER_WHY[$c]="${READER_WHY[$c]:-$f}"
+    fi
+  done <<< "$out"
+}
+
+# run_readers: the reader binaries of a crate the change does not otherwise touch (integration only: no lib step,
+# since no source of the crate changed). A crate already in CRATES runs whole and needs nothing here.
+run_readers() {
+  local c="$1" feats re irc
+  feats="$(crate_features "$c")"
+  re="^($(tr ' ' '|' <<< "${READER_BINS[$c]}"))\$"
+  echo "-- readers: $c ${READER_BINS[$c]} (they read ${READER_WHY[$c]}; features: ${feats:-none}) --"
+  RUST_TEST_THREADS="$LANE_TEST_THREADS" scripts/ci-isolated-test-runner.sh --select "-p $c" --features "$feats" --only "$re" --test-args "" ${BATCH_ARGS[@]+"${BATCH_ARGS[@]}"} ${REDIS_ARGS[@]+"${REDIS_ARGS[@]}"} ${TCK_ARGS[@]+"${TCK_ARGS[@]}"}
+  irc=$?
+  case "$irc" in
+    0) echo "  readers($c): ok" ;;
+    1) echo "  readers($c): FAILED"; rc=1 ;;
+    2|4) echo "  readers($c): COULD NOT RUN or VACUOUS (runner exit $irc: the table names a binary the runner did not find or that ran no test); never scored as a pass"
+       [ "$rc" -eq 1 ] || rc=2 ;;
+    3) echo "  readers($c): BUILD FAILED"; rc=1 ;;
+    *) echo "  readers($c): unexpected exit $irc"; rc=1 ;;
+  esac
+}
+
+# reader_only_crates: the crates READER_BINS names that are not in CRATES, one per line.
+reader_only_crates() {
+  local c
+  for c in "${!READER_BINS[@]}"; do
+    case " ${CRATES[*]:-} " in *" $c "*) ;; *) echo "$c" ;; esac
+  done | sort
+}
+
+# check_feature_policy — the census behind --check-feature-policy (G040 step 5). The oracle is the test authors' own
+# gates and each crate's Cargo.toml, not the tsv.
+check_feature_policy() {
+  python3 - "${CTL_FEATURE_POLICY:-scripts/test-feature-policy.tsv}" "${SURFACE_FEATURES[*]}" <<'PY'
+import glob, os, re, sys
+
+tsv, surface = sys.argv[1], set(sys.argv[2].split())
+HEADER = ["crate", "feature", "decision", "reason"]
+try:
+    lines = [l.rstrip("\n") for l in open(tsv, encoding="utf-8")]
+except OSError as e:
+    print("FEATURE-POLICY COULD NOT LOOK: cannot read %s (%s)" % (tsv, e)); sys.exit(2)
+rows = [l for l in lines if l.strip() and not l.startswith("#")]
+if not rows or rows[0].split("\t") != HEADER:
+    print("FEATURE-POLICY COULD NOT LOOK: %s has no header %s" % (tsv, "\t".join(HEADER))); sys.exit(2)
+policy = {}
+for n, r in enumerate(rows[1:], start=2):
+    f = r.split("\t")
+    if len(f) != 4 or f[2] not in ("enable", "default", "exclude") or not f[3].strip():
+        print("FEATURE-POLICY COULD NOT LOOK: %s row %d is not crate<TAB>feature<TAB>enable|default|exclude<TAB>reason: %r"
+              % (tsv, n, r[:100])); sys.exit(2)
+    policy[(f[0], f[1])] = f[2]
+
+def features(crate):
+    keys, default, sect, buf = set(), set(), "", None
+    try:
+        text = open("backend/crates/%s/Cargo.toml" % crate, encoding="utf-8").read()
+    except OSError:
+        return keys, default
+    for line in text.splitlines():
+        t = line.split("#", 1)[0].strip()
+        if buf is not None:
+            buf += t
+            if "]" in t:
+                default.update(re.findall(r'"([^"]+)"', buf)); buf = None
+            continue
+        if t.startswith("["):
+            sect = t; continue
+        m = re.match(r'"?([A-Za-z0-9_-]+)"?\s*=', t)
+        if sect == "[features]" and m:
+            keys.add(m.group(1))
+            if m.group(1) == "default":
+                buf = t.split("=", 1)[1]
+                if "]" in buf:
+                    default.update(re.findall(r'"([^"]+)"', buf)); buf = None
+    return keys, default
+
+gates = {}
+for path in sorted(glob.glob("backend/crates/*/tests/*.rs") + glob.glob("backend/crates/*/tests/*/main.rs")):
+    crate = path.split("/")[2]
+    for line in open(path, encoding="utf-8", errors="replace"):
+        if re.match(r"\s*#!\[cfg\(", line):
+            for feat in re.findall(r'feature\s*=\s*"([^"]+)"', line):
+                gates.setdefault((crate, feat), []).append(path)
+if not gates:
+    print("FEATURE-POLICY COULD NOT LOOK: no crate-level feature gate found under backend/crates/*/tests (wrong cwd?)")
+    sys.exit(2)
+bad = []
+for (crate, feat), files in sorted(gates.items()):
+    d = policy.get((crate, feat))
+    if d is None:
+        bad.append("NO ROW   %s %s: %d gated file(s), e.g. %s" % (crate, feat, len(files), files[0])); continue
+    keys, default = features(crate)
+    want = "enable" if feat in surface and feat in keys else ("default" if feat in default else "exclude")
+    if d != want:
+        bad.append("WRONG    %s %s: the row says %s, the lane does %s (%d file(s), e.g. %s)"
+                   % (crate, feat, d, want, len(files), files[0]))
+for (crate, feat) in sorted(set(policy) - set(gates)):
+    print("FEATURE-POLICY WARN stale row %s %s: no test file is gated on it any more" % (crate, feat))
+for (crate, feat), files in sorted(gates.items()):
+    if policy.get((crate, feat)) == "exclude":
+        print("FEATURE-POLICY NOT-COVERED %s %s: %d file(s) compile to nothing in the lane" % (crate, feat, len(files)))
+for b in bad:
+    print("FEATURE-POLICY FAIL " + b)
+print("FEATURE-POLICY %s: %d gate(s) in %d file(s), %d row(s)"
+      % ("FAIL" if bad else "ok", len(gates), len({f for v in gates.values() for f in v}), len(policy)))
+sys.exit(1 if bad else 0)
+PY
+}
+
+# crate_defines <crate> <feature> — 0 if backend/crates/<crate>/Cargo.toml's [features] table has a key
+# named <feature>, else 1.
+crate_defines() {
+  local toml="backend/crates/$1/Cargo.toml"
+  [ -f "$toml" ] || return 1
+  awk -v want="$2" '
+      /^\[features\]/ {f=1; next}
+      /^\[/           {f=0}
+      f && /=/ { k=$0; sub(/=.*/, "", k); gsub(/[[:space:]"]/, "", k); if (k == want) found=1 }
+      END {exit !found}' "$toml"
+}
+
+# crate_features <crate> -> "s3,azure" if the crate defines BOTH, plus every SURFACE_FEATURES entry it
+# defines; "" (default features) if none. Prevents the `does not contain these features` error.
+crate_features() {
+  local c="$1" f out=()
+  if crate_defines "$c" s3 && crate_defines "$c" azure; then out+=(s3 azure); fi
+  for f in "${SURFACE_FEATURES[@]}"; do crate_defines "$c" "$f" && out+=("$f"); done
+  local IFS=,
+  echo "${out[*]}"
+}
+
+# workspace_features -> "s3,azure" plus "<crate>/<feature>" for every workspace member that defines a
+# SURFACE_FEATURES entry (cargo accepts package-qualified features with --workspace; measured 2026-10-03).
+workspace_features() {
+  local d c f out=(s3 azure)
+  for d in backend/crates/*/; do
+    c="$(basename "$d")"
+    grep -q "\"crates/$c\"" backend/Cargo.toml 2>/dev/null || continue
+    for f in "${SURFACE_FEATURES[@]}"; do crate_defines "$c" "$f" && out+=("$c/$f"); done
+  done
+  local IFS=,
+  echo "${out[*]}"
+}
+
+# crate_has_lib <crate> — return 0 if the package has a LIBRARY target, 1 if it has none (a bin-only
+# crate: `cargo test --lib` on it is a hard "no library targets found" error, exit 101), 2 if
+# `cargo metadata` could not be read. On 2 the caller RUNS the lib step anyway — "could not look" is
+# never taken as "nothing there".
+crate_has_lib() {
+  local out
+  out="$( (cd backend && cargo metadata --no-deps --format-version 1) 2>/dev/null | C="$1" python3 -c '
+import json, os, sys
+m = json.load(sys.stdin)
+p = [p for p in m["packages"] if p["name"] == os.environ["C"]]
+lib = {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
+print("?" if not p else ("yes" if any(set(t["kind"]) & lib for t in p[0]["targets"]) else "no"))
+' 2>/dev/null)" || out=""
+  case "$out" in
+    yes) return 0 ;;
+    no) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+
+# run_crate <crate> — unit (--lib) + integration for ONE crate, feature-aware. Sets rc=1 on a real
+# failure; a crate with no lib target / no integration targets is legitimate, not a failure; a
+# runner that REFUSED to run the crate is could-not-look (rc 2), never a pass.
+run_crate() {
+  local c="$1" feats featarg log urc ran irc
+  feats="$(crate_features "$c")"
+  featarg=""; [ -n "$feats" ] && featarg="--features $feats"
+  echo "-- crate: $c (features: ${feats:-none}) --"
+
+  local haslib
+  crate_has_lib "$c"; haslib=$?
+  if [ "$haslib" -eq 1 ]; then
+    echo "  unit($c): no lib target (bin-only crate) — skipped (ok)"
+  else
+    [ "$haslib" -eq 2 ] && echo "  unit($c): could not read cargo metadata — running the lib step anyway"
+    log="$(mktemp)"
+    # shellcheck disable=SC2086  # $featarg is an intentional optional `--features s3,azure`
+    RUST_TEST_THREADS="$LANE_TEST_THREADS" ./scripts/test-lane.sh cargo test --lib -p "$c" $featarg --manifest-path backend/Cargo.toml 2>&1 | tee "$log"
+    urc=${PIPESTATUS[0]}
+    ran=$(grep -cE '^test result:' "$log" 2>/dev/null); ran=${ran:-0}
+    rm -f "$log"
+    if [ "$urc" -ne 0 ]; then echo "  unit($c): FAILED (cargo exit $urc)"; rc=1
+    elif [ "$ran" -eq 0 ]; then echo "  unit($c): no lib tests (ok)"
+    else echo "  unit($c): ok ($ran 'test result:' line(s))"; fi
+  fi
+
+  # --test-args "" : non-ignored tests only (check-tests.md: default = unit + non-ignored integration;
+  # never a scope-wide --include-ignored). The reviewed ignored binaries run in run_ignored_pass below.
+  tck_note "$c"
+  RUST_TEST_THREADS="$LANE_TEST_THREADS" scripts/ci-isolated-test-runner.sh --select "-p $c" --features "$feats" --test-args "" ${BATCH_ARGS[@]+"${BATCH_ARGS[@]}"} ${REDIS_ARGS[@]+"${REDIS_ARGS[@]}"} ${TCK_ARGS[@]+"${TCK_ARGS[@]}"}
+  irc=$?
+  case "$irc" in
+    0) echo "  integration($c): ok" ;;
+    1) echo "  integration($c): FAILED"; rc=1 ;;
+    2) echo "  integration($c): COULD NOT RUN or VACUOUS — the runner refused, or a binary ran no test (its reason is above); never scored as a pass"
+       [ "$rc" -eq 1 ] || rc=2 ;;
+    3) echo "  integration($c): BUILD FAILED"; rc=1 ;;
+    4) echo "  integration($c): no integration targets in this crate (ok)" ;;
+    *) echo "  integration($c): unexpected exit $irc"; rc=1 ;;
+  esac
+
+  local listed
+  listed="$(listed_bins_for "$c")"
+  # shellcheck disable=SC2086  # $listed is a space-separated list of binary names
+  [ -z "$listed" ] || run_ignored_pass "$c" "-p $c" "$feats" $listed
+}
+
+# ── the reviewed --ignored pass (WS-09 G071) ─────────────────────────────────────────────────
+IGNORED_TSV="scripts/lane-ignored-tests.tsv"
+declare -a IGN_CRATE=() IGN_BIN=()
+# load_ignored_list — parse the reviewed list once. Could-not-look (exit 2) on a missing/malformed
+# file or a listed binary whose source file is gone: a list the lane cannot trust must not silently
+# shrink what runs.
+load_ignored_list() {
+  local n=0 line crate bin owner reason extra
+  [ -r "$IGNORED_TSV" ] || { echo "check-tests-lane: cannot read $IGNORED_TSV — could not look (exit 2)" >&2; exit 2; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    case "$line" in ''|'#'*) continue ;; esac
+    IFS=$'\t' read -r crate bin owner reason extra <<<"$line"
+    if [ -z "$crate" ] || [ -z "$bin" ] || [ -z "$owner" ] || [ -z "$reason" ] || [ -n "$extra" ]; then
+      echo "check-tests-lane: $IGNORED_TSV:$n is malformed (want 4 TAB-separated columns: crate, binary, owner, reason) — could not look (exit 2)" >&2
+      exit 2
+    fi
+    if [ ! -f "backend/crates/$crate/tests/$bin.rs" ]; then
+      echo "check-tests-lane: stale lane-ignored list — $IGNORED_TSV:$n names backend/crates/$crate/tests/$bin.rs, which does not exist (exit 2)" >&2
+      exit 2
+    fi
+    IGN_CRATE+=("$crate"); IGN_BIN+=("$bin")
+  done < "$IGNORED_TSV"
+}
+
+# run_ignored_pass <label> <select> <features> <bin...> — ONE runner call over the named binaries with
+# --ignored, VECTORDROP_M8_* unset (so grpc_deployed_conformance_tests takes its LOCAL-SPAWN legs).
+run_ignored_pass() {
+  local label="$1" select="$2" feats="$3" re irc v; shift 3
+  [ $# -gt 0 ] || return 0
+  re="^($(IFS='|'; echo "$*"))\$"
+  local -a unset_m8=()
+  for v in $(compgen -e); do case "$v" in VECTORDROP_M8_*) unset_m8+=(-u "$v") ;; esac; done
+  echo "  ignored($label): reviewed --ignored pass over $* (scripts/lane-ignored-tests.tsv)"
+  env "${unset_m8[@]}" scripts/ci-isolated-test-runner.sh --select "$select" --features "$feats" \
+      --only "$re" --test-args "--ignored" ${BATCH_ARGS[@]+"${BATCH_ARGS[@]}"} ${REDIS_ARGS[@]+"${REDIS_ARGS[@]}"}
+  irc=$?
+  case "$irc" in
+    0) echo "  ignored($label): ok" ;;
+    1) echo "  ignored($label): FAILED"; rc=1 ;;
+    3) echo "  ignored($label): BUILD FAILED"; rc=1 ;;
+    2|4) echo "  ignored($label): COULD NOT RUN (runner exit $irc) — the listed binaries exist but were not run, or one ran no test (reason above); never scored as a pass"
+         [ "$rc" -eq 1 ] || rc=2 ;;
+    *) echo "  ignored($label): unexpected exit $irc"; rc=1 ;;
+  esac
+}
+
+# listed_bins_for <crate> — the reviewed binaries of one crate, space-separated.
+listed_bins_for() {
+  local i out=()
+  for i in "${!IGN_CRATE[@]}"; do [ "${IGN_CRATE[$i]}" = "$1" ] && out+=("${IGN_BIN[$i]}"); done
+  echo "${out[*]}"
+}
+
+# ── scope selection ─────────────────────────────────────────────────────────────────────────
+MODE="scoped"
+PLAN=0
+ALL_WHY="--all"
+declare -a CRATES=() FILES=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --all) MODE="all" ;;
+    --plan) PLAN=1 ;;
+    --files)
+      shift
+      while [ $# -gt 0 ] && [ "${1#--}" = "$1" ] && [ "$1" != -p ]; do FILES+=("$1"); shift; done
+      [ ${#FILES[@]} -gt 0 ] || { echo "check-tests-lane: --files needs at least one path" >&2; exit 2; }
+      continue ;;
+    --check-feature-policy) check_feature_policy; exit $? ;;
+    -p) shift; [ $# -gt 0 ] || { echo "check-tests-lane: -p needs a crate name" >&2; exit 2; }; CRATES+=("$1") ;;
+    --self-test) exec bash "$REPO/scripts/test-check-tests-lane.sh" ;;
+    --print-features)
+      shift; [ $# -gt 0 ] || { echo "check-tests-lane: --print-features needs a crate name or --workspace" >&2; exit 2; }
+      if [ "$1" = "--workspace" ]; then workspace_features; exit 0; fi
+      [ -f "backend/crates/$1/Cargo.toml" ] || { echo "check-tests-lane: no crate '$1' (backend/crates/$1/Cargo.toml)" >&2; exit 2; }
+      crate_features "$1"; exit 0 ;;
+    -h|--help) sed -n '2,/^set -uo pipefail/p' "$0" | sed '$d'; exit 0 ;;
+    *) echo "check-tests-lane: unknown arg '$1' (see --help)" >&2; exit 2 ;;
+  esac
+  shift
+done
+if [ ${#FILES[@]} -gt 0 ]; then
+  [ "$PLAN" = 1 ] || { echo "check-tests-lane: --files is a --plan input (use --plan --files ...)" >&2; exit 2; }
+  scope_from_files < <(printf '%s\n' "${FILES[@]}")
+  [ "$MODE" = "all" ] || readers_from_paths
+  [ ${#CRATES[@]} -gt 0 ] && mapfile -t CRATES < <(printf '%s\n' "${CRATES[@]}" | sort -u)
+  if [ "$MODE" != "all" ] && [ ${#CRATES[@]} -eq 0 ] && [ ${#READER_BINS[@]} -eq 0 ]; then
+    echo "check-tests-lane: PLAN mode=scoped crates=none: no backend crate, migration, SQL or workspace manifest in" \
+         "--files, so the lib/integration lane has nothing to run"
+    exit 0
+  fi
+fi
+
+if [ "$MODE" = "scoped" ] && [ ${#CRATES[@]} -eq 0 ]; then
+  # Map the branch's diff → backend crate names: everything committed since the branch left
+  # its base branch (merge-base..HEAD; origin/main unless CHECK_TESTS_LANE_BASE names another) PLUS the working tree, the index and untracked files — the same
+  # three-way union /check-tests Step 1 uses. Before G008 this saw the working tree only, so once the
+  # ship flow had committed, a branch full of Rust changes read "nothing to run" and exited 0.
+  # THE BASE BRANCH. The scope is measured from the branch the change is going INTO. By default that is
+  # origin/main. A pull request that targets another branch names it in CHECK_TESTS_LANE_BASE (the value
+  # GitHub gives as baseRefName: main, integration/<name> or PR/<name>), resolved as origin/<name>.
+  # Why (operator ruling 5 Dec 2026: a change is tested on what IT changed; found 6 Dec 2026): measured
+  # from main, a change that targets integration/ExampleOrg-agents carried that whole branch's difference
+  # from main, the workspace manifest included, so it widened to --all: 77 of 90 such train rows in one
+  # day ran the WHOLE backend (about 105 minutes each) for changes that touched one crate or none.
+  # The safety case the old FIXED base made, kept: a caller-settable base such as HEAD would empty the
+  # committed scope and forge the vacuous pass of CLAUDE.md §33. So the variable is not free:
+  #   - only main, integration/<name> or PR/<name> is accepted, and only as the REMOTE ref origin/<name>
+  #     (never a sha, a local branch, HEAD or a tag);
+  #   - a ref that does not resolve is could-not-look (exit 2), never "nothing to run";
+  #   - when the variable is set, a base ref that already CONTAINS HEAD is refused (exit 2): against such
+  #     a base the committed scope is empty by construction;
+  #   - the base name, the ref's sha and the merge-base are printed on one fixed line
+  #     (CHECK-TESTS-LANE-BASE ...), which the train's receipt carries and its signer compares with the
+  #     pull request's base on GitHub before crediting the row.
+  # The variable is set by the build train's launcher from GitHub, not by a person. Unset or empty is
+  # origin/main, line for line as before. The lane does not fetch (the launcher does); a stale base ref
+  # only moves the base earlier, which widens the scope (over-run, never under-run).
+  # A change to the workspace root manifest widens to --all (safer to over-run than to under-run).
+  base_branch="${CHECK_TESTS_LANE_BASE:-main}"
+  base_src="default"; [ -n "${CHECK_TESTS_LANE_BASE:-}" ] && base_src="CHECK_TESTS_LANE_BASE"
+  case "$base_branch" in
+    *..*|*//*|*[!A-Za-z0-9._/-]*|/*|*/|-*) base_ok=0 ;;
+    main|integration/?*|PR/?*) base_ok=1 ;;
+    *) base_ok=0 ;;
+  esac
+  if [ "$base_ok" != 1 ]; then
+    echo "check-tests-lane: CHECK_TESTS_LANE_BASE='$base_branch' is not main, integration/<name> or PR/<name>" >&2
+    echo "                  — could not look, never scored as 'nothing to run'." >&2
+    exit 2
+  fi
+  base_ref="origin/$base_branch"
+  if ! base_tip="$(git rev-parse --verify -q "refs/remotes/$base_ref^{commit}" 2>/dev/null)" || [ -z "$base_tip" ]; then
+    if [ "$base_src" = default ]; then   # no variable: the message is the one this lane always gave
+      echo "check-tests-lane: could not compute the merge-base of HEAD and origin/main (missing ref or" >&2
+      echo "                  unrelated history) — could not look, never scored as 'nothing to run'." >&2
+      echo "                  Fix: git fetch origin main, or pass the crates explicitly with -p." >&2
+      exit 2
+    fi
+    echo "check-tests-lane: the base ref $base_ref does not resolve here (missing ref) — could not look," >&2
+    echo "                  never scored as 'nothing to run'. Fix: git fetch origin $base_branch, or pass the" >&2
+    echo "                  crates explicitly with -p." >&2
+    exit 2
+  fi
+  if [ "$base_src" != default ] && git merge-base --is-ancestor HEAD "$base_tip" 2>/dev/null; then
+    echo "check-tests-lane: the base ref $base_ref already contains HEAD ($(git rev-parse --short HEAD)): against" >&2
+    echo "                  that base the committed scope is empty by construction — could not look, never" >&2
+    echo "                  scored as 'nothing to run'." >&2
+    exit 2
+  fi
+  if ! base="$(git merge-base HEAD "$base_tip" 2>/dev/null)" || [ -z "$base" ]; then
+    echo "check-tests-lane: could not compute the merge-base of HEAD and $base_ref (missing ref or" >&2
+    echo "                  unrelated history) — could not look, never scored as 'nothing to run'." >&2
+    echo "                  Fix: git fetch origin $base_branch, or pass the crates explicitly with -p." >&2
+    exit 2
+  fi
+  # The ref's own sha is printed too, so a train row's log can be matched against remote-run's
+  # "REMOTE-RUN base refs shipped: main=<sha10>" line (observer 08:00, 5 Dec).
+  echo "check-tests-lane: diff base $(git rev-parse --short "$base") (merge-base of HEAD and $base_ref;" \
+       "$base_ref=$(git rev-parse --short=10 "$base_tip" 2>/dev/null); fetch first if it is stale)"
+  echo "CHECK-TESTS-LANE-BASE branch=$base_branch ref=$base_ref ref_sha=$base_tip merge_base=$base head=$(git rev-parse HEAD) source=$base_src"
+  if ! committed="$(git diff --name-only "$base"..HEAD 2>/dev/null)"; then
+    echo "check-tests-lane: git diff $base..HEAD failed — could not look." >&2
+    exit 2
+  fi
+  changed="$( { printf '%s\n' "$committed"; git diff --name-only HEAD; git diff --name-only --cached; \
+                git ls-files --others --exclude-standard; } 2>/dev/null | sort -u )"
+  scope_from_files <<< "$changed"
+  [ "$MODE" = "all" ] || readers_from_paths
+  if [ ${#CRATES[@]} -gt 0 ]; then
+    mapfile -t CRATES < <(printf '%s\n' "${CRATES[@]}" | sort -u)
+  fi
+  if [ "$MODE" != "all" ] && [ ${#CRATES[@]} -eq 0 ] && [ ${#READER_BINS[@]} -eq 0 ]; then
+    echo "check-tests-lane: no backend/crates/* or workspace change on this branch or in the working"
+    echo "                  tree — the lib/integration lane has nothing to run. (BIN units, consumer"
+    echo "                  workspaces and Playwright are separate lanes.)"
+    exit 0
+  fi
+fi
+
+# ── --plan: what the lane WOULD run, from the same scope as a real run; no cargo call ─────────────────────────────
+if [ "$PLAN" = 1 ]; then
+  if [ "$MODE" = "all" ]; then
+    echo "check-tests-lane: PLAN mode=all reason=$ALL_WHY features=$(workspace_features)"
+  else
+    echo "check-tests-lane: PLAN mode=scoped crates=${#CRATES[@]}"
+    for c in ${CRATES[@]+"${CRATES[@]}"}; do
+      echo "check-tests-lane: PLAN crate=$c reason=${CRATE_WHY[$c]:--p} features=$(crate_features "$c")"
+    done
+    while IFS= read -r c; do
+      [ -n "$c" ] || continue
+      echo "check-tests-lane: PLAN readers crate=$c binaries=${READER_BINS[$c]// /,} reason=${READER_WHY[$c]}"
+    done < <(reader_only_crates)
+  fi
+  exit 0
+fi
+
+# ── leave the tree as found ─────────────────────────────────────────────────────────────────
+# Some full-surface suites write evidence into TRACKED files on every run (mcp_dod2_live_cosign_tests and
+# mcp_dod6a_two_harness_cosign_tests rewrite reports/mcp/dod{2,6a}-cosign-evidence.md with fresh ports and ids;
+# measured 2026-10-03). A lane run must not leave those changes behind: /commit-pull-push stages with
+# `git add -A`, so they would ride into an unrelated PR. On exit, a tracked file under reports/ that was clean
+# before the run and is modified now is restored and named. Any other tracked file a test modified is NAMED
+# only, never touched (it may be the developer's own concurrent edit). Running such a suite directly still
+# writes its evidence. Outside a git work tree (e.g. an extracted build tree) this guard does nothing.
+TREE_GUARD=0; PRE_DIRTY=""
+if git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  TREE_GUARD=1; PRE_DIRTY="$(git -C "$REPO" diff --name-only HEAD 2>/dev/null)"
+fi
+restore_tree() {
+  [ "$TREE_GUARD" = 1 ] || return 0
+  local f
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    grep -qxF -- "$f" <<<"$PRE_DIRTY" && continue
+    case "$f" in
+      reports/*) git -C "$REPO" checkout -q -- "$f" \
+                   && echo "check-tests-lane: restored $f (a test rewrote this tracked file during the run)" ;;
+      *) echo "check-tests-lane: NOTE $f changed during the run and was clean before it; left as is" ;;
+    esac
+  done < <(git -C "$REPO" diff --name-only HEAD 2>/dev/null)
+}
+trap restore_tree EXIT
+
+# ── run ─────────────────────────────────────────────────────────────────────────────────────
+load_ignored_list
+if [ "$MODE" = "all" ]; then
+  WS_FEATURES="$(workspace_features)"
+  echo "check-tests-lane: WHOLE-backend lib + integration (heavy). features: $WS_FEATURES"
+  UNIT_LOG="$(mktemp -t ctl-unit-all.XXXXXX)"
+  echo "== unit (--lib) =="
+  # Literal `cargo test --lib --all` kept CONTIGUOUS so the coverage checker credits this as a real
+  # invocation, not merely the header comment above.
+  RUST_TEST_THREADS="$LANE_TEST_THREADS" ./scripts/test-lane.sh cargo test --lib --all --features "$WS_FEATURES" \
+      --manifest-path backend/Cargo.toml 2>&1 | tee "$UNIT_LOG"
+  urc=${PIPESTATUS[0]}
+  ran=$(grep -cE '^test result:' "$UNIT_LOG" 2>/dev/null); ran=${ran:-0}
+  rm -f "$UNIT_LOG"
+  if [ "$urc" -ne 0 ]; then echo "unit: FAILED (cargo exit $urc)"; rc=1
+  elif [ "$ran" -eq 0 ]; then echo "unit: VACUOUS — 0 'test result:' lines (the run did not reach a test)"; [ "$rc" -eq 0 ] && rc=2
+  else echo "unit: ok ($ran 'test result:' line(s))"; fi
+
+  echo "== integration: crates/*/tests/*.rs, the cargo test --test '*' targets (K-way isolated) =="
+  # --test-args "" : non-ignored only; the reviewed ignored binaries follow in run_ignored_pass.
+  tck_note all
+  RUST_TEST_THREADS="$LANE_TEST_THREADS" scripts/ci-isolated-test-runner.sh --select "--workspace" --features "$WS_FEATURES" --test-args "" ${BATCH_ARGS[@]+"${BATCH_ARGS[@]}"} ${REDIS_ARGS[@]+"${REDIS_ARGS[@]}"} ${TCK_ARGS[@]+"${TCK_ARGS[@]}"}
+  irc=$?
+  case "$irc" in
+    0) echo "integration: ok" ;;
+    1) echo "integration: FAILED"; rc=1 ;;
+    2) echo "integration: VACUOUS or COULD NOT RUN (runner exit 2: a binary ran no test, 0 binaries were selected, or the runner refused — its reason is above)"; [ "$rc" -eq 0 ] && rc=2 ;;
+    4) echo "integration: VACUOUS (--all found 0 integration targets — broken detector)"; [ "$rc" -eq 0 ] && rc=2 ;;
+    3) echo "integration: BUILD FAILED"; rc=1 ;;
+    *) echo "integration: unexpected exit $irc"; rc=1 ;;
+  esac
+  run_ignored_pass "all" "--workspace" "$WS_FEATURES" "${IGN_BIN[@]}"
+else
+  echo "check-tests-lane: scoped to changed backend crate(s): ${CRATES[*]:-none}"
+  for c in ${CRATES[@]+"${CRATES[@]}"}; do run_crate "$c"; done
+  while IFS= read -r c; do
+    [ -n "$c" ] && run_readers "$c"
+  done < <(reader_only_crates)
+fi
+
+echo "check-tests-lane: overall exit=$rc"
+exit "$rc"

@@ -1,0 +1,94 @@
+--- orig-main-31cf2ace.sh	2026-12-06 21:59:30.844189018 +1100
++++ new.sh	2026-12-06 22:04:45.736963207 +1100
+@@ -69,6 +69,9 @@
+ #   scripts/check-tests-lane.sh                            # auto-detect changed backend crates, scoped
+ #                  (scope = committed since merge-base(HEAD, origin/main) + working tree + index +
+ #                   untracked; the base SHA is printed; no fetch — a stale origin/main widens it)
++#   CHECK_TESTS_LANE_BASE=<branch> scripts/check-tests-lane.sh   # the same, measured from the pull request's OWN base
++#                  branch (origin/<branch>: main, integration/<name> or PR/<name>). Set by the build train's
++#                  launcher from GitHub, never by hand; unset = main. See "THE BASE BRANCH" at the scope block.
+ #   scripts/check-tests-lane.sh --all                      # whole backend lib + integration (heavy)
+ #   scripts/check-tests-lane.sh -p sample_project-api -p sample_project-iceberg   # explicit crates
+ #   scripts/check-tests-lane.sh --self-test                # stub-runner self-test (scripts/test-check-tests-lane.sh)
+@@ -522,23 +525,72 @@
+ 
+ if [ "$MODE" = "scoped" ] && [ ${#CRATES[@]} -eq 0 ]; then
+   # Map the branch's diff → backend crate names: everything committed since the branch left
+-  # origin/main (merge-base..HEAD) PLUS the working tree, the index and untracked files — the same
++  # its base branch (merge-base..HEAD; origin/main unless CHECK_TESTS_LANE_BASE names another) PLUS the working tree, the index and untracked files — the same
+   # three-way union /check-tests Step 1 uses. Before G008 this saw the working tree only, so once the
+   # ship flow had committed, a branch full of Rust changes read "nothing to run" and exited 0.
+-  # The base ref is FIXED (not an env var): a caller-settable base such as HEAD would empty the
+-  # committed scope and forge that same vacuous pass (CLAUDE.md §33). The lane does not fetch; a
+-  # stale origin/main only moves the base earlier, which widens the scope (over-run, never under-run).
++  # THE BASE BRANCH. The scope is measured from the branch the change is going INTO. By default that is
++  # origin/main. A pull request that targets another branch names it in CHECK_TESTS_LANE_BASE (the value
++  # GitHub gives as baseRefName: main, integration/<name> or PR/<name>), resolved as origin/<name>.
++  # Why (operator ruling 5 Dec 2026: a change is tested on what IT changed; found 6 Dec 2026): measured
++  # from main, a change that targets integration/ExampleOrg-agents carried that whole branch's difference
++  # from main, the workspace manifest included, so it widened to --all: 77 of 90 such train rows in one
++  # day ran the WHOLE backend (about 105 minutes each) for changes that touched one crate or none.
++  # The safety case the old FIXED base made, kept: a caller-settable base such as HEAD would empty the
++  # committed scope and forge the vacuous pass of CLAUDE.md §33. So the variable is not free:
++  #   - only main, integration/<name> or PR/<name> is accepted, and only as the REMOTE ref origin/<name>
++  #     (never a sha, a local branch, HEAD or a tag);
++  #   - a ref that does not resolve is could-not-look (exit 2), never "nothing to run";
++  #   - when the variable is set, a base ref that already CONTAINS HEAD is refused (exit 2): against such
++  #     a base the committed scope is empty by construction;
++  #   - the base name, the ref's sha and the merge-base are printed on one fixed line
++  #     (CHECK-TESTS-LANE-BASE ...), which the train's receipt carries and its signer compares with the
++  #     pull request's base on GitHub before crediting the row.
++  # The variable is set by the build train's launcher from GitHub, not by a person. Unset or empty is
++  # origin/main, line for line as before. The lane does not fetch (the launcher does); a stale base ref
++  # only moves the base earlier, which widens the scope (over-run, never under-run).
+   # A change to the workspace root manifest widens to --all (safer to over-run than to under-run).
+-  if ! base="$(git merge-base HEAD origin/main 2>/dev/null)" || [ -z "$base" ]; then
+-    echo "check-tests-lane: could not compute the merge-base of HEAD and origin/main (missing ref or" >&2
++  base_branch="${CHECK_TESTS_LANE_BASE:-main}"
++  base_src="default"; [ -n "${CHECK_TESTS_LANE_BASE:-}" ] && base_src="CHECK_TESTS_LANE_BASE"
++  case "$base_branch" in
++    *..*|*//*|*[!A-Za-z0-9._/-]*|/*|*/|-*) base_ok=0 ;;
++    main|integration/?*|PR/?*) base_ok=1 ;;
++    *) base_ok=0 ;;
++  esac
++  if [ "$base_ok" != 1 ]; then
++    echo "check-tests-lane: CHECK_TESTS_LANE_BASE='$base_branch' is not main, integration/<name> or PR/<name>" >&2
++    echo "                  — could not look, never scored as 'nothing to run'." >&2
++    exit 2
++  fi
++  base_ref="origin/$base_branch"
++  if ! base_tip="$(git rev-parse --verify -q "refs/remotes/$base_ref^{commit}" 2>/dev/null)" || [ -z "$base_tip" ]; then
++    if [ "$base_src" = default ]; then   # no variable: the message is the one this lane always gave
++      echo "check-tests-lane: could not compute the merge-base of HEAD and origin/main (missing ref or" >&2
++      echo "                  unrelated history) — could not look, never scored as 'nothing to run'." >&2
++      echo "                  Fix: git fetch origin main, or pass the crates explicitly with -p." >&2
++      exit 2
++    fi
++    echo "check-tests-lane: the base ref $base_ref does not resolve here (missing ref) — could not look," >&2
++    echo "                  never scored as 'nothing to run'. Fix: git fetch origin $base_branch, or pass the" >&2
++    echo "                  crates explicitly with -p." >&2
++    exit 2
++  fi
++  if [ "$base_src" != default ] && git merge-base --is-ancestor HEAD "$base_tip" 2>/dev/null; then
++    echo "check-tests-lane: the base ref $base_ref already contains HEAD ($(git rev-parse --short HEAD)): against" >&2
++    echo "                  that base the committed scope is empty by construction — could not look, never" >&2
++    echo "                  scored as 'nothing to run'." >&2
++    exit 2
++  fi
++  if ! base="$(git merge-base HEAD "$base_tip" 2>/dev/null)" || [ -z "$base" ]; then
++    echo "check-tests-lane: could not compute the merge-base of HEAD and $base_ref (missing ref or" >&2
+     echo "                  unrelated history) — could not look, never scored as 'nothing to run'." >&2
+-    echo "                  Fix: git fetch origin main, or pass the crates explicitly with -p." >&2
++    echo "                  Fix: git fetch origin $base_branch, or pass the crates explicitly with -p." >&2
+     exit 2
+   fi
+   # The ref's own sha is printed too, so a train row's log can be matched against remote-run's
+   # "REMOTE-RUN base refs shipped: main=<sha10>" line (observer 08:00, 5 Dec).
+-  echo "check-tests-lane: diff base $(git rev-parse --short "$base") (merge-base of HEAD and origin/main;" \
+-       "origin/main=$(git rev-parse --short=10 origin/main 2>/dev/null); fetch first if it is stale)"
++  echo "check-tests-lane: diff base $(git rev-parse --short "$base") (merge-base of HEAD and $base_ref;" \
++       "$base_ref=$(git rev-parse --short=10 "$base_tip" 2>/dev/null); fetch first if it is stale)"
++  echo "CHECK-TESTS-LANE-BASE branch=$base_branch ref=$base_ref ref_sha=$base_tip merge_base=$base head=$(git rev-parse HEAD) source=$base_src"
+   if ! committed="$(git diff --name-only "$base"..HEAD 2>/dev/null)"; then
+     echo "check-tests-lane: git diff $base..HEAD failed — could not look." >&2
+     exit 2

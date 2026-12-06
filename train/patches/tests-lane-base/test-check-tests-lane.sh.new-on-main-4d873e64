@@ -1,0 +1,466 @@
+#!/usr/bin/env bash
+# test-check-tests-lane.sh — self-test for scripts/check-tests-lane.sh (G008 steps 1-2).
+#
+# In plain English: check-tests-lane.sh decides which backend crates to test and turns the test
+# runners' exit codes into one verdict. This proves, without compiling anything, that (a) work that
+# is already COMMITTED on a branch is still in scope (it used to read "nothing to run"), (b) a runner
+# that could not run is never scored as a pass, and (c) the lane can still pass at all. It copies the
+# real lane script into a throwaway git repo whose test-lane.sh and ci-isolated-test-runner.sh are
+# stubs — so no production code path needs an env switch that could swap a runner for a stub.
+#
+# Usage:  scripts/test-check-tests-lane.sh [--lane PATH]
+#         (--lane: the lane script under test; default this tree's scripts/check-tests-lane.sh.
+#          Pass an older copy to show an arm going RED against it.)
+# Exit:   0 every arm passed · 1 an arm failed · 2 NO DATA (the scratch repo could not be built).
+# NIST SA-11, CM-3.
+set -uo pipefail
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LANE="$REPO/scripts/check-tests-lane.sh"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --lane) LANE="${2:?--lane needs a path}"; shift 2 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+[ -s "$LANE" ] || { echo "NO DATA: lane script $LANE missing or empty" >&2; exit 2; }
+
+S="$(mktemp -d -p "${TMPDIR:-/tmp}")" || { echo "NO DATA: mktemp failed" >&2; exit 2; }
+trap 'rm -rf "$S"' EXIT
+g() { git -C "$S" -c core.hooksPath=/dev/null -c user.name=ctl-selftest \
+        -c user.email=ctl-selftest@invalid -c commit.gpgsign=false "$@"; }
+nodata() { echo "NO DATA: $*" >&2; exit 2; }
+
+# ── scratch repo: the real lane + stub runners + one crate + one doc ──────────────────────────────
+mkdir -p "$S/scripts" "$S/backend/crates/foo/src" "$S/docs" || nodata "scratch dirs"
+cp "$LANE" "$S/scripts/check-tests-lane.sh" || nodata "copy lane"
+cp "$(dirname "$LANE")/check-tests-lane-readers.py" "$S/scripts/" || nodata "copy the readers helper"
+# The reader table (observer ruling 5 Dec 2026): one file one binary of bar reads, one file every binary of foo reads.
+printf '# self-test table\ndocs/reader.json\tbar\tbar_reads\ndocs/shared.json\tfoo\t*\n' \
+  > "$S/scripts/check-tests-lane-readers.tsv" || nodata "reader table"
+cat > "$S/scripts/test-lane.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "stub test-lane: $*"
+echo "test result: ok. 1 passed; 0 failed; 0 ignored"
+exit "${STUB_UNIT_RC:-0}"
+STUB
+cat > "$S/scripts/ci-isolated-test-runner.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "stub runner: $*"
+# STUB_WRITE: rewrite these files, as the evidence-writing suites do (mcp_dod2/dod6a, 2026-10-03).
+for f in ${STUB_WRITE:-}; do echo "rewritten by a test run" > "$f"; done
+# Record each call's argv (bracketed per argument, so an EMPTY `--test-args ""` value is visible) and
+# any VECTORDROP_M8_* it could see.
+{ printf 'CALL'; printf ' [%s]' "$@"; printf '\n'; env | grep '^VECTORDROP_M8_' | sed 's/^/  ENV /'
+  env | grep -E '^(RUST_TEST_THREADS|REQUIRE_REDIS)=' | sed 's/^/  LANESET /'; } \
+  >> "${STUB_LOG:-/dev/null}"
+case " $* " in
+  *" --test-args --ignored "*) exit "${STUB_IGN_RC:-0}" ;;
+  *) exit "${STUB_RUN_RC:-4}" ;;
+esac
+STUB
+chmod +x "$S/scripts/"*.sh
+echo 'pub fn a() {}' > "$S/backend/crates/foo/src/lib.rs"
+mkdir -p "$S/backend/crates/foo/tests" "$S/backend/crates/bar/src" || nodata "scratch crate dirs"
+echo '#[test] #[ignore] fn i() {}' > "$S/backend/crates/foo/tests/foo_ign.rs"
+echo 'pub fn z() {}' > "$S/backend/crates/bar/src/lib.rs"
+printf '# reviewed list (self-test)\nfoo\tfoo_ign\tOwner\tlane-PG-only fixture\n' > "$S/scripts/lane-ignored-tests.tsv"
+echo 'doc' > "$S/docs/a.md"
+echo '{}' > "$S/docs/reader.json"; echo '{}' > "$S/docs/shared.json"
+if ! { g init -q -b main && g add -A && g commit -q -m base; }; then nodata "scratch base commit"; fi
+BASE="$(g rev-parse HEAD)" || nodata "rev-parse base"
+g update-ref refs/remotes/origin/main "$BASE" || nodata "origin/main ref"
+[ "$(g rev-parse refs/remotes/origin/main)" = "$BASE" ] || nodata "origin/main does not point at the base"
+SHORT="$(g rev-parse --short "$BASE")"
+
+fails=0; oks=0
+expect() { # expect <label> <want-rc> <regex> [VAR=val ...]
+  local label="$1" want="$2" re="$3" out rc; shift 3
+  out="$(env "$@" bash "$S/scripts/check-tests-lane.sh" 2>&1)"; rc=$?
+  if [ "$rc" = "$want" ] && grep -qE "$re" <<<"$out"; then
+    echo "  PASS  $label"; oks=$((oks + 1))
+  else
+    echo "  FAIL  $label (rc=$rc want=$want; want /$re/)"
+    while IFS= read -r l; do printf '        | %s\n' "$l"; done < <(tail -8 <<<"$out")
+    fails=$((fails + 1))
+  fi
+}
+expectargs() { # expectargs <label> <want-rc> <regex> <lane args...> — like expect, with lane arguments
+  local label="$1" want="$2" re="$3" out rc; shift 3
+  out="$(bash "$S/scripts/check-tests-lane.sh" "$@" 2>&1)"; rc=$?
+  if [ "$rc" = "$want" ] && grep -qE "$re" <<<"$out"; then
+    echo "  PASS  $label"; oks=$((oks + 1))
+  else
+    echo "  FAIL  $label (rc=$rc want=$want; want /$re/)"
+    while IFS= read -r l; do printf '        | %s\n' "$l"; done < <(tail -8 <<<"$out")
+    fails=$((fails + 1))
+  fi
+}
+state() { # state <label> — assert the scratch is where the arm expects (else NO DATA)
+  [ "$(g rev-parse refs/remotes/origin/main 2>/dev/null)" = "$BASE" ] || nodata "$1: origin/main moved"
+}
+
+# ── committed-only work (the G008 step-2 defect) ──────────────────────────────────────────────────
+echo 'pub fn b() {}' >> "$S/backend/crates/foo/src/lib.rs"
+g commit -q -am "foo change" || nodata "commit foo change"
+[ -z "$(g status --porcelain)" ] || nodata "tree not clean after the committed-only commit"
+state committed-only
+expect "BASELINE + committed-only: a clean tree with a committed crate change is scoped (not 'nothing to run')" \
+  0 "scoped to changed backend crate\(s\): foo" STUB_UNIT_RC=0 STUB_RUN_RC=4
+expect "the diff base is printed" 0 "diff base $SHORT \(merge-base of HEAD and origin/main" STUB_RUN_RC=4
+expect "runner exit 2 (refused) => lane exit 2, never ok" 2 "integration\(foo\): COULD NOT RUN" STUB_RUN_RC=2
+expect "runner exit 1 => lane exit 1" 1 "integration\(foo\): FAILED" STUB_RUN_RC=1
+expect "unit exit 101 => lane exit 1" 1 "unit\(foo\): FAILED \(cargo exit 101\)" STUB_UNIT_RC=101 STUB_RUN_RC=4
+
+# ── the reviewed --ignored pass (WS-09 G071) ───────────────────────────────────────────────────────
+LOG="$S/stub.log"
+logged() { # logged <label> <want 0|1> <fixed-string> [VAR=val ...] — run the lane, then grep the stub log
+  local label="$1" want="$2" needle="$3" got; shift 3
+  : > "$LOG"
+  env STUB_LOG="$LOG" "$@" bash "$S/scripts/check-tests-lane.sh" >/dev/null 2>&1
+  if grep -qF -- "$needle" "$LOG"; then got=1; else got=0; fi
+  if [ "$got" = "$want" ]; then echo "  PASS  $label"; oks=$((oks + 1))
+  else echo "  FAIL  $label (wanted $( [ "$want" = 1 ] && echo present || echo absent): $needle)"
+       while IFS= read -r l; do printf '        | %s\n' "$l"; done < "$LOG"; fails=$((fails + 1)); fi
+}
+state reviewed-pass
+logged "the main pass passes an EMPTY --test-args (no blanket --include-ignored)" 1 \
+  '[-p foo] [--features] [] [--test-args] []' STUB_RUN_RC=0
+logged "no runner call carries --include-ignored" 0 '--include-ignored' STUB_RUN_RC=0
+logged "a listed crate gets the by-name --ignored pass" 1 \
+  '[--only] [^(foo_ign)$] [--test-args] [--ignored]' STUB_RUN_RC=0
+# DoD-3 / OD-08: the lane asks the runner for disk-bounded builds (--batch 25) unless CHECK_TESTS_LANE_BATCH=0.
+logged "the integration pass is disk-bounded by default (--batch 25)" 1 \
+  '[--test-args] [] [--batch] [25]' STUB_RUN_RC=0
+logged "CHECK_TESTS_LANE_BATCH=0 builds all first (no --batch)" 0 '[--batch]' STUB_RUN_RC=0 CHECK_TESTS_LANE_BATCH=0
+expect "a non-numeric CHECK_TESTS_LANE_BATCH is could-not-look (2)" 2 "CHECK_TESTS_LANE_BATCH must be a whole number" \
+  STUB_RUN_RC=0 CHECK_TESTS_LANE_BATCH=lots
+# The lane runs the suite the way ci.yml proves it: one test at a time inside a binary, and REQUIRE_REDIS left alone.
+logged "the main pass runs one test at a time inside a binary (RUST_TEST_THREADS=1, as ci.yml's --test-threads=1)" 1 \
+  'LANESET RUST_TEST_THREADS=1' STUB_RUN_RC=0
+logged "CHECK_TESTS_LANE_TEST_THREADS=4 reaches the runner" 1 'LANESET RUST_TEST_THREADS=4' STUB_RUN_RC=0 CHECK_TESTS_LANE_TEST_THREADS=4
+expect "a non-numeric CHECK_TESTS_LANE_TEST_THREADS is could-not-look (2)" 2 "CHECK_TESTS_LANE_TEST_THREADS must be a whole number" \
+  STUB_RUN_RC=0 CHECK_TESTS_LANE_TEST_THREADS=many
+expect "CHECK_TESTS_LANE_TEST_THREADS=0 is could-not-look (2)" 2 "CHECK_TESTS_LANE_TEST_THREADS must be a whole number" \
+  STUB_RUN_RC=0 CHECK_TESTS_LANE_TEST_THREADS=0
+: > "$LOG"
+env -u REQUIRE_REDIS STUB_LOG="$LOG" STUB_RUN_RC=0 bash "$S/scripts/check-tests-lane.sh" >/dev/null 2>&1
+if grep -qF 'CALL' "$LOG" && ! grep -qF 'LANESET REQUIRE_REDIS=' "$LOG"; then
+  oks=$((oks + 1)); echo "  PASS  the lane does not set REQUIRE_REDIS (the single-node suites refuse to run with it set)"
+else
+  echo "  FAIL  the lane set REQUIRE_REDIS for the runner, or the runner was never called"
+  while IFS= read -r l; do printf '        | %s\n' "$l"; done < "$LOG"; fails=$((fails + 1))
+fi
+logged "a caller's own REQUIRE_REDIS is inherited unchanged" 1 'LANESET REQUIRE_REDIS=false' STUB_RUN_RC=0 REQUIRE_REDIS=false
+# ... and each slot gets its own Redis server (PUBLISH/SUBSCRIBE is per server, not per logical database).
+logged "the main pass asks for a Redis server per slot (--redis-per-slot)" 1 \
+  '[--test-args] [] [--batch] [25] [--redis-per-slot]' STUB_RUN_RC=0
+logged "the reviewed --ignored pass asks for it too" 1 '[--test-args] [--ignored] [--batch] [25] [--redis-per-slot]' STUB_RUN_RC=0
+logged "CHECK_TESTS_LANE_REDIS_PER_SLOT=0 goes back to the caller's Redis" 0 '[--redis-per-slot]' STUB_RUN_RC=0 CHECK_TESTS_LANE_REDIS_PER_SLOT=0
+expect "a CHECK_TESTS_LANE_REDIS_PER_SLOT that is not 0 or 1 is could-not-look (2)" 2 "CHECK_TESTS_LANE_REDIS_PER_SLOT must be 0 or 1" \
+  STUB_RUN_RC=0 CHECK_TESTS_LANE_REDIS_PER_SLOT=yes
+# ... and the TCK's stack-only tests are left out the way ci.yml leaves them out, for that one binary, and only there.
+logged "the main pass leaves the tck_NN tests out for tck_conformance alone (as ci.yml's --skip tck_)" 1 \
+  '[--redis-per-slot] [--bin-test-args] [tck_conformance=--skip tck_]' STUB_RUN_RC=0
+logged "the reviewed --ignored pass is given no per-binary arguments" 0 '[--ignored] [--batch] [25] [--redis-per-slot] [--bin-test-args]' STUB_RUN_RC=0
+logged "CHECK_TESTS_LANE_RUN_TCK=1 runs them (no per-binary arguments)" 0 '[--bin-test-args]' STUB_RUN_RC=0 CHECK_TESTS_LANE_RUN_TCK=1
+expect "a CHECK_TESTS_LANE_RUN_TCK that is not 0 or 1 is could-not-look (2)" 2 "CHECK_TESTS_LANE_RUN_TCK must be 0 or 1" \
+  STUB_RUN_RC=0 CHECK_TESTS_LANE_RUN_TCK=yes
+# VECTORDROP_M8_* must be unset for the --ignored pass only. Attribute each ENV line in the stub log to
+# the CALL it follows; the paired positive (the MAIN pass does see it) proves the recorder is not blind.
+: > "$LOG"
+env STUB_LOG="$LOG" STUB_RUN_RC=0 STUB_IGN_RC=0 VECTORDROP_M8_QDRANT_GRPC=http://x:1 VECTORDROP_M8_OTHER=1 \
+  bash "$S/scripts/check-tests-lane.sh" >/dev/null 2>&1
+m8_in() { awk -v want="$1" '/^CALL/ {ign = ($0 ~ /\[--ignored\]/)} /^  ENV VECTORDROP_M8_/ {if ((want=="ignored") == ign) n++} END {print n+0}' "$LOG"; }
+if grep -qF '[--ignored]' "$LOG" && [ "$(m8_in ignored)" = 0 ] && [ "$(m8_in main)" = 2 ]; then
+  oks=$((oks + 1)); echo "  PASS  the --ignored pass never sees a caller's VECTORDROP_M8_* (the main pass sees both: recorder live)"
+else
+  echo "  FAIL  --ignored call present=$(grep -cF '[--ignored]' "$LOG") (want >=1); VECTORDROP_M8_* in it=$(m8_in ignored) (want 0), in the main pass=$(m8_in main) (want 2)"
+  while IFS= read -r l; do printf '        | %s\n' "$l"; done < "$LOG"; fails=$((fails + 1))
+fi
+expect "ignored pass exit 1 => lane exit 1" 1 "ignored\(foo\): FAILED" STUB_RUN_RC=0 STUB_IGN_RC=1
+expect "ignored pass exit 4 (listed binaries not run) => lane exit 2, never ok" 2 \
+  "ignored\(foo\): COULD NOT RUN \(runner exit 4\)" STUB_RUN_RC=0 STUB_IGN_RC=4
+expect "ignored pass ok => lane exit 0 (BASELINE)" 0 "ignored\(foo\): ok" STUB_RUN_RC=0 STUB_IGN_RC=0
+cp "$S/scripts/lane-ignored-tests.tsv" "$S/ign.keep" || nodata "keep tsv"
+printf 'foo\tno_such_binary\tOwner\treason\n' >> "$S/scripts/lane-ignored-tests.tsv"
+expect "a stale row (listed file missing) => exit 2" 2 "stale lane-ignored list" STUB_RUN_RC=0
+cp "$S/ign.keep" "$S/scripts/lane-ignored-tests.tsv"; printf 'foo\tfoo_ign\tOwner\n' >> "$S/scripts/lane-ignored-tests.tsv"
+expect "a malformed row (3 columns) => exit 2" 2 "is malformed" STUB_RUN_RC=0
+rm -f "$S/scripts/lane-ignored-tests.tsv"
+expect "a missing list => exit 2 (could not look)" 2 "cannot read scripts/lane-ignored-tests.tsv" STUB_RUN_RC=0
+cp "$S/ign.keep" "$S/scripts/lane-ignored-tests.tsv"
+g reset -q --hard "$BASE" || nodata "reset to base"
+echo 'pub fn y() {}' >> "$S/backend/crates/bar/src/lib.rs"; g commit -q -am "bar change" || nodata "commit bar"
+logged "an unlisted crate gets NO --ignored pass" 0 '[--test-args] [--ignored]' STUB_RUN_RC=0
+logged "...while its main pass still runs (paired positive)" 1 '[-p bar]' STUB_RUN_RC=0
+
+# ── full test surface: the features each crate defines reach the runner (2026-10-03, #9049) ────────
+# Five stub crates with real [features] tables, plus a scratch workspace manifest naming them, so the lane's
+# feature detection reads the same shapes it reads in backend/. Removed again at the end of the section
+# (the later arms reset with `git reset --hard`, which keeps untracked files).
+g reset -q --hard "$BASE" || nodata "reset to base (surface)"
+mkdir -p "$S/backend/crates/full/src" "$S/backend/crates/lic/src" "$S/backend/crates/eng/src" "$S/backend/crates/mcp/src" \
+  || nodata "surface crate dirs"
+printf '[package]\nname = "full"\n\n[features]\ndefault = ["s3", "azure"]\ntest-license-injection = ["lic/test-license-injection"]\ns3 = []\nazure = []\ndev-mock-storage = []\ncluster-mode = []\n' \
+  > "$S/backend/crates/full/Cargo.toml"
+printf '[package]\nname = "lic"\n\n[features]\ntest-license-injection = []\n' > "$S/backend/crates/lic/Cargo.toml"
+# eng and mcp: a crate whose whole shipped surface sits behind one feature (sampleci-inference, sampleci-mcp; S2.12)
+printf '[package]\nname = "eng"\n\n[features]\ndefault = []\ninference-engine = []\n' > "$S/backend/crates/eng/Cargo.toml"
+printf '[package]\nname = "mcp"\n\n[features]\ndefault = []\nmcp-server = []\n' > "$S/backend/crates/mcp/Cargo.toml"
+# dlm: a crate defining only test-harness (sample_project-api's DLM probe switch, #81021). Not a workspace member, so the
+# --all arm below is unchanged.
+mkdir -p "$S/backend/crates/dlm/src" || nodata "dlm crate dir"
+printf '[package]\nname = "dlm"\n\n[features]\ndefault = []\ntest-harness = []\n' > "$S/backend/crates/dlm/Cargo.toml"
+printf '[workspace]\nmembers = [\n    "crates/eng",\n    "crates/foo",\n    "crates/full",\n    "crates/lic",\n    "crates/mcp",\n]\n' > "$S/backend/Cargo.toml"
+largs() { # largs <label> <want 0|1> <fixed-string> <lane args...> — run the lane with args, grep the stub log
+  local label="$1" want="$2" needle="$3" got; shift 3
+  : > "$LOG"
+  env STUB_LOG="$LOG" STUB_RUN_RC=0 STUB_IGN_RC=0 bash "$S/scripts/check-tests-lane.sh" "$@" >/dev/null 2>&1
+  if grep -qF -- "$needle" "$LOG"; then got=1; else got=0; fi
+  if [ "$got" = "$want" ]; then echo "  PASS  $label"; oks=$((oks + 1))
+  else echo "  FAIL  $label (wanted $( [ "$want" = 1 ] && echo present || echo absent): $needle)"
+       while IFS= read -r l; do printf '        | %s\n' "$l"; done < "$LOG"; fails=$((fails + 1)); fi
+}
+largs "a crate defining s3, azure and both test-only surface features gets all four (and no other)" 1 \
+  '[-p full] [--features] [s3,azure,test-license-injection,dev-mock-storage]' -p full
+largs "...and never a feature outside the surface list (cluster-mode)" 0 'cluster-mode' -p full
+largs "a crate defining only test-license-injection gets exactly that" 1 \
+  '[-p lic] [--features] [test-license-injection]' -p lic
+largs "a crate defining inference-engine gets exactly that (sampleci-inference builds as it ships)" 1 \
+  '[-p eng] [--features] [inference-engine]' -p eng
+largs "a crate defining mcp-server gets exactly that (sampleci-mcp builds as it ships)" 1 \
+  '[-p mcp] [--features] [mcp-server]' -p mcp
+largs "a crate defining test-harness gets exactly that (the DLM probe builds and runs, #81021)" 1 \
+  '[-p dlm] [--features] [test-harness]' -p dlm
+largs "...and test-harness never reaches a crate that does not define it (paired negative)" 0 'test-harness' -p lic
+largs "--all gives the runner s3,azure plus every member's surface features, package-qualified" 1 \
+  '[--workspace] [--features] [s3,azure,eng/inference-engine,full/test-license-injection,full/dev-mock-storage,lic/test-license-injection,mcp/mcp-server]' --all
+# The lane says out loud what it leaves out: the TCK's stack-only tests, where their crate is in scope and only there.
+tck_out="$(env STUB_RUN_RC=0 STUB_IGN_RC=0 bash "$S/scripts/check-tests-lane.sh" --all 2>&1)"
+tck_scoped="$(env STUB_RUN_RC=0 STUB_IGN_RC=0 bash "$S/scripts/check-tests-lane.sh" -p full 2>&1)"
+tck_on="$(env STUB_RUN_RC=0 STUB_IGN_RC=0 CHECK_TESTS_LANE_RUN_TCK=1 bash "$S/scripts/check-tests-lane.sh" --all 2>&1)"
+if grep -qF 'NOT RUN: the tck_NN tests of tck_conformance' <<<"$tck_out" && ! grep -qF 'NOT RUN: the tck_NN' <<<"$tck_scoped" \
+   && ! grep -qF 'NOT RUN: the tck_NN' <<<"$tck_on"; then
+  oks=$((oks + 1)); echo "  PASS  --all prints that the tck_NN tests were not run and why; a crate without them, or CHECK_TESTS_LANE_RUN_TCK=1, prints nothing"
+else
+  echo "  FAIL  the NOT RUN note for the tck_NN tests (wanted: --all prints it; -p full and CHECK_TESTS_LANE_RUN_TCK=1 do not)"
+  grep -F 'NOT RUN' <<<"$tck_out$tck_scoped$tck_on" | head -4 | sed 's/^/        | /'; fails=$((fails + 1))
+fi
+pf="$(bash "$S/scripts/check-tests-lane.sh" --print-features full 2>&1)"; pfrc=$?
+if [ "$pfrc" = 0 ] && [ "$pf" = "s3,azure,test-license-injection,dev-mock-storage" ]; then
+  oks=$((oks + 1)); echo "  PASS  --print-features prints the list the lane passes"
+else echo "  FAIL  --print-features full: rc=$pfrc out=$pf"; fails=$((fails + 1)); fi
+pf="$(bash "$S/scripts/check-tests-lane.sh" --print-features no_such_crate 2>&1)"; pfrc=$?
+if [ "$pfrc" = 2 ] && grep -qF "no crate 'no_such_crate'" <<<"$pf"; then oks=$((oks + 1)); echo "  PASS  --print-features on an unknown crate is exit 2 (could not look), never an empty list"
+else echo "  FAIL  --print-features no_such_crate: rc=$pfrc (want 2) out=$pf"; fails=$((fails + 1)); fi
+rm -rf "$S/backend/crates/full" "$S/backend/crates/lic" "$S/backend/crates/eng" "$S/backend/crates/mcp" "$S/backend/crates/dlm" "$S/backend/Cargo.toml" \
+  || nodata "remove surface crates"
+[ -z "$(g status --porcelain -- backend)" ] || nodata "surface section left files behind in backend/"
+
+# ── engine (PR-7 #9515): a change touching a crate that defines `engine` (sample_project-arrow-flight's shape) passes it to
+# the runner; a change touching only another crate never does. One stub crate at a time, auto-detected (no -p). ──────
+g reset -q --hard "$BASE" || nodata "reset to base (engine)"
+mkdir -p "$S/backend/crates/fly/src" || nodata "fly crate dir"
+printf '[package]\nname = "fly"\n\n[features]\ndefault = []\nengine = []\n' > "$S/backend/crates/fly/Cargo.toml"
+echo 'pub fn f() {}' > "$S/backend/crates/fly/src/lib.rs"
+largs "a change touching a crate that defines engine passes engine to the runner" 1 '[-p fly] [--features] [engine]'
+rm -rf "$S/backend/crates/fly" || nodata "remove fly"
+mkdir -p "$S/backend/crates/lic/src" || nodata "lic crate dir"
+printf '[package]\nname = "lic"\n\n[features]\ntest-license-injection = []\n' > "$S/backend/crates/lic/Cargo.toml"
+echo 'pub fn l() {}' > "$S/backend/crates/lic/src/lib.rs"
+largs "...a change touching only another crate is scoped to it (paired positive)" 1 '[-p lic]'
+largs "...and never passes engine" 0 'engine'
+rm -rf "$S/backend/crates/lic" || nodata "remove lic"
+[ -z "$(g status --porcelain -- backend)" ] || nodata "engine section left files behind in backend/"
+
+# ── the lane leaves the tree as found (2026-10-03) ────────────────────────────────────────────────
+g reset -q --hard "$BASE" || nodata "reset to base (tree guard)"
+mkdir -p "$S/reports" || nodata "reports dir"
+echo 'evidence v1' > "$S/reports/e.md"; g add reports/e.md && g commit -q -m "reports" || nodata "commit reports"
+TG_HEAD="$(g rev-parse HEAD)"
+tg() { # tg <label> <want 0|1> <regex expected in the lane output> <check-cmd> [VAR=val ...]
+  local label="$1" want="$2" re="$3" chk="$4" out ok; shift 4
+  out="$(env STUB_RUN_RC=0 STUB_IGN_RC=0 "$@" bash "$S/scripts/check-tests-lane.sh" -p foo 2>&1)"
+  ok=1; grep -qE "$re" <<<"$out" || ok=0; eval "$chk" || ok=0
+  if [ "$ok" = "$want" ]; then oks=$((oks + 1)); echo "  PASS  $label"
+  else echo "  FAIL  $label"; while IFS= read -r l; do printf '        | %s\n' "$l"; done < <(tail -6 <<<"$out"); fails=$((fails + 1)); fi
+}
+tg "a tracked reports/ file a test rewrote is restored and named" 1 "restored reports/e.md" \
+  '[ "$(cat "$S/reports/e.md")" = "evidence v1" ]' STUB_WRITE="reports/e.md"
+echo 'my own edit' > "$S/reports/e.md"
+tg "...but a reports/ file the developer had already modified is left alone (baseline)" 0 "restored reports/e.md" \
+  '[ "$(cat "$S/reports/e.md")" = "my own edit" ]' STUB_WRITE="reports/e.md"
+# Paired positive for the arm above: its content must be the run's write, which proves the stub wrote it.
+if [ "$(cat "$S/reports/e.md")" = "rewritten by a test run" ]; then oks=$((oks + 1)); echo "  PASS  ...and the stub really wrote it (the arm above is not vacuous)"
+else echo "  FAIL  stub did not write reports/e.md"; fails=$((fails + 1)); fi
+g checkout -q -- reports/e.md || nodata "restore reports/e.md"
+tg "a tracked file outside reports/ is named, never restored" 1 "NOTE docs/a.md changed during the run" \
+  '[ "$(cat "$S/docs/a.md")" = "rewritten by a test run" ]' STUB_WRITE="docs/a.md"
+g checkout -q -- docs/a.md || nodata "restore docs/a.md"
+[ "$(g rev-parse HEAD)" = "$TG_HEAD" ] || nodata "tree-guard arms moved HEAD"
+
+# ── uncommitted-only work (preserve) ──────────────────────────────────────────────────────────────
+g reset -q --hard "$BASE" || nodata "reset to base"
+echo 'pub fn c() {}' >> "$S/backend/crates/foo/src/lib.rs"
+state uncommitted-only
+expect "uncommitted-only change is still scoped" 0 "scoped to changed backend crate\(s\): foo" STUB_RUN_RC=4
+
+# ── a docs-only commit (preserve: nothing to run is still an honest 0) ────────────────────────────
+g reset -q --hard "$BASE" || nodata "reset to base"
+echo 'more' >> "$S/docs/a.md"; g commit -q -am "docs" || nodata "commit docs"
+state docs-only
+expect "a docs-only branch has nothing to run (exit 0)" 0 "has nothing to run" STUB_RUN_RC=4
+
+# ── readers: a changed file outside backend/ that a backend test reads (scripts/check-tests-lane-readers.tsv) ──────
+expectargs "READERS --plan: a file one binary reads selects just that binary" 0 \
+  "PLAN readers crate=bar binaries=bar_reads reason=docs/reader.json" --plan --files docs/reader.json
+expectargs "READERS --plan: a file every binary of a crate reads (*) runs that crate" 0 \
+  "PLAN crate=foo reason=docs/shared.json \(a test of this crate reads it\)" --plan --files docs/shared.json
+g reset -q --hard "$BASE" || nodata "reset to base (readers)"
+echo '{"x":1}' > "$S/docs/reader.json"; g commit -q -am "reader file" || nodata "commit reader file"
+state readers
+expect "READERS: a committed change to a read file is not 'nothing to run'" 0 "readers\(bar\): ok" STUB_RUN_RC=0
+LOG="$S/readers.log"
+logged "READERS: the reader binary runs alone (--only), integration only" 1 \
+  '[--select] [-p bar] [--features] [] [--only] [^(bar_reads)$] [--test-args] []' STUB_RUN_RC=0
+expect "READERS: runner exit 1 => lane exit 1" 1 "readers\(bar\): FAILED" STUB_RUN_RC=1
+expect "READERS: runner exit 2 (the binary is not there) => lane exit 2, never ok" 2 "readers\(bar\): COULD NOT RUN" STUB_RUN_RC=2
+printf 'one-column-only\n' > "$S/scripts/check-tests-lane-readers.tsv"
+expect "READERS: an unreadable table is could-not-look (2), never 'nothing to run'" 2 \
+  "could not read scripts/check-tests-lane-readers.tsv" STUB_RUN_RC=0
+g checkout -q -- scripts/check-tests-lane-readers.tsv || nodata "restore the reader table"
+
+# ── G040: --plan (dry run, no runner call) and the migrations rule, shared with the real scoped run ───────────────
+DBRE='crate=sample_project-api .*crate=sample_project-audit .*crate=sample_project-db .*crate=sample_project-policy .*crate=sample_storage-api .*crate=vectordrop-api '
+expectargs "G040 --plan --files backend/migrations/x.sql => the 6 DB crates" 0 "PLAN mode=scoped crates=6" \
+  --plan --files backend/migrations/x.sql
+out="$(bash "$S/scripts/check-tests-lane.sh" --plan --files backend/migrations/x.sql 2>&1 | tr '\n' ' ')"
+if grep -qE "$DBRE" <<<"$out"; then echo "  PASS  G040 the plan names each DB crate with its reason"; oks=$((oks + 1))
+else echo "  FAIL  G040 the plan does not name the 6 DB crates: $out"; fails=$((fails + 1)); fi
+LOG="$S/plan-calls.log"; : > "$LOG"
+out="$(STUB_LOG="$LOG" bash "$S/scripts/check-tests-lane.sh" --plan --files backend/crates/foo/src/lib.rs 2>&1)"; rc=$?
+if [ "$rc" = 0 ] && grep -q 'PLAN crate=foo reason=backend/crates/foo/src/lib.rs' <<<"$out" && [ ! -s "$LOG" ] \
+   && ! grep -q 'stub ' <<<"$out"; then echo "  PASS  G040 --plan on a crate file names that crate and calls no runner"; oks=$((oks + 1))
+else echo "  FAIL  G040 --plan on a crate file (rc=$rc; runner log $(wc -l < "$LOG") line(s))"; fails=$((fails + 1)); fi
+expectargs "G040 --plan on a docs-only list has nothing to run (exit 0)" 0 "PLAN mode=scoped crates=none" \
+  --plan --files docs/a.md
+expectargs "G040 --plan on backend/Cargo.lock => mode all" 0 "PLAN mode=all reason=backend/Cargo.lock" \
+  --plan --files backend/Cargo.lock
+expectargs "G040 --files without --plan => exit 2" 2 "is a --plan input" --files backend/migrations/x.sql
+g reset -q --hard "$BASE" || nodata "reset to base (migrations)"
+mkdir -p "$S/backend/migrations" && echo 'SELECT 1;' > "$S/backend/migrations/20990101000000_x.sql"
+{ g add -A && g commit -q -m "migration only"; } || nodata "commit migration"
+state migrations-only
+expect "G040 a migrations-only branch: the REAL scoped run takes the same 6 DB crates (#7440)" 0 \
+  "scoped to changed backend crate\(s\): sample_project-api sample_project-audit sample_project-db sample_project-policy sample_storage-api vectordrop-api" \
+  STUB_RUN_RC=4
+
+# ── G040: --check-feature-policy (the census; its oracle is the test files and Cargo.toml, not the tsv) ──────────
+mkdir -p "$S/backend/crates/gated/tests" || nodata "gated crate"
+printf '[package]\nname = "gated"\n\n[features]\ndefault = []\ncluster-mode = []\n' > "$S/backend/crates/gated/Cargo.toml"
+printf '#![cfg(feature = "cluster-mode")]\n#[test] fn t() {}\n' > "$S/backend/crates/gated/tests/g.rs"
+POL="$S/scripts/test-feature-policy.tsv"
+printf '# self-test\ncrate\tfeature\tdecision\treason\ngated\tcluster-mode\texclude\toperator decision\n' > "$POL"
+expectargs "G040 census: every gate has a matching row => 0" 0 "FEATURE-POLICY ok: 1 gate" --check-feature-policy
+printf 'crate\tfeature\tdecision\treason\n' > "$POL"
+expectargs "G040 census: a gated tests/*.rs with no policy row => 1 naming the file" 1 \
+  "NO ROW   gated cluster-mode: 1 gated file\(s\), e.g. backend/crates/gated/tests/g.rs" --check-feature-policy
+printf 'crate\tfeature\tdecision\treason\ngated\tcluster-mode\tenable\tclaims the lane runs it\n' > "$POL"
+expectargs "G040 census: a row that says enable for a feature the lane does not turn on => 1" 1 \
+  "WRONG    gated cluster-mode: the row says enable, the lane does exclude" --check-feature-policy
+rm -f "$POL"
+expectargs "G040 census: no policy tsv => 2 (could not look)" 2 "FEATURE-POLICY COULD NOT LOOK: cannot read" --check-feature-policy
+out="$(bash "$LANE" --check-feature-policy 2>&1)"; rc=$?
+if [ "$rc" = 0 ] && grep -q 'FEATURE-POLICY ok:' <<<"$out"; then echo "  PASS  G040 census on the real tree => 0 ($(grep 'FEATURE-POLICY ok:' <<<"$out"))"; oks=$((oks + 1))
+else echo "  FAIL  G040 census on the real tree (rc=$rc): $(tail -3 <<<"$out" | tr '\n' ' ')"; fails=$((fails + 1)); fi
+
+# ── the base branch (CHECK_TESTS_LANE_BASE; operator ruling 5 Dec 2026, found 6 Dec 2026) ─────────────────────────
+# A change that targets a branch other than main must be measured from THAT branch. Measured from main it carries
+# the whole branch's difference from main, the workspace manifest included, and the lane widens to --all: 77 of 90
+# such train rows in one day ran the whole backend. Own scratch repo: main, an integration branch that changed the
+# workspace manifest and crate bar, and a pull-request head on top of it.
+S2="$(mktemp -d -p "${TMPDIR:-/tmp}")" || nodata "mktemp (base arms)"
+trap 'rm -rf "$S" "$S2"' EXIT
+g2() { git -C "$S2" -c core.hooksPath=/dev/null -c user.name=ctl-selftest \
+         -c user.email=ctl-selftest@invalid -c commit.gpgsign=false "$@"; }
+mkdir -p "$S2/scripts" "$S2/backend/crates/foo/src" "$S2/backend/crates/bar/src" "$S2/docs" || nodata "base arms: dirs"
+cp "$LANE" "$S2/scripts/check-tests-lane.sh" || nodata "base arms: copy lane"
+cp "$S/scripts/test-lane.sh" "$S/scripts/ci-isolated-test-runner.sh" "$S/scripts/check-tests-lane-readers.py" "$S2/scripts/" || nodata "base arms: stubs"
+printf '# reviewed list (self-test)\n' > "$S2/scripts/lane-ignored-tests.tsv"
+printf '# self-test table\n' > "$S2/scripts/check-tests-lane-readers.tsv"
+printf '[workspace]\nmembers = [\n    "crates/bar",\n    "crates/foo",\n]\n' > "$S2/backend/Cargo.toml"
+for c in foo bar; do printf '[package]\nname = "%s"\n' "$c" > "$S2/backend/crates/$c/Cargo.toml"; echo 'pub fn a() {}' > "$S2/backend/crates/$c/src/lib.rs"; done
+echo doc > "$S2/docs/a.md"
+if ! { g2 init -q -b main && g2 add -A && g2 commit -q -m main0; }; then nodata "base arms: main commit"; fi
+M0="$(g2 rev-parse HEAD)"; g2 update-ref refs/remotes/origin/main "$M0" || nodata "base arms: origin/main"
+g2 checkout -q -b work || nodata "base arms: work branch"
+echo 'pub fn early() {}' >> "$S2/backend/crates/bar/src/lib.rs"; g2 commit -q -am "integration: bar" || nodata "base arms: I0"
+I0="$(g2 rev-parse HEAD)"
+printf '\n# a dependency the integration branch added\n' >> "$S2/backend/Cargo.toml"; g2 commit -q -am "integration: manifest" || nodata "base arms: I1"
+I1="$(g2 rev-parse HEAD)"; g2 update-ref refs/remotes/origin/integration/x "$I1" || nodata "base arms: origin/integration/x"
+echo 'chat-only change' >> "$S2/docs/a.md"; g2 commit -q -am "pr: docs only" || nodata "base arms: P1"
+P1="$(g2 rev-parse HEAD)"
+bx() { # bx <label> <want-rc> <regex> <base value or - for unset> [lane args...]
+  local label="$1" want="$2" re="$3" b="$4" out rc; shift 4
+  if [ "$b" = - ]; then out="$(env -u CHECK_TESTS_LANE_BASE STUB_RUN_RC=4 bash "$S2/scripts/check-tests-lane.sh" "$@" 2>&1)"; rc=$?
+  else out="$(env CHECK_TESTS_LANE_BASE="$b" STUB_RUN_RC=4 bash "$S2/scripts/check-tests-lane.sh" "$@" 2>&1)"; rc=$?; fi
+  if [ "$rc" = "$want" ] && grep -qE "$re" <<<"$out"; then echo "  PASS  $label"; oks=$((oks + 1))
+  else echo "  FAIL  $label (rc=$rc want=$want; want /$re/)"; while IFS= read -r l; do printf '        | %s\n' "$l"; done < <(tail -6 <<<"$out"); fails=$((fails + 1)); fi
+}
+bx "BASE unset, a docs-only change on an integration branch: measured from main it is the WHOLE backend (the defect, kept as the default)" \
+  0 "PLAN mode=all reason=backend/Cargo.toml" - --plan
+bx "BASE=integration/x, the same head: nothing of the backend changed => nothing to run (the plan says so)" \
+  0 "the lib/integration lane has nothing to run" integration/x --plan
+bx "BASE=integration/x, a real run of that head: nothing to run, exit 0" \
+  0 "nothing to run" integration/x
+echo 'pub fn mine() {}' >> "$S2/backend/crates/foo/src/lib.rs"; g2 commit -q -am "pr: foo" || nodata "base arms: P2"
+P2="$(g2 rev-parse HEAD)"
+bx "BASE=integration/x, the change touches crate foo: exactly foo is planned (not bar, which the branch changed earlier)" \
+  0 "PLAN mode=scoped crates=1" integration/x --plan
+out="$(env CHECK_TESTS_LANE_BASE=integration/x bash "$S2/scripts/check-tests-lane.sh" --plan 2>&1)"
+if grep -q 'PLAN crate=foo ' <<<"$out" && ! grep -q 'PLAN crate=bar ' <<<"$out"; then echo "  PASS  BASE=integration/x names foo and not bar"; oks=$((oks + 1))
+else echo "  FAIL  BASE=integration/x plan: $(tr '\n' ' ' <<<"$out" | cut -c1-300)"; fails=$((fails + 1)); fi
+bx "BASE unset, that head: still the whole backend from main" 0 "PLAN mode=all reason=backend/Cargo.toml" - --plan
+bx "the diff base line names the branch and its sha" 0 \
+  "diff base $(g2 rev-parse --short "$I1") \(merge-base of HEAD and origin/integration/x; origin/integration/x=$(g2 rev-parse --short=10 "$I1")" integration/x --plan
+bx "the receipt line carries branch, ref sha, merge-base, head and where the base came from" 0 \
+  "^CHECK-TESTS-LANE-BASE branch=integration/x ref=origin/integration/x ref_sha=$I1 merge_base=$I1 head=$P2 source=CHECK_TESTS_LANE_BASE$" integration/x --plan
+bx "BASE unset: the old diff-base line is unchanged, and the receipt line says main by default" 0 \
+  "diff base $(g2 rev-parse --short "$M0") \(merge-base of HEAD and origin/main; origin/main=$(g2 rev-parse --short=10 "$M0")" - --plan
+bx "BASE unset: receipt line source=default" 0 "^CHECK-TESTS-LANE-BASE branch=main ref=origin/main ref_sha=$M0 merge_base=$M0 head=$P2 source=default$" - --plan
+bx "BASE=main set explicitly is main" 0 "PLAN mode=all reason=backend/Cargo.toml" main --plan
+g2 update-ref refs/remotes/origin/PR/stack "$P1" || nodata "base arms: origin/PR/stack"
+bx "BASE=PR/stack (a stacked pull request): measured from that branch => foo only" 0 "PLAN mode=scoped crates=1" PR/stack --plan
+# a base ref left behind the branch widens (over-run), never narrows
+g2 update-ref refs/remotes/origin/integration/x "$I0" || nodata "base arms: stale base"
+bx "a STALE base ref (before the branch's manifest change) widens to the whole backend: over-run, never under-run" \
+  0 "PLAN mode=all reason=backend/Cargo.toml" integration/x --plan
+g2 update-ref refs/remotes/origin/integration/x "$I1" || nodata "base arms: restore base"
+# refusals: each is could-not-look (exit 2), never "nothing to run"
+for bad in HEAD "$I1" feature/x integration/ PR/ 'integration/x..main' 'integration/x main' '../main' '-main' origin/main 'integration//x' refs/remotes/origin/main; do
+  bx "BASE='$bad' is refused (could not look)" 2 "is not main, integration/<name> or PR/<name>" "$bad" --plan
+done
+bx "BASE=integration/nope (no such remote ref) is could-not-look" 2 "the base ref origin/integration/nope does not resolve" integration/nope --plan
+g2 branch -q integration/local-only "$I1" || nodata "base arms: local branch"
+bx "a LOCAL branch of that name is not a base: only origin/<name> counts" 2 "the base ref origin/integration/local-only does not resolve" integration/local-only --plan
+g2 update-ref refs/remotes/origin/integration/x "$P2" || nodata "base arms: base at HEAD"
+bx "a base ref that already CONTAINS HEAD is refused (it would empty the committed scope)" 2 \
+  "the base ref origin/integration/x already contains HEAD" integration/x --plan
+bx "the same refusal on a real run: exit 2, never 'nothing to run'" 2 "already contains HEAD" integration/x
+g2 update-ref refs/remotes/origin/integration/x "$I1" || nodata "base arms: restore base 2"
+g2 update-ref refs/remotes/origin/main "$P2" || nodata "base arms: main at HEAD"
+bx "BASE=main set, and origin/main contains HEAD: refused too" 2 "the base ref origin/main already contains HEAD" main --plan
+bx "BASE unset with origin/main at HEAD: as before this change (no committed scope; not this variable's business)" \
+  0 "nothing to run" - --plan
+g2 update-ref refs/remotes/origin/main "$M0" || nodata "base arms: restore main"
+
+# ── no origin/main: could not look ────────────────────────────────────────────────────────────────
+g update-ref -d refs/remotes/origin/main || nodata "delete origin/main"
+expect "no origin/main => exit 2 (could not look), never 'nothing to run'" 2 \
+  "could not compute the merge-base of HEAD and origin/main" STUB_RUN_RC=4
+
+if [ "$fails" -eq 0 ] && [ "$oks" -gt 0 ]; then echo "SELF-TEST PASS ($oks arms)"; exit 0; fi
+echo "SELF-TEST FAIL ($fails arm(s))"; exit 1
