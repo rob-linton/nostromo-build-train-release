@@ -146,6 +146,9 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
       while (match(u, /cargo clippy/)) { pre=substr(u, 1, RSTART-1); rest=substr(u, RSTART); u=substr(u, RSTART+12); n++; s=index(rest, ";"); x=(s ? substr(rest, 1, s-1) : rest); aft=(s ? substr(rest, s+1) : ""); w=1
         if (pre !~ /(; |&& |then |do )$/) w=0; gsub(/ [0-9]*>&[0-9]+/, "", x); gsub(/ [0-9]*>>? *[^ ;|&<>]+/, "", x); sub(/ && echo [A-Za-z0-9_.:=-]+( [A-Za-z0-9_.:=-]+)* *$/, "", x); if (x ~ /[|&<>`]/ || aft !~ /^ *r=\$\?/) w=0; c=x }
       k=acc; sub(/cd backend;/, "", k); if (n) print "@@CL " F " " lb " " n " " ((k ~ /(^|[^A-Za-z0-9_.\/-])(cd|pushd)([ \t";]|$)/) ? 1 : 0) " " w " " c } }' "$f"   # XO 5 Dec clippy rule: each step's cargo clippy call(s) from the row's own launch header; w=1 only when the call sits at a command position and its rc is the step's (redirections only, then "; r=$?"); cd=1 when any cd/pushd other than the launcher's first "cd backend;" precedes it
+  awk -v F="$f" 'function an(l) { gsub(/\r/, "", l); if (l ~ /^SYNC-MIGRATION-ORDER SCRIPT blob=[0-9a-f]+$/) { b=l; sub(/^SYNC-MIGRATION-ORDER SCRIPT blob=/, "", b) } else if (l ~ /^SYNC-MIGRATION-ORDER VERDICT=/) v=l; else if (l ~ /^DATA-CHANGING: /) dcl=l }
+    /^== rc=[0-9]+ / { if (raw != "") { r=raw; while ((getline x < r) > 0) an(x); close(r) } if (v != "") { if (dcl != "") print "@@SMOD " F " " $3 " " dcl; print "@@SMO " F " " $2 " " $3 " blob=" (b == "" ? "-" : b) " " v }; v=""; b=""; dcl=""; raw=""; next }
+    { if (match($0, /RAW=[^ ]+/)) raw=substr($0, RSTART+4, RLENGTH-4); an($0) }' "$f"   # XO 6 Dec SMO layer: L3's sync migration-order verdict + script blob, per step
 done; done; exit 0'''
 
 COLLECT_FAIL = []   # review HIGH: a host whose job logs could not be read (rc != 0 / timeout) makes EVERY head refuse
@@ -597,6 +600,10 @@ def collect(h8s):
                     rcd = logs[p[1]].get('rcc', {}).get('T:' + gate_row_label(ev['script']))   # XO 6 Dec rcc per-gate credit (@@RC precedes @@G)
                     if rcd is not None: ev['rcc'] = rcd   # only a step with rcc lines carries it (other gates' evidence is unchanged)
                     logs[p[1]].setdefault('gateev', {})[ev['script']] = ev
+            elif p[0] == '@@SMO' and p[1] in logs and len(p) >= 6 and re.fullmatch(r'rc=\d+', p[2]) and p[4].startswith('blob='):   # XO 6 Dec SMO layer
+                logs[p[1]].setdefault('smo', []).append((p[3], int(p[2][3:]), p[4][5:], ' '.join(p[5:])))
+            elif p[0] == '@@SMOD' and p[1] in logs and len(p) >= 4:   # observer 10:28 variant: the step's DATA-CHANGING line
+                logs[p[1]].setdefault('smod', {})[p[2]] = ' '.join(p[3:])
             elif p[0] == '@@RC' and p[1] in logs and len(p) >= 8:   # XO 6 Dec: "@@RC <log> <label> shipped=<n> shipped_before_ok=<n> ok=<n> n=<N> sn=<shipped entries>"
                 try: logs[p[1]].setdefault('rcc', {})[p[2]] = {k: int(float(v)) for k, v in (x.split('=', 1) for x in p[3:8])}
                 except ValueError: pass
@@ -986,8 +993,8 @@ def xo_go_apply(p, H, why, path=None):
         if len(f) < 3 or f[0] != str(p) or not re.fullmatch(r'[0-9a-f]{40}', f[1]) or f[1] != H: continue
         pre = f[2].strip()
         if len(pre) < 6: continue
-        hit = [w for w in keep if w.startswith(pre)]
-        keep = [w for w in keep if not w.startswith(pre)]
+        hit = [w for w in keep if w.startswith(pre) and not w.startswith('SMO:')]   # observer 10:28: SMO reasons only via smo_gate's exact one-off
+        keep = [w for w in keep if not (w.startswith(pre) and not w.startswith('SMO:'))]
         notes += [f'XO-GO one-off: dropped "{w}" for #{p} at {H[:8]} ({ruling.strip() or "no ruling text"})' for w in hit]
     return keep, notes
 
@@ -1921,7 +1928,110 @@ def sync_union(G_, base_ref, H, p, sh_fn=None, udir=None, us_script=None):
     st = st.strip().splitlines()[-1].strip() if urc == 0 and st.strip() else ''
     return None if st.startswith('PASS') else f'U: sync: no green union for #{p} on merged tree {t[:8]} ({st.split()[0] if st else "could not look"})'
 
-def sync_gate(p, m, H, frc, sh_fn=None, G_=None, udir=None, us_script=None):
+# XO + observer 6 Dec (SMO layer, design accepted 23:1xZ; L3 #85855 scripts/check-sync-migration-order.sh): a sync that ADDS a
+# versioned backend/migrations file (merge-base..head, no rename detection) SIGNs only with a green sync migration-order row at
+# this head: a step labelled T:sync-mo*, rc 0, whose last verdict line is the exact PASS line with head = this head, head_mig =
+# this head's backend/migrations tree, start_mig = the integration tip's (refs/l9s/base-<p>, fetched at sign time) and
+# diff_lines=0, run by the script whose blob is main's (or L3's #85855 head's while main lacks the script). Any red/NO-DATA step at
+# the same inputs refuses even beside a green. data_changing > 0 refuses outright (XO Q1). A git error refuses, named.
+SMO_SCRIPT = 'scripts/check-sync-migration-order.sh'; SMO_SCRIPT_PR = 15855
+SMO_RE = re.compile(r'SYNC-MIGRATION-ORDER VERDICT=PASS tip=([0-9a-f]{8}) head=([0-9a-f]{8}) start_mig=([0-9a-f]{12}) head_mig=([0-9a-f]{12}) '
+                    r'added=(\d+) out_of_order=(\d+) data_changing=(\d+) diff_lines=0')
+_SMO_PR = {}   # per-run cache: the #85855 head fetch
+SMO_DC_READ_DIR = '/var/tmp/lane-nine/smo-dc-read'   # observer 10:28 variant: the owners' readings, one file per head
+
+def smo_want(G_, sh_fn):
+    """(blob, source) of the script the row must have run, or (None, why)."""
+    rc, o = sh_fn(['git', '-C', G_, 'ls-tree', 'refs/l9s/main', '--', SMO_SCRIPT])
+    if rc != 0: return (None, f'cannot list {SMO_SCRIPT} at main (ls-tree rc={rc})')
+    f_ = o.split()
+    if len(f_) >= 3 and re.fullmatch(r'[0-9a-f]{40}', f_[2]): return (f_[2], 'main')
+    if o.strip(): return (None, f'unreadable ls-tree line for {SMO_SCRIPT} at main')
+    ck = G_ if sh_fn is sh else None
+    if ck is None or ck not in _SMO_PR:
+        r_ = sh_fn(['git', '-C', G_, 'fetch', '-q', 'origin', f'+pull/{SMO_SCRIPT_PR}/head:refs/l9s/smo-pr'])[0]
+        if ck is None: frc_ = r_
+        else: _SMO_PR[ck] = r_
+    if ck is not None: frc_ = _SMO_PR[ck]
+    if frc_ != 0: return (None, f'cannot fetch #{SMO_SCRIPT_PR} (rc={frc_}) while main lacks {SMO_SCRIPT}')
+    rc, o = sh_fn(['git', '-C', G_, 'ls-tree', 'refs/l9s/smo-pr', '--', SMO_SCRIPT]); f_ = o.split()
+    if rc == 0 and len(f_) >= 3 and re.fullmatch(r'[0-9a-f]{40}', f_[2]): return (f_[2], f'#{SMO_SCRIPT_PR} head')
+    return (None, f'{SMO_SCRIPT} not readable at #{SMO_SCRIPT_PR} head (rc={rc})')
+
+def smo_gate(G_, p, H, logs, sh_fn=None):
+    """(reasons, notes) for a SYNC (sync_gate calls it only then)."""
+    sh_fn = sh_fn or sh; base = f'refs/l9s/base-{p}'; h8 = H[:8]
+    rc, mb = sh_fn(['git', '-C', G_, 'merge-base', base, H]); mb = mb.strip()
+    if rc != 0 or not re.fullmatch(r'[0-9a-f]{40}', mb): return ([f'SMO: sync migration-order check could not look (merge-base rc={rc}): refuse'], [])
+    rc, ad = sh_fn(['git', '-C', G_, '-c', 'diff.ignoreSubmodules=none', 'diff', '--no-renames', '--diff-filter=A', '--name-only', mb, H, '--', 'backend/migrations'])
+    if rc != 0: return ([f'SMO: sync migration-order check could not look (diff rc={rc}): refuse'], [])
+    added = [l for l in ad.split() if re.match(r'backend/migrations/[0-9]{8,}_', l)]
+    if not added: return ([], [])
+    tr = {}
+    for k, ref in (('start', f'{base}:backend/migrations'), ('head', f'{H}:backend/migrations')):
+        rc, o = sh_fn(['git', '-C', G_, 'rev-parse', '--verify', '-q', ref]); o = o.strip()
+        if rc != 0 or not re.fullmatch(r'[0-9a-f]{40}', o): return ([f'SMO: sync migration-order check could not look (rev-parse {ref} rc={rc}): refuse'], [])
+        tr[k] = o[:12]
+    want, src = smo_want(G_, sh_fn)
+    if not want: return ([f'SMO: sync migration-order check could not look ({src}): refuse'], [])
+    n = len(added); good = []; reds = []; other = []
+    for f in sorted(logs):
+        for lab, rc_, blob, line in logs[f].get('smo', []):
+            if not lab.startswith('T:sync-mo'): continue
+            kv = dict(re.findall(r'([a-z_]+)=(\S+)', line)); vd = (re.match(r'SYNC-MIGRATION-ORDER VERDICT=(\S+)', line) or [None, '?'])[1]
+            pm = SMO_RE.fullmatch(line)
+            if kv.get('head') != h8: continue
+            if pm and rc_ == 0:
+                if pm.group(3) == tr['start'] and pm.group(4) == tr['head']:
+                    if blob == want: good.append((f, pm))
+                    else: other.append(f'{f} ran script blob {blob[:12]}, not {src}\'s {want[:12]}')
+                else: other.append(f'{f} is stale (start_mig={pm.group(3)} head_mig={pm.group(4)})')
+                continue
+            # a red / NO-DATA / malformed line at this head: stale only when it NAMES other trees; otherwise it counts (fail closed)
+            if (kv.get('start_mig') not in (None, tr['start'])) or (kv.get('head_mig') not in (None, tr['head'])):
+                other.append(f'{f} {lab} {vd} rc={rc_} on other trees'); continue
+            reds.append(f'{f} {lab} VERDICT={vd} rc={rc_}')
+    if reds: return ([f'SMO: sync adds {n} migration(s): a red/NO-DATA sync migration-order step at the same inputs: {"; ".join(reds)[:300]}: refuse'], [])
+    if not good:
+        return ([f'SMO: sync adds {n} migration(s): no green sync migration-order row for head {h8} on start_mig {tr["start"]} head_mig {tr["head"]}'
+                 + (f' ({"; ".join(other)[:240]})' if other else '')], [])
+    f, pm = good[-1]
+    dc = int(pm.group(7))
+    if dc > 0:
+        # observer 10:28 AEDT (variant): data_changing > 0 is accepted ONLY as a head-bound one-off: this green row (diff_lines=0),
+        # the migrations it names, the owner's two-line reading of each (SMO_DC_READ_DIR/<head40>: "READ <file> <lane>: <text>",
+        # >= 2 lines per file), and the XO's word in xo-go-oneoff.txt on the exact reason below (it carries head via the line,
+        # start_mig, head_mig and the files). Anything less refuses.
+        lab = next((l_ for l_, rc_, b_, ln in logs[f].get('smo', []) if ln == pm.group(0)), None)
+        dl = logs[f].get('smod', {}).get(lab, '') if lab else ''
+        ents = [e.strip() for e in dl[len('DATA-CHANGING: '):].split(';')] if dl.startswith('DATA-CHANGING: ') else []
+        files = [re.match(r'([0-9]{8,}_[A-Za-z0-9_.-]+\.sql) \([A-Z,]+\)$', e) for e in ents]
+        if not ents or not all(files) or len(files) != dc:
+            return ([f'SMO: DATA-CHANGING could not look: {f} says data_changing={dc} but its DATA-CHANGING line names {len(ents)} parseable file(s): refuse'], [])
+        names = [m_.group(1) for m_ in files]
+        rp = os.path.join(SMO_DC_READ_DIR, H); rd = {}
+        try:
+            for l_ in open(rp).read().splitlines():
+                mm_ = re.match(r'READ (\S+) (\S+): (\S.*)$', l_.strip())
+                if mm_: rd.setdefault(mm_.group(1), []).append(f'{mm_.group(2)}: {mm_.group(3)}')
+        except OSError: rd = {}
+        short = [n_ for n_ in names if len(rd.get(n_, [])) < 2]
+        if short:
+            return ([f"SMO: DATA-CHANGING {dc} file(s) need the owner's two-line read: {','.join(short)} (smo-dc-read/{H[:12]}; {f})"], [])
+        rnotes = [f'SMO: owner read {n_}: {x}' for n_ in names for x in rd[n_]]
+        rsn = f'SMO: DATA-CHANGING-READ start_mig={pm.group(3)} head_mig={pm.group(4)} files={",".join(names)}: needs the XO\'s head-bound word (xo-go-oneoff)'
+        ok_ = None
+        try:
+            for l_ in open(XO_GO_FILE).read().splitlines():
+                body, _, ruling = l_.partition('#'); f_ = body.split(None, 2)
+                if len(f_) == 3 and f_[0] == str(p) and f_[1] == H and f_[2].strip() == rsn: ok_ = ruling.strip() or 'no ruling text'
+        except OSError: ok_ = None
+        pn = [f'SMO: PASS {f} start_mig={pm.group(3)} head_mig={pm.group(4)} added={pm.group(5)} out_of_order={pm.group(6)} data_changing={dc} script={want[:12]} ({src})'] + rnotes
+        if ok_ is None: return ([rsn], pn)
+        return ([], pn + [f'XO-GO one-off (SMO data-changing, exact head/start_mig/head_mig/files): {ok_}'])
+    return ([], [f'SMO: PASS {f} start_mig={pm.group(3)} head_mig={pm.group(4)} added={pm.group(5)} out_of_order={pm.group(6)} script={want[:12]} ({src})'])
+
+def sync_gate(p, m, H, frc, sh_fn=None, G_=None, udir=None, us_script=None, logs=None):
     """(info|None, reasons to add, notes to add) for one PR. Only an integration PR that is titled as a sync or whose head
     has two parents is looked at; anything else returns (None, [], []) without a git call."""
     sh_fn = sh_fn or sh; G_ = G_ or G
@@ -1958,7 +2068,8 @@ def sync_gate(p, m, H, frc, sh_fn=None, G_=None, udir=None, us_script=None):
         # merged tree (never TREE-EQ), and the chain / runner launch that union like any queued change's.
         un = (f"SYNC-UNION: signed without U (observer 08:53, option 2); the merge waits on the union for its merged tree: "
               + (uw[2:].strip() if uw else 'PASS already recorded'))
-        return (ss[1], [], [note, un])
+        sr_, sn_ = smo_gate(G_, p, H, logs or {}, sh_fn)   # XO 6 Dec SMO layer
+        return (ss[1], sr_, [note, un] + sn_)
     if title.startswith('sync:'):
         return (None, [f'S: titled as a sync but not one by git ({ss[1]}): refuse'], [])
     if ss[0] == 'ERR':   # observer 09:16 (m1 condition): a candidate whose sync check errored refuses, named
@@ -2023,7 +2134,7 @@ def main():
         if grc != 0 or not gr.startswith('GATED '):
             why.append(f'G: cannot compute the gated rows (fetch rc={frc} merge-base rc={mrc} gated-rows rc={grc}): refuse')
         need = [l.strip() for l in gr.splitlines()[1:] if l.startswith(' ') and l.strip()]  # SKIP-NOT-MEMBER lines are not needed rows
-        si_, wa_, ia_ = sync_gate(p, m, H, frc); why += wa_; ignored += ia_
+        si_, wa_, ia_ = sync_gate(p, m, H, frc, logs=logs); why += wa_; ignored += ia_
         if si_: SYNC_INFO[p] = si_
         btouch = None   # XO 3 Dec: independent backend-scope read for the NOTHING-TO-RUN rule (None = could not read = refuse)
         if frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb):

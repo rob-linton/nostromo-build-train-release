@@ -11,7 +11,12 @@ reset(){ host 'set -e; for r in l9-race.git l9-deny.git; do [ -d ~/$r ] || git i
   git -C ~/$r update-ref refs/remotes/origin/integration/ExampleOrg-agents $(git -C ~/sample_project rev-parse refs/remotes/origin/integration/ExampleOrg-agents~50); done
   printf "#!/bin/sh\necho fixture: this repo refuses every push >&2\nexit 1\n" > ~/l9-deny.git/hooks/pre-receive; chmod +x ~/l9-deny.git/hooks/pre-receive
   [ -d ~/l9-slow.git ] || git init -q --bare ~/l9-slow.git; echo /home/builduser/sample_project/.git/objects > ~/l9-slow.git/objects/info/alternates
-  printf "#!/bin/sh\nsleep 30\nexit 0\n" > ~/l9-slow.git/hooks/pre-receive; chmod +x ~/l9-slow.git/hooks/pre-receive'; }
+  printf "#!/bin/sh\nsleep 30\nexit 0\n" > ~/l9-slow.git/hooks/pre-receive; chmod +x ~/l9-slow.git/hooks/pre-receive
+  i=0; while pgrep -u "$(id -u)" -f "receive-pack.*l9-slow" >/dev/null && [ $i -lt 45 ]; do sleep 1; i=$((i+1)); done
+  git -C ~/l9-slow.git for-each-ref --format="%(refname)" | while read -r r; do git -C ~/l9-slow.git update-ref -d "$r"; done'; }
+# L9 6 Dec (XO GO): arm D was a false red. A push the client cut at 3 s still finished on the server after the hook's 30 s, so
+# l9-slow.git kept the pushed refs; the next run with unmoved refs pushed nothing, the hook never ran, and D saw PUSHED. reset()
+# now waits out any receive-pack still running into l9-slow.git, then deletes every ref there, so D always has something to push.
 run4(){ local tag=$1; shift; for i in 1 2 3 4; do s=$(git -C $R rev-parse origin/main~$i)
   env "$@" PUSHREFS_REPO=l9-race.git PUSHREFS_BASE=main PUSHREFS_NOTRUN_DIR=$T/nr-$tag bash $PR worker_a $s race$i > $T/$tag.$i 2>&1 & done; wait; }
 reset; run4 A
