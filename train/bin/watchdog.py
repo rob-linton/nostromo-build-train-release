@@ -100,6 +100,7 @@ HOLD_NAMES = ("HOLD-ALL", "HOLD-MAIN", "HOLD-INTEGRATION")
 AMRUN_STOPPED = os.path.join(T.STAGE89, "AMRUN-STOPPED")
 LOOP2_OUT = os.path.join(LANE_SIX, "automerge-loop2.out")
 MERGE_LOG = os.path.join(T.RR, "automerge.log")
+PRUNE_MARKER = "/var/tmp/lane-nine/union/.prune-loop.last"
 SILENT_LOGS = {   # loop -> (log, threshold): three periods of the loop, rounded up
     "signer": (os.path.join(T.STAGE89, "autosign-timer.log"), SILENT_SIGNER_S),
     "union-prune": (os.path.join(T.UNION, "prune-loop.log"), SILENT_PRUNE_S),
@@ -871,6 +872,10 @@ def gather(c, now=None, inject=None):
     f["loop2_exit"] = int(m.group(1)) if m else None
     f["loop2_tail"] = one_line(last[0], 200) if last else ""
     f["logs"] = {loop: mtime(path) for loop, (path, _) in SILENT_LOGS.items()}
+    # the union prune loop writes its log only when a branch tip or a merge queue changed since its last pass (its marker
+    # file holds what it last saw), or a chain row is stuck: with nothing changed, a quiet log is the loop doing its job
+    f["prune_marker_m"] = mtime(PRUNE_MARKER)
+    f["queue_m"] = max([m for m in (mtime(Q_MAIN), mtime(Q_INT)) if m is not None], default=None)
     f["merges"] = [merge_line(l) for l in tail_lines(MERGE_LOG, 2 << 20) if " AUTOMERGED #" in l][-5:]
     procs = inject["procs"] if "procs" in inject else scan_procs()
     units = inject["units"] if "units" in inject else unit_states()
@@ -989,7 +994,12 @@ def rule_loop_silent(f):
     out = []
     any_queue = any(f["queues"].values())
     main_held = "HOLD-ALL" in f["holds"] or "HOLD-MAIN" in f["holds"]   # a held loop writes nothing to its log by design
-    wanted = {"signer": True, "union-prune": any_queue, "merge-main": bool(f["queues"]["main"]) and not main_held}
+    # union-prune: silent only counts when a queue changed AFTER the loop's last pass and it has had its three rounds to
+    # react (7 Dec 06:46 AEDT: a false warn while main was frozen for the release run: tips and queues had not moved, the
+    # loop's marker equalled the tips, and its log was quiet by design). No marker or no queue time: the old rule.
+    pm, qm = f.get("prune_marker_m"), f.get("queue_m")
+    prune_idle = pm is not None and qm is not None and qm <= pm
+    wanted = {"signer": True, "union-prune": any_queue and not prune_idle, "merge-main": bool(f["queues"]["main"]) and not main_held}
     for loop, (path, limit) in SILENT_LOGS.items():
         m, L = f["logs"].get(loop), f["loops"].get(loop)
         if not L or not L["up"] or not wanted[loop] or m is None or f["now"] - m <= limit:

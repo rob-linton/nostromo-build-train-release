@@ -245,6 +245,22 @@ def c_prune_and_merge_logs_only_count_with_a_queue():
     eq(ids(W.rule_loop_silent(f)), ["LOOP-SILENT union-prune"], "a held merge loop writes nothing by design")
 
 
+@case
+def c_prune_log_quiet_by_design_when_nothing_changed_since_its_last_pass():
+    # 7 Dec 06:46 AEDT: main frozen for the release run; tips and queues unmoved; the loop's log quiet for 32 min: a false warn
+    f = healthy()
+    f["logs"]["union-prune"] = NOW - 1900
+    f["queues"]["integration"] = [qline(1, "integration/ExampleOrg-agents")]
+    f["prune_marker_m"], f["queue_m"] = NOW - 1900, NOW - 2400          # the queue last changed BEFORE the loop's last pass
+    eq(ids(W.rule_loop_silent(f)), [], "nothing changed since the loop's last pass: quiet by design")
+    f["queue_m"] = NOW - 1200                                            # the queue changed AFTER its last pass, 20 min ago
+    eq(ids(W.rule_loop_silent(f)), ["LOOP-SILENT union-prune"], "a queue change the loop has not reacted to")
+    f["prune_marker_m"] = None
+    eq(ids(W.rule_loop_silent(f)), ["LOOP-SILENT union-prune"], "no marker to read: the old rule")
+    f["prune_marker_m"], f["queue_m"] = NOW - 1900, None
+    eq(ids(W.rule_loop_silent(f)), ["LOOP-SILENT union-prune"], "no queue time to read: the old rule")
+
+
 # ------------------------------------------------------------ rules d, e, f: files and queues
 
 @case
