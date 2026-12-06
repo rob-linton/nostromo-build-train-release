@@ -1905,6 +1905,11 @@ def sync_tree_check(G_, H, pm, pi, files, sh_fn=None):
     if None in (th, tm, ti): return list(files)
     return [f for f in files if th.get(f) != tm.get(f) and th.get(f) != ti.get(f)]
 
+def receipt_notes(ignored):
+    """The note lines a receipt (gated-ok/<head>) carries, one per note, exactly as main() writes them. automerge-l9.sh reads
+    the SYNC note from them (observer 09:32: test-syncunion.sh runs the runner's own grep on this output, never a copy)."""
+    return ''.join(f'   {x}\n' for x in ignored)
+
 def sync_union(G_, base_ref, H, p, sh_fn=None, udir=None, us_script=None):
     """None when the merged tree has a PASS union record; else the refusal reason."""
     sh_fn = sh_fn or sh; udir = udir or UNION_DIR
@@ -1947,7 +1952,13 @@ def sync_gate(p, m, H, frc, sh_fn=None, G_=None, udir=None, us_script=None):
                 + f": {ss[1]['main_side']} "
                 f"file(s) from main credited by main's own evidence; {len(ss[1]['resolved'])} hand-resolved file(s) graded: "
                 f"{' '.join(ss[1]['resolved'])[:300]}")
-        return (ss[1], [uw] if uw else [], [note])
+        # observer 08:53 ruling (option 2, the union deadlock): a sync SIGNs without U. union-prune.sh keeps unions only for
+        # queued (signed) changes, so a U reason here could never clear. Its merge waits on the union for its merged tree
+        # instead: automerge-l9.sh takes the union path for a receipt with a SYNC note even when the head tree equals the
+        # merged tree (never TREE-EQ), and the chain / runner launch that union like any queued change's.
+        un = (f"SYNC-UNION: signed without U (observer 08:53, option 2); the merge waits on the union for its merged tree: "
+              + (uw[2:].strip() if uw else 'PASS already recorded'))
+        return (ss[1], [], [note, un])
     if title.startswith('sync:'):
         return (None, [f'S: titled as a sync but not one by git ({ss[1]}): refuse'], [])
     if ss[0] == 'ERR':   # observer 09:16 (m1 condition): a candidate whose sync check errored refuses, named
@@ -2134,7 +2145,7 @@ def main():
                 with open(rcpt, 'w') as fh:
                     fh.write(f"#{p} {H} {m['baseRefName']} AUTOSIGN-L9: rows newest-step GREEN ({' '.join(x[:-4] for x in green)[:400]}); "
                              f"gated {len(need)}/{len(need)}; arm {res[p]['arm']} clean (standing host-blind excluded); CI GREEN. "
-                             f"{time.strftime('%H:%M:%SZ', time.gmtime())}\n" + ''.join(f'   {x}\n' for x in ignored)
+                             f"{time.strftime('%H:%M:%SZ', time.gmtime())}\n" + receipt_notes(ignored)
                              + (open(RR + '/receipt-notes/' + H).read() if os.path.exists(RR + '/receipt-notes/' + H) else ''))   # XO one-off notes (e.g. a retired log)
             res[p]['signed'] = rcpt
         stopped = any(f' {p} {H} ' in l for f in ('automerge-stopped.txt', 'automerge-stopped-int.txt') if os.path.exists(RR + '/' + f) for l in open(RR + '/' + f))

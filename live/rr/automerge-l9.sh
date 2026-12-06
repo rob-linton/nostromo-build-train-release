@@ -85,7 +85,14 @@ if [ "$T" != main ]; then
     *) python3 ${AM_QEDIT:-/var/tmp/lane-nine/qedit.py} ${AM_QUEUE:-$RR/automerge-queue-int.txt} drop "$P" "$H" >/dev/null 2>&1
        say "REFUSE #$P $mo -> dropped from the queue (send back to its owner)"; exit 1;; esac
 fi
-if [ "$HT" != "$CT" ]; then
+# observer 08:53 ruling (option 2, the sync union deadlock): a sync signs without U, so its merge must wait on the union for
+# its merged tree. A receipt with the signer's SYNC note never takes TREE-EQ (a fresh sync's head tree IS the merged tree
+# while integration has not moved): it takes the union path below like any change whose head tree differs.
+# observer 09:32: no fail-open. grep rc 0 = the SYNC note is there (SYN=1), rc 1 = read and absent (SYN=0); any other rc (the
+# receipt vanished or cannot be read at merge time) REFUSES: never TREE-EQ on a receipt nobody could read.
+grep -qE '^ *SYNC: parents [0-9a-f]{8} ' /var/tmp/example-lane/gated-ok/$H; grc=$?
+case $grc in 0) SYN=1;; 1) SYN=0;; *) say "REFUSE #$P grading receipt gated-ok/${H:0:12} unreadable at merge time (grep rc=$grc): no merge"; exit 1;; esac
+if [ "$HT" != "$CT" ] || [ $SYN = 1 ]; then
   us=$(UNION_FOR=$P bash /var/tmp/lane-nine/union-status.sh "$CT")   # L9 4 Dec (XO GO, #85378): a PASS another PR's row wrote is FOREIGN here
   case "$us" in
     # XO 3 Dec batched train (review HIGH 1/2): a PASS-BATCH prefix lands only as part of its whole batch. Before the batch's
