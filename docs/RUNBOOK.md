@@ -55,10 +55,12 @@ Design and switch-on conditions: `docs/SCHEDULER.md`. The first lines of `STATUS
 
 - Today's picker is `rr/slotpick.sh` (bash, lane 6's file). The v3 engine is `train/sched/pick.py`; the copy the picker
   would run is the pinned one, `~/train-v3/sched/pick.py` (`bash train/sched/install-engine.sh --check` shows its
-  sha256, commit and whether the flags are on; `install-engine.sh` installs a committed version and refuses while the
-  engine is deciding).
-- `rr/SCHED-V3-SHADOW` present: the bash picker decides; one call in five is also decided by the engine without writing
-  anything, and the pair is logged. `python3 train/bin/v3ctl.py shadow 3` prints the comparison and whether the
+  sha256, commit and whether the flags are on; `--install '<reason>'` installs the committed version, keeps the one it
+  replaces as `pick.py.prev`, writes a CHANGES line and refuses while the engine is deciding; `--rollback '<reason>'`
+  puts the previous one back).
+- `rr/SCHED-V3-SHADOW` present: the bash picker decides; one call in N (the file's first line; 2 since 6 Dec 12:55Z,
+  set with `bash train/sched/shadow.sh share <N> '<why>'`) is also decided by the engine without writing anything, and
+  the pair is logged. After an engine swap the view prints the calls compared on the new file separately. `python3 train/bin/v3ctl.py shadow 3` prints the comparison and whether the
   switch-on condition is met. Remove the file to stop the shadow. The file's first line is the sample share N
   (one call in N; 1 = every call); `python3 train/bin/v3ctl.py shadowcost 10` prints what the shadow costs the fleet box.
 - `rr/SCHED-V3-ON` present (it holds the engine's sha256; created only by `bash train/sched/install-engine.sh --switch-on '<reason>'`): the engine decides. **To go back to the bash picker: `rm rr/SCHED-V3-ON`.** Nothing is
@@ -111,6 +113,10 @@ python3 train/tests/test_hungrow.py       # 6 cases (a row's CPU time from the h
 python3 train/tests/test_envdeny.py       # 14 cases (gate-weakening variables in a build host's environment)
 python3 train/tests/test_collectors.py    # 14 cases
 python3 train/tests/test_sched_guard.py   # 62 cases (who decides, stall, overload, the guard's trip, the watchdog's rules)
+python3 train/tests/test_wholecrate_due.py  # 12 cases (is a commit due its one whole-crate run; never due on a failed look)
+python3 train/sched/tests/test_place.py   # 38 cases: the load-aware host choice (rr/SCHED-V3-PLACE), observe says what on does
+bash train/sched/tests/place-e2e.sh       # 8 cases through the picker's hand-over lines with the rule file
+python3 train/sched/tests/place-mutants.py  # 25 planted faults in the placement rule, each must be caught
 python3 train/sched/tests/test_decide.py  # the engine's decision function
 bash train/sched/tests/handover-test.sh   # 43 cases: the hand-over lines, fail-safe, overload rule, shadow, a caller that gives up
 python3 train/sched/tests/diff-test.py --n 200 --seed <n> --bash <picker file>   # bash picker against the engine on random scenarios (about 1.2 s each; one run at a time on the fleet box)
