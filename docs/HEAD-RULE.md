@@ -31,8 +31,8 @@ better-ranked waiter A only when one of these is true:
    "A is a full test-suite row" is read from A's own line in the waiter file: its hint, put to the picker's own test
    for such a row (`rr/slotpick.sh` line 178, the same expression). No side file is written and the waiter file's format
    is not changed, so the bash picker can take over at any call and the rule can be observed in shadow, where the engine
-   writes nothing. (As built, 7 Dec; the design first read by the observer had a side file. In 2,737 shadowed calls
-   every caller the picker treated as a full test-suite row by its stated kind also had the hint: 79 of 79.) [private quotation omitted] means both hosts were read by B's call and both counts are at or over `rr/TL-CAP`; a host that
+   writes nothing. (As built, 7 Dec; the design first read by the observer had a side file. In the 2,956 shadowed calls to
+   13:24Z, every caller that stated its kind as a full test-suite row also had the hint: 121 of 121.) [private quotation omitted] means both hosts were read by B's call and both counts are at or over `rr/TL-CAP`; a host that
    was not read, or a cap of 0, is not "at the cap".
 
 B may go on to the pacing, hold and slot steps when every better-ranked waiter was passed over. Everything after that
