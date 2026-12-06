@@ -152,6 +152,23 @@ Alert = collections.namedtuple("Alert", "id severity message evidence")
 
 # ---------------------------------------------------------------- small helpers
 
+def admission_line(f, now):
+    """Launches waiting at the slot picker: work that has no row on any host yet, so the rows line below cannot show it."""
+    ad, lw = f.get("admission") or {}, f.get("launchers_waiting")
+    op = ad.get("ordered_picker") or {}
+    if lw is None and not op:
+        return "- launches waiting at the slot picker (before any row exists on a host): not known (no admission sample yet)"
+    parts = []
+    if lw is not None:
+        parts.append(f"{lw} launcher unit(s)")
+    if op:
+        cls = ", ".join(f"class {k}: {v}" for k, v in sorted((op.get("by_class") or {}).items()))
+        parts.append(f"the picker's own waiter list has {op.get('waiters', 0)}" + (f" ({cls})" if cls else "")
+                     + f", longest wait {dur(op.get('longest_s') or 0)}; full test-suite rows among them {op.get('tl_waiting', 0)}")
+    age = f"; sampled {dur(max(0, now - ad['t']))} ago" if isinstance(ad.get("t"), (int, float)) else ""
+    return "- launches waiting at the slot picker (before any row exists on a host): " + "; ".join(parts) + age
+
+
 def dur(s):
     s = max(0, int(s))
     if s < 90:
@@ -627,6 +644,15 @@ def gather(c, now=None, inject=None):
     f["sched_guard_up"] = inject["sched_guard_up"] if "sched_guard_up" in inject else ((units["train-sched-guard"].get("active") == "active") if isinstance(units, dict) and "train-sched-guard" in units else None)
     lw = f["kv"].get("admission.launchers_waiting")
     f["launchers_waiting"] = int(lw) if isinstance(lw, (int, float)) or (isinstance(lw, str) and lw.isdigit()) else None
+    # the latest admission sample: launches still waiting at the picker, BEFORE any row exists on a host (panel K1, 6 Dec)
+    f["admission"] = inject.get("admission") if "admission" in inject else None
+    if "admission" not in inject:
+        try:
+            row = c.execute("select t, data from events where kind='admission.sample' order by id desc limit 1").fetchone()
+            if row:
+                f["admission"] = dict(json.loads(row[1]), t=row[0])
+        except Exception as e:   # noqa: BLE001
+            f["errors"].append(f"admission sample unreadable: {e}")
     try:
         prev_gh = json.loads(T.kv_get(c, "watchdog.gh", "null"))
         prev_since = json.loads(T.kv_get(c, "watchdog.since", "{}"))
@@ -1297,7 +1323,8 @@ def render_status(f, open_now, recent, note=None):
     q = collections.Counter(r["kind"] for r in f["rows"] if r["state"] == "queued")
     r_ = collections.Counter(r["kind"] for r in f["rows"] if r["state"] == "running")
     oldest = max([now - (r.get("queued_at") or now) for r in f["rows"] if r["state"] == "queued"], default=0)
-    L.append(f"- rows (one row = one test run in a build slot) waiting: {sum(q.values())}"
+    L.append(admission_line(f, now))
+    L.append(f"- rows already placed on a host (one row = one test run in a build slot) and waiting there: {sum(q.values())}"
              + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(q.items())) + f"; longest wait {dur(oldest)})" if q else "")
              + f"; running: {sum(r_.values())}" + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(r_.items())) + ")" if r_ else ""))
     hung = hung_rows(f)

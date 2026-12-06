@@ -1096,6 +1096,24 @@ def drift_wrapper_records_the_run_and_never_fails():
             c.close()
 
 
+@case
+def status_names_launches_waiting_at_the_picker():
+    # panel K1, 6 Dec: the page said "rows waiting: 0" while about 139 launches waited at the picker (no row on a host yet)
+    f = healthy()
+    f["launchers_waiting"] = 139
+    f["admission"] = {"t": NOW - 40, "ordered_picker": {"waiters": 134, "by_class": {"2": 30, "5": 98, "3": 6}, "longest_s": 19920, "tl_waiting": 16}}
+    line = W.admission_line(f, NOW)
+    for want in ("139 launcher unit(s)", "waiter list has 134", "class 2: 30, class 3: 6, class 5: 98", "full test-suite rows among them 16", "sampled 40 s ago"):
+        assert want in line, (want, line)
+    page = W.render_status(f, {}, [])
+    assert line in page, "the status page carries the picker line"
+    assert "already placed on a host" in page and "rows (one row = one test run in a build slot) waiting" not in page
+    f["launchers_waiting"], f["admission"] = None, None
+    assert "not known (no admission sample yet)" in W.admission_line(f, NOW)
+    f["launchers_waiting"] = 0
+    assert "0 launcher unit(s)" in W.admission_line(f, NOW)
+
+
 def main():
     fails = 0
     for fn in CASES:
