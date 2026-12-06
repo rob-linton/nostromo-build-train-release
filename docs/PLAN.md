@@ -449,6 +449,16 @@ host; about 24 rows running against about 18. One host carries about 60 to 75% o
 
 The work to Wednesday, in order of what each buys:
 
+0. **Scope the per-change test run against the change's own base branch** (found 6 Dec 21:55 AEDT, after the operator
+   asked why full-suite runs continue against his 5 Dec ruling). `scripts/check-tests-lane.sh` measures "what changed"
+   from merge-base(HEAD, origin/main), fixed in the script; a change that targets the chat branch or a branch stacked
+   on it carries that whole branch's difference from main, which includes the backend workspace manifest, and the check
+   widens to the whole backend. Last 24 hours, from the kept step logs (163 runs): base main, 52 runs, 6 whole backend;
+   base not main, 90 runs, **77 whole backend**; about 105 minutes each against about 42; roughly 135 slot-hours a day,
+   a quarter of all row time. Fix proposed to the XO through the observer: the base is the pull request's own base
+   branch, read from GitHub by the launcher, accepted by the script only for main, integration/* or PR/*, printed in the
+   receipt and checked by the signer. Estimated saving 95 to 135 slot-hours a day. Owners: the product repo's script
+   (a lane the XO names), lane 6 (the cover launcher), lane 9 (the signer's receipt check).
 1. **Kept worktree (change-revision-def9a821f) on every slot.** Blocked at the signer on the slow self-test step; lane 5's fixes to that
    step (change-revision-64e5cd6a7, change-revision-7568dcca3) are queued for main, then a main sync of change-revision-def9a821f. Target: merged Monday, two-slot trial Monday
    (`v3ctl.py slots`), rolled out Tuesday. Owners: lane 8 (the change), lane 6 (signing, slots), build-train (the
