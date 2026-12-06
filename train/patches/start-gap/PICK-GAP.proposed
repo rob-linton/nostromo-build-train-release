@@ -1,0 +1,4 @@
+# rr/PICK-GAP: the start gap per host above the load floor (load5 48 or over). Absent = 120 s (the behaviour before).
+# Undo: rm this file. It sets itself aside when a read host's load5 passes revert-over.
+gap 45
+revert-over 96
