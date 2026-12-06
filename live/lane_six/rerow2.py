@@ -36,7 +36,18 @@ for s in srcs:
 g = subprocess.run(['python3', '/tmp/lane_six/gen-gaterows.py', pr, new, pfx, C, base], capture_output=True, text=True).stdout.split('\n')
 g = [x.replace(new, '$H') for x in g if x.startswith('L6_GATEROW_CMDLINE=1 L6_GATEROW_ROOT_CWD=1 gate %s ' % pr)]
 ktags = set(re.findall(r'(?:rowsr|rows|gate) %s \$H (\S+) ' % pr, '\n'.join(keep)))
-g = [x for x in g if x.split()[5] not in ktags]   # a kept hand row with the same tag wins (no duplicate launch)
+gk = []
+for x in g:   # a kept hand row with the same tag wins only when it IS a gate row; a rowsr/rows tag clash renames the generated row
+    t = x.split()[5]
+    if t not in ktags: gk.append(x); continue
+    if re.search(r'^L6_GATEROW_CMDLINE=1 L6_GATEROW_ROOT_CWD=1 gate %s \$H %s ' % (pr, t), '\n'.join(keep), re.M): continue
+    gk.append(x.replace(' %s ' % t, ' %s ' % re.sub(r'tg(\d+)$', r'wg\1', t), 1))
+g = gk
+kgates = [set(m.group(1).split()) for m in re.finditer(r'^L6_GATEROW_CMDLINE=1 L6_GATEROW_ROOT_CWD=1 gate %s \$H \S+ \d+ "([^"]*)"' % pr, '\n'.join(keep), re.M)]
+def covered(x):
+    m = re.search(r' \d+ "([^"]*)"$', x)
+    return bool(m) and any(set(m.group(1).split()) <= k for k in kgates)
+g = [x for x in g if not covered(x)]   # every gate already in one kept row = no second run
 body = ['# %s (L6 rerow2): %s' % (out.split('/')[-1], note), '# #%s %s -> %s (base %s, mb %s); sources: %s' % (pr, old[:8], new[:8], base, mb[:8], ' '.join(x.split('/')[-1] for x in srcs))]
 body += vars_ + ['H=%s; MB=%s' % (new, mb)] + keep + g
 body += ['okhead %s $H arm && { systemd-run --user --unit l6-arm-%s -p RuntimeMaxSec=infinity /usr/bin/bash -c "bash /tmp/lane_six/arm-first-seq-noc.sh %s:$H > /tmp/lane_six/arm-%s.out 2>&1" 2>&1 | tail -n 1; echo "ARM-PLACED #%s $(date -u +%%TZ)"; }' % (pr, armsfx, pr, armsfx, pr),
