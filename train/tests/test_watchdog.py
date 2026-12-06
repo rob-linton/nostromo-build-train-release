@@ -1109,6 +1109,10 @@ def status_names_launches_waiting_at_the_picker():
     page = W.render_status(f, {}, [])
     assert line in page, "the status page carries the picker line"
     assert "already placed on a host" in page and "rows (one row = one test run in a build slot) waiting" not in page
+    f["admission"]["ordered_picker"]["real"] = {"resets_this_round": 2, "by_class": {
+        "1": {"n": 4, "listed_median_s": 420, "real_median_s": 1920, "lost_place": 3}, "5": {"n": 86, "listed_median_s": 3100, "real_median_s": 6861, "lost_place": 31}}}
+    line = W.admission_line(f, NOW)
+    assert "class 1: listed 7 min, real 32 min" in line and "34 waiter(s) have LOST THEIR PLACE" in line, line
     f["launchers_waiting"], f["admission"] = None, None
     assert "not known (no admission sample yet)" in W.admission_line(f, NOW)
     f["launchers_waiting"] = 0

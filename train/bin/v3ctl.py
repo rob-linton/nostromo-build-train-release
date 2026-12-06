@@ -133,6 +133,17 @@ def admission(c, hours):
         o = op[-1]
         print(f"ordered picker's waiter list (latest): {o['waiters']} waiters by class {o['by_class']}; full test-suite rows {o['tl_waiting']}, "
               f"longest {round(o['tl_longest_s'] / 60)} min; longest wait of any {round(o['longest_s'] / 60)} min")
+        rl = (o.get("real") or {}).get("by_class") or {}
+        if rl:
+            print("  listed wait against the waiting process's REAL age, by class (median minutes; lost = process over 2 min older than listed): "
+                  + "; ".join(f"class {k}: {v_['n']} waiting, listed {round((v_['listed_median_s'] or 0) / 60)}, real {round((v_['real_median_s'] or 0) / 60)}, "
+                              f"real max {round((v_['real_max_s'] or 0) / 60)}, lost {v_['lost_place']}" for k, v_ in sorted(rl.items())))
+        rs = [e for e in events(c, "picker.waiter_reset", since)]
+        if rs:
+            same = sum(1 for e in rs if e.get("same_process"))
+            un = sorted(e.get("unseen_s") or 0 for e in rs)
+            print(f"  enqueue-time resets recorded in the window: {len(rs)} ({same} with the same waiting process); "
+                  f"seconds since the picker last saw the row before the reset: median {un[len(un) // 2]}, max {un[-1]}")
     hs = {}
     for e in events(c, "host.sample", since):
         hs.setdefault(e["subject"], []).append(e.get("load5") or 0)

@@ -401,6 +401,13 @@ def admission_line(f, now):
         cls = ", ".join(f"class {k}: {v}" for k, v in sorted((op.get("by_class") or {}).items()))
         parts.append(f"the picker's own waiter list has {op.get('waiters', 0)}" + (f" ({cls})" if cls else "")
                      + f", longest wait {dur(op.get('longest_s') or 0)}; full test-suite rows among them {op.get('tl_waiting', 0)}")
+    real = (op.get("real") or {}).get("by_class") or {}
+    if real:
+        lost = sum(v.get("lost_place") or 0 for v in real.values())
+        bits = [f"class {k}: listed {dur(v['listed_median_s'])}, real {dur(v['real_median_s'])}" for k, v in sorted(real.items())
+                if v.get("listed_median_s") is not None and v.get("real_median_s") is not None]
+        parts.append("median wait by class, the picker's listed figure against the waiting process's real age: " + "; ".join(bits)
+                     + f". {lost} waiter(s) have LOST THEIR PLACE at least once (process over 2 min older than the listed wait)")
     age = f"; sampled {dur(max(0, now - ad['t']))} ago" if isinstance(ad.get("t"), (int, float)) else ""
     return "- launches waiting at the slot picker (before any row exists on a host): " + "; ".join(parts) + age
 
