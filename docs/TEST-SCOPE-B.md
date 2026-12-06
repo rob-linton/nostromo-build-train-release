@@ -234,3 +234,39 @@ Phase 2 (after release 37, change-revision-7568dcca3 and change-revision-def9a82
    fails, `on` waits and this session and the observer tell the XO on Tuesday.
 4. Once `on`: no hand-launched whole-crate row at a commit that is not ready, except a row the XO names in
    `rr/CHANGES.md` with its reason. While `record` runs, hand rows are allowed and recorded as such.
+
+## How red full-suite results came to sit on merged commits (traced 6 Dec 13:28Z; verified from the hosts' logs and the signer's log)
+
+Lane 4's oracle found 11 red test targets on 8 commits that merged. Read-only trace of each commit's full test-suite
+logs on both hosts (`~/review_lane/detached/*-<head8>-*.log`) and of the signer's own lines (`autosign-timer.log`):
+
+| Change, commit | Full-suite logs at that commit | How it merged |
+|---|---|---|
+| change-revision-1ff794fdd revision-a8c7d836d | red 4 Dec 10:31Z, green 13:14Z | a second run at the same commit went green; the signer takes the newest |
+| change-revision-95cfcac16 revision-458de4b75 | red 4 Dec 08:07Z, green 10:14Z | the same |
+| change-revision-4efde8858 revision-ad53119a6 | green 4 Dec 07:24Z (one log) | its red was a later named-test re-run in another row, not the full suite |
+| change-revision-6262da8f4 revision-44d8584dc | red 3 Dec 00:09Z, no other | signed and merged 3 Dec 05:12Z with the only full-suite run at its commit red |
+| change-revision-7dc67a1c6 revision-8dced2f78 | red 2 Dec 22:13Z, no other | the same, merged 3 Dec 05:08Z |
+| change-revision-60482e091 revision-fc71e25c0 | red 2 Dec 23:35Z, no other | the same, merged 3 Dec 07:12Z |
+| change-revision-6e4c164c6 revision-688959a88 | red 2 Dec 23:49Z, no other | the same, merged 3 Dec 05:10Z |
+| change-revision-5725a2836 revision-0655adf58 | red 2 Dec 08:35Z, no other | the same, merged 2 Dec 14:18Z |
+
+For change-revision-6262da8f4 and change-revision-7dc67a1c6 the signer's own reason line at the signing is on record: "OWN-T: backend/crates/sample_project-api
+tested: gatecfsc15437-revision-44d8584dc-0.log T:check-full-surface-classification pr_2026_08_27_..._tests=4". The crate counted
+as tested because a DIFFERENT green row had run four tests of one of its test programs at that commit, and the red
+full-suite row was not a refusing reason at that date. (Not read: the signer's lines for the other three; the same
+pattern is a hypothesis for them, not a finding.)
+
+Today a red newest row refuses ("R: T:<gate> newest rc=..."), and the arm's NOT-RUN for the full test-suite check must
+be covered by a green row of that gate. But the "OWN-T" reading is still in force for the question "was this crate
+tested": today's verdicts show it met by `T:sample_project-api[embedded-frontend]`, a row that runs one test program.
+
+What this sets for the design:
+- Lane 9's `whole_crate_view` takes "a whole-crate run is still missing" from the arm's uncovered NOT-RUN line for
+  `scripts/check-tests-lane.sh`, never from "OWN-T", which a small row satisfies.
+- The rule "a green selected run is never evidence that a crate was tested" (section 6) must be tested against exactly
+  this shape: a head whose only crate evidence is a small green row and a selected green row must be refused.
+- Two of the eight are the re-run pattern: a red, then a green at the same commit, with nothing recording why the
+  second run was believed over the first. The tests concerned are timed (`mcp_governed_retrieval_load_tests` is red on
+  four of these commits). The host-load rule in section 2 (a red above 85 is re-run) needs its other half written down:
+  a green after a red at the same commit is credited only when the red row's host load is on record as the reason.
