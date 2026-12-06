@@ -347,6 +347,13 @@ def arm_units():
             for n in names if since.get(n, ("active",))[0] == "active"]
 
 
+def proc_cmdline(pid):
+    try:
+        return open(f"/proc/{pid}/cmdline", "rb").read().replace(b"\0", b" ").decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
 def proc_children():
     """{pid: [(child pid, command name)]} from one pass over /proc (read-only). Empty on any failure."""
     kids = {}
@@ -366,7 +373,7 @@ def proc_children():
     return kids
 
 
-def arm_stage(pid, kids):
+def arm_stage(pid, kids, cmdline=proc_cmdline):
     """Where an arm unit is (observer, 6 Dec: an arm first waits for its change's rows launcher, and only then asks for the
     arm lock): 'rows' = still waiting for its rows (no flock under it); 'lock' = waiting at the arm lock (a flock with no
     child); 'running' = it holds the lock and its checks run (a flock with a child). Unknown pid = 'lock' (counted as
@@ -384,6 +391,14 @@ def arm_stage(pid, kids):
                 if kids.get(cpid):
                     return "running"
                 stage = "lock"
+            elif comm in ("bash", "sh"):
+                # units without the outer flock (lane 6's per-host arm lock, 6 Dec): the arm script itself is the sign that
+                # the rows wait is over; an arm-par.sh below it means it holds a host lock and its checks run
+                cl = cmdline(cpid)
+                if "arm-par.sh" in cl or "hostselchain" in cl:
+                    return "running"
+                if "arm-first-seq" in cl:
+                    stage = "lock"
             todo.append(cpid)
     return stage
 

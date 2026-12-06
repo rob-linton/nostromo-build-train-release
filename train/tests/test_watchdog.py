@@ -721,6 +721,12 @@ def arm_stage_reads_where_an_arm_is():
     eq(W.arm_stage(1, {1: [(2, "flock")], 2: [(3, "bash")]}), "running")
     eq(W.arm_stage(1, {1: [(2, "bash")], 2: [(3, "flock")], 3: [(4, "bash")]}), "running", "a flock deeper in the tree")
     eq(W.arm_stage(0, {1: [(2, "sleep")]}), "lock", "an unreadable unit counts as ready, so it still alerts")
+    # units without the outer flock (per-host arm lock): read from the arm script's own process
+    cl = {2: "bash /tmp/lane_six/arm-first-seq-noc.sh 15000:abc", 3: "sleep 30", 4: "bash arm-par.sh worker_a 15000 abc"}.get
+    none = lambda pid: ""
+    eq(W.arm_stage(1, {1: [(2, "bash")], 2: [(3, "sleep")]}, cmdline=lambda q: cl(q, "")), "lock", "the arm script waiting for a host")
+    eq(W.arm_stage(1, {1: [(2, "bash")], 2: [(4, "bash")]}, cmdline=lambda q: cl(q, "")), "running", "an arm-par child = running")
+    eq(W.arm_stage(1, {1: [(2, "bash")], 2: [(3, "sleep")]}, cmdline=none), "rows", "a plain shell loop is still the rows wait")
 
 
 @case
