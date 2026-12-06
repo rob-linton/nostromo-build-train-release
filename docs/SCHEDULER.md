@@ -222,3 +222,15 @@ inputs as it saw them, on a sampled call only: a copy of the waiter list taken u
 update, and the ledger lines it is about to cut. The shadow then decides on exactly the bash picker's inputs, and the
 three shadow-only causes found on 6 to 7 Dec (the ledger cut, the rebuilt enqueue time, the same-second arrival) are
 closed by construction rather than classified after the fact.
+
+**Ruling (the observer, delegated for the operator, 7 Dec 04:37 AEDT; recorded 17:36Z):** the seventh difference stays
+RULE, unrecorded, with the explanation above marked inferred; no class is added for it ([private quotation omitted]). The hand-off proposal
+is agreed for the one install after the cut and replaces the earlier one (enqueue time plus cut lines): one picker diff,
+one engine file. Conditions on top of the earlier ones:
+- the time the picker holds the ledger lock on a sampled call is measured before and after (the copy is made under it;
+  every launcher waits on that lock); where the copies are written and how they are kept from growing is stated;
+- the copy is taken only on a sampled call and only when the shadow flag exists; with no flag file the picker's path is
+  unchanged, shown by lane 6's suites;
+- the two clean shadow hours then mean 0 differences of ANY class on that pair; one that appears is real until shown
+  otherwise and goes to the observer before any switch-on request.
+Tonight's seven stay as counted: 5 ledger cut, 1 ENQ-TIE (inferred), 1 RULE (inferred, unrecorded).
