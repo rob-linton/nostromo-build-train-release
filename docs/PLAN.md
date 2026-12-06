@@ -367,6 +367,22 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
   plan's; the seeded red on real chain code and the real-rows half are lane 6's. Switch-on is the XO's GO, after lane 9's
   stack-carry check is in.
 
+- **Rows on replaced commits, measured since the reaper went live** (01:38Z to 10:38Z on 6 Dec, 199 slot-hours; event store,
+  epochs checked): 52.2 slot-hours (26%) went to rows on a commit that was later replaced (the first paper: 45.7% over
+  its own sample; a different window, not a clean before-and-after). Only 2.56 slot-hours (1.2% of all row time, 16
+  rows) ran AFTER the head had moved: that is the part a reaper can recover, and it is nearly gone. The reaper ended 11
+  started rows. The other 24% was valid when it ran. Of those 52.2 hours: 1% was on commits that lived under 30 minutes,
+  38% on commits that lived over two hours, 49% on commits in place before recording began; 23% came from a change's
+  third commit or later; six changes carry 84% (change-revision-27f00d824 alone 16.7 slot-hours over 6 commits). **So a quiet period of
+  minutes before a row starts would save about 0.3% of row time and is not worth building**; the waste is long-lived
+  changes tested in full and pushed again hours later, and the remedy that fits is re-testing only what changed (result
+  reuse by tree and gate, section 4, phase 2) or a cap on rounds, both the operator's to rule.
+- **One host, measured** (store, 578 minutes with both hosts sampled): combined 5-minute load median 107, 90th percentile
+  133, against 96 cores on one host; above 96 in 74% of minutes; about 24 rows running against about 18 for one host.
+  The status page now carries the test (`one-host test, last 24 h`), re-measured every ten minutes. What would close the
+  gap is less work per change: the kept worktree (change-revision-def9a821f: open, refused by the signer on the slow self-test step, not
+  live), result reuse, batching once its findings are fixed.
+
 ## 11. The operator's rulings of 6 Dec, 16:18 to 16:28 AEDT (/blockers in the build-train session)
 
 1. **One server.** "Keep both until safe": both build servers stay (about USD 10,364 a month for the two) until the
