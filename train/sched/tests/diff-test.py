@@ -60,6 +60,9 @@ def pick(r, *choices):
     return r.choice(choices)
 
 
+TRIM_AGE_WEIGHT = 0     # set by --trim-age: how many extra 'trim-age' entries the focus draw gets (0 keeps every earlier seed's scenarios unchanged)
+
+
 def gen(r, d, now, live_pid, me_pid):
     """Write one scenario's state under d; return (args, env additions, tags)."""
     env, tags = {}, []
@@ -322,7 +325,7 @@ def gen(r, d, now, live_pid, me_pid):
             w(os.path.join(d, 'w.tsv'), '\n'.join(rows) + ('\n' if rows and r.random() < 0.95 else ''))
     # ---- focus scenarios: one rule's bar met exactly, with the state that makes the bar decide the answer ----------
     focus = r.choice([None] * 7 + ['gap-above', 'gap-revert', 'cbk-revert', 'wait-log', 'stale-holder', 'load-weight', 'waiter-stale', 'c4-age', 'hot-iowait',
-                                   'cold', 'trim'])
+                                   'cold', 'trim'] + (['trim-age'] * TRIM_AGE_WEIGHT))
     if focus:
         tags.append(focus)
         host = r.choice(['worker_a', 'worker_b'])
@@ -436,6 +439,30 @@ def gen(r, d, now, live_pid, me_pid):
             env.update(SLOTPICK_HOST_GAP_S='0', SLOTPICK_PICK_CHARGE='0')
             sethl('worker_a', '20.0')
             sethl('worker_b', '20.0')
+        elif focus == 'trim-age':
+            # lane 6's age rule (7 Dec): lines either side of now - keep, lines with no epoch, odd second fields, a keep
+            # setting that is valid, under the pacing window, not digits or with a leading zero, and the 20000-line backstop
+            keep = r.choice([None, None, '1800', '600', '300', '299', '120', '0', 'x', '', '0900', '3600', '18000'])
+            if keep is not None:
+                env['SLOTPICK_LEDGER_KEEP_S'] = keep
+            k = 1800 if keep in (None, 'x', '', '299', '120', '0') else int(keep.lstrip('0') or '0') if keep != '0900' else 900
+            ages = [k - 2, k - 1, k, k + 1, k + 2, 0, 1, 299, 300, 301, 1799, 1800, 1801, 5000, 100000]
+            lines = []
+            for i in range(r.choice([5, 30, 120])):
+                t = now - r.choice(ages)
+                lines.append(r.choice(['# %d old line %d' % (t, i), 'e %d' % t, '# %d CHARGE e 5' % t, 'e\t%d' % t, '#  %d two spaces' % t, '# %d.0 a decimal' % t,
+                                       '# 0%d a leading zero' % t, 'word', '', '# x no epoch here', '  e %d' % t, '# -%d negative' % t, '%d first field only' % t,
+                                       '# %de3 an exponent' % (t // 1000), '# 99999999999999999999 a very large number']))
+            big = r.random() < 0.15
+            if big:
+                lines = ['# %d filler %d' % (now - 10, i) for i in range(r.choice([19990, 19999, 20000, 20001, 20040]))] + lines
+            text = '\n'.join(lines) + r.choice(['\n', '\n', '\n', ''])
+            w(os.path.join(d, 'ledger'), text)
+            env.update(SLOTPICK_HOST_GAP_S=r.choice(['0', '0', '120', '400']), SLOTPICK_PICK_CHARGE='0')
+            if r.random() < 0.3:
+                env['SLOTPICK_CHARGE_S'] = r.choice(['300', '600', '2000', '100'])
+            sethl('worker_a', '20.0')
+            sethl('worker_b', '20.0')
     # ---- two more focus cases, drawn last so that every scenario above is unchanged by them ---------------------------
     focus2 = r.choice([None] * 9 + ['heavy-ok', 'tl-cap', 'gap-low']) if not focus else None
     if focus2:
@@ -547,8 +574,10 @@ def main():
     ap.add_argument('--head', default=None, help='text of rr/SCHED-V3-HEAD to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker\'s')
     ap.add_argument('--placer', action='store_true', help="every call is made as lane 6's release placers make it: SLOTPICK_ORDERED_FLAG=/nonexistent (outside the ordered list even when rr/PICKER-ORDERED exists), SLOTPICK_HOLD_OK=1, SLOTPICK_DB 0 or 1, a '<tag> #<PR>' hint")
     ap.add_argument('--via-handover', default=None, metavar='PATCHED_PICKER', help='the engine side is THIS bash picker with the hand-over lines and rr/SCHED-V3-ON set (the engine deciding through the real hand-over lines, as it would live), not the test shim. The engine being set aside in any scenario is a divergence.')
+    ap.add_argument('--trim-age', type=int, default=0, metavar='W', help="add W entries of the 'trim-age' focus to the focus draw (lane 6's age-based ledger cut: lines either side of the keep, odd fields, keep settings, the 20000-line backstop); 0 = the scenarios of every earlier seed, unchanged")
     a = ap.parse_args()
-    global ENGINE
+    global ENGINE, TRIM_AGE_WEIGHT
+    TRIM_AGE_WEIGHT = a.trim_age
     if a.engine:
         ENGINE = os.path.abspath(a.engine)
     work = a.work or tempfile.mkdtemp(prefix='sched-diff.')
