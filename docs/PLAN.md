@@ -294,3 +294,26 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
 6. Lane 9: old-main (signer layer).
 7. Then this plan's remaining service cut-overs, 35 minutes apart: rampg-avoid-sync, autocover, slot-mover, union-prune,
    merge-main; build-agent and the signer with merge-int when lane 9 and the XO say.
+
+### Results so far, 6 Dec (UTC; every figure from the event store, epochs checked)
+
+- **Per-kind charge** (`rr/PICK-CHARGE-BY-KIND`, on 03:15:03Z): starts went from 0.47 to 1.07 a minute (14 to 33 rows in
+  30 minutes).
+- **Start gap** (`rr/PICK-GAP`, on 04:37:33Z; `rr/PICK-LOAD-WEIGHT` on 04:25:03Z). 30 minutes before against 30 after:
+  picks 1.67 then 1.23 a minute; load5 means 48/52 then 63/62, max 78.4; no sample over 90; reds 7 then 8 per 100 rows,
+  none a timed test on a busy host; no self-revert. No harm and the 120 s ceiling is gone, but no gain: the two windows
+  sat on different sides of the load-48 floor, and above it the limit is the flat charge of 10 on lane rows against the
+  hold at 90 (two lane rows per host per five minutes at load 63).
+- **Lane-row charge** (table v4, `train/patches/charge-by-kind/PICK-CHARGE-BY-KIND.v4`, revision-9a3bf788e): names g, c, dg, fe,
+  tf, re, chat, ch, red reserve 5; every other lane name keeps 10. A row's name does not say whether it compiles clippy
+  (names e, r, s, pb, f carried a clippy or fmt step in 44 to 70% of rows), so the list is by name and lane 6 checked it
+  against its launchers (struck t, ck, hc, gc; added ch, red). Applied with `apply-table.sh` after lane 9's first
+  launch-missing counts. Lane clippy rows match no line today and reserve the flat 10, not 15; lane 6 will make the
+  launcher state its kind (`SLOTPICK_KIND=clippy`), which retires the name list.
+- **launch-missing version 3** live 05:07:34Z (lane 9), both tests passing on the live file.
+- **Leftover arm processes**: 13 orphaned `sampleci-stub-appliance.py` groups from finished arms (4 to 49 hours old) ended on
+  the two hosts with `train/host/armleft.sh` at 05:08 to 05:09Z; cause (a gate timeout kills the gate's shell, not its
+  group) is lane 6's fix revision-95cc1d5d8.
+- **Main batching trial** (WP8, to finish 6 Dec): stub arms for the four untested paths and the Captain's page are this
+  plan's; the seeded red on real chain code and the real-rows half are lane 6's. Switch-on is the XO's GO, after lane 9's
+  stack-carry check is in.
