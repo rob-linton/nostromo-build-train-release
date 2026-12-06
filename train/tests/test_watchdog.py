@@ -264,7 +264,10 @@ def c_prune_log_quiet_by_design_when_nothing_changed_since_its_last_pass():
     f["prune_idle"] = True
     eq(ids(W.rule_loop_silent(f)), [], "the queues hash to the loop's marker: nothing to do, whatever the file times say")
     f["prune_idle"] = False
-    eq(ids(W.rule_loop_silent(f)), ["LOOP-SILENT union-prune"], "a queue differs from the marker and the loop has been quiet")
+    f["queue_m"] = NOW - 30                                             # 7 Dec 07:39 AEDT: the queue changed 26 s before the loop's pass
+    eq(ids(W.rule_loop_silent(f)), [], "the queue changed seconds ago: the loop has not had its rounds yet")
+    f["queue_m"] = NOW - 1850
+    eq(ids(W.rule_loop_silent(f)), ["LOOP-SILENT union-prune"], "a queue differs from the marker and the loop has been quiet since it changed")
     import hashlib, tempfile
     d = tempfile.mkdtemp()
     qi, qm, mk = (os.path.join(d, n) for n in ("qi", "qm", "marker"))

@@ -1030,6 +1030,8 @@ def rule_loop_silent(f):
     wanted = {"signer": True, "union-prune": any_queue and not prune_idle, "merge-main": bool(f["queues"]["main"]) and not main_held}
     for loop, (path, limit) in SILENT_LOGS.items():
         m, L = f["logs"].get(loop), f["loops"].get(loop)
+        if loop == "union-prune" and m is not None and qm is not None and f.get("prune_idle") is False:
+            m = max(m, qm)      # there has been something to do only since the queue changed: silence is counted from then
         if not L or not L["up"] or not wanted[loop] or m is None or f["now"] - m <= limit:
             continue
         out.append(Alert(f"LOOP-SILENT {loop}", "warn",
