@@ -16,7 +16,7 @@ that is one check per change. Batching runs one check for up to four queued chan
 it fails, the batch is split and each change is checked alone. Your terms on 5 December: up to four, a red splits to
 singles, no check lighter than today's, and a trial before switch-on.
 
-## What the trial found
+## What the trial found (seven findings; six from the trial's tests, one from the review of the first fix)
 
 1. **A batch checked only its last change.** The check decides what to compile and test from the files that changed. For a
    batch it was handed the tree just before the *last* member, so it planned for that one change and then credited all
@@ -34,6 +34,11 @@ singles, no check lighter than today's, and a trial before switch-on.
    as a batch for ever, until finding 4 stops main.
 6. Minor: one kind of change could be left waiting for ever if it ever held a batch credit. How it would get there is not
    shown.
+7. **The same fault as 1 by another route, on the chat branch only.** When a chat-branch batch goes red the train tries the
+   front half of the batch first; that half-batch row is again handed the tree before its *last* member, plans only that
+   one change, and on a pass credits the members before it. Found by the observer on 6 December while reading lane 9's
+   fix for finding 1; ruled major by the XO. Main never takes this route (a red main batch goes straight to single
+   checks). Fix ordered: a red chat-branch batch splits to single checks, as on main.
 
 Why earlier testing missed it: every batch in the replay of 69 real rows was green, and the existing tests check that the
 right changes are credited, not what the batch row was told to run. The change that narrowed the check's file set was
@@ -51,7 +56,7 @@ observer's own statement).
 
 ## What must pass before batching is offered to you again
 
-- Findings 1 to 5 fixed, and the trial's tests (64 checks, 8 failing today, each tied to a finding) passing on the live
+- Findings 1 to 5 and 7 fixed, and the trial's tests (64 checks, 8 failing today, each tied to a finding, plus a new test for finding 7) passing on the live
   scripts: 63 of 64, the one left being tied to the minor finding 6 (ruled minor by the XO), or all 64 if it is fixed
   with the others.
 - A real red seeded in a member that is *not* the last one, on the real chain: the batch must go red, split, and refuse
