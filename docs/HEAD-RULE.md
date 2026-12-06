@@ -28,9 +28,12 @@ better-ranked waiter A only when one of these is true:
 1. **A is not asking**: the picker last saw A more than `asking` seconds ago (105 by default, set from measurement, below).
    A waiter that polls on time is never passed over for this reason.
 2. **A cannot start for a reason of its own**: A is a full test-suite row and every host is at the cap for such rows.
-   "A is a full test-suite row" is known from A's own last call (the engine records each caller's kind, with the time,
-   in its own side file `~/train-v3/sched-head.tsv`; the waiter file's format is not changed, so the bash picker can take
-   over at any call). The cap state is the one B's own call has just read from the hosts.
+   "A is a full test-suite row" is read from A's own line in the waiter file: its hint, put to the picker's own test
+   for such a row (`rr/slotpick.sh` line 178, the same expression). No side file is written and the waiter file's format
+   is not changed, so the bash picker can take over at any call and the rule can be observed in shadow, where the engine
+   writes nothing. (As built, 7 Dec; the design first read by the observer had a side file. In the 2,956 shadowed calls to
+   13:24Z, every caller that stated its kind as a full test-suite row also had the hint: 121 of 121.) [private quotation omitted] means both hosts were read by B's call and both counts are at or over `rr/TL-CAP`; a host that
+   was not read, or a cap of 0, is not "at the cap".
 
 B may go on to the pacing, hold and slot steps when every better-ranked waiter was passed over. Everything after that
 is unchanged: B is still subject to the load hold, the pace, the cap and the slot scoring. A passed-over waiter keeps
@@ -39,12 +42,26 @@ its line and its enqueue time, so the moment it asks and can start it is the hea
 Not passed over, ever: a head held by something that applies to everyone (the pace, the load hold, a pause). Then
 nobody could start and order must hold, as today.
 
-Could not look: if the side file cannot be read or written, or a waiter's kind is not on record, that waiter is treated
-as able to start (not passed over for reason 2). Missing data never lets a caller jump.
+Could not look: a waiter whose line cannot be read is never passed over and stays the head. A waiter whose kind was
+given only in its caller's environment, with a hint that does not show it, is treated as able to start (not passed over
+for reason 2). A host that was not read means nobody is passed over for reason 2. Missing data never lets a caller jump.
 
 `mode observe`: the engine answers as the bash picker does and each log line carries what the rule would have done (the
-head, the effective head, who was passed over and why, whether this call would have gone on). That is how the gain is
+head, the effective head, who was passed over and why, whether this call would have gone on, how many of its slots were
+still candidates). A call reaches the head test only after the pause, the load hold, its own cap check and the pace, so
+[private quotation omitted] already means pacing room existed. Every line also carries how many waiters were ahead of and
+behind the caller, so a refused head with waiters behind it can be counted by its reason. That is how the gain is
 measured on live calls before it is switched on.
+
+## As built (7 Dec, 13:23Z; branch `head-rule`, not merged, not installed)
+
+`train/sched/pick.py` on the branch (sha256 revision-36bdde6c7): `head_params`, `head_effective` (pure), the test at the
+picker's line 279. Tests: `tests/test_head.py` 20 cases (each clause both ways, the boundary at 105 and 106 s, a grid of
+more than 400 states in which observe never changes an answer and `on` starts a row exactly when observe said it
+would); `tests/head-mutants.py` 22 planted faults, 22 caught; `tests/head-e2e.sh` 10 cases through the real interface,
+the hand-over lines and shadow with observe. `tests/diff-test.py --head '<text>'` puts the file on the engine side.
+The full parity evidence on this engine file (file absent; observe; both rule files in observe; lane 6's suites; the 30
+planted parity faults) was started 13:23Z and is not finished.
 
 ## The figure for asking (measured, 6 Dec 11:59 to 12:14Z)
 

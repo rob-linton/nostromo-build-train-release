@@ -96,7 +96,57 @@ def main():
             lab[:60], len(a), med(a), sum(a) / 60, len(b), med(b), sum(b) / 60, ratio, " **WIDER**" if ratio >= 1.5 else ""))
     print()
     print("_a ratio well over 1 means the step does more work for a change that does not target main: check which base it measures against_")
+    cpu_table(c, now)
     return 0
+
+
+TL_TAG = re.compile(r"(^|[^a-z])l\dtl\d|^cover\d+gf384")
+
+
+def cpu_table(c, now):
+    """Table 3: CPU time, not slot time. The store keeps the last reading of each row's CPU seconds (its process tree,
+    waited-for children included, read on the host once a round while it runs; table row_cpu_last, kept from 6 Dec
+    13:3xZ on). A slot-hour of one kind of row is not the same load as a slot-hour of another: this is the share of the
+    CPU that the hosts' load figure is made of. Rows read for under 5 minutes are left out; a row that ran for under a
+    minute may never have been read."""
+    try:
+        got = c.execute("select c.tag, c.t, c.cpu_s, r.started_at, r.steps from row_cpu_last c join rows r on r.tag = c.tag "
+                        "where r.started_at is not null and c.cpu_s is not null").fetchall()
+    except sqlite3.Error:
+        return
+    agg = {}
+    first = None
+    for tag, t, cpu, s, steps in got:
+        el = t - s
+        if el < 300:
+            continue
+        first = t if first is None else min(first, s)
+        try:
+            st = json.loads(steps or "[]")
+        except ValueError:
+            st = []
+        lab = st[0][1] if st and len(st[0]) > 1 else None
+        if lab == "T:check-tests-lane" or (lab is None and TL_TAG.search(tag)):
+            k = "the full test-suite check (T:check-tests-lane, or a row tagged as one with no step read yet)"
+        elif lab is None:
+            k = "no step read yet"
+        else:
+            k = "every other step"
+        a = agg.setdefault(k, [0.0, 0.0, 0])
+        a[0] += cpu
+        a[1] += el
+        a[2] += 1
+    tot = sum(a[0] for a in agg.values())
+    if not tot:
+        return
+    print()
+    print("| CPU time by kind of row (rows with a CPU reading) | rows | CPU-hours | share of CPU | row-hours | share of row-hours | mean cores per row |")
+    print("|---|---|---|---|---|---|---|")
+    th = sum(a[1] for a in agg.values())
+    for k, a in sorted(agg.items(), key=lambda x: -x[1][0]):
+        print("| %s | %d | %.1f | %.0f%% | %.1f | %.0f%% | %.1f |" % (k, a[2], a[0] / 3600, 100 * a[0] / tot, a[1] / 3600, 100 * a[1] / th, a[0] / a[1]))
+    print()
+    print("_n=%d rows read on the hosts while running (one figure per row: its last reading); CPU seconds are the row's process tree's user and system time from its start_" % sum(a[2] for a in agg.values()))
 
 
 if __name__ == "__main__":

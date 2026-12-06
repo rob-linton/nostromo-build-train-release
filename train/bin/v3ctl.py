@@ -9,6 +9,7 @@
   v3ctl.py shadowcost [minutes]  what the shadow costs the fleet box: runs a minute, decide time, share of one core
   v3ctl.py place [hours] [targets...]  the load-aware host choice against what the picker did (default targets 80 85)
 """
+import re
 import json
 import os
 import sys
@@ -271,8 +272,12 @@ def shadow(c, hours):
     ms = sorted((r.get("v3") or {}).get("ms") or 0 for r in rows)
     print(f"Shadow, last {hours:g} h: {len(rows)} calls compared over {span:.1f} h ({f(rows[0]['t'])} to {f(rows[-1]['t'])}); bash answered {by}")
     print(f"  union calls {unions}; full-suite calls {tl}; slots the bash picker chose: {' '.join(hosts) or '-'}; engine time median {ms[len(ms) // 2]} ms, worst {ms[-1]} ms")
+    done = explained()
+    nx = sum(1 for r in diff if (r.get("t"), r.get("hint")) in done)
+    diff_all, diff = diff, [r for r in diff if (r.get("t"), r.get("hint")) not in done]
     nt = sum(1 for r in diff if cls(r) == "timing")
-    print(f"  different: {len(diff)} ({nt} timing, {len(diff) - nt} RULE)")
+    print(f"  different: {len(diff_all)} ({nt} timing, {len(diff) - nt} RULE"
+          + (f", {nx} explained with evidence: the bash picker cut its ledger before the shadow read it; `v3ctl.py shadowdiff`" if nx else "") + ")")
     # the engine file may have been swapped during the shadow (the log lines do not name it): split at the install time
     try:
         pin = open(os.environ.get("SCHED_V3_PINNED", os.path.join(T.STATE, "sched", "PINNED"))).read().split()
@@ -299,6 +304,119 @@ def shadow(c, hours):
     if "TL-CAP" not in reasons: need.append("a refusal at TL-CAP compared")
     if "LOAD-HOLD" not in reasons: need.append("a hold at the load hold compared")
     print("SWITCH-ON CONDITION (shadow part): " + ("MET" if not need else "NOT MET: " + "; ".join(need)))
+    return 0
+
+
+SLOT_HOSTS = {"worker_a": "h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e".split(),
+              "worker_b": "l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g".split()}     # rr/slotpick.sh host_of()
+EXPLAINED = os.environ.get("SCHED_V3_SHADOW_EXPLAINED", os.path.join(T.STATE, "sched-shadow-explained.jsonl"))
+
+
+def _slot_host(x):
+    for h, slots in SLOT_HOSTS.items():
+        if x in slots:
+            return h
+    return None
+
+
+def explained():
+    """-> {(t, hint): record} of shadow differences that have been explained with evidence (shadowdiff --record)."""
+    out = {}
+    try:
+        for line in open(EXPLAINED, errors="replace"):
+            try:
+                r = json.loads(line)
+                out[(r["t"], r["hint"])] = r
+            except (ValueError, KeyError):
+                continue
+    except OSError:
+        pass
+    return out
+
+
+def shadowdiff(record=False):
+    """Every differing PICK in the shadow log, read against the kept copies of the bash picker's ledger
+    (~/train-v3/ledger-arch/led-HHMMSS.gz, one every 20 s).
+
+    Why a pick can differ with no rule difference: the bash picker counts each start for 300 s from its ledger, and
+    after writing a pick it cuts the ledger to its last 600 lines (rr/slotpick.sh line 380). The shadow engine runs after
+    that cut. When the ledger spans less than 300 s, a start the bash decision counted is gone from what the engine
+    reads (reproduced in train/sched/tests/shadow-trim.sh).
+
+    A difference is classed LEDGER-CUT only on the bash picker's own words: its ledger line for that call says it held
+    a host for charged starts ("PACE: <host>(load5 .. + N pick(s) charged .. over hold ..)"), the engine's slot is on
+    that host, and the ledger after the cut did not reach back 300 s. Anything else stays RULE. --record writes the
+    LEDGER-CUT ones to the explained file, which the shadow view then leaves out of its RULE count."""
+    import glob
+    import gzip
+    path = os.environ.get("SCHED_V3_SHADOW_LOG", os.path.join(T.STATE, "sched-shadow.jsonl"))
+    arch = sorted(glob.glob(os.path.join(os.environ.get("SCHED_V3_LEDGER_ARCH", os.path.join(T.STATE, "ledger-arch")), "led-*.gz")))
+    f = lambda x: time.strftime("%H:%M:%SZ", time.gmtime(x))
+    diffs = []
+    for line in open(path, errors="replace"):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if not r.get("same", True):
+            diffs.append(r)
+    done = explained()
+    print(f"{len(diffs)} differing call(s) in the shadow log; {len(arch)} kept ledger copies; {len(done)} already recorded as explained")
+    ts_of = lambda ln: (re.search(r"\b(1[0-9]{9})\b", ln) or [None, None])[1]
+    for r in diffs:
+        b, v = r.get("bash") or {}, r.get("v3") or {}
+        head = f"{f(r['t'])} '{(r.get('hint') or '')[:40]}' bash rc={b.get('rc')} out='{b.get('out')}' | engine rc={v.get('rc')} out='{v.get('out')}'"
+        if b.get("rc") != 0 or v.get("rc") != 0 or not b.get("out") or not v.get("out"):
+            print(f"{head}\n    RULE: not a pick on both sides; this check has nothing to say about it")
+            continue
+        found = None
+        for a in arch:                                           # the first kept copy that holds this call's pick line
+            try:
+                lines = gzip.open(a, "rt", errors="replace").read().split("\n")
+            except OSError:
+                continue
+            for dt in (0, 1, 2, 3):
+                want = f"{b['out']} {r['t'] - dt}"
+                if want in lines:
+                    found = (a, lines, len(lines) - 1 - lines[::-1].index(want))
+                    break
+            if found:
+                break
+        if not found:
+            print(f"{head}\n    RULE (unread): no kept ledger copy holds this call's pick line (copies begin {os.path.basename(arch[0])[4:10] if arch else 'never'})")
+            continue
+        a, lines, i = found
+        pick_t = int(lines[i].split()[1])
+        pace = None
+        for j in range(i - 1, max(-1, i - 9), -1):               # this call's own lines sit just above its pick line, written under the lock
+            ln = lines[j]
+            if re.match(r"^[a-z0-9]{1,2} [0-9]{10}$", ln) or " WAIT: " in ln or " HOLD: PACE" in ln:
+                break                                            # another caller's section
+            m = re.match(r"^# [0-9]{10} PACE:(.*)$", ln)
+            if m:
+                pace = m.group(1)
+                break
+        held = {}
+        for h, why in re.findall(r"(interim[0-9])\(([^()]*(?:\([^()]*\)[^()]*)*)\)", pace or ""):
+            held[h] = why
+        vh, bh = _slot_host(v["out"]), _slot_host(b["out"])
+        first = next((int(t) for t in (ts_of(ln) for ln in lines) if t), None)
+        span = (pick_t - first) if first else None
+        charged = vh in held and ("charged" in held[vh] or "pick(s) x" in held[vh]) and "over hold" in held[vh]
+        cut = span is not None and span < 300 and len(lines) >= 600
+        print(head)
+        print(f"    bash's own line for this call: PACE:{pace or ' (none: bash held no host)'}")
+        print(f"    kept copy {os.path.basename(a)}: {len([x for x in lines if x])} lines, reaching back {span} s before the pick (the charge window is 300 s)")
+        if charged and cut:
+            print(f"    LEDGER-CUT: bash held {vh} for charged starts and chose {bh}; the engine, reading the ledger after the cut, chose {vh}. Not a rule difference.")
+            if record and (r["t"], r.get("hint")) not in done:
+                with open(EXPLAINED, "a") as fh:
+                    fh.write(json.dumps({"t": r["t"], "hint": r.get("hint"), "class": "ledger-cut", "bash": b.get("out"), "engine": v.get("out"),
+                                         "bash_pace_line": (pace or "")[:300], "ledger_copy": os.path.basename(a), "ledger_span_s": span,
+                                         "recorded": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "by": "v3ctl shadowdiff (bash's own PACE line)"}) + "\n")
+                print("    recorded as explained")
+        else:
+            print(f"    RULE: bash's line does not show it holding {vh} for charged starts with a ledger cut short ({'held ' + vh if vh in held else 'not held'}; span {span})")
     return 0
 
 
@@ -455,6 +573,8 @@ def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "step":
         return step(T.db(readonly=True), sys.argv[2], sys.argv[3:])
+    if cmd == "shadowdiff":
+        return shadowdiff(record="--record" in sys.argv)
     if cmd == "slots":
         return slots(T.db(readonly=True), sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 6.0)
     hours = float(sys.argv[2]) if len(sys.argv) > 2 else 2.0

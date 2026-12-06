@@ -544,6 +544,7 @@ def main():
     ap.add_argument('--place', default=None, help='text of rr/SCHED-V3-PLACE to put on the ENGINE side only, e.g. "mode observe" '
                     '(normalisation 2: the engine setting that file aside, which the bash picker cannot do, is taken out of the comparison and counted)')
     ap.add_argument('--head', default=None, help='text of rr/SCHED-V3-HEAD to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker\'s')
+    ap.add_argument('--placer', action='store_true', help="every call is made as lane 6's release placers make it: SLOTPICK_ORDERED_FLAG=/nonexistent (outside the ordered list even when rr/PICKER-ORDERED exists), SLOTPICK_HOLD_OK=1, SLOTPICK_DB 0 or 1, a '<tag> #<PR>' hint")
     a = ap.parse_args()
     global ENGINE
     if a.engine:
@@ -569,6 +570,12 @@ def main():
             st = os.path.join(base, 'state')
             os.makedirs(st)
             args, env, tags = gen(r, st, now, sleeper.pid, os.getpid())
+            if a.placer:
+                env.update(SLOTPICK_ORDERED_FLAG='/nonexistent', SLOTPICK_HOLD_OK='1', SLOTPICK_DB=r.choice(['0', '1']))
+                if r.random() < 0.5:
+                    env.update(SLOTPICK_TAGHINT=r.choice(['l5tl85915m #85915', 'l1t85836n #85836', 'l4ic85912 #85912']), SLOTPICK_KIND=r.choice(['tests-lane', '']))
+                    env['SLOTPICK_KIND'] or env.pop('SLOTPICK_KIND')
+                open(os.path.join(st, 'PICKER-ORDERED'), 'a').close()      # the flag file exists; the caller points past it
             res = {}
             for side, script in (('bash', SHIM if a.ref_engine else a.bash), ('v3', SHIM)):
                 d = os.path.join(base, side)
