@@ -250,3 +250,20 @@ Tonight's seven stay as counted: 5 ledger cut, 1 ENQ-TIE (inferred), 1 RULE (inf
    waiter that returns keeps its first enqueue time), an engine rule after parity.
 4. Shadow count for the record, 17:49Z: 9 differing picks in 4.9 hours (5 ledger cut, recorded; 1 ENQ-TIE, inferred; 3
    left RULE, inferred, unrecorded); 0 differing holds in about 17,000.
+
+### Lane 6's ledger fix, as sent 20:56Z on 7 Dec (item 2 of the list above; for after the cut)
+
+One line of `rr/slotpick.sh` (380): keep every ledger line whose epoch is newer than now minus
+`SLOTPICK_LEDGER_KEEP_S` (1,800 s, never below the pacing window), with a 20,000-line backstop, in place of the last
+600 lines. Frozen by lane 6 at `/tmp/lane_six/ledger-fix/slotpick.sh.new`, sha256 000000000000 (from revision-171324feb).
+- **Shadow:** the ledger-cut differences (5 of the 11 on 6 to 7 Dec) should go to zero; a difference of that shape
+  after the fix is real. The same-second differences are untouched by it. With this fix the shadow no longer needs the
+  cut ledger lines handed over: the hand-off for the one install is the waiter-list copy alone.
+- **Live picker:** each start is charged for its full 300 s, so slightly more "over hold with charges" holds; expected,
+  not a fault (this session's estimate: one or two more charged starts per host at the rates of 6 Dec; not measured).
+- **Lock-hold time** (lane 6's measurement, instrumented copies, flock to exit, pick / pick / hold in ms): today's
+  script at 600 lines 587 / 358 / 135; new at 3,600 lines 526 / 353 / 142; new at 20,000 lines 761 / 630 / 252.
+- **Engine:** `pick.py` mirrors the 600-line cut when it decides and must take the same age rule (same validation,
+  the no-epoch line kept, the backstop), with scenarios for ledgers older than the keep and over 20,000 lines. A new
+  engine file, with the whole evidence, on the picker file as installed.
+- Alone first or folded into the one install: the XO's call (asked by lane 6 and by this session).
