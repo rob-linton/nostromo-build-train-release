@@ -437,6 +437,33 @@ has each row's commit, check and result; it needs the tree hash of what each che
 out; reviewed; trialled in record-only mode ([private quotation omitted]) before it credits anything; about a week. No cap
 on rounds is built. This is section 4's "row result reuse by (tree, gate)" moved from phase 2 to next.
 
+### The operator's notice of 6 Dec, 21:49 AEDT: the second build server stops on Wednesday 9 December
+
+His words: "fair warning, the second build server will be shut down on wednesday, make the build train changes and more
+efficient by then as we will lose one build train server". This replaces "keep both until safe" (section 11): the date
+is his. The measured gate (status page, `one-host test`) stays as the measure of how far there is to go, not as a
+condition.
+
+Where it stands (store, 6 Dec evening): combined 5-minute load median 107, 90th percentile 133, against 96 cores on one
+host; about 24 rows running against about 18. One host carries about 60 to 75% of the work as it is.
+
+The work to Wednesday, in order of what each buys:
+
+1. **Kept worktree (change-revision-def9a821f) on every slot.** Blocked at the signer on the slow self-test step; lane 5's fixes to that
+   step (change-revision-64e5cd6a7, change-revision-7568dcca3) are queued for main, then a main sync of change-revision-def9a821f. Target: merged Monday, two-slot trial Monday
+   (`v3ctl.py slots`), rolled out Tuesday. Owners: lane 8 (the change), lane 6 (signing, slots), build-train (the
+   measurement).
+2. **The scheduler and the load-aware rule** (tonight), then its settings for one host: the same rule with one host is
+   "admit up to the target, hold the rest", which is what keeps a single host under its cores.
+3. **Re-test only what changed** (the operator's choice of 21:44 AEDT, then [private quotation omitted]): proposed to be brought
+   forward to record-only by Tuesday so its saving is measured before the host goes. Owner lane 9; the XO's call.
+4. **A one-host rehearsal before Wednesday**: mark the second host avoided (`rr/SLOTPICK-AVOID`) for some hours while it
+   still runs; measure queue, starts and merges; tune; undo is removing the line. The XO names the window.
+5. **A limit on hand-launched lane rows** while capacity is short (42% of row time in the last 24 hours was lane rows,
+   46% automatic per-change checks): fleet policy, the XO's.
+6. Stopping the host itself: `interim-stop.sh` (dry run twice), stop, never terminate; which host and what hour on
+   Wednesday are the operator's or the XO's to say.
+
 ## 13. Skills and standing instructions (operator, 6 Dec about 21:40 AEDT: [private quotation omitted])
 
 A change to the train that the skills do not describe will be undone by the next session that follows the old text.
