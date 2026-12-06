@@ -33,19 +33,23 @@ is made with all of those exactly as they stand that minute.
 2. **Differential test**: several hundred randomised scenarios run through the bash picker and the engine on identical
    inputs with the same clock; output, exit code, new ledger lines and waiter file compared. No unexplained difference.
 3. **Shadow on the live train** (`rr/SCHED-V3-SHADOW`): for one call in five the bash picker, after it has answered,
-   also asks the engine in decide-only mode (no writes) and the pair is logged to `~/train-v3/sched-shadow.jsonl`.
+   also asks the engine in decide-only mode (no writes, and on the bash picker's own host readings: no second ssh) and
+   the pair is logged to `~/train-v3/sched-shadow.jsonl`.
    Condition to switch on: at least **two hours and 300 compared calls**, covering picks and holds, unions, full-suite
    rows, a refusal at TL-CAP, a hold at the load hold (the two answers that protect the timed tests) and at least one
-   start on each host, with **every difference explained**. A difference is explained only if it is
-   a timing artefact (the engine read the hosts a moment later than the bash picker: a load figure on the other side of a
-   threshold, or a slot taken in between), shown by the two readings in the log line. Any difference in rule (class,
+   start on each host, with **every difference explained**. Since the engine decides on the bash picker's own
+   host readings, the only timing artefact left is a waiter that came or went between the two reads of the waiter list;
+   it is accepted only when the log line shows it. Any difference in rule (class,
    charge, cap, slot choice on equal readings) blocks the switch until fixed. `v3ctl.py shadow` prints the summary; it
    goes to the XO before the switch.
 4. **The XO's slot**: not before the change-revision-41dbb0f68 sync has signed and merged; a quiet minute; the XO told the second.
 
 ## Switching on, and off
 
-- On: `touch rr/SCHED-V3-ON` (with the hand-over lines installed by lane 6). The next call is answered by the engine.
+- On: `bash train/sched/install-engine.sh --switch-on '<who gave the GO, when>'`. It writes the pinned engine's sha256
+  into `rr/SCHED-V3-ON` and refuses unless the pinned copy is the committed one, the hand-over lines are live, the guard
+  is running and the shadow condition is MET. A bare `touch` does not switch it on: the hand-over lines refuse a flag that
+  does not name the installed engine.
 - Off, by hand: remove `rr/SCHED-V3-ON`. The next call is answered by the bash picker. Nothing is restarted.
 - Off, by itself, on an engine fault: the hand-over lines run the engine with a time limit; on any exit code the bash
   picker could not itself return (a crash, a timeout, a missing file) they set the flag aside

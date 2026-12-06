@@ -84,7 +84,7 @@ replace; the decision-log line; stderr; stdout; exit code.
 
 | Variable | Meaning |
 |---|---|
-| `SCHED_V3_ENGINE` | path of `pick.py` (shim and hand-over; default `/home/reviewer/src/build-train/train/sched/pick.py`) |
+| `SCHED_V3_ENGINE` | path of `pick.py` for the SHIM (tests; default the working tree). The hand-over lines ignore it: they run the pinned copy `/home/reviewer/train-v3/sched/pick.py`, unless `SCHED-V3-TESTMODE` exists beside the picker (test fixtures only) |
 | `SCHED_V3_DIR`, `SCHED_V3_PPID` | set by the shim and the hand-over: the called script's directory and the caller's pid |
 | `SCHED_V3_HANDOVER=1` | set by the hand-over only: never set a pacing file aside, exit 111 instead |
 | `SCHED_V3_DRY=1` | shadow: decide only |
@@ -383,3 +383,21 @@ Not implemented: this version is parity only.
   the gap can be fitted to what rows were measured to add, and a HOLD can say when to come back instead of "retry".
 - Let the head of the queue reserve the next start, so a HOLD-FASTPOLL head cannot lose it to a caller that is
   not in the waiter file yet.
+
+
+## After lane 6's review of 6 Dec (commit after 2f46d5d)
+
+- **H1, a caller that gives up.** The hand-over lines pass their own pid (`SCHED_V3_BASH_PID=$$`). The engine records that
+  process's start time when it starts and, just before its writes, requires the same process to exist and the answer pipe to
+  still have its reader; otherwise it writes nothing and exits 111 (`caller_alive`, `CallerGone`). Tests N1 (a subprocess
+  timeout that kills the bash, as slot-mover does; a `timeout` around a command substitution; and a control); with the
+  check disabled both fail.
+- **M1, the caller's environment.** The engine path and the timeout are fixed in the hand-over lines, and the engine's test
+  switches are unset, unless `SCHED-V3-TESTMODE` exists beside the picker. The shadow share comes from the flag file only.
+- **M2, the shadow's host reads.** None. The bash picker hands the engine its own readings of this call
+  (`SCHED_V3_HOSTREAD_<host>`, one added line in the host loop, inert unless this call is sampled); the shadow never runs
+  the helper. Its children and inherited descriptors are closed before the exec.
+- **L1** no fork without a flag (two file tests only). **L2** a slot is accepted only if this call offered it; HOLD and
+  HOLD-FASTPOLL only if the caller asked for them. **L3** the path above. **L5** `rr/SCHED-V3-ON` must hold the sha256 of
+  the installed engine (written by `install-engine.sh --switch-on`); a bare `touch`, or an engine changed after the
+  switch, trips to the bash picker without running anything (exit 112).

@@ -1,11 +1,28 @@
 #!/bin/bash
-# install-engine.sh [--check]: install the PINNED copy of the decision engine that the hand-over lines in rr/slotpick.sh run
+# install-engine.sh [--check | --switch-on '<reason>' | --switch-off]: install the PINNED copy of the decision engine that the hand-over lines in rr/slotpick.sh run
 # (~/train-v3/sched/pick.py). The live picker never runs the working tree: a commit or an edit here changes nothing live
 # until this script is run. Refuses while rr/SCHED-V3-ON exists unless --force (do not swap the engine under a live
 # decision without the XO knowing the second). Writes ~/train-v3/sched/PINNED (sha256, source commit, UTC time).
 set -u; HERE=$(cd "$(dirname "$0")" && pwd); D=$HOME/train-v3/sched; RR=${SCHED_RR:-/var/tmp/example-lane/rr}
 src=$(sha256sum "$HERE/pick.py" | cut -d' ' -f1); cur=$(sha256sum "$D/pick.py" 2>/dev/null | cut -d' ' -f1)
 if [ "${1:-}" = --check ]; then echo "source ${src:0:12} installed ${cur:0:12}$([ "$src" = "$cur" ] && echo ' (same)' || echo ' (DIFFERENT)'); pinned: $(cat "$D/PINNED" 2>/dev/null || echo none); flag: $([ -e "$RR/SCHED-V3-ON" ] && echo ON || echo off) shadow: $([ -e "$RR/SCHED-V3-SHADOW" ] && echo on || echo off)"; [ "$src" = "$cur" ]; exit; fi
+if [ "${1:-}" = --switch-off ]; then rm -f "$RR/SCHED-V3-ON" && echo "SWITCHED-OFF $(date -u +%FT%TZ): rr/SCHED-V3-ON removed; the bash picker decides" && echo "$(date -u +%FT%TZ) v3 (session -54) SCHED-V3 OFF: rr/SCHED-V3-ON removed by hand; the bash picker decides" >> "$RR/CHANGES.md"; exit; fi
+if [ "${1:-}" = --switch-on ]; then
+  # Switch the engine on: the flag's first word is the sha256 of the pinned engine, so the hand-over lines run exactly the
+  # version that was installed and compared in shadow, or nothing. Refuses unless every condition below holds.
+  why=${2:?--switch-on needs a reason in quotes (who gave the GO and when)}
+  [ "$src" = "$cur" ] || { echo "REFUSE: the pinned engine (${cur:0:12}) is not the committed source (${src:0:12}): install first"; exit 1; }
+  grep -q 'SCHED-V3-ON' "$RR/slotpick.sh" || { echo "REFUSE: rr/slotpick.sh does not carry the hand-over lines"; exit 1; }
+  grep -q '/home/reviewer/train-v3/sched/pick.py' "$RR/slotpick.sh" || { echo "REFUSE: the hand-over lines do not name the pinned engine path"; exit 1; }
+  [ -e "$RR/SCHED-V3-TESTMODE" ] && { echo "REFUSE: rr/SCHED-V3-TESTMODE exists in the live folder (it must only ever exist in test fixtures)"; exit 1; }
+  [ "$(systemctl --user is-active train-sched-guard 2>/dev/null)" = active ] || { echo "REFUSE: the guard (train-sched-guard) is not running"; exit 1; }
+  [ -e "$HOME/train-v3/SCHED-GUARD-OFF" ] && { echo "REFUSE: ~/train-v3/SCHED-GUARD-OFF exists (the guard would not act)"; exit 1; }
+  [ -e "$RR/SCHED-V3-ON" ] && { echo "REFUSE: already on"; exit 1; }
+  sh=$(python3 "$HERE/../bin/v3ctl.py" shadow 6 2>&1 | tail -n 1); case "$sh" in *"SWITCH-ON CONDITION (shadow part): MET"*) ;; *) [ "${3:-}" = --shadow-not-met-ok ] || { echo "REFUSE: $sh"; exit 1; };; esac
+  echo "$cur" > "$RR/.SCHED-V3-ON.new" && mv "$RR/.SCHED-V3-ON.new" "$RR/SCHED-V3-ON" || { echo "REFUSE: could not write the flag"; exit 1; }
+  echo "$(date -u +%FT%TZ) v3 (session -54) SCHED-V3 ON: rr/SCHED-V3-ON created (engine ${cur:0:12}; $why); the v3 engine decides row starts; undo: rm rr/SCHED-V3-ON (or train/sched/install-engine.sh --switch-off); it also sets itself aside on any fault (rr/sched-v3-fallback.log)" >> "$RR/CHANGES.md"
+  echo "SWITCHED-ON $(date -u +%FT%TZ) engine ${cur:0:12}; shadow: $sh"; exit 0
+fi
 [ -e "$RR/SCHED-V3-ON" ] && [ "${1:-}" != --force ] && { echo "REFUSE: rr/SCHED-V3-ON exists (the engine is deciding); --force to swap anyway"; exit 1; }
 python3 -I -S -m py_compile "$HERE/pick.py" || { echo "REFUSE: pick.py does not compile"; exit 1; }
 [ -z "$(git -C "$HERE" status --porcelain -- pick.py)" ] || { echo "REFUSE: pick.py has uncommitted changes: commit first, so the pinned copy is a recorded version"; exit 1; }

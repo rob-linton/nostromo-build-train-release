@@ -23,6 +23,8 @@ Extra environment (none of it read by the bash picker):
   SCHED_V3_DEADLINE_S    the engine's own deadline (default 280 s): past it, exit 111
   SCHED_V3_TEST_NOW      tests only: stands in for every `date +%s` the bash picker runs
   SCHED_V3_FAULT         tests only: 1 = exit 111 at once, hang = sleep until killed
+  SCHED_V3_BASH_PID      set by the hand-over lines ($$): that bash must still exist when the effects are written
+  SCHED_V3_HOSTREADS=1   shadow mode: SCHED_V3_HOSTREAD_<host> hold the bash picker's own host readings (no ssh)
 """
 import os
 import re
@@ -1159,6 +1161,23 @@ def read_hosts(base, env, req):
     return hs
 
 
+def shadow_hosts(base, env, req):
+    """L6 review M2 (6 Dec): the shadow makes NO host read of its own (no ssh, no child). It decides on the very
+    readings the bash picker used for this call, handed over as SCHED_V3_HOSTREAD_<host> (the helper's output after
+    the picker's own retry; empty = the picker could not read that host). So a difference between the two answers is
+    never a difference in what they saw of the hosts."""
+    hs = HostState()
+    for host, _mine in req:
+        raw = env.get('SCHED_V3_HOSTREAD_' + host)
+        out = cmdsub(raw) if raw else None
+        if out is not None and 'SLOTPICK-READ-OK' not in out.split('\n'):
+            out = None
+        hs.outs[host] = (out, clock())
+    hs.load_hold = _text(os.path.join(base, 'LOAD-HOLD'))
+    hs.tl_cap = _text(os.path.join(base, 'TL-CAP'))
+    return hs
+
+
 def read_locked(base, env, led, lock_ok):
     lk = Locked(lock_ok=lock_ok)
     lk.ledger = _text(led)
@@ -1316,8 +1335,55 @@ def _append_json(path, obj):
         pass
 
 
+def _proc_start(pid):
+    """The kernel's start time of a process (field 22 of /proc/<pid>/stat), or None when it does not exist."""
+    try:
+        with open('/proc/%d/stat' % pid, 'rb') as f:
+            return f.read().rsplit(b')', 1)[1].split()[19]
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+class CallerGone(Exception):
+    """The hand-over bash that asked for this decision is no longer there: nothing may be written for it."""
+
+
+def caller_mark(env):
+    """Hand-over mode: (pid, start time) of the bash that runs the hand-over lines (SCHED_V3_BASH_PID = its $$), read
+    once at the start. Without the variable (the shim, the suites): None, and no check is made."""
+    pid = env.get('SCHED_V3_BASH_PID', '')
+    if env.get('SCHED_V3_HANDOVER') != '1' or not is_digits(pid):
+        return None
+    st = _proc_start(int(pid))
+    if st is None:
+        raise CallerGone('the hand-over bash (pid %s) was gone before the engine started' % pid)
+    return (int(pid), st)
+
+
+def caller_alive(mark):
+    """L6 review H1 (6 Dec): a caller that gives up (slot-mover's subprocess timeout SIGKILLs its bash; a launcher's
+    `timeout` TERMs its group) leaves this engine running in `timeout`'s own process group. The bash picker in that
+    case writes nothing, because it is dead. So just before the writes: the same bash (same pid AND start time) must
+    still exist, and the pipe it reads the answer from must still have its reader."""
+    if mark is None:
+        return True
+    if _proc_start(mark[0]) != mark[1]:
+        return False
+    try:
+        import select
+        po = select.poll()
+        po.register(1, select.POLLOUT)
+        for _fd, ev in po.poll(0):
+            if ev & (select.POLLERR | select.POLLHUP | select.POLLNVAL):
+                return False
+    except Exception:
+        pass
+    return True
+
+
 def run(argv, env):
     t0 = time.monotonic()
+    mark = caller_mark(env)
     fault = env.get('SCHED_V3_FAULT', '')
     if fault == 'hang':
         time.sleep(86400)
@@ -1350,6 +1416,10 @@ def run(argv, env):
         raise RuntimeError(d.fault)
     _deadlines.pop('engine', None)              # the decision is complete: nothing interrupts the writes below
     _arm()
+    if env.get('SCHED_V3_FAULT_AT') == 'before-effects':      # tests only: hold here so a test can remove the caller
+        time.sleep(float(env.get('SCHED_V3_FAULT_SLEEP', '5')))
+    if not caller_alive(mark):
+        raise CallerGone('the hand-over bash (pid %d) went away during the decision: nothing written' % mark[0])
     err = apply_effects(d, base, env, led)
     path = _log_path(env, 'SCHED_V3_DECISION_LOG', 'sched-decisions.jsonl', led)
     if path:
@@ -1374,7 +1444,7 @@ def run_shadow(argv, env):
     base = env['SCHED_V3_DIR']
     led = env.get('SLOTPICK_LEDGER') or LIVE_LEDGER
     path = _log_path(env, 'SCHED_V3_SHADOW_LOG', 'sched-shadow.jsonl', led)
-    if not path:
+    if not path or env.get('SCHED_V3_HOSTREADS') != '1':       # no readings handed over: no comparison (never an ssh)
         return
     b_out, b_rc, b_now = env.get('SCHED_V3_BASH_OUT', ''), env.get('SCHED_V3_BASH_RC', ''), env.get('SCHED_V3_BASH_NOW', '')
     b_last, b_headw = env.get('SCHED_V3_BASH_LAST', ''), env.get('SCHED_V3_BASH_HEADW', '')
@@ -1388,7 +1458,7 @@ def run_shadow(argv, env):
         req = next(gen)
         while True:
             if req[0] == 'hosts':
-                reply = read_hosts(base, env, req[1])
+                reply = shadow_hosts(base, env, req[1])
             else:
                 reply = read_locked(base, env, led, True)
                 if is_digits(b_now):
@@ -1480,7 +1550,7 @@ def main():
                 _child.terminate()              # `timeout` passes the signal on to the host read
         except Exception:
             pass
-        why = str(ex) if str(ex).startswith('SCHED-V3 overload') else (
+        why = str(ex) if str(ex).startswith('SCHED-V3 overload') else ('SCHED-V3 caller gone: ' + str(ex)) if isinstance(ex, CallerGone) else (
             'SCHED-V3 engine fault: %s: %s' % (type(ex).__name__, ' '.join(str(ex).split())[:160]))
         try:
             os.write(2, (why + '\n').encode('utf-8', 'replace'))

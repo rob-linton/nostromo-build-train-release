@@ -59,7 +59,7 @@ Design and switch-on conditions: `docs/SCHEDULER.md`. The first lines of `STATUS
 - `rr/SCHED-V3-SHADOW` present: the bash picker decides; one call in five is also decided by the engine without writing
   anything, and the pair is logged. `python3 train/bin/v3ctl.py shadow 3` prints the comparison and whether the
   switch-on condition is met. Remove the file to stop the shadow.
-- `rr/SCHED-V3-ON` present: the engine decides. **To go back to the bash picker: `rm rr/SCHED-V3-ON`.** Nothing is
+- `rr/SCHED-V3-ON` present (it holds the engine's sha256; created only by `bash train/sched/install-engine.sh --switch-on '<reason>'`): the engine decides. **To go back to the bash picker: `rm rr/SCHED-V3-ON`.** Nothing is
   restarted; the next call is answered by bash.
 - The engine switches itself off (`SCHED-V3-ON.tripped-<UTC>`, reason in `rr/sched-v3-fallback.log`) on any fault, on a
   host passing a pacing file's bar, and through `train-sched-guard` when no row has started for 10 minutes with room on

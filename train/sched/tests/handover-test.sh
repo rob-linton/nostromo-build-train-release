@@ -9,7 +9,9 @@ patch -s -o "$T/patched.sh" "$REF" "$HERE/../handover.diff" || { echo "FAIL hand
 export SCHED_V3_ENGINE=$ENG
 # fresh <name>: a new state dir D with the patched picker, and its twin R with the unpatched reference (the expected answer)
 fresh() { D=$T/$1; R=$T/$1.ref; for d in "$D" "$R"; do mkfix "$d"; mk "$d" worker_a b 1; mk "$d" worker_a c none; mk "$d" worker_b 9 1; mk "$d" worker_b 4 2; hl "$d" worker_a 30.0; hl "$d" worker_b 40.0; done
-  cp "$T/patched.sh" "$D/slotpick.sh"; cp "$REF" "$R/slotpick.sh"; usefix "$D"; export SLOTPICK_HOST_GAP_S=0 SLOTPICK_PICK_CHARGE=0; unset SLOTPICK_HOLD_OK SLOTPICK_TAGHINT; }
+  cp "$T/patched.sh" "$D/slotpick.sh"; cp "$REF" "$R/slotpick.sh"; : > "$D/SCHED-V3-TESTMODE"; usefix "$D"; export SLOTPICK_HOST_GAP_S=0 SLOTPICK_PICK_CHARGE=0; unset SLOTPICK_HOLD_OK SLOTPICK_TAGHINT; }
+# on [engine file]: switch the engine on the way install-engine.sh --switch-on does: the flag's first word is the engine's sha256
+on() { sha256sum "${1:-${SCHED_V3_ENGINE:-$ENG}}" 2>/dev/null | cut -d' ' -f1 > "$D/SCHED-V3-ON"; }
 # both <file> <content>: the same control file in D and R
 both() { printf '%s' "$2" > "$D/$1"; printf '%s' "$2" > "$R/$1"; }
 refpick() { exp=$( (usefix "$R"; bash "$R/slotpick.sh" "$@" 2>"$R/err") ); exprc=$?; }
@@ -20,7 +22,7 @@ nlines() { [ -e "$1" ] && wc -l < "$1" || echo 0; }
 fresh a; refpick b c 9 4; call b c 9 4
 ok "A  no flag: same answer as the unpatched picker, no engine, no extra file" '[ "$out" = "$exp" ] && [ $rc = "$exprc" ] && [ ! -e "$D/decisions.jsonl" ] && [ ! -e "$D/sched-v3-fallback.log" ] && [ "$(sed -E "s/[0-9]{10}/E/" "$D/ledger")" = "$(sed -E "s/[0-9]{10}/E/" "$R/ledger")" ]'
 # B. flag present, healthy engine: the engine answers (its decision log gets the line), the flag stays
-fresh b; touch "$D/SCHED-V3-ON"; refpick b c 9 4; call b c 9 4
+fresh b; on; refpick b c 9 4; call b c 9 4
 ok "B1 flag present, healthy engine: the engine answered ($out; decision-log line written), same slot as bash, flag stays" '[ "$out" = "$exp" ] && [ $rc = 0 ] && [ "$(nlines "$D/decisions.jsonl")" = 1 ] && grep -q "\"slot\": \"$out\"" "$D/decisions.jsonl" && [ -e "$D/SCHED-V3-ON" ] && [ ! -e "$D/sched-v3-fallback.log" ] && grep -q "^$out [0-9]*$" "$D/ledger"'
 hl "$D" worker_a 120.0; hl "$D" worker_b 120.0; export SLOTPICK_HOLD_OK=1; call b c 9 4
 ok "B2 the engine's HOLD passes through: stdout HOLD, exit 4, flag stays" '[ "$out" = HOLD ] && [ $rc = 4 ] && [ "$(nlines "$D/decisions.jsonl")" = 2 ] && [ -e "$D/SCHED-V3-ON" ]'
@@ -29,22 +31,22 @@ ok "B3 a direct caller's hold: empty stdout, exit 4" '[ -z "$out" ] && [ $rc = 4
 echo "disk 91%" > "$D/SLOTPICK-PAUSE"; call b c 9 4; rm -f "$D/SLOTPICK-PAUSE"
 ok "B4 the engine's PAUSED passes through: stdout PAUSED, exit 3, flag stays" '[ "$out" = PAUSED ] && [ $rc = 3 ] && [ -e "$D/SCHED-V3-ON" ] && grep -q "PAUSED: disk (disk 91%)" "$D/err"'
 # C. engine fault (exit 111): the bash picker answers this very call, the flag is set aside, both logs get their line
-fresh c; touch "$D/SCHED-V3-ON"; refpick b c 9 4; export SLOTPICK_TAGHINT="q.sh cover15563"; SCHED_V3_FAULT=1 call b c 9 4
+fresh c; on; refpick b c 9 4; export SLOTPICK_TAGHINT="q.sh cover15563"; SCHED_V3_FAULT=1 call b c 9 4
 ok "C1 engine exits 111: bash answers with the right slot ($out), flag set aside, fallback line (exit=111, reason, hint), ledger TRIP line" '[ "$out" = "$exp" ] && [ $rc = 0 ] && [ ! -e "$D/SCHED-V3-ON" ] && ls "$D"/SCHED-V3-ON.tripped-* >/dev/null 2>&1 && [ "$(nlines "$D/sched-v3-fallback.log")" = 1 ] && grep -q "exit=111 reason=SCHED-V3 engine fault: .* hint=q.sh cover15563" "$D/sched-v3-fallback.log" && grep -q "^# [0-9]* SCHED-V3-TRIP: the engine exited 111" "$D/ledger" && [ ! -e "$D/decisions.jsonl" ]'
 SCHED_V3_FAULT=1 call b c 9 4
 ok "C2 the next call does not invoke the engine (no new fallback line, no decision line) and is answered" '[ -n "$out" ] && [ $rc = 0 ] && [ "$(nlines "$D/sched-v3-fallback.log")" = 1 ] && [ ! -e "$D/decisions.jsonl" ] && [ "$(grep -c SCHED-V3-TRIP "$D/ledger")" = 1 ]'
 # D. engine hangs past the timeout
-fresh d; touch "$D/SCHED-V3-ON"; refpick b c 9 4; t0=$(date +%s); SCHED_V3_FAULT=hang SCHED_V3_TIMEOUT_S=2 call b c 9 4; t1=$(date +%s)
+fresh d; on; refpick b c 9 4; t0=$(date +%s); SCHED_V3_FAULT=hang SCHED_V3_TIMEOUT_S=2 call b c 9 4; t1=$(date +%s)
 ok "D1 engine hangs: killed at the timeout (2 s here; took $((t1 - t0)) s), bash answers ($out), flag set aside, fallback line exit=124" '[ "$out" = "$exp" ] && [ $rc = 0 ] && [ ! -e "$D/SCHED-V3-ON" ] && grep -q "exit=124 " "$D/sched-v3-fallback.log" && [ $((t1 - t0)) -le 8 ]'
 SCHED_V3_FAULT=hang SCHED_V3_TIMEOUT_S=2 call b c 9 4
 ok "D2 the next call does not invoke the engine" '[ -n "$out" ] && [ "$(nlines "$D/sched-v3-fallback.log")" = 1 ]'
 # E. engine path missing
-fresh e; touch "$D/SCHED-V3-ON"; refpick b c 9 4; SCHED_V3_ENGINE=/nonexistent/pick.py call b c 9 4
+fresh e; on; refpick b c 9 4; SCHED_V3_ENGINE=/nonexistent/pick.py call b c 9 4
 ok "E1 engine file missing: bash answers ($out), flag set aside, fallback line (exit=$(sed -E 's/.*exit=([0-9]+).*/\1/' "$D/sched-v3-fallback.log" 2>/dev/null))" '[ "$out" = "$exp" ] && [ $rc = 0 ] && [ ! -e "$D/SCHED-V3-ON" ] && [ "$(nlines "$D/sched-v3-fallback.log")" = 1 ]'
 SCHED_V3_ENGINE=/nonexistent/pick.py call b c 9 4
 ok "E2 the next call does not invoke the engine" '[ -n "$out" ] && [ "$(nlines "$D/sched-v3-fallback.log")" = 1 ]'
 # E3. an engine that exits 0 with an answer outside the picker's contract is not believed
-fresh e3; touch "$D/SCHED-V3-ON"; refpick b c 9 4; printf 'print("slot-nine")\n' > "$D/fake.py"; SCHED_V3_ENGINE="$D/fake.py" call b c 9 4
+fresh e3; on; refpick b c 9 4; printf 'print("slot-nine")\n' > "$D/fake.py"; on "$D/fake.py"; SCHED_V3_ENGINE="$D/fake.py" call b c 9 4
 ok "E3 engine exits 0 but prints 'slot-nine': bash answers ($out), flag set aside, the fallback line says why" '[ "$out" = "$exp" ] && [ $rc = 0 ] && [ ! -e "$D/SCHED-V3-ON" ] && grep -q "exit=0 reason=its answer .slot-nine. is not one this picker gives" "$D/sched-v3-fallback.log"'
 # F. a host over a revert-over bar. Engine called as the hand-over calls it (SCHED_V3_HANDOVER=1): exit 111, nothing written
 for f in PICK-GAP PICK-CHARGE-BY-KIND; do
@@ -58,7 +60,7 @@ for f in PICK-GAP PICK-CHARGE-BY-KIND; do
   out=$( (usefix "$D/shim"; bash "$D/shim/slotpick.sh" b c 9 4 2>"$D/err") ); rc=$?; refpick b c 9 4
   ok "F2 $f: engine without SCHED_V3_HANDOVER sets the file aside itself and answers as bash does ($out)" '[ "$out" = "$exp" ] && [ $rc = "$exprc" ] && [ ! -e "$D/shim/$f" ] && ls "$D"/shim/$f.reverted-* >/dev/null 2>&1 && ls "$R"/$f.reverted-* >/dev/null 2>&1 && grep -q "REVERT: worker_b load5 88.0 is over revert-over 85" "$D/shim/ledger"'
   # through the patched picker with the flag present: engine flag set aside FIRST, then bash answers and sets the data file aside
-  touch "$D/SCHED-V3-ON"; call b c 9 4
+  on; call b c 9 4
   ok "F3 $f: through the hand-over: SCHED-V3-ON set aside, bash answers ($out), then bash sets $f aside; fallback line names the overload" '[ "$out" = "$exp" ] && [ $rc = "$exprc" ] && [ ! -e "$D/SCHED-V3-ON" ] && ls "$D"/SCHED-V3-ON.tripped-* >/dev/null 2>&1 && [ ! -e "$D/$f" ] && ls "$D"/$f.reverted-* >/dev/null 2>&1 && grep -q "exit=111 reason=SCHED-V3 overload: worker_b load5 88.0 over rr/$f.s revert-over 85 hint=" "$D/sched-v3-fallback.log" && [ "$(grep -n "SCHED-V3-TRIP" "$D/ledger" | cut -d: -f1)" -lt "$(grep -n "REVERT:" "$D/ledger" | cut -d: -f1)" ]'
 done
 # G. shadow mode: the bash picker answers exactly as without it; the engine's would-be answer lands in the shadow log
@@ -85,11 +87,11 @@ done
 fresh i; echo 0 > "$D/SCHED-V3-SHADOW"; for _ in 1 2 3 4 5 6; do rm -f "$D/ledger"; call b c 9 4; done; sleep 1
 ok "I1 first line of the flag file sets the share (0: no shadow line in 6 calls)" '[ ! -e "$D/shadow.jsonl" ]'
 rm -f "$D/ledger"; SCHED_V3_SHADOW_N=1 call b c 9 4; sleep 1.5
-ok "I2 SCHED_V3_SHADOW_N=1 overrides the file (a shadow line)" '[ "$(nlines "$D/shadow.jsonl")" = 1 ]'
-echo 1 > "$D/SCHED-V3-SHADOW"; n0=$(nlines "$D/shadow.jsonl"); for _ in $(seq 1 32); do rm -f "$D/ledger"; SCHED_V3_SHADOW_N=5 call b c 9 4; done; sleep 2; n1=$(( $(nlines "$D/shadow.jsonl") - n0 ))
+ok "I2 the share comes from the flag file only: SCHED_V3_SHADOW_N in a caller's environment changes nothing (still no line; review M1)" '[ ! -e "$D/shadow.jsonl" ]'
+echo 5 > "$D/SCHED-V3-SHADOW"; n0=$(nlines "$D/shadow.jsonl"); for _ in $(seq 1 32); do rm -f "$D/ledger"; call b c 9 4; done; sleep 2; n1=$(( $(nlines "$D/shadow.jsonl") - n0 ))
 ok "I3 a share of 1 in 5: 32 calls gave $n1 shadow lines (some, not all)" '[ "$n1" -ge 1 ] && [ "$n1" -le 20 ]'
 # J. SCHED-V3-ON wins over SCHED-V3-SHADOW
-fresh j; touch "$D/SCHED-V3-ON"; echo 1 > "$D/SCHED-V3-SHADOW"; call b c 9 4; sleep 1
+fresh j; on; echo 1 > "$D/SCHED-V3-SHADOW"; call b c 9 4; sleep 1
 ok "J  both flags: the engine answers (decision line), no shadow line" '[ $rc = 0 ] && [ "$(nlines "$D/decisions.jsonl")" = 1 ] && [ ! -e "$D/shadow.jsonl" ]'
 # K. side by side on ONE ledger: the same flock on the same lock file. 12 concurrent picks, 6 by the bash picker and 6 by the
 # engine (its shim), one host at load5 85 (10 per pick over 300 s: one start fits under the hold of 90) -> exactly one start
@@ -105,4 +107,43 @@ ok "L  the helper gets the same arguments from both (host, run, the read command
 fresh m; cp "$HERE/../slotpick.sh" "$D/slotpick.sh"; for d in "$D" "$R"; do : > "$d/ledger.lock"; flock "$d/ledger.lock" sleep 3 & done; sleep 0.3
 exp=$( (usefix "$R"; SLOTPICK_LOCK_WAIT=1 bash "$R/slotpick.sh" b c 9 4 2>"$R/err") ); exprc=$?; SLOTPICK_LOCK_WAIT=1 call b c 9 4; wait
 ok "M  lock busy: the engine waits the same second, warns and picks as bash does ($out), same stderr and ledger text" '[ "$out" = "$exp" ] && [ $rc = "$exprc" ] && grep -q "WARN: ledger lock busy 1 s; picking without it" "$D/err" && [ "$(sed -E "s/[0-9]{10}/E/" "$D/ledger")" = "$(sed -E "s/[0-9]{10}/E/" "$R/ledger")" ] && cmp -s "$D/err" "$R/err"'
+# N. lane 6's review of 6 Dec (H1, M1, M2, L2, L5)
+# H1: the caller gives up while the engine is deciding: the engine must write NOTHING. Both ways.
+fresh n1; on; export SCHED_V3_FAULT_AT=before-effects SCHED_V3_FAULT_SLEEP=4
+python3 - "$D" <<'PY'
+import subprocess, sys, os
+d = sys.argv[1]
+try: subprocess.run(["bash", d + "/slotpick.sh", "b", "c", "9", "4"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2)
+except subprocess.TimeoutExpired: pass
+PY
+sleep 7; unset SCHED_V3_FAULT_AT SCHED_V3_FAULT_SLEEP; out=$(nlines "$D/ledger"); rc=0
+ok "N1 H1: the caller's bash is killed (subprocess timeout, as slot-mover does) while the engine decides: no pick line, no ledger line at all, no decision line, the flag stays" '! grep -qE "^[a-z0-9]{1,2} [0-9]+$" "$D/ledger" 2>/dev/null && [ "$(nlines "$D/ledger")" = 0 ] && [ "$(nlines "$D/decisions.jsonl")" = 0 ] && [ -e "$D/SCHED-V3-ON" ]'
+fresh n1b; on; export SCHED_V3_FAULT_AT=before-effects SCHED_V3_FAULT_SLEEP=1; refpick b c 9 4; call b c 9 4; unset SCHED_V3_FAULT_AT SCHED_V3_FAULT_SLEEP
+ok "N1 control: the same pause with a caller that waits: the engine answers ($out) and writes its pick line" '[ "$out" = "$exp" ] && [ $rc = 0 ] && grep -qE "^$exp [0-9]+$" "$D/ledger" && [ -e "$D/SCHED-V3-ON" ]'
+fresh n1c; on; export SCHED_V3_FAULT_AT=before-effects SCHED_V3_FAULT_SLEEP=4; x=$(timeout 2 bash "$D/slotpick.sh" b c 9 4 2>/dev/null); sleep 7; unset SCHED_V3_FAULT_AT SCHED_V3_FAULT_SLEEP; out=$x; rc=0
+ok "N1 H1 (TERM form): timeout 2 around the picker in a command substitution: nothing written after the caller left" '[ "$(nlines "$D/ledger")" = 0 ] && [ "$(nlines "$D/decisions.jsonl")" = 0 ]'
+# M1: without the TESTMODE file (as in the live folder) the caller's environment cannot redirect or fault the engine
+fresh n2; rm -f "$D/SCHED-V3-TESTMODE"; sed -i "s|_v3e=/home/reviewer/train-v3/sched/pick.py; _v3t=300|_v3e=$ENG; _v3t=300|" "$D/slotpick.sh"; on "$ENG"; refpick b c 9 4
+SCHED_V3_ENGINE=/nonexistent/pick.py SCHED_V3_FAULT=1 SCHED_V3_TIMEOUT_S=0 SCHED_V3_TEST_NOW=5 call b c 9 4
+ok "N2 M1: no TESTMODE file: SCHED_V3_ENGINE, _FAULT, _TIMEOUT_S and _TEST_NOW in the caller's environment are ignored: the fixed engine answers ($out), real time in the ledger, flag stays" '[ "$out" = "$exp" ] && [ $rc = 0 ] && [ -e "$D/SCHED-V3-ON" ] && [ ! -e "$D/sched-v3-fallback.log" ] && ! grep -q "^$exp 5$" "$D/ledger" && grep -qE "^$exp [0-9]{10}$" "$D/ledger"'
+fresh n2b; on; refpick b c 9 4; SCHED_V3_FAULT=1 call b c 9 4
+ok "N2 control: with the TESTMODE file the same fault switch does reach the engine (flag set aside, bash answers)" '[ "$out" = "$exp" ] && [ ! -e "$D/SCHED-V3-ON" ]'
+# L5: the flag must name the installed engine
+fresh n3; echo 0000000000000000000000000000000000000000000000000000000000000000 > "$D/SCHED-V3-ON"; refpick b c 9 4; call b c 9 4
+ok "N3 L5: a flag naming another engine: the engine is NOT run (no decision line), flag set aside (exit=112), bash answers ($out)" '[ "$out" = "$exp" ] && [ $rc = 0 ] && [ ! -e "$D/SCHED-V3-ON" ] && [ "$(nlines "$D/decisions.jsonl")" = 0 ] && grep -q "exit=112 reason=rr/SCHED-V3-ON names engine" "$D/sched-v3-fallback.log"'
+fresh n3b; : > "$D/SCHED-V3-ON"; refpick b c 9 4; call b c 9 4
+ok "N3 an empty flag (a bare touch) is refused the same way" '[ "$out" = "$exp" ] && [ ! -e "$D/SCHED-V3-ON" ] && grep -q "exit=112" "$D/sched-v3-fallback.log"'
+# L2: only answers this call could get
+fresh n4; printf 'print("x")\n' > "$D/fake.py"; on "$D/fake.py"; refpick b c 9 4; SCHED_V3_ENGINE="$D/fake.py" call b c 9 4
+ok "N4 L2: the engine names slot x, which this call did not offer: refused, flag set aside, bash answers ($out)" '[ "$out" = "$exp" ] && [ ! -e "$D/SCHED-V3-ON" ] && grep -q "not one this picker gives to this call" "$D/sched-v3-fallback.log"'
+fresh n4b; printf 'import sys\nprint("HOLD")\nsys.exit(4)\n' > "$D/fake.py"; on "$D/fake.py"; refpick b c 9 4; SCHED_V3_ENGINE="$D/fake.py" call b c 9 4
+ok "N4 L2: HOLD to a caller that did not set SLOTPICK_HOLD_OK: refused, bash answers" '[ "$out" = "$exp" ] && [ ! -e "$D/SCHED-V3-ON" ]'
+fresh n4c; printf 'import sys\nprint("HOLD")\nsys.exit(4)\n' > "$D/fake.py"; on "$D/fake.py"; SLOTPICK_HOLD_OK=1 SCHED_V3_ENGINE="$D/fake.py" call b c 9 4
+ok "N4 control: the same HOLD to a caller that asked for it is passed on (exit 4, flag stays)" '[ "$out" = HOLD ] && [ $rc = 4 ] && [ -e "$D/SCHED-V3-ON" ]'
+# M2: the shadow makes no host read of its own
+fresh n5; printf '#!/bin/bash\necho "$1" >> "$BHREC"\nHOME=$FIX/$1 bash -c "$3"\n' > "$D/bh.sh"; export BHREC="$D/bhrec"; echo 1 > "$D/SCHED-V3-SHADOW"; refpick b c 9 4; call b c 9 4
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$D/shadow.jsonl" ] && break; sleep 0.3; done; sleep 0.5
+ok "N5 M2: a shadowed call reads each host once (the bash picker's own read; $(nlines "$D/bhrec") reads), and the shadow line is written with same=true and both load readings equal" '[ "$(nlines "$D/bhrec")" = 2 ] && [ "$(nlines "$D/shadow.jsonl")" = 1 ] && grep -q "\"same\": true" "$D/shadow.jsonl" && python3 -c "import json,sys; r=json.loads(open(sys.argv[1]).readline()); sys.exit(0 if r[\"loads\"][\"bash\"]==r[\"loads\"][\"v3\"] and r[\"loads\"][\"v3\"] else 1)" "$D/shadow.jsonl"'
+unset BHREC
+
 echo "HANDOVER-TEST pass=$pass fail=$fail"; [ $fail = 0 ]
