@@ -10,7 +10,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHED = os.path.dirname(HERE)
-PICKER = os.path.join(SCHED, 'slotpick.sh.handover2-on-97b3c0d2')      # the fixed hand-over lines
+PICKER = os.path.join(SCHED, 'slotpick.sh.handover3-on-97b3c0d2')      # the fixed hand-over lines
 PICKER_FIRST = os.path.join(SCHED, 'slotpick.sh.handover-on-97b3c0d2')   # the first version, live since 6 Dec 12:10Z
 LH = 'SWITCH-ON CONDITION (shadow part): NOT MET: a hold at the load hold compared'
 CASES = [

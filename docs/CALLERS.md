@@ -1,35 +1,250 @@
 # Who calls the slot picker, and how
 
-Made 6 Dec 2026 14:39Z by `python3 train/bin/callers.py` over the live script folders (/var/tmp/example-lane/rr,
-/var/tmp/lane_six, /tmp/lane_six, /var/tmp/lane-fleet, /var/tmp/lane-nine), plus two forms the search cannot see, added by hand.
-**Lane 6 is asked to check this list against its own knowledge of who calls the picker: a caller missing here is the
-failure the list exists to prevent.** `train/sched/tests/callers-test.sh` runs every form below with the engine deciding
-through the real hand-over lines, hosts stubbed.
+Made 6 Dec 2026 14:59Z by `python3 train/bin/callers.py` over the live script folders (/var/tmp/example-lane/rr,
+/var/tmp/lane_six, /tmp/lane_six, /var/tmp/lane-fleet, /var/tmp/lane-nine). Backups, tests, logs and staged copies are left out, so
+counts here are lower than a plain search of every file. **This is the second version.** Lane 6 checked the first
+(revision-092c8dc8f) and found it incomplete: 13 scripts that source `rr/slotdefault.sh` outside the `queue-X-*` names, and
+every caller that restricts its slots through the ENVIRONMENT (`SLOTPICK_HEAVY_SLOTS`, `SLOTPICK_HEAVY_OK`) or
+relies on `rr/SLOT-EXCLUSIVE`. Lane 6 found no caller in a systemd unit, a crontab or a lane's clone.
+**Lane 6 is asked to check this version too: a caller or a setting missing here is the failure the list exists to
+prevent.** `train/sched/tests/callers-test.sh` runs the forms below with the engine deciding through the real hand-over
+lines, hosts stubbed.
 
-Why it exists: the first hand-over lines (in the live picker revision-171324feb since 6 Dec 12:10Z, inert without the flag)
-accepted a slot from the engine only when it was among the call's arguments. Nearly every caller gives no arguments. With
-the engine switched on, 12 of the 17 forms would have set it aside at their first pick, each leaving two pick lines in
-the ledger. Found before any switch-on, by reading that line against these callers.
+## Why it exists: two defects of one family in the hand-over lines, both found before any switch-on
 
-## Added by hand (the search does not match a picker path that holds a command substitution)
+1. The first hand-over lines (in the live picker revision-171324feb since 6 Dec 12:10Z, inert without the flag file) accepted a
+   slot from the engine only when it was among the call's arguments. Nearly every caller gives none. With the engine
+   on, 21 of the 29 forms below would have set it aside at their first pick, each leaving two pick lines (and it lets
+   through one of the 6 refusal rows: a caller that names a retired slot among its letters).
+2. The first fix (revision-092c8dc8f, never installed) accepted, for a call with no letters, any of the picker's 46 slots. Lane 6
+   and the observer pointed out that a caller can restrict its slots without giving letters. That fix would have
+   accepted a slot outside the caller's own heavy lists, a retired slot named in `rr/SLOT-EXCLUSIVE`, or a slot on a
+   host the database guard had flagged: all 6 refusal rows below got through it (run against that file: 6 of 6 NOT REFUSED).
 
-- `rr/slotdefault.sh` lines 16 and 26, sourced by 609 of the 628 `rr/queue-X-*.sh` scripts (the union launch
-  `queue-X-l9union.sh`, the cover launches and every lane row that names no slot):
-  `SLOTPICK_TAGHINT="$_sd_hint" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=$_sd_db SLOTPICK_HEAVY=$_sd_heavy bash "$(dirname "${BASH_SOURCE[0]}")/slotpick.sh" </dev/null`
-  (no slot letters; DB 0 for the union queue, else 1; HEAVY 1 for cut pre-proofs and `--all` gated runs).
-- The 19 `queue-X` scripts that do not source it take their slot from `L6_SLOT` set by their caller, or call another
-  `queue-X` script; none calls the picker itself (checked by the search below).
-- `rr/slot-mover.py` line 101 is found by the search as a Python call; its environment is set on lines 97 to 100:
-  `SLOTPICK_HEAVY` 0 or 1, `SLOTPICK_LEDGER=/tmp/l6-slotmover-ledger.txt`, `SLOTPICK_HOLD_OK=1`, `SLOTPICK_DB=0` for a
-  union row, `SLOTPICK_TAGHINT` for a priority row; no slot letters.
+**The rule now** (`train/sched/handover.diff`, picker revision-8628c0cd8, not installed): the engine's slot is accepted only
+when it is in the picker's own candidate list for that very call. The hand-over lines keep no list of their own: they
+run the picker again with `SLOTPICK_V3_LIST=1`, which makes it print its candidate slots and stop before any host is
+read or anything is written. So the allowed set is, by construction, what the picker itself would consider: the letters
+given, or its default list; the caller's `SLOTPICK_HEAVY_SLOTS` and `SLOTPICK_HEAVY_OK` when `SLOTPICK_HEAVY=1`; minus
+hosts in `rr/SLOTPICK-AVOID` and, for a row with `SLOTPICK_DB=1`, in `rr/SLOTPICK-AVOID-DB` and
+`rr/SLOTPICK-AVOID-DB.d/*`; minus every slot in `rr/SLOT-EXCLUSIVE`. A slot retired tomorrow by a line in that file
+is refused tomorrow, with no change here. Cost: one more start of the picker, up to its candidate list, on a pick only.
 
-## Found by the search
+## Not callers, but they depend on the picker or feed it
+
+- `rr/prio_move.py` lines 36 to 48 and 226 read `rr/slotpick.sh` as text: the `host_of()` case arms and the `HEAVY=(`
+  and `HEAVY_OK=(` lines. Checked: its own `parse_host_of` and `parse_list` give the same 46 slots (22 and 24) and the
+  same two lists on the fixed file as on the live one; those four lines are byte-identical in both. It also reads
+  `rr/SLOT-EXCLUSIVE` and the avoid files. `rr/slot-mover.py` line 408 uses the same parser.
+- `rr/rampg-avoid-sync.sh` writes `rr/SLOTPICK-AVOID-DB.d/rampg-<host>` when a host's database memory is tight. The
+  picker and the engine both read it for a row with `SLOTPICK_DB=1` (two rows of the table).
+
+## What callers-test.sh covers: the fixed lines, then today's live file
 
 ```
-files read that name slotpick.sh (scripts only; backups, tests, logs and staged copies left out): 1675
+===== the fixed hand-over lines =====
+/tmp/lane_six/lp.sh:10, 757 launcher files, lp-pick.ordered.sh:12 | SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+rr/lp-pick.ordered.sh:20 (the ordered launcher poll)       | SLOTPICK_WAITER_ID=[private quotation omitted] SLOTPICK_FASTPOLL_OK=1 SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/tmp/lane_six/placer-r37-*.sh:26 (41 placers)                   | SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="l5tl15915m change-revision-c67283f2e" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+rr/slotdefault.sh:16,26 (609 queue-X scripts), light row   | SLOTPICK_TAGHINT="queue-X-gaterow.sh revision-b7a603cf5 cover15000g0dac scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+rr/slotdefault.sh:16,26, heavy row (cut pre-proof, --all)  | SLOTPICK_TAGHINT="queue-X-cut33pp.sh abc" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 bash "$PWD/slotpick.sh" </dev/null
+    answer 'g'  exit 0 | bash alone: 'g'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+rr/slotdefault.sh via queue-X-l9union.sh (the union launch) | SLOTPICK_TAGHINT="queue-X-l9union.sh 15000 abc" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=0 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+rr/slot-mover.py:101, light row, its own ledger            | SLOTPICK_HEAVY=0 SLOTPICK_LEDGER="$PWD/mover-ledger" SLOTPICK_HOLD_OK=1 bash "$PWD/slotpick.sh" </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+rr/slot-mover.py:101, heavy row                            | SLOTPICK_HEAVY=1 SLOTPICK_LEDGER="$PWD/mover-ledger" SLOTPICK_HOLD_OK=1 bash "$PWD/slotpick.sh" </dev/null
+    answer 'g'  exit 0 | bash alone: 'g'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+rr/slot-mover.py:99-101, a union row with its hint         | SLOTPICK_HEAVY=0 SLOTPICK_LEDGER="$PWD/mover-ledger" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=0 SLOTPICK_TAGHINT="l9unionc15000-revision-a196ba745" bash "$PWD/slotpick.sh" </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/var/tmp/lane-nine/union-check.sh:106 (the union probe, letters given) | SLOTPICK_TAGHINT="queue-X-l9union.sh 15000 lab" SLOTPICK_DB=0 SLOTPICK_HEAVY=0 bash $RRp/slotpick.sh 1b 1c m u </dev/null
+    answer '1b' exit 0 | bash alone: '1b' exit 0 | ACCEPTED | pick lines in the ledger: 1
+rr/launch-covers-*.sh:10-11, rr/pp-loop.sh:19 (one host's letters) | bash slotpick.sh l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g </dev/null
+    answer 'l'  exit 0 | bash alone: 'l'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+rr/pp-loop2.sh:40 (heavy, L6_PP_SLOTS unset)               | SLOTPICK_HEAVY=1 bash slotpick.sh ${L6_PP_SLOTS:-} </dev/null
+    answer 'g'  exit 0 | bash alone: 'g'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/tmp/lane_six/postcut-rows-454.sh:30 (a letter list)            | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh 1c 1d d b e z g p x r 1e j a i c k f s q h 1b y </dev/null
+    answer '1c' exit 0 | bash alone: '1c' exit 0 | ACCEPTED | pick lines in the ledger: 1
+/tmp/lane_six/postcut-heldq.sh:9 (heavy flag, one host)         | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g </dev/null
+    answer 'g'  exit 0 | bash alone: 'g'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/tmp/lane_six/crall-when-settled2.sh:8, relaunch-t21-special.sh:22, launchlist-t21.sh:23 | SLOTPICK_HOLD_OK=1 bash slotpick.sh b c d </dev/null
+    answer 'b'  exit 0 | bash alone: 'b'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/var/tmp/lane-nine/launch-when-free.sh:7 (bare, no hint)      | SLOTPICK_HOLD_OK=1 bash slotpick.sh
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/var/tmp/lane-nine/bvq/tl-waves.sh:74 (the letters as ONE quoted word) | SLOTPICK_HOLD_OK=1 bash slotpick.sh "h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e"
+    answer 'j'  exit 0 | bash alone: 'j'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/tmp/lane_six/launch-bat277.sh:5, rerun-bat277-i1.sh:4, launch-c4g.sh:5 (a proof for worker_a: its slots as BOTH heavy lists) | SLOTPICK_TAGHINT="queue-X-bat277.sh bat277 x" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS="j k q r s y z e f" SLOTPICK_HEAVY_OK="j k q r s y z e f" bash "$PWD/slotpick.sh" </dev/null
+    answer 'j'  exit 0 | bash alone: 'j'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+  the same call, an engine that answers a slot on the OTHER host | SLOTPICK_TAGHINT="queue-X-bat277.sh bat277 x" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS="j k q r s y z e f" SLOTPICK_HEAVY_OK="j k q r s y z e f" bash "$PWD/slotpick.sh" </dev/null
+    an engine answering 'l'  -> answer 'j'  exit 0 | bash alone: 'j'  | REFUSED, as it must be: the engine is set aside, the bash picker answers | pick lines: 1
+/tmp/lane_six/launch-bat277.sh:5, launch-c4g.sh:6 (the proof for worker_b) | SLOTPICK_TAGHINT="queue-X-gaterow.sh c4g 15625" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS="l m o t u v w 3 4 5 6 7 8 9 2b 2d 2e 2f" SLOTPICK_HEAVY_OK="l m o t u v w 3 4 5 6 7 8 9 2b 2d 2e 2f" bash "$PWD/slotpick.sh" </dev/null
+    answer 'l'  exit 0 | bash alone: 'l'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+  the same call, an engine that answers a slot on the OTHER host | SLOTPICK_TAGHINT="queue-X-gaterow.sh c4g 15625" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS="l m o t u v w 3 4 5 6 7 8 9 2b 2d 2e 2f" SLOTPICK_HEAVY_OK="l m o t u v w 3 4 5 6 7 8 9 2b 2d 2e 2f" bash "$PWD/slotpick.sh" </dev/null
+    an engine answering 'j'  -> answer 'l'  exit 0 | bash alone: 'l'  | REFUSED, as it must be: the engine is set aside, the bash picker answers | pick lines: 1
+/tmp/lane_six/launch-lkheal15643b.sh:7 (the heavy split: a FIPS build on the heavy slots) | SLOTPICK_TAGHINT="queue-X-gaterow.sh abc cover15643lkh2 scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS='h i p x a b c d g' SLOTPICK_HEAVY_OK='j k q r s y z e f' bash "$PWD/slotpick.sh" </dev/null
+    answer 'h'  exit 0 | bash alone: 'h'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+  the same call, an engine that answers a light slot outside both lists | SLOTPICK_TAGHINT="queue-X-gaterow.sh abc cover15643lkh2 scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS='h i p x a b c d g' SLOTPICK_HEAVY_OK='j k q r s y z e f' bash "$PWD/slotpick.sh" </dev/null
+    an engine answering 'm'  -> answer 'h'  exit 0 | bash alone: 'h'  | REFUSED, as it must be: the engine is set aside, the bash picker answers | pick lines: 1
+any bare caller while rr/SLOT-EXCLUSIVE names 1e 2e 2f 3a  | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+  the same call, an engine that answers the retired slot   | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    an engine answering '2e' -> answer 'e'  exit 0 | bash alone: 'e'  | REFUSED, as it must be: the engine is set aside, the bash picker answers | pick lines: 1
+  a caller that NAMES the retired slot among its letters, same engine | SLOTPICK_HOLD_OK=1 bash slotpick.sh 2e 2d 9 </dev/null
+    an engine answering '2e' -> answer '2d' exit 0 | bash alone: '2d' | REFUSED, as it must be: the engine is set aside, the bash picker answers | pick lines: 1
+a DB row (SLOTPICK_DB=1) while worker_a is flagged by the database guard | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'l'  exit 0 | bash alone: 'l'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+  the same call, an engine that answers a slot on the flagged host | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    an engine answering 'b'  -> answer 'l'  exit 0 | bash alone: 'l'  | REFUSED, as it must be: the engine is set aside, the bash picker answers | pick lines: 1
+a union row (SLOTPICK_DB=0) under the same flag: the flag does not apply | SLOTPICK_TAGHINT="queue-X-l9union.sh 15000 abc" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=0 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+rr/slotdefault.sh:16 while every host is over the load hold (the launcher then waits SLOTPICK_HOLD_SLEEP_S and asks again) | SLOTPICK_TAGHINT="queue-X-gaterow.sh abc cover15000g0dac scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
+    answer 'HOLD' exit 4 | bash alone: 'HOLD' exit 4 | ACCEPTED | pick lines in the ledger: 0
+a caller that does not ask for the word HOLD (no SLOTPICK_HOLD_OK), same state | bash slotpick.sh l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g </dev/null
+    answer ''   exit 4 | bash alone: ''   exit 4 | ACCEPTED | pick lines in the ledger: 0
+a caller with SLOTPICK_HOLD_FALLBACK=1 over the hold (it is given a slot anyway) | SLOTPICK_HOLD_FALLBACK=1 bash slotpick.sh b c d </dev/null
+    answer 'b'  exit 0 | bash alone: 'b'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+rr/guest-intake.py:222, lane-nine/launch-missing.sh:36, union-wait-child.sh (SLOTPICK_HOLD_WAIT_S and HOLD_SLEEP_S are read by slotdefault.sh, not by the picker; the picker call is the same) | SLOTPICK_HOLD_WAIT_S=0 SLOTPICK_HOLD_SLEEP_S=5 SLOTPICK_TAGHINT="queue-X-gaterow.sh abc guest15000 scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+a caller that sets the pacing and scoring knobs and its own waiter pid and kind | SLOTPICK_COLD_MIN=30 SLOTPICK_COLD_MIN_WORKER_B=5 SLOTPICK_JOB_MIN=10 SLOTPICK_HOST_GAP_S=60 SLOTPICK_PICK_CHARGE=5 SLOTPICK_LOCK_WAIT=30 SLOTPICK_WAITER_PID=$$ SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT="l5tl15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'l'  exit 0 | bash alone: 'l'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+a caller that names the host helper itself (SLOTPICK_BH)   | SLOTPICK_BH="$PWD/bh.sh" SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
 
- 767 call line(s) in 757 file(s): ENV [SLOTPICK_TAGHINT="$1 #$2" SLOTPICK_DB=$3 SLOTPICK_HOLD_OK=1] CALL [bash slotpick.sh </dev/null 2>/dev/null]
-         530 x /tmp/lane_six/postcut-rows-N.sh
+picker under test: revision-8628c0cd8 (slotpick.sh.handover3-on-revision-5e8767c58); engine revision-df0b4f376; 35 forms
+CALLERS-TEST: PASS (every form accepted with the bash picker's own answer; every out-of-set answer refused)
+
+===== today's live picker file (hand-over lines as installed 6 Dec 12:10Z) =====
+/tmp/lane_six/lp.sh:10, 757 launcher files, lp-pick.ordered.sh:12 | SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
+rr/lp-pick.ordered.sh:20 (the ordered launcher poll)       | SLOTPICK_WAITER_ID=[private quotation omitted] SLOTPICK_FASTPOLL_OK=1 SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
+/tmp/lane_six/placer-r37-*.sh:26 (41 placers)                   | SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="l5tl15915m change-revision-c67283f2e" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
+rr/slotdefault.sh:16,26 (609 queue-X scripts), light row   | SLOTPICK_TAGHINT="queue-X-gaterow.sh revision-b7a603cf5 cover15000g0dac scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
+    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=q) | pick lines in the ledger: 2
+rr/slotdefault.sh:16,26, heavy row (cut pre-proof, --all)  | SLOTPICK_TAGHINT="queue-X-cut33pp.sh abc" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 bash "$PWD/slotpick.sh" </dev/null
+    answer '0'  exit 0 | bash alone: 'g'  exit 0 | SET ASIDE (reason=its answer 'g' is not one this picker gives to this call hint=q) | pick lines in the ledger: 2
+rr/slotdefault.sh via queue-X-l9union.sh (the union launch) | SLOTPICK_TAGHINT="queue-X-l9union.sh 15000 abc" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=0 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
+    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=q) | pick lines in the ledger: 2
+rr/slot-mover.py:101, light row, its own ledger            | SLOTPICK_HEAVY=0 SLOTPICK_LEDGER="$PWD/mover-ledger" SLOTPICK_HOLD_OK=1 bash "$PWD/slotpick.sh" </dev/null
+    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=) | pick lines in the ledger: 2
+rr/slot-mover.py:101, heavy row                            | SLOTPICK_HEAVY=1 SLOTPICK_LEDGER="$PWD/mover-ledger" SLOTPICK_HOLD_OK=1 bash "$PWD/slotpick.sh" </dev/null
+    answer '0'  exit 0 | bash alone: 'g'  exit 0 | SET ASIDE (reason=its answer 'g' is not one this picker gives to this call hint=) | pick lines in the ledger: 2
+rr/slot-mover.py:99-101, a union row with its hint         | SLOTPICK_HEAVY=0 SLOTPICK_LEDGER="$PWD/mover-ledger" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=0 SLOTPICK_TAGHINT="l9unionc15000-revision-a196ba745" bash "$PWD/slotpick.sh" </dev/null
+    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
+/var/tmp/lane-nine/union-check.sh:106 (the union probe, letters given) | SLOTPICK_TAGHINT="queue-X-l9union.sh 15000 lab" SLOTPICK_DB=0 SLOTPICK_HEAVY=0 bash $RRp/slotpick.sh 1b 1c m u </dev/null
+    answer '1b' exit 0 | bash alone: '1b' exit 0 | ACCEPTED | pick lines in the ledger: 1
+rr/launch-covers-*.sh:10-11, rr/pp-loop.sh:19 (one host's letters) | bash slotpick.sh l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g </dev/null
+    answer 'l'  exit 0 | bash alone: 'l'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+rr/pp-loop2.sh:40 (heavy, L6_PP_SLOTS unset)               | SLOTPICK_HEAVY=1 bash slotpick.sh ${L6_PP_SLOTS:-} </dev/null
+    answer '0'  exit 0 | bash alone: 'g'  exit 0 | SET ASIDE (reason=its answer 'g' is not one this picker gives to this call hint=) | pick lines in the ledger: 2
+/tmp/lane_six/postcut-rows-454.sh:30 (a letter list)            | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh 1c 1d d b e z g p x r 1e j a i c k f s q h 1b y </dev/null
+    answer '1c' exit 0 | bash alone: '1c' exit 0 | ACCEPTED | pick lines in the ledger: 1
+/tmp/lane_six/postcut-heldq.sh:9 (heavy flag, one host)         | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g </dev/null
+    answer '0'  exit 0 | bash alone: 'g'  exit 0 | SET ASIDE (reason=its answer 'g' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
+/tmp/lane_six/crall-when-settled2.sh:8, relaunch-t21-special.sh:22, launchlist-t21.sh:23 | SLOTPICK_HOLD_OK=1 bash slotpick.sh b c d </dev/null
+    answer 'b'  exit 0 | bash alone: 'b'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/var/tmp/lane-nine/launch-when-free.sh:7 (bare, no hint)      | SLOTPICK_HOLD_OK=1 bash slotpick.sh
+    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=) | pick lines in the ledger: 2
+/var/tmp/lane-nine/bvq/tl-waves.sh:74 (the letters as ONE quoted word) | SLOTPICK_HOLD_OK=1 bash slotpick.sh "h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e"
+    answer 'j'  exit 0 | bash alone: 'j'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/tmp/lane_six/launch-bat277.sh:5, rerun-bat277-i1.sh:4, launch-c4g.sh:5 (a proof for worker_a: its slots as BOTH heavy lists) | SLOTPICK_TAGHINT="queue-X-bat277.sh bat277 x" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS="j k q r s y z e f" SLOTPICK_HEAVY_OK="j k q r s y z e f" bash "$PWD/slotpick.sh" </dev/null
+    answer 'HOLD' exit 4 | bash alone: 'j'  exit 0 | SET ASIDE (reason=its answer 'j' is not one this picker gives to this call hint=q) | pick lines in the ledger: 1
+  the same call, an engine that answers a slot on the OTHER host | SLOTPICK_TAGHINT="queue-X-bat277.sh bat277 x" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS="j k q r s y z e f" SLOTPICK_HEAVY_OK="j k q r s y z e f" bash "$PWD/slotpick.sh" </dev/null
+    an engine answering 'l'  -> answer 'j'  exit 0 | bash alone: 'j'  | REFUSED, as it must be: the engine is set aside, the bash picker answers | pick lines: 1
+/tmp/lane_six/launch-bat277.sh:5, launch-c4g.sh:6 (the proof for worker_b) | SLOTPICK_TAGHINT="queue-X-gaterow.sh c4g 15625" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS="l m o t u v w 3 4 5 6 7 8 9 2b 2d 2e 2f" SLOTPICK_HEAVY_OK="l m o t u v w 3 4 5 6 7 8 9 2b 2d 2e 2f" bash "$PWD/slotpick.sh" </dev/null
+    answer 'HOLD' exit 4 | bash alone: 'l'  exit 0 | SET ASIDE (reason=its answer 'l' is not one this picker gives to this call hint=q) | pick lines in the ledger: 1
+  the same call, an engine that answers a slot on the OTHER host | SLOTPICK_TAGHINT="queue-X-gaterow.sh c4g 15625" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS="l m o t u v w 3 4 5 6 7 8 9 2b 2d 2e 2f" SLOTPICK_HEAVY_OK="l m o t u v w 3 4 5 6 7 8 9 2b 2d 2e 2f" bash "$PWD/slotpick.sh" </dev/null
+    an engine answering 'j'  -> answer 'l'  exit 0 | bash alone: 'l'  | REFUSED, as it must be: the engine is set aside, the bash picker answers | pick lines: 1
+/tmp/lane_six/launch-lkheal15643b.sh:7 (the heavy split: a FIPS build on the heavy slots) | SLOTPICK_TAGHINT="queue-X-gaterow.sh abc cover15643lkh2 scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS='h i p x a b c d g' SLOTPICK_HEAVY_OK='j k q r s y z e f' bash "$PWD/slotpick.sh" </dev/null
+    answer 'HOLD' exit 4 | bash alone: 'h'  exit 0 | SET ASIDE (reason=its answer 'h' is not one this picker gives to this call hint=q) | pick lines in the ledger: 1
+  the same call, an engine that answers a light slot outside both lists | SLOTPICK_TAGHINT="queue-X-gaterow.sh abc cover15643lkh2 scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS='h i p x a b c d g' SLOTPICK_HEAVY_OK='j k q r s y z e f' bash "$PWD/slotpick.sh" </dev/null
+    an engine answering 'm'  -> answer 'h'  exit 0 | bash alone: 'h'  | REFUSED, as it must be: the engine is set aside, the bash picker answers | pick lines: 1
+any bare caller while rr/SLOT-EXCLUSIVE names 1e 2e 2f 3a  | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
+  the same call, an engine that answers the retired slot   | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    an engine answering '2e' -> answer 'e'  exit 0 | bash alone: 'e'  | REFUSED, as it must be: the engine is set aside, the bash picker answers | pick lines: 1
+  a caller that NAMES the retired slot among its letters, same engine | SLOTPICK_HOLD_OK=1 bash slotpick.sh 2e 2d 9 </dev/null
+    an engine answering '2e' -> answer '2e' exit 0 | bash alone: '2d' | NOT REFUSED: a slot outside the caller's set got through | pick lines: 0
+a DB row (SLOTPICK_DB=1) while worker_a is flagged by the database guard | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'HOLD' exit 4 | bash alone: 'l'  exit 0 | SET ASIDE (reason=its answer 'l' is not one this picker gives to this call hint=l) | pick lines in the ledger: 1
+  the same call, an engine that answers a slot on the flagged host | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    an engine answering 'b'  -> answer 'l'  exit 0 | bash alone: 'l'  | REFUSED, as it must be: the engine is set aside, the bash picker answers | pick lines: 1
+a union row (SLOTPICK_DB=0) under the same flag: the flag does not apply | SLOTPICK_TAGHINT="queue-X-l9union.sh 15000 abc" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=0 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
+    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=q) | pick lines in the ledger: 2
+rr/slotdefault.sh:16 while every host is over the load hold (the launcher then waits SLOTPICK_HOLD_SLEEP_S and asks again) | SLOTPICK_TAGHINT="queue-X-gaterow.sh abc cover15000g0dac scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
+    answer 'HOLD' exit 4 | bash alone: 'HOLD' exit 4 | ACCEPTED | pick lines in the ledger: 0
+a caller that does not ask for the word HOLD (no SLOTPICK_HOLD_OK), same state | bash slotpick.sh l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g </dev/null
+    answer ''   exit 4 | bash alone: ''   exit 4 | ACCEPTED | pick lines in the ledger: 0
+a caller with SLOTPICK_HOLD_FALLBACK=1 over the hold (it is given a slot anyway) | SLOTPICK_HOLD_FALLBACK=1 bash slotpick.sh b c d </dev/null
+    answer 'b'  exit 0 | bash alone: 'b'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+rr/guest-intake.py:222, lane-nine/launch-missing.sh:36, union-wait-child.sh (SLOTPICK_HOLD_WAIT_S and HOLD_SLEEP_S are read by slotdefault.sh, not by the picker; the picker call is the same) | SLOTPICK_HOLD_WAIT_S=0 SLOTPICK_HOLD_SLEEP_S=5 SLOTPICK_TAGHINT="queue-X-gaterow.sh abc guest15000 scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
+    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=q) | pick lines in the ledger: 2
+a caller that sets the pacing and scoring knobs and its own waiter pid and kind | SLOTPICK_COLD_MIN=30 SLOTPICK_COLD_MIN_WORKER_B=5 SLOTPICK_JOB_MIN=10 SLOTPICK_HOST_GAP_S=60 SLOTPICK_PICK_CHARGE=5 SLOTPICK_LOCK_WAIT=30 SLOTPICK_WAITER_PID=$$ SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT="l5tl15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'e'  exit 0 | bash alone: 'l'  exit 0 | SET ASIDE (reason=its answer 'l' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
+a caller that names the host helper itself (SLOTPICK_BH)   | SLOTPICK_BH="$PWD/bh.sh" SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
+
+picker under test: revision-171324feb (slotpick.sh.handover-on-revision-5e8767c58); engine revision-df0b4f376; 35 forms
+CALLERS-TEST: FAIL
+```
+
+## The census (callers.py output)
+
+```
+files read that name slotpick.sh (scripts only; backups, tests, logs and staged copies left out): 1684
+
+== scripts that source rr/slotdefault.sh (the picker is called from its lines 16 and 26, with no slot letters) ==
+   rr/queue-X-*.sh: 631 source lines
+   OUTSIDE the queue-X pattern: 17 script(s):
+      /tmp/lane_six/q-l4-15052m-noapi.sh:2
+      /tmp/lane_six/q-l4-15061-noapi.sh:2
+      /tmp/lane_six/q-l4-15819.sh:2
+      /tmp/lane_six/q-l4-15821.sh:2
+      /var/tmp/example-lane/rr/queue-B-14872.sh:2
+      /var/tmp/example-lane/rr/queue-D-14872.sh:2
+      /var/tmp/example-lane/rr/queue-D-vec3x.sh:2
+      /var/tmp/example-lane/rr/queue-E-c1p-urlinj.sh:2
+      /var/tmp/example-lane/rr/queue-E-l7-pool503.sh:2
+      /var/tmp/example-lane/rr/queue-l7-ae.sh:3
+      /var/tmp/example-lane/rr/queue-l7-csh1.sh:3
+      /var/tmp/example-lane/rr/queue-l7-owned.sh:3
+      /var/tmp/example-lane/rr/queue-l7-owned2.sh:3
+      /var/tmp/example-lane/rr/queue-l7-ownfmt.sh:3
+      /var/tmp/example-lane/rr/queue-l7-owngov.sh:3
+      /var/tmp/example-lane/rr/queue-l7-sddecode.sh:5
+      /var/tmp/example-lane/rr/queue-l7-sddecode2.sh:26
+
+== SLOTPICK_* settings that callers set (name=value before a command, or exported), by name ==
+   read by the picker itself unless noted; SLOTPICK_HOLD_WAIT_S and SLOTPICK_HOLD_SLEEP_S are read by slotdefault.sh
+   SLOTPICK_DB                   853 file(s)   e.g. /tmp/lane_six/i2rows-0931.sh:11
+   SLOTPICK_HOLD_OK              843 file(s)   e.g. /tmp/lane_six/crall-when-settled.sh:8
+   SLOTPICK_TAGHINT              832 file(s)   e.g. /tmp/lane_six/chat-fix.sh:1
+   SLOTPICK_ORDERED_FLAG          46 file(s)   e.g. /tmp/lane_six/placer-r37-15572.sh:26
+   SLOTPICK_HEAVY                 42 file(s)   e.g. /tmp/lane_six/itemb-install/slot-mover.py:86
+   SLOTPICK_HOLD_WAIT_S           40 file(s)   e.g. /tmp/lane_six/cover15818-b5fb.sh:5
+   SLOTPICK_HOLD_FALLBACK         20 file(s)   e.g. /tmp/lane_six/sp-live-ctl.sh:152
+   SLOTPICK_LEDGER                14 file(s)   e.g. /tmp/lane_six/itemb-install/slot-mover.py:86
+   SLOTPICK_HOLD_SLEEP_S           9 file(s)   e.g. /var/tmp/lane-nine/after-cut/lmhold/launch-missing.sh:27
+   SLOTPICK_WAITER_ID              6 file(s)   e.g. /var/tmp/lane-nine/after-cut/restore925/rearm-stable.sh:13
+   SLOTPICK_WAITER_PID             4 file(s)   e.g. /var/tmp/lane-nine/after-cut/restore925/rearm-stable.sh:14
+   SLOTPICK_HEAVY_SLOTS            4 file(s)   e.g. /tmp/lane_six/launch-bat277.sh:5
+   SLOTPICK_HEAVY_OK               4 file(s)   e.g. /tmp/lane_six/launch-bat277.sh:5
+   SLOTPICK_JOB_MIN                3 file(s)   e.g. /tmp/lane_six/red5.Hsuh/wait-gen3.sh:21
+   SLOTPICK_FASTPOLL_OK            2 file(s)   e.g. /var/tmp/example-lane/rr/lp-pick.ordered.new.sh:20
+   SLOTPICK_KIND                   2 file(s)   e.g. /tmp/lane_six/lp.sh:23
+   SLOTPICK_BH                     1 file(s)   e.g. /var/tmp/lane-nine/cand-pace/patch-fixture.py:6
+   SLOTPICK_COLD_MIN               1 file(s)   e.g. /var/tmp/lane-nine/cand-pace/patch-fixture.py:6
+   SLOTPICK_COLD_MIN_WORKER_B      1 file(s)   e.g. /var/tmp/lane-nine/cand-pace/patch-fixture.py:6
+   SLOTPICK_HOST_GAP_S             1 file(s)   e.g. /var/tmp/lane-nine/cand-pace/patch-fixture.py:10
+   SLOTPICK_PICK_CHARGE            1 file(s)   e.g. /var/tmp/lane-nine/cand-pace/patch-fixture.py:10
+
+ 771 call line(s) in 761 file(s): ENV [SLOTPICK_TAGHINT="$1 #$2" SLOTPICK_DB=$3 SLOTPICK_HOLD_OK=1] CALL [bash slotpick.sh </dev/null 2>/dev/null]
+         534 x /tmp/lane_six/postcut-rows-N.sh
           80 x /tmp/lane_six/postcut-rows-Nb.sh
           29 x /tmp/lane_six/postcut-rows-Nc.sh
           12 x /tmp/lane_six/postcut-rows-Nt.sh
@@ -37,13 +252,13 @@ files read that name slotpick.sh (scripts only; backups, tests, logs and staged 
            7 x /tmp/lane_six/postcut-rows-NsN.sh
         e.g. /var/tmp/example-lane/rr/lp-pick.ordered.sh:12
 
-  41 call line(s) in 41 file(s): ENV [SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="$1 #$2" SLOTPICK_DB=$3 SLOTPICK_HOLD_OK=1] CALL [bash slotpick.sh </dev/null 2>/dev/null]
-           8 x /tmp/lane_six/placer-rN-N.sh
+  46 call line(s) in 46 file(s): ENV [SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="$1 #$2" SLOTPICK_DB=$3 SLOTPICK_HOLD_OK=1] CALL [bash slotpick.sh </dev/null 2>/dev/null]
+           9 x /tmp/lane_six/placer-rN-N.sh
            4 x /tmp/lane_six/placer-rN-Nr.sh
            4 x /tmp/lane_six/placer-rN-Nn.sh
+           3 x /tmp/lane_six/placer-rN-Nt.sh
            3 x /tmp/lane_six/placer-rN-gapsN.sh
            2 x /tmp/lane_six/placer-rN-Nb.sh
-           2 x /tmp/lane_six/placer-rN-Nt.sh
         e.g. /tmp/lane_six/placer-r37-15912.sh:26
 
   13 call line(s): PYTHON ["bash", f"{RR}/slotpick.sh"]
@@ -158,86 +373,4 @@ files read that name slotpick.sh (scripts only; backups, tests, logs and staged 
    1 call line(s) in 1 file(s): ENV [SLOTPICK_HOLD_FALLBACK=1] CALL [bash "$T/slotpick.sh" e 2>"$T/err"]
            1 x /var/tmp/lane-nine/cand-pace/patch-fixture.py
         e.g. /var/tmp/lane-nine/cand-pace/patch-fixture.py:34
-```
-
-## What the test covers (17 forms), on today's live picker file and on the fixed hand-over lines
-
-```
-===== today's live picker file (hand-over lines as installed 12:10Z) =====
-/tmp/lane_six/lp.sh:10, 757 launcher files, lp-pick.ordered.sh:12 | SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
-    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
-rr/lp-pick.ordered.sh:20 (the ordered launcher poll)       | SLOTPICK_WAITER_ID=[private quotation omitted] SLOTPICK_FASTPOLL_OK=1 SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
-    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
-/tmp/lane_six/placer-r37-*.sh:26 (41 placers)                   | SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="l5tl15915m change-revision-c67283f2e" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
-    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
-rr/slotdefault.sh:16,26 (609 queue-X scripts), light row   | SLOTPICK_TAGHINT="queue-X-gaterow.sh revision-b7a603cf5 cover15000g0dac scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
-    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=q) | pick lines in the ledger: 2
-rr/slotdefault.sh:16,26, heavy row (cut pre-proof, --all)  | SLOTPICK_TAGHINT="queue-X-cut33pp.sh abc" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 bash "$PWD/slotpick.sh" </dev/null
-    answer '0'  exit 0 | bash alone: 'g'  exit 0 | SET ASIDE (reason=its answer 'g' is not one this picker gives to this call hint=q) | pick lines in the ledger: 2
-rr/slotdefault.sh via queue-X-l9union.sh (the union launch) | SLOTPICK_TAGHINT="queue-X-l9union.sh 15000 abc" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=0 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
-    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=q) | pick lines in the ledger: 2
-rr/slot-mover.py:101, light row, its own ledger            | SLOTPICK_HEAVY=0 SLOTPICK_LEDGER="$PWD/mover-ledger" SLOTPICK_HOLD_OK=1 bash "$PWD/slotpick.sh" </dev/null
-    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=) | pick lines in the ledger: 2
-rr/slot-mover.py:101, heavy row                            | SLOTPICK_HEAVY=1 SLOTPICK_LEDGER="$PWD/mover-ledger" SLOTPICK_HOLD_OK=1 bash "$PWD/slotpick.sh" </dev/null
-    answer '0'  exit 0 | bash alone: 'g'  exit 0 | SET ASIDE (reason=its answer 'g' is not one this picker gives to this call hint=) | pick lines in the ledger: 2
-rr/slot-mover.py:99-101, a union row with its hint         | SLOTPICK_HEAVY=0 SLOTPICK_LEDGER="$PWD/mover-ledger" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=0 SLOTPICK_TAGHINT="l9unionc15000-revision-a196ba745" bash "$PWD/slotpick.sh" </dev/null
-    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
-/var/tmp/lane-nine/union-check.sh:106 (the union probe, letters given) | SLOTPICK_TAGHINT="queue-X-l9union.sh 15000 lab" SLOTPICK_DB=0 SLOTPICK_HEAVY=0 bash $RRp/slotpick.sh 1b 1c m u </dev/null
-    answer '1b' exit 0 | bash alone: '1b' exit 0 | ACCEPTED | pick lines in the ledger: 1
-rr/launch-covers-*.sh:10-11, rr/pp-loop.sh:19 (one host's letters) | bash slotpick.sh l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g </dev/null
-    answer 'l'  exit 0 | bash alone: 'l'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-rr/pp-loop2.sh:40 (heavy, L6_PP_SLOTS unset)               | SLOTPICK_HEAVY=1 bash slotpick.sh ${L6_PP_SLOTS:-} </dev/null
-    answer '0'  exit 0 | bash alone: 'g'  exit 0 | SET ASIDE (reason=its answer 'g' is not one this picker gives to this call hint=) | pick lines in the ledger: 2
-/tmp/lane_six/postcut-rows-454.sh:30 (a letter list)            | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh 1c 1d d b e z g p x r 1e j a i c k f s q h 1b y </dev/null
-    answer '1c' exit 0 | bash alone: '1c' exit 0 | ACCEPTED | pick lines in the ledger: 1
-/tmp/lane_six/postcut-heldq.sh:9 (heavy flag, one host)         | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g </dev/null
-    answer '0'  exit 0 | bash alone: 'g'  exit 0 | SET ASIDE (reason=its answer 'g' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
-/tmp/lane_six/crall-when-settled2.sh:8, relaunch-t21-special.sh:22, launchlist-t21.sh:23 | SLOTPICK_HOLD_OK=1 bash slotpick.sh b c d </dev/null
-    answer 'b'  exit 0 | bash alone: 'b'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-/var/tmp/lane-nine/launch-when-free.sh:7 (bare, no hint)      | SLOTPICK_HOLD_OK=1 bash slotpick.sh
-    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=) | pick lines in the ledger: 2
-/var/tmp/lane-nine/bvq/tl-waves.sh:74 (the letters as ONE quoted word) | SLOTPICK_HOLD_OK=1 bash slotpick.sh "h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e"
-    answer 'j'  exit 0 | bash alone: 'j'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-
-picker under test: revision-171324feb (slotpick.sh.handover-on-revision-5e8767c58); engine revision-df0b4f376; 17 forms
-CALLERS-TEST: FAIL
-
-===== the fixed hand-over lines =====
-/tmp/lane_six/lp.sh:10, 757 launcher files, lp-pick.ordered.sh:12 | SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
-    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-rr/lp-pick.ordered.sh:20 (the ordered launcher poll)       | SLOTPICK_WAITER_ID=[private quotation omitted] SLOTPICK_FASTPOLL_OK=1 SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
-    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-/tmp/lane_six/placer-r37-*.sh:26 (41 placers)                   | SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="l5tl15915m change-revision-c67283f2e" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
-    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-rr/slotdefault.sh:16,26 (609 queue-X scripts), light row   | SLOTPICK_TAGHINT="queue-X-gaterow.sh revision-b7a603cf5 cover15000g0dac scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
-    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-rr/slotdefault.sh:16,26, heavy row (cut pre-proof, --all)  | SLOTPICK_TAGHINT="queue-X-cut33pp.sh abc" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 bash "$PWD/slotpick.sh" </dev/null
-    answer 'g'  exit 0 | bash alone: 'g'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-rr/slotdefault.sh via queue-X-l9union.sh (the union launch) | SLOTPICK_TAGHINT="queue-X-l9union.sh 15000 abc" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=0 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
-    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-rr/slot-mover.py:101, light row, its own ledger            | SLOTPICK_HEAVY=0 SLOTPICK_LEDGER="$PWD/mover-ledger" SLOTPICK_HOLD_OK=1 bash "$PWD/slotpick.sh" </dev/null
-    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-rr/slot-mover.py:101, heavy row                            | SLOTPICK_HEAVY=1 SLOTPICK_LEDGER="$PWD/mover-ledger" SLOTPICK_HOLD_OK=1 bash "$PWD/slotpick.sh" </dev/null
-    answer 'g'  exit 0 | bash alone: 'g'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-rr/slot-mover.py:99-101, a union row with its hint         | SLOTPICK_HEAVY=0 SLOTPICK_LEDGER="$PWD/mover-ledger" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=0 SLOTPICK_TAGHINT="l9unionc15000-revision-a196ba745" bash "$PWD/slotpick.sh" </dev/null
-    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-/var/tmp/lane-nine/union-check.sh:106 (the union probe, letters given) | SLOTPICK_TAGHINT="queue-X-l9union.sh 15000 lab" SLOTPICK_DB=0 SLOTPICK_HEAVY=0 bash $RRp/slotpick.sh 1b 1c m u </dev/null
-    answer '1b' exit 0 | bash alone: '1b' exit 0 | ACCEPTED | pick lines in the ledger: 1
-rr/launch-covers-*.sh:10-11, rr/pp-loop.sh:19 (one host's letters) | bash slotpick.sh l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g </dev/null
-    answer 'l'  exit 0 | bash alone: 'l'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-rr/pp-loop2.sh:40 (heavy, L6_PP_SLOTS unset)               | SLOTPICK_HEAVY=1 bash slotpick.sh ${L6_PP_SLOTS:-} </dev/null
-    answer 'g'  exit 0 | bash alone: 'g'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-/tmp/lane_six/postcut-rows-454.sh:30 (a letter list)            | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh 1c 1d d b e z g p x r 1e j a i c k f s q h 1b y </dev/null
-    answer '1c' exit 0 | bash alone: '1c' exit 0 | ACCEPTED | pick lines in the ledger: 1
-/tmp/lane_six/postcut-heldq.sh:9 (heavy flag, one host)         | SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g </dev/null
-    answer 'g'  exit 0 | bash alone: 'g'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-/tmp/lane_six/crall-when-settled2.sh:8, relaunch-t21-special.sh:22, launchlist-t21.sh:23 | SLOTPICK_HOLD_OK=1 bash slotpick.sh b c d </dev/null
-    answer 'b'  exit 0 | bash alone: 'b'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-/var/tmp/lane-nine/launch-when-free.sh:7 (bare, no hint)      | SLOTPICK_HOLD_OK=1 bash slotpick.sh
-    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-/var/tmp/lane-nine/bvq/tl-waves.sh:74 (the letters as ONE quoted word) | SLOTPICK_HOLD_OK=1 bash slotpick.sh "h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e"
-    answer 'j'  exit 0 | bash alone: 'j'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-
-picker under test: revision-ea3d55279 (slotpick.sh.handover2-on-revision-5e8767c58); engine revision-df0b4f376; 17 forms
-CALLERS-TEST: PASS (every form accepted, one pick line each)
 ```
