@@ -333,8 +333,12 @@ def f_stale_hold_a_label_still_on_after_the_receipt():
     eq(ids(W.rule_stale_hold(f)), [], "under 30 min since the receipt")
     f["stale_holds"][0]["receipt_t"] = NOW - 9000
     f["queues"]["integration"] = q[1:]
-    a = W.rule_stale_hold(f)
-    eq([(x.id, x.severity) for x in a], [("STALE-HOLD #85892", "info")], "not at the head of a queue: information")
+    eq(ids(W.rule_stale_hold(f)), [], "not at the head of a queue: no alert")
+    line = W.stale_hold_line(f)
+    assert line and "#85892" in line and "listed, no alert" in line, line
+    f["queues"]["integration"] = q
+    eq(W.stale_hold_line(f), None, "at the head it is the alert's, not the list's")
+    f["queues"]["integration"] = q[1:]
     f["stale_holds"] = []
     eq(ids(W.rule_stale_hold(f)), [], "a held change with no receipt at its head is simply held")
 

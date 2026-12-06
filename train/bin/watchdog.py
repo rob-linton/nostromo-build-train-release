@@ -822,7 +822,7 @@ def read_store(c, now):
     f["stale_holds"] = []
     for r in c.execute("SELECT pr, head, base, labels FROM changes WHERE state='OPEN' AND labels LIKE '%hold%'"):
         try:
-            hl = [l for l in json.loads(r["labels"] or "[]") if "hold" in l.lower()]
+            hl = [l for l in json.loads(r["labels"] or "[]") if l == "train-hold"]   # a plain `hold` is a person's decision and stands (the observer, 7 Dec)
         except ValueError:
             hl = []
         rt = mtime(os.path.join(RECEIPTS, r["head"])) if hl and r["head"] and re.fullmatch(r"[0-9a-f]{40}", r["head"]) else None
@@ -1088,15 +1088,27 @@ def rule_stale_hold(f):
             lines = f["queues"].get(q) or []
             if lines and lines[0]["pr"] == h["pr"]:
                 behind, qname = len(lines) - 1, q
+        if not qname:
+            continue          # away from a queue's head it is listed on the page (stale_hold_line), with no alert
         tail = (f" It is FIRST in the {qname} merge queue: {behind} signed change(s) wait behind it and none can merge until the label "
-                f"comes off." if qname else " It is not at the head of a merge queue.")
-        out.append(Alert(f"STALE-HOLD #{h['pr']}", "warn" if qname else "info",
+                f"comes off. Nothing in the train's code removes this label for a change in this queue: it is lifted by hand.")
+        out.append(Alert(f"STALE-HOLD #{h['pr']}", "warn",
                          f"Change #{h['pr']} still carries the hold label {', '.join(h['labels'])} {dur(age)} after the signer's receipt at "
                          f"its current head {h['head'][:8]} (receipt written {clock(h['receipt_t'])}): the hold has nothing left to wait "
                          f"for.{tail} Whoever placed the label, or lane 9, should lift it or say why it stands.",
                          {"pr": h["pr"], "head": h["head"], "labels": h["labels"], "receipt_t": h["receipt_t"], "age_s": age,
                           "queue": qname, "behind": behind}))
     return out
+
+
+def stale_hold_line(f):
+    """The page's list of train-hold labels that outlived the receipt at the same head and are NOT at a queue's head."""
+    heads = {(f["queues"].get(q) or [{}])[0].get("pr") for q, _, _h in QUEUES}
+    rows = [h for h in f.get("stale_holds") or [] if h["pr"] not in heads and f["now"] - h["receipt_t"] > STALE_HOLD_S]
+    if not rows:
+        return None
+    return ("train-hold labels still on after the signer's receipt at the same head (not first in a queue; listed, no alert): "
+            + ", ".join(f"#{h['pr']} (receipt {clock(h['receipt_t'])}, {dur(f['now'] - h['receipt_t'])} ago)" for h in rows))
 
 
 def rule_signed_not_merging(f):
@@ -1726,6 +1738,8 @@ def render_status(f, open_now, recent, note=None):
             L.append(f"- {name}: empty")
 
     L += ["", "## Holds"]
+    if stale_hold_line(f):
+        L.append("- " + stale_hold_line(f))
     if f["holds"]:
         for n, s in sorted(f["holds"].items()):
             L.append(f"- hold file {n} (stops a whole queue) for {dur(now - s['mtime'])}: {s['head']}")

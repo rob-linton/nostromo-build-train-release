@@ -567,3 +567,24 @@ repo only.
 | 17:32 to 17:37 | A seventh shadow difference (a waiter that arrived later in the pick's own second; inferred), left RULE and unrecorded by the observer's ruling: no more after-the-fact classes. Agreed in its place for the one install after the cut: on a sampled call the picker hands the shadow its inputs as it saw them (the waiter list copied under the lock, the ledger lines about to be cut). Conditions added: the lock-hold time measured before and after; copies only on a sampled call with the shadow flag present; the two clean shadow hours mean 0 differences of any class. Tonight's count: 5 ledger cut, 1 ENQ-TIE (inferred), 1 RULE (inferred) | ruling |
 | 18:34 | **State at the operator's 06:00 AEDT mark (read 18:34Z).** Live: the bash picker decides (`rr/slotpick.sh` revision-171324feb); the engine revision-df0b4f376 in shadow, 20,624 calls compared in 6.2 hours, 250 picks, 10 differing picks (5 ledger cut, 1 ENQ-TIE inferred, 4 left RULE inferred), 0 differing holds; `rr/SCHED-V3-PLACE` observing since 13:50Z: the picker started 204 sampled launches (0.72 a minute), the rule one call at a time would have started 489 (1.73 a minute) without admitting a host past 80. No `rr/SCHED-V3-ON`, no fallback log. Not live: the switch-on; the placement rule deciding; the head rule; one whole-crate run per change; the five service cut-overs. All wait on the release 37 cut and, for the scheduler, on the one install agreed with the observer | state |
 | 19:46 to 20:42 | Four false warnings from the watchdog during the release-run freeze of main, each fixed with a test both ways (67 tests): LOOP-SILENT union-prune three times (the loop writes only when a tip or queue changes; the rule now compares the queues' content with the loop's own marker and counts silence from the change it has to react to; a first fix by file time was itself wrong), and SIGNED-NOT-MERGING for a change whose hold label had just come off (the clock now runs from the end of the hold). Nothing was stuck. To do after the cut: read every watchdog rule for the same assumption (a train that merges continuously) | fixed |
+
+### Found 7 Dec 20:48Z: a hold with an end condition has nothing that lifts it (for lane 9, after the cut)
+
+Confirmed from GitHub's event record, the signer's receipt, the runner's log and the live scripts (read-only):
+- change-revision-35bdb8622 was given the `train-hold` label at 11:26:16Z on 6 Dec. The signer wrote its receipt at its head revision-b4dd79691 at
+  16:08:23Z (the condition the hold was waiting for, by the XO's account). The label came off at 20:30:29Z, 4 h 22 min
+  later, by the shared account: a hand. In between it was first in the chat-branch queue; the runner logged "REFUSE
+  change-revision-35bdb8622 hold label train-hold" every two minutes, and six signed changes waited behind it for up to three and a half
+  hours.
+- Nothing in the train removes that label for a change in the chat-branch queue. The only live code that removes a
+  label is `rr/lift.sh` (its queue, skip and wait files are main's; its only caller is `rr/guest-intake.py`, for
+  guest changes; otherwise it is run by hand). The chat-branch runner (`rr/automerge-l9.sh`) reads labels and refuses;
+  it never lifts one. The signer's comment that [private quotation omitted] describes a lane's
+  procedure, not code in a loop.
+- So a held change at the head of the chat queue stays held until a person lifts it, however long ago its condition
+  was met, and every signed change behind it waits. The watchdog did not see it: its rule skipped any held head.
+Fix on the train's side (lane 9's, after the cut): a hold placed with an end condition needs that condition recorded
+where a loop can read it and lift the label when it is met, or the head of a queue must not be holdable by a label
+whose condition is a receipt it already has. On the watchdog's side: the STALE-HOLD rule (revision-900278a66 and the commit after
+it; `train-hold` only; a warning when the held change is first in a queue, a page line otherwise), to be loaded after
+the cut by the observer's ruling.
