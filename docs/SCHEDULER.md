@@ -42,7 +42,7 @@ is made with all of those exactly as they stand that minute.
    it is accepted only when the log line shows it. Any difference in rule (class,
    charge, cap, slot choice on equal readings) blocks the switch until fixed. `v3ctl.py shadow` prints the summary; it
    goes to the XO before the switch.
-   **The load-hold item (XO's ruling, 6 Dec 09:40Z).** Live traffic gave 4 load holds in 12 hours (22,882 PACE holds and
+   **The load-hold item (XO's ruling, 6 Dec, received between 09:38Z and 09:40Z).** Live traffic gave 4 load holds in 12 hours (22,882 PACE holds and
    2,469 TL-CAP refusals in the same time), so a 2-hour shadow at one call in five is unlikely to compare one. The item
    counts as met by the differential when a 250-scenario seed's summary shows more than zero scenarios ending in a load
    hold, all equal against the live picker, together with the four deliberate faults in that rule being caught
