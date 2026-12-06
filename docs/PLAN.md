@@ -526,7 +526,7 @@ steps, so that it describes what is running and not what was planned.
 
 ## 14. The night of 6 to 7 December: what was done, in order (UTC; each line is a CHANGES line, a commit or a ruling)
 
-Kept as it happens; last written 15:52Z. "Live" means it changes or reads the running train; everything else is in the
+Kept as it happens; last written 16:15Z. "Live" means it changes or reads the running train; everything else is in the
 repo only.
 
 | When | What | State |
@@ -558,3 +558,6 @@ repo only.
 | 15:16 | The head-rule engine's full evidence finished (branch `head-rule`, engine revision-91150b144): 2,450 scenarios equal (rule files absent, each in observe mode, both, the placers' form), lane 6's four suites through the shim, 30 planted parity faults and 22 head-rule faults caught | repo, branch |
 | 15:19 | The operator told in this session, and by the XO in his inform channel at 15:21: the scheduler is not switched on by 06:00, and why | told |
 | 15:52 | Evidence on the corrected hand-over lines complete (engine revision-df0b4f376 deciding through them): hand-over test 55, caller table 36 rows, switch-on test 11; 1,000 random scenarios through the hand-over lines equal with no set-aside other than the designed one (250 of them in the placers' form); the fixed file with no flag file against the engine 250 of 250; lane 6's four suites on the fixed file all pass | repo |
+| 16:09 | The head-rule engine through the corrected hand-over lines: 750 of 750 equal, caller table 36 rows, hand-over test 55; branch merged into main (revision-ac82a5394, `pick.py` revision-91150b144); `head.sh` (guarded switch for `rr/SCHED-V3-HEAD`) with a 20-case test of both rule switches | repo |
+| 16:13 | Request to the observer: that engine as the shadow copy tonight, then `rr/SCHED-V3-HEAD` in observe mode. Observer: acceptable. **XO: not tonight, after the cut** (no picker change during the cut; the engine sits in the picker's call path for 1 call in 2; attention is on the last two release changes). GO comes once the cut's last member has merged, lane 6 told first. Nothing installed; revision-ac82a5394 held ready; the pinned engine stays revision-df0b4f376 | ruling |
+| note | For any before-and-after: count the hour to 16:13Z apart. Row starts fell from 105 and 110 an hour to 46 for a known cause (a capped tests-lane row at the head 15:44Z to 15:56Z and another to 16:00Z; lane 6 then held 14 non-release tests-lane launches out of the list: `/tmp/lane_six/held-for-B.tsv`, `/tmp/lane_six/held-main-tl.tsv`; the observer's reading) | record |
