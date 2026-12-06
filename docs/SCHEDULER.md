@@ -204,3 +204,21 @@ observer; the engine file that reads them is named by hash; the caller table, th
 and the differential are re-run on that pair. Owed before switch-on, in order: that install; two clean shadow hours on
 that pair (0 RULE differences, a hold at the load hold compared); the parity summary and both caller tables to the
 observer; the XO's minute. Not built during the cut (the XO).
+
+## A third shadow-only difference: a waiter that arrived later in the pick's own second (17:32:13Z; written 17:36Z)
+
+Classed RULE by the tool and left so (it does not meet the ENQ-TIE test). The reading below is this session's inference.
+
+Launch `l4fc15192 change-revision-e9b7a379a`: the bash picker started it (slot w); the engine in shadow said WAIT behind
+`gated85446e change-revision-9ada16482` ("waiting 0s"). From the picker's own lines: `l4fc15192` had waited since about 17:27:40Z, lost
+its place (its line was pruned and re-entered) and so carried the enqueue second of the pick itself; `gated85446e`
+first appears in the ledger after the pick line, one second later, already as head, and the engine's "waiting 0s" puts
+its enqueue time in the pick's second too. By id it sorts first. The shadow reads the waiter list after the bash picker
+has finished and can drop only waiters enqueued in a LATER second; one that arrived later in the same second stays and
+wins the tie. Not shown: the waiter list as it stood at the bash decision; nobody keeps it.
+
+**For the one install after the cut (proposal, sent to the observer; not built):** the picker hands the shadow its two
+inputs as it saw them, on a sampled call only: a copy of the waiter list taken under the lock right after its own list
+update, and the ledger lines it is about to cut. The shadow then decides on exactly the bash picker's inputs, and the
+three shadow-only causes found on 6 to 7 Dec (the ledger cut, the rebuilt enqueue time, the same-second arrival) are
+closed by construction rather than classified after the fact.
