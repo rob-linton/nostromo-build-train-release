@@ -423,7 +423,7 @@ Asked after worker_b went above its cores at 20:58 AEDT (docs/SCHEDULER.md, [pri
 2. **The white paper is committed to this repository** (`docs/whitepaper-2026-12-06/`, commit revision-014d35a4c), not pushed as a
    branch of the session-observer repository. His words: [private quotation omitted].
 
-### The operator's ruling of 6 Dec, about 21:50 AEDT (/blockers in the build-train session): re-test only what changed
+### The operator's ruling of 6 Dec, 21:44 AEDT (/blockers in the build-train session): re-test only what changed
 
 Asked with tonight's figures (26% of row time on commits later replaced; 1.2% left for the reaper to recover; six
 changes carry 84%; a short quiet period would save 0.3% and is dropped). Offered: re-test only what changed
