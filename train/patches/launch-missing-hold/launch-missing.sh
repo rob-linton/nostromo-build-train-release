@@ -1,0 +1,30 @@
+#!/bin/bash
+# launch-missing.sh [max]: XO (signer round 3): a head must never be refused for a REQUIRED row nobody started. Reads the LAST
+# signer-timer round, and for every "G: gated row <label> has no rc-0 step at this head (missing)" on an open, non-draft head
+# launches exactly that gated row (L6_GATED_ONLY=<label>, --all), once per (PR, head, label): tag suffix <PR>g<4-hex of label>.
+# A head with any row still running/queued is skipped (that row may be the missing one). At most [max] launches per call (default 8; the hosts are full). Prints one line per launch or skip.
+# L9 4 Dec (XO, Program C plan check: on 1 Dec this launched 7 gated rows on guest #5746 at prio tier, above integration fleet
+# rows): until C-A1 intake is live, a PR whose author is not the fleet login (LM_FLEET, default demo-maintainer) gets NO launch; an
+# unreadable author is not the fleet login. LM_LOG / LM_RR / LM_G are fixture hooks (test-launch-missing-author.sh).
+set -u; L=${LM_LOG:-/var/tmp/lane-nine/autosign-timer.log}; RR=${LM_RR:-/var/tmp/example-lane/rr}; G=${LM_G:-/home/reviewer/src/sample_project}; MAX=${1:-8}; n=0
+s=$(grep -n '^== .* round .* ready' $L | tail -n 1 | cut -d: -f1); [ -n "$s" ] || exit 0
+tail -n +$s $L | awk '/^#[0-9]+ [0-9a-f]{8} /{p=$1; h=$2} /^   R: still running\/queued/{busy[p]=1} /^   G: gated row .* \(missing\)/{if (busy[p]) next; sub(/^   G: gated row /,""); sub(/ has no rc-0 step.*/,""); print substr(p,2), h, $0}' | sort -u |
+while read -r P h8 lab; do
+  [ $n -lt $MAX ] || { echo "CAP $MAX reached; the rest next round"; break; }
+  [ -e /tmp/lane_six/rule3-hold ] && ! grep -qE "^$P( |\$)" "$RR/PRIO-PRS.txt" 2>/dev/null && { echo "SKIP #$P not in PRIO-PRS.txt while /tmp/lane_six/rule3-hold exists (rule 3: no non-35 rows before the cut)"; continue; }
+  k=$(printf '%s' "$lab" | md5sum | cut -c1-4); sfx="${P}g$k"
+  ls $RR | grep -qE "^gated${sfx}-${h8}-[a-z0-9]{1,2}\.launch\.out$" && continue
+  j=$(gh pr view $P -R ExampleOrg/sample_project --json headRefOid,baseRefName,state,isDraft,author -q '.state+" "+(.isDraft|tostring)+" "+.baseRefName+" "+.headRefOid+" "+(.author.login // "")') || continue
+  set -- $j; [ "$1" = OPEN ] && [ "$2" = false ] || { echo "SKIP #$P $1 draft=$2"; continue; }; H=$4
+  [ "${5:-}" = "${LM_FLEET:-demo-maintainer}" ] || { echo "SKIP #$P author ${5:-unreadable} is not the fleet login (Program C: guest PRs wait for C-A1 intake)"; continue; }
+  [ "${H:0:8}" = "$h8" ] || { echo "SKIP #$P head moved ${h8} -> ${H:0:8}"; continue; }
+  git -C $G fetch -q origin "$3" "+pull/$P/head:refs/l9m/pr$P" 2>/dev/null; mb=$(git -C $G merge-base "origin/$3" "$H") || { echo "SKIP #$P no merge-base"; continue; }
+  re=$(printf '%s' "$lab" | sed 's/[][\.*^$]/\\&/g')
+  # v3 6 Dec (operator's order; evidence: 233 of the last 400 LAUNCH lines were "no output", each a 180 s timeout spent in the
+  # picker's HOLD loop inside the signer's cycle, so a 10-minute timer ran a 37-minute cycle): wait at most LM_HOLD_WAIT_S
+  # (default 30) s for a slot, and when the picker is holding every start (HELD-NOT-LAUNCHED) stop for this round: the next
+  # label would be held too. Nothing is lost: a row with no launch record is tried again next round, as before.
+  o=$(cd $RR && env -u L6_SLOT L6_TAGSFX=$sfx L6_GATED_MODE=--all L6_GATED_ONLY="^T:$re" SLOTPICK_HOLD_WAIT_S=${LM_HOLD_WAIT_S:-30} SLOTPICK_HOLD_SLEEP_S=${LM_HOLD_SLEEP_S:-15} timeout 180 bash queue-X-gated.sh $H $mb 2>&1 | grep -oE 'DETACHED-LAUNCH rc=[0-9]+ tag=[^ ]+|GATED-NONE.*|ERROR.*|HELD-NOT-LAUNCHED' | head -1)
+  case "$o" in HELD-NOT-LAUNCHED*) echo "HELD #$P ${h8} $lab: the picker is holding every start; this label and the rest go next round"; break;; esac
+  echo "LAUNCH #$P ${h8} $lab: ${o:-no output}"; n=$((n + 1))
+done
