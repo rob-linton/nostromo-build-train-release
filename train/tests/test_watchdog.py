@@ -1020,7 +1020,7 @@ def units_have_the_agreed_settings():
     timer = open(os.path.join(UNITS, "train-drift.timer")).read().splitlines()
     assert "OnCalendar=*:0/10" in timer and "Unit=train-drift.service" in timer and "WantedBy=timers.target" in timer
     eq(sorted(os.listdir(UNITS)), ["train-drift.service", "train-drift.timer", "train-evlog.service", "train-reaper.service",
-                                   "train-watchdog.service"])
+                                   "train-sched-guard.service", "train-watchdog.service"])
 
 
 def run_install(args, dst, log, extra=None):
@@ -1040,7 +1040,7 @@ def installer_touches_only_v3_units():
     r = run_install([], dst, log)
     eq(r.returncode, 0, r.stderr)
     eq(sorted(os.listdir(dst)), ["train-drift.service", "train-drift.timer", "train-evlog.service", "train-reaper.service",
-                                 "train-signer.service", "train-watchdog.service"])
+                                 "train-sched-guard.service", "train-signer.service", "train-watchdog.service"])
     eq(open(os.path.join(dst, "train-signer.service")).read(), "lane 9's unit\n", "a unit that is not v3's was changed")
     eq(open(log).read().split("\n")[:-1], ["daemon-reload"], "a plain install starts nothing")
     write(log, "")
