@@ -268,7 +268,7 @@ def c_prune_log_quiet_by_design_when_nothing_changed_since_its_last_pass():
     import hashlib, tempfile
     d = tempfile.mkdtemp()
     qi, qm, mk = (os.path.join(d, n) for n in ("qi", "qm", "marker"))
-    open(qi, "w").write("15892 abc integration/ExampleOrg-agents\n"); open(qm, "w").write("")
+    open(qi, "w").write("85892 abc integration/ExampleOrg-agents\n"); open(qm, "w").write("")
     h = lambda p: hashlib.md5(open(p, "rb").read()).hexdigest()[:12]
     open(mk, "w").write("a" * 40 + " " + "b" * 40 + " %s %s\n" % (h(qi), h(qm)))
     eq(W.prune_marker_matches(mk, qi, qm), True, "both queues hash to the marker")
@@ -312,6 +312,24 @@ def f_signed_not_merging():
     eq(a[0].severity, "warn")
     f["held"] = {"queue-head:main": 7100}
     eq(ids(W.rule_signed_not_merging(f)), [], "under 120 min")
+
+
+@case
+def f_signed_not_merging_counts_from_the_end_of_a_hold():
+    # 7 Dec 07:33 AEDT: #85892 had been first in its queue for 3 h 43 min under a train-hold label; one minute after the
+    # label came off it was warned as "signed and not merging with no hold in force"
+    f = healthy(queues={"main": [], "integration": [{"pr": 85892, "head": "c" * 40, "target": "integration/ExampleOrg-agents"}]},
+                held={"queue-head:integration": 13380})
+    f["hold_ended"] = {85892: NOW - 60}
+    eq(ids(W.rule_signed_not_merging(f)), [], "its hold ended a minute ago")
+    f["hold_ended"] = {85892: NOW - 7100}
+    eq(ids(W.rule_signed_not_merging(f)), [], "still under the stuck time since the hold ended")
+    f["hold_ended"] = {85892: NOW - 7300}
+    a = W.rule_signed_not_merging(f)
+    eq(ids(a), ["SIGNED-NOT-MERGING integration"], "over the stuck time since the hold ended: now it is stuck")
+    assert "2 h 01 min" in a[0].message and a[0].evidence["first_for_s"] == 7300, a[0].message   # the time quoted is since the hold ended
+    f["hold_ended"] = {99999: NOW - 60}
+    eq(ids(W.rule_signed_not_merging(f)), ["SIGNED-NOT-MERGING integration"], "another change's hold ending excuses nothing")
 
 
 @case

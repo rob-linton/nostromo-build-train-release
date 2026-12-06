@@ -814,6 +814,16 @@ def read_store(c, now):
         "SELECT subject, MAX(t) FROM events WHERE kind='change.label_added' AND data LIKE '%\"hold\": true%' GROUP BY subject")}
     f["held_changes"] = []
     f["open_prs"] = {r[0] for r in c.execute("SELECT pr FROM changes WHERE state='OPEN'")}
+    # when each change's hold last ENDED (its hold label came off, or the merge loop stopped refusing it for a hold label):
+    # a change that was held is not "signed and not merging" for the time it was held (7 Dec 07:33 AEDT: #85892 was warned
+    # as stuck for 3 h 43 min one minute after its train-hold label was removed)
+    f["hold_ended"] = {}
+    for sub, t in c.execute("SELECT subject, MAX(t) FROM events WHERE (kind='change.label_removed' AND data LIKE '%\"hold\": true%') "
+                            "OR (kind='merge.refusal_ended' AND data LIKE '%\"reason\": \"hold-label\"%') GROUP BY subject"):
+        try:
+            f["hold_ended"][int(sub)] = t
+        except (TypeError, ValueError):
+            pass
     for r in c.execute("SELECT pr, author, base, labels, first_seen FROM changes WHERE state='OPEN' AND labels LIKE '%hold%'"):
         try:
             hl = [l for l in json.loads(r["labels"] or "[]") if "hold" in l.lower()]
@@ -1056,6 +1066,11 @@ def rule_signed_not_merging(f):
         lines, held = f["queues"][q], f["held"].get("queue-head:" + q, 0)
         if not lines or held <= QUEUE_STUCK_S or "HOLD-ALL" in f["holds"] or hold in f["holds"] or lines[0]["pr"] in held_prs:
             continue
+        ended = (f.get("hold_ended") or {}).get(lines[0]["pr"])
+        if ended is not None and f["now"] - ended <= QUEUE_STUCK_S:
+            continue          # its hold ended less than the stuck time ago: the clock runs from there, not from when it was queued
+        if ended is not None:
+            held = min(held, f["now"] - ended)
         open_prs = f.get("open_prs")
         before = sorted(a for a, b in f.get("chain_order") or [] if b == lines[0]["pr"] and open_prs is not None and a in open_prs)
         if before:
