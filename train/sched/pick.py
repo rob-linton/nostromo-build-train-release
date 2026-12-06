@@ -288,6 +288,7 @@ class Locked(object):
         self.i3cap = None                # text of rr/SLOTPICK-I3-DBCAP
         self.place = None                # text of rr/SCHED-V3-PLACE when readable (v3 only: the load-aware host choice)
         self.head = None                 # text of rr/SCHED-V3-HEAD when readable (v3 only: the asking head)
+        self.upsert_now = None           # shadow only: the clock value of the bash picker's own list update (handed over)
         self.__dict__.update(kw)
 
 
@@ -484,7 +485,7 @@ def decide_steps(inp):
         me_awk = awk_v(OID)
 
         def ord_upsert(lk):                                                               # bash:109-118
-            t = lk.now
+            t = lk.now if lk.upsert_now is None else lk.upsert_now
             out, me = [], None
             if lk.waiters is not None:
                 for line in terminated_lines(lk.waiters):
@@ -1718,6 +1719,24 @@ def run(argv, env):
     return d, err
 
 
+def _sweep_snapshots(owf):
+    """remove waiter-list copies (<waiter file>.v3pre.<pid>, .v3post.<pid>) left by a shadowed call whose engine never read
+    them (the picker was killed, or the shadow was): anything older than 10 minutes. Bounded: a handful of small files."""
+    try:
+        d, b = os.path.dirname(owf) or '.', os.path.basename(owf)
+        cut = time.time() - 600
+        for n in os.listdir(d):
+            if n.startswith(b + '.v3pre.') or n.startswith(b + '.v3post.'):
+                p = os.path.join(d, n)
+                try:
+                    if os.stat(p).st_mtime < cut:
+                        os.unlink(p)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
 def run_shadow(argv, env):
     """SCHED_V3_DRY=1: what would the engine have answered to the call the bash picker has just answered? Reads
     only; the one write is the line in the shadow log. The state is put back to what the bash picker decided on:
@@ -1737,8 +1756,13 @@ def run_shadow(argv, env):
     b_last, b_headw = env.get('SCHED_V3_BASH_LAST', ''), env.get('SCHED_V3_BASH_HEADW', '')
     picked = b_rc == '0' and b_out != ''
     inp = gather(base, env, argv)
-    if picked and is_digits(b_now) and is_digits(b_headw):
-        inp.shadow_enq = int(b_now) - int(b_headw)
+    owf = env.get('SLOTPICK_WAITERS') or os.path.join(base, 'slotpick-waiters.tsv')
+    handed = (is_digits(env.get('SCHED_V3_BASH_UPSERT_T', '')) and env.get('SCHED_V3_BASH_WPRE', '').startswith(owf + '.v3pre.')
+              and env.get('SCHED_V3_BASH_WPOST', '').startswith(owf + '.v3post.'))
+    post_text = [None]
+    if not handed and picked and is_digits(b_now) and is_digits(b_headw):
+        inp.shadow_enq = int(b_now) - int(b_headw)      # an older picker: the dropped head's enqueue time has to be rebuilt
+    _sweep_snapshots(owf)
     gen = decide_steps(inp)
     d = None
     try:
@@ -1751,21 +1775,6 @@ def run_shadow(argv, env):
                 if is_digits(b_now):
                     reply.now = int(b_now)
                 lines = awk_records(reply.ledger or '')
-                cut_n = None
-                cutf = env.get('SCHED_V3_BASH_CUT', '')
-                if cutf and os.path.basename(cutf).startswith(os.path.basename(led) + '.v3cut.') and os.path.dirname(cutf) == os.path.dirname(led):
-                    # the bash picker cuts its ledger to 600 lines after a pick (bash:380), before this runs: the lines it
-                    # cut are what its decision counted and this read would miss (6 Dec: four picks differed for that
-                    # alone). The picker hands them over in a file of its own beside the ledger; read once, then removed.
-                    cut = _text(cutf)
-                    if cut is not None:
-                        head_lines = awk_records(cut)
-                        cut_n = len(head_lines)
-                        lines = head_lines + lines
-                    try:
-                        os.unlink(cutf)
-                    except OSError:
-                        pass
                 led_n = len(lines)
                 led_first = next((int(m.group(1)) for m in (re.search(r'(?:^| )(1[0-9]{9})(?: |$)', ln) for ln in lines[:40]) if m), None)
                 if b_last and b_last in lines:
@@ -1778,7 +1787,24 @@ def run_shadow(argv, env):
                         if i > 0 and lines[i - 1].startswith('# %s CHARGE %s ' % (b_now, b_out)):
                             del lines[i - 1]
                 reply.ledger = ''.join(ln + '\n' for ln in lines)
-                if reply.waiters is not None and is_digits(b_now):      # waiters that arrived after the bash decision
+                wpre, wpost = env.get('SCHED_V3_BASH_WPRE', ''), env.get('SCHED_V3_BASH_WPOST', '')
+                if handed:
+                    # The picker handed over the waiter list AS IT SAW IT: the file before its own list update, the file
+                    # after it (who survived its prune), and that update's clock value. The engine's update then runs on
+                    # the picker's exact input with the picker's own view of which waiting processes were alive, and no
+                    # enqueue time is rebuilt (the cause of the same-second differences of 6 to 7 Dec).
+                    reply.waiters = _readable_text(wpre)
+                    post = _text(wpost) or ''
+                    alive = {ln.split('\t')[4] for ln in terminated_lines(post) if len(ln.split('\t')) > 4}
+                    reply.alive = lambda pd, _a=alive: pd in _a
+                    reply.upsert_now = int(env['SCHED_V3_BASH_UPSERT_T'])
+                    post_text[0] = post
+                    for fn in (wpre, wpost):
+                        try:
+                            os.unlink(fn)
+                        except OSError:
+                            pass
+                elif reply.waiters is not None and is_digits(b_now):      # waiters that arrived after the bash decision
                     keep = []
                     for ln in terminated_lines(reply.waiters):
                         f = ln.split('\t')
@@ -1789,6 +1815,7 @@ def run_shadow(argv, env):
             req = gen.send(reply)
     except StopIteration as stop:
         d = stop.value
+    first_waiters = [next((e[1] for e in d.effects if e[0] == 'waiters'), None)]      # the engine's own list update
     v_out, v_rc = d.out or '', d.rc
     if d.fault:
         v_out, v_rc = '', EXIT_FAULT
@@ -1796,7 +1823,7 @@ def run_shadow(argv, env):
     led_info = None
     try:                                     # how far back the ledger this decision read reaches (logged only)
         led_info = {'lines': led_n, 'reach_s': (int(b_now) - led_first) if (led_first and is_digits(b_now)) else None,
-                    'cut_handed': cut_n, 'bash_picked': picked}
+'bash_picked': picked}
     except NameError:                        # the decision ended before the ledger was read
         pass
     if b_rc == '4':        # the bash picker's own HOLD or WAIT line: the newest in the ledger's tail that can be this call's
@@ -1825,6 +1852,9 @@ def run_shadow(argv, env):
                         'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head'),
                         'waiters_ahead': d.info.get('waiters_ahead'), 'waiters_behind': d.info.get('waiters_behind'),
                         'args': list(argv)[:60], 'pace': d.info.get('pace'), 'ledger': led_info,
+                        'enq_handed': bool(handed),
+                        'upsert_same': (None if not handed or post_text[0] is None or first_waiters[0] is None
+                                        else ''.join(x + '\n' for x in first_waiters[0]) == post_text[0]),
                         'env': {k: env[k][:80] for k in sorted(env) if k.startswith('SLOTPICK_') and k not in ('SLOTPICK_TAGHINT', 'SLOTPICK_KIND')}})
 
 

@@ -36,7 +36,7 @@ CONTROL = ['PICK-CHARGE-BY-KIND', 'PICK-GAP', 'PICK-LOAD-WEIGHT', 'TL-CAP', 'LOA
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(allow_abbrev=False)   # a shortened option is refused: --ref once ran as --ref-engine (7 Dec)
     ap.add_argument('--n', type=int, default=200)
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--rr', default='/var/tmp/example-lane/rr')

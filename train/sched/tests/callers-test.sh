@@ -5,11 +5,11 @@
 # call left in the ledger (two would mean the engine and the bash picker both started a row).
 # The forms are copied from the callers' own lines (file and line in each case; the census is docs/CALLERS.md, made by
 # train/bin/callers.py). A caller missing from this list is the failure this test exists to prevent: lane 6 checks it.
-# Default picker: the fixed hand-over lines (slotpick.sh.handover3-on-97b3c0d2). Give slotpick.sh.handover-on-97b3c0d2 to
+# Default picker: the fixed hand-over lines (slotpick.sh.install2-on-000000000000). Give slotpick.sh.handover-on-97b3c0d2 to
 # see today's live file (598d9a4ecd1a): its bare forms are set aside. Exit 0 = every form accepted with the bash picker's own
 # answer, and every `refuse` row (an engine answering a slot outside what the caller may be given) refused.
 set -u; HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/fixture.sh"; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-PICKER=${1:-$HERE/../slotpick.sh.handover3-on-97b3c0d2}; ENG=${SCHED_V3_ENGINE:-$HERE/../pick.py}; bad=0; n=0
+PICKER=${1:-$HERE/../slotpick.sh.install2-on-000000000000}; ENG=${SCHED_V3_ENGINE:-$HERE/../pick.py}; bad=0; n=0
 I1="h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e"; I2="l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g"; LET="b c d"
 fresh() { D=$T/$1; mkfix "$D"; for x in $I1; do mk "$D" worker_a $x none; done; for x in $I2; do mk "$D" worker_b $x none; done
   cp "$PICKER" "$D/slotpick.sh"; : > "$D/SCHED-V3-TESTMODE"; : > "$D/PICKER-ORDERED"; export SCHED_V3_ENGINE=$ENG

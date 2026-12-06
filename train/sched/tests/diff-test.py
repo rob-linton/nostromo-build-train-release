@@ -442,11 +442,14 @@ def gen(r, d, now, live_pid, me_pid):
         elif focus == 'trim-age':
             # lane 6's age rule (7 Dec): lines either side of now - keep, lines with no epoch, odd second fields, a keep
             # setting that is valid, under the pacing window, not digits or with a leading zero, and the 20000-line backstop
-            keep = r.choice([None, None, '1800', '600', '300', '299', '120', '0', 'x', '', '0900', '3600', '18000'])
+            keep = r.choice([None, None, '1800', '600', '300', '299', '120', '0', 'x', '', '0900', '3600', '18000', '0700', '01000'])
             if keep is not None:
                 env['SLOTPICK_LEDGER_KEEP_S'] = keep
             k = 1800 if keep in (None, 'x', '', '299', '120', '0') else int(keep.lstrip('0') or '0') if keep != '0900' else 900
             ages = [k - 2, k - 1, k, k + 1, k + 2, 0, 1, 299, 300, 301, 1799, 1800, 1801, 5000, 100000]
+            if keep in ('0700', '01000'):     # the shell's arithmetic reads a leading zero as octal (0700 = 448 s, 01000 = 512 s): ages either side of both readings
+                o = int(keep, 8)
+                ages = [o - 1, o, o + 1, (o + k) // 2, k - 1, k, k + 1, 0, 1, 1801, 5000]
             lines = []
             for i in range(r.choice([5, 30, 120])):
                 t = now - r.choice(ages)
@@ -559,7 +562,7 @@ def run(script_dir, args, env, now, bindir, engine=None):
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(allow_abbrev=False)   # a shortened option is refused: --ref once ran as --ref-engine (7 Dec)
     ap.add_argument('--n', type=int, default=600)
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--bash', default='/var/tmp/lane_six/stage-union0/slotpick.sh.new')

@@ -36,7 +36,7 @@ ok 'on, the caller is itself a full test-suite row: refused at the cap like any 
 printf 'mode on\nasking 200\n' > "$T/SCHED-V3-HEAD"; tl 0 0; head 110 'l5g91x15913 #222'; ask
 ok 'an out-of-range asking value keeps 105 (the quiet head is still passed over)' '[ $rc = 0 ] && last | grep -q "\"asking\": 105"'
 # through the hand-over lines of the patched bash picker (the engine pinned by sha; test mode only inside this temp dir)
-cp "$HERE/../slotpick.sh.handover-on-97b3c0d2" "$T/slotpick.sh"; : > "$T/SCHED-V3-TESTMODE"
+cp "$HERE/../slotpick.sh.install2-on-000000000000" "$T/slotpick.sh"; : > "$T/SCHED-V3-TESTMODE"
 sha256sum "$SCHED_V3_ENGINE" | cut -d' ' -f1 > "$T/SCHED-V3-ON"; printf 'mode on\n' > "$T/SCHED-V3-HEAD"
 head 110 'l5g91x15913 #222'; ask
 ok 'hand-over lines + rule on: the answer is accepted, the caller starts, the engine flag stays' \

@@ -46,7 +46,7 @@ def charge_of(table_text, tag):
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(allow_abbrev=False)   # a shortened option is refused: --ref once ran as --ref-engine (7 Dec)
     ap.add_argument('t0')
     ap.add_argument('t1')
     ap.add_argument('date', nargs='?', default=time.strftime('%Y-%m-%d', time.gmtime()))
