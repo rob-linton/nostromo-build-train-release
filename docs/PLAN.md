@@ -526,7 +526,7 @@ steps, so that it describes what is running and not what was planned.
 
 ## 14. The night of 6 to 7 December: what was done, in order (UTC; each line is a CHANGES line, a commit or a ruling)
 
-Kept as it happens; last written 15:04Z. "Live" means it changes or reads the running train; everything else is in the
+Kept as it happens; last written 15:52Z. "Live" means it changes or reads the running train; everything else is in the
 repo only.
 
 | When | What | State |
@@ -554,3 +554,7 @@ repo only.
 | 14:43 | The engine's own read of both real hosts through the fleet's helper, and one whole decision on live state, run read-only for the first time: both hosts read in 4 to 6 s, answer WAIT behind the head, nothing written | verified, read-only |
 | 14:51 | The placement rule's first hour in observe mode (13:50 to 14:51, about half of all calls sampled): the picker started 68 sampled launches (1.11 a minute); judged one call at a time against what really happened, the rule would have started 240 at target 80 (3.93 a minute) and 250 at 85, never admitting a host past a projected load of 79.9 (84.7 at 85). An upper bound: had those rows started, later loads would have been higher | measured, observe |
 | 14:52 to 15:02 | **Lane 6 checked the caller census and found it incomplete, and the first fix too loose** (it accepted any of the picker's 46 slots for a call with no letters: a caller that restricts slots through `SLOTPICK_HEAVY_SLOTS`, a slot retired in `rr/SLOT-EXCLUSIVE`, a host flagged by the database guard: 6 of 6 out-of-set answers got through). Replaced: the engine's slot is accepted only if it is in the picker's own candidate list for that very call (`SLOTPICK_V3_LIST=1`); `tests/callers-test.sh` 35 rows (29 forms accepted, 6 refusals refused), hand-over test 54, census second version | repo |
+| 15:02 to 15:16 | The observer found a race in that version (the list matched through a pipe into `grep -q` under the picker's pipefail: an engine answering the list's first slot was set aside 6 times in 300). Fixed: the list is read whole into a variable (picker revision-29340e446, 15 lines from the live file); 300 of 300, and a table row that repeats a real pick of a list's first slot 100 times | repo |
+| 15:16 | The head-rule engine's full evidence finished (branch `head-rule`, engine revision-91150b144): 2,450 scenarios equal (rule files absent, each in observe mode, both, the placers' form), lane 6's four suites through the shim, 30 planted parity faults and 22 head-rule faults caught | repo, branch |
+| 15:19 | The operator told in this session, and by the XO in his inform channel at 15:21: the scheduler is not switched on by 06:00, and why | told |
+| 15:52 | Evidence on the corrected hand-over lines complete (engine revision-df0b4f376 deciding through them): hand-over test 55, caller table 36 rows, switch-on test 11; 1,000 random scenarios through the hand-over lines equal with no set-aside other than the designed one (250 of them in the placers' form); the fixed file with no flag file against the engine 250 of 250; lane 6's four suites on the fixed file all pass | repo |
