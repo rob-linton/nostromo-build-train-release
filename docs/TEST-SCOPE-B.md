@@ -251,11 +251,12 @@ logs on both hosts (`~/review_lane/detached/*-<head8>-*.log`) and of the signer'
 | change-revision-6e4c164c6 revision-688959a88 | red 2 Dec 23:49Z, no other | the same, merged 3 Dec 05:10Z |
 | change-revision-5725a2836 revision-0655adf58 | red 2 Dec 08:35Z, no other | the same, merged 2 Dec 14:18Z |
 
-For change-revision-6262da8f4 and change-revision-7dc67a1c6 the signer's own reason line at the signing is on record: "OWN-T: backend/crates/sample_project-api
-tested: gatecfsc15437-revision-44d8584dc-0.log T:check-full-surface-classification pr_2026_08_27_..._tests=4". The crate counted
-as tested because a DIFFERENT green row had run four tests of one of its test programs at that commit, and the red
-full-suite row was not a refusing reason at that date. (Not read: the signer's lines for the other three; the same
-pattern is a hypothesis for them, not a finding.)
+For all five the signer's own reason line at the first signing is on record, and it is the same shape. change-revision-6262da8f4, change-revision-7dc67a1c6
+and change-revision-60482e091: "OWN-T: backend/crates/sample_project-api tested: gatecfsc<PR>-<head>.log T:check-full-surface-classification
+pr_2026_08_27_..._tests=4". change-revision-6e4c164c6 and change-revision-5725a2836: "OWN-T: ... T:sample_project-api[embedded-frontend] ...
+pr_2026_07_30_spa_entry_redirect_tests" (6 and 12 tests). The crate counted as tested because a DIFFERENT green row had
+run a handful of tests of ONE of its test programs at that commit, and the red full-suite row was not a refusing reason
+at that date.
 
 Today a red newest row refuses ("R: T:<gate> newest rc=..."), and the arm's NOT-RUN for the full test-suite check must
 be covered by a green row of that gate. But the "OWN-T" reading is still in force for the question "was this crate
