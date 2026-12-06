@@ -1,21 +1,33 @@
-# Main-branch batching trial: offline arms F to I (and P)
+# Main-branch batching trial: offline arms F to I (and P, B)
 
 Offline tests for the four paths of the build train's main-branch batching (K0, operator's 5 Dec condition of a trial) that
 no test covered, plus one arm (P) added when the reading showed the planner needed checking. Written Sun 6 Dec 2026 (UTC).
-Nothing live was written, started, stopped or signalled; no gh, ssh, aws, sudo or cargo ran. Nothing here is committed.
+Nothing live was written, started, stopped or signalled; no gh, ssh, aws, sudo or cargo ran. The first version was committed
+by the coordinator as 6cc3bbc. Another session's commit d688206 (06:01:35Z) took in the two script sets and a
+mid-edit copy of the test (arm B before its last two edits); the final test, this README and the run outputs of the 06:05Z
+update (arm B, FINDING-7, the second script set) are uncommitted in the working tree. This lane committed nothing.
 
-**Result in one line:** the four paths behave as their code comments say in the main cases (56 checks pass), and the trial
-found six defects (8 checks fail, each tied to a numbered finding below). The most serious one is not in arms F to I: a
-batch union plans only its LAST member's change (FINDING-1), and that is already happening on the integration train today.
+**Result in one line:** the four paths behave as their code comments say in the main cases, and the trial found seven
+defects (every failing check is tied to a numbered finding below). The most serious are not in arms F to I: a batch union
+plans only its LAST member's change (FINDING-1), which happened on the integration train today, and a red integration batch
+is bisected by a row that plans one member and credits the members in front of it (FINDING-7).
+
+**Update, 6 Dec 06:05Z.** The live `union-chain.sh` changed at 05:37:58Z (`250935ae` to `03429012`): integration batching is
+now OFF by default. Arm B (integration branch, red batch) was added for FINDING-7. Both script sets are kept and both were
+run: `scripts-live-0515/` 59 pass / 12 fail, `scripts-live/` (current) 61 pass / 10 fail. See "Which findings are fixed on
+the live file" below: **no finding is fixed in code; FINDING-1 and FINDING-7 are switched off on integration by the new
+default and come back with `UNION_BATCH_N=4`; on main every finding stands and waits only on `rr/MAIN-BATCH-ON`.**
 
 ## Files
 
 | File | What it is |
 |---|---|
 | `test-main-batch-paths.sh` | the arms: plain bash, `PASS`/`FAIL` lines, `RESULT pass=N fail=M`, exit 1 on any FAIL |
-| `scripts-live/` | plain `cp` copies of the five live scripts, with `MANIFEST` (sha256 of each, re-read against the live file) |
-| `last-run.out` | output of the arms on `scripts-live/`, 05:26:26Z to 05:26:55Z |
-| `k0-on-live.out` | output of the other lane's arms A to E on `scripts-live/`, 05:21:59Z |
+| `scripts-live/` | plain `cp` copies of the five live scripts as of 05:57:23Z, with `MANIFEST` (sha256 of each, re-read against the live file) |
+| `scripts-live-0515/` | the copies taken 05:15:23Z (the set the first version ran on), with their own `MANIFEST` |
+| `last-run.out` | output of all arms on `scripts-live/`, 06:04:07Z to 06:04:43Z |
+| `last-run-0515.out` | output of all arms on `scripts-live-0515/`, 06:03:27Z to 06:04:06Z |
+| `k0-on-live.out` | output of the other lane's arms A to E on `scripts-live/` (current), 06:06:53Z |
 | `README.md` | this file |
 
 Run: `bash test-main-batch-paths.sh [<script dir>]` (also `MBT_SC=` or `K0_SC=<dir>`; default `./scripts-live`). The dir must
@@ -24,20 +36,38 @@ hold `union-chain.sh` and `union-status.sh`; the other three are taken from it w
 Every run reported here was made inside `bwrap --ro-bind / /` with only the scratch folder writable, so a stray write to
 `/var/tmp` would have failed instead of landing.
 
-## Scripts the arms ran against (sha256, copies taken 05:15:23Z, live files re-checked equal at 05:26:55Z)
+## Scripts the arms ran against
+
+`scripts-live/` (copied 05:57:23Z; live files re-checked equal at 06:05:24Z). In `scripts-live-0515/` only `union-chain.sh`
+differs: `6946b08cc38e4b5fcab06afe75483ce7920f6ae46d362b14e16b6f4acad683ee`.
 
 | Script | sha256 | Live source |
 |---|---|---|
-| `union-chain.sh` | `6946b08cc38e4b5fcab06afe75483ce7920f6ae46d362b14e16b6f4acad683ee` | `/var/tmp/lane-nine/union-chain.sh` |
+| `union-chain.sh` | `03429012dd49442e09850fd4886fb616606f5ec561d7ce705b6b64640f71e545` | `/var/tmp/lane-nine/union-chain.sh` (live mtime 05:37:58Z) |
 | `union-status.sh` | `f70e2080f29ab3aa1c02c134470957c9b7e30e10d8774dacfb55b7837c464203` | `/var/tmp/lane-nine/union-status.sh` |
 | `batch-preflight.sh` | `20e58676934d7c376df8daeb0aa9767da262ee5b34886b16c777a8597d5fd435` | `/var/tmp/lane-nine/batch-preflight.sh` |
 | `union-check.sh` | `fe635d2156d47f0142da2d18e8d91555cee08e030c1c72b0604949fcea14d3e7` | `/var/tmp/lane-nine/union-check.sh` |
 | `automerge.sh` | `0fb6c1e1ec9725a4d03bad1606b8806bf49c73bdfa8236e0a2e5fb0e8bcadb2f` | `/var/tmp/example-lane/rr/automerge.sh` |
 
+What changed in the live `union-chain.sh` between the two sets (`diff`: `72c72,74`, nothing else):
+
+```
+< BN=${UNION_BATCH_N:-4}; [[ "$BN" =~ ^[0-9]+$ ]] || BN=4; [ "$BN" -gt 4 ] && BN=4   # the brief: N up to 4 (review LOW)
+---
+> # L9 6 Dec 05:3xZ (XO URGENT, -54 finding: a batch union plans only its tail member under NARROW): integration batching OFF by default
+> # (singles only) until the base fix is live and ruled. Was: BN=${UNION_BATCH_N:-4}. UNION_BATCH_N=<n> still overrides (tests).
+> BN=${UNION_BATCH_N:-0}; [[ "$BN" =~ ^[0-9]+$ ]] || BN=0; [ "$BN" -gt 4 ] && BN=4   # the brief: N up to 4 (review LOW)
+```
+
+Two lines were added, so **every `union-chain.sh` line number after 72 is 2 higher on the current file**. Line numbers in
+FINDING-1 to FINDING-6 are those of the 05:15Z copy; FINDING-7 gives both. The batch base (line 204, now 206), the bisect
+and the credit loop are byte-for-byte unchanged. `union-prune-loop.sh:26` runs the integration chain with no `UNION_BATCH_N`,
+so the new default applies to the live integration train; `chain.log` from 05:42:48Z shows single launches only.
+
 Difference from the copies the other lane tested (`/var/tmp/lane_six/batch-trial/scripts/`, `c42fcf68` and `8487053e`): three lines
 in `union-chain.sh` (386ff09, 80b35cc, 4f0fe09) and one arm in `union-status.sh` (36a37,39), all for the new `WAITING` status
 (a waiter unit asks for the row; checked with `systemctl --user is-active`). No main-batch line differs. The arms give the
-same 56/8 result on the `c42fcf68` set (`K0_SC=/var/tmp/lane_six/batch-trial/scripts`).
+same 56/8 result on the `c42fcf68` set (`K0_SC=/var/tmp/lane_six/batch-trial/scripts`; measured at 05:23Z, before arm B existed).
 
 ## What really runs, and what is a stub
 
@@ -175,13 +205,78 @@ passed, the 45-minute clock may not be looked at.
 | P3 `[FINDING-1]` | the status `union-check.sh:68` writes for an empty plan (written by the test only because the planner said nothing-to-compile) | fails: members 1 to 3 are credited `PASS-BATCH` from it |
 | P4 `[FINDING-6]` | the batch row lacks `plan-pairs=` | fails: `PLAN-PAIRS-MISSING ... must not be credited` is logged and the batch is credited anyway |
 
+### B. A red batch on the INTEGRATION branch (added 06:05Z for FINDING-7)
+
+The chain copy runs with `UNION_CHAIN_BRANCH=integration`, the queue `rr/automerge-queue-int.txt` in the mktemp dir, and the
+same four heads (#1 backend crate, #2 chat, #3 frontend, #5 docs). Each launch goes through `stub/ucplan.sh`, which records
+what the **real** `union-check.sh` planner answers (`UNION_DRY=1`) for the arguments the chain passed, then writes the
+PENDING row. A small driver (`bworld`) runs the chain to rest and after each run gives every PENDING row its verdict by one
+rule: the row on the tree that holds #5 goes red (`FAIL ... control GREEN`), every other row passes. The verdicts are
+written by the test; no row is graded.
+
+The assertion is the merge bar: **a member may hold a `PASS-BATCH` credit only from a row whose recorded plan contains that
+member's own single plan** (#1: `crates=[__ALL__]`, #2: `chat=1:`, #3: `fe=1:`, the marks P0 measures). It is met either by
+every member getting its own single or by a bisect row whose plan covers each member it credits. "Script default" = no
+`UNION_BATCH_N` in the environment (how `union-prune-loop.sh:26` runs it); "batching on" = `UNION_BATCH_N=4`.
+
+| Check | Sets up | Asserts |
+|---|---|---|
+| B0 control | no chain run: a hand-written credit of #1 from a row whose recorded plan is chat only, then the same with a workspace plan | the checker flags the first and accepts the second (the checker itself can fail) |
+| B1 `[FINDING-7]` | script default, #5 red | no credit from a row that did not plan the member; #1 to #3 end passed; #5 left out |
+| B2 setup, B2 `[FINDING-7]` | batching on, the batch of four launched as one row and red | the same assertion after the red batch |
+| B2 control / B2n | the same red batch with `UNION_NARROW=0` | while B2 fails this is its control (the two-sided plans hold the earlier members, so the assertion can pass by the bisect route). Once B2 passes it becomes check B2n `[FINDING-7]`: the fix must also hold under `union-check.sh`'s own rollback switch |
+| B3 `[FINDING-1]` | script default, all four green | no credit from a row that did not plan the member |
+| B4 `[FINDING-1]` | batching on, all four green | the batch row's plan covers every member it credits |
+
+What it shows on the 05:15Z copy (B1, B2) and on the current copy with batching on (B2): launches `c5 c2 c3`; the bisect row
+on the #2 tree planned `crates=[] gated=[] tools=[] chat=1: fe=0:`; its PASS credited #1 (`for=#1<-c2`), the backend-crate
+change, which no row compiled. Proves: the chain's choice of row, base and credit, and the real planner's answer for that
+row. Does not prove: anything about a real row's run or grading, or `automerge-l9.sh` (integration's merge step, not run),
+which is what would merge on the credit.
+
 ## Results
+
+Current runs (all arms; `last-run-0515.out`, `last-run.out`):
+
+| Arm | `scripts-live-0515/` (`250935ae`) PASS / FAIL | `scripts-live/` (`03429012`) PASS / FAIL | FAILs and their finding |
+|---|---|---|---|
+| audit + setup | 2 / 0 | 2 / 0 | |
+| F | 13 / 2 | 13 / 2 | F6 FINDING-3; F7 FINDING-2 |
+| G | 10 / 0 | 10 / 0 | |
+| H | 11 / 1 | 11 / 1 | H5 FINDING-5 |
+| I | 17 / 1 | 17 / 1 | I8 FINDING-4 |
+| P | 2 / 4 | 2 / 4 | P1, P2, P3 FINDING-1; P4 FINDING-6 |
+| B | 3 / 4 | 5 / 2 | 0515: B1, B2 FINDING-7; B3, B4 FINDING-1. Current: B2 FINDING-7; B4 FINDING-1 |
+| guard | 1 / 0 | 1 / 0 | |
+| **RESULT** | `pass=59 fail=12 (of which tied to a finding: 12)` | `pass=61 fail=10 (of which tied to a finding: 10)` | exit 1 on both |
+
+### Which findings are fixed on the live file as of 2026-12-06T06:05:24Z
+
+"Fixed" means the code path is gone or guarded. "Off by default" means the path is intact and a setting keeps the train off it.
+
+| Finding | 05:15Z copy (`250935ae`) | Current live (`03429012`) | Status |
+|---|---|---|---|
+| FINDING-1 (batch plans its tail only) | reproduces: P1, P2, P3, B3, B4 | main: reproduces (P1, P2, P3). Integration: B3 passes on the default, B4 still fails with `UNION_BATCH_N=4` | **not fixed.** Integration: off by default (`union-chain.sh:74`). Main: unchanged, dormant only because `rr/MAIN-BATCH-ON` is absent. Line 206 is unchanged |
+| FINDING-2 (cover record keyed by tree) | reproduces: F7 | reproduces: F7 | not fixed (main batching only) |
+| FINDING-3 (fallback only on `UNION-ERROR`) | reproduces: F6 | reproduces: F6 | not fixed (main batching only) |
+| FINDING-4 (stall guard holds a tested tip) | reproduces: I8 | reproduces: I8 | not fixed (main batching only) |
+| FINDING-5 (route B stuck on a batch credit) | reproduces: H5 | reproduces: H5 | not fixed (main batching only) |
+| FINDING-6 (`PLAN-PAIRS-MISSING` is a log line) | reproduces: P4 | reproduces: P4 | not fixed (main batching only) |
+| FINDING-7 (integration bisect credits an unplanned member) | reproduces: B1, B2 | B1 passes on the default; B2 still fails with `UNION_BATCH_N=4` | **not fixed; off by default.** Lines 264 to 265 and the credit loop are unchanged. The intended fix (a red integration batch splits to singles like main) is not in the file |
+
+Live state read at 06:03:11Z (read-only): `chain-integration.txt` has 8 members, each with its own `PASS l9unionc<its PR>` or
+`PENDING` row, none on a `PASS-BATCH` credit; no `PASS-BATCH` file has been written since 05:37:58Z. One leftover:
+`union/batch-inflight-1f162cd2eb63` (the batch whose first prefix never merged) still makes the chain log `BATCH-STALLED tail
+1f162cd2eb63: no progress for 101 min` (05:46:32Z); whether `rr/HOLD-INTEGRATION` exists was not read.
+
+First version's runs (05:21Z to 05:27Z, before arm B):
 
 | Run | Scripts | Result |
 |---|---|---|
-| arms F to I + P, 05:26:26Z to 05:26:55Z (`last-run.out`) | `scripts-live/` | `RESULT pass=56 fail=8 (of which tied to a finding: 8)`, exit 1. Every FAIL is one of F6, F7, H5, I8, P1, P2, P3, P4; the guard check passed |
+| arms F to I + P, 05:26:26Z to 05:26:55Z (output in commit 6cc3bbc's `last-run.out`) | the 05:15Z set | `RESULT pass=56 fail=8 (of which tied to a finding: 8)`, exit 1. Every FAIL is one of F6, F7, H5, I8, P1, P2, P3, P4; the guard check passed |
 | same arms | `/var/tmp/lane_six/batch-trial/scripts` (`c42fcf68`) | the same 56 / 8 |
-| arms A to E, 05:21:59Z (`k0-on-live.out`) | `scripts-live/` | 15 PASS, 0 FAIL, `TEST-K0-MAIN-BATCH PASS`, exit 0: the five known paths hold on today's live code |
+| arms A to E, 05:21:59Z (`k0-on-live.out`) | the 05:15Z set | 15 PASS, 0 FAIL, `TEST-K0-MAIN-BATCH PASS`, exit 0: the five known paths hold on that code |
+| arms A to E, 06:06:53Z (`k0-on-live.out`) | `scripts-live/` (`03429012`) | 15 PASS, 0 FAIL, `TEST-K0-MAIN-BATCH PASS`, exit 0: they hold on the current live code too |
 
 Arms A to E were run from a copy of the other lane's test (sha256 `6d34e305...`) with one change: its `mktemp` base moved from
 `/var/tmp/lane_six/batch-trial/tmp` to the scratch folder, because this task may not write under `/var/tmp`. `diff` shows that line
@@ -197,6 +292,17 @@ Can the arms fail? Each guard was disabled in a scratch copy (one line each) and
 | `union-chain.sh:102` hold write off | I1 x2, I3, I7 |
 | `automerge.sh:101` route-B refusal off | H3 |
 | `union-chain.sh:204` passing the batch's own base (`${ABASE[${3:-$i}]}`) as the base side | none; P1, P2, P3 then **pass** (59 / 5): the cause of FINDING-1 confirmed |
+
+Arm B mutants (scratch copies, 06:04Z to 06:05Z; the eight FAILs of arms F to P stay as they are unless noted):
+
+| Mutant (scratch only) | B1 | B2 | B3 | B4 | Meaning |
+|---|---|---|---|---|---|
+| none, 05:15Z copy | FAIL | FAIL | FAIL | FAIL | no guard |
+| none, current copy | PASS | FAIL | PASS | FAIL | the default hides it; batching on brings it back |
+| current copy, line 74 put back to `BN=${UNION_BATCH_N:-4}` (guard absent) | FAIL | FAIL | FAIL | FAIL | the one-line default is the only thing that changed B1 and B3: the arm fails when it is absent |
+| 05:15Z copy, line 261 `if [ "$BRN" = main ]; then for ... split` made unconditional (a red batch splits to singles on integration too: the intended fix) | PASS | PASS | FAIL | FAIL | FINDING-7 gone (B2n also passes); FINDING-1 (a green batch) untouched |
+| current copy, the same change on line 263 | PASS | PASS | PASS | FAIL | as above; B4 is FINDING-1 with batching on |
+| current copy, line 206 base side `${ABASE[${3:-$i}]}` and line 265 `launch_i $m "bisect ..." $((g + 1))` (the bisect row gets the batch's base) | PASS | PASS | PASS | PASS | both findings gone under the narrow rule (P1, P2, P3 pass too: 65 / 6). **But B2n fails**: with `UNION_NARROW=0` the same change makes an integration batch or bisect row plan its tail member only, because integration passes no plan pairs (`union-chain.sh:201` builds them for main only). A base fix must be checked under both settings of `UNION_NARROW`, or integration must pass pairs too |
 
 Run history, for the record: the first run of this test had a seam missing (the extract's call of the `union-status.sh` copy
 had no `UNION_DIR`, so the copy looked for a tree file under its default live directory: a read of a file that does not
@@ -252,6 +358,32 @@ does not drop the credit (the preflight path at `automerge.sh:106` does).
 **FINDING-6 (low; confirmed by P4).** `PLAN-PAIRS-MISSING` is a log line only. `union-chain.sh:215`: `... || echo "... this
 batch must not be credited" | tee -a "$LOG"`: nothing stops the credit, and the cover record was already written on `:214`.
 
+**FINDING-7 (ruled MAJOR; reported by a reviewer; the description is CONFIRMED by reading and by B1, B2 and the mutants
+above).** When an integration batch is red, the bisect row plans one member and its PASS credits the members in front of
+it. It is FINDING-1 by the bisect route. Line numbers: current live file `03429012` (05:15Z copy `250935ae` in brackets).
+- `union-chain.sh:263` (261): `if [ "$BRN" = main ]; then for ((j = g + 1; j < fk; j++)); do launch_i $j "split: batch tree
+  $((fk - g)) is ${AST[$fk]%% *}, back to singles"; done; break; fi`: the split to singles is main only.
+- `:264` (262): `m=$((g + (fk - g + 1) / 2)); [ $m -ge $fk ] && m=$((fk - 1))`; `:265` (263): `case "${AST[$m]}" in PENDING*) ;;
+  *) launch_i $m "bisect: tree $((fk - g)) of the batch is ${AST[$fk]%% *}, front half first";; esac; break; fi`: no third
+  argument (no first-member index).
+- `:206` (204): `bash "$UC" "${ASIM[$i]}" "${ABASE[$i]}" "${AH[$i]}" "c${AP[$i]}"`: the bisect row's base side is `ABASE[m]`, the
+  tree just before member m, so under the narrow rule (`union-check.sh:32`) it plans member m's own change only. `:201` (199)
+  builds plan pairs only `if [ "$BRN" = main ] && [ -n "${3:-}" ]`, so integration never sends any.
+- `:232` (230): `if [ $pk -ge 0 ] && { [ $fk -lt 0 ] || [ $pk -lt $fk ]; }; then` then `:236` (234) `for ((j = g + 1; j < pk;
+  j++))` credits every member in front of the passing row; the only cover check is inside `:242` (240) `if [ "$BRN" = main ];
+  then ...`, so off main nothing asks whether the row planned the member; `:251` (249) builds `PASS-BATCH ... (prefix $((j -
+  g)) of $((pk - g))) for=#${AP[$j]}` and `:254` (252) writes it to the member's status file.
+- Measured (B2): red batch of #1 backend, #2 chat, #3 frontend, #5; the bisect row `c2` planned `crates=[] ... chat=1: fe=0:`;
+  #1 was credited from it. One correction to the description: the credited range is g+1..m-1 only when the row at m passes
+  with nothing PENDING in front of it (`:235`, `:236` skip members below a PENDING one), which is the normal case.
+- Reach on the live train: with the 05:37:58Z default (`:74`, `BN=${UNION_BATCH_N:-0}`) the integration chain launches
+  singles and never reaches line 258 on; setting `UNION_BATCH_N` to 2 to 4, or restoring the default, brings it back
+  unchanged. No red integration batch has ever been recorded (the other lane's replay: 0 `CHAIN-KEEP`, 0 bisect launches up
+  to 6 Dec 00:22Z), so there is no sign this route has credited anything live; FINDING-1's green route did.
+- The comment that promises otherwise, `union-chain.sh:70-71`: "A red tree is pinned on a member only when the tree before
+  it is known good ... otherwise the batch is bisected front half first (one union on the middle prefix)": "one union on
+  the middle prefix" reads as a check of the prefix, and the row checks one member.
+
 **No guard, or by design (each confirmed by the "(what the code does)" check named):**
 - The K0 `HOLD-MAIN` has no automatic release (I2); see arm I point 1. `union-chain.sh:102` writes it; no line removes it.
 - No chain time limit for a batch row whose host cannot be read (I5); the merge loop's 4 h timeout was not testable.
@@ -275,4 +407,14 @@ batch must not be credited" | tee -a "$LOG"`: nothing stops the credit, and the 
 
 `automerge-loop2.sh` (queue edits, chain-skip, in-order timeouts), `main-tip-guard.sh`, `union-prune-loop.sh` (when the chain
 runs, what it cancels), `union-prune.sh`, the real launcher and picker, real row grading, `NO-CREDIT` for a batch that did not
-plan a member other than through F5, and the integration post-merge tip check.
+plan a member other than through F5, the integration post-merge tip check, `automerge-l9.sh` and `automerge-loop-l9.sh`
+(integration's merge step and loop: arm B stops at the credit the chain writes), and the integration `batch-inflight-*`
+stall clock.
+
+## FINDING-8 (LOW; reported by the script's owner, lane 9, from the review of its own base fix, 6 Dec)
+
+Integration batch credits have no cover record. Main checks `union/batch-covers.txt` (`union-chain.sh:249` at the time of the
+report), but integration credits g+1..pk-1 from whatever PASS is at pk. If a status file in front of the window changes
+between launch and credit, a member can be credited from a union that never planned it. It matters only while batching is
+on. Status per the owner: its staged base fix records covers for integration batch launches and applies the main cover
+check on both branches; this closes when that swap is live. No arm here covers it yet.

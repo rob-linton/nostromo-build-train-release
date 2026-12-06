@@ -409,12 +409,19 @@ binfo "B1" "$ub"
 BNV=4 bworld 5; ub=$(uncovered); bp2=$(grep '^c2 ' "$T/plans" | tail -n 1)
 ok 'B2 setup: integration with batching on (UNION_BATCH_N=4): the first launch is ONE row on the four-member tail tree, and it goes red' \
   '[ "$(head -n 1 "$T/b.launches")" = "c5 $T5 integration pairs=0" ] && grep -q "CHAIN-KEEP #5\|CHAIN-SKIP #5" "$T/b.log"'
+b2f=$fail
 bad 'B2: after that red batch of four, no member is credited by a row that did not plan its own change (every member its own single, or a bisect row whose plan covers each member it credits); #1-#3 end passed, #5 left out' \
   '[ -z "$ub" ] && allpass && grep -q "CHAIN-SKIP #5 chained tree" "$T/b.log"' FINDING-7
 binfo "B2" "$ub"; echo "     B2 the row on the #2 tree planned: ${bp2:-<no such row>}"
 NARROWV=0 BNV=4 bworld 5; ub=$(uncovered)
-ok 'B2 control (UNION_NARROW=0, the two-sided plans union-check.sh keeps as its rollback): the same red batch: every credit comes from a row whose plan held the credited member change (so B2 can pass by the bisect route; the narrow base is what leaves #1 unplanned)' \
-  '[ -z "$ub" ] && allpass'
+# While B2 fails, this run is its CONTROL (the check can pass: two-sided plans hold the earlier members). Once B2 passes, the same
+# run is a check of the fix under union-check.sh's own rollback switch (UNION_NARROW=0), tied to the same finding.
+if [ $fail -gt $b2f ]; then
+  ok 'B2 control (UNION_NARROW=0, the two-sided plans union-check.sh keeps as its rollback): the same red batch: every credit comes from a row whose plan held the credited member change (so B2 can pass by the bisect route; the narrow base is what leaves #1 unplanned)' \
+    '[ -z "$ub" ] && allpass'
+else
+  bad 'B2n: the same red batch under the UNION_NARROW=0 rollback: still no member credited by a row that did not plan its own change' '[ -z "$ub" ] && allpass' FINDING-7
+  binfo "B2n" "$ub"; fi
 bworld 0; ub=$(uncovered)
 bad 'B3: integration, script default, all four green: no member is credited by a row that did not plan its own change' '[ -z "$ub" ] && allpass' FINDING-1
 binfo "B3" "$ub"
