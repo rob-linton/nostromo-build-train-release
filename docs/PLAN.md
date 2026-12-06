@@ -526,7 +526,7 @@ steps, so that it describes what is running and not what was planned.
 
 ## 14. The night of 6 to 7 December: what was done, in order (UTC; each line is a CHANGES line, a commit or a ruling)
 
-Kept as it happens; last written 16:19Z. "Live" means it changes or reads the running train; everything else is in the
+Kept as it happens; last written 17:09Z. "Live" means it changes or reads the running train; everything else is in the
 repo only.
 
 | When | What | State |
@@ -563,3 +563,4 @@ repo only.
 | note | For any before-and-after: count the hour to 16:13Z apart. Row starts fell from 105 and 110 an hour to 46 for a known cause (a capped tests-lane row at the head 15:44Z to 15:56Z and another to 16:00Z; lane 6 then held 14 non-release tests-lane launches out of the list: `/tmp/lane_six/held-for-B.tsv`, `/tmp/lane_six/held-main-tl.tsv`; the observer's reading) | record |
 | 16:17 | Measured before designing: narrowing a manifest or lock change for the tests check ("route 2") saves nothing (in all 21 rows that really change those files `sample_project-api` stays in scope). Withdrawn (`docs/TEST-SCOPE-B.md`, last section) | measured, withdrawn |
 | 16:19 | Measured before designing: "re-test only what changed" is worth at most about 22 slot-hours a day across commits and 23 at the same commit (6% each of single-step row time); for lane 9's design after the cut (`docs/RESULT-REUSE.md`) | measured |
+| 16:59 to 17:09 | A sixth shadow difference, of a new kind: two launches enqueued in the same second, and the shadow rebuilt one enqueue time a second late (inferred from the picker's own lines; reproduced in `tests/shadow-tie.py`). Observer's ruling: its own class (ENQ-TIE), shown, never recorded away; the XO accepted the explanation. Second ruling: after the cut, ONE install (corrected hand-over lines, cut ledger lines and the caller's real enqueue time in one picker diff; one engine file that reads them and carries the head rule), then two clean shadow hours on that pair, the summary to the observer, the XO's minute. The swap asked for at 16:13 is withdrawn in favour of that. Not built during the cut | ruling |
