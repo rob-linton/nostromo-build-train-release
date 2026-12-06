@@ -406,3 +406,18 @@ Asked after worker_b went above its cores at 20:58 AEDT (docs/SCHEDULER.md, [pri
    the bar; the rule sits behind its own file (`rr/SCHED-V3-PLACE`, absent = parity) and sets itself aside on load.
 2. **The white paper is committed to this repository** (`docs/whitepaper-2026-12-06/`, commit revision-014d35a4c), not pushed as a
    branch of the session-observer repository. His words: [private quotation omitted].
+
+## 13. Skills and standing instructions (operator, 6 Dec about 21:40 AEDT: [private quotation omitted])
+
+A change to the train that the skills do not describe will be undone by the next session that follows the old text.
+Three places describe the train to the fleet's sessions; each has an owner and a route.
+
+| Where | What it says today | What it must say | Owner and route |
+|---|---|---|---|
+| Product repo `.claude/skills/BuildTrain/` (`SKILL.md` and 10 files, 1,504 lines) | The first-generation train: register a branch, one owner builds the union under the cargo lock. It does not describe the rows train, the signer, the merge queues or anything of v3. | A file for the train as it runs now (working name `V3Train.md`), reached from the router table in `SKILL.md`: the one status page and how to read it; how a change is signed and merged and what holds it (hold LABEL, the whole-queue hold files; the per-change hold files hold nothing); what ends a row (the reaper's rule) and what a row's result is (its worst step); the scheduler (which engine decides, the flag files, the placement file, how each sets itself aside, how to switch back); the supervised units and the cut-over tool; the pacing files and who may change them; where every script's history is (`ExampleOrg/build-train`, `live/`); the rules for a live change (owner lane applies, XO names the minute, read-back). Older files in the skill get a one-line pointer where v3 replaces what they say. | Drafted by the build-train session in this repo (`docs/skill-drafts/`); a lane named by the XO opens the pull request in the product repo, which goes through the train like any change, under that repo's SkillAuthoring rules. |
+| Harness repo `/observer` skill (the 30-minute train check) and `fleet-coordination` | The check reads the train's services and the watchdog (change-revision-4f53dd162, 4 Dec). | The check reads `~/train-v3/STATUS.md` first (engine, pacing in force, launches waiting, one-host test, alerts); knows the new alerts (`HOLD-FILE-HOLDS-NOTHING`, `CHANGE-OVER-BUDGET`, `SCHED-V3-*`, `SIGNER-ROUND-*`) and what each asks of it; knows the scheduler's switch-back. | The harness is frozen while the plan is in flight: a proposal for `/harness-review`, written by the build-train session, sent through the observer. |
+| This repo: `docs/RUNBOOK.md`, `docs/SCHEDULER.md`, `docs/CUTOVER.md` | Kept in step as each change lands. | The same, re-read as one piece once tonight's changes are in. | Build-train session. |
+
+Done when: the product-repo pull request is open with the draft; the harness proposal is recorded; the runbook has been
+re-read end to end against the live state and corrected. The product-repo file is written only after tonight's live
+steps, so that it describes what is running and not what was planned.
