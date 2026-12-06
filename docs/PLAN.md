@@ -447,6 +447,14 @@ condition.
 Where it stands (store, 6 Dec evening): combined 5-minute load median 107, 90th percentile 133, against 96 cores on one
 host; about 24 rows running against about 18. One host carries about 60 to 75% of the work as it is.
 
+**The operator's ruling of 6 Dec, about 22:01 AEDT: [private quotation omitted]** Every other row tests only what its change changed; the full suite's regular cover is GitHub's scheduled
+run, twice a day on main and on the chat branch (verified 6 Dec: main green on every run for five days; the chat branch
+nine of its last eleven, the latest green). Three routes to a whole-backend run on the train are closed by it: a change
+measured against the wrong base (item 0); the test script's own widening on a workspace manifest or lock change (to be
+scoped to the crates whose dependency graph changed; how is the XO's to settle with the script's owner); and
+whole-suite rows launched by hand. The train counts whole-suite runs and alerts on any that is not a pre-cut run, and
+shows the two daily GitHub runs on its status page (it read none of them before 6 Dec).
+
 The work to Wednesday, in order of what each buys:
 
 0. **Scope the per-change test run against the change's own base branch** (found 6 Dec between 21:52 and 21:54 AEDT, after the operator
