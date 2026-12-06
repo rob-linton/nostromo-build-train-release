@@ -7,6 +7,9 @@ mkfix() { local T=$1 h; mkdir -p "$T"
 #!/bin/bash
 HOME=$FIX/$1 bash -c "$3"
 EOB
+  usefix "$T"; }
+# usefix <dir>: only the exports (point the picker at an existing fixture)
+usefix() { local T=$1
   export SLOTPICK_BH="$T/bh.sh" FIX="$T/fix" SLOTPICK_LEDGER="$T/ledger" SLOTPICK_ORDERED_FLAG="$T/PICKER-ORDERED" SLOTPICK_WAITERS="$T/w.tsv"
   export SLOTPICK_CLASS_DIR="$T" SLOTPICK_CLASS4_JSON="$T/c4.json" SLOTPICK_PRIO_FILE="$T/PRIO-PRS.txt"
   export SCHED_V3_DECISION_LOG="$T/decisions.jsonl" SCHED_V3_SHADOW_LOG="$T/shadow.jsonl"; }

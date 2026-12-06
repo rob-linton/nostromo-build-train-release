@@ -1348,6 +1348,8 @@ def run(argv, env):
         d = stop.value
     if d.fault:
         raise RuntimeError(d.fault)
+    _deadlines.pop('engine', None)              # the decision is complete: nothing interrupts the writes below
+    _arm()
     err = apply_effects(d, base, env, led)
     path = _log_path(env, 'SCHED_V3_DECISION_LOG', 'sched-decisions.jsonl', led)
     if path:
@@ -1365,6 +1367,10 @@ def run_shadow(argv, env):
     the ledger is cut after the bash picker's last line and its own pick line is taken out; an ordered head that
     the bash picker dropped is put back with the enqueue time it had; the clock is the bash picker's."""
     t0 = time.monotonic()
+    if env.get('SCHED_V3_FAULT') == 'hang':
+        time.sleep(86400)
+    if env.get('SCHED_V3_FAULT'):
+        raise RuntimeError('SCHED_V3_FAULT (test switch)')
     base = env['SCHED_V3_DIR']
     led = env.get('SLOTPICK_LEDGER') or LIVE_LEDGER
     path = _log_path(env, 'SCHED_V3_SHADOW_LOG', 'sched-shadow.jsonl', led)
@@ -1398,6 +1404,14 @@ def run_shadow(argv, env):
                         if i > 0 and lines[i - 1].startswith('# %s CHARGE %s ' % (b_now, b_out)):
                             del lines[i - 1]
                 reply.ledger = ''.join(ln + '\n' for ln in lines)
+                if reply.waiters is not None and is_digits(b_now):      # waiters that arrived after the bash decision
+                    keep = []
+                    for ln in terminated_lines(reply.waiters):
+                        f = ln.split('\t')
+                        if len(f) > 2 and is_digits(f[2]) and int(f[2]) > int(b_now):
+                            continue
+                        keep.append(ln)
+                    reply.waiters = ''.join(ln + '\n' for ln in keep)
             req = gen.send(reply)
     except StopIteration as stop:
         d = stop.value
@@ -1405,9 +1419,16 @@ def run_shadow(argv, env):
     if d.fault:
         v_out, v_rc = '', EXIT_FAULT
     b_reason = ''
-    m = re.match(r'# [0-9]+ ((?:HOLD|WAIT)[:-].*)', b_last)
-    if m and b_rc == '4':
-        b_reason = m.group(1)[:200]
+    if b_rc == '4':        # the bash picker's own HOLD or WAIT line: the newest in the ledger's tail that can be this call's
+        me = env.get('SLOTPICK_WAITER_ID', '')
+        for ln in reversed(awk_records(_text(led) or '')[-80:]):
+            m = re.match(r'# ([0-9]+) ((HOLD|WAIT): .*)', ln)
+            if not m or (is_digits(b_now) and int(m.group(1)) < int(b_now)):
+                continue
+            if m.group(3) == 'WAIT' and ('; you are %s (class ' % me) not in ln:
+                continue
+            b_reason = m.group(2)[:200]
+            break
     b_loads = {}
     for h, v in re.findall(r'(interim[12])=([0-9.]+|\?)', env.get('SCHED_V3_BASH_LOADS', '')):
         b_loads[h] = float(v) if is_decimal(v) else None
@@ -1445,18 +1466,18 @@ def main():
         _deadlines['engine'] = time.monotonic() + (float(dl) if is_decimal(dl) and float(dl) > 0 else 280.0)
         _arm()
         d, err = run(sys.argv[1:], dict(env))
-        _deadlines.clear()
-        _arm()
-        text = ''.join(ln + '\n' for ln in err)
-        if text:
-            os.write(2, text.encode('utf-8', 'surrogateescape'))
-        if d.out is not None:
-            os.write(1, (d.out + '\n').encode('utf-8', 'surrogateescape'))
         rc = d.rc
+        text = ''.join(ln + '\n' for ln in err)
+        for fd, data in ((2, text), (1, '' if d.out is None else d.out + '\n')):
+            try:                                # the decision is made and recorded: a caller that has gone is not a fault
+                if data:
+                    os.write(fd, data.encode('utf-8', 'surrogateescape'))
+            except OSError:
+                pass
     except Exception as ex:
         try:
             if _child is not None:
-                _child.kill()
+                _child.terminate()              # `timeout` passes the signal on to the host read
         except Exception:
             pass
         why = str(ex) if str(ex).startswith('SCHED-V3 overload') else (
@@ -1473,7 +1494,6 @@ def main():
             except OSError:
                 pass
         os._exit(EXIT_FAULT)
-    sys.stdout.flush()
     os._exit(rc)
 
 

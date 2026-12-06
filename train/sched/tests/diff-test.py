@@ -62,9 +62,15 @@ def pick(r, *choices):
 def gen(r, d, now, live_pid, me_pid):
     """Write one scenario's state under d; return (args, env additions, tags)."""
     env, tags = {}, []
+    # ---- the bars first, so that a load can sit exactly on one (boundary scenarios) -------------------------------
+    lh_text = r.choice(['90\n', '70\n', '40\n', '# hold\n90.5\n', 'junk\n', '0.5\n', '0\n', '120\n', '85 note\n', '', '60']) if r.random() < 0.4 else None
+    lh = {None: 90.0, '90\n': 90.0, '70\n': 70.0, '40\n': 40.0, '# hold\n90.5\n': 90.5, '120\n': 120.0, '85 note\n': 85.0, '60': 60.0}.get(lh_text, 90.0)
+    bars = [lh, lh, lh + 0.1, lh - 0.1, 48, 48, 47.9, 85, 85.1, 30, 100, 60.5, 70, 20, 85.5, 99.5, lh - 10, lh - 20, lh - 5, lh - 2.5, lh - 30,
+            54, 64, 64.1, 59, 49, 44, 29.5, 124.8, 0]
+    boundary = r.random() < 0.4
     # ---- stub hosts ------------------------------------------------------------------------------------------
     used = {'worker_a': r.sample(I1, r.randint(1, 6)), 'worker_b': r.sample(I2, r.randint(1, 6))}
-    loadmode = r.choice(['calm', 'calm', 'mid', 'mid', 'near', 'over1', 'over2', 'overboth', 'wide'])
+    loadmode = r.choice(['calm', 'calm', 'calm', 'calm', 'mid', 'mid', 'mid', 'near', 'over1', 'over2', 'overboth', 'wide'])
     for host in ('worker_a', 'worker_b'):
         hd = os.path.join(d, 'fix', host)
         os.makedirs(os.path.join(hd, 'locks'), exist_ok=True)
@@ -82,9 +88,13 @@ def gen(r, d, now, live_pid, me_pid):
             l5 = r.uniform(91, 130)
         else:
             l5 = r.uniform(0, 130)
-        l5s = r.choice(['%.1f', '%.2f', '%.0f']) % l5
+        if boundary and r.random() < 0.7:
+            l5 = max(0.0, r.choice(bars))
+        l5s = r.choice(['%.1f', '%.2f', '%.0f', '%g']) % l5
         l1 = r.choice([l5s, '%.1f' % r.uniform(0, 260)])
-        iow = r.choice([0, 1, 2, 5, 19, 20, 25, 63])
+        iow = r.choice([0, 1, 2, 5, 19, 20, 21, 25, 63])
+        if boundary and r.random() < 0.3:
+            l1 = r.choice(['124.8', '124.9', '125', '48', l5s])        # around 1.3 x 96 cores
         form = r.random()
         if form < 0.72:
             line = 'HOSTLOAD %s 96 %d %s' % (l1, iow, l5s)
@@ -109,7 +119,7 @@ def gen(r, d, now, live_pid, me_pid):
                 continue                                               # no deps dir, no lock file
             deps = os.path.join(hd, 'review_lane-' + x, 'remote-target-l6', 'debug', 'deps')
             os.makedirs(deps, exist_ok=True)
-            nd = r.choice([0, 0, 0, 3, 40, 1000, 1001])
+            nd = r.choice([0, 0, 0, 3, 40, 999, 1000, 1001])
             for i in range(nd):
                 open(os.path.join(deps, 'f%d' % i), 'w').close()
             k = r.choice(['none', 'none', 'none', 0, 1, 1, 2, 3, 'since-fresh', 'since-stale', 'since-future', 'since-junk', 'waiting'])
@@ -121,7 +131,7 @@ def gen(r, d, now, live_pid, me_pid):
             elif k == 'waiting':
                 w(lock, 'HOLDER {}\n' + 'WAITING {}\n' * r.randint(1, 3) + 'other line\n')
             else:
-                age = {'since-fresh': r.randint(0, 44), 'since-stale': r.randint(46, 400), 'since-future': -30, 'since-junk': 0}[k]
+                age = {'since-fresh': r.choice([r.randint(0, 44), 44, 45]), 'since-stale': r.choice([r.randint(46, 400), 46, 45]), 'since-future': -30, 'since-junk': 0}[k]
                 ts = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now - age * 60))
                 if k == 'since-junk':
                     ts = 'not-a-date'
@@ -177,9 +187,9 @@ def gen(r, d, now, live_pid, me_pid):
     maybe(0.08, 'SLOTPICK_HOT_LOAD_X10', '13', '5', '1', '20', 'x')
     maybe(0.08, 'SLOTPICK_HOT_IOWAIT', '20', '1', '50', 'x', '5.5')
     maybe(0.1, 'SLOTPICK_STALE_MIN', '45', '200', '0', 'x', '10')
-    maybe(0.45, 'SLOTPICK_HOST_GAP_S', '0', '0', '120', '60', '30', '10', '', 'x', '400')
+    maybe(0.6, 'SLOTPICK_HOST_GAP_S', '0', '0', '0', '0', '120', '60', '30', '10', '', 'x', '400')
     maybe(0.15, 'SLOTPICK_CHARGE_S', '300', '100', '0', '600', 'x', '')
-    maybe(0.45, 'SLOTPICK_PICK_CHARGE', '0', '0', '10', '5', '2.5', '', 'x', '20', '0.5')
+    maybe(0.6, 'SLOTPICK_PICK_CHARGE', '0', '0', '0', '0', '10', '5', '2.5', '', 'x', '20', '0.5')
     maybe(0.1, 'SLOTPICK_GAP_FLOOR_LOAD', '48', '0', '100', '20.5', 'x')
     maybe(0.1, 'SLOTPICK_HOST_GAP_LOW_S', '20', '0', '200', '5', 'x')
     maybe(0.05, 'SLOTPICK_I3_DBCAP', '2', '0', 'x', '12')
@@ -199,8 +209,8 @@ def gen(r, d, now, live_pid, me_pid):
     if r.random() < 0.12:
         w(os.path.join(d, 'SLOT-EXCLUSIVE'), ''.join(r.choice(['%s gate-x owner alone\n' % r.choice(allused), '# comment\n', '\n', '  %s\n' % r.choice(allused)])
                                                      for _ in range(r.randint(1, 3))))
-    if r.random() < 0.4:
-        w(os.path.join(d, 'LOAD-HOLD'), r.choice(['90\n', '70\n', '40\n', '# hold\n90.5\n', 'junk\n', '0.5\n', '0\n', '120\n', '85 note\n', '', '60']))
+    if lh_text is not None:
+        w(os.path.join(d, 'LOAD-HOLD'), lh_text)
     if r.random() < 0.2:
         w(os.path.join(d, 'TL-CAP'), r.choice(['0\n', '1\n', '2\n', '3\n', 'x\n', '# c\n2\n', '']))
     if r.random() < 0.3:
@@ -230,10 +240,11 @@ def gen(r, d, now, live_pid, me_pid):
     # ---- ledger history -------------------------------------------------------------------------------------
     if r.random() < 0.85:
         lines = []
-        n = r.choice([0, 1, 2, 3, 5, 8, 12, 20, 40]) if r.random() < 0.95 else r.randint(590, 640)
+        n = r.choice([0, 1, 2, 3, 5, 8, 12, 20, 40]) if r.random() < 0.93 else r.choice([r.randint(590, 640), 596, 597, 598, 599, 600, 601])
         for _ in range(n):
-            age = r.choice([0, 1, 5, 10, 19, 20, 21, 25, 30, 59, 60, 61, 89, 90, 91, 100, 119, 120, 121, 130, 170, 200, 250, 280, 299, 300, 301, 400, 700])
-            slot = r.choice(allused + allused + I1 + I2)
+            age = r.choice([0, 1, 5, 9, 10, 11, 19, 20, 21, 25, 29, 30, 31, 59, 60, 61, 85, 89, 90, 91, 95, 99, 100, 101, 110, 119, 120, 121, 130, 170, 200, 250, 280,
+                            299, 300, 301, 399, 400, 401, 599, 600, 601, 700])
+            slot = r.choice(allused) if r.random() < 0.75 else r.choice(I1 + I2)
             t = now - age
             k = r.random()
             if k < 0.6:
@@ -293,12 +304,197 @@ def gen(r, d, now, live_pid, me_pid):
             if myid is not None and r.random() < 0.6:
                 rows.append('\t'.join((myid, r.choice(['5', '3', '1']), str(now - r.choice([1, 50, 400, 11000])), str(now - r.choice([0, 20, 130])),
                                        str(live_pid), r.choice(['0', str(now - 10), str(now - 61)]), 'old hint')))
+            if r.random() < 0.35:                                      # the ageing bar, and a rival one class up
+                ag = env.get('SLOTPICK_AGE_UP_S', '10800')
+                ag = int(ag) if ag.isdigit() else 10800
+                for j in range(r.randint(1, 3)):
+                    rows.append('\t'.join(('g%d' % j, r.choice(['4', '5', '5']), str(now - ag + r.choice([-1, 0, 0, 1])), str(now), str(live_pid), '0', 'aged')))
+                rows.append('\t'.join(('riv', r.choice(['3', '4', '4']), str(now - r.choice([5, 50, ag - 1 if ag > 1 else 1])), str(now), str(live_pid), '0', 'rival')))
+                if myid is None and r.random() < 0.6:
+                    myid = r.choice(['g0', 'riv'])
+                    env['SLOTPICK_WAITER_ID'] = myid
             if r.random() < 0.12:
                 rows.append(r.choice(['short\t5', 'lonely', '', 'j1\t5\t%d\t%d' % (now - 9, now), 'j2\tx\t1\t2\t3\t0\th', '\tlead\t5\t1\t2\t3',
                                       'j3\t5\t%d\t%d\t%s' % (now - 9, now, live_pid), 'j4\t2\t%d\t%d\t%s\t0\th\twith\ttabs' % (now - 99, now, live_pid),
                                       'j5\t5\t%d\tjunk\t%s\t0\th' % (now, live_pid)]))
             r.shuffle(rows)
             w(os.path.join(d, 'w.tsv'), '\n'.join(rows) + ('\n' if rows and r.random() < 0.95 else ''))
+    # ---- focus scenarios: one rule's bar met exactly, with the state that makes the bar decide the answer ----------
+    focus = r.choice([None] * 7 + ['gap-above', 'gap-revert', 'cbk-revert', 'wait-log', 'stale-holder', 'load-weight', 'waiter-stale', 'c4-age', 'hot-iowait',
+                                   'cold', 'trim'])
+    if focus:
+        tags.append(focus)
+        host = r.choice(['worker_a', 'worker_b'])
+        slot = r.choice(used[host])
+
+        def sethl(h, v, iow=2):
+            w(os.path.join(d, 'fix', h, '.slotpick-hostload'), 'HOSTLOAD %s 96 %d %s\n' % (v, iow, v))
+
+        def setlock(h, x, text):
+            os.makedirs(os.path.join(d, 'fix', h, 'review_lane-' + x, 'remote-target-l6', 'debug', 'deps'), exist_ok=True)
+            w(os.path.join(d, 'fix', h, 'locks', 'BUILD-VM-IN-USE-%s.lock' % x.upper()), text)
+
+        for name in ('SLOTPICK-PAUSE', 'SLOTPICK-AVOID', 'SLOTPICK-AVOID-DB', 'SLOT-EXCLUSIVE', 'LOAD-HOLD', 'TL-CAP'):
+            if os.path.exists(os.path.join(d, name)):
+                os.remove(os.path.join(d, name))
+        for name in ('SLOTPICK_HOLD_FALLBACK', 'SLOTPICK_HEAVY', 'SLOTPICK_GAP_FLOOR_LOAD', 'SLOTPICK_HOST_GAP_LOW_S', 'SLOTPICK_CHARGE_S', 'PGAPMID',
+                     'SLOTPICK_HEAVY_SLOTS', 'SLOTPICK_HEAVY_OK', 'SLOTPICK_HOT_IOWAIT', 'SLOTPICK_HOT_LOAD_X10', 'SLOTPICK_STALE_MIN', 'SLOTPICK_JOB_MIN'):
+            env.pop(name, None)
+        for f2 in ('fail-worker_a', 'fail-worker_b'):
+            if os.path.exists(os.path.join(d, 'fix', f2)):
+                os.remove(os.path.join(d, 'fix', f2))
+        args = [slot] if r.random() < 0.6 else []
+        if focus in ('gap-above', 'gap-revert'):
+            bar = r.choice(['70', '85.5', '60', '85'])
+            other = r.choice(['', 'above 99\n', 'revert-over 99\n']) if focus == 'gap-above' else r.choice(['', 'above 99\n'])
+            w(os.path.join(d, 'PICK-GAP'), 'gap %s\n%s %s\n%s' % (r.choice(['60', '30']), 'above' if focus == 'gap-above' else 'revert-over', bar, other))
+            sethl(host, r.choice([bar, bar, '%.1f' % (float(bar) + 0.1), '%.1f' % (float(bar) - 0.1)]))
+            env.pop('SLOTPICK_HOST_GAP_S', None)
+            env['SLOTPICK_PICK_CHARGE'] = '0'
+            with open(os.path.join(d, 'ledger'), 'a') as f:
+                f.write('%s %d\n' % (slot, now - r.choice([61, 70, 100, 119])))
+        elif focus == 'cbk-revert':
+            bar = r.choice(['85', '60.5', '70'])
+            w(os.path.join(d, 'PICK-CHARGE-BY-KIND'), '3 cover\n1 .\nrevert-over %s\n' % bar)
+            sethl(host, r.choice([bar, bar, '%.1f' % (float(bar) + 0.1), '%.1f' % (float(bar) - 0.1)]))
+        elif focus == 'wait-log' and os.path.exists(os.path.join(d, 'PICKER-ORDERED')):
+            wl = r.choice(['60', '10'])
+            env['SLOTPICK_WAIT_LOG_S'] = wl
+            env['SLOTPICK_WAITER_ID'] = 'me9'
+            env.update(SLOTPICK_HOST_GAP_S='0', SLOTPICK_PICK_CHARGE='0', SLOTPICK_WAITER_STALE_S='120')
+            sethl('worker_a', '20.0')
+            sethl('worker_b', '20.0')
+            w(os.path.join(d, 'w.tsv'), '\t'.join(('hd', '0', str(now - 500), str(now), str(live_pid), '0', 'head')) + '\n' +
+              '\t'.join(('me9', '5', str(now - 90), str(now - 3), str(live_pid), str(now - int(wl) + r.choice([-1, 0, 0, 1])), 'me')) + '\n')
+        elif focus == 'waiter-stale' and os.path.exists(os.path.join(d, 'PICKER-ORDERED')):
+            env.update(SLOTPICK_HOST_GAP_S='0', SLOTPICK_PICK_CHARGE='0', SLOTPICK_WAITER_ID='me9')
+            env.pop('SLOTPICK_WAITER_STALE_S', None)
+            sethl('worker_a', '20.0')
+            sethl('worker_b', '20.0')
+            w(os.path.join(d, 'w.tsv'), '\t'.join(('hd', '0', str(now - 500), str(now - r.choice([119, 120, 120, 121])), str(live_pid), '0', 'head')) + '\n')
+        elif focus == 'stale-holder':
+            ts = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now - r.choice([44, 45, 45, 46]) * 60 - r.choice([0, 30])))
+            setlock(host, slot, 'HOLDER {"id":"x","since_utc":"%s"}\n' % ts)
+            oh = 'worker_b' if host == 'worker_a' else 'worker_a'
+            setlock(oh, used[oh][0], 'HOLDER {}\nHOLDER {}\n')
+            args = [slot, used[oh][0]]
+            env.update(SLOTPICK_HOST_GAP_S='0', SLOTPICK_PICK_CHARGE='0')
+            sethl('worker_a', '20.0')
+            sethl('worker_b', '20.0')
+        elif focus == 'load-weight':
+            p_ = r.choice(['10', '5', '12.5'])
+            w(os.path.join(d, 'PICK-LOAD-WEIGHT'), p_ + '\n')
+            base_l = r.choice([30.0, 54.0])
+            sethl('worker_a', '%.1f' % (base_l + float(p_) + r.choice([0, 0, 0.1, -0.1])))
+            sethl('worker_b', '%.1f' % base_l)
+            setlock('worker_b', used['worker_b'][0], 'HOLDER {}\n')
+            env.update(SLOTPICK_HOST_GAP_S='0', SLOTPICK_PICK_CHARGE='0', SLOTPICK_HEAVY='1',
+                       SLOTPICK_HEAVY_SLOTS='%s %s' % (used['worker_a'][0], used['worker_b'][0]), SLOTPICK_HEAVY_OK=' ')
+            args = []
+        elif focus == 'c4-age' and os.path.exists(os.path.join(d, 'PICKER-ORDERED')):
+            upd = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now - 3600))
+            p4 = os.path.join(d, 'c4.json')
+            w(p4, '[{"number": 444, "isDraft": false, "updatedAt": "%s"}]' % upd)
+            mt = now - r.choice([1799, 1800, 1800, 1801])
+            os.utime(p4, (mt, mt))
+            env.pop('SLOTPICK_CLASS4_MAX_AGE_S', None)
+            env.update(SLOTPICK_TAGHINT='x #444', SLOTPICK_WAITER_ID='me9', SLOTPICK_HOST_GAP_S='0', SLOTPICK_PICK_CHARGE='0')
+            for cf in ('class-release.txt', 'class-members.txt', 'class-onething.txt'):
+                w(os.path.join(d, cf), '111\n')
+            w(os.path.join(d, 'w.tsv'), '\t'.join(('riv5', '5', str(now - 500), str(now), str(live_pid), '0', 'rival')) + '\n')
+            sethl('worker_a', '20.0')
+            sethl('worker_b', '20.0')
+        elif focus == 'hot-iowait':
+            sethl(host, '20.0', r.choice([19, 20, 20, 21]))
+            oh = 'worker_b' if host == 'worker_a' else 'worker_a'
+            sethl(oh, '20.0', 2)
+            setlock(oh, used[oh][0], 'HOLDER {}\n')
+            if os.path.exists(os.path.join(d, 'fix', host, 'locks', 'BUILD-VM-IN-USE-%s.lock' % slot.upper())):
+                os.remove(os.path.join(d, 'fix', host, 'locks', 'BUILD-VM-IN-USE-%s.lock' % slot.upper()))
+            args = [slot, used[oh][0]]
+            env.update(SLOTPICK_HOST_GAP_S='0', SLOTPICK_PICK_CHARGE='0', SLOTPICK_DB='1')
+        elif focus == 'cold':
+            deps = os.path.join(d, 'fix', host, 'review_lane-' + slot, 'remote-target-l6', 'debug', 'deps')
+            shutil.rmtree(deps, ignore_errors=True)
+            os.makedirs(deps)
+            for i in range(r.choice([999, 1000, 1000, 1001])):
+                open(os.path.join(deps, 'f%d' % i), 'w').close()
+            lockp = os.path.join(d, 'fix', host, 'locks', 'BUILD-VM-IN-USE-%s.lock' % slot.upper())
+            if os.path.exists(lockp):
+                os.remove(lockp)
+            others = [x for x in used[host] if x != slot]
+            if others:
+                setlock(host, others[0], 'HOLDER {}\n')
+                args = [slot, others[0]]
+            env.update(SLOTPICK_HOST_GAP_S='0', SLOTPICK_PICK_CHARGE='0', SLOTPICK_COLD_MIN='30', SLOTPICK_COLD_MIN_WORKER_B='30')
+            sethl('worker_a', '20.0')
+            sethl('worker_b', '20.0')
+        elif focus == 'trim':
+            n = r.choice([595, 596, 597, 598, 599, 600, 601, 602])
+            w(os.path.join(d, 'ledger'), ''.join('# %d old line %d\n' % (now - 5000, i) for i in range(n)))
+            env.update(SLOTPICK_HOST_GAP_S='0', SLOTPICK_PICK_CHARGE='0')
+            sethl('worker_a', '20.0')
+            sethl('worker_b', '20.0')
+    # ---- two more focus cases, drawn last so that every scenario above is unchanged by them ---------------------------
+    focus2 = r.choice([None] * 9 + ['heavy-ok', 'tl-cap', 'gap-low']) if not focus else None
+    if focus2:
+        tags.append(focus2)
+        for name in ('SLOTPICK-PAUSE', 'SLOTPICK-AVOID', 'SLOTPICK-AVOID-DB', 'SLOT-EXCLUSIVE', 'LOAD-HOLD', 'PICK-LOAD-WEIGHT', 'ledger'):
+            if os.path.exists(os.path.join(d, name)):
+                os.remove(os.path.join(d, name))
+        for f2 in ('fail-worker_a', 'fail-worker_b'):
+            if os.path.exists(os.path.join(d, 'fix', f2)):
+                os.remove(os.path.join(d, 'fix', f2))
+        a_, b_ = used['worker_a'][0], used['worker_b'][0]
+        for h, x in (('worker_a', a_), ('worker_b', b_)):
+            lockp = os.path.join(d, 'fix', h, 'locks', 'BUILD-VM-IN-USE-%s.lock' % x.upper())
+            if os.path.exists(lockp):
+                os.remove(lockp)
+            os.makedirs(os.path.join(d, 'fix', h, 'review_lane-' + x, 'remote-target-l6', 'debug', 'deps'), exist_ok=True)
+        env.update(SLOTPICK_HOST_GAP_S='0', SLOTPICK_PICK_CHARGE='0', SLOTPICK_COLD_MIN='0', SLOTPICK_COLD_MIN_WORKER_B='0')
+        for name in ('SLOTPICK_HOLD_FALLBACK', 'SLOTPICK_JOB_MIN', 'SLOTPICK_HOT_IOWAIT', 'SLOTPICK_HOT_LOAD_X10'):
+            env.pop(name, None)
+        if focus2 == 'heavy-ok':
+            # a reserved heavy slot on the busier host against a heavy-capable slot on the calmer one, both empty:
+            # the heavy-capable slot's extra minute decides (1 against 0 + 1)
+            hv, ok_ = (a_, b_) if r.random() < 0.5 else (b_, a_)
+            w(os.path.join(d, 'fix', 'worker_a', '.slotpick-hostload'), 'HOSTLOAD %s 96 2 %s\n' % (('40.0', '40.0') if hv == a_ else ('30.0', '30.0')))
+            w(os.path.join(d, 'fix', 'worker_b', '.slotpick-hostload'), 'HOSTLOAD %s 96 2 %s\n' % (('40.0', '40.0') if hv == b_ else ('30.0', '30.0')))
+            env.update(SLOTPICK_HEAVY='1', SLOTPICK_HEAVY_SLOTS=hv, SLOTPICK_HEAVY_OK=ok_)
+            env.pop('SLOTPICK_KIND', None)
+            if os.path.exists(os.path.join(d, 'TL-CAP')):
+                os.remove(os.path.join(d, 'TL-CAP'))
+            args = []
+        elif focus2 == 'gap-low':
+            # rr/PICK-GAP's gap exactly at the low-load gap (the lowest value accepted), one under it, and at the default
+            # (the first value refused), on a host above the floor whose last start is between the two gaps
+            lo = r.choice(['20', '30'])
+            env.update(SLOTPICK_HOST_GAP_LOW_S=lo, SLOTPICK_HEAVY='0')
+            env.pop('SLOTPICK_HOST_GAP_S', None)
+            env.pop('SLOTPICK_GAP_FLOOR_LOAD', None)
+            env.pop('PGAPMID', None)
+            env.pop('SLOTPICK_HEAVY_SLOTS', None)
+            env.pop('SLOTPICK_HEAVY_OK', None)
+            w(os.path.join(d, 'PICK-GAP'), 'gap %s\n' % r.choice([lo, lo, str(int(lo) - 1), '119', '120']))
+            for name in ('PICK-CHARGE-BY-KIND', 'TL-CAP'):
+                if os.path.exists(os.path.join(d, name)):
+                    os.remove(os.path.join(d, name))
+            w(os.path.join(d, 'fix', 'worker_a', '.slotpick-hostload'), 'HOSTLOAD 60.0 96 2 60.0\n')
+            w(os.path.join(d, 'fix', 'worker_b', '.slotpick-hostload'), 'HOSTLOAD 60.0 96 2 60.0\n')
+            w(os.path.join(d, 'ledger'), '%s %d\n%s %d\n' % (a_, now - r.choice([40, 100, 119]), b_, now - r.choice([40, 100, 119])))
+            args = [a_, b_]
+        else:
+            # check-tests-lane rows resident exactly at the cap on one host, one under it on the other
+            cap = r.choice([1, 2, 3])
+            w(os.path.join(d, 'TL-CAP'), '%d\n' % cap)
+            full = r.choice(['worker_a', 'worker_b', 'both'])
+            for h in ('worker_a', 'worker_b'):
+                n = cap if full in (h, 'both') else cap - 1
+                w(os.path.join(d, 'fix', h, '.slotpick-hostload'), 'TLCOUNT %d\nHOSTLOAD 20.0 96 2 20.0\n' % n)
+            env.update(SLOTPICK_KIND='tests-lane', SLOTPICK_HEAVY='0')
+            env.pop('SLOTPICK_HEAVY_SLOTS', None)
+            env.pop('SLOTPICK_HEAVY_OK', None)
+            args = [a_, b_]
     return args, env, tags
 
 
@@ -319,9 +515,9 @@ def snapshot(d):
     return out
 
 
-def run(script_dir, args, env, now, bindir):
+def run(script_dir, args, env, now, bindir, engine=None):
     e = {'PATH': bindir + ':/usr/bin:/bin', 'HOME': script_dir, 'LANG': os.environ.get('LANG', 'C.UTF-8'), 'FAKE_NOW': str(now),
-         'SCHED_V3_TEST_NOW': str(now), 'SCHED_V3_ENGINE': ENGINE,
+         'SCHED_V3_TEST_NOW': str(now), 'SCHED_V3_ENGINE': engine or ENGINE,
          'SLOTPICK_BH': os.path.join(script_dir, 'bh.sh'), 'FIX': os.path.join(script_dir, 'fix'),
          'SLOTPICK_LEDGER': os.path.join(script_dir, 'ledger'), 'SLOTPICK_ORDERED_FLAG': os.path.join(script_dir, 'PICKER-ORDERED'),
          'SLOTPICK_WAITERS': os.path.join(script_dir, 'w.tsv'), 'SLOTPICK_CLASS_DIR': script_dir,
@@ -340,9 +536,15 @@ def main():
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--bash', default='/var/tmp/lane_six/stage-union0/slotpick.sh.new')
     ap.add_argument('--work', default=None)
+    ap.add_argument('--engine', default=None, help='another pick.py (the mutation check uses this)')
+    ap.add_argument('--ref-engine', default=None, help='the reference side is the shim with THIS pick.py instead of the bash picker')
     ap.add_argument('--keep', action='store_true', help='keep the state of diverging scenarios')
     ap.add_argument('--only', type=int, default=None, help='run one scenario number')
+    ap.add_argument('--max-diverging', type=int, default=0, help='stop after this many divergences (0 = run them all)')
     a = ap.parse_args()
+    global ENGINE
+    if a.engine:
+        ENGINE = os.path.abspath(a.engine)
     work = a.work or tempfile.mkdtemp(prefix='sched-diff.')
     os.makedirs(work, exist_ok=True)
     bindir = os.path.join(work, 'bin')
@@ -350,6 +552,7 @@ def main():
     os.chmod(os.path.join(bindir, 'date'), 0o755)
     sleeper = subprocess.Popen(['sleep', '100000'])
     same = diff = dropped = 0
+    kinds = {}
     stats = {}
     diverging = []
     try:
@@ -362,16 +565,20 @@ def main():
             os.makedirs(st)
             args, env, tags = gen(r, st, now, sleeper.pid, os.getpid())
             res = {}
-            for side, script in (('bash', a.bash), ('v3', SHIM)):
+            for side, script in (('bash', SHIM if a.ref_engine else a.bash), ('v3', SHIM)):
                 d = os.path.join(base, side)
                 shutil.copytree(st, d, symlinks=True)
                 shutil.copy(script, os.path.join(d, 'slotpick.sh'))
-                out, err, rc = run(d, args, env, now, bindir)
+                out, err, rc = run(d, args, env, now, bindir, os.path.abspath(a.ref_engine) if (a.ref_engine and side == 'bash') else None)
                 if side == 'bash':
                     kept = []
                     for ln in err.split(b'\n'):
                         if b'slotpick.sh: line ' in ln and not ln.startswith(b'slotpick: '):
                             dropped += 1
+                            import re as _re
+                            kind = _re.sub(rb'^.*slotpick\.sh: line [0-9]+: ', b'', ln)
+                            kind = _re.sub(rb'[0-9]+', b'N', kind)[:90]
+                            kinds[kind] = kinds.get(kind, 0) + 1
                         else:
                             kept.append(ln)
                     err = b'\n'.join(kept)
@@ -381,8 +588,7 @@ def main():
             stats[key] = stats.get(key, 0) + 1
             if b == v:
                 same += 1
-                if not a.keep or True:
-                    shutil.rmtree(base, ignore_errors=True)
+                shutil.rmtree(base, ignore_errors=True)
             else:
                 diff += 1
                 what = []
@@ -414,11 +620,15 @@ def main():
                 print('DIVERGE scenario %d (seed %d) args=%r env=%r\n   %s' % (i, a.seed, args, env, '\n   '.join(what)))
                 if not a.keep:
                     shutil.rmtree(base, ignore_errors=True)
+                if a.max_diverging and diff >= a.max_diverging:
+                    break
     finally:
         sleeper.kill()
     total = same + diff
     print('outcomes of the bash picker over the scenarios: %s' % ', '.join('%s: %d' % kv for kv in sorted(stats.items())))
     print('bash error-report lines dropped from the comparison (normalisation 1): %d' % dropped)
+    for k, n in sorted(kinds.items(), key=lambda kv: -kv[1]):
+        print('    %4d x %s' % (n, k.decode('utf-8', 'replace')))
     print('DIFF-TEST seed=%d scenarios=%d equal=%d diverging=%d%s' % (a.seed, total, same, diff, (' ' + str(diverging[:40])) if diverging else ''))
     if not a.work and not (a.keep and diff):
         shutil.rmtree(work, ignore_errors=True)
