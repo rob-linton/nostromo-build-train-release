@@ -418,3 +418,10 @@ report), but integration credits g+1..pk-1 from whatever PASS is at pk. If a sta
 between launch and credit, a member can be credited from a union that never planned it. It matters only while batching is
 on. Status per the owner: its staged base fix records covers for integration batch launches and applies the main cover
 check on both branches; this closes when that swap is live. No arm here covers it yet.
+
+## FINDING-2, wider reach (observer, 6 Dec 06:17Z, from its read of lane 9's one-swap base fix)
+
+Once the base fix records covers for integration batch launches too, FINDING-2 applies on the chat branch as well as main:
+covers are keyed by the tail TREE, so a batch that launched and then died can lend its cover to a later single on the same
+tree. It cannot fire while the batch size is 0. Listed by the XO as required on both branches before batching returns.
+Arm F7 covers main only; an integration variant is still to be added.

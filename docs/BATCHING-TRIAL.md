@@ -25,9 +25,10 @@ singles, no check lighter than today's, and a trial before switch-on.
    backend test file, no crate compiled). Three changes (change-revision-b9cb7af56, change-revision-76ba45f10, change-revision-d9e255b3d) merged to the chat branch on such
    credits between 15:32 and 15:42 AEDT. Nothing reached main.
 2. **If a batch's row dies and cannot be relaunched, a single check of the last change can be credited to the earlier
-   ones.** Same harm as 1, by a rarer path.
-3. **A safeguard that only writes a log line.** When a batch is launched without its members' plans the code says "this
-   batch must not be credited", and then credits it.
+   ones.** Same harm as 1, by a rarer path. With lane 9's fix for finding 1 this reaches the chat branch as well as main,
+   because the record of what a batch covered is kept by tree, not by the row that ran (the observer's read of that
+   fix, 17:17 AEDT). It cannot happen while batching is off.
+3. **A safeguard that only writes a log line.** When a batch is launched without its members' plans the code says [private quotation omitted], and then credits it.
 4. **The stall guard stops main and nothing restarts it.** If a batch check hangs for 45 minutes the train holds every
    merge to main until a person removes a file, and it can do this for a change that was in fact tested.
 5. **The fall-back to single checks covers only one kind of launch failure.** A launch that fails any other way is retried
@@ -64,7 +65,7 @@ observer's own statement).
 
 ## What must pass before batching is offered to you again
 
-- Findings 1 to 5 and 7 fixed, and the trial's tests (64 checks, 8 failing today, each tied to a finding, plus a new test for finding 7) passing on the live
+- Findings 1 to 5 and 7 fixed, finding 2 on **both** branches (main and chat), and the trial's tests (64 checks, 8 failing today, each tied to a finding, plus a new test for finding 7) passing on the live
   scripts: 63 of 64, the one left being tied to the minor finding 6 (ruled minor by the XO), or all 64 if it is fixed
   with the others.
 - A real red seeded in a member that is *not* the last one, on the real chain: the batch must go red, split, and refuse
