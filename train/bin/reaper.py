@@ -77,9 +77,42 @@ def contains(head, sha8):
     return ans
 
 
-def never_reason(row, protect):
+def load_never(path=None):
+    """<STATE>/REAPER-NEVER: rows the fleet has named as never to be ended, whatever their commit. One rule a line:
+    tag:<regex on the row tag>, sha:<hex prefix of the row's commit>, pr:<change number>. '#' starts a comment.
+    An unreadable or malformed line is ignored with no effect on the others."""
+    out = {"tag": [], "sha": [], "pr": set()}
+    try:
+        lines = open(path or os.path.join(T.STATE, "REAPER-NEVER")).read().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        line = line.split("#", 1)[0].strip()
+        k, _, v = line.partition(":")
+        v = v.strip()
+        try:
+            if k == "tag" and v:
+                out["tag"].append(re.compile(v))
+            elif k == "sha" and re.fullmatch(r"[0-9a-f]{7,40}", v):
+                out["sha"].append(v)
+            elif k == "pr" and v.isdigit():
+                out["pr"].add(int(v))
+        except re.error:
+            pass
+    return out
+
+
+def never_reason(row, protect, named=None):
     if row["tag"] in protect:
         return "pp-protect.txt"
+    if named:
+        if row["pr"] in named["pr"]:
+            return "REAPER-NEVER names this change"
+        if any(rx.search(row["tag"]) for rx in named["tag"]):
+            return "REAPER-NEVER names this tag"
+        full = row.get("sha") or ""
+        if any(full.startswith(x) or row["sha8"].startswith(x[:8]) and len(x) >= 8 for x in named["sha"]):
+            return "REAPER-NEVER names this commit"
     if NEVER.match(row["stem"]) or row["kind"] in NEVER_KINDS:
         return "never-list family"
     if re.search(r"pp[a-z]*$", row["stem"]):
@@ -91,7 +124,7 @@ def decide(row, f, now):
     """row: dict from the rows table. f: facts (see gather). -> (verdict, why, evidence)
     verdict: 'end' (superseded: cancel or stop), 'keep', 'wait', 'unknown'."""
     ev = {}
-    nr = never_reason(row, f["protect"])
+    nr = never_reason(row, f["protect"], f.get("never"))
     if nr:
         return "keep", nr, ev
     if row["pr"] is None or row["pr"] not in f["changes"]:
@@ -191,6 +224,7 @@ def gather(c):
     except Exception:   # noqa: BLE001  (table not there yet)
         pass
     f["live"] = live
+    f["never"] = load_never()
     f["contains"] = contains
     return f, None
 

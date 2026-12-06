@@ -81,6 +81,19 @@ fc["contains"] = lambda h, s8: None
 ok("cover row, containment cannot be told -> unknown", R.decide(r, fc, NOW)[0] == "unknown")
 fc["contains"] = lambda h, s8: False
 ok("a lane row gets no by-construction credit -> unknown", R.decide(row("l1hr15000-aaaaaaaa-w"), fc, NOW)[0] == "unknown")
+nf = os.path.join(T.STATE, "REAPER-NEVER"); os.makedirs(T.STATE, exist_ok=True)
+open(nf, "w").write("# fixture\ntag:^l5gs13\nsha:aaaaaaaa\npr:15001\ntag:([bad\nnonsense line\n")
+nv = R.load_never(nf)
+ok("REAPER-NEVER: a bad regex and a nonsense line are ignored, the rest load", len(nv["tag"]) == 1 and nv["sha"] == ["aaaaaaaa"] and nv["pr"] == {15001})
+fn = facts(); fn["never"] = nv
+ok("REAPER-NEVER sha: a row at a named commit -> keep", R.decide(r, fn, NOW)[0] == "keep")
+fn["never"] = R.load_never("/nonexistent")
+ok("REAPER-NEVER absent: nothing extra is protected -> end", R.decide(r, fn, NOW)[0] == "end")
+fn["never"] = {"tag": nv["tag"], "sha": [], "pr": set()}
+ok("REAPER-NEVER tag: l5gs13lab row -> keep", R.decide(row("l5gs13lab-aaaaaaaa-q"), fn, NOW)[0] == "keep")
+ok("REAPER-NEVER tag does not catch other rows -> end", R.decide(r, fn, NOW)[0] == "end")
+fn["never"] = {"tag": [], "sha": [], "pr": {15000}}
+ok("REAPER-NEVER pr: every row of a named change -> keep", R.decide(r, fn, NOW)[0] == "keep")
 R.RULE = "twin"
 ok("rule twin: a replaced head with no twin -> unknown", R.decide(r, facts(), NOW)[0] == "unknown")
 ok("rule twin: with a twin -> end", R.decide(r, facts(twins=[tw]), NOW)[0] == "end")
