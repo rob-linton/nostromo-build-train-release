@@ -275,8 +275,42 @@ def shadow(c, hours):
     return 0
 
 
+def step(c, label, shas):
+    """Every run of one step (e.g. T:test-build-train) in the store: its own exit code (not the wrapper's), the row's
+    seconds when the row has only that step, and, for each given merge commit, whether the row's commit contains it
+    (git merge-base --is-ancestor in the product clone). For a before-and-after of a fix that lands through main."""
+    import subprocess
+    G = os.environ.get("TRAIN_PRODUCT_CLONE", os.path.expanduser("~/src/sample_project6"))
+    def has(merge, sha):
+        r = subprocess.run(["git", "-C", G, "merge-base", "--is-ancestor", merge, sha], capture_output=True)
+        return {0: True, 1: False}.get(r.returncode)
+    f = lambda x: time.strftime("%d %H:%MZ", time.gmtime(x)) if x else "-"
+    groups = {}
+    for r in c.execute("SELECT tag, host, sha, sha8, state, started_at, ended_at, secs, steps FROM rows WHERE steps LIKE ? ORDER BY started_at", (f"%{label}%",)):
+        st = json.loads(r["steps"] or "[]")
+        mine = [x[0] for x in st if x[1] == label]
+        if not mine:
+            continue
+        src = r["sha"] or r["sha8"]
+        marks = tuple(has(m, src) for m in shas)
+        key = "".join("Y" if m else "n" if m is False else "?" for m in marks) or "-"
+        g = groups.setdefault(key, {"n": 0, "rc": {}, "solo": []})
+        g["n"] += 1; g["rc"][mine[-1]] = g["rc"].get(mine[-1], 0) + 1
+        if len(st) == 1 and r["secs"]:
+            g["solo"].append(r["secs"])
+        print(f"{f(r['started_at'])} {r['tag']:36s} {r['host'] or '-':9s} {str(src)[:8]} step rc {mine[-1]} steps {len(st)} secs {r['secs']} contains {key}")
+    print(f"\n{label}: by which of the given commits ({' '.join(x[:8] for x in shas) or 'none given'}) the row's commit contains (Y yes, n no, ? commit not in the clone)")
+    for key, g in sorted(groups.items()):
+        solo = sorted(g["solo"])
+        print(f"  {key}: {g['n']} runs; step rc counts {dict(sorted(g['rc'].items()))}; single-step rows {len(solo)}"
+              + (f", seconds min {solo[0]} median {solo[len(solo) // 2]} max {solo[-1]}" if solo else ""))
+    return 0
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "step":
+        return step(T.db(readonly=True), sys.argv[2], sys.argv[3:])
     if cmd == "slots":
         return slots(T.db(readonly=True), sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 6.0)
     hours = float(sys.argv[2]) if len(sys.argv) > 2 else 2.0
