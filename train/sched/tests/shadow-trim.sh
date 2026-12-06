@@ -10,7 +10,10 @@
 # the lines it cuts (a change to lane 6's file, proposed for after the release 37 cut). It is not a test of the engine
 # deciding: then the engine reads the ledger under the lock before any cut, as bash does.
 set -u; HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/fixture.sh"; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; bad=0
-REF=${1:-$HERE/../slotpick.sh.handover-on-97b3c0d2}     # the bash picker with the hand-over lines
+REF=$HERE/../slotpick.sh.handover-on-97b3c0d2     # the bash picker with the hand-over lines
+if [ "${1:-}" = --patched ]; then    # the same picker with the two-line hand-off of the cut lines (train/patches/shadow-cut)
+  python3 "$HERE/../../patches/shadow-cut/make-patched.py" "$REF" "$T/ref-patched.sh" || exit 2; REF=$T/ref-patched.sh
+elif [ -n "${1:-}" ]; then REF=$1; fi
 mkfix "$T"; cp "$REF" "$T/slotpick.sh"; : > "$T/SCHED-V3-TESTMODE"; export SCHED_V3_ENGINE="${SCHED_V3_ENGINE:-$HERE/../pick.py}"
 mk "$T" worker_a b 1; mk "$T" worker_a c 1; mk "$T" worker_b 9 none; mk "$T" worker_b 4 none      # worker_b has the better (empty) slots
 hl "$T" worker_a 60.0; hl "$T" worker_b 60.0; echo 1 > "$T/SCHED-V3-SHADOW"
@@ -24,4 +27,5 @@ echo "A. the four starts on worker_b are the oldest lines of a 704-line ledger (
 [ "$same" = true ] && [ "$out" = "$v3" ] || { echo "  DIFFERENT: the shadow did not see the ledger bash decided on"; bad=1; }
 echo "B. control: the same four starts in a 104-line ledger (nothing is trimmed)"; run 100
 [ "$same" = true ] && [ "$out" = "$v3" ] || { echo "  DIFFERENT in the control"; bad=1; }
+echo "  hand-off files left beside the ledger: $(ls "$T" | grep -c v3cut)"; ls "$T" | grep -q v3cut && bad=1
 [ $bad = 0 ] && echo "SHADOW-TRIM: PASS" || echo "SHADOW-TRIM: FAIL"; exit $bad
