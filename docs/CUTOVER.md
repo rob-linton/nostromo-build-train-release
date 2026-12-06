@@ -10,7 +10,7 @@ from the product repo at revision-a17cd5143; `train/bin/cutover.sh` (the generic
 
 | # | Loop | Owner of the script | Runs today as | Guard needed first | Proposed (UTC, 6 Dec) |
 |---|---|---|---|---|---|
-| 1 | guest-intake | lane 6 | transient unit `l6-guest-intake` (pid 117993) | no (wrapper carries it) | 01:15 |
+| 1 | guest-intake | lane 6 | transient unit `l6-guest-intake` (pid 117993) | no (wrapper carries it) | **DONE 01:50-01:58Z**: unit `train-guest-intake`, read-back OK twice, loop down about 90 s |
 | 2 | rampg-avoid-sync | lane 6 | transient unit `l6-rampg-avoid-sync` | yes: `install.sh --guard` adds one line to `rr/rampg-avoid-sync.sh` | 01:50 |
 | 3 | autocover | lane 6 | transient unit `l6-autocover` | yes: one line in `rr/autocover-loop.sh` | 02:25 |
 | 4 | slot-mover | lane 6 | transient unit `l6-slot-mover` | yes: two lines in `rr/slot-mover.py` | 03:00 |
@@ -44,3 +44,10 @@ three periods; a second copy anywhere; an error line the old loop never printed.
 <loop>`, confirm no copy, start it the old way (the exact command is in the rollback file).
 
 Deliberate stops (exit 2, 6, 7) do not restart, by design. The watchdog raises LOOP-STOPPED-ON-PURPOSE for them.
+
+## Log
+
+- 6 Dec 01:58Z, guest-intake: done. Stopped 01:51:23Z between rounds, enabled 01:52:50Z, read-backs OK at 01:53Z and
+  01:58Z, second copy refused. The 90 s the loop was down is mostly `install.sh --check` (a /proc scan per loop); the
+  watchdog paged LOOP-DOWN and cleared it. The remaining cut-overs follow the XO's chain of lane changes (smodc,
+  head re-check, launch-kind fix, charge step 1, launch-missing hold, charge step 2, old-main), then 35 minutes apart.
