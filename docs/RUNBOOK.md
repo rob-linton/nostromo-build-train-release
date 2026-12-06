@@ -34,6 +34,12 @@ After changing v3 code: commit, push, `systemctl --user restart <unit>`.
 python3 train/bin/v3ctl.py reaper-list 6     # rows the reaper would end or has ended, with the evidence
 python3 train/bin/v3ctl.py gate 2            # would one build host have carried the last 2 hours?
 python3 train/bin/v3ctl.py admission 2       # picks against HOLD answers, launchers waiting before dispatch
+python3 train/bin/v3ctl.py shadow 6          # the shadow comparison and the switch-on condition; shadowdiff [--record]: each
+                                             # differing pick read against the kept ledger copies (~/train-v3/ledger-arch)
+python3 train/bin/v3ctl.py place 1 80 85     # the load-aware host rule in observe mode: what it would have started, by target
+python3 train/bin/v3ctl.py head 1            # the asking-head rule in observe mode: launches it would have let through, by reason
+python3 train/bin/census.py 24               # where row time goes, by the row's first step; CPU time by kind of row
+python3 train/bin/callers.py                 # every live call of the slot picker, by call form (docs/CALLERS.md)
 python3 train/bin/report.py --since 24       # the white paper's tables from the store (merges, lead times, unions,
                                              # signer rounds, rows and slot-hours, what was tested, cost per merge)
 ```
