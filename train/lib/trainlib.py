@@ -48,6 +48,17 @@ CREATE TABLE IF NOT EXISTS loops (name TEXT PRIMARY KEY, unit TEXT, active TEXT,
   since INTEGER, log_age INTEGER, detail TEXT, updated_at INTEGER);
 CREATE TABLE IF NOT EXISTS hosts (host TEXT PRIMARY KEY, reachable INTEGER, load1 REAL, load5 REAL, load15 REAL,
   running INTEGER, queued INTEGER, disk_free_gb REAL, updated_at INTEGER);
+
+-- A row's RESULT is its worst step, not the wrapper's exit: the launch wrapper prints "REMOTE-RUN END rc=0" over a step that
+-- ended "== rc=2" (6 Dec: 17 of 31 rows of one step). rows.rc is the wrapper's rc; read results from this view.
+CREATE VIEW IF NOT EXISTS row_results AS
+SELECT r.*, r.rc AS wrapper_rc,
+       (SELECT count(*) FROM json_each(CASE WHEN json_valid(r.steps) THEN r.steps ELSE '[]' END) j WHERE json_extract(j.value, '$[0]') != 0) AS steps_red,
+       CASE WHEN r.state != 'ended' THEN NULL
+            WHEN (SELECT count(*) FROM json_each(CASE WHEN json_valid(r.steps) THEN r.steps ELSE '[]' END) j WHERE json_extract(j.value, '$[0]') != 0) > 0 THEN 'red-step'
+            WHEN COALESCE(r.rc, 0) != 0 THEN 'red-wrapper'
+            ELSE 'green' END AS result
+FROM rows r;
 """
 
 
