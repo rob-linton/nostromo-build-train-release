@@ -54,6 +54,30 @@
 > - Row 38 (main goes red): the watchdog now reads GitHub's two daily full runs on main and the chat branch and pages on
 >   a red one with the merges since the last green run. Built and live; no count of red days is kept yet.
 > - Row 6 (a reader is still needed): unchanged. Nothing pushes an alert to a person; the Slack sink is not built.
+>
+> **Third log (7 Dec 15:25Z, the end of the night; what a second paper would still be able to say):**
+> - Rows 30, 31 (the scheduler): NOT switched on. The hand-over lines installed in the live picker would have set the
+>   engine aside at the first pick; found before any switch-on; fixed in the repo through three versions (lane 6 and the
+>   observer each found a fault); installed after the release 37 cut. The engine is in shadow (11,067 calls compared in
+>   3 hours; no difference in any hold; 5 differing picks, all the old picker cutting its ledger before the shadow reads
+>   it). The placement rule is observing. A second paper written today would repeat the con: 97.6% of the picker's
+>   answers are still refusals at a median host load of 52 of 96.
+> - Row 32 (mitigations create the next failure): three fresh examples from this session, all caught before they acted:
+>   the hand-over lines' argument check, the first fix that was too loose, the pipe under pipefail. And one that did
+>   act earlier in the day (the pacing steps that put a host over its cores at 09:58Z and reverted themselves). The
+>   lesson recorded: list the real callers and every setting first; have the owning lane check the list; repeat any
+>   check that can fail one time in ten; make a validator call the validated program's own code.
+> - Row 36 (verdicts from proxies): one more case found and written down: the old picker's memory of starts is a text
+>   ledger cut by line count; tonight it reached back 150 to 250 seconds where the rule charges for 300. Not fixed
+>   (lane 6's file, after the cut).
+> - Row 46 (recorded errors): this session's own, tonight, each corrected in writing to the XO and observer: the cause
+>   of the five red merges (hand rulings, not the signer's crate reading); the build-and-run split first quoted from a
+>   polluted sample; which picker file each differential seed had read; an undo line naming the wrong commit.
+> - Rows 2, 3, 5 (loops under units): still only guest-intake. The five cut-overs wait on the cut.
+> - Rows 19, 21, 39: design accepted and partly built (lane 9's signer function in a private copy; `wholecrate-due.py`);
+>   nothing live. `record` planned Monday, `on` Tuesday 8 Dec 20:00 AEDT.
+> - Row 17: unchanged; one host stops Wednesday 9 Dec 18:00 AEDT by the operator's ruling.
+> - Full before-and-after table: `docs/RESULTS-2026-12-07.md`.
 
 Read-only audit. Snapshot: Sunday 6 December 2026, 21:15 to 21:25 AEDT. The plan's own deadline is 06:00 AEDT Monday 7 December and its header reads "Status: IN PROGRESS", so several rows can change overnight. Re-read before the second paper is written.
 
