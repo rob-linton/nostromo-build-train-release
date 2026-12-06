@@ -120,6 +120,22 @@ def admission(c, hours):
     lw = [x["launchers_waiting"] for x in a if x.get("launchers_waiting") is not None]
     print(f"last {hours} h, {len(a)} samples: {picks} picks; HOLD answers {holds or 0}; launchers waiting mean "
           f"{round(sum(lw) / len(lw), 1) if lw else 'n/a'}, max {max(lw) if lw else 'n/a'}")
+    tl = [x["tl_cover_launchers_waiting"] for x in a if x.get("tl_cover_launchers_waiting") is not None]
+    tll = [x.get("tl_cover_longest_s") or 0 for x in a if x.get("tl_cover_launchers_waiting") is not None]
+    if tl:
+        print(f"full test-suite cover launchers waiting: mean {round(sum(tl) / len(tl), 1)}, max {max(tl)}; longest wait seen {round(max(tll) / 60)} min"
+              f" (latest sample: {tl[-1]} waiting, longest {round(tll[-1] / 60)} min)")
+    op = [x["ordered_picker"] for x in a if x.get("ordered_picker")]
+    if op:
+        o = op[-1]
+        print(f"ordered picker's waiter list (latest): {o['waiters']} waiters by class {o['by_class']}; full test-suite rows {o['tl_waiting']}, "
+              f"longest {round(o['tl_longest_s'] / 60)} min; longest wait of any {round(o['longest_s'] / 60)} min")
+    hs = {}
+    for e in events(c, "host.sample", since):
+        hs.setdefault(e["subject"], []).append(e.get("load5") or 0)
+    print("load5 by host: " + "; ".join(f"{h} mean {round(sum(v) / len(v), 1)}, max {round(max(v), 1)}" for h, v in sorted(hs.items())))
+    mn = (T.now() - since) / 60
+    print(f"rate: {round(picks / mn, 2)} picks a minute; {round(sum(holds.values()) / mn, 1)} hold answers a minute")
 
 
 def slots(c, names, hours):

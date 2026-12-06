@@ -50,12 +50,42 @@ def collect(c, ctx):
     rc, out, _ = T.run(["systemctl", "--user", "list-units", "--state=active", "--no-legend", "--plain", *LAUNCHER_UNITS], timeout=30)
     if rc == 0:
         waiting = len([l for l in out.splitlines() if l.strip()])
+    # Full test-suite rows waiting to be dispatched, and the longest wait: (1) cover launchers that carry check-tests-lane in
+    # their own command line (always available); (2) the ordered picker's waiter list, when rr/PICKER-ORDERED is on (every
+    # waiter with its class, first-asked time and hint).
+    tl_wait, tl_longest = 0, 0
+    rc, out, _ = T.run(["ps", "-eo", "etimes=,args="], timeout=30)
+    if rc == 0:
+        for line in out.splitlines():
+            m = re.match(r"\s*(\d+)\s+(.*)", line)
+            if m and "queue-X-gaterow.sh" in m.group(2) and "check-tests-lane" in m.group(2) and m.group(2).lstrip().startswith(("bash", "/bin/bash", "/usr/bin/bash")):
+                tl_wait += 1
+                tl_longest = max(tl_longest, int(m.group(1)))
+    ordered = None
+    try:
+        wf = os.path.join(T.RR, "slotpick-waiters.tsv")
+        if os.path.exists(os.path.join(T.RR, "PICKER-ORDERED")) and T.now() - os.path.getmtime(wf) < 300:
+            ordered = {"waiters": 0, "by_class": {}, "tl_waiting": 0, "tl_longest_s": 0, "longest_s": 0}
+            for l in open(wf, errors="replace"):
+                f = l.rstrip("\n").split("\t")
+                if len(f) < 7 or not f[2].isdigit() or not f[3].isdigit() or T.now() - int(f[3]) > 180:
+                    continue        # a waiter not seen for 3 minutes has gone
+                w = T.now() - int(f[2])
+                ordered["waiters"] += 1
+                ordered["by_class"][f[1]] = ordered["by_class"].get(f[1], 0) + 1
+                ordered["longest_s"] = max(ordered["longest_s"], w)
+                if re.search(r"check-tests-lane|(^|\s)l\dtl\d", f[6]):
+                    ordered["tl_waiting"] += 1
+                    ordered["tl_longest_s"] = max(ordered["tl_longest_s"], w)
+    except OSError:
+        ordered = None
     if last == 0:           # first pass: the ledger's history is not a one-minute sample
         T.kv_set(c, "admission.last_ts", newest)
         return
     T.emit(c, "admission.sample", "picker", picks=picks, holds=holds, hold_total=sum(holds.values()), launchers_waiting=waiting,
            load5_at_hold=loads, window_s=T.now() - int(T.kv_get(c, "admission.last_t", str(T.now() - 60))),
-           lost=bool(oldest is not None and last and oldest > last))
+           lost=bool(oldest is not None and last and oldest > last),
+           tl_cover_launchers_waiting=tl_wait, tl_cover_longest_s=tl_longest, ordered_picker=ordered)
     T.kv_set(c, "admission.last_ts", newest)
     T.kv_set(c, "admission.last_t", T.now())
     T.kv_set(c, "admission.launchers_waiting", waiting if waiting is not None else "")
