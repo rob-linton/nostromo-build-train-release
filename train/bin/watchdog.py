@@ -17,6 +17,7 @@ raised / cleared against the open set; record() writes. Rules read only `facts`.
 usage: watchdog.py [--once] [--dry]      --dry prints the alerts and the status page and writes nothing
 """
 import argparse
+import calendar
 import collections
 import json
 import math
@@ -232,6 +233,106 @@ def one_host_line(g, now):
                 "A host may be stopped by the runbook's steps, after the XO is told the minute.")
     return (f"- one-host test, last {g['hours']} h: NOT MET ({len(g['fails'])} of {len(g['fails']) + g['passes']} lines fail; measured {dur(now - g['t'])} ago): "
             + "; ".join(g["fails"][:4]) + ". Both build hosts are needed.")
+
+
+FULL_RUN_BRANCHES = (("main", "schedule"), ("integration/ExampleOrg-agents", "workflow_dispatch"))
+FULL_RUN_MISSING_S = _env("FULL_RUN_MISSING_S", 14 * 3600)
+
+
+def _iso_epoch(s):
+    try:
+        return calendar.timegm(time.strptime(s[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, TypeError):
+        return None
+
+
+def full_runs(c, now, every_s=600):
+    """GitHub's scheduled FULL test runs (the CI workflow: twice a day on main by schedule, and on the chat branch by
+    dispatch). The operator, 6 Dec 2026: "the only full run on the train should be the pre-release cut"; these runs are
+    the whole suite's regular cover, so the train must see them. Read at most every every_s seconds, kept in the store.
+    -> {"t", "branches": {branch: [{"created", "status", "conclusion", "sha", "id"}, ...newest first]}} or the last
+    good reading when GitHub cannot be read."""
+    try:
+        prev = json.loads(T.kv_get(c, "watchdog.full_runs", "null"))
+    except ValueError:
+        prev = None
+    if prev and now - prev.get("t", 0) < every_s:
+        return prev
+    res = {"t": int(now), "branches": {}}
+    for branch, event in FULL_RUN_BRANCHES:
+        rc, out, _ = T.run(["gh", "run", "list", "-R", T.REPO_SLUG, "--workflow", "CI", "--branch", branch, "--event", event,
+                            "--limit", "6", "--json", "status,conclusion,createdAt,headSha,databaseId"], timeout=45)
+        if rc != 0:
+            return prev
+        try:
+            runs = json.loads(out)
+        except ValueError:
+            return prev
+        res["branches"][branch] = [{"created": _iso_epoch(r.get("createdAt")), "status": r.get("status"), "conclusion": r.get("conclusion") or "",
+                                    "sha": (r.get("headSha") or "")[:8], "id": r.get("databaseId")} for r in runs]
+    try:
+        T.kv_set(c, "watchdog.full_runs", json.dumps(res))
+        c.commit()
+    except Exception:   # noqa: BLE001  a read-only store (--dry)
+        pass
+    return res
+
+
+def full_run_facts(fr, branch):
+    """-> (newest run of any state, newest COMPLETED run) for a branch, or (None, None)."""
+    runs = ((fr or {}).get("branches") or {}).get(branch) or []
+    done = [r for r in runs if r.get("status") == "completed"]
+    return (runs[0] if runs else None), (done[0] if done else None)
+
+
+def rule_full_runs(f):
+    """The scheduled full runs on GitHub: page when the latest finished one on a branch is red (it must be read and
+    fixed forward the same hour); warn when none has started for over 14 hours (two a day are expected)."""
+    fr, now, out = f.get("full_runs"), f["now"], []
+    if not fr:
+        return out
+    for branch, _ in FULL_RUN_BRANCHES:
+        newest, done = full_run_facts(fr, branch)
+        if done and done.get("conclusion") != "success":
+            out.append(Alert(f"FULL-RUN-RED {branch}", "page",
+                             f"The latest finished full test run on GitHub for {branch} is {done.get('conclusion') or 'not green'} "
+                             f"(commit {done.get('sha')}, started {clock(done['created']) if done.get('created') else '?'}; "
+                             f"run {done.get('id')}). This is the whole suite's only regular run: someone must read it and fix forward now.",
+                             {"branch": branch, "run": done.get("id"), "sha": done.get("sha")}))
+        if newest is None or not newest.get("created") or now - newest["created"] > FULL_RUN_MISSING_S:
+            age = dur(now - newest["created"]) if newest and newest.get("created") else "no run on record"
+            out.append(Alert(f"FULL-RUN-MISSING {branch}", "warn",
+                             f"No full test run has started on GitHub for {branch} for {age} (two a day are expected, about 00:20 and 12:10 UTC). "
+                             f"Check the schedule and the dispatch workflow.", {"branch": branch}))
+    return out
+
+
+def full_run_lines(f, now):
+    fr = f.get("full_runs")
+    L = ["", "## Full test runs on GitHub (twice a day; the whole suite's only regular run: the train itself runs it only before a release cut)"]
+    if not fr:
+        L.append("- not read yet (GitHub could not be reached)")
+        return L
+    since = f.get("merges_since") or {}
+    for branch, _ in FULL_RUN_BRANCHES:
+        newest, done = full_run_facts(fr, branch)
+        if not newest:
+            L.append(f"- {branch}: no run on record")
+            continue
+        line = f"- {branch}: "
+        if done:
+            line += (f"last finished run {'GREEN' if done.get('conclusion') == 'success' else 'RED (' + (done.get('conclusion') or '?') + ')'} "
+                     f"at commit {done.get('sha')}, started {clock(done['created'])} ({dur(now - done['created'])} ago)")
+            n = since.get(branch)
+            if n is not None:
+                line += f"; {n} change(s) merged into this branch since that run started"
+        else:
+            line += "no finished run on record"
+        if newest.get("status") != "completed":
+            line += f"; one is {newest.get('status')} now (started {dur(now - newest['created'])} ago)"
+        L.append(line)
+    L.append(f"- read from GitHub {dur(now - fr.get('t', now))} ago")
+    return L
 
 
 def pacing_facts(rr, now):
@@ -782,6 +883,18 @@ def gather(c, now=None, inject=None):
     f["launchers_waiting"] = launchers_waiting(f["kv"], now)
     f["pacing"] = inject["pacing"] if "pacing" in inject else pacing_facts(T.RR, now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
+    f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)
+    f["merges_since"] = inject.get("merges_since", {})
+    if "merges_since" not in inject and f["full_runs"]:
+        for branch, _ in FULL_RUN_BRANCHES:
+            _, done = full_run_facts(f["full_runs"], branch)
+            if done and done.get("created"):
+                try:
+                    f["merges_since"][branch] = c.execute(
+                        "SELECT count(*) FROM events WHERE kind='merge.merged' AND t > ? AND data LIKE ?",
+                        (done["created"], '%"target": "' + branch + '"%')).fetchone()[0]
+                except Exception:   # noqa: BLE001
+                    pass
     if "over_budget" in inject:
         f["over_budget"] = inject["over_budget"]
     else:
@@ -1276,6 +1389,7 @@ LAUNCH_BUDGET = 40    # row launches per change: the first white paper's 90th pe
 
 RULES = (
     (rule_over_budget, "CHANGE-OVER-BUDGET", True),
+    (rule_full_runs, "FULL-RUN-", False),
     (rule_inert_hold_file, "HOLD-FILE-HOLDS-NOTHING", True),
     (rule_loop_down, "LOOP-DOWN ", False),
     (rule_loop_stopped_on_purpose, "LOOP-STOPPED-ON-PURPOSE ", False),
@@ -1534,6 +1648,8 @@ def render_status(f, open_now, recent, note=None):
     if len(old) > 12:
         L.append(f"  - and {len(old) - 12} more (oldest first; 'at least' = already held when recording began)")
 
+    if "full_runs" in f:
+        L += full_run_lines(f, now)
     L += ["", "## Last 5 merges into main (local time first; the merge log carries no date)"]
     L += [f"- {m}" for m in f["merges"][::-1]] or ["- none found in the merge log"]
 

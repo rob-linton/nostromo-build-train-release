@@ -1220,6 +1220,27 @@ def status_carries_the_one_host_test():
     c.close()
 
 
+@case
+def the_two_daily_full_runs_on_github_are_on_the_page_and_alert():
+    # the operator, 6 Dec: the train was not aware of the scheduled full runs; they are the whole suite's only regular run
+    run = lambda age, concl="success", status="completed", sha="aaaaaaaa": {"created": NOW - age, "status": status, "conclusion": concl, "sha": sha, "id": 1}
+    green = {"t": NOW - 60, "branches": {"main": [run(3600)], "integration/ExampleOrg-agents": [run(3700)]}}
+    f = healthy(full_runs=green, merges_since={"main": 7, "integration/ExampleOrg-agents": 3})
+    eq([a.id for a in W.evaluate(f)[0]], [], "both branches green and recent: no alert")
+    page = W.render_status(f, {}, [])
+    assert "## Full test runs on GitHub" in page and "- main: last finished run GREEN at commit aaaaaaaa" in page and "7 change(s) merged into this branch since that run started" in page, page[-1200:]
+    red = {"t": NOW, "branches": {"main": [run(1800, status="in_progress", concl=""), run(40000, concl="failure", sha="bbbbbbbb")], "integration/ExampleOrg-agents": [run(3700)]}}
+    al = W.evaluate(healthy(full_runs=red))[0]
+    eq([(a.id, a.severity) for a in al], [("FULL-RUN-RED main", "page")], "the latest FINISHED run red is a page, though a new one is running")
+    assert "bbbbbbbb" in al[0].message
+    assert "RED (failure) at commit bbbbbbbb" in W.render_status(healthy(full_runs=red), {}, []) and "one is in_progress now" in W.render_status(healthy(full_runs=red), {}, [])
+    late = {"t": NOW, "branches": {"main": [run(15 * 3600)], "integration/ExampleOrg-agents": []}}
+    eq(sorted((a.id, a.severity) for a in W.evaluate(healthy(full_runs=late))[0]),
+       [("FULL-RUN-MISSING integration/ExampleOrg-agents", "warn"), ("FULL-RUN-MISSING main", "warn")], "no run for 15 h, or none on record: a warning each")
+    eq(W.evaluate(healthy(full_runs=None))[0], [], "GitHub not read: no alert, and the page says so")
+    assert "not read yet" in W.render_status(healthy(full_runs=None), {}, [])
+
+
 def main():
     fails = 0
     for fn in CASES:
