@@ -526,7 +526,7 @@ steps, so that it describes what is running and not what was planned.
 
 ## 14. The night of 6 to 7 December: what was done, in order (UTC; each line is a CHANGES line, a commit or a ruling)
 
-Kept as it happens; last written 16:15Z. "Live" means it changes or reads the running train; everything else is in the
+Kept as it happens; last written 16:19Z. "Live" means it changes or reads the running train; everything else is in the
 repo only.
 
 | When | What | State |
@@ -561,3 +561,5 @@ repo only.
 | 16:09 | The head-rule engine through the corrected hand-over lines: 750 of 750 equal, caller table 36 rows, hand-over test 55; branch merged into main (revision-ac82a5394, `pick.py` revision-91150b144); `head.sh` (guarded switch for `rr/SCHED-V3-HEAD`) with a 20-case test of both rule switches | repo |
 | 16:13 | Request to the observer: that engine as the shadow copy tonight, then `rr/SCHED-V3-HEAD` in observe mode. Observer: acceptable. **XO: not tonight, after the cut** (no picker change during the cut; the engine sits in the picker's call path for 1 call in 2; attention is on the last two release changes). GO comes once the cut's last member has merged, lane 6 told first. Nothing installed; revision-ac82a5394 held ready; the pinned engine stays revision-df0b4f376 | ruling |
 | note | For any before-and-after: count the hour to 16:13Z apart. Row starts fell from 105 and 110 an hour to 46 for a known cause (a capped tests-lane row at the head 15:44Z to 15:56Z and another to 16:00Z; lane 6 then held 14 non-release tests-lane launches out of the list: `/tmp/lane_six/held-for-B.tsv`, `/tmp/lane_six/held-main-tl.tsv`; the observer's reading) | record |
+| 16:17 | Measured before designing: narrowing a manifest or lock change for the tests check ("route 2") saves nothing (in all 21 rows that really change those files `sample_project-api` stays in scope). Withdrawn (`docs/TEST-SCOPE-B.md`, last section) | measured, withdrawn |
+| 16:19 | Measured before designing: "re-test only what changed" is worth at most about 22 slot-hours a day across commits and 23 at the same commit (6% each of single-step row time); for lane 9's design after the cut (`docs/RESULT-REUSE.md`) | measured |
