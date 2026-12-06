@@ -293,6 +293,16 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
    at the default `MaxStartups 10:30:100` (raised to 200:30:400 on 6 Dec, `train/host/sshd-maxstartups.sh`). Lasting
    fix: a shared host reading in the v3 engine (docs/SCHEDULER.md) and shared ssh connections in lane 9's reader.
 
+14. **The row wrapper reports 0 over a failed step.** A row's last line is `REMOTE-RUN END rc=0` even when a step ended
+   `== rc=2` (6 Dec: 17 of 31 rows of `T:test-build-train`). The signer grades by step, so the bar holds, but anyone reading
+   the end line is misled. The event store now has the view `row_results` (worst step; the wrapper's rc kept as
+   `wrapper_rc`). Lasting fix, lane 6's launcher: the END line carries the worst step rc.
+15. **`T:test-build-train` is slow and unstable.** 63 to 113 minutes per single-step row on the build hosts, nearly all inside
+   a `du -xs $HOME/* /tmp` over the host's whole /tmp (the disk guard's diagnostic, run by the self-test; lane 5 is fixing
+   the self-test and has offered a 60 s bound on the live path), and its result varies at a fixed commit: 14 green, 12
+   exit 2 (`VERDICT=NO_DATA arms_nodata=1`: one arm could not be judged; which arm is not kept in the row) and 5 exit 1
+   over 31 rows. About 19 slot-hours in two days.
+
 ### Install order agreed for the evening of 6 Dec (UTC), one live change at a time, 10 minutes apart
 
 1. `rr/PICK-GAP` (this plan), 04:37Z; its 30-minute window to about 05:07Z.
