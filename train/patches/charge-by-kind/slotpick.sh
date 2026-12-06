@@ -211,7 +211,7 @@ PFLOOR=${SLOTPICK_GAP_FLOOR_LOAD:-48}; PGAPLO=${SLOTPICK_HOST_GAP_LOW_S:-20}
 # again from this pick on. Undo by hand: rm the file.
 CBK="$(dirname "$0")/PICK-CHARGE-BY-KIND"; MYCHG=$PCHG; CBKON=; CBKREV=; CBKHIT=
 if [ -r "$CBK" ]; then CBKON=1
-  while read -r kc kre; do kre=${kre%%#*}; kre=${kre%"${kre##*[![:space:]]}"}
+  while read -r kc kre; do kre=${kre%%[[:space:]]#*}; kre=${kre%"${kre##*[![:space:]]}"}   # a comment starts at whitespace + "#": a regex may name "#85810" (L6 review M1)
     case "$kc" in ''|\#*) continue;; revert-over) [[ "$kre" =~ ^[0-9]+(\.[0-9]+)?$ ]] && CBKREV=$kre; continue;; esac
     [[ "$kc" =~ ^[0-9]+(\.[0-9]+)?$ ]] && [ -n "$kre" ] || continue
     [ -z "$CBKHIT" ] && [[ " ${SLOTPICK_TAGHINT:-} ${SLOTPICK_KIND:+kind:$SLOTPICK_KIND} " =~ $kre ]] && { MYCHG=$kc; CBKHIT=1; }   # a launcher's SLOTPICK_KIND (L6: tests-lane for gate()/rawgate() rows) is matched as "kind:<value>"

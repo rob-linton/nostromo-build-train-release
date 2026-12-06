@@ -226,6 +226,8 @@ cbk; rm -f "$T/ledger"; SLOTPICK_TAGHINT="queue-X-gaterow.sh abc cover15000gf384
 ok "CHARGE: first match wins: a tests-lane cover is charged 10, not the cover line's 4" 'grep -qE "^# [0-9]+ CHARGE $out 10$" "$T/ledger"'
 printf '%s\n' "10 check-tests-lane|kind:tests-lane" "4 l4g62x|cover" > "$T/PICK-CHARGE-BY-KIND"; rm -f "$T/ledger"; SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT="l4g62x15000 #85000" pl 9 4
 ok "CHARGE: a launcher's SLOTPICK_KIND=tests-lane is matched as kind:tests-lane (10), ahead of a later line its hint also matches" 'grep -qE "^# [0-9]+ CHARGE $out 10$" "$T/ledger"'
+printf '%s\n' "6 #85810([[:space:]]|\$)   # the sync's rows" "4 cover" > "$T/PICK-CHARGE-BY-KIND"; rm -f "$T/ledger"; SLOTPICK_TAGHINT="l5tl15810 #85810" pl 9 4
+ok "CHARGE: a rule regex may name #<PR>; only whitespace + # starts a comment (L6 review M1)" 'grep -qE "^# [0-9]+ CHARGE $out 6$" "$T/ledger"'
 cbk; rm -f "$T/ledger"; SLOTPICK_TAGHINT="l5xx15000 #85000" pl 9 4
 ok "CHARGE: a hint no line matches is charged the flat 10" 'grep -qE "^# [0-9]+ CHARGE $out 10$" "$T/ledger"'
 cbk; rm -f "$T/ledger"; SLOTPICK_TAGHINT="queue-X-gated-nx.sh a b gated" pl 9 4
