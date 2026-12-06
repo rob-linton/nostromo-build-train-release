@@ -233,6 +233,33 @@ Phase 2 (after release 37, change-revision-7568dcca3 and change-revision-def9a82
 6. Lane 9: a red selected run refuses; a green one is never crate evidence.
 7. This session: the side-by-side table, the measurement of a selected row, its charge line.
 
+## Phase 1 started (7 Dec 23:10Z, the XO): the interface as agreed between lanes 9, 6 and this session
+
+- **Lane 9's function** `whole_crate_view(pr, head40)` in the signer (staged: `/var/tmp/lane-nine/after-cut/wholecrate/
+  autosign-l9.wcd2.py`, revision-4f3d89d33; live after lane 9's swap). Read-only: its fetches go to `refs/l9wc/`, one GitHub
+  call. It returns the nine keys of section 3 plus `class`, `why`, `oneoff_whole_crate`.
+- **DUE** = looked, the head is current and `class` is exactly `W: waiting only for the whole-crate run` (lane 9's
+  stable text). `rr/wholecrate-due.py` also reads the fields the class is computed from; when the two readings disagree
+  the answer is NOT-DUE and the line says DISAGREE. A signer that names another class text is a failed look.
+- **Exit codes** (lane 6's `tlhold_filter` calls `timeout 150 python3 rr/wholecrate-due.py <PR> <head40>`): 0 DUE, 1 not
+  due, 2 or anything else (a timeout included) a failed look. One line on stdout:
+  `<PR> <head40> DUE|NOT-DUE|NO-LOOK key=<key> class=<class or -> why=<text>`.
+- **One launch per key** is this script's record: lane 6's launcher calls `rr/wholecrate-due.py --launched <PR> <head40>`
+  after a successful launch; while the key is in that record the answer is NOT-DUE ([private quotation omitted]). A retargeted
+  base is a new key: due again, once. A launch for a commit the script never answered for is recorded as a hand row.
+- **Failed looks** (the XO's question 1): every failed look is a record line with its count of consecutive failed looks
+  for that commit (`fail_n`), so a look that always fails (the function refuses to run `union-status.sh` and
+  `precheck-doclinks.sh`) is visible per change. Lane 6's proposal for `on`, which this session agrees with: after 3
+  consecutive failed looks the row launches as today, logged WC-FALLBACK. The record decides whether 3 is right.
+- **Load** (the XO's question 3): one question is a full grade, 5.4 to 6.9 s and one GitHub call (measured on five real
+  heads against the staged function, 7 Dec). A NOT-DUE answer is reused for 300 s (rows still running), 600 s (any other
+  reason) or 900 s (already launched); DUE and failed looks are never reused. Every call writes a line (answer,
+  milliseconds, reused or not) to `~/train-v3/wholecrate-calls.jsonl`; calls per pass and per hour, and the signer
+  timer's transient refusals per round before and after `record` starts, are read from that and from the timer's log.
+- **Phase 2, one line added at the observer's request:** lane 4's `check-tests-select.sh` measures a change against its
+  OWN base branch (not main). Its fixture: a chat-branch change of three non-backend files (the shape of change-revision-ec59d7da3)
+  selects no backend tests.
+
 ## The XO's rulings on phase 1 (7 Dec, received 13:07Z; relayed text, not verified by this session beyond reading it)
 
 1. Lanes 9 and 6 are briefed and start only after the release 37 cut. `rr/wholecrate-due.py` may be written now,

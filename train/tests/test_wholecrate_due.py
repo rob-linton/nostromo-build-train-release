@@ -22,6 +22,9 @@ def view(**kw):
     v = {'looked': True, 'head_is_current': True, 'held': False, 'needs_whole_crate': ['sample_project-api'],
          'other_refusals': [], 'running': [], 'red': [], 'arm': 'green', 'key': 'aaaaaaaa:main:d0a22d5b'}
     v.update(kw)
+    if 'class' not in v:      # as lane 9's whole_crate_split computes it (red rows are among its other refusals; here they are apart)
+        v['class'] = wcd.WHOLECRATE_CLASS if (v['needs_whole_crate'] and not v['other_refusals'] and not v['running'] and not v['held']
+                                              and v['arm'] == 'green' and v['looked']) else ''
     return v
 
 
@@ -64,6 +67,24 @@ class Judge(unittest.TestCase):
         self.assertEqual(wcd.judge(view(red=None))[:2], (None, None))          # None must not read as "no red"
         self.assertEqual(wcd.judge(view(running='none'))[:2], (None, None))
         self.assertEqual(wcd.judge(view(held=0))[:2], (None, None))
+        v = view(); del v['class']
+        self.assertEqual(wcd.judge(v)[:2], (None, None))                       # no class: a failed look, not "not due"
+        self.assertEqual(wcd.judge(view(**{'class': None}))[:2], (None, None))
+
+    def test_the_class_and_the_fields_must_agree(self):
+        # lane 9's stable class says due, a field says not: NOT due, and said aloud
+        due, early, why = wcd.judge(view(red=['x.log']))                       # the helper's class does not look at red
+        self.assertIs(due, False)
+        self.assertIn('DISAGREE: the class says due, the fields say not due', why)
+        # the fields say due, the class is another text (reworded, or empty): NOT due
+        for cls in ('', 'W: waiting only for the whole crate run', 'S: would sign'):
+            due, early, why = wcd.judge(view(**{'class': cls}))
+            self.assertIs(due, False, cls)
+            self.assertIn('DISAGREE: the class says not due, the fields say due', why)
+        # the class constant on an old head: not due by both readings (no disagreement)
+        due, early, why = wcd.judge(view(head_is_current=False))
+        self.assertIs(due, False)
+        self.assertNotIn('DISAGREE', why)
 
 
 class EndToEnd(unittest.TestCase):
@@ -73,19 +94,24 @@ class EndToEnd(unittest.TestCase):
         sp = os.path.join(d, 'autosign-fake.py')
         if signer_text is not None:
             open(sp, 'w').write(signer_text)
-        env = dict(os.environ, WHOLECRATE_SIGNER=sp, WHOLECRATE_RECORD=os.path.join(d, 'rec.jsonl'), WHOLECRATE_STATE=os.path.join(d, 'st.json'))
+        env = dict(os.environ, WHOLECRATE_SIGNER=sp, WHOLECRATE_RECORD=os.path.join(d, 'rec.jsonl'), WHOLECRATE_STATE=os.path.join(d, 'st.json'),
+                   WHOLECRATE_CALLS=os.path.join(d, 'calls.jsonl'), WHOLECRATE_CACHE='0')
         r = subprocess.run([sys.executable, '-B', SCRIPT, '15000', H, *extra], capture_output=True, text=True, env=env)
+        self.env = env
         return r, d
+
+    def again(self, *extra):
+        return subprocess.run([sys.executable, '-B', SCRIPT, *extra], capture_output=True, text=True, env=self.env)
 
     FAKE = "def whole_crate_view(p, h):\n    return %r\n"
 
     def test_exit_codes(self):
         r, _ = self.run_with(self.FAKE % (view(),))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn('due=yes early=yes', r.stdout)
+        self.assertEqual(r.stdout.strip(), '15000 %s DUE key=aaaaaaaa:main:d0a22d5b class=%s why=the signer would sign this head but for the whole-crate run of sample_project-api' % (H, wcd.WHOLECRATE_CLASS))
         r, _ = self.run_with(self.FAKE % (view(running=['a.log']),))
         self.assertEqual(r.returncode, 1)
-        self.assertIn('due=no early=yes', r.stdout)
+        self.assertTrue(r.stdout.startswith('15000 %s NOT-DUE key=aaaaaaaa:main:d0a22d5b class=- why=still running: a.log' % H), r.stdout)
 
     def test_could_not_look_is_exit_2_in_every_form(self):
         for text in (None, 'this is not python (', 'x = 1\n', "def whole_crate_view(p, h):\n    raise RuntimeError('gh down')\n",
@@ -94,10 +120,104 @@ class EndToEnd(unittest.TestCase):
             with self.subTest(text=(text or 'no file')[:40]):
                 r, _ = self.run_with(text)
                 self.assertEqual(r.returncode, 2, (text, r.stdout, r.stderr))
-                self.assertNotIn('due=yes', r.stdout)
+                self.assertIn(' NO-LOOK key=', r.stdout)
+                self.assertNotIn(' DUE ', r.stdout)
+
+    def test_a_signer_that_names_another_class_text_is_a_failed_look(self):
+        r, _ = self.run_with("WHOLECRATE_CLASS = 'W: ready for the whole-crate run'\n" + self.FAKE % (view(**{'class': 'W: ready for the whole-crate run'}),))
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn('NO-LOOK', r.stdout)
+        r, _ = self.run_with("WHOLECRATE_CLASS = %r\n" % wcd.WHOLECRATE_CLASS + self.FAKE % (view(),))
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_the_signer_is_loaded_with_its_own_argv(self):
+        # the signer's top level reads sys.argv (its dry tools load it with ['x']): it must never see OUR arguments
+        fake = "import sys\nA = list(sys.argv)\n" + "def whole_crate_view(p, h):\n    v = %r\n    v['looked'] = (A == ['x'])\n    return v\n" % (view(),)
+        r, _ = self.run_with(fake)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_one_launch_per_key_and_due_again_once_when_the_base_is_retargeted(self):
+        r, d = self.run_with(self.FAKE % (view(),), '--record')
+        self.assertEqual(r.returncode, 0)
+        r = self.again('--launched', '15000', H)                                # lane 6: the row is launched
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, '15000 %s LAUNCHED key=aaaaaaaa:main:d0a22d5b recorded' % H))
+        r = self.again('15000', H, '--record')                                  # asked again (the row is running; lane 9's view still says W)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn('NOT-DUE', r.stdout)
+        self.assertIn('already launched for this key at ', r.stdout)
+        r = self.again('--launched', '15000', H)                                # a second report of the same launch: one record
+        self.assertIn('already recorded', r.stdout)
+        open(self.env['WHOLECRATE_SIGNER'], 'w').write(self.FAKE % (view(key='aaaaaaaa:integration:9999ffff'),))   # the base is retargeted
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 0, r.stdout)                             # due again
+        self.again('--launched', '15000', H)
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 1, r.stdout)                             # and only once
+        open(self.env['WHOLECRATE_SIGNER'], 'w').write(self.FAKE % (view(key='bbbbbbbb:integration:9999ffff'),))   # lane 9's key carries the head
+        r = self.again('15000', 'b' * 40, '--record')                           # a new head: the old commit's row does not count for it
+        self.assertEqual(r.returncode, 0, r.stdout)
+        lines = [json.loads(l) for l in open(os.path.join(d, 'rec.jsonl'))]
+        self.assertEqual([l['key'] for l in lines if l.get('event') == 'launched'], ['aaaaaaaa:main:d0a22d5b', 'aaaaaaaa:integration:9999ffff'])
+        self.assertEqual(sum(1 for l in lines if l.get('would_launch')), 3)       # one per key: two for head a (its base moved), one for head b
+        self.assertTrue(all(l['after_due'] and not l['hand'] for l in lines if l.get('event') == 'launched'))
+
+    def test_a_launch_this_script_never_answered_for_is_a_hand_row(self):
+        r, d = self.run_with(self.FAKE % (view(),))                             # sets the files up; no --record
+        r = self.again('--launched', '15001', 'c' * 40)
+        self.assertEqual(r.returncode, 0)
+        l = json.loads(open(os.path.join(d, 'rec.jsonl')).read().splitlines()[-1])
+        self.assertEqual((l['event'], l['hand'], l['after_due'], l['key']), ('launched', True, False, 'c' * 40 + ':?'))
+
+    def test_every_failed_look_is_a_line_with_its_count_and_every_call_is_timed(self):
+        r, d = self.run_with("def whole_crate_view(p, h):\n    raise RuntimeError('refused: union-status.sh')\n", '--record')
+        self.assertEqual(r.returncode, 2)
+        self.again('15000', H, '--record'); self.again('15000', H, '--record')
+        lines = [json.loads(l) for l in open(os.path.join(d, 'rec.jsonl'))]
+        self.assertEqual([l.get('fail_n') for l in lines], [1, 2, 3])
+        open(self.env['WHOLECRATE_SIGNER'], 'w').write(self.FAKE % (view(running=['a.log']),))
+        self.again('15000', H, '--record')                                      # a look that works resets the count
+        open(self.env['WHOLECRATE_SIGNER'], 'w').write("def whole_crate_view(p, h):\n    raise RuntimeError('x')\n")
+        self.again('15000', H, '--record')
+        lines = [json.loads(l) for l in open(os.path.join(d, 'rec.jsonl'))]
+        self.assertEqual(lines[-1]['fail_n'], 1)
+        calls = [json.loads(l) for l in open(os.path.join(d, 'calls.jsonl'))]
+        self.assertEqual([c['a'] for c in calls], ['NO-LOOK', 'NO-LOOK', 'NO-LOOK', 'NOT-DUE', 'NO-LOOK'])
+        self.assertTrue(all(isinstance(c['ms'], int) and c['h8'] == H[:8] for c in calls))
+
+    def test_a_not_due_answer_is_reused_for_a_while_and_due_and_failed_looks_never(self):
+        r, d = self.run_with(self.FAKE % (view(running=['a.log']),))
+        self.env['WHOLECRATE_CACHE'] = '1'
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn('reused', r.stdout)
+        open(self.env['WHOLECRATE_SIGNER'], 'w').write(self.FAKE % (view(),))    # it becomes due, but within the 300 s the old answer stands
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('reused', r.stdout)
+        st = json.load(open(self.env['WHOLECRATE_STATE']))                       # age the kept answer past its time
+        st['cache']['15000 ' + H][0] -= 301
+        json.dump(st, open(self.env['WHOLECRATE_STATE'], 'w'))
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 0, r.stdout)                              # graded afresh: DUE
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 0)                                        # DUE is never reused (graded again)
+        self.assertNotIn('reused', r.stdout)
+        self.again('--launched', '15000', H)
+        r = self.again('15000', H, '--record')                                   # after the launch: graded afresh, "already launched"
+        self.assertIn('already launched', r.stdout)
+        self.assertNotIn('reused', r.stdout)
+        r = self.again('15000', H, '--record')                                   # and that answer is reused (900 s)
+        self.assertIn('reused', r.stdout)
+        open(self.env['WHOLECRATE_SIGNER'], 'w').write("def whole_crate_view(p, h):\n    raise RuntimeError('x')\n")
+        r = self.again('15000', 'd' * 40, '--record'); r = self.again('15000', 'd' * 40, '--record')
+        self.assertEqual(r.returncode, 2)                                        # a failed look is asked again every time
+        calls = [json.loads(l) for l in open(os.path.join(d, 'calls.jsonl'))]
+        self.assertEqual([bool(c.get('reused')) for c in calls][-8:], [False, True, False, False, False, True, False, False])
 
     def test_usage(self):
         r = subprocess.run([sys.executable, '-B', SCRIPT, '15000', 'abc'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        r = subprocess.run([sys.executable, '-B', SCRIPT, '15000', H, '--recrod'], capture_output=True, text=True)   # an unknown flag is refused, never a look
         self.assertEqual(r.returncode, 2)
 
     def test_record_one_line_per_change_of_answer(self):
