@@ -284,6 +284,15 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
     OWNED BY LANE 9 (XO and observer, 6 Dec 04:3xZ): lane 9 builds and installs it tonight as its own small change,
     after the start-gap read-back and its launch-missing install. Not on this plan's list any more.
 
+12. **A failed row keeps its failing output** (observer, 6 Dec, from change-revision-1544ae0e5's unexplained red `l5gc15851h`: only result
+   and GATEEV lines were kept and the gate log under `raw/gate-logs` had been cleaned, so the red cost a reproduction
+   row). Keep the panic and assertion blocks of every failed test in the row's own record, and never clean a gate log
+   while its row is red. Lane 6 is already changing its full-suite rows to keep panic blocks; fold that in.
+13. **Fewer ssh connections to the build hosts.** The fleet box opened about 165 new connections a minute to each host
+   on 6 Dec (one per host read); the hosts' ssh servers dropped 1,964 (worker_b) and 187 (worker_a) of them in 24 hours
+   at the default `MaxStartups 10:30:100` (raised to 200:30:400 on 6 Dec, `train/host/sshd-maxstartups.sh`). Lasting
+   fix: a shared host reading in the v3 engine (docs/SCHEDULER.md) and shared ssh connections in lane 9's reader.
+
 ### Install order agreed for the evening of 6 Dec (UTC), one live change at a time, 10 minutes apart
 
 1. `rr/PICK-GAP` (this plan), 04:37Z; its 30-minute window to about 05:07Z.
