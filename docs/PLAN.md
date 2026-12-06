@@ -523,3 +523,19 @@ Three places describe the train to the fleet's sessions; each has an owner and a
 Done when: the product-repo pull request is open with the draft; the harness proposal is recorded; the runbook has been
 re-read end to end against the live state and corrected. The product-repo file is written only after tonight's live
 steps, so that it describes what is running and not what was planned.
+
+## 14. The night of 6 to 7 December: what was done, in order (UTC; each line is a CHANGES line, a commit or a ruling)
+
+Kept as it happens; last written 13:36Z. "Live" means it changes or reads the running train; everything else is in the
+repo only.
+
+| When | What | State |
+|---|---|---|
+| 12:10:12 | Lane 6 installed the picker with the 50 hand-over lines (`rr/slotpick.sh` revision-171324feb); they do nothing without a flag file | live, inert |
+| 12:25:01 | Shadow on at 1 call in 5: the bash picker decides, the pinned engine revision-0d4fc9c0e is asked beside it, decide only | live |
+| 12:55:19 | Shadow share 1 in 2 (cost 1.02% of a core at 1 in 5, 2.1 to 2.7% at 1 in 2; the XO ruled it stays) | live |
+| 12:59 | Evidence on engine revision-df0b4f376 complete but for one flaky test case; cause found (the test's own lock holders), reproduced, fixed in the test (revision-a4928c9b9) | repo |
+| 13:02 to 13:28 | `docs/TEST-SCOPE-B.md`: one whole-crate run per change, accepted by the observer, split in two phases, phase 1 taken by the XO (record Monday, on Tuesday 20:00 AEDT); `wholecrate-due.py` with 12 tests; the trace of how 8 red results merged | repo |
+| 13:14 to 13:24 | The asking-head rule built on branch `head-rule` (20 tests, 22 planted faults, 10 interface cases); its parity evidence started 13:23 | repo, branch |
+| 13:21 | Extra differential wholly against the live picker file: 400 + 250 scenarios equal | repo |
+| 13:35:00 | Pinned engine swapped to revision-df0b4f376 (XO GO); previous kept as `pick.py.prev`; the bash picker still decides | live |
