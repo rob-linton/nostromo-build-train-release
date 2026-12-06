@@ -20,14 +20,13 @@ answered WAIT). The head is the best-ranked line in the list, whether or not tha
 ## The rule
 
 File `rr/SCHED-V3-HEAD` (absent = the bash picker's rule exactly). Lines `name value`, `#` comments: `mode observe|on`
-(default observe), `asking <seconds>` (default 90).
+(default observe), `asking <seconds>` (default 105; see "The figure for asking").
 
 For the call of waiter B, the engine walks the list in rank order (class, then enqueue time, as today) and passes over a
 better-ranked waiter A only when one of these is true:
 
-1. **A is not asking**: the picker last saw A more than `asking` seconds ago. Launchers poll every 30 or 60 seconds and
-   a call can take tens of seconds, so 90 is one full slow poll with margin; a waiter that polls on time is never passed
-   over for this reason.
+1. **A is not asking**: the picker last saw A more than `asking` seconds ago (105 by default, set from measurement, below).
+   A waiter that polls on time is never passed over for this reason.
 2. **A cannot start for a reason of its own**: A is a full test-suite row and every host is at the cap for such rows.
    "A is a full test-suite row" is known from A's own last call (the engine records each caller's kind, with the time,
    in its own side file `~/train-v3/sched-head.tsv`; the waiter file's format is not changed, so the bash picker can take
@@ -47,6 +46,61 @@ as able to start (not passed over for reason 2). Missing data never lets a calle
 head, the effective head, who was passed over and why, whether this call would have gone on). That is how the gain is
 measured on live calls before it is switched on.
 
+## The figure for asking (measured, 6 Dec 11:59 to 12:14Z)
+
+A 15-minute watch of the live waiter list at 2-second steps: 147 rows, 1,903 refreshes of rows that kept their place.
+The gap between two refreshes of the same row: median 41 s, 90th percentile 71, 99th percentile 83, maximum 96; 2 gaps
+were over 90 s, none over 100. By class the 99th percentile was 96 (class 1), 77 (2), 53 (3), 85 (5). So 90 would have
+passed over a live waiter twice in 15 minutes; **105** is above every gap seen and still under the picker's own 120 s
+prune. In the same 15 minutes 141 rows lost their enqueue time (the yield, below). A live waiter wrongly passed over
+loses one start window, not its place.
+
+## Every way the picker refuses a caller, and whose reason it is
+
+Read from `rr/slotpick.sh` (revision-171324feb). "Own" means the reason belongs to this caller and need not apply to the
+waiter behind it. The rule passes over a head only for the two marked **in the rule**; the others are listed so that
+observe mode can count them before anyone widens it.
+
+| Line | Answer | Reason | Whose |
+|---|---|---|---|
+| 43 | PAUSED, exit 3 | `rr/SLOTPICK-PAUSE` exists | everyone |
+| 53 | nothing, exit 0 | every host this caller may use is in an avoid file (`SLOTPICK-AVOID`; `SLOTPICK-AVOID-DB` only for a row that needs the database) | own when it comes from the database flag or from the slots the caller offered; everyone when the hand file names every host |
+| 58 | nothing, exit 0 | no known slot letter in the caller's arguments | own |
+| 164 to 168 | HOLD, exit 4 | every host the caller offered is over the load hold | everyone when the caller offered both hosts (the usual case); own when it offered one |
+| 183 to 185 | HOLD, exit 4 | the caller is a full test-suite row and every host is at `rr/TL-CAP` | own. **In the rule.** |
+| 277 | HOLD, exit 4 | pace: every host the caller offered is inside its start gap or over the hold with its charges | everyone when both hosts were offered; own when one was |
+| 279 | HOLD, exit 4 (logged WAIT) | the caller is not the head of the ordered list | this is the test the rule changes |
+| 326 | nothing, exit 3 | no slot queue of the caller's could be read | everyone when no host can be read; own when only its slots cannot |
+| (lane 6's launcher, not the picker) | no call at all | the launcher is yielding to the cover loop, or asleep between polls | own. **In the rule** (not asking). |
+
+Observe mode logs, on every call where the head was refused and at least one waiter was behind it: the head, the reason
+by the table's line, and how many were behind. The first hour of that says which own reasons actually block, with
+counts, and whether a third clause is worth having. The rule is not widened before then.
+
+## One 300-second cycle of the yield governor under this rule
+
+`rr/yield-governor.sh` gives the cover loop a "cover window" for the first 120 s of every 300 s by the clock, during
+which lane 6's launchers do not call the picker at all, then an "open window" of 180 s.
+
+| Second of the cycle | Today (bash picker) | Under this rule, `asking 105` |
+|---|---|---|
+| 0 | cover window opens; launchers go quiet; their lines were last refreshed up to about 40 s before | the same |
+| 0 to about 65 | a launcher's line is still the head; covers behind it are answered WAIT | the same (the head counts as asking until 105 s after its last refresh) |
+| about 65 to 120 | still WAIT: the quiet head keeps its line until some caller prunes it at 120 s unseen | the quiet launchers are passed over; covers behind them may start (pace and cap still apply) |
+| about 80 to 120 | first quiet lines reach 120 s unseen and are pruned by whoever calls next; covers then start | the same pruning; no effect on who may start |
+| 120 | open window; launchers resume within 30 s and re-enter with a NEW enqueue time | the same (the lost place is requirement 1, not this rule) |
+| 120 to 300 | launchers and covers compete by class and (reset) enqueue time | the same |
+
+So under the rule covers gain about 15 to 55 seconds of each cover window that today is spent waiting for a quiet head
+to be pruned. It does not stop the launchers losing their place.
+
+**Recommendation for lane 6 and the XO, through the observer (theirs to decide):** once the engine decides, retire the
+yield. Its purpose was to let waiting covers win a start; with an ordered list that purpose is served by class and
+enqueue time, and the yield's side effects are the two losses measured tonight (141 rows lost their place in 15
+minutes; a quiet head blocks the covers it was meant to help until it is pruned). If covers need a guaranteed share,
+it belongs in the engine as an explicit rule that can be observed before it is switched on, not in launchers going
+quiet. Until the engine decides, nothing changes.
+
 ## What it does not do
 
 - It does not keep a pruned waiter's enqueue time (requirement 1, the remembered place: its own rule, after this one).
@@ -57,10 +111,11 @@ measured on live calls before it is switched on.
 
 | Risk | Test (pure decision tests, then through the real interface, then the differential) |
 |---|---|
-| A slow but live head is jumped | head seen 60 s ago, `asking 90`: the waiter behind is answered WAIT |
+| A slow but live head is jumped | head seen 100 s ago, `asking 105`: the waiter behind is answered WAIT; at 106 s it is passed over |
 | A capped head blocks | a capped full test-suite head and a class-5 gate row behind it: the gate row starts; when a host drops under the cap the test-suite row is the head and starts next |
+| A test-suite row behind a capped test-suite head | it is passed to the cap check and refused there like any head; in observe mode it is NOT counted as a start gained (the observer's case) |
 | Two capped rows in a row | both are passed over in the same call; the third waiter starts (the observer's case) |
-| A yielding head blocks | head last seen 100 s ago, not capped: passed over; when it asks again it is the head (the observer's case) |
+| A yielding head blocks | head last seen 110 s ago, not capped: passed over; when it asks again it is the head (the observer's case) |
 | A head held for everyone is jumped | head held by the pace or the load hold: the waiter behind is answered WAIT (the control) |
 | The jumper escapes the limits | the waiter that goes on is itself refused at the cap, the pace and the hold as any head is |
 | Class order is lost | among asking, startable waiters the order is exactly today's |
