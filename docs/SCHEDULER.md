@@ -90,7 +90,16 @@ is made with all of those exactly as they stand that minute.
   poll (about 330 logins a minute across the two hosts on 6 Dec, which the hosts' ssh servers were dropping).
 - **Head re-check at dispatch**: refuse a launch whose change has a newer head (from the event store), so a row is never
   started on a replaced commit.
-- **Charge by the launcher's stated kind** for every row family, retiring the name list in the charge table.
+- **Kind stated by the launcher from the gate list the row will run, for the charge AND for the cap on full test-suite
+  rows**, retiring the name list in the charge table and the tag rule at `rr/slotpick.sh` line 178. Measured 6 Dec, 12
+  hours: 14 of 51 rows tagged `l<N>tl<PR>` with a recorded step ran no test suite and were counted and held by the cap
+  all the same (lane 6's finding). The launcher side is lane 6's: it already states the kind when the gate list holds
+  the test suite; the missing half is stating "not a test suite" for a row whose tag says otherwise.
+- **The asking head** (`docs/HEAD-RULE.md`, read by the observer): a head that is not asking, or is a full test-suite row
+  at the cap, does not stop the waiters behind it. Behind `rr/SCHED-V3-HEAD`. Built after the parity switch-on; whichever
+  of this and the load-aware host choice has green evidence first goes first.
+- **The remembered place**: a row that the picker pruned and that asks again within a bounded time keeps its enqueue
+  time (measured 6 Dec: 141 rows lost their place in 15 minutes to the launchers' yield). After the two above.
 - **Host list from config**, so one-server running is a config change.
 
 ## Input from the overload of 6 Dec 09:58Z (for the work after parity)

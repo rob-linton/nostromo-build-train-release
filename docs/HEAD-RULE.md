@@ -101,6 +101,16 @@ minutes; a quiet head blocks the covers it was meant to help until it is pruned)
 it belongs in the engine as an explicit rule that can be observed before it is switched on, not in launchers going
 quiet. Until the engine decides, nothing changes.
 
+## A mis-tagged row at the cap (lane 6's finding, 6 Dec)
+
+The picker decides "this is a full test-suite row" from the launch's tag or hint (`rr/slotpick.sh` line 178), not from
+what the row will run. In 12 hours, 14 of the 51 rows tagged `l<N>tl<PR>` that had a recorded step ran no test suite,
+and were counted and held by the cap all the same. The head rule does not inherit that as a weakness: it passes over a
+head exactly when the cap refuses that head, taking the kind from the head's own last call as the picker computed it.
+A mis-tagged row the cap holds is passed over while it is held, which is right for the waiters behind it whatever the
+tag's merits. Fixing the kind (the launcher states it from the gate list; `docs/SCHEDULER.md`, after parity) changes
+who is held; this rule only stops the held one from blocking the rest.
+
 ## What it does not do
 
 - It does not keep a pruned waiter's enqueue time (requirement 1, the remembered place: its own rule, after this one).
