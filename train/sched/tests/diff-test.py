@@ -541,6 +541,8 @@ def main():
     ap.add_argument('--keep', action='store_true', help='keep the state of diverging scenarios')
     ap.add_argument('--only', type=int, default=None, help='run one scenario number')
     ap.add_argument('--max-diverging', type=int, default=0, help='stop after this many divergences (0 = run them all)')
+    ap.add_argument('--place', default=None, help='text of rr/SCHED-V3-PLACE to put on the ENGINE side only, e.g. "mode observe" '
+                    '(normalisation 2: the engine setting that file aside, which the bash picker cannot do, is taken out of the comparison and counted)')
     a = ap.parse_args()
     global ENGINE
     if a.engine:
@@ -555,6 +557,7 @@ def main():
     kinds = {}
     stats = {}
     reasons = {}
+    place_reverts = 0
     diverging = []
     try:
         for i in ([a.only] if a.only is not None else range(a.n)):
@@ -570,6 +573,8 @@ def main():
                 d = os.path.join(base, side)
                 shutil.copytree(st, d, symlinks=True)
                 shutil.copy(script, os.path.join(d, 'slotpick.sh'))
+                if a.place is not None and side == 'v3':
+                    w(os.path.join(d, 'SCHED-V3-PLACE'), a.place.replace('\\n', '\n') + '\n')
                 out, err, rc = run(d, args, env, now, bindir, os.path.abspath(a.ref_engine) if (a.ref_engine and side == 'bash') else None)
                 if side == 'bash':
                     kept = []
@@ -585,6 +590,14 @@ def main():
                     err = b'\n'.join(kept)
                 res[side] = (out, rc, err, snapshot(d))
             b, v = res['bash'], res['v3']
+            if a.place is not None:          # normalisation 2
+                vout, vrc, verr, vsnap = v
+                if b'PLACE-REVERT' in verr or any(k.startswith('SCHED-V3-PLACE.reverted-') for k in vsnap):
+                    place_reverts += 1
+                verr = b'\n'.join(ln for ln in verr.split(b'\n') if b'PLACE-REVERT' not in ln)
+                vsnap = {k: (b''.join(ln for ln in val.splitlines(True) if b'PLACE-REVERT' not in ln) if k == 'ledger' else val)
+                         for k, val in vsnap.items() if not k.startswith('SCHED-V3-PLACE')}
+                v = (vout, vrc, verr, vsnap)
             key = 'rc=%d %s' % (b[1], 'slot' if b[1] == 0 and b[0].strip() else (b[0].decode().strip() or 'none'))
             stats[key] = stats.get(key, 0) + 1
             import re as _re2
@@ -631,6 +644,8 @@ def main():
     total = same + diff
     print('outcomes of the bash picker over the scenarios: %s' % ', '.join('%s: %d' % kv for kv in sorted(stats.items())))
     print('scenarios whose bash answer names a hold reason: %s' % (', '.join('%s: %d' % kv for kv in sorted(reasons.items())) or 'none'))
+    if a.place is not None:
+        print('engine side ran with rr/SCHED-V3-PLACE = %r; scenarios in which the engine set that file aside (taken out of the comparison): %d' % (a.place, place_reverts))
     print('bash error-report lines dropped from the comparison (normalisation 1): %d' % dropped)
     for k, n in sorted(kinds.items(), key=lambda kv: -kv[1]):
         print('    %4d x %s' % (n, k.decode('utf-8', 'replace')))

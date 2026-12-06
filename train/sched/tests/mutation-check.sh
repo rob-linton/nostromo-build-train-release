@@ -28,7 +28,7 @@ go hold-not-over    "            if float(L5[h]) > float(LH):
                 OVER += ' ' + h" "            if float(L5[h]) >= float(LH):
                 OVER += ' ' + h"
 go charge-format    "                eff = '%.2f' % (float(L5[h]) + rc * float(PCHG))" "                eff = '%.1f' % (float(L5[h]) + rc * float(PCHG))"
-go eff-over-hold    "            if float(eff) > float(LH):" "            if float(eff) >= float(LH):"
+go eff-over-hold    "            over_hold = float(eff) > float(LH)" "            over_hold = float(eff) >= float(LH)"
 go recent-pick-90   "    t90 = str(now - 90)" "    t90 = str(now - 120)"
 go ageing           "                if over3 and t - awk_num(f[2]) >= awk_num(OAGE):" "                if over3 and t - awk_num(f[2]) > awk_num(OAGE):"
 go lower-load-tie   "        if LO and hx in L5 and float(L5[hx]) > float(L5[LO]):

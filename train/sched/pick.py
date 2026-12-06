@@ -25,6 +25,15 @@ Extra environment (none of it read by the bash picker):
   SCHED_V3_FAULT         tests only: 1 = exit 111 at once, hang = sleep until killed
   SCHED_V3_BASH_PID      set by the hand-over lines ($$): that bash must still exist when the effects are written
   SCHED_V3_HOSTREADS=1   shadow mode: SCHED_V3_HOSTREAD_<host> hold the bash picker's own host readings (no ssh)
+
+The one rule that is NOT the bash picker's: rr/SCHED-V3-PLACE (operator's order, 6 Dec; docs/SCHEDULER.md). ABSENT, every
+answer is the bash picker's. Present with "mode observe" (the default), the answers are still the bash picker's and each
+log line also carries what the rule saw on each host. Present with "mode on", a host is a candidate when its projected
+load (the larger of its 1-minute and 5-minute loads + the charges of the rows started there in the last 300 s) plus this
+pick's charge is at or under the target and nothing started there in the last mingap seconds (the per-host start gap is
+not asked; the load hold still is), and when both hosts are candidates the pick goes to the lower projected load. The
+engine sets this file aside itself when a host's 5-minute load passes its revert-over (also in hand-over mode: the file
+is the engine's own), and goes on answering as the bash picker does.
 """
 import os
 import re
@@ -276,6 +285,7 @@ class Locked(object):
         self.prio = None                 # text of rr/PRIO-PRS.txt
         self.load_weight = None          # text of rr/PICK-LOAD-WEIGHT when readable
         self.i3cap = None                # text of rr/SLOTPICK-I3-DBCAP
+        self.place = None                # text of rr/SCHED-V3-PLACE when readable (v3 only: the load-aware host choice)
         self.__dict__.update(kw)
 
 
@@ -556,6 +566,7 @@ def decide_steps(inp):
             req.append((host, mine))
     hs = yield ('hosts', req)
     N, W, A, HOT, L5, TLC = {}, {}, {}, {}, {}, {}
+    L1 = {}                          # v3 placement only: the host's 1-minute load (HOSTLOAD's first figure)
     last_t = inp.now0
     for host, mine in req:
         out, t_read = hs.outs.get(host, (None, last_t))
@@ -583,6 +594,8 @@ def decide_steps(inp):
         l5 = h5 or hl                                                                     # bash:143
         if is_decimal(l5):
             L5[host] = l5
+        if is_decimal(hl):
+            L1[host] = hl
         if is_digits(hn) and is_digits(hw):                                               # bash:144
             x10 = E('SLOTPICK_HOT_LOAD_X10', '13')
             iw = E('SLOTPICK_HOT_IOWAIT', '20')
@@ -783,8 +796,21 @@ def decide_steps(inp):
     if PPRIO:
         d.say('PACE-PRIO: the launch names PRIO-PRS #%s: gap and charge apply as for every pick (bypass removed 5 Dec)'
               % PPRIO, now)
+    # v3 placement (rr/SCHED-V3-PLACE; ABSENT = everything below is exactly the bash picker's PACE)
+    PLC = place_params(lk.place)
+    if PLC is not None:
+        for h in HOSTS:
+            if h in L5 and float(L5[h]) > PLC['revert']:
+                d.effects.append(('revert', 'SCHED-V3-PLACE', 'PLACE-REVERT: %s load5 %s is over revert-over %s: '
+                                  'rr/SCHED-V3-PLACE set aside; hosts are chosen as the bash picker chooses them again'
+                                  % (h, L5[h], awk_fmt(PLC['revert'])), now))
+                PLC = None
+                break
+    PLON = PLC is not None and PLC['mode'] == 'on'
+    PLH = {}                         # host -> {'pl': projected load, 'cand': bool, 'why': text, 'parity_cand': bool}
     # bash:259-273 PACE
     PACE, PKEEP = '', False
+    WHY = {}                         # host -> why it cannot take this pick ('' = it can); used by the placement rule
     PWIN = max(arith(PGAP), arith(PCHS))
     pace_rows = []                                                                        # bash:266
     ch = {}
@@ -835,12 +861,40 @@ def decide_steps(inp):
                 eff = '%.2f' % (float(L5[h]) + rc * float(PCHG))
                 cht = '%d pick(s) x %s' % (rc, PCHG)
                 d.info['charged'][h] = rc * float(PCHG)
-            if float(eff) > float(LH):
+            over_hold = float(eff) > float(LH)
+            if over_hold:
                 why = (why + '; ' if why else '') + 'load5 %s + %s = %s over hold %s' % (L5[h], cht, eff, LH)
+            if PLC is not None:
+                pl, pcand, pwhy, pspace = place_host(PLC, float(L1[h]) if h in L1 else None, float(L5[h]), d.info['charged'][h],
+                                            [now - test_int(t) for x, t, c in pace_rows
+                                             if host_of(x) == h and test_int(t) is not None], awk_num(MYCHG))
+                PLH[h] = {'pl': round(pl, 2), 'cand': pcand and not over_hold, 'why': pwhy, 'parity_cand': not why,
+                          'spacing_only': pspace and not over_hold}
+                if PLON:             # the rule decides this host: the start gap is not asked; the load hold still is
+                    why = pwhy
+                    if over_hold:
+                        why = (why + '; ' if why else '') + 'load5 %s + %s = %s over hold %s' % (L5[h], cht, eff, LH)
+        WHY[h] = why
         if why:
             PACE += ' %s(%s)' % (h, why)
         else:
             PKEEP = True
+    if PLON:
+        # A host that has the room but started a row inside its spacing will be free in seconds. A host more than
+        # the margin busier does not take the pick meanwhile: the caller polls again (the cause of 6 Dec 09:58Z:
+        # 30 of 38 rows went to the busier host because the lighter one had started a row a moment before).
+        for g in list(WHY):
+            if g in PLH and PLH[g]['spacing_only']:
+                for o in list(WHY):
+                    if o != g and not WHY[o] and o in PLH and PLH[o]['pl'] - PLH[g]['pl'] > PLC['margin']:
+                        WHY[o] = ('%s is in its %ds spacing and lighter (projected %.2f against %.2f here): waiting for it'
+                                  % (g, PLC['mingap'], PLH[g]['pl'], PLH[o]['pl']))
+                        PLH[o]['cand'] = False
+                        PLH[o]['why'] = WHY[o]
+        PACE = ''.join(' %s(%s)' % (h, WHY[h]) for h in HOSTS if WHY.get(h))
+        PKEEP = any(not WHY[h] for h in WHY)
+    if PLC is not None:              # recorded for every answer, a hold included: what the rule saw on each host
+        d.info['place'] = {'mode': PLC['mode'], 'target': PLC['target'], 'hosts': PLH, 'prefer': None}
     if PACE:                                                                              # bash:274-278
         if not PKEEP and fallback:
             d.say('PACE-FALLBACK:%s; SLOTPICK_HOLD_FALLBACK=1 -> picking anyway' % PACE, now)
@@ -866,6 +920,26 @@ def decide_steps(inp):
             d.out = 'HOLD'
         d.rc = 4
         return d
+    if PLC is not None:
+        live = [h for h in HOSTS if h in PLH and any(host_of(x) == h for x in L if x in N)]
+        if PLON and len(live) == 2:
+            a, b = PLH[live[0]]['pl'], PLH[live[1]]['pl']
+            busier = live[0] if a - b > PLC['margin'] else (live[1] if b - a > PLC['margin'] else None)
+            if busier:
+                other = live[1] if busier == live[0] else live[0]
+                for x in L:
+                    if host_of(x) == busier:
+                        N.pop(x, None)
+                d.info['place']['prefer'] = other
+                d.say('PLACE: %s projected %.2f is more than %s over %s (%.2f): its slots are not candidates'
+                      % (busier, PLH[busier]['pl'], awk_fmt(PLC['margin']), other, PLH[other]['pl']), now)
+        elif not PLON:               # observe: what the rule would have preferred, from every host it would admit
+            adm = [h for h in HOSTS if h in PLH and PLH[h]['cand']]
+            if len(adm) == 2:
+                a, b = PLH[adm[0]]['pl'], PLH[adm[1]]['pl']
+                d.info['place']['prefer'] = adm[1] if a - b > PLC['margin'] else (adm[0] if b - a > PLC['margin'] else None)
+            elif len(adm) == 1:
+                d.info['place']['prefer'] = adm[0]
     # bash:285-292 rr/PICK-LOAD-WEIGHT
     if lk.load_weight is not None:
         lwre = lwp = ''
@@ -1003,6 +1077,47 @@ def decide_steps(inp):
     d.info['slot'] = best
     d.info['host'] = 'worker_a' if best in I1 else ('worker_b' if best in I2 else None)
     return d
+
+
+def place_params(text):
+    """rr/SCHED-V3-PLACE -> its settings, or None when the file is absent. Lines "<name> <value>", # comments:
+    mode observe|on (default observe: decide as the bash picker does, record what the rule would do), target (projected
+    load a host may reach with this pick, default 80), mingap (seconds since the host's last start, default 15), margin
+    (points of projected load inside which the slot score decides, default 5), revert-over (5-minute load at which the
+    engine sets this file aside, default 92). Out-of-range or unreadable values keep the default."""
+    if text is None:
+        return None
+    p = {'mode': 'observe', 'target': 80.0, 'mingap': 15, 'margin': 5.0, 'revert': 92.0}
+    lim = {'target': (40.0, 90.0), 'margin': (0.0, 30.0), 'revert': (80.0, 96.0)}
+    for line in text.split('\n'):
+        f = line.split('#', 1)[0].split()
+        if len(f) < 2:
+            continue
+        k = 'revert' if f[0] == 'revert-over' else f[0]
+        if k == 'mode' and f[1] in ('observe', 'on'):
+            p['mode'] = f[1]
+        elif k in lim and is_decimal(f[1]) and lim[k][0] <= float(f[1]) <= lim[k][1]:
+            p[k] = float(f[1])
+        elif k == 'mingap' and is_digits(f[1]) and 5 <= int(f[1]) <= 120:
+            p['mingap'] = int(f[1])
+    return p
+
+
+def place_host(plc, load1, load5, charged, start_ages, my_charge):
+    """One host under the placement rule -> (projected load, candidate?, why not). Projected load = the larger of the
+    1-minute and 5-minute loads + the charges of the rows started there in the charge window. The host can take this
+    pick when no row started there in the last mingap seconds and projected load + this pick's charge is at or under
+    the target. The fourth value: the spacing ALONE keeps it out (it has the room, and will be free within mingap)."""
+    pl = max(load5 if load1 is None else load1, load5) + charged
+    recent = len([a for a in start_ages if a < plc['mingap']])
+    why = ''
+    if recent:
+        why = '%d start(s) in the last %ds' % (recent, plc['mingap'])
+    if pl + my_charge > plc['target']:
+        why = (why + '; ' if why else '') + ('projected %.2f (load1 %s, load5 %s, + %s charged) + this pick %s over target %s'
+                                             % (pl, '?' if load1 is None else awk_fmt(load1), awk_fmt(load5), awk_fmt(charged),
+                                                awk_fmt(my_charge), awk_fmt(plc['target'])))
+    return pl, not why, why, bool(recent) and pl + my_charge <= plc['target']
 
 
 def _sort_n(s):
@@ -1188,6 +1303,7 @@ def read_locked(base, env, led, lock_ok):
     lk.prio = _text(env.get('SLOTPICK_PRIO_FILE') or os.path.join(base, 'PRIO-PRS.txt'))
     lk.load_weight = _readable_text(os.path.join(base, 'PICK-LOAD-WEIGHT'))
     lk.i3cap = _text(os.path.join(base, 'SLOTPICK-I3-DBCAP'))
+    lk.place = _readable_text(os.path.join(base, 'SCHED-V3-PLACE'))
     lk.now = clock()
     return lk
 
@@ -1427,7 +1543,8 @@ def run(argv, env):
         _append_json(path, {'t': int(time.time()), 'hint': env.get('SLOTPICK_TAGHINT', ''), 'kind': env.get('SLOTPICK_KIND', ''),
                             'class': i['class'], 'out': d.out or '', 'rc': d.rc, 'host': i['host'], 'slot': i['slot'],
                             'reason': i['reason'], 'loads': i['loads'], 'charged': i['charged'],
-                            'waiters_ahead': i['waiters_ahead'], 'ms': int((time.monotonic() - t0) * 1000)})
+                            'waiters_ahead': i['waiters_ahead'], 'place': i.get('place'),
+                            'ms': int((time.monotonic() - t0) * 1000)})
     return d, err
 
 
@@ -1512,7 +1629,7 @@ def run_shadow(argv, env):
                                'ms': int((time.monotonic() - t0) * 1000)},
                         'same': (v_out == b_out and v_rc == b_rci),
                         'loads': {'bash': b_loads, 'v3': d.info['loads']},
-                        'class': d.info['class']})
+                        'class': d.info['class'], 'place': d.info.get('place')})
 
 
 def main():
