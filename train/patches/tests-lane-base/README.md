@@ -28,7 +28,7 @@ Files.
 
 | File | What |
 |---|---|
-| `check-tests-lane-base.diff` | the change, cut against main's blob `31cf2ace` (55 lines added, 9 removed at first cut; see the diff) |
+| `check-tests-lane-base.diff` | the change, cut against main's blob `31cf2ace` (61 lines added, 9 removed) |
 | `check-tests-lane.sh.new-on-main-31cf2ace` | main's script with the change |
 | `check-tests-lane.sh.new-on-integration-41a7788c` | the integration branch's script with the same diff applied (it applies cleanly; the two blobs differ only in the RUST_TEST_THREADS lines) |
 | `test-check-tests-lane-base.diff` | new arms for `scripts/test-check-tests-lane.sh`, cut against main's blob `4d873e64` |
