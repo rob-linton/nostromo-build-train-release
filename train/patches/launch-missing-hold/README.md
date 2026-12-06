@@ -29,9 +29,9 @@ ready to ready; lane 9). It also exposed a starvation that existed before: held 
 so the same front 8 (#84946 x2, #84954, #84984, #84987 x3, #85036) were held every round, rounds 153 and 154
 launched nothing, and no later label was ever tried (XO: MAJOR).
 
-`launch-missing.sh` version 3 (made against live sha256 56807edc3614; patched 139dea8d39fd):
+`launch-missing.sh` version 3 (made against live sha256 56807edc3614; patched: see the sha in the last line of this section):
 - only a real launch costs a cap slot (XO's order);
-- a separate limit `LM_MAX_TRIES` (default 3 x the cap = 24) bounds how many labels are tried in a round, so a round
+- a separate limit `LM_MAX_TRIES` (default 2 x the cap = 16, on lane 9's review: the signer's cycle is the chain's clock) bounds how many labels are tried in a round, so a round
   with everything held still ends in a few minutes;
 - the list starts at a different label each round (rotated by the round number times the tries limit), so labels
   behind a held front are reached in a later round. Rotation never drops or repeats a label.
@@ -39,3 +39,4 @@ launched nothing, and no later label was ever tried (XO: MAJOR).
 Tests: `bash test-launch-missing-hold.sh` (13 cases, including the XO's two: 8 held + 1 launchable gives 1 launch;
 9 launchable stops at 8) and lane 9's `test-launch-missing-author.sh` pass on it. Control: the live version 2 fails
 the four new cases. The version 2 files are kept in `v2/`.
+Final patched sha256: 276d857fde51 (tries default 16).

@@ -38,7 +38,7 @@ fresh; log 0 a1 a2 a3 a4 a5 a6 a7 a8 a9; CAP=8 run env STUB_MODE=ok
 ok 'XO case 2: 9 launchable, cap 8 -> stops at 8 launches with the CAP line' '[ "$(nl)" = 8 ] && grep -q "^CAP 8 reached" <<< "$out"'
 # the tries limit keeps a round short when everything is held; the rotating start reaches the labels behind a held front
 fresh; log 0 h01 h02 h03 h04 h05 h06 h07 h08 h09 h10; CAP=2 run env STUB_MODE=held
-ok 'tries limit (3 x cap = 6): 10 held labels, cap 2 -> 6 tries, then the TRIES line' '[ "$(wc -l < $T/trace)" = 6 ] && grep -q "^TRIES 6 reached (0 launched)" <<< "$out"'
+ok 'tries limit (2 x cap = 4): 10 held labels, cap 2 -> 4 tries, then the TRIES line' '[ "$(wc -l < $T/trace)" = 4 ] && grep -q "^TRIES 4 reached (0 launched)" <<< "$out"'
 fresh; log 0 h01 h02 h03 h04 h05 h06 z07 z08; CAP=2 run env STUB_HELD_RE='^h' LM_MAX_TRIES=6
 ok 'round 0, six held in front: the two behind are not reached this round (0 launches)' '[ "$(nl)" = 0 ] && [ "$(wc -l < $T/trace)" = 6 ]'
 fresh; log 1 h01 h02 h03 h04 h05 h06 z07 z08; CAP=2 run env STUB_HELD_RE='^h' LM_MAX_TRIES=6
