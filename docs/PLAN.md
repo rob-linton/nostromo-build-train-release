@@ -526,7 +526,7 @@ steps, so that it describes what is running and not what was planned.
 
 ## 14. The night of 6 to 7 December: what was done, in order (UTC; each line is a CHANGES line, a commit or a ruling)
 
-Kept as it happens; last written 13:36Z. "Live" means it changes or reads the running train; everything else is in the
+Kept as it happens; last written 14:07Z. "Live" means it changes or reads the running train; everything else is in the
 repo only.
 
 | When | What | State |
@@ -539,3 +539,10 @@ repo only.
 | 13:14 to 13:24 | The asking-head rule built on branch `head-rule` (20 tests, 22 planted faults, 10 interface cases); its parity evidence started 13:23 | repo, branch |
 | 13:21 | Extra differential wholly against the live picker file: 400 + 250 scenarios equal | repo |
 | 13:35:00 | Pinned engine swapped to revision-df0b4f376 (XO GO); previous kept as `pick.py.prev`; the bash picker still decides | live |
+| 13:42:10 | Recorder restarted to keep each row's last CPU reading (`row_cpu_last`, for the census's CPU table) | live, reads only |
+| 13:50:01 | `rr/SCHED-V3-PLACE` created in observe mode (XO GO): every answer stays the bash picker's; shadow lines carry where the rule would have sent each start | live, observe |
+| 13:32 to 14:01 | Four shadowed picks differed (of 57; 0 of about 5,600 holds). Cause shown from kept ledger copies: the bash picker cuts its ledger to 600 lines after a pick, before the shadow reads it. Reproduced (`tests/shadow-trim.sh`), recorded as explained by the observer's and the XO's ruling; `docs/SCHEDULER.md` [private quotation omitted] | explained |
+| 14:04 | Differential in the placers' call form (ordered flag pointed at a missing file), engine deciding: 500 of 500 equal | repo |
+| 14:00 | CORRECTION sent to the XO and observer: the five red full-suite merges of 2 to 3 Dec went through recorded XO hand rulings, not through the signer's crate reading (lane 9 found it) | record |
+| 14:06 | `wholecrate-due.py` answered a real head through lane 9's private copy of the signer (not due, with reasons); lane 9's function is through review, 38 fixture arms | repo, private copy |
+| 14:07 | Full evidence restarted on the branch engine (head rule, reading of cut ledger lines, fuller log lines), with the picker's two-line hand-off as a patch for lane 6 after the cut | repo, branch |
