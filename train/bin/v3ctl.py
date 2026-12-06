@@ -420,6 +420,36 @@ def shadowdiff(record=False):
     return 0
 
 
+def shadow_record_inferred(t, evidence, accepted):
+    """Record ONE differing shadow line as explained by inference: no kept ledger copy shows the bash picker's own line for
+    it, and the people named in `accepted` took other evidence. It must be a differing pick in the log; the class says
+    'inferred' wherever it is shown."""
+    path = os.environ.get("SCHED_V3_SHADOW_LOG", os.path.join(T.STATE, "sched-shadow.jsonl"))
+    hit = None
+    for line in open(path, errors="replace"):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if r.get("t") == t and not r.get("same", True):
+            hit = r
+    if not hit:
+        print(f"REFUSE: no differing line with t={t} in the shadow log")
+        return 1
+    if (hit["t"], hit.get("hint")) in explained():
+        print("already recorded")
+        return 0
+    if len(evidence) < 40 or len(accepted) < 10:
+        print("REFUSE: say what the evidence is and who accepted it")
+        return 1
+    with open(EXPLAINED, "a") as fh:
+        fh.write(json.dumps({"t": hit["t"], "hint": hit.get("hint"), "class": "ledger-cut (inferred: no ledger copy)", "bash": (hit.get("bash") or {}).get("out"),
+                             "engine": (hit.get("v3") or {}).get("out"), "evidence": evidence[:600], "accepted": accepted[:200],
+                             "recorded": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "by": "v3ctl shadowdiff --record-inferred"}) + "\n")
+    print(f"recorded {time.strftime('%H:%M:%SZ', time.gmtime(hit['t']))} '{hit.get('hint')}' as explained by inference")
+    return 0
+
+
 def step(c, label, shas):
     """Every run of one step (e.g. T:test-build-train) in the store: its own exit code (not the wrapper's), the row's
     seconds when the row has only that step, and, for each given merge commit, whether the row's commit contains it
@@ -574,6 +604,9 @@ def main():
     if cmd == "step":
         return step(T.db(readonly=True), sys.argv[2], sys.argv[3:])
     if cmd == "shadowdiff":
+        if "--record-inferred" in sys.argv:      # a difference with no kept ledger copy, accepted on other evidence: <t> '<evidence>' '<who accepted, when>'
+            i = sys.argv.index("--record-inferred")
+            return shadow_record_inferred(int(sys.argv[i + 1]), sys.argv[i + 2], sys.argv[i + 3])
         return shadowdiff(record="--record" in sys.argv)
     if cmd == "slots":
         return slots(T.db(readonly=True), sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 6.0)
