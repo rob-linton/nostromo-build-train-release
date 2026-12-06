@@ -268,6 +268,27 @@ One line of `rr/slotpick.sh` (380): keep every ledger line whose epoch is newer 
   engine file, with the whole evidence, on the picker file as installed.
 - Alone first or folded into the one install: the XO's call (asked by lane 6 and by this session).
 
+### The ledger fix installed and measured (21:39:26Z on 6 Dec UTC, 08:39 AEDT 7 Dec)
+
+`rr/slotpick.sh` revision-171324feb to 000000000000 by lane 6 at the XO's minute, alone. The half-hour either side
+(`train/bin/measure/pace_reasons.py` over the 20-second ledger copies; lane 6's tests-lane placer started at 22:10:02Z,
+outside both windows):
+
+| | before, 21:09 to 21:39Z | after, 21:40 to 22:10Z |
+|---|---|---|
+| starts | 51 | 43 |
+| HOLD: PACE, start gap only | 583 | 678 |
+| HOLD: PACE with a charge clause | 100 | 192 |
+| host refused for charges over the hold | 117 | 191 |
+| TL-CAP refusals, load-hold lines | 0 | 0 |
+| host 5-minute load, mean / max | 38.3 / 53.2 | 45.0 / 62.8 |
+| shadow: calls compared / picks / different | 1,455 / 32 / 0 | 1,618 / 21 / 0 |
+
+Lane 6's own count on the exact seconds agrees in direction (starts 53 then 42; gap holds 252 then 307; charge holds 65
+then 94). Shown: a start is now charged for its whole 300 seconds, so charge refusals rose by about two thirds. Inferred,
+not shown: that this is why starts were lower (one half-hour each side, load higher after, and the ten-minute counts
+overlap: 14, 22, 17 before; 16, 11, 15 after). The ledger-cut difference in the shadow cannot occur on this picker.
+
 ## The one install (built 7 Dec on lane 6's 000000000000; NOT installed)
 
 Lane 6's ledger fix went live alone at 21:39:26Z on 6 Dec UTC (08:39 AEDT 7 Dec): `rr/slotpick.sh` revision-171324feb to
