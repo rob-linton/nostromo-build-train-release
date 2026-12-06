@@ -1,0 +1,11 @@
+[Unit]
+Description=Build train v3: switch the v3 scheduling engine off if it stops starting rows (acts only while rr/SCHED-V3-ON exists)
+After=train-evlog.service
+
+[Service]
+ExecStart=/usr/bin/python3 /home/reviewer/src/build-train/train/bin/sched_guard.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

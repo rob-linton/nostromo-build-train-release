@@ -1,0 +1,136 @@
+"""schedstate: which engine is deciding row starts, and whether it has stopped starting rows.
+
+The picker (rr/slotpick.sh) hands its decision to the v3 engine (train/sched/pick.py) while rr/SCHED-V3-ON exists. Absent =
+the bash picker. The hand-over lines set the flag aside themselves on any engine fault (SCHED-V3-ON.tripped-<UTC>). This
+module reads that state for the watchdog (alerts) and for sched_guard.py (which sets the flag aside when the engine is
+healthy by its exit codes but has stopped starting rows). Read-only except trip().
+"""
+import json
+import os
+import re
+import time
+
+FLAG = "SCHED-V3-ON"
+SHADOW = "SCHED-V3-SHADOW"
+PICK = re.compile(r"^([0-9a-z]{1,2}) (\d{10})$")
+
+
+def _mtime(p):
+    try:
+        return os.path.getmtime(p)
+    except OSError:
+        return None
+
+
+def last_pick(ledger):
+    """Epoch of the newest pick line in the picker's ledger, or None."""
+    try:
+        with open(ledger, "rb") as fh:
+            fh.seek(0, 2)
+            size = fh.tell()
+            fh.seek(max(0, size - 262144))
+            lines = fh.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    best = None
+    for line in lines:
+        m = PICK.match(line)
+        if m:
+            t = int(m.group(2))
+            best = t if best is None or t > best else best
+    return best
+
+
+def shadow_stats(path, since):
+    """Decisions compared in shadow since `since`: (compared, different, sample of differences)."""
+    n = d = 0
+    sample = []
+    try:
+        with open(path, errors="replace") as fh:
+            for line in fh:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if (r.get("t") or 0) < since:
+                    continue
+                n += 1
+                if not r.get("same", True):
+                    d += 1
+                    if len(sample) < 5:
+                        sample.append(r)
+    except OSError:
+        pass
+    return n, d, sample
+
+
+def facts(rr, now, ledger=None, shadow_log=None):
+    ledger = ledger or os.path.join(rr, "slotpick-recent.txt")
+    shadow_log = shadow_log or os.path.expanduser("~/train-v3/sched-shadow.jsonl")
+    on = _mtime(os.path.join(rr, FLAG))
+    sh = _mtime(os.path.join(rr, SHADOW))
+    tripped = []
+    try:
+        for n in os.listdir(rr):
+            if n.startswith(FLAG + ".tripped-"):
+                tripped.append((_mtime(os.path.join(rr, n)) or 0, n))
+    except OSError:
+        pass
+    tripped.sort()
+    fb = ""
+    try:
+        with open(os.path.join(rr, "sched-v3-fallback.log"), errors="replace") as fh:
+            fb = ([l.strip() for l in fh if l.strip()] or [""])[-1]
+    except OSError:
+        pass
+    n, d, sample = shadow_stats(shadow_log, now - 3600) if (sh or on) else (0, 0, [])
+    try:
+        hold = float(open(os.path.join(rr, "LOAD-HOLD")).read().split()[0])
+    except (OSError, ValueError, IndexError):
+        hold = 90.0
+    return {"mode": "v3" if on else ("shadow" if sh else "bash"), "on_since": on, "shadow_since": sh,
+            "tripped": tripped[-1] if tripped else None, "fallback_last": fb, "last_pick": last_pick(ledger),
+            "shadow_n": n, "shadow_diff": d, "shadow_sample": sample, "load_hold": hold}
+
+
+def stalled(s, hosts, launchers_waiting, now, stall_s=600, room=20.0, min_waiting=5, fresh_s=180):
+    """Why the v3 engine counts as stalled, or None. Stalled = it is the one deciding, it has been for stall_s, no row has
+    started for stall_s, at least min_waiting launches are waiting, and a build host that was read in the last fresh_s has
+    clear room (5-minute load at least `room` under the load hold): a state in which the bash picker starts rows.
+    Any missing or stale fact means NOT stalled: the guard acts only on what it can see."""
+    if s.get("mode") != "v3" or not s.get("on_since"):
+        return None
+    if now - s["on_since"] < stall_s:
+        return None
+    since = max(s["on_since"], s.get("last_pick") or 0)
+    if now - since < stall_s:
+        return None
+    if launchers_waiting is None or launchers_waiting < min_waiting:
+        return None
+    free = [h for h in hosts if h.get("reachable") and h.get("load5") is not None and h.get("updated_at") is not None
+            and now - h["updated_at"] <= fresh_s and h["load5"] <= s["load_hold"] - room]
+    if not free:
+        return None
+    h = min(free, key=lambda x: x["load5"])
+    return (f"no row has started for {int((now - since) // 60)} min with the v3 engine deciding, {launchers_waiting} launches "
+            f"waiting and {h['host']} at load {h['load5']:.0f} (hold {s['load_hold']:.0f})")
+
+
+def trip(rr, why, now=None):
+    """Set the flag aside in one rename and log why. Returns the new name, or None if the flag was already gone."""
+    now = time.time() if now is None else now
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
+    new = f"{FLAG}.tripped-{stamp}-guard"
+    try:
+        os.rename(os.path.join(rr, FLAG), os.path.join(rr, new))
+    except OSError:
+        return None
+    line = f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now))} GUARD-TRIP {why}"
+    for name, text in (("sched-v3-fallback.log", line),
+                       ("CHANGES.md", f"{line[:20]} v3 sched-guard (automatic): rr/{FLAG} set aside as {new}: {why}; the bash picker decides again; to switch the engine back on after reading why: mv rr/{new} rr/{FLAG}")):
+        try:
+            with open(os.path.join(rr, name), "a") as fh:
+                fh.write(text + "\n")
+        except OSError:
+            pass
+    return new

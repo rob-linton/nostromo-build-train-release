@@ -30,6 +30,7 @@ import traceback
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 import trainlib as T   # noqa: E402
 import envdeny as E    # noqa: E402
+import schedstate as SS  # noqa: E402
 
 
 def _env(name, default):
@@ -47,6 +48,9 @@ SILENT_MERGE_S = _env("SILENT_MERGE_S", 1200)
 HOLD_WARN_S = _env("HOLD_WARN_S", 3600)
 QUEUE_STUCK_S = _env("QUEUE_STUCK_S", 7200)
 ROWS_WAIT_N = _env("ROWS_WAIT_N", 5)
+SCHED_STALL_WARN_S = _env("SCHED_STALL_WARN_S", 300)   # the v3 engine deciding and no row started: page here,
+SCHED_STALL_TRIP_S = _env("SCHED_STALL_TRIP_S", 600)   # the guard sets the engine aside here (sched_guard.py)
+SCHED_TRIPPED_SHOW_S = _env("SCHED_TRIPPED_SHOW_S", 86400)
 ROWS_WAIT_S = _env("ROWS_WAIT_S", 900)
 LOAD_FREE = _env("LOAD_FREE", 60)
 HOST_EMPTY_S = _env("HOST_EMPTY_S", 1800)
@@ -302,7 +306,7 @@ def scan_procs():
 
 def unit_states():
     """One read-only `systemctl --user show` for every unit a loop may run under. -> {unit: {...}}"""
-    names = [u for l in LOOPS for u in l[4]] + [h[0] for h in HEARTBEATS] + ["train-watchdog", "train-drift.timer"]
+    names = [u for l in LOOPS for u in l[4]] + [h[0] for h in HEARTBEATS] + ["train-watchdog", "train-drift.timer", "train-sched-guard"]
     args = [n if "." in n else n + ".service" for n in names]
     rc, out, _ = T.run(["systemctl", "--user", "show", "--no-pager", "-p",
                         "Id,LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,MainPID"] + args, timeout=30)
@@ -612,6 +616,15 @@ def gather(c, now=None, inject=None):
     f["loops"] = match_loops(procs, units, agent, f["kv"], now)
     f["arms"] = arm_facts(inject["arm_units"] if "arm_units" in inject else arm_units(), ARM_WORKER)
     f["rowenv_policy"] = E.load_policy(ROWENV_POLICY)
+    # which engine decides row starts (bash picker, v3 engine, or v3 in shadow), and whether the stall guard is up
+    try:
+        f["sched"] = inject["sched"] if "sched" in inject else SS.facts(T.RR, now)
+    except Exception as e:   # noqa: BLE001
+        f["sched"] = {"mode": "bash", "tripped": None, "shadow_n": 0, "shadow_diff": 0, "load_hold": 90.0}
+        f["errors"].append(f"scheduler state unreadable: {e}")
+    f["sched_guard_up"] = inject["sched_guard_up"] if "sched_guard_up" in inject else ((units["train-sched-guard"].get("active") == "active") if isinstance(units, dict) and "train-sched-guard" in units else None)
+    lw = f["kv"].get("admission.launchers_waiting")
+    f["launchers_waiting"] = int(lw) if isinstance(lw, (int, float)) or (isinstance(lw, str) and lw.isdigit()) else None
     try:
         prev_gh = json.loads(T.kv_get(c, "watchdog.gh", "null"))
         prev_since = json.loads(T.kv_get(c, "watchdog.since", "{}"))
@@ -965,6 +978,34 @@ def rule_row_env(f):
     return out
 
 
+def rule_sched(f):
+    """The v3 scheduling engine: stalled, switched itself off, running without its guard, or differing in shadow."""
+    s, now, out = f.get("sched") or {}, f["now"], []
+    if s.get("mode") == "v3":
+        why = SS.stalled(s, f["hosts"], f.get("launchers_waiting"), now, stall_s=SCHED_STALL_WARN_S)
+        if why:
+            out.append(Alert("SCHED-V3-STALL", "page",
+                             f"The new scheduler has stopped starting rows: {why}. The guard sets it aside by itself after "
+                             f"{dur(SCHED_STALL_TRIP_S)} of this; to do it now: mv {T.RR}/SCHED-V3-ON {T.RR}/SCHED-V3-ON.tripped-by-hand "
+                             f"(the old picker then decides again, nothing else changes).", {"why": why}))
+        if f.get("sched_guard_up") is False:
+            out.append(Alert("SCHED-GUARD-DOWN", "page",
+                             "The new scheduler is deciding row starts but its stall guard (unit train-sched-guard) is not running: "
+                             "start it (systemctl --user start train-sched-guard) or set the scheduler aside.", {}))
+    t = s.get("tripped")
+    if s.get("mode") != "v3" and t and now - t[0] <= SCHED_TRIPPED_SHOW_S:
+        out.append(Alert("SCHED-V3-TRIPPED", "warn",
+                         f"The new scheduler switched itself off at {clock(t[0])} and the old picker is deciding row starts; nothing is "
+                         f"stopped. Last reason: {one_line(s.get('fallback_last') or 'not recorded', 200)}. To switch it on again after "
+                         f"reading why: mv {T.RR}/{t[1]} {T.RR}/SCHED-V3-ON.", {"file": t[1]}))
+    if s.get("shadow_diff"):
+        out.append(Alert("SCHED-V3-SHADOW-DIFF", "info",
+                         f"Shadow run: the new scheduler would have answered differently from the live picker in {s['shadow_diff']} of "
+                         f"{s['shadow_n']} sampled calls in the last hour (python3 train/bin/v3ctl.py shadow 1 lists them).",
+                         {"n": s.get("shadow_n"), "diff": s.get("shadow_diff")}))
+    return out
+
+
 # (rule, alert-id prefix, reads the state store's host/row tables)
 RULES = (
     (rule_loop_down, "LOOP-DOWN ", False),
@@ -984,6 +1025,7 @@ RULES = (
     (rule_arm_stall, "ARM-STALL", False),
     (rule_row_env, "ROW-ENV ", True),
     (rule_hung_row, "HUNG-ROW ", True),
+    (rule_sched, "SCHED-", True),
 )
 
 
@@ -1124,6 +1166,13 @@ def render_status(f, open_now, recent, note=None):
                  f"host and row figures below are that old, and the checks that use them are paused.**")
     for e in f["errors"]:
         L.append(f"**Could not read: {e}**")
+    sc = f.get("sched") or {}
+    if sc.get("mode") == "v3":
+        L.append(f"Row starts are decided by the NEW scheduler (v3 engine) since {clock(sc['on_since'])}; last row started "
+                 f"{dur(now - sc['last_pick']) + ' ago' if sc.get('last_pick') else 'never seen'}. Switch back: remove {T.RR}/SCHED-V3-ON.")
+    elif sc.get("mode") == "shadow":
+        L.append(f"Row starts are decided by the old picker; the new scheduler runs in shadow ({sc.get('shadow_n', 0)} calls compared "
+                 f"in the last hour, {sc.get('shadow_diff', 0)} different).")
     by = collections.Counter(a["severity"] for a in open_now.values())
     L += ["", f"## Open alerts: {by['page']} page (needs a person now), {by['warn']} warn, {by['info']} info"]
     ordered = sorted(open_now.items(), key=lambda kv: (SEV_ORDER.get(kv[1]["severity"], 9), kv[1]["since"]))

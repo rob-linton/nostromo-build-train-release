@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Tests for schedstate (who decides, stalled or not) and the guard's trip. No live file is touched."""
+import os, sys, tempfile, time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+import schedstate as S
+
+ok_n = bad_n = 0
+
+
+def ok(name, cond):
+    global ok_n, bad_n
+    if cond:
+        ok_n += 1; print("PASS", name)
+    else:
+        bad_n += 1; print("FAIL", name)
+
+
+def mk(now, flag_age=None, shadow=False, picks=(), hold="90"):
+    d = tempfile.mkdtemp()
+    if flag_age is not None:
+        p = os.path.join(d, S.FLAG); open(p, "w").close(); os.utime(p, (now - flag_age, now - flag_age))
+    if shadow:
+        open(os.path.join(d, S.SHADOW), "w").close()
+    with open(os.path.join(d, "slotpick-recent.txt"), "w") as fh:
+        fh.write("# 1796530000 HOLD: PACE: x\n")
+        for age in picks:
+            fh.write(f"b {int(now - age)}\n")
+    if hold is not None:
+        open(os.path.join(d, "LOAD-HOLD"), "w").write(hold + "\n")
+    return d
+
+
+now = 1796540000
+H = lambda l1, l2, age=30, reach=1: [dict(host="worker_a", load5=l1, updated_at=now - age, reachable=reach),
+                                      dict(host="worker_b", load5=l2, updated_at=now - age, reachable=reach)]
+f = lambda d: S.facts(d, now, shadow_log=os.path.join(d, "shadow.jsonl"))
+
+d = mk(now); ok("no flag: bash decides", f(d)["mode"] == "bash")
+d = mk(now, shadow=True); ok("shadow file only: shadow", f(d)["mode"] == "shadow")
+d = mk(now, flag_age=5, shadow=True); ok("flag present wins over shadow: v3", f(d)["mode"] == "v3")
+d = mk(now, flag_age=3600, picks=(900, 700)); s = f(d)
+ok("last pick read from the ledger", s["last_pick"] == now - 700)
+ok("STALLED: v3 for an hour, last start 700 s ago, 40 waiting, a host at 50 under hold 90", bool(S.stalled(s, H(50, 85), 40, now)))
+ok("the reason names the host with room", "worker_a" in S.stalled(s, H(50, 85), 40, now))
+ok("not stalled: bash is deciding (same facts, no flag)", S.stalled(f(mk(now, picks=(900, 700))), H(50, 85), 40, now) is None)
+ok("not stalled: a row started 5 min ago", S.stalled(f(mk(now, flag_age=3600, picks=(300,))), H(50, 85), 40, now) is None)
+ok("not stalled: the engine has been on for only 5 min", S.stalled(f(mk(now, flag_age=300, picks=(3000,))), H(50, 85), 40, now) is None)
+ok("not stalled: both hosts within 20 of the hold (a real load hold)", S.stalled(s, H(75, 85), 40, now) is None)
+ok("not stalled: nothing much waiting (3 launches)", S.stalled(s, H(50, 85), 3, now) is None)
+ok("not stalled: waiting count unknown", S.stalled(s, H(50, 85), None, now) is None)
+ok("not stalled: host readings are 10 min old", S.stalled(s, H(50, 85, age=600), 40, now) is None)
+ok("not stalled: the host with room is unreachable", S.stalled(s, [dict(host="worker_a", load5=50, updated_at=now - 30, reachable=0), dict(host="worker_b", load5=85, updated_at=now - 30, reachable=1)], 40, now) is None)
+ok("no pick ever in the ledger: the clock starts at switch-on", bool(S.stalled(f(mk(now, flag_age=3600)), H(50, 85), 40, now)))
+d = mk(now, flag_age=3600, hold=None); ok("LOAD-HOLD unreadable: 90 assumed", f(d)["load_hold"] == 90.0)
+d = mk(now, flag_age=3600, hold="70"); ok("hold 70: a host at 55 is not clear room (within 20)", S.stalled(f(d), H(55, 85), 40, now) is None)
+
+d = mk(now, flag_age=3600, picks=(700,)); new = S.trip(d, "test reason", now)
+ok("trip: the flag is gone and a tripped copy exists", not os.path.exists(os.path.join(d, S.FLAG)) and new and os.path.exists(os.path.join(d, new)))
+ok("trip: reason logged in the fallback log and CHANGES.md", "test reason" in open(os.path.join(d, "sched-v3-fallback.log")).read() and "test reason" in open(os.path.join(d, "CHANGES.md")).read())
+ok("trip: CHANGES line carries the exact undo", f"mv rr/{new} rr/{S.FLAG}" in open(os.path.join(d, "CHANGES.md")).read())
+ok("trip twice: second is a no-op", S.trip(d, "again", now) is None)
+s2 = f(d); ok("after a trip: bash decides, the tripped file is reported", s2["mode"] == "bash" and s2["tripped"] and s2["tripped"][1] == new)
+ok("after a trip: the last fallback line is reported", "GUARD-TRIP test reason" in s2["fallback_last"])
+
+d = mk(now, shadow=True)
+with open(os.path.join(d, "shadow.jsonl"), "w") as fh:
+    fh.write('{"t": %d, "same": true}\n{"t": %d, "same": false, "hint": "l3t1 #1"}\nnot json\n{"t": %d, "same": false}\n' % (now - 10, now - 20, now - 7200))
+s3 = f(d); ok("shadow stats: 2 compared in the last hour, 1 different, old and broken lines ignored", (s3["shadow_n"], s3["shadow_diff"]) == (2, 1))
+
+# the guard's round: two consecutive sightings before it acts; dry never acts
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
+import sched_guard as G, trainlib as T, sqlite3
+d = mk(now, flag_age=3600, picks=(700,)); T.RR = d; G.T.RR = d
+st = tempfile.mkdtemp(); c = T.db(os.path.join(st, "s.db")); G.OFF = os.path.join(st, "OFF")
+c.executemany("INSERT INTO hosts (host, load5, updated_at, reachable) VALUES (?,?,?,?)", [("worker_a", 50, now - 30, 1), ("worker_b", 85, now - 30, 1)])
+T.kv_set(c, "admission.launchers_waiting", 40); T.kv_set(c, "admission.last_t", now - 30); c.commit()
+state = {}
+r1 = G.round_(c, state, now=now); ok("guard round 1: seen once, no action", r1 and r1[0] == "seen-once" and os.path.exists(os.path.join(d, S.FLAG)))
+r2 = G.round_(c, state, dry=True, now=now + 60); ok("guard round 2 in dry mode: would act, flag kept", r2 and r2[0] == "dry" and os.path.exists(os.path.join(d, S.FLAG)))
+open(G.OFF, "w").close(); state = {"seen": 1}
+r = G.round_(c, state, now=now + 60); ok("guard with the OFF file: reports, never acts", r and r[0] == "would-trip" and os.path.exists(os.path.join(d, S.FLAG)))
+os.remove(G.OFF); state = {"seen": 1}
+r = G.round_(c, state, now=now + 60); ok("guard round 2: flag set aside", r and r[0] == "tripped" and not os.path.exists(os.path.join(d, S.FLAG)))
+ok("guard: event recorded", c.execute("select count(*) from events where kind='sched.guard.tripped'").fetchone()[0] == 1)
+ok("guard after the trip: nothing to do", G.round_(c, {}, now=now + 120) is None)
+d = mk(now, flag_age=3600, picks=(700,)); T.RR = d; G.T.RR = d; state = {}
+G.round_(c, state, now=now); T.kv_set(c, "admission.launchers_waiting", 2); c.commit()
+r = G.round_(c, state, now=now + 60); ok("guard: a healthy reading between two sightings resets the count", r is None and state["seen"] == 0 and os.path.exists(os.path.join(d, S.FLAG)))
+# the watchdog's rule over the same facts
+import watchdog as W
+base = dict(now=now, hosts=H(50, 85), launchers_waiting=40, sched_guard_up=True)
+v3 = dict(mode="v3", on_since=now - 3600, last_pick=now - 400, load_hold=90.0, tripped=None, shadow_n=0, shadow_diff=0)
+ids = lambda f: sorted(a.id for a in W.rule_sched(f))
+ok("watchdog: v3 deciding, no start for 400 s, room on a host -> SCHED-V3-STALL (page)", ids(dict(base, sched=v3)) == ["SCHED-V3-STALL"] and W.rule_sched(dict(base, sched=v3))[0].severity == "page")
+ok("watchdog: the stall message carries the by-hand command", "mv " in W.rule_sched(dict(base, sched=v3))[0].message)
+ok("watchdog: v3 deciding and a start 2 min ago -> nothing", ids(dict(base, sched=dict(v3, last_pick=now - 120))) == [])
+ok("watchdog: v3 deciding without its guard -> SCHED-GUARD-DOWN", ids(dict(base, sched_guard_up=False, sched=dict(v3, last_pick=now - 120))) == ["SCHED-GUARD-DOWN"])
+ok("watchdog: guard state unknown -> no guard alert", ids(dict(base, sched_guard_up=None, sched=dict(v3, last_pick=now - 120))) == [])
+ok("watchdog: bash deciding, guard down -> nothing (the guard matters only with the engine on)", ids(dict(base, sched_guard_up=False, sched=dict(v3, mode="bash"))) == [])
+tr = dict(v3, mode="bash", tripped=(now - 600, "SCHED-V3-ON.tripped-x"), fallback_last="GUARD-TRIP why")
+ok("watchdog: tripped 10 min ago -> SCHED-V3-TRIPPED (warn) with the reason and the way back", ids(dict(base, sched=tr)) == ["SCHED-V3-TRIPPED"] and "GUARD-TRIP why" in W.rule_sched(dict(base, sched=tr))[0].message and "mv " in W.rule_sched(dict(base, sched=tr))[0].message)
+ok("watchdog: tripped two days ago -> quiet", ids(dict(base, sched=dict(tr, tripped=(now - 2 * 86400, "x")))) == [])
+ok("watchdog: switched on again after a trip -> the old trip is quiet", ids(dict(base, sched=dict(v3, last_pick=now - 60, tripped=(now - 600, "x")))) == [])
+ok("watchdog: shadow differences -> info", ids(dict(base, sched=dict(v3, mode="shadow", shadow_n=40, shadow_diff=3))) == ["SCHED-V3-SHADOW-DIFF"])
+ok("watchdog: no sched facts at all -> nothing", ids(dict(base, sched=None)) == [])
+print(f"{ok_n} passed, {bad_n} failed"); sys.exit(1 if bad_n else 0)
