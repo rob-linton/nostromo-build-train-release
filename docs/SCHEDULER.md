@@ -1,0 +1,69 @@
+# The v3 scheduling engine (plan section 11, WP10)
+
+Ordered by the operator on 6 Dec 2026 ([private quotation omitted]), for 06:00 AEDT Mon 7 Dec. This page is the design,
+the conditions for switching it on, and how it is switched off.
+
+## What it is
+
+The picker answers one question for every launch script: may this row start now, and on which slot of which build host.
+Today that is `rr/slotpick.sh`, 332 lines of bash edited in place by several lanes. v3 moves the decision into
+`train/sched/pick.py` (Python, standard library only, in this repo):
+
+- **inputs**: the caller's arguments and environment, the control files in `rr/`, each host's slot state and load, the
+  ledger and the waiter list, all read under the same lock the bash picker uses;
+- **a pure decision function**: state in, decision out, unit-tested;
+- **effects**: the same ledger lines, waiter file, output, messages and exit codes as the bash picker, so no caller and no
+  reader of those files changes; plus one JSON line per decision in `~/train-v3/sched-decisions.jsonl`.
+
+Not replaced: the signer, the merge step, the union check, the launch scripts (they stay the callers), the row format, the
+stop and cancel tools. Batching is the union chain's and stays off by the XO's ruling.
+
+## What carries over unchanged (the bar)
+
+The engine changes who computes the answer, not the answer. The load hold (`rr/LOAD-HOLD`), the per-kind charges
+(`rr/PICK-CHARGE-BY-KIND`), the start gap (`rr/PICK-GAP`), the load weight (`rr/PICK-LOAD-WEIGHT`), the limit on full
+test-suite rows (`rr/TL-CAP`), the ordered waiter classes (union first, then release, members, one-thing, ready, the
+rest) and their ageing are read from the same files with the same meaning, including their self-revert rules. The switch
+is made with all of those exactly as they stand that minute.
+
+## Proof before switch-on
+
+1. **Lane 6's five picker suites** pass on the engine with no test changed: `test-slotpick.sh`, `-ordered`, `-ordered2`,
+   `-avoidd`, `-union0` (the union-first version is the reference).
+2. **Differential test**: several hundred randomised scenarios run through the bash picker and the engine on identical
+   inputs with the same clock; output, exit code, new ledger lines and waiter file compared. No unexplained difference.
+3. **Shadow on the live train** (`rr/SCHED-V3-SHADOW`): for one call in five the bash picker, after it has answered,
+   also asks the engine in decide-only mode (no writes) and the pair is logged to `~/train-v3/sched-shadow.jsonl`.
+   Condition to switch on: at least **two hours and 300 compared calls**, covering picks and holds, unions, full-suite
+   rows and at least one start on each host, with **every difference explained**. A difference is explained only if it is
+   a timing artefact (the engine read the hosts a moment later than the bash picker: a load figure on the other side of a
+   threshold, or a slot taken in between), shown by the two readings in the log line. Any difference in rule (class,
+   charge, cap, slot choice on equal readings) blocks the switch until fixed. `v3ctl.py shadow` prints the summary; it
+   goes to the XO before the switch.
+4. **The XO's slot**: not before the change-revision-41dbb0f68 sync has signed and merged; a quiet minute; the XO told the second.
+
+## Switching on, and off
+
+- On: `touch rr/SCHED-V3-ON` (with the hand-over lines installed by lane 6). The next call is answered by the engine.
+- Off, by hand: remove `rr/SCHED-V3-ON`. The next call is answered by the bash picker. Nothing is restarted.
+- Off, by itself, on an engine fault: the hand-over lines run the engine with a time limit; on any exit code the bash
+  picker could not itself return (a crash, a timeout, a missing file) they set the flag aside
+  (`SCHED-V3-ON.tripped-<UTC>`), log one line, and answer that same call with the bash picker.
+- Off, by itself, on a stall: `train-sched-guard` (running now; it does nothing while the flag is absent) sets the flag
+  aside when the engine has been deciding for 10 minutes, no row has started for 10 minutes, at least 5 launches are
+  waiting and a host read in the last 3 minutes has at least 20 points of room under the load hold, seen on two rounds
+  a minute apart. Off switch for the guard: `touch ~/train-v3/SCHED-GUARD-OFF`.
+- Who knows at 03:00: the status page (`~/train-v3/STATUS.md`) says in its first lines which engine decides. The
+  watchdog pages `SCHED-V3-STALL` after 5 minutes without a start (with the one command to set it aside by hand),
+  pages `SCHED-GUARD-DOWN` if the engine is on without its guard, and shows `SCHED-V3-TRIPPED` for a day after any
+  automatic switch-off, with the reason and the command to switch on again. After a trip nothing is broken: the train is
+  on the bash picker, as it is today.
+
+## After parity (each a config line, off until trialled, one at a time with its own window)
+
+- **Host-state cache**: one host reading shared by every caller for a few seconds, instead of a new ssh connection per
+  poll (about 330 logins a minute across the two hosts on 6 Dec, which the hosts' ssh servers were dropping).
+- **Head re-check at dispatch**: refuse a launch whose change has a newer head (from the event store), so a row is never
+  started on a replaced commit.
+- **Charge by the launcher's stated kind** for every row family, retiring the name list in the charge table.
+- **Host list from config**, so one-server running is a config change.
