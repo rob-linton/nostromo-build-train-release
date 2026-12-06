@@ -1,0 +1,20 @@
+#!/bin/bash
+# autosign-timer.sh [rounds]: XO 03:25 (Captain). Every 10 min, run autosign-l9.py --sign --queue over every READY head
+# (open, non-draft PRs whose base is main or integration/ExampleOrg-agents). The bar is the signer's, unchanged; no hand-signs.
+# Each verdict and every refusal reason goes to autosign-timer.log. A queued integration head starts the merge runner
+# (amrun.sh, one at a time by its lock); main heads go to rr/automerge-queue.txt, which L6's automerge loop serves.
+set -u; D=/var/tmp/lane-nine; LOG=$D/autosign-timer.log; N=${1:-1000000}
+exec 7>/tmp/l9-autosign-timer.lock; flock -n 7 || { echo "autosign-timer already running"; exit 0; }
+for ((i = 0; i < N; i++)); do
+  t0=$(date +%s)
+  prs=$(for b in integration/ExampleOrg-agents main; do gh pr list -R ExampleOrg/sample_project --state open --base "$b" --limit 200 --json number,isDraft -q '.[]|select(.isDraft|not)|.number'; done | sort -u | tr '\n' ' ')
+  { echo "== $(date -u +%FT%TZ) round $i ready: $prs"
+    [ -n "$prs" ] && timeout 1500 python3 $D/autosign-l9.py --sign --queue $prs 2>&1
+    echo "== round $i done in $(( $(date +%s) - t0 )) s"; } >> $LOG
+  bash $D/prune-int-queue.sh >> $LOG 2>&1
+  bash $D/launch-missing.sh 8 >> $LOG 2>&1   # XO: launch the required gated rows nobody started (capped)   # a head graded minutes ago may have merged meanwhile
+  if [ -e $D/AMRUN-STOPPED ]; then echo "$(date -u +%TZ) runner STOPPED ($(head -c 200 $D/AMRUN-STOPPED)); NOT restarting until a human removes $D/AMRUN-STOPPED" >> $LOG
+  elif grep -qE '^[0-9]' /var/tmp/example-lane/rr/automerge-queue-int.txt && ! pgrep -f 'bash /var/tmp/lane-nine/amrun.sh' >/dev/null; then
+    setsid nohup bash $D/amrun.sh >/dev/null 2>&1 < /dev/null 7>&- & echo "$(date -u +%TZ) started amrun.sh" >> $LOG; fi
+  [ $((i + 1)) -lt "$N" ] && sleep $(( 600 - ($(date +%s) - t0) > 60 ? 600 - ($(date +%s) - t0) : 60 ))
+done

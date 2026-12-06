@@ -1,0 +1,22 @@
+#!/bin/bash
+. /var/tmp/example-lane/rr/slotdefault.sh  # L9 2 Dec (XO): unset L6_SLOT -> slotpick.sh, never a fixed letter; no pick = no launch
+# L6 1 Dec generic frontend Flutter rows (pinned 3.44.2). args: <mode analyze|lint|full|sui|core|file(L6_FETEST)> <head40>. Tag ${L6_FETAG}-<mode>-<sha8>-<slot>. full = pub get + analyze + whole frontend suite (grade NEW-only vs a main run).
+(
+set -u; cd /var/tmp/example-lane/rr
+M=${1:?mode}; H=${2:?sha}; [ ${#H} = 40 ] || { echo NEED-FULL-SHA; exit 2; }
+( . ./slot${L6_SLOT}-q.sh; eval "$(declare -f q | sed 's/head -n 40/head -n 600/; s/tail -n 8/tail -n 300/')"; L6_NEED=10; L6_CAP=200
+FL='export PATH=$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }'
+TG=${L6_FETAG:?L6_FETAG}
+st(){ local t=$1; shift; echo "T:$t|bash -o pipefail -c '$FL; mkdir -p \$HOME/review_lane/raw/$TG; R=\$HOME/review_lane/raw/$TG/${H:0:8}-$t.out; cd .. && ( $* ) > \$R 2>&1; r=\$?; echo $t-RC=\$r; grep -E \"\\[E\\]|error •|warning •|No issues|issues found|Some tests failed|All tests passed|doubled-label scan|ceiling|^[0-9:]+ \\+[0-9]+.*-[0-9]+: .*\\[E\\]\" \$R | head -n 80; tail -n 3 \$R; exit \$r'"; }
+case $M in
+analyze) A=("$(st pubget "cd frontend && flutter pub get --enforce-lockfile")" "$(st analyze "cd frontend && flutter analyze --no-fatal-infos")") ;;
+core) A=("$(st corepubget "cd packages/sampleci_core && flutter pub get")" "$(st coreanalyze "cd packages/sampleci_core && flutter analyze --no-fatal-infos")" "$(st coretest "cd packages/sampleci_core && flutter test --reporter expanded")") ;;
+file) F=${L6_FETEST:?L6_FETEST}; A=("$(st pubget "cd frontend && flutter pub get --enforce-lockfile")" "$(st file "cd frontend && flutter test --reporter expanded $F")") ;;
+sui) A=("$(st suipubget "cd packages/ExampleOrg_ui && flutter pub get")" "$(st suianalyze "cd packages/ExampleOrg_ui && flutter analyze --no-fatal-infos")" "$(st suitest "cd packages/ExampleOrg_ui && flutter test --reporter expanded")") ;;
+lint) A=("$(st pubget "cd frontend && flutter pub get --enforce-lockfile")" "$(st lint "cd frontend && flutter test --reporter expanded test/lint/no_doubled_semantics_label_test.dart")") ;;
+full) A=("$(st pubget "cd frontend && flutter pub get --enforce-lockfile")" "$(st analyze "cd frontend && flutter analyze --no-fatal-infos")" "$(st full "cd frontend && flutter test --reporter expanded")") ;;
+*) echo BAD-MODE; exit 2;;
+esac
+q $TG-$M-${H:0:8}-${L6_SLOT} $H "${A[@]}"
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error'
+)

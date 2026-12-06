@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""snapshot.py: mirror the live build-train scripts into this repo's live/ folder (WP1).
+
+Read-only on the live side. Copies by allow-list; never logs, state, receipts, backup copies, large or binary
+files, or a file that matches a secret pattern (those are listed and skipped). A file that left the live side is
+removed from live/. Prints one line per change and a final SNAPSHOT line; exit 0 always unless the repo is unusable.
+
+usage: snapshot.py [--commit] [--push] [--repo DIR]
+"""
+import argparse
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+HOME = os.path.expanduser("~")
+# (name in live/, source dir, recursive subdirs to include besides the top level)
+SOURCES = [
+    ("rr", "/var/tmp/example-lane/rr", []),
+    ("arm_worker", "/var/tmp/example-lane/arm_worker", []),
+    ("lane-nine", "/var/tmp/lane-nine", ["ca2"]),
+    ("lane-fleet", "/var/tmp/lane-fleet", []),
+    ("lane_six", "/tmp/lane_six", []),
+    ("units", os.path.join(HOME, ".config/systemd/user"), []),
+    ("build-train-gen1", "/var/tmp/build-train", []),
+]
+# what counts as a script or a control file
+EXT_OK = (".sh", ".py", ".md", ".service", ".timer", ".awk", ".tsv")
+CONTROL_NAMES = re.compile(
+    r"^(LOAD-HOLD|TL-CAP|SLOTPICK-[A-Z-]+|SLOT-EXCLUSIVE|PRIO-PRS\.txt|chain-order\.txt|hold-int\.txt|GUESTS|GUEST-CAPS|"
+    r"MAIN-CHAIN-ON|MAIN-BATCH-ON|PICKER-ORDERED|VACUOUS-ON|ETXTBSY-PAIR-ON|pp-protect\.txt|arm-gates\.txt|"
+    r"xo-go-oneoff\.txt|void-rows\.txt|build-vm-pool\.tsv)$")
+SKIP_NAME = re.compile(
+    r"(\.bak|\.pre-|\.prev|\.orig|\.new\d*$|\.tmp$|\.swp$|~$|\.log$|\.out$|\.json$|\.rc$|\.status$|\.lock|\.pid$|"
+    r"^credentials|key|\.pem$|known_hosts|^seen-|^tags-|^waiting-|\.launch\.|^b[0-9a-z]*\.bundle$)", re.I)
+UNIT_OK = re.compile(r"^(train-|l6-|l9-|l8-).*\.(service|timer)$")
+MAX_BYTES = 1_000_000
+SECRET = re.compile(
+    rb"(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|"
+    rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[A-Za-z0-9-]{10,}|aws_secret_access_key\s*=\s*\S{20,})")
+
+
+def wanted(name, live_name):
+    if SKIP_NAME.search(name):
+        return False
+    if live_name == "units":
+        return bool(UNIT_OK.match(name))
+    return name.endswith(EXT_OK) or bool(CONTROL_NAMES.match(name))
+
+
+def sha(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def collect():
+    """-> {relative path in live/: source path}, [skipped (path, why)]"""
+    out, skipped = {}, []
+    for live_name, src, subs in SOURCES:
+        if not os.path.isdir(src):
+            skipped.append((src, "source folder absent"))
+            continue
+        dirs = [("", src)] + [(s, os.path.join(src, s)) for s in subs if os.path.isdir(os.path.join(src, s))]
+        for rel, d in dirs:
+            try:
+                names = os.listdir(d)
+            except OSError as e:
+                skipped.append((d, f"unreadable: {e}"))
+                continue
+            for n in names:
+                p = os.path.join(d, n)
+                if os.path.islink(p) or not os.path.isfile(p) or not wanted(n, live_name):
+                    continue
+                try:
+                    st = os.stat(p)
+                    if st.st_size > MAX_BYTES:
+                        skipped.append((p, f"over {MAX_BYTES} bytes"))
+                        continue
+                    with open(p, "rb") as f:
+                        data = f.read()
+                except OSError as e:
+                    skipped.append((p, f"unreadable: {e}"))
+                    continue
+                if b"\0" in data[:8192]:
+                    skipped.append((p, "binary"))
+                    continue
+                if SECRET.search(data):
+                    skipped.append((p, "SECRET-PATTERN: not copied"))
+                    continue
+                out[os.path.join(live_name, rel, n) if rel else os.path.join(live_name, n)] = p
+    return out, skipped
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--commit", action="store_true")
+    ap.add_argument("--push", action="store_true")
+    ap.add_argument("--repo", default=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    a = ap.parse_args()
+    live = os.path.join(a.repo, "live")
+    os.makedirs(live, exist_ok=True)
+    files, skipped = collect()
+    changed, added, removed = [], [], []
+    for rel, src in sorted(files.items()):
+        dst = os.path.join(live, rel)
+        try:
+            if os.path.exists(dst):
+                if sha(dst) == sha(src):
+                    continue
+                changed.append(rel)
+            else:
+                added.append(rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(src, dst + ".snap-tmp")
+            os.replace(dst + ".snap-tmp", dst)
+        except OSError as e:   # a file edited or removed while we read it: next pass picks it up
+            skipped.append((src, f"copy failed: {e}"))
+    for root, _dirs, names in os.walk(live):
+        for n in names:
+            rel = os.path.relpath(os.path.join(root, n), live)
+            if rel not in files and n != "SKIPPED.txt":
+                os.remove(os.path.join(root, n))
+                removed.append(rel)
+    with open(os.path.join(live, "SKIPPED.txt"), "w") as f:
+        f.write("# files the snapshot saw and did not copy (path, reason); regenerated each pass\n")
+        for p, why in sorted(skipped):
+            if "SECRET" in why or "unreadable" in why or "absent" in why or "copy failed" in why:
+                f.write(f"{p}\t{why}\n")
+    for kind, lst in (("ADDED", added), ("CHANGED", changed), ("REMOVED", removed)):
+        for rel in lst[:200]:
+            print(kind, rel)
+    print(f"SNAPSHOT files={len(files)} added={len(added)} changed={len(changed)} removed={len(removed)} "
+          f"skipped={len(skipped)} utc={time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}")
+    if not a.commit:
+        return 0
+    git = ["git", "-C", a.repo]
+    subprocess.run(git + ["add", "-A", "live"], check=True)
+    if subprocess.run(git + ["diff", "--cached", "--quiet", "--", "live"]).returncode == 0:
+        print("SNAPSHOT-COMMIT nothing to commit")
+        return 0
+    n = len(added) + len(changed) + len(removed)
+    names = ", ".join((changed + added + removed)[:6]) + (" ..." if n > 6 else "")
+    body = "\n".join([f"changed {r} sha256={sha(os.path.join(live, r))[:12]}" for r in changed[:100]] +
+                     [f"added {r} sha256={sha(os.path.join(live, r))[:12]}" for r in added[:100]] +
+                     [f"removed {r}" for r in removed[:100]])
+    msg = f"live: {n} file(s) changed on the fleet box ({names})\n\nRecorded by snapshot.py from the live train folders.\n\n{body}\n"
+    subprocess.run(git + ["commit", "-q", "-m", msg, "--", "live"], check=True)
+    print("SNAPSHOT-COMMIT", subprocess.run(git + ["rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip())
+    if a.push:
+        r = subprocess.run(git + ["push", "-q", "origin", "HEAD"], capture_output=True, text=True)
+        print("SNAPSHOT-PUSH rc", r.returncode, r.stderr.strip()[-200:])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

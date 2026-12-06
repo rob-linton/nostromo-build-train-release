@@ -1,0 +1,141 @@
+#!/bin/bash
+# L9 copy (handover 2 Dec 13:36Z): G -> L9 clone, own sim/merge-int copies and log. Source: automerge.sh
+# L6 1 Dec (XO S8.9 lever 4, Captain order): auto-merge ONE PR on full green, using the SAME steps as a hand merge.
+# usage: automerge.sh <PR> <head40> <main|integration/ExampleOrg-agents>
+# Refuses (exit 1, one REFUSE line) unless ALL hold, in this order:
+#  1. no hold file: rr/HOLD-ALL, or rr/HOLD-INTEGRATION for integration (a lab-cut pin, an XO hold)
+#  2. PR OPEN, not draft, base == target (a stacked PR never auto-merges), head unmoved, no hold/train-hold label
+#  3. chain order: no OPEN PR listed before it in rr/chain-order.txt ("A B" = A must merge first)
+#  4. my grading receipt gated-ok/<head> exists (rows + gated + arm graded by me; inherited reds named there)
+#  5. vecrow/<PR> present -> that slot-l tag carries the head and its every step is rc 0 (XO vec-skip condition)
+#  6. CI GREEN (ci-grade.py, latest non-cancelled run per check)
+#  7. premerge-sim.sh: merge-tree rc 0, check-anchors FAILED 0 and regen 0 pages on the merge result
+# Then merges with merge-pinned.sh (main) or merge-int.sh (integration), pinned to the head and the base sha read
+# in step 7, and reads back the merged tree == the sim tree. Prints AUTOMERGED <PR> <head8> -> <sha> or REFUSE/STOP.
+set -uo pipefail
+P=${1:?pr} H=${2:?head} T=${3:?target}; RR=/var/tmp/example-lane/rr; G=/home/reviewer/src/sample_project; cd $G
+LOG=$RR/automerge-l9.log; say(){ echo "$(date -u +%TZ) $*" | tee -a $LOG; }
+[ ${#H} = 40 ] || { say "REFUSE #$P need full head"; exit 1; }
+case $T in main|integration/ExampleOrg-agents) ;; *) say "REFUSE #$P bad target $T"; exit 1;; esac
+# XO merge-bar order (4): grade the post-merge tip checks first; a red one writes HOLD-INTEGRATION, refused just below.
+[ "$T" != main ] && bash /var/tmp/lane-nine/union-post-poll.sh 2>&1 | while read -r l; do say "$l"; done
+[ -e $RR/HOLD-ALL ] && { say "REFUSE #$P HOLD-ALL: $(head -c 120 $RR/HOLD-ALL)"; exit 1; }
+[ "$T" = main ] && [ -e $RR/HOLD-MAIN ] && { say "REFUSE #$P HOLD-MAIN: $(head -c 120 $RR/HOLD-MAIN)"; exit 1; }
+[ "$T" != main ] && [ -e $RR/HOLD-INTEGRATION ] && { say "REFUSE #$P HOLD-INTEGRATION: $(head -c 120 $RR/HOLD-INTEGRATION)"; exit 1; }
+j=$(gh pr view $P --json state,isDraft,baseRefName,headRefOid,labels 2>/dev/null) || { say "REFUSE #$P gh view failed"; exit 1; }
+why=$(python3 -c '
+import json,sys; d=json.loads(sys.argv[1]); h,t=sys.argv[2],sys.argv[3]; b=[]
+if d["state"]!="OPEN": b.append("state "+d["state"])
+if d["isDraft"]: b.append("draft")
+if d["baseRefName"]!=t: b.append("base "+d["baseRefName"]+" (stacked or wrong target)")
+if d["headRefOid"]!=h: b.append("head moved "+d["headRefOid"][:8])
+L=[l["name"] for l in d.get("labels") or [] if "hold" in l["name"].lower()]
+if L: b.append("hold label "+",".join(L))
+print("; ".join(b))' "$j" "$H" "$T")
+[ -n "$why" ] && { say "REFUSE #$P $why"; exit 1; }
+if [ -f $RR/chain-order.txt ]; then
+  for a in $(awk -v p=$P '$2==p{print $1}' $RR/chain-order.txt); do
+    s=$(gh pr view $a --json state -q .state 2>/dev/null); [ "$s" = OPEN ] && { say "REFUSE #$P chain order: #$a must merge first"; exit 1; }
+  done
+fi
+[ -s /var/tmp/example-lane/gated-ok/$H ] || { say "REFUSE #$P no grading receipt gated-ok/${H:0:12}"; exit 1; }
+if [ -s /var/tmp/example-lane/arm_worker/vecrow/$P ]; then
+  vt=$(head -n 1 /var/tmp/example-lane/arm_worker/vecrow/$P | tr -dc 'a-z0-9-'); case "$vt" in *-${H:0:8}-l) ;; *) say "REFUSE #$P vecrow $vt not at ${H:0:8}"; exit 1;; esac
+  vo=$(bash $RR/poll-detached.sh $vt 6000 2>/dev/null </dev/null | grep -v REMOTE-RUN)
+  echo "$vo" | grep -q '^DETACHED-END' || { say "REFUSE #$P vec row $vt not finished"; exit 1; }
+  echo "$vo" | grep -E '^== rc=' | grep -vq '^== rc=0 ' && { say "REFUSE #$P vec row $vt has a non-zero step"; exit 1; }
+fi
+ci=$(gh pr view $P --json statusCheckRollup 2>/dev/null | python3 $RR/ci-grade.py 2>/dev/null | tail -n 1)
+[ "$ci" = GREEN ] || { say "REFUSE #$P CI $ci"; exit 1; }
+# XO MED-3: just before merging, re-ask the signer about THIS head now (its base may have moved and need new gated rows).
+rv=$(timeout 600 python3 ${L9_SIGNER:-/var/tmp/lane-nine/autosign-l9.py} --recheck $P $H 2>&1 </dev/null | grep -m1 -E '^RECHECK-'); case "$rv" in RECHECK-OK*) ;; *) say "REFUSE #$P signer recheck: ${rv:-no verdict (signer failed)}"; exit 1;; esac
+sim=$(bash $RR/premerge-sim-l9.sh $P $H $T 2>&1 </dev/null); echo "$sim" > /tmp/l9-am-sim-$P.txt
+B=$(echo "$sim" | awk '/^base /{print $3}'); echo "$sim" | grep -q '^merge-tree rc=0' || { say "REFUSE #$P sim: $(echo "$sim" | grep -m1 -E 'merge-tree|HEAD-MOVED|FETCH')"; exit 1; }
+C=$(echo "$sim" | grep -E '^check-anchors ' | tail -n 1 | awk '{print $2}')
+echo "$sim" | grep -E "^check-anchors $C rc=0 +FAILED : 0" >/dev/null || { say "REFUSE #$P anchors on result: $(echo "$sim" | grep -E "^check-anchors $C")"; exit 1; }
+echo "$sim" | grep -E "^regen $C rc=0 0 pages" >/dev/null || { say "REFUSE #$P regen on result: $(echo "$sim" | grep -E "^regen $C")"; exit 1; }
+CT=$(git rev-parse "$C^{tree}")
+BF=$(git rev-parse refs/l9/base-$P); case "$BF" in $B*) ;; *) say "STOP #$P base ref $BF vs sim $B"; exit 1;; esac
+# XO merge-bar order (2), Captain 18 Nov: merge only if the TESTED tree (the head's) EQUALS the merge result, or a compile-level
+# UNION check of the MERGED tree passed (union-check.sh: cargo check --tests on the touched crates, flutter analyze + touched tests).
+HT=$(git rev-parse "$H^{tree}")
+# XO/Captain 2 Dec 07:25 (c): the chain's planned tree for this head vs the REAL merge tree (CT). Logged only: the merge
+# step below is unchanged (a real tree with no PASS refuses, fail closed). Many mismatches = stop and tell the XO.
+pl=$(awk -v p=$P -v h=$H '$1 == p && $2 == h {print $3}' /var/tmp/lane-nine/union/chain-integration.txt 2>/dev/null | head -n 1)
+[ -n "$pl" ] && [ "$pl" != "$CT" ] && echo "$(date -u +%FT%TZ) CHAIN-MISMATCH #$P ${H:0:8} planned ${pl:0:12} real ${CT:0:12} base ${BF:0:8}" >> /var/tmp/lane-nine/union/chain-mismatch.log
+[ -n "$pl" ] && [ "$pl" = "$CT" ] && echo "$(date -u +%FT%TZ) CHAIN-MATCH #$P ${H:0:8} tree ${CT:0:12} base ${BF:0:8}" >> /var/tmp/lane-nine/union/chain-mismatch.log
+# XO 2 Dec 08:25 (1) SYNC-FIRST: a change the chain left out because it CONFLICTS neither merges nor launches while the chain
+# head's union is PENDING (the head is the sync #85170 now); it goes after the head lands.
+if grep -qx "$P $H" /var/tmp/lane-nine/union/chain-conflict.txt 2>/dev/null; then
+  # (review M2, XO ruling) hold while the head's union is not final: PENDING, NONE (cleared/not yet relaunched) or CANCELLED (a
+  # dead row being relaunched). Fail closed when the chain file cannot be read.
+  ch=$(awk 'NR == 1 {print $1, $3}' /var/tmp/lane-nine/union/chain-integration.txt 2>/dev/null)
+  [[ "$ch" =~ ^[0-9]+\ [0-9a-f]{40}$ ]] || { say "REFUSE #$P conflicts on the chain and the chain file is unreadable: no merge, no launch (sync first, fail closed)"; exit 1; }
+  hs=$(bash /var/tmp/lane-nine/union-status.sh "${ch#* }" 2>/dev/null | head -n 1)
+  if [ "${ch%% *}" != "$P" ] && ! [[ "$hs" =~ ^(PASS|FAIL|HOLD) ]]; then
+    say "REFUSE #$P conflicts on the chain; the chain head #${ch%% *} union is ${hs%% *}: no merge, no launch until it lands (sync first)"; exit 1; fi; fi
+# SYNC-FIRST-END
+# XO 3 Dec migration landing rule: on integration, the change's NEW backend/migrations versions must sort above the max on
+# the exact base it merges onto (BF, so an earlier batch member that raised the max counts). Runs BEFORE the batch
+# section (review HIGH: a refusal after batch-inflight is written would hold integration); batch-preflight.sh checks later members. BAD/COULD-NOT-LOOK: refuse, drop
+# its queue line (the owner renumbers at restack and re-queues), never merge.
+if [ "$T" != main ]; then
+  mo=$(MO_GIT=$G bash ${AM_MIGCHECK:-/var/tmp/lane-nine/check-migration-order.sh} "$H" "$BF" 2>&1 | tail -n 1)
+  case "$mo" in "MIGRATION-ORDER OK"*|"MIGRATION-ORDER NONE"*) ;;
+    *) python3 ${AM_QEDIT:-/var/tmp/lane-nine/qedit.py} ${AM_QUEUE:-$RR/automerge-queue-int.txt} drop "$P" "$H" >/dev/null 2>&1
+       say "REFUSE #$P $mo -> dropped from the queue (send back to its owner)"; exit 1;; esac
+fi
+if [ "$HT" != "$CT" ]; then
+  us=$(UNION_FOR=$P bash /var/tmp/lane-nine/union-status.sh "$CT")   # L9 4 Dec (XO GO, #85378): a PASS another PR's row wrote is FOREIGN here
+  case "$us" in
+    # XO 3 Dec batched train (review HIGH 1/2): a PASS-BATCH prefix lands only as part of its whole batch. Before the batch's
+    # first member merges, every later member must pass the item checks now (batch-preflight.sh), else the batch's credits are
+    # dropped and nothing lands; a stalled batch is held by union-chain.sh (batch-inflight-<tail12>, 45 min without progress).
+    PASS-BATCH*) tt=$(awk '{for (i = 1; i < NF; i++) if ($i == "of") {print $(i + 1); exit}}' <<< "$us"); IF=/var/tmp/lane-nine/union/batch-inflight-$tt
+      [[ "$tt" =~ ^[0-9a-f]{12}$ ]] || { say "REFUSE #$P PASS-BATCH line without a tail tree: $us"; exit 1; }
+      if [ ! -e "$IF" ]; then pf=$(bash /var/tmp/lane-nine/batch-preflight.sh "$P" "$tt" 2>&1 | tail -n 1)
+        case "$pf" in BATCH-OK*) echo "$tt $(date +%s) first=#$P $pf" > "$IF";;
+          *) grep -l "^PASS-BATCH .* of $tt " /var/tmp/lane-nine/union/[0-9a-f]* 2>/dev/null | xargs -r rm -f
+             say "REFUSE #$P batch preflight: $pf: batch $tt credits dropped, no prefix lands (the chain re-batches)"; exit 1;; esac; fi
+      BATCH_PREFIX=$IF; say "UNION-OK #$P merged tree ${CT:0:8} ($us)";;
+    PASS*) say "UNION-OK #$P merged tree ${CT:0:8} ($us)"
+      for f in /var/tmp/lane-nine/union/batch-inflight-*; do [ -e "$f" ] || continue; case "$CT" in "${f##*-}"*) BATCH_TAIL=$f;; esac; done;;
+    PENDING*) say "REFUSE #$P union check pending on merged tree ${CT:0:8} (${us#PENDING })"; exit 1;;
+    FAIL*) say "REFUSE #$P union check RED on merged tree ${CT:0:8} (${us#FAIL }); owner rebases"; exit 1;;
+    HOLD*) say "REFUSE #$P union HELD on merged tree ${CT:0:8} (${us#HOLD }): a red step whose control is not green yet"; exit 1;;
+    # XO 2 Dec 08:01 (2): one live union row per queued change per tip. A change the chain covers gets its row from
+    # union-chain.sh (rebuilt on every tip move); the runner launches nothing beside it and waits in order.
+    *) [ -n "$pl" ] && { say "REFUSE #$P union of this change is the chain's row (chained tree ${pl:0:8}, real ${CT:0:8}): no per-change launch, waiting"; exit 1; }
+       uo=$(UNION_BRANCH=$T bash /var/tmp/lane-nine/union-check.sh "$(git rev-parse "$C")" "$BF" "$H" "$P" 2>&1 | tail -n 1); say "REFUSE #$P union check launched on merged tree ${CT:0:8}: $uo"; exit 1;;
+  esac
+else say "TREE-EQ #$P head tree = merge result ${CT:0:8} (tested tree)"; fi
+# L9 2 Dec (XO ruling 02:53, Captain): a stacked child lands at its UNMOVED head once its parent (chain-order "A P") has
+# merged: merge-tree rc 0 on the new tip (above) AND its own code diff unchanged, i.e. the code patch-id of parent-head..head
+# equals that of new-tip..sim-result. Then its signed results carry and it merges with no rebase; else its owner rebases.
+for a in $(awk -v p=$P '$2==p{print $1}' $RR/chain-order.txt 2>/dev/null); do
+  ah=$(gh pr view $a --json headRefOid -q .headRefOid 2>/dev/null) || continue
+  git cat-file -e "$ah^{commit}" 2>/dev/null || git fetch -q origin "+pull/$a/head:refs/l9/pr$a" 2>/dev/null
+  git merge-base --is-ancestor "$ah" "$H" 2>/dev/null || continue
+  sc=$(bash $RR/stack-carry.sh "$ah" "$H" "$BF" "$C") || { say "REFUSE #$P stack carry: own code patch-id ${sc% *} on #$a head != ${sc#* } on tip ${BF:0:8} (merge-tree rc=0); owner rebases"; exit 1; }
+  say "STACK-CARRY #$P after #$a: merge-tree rc=0 on tip ${BF:0:8}, own code patch-id ${sc% *} unchanged"
+done
+# XO 3 Dec (#85241 merged although a queue drop meant to hold it): re-read the queue line and the hold file JUST before merging
+hd=$(bash ${AM_HELDCHECK:-/var/tmp/lane-nine/held-dropped-check.sh} "$P" "$H" "$T" 2>&1); [ "$hd" = OK ] || { say "REFUSE #$P $hd"; exit 1; }
+if [ "$T" = main ]; then
+  F=$(git diff --name-only $BF...$H | paste -sd,); o=$(bash $RR/merge-pinned.sh $P $H $BF "$F" 2>&1 </dev/null); m=$(echo "$o" | grep -oE '^MERGED b=[0-9a-f]{40}' | cut -d= -f2)
+else
+  o=$(bash $RR/merge-int-l9.sh $BF $P:$H 2>&1 </dev/null); m=$(echo "$o" | grep -oE '^DONE integration=[0-9a-f]{40}' | cut -d= -f2)
+fi
+# review HIGH 3: a merge step that stopped after the target moved, or a landed tree that is not the checked one, put an
+# UNCHECKED tree on the target: write its HOLD (HOLD-INTEGRATION / HOLD-MAIN) before exiting.
+HF=$RR/HOLD-INTEGRATION; [ "$T" = main ] && HF=$RR/HOLD-MAIN
+if [ -z "$m" ]; then nt=$(git ls-remote origin "refs/heads/$T" 2>/dev/null | cut -f1)
+  [ "$nt" = "$BF" ] || echo "$(date -u +%FT%TZ) merge step for #$P stopped and $T moved ${BF:0:8} -> ${nt:-unreadable}: the landed tree is unchecked (automerge-l9)" > "$HF"
+  say "STOP #$P merge step: $(echo "$o" | tail -n 3 | tr '\n' ' ' | cut -c1-240)$([ "$nt" = "$BF" ] || echo " -> HOLD written ${HF##*/}")"; exit 2; fi
+git fetch -q origin "$T"; MT=$(git rev-parse "$m^{tree}")
+[ "$MT" = "$CT" ] && say "AUTOMERGED #$P ${H:0:8} -> $T $m (tree = sim ${CT:0:8})" || { echo "$(date -u +%FT%TZ) #$P landed tree ${MT:0:12} != the checked tree ${CT:0:12} on $T $m (automerge-l9)" > "$HF"; say "AUTOMERGED-TREE-DIFF #$P -> $m tree ${MT:0:8} != sim ${CT:0:8} -> HOLD written ${HF##*/}"; exit 5; }
+# XO merge-bar order (4): a cheap union check of the NEW TIP (the files that moved); union-post-poll.sh grades it, red -> HOLD.
+[ -n "${BATCH_TAIL:-}" ] && { rm -f "$BATCH_TAIL"; say "BATCH-LANDED #$P: tail tree ${CT:0:8} is the tip (the tested tree)"; }
+if [ -n "${BATCH_PREFIX:-}" ]; then touch "$BATCH_PREFIX"; say "TIP-CHECK #$P skipped: batch prefix (the batch tail's tip gets the check)"
+elif [ "$T" != main ]; then po=$(UNION_BRANCH=$T bash /var/tmp/lane-nine/union-check.sh "$m" "$BF" "$H" "tip$P" 2>&1 | tail -n 1)
+  echo "$m $MT $P $BF $H" >> /var/tmp/lane-nine/union/post-int.txt; say "TIP-CHECK #$P tip ${m:0:8}: $po"; fi

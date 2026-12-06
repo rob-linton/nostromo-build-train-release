@@ -1,0 +1,32 @@
+#!/bin/bash
+# L6 1 Dec: merge-b1.sh for integration/ExampleOrg-agents (Program B): same bar (merge_bar.py), squash --match-head-commit,
+# read back tip == merge commit and parent == expected. Never #84801, never --admin. Stops at the first problem.
+set -uo pipefail
+cd /home/reviewer/src/sample_project6
+EXP=${1:?expected integration sha}; shift
+LOG=/var/tmp/example-lane/merge-int-$(date -u +%Y%m%dT%H%M%SZ).log
+for e in "$@"; do p=${e%%:*}; h=${e#*:}
+  # #84801: refused unless L6_ALLOW_14801 names this exact head (XO B8 GO; its hold labels must still be off: merge_bar.py + the bar line below).
+  [ "$p" = 14801 ] && [ "${L6_ALLOW_14801:-}" != "$h" ] && { echo "REFUSE #84801 (hold; L6_ALLOW_14801 must equal its head)" | tee -a $LOG; exit 9; }
+  m=$(git ls-remote origin refs/heads/integration/ExampleOrg-agents | cut -f1)
+  [ "$m" = "$EXP" ] || { echo "STOP #$p: integration $m != expected $EXP" | tee -a $LOG; exit 3; }
+  # The bar's facts come from merge_bar.py (self-tested): closing keywords in the title, body AND every commit message, all forms.
+  v=$(gh pr view $p -R ExampleOrg/sample_project --json headRefOid,isDraft,state,labels,statusCheckRollup,title,body,commits | python3 /var/tmp/example-lane/rr/merge_bar.py)
+  [ -n "$v" ] || { echo "STOP #$p: could not read the PR facts" | tee -a $LOG; exit 4; }
+  set -- $v; [ "$1" = "$h" ] && [ "$2" = False ] && [ "$3" = OPEN ] && [ "$4" -gt 0 ] && [ "$5" = - ] && [ "$6" = - ] && [ "$7" = - ] || { echo "STOP #$p: bar $v" | tee -a $LOG; exit 4; }
+  # XO 1 Dec fix-now: feature-gated rows (gated-rows.py, direct crates) must be GREEN at this exact head before it merges.
+  gr=$(python3 /var/tmp/example-lane/rr/gated-rows.py /home/reviewer/src/sample_project6 $EXP $h | wc -l)
+  if [ "$gr" -gt 0 ] && [ ! -s /var/tmp/example-lane/gated-ok/$h ] && [ "${L6_GATED_WAIVE:-}" != "$h" ]; then echo "STOP #$p: $gr feature-gated row(s) apply and no GREEN receipt in gated-ok/${h:0:12} (python3 rr/gated-rows.py <clone> $EXP $h --labels)" | tee -a $LOG; exit 10; fi
+  [ "$gr" -gt 0 ] && echo "  gated rows=$gr receipt: $(head -n1 /var/tmp/example-lane/gated-ok/$h 2>/dev/null || echo WAIVED-by-XO)" | tee -a $LOG
+  echo "$(date -u +%TZ) MERGE #$p head ${h:0:12} integration ${EXP:0:12} checks=$4" | tee -a $LOG
+  for hf in HOLD-ALL HOLD-INTEGRATION; do [ -e /var/tmp/example-lane/rr/$hf ] && { echo "STOP #$p: $hf present at squash time: $(head -c 120 /var/tmp/example-lane/rr/$hf)" | tee -a $LOG; exit 6; }; done  # XO 1 Dec M4
+  out=$(gh pr merge $p --squash --match-head-commit $h 2>&1); rc=$?
+  echo "  rc=$rc $out" | tee -a $LOG; [ $rc = 0 ] || exit 5
+  for i in $(seq 1 20); do s=$(gh pr view $p --json state,mergeCommit -q '.state+" "+(.mergeCommit.oid // "")'); [ "${s%% *}" = MERGED ] && break; sleep 3; done
+  [ "${s%% *}" = MERGED ] || { echo "STOP #$p: state $s" | tee -a $LOG; exit 6; }
+  mc=${s#* }; for i in $(seq 1 20); do m=$(git ls-remote origin refs/heads/integration/ExampleOrg-agents | cut -f1); [ "$m" = "$mc" ] && break; sleep 3; done
+  [ "$m" = "$mc" ] || { echo "STOP #$p: integration $m != merge commit $mc" | tee -a $LOG; exit 7; }
+  p1=$(gh api repos/ExampleOrg/sample_project/commits/$mc -q '.parents[0].sha'); [ "$p1" = "$EXP" ] || { echo "STOP #$p: merge parent $p1 != $EXP" | tee -a $LOG; exit 8; }
+  echo "  MERGED #$p -> integration ${mc:0:12} (parent ${EXP:0:12})" | tee -a $LOG; EXP=$mc
+done
+echo "DONE integration=$EXP log=$LOG" | tee -a $LOG

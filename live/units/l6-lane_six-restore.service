@@ -1,0 +1,7 @@
+[Unit]
+Description=L6: restore /tmp/lane_six launcher helpers from /var/tmp/example-lane/rr/lane_six-durable (tmpfs /tmp)
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /var/tmp/example-lane/rr/lane_six-durable/restore.sh
+[Install]
+WantedBy=default.target

@@ -1,0 +1,27 @@
+#!/bin/bash
+# L6 1 Dec (XO interims-hot order 1): cut-33 pre-proof at a main tip. The full sample_project-api suite (CI's full feature set)
+# through nextest-lanes --slots 80 --fresh test (file_copy clone strategy from #85094's scripts) on RAM PG 127.0.0.12,
+# then every backend sampleci-* crate the same way (sampleci-inference serial: L6_NX_EXCLUDE ruling), plus sampleci-* doctests.
+# Full logs stay on the host in ~/review_lane/raw/cut33pp/<sha8>-<step>.out; the step prints the sorted FAIL lines + Summary.
+# L6 2 Dec 18:3xZ: a step ends with (exit $l6r), never exit: the RAM-PG cap wrapper runs a capped step in a { } group,
+# so a bare exit ended the whole run after the api step (cut33pp-3dca208e, intpp-02f3bf03: sampleci steps NOT RUN). L6_PP_SKIP_API=1
+# runs the sampleci steps only (a follow-up at a sha whose api leg already ran). Backup .bak-exit.
+# usage: L6_SLOT=<x> queue-X-cut33pp.sh SCRATCH_SHA40   (scratch = main tip + #85094's 3 harness files, nothing else)
+(
+set -u; cd /var/tmp/example-lane/rr
+H=${1:?sha}; [ ${#H} = 40 ] || { echo NEED-FULL-SHA; exit 2; }
+( . ./slot${L6_SLOT:?slot}-q.sh; P="$P|^test result|panicked|FAILED|^error|STEPSECS|Summary \\[|^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT) \\["
+eval "$(declare -f q | sed 's/head -n 40/head -n 6000/; s/grep -E -A4/grep -E -A2/; s/tail -n 8/tail -n 12/')"; L6_NEED=150; L6_CAP=320
+APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
+HP=""; for c in $(git -C /home/reviewer/src/sample_project6 ls-tree --name-only $H backend/crates/ | sed "s#backend/crates/##" | grep -E "^sampleci-" | grep -vx sampleci-inference); do HP="$HP -p $c"; done; [ -n "$HP" ] || { echo "ERROR no sampleci crates at ${H:0:8}"; exit 2; }
+S=${H:0:8}; D='$HOME/review_lane/raw/'${L6_PPTAG:-cut33pp}
+NXR() { # label, output name, nextest args: run, keep the full log on the host, print FAIL lines + Summary
+ echo "$1|mkdir -p $D; R=$D/$S-$2.out; l6t0=\$(date +%s); SAMPLECI_TEST_PG_HOST=127.0.0.12 ../scripts/nextest-lanes.sh --slots ${L6_PP_SLOTS:-80} --fresh test -- --locked $3 --no-fail-fast > \$R 2>&1; l6r=\$?; echo STEPSECS=\$(( \$(date +%s)-l6t0 )) RAW=\$R; grep -E '^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT) \\[' \$R | sed -E 's/\\[[^]]*\\]//' | sort -u; grep -E 'Summary \\[|^error' \$R | tail -n 5; (exit \$l6r)"; }
+API_STEP="$(NXR T:api-full api "-p sample_project-api --features $APIF")"; [ -n "${L6_PP_SKIP_API:-}" ] && API_STEP="T:api-skipped|echo API-STEP-SKIPPED L6_PP_SKIP_API: the api leg ran in an earlier row at this sha"
+q ${L6_PPTAG:-cut33pp}${L6_TAGSFX:-}-$S-${L6_SLOT} $H \
+ "$API_STEP" \
+ "$(NXR T:sampleci-nx sampleci "$HP")" \
+ "T:sampleci-inference-serial|mkdir -p $D; R=$D/$S-hinf.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked -p sampleci-inference --no-fail-fast > \$R 2>&1; l6r=\$?; grep -E '^test .* FAILED|^test result|panicked' \$R | head -n 60; (exit \$l6r)" \
+ "T:sampleci-doc|mkdir -p $D; R=$D/$S-hdoc.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked $HP -p sampleci-inference --doc > \$R 2>&1; l6r=\$?; grep -E 'FAILED|^test result: FAILED|^error' \$R | head -n 60; grep -c '^test result: ok' \$R; (exit \$l6r)"
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error'
+)

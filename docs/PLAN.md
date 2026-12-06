@@ -1,0 +1,208 @@
+# Build train v3: plan
+
+Status: IN PROGRESS. Written Sun 6 Dec 2026, 11:45 AEDT. Deadline: running by 06:00 AEDT Mon 7 Dec 2026.
+Owner: session `example-observer-54`, on the operator's order of 6 Dec. Told to: the XO
+(`example-observer-b4`) and the observer (`example-observer-bb`).
+
+Evidence base: the white paper `reports/whitepapers/build-train-2026-12-06/build-train-white-paper.md` in the
+harness repo (sections cited below as WP §n).
+
+## 1. The order
+
+The operator, 6 Dec: use the white paper to plan and implement fixes to the build train; put all scripts under
+version control in a new repo in the ExampleOrg organisation; [private quotation omitted]; use what Uber and others learned; make cost a large part of it ([private quotation omitted]); priorities are batching and "the issue
+where the head moves under a train job"; modify the build servers as needed and tell the observer and the XO; running
+by Monday morning.
+
+## 2. Constraints that stay in force
+
+1. The merge bar is not lowered. Every check stays as heavy as it is (operator, 18 Nov, 28 Nov, 5 Dec).
+2. Only scripts merge, and only signed changes through the runner. Nothing merges through new decision code until it
+   has shown the same verdicts as the rules in force, including refusals (observer, 6 Dec).
+3. Batching on main: at most four; a red splits to singles; a trial first (operator, 5 Dec).
+4. Per-change tests cover only the changed parts; full run before a cut. Union check narrow only (5 and 6 Dec).
+5. Never a third build machine. A machine is stopped only when empty, never terminated (2 and 5 Dec).
+6. No retries, quarantines or failure tallies as a way to pass (recorded direction, 3 Dec).
+7. Lanes 6 and 9 have changes armed on the live files today. A live file under `/var/tmp/example-lane/rr` or
+   `/var/tmp/lane-nine` is changed only in a gap the XO names. Everything else (the new repo, new services, the build
+   servers, stopping an empty machine) is "tell, then do".
+8. Five pacing settings (gap, charge, load hold, picker flag, yield governor) are under a trial: tell the XO first.
+
+## 3. Design decision: rebuild the machinery, keep the rules
+
+The paper's central finding (WP §8.4, §14): the decision rules are sound (304 of 304 merges landed the tree that was
+checked; nothing merged on an unknown); the failures are in the machinery around them. Of 33 failure modes, 23 are
+specific to the implementation: control state in hand-edited files read by unsupervised loops (R1), several
+controllers acting on the same rows (R2), a cold build per row (R3), admission bolted on (R4), one union per change
+with whole-chain invalidation (R5), no signals (R7), and the agents' push pattern (R8).
+
+So v3 is NOT a rewrite of the signer or the merge step in 18 hours. Those are 2,300 lines that encode two months of
+rulings, are being corrected today, and are the part that works. v3 is a new platform around them:
+
+| Layer | v2 (today) | v3 |
+|---|---|---|
+| Source of truth for scripts | untracked files edited in place, `.bak` copies | this repo; every live change recorded within minutes; deploy from git (phase 2) |
+| Process supervision | transient units and shells inside the agent harness | enabled systemd user units, one copy each, restart policy, graceful stop |
+| Knowing it stopped | a model reading logs every 30 min | a watchdog service: heartbeats, stop reasons, alerts within one poll |
+| Record of what happened | eight undated logs, verdict files overwritten | one dated, append-only event log and a SQLite state store for rows, changes, queues, holds, unions, merges |
+| Rows on replaced heads | queued cover rows cancelled; started rows run on | a reaper stops every row (queued or started) whose head was replaced, closed or merged |
+| Main's merged-result check | one union per change | batches of up to four, red splits to singles (the lanes' code, switched on after the trial) |
+| Build per row | new worktree, 88 crates rebuilt | kept worktree per slot with commit affinity (lane 8's proven recipe), trialled then rolled out |
+| Machines | two 96-core hosts always on | one host by default; the second runs only while the queue needs it |
+| Decision rules (signer, merge step, union check) | live files | the same files, byte for byte, now tracked |
+
+Phase 2 (after Monday, not in this plan's deadline): replace the polling loops with one scheduler that owns row and
+change state in the store, making the repo the deploy source. The event log built now is what makes that safe: it
+gives the replay data to prove a new scheduler gives the same verdicts.
+
+## 4. What the published record says, and where it is used
+
+| Lesson | Source (WP §9, §2) | Use in v3 |
+|---|---|---|
+| Rank work by the probability its result will be used; do not build what will be thrown away | Uber SubmitQueue 2019; probabilistic prioritisation 2025 (builds per change 3.4-5.4 down to 1.9-2.6) | The reaper (WP6). "Will this head still be current when the row ends" is the local form of P(needed). Later: a quiet period before expensive rows. |
+| Do not abort in-flight builds without need; preemption hit 40-65% of builds | Uber 2025; Uber open-source allocator keeps running builds | Keep in-flight unions valid: newly eligible members go behind in-flight ones (WP8 patch for lane 9). |
+| Batch and split on failure when the failure rate is low | Zuul, bors rollups, GitHub merge groups, Tide; Beheshtian 2021 (batch of 4 saves about half) | Main batching up to four (WP8). Local union failure rate: none in 479 trees. |
+| Small or independent changes bypass the queue | Uber BLRD 2023 | Already present (docs-only, tree-equal, nothing-to-compile). Kept. |
+| A verified pointer rather than trust in the tip | Google green head; Uber 2026 "verified main" | Already present (main tip guard). Its stops become alerts (WP5). |
+| Reuse results keyed on content | Chromium CQ reuse window | Union status is already keyed by tree. Row reuse by (tree, gate): phase 2, needs the event log. |
+| Cap an agent change's CI rounds | Stripe (two rounds) | The event log counts launches per change; the watchdog reports changes over a budget. Enforcement needs an operator ruling. |
+| Record flaky signal per attempt with host load; resource limits change failure rates | Google, Meta, Silva et al. | Event log records each row's result, attempt number and host load. No retry or quarantine policy is added. |
+| Supervision and recovery time are first-class metrics | DORA | Watchdog: stop-to-alert time recorded per incident. |
+| Build once, test many; freshness by file time makes fresh worktrees cold | Cargo docs, nextest archives, matklad | Kept worktree (WP7). |
+
+Not adopted: deep speculation and full BLRD (need workers on the order of the arrival rate); relax-then-verify-after
+(gives up the tree-equality guarantee).
+
+## 5. Work packages
+
+Each package lists what it changes on a live path. "None" means it can go live as soon as it passes its own test.
+
+### WP1. Version control (candidate behind R1) — live path: none
+- Repo `ExampleOrg/build-train` (private). Layout: `live/` (the live scripts, as found), `train/` (new v3 code),
+  `docs/`.
+- `train/bin/snapshot.sh`: copies the live scripts, units and control files into `live/` by an allow-list (scripts,
+  unit files, runbooks, change log; never logs, state, receipts, `.bak` copies or anything matching a secret
+  pattern), read-only on the live side.
+- `train-drift.timer` (every 10 min): snapshot, commit if anything changed (message lists files and sha256), push.
+  From tonight every in-place edit by a lane is in git history within 10 minutes, with no change to how lanes work.
+- Phase 2 inverts the direction (edit in the repo, `deploy.sh` installs, the watchdog flags live drift).
+- Done when: `live/` holds every script the loops execute; a hand edit to a copy of a live file shows up as a commit.
+
+### WP2. Event log and state store (WP §12; root cause R7) — live path: none (reads only); build servers: a reader
+- `train/bin/evlog.py`: one service on the fleet box. Every 60 s it reads, and appends dated JSON lines to
+  `~/train-v3/events/YYYY-MM-DD.jsonl` and upserts SQLite `~/train-v3/state.db`:
+  - rows: launch record (queued), host log START / step results / END / NOT-RUN stamps, slot, host, sha, kind, change
+    number, load at start and end;
+  - changes: open changes with head, base, draft, labels (hold placed / lifted with the time it was seen), head moves;
+  - signer: each round's verdict per head with its refusal reasons;
+  - queues: each line entering and leaving both merge queues;
+  - unions: every status-file transition per tree (captured before a relaunch overwrites it);
+  - merges, refusals and stops from both merge logs; hold files appearing and going;
+  - loop heartbeats (unit state, last log line age) and host load, slots busy, rows waiting.
+- On each build host: `train-rowscan` (a user timer, 60 s) writes `~/train-v3/rows.jsonl` from the row logs, so one
+  ssh per host per minute fetches every row's state. This is the only build-server change in WP2.
+- `train/bin/report.py`: the paper's tables from the store (lead time, signed-to-merged by held, union outcomes,
+  slot-hours by what was tested, superseded share split into "started before / after the head moved", cost per
+  merged change). This is what lets the next paper measure instead of reconstruct.
+- Done when: the report reproduces today's merges and row counts against git and the hosts for a 2-hour window.
+
+### WP3. Watchdog (WP §11.4 candidate 1; plan step D-5) — live path: none
+- `train/bin/watchdog.py`, a service. Alerts, never acts. Rules, each with a named alert:
+  a loop's unit or process is gone, or exited "success" on a deliberate stop (exit 2, 6, 7); a loop's log is silent
+  past three periods; `AMRUN-STOPPED` or a hold file present past a threshold; a signed change queued with no merge
+  and no hold in force; rows waiting beside empty offered slots; a build host empty for 30 min (candidate for a
+  stop) or absent; the build ssh agent missing; live files differing from the last snapshot for over 20 min.
+- Sinks: `~/train-v3/ALERTS.jsonl` and `~/train-v3/STATUS.md` (rewritten each minute; the observer's check and the
+  XO's tick read one file instead of ten logs), plus Slack through the fleet's sender when one is reachable from a
+  service.
+- Done when: a seeded stop of a test loop raises its alert within two polls; each alert has a fixture test.
+
+### WP4. Services (WP §11.4 candidate 1; D-4, handed over by lane 6) — live path: process ownership, in XO gaps
+- Take lane 6's nine `train-*.service` units, `one-copy.sh` and `install.sh` into the repo. Cut over one loop at a
+  time, between rounds, lowest risk first: build agent, rampg sync, guest intake, autocover, slot mover, union
+  prune, signer, integration runner, main merge loop. After each: read back unit state, the lock holder, and the
+  next round's log line. Rollback: stop the unit, start the old command.
+- Add `OnFailure=` and a stop-reason file so a deliberate stop reaches the watchdog.
+- Add v3's own units (`train-evlog`, `train-watchdog`, `train-reaper`, `train-drift.timer`), enabled, with linger.
+- Done when: `systemctl --user list-units 'train-*'` shows every loop active under a unit and a reboot rehearsal
+  list (what comes back) is written. A real reboot is not part of tonight.
+
+### WP5. Reaper: stop rows on replaced heads (operator priority; WP §6.5, §11.4 candidate 2; R8)
+- Measured: 45.7% of sampled slot-hours tested commits later replaced. The existing mover cancels only queued
+  cover and gate rows; a started row always runs to its end.
+- `train/bin/reaper.py`, a service, each 60 s:
+  1. open changes and heads from one paged GitHub query, kept in the store;
+  2. every queued or running row with a commit: superseded when its change's head moved and the row's commit neither
+     is nor contains the new head; or its change is closed or merged at another commit;
+  3. queued: cancel with the fleet's `ec2-cancel-queued.sh`; started: stop with `ec2-stop-started.sh` (TERM, 180 s
+     grace for cleanup, log stamped `NOT-RUN stopped-superseded`, which the signer already reads as void, never red).
+- Never touched: union rows (the chain prunes its own), release proofs and anything in `pp-protect.txt`, rows with no
+  commit or an unresolvable change, a row within its last minutes (elapsed over 85% of its kind's usual run), any
+  row when GitHub could not be read (fail closed: do nothing).
+- Stages: (a) dry run from the moment it is deployed: it logs what it would stop, which gives the avoidable share the
+  paper could not split out; (b) live for queued rows of kinds the mover skips; (c) live for started rows. (b) and
+  (c) are live actions on rows: the XO is told before each stage.
+- Done when: fixture tests cover every "never touched" rule; the dry run's list is checked by hand against GitHub
+  for 20 rows with no false positive; after go-live the event log shows slot-hours on already-replaced commits.
+
+### WP6. One build host (operator priority: cost)
+- Facts: each host is about USD 5,182 a month, of which about 1,098 is disk that is still paid while stopped. On 5
+  and 6 Dec 53-55% of 43 slots were held, about what one host offers (21 or 22).
+- Sequence: reaper live (WP5), then drain one host with the fleet's `interim-stop.sh` (it puts the host in
+  `SLOTPICK-AVOID` first, so no new row lands), wait until it reads empty twice, stop it. Never with a release claim
+  open; never terminate.
+- Gate to drain: over the last 2 hours, mean busy slots at or under 18 and 90th-percentile queue wait under 10 min.
+- Capacity guard (watchdog rule): on one host, rows waiting over 20 for 20 min, or 90th-percentile wait over 30 min,
+  raises `CAPACITY: start the second host`. The start stays the XO's action. The operator is asked whether the
+  train may start and stop the second host itself on that rule.
+- Done when: one host is stopped with the queue served, or the gate's numbers are reported with the reason it was
+  not met.
+
+### WP7. Build reuse: kept worktree and commit affinity (WP §11.4 candidate 3; R3)
+- Lane 8 proved the recipe on a side runner (543 s against 1,606 s for two gates of one commit; next commit 1 crate
+  rebuilt against 88). Safety rule: one build directory only ever sees one worktree, switched in place.
+- Tonight: take lane 8's hand-off into the repo; trial on two slots of the host that stays up, crates rebuilt per
+  row and verdict equality recorded in the event log. Roll out to every slot only on a clean trial. This is the
+  lever that makes one host hold at Monday load, so it follows WP6's drain rather than gating it.
+
+### WP8. Changes to lane-owned live files, proposed as patches through the XO
+1. Main batching on (`MAIN-BATCH-ON`), after the trial numbers: the integration branch's record since 2 Dec and a
+   replay of main's last 5 days of single unions grouped in fours.
+2. Signer loop: take `launch-missing.sh` out of the signing pass (its own unit) and fix the skip-cache age, so a
+   round is the 10 minutes it was designed to be (WP §6.3: 23-40 min rounds, median 74 min to a signature).
+3. In-flight unions stay valid: a newly eligible member is queued behind the last in-flight one.
+4. Dated lines in every loop's log.
+Each is a patch file with a fixture test in `train/patches/`, applied by the owning lane in its own gap.
+
+### WP9. Hold visibility (WP §11.4 candidate 8)
+- From WP2's change records: who has which change held, since when. `STATUS.md` lists holds older than 2 hours.
+  63 of 194 merges were held; their median from signed to merged was 226 minutes against 7.
+
+## 6. Schedule (AEDT)
+
+| When | Work |
+|---|---|
+| 11:45-12:30 | Repo, plan, first snapshot (WP1). Plan sent to the XO and observer. |
+| 12:30-16:30 | Build WP2, WP3, WP5 with tests; build-host row scanner. |
+| 16:30-18:00 | Deploy evlog, watchdog, drift timer, reaper in dry run. Check against git and the hosts. |
+| 18:00-21:00 | Service cut-over of the loops (WP4), one at a time in XO gaps. Reaper stage (b), then (c). |
+| 21:00-23:00 | Batching trial numbers to the XO, observer and operator; patches WP8 to lanes. Kept-worktree trial. |
+| 23:00-03:00 | Measure on the event log. Drain and stop one host when the gate is met (WP6). |
+| 03:00-06:00 | Watch; first v3 report from the store; hand-over notes and runbook; status to the operator. |
+
+## 7. Risks
+
+| Risk | Guard |
+|---|---|
+| The reaper stops a row someone needed | Dry run first; void not red; never proofs or unions; fail closed on any read error; one switch file stops it |
+| A service cut-over leaves a loop down | One at a time, between rounds, read-back, the watchdog already running before the first cut-over |
+| One host cannot carry Monday | Capacity guard and a start by the XO in minutes; the stopped host keeps its disks |
+| A third controller on rows (R2) | The reaper never launches or moves; it only ends rows, with the fleet's own tools, and logs each act |
+| Collision with lanes' armed changes | No edit to a lane file except through the XO; patches, not edits |
+| New code wrong | Fixture tests per rule; everything new is read-only except the reaper and the host stop |
+
+## 8. Reporting
+
+A note to the XO and the observer before each live change: what, why, how to undo. `~/train-v3/STATUS.md` is the
+running state. The operator gets a status report when the plan is sent, at each stage that changes cost or merging,
+and at 06:00.

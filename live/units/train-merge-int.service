@@ -1,0 +1,26 @@
+# Program D (MASTER_PLAN §1D) unit, owner L9. Installed by scripts/buildtrain/services/install.sh; edit HERE, then install + restart between rounds.
+[Unit]
+Description=Build train: integration merge loop (amrun.sh -> automerge-loop-l9.sh); exits 0 on an empty queue and the unit starts it again 10 min later (Restart=always, L9 review 5 Dec: on-failure left it down after the first drain); train-signer may also start it with systemctl --user start (never setsid: it must not sit in the signer's cgroup); 2 = AMRUN-STOPPED never restarts (L9)
+Documentation=file:/var/tmp/example-lane/rr/PROGRAM-D-INVENTORY.md
+After=train-build-agent.service
+Wants=train-build-agent.service
+StartLimitIntervalSec=1800
+StartLimitBurst=10
+
+[Service]
+Type=simple
+# systemd ignores SIGPIPE in a service by default, so a pipeline here would see EPIPE (exit 1), not SIGPIPE (exit 141).
+IgnoreSIGPIPE=no
+WorkingDirectory=/var/tmp/lane-nine
+ExecCondition=/bin/sh -c "[ ! -e /var/tmp/lane-nine/AMRUN-STOPPED ]"
+ExecStart=/usr/bin/env -i HOME=/home/reviewer USER=developer LOGNAME=developer LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/1000 SSH_AUTH_SOCK=/nonexistent/review/disabled-agent PATH=/home/reviewer/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin TRAIN_STOP_WAIT_S=840 /bin/bash /var/tmp/example-lane/rr/one-copy.sh merge-int /bin/bash /var/tmp/lane-nine/amrun.sh
+Restart=always
+RestartSec=600
+RestartPreventExitStatus=2
+KillMode=mixed
+TimeoutStopSec=900
+StandardOutput=append:/var/tmp/example-lane/rr/loop-logs/train-merge-int.out
+StandardError=inherit
+
+[Install]
+WantedBy=default.target

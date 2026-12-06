@@ -1,0 +1,31 @@
+#!/bin/bash
+. /var/tmp/example-lane/rr/slotdefault.sh  # L9 2 Dec (XO): unset L6_SLOT -> slotpick.sh, never a fixed letter; no pick = no launch
+# L6 1 Dec NEXTEST variant (Captain order, XO lever: nextest-lanes, one private PG db + redis per running test). Same rows as queue-X-gated.sh;
+# each '$TL cargo test' becomes scripts/nextest-lanes.sh --slots ${L6_NX_SLOTS:-12} on the main PG (127.0.0.1), plus a separate '$TL cargo test --doc' L6 2 Dec 16:1xZ (XO MAJOR, worker_b disk PG checkpoint stall): NX now targets the RAM PG 127.0.0.12 (tmpfs, fsync off) via L6_NX_PG; every --fresh test reset is DROP + CREATE FILE_COPY, each forcing an immediate checkpoint on the disk cluster.
+# step for whole-crate rows (nextest runs no doctests). Tag gatednx<SFX>. Prove MATCH against the serial row before any switch. Original header: queue the feature-gated rows a PR needs (gated-rows.py, direct crates; all rows on a Cargo.lock/Cargo.toml/migrations change). args: <head40> <base40>. Slot from L6_SLOT. Prints GATED-NONE when no row applies.
+(
+set -u; cd /var/tmp/example-lane/rr
+H=${1:?sha}; B=${2:?base}; [ ${#H} = 40 ] && [ ${#B} = 40 ] || { echo NEED-FULL-SHA; exit 2; }
+GR=/home/reviewer/src/sample_project6; for x in $B $H; do git -C $GR cat-file -e $x^{commit} 2>/dev/null || git -C $GR fetch -q origin $x 2>/dev/null; git -C $GR cat-file -e $x^{commit} 2>/dev/null || { echo "ERROR GATED-NOOBJ ${x:0:8} (fail closed)"; exit 2; }; done
+GO=$(python3 gated-rows.py $GR $B $H ${L6_GATED_MODE:-}) || { echo "ERROR GATED-ROWS rc=$? ${H:0:8} (fail closed)"; exit 2; }
+mapfile -t R < <(printf '%s' "$GO" | grep .)
+if [ -n "${L6_GATED_ONLY:-}" ]; then F=(); for r in "${R[@]}"; do l=${r%%|*}; [[ "$l" =~ $L6_GATED_ONLY ]] && F+=("$r"); done; R=("${F[@]}"); fi
+# L6 1 Dec (XO ruling 1(a), Captain's single-server ruling; L9 CHANGES #88): a PR-head launch never runs the labels in
+# gated-rows.py PER_PR_EXCLUDE (cluster-mode), even with --all. L6_GATED_SWEEP=1 (an explicit sweep) keeps them.
+if [ "${L6_GATED_SWEEP:-0}" != 1 ]; then EXC=" $(sed -n "s/^PER_PR_EXCLUDE = {\(.*\)}.*/\1/p" gated-rows.py | tr -d "'" | tr ',' ' ') "
+  [ -n "${EXC// }" ] || { echo "ERROR PER_PR_EXCLUDE unreadable in gated-rows.py (fail closed)"; exit 2; }
+  F=(); for r in "${R[@]}"; do l=${r%%|*}; case "$EXC" in *" ${l#T:} "*) echo "PER-PR-EXCLUDED $l (single-server ruling; L6_GATED_SWEEP=1 to run)" >&2;; *) F+=("$r");; esac; done; R=("${F[@]}"); fi
+[ ${#R[@]} -gt 0 ] || { echo "GATED-NONE ${H:0:8}"; exit 0; }
+( . ./slot${L6_SLOT}-q.sh; P="$P|^test result|panicked|FAILED|left:|right:|^error|^ *--> |^     Running|^running [0-9]+ test|STEPSECS|Summary \\["
+eval "$(declare -f q | sed 's/head -n 40/head -n 6000/; s/grep -E -A4/grep -E -A12/; s/tail -n 8/tail -n 12/')"; L6_NEED=80; L6_CAP=260
+APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
+NX="SAMPLECI_TEST_PG_HOST=${L6_NX_PG:-127.0.0.12} ../scripts/nextest-lanes.sh --slots ${L6_NX_SLOTS:-12} --"
+X=(); for r in "${R[@]}"; do r=${r//\$APIF/$APIF}; lab=${r%%|*}; cmd=${r#*|}
+ if [[ "$cmd" == *'$TL cargo test --locked '* ]] && ! { [ -n "${L6_NX_EXCLUDE:-}" ] && [[ "$lab" =~ $L6_NX_EXCLUDE ]]; }; then args=${cmd#*'$TL cargo test --locked '}; pre=${cmd%%'$TL cargo test --locked '*}; args=${args% -- --test-threads=1}
+  r="$lab|${pre}$NX --locked $args"
+  [[ "$args" == *"--test "* ]] || X+=("${lab%]}-doc]|${pre}$TL cargo test --locked ${args/--no-fail-fast/} --doc")
+ fi; r=${r//\$TL/$TL}; c0=${r#*|}; r="${r%%|*}|( l6t0=\$(date +%s); $c0; l6r=\$?; echo STEPSECS=\$(( \$(date +%s)-l6t0 )); exit \$l6r )"; case "$r" in *'$TL'*|*'$APIF'*) echo "ERROR unexpanded $r"; exit 9;; esac; X+=("$r"); done
+[ -n "${L6_GATED_SHOW:-}" ] && printf '%s\n' "${X[@]}" | cut -c1-160 >&2
+q ${L6_NX_TAGPFX:-gatednx}${L6_TAGSFX:-}-${H:0:8}-${L6_SLOT} $H "${X[@]}"
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error'
+)

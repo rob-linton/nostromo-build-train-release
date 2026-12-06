@@ -1,0 +1,8 @@
+[Unit]
+Description=L6 lane WIP checkpoint into local-only /var/tmp/poc-l6-ckpt.git (Captain standing order 26 Nov)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /var/tmp/poc-l6-ckpt-tools/l6-checkpoint.sh
+StandardOutput=append:/var/tmp/poc-l6-ckpt-tools/checkpoint.log
+StandardError=append:/var/tmp/poc-l6-ckpt-tools/checkpoint.log

@@ -1,0 +1,1 @@
+cut -d" " -f2 /proc/loadavg; for x in a b c d e f g h i j k p q r s x y z 1b 1c 1d; do X=$(echo $x | tr a-z A-Z); f=/home/builduser/locks/BUILD-VM-IN-USE-$X.lock; [ -f $f ] && ! grep -q '^\(HOLDER\|WAITING\)' $f && echo -n "$x "; done; echo; df -BG --output=avail / | tail -n 1
