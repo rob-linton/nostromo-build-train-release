@@ -11,6 +11,7 @@ The HOST line also carries a row-environment report (env_report below): the NAME
 this host, never their values (except a short fixed list of launcher settings). It reads start-up files and
 /proc/<pid>/environ only.
 """
+import calendar
 import json
 import os
 import re
@@ -36,7 +37,7 @@ LOADSTART = re.compile(rb"^LOAD-START ([0-9.]+)")
 
 def utc_to_epoch(s):
     try:
-        return int(time.mktime(time.strptime(s, "%Y-%m-%dT%H:%M:%SZ")) - time.timezone)
+        return calendar.timegm(time.strptime(s, "%Y-%m-%dT%H:%M:%SZ"))   # UTC, whatever the host's zone or summer time
     except Exception:   # noqa: BLE001
         return None
 
