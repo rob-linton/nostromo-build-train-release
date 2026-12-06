@@ -377,7 +377,12 @@ if [ -z "$best" ]; then say "WARN: could not read any queue for: ${L[*]}; printi
 [ -n "$CBKON" ] && echo "# $now CHARGE $best $MYCHG" >> "$LED"   # v3 6 Dec: this pick's charge by kind, read back by the PACE sum above
 echo "$best $now" >> "$LED"
 [ -n "$ORD" ] && ord_drop
-tail -n 600 "$LED" > "$LED.tmp" 2>/dev/null && mv "$LED.tmp" "$LED"
+# L6 7 Dec post-cut ledger fix (XO + observer): trim by AGE, not line count. A 600-line tail let WAIT/PACE chatter
+# (~2 lines/s) push pick and CHARGE lines out of the PACE window (PWIN 300 s), so a host's charge sum could read short.
+# Keep every line (pick, CHARGE or "#" chatter: field 2 is the epoch in each) newer than SLOTPICK_LEDGER_KEEP_S (1800 s,
+# 6x PWIN); a 20000-line backstop bounds the file if the clock or a writer misbehaves. A line with no epoch is kept.
+LKEEP=${SLOTPICK_LEDGER_KEEP_S:-1800}; [[ "$LKEEP" =~ ^[0-9]+$ ]] && [ "$LKEEP" -ge "$PWIN" ] || LKEEP=1800
+awk -v t=$((now - LKEEP)) '$2 !~ /^[0-9]+$/ || $2 > t' "$LED" 2>/dev/null | tail -n 20000 > "$LED.tmp" && mv "$LED.tmp" "$LED"
 summary=""; for x in "${L[@]}"; do summary+="$x=${N[$x]:-?}/${W[$x]:-?} "; done
 for h in "${!HOT[@]}"; do [ "${SLOTPICK_DB:-1}" = 1 ] && say "HOT host $h (${HOT[$h]}): DB rows +${SLOTPICK_HOT_MIN:-600} min there"; done
 say "$best (score ${bestn} min) [load5${LOADS} hold $LH] of queue/deps ${summary% }$([ "$I3PREF" = 1 ] && echo " [worker_c DB preference: $i3busy/$I3CAP busy]")"
