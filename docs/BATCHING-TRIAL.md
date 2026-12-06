@@ -63,7 +63,7 @@ observer's own statement).
 - Lane 9, which owns the script, has the fix for finding 1 (hand the check the tree before the *first* member) and
   findings 2 to 5.
 
-## Where the fixes stand (20:16 AEDT, after lane 9's first fix went live at 19:16)
+## Where the fixes stand (20:37 AEDT, after lane 9's first fix went live at 19:16)
 
 Batching is still off on both branches. Lane 9's fix is in the live script, and this session ran the trial's tests against
 a copy of it (78 checks now: two were added for findings 2 and 8):
