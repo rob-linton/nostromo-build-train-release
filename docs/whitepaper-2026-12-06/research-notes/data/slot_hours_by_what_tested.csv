@@ -1,0 +1,9 @@
+what,slot-h,share of slot-h,rows,share of rows
+"open on 6 Dec, superseded commit",332,32.5%,1020,33.9%
+no change number in the row name,227,22.2%,664,22.0%
+"merged change, the commit that merged",143,14.0%,478,15.9%
+"merged change, an earlier (superseded) commit",135,13.2%,346,11.5%
+"open on 6 Dec, current commit",76,7.5%,222,7.4%
+merged-result tree,49,4.8%,113,3.8%
+closed without merging,42,4.1%,111,3.7%
+"change not in the pull (not merged since 6 Oct, not open, not closed since 14 Nov)",18,1.7%,59,2.0%

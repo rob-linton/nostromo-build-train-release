@@ -1,0 +1,19 @@
+reason,lines,share
+merge conflict (merge-tree rc!=0),445,28.0%
+union check pending,440,27.7%
+other: union of this change is the chain's row (chained t,231,14.5%
+order: an earlier member must merge first,188,11.8%
+stack carry: owner rebases,54,3.4%
+union check launched this pass,52,3.3%
+union launch error (control pending),50,3.1%
+other: sim: FETCH-FAIL,48,3.0%
+head moved (new push after sign),26,1.6%
+other: HOLD-INTEGRATION: XO 17:26Z (panel MAJOR): nothing,18,1.1%
+already merged/closed,12,0.8%
+other: signer recheck: RECHECK-REFUSE #N H :: T: unit bac,9,0.6%
+other: signer recheck: RECHECK-REFUSE #N H :: D: not TREE,4,0.3%
+other: MIGRATION-ORDER BAD head H: H not above tip max H,4,0.3%
+other: signer recheck: RECHECK-REFUSE #N H :: A: arm CB s,3,0.2%
+other: signer recheck: RECHECK-REFUSE #N H :: R: cannot r,3,0.2%
+other: signer recheck: RECHECK-REFUSE #N H :: HELD: Stage,1,0.1%
+other: signer recheck: RECHECK-REFUSE #N H :: C: CI PENDI,1,0.1%

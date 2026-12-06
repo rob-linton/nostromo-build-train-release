@@ -1,0 +1,19 @@
+reason,lines,share
+hold label (train-hold / hold),7833,71.8%
+union check pending,1936,17.8%
+head moved (new push after sign),572,5.2%
+order: an earlier member must merge first,120,1.1%
+needs a green gate row,90,0.8%
+CI pending,80,0.7%
+union check launched this pass,64,0.6%
+union launch error (control pending),56,0.5%
+draft,48,0.4%
+no signer receipt,28,0.3%
+already merged/closed,24,0.2%
+merge conflict (merge-tree rc!=0),23,0.2%
+union launch error (other),13,0.1%
+GitHub API read failed,9,0.1%
+other: CI NONE,5,0.0%
+other: anchors on result: check-anchors H rc=1  FAILED :,1,0.0%
+other: CI,1,0.0%
+other: HOLD-MAIN: L6 test 17:42:07,1,0.0%

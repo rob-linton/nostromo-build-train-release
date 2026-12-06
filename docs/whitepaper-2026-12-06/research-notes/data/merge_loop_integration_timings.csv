@@ -1,0 +1,11 @@
+interval,n,p50,p75,p90,p99,max
+first SIGN in signer log (same head) → merged,100,60,119,250,534,543
+signer receipt file mtime (gated-ok/<head>) → merged,110,53,117,246,514,537
+signed (earlier of the two) → merged,110,57,118,250,521,543
+first line about the PR in the merge-loop log → merged,110,4,59,238,3131,3180
+last hold-label refusal → merged (PRs that were held),0,-,-,-,-,-
+"signed → merged, PRs never refused for a hold label",110,57,118,250,521,543
+"signed → merged, PRs refused for a hold label at least once",0,-,-,-,-,-
+head commit → signed,110,114,448,845,1267,2598
+UNION-OK first logged → merged,90,0,0,0,21,185
+head commit → merged (same PRs),110,272,608,919,1380,2689

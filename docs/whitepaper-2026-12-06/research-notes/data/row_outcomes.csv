@@ -1,0 +1,4 @@
+outcome,rows,share,slot-h,share of slot-h
+green (every step's last exit code 0),2370,78.7%,672,65.8%
+red (a step's last exit code non-zero),456,15.1%,282,27.6%
+"no step recorded (ended before any step, or log without step lines)",187,6.2%,67,6.6%

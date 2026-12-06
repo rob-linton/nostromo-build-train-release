@@ -1,0 +1,8 @@
+type,n,share,median files,median lines changed
+"other (scripts, deploy, tools, CI)",1250,29.7%,4,145
+backend code,1222,29.0%,8,491
+docs-only,793,18.8%,3,47
+flutter code,430,10.2%,8,252
+test-only,376,8.9%,3,102
+backend+flutter,142,3.4%,21,1202
+empty,1,0.0%,1,2

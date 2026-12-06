@@ -1,0 +1,7 @@
+STOP reason (numbers folded),n
+merge step: checks: N BAR-FAIL: mergeable UNKNOWN,67
+merge step: checks: N BAR-FAIL: closing keyword in body,3
+merge step: BAR-PASS main == H; files OK; merge-tree rcN error: fetching ref refs/remotes/,2
+merge step: BAR-PASS main == H; files OK; merge-tree rcN non-N OK status code: N Bad Gatew,2
+merge step: STOP #N: bar H False OPEN N - - closed_#N,1
+merge step: checks: N BAR-FAIL: mergeable UNKNOWN; closing keyword in body,1

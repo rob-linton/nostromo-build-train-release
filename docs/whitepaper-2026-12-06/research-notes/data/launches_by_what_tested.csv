@@ -1,0 +1,9 @@
+what,launches,share
+"open on 6 Dec, superseded commit",3487,33.1%
+"merged change, an earlier (superseded) commit",1654,15.7%
+no change number in the row name,1560,14.8%
+"merged change, the commit that merged",1526,14.5%
+"open on 6 Dec, current commit",1330,12.6%
+merged-result tree,582,5.5%
+closed without merging,320,3.0%
+"change not in the pull (not merged since 6 Oct, not open, not closed since 14 Nov)",84,0.8%

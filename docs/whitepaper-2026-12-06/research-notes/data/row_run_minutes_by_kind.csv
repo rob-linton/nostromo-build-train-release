@@ -1,0 +1,10 @@
+,n,p50,p75,p90,p99,max,mean
+"run, all rows",3013,11.0,21.8,54.7,148.0,276,20.3
+"run, cover row (other gates)",1392,7.0,16.3,22.0,95.7,276,11.8
+"run, lane's own row",698,13.1,24.7,39.7,63.7,101,17.1
+"run, gated feature row",327,8.3,14.6,38.4,121.0,185,15.3
+"run, other named row",190,11.4,25.9,63.4,195.4,205,26.1
+"run, vector security suites",134,64.9,76.7,88.0,162.5,201,69.6
+"run, merged-result check (union)",113,28.8,44.8,52.9,67.3,80,26.0
+"run, whole-backend tests-lane",97,112.8,137.1,148.7,179.6,211,94.6
+"run, release proof",62,19.1,38.0,55.1,71.3,72,24.4

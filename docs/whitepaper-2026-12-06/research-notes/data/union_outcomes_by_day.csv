@@ -1,0 +1,6 @@
+day,launches,"CANCELLED (pruned: tree no longer a queued merge result, or stopped)",FAIL (red),PASS (green),PENDING at read time,superseded/unknown (status file names another row or none),launch→PASS p50 min,p90
+2026-12-02,245,75,1,62,25,82,29,60
+2026-12-03,138,49,0,54,0,35,64,89
+2026-12-04,54,5,0,36,0,13,49,57
+2026-12-05,124,30,0,88,0,6,48,63
+2026-12-06,31,13,0,14,2,2,50,66

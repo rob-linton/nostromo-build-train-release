@@ -1,0 +1,9 @@
+kind,slot-h,share,rows,mean min
+cover row (other gates),274,26.8%,1392,12
+lane's own row,199,19.5%,698,17
+vector security suites,155,15.2%,134,70
+whole-backend tests-lane,153,15.0%,97,95
+gated feature row,84,8.2%,327,15
+other named row,83,8.1%,190,26
+merged-result check (union),49,4.8%,113,26
+release proof,25,2.5%,62,24

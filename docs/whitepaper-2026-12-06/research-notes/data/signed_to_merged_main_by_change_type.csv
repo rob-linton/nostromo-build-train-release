@@ -1,0 +1,7 @@
+type,n,p50,p75,p90,p99,max
+"other (scripts, deploy, tools, CI)",56,43,151,243,2151,3006
+docs-only,50,8,21,146,1871,3047
+backend code,37,56,155,246,1610,1626
+test-only,23,325,428,486,3035,3039
+flutter code,20,31,219,481,2971,3271
+backend+flutter,8,28,74,93,127,130

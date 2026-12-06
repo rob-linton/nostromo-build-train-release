@@ -1,0 +1,6 @@
+kind,n,p50,p75,p90,p99,max
+single union (tip + one change),81,49,56,64,129,179
+all,254,49,60,72,188,333
+cancelled: launch→cancel,165,14,30,43,64,88
+chained union,123,50,61,71,89,97
+tip check (integration tip),50,41,56,138,298,333

@@ -1,0 +1,9 @@
+kind,rows,green,red,no step recorded
+cover row (other gates),1392,83%,9%,8%
+lane's own row,698,72%,25%,3%
+gated feature row,327,96%,4%,1%
+other named row,190,62%,25%,13%
+vector security suites,134,69%,31%,0%
+merged-result check (union),113,93%,0%,7%
+whole-backend tests-lane,97,46%,54%,0%
+release proof,62,53%,5%,42%

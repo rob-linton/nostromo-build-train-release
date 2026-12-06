@@ -1,0 +1,6 @@
+period,dates (AEDT),days,merges,per day,p50,p75,p90,p99
+before any row runner,2026-10-06 .. 2026-11-13,39,2649,67.9,0.65,2.63,7.7,73
+"old build host row runner, before train2 label",2026-11-14 .. 2026-11-17,4,316,79.0,0.81,2.74,4.6,14
+train2 label era,2026-11-18 .. 2026-11-30,13,961,73.9,2.26,6.10,16.3,103
+"two 96-core hosts + l6 merge loop, to cut 33",2026-12-01 .. 2026-12-03,3,169,56.3,1.15,4.16,8.3,19
+"after cut 33, Program D services",2026-12-04 .. 2026-12-05,2,101,50.5,3.73,6.32,20.9,75

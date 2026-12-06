@@ -1,0 +1,10 @@
+,n,p50,p75,p90,p99,max,mean
+"wait, all rows",3013,9.7,35.2,76.9,190.2,321,26.4
+"wait, cover row (other gates)",1392,13.5,45.1,92.1,187.9,321,31.3
+"wait, lane's own row",698,9.0,32.6,71.3,211.3,288,25.6
+"wait, gated feature row",327,10.9,35.7,67.1,188.3,203,26.1
+"wait, other named row",190,2.5,17.3,38.5,115.8,207,13.9
+"wait, vector security suites",134,3.7,33.1,68.5,170.9,193,22.8
+"wait, merged-result check (union)",113,0.5,9.2,17.2,64.3,116,6.9
+"wait, whole-backend tests-lane",97,12.5,37.2,65.9,157.7,181,25.5
+"wait, release proof",62,0.5,10.7,36.9,79.5,92,9.6
