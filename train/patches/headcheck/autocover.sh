@@ -1,0 +1,89 @@
+#!/bin/bash
+# autocover.sh (L6 3 Dec, XO + Captain "fix the build train"): ONE pass. For every arm result in arm_worker/ newer than the
+# back-fill: AUTOCOVER_STAMP=<file dated earlier> AUTOCOVER_KEEPSTAMP=1 (the live stamp is left alone)
+# last pass, take the PR's newest finished arm (run-<PR>-par.log: last "ARM <PR> head=<h8> ... host=..." with ARM-DONE after
+# it). It acts only when that h8 is the PR's CURRENT origin head (a stale arm never gets covers), runs armcover-list.py and,
+# when it lists gates, launches ONE cover row (queue-X-armcover.sh, slotpick picks the slot) unless a cover row for this
+# PR+head was already launched (rr/launch/cover<PR>-<h8>-*.json). The bar is unchanged: the same gates at the same head;
+# only the hand-off is gone. Log: rr/autocover.log. AUTOCOVER_DRY=1 prints instead of launching (fixture).
+set -u; RR=${AUTOCOVER_RR:-/var/tmp/example-lane/rr}; HA=${AUTOCOVER_HA:-/var/tmp/example-lane/arm_worker}; G=/home/reviewer/src/sample_project6
+ST=${AUTOCOVER_STAMP:-$RR/autocover.stamp}; LOG=${AUTOCOVER_LOG:-$RR/autocover.log}; now=$(date -u +%TZ)
+. $RR/tlhold-int.sh   # L9 2 Dec: TL-HOLD-INT defers the tests-lane cover on integration PRs
+[ -e "$ST" ] || touch -d '30 minutes ago' "$ST"; touch "$ST.new"
+# L6 3 Dec (XO: a launch never blocks a turn; a row never vanishes): covers launch with SLOTPICK_HOLD_WAIT_S=0, so a slotpick
+# HOLD returns at once (HELD-NOT-LAUNCHED) instead of waiting inside this 600 s pass. When a split launched fewer rows than
+# gates, launch/.autocover-held-<PR>-<h8> is written, and every later pass relaunches ONLY the gates with no launch record
+# yet (the per-PR glob skip would otherwise hide them), until all have one or the PR head moves.
+# L6 5 Dec (XO, autocover finding): a gate counts as launched when a per-gate cover record exists OR any launch record at this
+# head names it as its own token in "args" (a hand cover row such as cover15678h or l1nr15682 runs several gates in one row).
+gate_launched() { local p=$1 h8=$2 H=$3 g=$4 f a
+  compgen -G "$RR/launch/cover${p}g$(printf '%s' "$g" | md5sum | cut -c1-4)-$h8-*.json" >/dev/null && return 0
+  for f in "$RR"/launch/*-"$h8"-*.json; do [ -e "$f" ] || continue; grep -qF "\"sha\": \"$H\"" "$f" || continue
+    a=$(grep -o '"args": "[^"]*"' "$f"); a=${a#\"args\": \"}; a=${a%\"}; a=${a//'\\ '/ }; case " $a " in *" $g "*) return 0;; esac; done; return 1; }
+# (b) the launch itself, in the background: it waits for a slot (AUTOCOVER_WAIT_S, default 4 h, like a launcher's pick) instead of
+# one slotpick try per pass, under the per-PR lock (fd 8, inherited), so no other pass relaunches the PR while it waits.
+# .autocover-wait-<PR>-<h8> tells L6's launchers (lp.sh pick) to yield for 20 min, so a waiting cover wins the next PACE window.
+cover_finish() {
+  local p=$1 H=$2 h8=$3 k=$4 hm=$5 wf=$6 W=$7 o nl ng ntl
+  o=$(SLOTPICK_HOLD_WAIT_S=$W bash $RR/queue-X-coversplit.sh $p $H "$k" 8>&- 2>&1 | grep -oE '[a-z0-9]+-[0-9a-f]{8}-[a-z0-9]+ DETACHED-LAUNCH rc=0|NO LAUNCH LINE|TL-NOFIX-NOT-LAUNCHED|HEAD-MOVED-NOT-LAUNCHED|Error.*' | sed 's/ DETACHED-LAUNCH rc=0//' | tr '\n' ' ')
+  rm -f "$wf"; echo "$now LAUNCH #$p $h8 gates: $k -> $o (ended $(date -u +%TZ))" >> "$LOG"
+  # v3 6 Dec: the head moved while the covers waited for a slot (slotdefault's L6_HEADCHECK): nothing more is launched for this
+  # head and the held marker goes, so no pass retries it; the new head's arm gets its own covers.
+  if grep -q 'HEAD-MOVED-NOT-LAUNCHED' <<< "$o"; then rm -f "$hm"; echo "$now HEAD-MOVED #$p $h8: the head moved while its covers waited for a slot; the rest not launched, marker dropped (no retry)" >> "$LOG"; return; fi
+  nl=$(grep -oE '[a-z0-9]+-[0-9a-f]{8}-[a-z0-9]+' <<< "$o" | wc -l); ng=$(wc -w <<< "$k")
+  ntl=$(grep -o 'TL-NOFIX-NOT-LAUNCHED' <<< "$o" | wc -l)
+  [ "$ntl" -gt 0 ] && echo "$now TL-NOFIX #$p $h8: tests-lane cover not launched, the head lacks the tests-lane fix: needs a rebase onto main (no retry)" >> "$LOG"
+  nl=$((nl + ntl))
+  if [ "$nl" -lt "$ng" ]; then : > "$hm"; echo "$now HELD #$p $h8 launched $nl of $ng gates (no slot in ${W}s); the rest retry next pass" >> "$LOG"; else rm -f "$hm"; fi
+}
+cover_launch() {
+  local p=$1 H=$2 h8=$3 k k2 g kk o nl ng hm="$RR/launch/.autocover-held-$1-$3"
+  k=$(python3 $RR/armcover-list.py $p $H 2>&1 | tail -n 1)
+  case "$k" in scripts/*|Documentation/*) ;; *) echo "$now NONE #$p $h8 ($k)" >> "$LOG"; rm -f "$hm"; return;; esac
+  k=$(tlhold_filter "$p" "$k"); [ -n "$k" ] || { echo "$now NONE #$p $h8 (TL-HOLD-INT left no gate)" >> "$LOG"; rm -f "$hm"; return; }
+  if [ -e "$hm" ]; then
+    k2=; for g in $k; do kk=$(printf '%s' "$g" | md5sum | cut -c1-4); gate_launched "$p" "$h8" "$H" "$g" || k2="$k2 $g"; done; k=${k2# }
+    [ -n "$k" ] || { echo "$now HELD-DONE #$p $h8 every gate has a launch record" >> "$LOG"; rm -f "$hm"; return; }
+  fi
+  if [ "${AUTOCOVER_DRY:-0}" = 1 ]; then echo "$now DRY #$p $h8 would launch: $k" >> "$LOG"; return; fi
+  # (a) L6 5 Dec (XO): the marker goes down BEFORE the launch, so a pass killed mid-launch leaves it and the held loop retries
+  # only the gates with no launch record; it is removed once every gate has one (cover_finish, or HELD-DONE).
+  : > "$hm"; : > "$RR/launch/.autocover-wait-$p-$h8"
+  export RR LOG now; setsid bash -c "$(declare -f cover_finish); cover_finish \"\$@\"" _ "$p" "$H" "$h8" "$k" "$hm" "$RR/launch/.autocover-wait-$p-$h8" "${AUTOCOVER_WAIT_S:-14400}" </dev/null >/dev/null 2>&1 &
+  echo "$now LAUNCH-BG #$p $h8 gates: $k (waits up to ${AUTOCOVER_WAIT_S:-14400}s for slots, pid $!)" >> "$LOG"
+}
+for j in $(find "$HA" -maxdepth 1 -name 'l6-*-res-*-par.json' -newer "$ST" 2>/dev/null); do
+  p=$(basename "$j" | sed -E 's/^l6-([0-9]+)-res-.*/\1/'); L=$HA/run-$p-par.log; [ -f "$L" ] || continue
+  h8=$(grep -oE "ARM $p head=[0-9a-f]{8}" "$L" | tail -n 1 | grep -oE '[0-9a-f]{8}$'); [ -n "$h8" ] || continue
+  awk -v p="$p" -v h="$h8" '$0 ~ "ARM " p " head=" h {s=1} s && $0 ~ "ARM-DONE " p {d=1} END {exit d ? 0 : 1}' "$L" || continue
+  H=${AUTOCOVER_HEAD:-$(git -C $G ls-remote origin refs/pull/$p/head 2>/dev/null | cut -f1)}
+  [ "${H:0:8}" = "$h8" ] || { echo "$now SKIP #$p arm $h8 is not the origin head ${H:0:8}" >> "$LOG"; continue; }
+  # a closed/merged PR keeps refs/pull/N/head: only OPEN PRs get covers (one gh call per pass, on the first candidate)
+  [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 400 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
+  [ "$OPEN" != "  " ] || { echo "$now SKIP #$p cannot read the open PR list" >> "$LOG"; unset OPEN; continue; }
+  case "$OPEN" in *" $p "*) ;; *) echo "$now SKIP #$p not open" >> "$LOG"; continue;; esac
+  case " ${DONE_PH:-} " in *" $p-$h8 "*) continue;; esac; DONE_PH="${DONE_PH:-} $p-$h8"   # one PR, two host results: once per pass
+  # L6 4 Dec (Program C): a DENY head (unlisted author, fork, draft, hold, not on main, old head) gets no covers; a GUEST head's
+  # covers go through slot_tier's guest tier and rows cap (a row over the cap is HELD and retried); fleet heads as before
+  gv=$(python3 $RR/guest_gate.py sha "$H" 2>/dev/null | head -n 1); case "$gv" in DENY*) echo "$now SKIP #$p $h8 $gv (no covers)" >> "$LOG"; continue;; esac
+  exec 8>"$RR/launch/.autocover-$p.lock"; flock -n 8 || { echo "$now SKIP #$p another autocover run is launching it" >> "$LOG"; continue; }   # live loop vs back-fill
+  # L6 5 Dec (XO, (a)): an existing cover file no longer means "done" (a partial launch could leave no marker): it becomes a held
+  # marker, so cover_launch launches only the gates with no launch record (HELD-DONE when there are none).
+  if compgen -G "$RR/launch/cover$p-$h8-*.json" >/dev/null || compgen -G "$RR/launch/cover${p}g[0-9a-f][0-9a-f][0-9a-f][0-9a-f]-$h8-*.json" >/dev/null; then
+    [ -e "$RR/launch/.autocover-held-$p-$h8" ] || [ "${AUTOCOVER_DRY:-0}" = 1 ] || { : > "$RR/launch/.autocover-held-$p-$h8"; echo "$now RECHECK #$p $h8 cover records exist: only gates with no launch record go" >> "$LOG"; }; fi
+  cover_launch "$p" "$H" "$h8"
+done
+# L6 5 Dec (XO GO 03:2xZ): the stamp moves once the new-arm loop is done, before the held loop. A pass the 600 s timeout
+# cuts inside the held loop still advances it (the held markers carry their own retries), so the new-arm loop stays short.
+[ "${AUTOCOVER_KEEPSTAMP:-0}" = 1 ] && rm -f "$ST.new" || mv "$ST.new" "$ST"
+for hm in $(ls -tr "$RR"/launch/.autocover-held-* 2>/dev/null); do   # held PRs: their arm is not newer than the stamp any more. L6 5 Dec (XO GO): least recently tried first; a retry rewrites its marker, so a pass cut by the 600 s timeout no longer starves the markers that sort last
+  [ -e "$hm" ] || continue; b=${hm##*/.autocover-held-}; p=${b%-*}; h8=${b##*-}
+  H=${AUTOCOVER_HEAD:-$(git -C $G ls-remote origin refs/pull/$p/head 2>/dev/null | cut -f1)}
+  [ -n "$H" ] || continue
+  [ "${H:0:8}" = "$h8" ] || { echo "$now HELD-STALE #$p $h8: head is now ${H:0:8}; marker dropped (the new head's arm gets its own covers)" >> "$LOG"; rm -f "$hm"; continue; }
+  # L6 3 Dec (XO GO): a held PR that is no longer OPEN gets no more retries (could not read the list = keep the marker, retry as before)
+  [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 400 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
+  if [ "$OPEN" = "  " ]; then unset OPEN; else case "$OPEN" in *" $p "*) ;; *) echo "$now HELD-CLOSED #$p $h8: PR is not open; marker dropped" >> "$LOG"; rm -f "$hm"; continue;; esac; fi
+  exec 8>"$RR/launch/.autocover-$p.lock"; flock -n 8 || continue
+  cover_launch "$p" "$H" "$h8"
+done

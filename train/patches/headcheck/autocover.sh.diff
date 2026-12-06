@@ -1,0 +1,15 @@
+--- autocover.sh.orig	2026-12-06 12:05:55.876586339 +1100
++++ autocover.sh	2026-12-06 12:05:55.926085021 +1100
+@@ -25,8 +25,11 @@
+ # .autocover-wait-<PR>-<h8> tells L6's launchers (lp.sh pick) to yield for 20 min, so a waiting cover wins the next PACE window.
+ cover_finish() {
+   local p=$1 H=$2 h8=$3 k=$4 hm=$5 wf=$6 W=$7 o nl ng ntl
+-  o=$(SLOTPICK_HOLD_WAIT_S=$W bash $RR/queue-X-coversplit.sh $p $H "$k" 8>&- 2>&1 | grep -oE '[a-z0-9]+-[0-9a-f]{8}-[a-z0-9]+ DETACHED-LAUNCH rc=0|NO LAUNCH LINE|TL-NOFIX-NOT-LAUNCHED|Error.*' | sed 's/ DETACHED-LAUNCH rc=0//' | tr '\n' ' ')
++  o=$(SLOTPICK_HOLD_WAIT_S=$W bash $RR/queue-X-coversplit.sh $p $H "$k" 8>&- 2>&1 | grep -oE '[a-z0-9]+-[0-9a-f]{8}-[a-z0-9]+ DETACHED-LAUNCH rc=0|NO LAUNCH LINE|TL-NOFIX-NOT-LAUNCHED|HEAD-MOVED-NOT-LAUNCHED|Error.*' | sed 's/ DETACHED-LAUNCH rc=0//' | tr '\n' ' ')
+   rm -f "$wf"; echo "$now LAUNCH #$p $h8 gates: $k -> $o (ended $(date -u +%TZ))" >> "$LOG"
++  # v3 6 Dec: the head moved while the covers waited for a slot (slotdefault's L6_HEADCHECK): nothing more is launched for this
++  # head and the held marker goes, so no pass retries it; the new head's arm gets its own covers.
++  if grep -q 'HEAD-MOVED-NOT-LAUNCHED' <<< "$o"; then rm -f "$hm"; echo "$now HEAD-MOVED #$p $h8: the head moved while its covers waited for a slot; the rest not launched, marker dropped (no retry)" >> "$LOG"; return; fi
+   nl=$(grep -oE '[a-z0-9]+-[0-9a-f]{8}-[a-z0-9]+' <<< "$o" | wc -l); ng=$(wc -w <<< "$k")
+   ntl=$(grep -o 'TL-NOFIX-NOT-LAUNCHED' <<< "$o" | wc -l)
+   [ "$ntl" -gt 0 ] && echo "$now TL-NOFIX #$p $h8: tests-lane cover not launched, the head lacks the tests-lane fix: needs a rebase onto main (no retry)" >> "$LOG"

@@ -1,0 +1,18 @@
+--- queue-X-coversplit.sh.orig	2026-12-06 12:05:55.873793022 +1100
++++ queue-X-coversplit.sh	2026-12-06 12:05:55.925969031 +1100
+@@ -10,9 +10,12 @@
+   case "$g" in *check-integration-targets-compile*|*check-consumer-workspaces-compile*|*check-bin-target-tests*) db=0;; *) db=1;; esac
+   # L6 3 Dec (XO GO 22:2xZ): gaterow's TL-NOFIX refusal (head lacks the tests-lane fix; nothing launched) is passed through as
+   # its own token, so autocover does not read it as a slotpick HOLD and retry it for ever (#85063/#85347/#85353, ~570 passes each).
+-  a=$( (unset L6_SLOT; SLOTPICK_DB=$db bash queue-X-gaterow.sh "$H" "${TP}g$k" "$g") 2>&1 )
+-  o=$(grep -E 'DETACHED-LAUNCH|Error|ERROR|^TL-NOFIX [0-9a-f]+: no gate left' <<< "$a" | tail -n 1)
+-  case "$o" in TL-NOFIX*) o="TL-NOFIX-NOT-LAUNCHED $g";; esac
++  # v3 6 Dec (L6's placement): slotdefault re-reads #P's head after its wait for a slot (L6_HEADCHECK). A moved head prints
++  # HEAD-MOVED-NOT-LAUNCHED and launches nothing; the token is passed on (autocover drops the held marker) and the loop stops,
++  # because no gate of this head is wanted any more. COVERSPLIT_HEADCHECK=0 switches the check off.
++  a=$( (unset L6_SLOT; [ "${COVERSPLIT_HEADCHECK:-1}" = 1 ] && [[ "${P#\#}" =~ ^[0-9]+$ ]] && export L6_HEADCHECK="${P#\#} $H"; SLOTPICK_DB=$db bash queue-X-gaterow.sh "$H" "${TP}g$k" "$g") 2>&1 )
++  o=$(grep -E 'DETACHED-LAUNCH|Error|ERROR|^TL-NOFIX [0-9a-f]+: no gate left|^HEAD-MOVED-NOT-LAUNCHED ' <<< "$a" | tail -n 1)
++  case "$o" in TL-NOFIX*) o="TL-NOFIX-NOT-LAUNCHED $g";; HEAD-MOVED-NOT-LAUNCHED*) echo "COVERSPLIT #$P ${H:0:8} $g db=$db -> $o"; break;; esac
+   # L6 5 Dec (XO GO (a), observer 17:21): a slot HOLD that outlasted SLOTPICK_HOLD_WAIT_S (slotdefault: HELD-NOT-LAUNCHED,
+   # exit 4) was dropped by the filter above and logged as a bare NO LAUNCH LINE (#85727 gst, 06:12Z). The token stays (autocover.sh
+   # reads it) and slotpick's own HOLD reason follows it, hyphens blanked and "Error" lower-cased so it never reads as a launch
