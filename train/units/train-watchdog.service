@@ -7,6 +7,9 @@ Description=Build train v3: watchdog (watchdog.py); alerts to ~/train-v3/STATUS.
 Type=simple
 WorkingDirectory=%h/src/build-train
 Environment=PYTHONUNBUFFERED=1
+# 6 Dec: 45 min warned on a healthy row whose later step was a full test-suite run (l4g62x15499). Log age cannot tell a
+# long step from a hang, so a row is called frozen only after 3 h until the host scanner reports CPU time (plan 10.6).
+Environment=TRAIN_WD_FROZEN_ROW_S=10800
 Environment=HOME=%h
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 # the watchdog only tests the build agent (ssh-add -l); it makes no ssh connection
