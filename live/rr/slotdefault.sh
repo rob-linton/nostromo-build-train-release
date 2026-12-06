@@ -27,7 +27,26 @@ if [ -z "${L6_SLOT:-}" ]; then
        done
        [ "$L6_SLOT" = HOLD ] && { echo "HELD-NOT-LAUNCHED $(basename "$0") $* : every host stayed over rr/LOAD-HOLD for ${_sd_w} s; nothing queued; relaunch it" >&2; exit 4; }
        case "$L6_SLOT" in ''|PAUSED) echo "ERROR: slotpick gave no slot (${L6_SLOT:-none}); not launching (no fixed-letter fallback)" >&2; exit 3 ;; esac
-       echo "slotdefault: L6_SLOT unset -> picker chose $L6_SLOT (heavy=$_sd_heavy)" >&2 ;;
+       echo "slotdefault: L6_SLOT unset -> picker chose $L6_SLOT (heavy=$_sd_heavy)" >&2
+       # v3 6 Dec (operator's order; placement by L6): a launcher that waited above launches the head it was GIVEN, and rows were
+       # starting on heads replaced half an hour earlier (cover15853g8372-be9690e9-j started 00:59Z; #85853 had moved before
+       # 00:32Z). Opt-in: the caller exports L6_HEADCHECK="<PR> <head40>". On the got-a-slot path, before anything is queued,
+       # re-read the PR: same head and OPEN -> go on; head moved, or the PR merged or closed -> ONE fixed line on stdout and
+       # stderr and exit 6, nothing launched; unreadable -> HEAD-UNREAD and launch (a GitHub blip never stops rows).
+       # L6_HEADCHECK_CMD (fixture only) replaces the gh call; it prints "<STATE> <head40>".
+       if [ -n "${L6_HEADCHECK:-}" ]; then
+         read -r _hc_pr _hc_h _hc_x <<< "$L6_HEADCHECK"
+         if [[ "$_hc_pr" =~ ^[0-9]{1,6}$ ]] && [[ "$_hc_h" =~ ^[0-9a-f]{40}$ ]] && [ -z "${_hc_x:-}" ]; then
+           _hc_now=$(${L6_HEADCHECK_CMD:-timeout 30 gh pr view "$_hc_pr" -R ExampleOrg/sample_project --json state,headRefOid -q '.state+" "+.headRefOid'} 2>/dev/null </dev/null | head -n 1)
+           if [[ "$_hc_now" =~ ^(OPEN|MERGED|CLOSED)\ [0-9a-f]{40}$ ]]; then
+             if [ "$_hc_now" != "OPEN $_hc_h" ]; then
+               _hc_to=${_hc_now#* }; _hc_to=${_hc_to:0:8}; [ "${_hc_now%% *}" = OPEN ] || _hc_to=${_hc_now%% *}
+               echo "HEAD-MOVED-NOT-LAUNCHED #$_hc_pr ${_hc_h:0:8} -> $_hc_to : the change left this head while the launch waited for a slot; nothing queued" | tee /dev/stderr
+               exit 6
+             fi
+           else echo "HEAD-UNREAD #$_hc_pr ${_hc_h:0:8}: could not re-read the PR head (${_hc_now:-no answer}); launching as given" >&2; fi
+         else echo "HEAD-CHECK-SKIPPED: L6_HEADCHECK is not '<PR> <head40>' (${L6_HEADCHECK:0:60}); launching as given" >&2; fi
+       fi ;;
   esac
   export L6_SLOT
 fi
