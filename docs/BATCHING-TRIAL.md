@@ -16,7 +16,7 @@ that is one check per change. Batching runs one check for up to four queued chan
 it fails, the batch is split and each change is checked alone. Your terms on 5 December: up to four, a red splits to
 singles, no check lighter than today's, and a trial before switch-on.
 
-## What the trial found (seven findings; six from the trial's tests, one from the review of the first fix)
+## What the trial found (eight findings; six from the trial's tests, two from the review of the first fix)
 
 1. **A batch checked only its last change.** The check decides what to compile and test from the files that changed. For a
    batch it was handed the tree just before the *last* member, so it planned for that one change and then credited all
@@ -45,12 +45,20 @@ right changes are credited, not what the batch row was told to run. The change t
 reviewed by the observer on the morning of 6 December, and that review did not check what a batch hands the check (the
 observer's own statement).
 
+8. Low, and only while batching is on: on the chat branch a batch's credits were not tied to a record of which check
+   covered them (main has that record), so a change of state between launch and credit could credit a member from a
+   check that never planned it. Found by lane 9 while reviewing its own fix, which closes it.
+
 ## What has been done
 
 - Batching is off on the chat branch and stays off on main (directed by the observer at 16:34 AEDT; relayed and ruled by
   the XO at 16:37).
 - The unused credits are dropped, and one combined check over everything that merged to the chat branch on a batch credit
-  has been ordered, to restore the bar; its result will be added here.
+  was run to restore the bar: **it passed at 17:02 AEDT** (row `l9unionrestore925`, 89 seconds). It covered the whole
+  span from the tree before the first such merge to the branch tip: 13 changed files, all in the chat app, and it ran all
+  five chat test files in that span (each batch row had run one). The four changes that merged in that span (change-revision-b9cb7af56,
+  change-revision-76ba45f10, change-revision-d9e255b3d, change-revision-5f335104e) change only chat files, so no backend code went unchecked. So what merged was sound; the fault
+  is that the train did not know that when it merged them.
 - Lane 9, which owns the script, has the fix for finding 1 (hand the check the tree before the *first* member) and
   findings 2 to 5.
 
