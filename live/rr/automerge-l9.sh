@@ -21,7 +21,11 @@ case $T in main|integration/ExampleOrg-agents) ;; *) say "REFUSE #$P bad target 
 [ "$T" != main ] && bash /var/tmp/lane-nine/union-post-poll.sh 2>&1 | while read -r l; do say "$l"; done
 [ -e $RR/HOLD-ALL ] && { say "REFUSE #$P HOLD-ALL: $(head -c 120 $RR/HOLD-ALL)"; exit 1; }
 [ "$T" = main ] && [ -e $RR/HOLD-MAIN ] && { say "REFUSE #$P HOLD-MAIN: $(head -c 120 $RR/HOLD-MAIN)"; exit 1; }
-[ "$T" != main ] && [ -e $RR/HOLD-INTEGRATION ] && { say "REFUSE #$P HOLD-INTEGRATION: $(head -c 120 $RR/HOLD-INTEGRATION)"; exit 1; }
+# L9 6 Dec (XO GO; observer 15:45 AEDT integration hold for the #85810 sync): a line "EXEMPT <PR>" in the hold file lets THAT PR
+# through this hold only (exact line; every later bar still applies). Any other PR, or an unreadable hold file, is refused as before.
+if [ "$T" != main ] && [ -e $RR/HOLD-INTEGRATION ]; then
+  grep -qxF "EXEMPT $P" $RR/HOLD-INTEGRATION 2>/dev/null || { say "REFUSE #$P HOLD-INTEGRATION: $(head -c 120 $RR/HOLD-INTEGRATION)"; exit 1; }
+  say "HOLD-INTEGRATION present; #$P is EXEMPT (line \"EXEMPT $P\" in the hold file): goes on to the other bars"; fi
 j=$(gh pr view $P --json state,isDraft,baseRefName,headRefOid,labels 2>/dev/null) || { say "REFUSE #$P gh view failed"; exit 1; }
 why=$(python3 -c '
 import json,sys; d=json.loads(sys.argv[1]); h,t=sys.argv[2],sys.argv[3]; b=[]
