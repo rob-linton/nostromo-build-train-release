@@ -6,8 +6,8 @@ For the Captain. Sunday 6 December 2026. One page.
 
 **Do not switch batching on for main.** The trial you asked for on 5 December found a fault that would have let changes
 merge with less testing than they get today. It was found before main was switched on, so main was never exposed. The
-chat branch had batching on and was exposed for about three hours today; it is now back on single checks and the gap is
-being closed (below).
+chat branch had batching on and was exposed from 11:33 until merges on that branch were held at 15:47 AEDT, about four
+and a quarter hours; it is now back on single checks and the gap is being closed (below).
 
 ## What batching is
 
@@ -21,8 +21,9 @@ singles, no check lighter than today's, and a trial before switch-on.
 1. **A batch checked only its last change.** The check decides what to compile and test from the files that changed. For a
    batch it was handed the tree just before the *last* member, so it planned for that one change and then credited all
    four. On the chat branch today, the first batch of four ran a single chat test file for 101 seconds and compiled no
-   backend code, although one member changed a backend test. Three changes (change-revision-b9cb7af56, change-revision-76ba45f10, change-revision-d9e255b3d) merged to the chat
-   branch on such credits between 15:32 and 15:42 AEDT. Nothing reached main.
+   backend code, although one member (change-revision-47ffd0f7f) changes a backend test file; the third batch had the same shape (change-revision-67128fffc, a
+   backend test file, no crate compiled). Three changes (change-revision-b9cb7af56, change-revision-76ba45f10, change-revision-d9e255b3d) merged to the chat branch on such
+   credits between 15:32 and 15:42 AEDT. Nothing reached main.
 2. **If a batch's row dies and cannot be relaunched, a single check of the last change can be credited to the earlier
    ones.** Same harm as 1, by a rarer path.
 3. **A safeguard that only writes a log line.** When a batch is launched without its members' plans the code says "this
@@ -35,20 +36,24 @@ singles, no check lighter than today's, and a trial before switch-on.
    shown.
 
 Why earlier testing missed it: every batch in the replay of 69 real rows was green, and the existing tests check that the
-right changes are credited, not what the batch row was told to run.
+right changes are credited, not what the batch row was told to run. The change that narrowed the check's file set was
+reviewed by the observer on the morning of 6 December, and that review did not check what a batch hands the check (the
+observer's own statement).
 
 ## What has been done
 
-- Batching is off on the chat branch and stays off on main (the XO's ruling, 16:34 AEDT; the observer directs the same).
-- The unused credits are dropped, and one combined check is being run over everything that merged to the chat branch on a
-  batch credit, to restore the bar.
+- Batching is off on the chat branch and stays off on main (directed by the observer at 16:34 AEDT; relayed and ruled by
+  the XO at 16:37).
+- The unused credits are dropped, and one combined check over everything that merged to the chat branch on a batch credit
+  has been ordered, to restore the bar; its result will be added here.
 - Lane 9, which owns the script, has the fix for finding 1 (hand the check the tree before the *first* member) and
   findings 2 to 5.
 
 ## What must pass before batching is offered to you again
 
-- Findings 1 to 5 fixed, and the trial's tests (64 checks, 8 failing today, each tied to a finding) all passing on the
-  live scripts.
+- Findings 1 to 5 fixed, and the trial's tests (64 checks, 8 failing today, each tied to a finding) passing on the live
+  scripts: 63 of 64, the one left being tied to the minor finding 6 (ruled minor by the XO), or all 64 if it is fixed
+  with the others.
 - A real red seeded in a member that is *not* the last one, on the real chain: the batch must go red, split, and refuse
   the right change.
 - Real batch rows beside the single checks they replace, every verdict equal.
@@ -60,6 +65,10 @@ of four saves three of those waits. From tonight combined checks go to the front
 removes most of that wait without batching. On main a combined check runs about 50 minutes, so a batch of four would
 save about two and a half hours of machine time per four changes and shorten the queue behind them: worth having, but
 only once the checks above pass.
+
+Who checked what: the fault in finding 1, the three batch rows' launch records, the credits and the three merges were read
+by this session, the XO and the observer independently. The 18 to 58 minute waits and the 50 minute main check are this
+session's figures from the event store and have not been checked by anyone else.
 
 Sources: `train/patches/main-batch-trial/README.md` (each finding with file and line, and what the tests do and do not
 prove), `train/bin/v3ctl.py batches` (the timings), the chain log and the three batch rows' launch records.
