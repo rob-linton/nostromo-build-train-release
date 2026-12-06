@@ -21,6 +21,7 @@ epochs are equal because the clock is pinned.
 Nothing here touches a live path: every run is given SLOTPICK_LEDGER, SLOTPICK_BH and every other path variable
 inside its own state directory, and the scripts under test are copies in that directory.
 """
+import hashlib
 import argparse
 import os
 import random
@@ -544,6 +545,7 @@ def main():
     ap.add_argument('--place', default=None, help='text of rr/SCHED-V3-PLACE to put on the ENGINE side only, e.g. "mode observe" '
                     '(normalisation 2: the engine setting that file aside, which the bash picker cannot do, is taken out of the comparison and counted)')
     ap.add_argument('--placer', action='store_true', help="every call is made as lane 6's release placers make it: SLOTPICK_ORDERED_FLAG=/nonexistent (outside the ordered list even when rr/PICKER-ORDERED exists), SLOTPICK_HOLD_OK=1, SLOTPICK_DB 0 or 1, a '<tag> #<PR>' hint")
+    ap.add_argument('--via-handover', default=None, metavar='PATCHED_PICKER', help='the engine side is THIS bash picker with the hand-over lines and rr/SCHED-V3-ON set (the engine deciding through the real hand-over lines, as it would live), not the test shim. The engine being set aside in any scenario is a divergence.')
     a = ap.parse_args()
     global ENGINE
     if a.engine:
@@ -559,6 +561,8 @@ def main():
     stats = {}
     reasons = {}
     place_reverts = 0
+    handover_trips = 0
+    overload_trips = 0
     diverging = []
     try:
         for i in ([a.only] if a.only is not None else range(a.n)):
@@ -580,10 +584,14 @@ def main():
                 d = os.path.join(base, side)
                 shutil.copytree(st, d, symlinks=True)
                 shutil.copy(script, os.path.join(d, 'slotpick.sh'))
+                if a.via_handover and side == 'v3':
+                    shutil.copy(a.via_handover, os.path.join(d, 'slotpick.sh'))
+                    w(os.path.join(d, 'SCHED-V3-TESTMODE'), '')          # lets the fixture name the engine file and the test clock
+                    w(os.path.join(d, 'SCHED-V3-ON'), hashlib.sha256(open(ENGINE, 'rb').read()).hexdigest() + '\n')
                 if a.place is not None and side == 'v3':
                     w(os.path.join(d, 'SCHED-V3-PLACE'), a.place.replace('\\n', '\n') + '\n')
                 out, err, rc = run(d, args, env, now, bindir, os.path.abspath(a.ref_engine) if (a.ref_engine and side == 'bash') else None)
-                if side == 'bash':
+                if side == 'bash' or a.via_handover:     # via the hand-over lines the bash picker can run on the engine side too (after a step-aside)
                     kept = []
                     for ln in err.split(b'\n'):
                         if b'slotpick.sh: line ' in ln and not ln.startswith(b'slotpick: '):
@@ -597,6 +605,21 @@ def main():
                     err = b'\n'.join(kept)
                 res[side] = (out, rc, err, snapshot(d))
             b, v = res['bash'], res['v3']
+            if a.via_handover:               # normalisation 4: the two flag files exist on the engine side only; a trip stays visible
+                vout, vrc, verr, vsnap = v
+                fb = vsnap.get('sched-v3-fallback.log', b'')
+                tripped = any(k.startswith('SCHED-V3-ON.tripped') for k in vsnap) or bool(fb)
+                if tripped and b' reason=SCHED-V3 overload: ' in fb and fb.count(b'\n') == 1:
+                    # normalisation 5, the ONE designed step-aside: a host over a pacing file's revert-over bar. The engine does
+                    # not set a pacing file aside while it decides through the hand-over lines; it steps aside and the bash
+                    # picker, answering the same call, does the revert (docs/SCHEDULER.md). Counted; the rest must be equal.
+                    overload_trips += 1
+                    verr = b'\n'.join(ln for ln in verr.split(b'\n') if b'SCHED-V3-TRIP: ' not in ln and not ln.startswith(b'SCHED-V3 overload: '))
+                    vsnap = {k: (b''.join(ln for ln in val.splitlines(True) if b'SCHED-V3-TRIP: ' not in ln) if k == 'ledger' else val)
+                             for k, val in vsnap.items() if not k.startswith('SCHED-V3-ON.tripped') and k != 'sched-v3-fallback.log'}
+                elif tripped:
+                    handover_trips += 1
+                v = (vout, vrc, verr, {k: val for k, val in vsnap.items() if k not in ('SCHED-V3-ON', 'SCHED-V3-TESTMODE')})
             if a.place is not None:          # normalisation 2
                 vout, vrc, verr, vsnap = v
                 if b'PLACE-REVERT' in verr or any(k.startswith('SCHED-V3-PLACE.reverted-') for k in vsnap):
@@ -651,6 +674,8 @@ def main():
     total = same + diff
     print('outcomes of the bash picker over the scenarios: %s' % ', '.join('%s: %d' % kv for kv in sorted(stats.items())))
     print('scenarios whose bash answer names a hold reason: %s' % (', '.join('%s: %d' % kv for kv in sorted(reasons.items())) or 'none'))
+    if a.via_handover:
+        print('engine side: the engine deciding through the hand-over lines of %s (%s); scenarios in which the engine was set aside for any other reason (each is a divergence): %d; scenarios in which it stepped aside by design for a host over a pacing file\'s revert bar and the bash picker answered (taken out, the rest compared): %d' % (os.path.basename(a.via_handover), hashlib.sha256(open(a.via_handover, 'rb').read()).hexdigest()[:12], handover_trips, overload_trips))
     if a.place is not None:
         print('engine side ran with rr/SCHED-V3-PLACE = %r; scenarios in which the engine set that file aside (taken out of the comparison): %d' % (a.place, place_reverts))
     print('bash error-report lines dropped from the comparison (normalisation 1): %d' % dropped)

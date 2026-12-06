@@ -1,6 +1,6 @@
---- a/slotpick.sh
-+++ b/slotpick.sh
-@@ -20,6 +20,55 @@
+--- rr/slotpick.sh 4d9ed827ec3a	2026-12-06 16:18:05.124153112 +1100
++++ slotpick.sh (with the hand-over lines)	2026-12-07 01:26:15.281139250 +1100
+@@ -20,6 +20,60 @@
  # `while read` loop over its command file must keep its remaining lines).
  set -uo pipefail
  exec </dev/null
@@ -32,7 +32,12 @@
 +    _v3w=${_v3a##*$'\n'}; _v3w=${_v3w%.}; _v3a=${_v3a%$'\n'*}; _v3r=${_v3a##*$'\n'}; _v3a=${_v3a%$'\n'*}; _v3a=${_v3a%$'\n'}   # the engine's reason (its fd 3), exit code, stdout
 +    case "$_v3r:$_v3a" in 0:|3:|3:PAUSED|4:) _v3ok=1;; 4:HOLD) [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && _v3ok=1;;
 +      4:HOLD-FASTPOLL) [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && [ "${SLOTPICK_FASTPOLL_OK:-0}" = 1 ] && _v3ok=1;;
-+      0:[a-z0-9]|0:[a-z0-9][a-z0-9]) case " $* " in *" $_v3a "*) _v3ok=1;; esac;; esac
++      # a slot is accepted when this call could have been given it: one of the caller's letters, or, for a call with no
++      # letters or with SLOTPICK_HEAVY=1 (the picker then ignores the letters), one of the picker's own slots (the list
++      # below must stay equal to the default list further down; handover-test.sh checks that). 6 Dec: every launcher
++      # calls with no letters, and the first version of this line accepted only a letter from the arguments.
++      0:[a-z0-9]|0:[a-z0-9][a-z0-9]) _v3L=" $* "; { [ $# -eq 0 ] || [ "${SLOTPICK_HEAVY:-0}" = 1 ]; } && _v3L=" b c d e f g h i j k l m n o p q r s t u v w x y z a 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 1b 1c 1d 1e "
++        case "$_v3L" in *" $_v3a "*) _v3ok=1;; esac;; esac
 +    [ -n "$_v3ok" ] && { [ -n "$_v3a" ] && printf '%s\n' "$_v3a"; exit "$_v3r"; }
 +    case "$_v3r" in 0|3|4) _v3w="its answer '${_v3a:0:40}' is not one this picker gives to this call";; esac
 +  else _v3r=112; _v3w="rr/SCHED-V3-ON names engine '${_v3want:0:12}' but the installed engine is '${_v3have:0:12}'"; fi
@@ -56,7 +61,7 @@
  host_of() { case $1 in h|i|j|k|p|q|r|s|x|y|z|a|b|c|d|e|f|g|1b|1c|1d|1e) echo worker_a;; l|m|n|o|t|u|v|w|2|3|4|5|6|7|8|9|0|1|2b|2c|2d|2e|2f|2g) echo worker_b;; 3[a-x]) echo "REFUSE worker_c (i-00000000000000000) is TERMINATED by Captain order 2 Dec 21:36 AEDT: no row is queued, moved, started or read there; no third build machine unless the Captain directs it" >&2; exit 3;; *) echo "";; esac; }
  L=(); for a in "$@"; do for x in $a; do
    if [ -n "$(host_of "$x")" ]; then L+=("$x"); else echo "slotpick: ignoring unknown slot letter '$x'" >&2; fi; done; done
-@@ -135,6 +184,7 @@
+@@ -135,6 +189,7 @@
    out=$(timeout 40 bash "$BH" "$host" run "$rcmd" 2>/dev/null) || true
    grep -qx SLOTPICK-READ-OK <<< "$out" || { out=$(timeout 40 bash "$BH" "$host" run "$rcmd" 2>/dev/null) || true; }
    grep -qx SLOTPICK-READ-OK <<< "$out" || { say "WARN: could not read $host's slot queues (2 tries); its slots ${mine[*]} are NOT scored this pick"; out=; }
