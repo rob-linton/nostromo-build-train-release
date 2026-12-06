@@ -417,6 +417,45 @@ def g_rows_waiting_beside_empty_slots():
 
 
 @case
+def g_launches_waiting_at_the_picker_beside_a_free_host():
+    """7 Dec 08:39 AEDT, the observer's finding: 108 launches waiting, hosts at 31 and 34 of a hold of 90, PACE holds only."""
+    def facts(n=110, real=4163, age=40, held=1200, hosts=None, **kw):
+        f = healthy(hosts=hosts or [host("worker_a", load5=31.0), host("worker_b", load5=34.0)], **kw)
+        f["admission"] = {"t": NOW - age, "picks": 4, "holds": {"PACE": 47}, "ordered_picker": {"waiters": n, "real": {"by_class": {
+            "5": {"n": n, "listed_median_s": 53, "real_median_s": real, "lost_place": 59}}}}}
+        f["sched"] = {"load_hold": 90.0}
+        f["held"] = {"picker-wait": held} if held is not None else {}
+        return f
+    R = W.rule_launches_waiting_at_picker
+    a = R(facts())
+    eq(ids(a), ["LAUNCHES-WAITING-AT-PICKER"])
+    eq((a[0].severity, a[0].evidence["waiting"], a[0].evidence["free"], a[0].evidence["holds"]), ("warn", 110, {"worker_a": 31.0, "worker_b": 34.0}, {"PACE": 47}))
+    eq("110 launches" in a[0].message and "class 5" in a[0].message and "47 for PACE" in a[0].message and "the load hold is 90" in a[0].message, True, a[0].message)
+    eq(W.conditions(facts()).get("picker-wait"), True, "the condition is timed")
+    eq(ids(R(facts(held=600))), [], "under 15 minutes: not yet")
+    eq(ids(R(facts(held=None))), [], "no clock yet")
+    eq(ids(R(facts(n=9))), [], "9 waiters in the class is under 10")
+    eq(ids(R(facts(real=1800))), [], "a median real wait of exactly 30 minutes is not over it")
+    eq(ids(R(facts(real=1801))), ["LAUNCHES-WAITING-AT-PICKER"], "one second over")
+    eq(ids(R(facts(hosts=[host("worker_a", load5=60.0), host("worker_b", load5=75.0)]))), [], "no host under the free line (60 is not under 60)")
+    eq(ids(R(facts(hosts=[host("worker_a", load5=85.0), host("worker_b", load5=59.9)]))), ["LAUNCHES-WAITING-AT-PICKER"], "one free host is enough")
+    eq(R(facts(hosts=[host("worker_a", load5=85.0), host("worker_b", load5=59.9)]))[0].evidence["free"], {"worker_b": 59.9})
+    eq(ids(R(facts(hosts=[host("worker_a", load5=85.0), host("worker_b", load5=20.0, reachable=0)]))), [], "an unreachable host is not spare capacity")
+    eq(ids(R(facts(age=301))), [], "a sample over 5 minutes old says nothing")
+    eq(W.conditions(facts(age=301)).get("picker-wait"), None, "and the clock stops with it")
+    f = facts(); f["admission"] = None
+    eq(ids(R(f)), [], "no admission sample")
+    f = facts(); f["admission"]["ordered_picker"] = {"waiters": 110}
+    eq(ids(R(f)), [], "no real ages in the sample (the ordered picker is off)")
+    f = facts(); del f["sched"]
+    eq("load hold" not in R(f)[0].message, True, "without the hold figure the sentence leaves it out")
+    eq(W.conditions(facts(store_stale=True)).get("picker-wait"), None, "a stale store times nothing")
+    # the listed wait is NOT what is judged: a class listed at 53 s whose processes are 69 min old fires (the lost place)
+    f = facts(); f["admission"]["ordered_picker"]["real"]["by_class"]["5"]["listed_median_s"] = 5
+    eq(ids(R(f)), ["LAUNCHES-WAITING-AT-PICKER"])
+
+
+@case
 def h_host_empty_after_30_min():
     f = healthy(hosts=[host("worker_a"), host("worker_b", running=0, queued=0)])
     eq(W.conditions(f).get("host-empty:worker_b"), True)

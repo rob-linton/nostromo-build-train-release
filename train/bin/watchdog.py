@@ -57,6 +57,9 @@ SCHED_STALL_TRIP_S = _env("SCHED_STALL_TRIP_S", 600)   # the guard sets the engi
 SCHED_TRIPPED_SHOW_S = _env("SCHED_TRIPPED_SHOW_S", 86400)
 ROWS_WAIT_S = _env("ROWS_WAIT_S", 900)
 LOAD_FREE = _env("LOAD_FREE", 60)
+PICKER_WAIT_N = _env("PICKER_WAIT_N", 10)        # this many launches in one class waiting at the picker ...
+PICKER_WAIT_S = _env("PICKER_WAIT_S", 1800)      # ... with a median REAL wait (the waiting process's age) over this ...
+PICKER_WAIT_HELD_S = _env("PICKER_WAIT_HELD_S", 900)   # ... beside a host under LOAD_FREE, for this long
 HOST_EMPTY_S = _env("HOST_EMPTY_S", 1800)
 HOST_STALE_S = _env("HOST_STALE_S", 300)
 CAP_ROWS_N = _env("CAP_ROWS_N", 20)
@@ -753,9 +756,31 @@ def match_loops(procs, units, agent, kv, now):
     return loops
 
 
+def picker_wait(f):
+    """Launches waiting at the slot picker (no row on any host yet) beside a build host with spare capacity.
+    -> {"waiting", "classes": {class: {"n", "real_median_s"}}, "free": {host: load5}, "holds": {reason: n in the sample's
+    minute}, "picks"} or None. Read from the event recorder's last admission sample; None when the sample is missing or
+    over 5 minutes old, when no class has PICKER_WAIT_N waiters with a median real wait over PICKER_WAIT_S, or when no
+    reachable host is under LOAD_FREE. The REAL wait is the age of the waiting process, not the picker's listed wait
+    (a waiter that loses its place is listed as new)."""
+    ad = f.get("admission") or {}
+    if not isinstance(ad.get("t"), (int, float)) or f["now"] - ad["t"] > 300:
+        return None
+    real = (((ad.get("ordered_picker") or {}).get("real") or {}).get("by_class")) or {}
+    cls = {k: {"n": v.get("n") or 0, "real_median_s": v.get("real_median_s")} for k, v in real.items()
+           if (v.get("n") or 0) >= PICKER_WAIT_N and isinstance(v.get("real_median_s"), (int, float)) and v["real_median_s"] > PICKER_WAIT_S}
+    free = {h["host"]: h["load5"] for h in f["hosts"] if reachable(h, f["now"]) and h.get("load5") is not None and h["load5"] < LOAD_FREE}
+    if not cls or not free:
+        return None
+    return {"waiting": sum(v["n"] for v in cls.values()), "classes": cls, "free": free,
+            "holds": ad.get("holds") or {}, "picks": ad.get("picks")}
+
+
 def conditions(f):
     """Timed conditions -> {key: value}. A key keeps its start time in kv while its value stays the same."""
     c = {}
+    if not f["store_stale"] and picker_wait(f):
+        c["picker-wait"] = True
     for name, L in f["loops"].items():
         if L["kind"] == "heartbeat" or L["up"]:
             continue
@@ -1158,6 +1183,28 @@ def rule_rows_waiting_beside_empty_slots(f):
                    "oldest": sorted(r["tag"] for r in waiting)[:5]})]
 
 
+def rule_launches_waiting_at_picker(f):
+    """Since 4 Dec a row starts within seconds of reaching a host; the waiting is upstream, in launchers the picker
+    answers HOLD. The rule above cannot see it (it counts rows on hosts). Found 7 Dec 08:39 AEDT by the observer, not by
+    this watchdog: 108 launches waiting, both hosts at a third of the load hold, every refusal a pacing one."""
+    pw = picker_wait(f)
+    held = f["held"].get("picker-wait", 0)
+    if not pw or held < PICKER_WAIT_HELD_S:
+        return []
+    worst = max(pw["classes"].items(), key=lambda kv: kv[1]["real_median_s"])
+    holds = ", ".join(f"{n} for {k}" for k, n in sorted(pw["holds"].items(), key=lambda kv: -kv[1])) or "none"
+    hold = (f.get("sched") or {}).get("load_hold")
+    return [Alert("LAUNCHES-WAITING-AT-PICKER", "warn",
+                  f"{pw['waiting']} launches (test runs not yet on any host) have waited at the slot picker, half of those in "
+                  f"class {worst[0]} for over {dur(worst[1]['real_median_s'])} by the age of the waiting process, while "
+                  f"{', '.join(f'{h} is at 5-minute load {v:g}' for h, v in sorted(pw['free'].items()))}"
+                  f"{f' (the load hold is {hold:g})' if isinstance(hold, (int, float)) else ''}, for the last {dur(held)}. "
+                  f"In the last sampled minute the picker started {pw['picks'] if pw['picks'] is not None else '?'} and answered HOLD: {holds}. "
+                  f"Starts are being held back by the picker's rules, not by the hosts.",
+                  {"waiting": pw["waiting"], "classes": pw["classes"], "free": pw["free"], "holds": pw["holds"],
+                   "picks": pw["picks"], "held_s": held, "load_hold": hold})]
+
+
 def rule_host_empty(f):
     out = []
     for h in f["hosts"]:
@@ -1506,6 +1553,7 @@ RULES = (
     (rule_signed_not_merging, "SIGNED-NOT-MERGING ", False),
     (rule_stale_hold, "STALE-HOLD ", False),
     (rule_rows_waiting_beside_empty_slots, "ROWS-WAITING-BESIDE-EMPTY-SLOTS", True),
+    (rule_launches_waiting_at_picker, "LAUNCHES-WAITING-AT-PICKER", True),
     (rule_host_empty, "HOST-EMPTY ", True),
     (rule_host_unreachable, "HOST-UNREACHABLE ", True),
     (rule_capacity, "CAPACITY", True),
