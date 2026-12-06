@@ -29,9 +29,10 @@ Extra environment (none of it read by the bash picker):
 The one rule that is NOT the bash picker's: rr/SCHED-V3-PLACE (operator's order, 6 Dec; docs/SCHEDULER.md). ABSENT, every
 answer is the bash picker's. Present with "mode observe" (the default), the answers are still the bash picker's and each
 log line also carries what the rule saw on each host. Present with "mode on", a host is a candidate when its projected
-load (the larger of its 1-minute and 5-minute loads + the charges of the rows started there in the last 300 s) plus this
-pick's charge is at or under the target and nothing started there in the last mingap seconds (the per-host start gap is
-not asked; the load hold still is), and when both hosts are candidates the pick goes to the lower projected load. The
+load (the larger of its 1-minute and 5-minute loads + the charges of the rows started there in the last 300 s that are
+still running, by the slot's own queue count) plus this
+pick's charge is at or under the target and nothing started there in the last mingap seconds (the per-host start gap and
+the 300 s charge are not asked; the load hold is, on the 5-minute load alone and on it plus those same charges), and when both hosts are candidates the pick goes to the lower projected load. The
 engine sets this file aside itself when a host's 5-minute load passes its revert-over (also in hand-over mode: the file
 is the engine's own), and goes on answering as the bash picker does.
 """
@@ -865,15 +866,35 @@ def decide_steps(inp):
             if over_hold:
                 why = (why + '; ' if why else '') + 'load5 %s + %s = %s over hold %s' % (L5[h], cht, eff, LH)
             if PLC is not None:
-                pl, pcand, pwhy, pspace = place_host(PLC, float(L1[h]) if h in L1 else None, float(L5[h]), d.info['charged'][h],
-                                            [now - test_int(t) for x, t, c in pace_rows
-                                             if host_of(x) == h and test_int(t) is not None], awk_num(MYCHG))
-                PLH[h] = {'pl': round(pl, 2), 'cand': pcand and not over_hold, 'why': pwhy, 'parity_cand': not why,
-                          'spacing_only': pspace and not over_hold}
-                if PLON:             # the rule decides this host: the start gap is not asked; the load hold still is
+                # The rule charges a row only while it runs: the bash picker reserves every start for 300 s, so a host
+                # that ran many short rows looked full (6 Dec: worker_a at 50 carried 44 points for rows that had
+                # ended). A slot's queue count says how many of its recent picks are still there; a pick under
+                # PLACE_GRACE seconds old counts anyway (its row may not have reached the slot yet); a slot that was
+                # not read counts in full.
+                ages, per_slot, act = [], {}, 0.0
+                for x, t, c in pace_rows:
+                    ti = test_int(t)
+                    if host_of(x) != h or ti is None:
+                        continue
+                    ages.append(now - ti)
+                    if ti > now - arith(PCHS):
+                        per_slot.setdefault(x, []).append((ti, awk_num(awk_v(c)) if CBKON else float(PCHG)))
+                for x in per_slot:
+                    held = int(N[x]) if x in N and is_digits(N[x]) else None
+                    for k, (ti, cv) in enumerate(sorted(per_slot[x], reverse=True)):
+                        if held is None or k < held or now - ti < PLACE_GRACE:
+                            act += cv
+                pl, pcand, pwhy, pspace = place_host(PLC, float(L1[h]) if h in L1 else None, float(L5[h]), act, ages,
+                                                    awk_num(MYCHG))
+                # the hold, with the same charges (a host whose 5-minute load alone is over it was dropped above)
+                ov = float(L5[h]) + act > float(LH)
+                if ov:
+                    pwhy = (pwhy + '; ' if pwhy else '') + ('load5 %s + %s charged for rows still running = %.2f over hold %s'
+                                                            % (L5[h], awk_fmt(act), float(L5[h]) + act, LH))
+                PLH[h] = {'pl': round(pl, 2), 'cand': pcand and not ov, 'why': pwhy, 'parity_cand': not why,
+                          'spacing_only': pspace and not ov, 'charged': round(act, 2)}
+                if PLON:             # the rule decides this host: neither the start gap nor the 300 s charge is asked
                     why = pwhy
-                    if over_hold:
-                        why = (why + '; ' if why else '') + 'load5 %s + %s = %s over hold %s' % (L5[h], cht, eff, LH)
         WHY[h] = why
         if why:
             PACE += ' %s(%s)' % (h, why)
@@ -1077,6 +1098,9 @@ def decide_steps(inp):
     d.info['slot'] = best
     d.info['host'] = 'worker_a' if best in I1 else ('worker_b' if best in I2 else None)
     return d
+
+
+PLACE_GRACE = 30      # seconds a pick is charged whatever its slot shows (the row is still on its way to the slot)
 
 
 def place_params(text):

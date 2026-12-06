@@ -169,12 +169,53 @@ class On(unittest.TestCase):
         self.assertEqual(go(ON, i1, i2, ledger=led, env={'SLOTPICK_HOLD_OK': '1'}).rc, 0)
 
     def test_charges_bound_a_burst(self):
-        # a host at 50 with six rows started in the last 5 minutes (6 x 10 charged) has no room for a seventh
-        i1 = host({'b': 0, 'c': 0}, load5='50.0')
-        led = ''.join('b %d\n' % (NOW - 20 - 30 * k) for k in range(6))
-        d = go(ON, i1, None, ledger=led, env={'SLOTPICK_HOLD_OK': '1'})
+        # a host at 50 with four rows started in the last 5 minutes and still on their slots (4 x 10) has no room for a fifth
+        i1 = host({'b': 1, 'c': 1, 'd': 1, 'e': 1, 'f': 0}, load5='50.0')
+        led = ''.join('%s %d\n' % (x, NOW - 20 - 30 * k) for k, x in enumerate('bcde'))
+        d = run(['b', 'c', 'd', 'e', 'f'], i1, None, {'SLOTPICK_HOLD_OK': '1'}, ledger=led, lk_kw={'place': ON})
         self.assertEqual((d.out, d.rc), ('HOLD', 4))
-        self.assertIn('projected 110.00', d.says()[-1])
+        self.assertIn('projected 90.00', d.says()[-1])
+
+    def test_a_row_that_has_ended_is_not_charged(self):
+        # the same four starts, but their slots are empty again (the rows were short): the host is at 50 and takes the pick
+        i1 = host({'b': 0, 'c': 0, 'd': 0, 'e': 0, 'f': 0}, load5='50.0')
+        led = ''.join('%s %d\n' % (x, NOW - 40 - 30 * k) for k, x in enumerate('bcde'))
+        d = run(['b', 'c', 'd', 'e', 'f'], i1, None, {'SLOTPICK_HOLD_OK': '1'}, ledger=led, lk_kw={'place': ON})
+        self.assertEqual(d.rc, 0)
+        self.assertEqual((d.info['place']['hosts']['worker_a']['charged'], d.info['place']['hosts']['worker_a']['pl']), (0.0, 50.0))
+        # the bash picker's own rule holds here: 50 + 4 x 10 = 90 is not over 90, so one more start makes the control
+        led5 = led + 'f %d\n' % (NOW - 200)
+        self.assertEqual(run(['b', 'c', 'd', 'e', 'f'], i1, None, {'SLOTPICK_HOLD_OK': '1'}, ledger=led5).rc, 4)
+        self.assertEqual(run(['b', 'c', 'd', 'e', 'f'], i1, None, {'SLOTPICK_HOLD_OK': '1'}, ledger=led5, lk_kw={'place': ON}).rc, 0)
+
+    def test_a_pick_under_30_s_old_is_charged_though_its_slot_looks_empty(self):
+        i1 = host({'b': 0, 'c': 0}, load5='50.0')
+        d = go(ON, i1, None, ledger='b %d\n' % (NOW - 29))
+        self.assertEqual(d.info['place']['hosts']['worker_a']['charged'], 10.0)
+        d = go(ON, i1, None, ledger='b %d\n' % (NOW - 30))
+        self.assertEqual(d.info['place']['hosts']['worker_a']['charged'], 0.0)
+
+    def test_two_picks_on_a_slot_that_holds_one_row_charge_once(self):
+        i1 = host({'b': 1, 'c': 0}, load5='50.0')
+        d = go(ON, i1, None, ledger='b %d\nb %d\n' % (NOW - 250, NOW - 100))
+        self.assertEqual(d.info['place']['hosts']['worker_a']['charged'], 10.0)
+
+    def test_the_row_still_on_a_slot_is_its_newest_pick(self):
+        i1 = host({'b': 1, 'c': 0}, load5='50.0')
+        led = '# %d CHARGE b 4\nb %d\n# %d CHARGE b 15\nb %d\n' % (NOW - 250, NOW - 250, NOW - 100, NOW - 100)
+        d = go(ON, i1, None, ledger=led, lk_kw={'charge_by_kind': '5 nothing-matches\n'})
+        self.assertEqual(d.info['place']['hosts']['worker_a']['charged'], 15.0)
+
+    def test_a_slot_that_was_not_read_is_charged_in_full(self):
+        i1 = host({'b': 0}, load5='50.0')                                         # slot c is not in the reading
+        d = run(['b'], i1, None, {}, ledger='c %d\nc %d\n' % (NOW - 250, NOW - 100), lk_kw={'place': ON})
+        self.assertEqual(d.info['place']['hosts']['worker_a']['charged'], 20.0)
+
+    def test_the_charge_table_values_are_used(self):
+        i1 = host({'b': 1, 'c': 1, 'd': 0}, load5='50.0')
+        led = '# %d CHARGE b 4\nb %d\n# %d CHARGE c 15\nc %d\n' % (NOW - 100, NOW - 100, NOW - 60, NOW - 60)
+        d = run(['b', 'c', 'd'], i1, None, {}, ledger=led, lk_kw={'place': ON, 'charge_by_kind': '5 nothing-matches\n'})
+        self.assertEqual(d.info['place']['hosts']['worker_a']['charged'], 19.0)
 
     def test_the_load_hold_still_applies(self):
         i1, i2 = both('95.0', '20.0')
@@ -183,8 +224,8 @@ class On(unittest.TestCase):
         self.assertTrue(any(s.startswith('LOAD-HOLD 90') for s in d.says()))
 
     def test_a_lowered_load_hold_still_bars_a_host_the_rule_would_admit(self):
-        # rr/LOAD-HOLD lowered to 60 by a person: 50 + two charged starts = 70 is over the hold, though 70 + 10 is at the target
-        i1 = host({'b': 0, 'c': 0}, load5='50.0')
+        # rr/LOAD-HOLD lowered to 60 by a person: 50 + two rows still running (20) = 70 is over the hold, though 70 + 10 is at the target
+        i1 = host({'b': 2, 'c': 0}, load5='50.0')
         led = 'b %d\nb %d\n' % (NOW - 100, NOW - 200)
         d = go(ON, i1, None, ledger=led, env={'SLOTPICK_HOLD_OK': '1'}, hs_kw={'load_hold': '60\n'})
         self.assertEqual((d.out, d.rc), ('HOLD', 4))

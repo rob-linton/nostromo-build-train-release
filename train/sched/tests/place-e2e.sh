@@ -4,7 +4,8 @@
 # bash picker. Everything lives in a temp dir. Exit 0 = PASS.
 set -u; HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/fixture.sh"; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; bad=0
 ok() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1 (out='${out:-}' rc=${rc:-} err: $(tr '\n' '|' < "$T/err" | cut -c1-300))"; bad=1; fi; }
-mkfix "$T"; cp "$HERE/../slotpick.sh" "$T/slotpick.sh"; for x in b c; do mk "$T" worker_a $x none; done; for x in 9 4; do mk "$T" worker_b $x none; done
+mkfix "$T"; cp "$HERE/../slotpick.sh" "$T/slotpick.sh"; mk "$T" worker_a b 1; mk "$T" worker_a c none; for x in 9 4; do mk "$T" worker_b $x none; done
+# slot b holds the row that started a moment ago (so the rule charges it: a row is charged while it runs); slot c is free
 export SLOTPICK_HEAVY_SLOTS=" " SLOTPICK_HEAVY_OK=" " SLOTPICK_HOLD_OK=1
 h1() { case $1 in b|c) echo worker_a;; 9|4) echo worker_b;; *) echo none;; esac; }
 ask() { out=$(bash "$T/slotpick.sh" b c 9 4 2> "$T/err"); rc=$?; }
