@@ -136,16 +136,16 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
       if (l ~ /All tests passed!/) { ub["FL"]++; return } }
     function out(lab,  k) { for (k in ub) print "@@UB " F " " lab " " k " " ub[k]; for (k in ub) delete ub[k]; for (k in pys) delete pys[k]; cur=""; pyn=0; raw="" }
     BEGIN { cur=""; pyn=0; raw="" }
-    function ucf(  t, lb, seg, ps, u, pp) { t=hb; while (match(t, /case T:[^ ]+ in /)) { lb=substr(t, RSTART+5, RLENGTH-9); seg=substr(t, 1, RSTART-1); t=substr(t, RSTART+RLENGTH); ps=""; u=seg; while (match(u, /(tools|packages)\/[A-Za-z0-9_.-]+|keyservice\/((cli|admin)([\/ )&;]|$)|Cargo\.toml|crates\/[A-Za-z0-9_.-]+)|(chat|frontend|backend)([\/ )&;]|$)/)) { pp=substr(u, RSTART, RLENGTH); sub(/[ )&;]$/, "/", pp); if (pp ~ /^(chat|frontend|backend)$/) pp=pp "/"; ps=ps " " pp; u=substr(u, RSTART+RLENGTH) } print "@@UC " F " " lb ps } hb=""; ucd=1 }
+    function ucf(  t, lb, seg, ps, u, pp) { t=hb; while (match(t, /case T:[^ ]+ in /)) { lb=substr(t, RSTART+5, RLENGTH-9); seg=substr(t, 1, RSTART-1); t=substr(t, RSTART+RLENGTH); ps=""; u=seg; while (match(u, /(tools|packages)\/[A-Za-z0-9_.-]+|keyservice\/((cli|admin)([\/ )&;]|$)|Cargo\.toml|crates\/[A-Za-z0-9_.-]+)|(chat|frontend|backend)([\/ )&;]|$)/)) { pp=substr(u, RSTART, RLENGTH); sub(/[ )&;]$/, "/", pp); if (pp ~ /^(chat|frontend|backend)$/) pp=pp "/"; ps=ps " " pp; u=substr(u, RSTART+RLENGTH) } if (seg ~ /(^|[ (;&\/])keyservice([ )&;]|$)/) ps=ps " keyservice/"; print "@@UC " F " " lb ps } hb=""; ucd=1 }
     !ucd && /^== rc=[0-9]+ / { ucf() }
     !ucd { hb=hb " " $0 }
     END { if (!ucd) ucf() }
     /^== rc=[0-9]+ / { if (raw != "") { r=raw; while ((getline x < r) > 0) an(x); close(r) } out($3); next }
     { if (match($0, /RAW=[^ ]+/)) raw=substr($0, RSTART+4, RLENGTH-4); an($0) }' "$f"
-  awk -v F="$f" '/^== rc=[0-9]+ /{ exit } { hb=hb " " $0 } END { t=hb; acc=""; while (match(t, /case T:[^ ]+ in /)) { lb=substr(t, RSTART+5, RLENGTH-9); seg=substr(t, 1, RSTART-1); t=substr(t, RSTART+RLENGTH); acc=acc seg; n=0; c=""; w=0; u=seg
-      while (match(u, /cargo clippy/)) { pre=substr(u, 1, RSTART-1); rest=substr(u, RSTART); u=substr(u, RSTART+12); n++; s=index(rest, ";"); x=(s ? substr(rest, 1, s-1) : rest); aft=(s ? substr(rest, s+1) : ""); w=1
-        if (pre !~ /(; |&& |then |do )$/) w=0; gsub(/ [0-9]*>&[0-9]+/, "", x); gsub(/ [0-9]*>>? *[^ ;|&<>]+/, "", x); sub(/ && echo [A-Za-z0-9_.:=-]+( [A-Za-z0-9_.:=-]+)* *$/, "", x); if (x ~ /[|&<>`]/ || aft !~ /^ *r=\$\?/) w=0; c=x }
-      k=acc; sub(/cd backend;/, "", k); if (n) print "@@CL " F " " lb " " n " " ((k ~ /(^|[^A-Za-z0-9_.\/-])(cd|pushd)([ \t";]|$)/) ? 1 : 0) " " w " " c } }' "$f"   # XO 5 Dec clippy rule: each step's cargo clippy call(s) from the row's own launch header; w=1 only when the call sits at a command position and its rc is the step's (redirections only, then "; r=$?"); cd=1 when any cd/pushd other than the launcher's first "cd backend;" precedes it
+  awk -v F="$f" '/^== rc=[0-9]+ /{ exit } { hb=hb " " $0; hs=hs "\036" $0 } END { t=hb; tb=1; acc=""; while (match(t, /case T:[^ ]+ in /)) { lb=substr(t, RSTART+5, RLENGTH-9); seg=substr(t, 1, RSTART-1); sb=tb; tb=tb+RSTART+RLENGTH-1; t=substr(t, RSTART+RLENGTH); acc=acc seg; n=0; c=""; w=0; u=seg; ub=sb
+      while (match(u, /cargo clippy/)) { pre=substr(u, 1, RSTART-1); rest=substr(u, RSTART); ra=ub+RSTART-1; ub=ub+RSTART+11; u=substr(u, RSTART+12); n++; s=index(rest, ";"); x=(s ? substr(rest, 1, s-1) : rest); aft=(s ? substr(rest, s+1) : ""); w=1
+        pw=((pre ~ /(; |&& |then |do )$/) ? 1 : ((pre ~ /(; |&& |then |do )\( $/) ? 2 : 0)); if (!pw) w=0; gsub(/ [0-9]*>&[0-9]+/, "", x); gsub(/ [0-9]*>>? *[^ ;|&<>]+/, "", x); sub(/ && echo [A-Za-z0-9_.:=-]+( [A-Za-z0-9_.:=-]+)* *$/, "", x); if (pw == 2) { if (x ~ /^[^()]* \)$/ && !index(substr(hs, ra - 2, 2 + (s ? s - 1 : length(rest))), "\036")) sub(/ \)$/, "", x); else w=0 } if (x ~ /[|&<>`]/ || aft !~ /^ *r=\$\?/) w=0; c=x }
+      k=acc; sub(/cd backend;/, "", k); if (n) print "@@CL " F " " lb " " n " " ((k ~ /(^|[^A-Za-z0-9_.\/-])(cd|pushd)([ \t";]|$)/) ? 1 : 0) " " w " " c } }' "$f"   # L9 6 Dec (L3 report #85887; GO pending): a clippy call may also be the ONLY command of a subshell "( cargo clippy ... ) > f 2>&1; r=$?" opened right after ; && then do (its rc is clippy's), with no line break anywhere from "(" to the ";" after ")" (observer 17:29; hs = the header joined with \036, same offsets as hb). XO 5 Dec clippy rule: each step's cargo clippy call(s) from the row's own launch header; w=1 only when the call sits at a command position and its rc is the step's (redirections only, then "; r=$?"); cd=1 when any cd/pushd other than the launcher's first "cd backend;" precedes it
   awk -v F="$f" 'function an(l) { gsub(/\r/, "", l); if (l ~ /^SYNC-MIGRATION-ORDER SCRIPT blob=[0-9a-f]+$/) { b=l; sub(/^SYNC-MIGRATION-ORDER SCRIPT blob=/, "", b) } else if (l ~ /^SYNC-MIGRATION-ORDER VERDICT=/) v=l; else if (l ~ /^DATA-CHANGING: /) dcl=l }
     /^== rc=[0-9]+ / { if (raw != "") { r=raw; while ((getline x < r) > 0) an(x); close(r) } if (v != "") { if (dcl != "") print "@@SMOD " F " " $3 " " dcl; print "@@SMO " F " " $2 " " $3 " blob=" (b == "" ? "-" : b) " " v }; v=""; b=""; dcl=""; raw=""; next }
     { if (match($0, /RAW=[^ ]+/)) raw=substr($0, RSTART+4, RLENGTH-4); an($0) }' "$f"   # XO 6 Dec SMO layer: L3's sync migration-order verdict + script blob, per step
@@ -2292,6 +2292,20 @@ def withdraw(qfile, p, H):
     if not os.path.exists(qfile): return False
     return QEDIT.edit(qfile, 'drop', p, H)[0]
 
+def drop_stale_heads(p, H, rr=None):
+    """L9 6 Dec (observer 20:56 via XO; queue hygiene, not grading): withdraw() drops only '<p> <current head>', so a line queued at
+    an EARLIER head of the same change was never removed: after a push it sat first and the in-order runner waited on it for hours
+    (#85295 integration, #85851 main). Every queue line of change p whose head is not H is dropped through qedit (queue lock,
+    checked, atomic). The line at H is kept; other changes are untouched. Returns [(queue file name, dropped head40)]."""
+    out = []
+    for qn in sorted(set(QUEUES.values())):
+        qf = (rr or RR) + '/' + qn
+        try: lines = open(qf).read().splitlines()
+        except OSError: continue
+        for h in [l.split()[1] for l in lines if len(l.split()) >= 2 and l.split()[0] == str(p) and l.split()[1] != H]:
+            if QEDIT.edit(qf, 'drop', str(p), h)[0]: out.append((qn, h))
+    return out
+
 # XO 3 Dec (Captain "fix the build train", item 3: a round took ~540 s over ~90 PRs, ~5 s each in fetch, gated-rows and two
 # gh calls). In the timer's --sign --queue mode a PR is NOT re-graded when (a) it was REFUSED within SKIP_MAXAGE and nothing
 # it is graded on changed since: same head, state, draft, base, title, CI rollup, arm files (run logs + result json), job
@@ -2692,6 +2706,8 @@ def main():
         m = meta[p]; why = []
         if not m: res[p] = dict(verdict='REFUSE', why=['gh view failed']); continue
         H = m['headRefOid']; h8 = H[:8]
+        if queue and p not in AT:   # L9 6 Dec (observer 20:56): a moved head takes its old queue line with it (before any early exit)
+            for qn_, h_ in drop_stale_heads(p, H): print(f'STALE-HEAD-DROPPED #{p} {h_[:8]} from {qn_} (head now {h8})', flush=True)
         if p not in AT and (m['state'] != 'OPEN' or m['isDraft']): why.append(f"state {m['state']} draft={m['isDraft']}")
         logs = {f: v for f, v in logs_all.items() if f'-{h8}-' in f}
         sig_ = skip_sig(p, m, H, logs) if SKIPMODE else None
