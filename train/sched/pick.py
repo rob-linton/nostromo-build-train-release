@@ -892,7 +892,9 @@ def decide_steps(inp):
                     pwhy = (pwhy + '; ' if pwhy else '') + ('load5 %s + %s charged for rows still running = %.2f over hold %s'
                                                             % (L5[h], awk_fmt(act), float(L5[h]) + act, LH))
                 PLH[h] = {'pl': round(pl, 2), 'cand': pcand and not ov, 'why': pwhy, 'parity_cand': not why,
-                          'spacing_only': pspace and not ov, 'charged': round(act, 2)}
+                          'spacing_only': pspace and not ov, 'charged': round(act, 2),
+                          'load1': float(L1[h]) if h in L1 else None, 'load5': float(L5[h]),
+                          'recent': len([a_ for a_ in ages if a_ < PLC['mingap']]), 'over_hold': ov}
                 if PLON:             # the rule decides this host: neither the start gap nor the 300 s charge is asked
                     why = pwhy
         WHY[h] = why
@@ -915,7 +917,9 @@ def decide_steps(inp):
         PACE = ''.join(' %s(%s)' % (h, WHY[h]) for h in HOSTS if WHY.get(h))
         PKEEP = any(not WHY[h] for h in WHY)
     if PLC is not None:              # recorded for every answer, a hold included: what the rule saw on each host
-        d.info['place'] = {'mode': PLC['mode'], 'target': PLC['target'], 'hosts': PLH, 'prefer': None}
+        d.info['place'] = {'mode': PLC['mode'], 'target': PLC['target'], 'mingap': PLC['mingap'], 'margin': PLC['margin'],
+                           'my': awk_num(MYCHG), 'hold': float(LH), 'hosts': PLH, 'prefer': None,
+                           'would': place_would(PLC, PLH)}
     if PACE:                                                                              # bash:274-278
         if not PKEEP and fallback:
             d.say('PACE-FALLBACK:%s; SLOTPICK_HOLD_FALLBACK=1 -> picking anyway' % PACE, now)
@@ -1142,6 +1146,26 @@ def place_host(plc, load1, load5, charged, start_ages, my_charge):
                                              % (pl, '?' if load1 is None else awk_fmt(load1), awk_fmt(load5), awk_fmt(charged),
                                                 awk_fmt(my_charge), awk_fmt(plc['target'])))
     return pl, not why, why, bool(recent) and pl + my_charge <= plc['target']
+
+
+def place_would(plc, ph):
+    """What the rule answers for one call, from its per-host facts (host -> {'pl', 'cand', 'spacing_only'}, the hosts
+    with a slot on offer): 'HOLD', a host name, or 'either' (both can take it and are within the margin, so the slot
+    score decides). The same three steps the engine takes in mode on: a host that is only inside its spacing is waited
+    for by a host more than the margin busier; then every host that can take the pick; then the lower projected load."""
+    waits = set()
+    for g in ph:
+        if ph[g].get('spacing_only'):
+            for o in ph:
+                if o != g and ph[o].get('cand') and ph[o]['pl'] - ph[g]['pl'] > plc['margin']:
+                    waits.add(o)
+    live = [h for h in HOSTS if h in ph and ph[h].get('cand') and h not in waits]
+    if not live:
+        return 'HOLD'
+    if len(live) == 1:
+        return live[0]
+    a, b = ph[live[0]]['pl'], ph[live[1]]['pl']
+    return live[1] if a - b > plc['margin'] else (live[0] if b - a > plc['margin'] else 'either')
 
 
 def _sort_n(s):

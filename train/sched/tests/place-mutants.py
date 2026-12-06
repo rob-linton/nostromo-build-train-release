@@ -30,6 +30,9 @@ MUTANTS = {
     'unread-slot-free': ("                        if held is None or k < held or now - ti < PLACE_GRACE:\n", "                        if (held is not None and k < held) or now - ti < PLACE_GRACE:\n"),
     'oldest-pick-charged-first': ("                    for k, (ti, cv) in enumerate(sorted(per_slot[x], reverse=True)):\n", "                    for k, (ti, cv) in enumerate(sorted(per_slot[x])):\n"),
     'flat-charge-for-all': ("per_slot.setdefault(x, []).append((ti, awk_num(awk_v(c)) if CBKON else float(PCHG)))", "per_slot.setdefault(x, []).append((ti, float(PCHG)))"),
+    'would-ignores-the-wait': ("                if o != g and ph[o].get('cand') and ph[o]['pl'] - ph[g]['pl'] > plc['margin']:\n", "                if False:\n"),
+    'would-prefers-busier': ("    return live[1] if a - b > plc['margin'] else (live[0] if b - a > plc['margin'] else 'either')\n", "    return live[0] if a - b > plc['margin'] else (live[1] if b - a > plc['margin'] else 'either')\n"),
+    'would-never-either': ("    return live[1] if a - b > plc['margin'] else (live[0] if b - a > plc['margin'] else 'either')\n", "    return live[1] if a - b > 0 else live[0]\n"),
     'target-above-hold-allowed': ("    lim = {'target': (40.0, 90.0),", "    lim = {'target': (40.0, 200.0),"),
 }
 

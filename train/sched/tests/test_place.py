@@ -240,6 +240,52 @@ class On(unittest.TestCase):
         self.assertNotIn('worker_a', d.info['place']['hosts'])
 
 
+class ObserveSaysWhatOnDoes(unittest.TestCase):
+    """The observe hour is only worth something if "would" is what mode on really does. A grid of loads, start ages and
+    slot states: for each, the observe line's "would" must be the host mode on picks (or HOLD when it holds)."""
+
+    def test_would_equals_the_answer_in_mode_on(self):
+        import itertools
+        n = holds = moves = 0
+        loads = ['30.0', '55.0', '68.0', '74.0', '81.0', '89.0']
+        for l1, l2, age1, age2, held1, l1min in itertools.product(loads, loads, (None, 5, 20, 100), (None, 12, 200), (0, 1), (None, '97.0')):
+            i1 = host({'b': held1, 'c': 0}, load5=l1, load1=l1min)
+            i2 = host({'9': 0, '4': 0}, load5=l2)
+            led = ''
+            if age1 is not None:
+                led += 'b %d\n' % (NOW - age1)
+            if age2 is not None:
+                led += '9 %d\n' % (NOW - age2)
+            env = {'SLOTPICK_HOLD_OK': '1'}
+            obs = go(OBS, i1, i2, ledger=led, env=env)
+            on = go(ON, i1, i2, ledger=led, env=env)
+            if 'place' not in obs.info:                   # a host over the rule's own bar: the file is set aside, no rule
+                self.assertTrue(any(e[0] == 'revert' for e in obs.effects))
+                continue
+            would = obs.info['place']['would']
+            got = on.info['host'] if on.rc == 0 else 'HOLD'
+            n += 1
+            holds += got == 'HOLD'
+            moves += got != 'HOLD' and obs.rc == 0 and obs.info['host'] != got
+            if would == 'either':
+                self.assertIn(got, ('worker_a', 'worker_b'), (l1, l2, age1, age2, held1, l1min))
+            else:
+                self.assertEqual(would, got, (l1, l2, age1, age2, held1, l1min, obs.info['place']))
+            self.assertEqual(on.info['place']['would'], would)
+        self.assertGreater(n, 800)
+        self.assertGreater(holds, 50)                     # the grid reaches holds,
+        self.assertGreater(moves, 50)                     # and picks the bash picker would have placed on the other host
+
+    def test_the_line_carries_what_is_needed_to_judge_another_target(self):
+        i1, i2 = both('74.0', '79.0')
+        pl = go(OBS, i1, i2).info['place']
+        self.assertEqual((pl['target'], pl['my'], pl['mingap'], pl['margin'], pl['hold']), (80.0, 10.0, 15, 5.0, 90.0))
+        h = pl['hosts']['worker_a']
+        self.assertEqual((h['pl'], h['load5'], h['charged'], h['recent'], h['over_hold'], h['cand']), (74.0, 74.0, 0.0, 0, False, False))
+        self.assertEqual(pl['would'], 'HOLD')             # 74 + 10 and 79 + 10 are both over 80 ...
+        self.assertEqual(go('mode observe\ntarget 85\n', i1, i2).info['place']['would'], 'worker_a')   # ... and at 85 worker_a takes it
+
+
 class Revert(unittest.TestCase):
     def test_a_host_over_the_bar_sets_the_file_aside_and_the_answer_is_the_bash_pickers(self):
         i1, i2 = both('50.5', '93.0')
