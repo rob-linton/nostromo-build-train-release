@@ -281,4 +281,16 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
     `sim=` line, for each chain-order parent whose head is an ancestor of the member's head, run the runner's own
     `stack-carry.sh`; on exit 1 print one CHAIN-SKIP line and leave the member out. Test arm in `test-union-chain.sh`
     (a child whose diff changes once rebased: skipped, no launch; an unchanged-diff control: chained as before).
-    To be built as a patch for lane 9 after the start-gap window is read.
+    OWNED BY LANE 9 (XO and observer, 6 Dec 04:3xZ): lane 9 builds and installs it tonight as its own small change,
+    after the start-gap read-back and its launch-missing install. Not on this plan's list any more.
+
+### Install order agreed for the evening of 6 Dec (UTC), one live change at a time, 10 minutes apart
+
+1. `rr/PICK-GAP` (this plan), 04:37Z; its 30-minute window to about 05:07Z.
+2. Lane 9: launch-missing version 3 (this plan's patch), after that window, by 05:15Z.
+3. Lane 9: the union chain's stack-carry skip (lane 9's own change).
+4. Lane 6: cover rows take their change's pick class (a `#<PR>` in the coversplit hint).
+5. Lane 6: the head re-check hunk in `slotdefault.sh` (this plan's patch, inert).
+6. Lane 9: old-main (signer layer).
+7. Then this plan's remaining service cut-overs, 35 minutes apart: rampg-avoid-sync, autocover, slot-mover, union-prune,
+   merge-main; build-agent and the signer with merge-int when lane 9 and the XO say.
