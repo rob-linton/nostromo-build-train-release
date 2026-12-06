@@ -60,6 +60,7 @@ def pick(r, *choices):
     return r.choice(choices)
 
 
+LED_OPEN_WEIGHT = 0     # set by --led-open: extra 'led-open' entries in the focus draw (a ledger whose last line has no final newline)
 TRIM_AGE_WEIGHT = 0     # set by --trim-age: how many extra 'trim-age' entries the focus draw gets (0 keeps every earlier seed's scenarios unchanged)
 
 
@@ -325,7 +326,7 @@ def gen(r, d, now, live_pid, me_pid):
             w(os.path.join(d, 'w.tsv'), '\n'.join(rows) + ('\n' if rows and r.random() < 0.95 else ''))
     # ---- focus scenarios: one rule's bar met exactly, with the state that makes the bar decide the answer ----------
     focus = r.choice([None] * 7 + ['gap-above', 'gap-revert', 'cbk-revert', 'wait-log', 'stale-holder', 'load-weight', 'waiter-stale', 'c4-age', 'hot-iowait',
-                                   'cold', 'trim'] + (['trim-age'] * TRIM_AGE_WEIGHT))
+                                   'cold', 'trim'] + (['trim-age'] * TRIM_AGE_WEIGHT) + (['led-open'] * LED_OPEN_WEIGHT))
     if focus:
         tags.append(focus)
         host = r.choice(['worker_a', 'worker_b'])
@@ -439,6 +440,35 @@ def gen(r, d, now, live_pid, me_pid):
             env.update(SLOTPICK_HOST_GAP_S='0', SLOTPICK_PICK_CHARGE='0')
             sethl('worker_a', '20.0')
             sethl('worker_b', '20.0')
+        elif focus == 'led-open':
+            # The picker appends each line it says to the ledger as it goes. On a ledger whose LAST LINE HAS NO FINAL NEWLINE
+            # the first line said lands on the end of that line: a start there stops being a start for the pacing read
+            # (its second field is no longer digits) and is compared as text by the scoring read. Three orders: a LOAD-HOLD
+            # line said before the lock, a PACE line said between the pacing read and the score, nothing said before either.
+            # Found 7 Dec by seed 91 scenario 278 (the engine counted a start the picker did not).
+            other = 'worker_b' if host == 'worker_a' else 'worker_a'
+            kind = r.choice(['loadhold-first', 'pace-first', 'nothing-first', 'revert-first', 'revert-first'])
+            sethl(host, r.choice(['10.0', '47.9', '48.0', '60.0']))
+            if kind == 'revert-first':
+                # a pacing file sets itself aside (its revert-over bar is under this host's load): the GAP-REVERT or
+                # CHARGE-REVERT line is said between the lock and the pacing read (seed 5, scenarios 28 and 175)
+                sethl(host, '60.0')
+                if r.random() < 0.5:
+                    w(os.path.join(d, 'PICK-GAP'), 'gap 60\nrevert-over 30\n')
+                else:
+                    w(os.path.join(d, 'PICK-CHARGE-BY-KIND'), '3 cover\n1 .\nrevert-over 30\n')
+            sethl(other, r.choice(['95.0', '90.1']) if kind == 'loadhold-first' else r.choice(['60.0', '10.0']))
+            age = r.choice([5, 19, 20, 21, 60, 89, 90, 91, 119, 120, 121, 299, 300, 301])
+            lines = ['# %d an old line' % (now - 500)]
+            if kind == 'pace-first' and used[other]:
+                lines.append('%s %d' % (r.choice(used[other]), now - 10))      # the other host is inside its gap: a PACE line is said
+            last = r.choice(['%s %d' % (slot, now - age), '%s %d' % (slot, now - age), '# %d CHARGE %s 3\n%s %d' % (now - age, slot, slot, now - age),
+                             '# %d CHARGE %s 3' % (now - age, slot), '# %d a comment as the open last line' % (now - age)])
+            w(os.path.join(d, 'ledger'), '\n'.join(lines + [last]) + r.choice(['', '', '', '\n']))
+            env.pop('SLOTPICK_HOST_GAP_S', None)
+            env.pop('SLOTPICK_PICK_CHARGE', None)
+            env['SLOTPICK_HOLD_OK'] = '1'
+            args = r.choice([[], [slot], list(used[host]) + list(used[other])])
         elif focus == 'trim-age':
             # lane 6's age rule (7 Dec): lines either side of now - keep, lines with no epoch, odd second fields, a keep
             # setting that is valid, under the pacing window, not digits or with a leading zero, and the 20000-line backstop
@@ -577,10 +607,12 @@ def main():
     ap.add_argument('--head', default=None, help='text of rr/SCHED-V3-HEAD to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker\'s')
     ap.add_argument('--placer', action='store_true', help="every call is made as lane 6's release placers make it: SLOTPICK_ORDERED_FLAG=/nonexistent (outside the ordered list even when rr/PICKER-ORDERED exists), SLOTPICK_HOLD_OK=1, SLOTPICK_DB 0 or 1, a '<tag> #<PR>' hint")
     ap.add_argument('--via-handover', default=None, metavar='PATCHED_PICKER', help='the engine side is THIS bash picker with the hand-over lines and rr/SCHED-V3-ON set (the engine deciding through the real hand-over lines, as it would live), not the test shim. The engine being set aside in any scenario is a divergence.')
+    ap.add_argument('--led-open', type=int, default=0, metavar='W', help="add W entries of the 'led-open' focus to the focus draw: a ledger whose last line has no final newline, so the first line the call says lands on the end of it")
     ap.add_argument('--trim-age', type=int, default=0, metavar='W', help="add W entries of the 'trim-age' focus to the focus draw (lane 6's age-based ledger cut: lines either side of the keep, odd fields, keep settings, the 20000-line backstop); 0 = the scenarios of every earlier seed, unchanged")
     a = ap.parse_args()
-    global ENGINE, TRIM_AGE_WEIGHT
+    global ENGINE, TRIM_AGE_WEIGHT, LED_OPEN_WEIGHT
     TRIM_AGE_WEIGHT = a.trim_age
+    LED_OPEN_WEIGHT = a.led_open
     if a.engine:
         ENGINE = os.path.abspath(a.engine)
     work = a.work or tempfile.mkdtemp(prefix='sched-diff.')

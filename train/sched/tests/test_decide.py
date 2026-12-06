@@ -205,6 +205,37 @@ class Pace(unittest.TestCase):
         d = run(['e'], host({'e': 0}, '60.0'), None, ledger='e %d\n' % (NOW - 120))
         self.assertEqual(d.out, 'e')                           # exactly 120 s ago is past the gap
 
+    def test_a_ledger_with_no_final_newline_takes_this_calls_first_line_onto_its_last(self):
+        # The picker appends each line it says to the ledger as it goes. On a ledger whose last line has no newline the
+        # first line said lands on the END of that line, and a start there is no longer a start (its second field is not
+        # a number). Found by the differential on 7 Dec (seed 91, scenario 278). A live ledger always ends in a newline.
+        open_led = 'e %d' % (NOW - 60)                           # a start on worker_a 60 s ago, no newline
+        hosts = (host({'e': 0}, '60.0'), host({'9': 0}, '95.0'))
+        d = run(['9', 'e'], *hosts, ledger=open_led)             # LOAD-HOLD is said before the ledger is read
+        self.assertEqual(d.out, 'e')                             # "e <t># <t> LOAD-HOLD ..." is not a start: no gap
+        self.assertFalse(any('PACE' in s for s in d.says()))
+        d = run(['9', 'e'], *hosts, ledger=open_led + '\n')      # the same ledger with its newline: the start counts
+        self.assertEqual(d.rc, 4)
+        self.assertTrue(any('worker_a(1 start(s) in the last 120s)' in s for s in d.says()))
+        d = run(['e'], host({'e': 0}, '60.0'), None, ledger=open_led)   # nothing said before the read: the start counts
+        self.assertEqual(d.rc, 4)
+        self.assertTrue(any('worker_a(1 start(s) in the last 120s)' in s for s in d.says()))
+
+    def test_the_same_at_the_scoring_read(self):
+        # The first line said can also come AFTER the pacing read (a PACE line for the other host); the score then reads
+        # the ledger again. There the merged field is compared as TEXT (awk: "<epoch>#" is not a number), so a pick on e
+        # exactly 90 s ago, which is not "newer than 90 s" as a number, IS as text ("<t>#" sorts after "<t>"): e scores
+        # one pick and b wins. With the final newline the pick is not counted, e ties with b and wins by list order.
+        led = '9 %d\n' % (NOW - 30) + 'e %d' % (NOW - 90)
+        hosts = (host({'e': 0, 'b': 0}, '10.0'), host({'9': 0}, '60.0'))
+        d = run(['e', 'b', '9'], *hosts, ledger=led)
+        self.assertTrue(any(s.startswith('PACE: worker_b(') for s in d.says()), d.says())
+        self.assertEqual(d.out, 'b')
+        d = run(['e', 'b', '9'], *hosts, ledger=led + '\n')
+        self.assertEqual(d.out, 'e')
+        d = run(['e', 'b'], host({'e': 0, 'b': 0}, '10.0'), None, ledger='e %d' % (NOW - 90))   # nothing said before the score
+        self.assertEqual(d.out, 'e')
+
     def test_low_load_gap(self):
         d = run(['e'], host({'e': 0}, '10.0'), None, ledger='e %d\n' % (NOW - 30))
         self.assertEqual(d.out, 'e')                           # under load5 48 the gap is 20 s

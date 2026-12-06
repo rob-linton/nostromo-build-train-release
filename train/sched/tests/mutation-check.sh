@@ -44,6 +44,9 @@ go waiter-stale     "                    if sni is None or not sni >= t - arith(
 go hot-iowait       "awk_num(hn) * awk_num(x10) or awk_cmp(hw, iw) >= 0:" "awk_num(hn) * awk_num(x10) or awk_cmp(hw, iw) > 0:"
 go load-weight      "                    lwb = 'worker_a' if a - b > p else ('worker_b' if b - a > p else '')" "                    lwb = 'worker_a' if a - b >= p else ('worker_b' if b - a >= p else '')"
 go wait-log         "            if not t - arith(O['LW']) >= int(OWLOG):" "            if not t - arith(O['LW']) > int(OWLOG):"
+# a ledger whose last line has no final newline: the engine reads it with this call's own lines on the end (7 Dec)
+go led-open-no-merge "        if not text or text.endswith('\\n'):" "        if True:" "--led-open 80"
+go led-open-no-revert-line "for e in d.effects if e[0] in ('say', 'revert'))" "for e in d.effects if e[0] in ('say',))" "--led-open 80"
 # the age cut (lane 6, 7 Dec): the boundary, the no-epoch line, the backstop, the keep's validation, the octal reading
 go trim-age-boundary "        if not _EPOCH2.match(f2) or int(f2) > cutoff:" "        if not _EPOCH2.match(f2) or int(f2) >= cutoff:" "--trim-age 40"
 go trim-no-epoch-dropped "        if not _EPOCH2.match(f2) or int(f2) > cutoff:" "        if _EPOCH2.match(f2) and int(f2) > cutoff:" "--trim-age 40"

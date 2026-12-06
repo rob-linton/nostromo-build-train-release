@@ -22,13 +22,15 @@ echo "== differential: the engine (through its shim) against the live picker, ru
 d absent-41 $L --n 250 --seed 41; d absent-77 $L --n 400 --seed 77; d absent-31 $L --n 300 --seed 31
 echo "== the same with the age-cut scenarios weighted in (keep settings, lines either side of the keep, the 20000-line backstop) $(date -u +%TZ)"
 d trimage-4242 $L --n 300 --seed 4242 --trim-age 60; d trimage-91 $L --n 300 --seed 91 --trim-age 60
+echo "== the same with the open-ledger scenarios weighted in (a ledger whose last line has no final newline: the call's own first line lands on it) $(date -u +%TZ)"
+d ledopen-5 $L --n 250 --seed 5 --led-open 80; d ledopen-91 $L --n 250 --seed 91 --led-open 40 --trim-age 40
 echo "== rule files in OBSERVE mode on the engine side (every answer must still equal the picker's) $(date -u +%TZ)"
 d head-41 $L --n 250 --seed 41 --head 'mode observe'; d both-77 $L --n 250 --seed 77 --head 'mode observe' --place 'mode observe'
 echo "== every call in the placers' form $(date -u +%TZ)"
 d placer-41 $L --n 250 --seed 41 --placer
 echo "== the engine deciding THROUGH the new picker's hand-over lines, against the live picker $(date -u +%TZ)"
 d via-41 $L --n 250 --seed 41 --via-handover $V2; d via-77 $L --n 250 --seed 77 --via-handover $V2; d via-trimage-31 $L --n 250 --seed 31 --trim-age 60 --via-handover $V2
-d via-placer-53 $L --n 250 --seed 53 --placer --via-handover $V2
+d via-placer-53 $L --n 250 --seed 53 --placer --via-handover $V2; d via-ledopen-6 $L --n 200 --seed 6 --led-open 80 --via-handover $V2
 echo "== the new picker with NO flag file against the engine through its shim (inert, the new file is the bash picker) $(date -u +%TZ)"
 d inert-41 --bash $V2 --n 250 --seed 41; d inert-trimage-77 --bash $V2 --n 250 --seed 77 --trim-age 60
 one() { local name=$1; shift; local t0=$(date +%s); timeout -k 10 1500 nice -n 19 bash "$@" > "$O/l6-$TAG-${name%% *}.out" 2>&1; local rc=$?; echo "$name: rc=$rc $(( $(date +%s) - t0 )) s: $(tail -n 1 "$O/l6-$TAG-${name%% *}.out" | cut -c1-80)"; }

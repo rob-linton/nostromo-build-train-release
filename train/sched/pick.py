@@ -708,8 +708,25 @@ def decide_steps(inp):
     if ORD:
         ord_upsert(lk)
     now = lk.now                                                                          # bash:196
-    ledger = awk_records(lk.ledger or '')
-    led_fields = [awk_fields(r) for r in ledger]
+
+    def led_view():
+        """The ledger's records as the bash picker sees them at this point of the call. bash appends every `say` line to
+        the ledger as it goes, so each later read of the file includes this call's own lines; the engine writes its lines
+        at the end. The two differ only for a ledger whose last line has no newline: the first line said lands on the END
+        of that line (a start "1d <epoch>" becomes "1d <epoch># <epoch> LOAD-HOLD ..." and is no longer a start: its
+        second field is not a number). Found by the differential on 7 Dec (seed 91, scenario 278): a start 29 s old was
+        not counted by bash and was counted here. A live ledger always ends in a newline; a torn write is the exception."""
+        text = lk.ledger or ''
+        if not text or text.endswith('\n'):
+            if _lv[0] is None:                    # the usual case: parsed once for the whole call
+                _lv[0] = [awk_fields(r) for r in awk_records(text)]
+            return _lv[0]
+        # the lines said so far, in order: a `say`, and the line a revert says when it sets its file aside (GAP-REVERT,
+        # CHARGE-REVERT: said between the lock and the pacing read; found by the led-open scenarios, seed 5 nos 28 and 175)
+        text += ''.join('# %d %s\n' % ((e[2], e[1]) if e[0] == 'say' else (e[3], e[2])) for e in d.effects if e[0] in ('say', 'revert'))
+        return [awk_fields(r) for r in awk_records(text)]
+
+    _lv = [None]
     PGAP = E('SLOTPICK_HOST_GAP_S', '120')
     PCHS = E('SLOTPICK_CHARGE_S', '300')
     PCHG = E('SLOTPICK_PICK_CHARGE', '10')
@@ -822,7 +839,7 @@ def decide_steps(inp):
     pace_rows = []                                                                        # bash:266
     ch = {}
     tcut = float(now - PWIN)
-    for f in led_fields:
+    for f in led_view():
         f1 = f[0] if f else ''
         f2 = f[1] if len(f) > 1 else ''
         if f1 == '#' and len(f) > 2 and f[2] == 'CHARGE':
@@ -1031,7 +1048,7 @@ def decide_steps(inp):
 
     def score(x):                                                                         # bash:294-299
         r = 0
-        for f in led_fields:
+        for f in led_view():
             if f and awk_cmp(f[0], x) == 0 and awk_cmp(f[1] if len(f) > 1 else '', t90) > 0:
                 r += 1
         cm = CM
