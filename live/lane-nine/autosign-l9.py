@@ -149,6 +149,10 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
   awk -v F="$f" 'function an(l) { gsub(/\r/, "", l); if (l ~ /^SYNC-MIGRATION-ORDER SCRIPT blob=[0-9a-f]+$/) { b=l; sub(/^SYNC-MIGRATION-ORDER SCRIPT blob=/, "", b) } else if (l ~ /^SYNC-MIGRATION-ORDER VERDICT=/) v=l; else if (l ~ /^DATA-CHANGING: /) dcl=l }
     /^== rc=[0-9]+ / { if (raw != "") { r=raw; while ((getline x < r) > 0) an(x); close(r) } if (v != "") { if (dcl != "") print "@@SMOD " F " " $3 " " dcl; print "@@SMO " F " " $2 " " $3 " blob=" (b == "" ? "-" : b) " " v }; v=""; b=""; dcl=""; raw=""; next }
     { if (match($0, /RAW=[^ ]+/)) raw=substr($0, RSTART+4, RLENGTH-4); an($0) }' "$f"   # XO 6 Dec SMO layer: L3's sync migration-order verdict + script blob, per step
+  awk -v F="$f" '/^== rc=[0-9]+ / || /^LOAD-START /{ exit } { hb=hb " " $0 } END { t=hb; gsub(/[ \t]+/, " ", t); s=t; xf=(t ~ /export -f|declare -[a-z]*f[a-z]*x|declare -[a-z]*x[a-z]*f/)
+      gsub(/unset( [A-Za-z_][A-Za-z0-9_]*)+ *;/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_PG_HOST=(127\.0\.0\.(2|12)|\$\{L6_PG_HOST:-127\.0\.0\.12\})([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])NOSTROMO_CARGO_LOCK=(\$l6T\.buildlock|\/home\/builder\/locks\/cargo-[0-9a-z]+\.lock)([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUSTC_WRAPPER=\/home\/builder\/locks\/rustc-sem\.sh([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_INCREMENTAL=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_DEBUG=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_STRIP=symbols([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUST_TEST_THREADS=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANES=10-33([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANE_WAIT=1800([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])L6_RAMPG_OFF=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])PUB_CACHE=\/var\/tmp\/builder-check-chat-tests-pub-cache([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])l6T=\$\{CARGO_TARGET_DIR:-\}([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])\[ "\$SAMPLECI_TEST_PG_HOST" = 127\.0\.0\.12 \]([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])BUILD-LOCK-FILE=\$NOSTROMO_CARGO_LOCK([ ;)]|$)/, " ", t);gsub(/(^|[ ;(])SAMPLECI_TEST_PG_HOST=(127\.0\.0\.(2|12)|\$\{L6_PG_HOST:-127\.0\.0\.12\})([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])NOSTROMO_CARGO_LOCK=(\$l6T\.buildlock|\/home\/builder\/locks\/cargo-[0-9a-z]+\.lock)([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUSTC_WRAPPER=\/home\/builder\/locks\/rustc-sem\.sh([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_INCREMENTAL=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_DEBUG=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_STRIP=symbols([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUST_TEST_THREADS=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANES=10-33([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANE_WAIT=1800([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])L6_RAMPG_OFF=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])PUB_CACHE=\/var\/tmp\/builder-check-chat-tests-pub-cache([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])l6T=\$\{CARGO_TARGET_DIR:-\}([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])\[ "\$SAMPLECI_TEST_PG_HOST" = 127\.0\.0\.12 \]([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])BUILD-LOCK-FILE=\$NOSTROMO_CARGO_LOCK([ ;)]|$)/, " ", t);gsub(/(^|[ ;(])SAMPLECI_TEST_PG_HOST=(127\.0\.0\.(2|12)|\$\{L6_PG_HOST:-127\.0\.0\.12\})([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])NOSTROMO_CARGO_LOCK=(\$l6T\.buildlock|\/home\/builder\/locks\/cargo-[0-9a-z]+\.lock)([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUSTC_WRAPPER=\/home\/builder\/locks\/rustc-sem\.sh([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_INCREMENTAL=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_DEBUG=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_STRIP=symbols([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUST_TEST_THREADS=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANES=10-33([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANE_WAIT=1800([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])L6_RAMPG_OFF=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])PUB_CACHE=\/var\/tmp\/builder-check-chat-tests-pub-cache([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])l6T=\$\{CARGO_TARGET_DIR:-\}([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])\[ "\$SAMPLECI_TEST_PG_HOST" = 127\.0\.0\.12 \]([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])BUILD-LOCK-FILE=\$NOSTROMO_CARGO_LOCK([ ;)]|$)/, " ", t);
+      n=split(t, ws, /[^A-Za-z0-9_]+/); o=(xf ? " BASH_FUNC_EXPORTED" : ""); for (i=1; i<=n; i++) if (ws[i] ~ /^[A-Z_][A-Z0-9_]*$/ && !(ws[i] in w)) { w[ws[i]]=1; o=o " " ws[i] }; print "@@GW " F o
+      m=" > $o 2>&1; r=$?; cat $o; G="; while ((i=index(s, "o=$(mktemp); ")) > 0) { s=substr(s, i+13); j=index(s, m); if (!j) continue; inv=substr(s, 1, j-1); if (inv ~ /^echo GATE-CMD /) continue; g=substr(s, j+length(m)); sub(/;.*$/, "", g); print "@@GI " F " " g " " inv } }' "$f"   # observer 12:07 (gate-map v3): the row header's upper-case words (launcher standard text and unset statements stripped) + each gate step's own command
 done; done; exit 0'''
 
 COLLECT_FAIL = []   # review HIGH: a host whose job logs could not be read (rc != 0 / timeout) makes EVERY head refuse
@@ -234,6 +238,186 @@ GATE_SUCCESS_MAP = {
     # elsewhere in the step is a FAIL word, so bad > 0 refuses before this map is read). [live] gatefsc15187d-ca72fd6f-o
     'scripts/check-full-surface-classification.sh': (r'(?!.*vacuous-target)FULL-SURFACE VERDICT=(?:PASS|PARTIAL) arms=debug:pass,release:(?:pass|skipped) .*\bexecuted_tests=(?P<n>[0-9]+) failed_targets=\[\] .*', _n),
 }
+
+# XO 6 Dec GO (L4 #85764 finding; comprehensive form) + observer 11:17: one entry per gate whose green row ends on its own
+# exact success line but credited 0 (census after-cut/gatemap/census.json over 497 open heads). Each entry was EARNED at main
+# 81ce8afd (after-cut/gatemap/read-1..4.md): the line is printed only when every check passed AND cannot be printed when
+# nothing ran; file:line of the echo beside it. Count: the line's own (?P<n>) count where it carries one (>= 1 enforced by
+# gate_evidence), else 1. OUT (unread, stays refused) is listed in after-cut/gatemap/OUT.txt. The new entries also need the
+# GATEEV-STRICT count (sbad) present and 0. ADDITIVE ONLY: gate_evidence (wrapped below) first grades exactly as before; only a
+# step it credits 0 is then tried against its exact line here, so nothing graded today can change (no REFUSE flips by construction).
+# observer 12:07 / ruling 12:13 (gate-map v3; census gatemap/env-1..4.tsv at main 4e9f7a0b): names that can change a V2 gate's
+# verdict (an entry ending in * is a prefix), the exact command form where the bare one is not enough, and the gates moved OUT
+GATE_ENV_DENY_GLOBAL = ["BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "BASH_FUNC_*", "PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONSTARTUP", "PYTHONINSPECT", "GIT_*", "LD_PRELOAD", "LD_LIBRARY_PATH", "PATH", "OPENSSL_CONF", "OPENSSL_MODULES"]
+GATE_ENV_DENY_V2 = {
+"scripts/buildtrain/rr/test-slotpick.sh": [
+"L6_GATED_MODE",
+"SLOTPICK_HEAVY",
+"SLOTPICK_HEAVY_SLOTS",
+"SLOTPICK_JOB_MIN"
+],
+"scripts/check-bench-vector-tests.sh": [
+"CARGO_*",
+"RUST*",
+"RUSTC",
+"RUSTFLAGS",
+"RUSTDOCFLAGS",
+"NOSTROMO_CARGO_LOCK"
+],
+"scripts/check-canary-baseline-arm.sh": [
+"CARGO_*",
+"RUST*",
+"RUSTC",
+"RUSTFLAGS",
+"RUSTDOCFLAGS",
+"NOSTROMO_CARGO_LOCK"
+],
+"scripts/check-chat-tests.py": [
+"CHAT_TESTS_FLUTTER",
+"FLUTTER_*",
+"DART_*",
+"PUB_*"
+],
+"scripts/check-config-db-settings.sh": [
+"CONFIG_DB_SETTINGS_*"
+],
+"scripts/check-gv0-classify.sh": [
+"GV0_*",
+"SAMPLECI_TEST_PG_HOST",
+"SAMPLECI_TEST_REDIS",
+"SAMPLECI_TEST_LANE_MIGRATOR",
+"SAMPLECI_TEST_LANE_EMPTY_DB",
+"L6_PG_HOST",
+"CARGO_*",
+"RUST*",
+"RUSTC",
+"RUSTFLAGS",
+"RUSTDOCFLAGS",
+"NOSTROMO_CARGO_LOCK"
+],
+"scripts/check-mdbook-builds.sh": [
+"MDBOOK",
+"MDBOOK_*"
+],
+"scripts/check-migration-safety.py": [
+"MIGRATION_SAFETY_*"
+],
+"scripts/check-migrations-immutable.sh": [
+"MIGRATION_IMMUTABLE_BASE_REF",
+"MIGRATION_IMMUTABLE_ALLOW_RENAME",
+"MIGRATION_IMMUTABLE_*"
+],
+"scripts/check-ner-sidecar-fips-graph.sh": [
+"SAMPLECI_ORT_PINS",
+"CARGO_*",
+"RUST*",
+"RUSTC",
+"RUSTFLAGS",
+"RUSTDOCFLAGS",
+"NOSTROMO_CARGO_LOCK"
+],
+"scripts/check-routing-eval-evidence.sh": [
+"ROUTING_EVAL_*",
+"FLUTTER_*",
+"DART_*",
+"PUB_*"
+],
+"scripts/check-spill-cipher-tests.sh": [
+"CARGO_*",
+"RUST*",
+"RUSTC",
+"RUSTFLAGS",
+"RUSTDOCFLAGS",
+"NOSTROMO_CARGO_LOCK"
+],
+"scripts/check-telemetry-redaction.py": [
+"SAMPLECI_TELEMETRY_GATE_CRATE_ROOTS",
+"SAMPLECI_TELEMETRY_*"
+],
+"scripts/check-vector-security-suite-manifest.py": [
+"VSSM_*"
+],
+"scripts/test-build-update-iso.sh": [
+"ISO_WRITER",
+"CARGO_*",
+"RUST*",
+"RUSTC",
+"RUSTFLAGS",
+"RUSTDOCFLAGS",
+"NOSTROMO_CARGO_LOCK"
+],
+"scripts/test-pipe-grep-sweep.sh": [
+"PIPE_GREP_*"
+]
+}
+GATE_CMD_V2 = {
+"scripts/audit-event-coverage.sh": "env -C \\.\\. bash scripts/audit-event-coverage\\.sh",
+"scripts/check-as-built-html.py": "env -C \\.\\. python3 scripts/check-as-built-html\\.py",
+"scripts/check-chat-design-citations.py": "env -C \\.\\. python3 scripts/check-chat-design-citations\\.py chat/design/model-output-render-contract\\.md chat/design/CURRENT-ARCHITECTURE\\.md",
+"scripts/check-embed-budget-parity.sh": "env -C \\.\\. bash scripts/check-embed-budget-parity\\.sh",
+"scripts/check-sampleci-embed-loopback-only.sh": "env -C \\.\\. bash scripts/check-sampleci-embed-loopback-only\\.sh",
+"scripts/check-vector-ocr-doc-claims.sh": "env -C \\.\\. bash scripts/check-vector-ocr-doc-claims\\.sh",
+"scripts/collate-doc-fragments.py": "env -C \\.\\. python3 scripts/collate-doc-fragments\\.py --check",
+"scripts/test-build-update-iso.sh": "env SAMPLECI_CTL_TEST_BIN=\\$\\(cargo test --locked --manifest-path \\.\\./tools/sampleci-ctl/Cargo\\.toml --no-run 2>&1 \\| sed -n '\\\"'\\\"'s/\\^ \\*Executable unittests src\\\\/main\\.rs \\(\\\\\\(\\.\\*\\\\\\)\\)\\$/\\\\1/p'\\\"'\\\"' \\| tail -n 1\\) bash \\.\\./scripts/test-build-update-iso\\.sh"
+}
+GATE_OUT_V3 = {
+"scripts/config-safety-battery.sh": "OUT (env census): passes its whole environment to 13 sub-gates; verify-post-deploy-readiness.sh alone reads ~25 names (:1518-1542) and the set moves with every sub-gate, and CONFIG_DEFAULTS_* / CONFIG_DB_SETTINGS_* reach its real-repo GREEN runs (:622, :650) before its own exports (:635, :658): no fixed name list protects it",
+"scripts/test-secrets-off-argv-s13y.sh": "OUT (env census): each arm runs a real repo script with the row environment plus its own exports (:267-1012); any name an arm does not set (GOVERN_ONLY, SAMPLECI_*, ADMIN_*, SAMPLECI_ADMIN_TOKEN, ...) reaches the script under test: open-ended"
+}
+GATE_SUCCESS_MAP_V2 = {
+    'scripts/check-as-built-html.py': ('TOTAL: 0 finding\\(s\\)', lambda m: 1),   # scripts/check-as-built-html.py:229
+    'scripts/check-chat-design-citations.py': ('CHECK_CHAT_DESIGN_CITATIONS VERDICT=PASS docs=[1-9][0-9]* citations=(?P<n>[1-9][0-9]*) broken=0', _n),   # scripts/check-chat-design-citations.py:203
+    'scripts/check-config-key-registry.sh': ('OK: every production env config key is documented\\.', lambda m: 1),   # scripts/check-config-key-registry.sh:709
+    'scripts/check-gv0-classify.sh': ('GV0-CLASSIFY VERDICT=PASS binaries=(?P<n>[1-9][0-9]*) min_binaries=[1-9][0-9]* crate=sample_project-classify', _n),   # scripts/check-gv0-classify.sh:135
+    'scripts/check-mdbook-builds.sh': ('MDBOOK-BUILDS VERDICT=PASS books=(?P<n>[0-9]+)', _n),   # scripts/check-mdbook-builds.sh:49
+    'scripts/check-model-cap-parity.sh': ("MODEL-CAP-PARITY: OK — registry == route; the route reads the one budget source; weights caps \\(and the pack script's\\) == the engine's; the LLM container caps agree; the docs show the same values", lambda m: 1),   # scripts/check-model-cap-parity.sh:275
+    'scripts/check-nist-evidence-labels.py': ('OK: identifiers are unique and nothing new was hand-allocated\\.', lambda m: 1),   # scripts/check-nist-evidence-labels.py:196
+    'scripts/check-routing-eval-evidence.sh': ('ROUTING-EVAL-EVIDENCE VERDICT=PASS rc=0 evidence=[A-Za-z0-9._-]+\\.json model=[^ ]+ accuracy=[01]\\.[0-9]{4} floor=[0-9]+(?:\\.[0-9]+)? correct=[0-9]+/(?P<n>[1-9][0-9]*) governance_violations=0 governance_preserve_failures=0', _n),   # scripts/check-routing-eval-evidence.sh:43
+    'scripts/check-timeout-probe-safety.sh': ('OK: no empty-unsafe timeout-probe usage \\((?P<n>[0-9]+) shell scripts scanned\\)', _n),   # scripts/check-timeout-probe-safety.sh:245
+    'scripts/config-safety-battery.sh': ('✅ CONFIG-SAFETY BATTERY GREEN — all (?P<n>[0-9]+) gates prove BOTH HALVES\\.', _n),   # scripts/config-safety-battery.sh:596
+    'scripts/test-build-sampleci-appliance-core-deb.sh': ('VERDICT=PASS  \\((?P<n>[0-9]+) arms\\)', _n),   # scripts/test-build-sampleci-appliance-core-deb.sh:242
+    'scripts/test-packages-not-release-bound.sh': ('VERDICT=PASS', lambda m: 1),   # scripts/test-packages-not-release-bound.sh:61
+    'scripts/test-postinst-metrics-token.sh': ('RESULT: PASS', lambda m: 1),   # scripts/test-postinst-metrics-token.sh:252
+    'scripts/test-secrets-off-argv-s13y.sh': ('test-secrets-off-argv-s13y: (?P<n>[1-9][0-9]*) passed, 0 failed', _n),   # scripts/test-secrets-off-argv-s13y.sh:1019
+    'scripts/audit-event-coverage.sh': ('PASS: Coverage [0-9]+% meets threshold 80%', lambda m: 1),   # scripts/audit-event-coverage.sh:101
+    'scripts/check-chat-quality-bar.py': ('CHECK_CHAT_QUALITY_BAR VERDICT=PASS items=(?P<n>[0-9]+) problems=0', _n),   # scripts/check-chat-quality-bar.py:178
+    'scripts/check-deb-tar-parity.sh': ('DEB-TAR-PARITY: PASS \\(static\\) — (?P<n>[0-9]+) deb units \\+ [0-9]+ deb tools all reach the tarball \\([0-9]+ via REQUIRED_\\* loops, 0 allowlisted\\)', _n),   # scripts/check-deb-tar-parity.sh:196
+    'scripts/check-sampleci-embed-loopback-only.sh': ('check-sampleci-embed-loopback-only: OK \\(no nginx config references port 9010 — (?P<n>[0-9]+) config\\(s\\) examined\\)', _n),   # scripts/check-sampleci-embed-loopback-only.sh:128
+    'scripts/check-migration-safety.py': ('MIGRATION-SAFETY VERDICT=PASS parsed=[0-9]+ baseline=[0-9]+ checked=(?P<n>[1-9][0-9]*) violations=0 exempt=[0-9]+', _n),   # scripts/check-migration-safety.py:960
+    'scripts/check-no-sql-feature-flip.sh': ('SQL-FEATURE-FLIP VERDICT=PASS scanned=(?P<n>[0-9]+) hits=0 allowlisted=0', _n),   # scripts/check-no-sql-feature-flip.sh:113
+    'scripts/check-vector-ocr-doc-claims.sh': ('VECTOR-OCR-DOC-CLAIMS VERDICT=PASS', lambda m: 1),   # scripts/check-vector-ocr-doc-claims.sh:150
+    'scripts/p4-mdbook-summary-validator.sh': ('ALL PASS — every mdbook is 1:1 between SUMMARY \\+ on-disk\\.', lambda m: 1),   # scripts/p4-mdbook-summary-validator.sh:266
+    'scripts/test-build-update-iso.sh': ('test-build-update-iso: (?P<n>[5-9][0-9]|[1-9][0-9]{2,}) passed, 0 failed', _n),   # scripts/test-build-update-iso.sh:297
+    'scripts/test-pipe-grep-sweep.sh': ('PASS', lambda m: 1),   # scripts/test-pipe-grep-sweep.sh:84
+    'scripts/test-redis-auth.sh': ('TEST-REDIS-AUTH PASS', lambda m: 1),   # scripts/test-redis-auth.sh:277
+    'scripts/buildtrain/rr/test-slotpick.sh': ('TEST-SLOTPICK PASS', lambda m: 1),   # scripts/buildtrain/rr/test-slotpick.sh:48
+    'scripts/check-bench-vector-tests.sh': ('check-bench-vector-tests: PASS: every test binary ran and passed \\(floor 4 binaries\\)\\.', lambda m: 1),   # scripts/check-bench-vector-tests.sh:95
+    'scripts/check-chat-tests.py': ('CHAT-TESTS VERDICT=PASS files=(?P<files>[0-9]+)/(?P=files) passed=(?P<n>[0-9]+) failed=0 skipped=(?P<skipped>[0-9]+)', _n),   # scripts/check-chat-tests.py:56
+    'scripts/check-config-db-settings.sh': ('OK: every curated security-critical DB setting is present in code AND documented\\.', lambda m: 1),   # scripts/check-config-db-settings.sh:170
+    'scripts/check-embed-budget-parity.sh': ('EMBED-BUDGET-PARITY: OK — engine DEFAULT_MAX_TOTAL_MODEL_BYTES=(?P<total>[0-9]+), DEFAULT_MAX_MODEL_BYTES=(?P<model>[0-9]+); (?P<n>[0-9]+) API-side \\.rs files, deploy/sampleci/sampleci-embed\\.env and 3 model-pack scripts agree', _n),   # scripts/check-embed-budget-parity.sh:188
+    'scripts/check-harness-env-overrides.py': ('OK: all (?P<n>[0-9]+) harness overrides are declared, (?P<permissive>[0-9]+) of them MORE PERMISSIVE than shipped\\. Declaring is not approving — it is so the next author knows which defaults their tests cannot see\\.', _n),   # scripts/check-harness-env-overrides.py:268
+    'scripts/check-nas-key-hygiene.py': ('NAS KEY-HYGIENE GATE: PASS \\(no key-escape / key-in-log / override-comment on smb/ — (?P<n>[0-9]+) file\\(s\\) scanned\\)', _n),   # scripts/check-nas-key-hygiene.py:244
+    'scripts/check-node-identity-readers.py': ('OK: no file started reaching for the ambiguous node identity\\.', lambda m: 1),   # scripts/check-node-identity-readers.py:155
+    'scripts/check-spill-cipher-tests.sh': ('SPILL-CIPHER VERDICT=PASS', lambda m: 1),   # scripts/check-spill-cipher-tests.sh:166
+    'scripts/check-vector-security-suite-manifest.py': ('RESULT: ok', lambda m: 1),   # scripts/check-vector-security-suite-manifest.py:566
+    'scripts/test-admin-manual-firewall-claims.sh': ('OK: no doc credits the provisioner with a firewall it does not install', lambda m: 1),   # scripts/test-admin-manual-firewall-claims.sh:88
+    'scripts/test-sampleci-unit-waits-for-first-start.sh': ('TEST-SAMPLECI-UNIT-WAITS PASS \\((?P<n>[0-9]+) checks\\)', _n),   # scripts/test-sampleci-unit-waits-for-first-start.sh:58
+    'scripts/test-pipefail-negated-grep.sh': ('RESULT PASS scanned=(?P<n>[0-9]+) rev=worktree', _n),   # scripts/test-pipefail-negated-grep.sh:147
+    'scripts/test-regen-bake-snakeoil-postinst.sh': ('VERDICT=PASS', lambda m: 1),   # scripts/test-regen-bake-snakeoil-postinst.sh:198
+    'deploy/tests/test-pseudonym-key-wiring.sh': ('PASS', lambda m: 1),   # deploy/tests/test-pseudonym-key-wiring.sh:64
+    'scripts/check-argv-secret-expansions.py': ('ARGV-SECRETS VERDICT=PASS files=[0-9]+ expansions=(?P<n>[0-9]+) findings=0', _n),   # scripts/check-argv-secret-expansions.py:202
+    'scripts/check-canary-baseline-arm.sh': ('PASS: the masking-OFF baseline found the canaries \\((?P<n>[0-9]+) tests\\) — the §33 falsification arm is live', _n),   # scripts/check-canary-baseline-arm.sh:47
+    'scripts/check-fips-claim-wording.sh': ('OK: (?P<n>[0-9]+) files scanned \\(served \\.rs: sampleci-mcp [0-9]+, included [0-9]+, manifest [0-9]+, password-policy [0-9]+, runtime [0-9]+, sample_project-api [0-9]+\\), no FIPS certified/validated/compliant, #4816, end-to-end encryption, NIST-compliance claim or 800-63-4 draft citation; [0-9]+ ALLOW entries matched; approved phrase present in [0-9]+ strings', _n),   # scripts/check-fips-claim-wording.sh:692
+    'scripts/check-loopback-port-uniqueness.sh': ('PORT-UNIQUENESS VERDICT=PASS services=(?P<n>[89]|[1-9][0-9]+) ports=[0-9]+ pairings=[0-9]+', _n),   # scripts/check-loopback-port-uniqueness.sh:185
+    'scripts/check-migrations-immutable.sh': ('MIGRATIONS-IMMUTABLE VERDICT=PASS', lambda m: 1),   # scripts/check-migrations-immutable.sh:217
+    'scripts/check-ner-sidecar-fips-graph.sh': ('NER-SIDECAR-FIPS VERDICT=PASS mode=full targets=(?P<n>[0-9]+) findings=0 deny_exit=0 ring=0 rustls=0 ureq=0 edges=normal,build pins=ok gline=present fips=present', _n),   # scripts/check-ner-sidecar-fips-graph.sh:43
+    'scripts/check-python-version-floor.py': ('OK: every gate script parses on python 3\\.7\\.', lambda m: 1),   # scripts/check-python-version-floor.py:411
+    'scripts/check-telemetry-redaction.py': ('TELEMETRY REDACTION GATE: PASS \\(no forbidden token on any emission site — (?P<n>[0-9]+) \\.rs file\\(s\\) across 2 root\\(s\\)\\)', _n),   # scripts/check-telemetry-redaction.py:219
+    'scripts/collate-doc-fragments.py': ('DOC-FRAGMENTS VERDICT=PASS docs=3 pending=[0-9]+', lambda m: 1),   # scripts/collate-doc-fragments.py:250
+    'scripts/test-admin-manual-ExampleOrg-text.sh': ('ALL PASS', lambda m: 1),   # scripts/test-admin-manual-ExampleOrg-text.sh:67
+    'scripts/test-portal-credential-secret.sh': ('ALL PASS', lambda m: 1),   # scripts/test-portal-credential-secret.sh:69
+}
+for _g in GATE_OUT_V3: GATE_SUCCESS_MAP_V2.pop(_g)   # observer 12:07: OUT (reason in GATE_OUT_V3)
 
 # XO 00:0xZ: a mapped gate that EXECUTES tests but whose green line carries no count must also show >= 1 executed test in the
 # same step (the collector's @@V count of that step's 'test result: ok. N passed' / nextest 'Summary ... N passed' lines);
@@ -565,6 +749,41 @@ def gate_evidence(ev):
     if ev['checks'] < 1: return 0, 'no check line'
     return ev['checks'], 'ok'
 
+_gate_evidence_v1 = gate_evidence
+def gate_evidence(ev):
+    """XO 6 Dec gate-map v2 (additive): exactly the v1 grade; only a step v1 credits 0 for a GATE_SUCCESS_MAP_V2 gate is tried
+    against its exact success line under v1's rules (1) rc 0, (4) bad 0, (5) src=repo, one launcher line naming this step, plus
+    the strict count (sbad present and 0). Pure (fixture: after-cut/gatemap/test-signer-gatemap.sh)."""
+    c, w = _gate_evidence_v1(ev)
+    spec = GATE_SUCCESS_MAP_V2.get(ev.get('script'))
+    if c > 0 or not spec: return c, w
+    gc = ev.get('gcmd') or []
+    if len(gc) > 1 or (gc and gc[0][:2] != ('T:' + gate_row_label(ev['script']), ev['script'])): return c, w
+    if ev.get('rc') != 0 or ev.get('src') != 'repo' or ev.get('bad', 1) > 0: return c, w
+    if ev.get('sbad') is None: return 0, 'no GATEEV-STRICT line (a gate row from before 3 Dec 03:2xZ: re-run it)'
+    if ev['sbad'] > 0: return 0, '%d "  FAIL "/"  NO DATA " line(s)' % ev['sbad']
+    fin = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', ev.get('final', '') or '').replace('\r', '').strip()
+    m = re.fullmatch(spec[0], fin)
+    if not m: return c, w
+    n = spec[1](m)
+    if n < 1: return 0, 'success line carries a zero count (%s)' % fin[:90]
+    g_ = ev['script']; inv = ev.get('gi') or []
+    if not inv: return 0, 'gate-map v2: the step command for %s is not readable in the row header (re-run it through the gate-row launcher)' % g_
+    canon = re.compile(GATE_CMD_V2.get(g_) or (r'(?:env -C \.\. )?(?:bash|python3) (?:\.\./)?' + re.escape(g_)))
+    odd = [x for x in inv if not canon.fullmatch(x.strip())]
+    if odd: return 0, 'gate-map v2: the step runs %s as "%s": only %s credits' % (g_, odd[0][:90], 'its pinned command' if g_ in GATE_CMD_V2 else 'the bare gate command (no prefix, no argument)')
+    if ev.get('gw') is None: return 0, 'gate-map v2: the row header words were not read'
+    hit = sorted(w_ for w_ in ev['gw'] if gate_env_denied(g_, w_))
+    if hit: return 0, 'gate-map v2: the row header names %s, which can change the verdict of %s: refuse' % (','.join(hit[:6]), g_)
+    return n, 'ok (gate-map v2: its exact success line, its pinned command, no override named)'
+
+def gate_env_denied(g_, w_):
+    """Pure. True when header word w_ is in the GLOBAL list or the gate's own list (an entry ending in * is a prefix)."""
+    for d_ in GATE_ENV_DENY_GLOBAL + GATE_ENV_DENY_V2.get(g_, []):
+        if (d_.endswith('*') and w_.startswith(d_[:-1])) or w_ == d_: return True
+    return w_ == 'BASH_FUNC_EXPORTED'
+assert not set(GATE_SUCCESS_MAP_V2) & (set(GATE_SUCCESS_MAP) | set(SELFTEST_STRICT) | {RCC_GATE, 'scripts/check-tests-lane.sh'}), 'gate-map v2 overlaps a special path'
+
 HOST_STOPPED_DIR = '/var/tmp/lane-nine'   # injectable (fixtures set it to their temp dir, so a live HOST-STOPPED file cannot change them)
 
 def collect(h8s):
@@ -619,6 +838,12 @@ def collect(h8s):
             elif p[0] == '@@GX' and p[1] in logs and len(p) >= 5:   # L9 5 Dec (observer 15:34/15:46): the step's "GATE-CMD T:<label> <script> <args>" lines
                 g = logs[p[1]].get('gateev', {}).get(p[2])
                 if g is not None: g.setdefault('gcmd', []).append((p[3], p[4], ' '.join(p[5:])))
+            elif p[0] == '@@GW' and p[1] in logs:   # observer 12:07 (gate-map v3): upper-case words of the row's launch header
+                logs[p[1]]['gw'] = set(p[2:])
+                for g in logs[p[1]].get('gateev', {}).values(): g['gw'] = logs[p[1]]['gw']
+            elif p[0] == '@@GI' and p[1] in logs and len(p) >= 4:   # observer 12:07 (gate-map v3): "<gate> <the step's command for it>"
+                g = logs[p[1]].get('gateev', {}).get(p[2])
+                if g is not None: g.setdefault('gi', []).append(' '.join(p[3:]))
             elif p[0] == '@@GS' and p[1] in logs and len(p) >= 4:   # XO 3 Dec (#85209): self-test strict bad count ("  FAIL " / "  NO DATA " lines)
                 sm = re.match(r'script=(\S+) sbad=(\d+)$', ' '.join(p[2:]))
                 if sm: logs[p[1]].setdefault('gstrict', {})[sm.group(1)] = int(sm.group(2))
