@@ -1,5 +1,5 @@
 #!/bin/bash
-# install-engine.sh [--check | --switch-on '<reason>' | --switch-off]: install the PINNED copy of the decision engine that the hand-over lines in rr/slotpick.sh run
+# install-engine.sh [--check | --install '<reason>' | --rollback '<reason>' | --switch-on '<reason>' | --switch-off]: install the PINNED copy of the decision engine that the hand-over lines in rr/slotpick.sh run
 # (~/train-v3/sched/pick.py). The live picker never runs the working tree: a commit or an edit here changes nothing live
 # until this script is run. Refuses while rr/SCHED-V3-ON exists unless --force (do not swap the engine under a live
 # decision without the XO knowing the second). Writes ~/train-v3/sched/PINNED (sha256, source commit, UTC time).
@@ -23,8 +23,21 @@ if [ "${1:-}" = --switch-on ]; then
   echo "$(date -u +%FT%TZ) v3 (session -54) SCHED-V3 ON: rr/SCHED-V3-ON created (engine ${cur:0:12}; $why); the v3 engine decides row starts; undo: rm rr/SCHED-V3-ON (or train/sched/install-engine.sh --switch-off); it also sets itself aside on any fault (rr/sched-v3-fallback.log)" >> "$RR/CHANGES.md"
   echo "SWITCHED-ON $(date -u +%FT%TZ) engine ${cur:0:12}; shadow: $sh"; exit 0
 fi
+case "${1:-}" in ''|--install|--force|--rollback) ;; *) echo "REFUSE: unknown argument '$1' (nothing was changed)"; exit 2;; esac
 [ -e "$RR/SCHED-V3-ON" ] && [ "${1:-}" != --force ] && { echo "REFUSE: rr/SCHED-V3-ON exists (the engine is deciding); --force to swap anyway"; exit 1; }
+if [ "${1:-}" = --rollback ]; then
+  [ -s "$D/pick.py.prev" ] || { echo "REFUSE: no $D/pick.py.prev to go back to"; exit 1; }
+  prev=$(sha256sum "$D/pick.py.prev" | cut -d' ' -f1); cp -p "$D/pick.py.prev" "$D/pick.py.new" && mv "$D/pick.py.new" "$D/pick.py" || { echo "REFUSE: copy failed"; exit 1; }
+  [ -e "$D/PINNED.prev" ] && cp -p "$D/PINNED.prev" "$D/PINNED" || echo "$prev rolled back $(date -u +%FT%TZ)" > "$D/PINNED"
+  echo "$(date -u +%FT%TZ) v3 (session -54) SCHED-V3 ENGINE ROLLED BACK: pinned engine ${cur:0:12} -> ${prev:0:12} (${2:-no reason given})" >> "$RR/CHANGES.md"
+  echo "ROLLED-BACK to ${prev:0:12}: $(cat "$D/PINNED")"; exit 0
+fi
 python3 -I -S -m py_compile "$HERE/pick.py" || { echo "REFUSE: pick.py does not compile"; exit 1; }
 [ -z "$(git -C "$HERE" status --porcelain -- pick.py)" ] || { echo "REFUSE: pick.py has uncommitted changes: commit first, so the pinned copy is a recorded version"; exit 1; }
-mkdir -p "$D" && cp "$HERE/pick.py" "$D/pick.py.new" && mv "$D/pick.py.new" "$D/pick.py" || { echo "REFUSE: copy failed"; exit 1; }
+[ "$src" = "$cur" ] && { echo "NOTHING-TO-DO: the pinned engine is already ${src:0:12}"; exit 0; }
+# the engine being replaced is kept beside it (pick.py.prev, PINNED.prev): --rollback puts it back in one move
+mkdir -p "$D" || { echo "REFUSE: no $D"; exit 1; }
+if [ -e "$D/pick.py" ]; then cp -p "$D/pick.py" "$D/pick.py.prev" && cp -p "$D/PINNED" "$D/PINNED.prev" 2>/dev/null; fi
+cp "$HERE/pick.py" "$D/pick.py.new" && mv "$D/pick.py.new" "$D/pick.py" || { echo "REFUSE: copy failed"; exit 1; }
 echo "$src commit $(git -C "$HERE" log -1 --format=%h -- pick.py) installed $(date -u +%FT%TZ)" > "$D/PINNED"; echo "INSTALLED $(cat "$D/PINNED")"
+echo "$(date -u +%FT%TZ) v3 (session -54) SCHED-V3 ENGINE INSTALLED: pinned engine ${cur:0:12} -> ${src:0:12} (${2:-no reason given}); the bash picker still decides$([ -e "$RR/SCHED-V3-SHADOW" ] && echo '; the shadow now compares the new file'); undo: bash train/sched/install-engine.sh --rollback" >> "$RR/CHANGES.md"

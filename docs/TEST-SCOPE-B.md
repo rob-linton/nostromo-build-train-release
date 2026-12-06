@@ -222,3 +222,15 @@ Phase 2 (after release 37, change-revision-7568dcca3 and change-revision-def9a82
 5. Lane 4: `check-tests-select.sh`, its always-run file with the listed exclusions, its tests, the gate line.
 6. Lane 9: a red selected run refuses; a green one is never crate evidence.
 7. This session: the side-by-side table, the measurement of a selected row, its charge line.
+
+## The XO's rulings on phase 1 (7 Dec, received 13:07Z; relayed text, not verified by this session beyond reading it)
+
+1. Lanes 9 and 6 are briefed and start only after the release 37 cut. `rr/wholecrate-due.py` may be written now,
+   read-only and inert. Phase 2 is briefed after 37, change-revision-7568dcca3 and change-revision-def9a821f.
+2. `record`: the first quiet minute after all three parts pass their fixtures and the observer has read them; target
+   Monday afternoon AEDT. This session sends the minute, the XO confirms.
+3. `on`: Tuesday 8 December 20:00 AEDT, on condition that the record has shown, on real heads, that each commit got at
+   most one due launch and that no due launch happened on a head the signer then refused for another reason. If either
+   fails, `on` waits and this session and the observer tell the XO on Tuesday.
+4. Once `on`: no hand-launched whole-crate row at a commit that is not ready, except a row the XO names in
+   `rr/CHANGES.md` with its reason. While `record` runs, hand rows are allowed and recorded as such.
