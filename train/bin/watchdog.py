@@ -152,6 +152,49 @@ Alert = collections.namedtuple("Alert", "id severity message evidence")
 
 # ---------------------------------------------------------------- small helpers
 
+def pr_hold_facts(f):
+    """Per-change hold files (rr/HOLD-<number>.txt), sorted by what actually keeps each change from merging. No merge or
+    signing script reads these files (the first white paper's finding, re-checked 6 Dec): a change is held by a hold
+    LABEL, a whole-queue hold file, or nothing. -> (by_label, nothing_holds, not_open)."""
+    held = {h["pr"] for h in f.get("held_changes") or []}
+    open_prs = f.get("open_prs")
+    by_label, nothing, gone = [], [], []
+    for p in f.get("pr_holds") or []:
+        if p in held:
+            by_label.append(p)
+        elif open_prs is not None and p in open_prs:
+            nothing.append(p)
+        else:
+            gone.append(p)
+    return by_label, nothing, gone
+
+
+def pr_hold_line(f):
+    by_label, nothing, gone = pr_hold_facts(f)
+    n = len(f.get("pr_holds") or [])
+    parts = []
+    if by_label:
+        parts.append("held by a hold label as well (the label is what holds): " + ", ".join("#%d" % p for p in by_label[:8]))
+    if nothing:
+        parts.append("OPEN WITH NO HOLD LABEL, so NOT held by anything: " + ", ".join("#%d" % p for p in nothing[:8]))
+    if gone:
+        parts.append("merged, closed or unknown to the recorder (the file is left over): " + ", ".join("#%d" % p for p in gone[:8]))
+    return (f"per-change hold files: {n}. These files hold NOTHING: no merge or signing script reads them. "
+            + "; ".join(parts))
+
+
+def rule_inert_hold_file(f):
+    """A per-change hold file on an open change that has no hold label: someone believes it is held, and it is not."""
+    _, nothing, _ = pr_hold_facts(f)
+    if not nothing:
+        return []
+    return [Alert("HOLD-FILE-HOLDS-NOTHING", "warn",
+                  "Per-change hold file(s) exist for open change(s) that carry no hold label: "
+                  + ", ".join("#%d" % p for p in nothing[:8])
+                  + f". No merge or signing script reads {T.RR}/HOLD-<number>.txt, so these changes will merge when signed. "
+                  "To hold one, put the hold label on it; then remove the file.", {"prs": nothing[:8]})]
+
+
 def pacing_facts(rr, now):
     """One line: the pacing settings the picker reads right now, and any it set aside in the last 24 hours. Each setting
     is a file beside the picker; absent means the picker's built-in default. Read-only."""
@@ -622,6 +665,7 @@ def read_store(c, now):
     added = {r[0]: r[1] for r in c.execute(
         "SELECT subject, MAX(t) FROM events WHERE kind='change.label_added' AND data LIKE '%\"hold\": true%' GROUP BY subject")}
     f["held_changes"] = []
+    f["open_prs"] = {r[0] for r in c.execute("SELECT pr FROM changes WHERE state='OPEN'")}
     for r in c.execute("SELECT pr, author, base, labels, first_seen FROM changes WHERE state='OPEN' AND labels LIKE '%hold%'"):
         try:
             hl = [l for l in json.loads(r["labels"] or "[]") if "hold" in l.lower()]
@@ -1192,6 +1236,7 @@ LAUNCH_BUDGET = 40    # row launches per change: the first white paper's 90th pe
 
 RULES = (
     (rule_over_budget, "CHANGE-OVER-BUDGET", True),
+    (rule_inert_hold_file, "HOLD-FILE-HOLDS-NOTHING", True),
     (rule_loop_down, "LOOP-DOWN ", False),
     (rule_loop_stopped_on_purpose, "LOOP-STOPPED-ON-PURPOSE ", False),
     (rule_loop_silent, "LOOP-SILENT ", False),
@@ -1435,7 +1480,7 @@ def render_status(f, open_now, recent, note=None):
     if f.get("amrun_stopped"):
         L.append(f"- AMRUN-STOPPED (blocks integration merges until a person removes it): {f['amrun_stopped']['head']}")
     if f.get("pr_holds"):
-        L.append(f"- per-change hold files: {len(f['pr_holds'])} ({', '.join('#%d' % p for p in f['pr_holds'][:12])})")
+        L.append("- " + pr_hold_line(f))
     hc = f.get("held_changes") or []
     queued = {x["pr"] for lines in f["queues"].values() for x in lines}
     old = sorted((h for h in hc if now - (h["since"] or now) > HOLD_LABEL_S), key=lambda h: (h["pr"] not in queued, h["since"]))

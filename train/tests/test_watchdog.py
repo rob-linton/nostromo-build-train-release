@@ -1185,6 +1185,22 @@ def attempt_numbers_and_launch_counts_come_from_the_real_store():
     c.close()
 
 
+@case
+def a_per_change_hold_file_that_holds_nothing_is_said_so():
+    # the first paper: HOLD-<PR>.txt files look like holds and no merge script reads them (re-checked on the live scripts 6 Dec)
+    f = healthy(pr_holds=[14357, 14893, 85085], open_prs={14357, 85085},
+                held_changes=[{"pr": 14357, "author": "a", "base": "main", "labels": ["train-hold"], "since": NOW - 9000, "exact": False}])
+    eq(W.pr_hold_facts(f), ([14357], [85085], [14893]), "held by its label / open and not held / not open")
+    al = [a for a in W.evaluate(f)[0] if a.id == "HOLD-FILE-HOLDS-NOTHING"]
+    eq([(a.severity, a.evidence) for a in al], [("warn", {"prs": [85085]})], "one warning, naming the open change with no label")
+    page = W.render_status(f, {}, [])
+    assert "These files hold NOTHING" in page and "OPEN WITH NO HOLD LABEL, so NOT held by anything: #85085" in page, page[-900:]
+    f = healthy(pr_holds=[14893], open_prs=set())
+    eq([a.id for a in W.evaluate(f)[0] if a.id.startswith("HOLD-FILE-HOLDS")], [], "a left-over file for a merged change: no alert")
+    f = healthy(pr_holds=[85085])            # the store's open list not read: say nothing rather than guess
+    eq([a.id for a in W.evaluate(f)[0] if a.id.startswith("HOLD-FILE-HOLDS")], [], "open list unknown: no alert")
+
+
 def main():
     fails = 0
     for fn in CASES:

@@ -106,7 +106,7 @@ On one host the watchdog's CAPACITY alert means: start the second host (the XO's
 
 ```
 python3 train/tests/test_reaper.py        # 64 rule cases
-python3 train/tests/test_watchdog.py      # 62 cases
+python3 train/tests/test_watchdog.py      # 63 cases
 python3 train/tests/test_hungrow.py       # 6 cases (a row's CPU time from the host; the hung-row rule)
 python3 train/tests/test_envdeny.py       # 14 cases (gate-weakening variables in a build host's environment)
 python3 train/tests/test_collectors.py    # 14 cases
