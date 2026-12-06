@@ -17,7 +17,7 @@ for s in srcs:
     while i < len(L):
         l = L[i]; m = re.match(r'^H=([0-9a-f]{40})', l)
         if m: H = m.group(1)
-        if re.match(r'^(FA|FEAT|F|GPA|GPB|GPC|EF)=', l) and l not in vars_: vars_.append(l)
+        if re.match(r'^(FA|FEAT|F|GPA|GPB|GPC|EF|FLP|HCP|TLI)=', l) and l not in vars_: vars_.append(l)
         blk = [l]
         while blk[-1].rstrip().endswith('\\') and i + 1 < len(L): i += 1; blk.append(L[i])
         head = blk[0]
