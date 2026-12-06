@@ -92,3 +92,28 @@ is made with all of those exactly as they stand that minute.
   started on a replaced commit.
 - **Charge by the launcher's stated kind** for every row family, retiring the name list in the charge table.
 - **Host list from config**, so one-server running is a config change.
+
+## Input from the overload of 6 Dec 09:58Z (for the work after parity)
+
+At 09:58Z worker_b reached a 5-minute load of 96.7 (1-minute 110) with 19 rows running while worker_a sat at about 46
+with 6. The picker's own rules set aside `rr/PICK-GAP` (09:58:01Z) and `rr/PICK-CHARGE-BY-KIND` (09:58:57Z).
+
+Why worker_b filled, reconstructed from the event store (the bash picker keeps no decision log, so this is a
+reconstruction from each row's host and queue time, not the picker's own lines): of the 38 rows that started on
+worker_b between 09:00Z and 09:58Z, 30 were picked within 45 seconds of a start on worker_a. A host inside its start gap
+is not a candidate, so for those 30 picks worker_a's lower load could not count: the gap timer chose the host. In no
+case was worker_a's charged load over the hold. Starts were about even (55 on worker_a, 40 on worker_b), but worker_a's
+rows were short (median life 2.4 minutes, 36 of 50 under 5) and worker_b's were not (15 of 40 still running at 09:58Z),
+and a start's charge expires after 300 seconds, so the long rows on worker_b were seen only through its 5-minute load.
+
+What the engine should do differently, each behind its own switch and window:
+
+1. Choose the host by projected load (5-minute load, plus the charges of rows started in the last few minutes, plus a
+   weight for each row still running by kind), not by which host's gap happens to be open. A host in its gap should
+   delay the start, not send a heavy row to the busier host.
+2. Keep a row's charge while the row runs (or until its measured load has shown in the 5-minute figure), not for a
+   fixed 300 seconds.
+3. Look at the 1-minute load as well: it was at 96 from 09:44Z, fourteen minutes before the 5-minute bar tripped.
+4. Log every decision with the slots offered and why each host was or was not a candidate
+   (`~/train-v3/sched-decisions.jsonl` already does this once the engine decides), so the next such question is answered
+   from the picker's own record.
