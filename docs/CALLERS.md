@@ -21,7 +21,7 @@ lines, hosts stubbed.
    accepted a slot outside the caller's own heavy lists, a retired slot named in `rr/SLOT-EXCLUSIVE`, or a slot on a
    host the database guard had flagged: all 6 refusal rows below got through it (run against that file: 6 of 6 NOT REFUSED).
 
-**The rule now** (`train/sched/handover.diff`, picker revision-8628c0cd8, not installed): the engine's slot is accepted only
+**The rule now** (`train/sched/handover.diff`, picker revision-29340e446, not installed): the engine's slot is accepted only
 when it is in the picker's own candidate list for that very call. The hand-over lines keep no list of their own: they
 run the picker again with `SLOTPICK_V3_LIST=1`, which makes it print its candidate slots and stop before any host is
 read or anything is written. So the allowed set is, by construction, what the picker itself would consider: the letters
@@ -29,6 +29,13 @@ given, or its default list; the caller's `SLOTPICK_HEAVY_SLOTS` and `SLOTPICK_HE
 hosts in `rr/SLOTPICK-AVOID` and, for a row with `SLOTPICK_DB=1`, in `rr/SLOTPICK-AVOID-DB` and
 `rr/SLOTPICK-AVOID-DB.d/*`; minus every slot in `rr/SLOT-EXCLUSIVE`. A slot retired tomorrow by a line in that file
 is refused tomorrow, with no change here. Cost: one more start of the picker, up to its candidate list, on a pick only.
+
+3. A third fault, found by the observer in the version of 15:02Z (revision-b2cad9964, never installed): the check matched the
+   list through a pipe into `grep -q`. grep leaves at its first match, the list's writer can then die of SIGPIPE, and
+   under the picker's `pipefail` the check failed for a slot that WAS in the list. Measured through the real picker:
+   an engine answering the first slot of the list was set aside 6 times in 300. Now the list is read whole into a
+   variable and matched there: 300 of 300 (hand-over test case O10), and the last row of the table repeats a real pick of
+   a list's first slot 100 times.
 
 ## Not callers, but they depend on the picker or feed it
 
@@ -113,8 +120,10 @@ a caller that sets the pacing and scoring knobs and its own waiter pid and kind 
     answer 'l'  exit 0 | bash alone: 'l'  exit 0 | ACCEPTED | pick lines in the ledger: 1
 a caller that names the host helper itself (SLOTPICK_BH)   | SLOTPICK_BH="$PWD/bh.sh" SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
     answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+the per-host proof form, repeated in fresh fixtures        | the launch-bat277.sh:5 call, 100 times
+    100 of 100 accepted with answer j (the first slot of the list), the engine never set aside
 
-picker under test: revision-8628c0cd8 (slotpick.sh.handover3-on-revision-5e8767c58); engine revision-df0b4f376; 35 forms
+picker under test: revision-29340e446 (slotpick.sh.handover3-on-revision-5e8767c58); engine revision-df0b4f376; 36 forms
 CALLERS-TEST: PASS (every form accepted with the bash picker's own answer; every out-of-set answer refused)
 
 ===== today's live picker file (hand-over lines as installed 6 Dec 12:10Z) =====
@@ -188,8 +197,10 @@ a caller that sets the pacing and scoring knobs and its own waiter pid and kind 
     answer 'e'  exit 0 | bash alone: 'l'  exit 0 | SET ASIDE (reason=its answer 'l' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
 a caller that names the host helper itself (SLOTPICK_BH)   | SLOTPICK_BH="$PWD/bh.sh" SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
     answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
+the per-host proof form, repeated in fresh fixtures        | the launch-bat277.sh:5 call, 20 times
+    0 of 20 accepted with answer j (the first slot of the list), the engine never set aside
 
-picker under test: revision-171324feb (slotpick.sh.handover-on-revision-5e8767c58); engine revision-df0b4f376; 35 forms
+picker under test: revision-171324feb (slotpick.sh.handover-on-revision-5e8767c58); engine revision-df0b4f376; 36 forms
 CALLERS-TEST: FAIL
 ```
 

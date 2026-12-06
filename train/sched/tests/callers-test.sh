@@ -87,5 +87,13 @@ form 'a caller with SLOTPICK_HOLD_FALLBACK=1 over the hold (it is given a slot a
 form 'rr/guest-intake.py:222, lane-nine/launch-missing.sh:36, union-wait-child.sh (SLOTPICK_HOLD_WAIT_S and HOLD_SLEEP_S are read by slotdefault.sh, not by the picker; the picker call is the same)' 'SLOTPICK_HOLD_WAIT_S=0 SLOTPICK_HOLD_SLEEP_S=5 SLOTPICK_TAGHINT="queue-X-gaterow.sh abc guest15000 scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null'
 form 'a caller that sets the pacing and scoring knobs and its own waiter pid and kind' 'SLOTPICK_COLD_MIN=30 SLOTPICK_COLD_MIN_WORKER_B=5 SLOTPICK_JOB_MIN=10 SLOTPICK_HOST_GAP_S=60 SLOTPICK_PICK_CHARGE=5 SLOTPICK_LOCK_WAIT=30 SLOTPICK_WAITER_PID=$$ SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT="l5tl15000 #85000" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
 form 'a caller that names the host helper itself (SLOTPICK_BH)' 'SLOTPICK_BH="$PWD/bh.sh" SLOTPICK_TAGHINT="l5t15000 #85000" SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
+# ---- the same pick many times (the observer, 7 Dec: a check that fails 1 time in 10 passes a table that asks once) ----
+# The per-host proof form again, with the REAL engine: its answer (j) is the FIRST slot of that caller's list, the position
+# at which the hand-over check of 15:02Z (a pipe into grep -q under pipefail) failed. CALLERS_REPEAT fresh fixtures.
+rep=${CALLERS_REPEAT:-100}; okc=0; n=$((n + 1))
+for i in $(seq 1 "$rep"); do fresh rep$i; o=$(cd "$D" && SLOTPICK_TAGHINT="queue-X-bat277.sh bat277 x" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS="$BI1" SLOTPICK_HEAVY_OK="$BI1" bash "$D/slotpick.sh" </dev/null 2>/dev/null)
+  [ "$o" = j ] && [ -e "$D/SCHED-V3-ON" ] && [ ! -e "$D/sched-v3-fallback.log" ] && okc=$((okc + 1)); rm -rf "$D"; done
+[ "$okc" = "$rep" ] || bad=1
+printf '%-58s | %s\n    %s of %s accepted with answer j (the first slot of the list), the engine never set aside\n' 'the per-host proof form, repeated in fresh fixtures' "the launch-bat277.sh:5 call, $rep times" "$okc" "$rep"
 echo; echo "picker under test: $(sha256sum "$PICKER" | cut -c1-12) ($(basename "$PICKER")); engine $(sha256sum "$ENG" | cut -c1-12); $n forms"
 [ $bad = 0 ] && echo "CALLERS-TEST: PASS (every form accepted with the bash picker's own answer; every out-of-set answer refused)" || echo "CALLERS-TEST: FAIL"; exit $bad

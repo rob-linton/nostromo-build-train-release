@@ -54,7 +54,11 @@ elif [ -e "$_v3d/SCHED-V3-ON" ]; then
       # caller's SLOTPICK_HEAVY_SLOTS and SLOTPICK_HEAVY_OK; the avoid files; rr/SLOT-EXCLUSIVE), which the picker prints when
       # run again with SLOTPICK_V3_LIST=1 (it stops before any host is read or anything is written). No slot list is kept
       # here. 6 Dec: the first version accepted only a letter among the arguments, and every launcher calls with none.
-      0:[a-z0-9]|0:[a-z0-9][a-z0-9]) SLOTPICK_V3_LIST=1 bash "$0" "$@" 2>/dev/null </dev/null | grep -qx -- "$_v3a" && _v3ok=1;; esac
+      # (The list is read whole into a variable and matched there. A pipe into `grep -q` is wrong here: grep leaves at its
+      # first match, the list's writer can then die of SIGPIPE, and under this script's `pipefail` the check fails for a
+      # slot that IS in the list: about 1 time in 10 for an early slot, the observer's measurement, 7 Dec.)
+      0:[a-z0-9]|0:[a-z0-9][a-z0-9]) _v3L=$(SLOTPICK_V3_LIST=1 bash "$0" "$@" 2>/dev/null </dev/null) || _v3L=
+        case $'\n'"$_v3L"$'\n' in *$'\n'"$_v3a"$'\n'*) _v3ok=1;; esac;; esac
     [ -n "$_v3ok" ] && { [ -n "$_v3a" ] && printf '%s\n' "$_v3a"; exit "$_v3r"; }
     case "$_v3r" in 0|3|4) _v3w="its answer '${_v3a:0:40}' is not one this picker gives to this call";; esac
   else _v3r=112; _v3w="rr/SCHED-V3-ON names engine '${_v3want:0:12}' but the installed engine is '${_v3have:0:12}'"; fi
