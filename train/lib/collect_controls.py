@@ -17,6 +17,8 @@ FILES = {
     "UNION-WAIT-ON": os.path.join(T.UNION, "UNION-WAIT-ON"), "LAYER-NOT-BEFORE": os.path.join(T.STAGE89, "after-cut", "LAYER-NOT-BEFORE"),
     "REAPER-MODE": os.path.join(T.STATE, "REAPER-MODE"), "REAPER-OFF": os.path.join(T.STATE, "REAPER-OFF"),
     "REAPER-NEVER": os.path.join(T.STATE, "REAPER-NEVER"),
+    "PICK-CHARGE-BY-KIND": os.path.join(T.RR, "PICK-CHARGE-BY-KIND"), "PICK-GAP": os.path.join(T.RR, "PICK-GAP"),
+    "PICK-LOAD-WEIGHT": os.path.join(T.RR, "PICK-LOAD-WEIGHT"),
 }
 
 
