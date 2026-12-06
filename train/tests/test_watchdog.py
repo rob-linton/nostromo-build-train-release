@@ -691,6 +691,26 @@ def arm_stall_silent_when_arms_are_active_recently():
 
 
 @case
+def arm_stall_counts_only_arms_ready_for_the_lock():
+    # observer, 6 Dec: 36 units were counted while every one still waited for its rows launcher
+    a = dict(arms(units=36, last=3000), running=0, at_lock=0, for_rows=36)
+    eq(W.rule_arm_stall(healthy(arms=a)), [], "arms that wait for their rows are not held up by the arms")
+    a = dict(arms(units=36, last=3000), running=1, at_lock=4, for_rows=31)
+    got = W.rule_arm_stall(healthy(arms=a))
+    eq([(x.id, x.severity) for x in got], [("ARM-STALL", "page")])
+    assert "4 check-arm unit(s) are waiting at the arm lock and 1 hold(s) it" in got[0].message and "31 more still wait for their rows" in got[0].message, got[0].message
+
+
+@case
+def arm_stage_reads_where_an_arm_is():
+    eq(W.arm_stage(1, {1: [(2, "sleep")]}), "rows")
+    eq(W.arm_stage(1, {1: [(2, "flock")]}), "lock")
+    eq(W.arm_stage(1, {1: [(2, "flock")], 2: [(3, "bash")]}), "running")
+    eq(W.arm_stage(1, {1: [(2, "bash")], 2: [(3, "flock")], 3: [(4, "bash")]}), "running", "a flock deeper in the tree")
+    eq(W.arm_stage(0, {1: [(2, "sleep")]}), "lock", "an unreadable unit counts as ready, so it still alerts")
+
+
+@case
 def arm_stall_silent_with_no_arm_units():
     eq(W.rule_arm_stall(healthy(arms=arms(units=0, oldest=None, last=90000))), [], "no unit, old files")
     eq(W.rule_arm_stall(healthy(arms=arms(units=None, oldest=None, last=90000))), [], "systemd did not answer")
@@ -711,10 +731,11 @@ def e2e_arm_facts_come_from_the_units_and_the_arm_files():
              {"unit": "l6-arm-15860.service", "since": None}]
     f, open_now, raised, _ = tick(c, NOW, arm_units=units)
     eq(f["arms"], {"units": 3, "last_activity": NOW - 2000, "newest_log": os.path.join(W.ARM_WORKER, "run-15847-par.log"),
-                   "oldest_unit_since": NOW - 90000, "newest_unit_since": NOW - 5000})
+                   "oldest_unit_since": NOW - 90000, "newest_unit_since": NOW - 5000,
+                   "running": 0, "at_lock": 3, "for_rows": 0})
     eq([(a.id, a.severity) for a, _ in raised], [("ARM-STALL", "page")])
     text = open(W.STATUS_FILE).read()
-    assert "3 unit(s) waiting or running, the oldest since " in text and "; last arm start or end " in text and "(33 min ago)" in text, text
+    assert "3 unit(s): 0 running, 3 waiting at the arm lock, 0 still waiting for their rows, the oldest since " in text and "; last arm start or end " in text and "(33 min ago)" in text, text
     write(os.path.join(W.ARM_WORKER, "run-15860-par.log"), "15860 ARM 15860 head=3b6135b8\n", age=20, now=NOW + 60)   # an arm starts
     _, open_now, _, cleared = tick(c, NOW + 60, arm_units=units)
     eq(([x[0] for x in cleared], open_now), (["ARM-STALL"], {}))
@@ -828,7 +849,7 @@ def status_shows_the_arms_and_each_hosts_row_environment():
                 rowenv={"worker_a": envrep(), "worker_b": envrep(rows=LOGIN + ["LD_PRELOAD"])})
     text = W.render_status(f, {}, [])
     loops = text.split("## Loops")[1].split("## Build hosts")[0]
-    assert "- check arms (the checks a change's head needs before it can be signed): 17 unit(s) waiting or running, the oldest since " in loops, loops
+    assert "- check arms (the checks a change's head needs before it can be signed): 17 unit(s): " in loops and "still waiting for their rows, the oldest since " in loops, loops
     assert "(25 h 00 min); last arm start or end " in loops and "(4 min ago)" in loops, loops
     hosts = text.split("## Build hosts")[1].split("## Merge queues")[0].splitlines()
     i1 = next(i for i, l in enumerate(hosts) if l.startswith("- worker_a:"))

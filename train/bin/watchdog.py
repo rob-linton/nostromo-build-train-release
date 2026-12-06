@@ -334,15 +334,58 @@ def arm_units():
     if not names:
         return []
     rc, out, _ = T.run(["systemctl", "--user", "show", "--no-pager", "--timestamp=unix", "-p",
-                        "Id,ActiveState,ActiveEnterTimestamp"] + names, timeout=30)
+                        "Id,ActiveState,ActiveEnterTimestamp,MainPID"] + names, timeout=30)
     since = {}
     for block in (out.split("\n\n") if rc == 0 else []):
         d = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
         m = re.match(r"@(\d+)", d.get("ActiveEnterTimestamp") or "")
         if "Id" in d:
-            since[d["Id"]] = (d.get("ActiveState"), int(m.group(1)) if m else None)
+            since[d["Id"]] = (d.get("ActiveState"), int(m.group(1)) if m else None, int(d.get("MainPID") or 0))
+    kids = proc_children()
     # a unit that ended between the two reads is no longer waiting
-    return [{"unit": n, "since": since.get(n, (None, None))[1]} for n in names if since.get(n, ("active",))[0] == "active"]
+    return [{"unit": n, "since": since.get(n, (None, None, 0))[1], "stage": arm_stage(since.get(n, (None, None, 0))[2], kids)}
+            for n in names if since.get(n, ("active",))[0] == "active"]
+
+
+def proc_children():
+    """{pid: [(child pid, command name)]} from one pass over /proc (read-only). Empty on any failure."""
+    kids = {}
+    try:
+        for e in os.scandir("/proc"):
+            if not e.name.isdigit():
+                continue
+            try:
+                st = open(f"/proc/{e.name}/stat").read()
+            except OSError:
+                continue
+            r = st.rfind(")")
+            comm, rest = st[st.find("(") + 1:r], st[r + 2:].split()
+            kids.setdefault(int(rest[1]), []).append((int(e.name), comm))
+    except OSError:
+        pass
+    return kids
+
+
+def arm_stage(pid, kids):
+    """Where an arm unit is (observer, 6 Dec: an arm first waits for its change's rows launcher, and only then asks for the
+    arm lock): 'rows' = still waiting for its rows (no flock under it); 'lock' = waiting at the arm lock (a flock with no
+    child); 'running' = it holds the lock and its checks run (a flock with a child). Unknown pid = 'lock' (counted as
+    ready, so a unit this cannot read still alerts)."""
+    if not pid or not kids:
+        return "lock"
+    stage, todo, seen = "rows", [pid], set()
+    while todo:
+        q = todo.pop()
+        if q in seen:
+            continue
+        seen.add(q)
+        for cpid, comm in kids.get(q, ()):
+            if comm == "flock":
+                if kids.get(cpid):
+                    return "running"
+                stage = "lock"
+            todo.append(cpid)
+    return stage
 
 
 def arm_facts(units, arm_worker):
@@ -365,8 +408,10 @@ def arm_facts(units, arm_worker):
     except OSError:
         pass
     since = sorted(u["since"] for u in units or [] if u.get("since"))
+    stages = [u.get("stage", "lock") for u in units or []]
     return {"units": None if units is None else len(units), "last_activity": last, "newest_log": newest_log,
-            "oldest_unit_since": since[0] if since else None, "newest_unit_since": since[-1] if since else None}
+            "oldest_unit_since": since[0] if since else None, "newest_unit_since": since[-1] if since else None,
+            "running": stages.count("running"), "at_lock": stages.count("lock"), "for_rows": stages.count("rows")}
 
 
 def agent_rc():
@@ -817,6 +862,10 @@ def rule_arm_stall(f):
     n, oldest, last = a.get("units"), a.get("oldest_unit_since"), a.get("last_activity")
     if not n or oldest is None:
         return []
+    # only arms that are ready count: one that still waits for its rows launcher is not held up by the arms
+    ready = a.get("running", 0) + a.get("at_lock", n)
+    if not ready:
+        return []
     waited = f["now"] - oldest
     quiet = waited if last is None else f["now"] - last
     stalled = min(waited, quiet)
@@ -824,9 +873,11 @@ def rule_arm_stall(f):
         return []
     said = "no arm has written a line yet" if last is None else f"no arm has started or ended since {clock(last)} ({dur(quiet)} ago)"
     return [Alert("ARM-STALL", "page" if stalled > ARM_STALL_PAGE_S else "warn",
-                  f"{n} check-arm unit(s) are waiting (an arm runs the checks a change's head needs before it can be signed), "
-                  f"the oldest since {clock(oldest)} ({dur(waited)}), and {said}: the arms are held up, probably waiting on each "
-                  f"other, and no change that needs an arm can be signed meanwhile. Read: systemctl --user list-units 'l6-arm*' "
+                  f"{a.get('at_lock', n)} check-arm unit(s) are waiting at the arm lock and {a.get('running', 0)} hold(s) it (an arm "
+                  f"runs the checks a change's head needs before it can be signed; {a.get('for_rows', 0)} more still wait for their "
+                  f"rows and are not counted), the oldest since {clock(oldest)} ({dur(waited)}), and {said}: the arm that holds "
+                  f"the lock is slow or hung, or the arms wait on each other, and no change that needs an arm can be signed "
+                  f"meanwhile. Read: systemctl --user list-units 'l6-arm*' "
                   f"and the newest arm log, {a.get('newest_log') or os.path.join(ARM_WORKER, 'run-*-par.log')}.",
                   {"units": n, "oldest_unit_since": oldest, "newest_unit_since": a.get("newest_unit_since"),
                    "last_activity": last, "stalled_s": stalled, "newest_log": a.get("newest_log")})]
@@ -992,7 +1043,8 @@ def arms_line(f):
     elif not a["units"]:
         said = "no unit waiting or running"
     else:
-        said = f"{a['units']} unit(s) waiting or running" + (
+        said = (f"{a['units']} unit(s): {a.get('running', 0)} running, {a.get('at_lock', 0)} waiting at the arm lock, "
+                f"{a.get('for_rows', 0)} still waiting for their rows") + (
             f", the oldest since {clock(a['oldest_unit_since'])} ({dur(now - a['oldest_unit_since'])})" if a.get("oldest_unit_since") else "")
     last = a.get("last_activity")
     return head + said + ("; no arm start or end found" if last is None else
