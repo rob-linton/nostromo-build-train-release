@@ -251,6 +251,11 @@ ok "GAP: under the 48 floor the low-load gap (20 s) still applies with the file 
 hl worker_a 60.0; hl worker_b 97.0; echo "e $(( $(date +%s) - 60 ))" > "$T/ledger"; pl e 9
 ok "GAP-REVERT: a read host over revert-over 96 sets the file aside, logs it, and THIS pick uses 120 s again (held)" '[ ! -e "$T/PICK-GAP" ] && ls "$T"/PICK-GAP.reverted-* >/dev/null 2>&1 && grep -q "GAP-REVERT: worker_b load5 97.0" "$T/err" && [ $rc = 4 ] && grep -q "1 start(s) in the last 120s" "$T/err"'
 rm -f "$T"/PICK-GAP.reverted-*; hl worker_b 60.0
+printf '%s\n' "gap 45" "above 80" "revert-over 90" > "$T/PICK-GAP"; hl worker_a 85.0; hl worker_b 60.0; echo "e $(( $(date +%s) - 60 ))" > "$T/ledger"; pl e
+ok "GAP above: a host at load5 85, over the 'above 80' line, keeps the 120 s gap (held), and the file stays" '[ -z "$out" ] && [ $rc = 4 ] && grep -q "1 start(s) in the last 120s" "$T/err" && [ -e "$T/PICK-GAP" ]'
+hl worker_a 79.0; echo "e $(( $(date +%s) - 60 ))" > "$T/ledger"; pl e
+ok "GAP above (other way): the same host at load5 79 uses the 45 s gap -> starts a row" '[ "$out" = e ] && [ $rc = 0 ]'
+hl worker_a 60.0
 gapbad=; for gv in "gap 5" "gap 500" "gap abc" "nonsense" "gap"; do printf '%s\n' "$gv" > "$T/PICK-GAP"; echo "e $(( $(date +%s) - 60 ))" > "$T/ledger"; pl e; [ -z "$out" ] && [ $rc = 4 ] && grep -q "in the last 120s" "$T/err" || { gapbad="$gv"; break; }; done
 ok "GAP: a value under the low-load gap, over the default, or malformed is ignored (120 s stays)" '[ -z "${gapbad:-}" ]'
 rm -f "$T/PICK-GAP"; hl worker_a 1.0; hl worker_b 1.0
@@ -266,6 +271,10 @@ hl worker_b 60.0; rm -f "$T/ledger"; SLOTPICK_KIND=tests-lane pl b 9
 ok "LOAD-WEIGHT (other way): a difference of 6 is inside the 10 points -> shorter queue wins (9)" '[ "$out" = 9 ] && [ $rc = 0 ]'
 hl worker_b 68.0; rm -f "$T/ledger"; SLOTPICK_KIND=tests-lane pl 9 4
 ok "LOAD-WEIGHT: when only the busier host has candidate slots the pick still lands there (never refused)" '{ [ "$out" = 9 ] || [ "$out" = 4 ]; } && [ $rc = 0 ]'
+echo "10 gs13lab" > "$T/PICK-LOAD-WEIGHT"; rm -f "$T/ledger"; SLOTPICK_TAGHINT="l5gs13lab #int" pl b 9
+ok "LOAD-WEIGHT regex: a row whose hint matches the file's regex (a lab build) counts as heavy -> quieter host (b)" '[ "$out" = b ] && [ $rc = 0 ]'
+rm -f "$T/ledger"; SLOTPICK_TAGHINT="l2c15000 #85000" pl b 9
+ok "LOAD-WEIGHT regex (other way): a hint that does not match stays a light pick (9)" '[ "$out" = 9 ] && [ $rc = 0 ]'
 echo junk > "$T/PICK-LOAD-WEIGHT"; rm -f "$T/ledger"; SLOTPICK_KIND=tests-lane pl b 9
 ok "LOAD-WEIGHT: a malformed file is off (9)" '[ "$out" = 9 ] && [ $rc = 0 ]'
 rm -f "$T/PICK-LOAD-WEIGHT" "$T/ledger"; hl worker_a 1.0; hl worker_b 1.0
