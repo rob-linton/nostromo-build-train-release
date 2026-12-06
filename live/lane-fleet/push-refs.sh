@@ -9,7 +9,14 @@ set -uo pipefail; umask 077; H="$1"; SHA="$2"; N="${3:-$2}"; D=/var/tmp/lane-fle
 # PUSHREFS_BASE=main|integration, else the PR's baseRefName from gh (the name's leading digits), else integration (old default).
 base=${PUSHREFS_BASE:-}; pn=$(printf %s "$N" | grep -oE '^[0-9]+')
 if [ -z "$base" ] && [ -n "$pn" ]; then base=$(timeout 30 ${PUSHREFS_GH:-gh} pr view "$pn" -R ExampleOrg/sample_project --json baseRefName -q .baseRefName 2>/dev/null); fi
-case "$base" in main) BREF=origin/main;; *) BREF=origin/integration/ExampleOrg-agents; [ -n "$base" ] && [ "$base" != integration/ExampleOrg-agents ] && [ "$base" != integration ] && echo "WARN base '$base' unknown: integration used";; esac
+# L6 6 Dec (XO, #85836): a STACKED PR (base = another PR branch) took integration as its base, so its arm diffed from an old
+# integration merge-base (#85836: 1647 files, 229 of 229 gates, test-build-train among them) instead of its 18 files. A base that is
+# neither main nor integration is now fetched as origin/<base> and used; only an unfetchable base falls back to integration (WARN).
+case "$base" in main) BREF=origin/main;; ""|integration|integration/ExampleOrg-agents) BREF=origin/integration/ExampleOrg-agents;;
+  *) if timeout 60 git -C $R fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null && git -C $R rev-parse -q --verify "origin/$base^{commit}" >/dev/null; then
+       BREF="origin/$base"; echo "STACKED base '$base': merge-base taken against $BREF"
+     else BREF=origin/integration/ExampleOrg-agents; echo "WARN base '$base' not fetchable: integration used"; fi;;
+esac
 if [ -n "${PUSHREFS_DRY:-}" ]; then echo "MERGE-BASE $(git -C $R merge-base $BREF $SHA) base=$BREF"; exit 0; fi
 [ -s $D/known_hosts ] && [ -s $D/ip ] || { echo "STOP: pin $H first"; exit 1; }
 # review MEDs (XO GO 3 Dec): (a) the fetch into the shared clone runs under ONE lock per clone (every host's arms fetch into
