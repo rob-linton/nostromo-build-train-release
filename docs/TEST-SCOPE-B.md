@@ -288,8 +288,10 @@ What this sets for the design:
 
 Recorded as an observation, not a requirement (the observer, 7 Dec 00:28 AEDT: a stricter rule for crediting a green
 re-run would be a new merge rule, and that is the operator's to make, on evidence): two of the eight are the re-run
-pattern, a red and then a green at the same commit, with nothing recording why the second run was believed over the
-first. The two red rows in the store started and ended at host loads of 60 to 63 and 55 to 22, below the 85 at which a
+pattern, a red and then a green at the same commit. (An earlier version said nothing recorded why the second run was
+believed. Not so, at least for change-revision-1ff794fdd: the signer's one-off file, line 180, names its green run as "the rule-B re-run"
+and quotes the host load at its start and end from the row's own LOAD-START and LOAD-END lines. This session has not
+read what rule B is.) The two red rows in the store started and ended at host loads of 60 to 63 and 55 to 22, below the 85 at which a
 red is re-run. The timed test `mcp_governed_retrieval_load_tests` is red on four of the eight commits; the observer has
 asked that it go to its owning lane after the cut as a test defect. A week's table of red-then-green pairs with the
 host load beside each is the evidence the operator could rule on; it is not built.
