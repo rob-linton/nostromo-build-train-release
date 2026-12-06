@@ -153,6 +153,15 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
       gsub(/unset( [A-Za-z_][A-Za-z0-9_]*)+ *;/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_PG_HOST=(127\.0\.0\.(2|12)|\$\{L6_PG_HOST:-127\.0\.0\.12\})([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])NOSTROMO_CARGO_LOCK=(\$l6T\.buildlock|\/home\/builder\/locks\/cargo-[0-9a-z]+\.lock)([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUSTC_WRAPPER=\/home\/builder\/locks\/rustc-sem\.sh([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_INCREMENTAL=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_DEBUG=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_STRIP=symbols([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUST_TEST_THREADS=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANES=10-33([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANE_WAIT=1800([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])L6_RAMPG_OFF=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])PUB_CACHE=\/var\/tmp\/builder-check-chat-tests-pub-cache([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])l6T=\$\{CARGO_TARGET_DIR:-\}([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])\[ "\$SAMPLECI_TEST_PG_HOST" = 127\.0\.0\.12 \]([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])BUILD-LOCK-FILE=\$NOSTROMO_CARGO_LOCK([ ;)]|$)/, " ", t);gsub(/(^|[ ;(])SAMPLECI_TEST_PG_HOST=(127\.0\.0\.(2|12)|\$\{L6_PG_HOST:-127\.0\.0\.12\})([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])NOSTROMO_CARGO_LOCK=(\$l6T\.buildlock|\/home\/builder\/locks\/cargo-[0-9a-z]+\.lock)([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUSTC_WRAPPER=\/home\/builder\/locks\/rustc-sem\.sh([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_INCREMENTAL=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_DEBUG=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_STRIP=symbols([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUST_TEST_THREADS=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANES=10-33([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANE_WAIT=1800([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])L6_RAMPG_OFF=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])PUB_CACHE=\/var\/tmp\/builder-check-chat-tests-pub-cache([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])l6T=\$\{CARGO_TARGET_DIR:-\}([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])\[ "\$SAMPLECI_TEST_PG_HOST" = 127\.0\.0\.12 \]([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])BUILD-LOCK-FILE=\$NOSTROMO_CARGO_LOCK([ ;)]|$)/, " ", t);gsub(/(^|[ ;(])SAMPLECI_TEST_PG_HOST=(127\.0\.0\.(2|12)|\$\{L6_PG_HOST:-127\.0\.0\.12\})([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])NOSTROMO_CARGO_LOCK=(\$l6T\.buildlock|\/home\/builder\/locks\/cargo-[0-9a-z]+\.lock)([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUSTC_WRAPPER=\/home\/builder\/locks\/rustc-sem\.sh([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_INCREMENTAL=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_DEBUG=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_STRIP=symbols([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUST_TEST_THREADS=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANES=10-33([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANE_WAIT=1800([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])L6_RAMPG_OFF=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])PUB_CACHE=\/var\/tmp\/builder-check-chat-tests-pub-cache([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])l6T=\$\{CARGO_TARGET_DIR:-\}([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])\[ "\$SAMPLECI_TEST_PG_HOST" = 127\.0\.0\.12 \]([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])BUILD-LOCK-FILE=\$NOSTROMO_CARGO_LOCK([ ;)]|$)/, " ", t);
       n=split(t, ws, /[^A-Za-z0-9_]+/); o=(xf ? " BASH_FUNC_EXPORTED" : ""); for (i=1; i<=n; i++) if (ws[i] ~ /^[A-Z_][A-Z0-9_]*$/ && !(ws[i] in w)) { w[ws[i]]=1; o=o " " ws[i] }; print "@@GW " F o
       m=" > $o 2>&1; r=$?; cat $o; G="; while ((i=index(s, "o=$(mktemp); ")) > 0) { s=substr(s, i+13); j=index(s, m); if (!j) continue; inv=substr(s, 1, j-1); if (inv ~ /^echo GATE-CMD /) continue; g=substr(s, j+length(m)); sub(/;.*$/, "", g); print "@@GI " F " " g " " inv } }' "$f"   # observer 12:07 (gate-map v3): the row header's upper-case words (launcher standard text and unset statements stripped) + each gate step's own command
+  awk -v F="$f" 'BEGIN { q=sprintf("%%c", 39); P0="l6m=0; l6a(){"; C="l6m=0; l6a(){ local m s; m=$(awk " q "\"" q "\"" q "/^MemAvailable:/{print int($2/1048576)}" q "\"" q "\"" q " ${L6_MEMINFO:-/proc/meminfo} 2>/dev/null); [ -n \"$m\" ] || return 0; s=${L6_SHMFREE_G:-$(df --output=avail -BG /dev/shm 2>/dev/null | tail -n 1 | tr -dc 0-9)}; s=${s:-0}; [ \"$s\" -gt ${L6_SHM_RESERVE_G:-32} ] && s=${L6_SHM_RESERVE_G:-32}; echo $((m - s)); }; while [ \"$(l6a)\" -lt ${L6_MEM_FLOOR_G:-20} ] 2>/dev/null && [ $l6m -lt ${L6_MEM_CAP:-1800} ]; do sleep ${L6_MEM_SLEEP:-15}; l6m=$((l6m+${L6_MEM_SLEEP:-15})); done; if [ $l6m -ge ${L6_MEM_CAP:-1800} ] && [ \"$(l6a)\" -lt ${L6_MEM_FLOOR_G:-20} ] 2>/dev/null; then echo \"MEM-WAIT-CAP ${l6m}s avail=$(l6a)G floor=${L6_MEM_FLOOR_G:-20}G: proceeding\"; elif [ $l6m -gt 0 ]; then echo \"MEM-WAIT ${l6m}s avail=$(l6a)G floor=${L6_MEM_FLOOR_G:-20}G\"; fi; (cd .. && bash scripts/build-lakekeeper.sh --arch x86_64 && bash scripts/check-lakekeeper-fips-binary.sh dist/lakekeeper-bin-x86_64) > /tmp/l6o.$$ 2>&1; r=$? grep -E " q "\"" q "\"" q "^RAMPG-CAP" q "\"" q "\"" q " /tmp/l6o.$$; grep -E " q "\"" q "\"" q "^ *Running |^ *Doc-tests |^test result" q "\"" q "\"" q " /tmp/l6o.$$; case T:lk-build in T:*) echo " q "\"" q "\"" q "-- tail" q "\"" q "\"" q "; tail -n 40 /tmp/l6o.$$;; esac; grep -E -A4 " q "\"" q "\"" q "^---- |FAILED|panicked|^error|test-lane\\] ERROR|left:|right:|^warning|^ *--> |^ *Running |^ *Doc-tests |^test result|panicked|FAILED|^warning|^error|^ *--> |^E2E-|passed|failed" q "\"" q "\"" q " /tmp/l6o.$$ | head -n 400; rm -f /tmp/l6o.$$; echo \"== rc=$r T:lk-build\"" }
+    /^==> Lakekeeper binary ready: / { rd++ }
+    /Cached binary OK/ { ch++ }
+    /^LAKEKEEPER-FIPS-BINARY VERDICT=/ { if ($0 ~ /^LAKEKEEPER-FIPS-BINARY VERDICT=PASS subject=dist\/lakekeeper-bin-x86_64 symbols=[1-9][0-9]* findings=0 fips_symbols=[1-9][0-9]*$/) sp++; else if ($0 !~ /^LAKEKEEPER-FIPS-BINARY VERDICT=PASS /) sn++ }
+    !d { hb=hb " " $0 }
+    /^== rc=[0-9]+ / { if (!d) { d=1; t=hb; gsub(/[ \t]+/, " ", t); k=index(t, "case T:lk-build in"); ok=0
+        p=index(t, P0); if (k > 0 && p > 0 && index(substr(t, k + 1), "case T:lk-build in") == 0 && substr(t, p, length(C)) == C && (substr(t, p + length(C), 1) == q || substr(t, p + length(C), 1) == ";")) { h=substr(t, 1, p - 1); n1=sub(/cd backend; /, "", h); gsub(q, " ", h)
+          ok=(n1 == 1 && index(t, "case T:") == p + index(C, "case T:") - 1 && h !~ /(^|[^A-Za-z0-9_.\/-])(cd|pushd|popd|alias|unalias|function|enable|source|exec|eval|trap|shopt|set|hash|builtin|command)([ \t";(]|$)/ && h !~ /[A-Za-z0-9_.:-]+ *\( *\)/ && h !~ /(^|[ ;(])\. /) } }
+      if ($3 == "T:lk-build") print "@@LK " F " " ok " " sp+0 " " sn+0 " " substr($2, 4) " " rd+0 " " ch+0; sp=0; sn=0; rd=0; ch=0 }' "$f"   # r37 item 4 (XO 6 Dec): the lk-build step's pinned command + its dist PASS line
 done; done; exit 0'''
 
 COLLECT_FAIL = []   # review HIGH: a host whose job logs could not be read (rc != 0 / timeout) makes EVERY head refuse
@@ -446,6 +455,7 @@ def backend_scope_touched(files):
     scripts and tables (LANE_SCRIPT_PREFIXES). Broader than the script on purpose (refusing is the safe side)."""
     def hit(f):
         b = f.rsplit('/', 1)[-1]; parts = f.split('/')
+        if f.startswith(LK_UNIT + '/'): return False   # r37 item 3 (XO 6 Dec): no Cargo.toml, no in-repo workspace; its own gate is lk-build (item 4)
         return ((f.startswith('backend/') and not f.endswith('.md')) or b in ('Cargo.toml', 'Cargo.lock', 'build.rs')
                 or '.cargo' in parts[:-1] or b.startswith('rust-toolchain') or f.endswith(SCHEMA_EXT)
                 or any(d in ('proto', 'schema', 'schemas') for d in parts[:-1]) or f.startswith(LANE_SCRIPT_PREFIXES))
@@ -604,6 +614,8 @@ SELFTEST_STRICT = {
     'scripts/test-bake-nas-provision.sh': r'test-bake-nas-provision: [1-9][0-9]* passed, 0 failed',   # :302, #85733
     # :66 (blob 1f819a3a), #85893: printed only when fail is 0 and pass >= 34 (the line itself carries no count)
     'scripts/test-g025-script-licence-wiring.sh': r'TEST-G025-WIRING: PASS',
+    # r37 item 1 (XO 6 Dec, #85899): :65 (blob e7899a4b) prints it only when FAILN is 0 and N >= FLOOR (:64-65)
+    'scripts/test-dev-iceberg-stack-admin-password.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=[1-9][0-9]*',
     # L9 5 Dec (XO, MAJOR, DoD-C1 #85667 guest): its summary line carries "FAIL=0" (the generic bad pattern) and its passing
     # lines are "PASS:" (the generic counter wants "PASS "), so only the strict path can read it: sbad 0 + this exact line.
     'scripts/test-warm-build-provision-only.sh': r'== RESULT: PASS=[1-9][0-9]* FAIL=0 NODATA=0 ==',
@@ -653,6 +665,7 @@ STRICT_PINNED = {
     'scripts/test-check-nas-appliance-image.sh': ['NAS_CHECK_SCRIPT', 'KFP'],
     'scripts/test-bake-nas-provision.sh': ['NAS_BAKE_SCRIPT', 'BAKE_NOW', 'DPKG_FAIL', 'UPKEY'],
     'scripts/test-g025-script-licence-wiring.sh': [],
+    'scripts/test-dev-iceberg-stack-admin-password.sh': ['SAMPLECI_DEV_ADMIN_PASSWORD'],   # r37 item 1 (SUT fixed at :25)
 }
 assert set(STRICT_PINNED) <= set(SELFTEST_STRICT), 'STRICT_PINNED names a gate outside the strict map'
 
@@ -876,6 +889,8 @@ def collect(h8s):
             elif p[0] == '@@GX' and p[1] in logs and len(p) >= 5:   # L9 5 Dec (observer 15:34/15:46): the step's "GATE-CMD T:<label> <script> <args>" lines
                 g = logs[p[1]].get('gateev', {}).get(p[2])
                 if g is not None: g.setdefault('gcmd', []).append((p[3], p[4], ' '.join(p[5:])))
+            elif p[0] == '@@LK' and p[1] in logs and len(p) == 8 and all(x.isdigit() for x in p[2:8]):   # r37 item 4 (+ H1: ready/cached counts)
+                logs[p[1]]['lk'] = dict(cmdok=int(p[2]), sp=int(p[3]), sn=int(p[4]), rc=int(p[5]), rd=int(p[6]), ch=int(p[7]))
             elif p[0] == '@@GW' and p[1] in logs:   # observer 12:07 (gate-map v3): upper-case words of the row's launch header
                 logs[p[1]]['gw'] = set(p[2:])
                 for g in logs[p[1]].get('gateev', {}).values(): g['gw'] = logs[p[1]]['gw']
@@ -1968,11 +1983,38 @@ def image_checker_t(unit, newest, logs, head_text):
     if miss: return [f'T: unit {unit}: image checker: no green gate row T:{gate_row_label(g)} at this head (local-gates.tsv names it for the checker)' for g in miss], []
     return [], [f'OWN-T: {unit} image checker credited through ' + ', '.join(f'T:{gate_row_label(g)}' for g in gates) + ' (local-gates.tsv names it; never run bare)']
 
+# r37 item 4 (XO ruling 6 Dec, #85767; waiver to 15 Dec): tools/lakekeeper-fips (lock, patches, deny.toml: no Cargo.toml, no in-repo
+# workspace) is tested by building it: the NEWEST T:lk-build step at the head must be rc 0, run as exactly LK_CMD right after the launcher
+# (collector @@LK cmdok), print the dist binary's PASS line and no other verdict, and its row header names no GLOBAL deny word and none of
+# the two scripts' own overrides (env census of build-lakekeeper.sh 2d69075f and check-lakekeeper-fips-binary.sh dc9d2f40).
+LK_UNIT, LK_LABEL = 'tools/lakekeeper-fips', 'T:lk-build'
+LK_DENY = ['LAKEKEEPER_FIPS_DIR', 'LAKEKEEPER_WORK_DIR', 'LAKEKEEPER_CRATES_URL', 'LAKEKEEPER_FIPS_VARIANT', 'VARIANT', 'LK_COMMIT',
+           'RUSTUP_TOOLCHAIN', 'CARGO_BUILD_JOBS', 'LK_FIPS_MIN_SYMBOLS_OVERRIDE']
+def lk_fips_t(newest, logs):
+    """Pure. (need, notes) for the tools/lakekeeper-fips unit."""
+    u = LK_UNIT; nw = newest.get(LK_LABEL)
+    if not nw: return [f'T: unit {u}: no {LK_LABEL} step at this head (its test is the build: scripts/build-lakekeeper.sh + check-lakekeeper-fips-binary.sh)'], []
+    rc, f = nw[0], nw[1]; L = logs.get(f) or {}; lk = L.get('lk')
+    if rc != 0: return [f'T: unit {u}: the newest {LK_LABEL} step at this head is rc {rc} ({f})'], []
+    if not lk: return [f'T: unit {u}: {f} {LK_LABEL}: its command and verdict lines were not read'], []
+    if lk['cmdok'] != 1: return [f'T: unit {u}: {f} {LK_LABEL} is not exactly the pinned build-and-check command (the first step of the row, launcher preamble then the command, nothing else; no cd, function, source or trap in the header)'], []
+    if lk['ch'] or lk['rd'] < 1: return [f'T: unit {u}: {f} {LK_LABEL} did not build fresh: {lk["rd"]} "binary ready" line(s), {lk["ch"]} "Cached binary OK" line(s) (needs >= 1 and 0)'], []
+    if lk['sn'] or lk['sp'] < 1: return [f'T: unit {u}: {f} {LK_LABEL} prints {lk["sp"]} dist PASS line(s) and {lk["sn"]} non-PASS verdict line(s) (needs >= 1 and 0)'], []
+    if L.get('gw') is None: return [f'T: unit {u}: {f}: the row header words were not read'], []
+    hit = sorted(w for w in L['gw'] if w == 'BASH_FUNC_EXPORTED' or any((d.endswith('*') and w.startswith(d[:-1])) or w == d for d in GATE_ENV_DENY_GLOBAL + LK_DENY))
+    if hit: return [f'T: unit {u}: {f}: the row header names {",".join(hit[:6])}, which can change the build or its check: refuse'], []
+    return [], [f'OWN-T: {u} built and FIPS-checked at this head: {f} {LK_LABEL} (XO ruling 6 Dec)']
+
 def t_own(files, logs, newest, b2u, p2u, has_dir, paths, grep_hit, head_has, serves=None, head_text=None, feat=None):
     """Pure given its inputs. (reasons, notes) for the own-tests T rule. head_text(path) -> the file's text at the head or None.
     feat = None (no feature-gate rule) or dict(req={unit: fg_crate info}, ok=f(log, label, unit) -> None|why, near={})."""
     need, notes = [], []
+    if serves is None:   # r37 item 2 (XO MAJOR, #85899): the call in main never passed serves, so no unit outside scripts/ was ever credited
+        try: serves = dict(l.split()[:2] for l in open(RR + '/script-serves.txt') if len(l.split()) >= 2 and not l.startswith('#'))
+        except OSError: serves = {}
     for unit, kind in sorted(t_units(files).items()):
+        if unit == LK_UNIT:   # r37 item 4 (XO ruling 6 Dec, #85767)
+            ln, lo = lk_fips_t(newest, logs); need += ln; notes += lo; continue
         if kind == 'script':
             ap, sn, so = scripts_only_t([unit], head_has, newest, logs, serves, head_text) if unit.startswith('scripts/') else (False, [], [])
             if ap: need += sn; notes += so; continue
@@ -1994,7 +2036,7 @@ def t_own(files, logs, newest, b2u, p2u, has_dir, paths, grep_hit, head_has, ser
             nr = feat['near'][unit]; pk, fs, ts = fg_missing(unit, feat['req'].get(unit), files)
             feat.setdefault('missing', []).append(dict(crate=unit, pkg=pk, features=fs, tests=ts))   # XO 6 Dec: FEATURE-GATE-MISSING (read-only output)
             need.append(f'T: unit {unit}: no green step at this head ran a test of it with the features its gated test files need '
-                        f'(FEATURE-GATE, XO 6 Dec) [' + '; '.join(nr[:3]) + (f'; +{len(nr) - 3} more' if len(nr) > 3 else '') + ']')
+                        f'(FEATURE-GATE, XO 6 Dec) [' + '; '.join(nr) + ']')   # r37 item 5: the full list
         else: need.append(f'T: unit {unit}: no green step at this head ran a test of it')
     return need, notes
 
@@ -2102,7 +2144,7 @@ def t_clippy(files, logs, p2u, freq=None):
                 elif unit in clippy_covers(dict(sc, all_targets=True, deny=True, loose=False), p2u, cd):
                     near.append(f'{where}: names it without the full scope (' + ', '.join(x for x, bad in (('no --all-targets', not sc['all_targets']), ('no -D warnings', not sc['deny']), ('a lint loosened', sc['loose'])) if bad) + ')')
         if hit: notes.append(f'CLIPPY: {unit} linted: {hit}')
-        else: need.append(f'T: unit {unit}: a .rs file changed and no green clippy step at this head lints it (one `cargo clippy -p <its package> --all-targets -- -D warnings` step)' + (' [' + '; '.join(near[:3]) + ']' if near else ''))
+        else: need.append(f'T: unit {unit}: a .rs file changed and no green clippy step at this head lints it (one `cargo clippy -p <its package> --all-targets -- -D warnings` step)' + (' [' + '; '.join(near) + ']' if near else ''))   # r37 item 5: the full list
     return need, notes
 
 FG_H1 = '\x00H1 '   # an H1 gate's expression in t_head_inputs' gates map (fg_crate strips it and records info['h1'])
@@ -2823,6 +2865,8 @@ def emit(p, r):
         print(f"#{p} {r.get('head','')[:8]} base={r.get('base','')} {r['verdict']}" + (' SIGNED' if r.get('signed') else '') + (' QUEUED' if r.get('queued') else '') + (' NOT-QUEUED: ' + r['not_queued'] if r.get('not_queued') else '') + (' HOLD: ' + r['hold'] if r.get('hold') else '') + (' ' + r['withdrawn'] if r.get('withdrawn') else '') + (' SKIPPED-' + r['skipped'] if r.get('skipped') else ''))
         for w in r['why'][:8]: print('   ' + w[:220])
         for w in r.get('ignored', [])[:4]: print('   ' + w[:220])
+        for i_, w in enumerate(r['why'][:8], 1):   # r37 item 5 (L6 #85888): the rest of a reason the 220-char cut hides
+            for k_ in range(220, min(len(w), 4000), 400): print(f'   (cont. reason {i_}) ' + w[k_:k_ + 400])
         for x in r.get('fgmissing', []): print(f"   FEATURE-GATE-MISSING {p} {r.get('head', '')} {x['pkg']}[{','.join(x['features'])}] {x['tests']}")
         sys.stdout.flush()
 
