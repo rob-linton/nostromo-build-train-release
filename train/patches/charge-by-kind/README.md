@@ -31,3 +31,17 @@ Expected: more starts while load5 is under about 70; no change above the hold. `
 **Risk.** More rows start together, so load can overshoot the hold more than today. The guard is the revert at 96
 (the cores, lane 6's own trial rule) and the unchanged hold at 90. Lane 6's 24-hour analysis found host busyness did
 not predict timing-test failures; that is one day's data.
+
+## Review and sequencing (6 Dec)
+
+Lane 6 reviewed it: no HIGH. M1 (a rule regex naming `#<PR>` was emptied by comment stripping) is fixed in the patch.
+M2 (the TL-CAP trial's guard reverted by restoring an older `slotpick.sh`, which would have dropped this code): the
+XO ruled that the guard reverts by `rm rr/TL-CAP` only; lane 6 swaps that guard in before installing this file.
+Lane 6's launch-kind fix (`lp.sh`) exports `SLOTPICK_KIND=tests-lane` for its `gate()`/`rawgate()` full test-suite
+rows; this patch matches it as `kind:tests-lane`. Rows launched by other paths (autocover, arms, other launchers) do
+not set it and are classed by their hint.
+
+Order agreed with the XO: launch-kind fix; step 1 (install this `slotpick.sh`, no file); step 2 (create
+`rr/PICK-CHARGE-BY-KIND`) 10 minutes after step 1's read-back and only with both hosts at load5 85 or under.
+The before-window is the 30 minutes before step 1 (1.17 picks a minute, about 115 launchers waiting, 7 full
+test-suite cover launchers waiting, the longest 158 minutes, at 01:59Z).
