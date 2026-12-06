@@ -35,7 +35,8 @@ is made with all of those exactly as they stand that minute.
 3. **Shadow on the live train** (`rr/SCHED-V3-SHADOW`): for one call in five the bash picker, after it has answered,
    also asks the engine in decide-only mode (no writes) and the pair is logged to `~/train-v3/sched-shadow.jsonl`.
    Condition to switch on: at least **two hours and 300 compared calls**, covering picks and holds, unions, full-suite
-   rows and at least one start on each host, with **every difference explained**. A difference is explained only if it is
+   rows, a refusal at TL-CAP, a hold at the load hold (the two answers that protect the timed tests) and at least one
+   start on each host, with **every difference explained**. A difference is explained only if it is
    a timing artefact (the engine read the hosts a moment later than the bash picker: a load figure on the other side of a
    threshold, or a slot taken in between), shown by the two readings in the log line. Any difference in rule (class,
    charge, cap, slot choice on equal readings) blocks the switch until fixed. `v3ctl.py shadow` prints the summary; it
@@ -49,6 +50,13 @@ is made with all of those exactly as they stand that minute.
 - Off, by itself, on an engine fault: the hand-over lines run the engine with a time limit; on any exit code the bash
   picker could not itself return (a crash, a timeout, a missing file) they set the flag aside
   (`SCHED-V3-ON.tripped-<UTC>`), log one line, and answer that same call with the bash picker.
+- Off, by itself, on overload (an engine that starts too much while returning ordinary answers). Two layers, in this
+  order. First, in the same call: when the engine, deciding live, reads a host over a pacing file's revert-over
+  (`PICK-GAP` 90, `PICK-CHARGE-BY-KIND` 96), it does not touch that file; it gives up (exit 111), the hand-over lines
+  set the ENGINE's flag aside, and the bash picker answers that call and applies its own revert rule as it does today.
+  So the engine is removed before any bar file changes, and what happens to the bar files afterwards is exactly today's
+  behaviour. Second, independent of the engine's own reading: `train-sched-guard` sets the flag aside when a host read
+  in the last 3 minutes has a 5-minute load above its 96 cores on two rounds a minute apart.
 - Off, by itself, on a stall: `train-sched-guard` (running now; it does nothing while the flag is absent) sets the flag
   aside when the engine has been deciding for 10 minutes, no row has started for 10 minutes, at least 5 launches are
   waiting and a host read in the last 3 minutes has at least 20 points of room under the load hold, seen on two rounds

@@ -2,9 +2,10 @@
 """sched_guard.py [--once] [--dry]: switch the v3 scheduling engine off if it has stopped starting rows.
 
 The hand-over lines in rr/slotpick.sh already set rr/SCHED-V3-ON aside on any engine fault (bad exit code, crash,
-timeout). This guard covers the other failure: an engine that answers correctly-formed HOLDs for ever. Every 60 s it reads
-the picker's ledger, the event store's host loads and the count of waiting launches; when schedstate.stalled() gives a
-reason on two consecutive rounds it sets the flag aside (one rename), so the bash picker decides again, and records why
+timeout, or a pacing file's revert-over passed). This guard covers the two failures the engine cannot report on itself:
+one that answers correctly-formed HOLDs for ever (schedstate.stalled) and one that starts too much (schedstate.overloaded:
+a host's 5-minute load above its cores). Every 60 s it reads the picker's ledger, the event store's host loads and the
+count of waiting launches; when either gives a reason on two consecutive rounds it sets the flag aside (one rename), so the bash picker decides again, and records why
 in rr/sched-v3-fallback.log, rr/CHANGES.md and the event log. It never switches the engine ON, and it does nothing when
 the flag is absent. Off switch: touch ~/train-v3/SCHED-GUARD-OFF.
 """
@@ -17,6 +18,7 @@ import trainlib as T      # noqa: E402
 import schedstate as S    # noqa: E402
 
 STALL_S = int(os.environ.get("TRAIN_SCHED_STALL_S", "600"))
+CORES = float(os.environ.get("TRAIN_SCHED_CORES", "96"))
 OFF = os.path.join(T.STATE, "SCHED-GUARD-OFF")
 
 
@@ -33,7 +35,7 @@ def round_(c, state, dry=False, now=None):
     now = T.now() if now is None else now
     s = S.facts(T.RR, now)
     hosts, waiting = read(c, now)
-    why = S.stalled(s, hosts, waiting, now, stall_s=STALL_S)
+    why = S.overloaded(s, hosts, now, cores=CORES) or S.stalled(s, hosts, waiting, now, stall_s=STALL_S)
     if not why:
         state["seen"] = 0
         return None

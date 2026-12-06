@@ -67,6 +67,12 @@ with open(os.path.join(d, "shadow.jsonl"), "w") as fh:
     fh.write('{"t": %d, "same": true}\n{"t": %d, "same": false, "hint": "l3t1 #1"}\nnot json\n{"t": %d, "same": false}\n' % (now - 10, now - 20, now - 7200))
 s3 = f(d); ok("shadow stats: 2 compared in the last hour, 1 different, old and broken lines ignored", (s3["shadow_n"], s3["shadow_diff"]) == (2, 1))
 
+ok("OVERLOAD: v3 deciding and a host at 97.5 of 96", "worker_b" in (S.overloaded(s, H(50, 97.5), now) or ""))
+ok("not overload: both hosts at or under 96", S.overloaded(s, H(96.0, 90), now) is None)
+ok("not overload: bash is deciding (same loads)", S.overloaded(f(mk(now, picks=(700,))), H(50, 99), now) is None)
+ok("not overload: the reading is 10 minutes old", S.overloaded(s, H(50, 99, age=600), now) is None)
+ok("overload applies from the first minute the engine is on (no settle time)", bool(S.overloaded(f(mk(now, flag_age=30, picks=(5,))), H(99, 50), now)))
+
 # the guard's round: two consecutive sightings before it acts; dry never acts
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin"))
 import sched_guard as G, trainlib as T, sqlite3
@@ -103,4 +109,8 @@ ok("watchdog: tripped two days ago -> quiet", ids(dict(base, sched=dict(tr, trip
 ok("watchdog: switched on again after a trip -> the old trip is quiet", ids(dict(base, sched=dict(v3, last_pick=now - 60, tripped=(now - 600, "x")))) == [])
 ok("watchdog: shadow differences -> info", ids(dict(base, sched=dict(v3, mode="shadow", shadow_n=40, shadow_diff=3))) == ["SCHED-V3-SHADOW-DIFF"])
 ok("watchdog: no sched facts at all -> nothing", ids(dict(base, sched=None)) == [])
+d = mk(now, flag_age=120, picks=(5,)); T.RR = d; G.T.RR = d
+c.execute("UPDATE hosts SET load5=98.2, updated_at=? WHERE host='worker_b'", (now - 20,)); T.kv_set(c, "admission.launchers_waiting", 0); c.commit(); state = {}
+r1 = G.round_(c, state, now=now); r2 = G.round_(c, state, now=now + 60)
+ok("guard: a host above its cores on two rounds sets the engine aside, rows starting or not", r1[0] == "seen-once" and r2[0] == "tripped" and "above its 96 cores" in r2[1] and not os.path.exists(os.path.join(d, S.FLAG)))
 print(f"{ok_n} passed, {bad_n} failed"); sys.exit(1 if bad_n else 0)

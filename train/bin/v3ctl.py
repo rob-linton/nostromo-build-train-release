@@ -268,6 +268,9 @@ def shadow(c, hours):
     if len(diff) - nt: need.append(f"{len(diff) - nt} RULE difference(s) explained or fixed")
     if not by.get("pick"): need.append("at least one pick compared")
     if not unions: need.append("a union call compared")
+    reasons = " ".join(str((r.get("bash") or {}).get("reason") or "") for r in rows)
+    if "TL-CAP" not in reasons: need.append("a refusal at TL-CAP compared")
+    if "LOAD-HOLD" not in reasons: need.append("a hold at the load hold compared")
     print("SWITCH-ON CONDITION (shadow part): " + ("MET" if not need else "NOT MET: " + "; ".join(need)))
     return 0
 

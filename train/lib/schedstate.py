@@ -116,6 +116,21 @@ def stalled(s, hosts, launchers_waiting, now, stall_s=600, room=20.0, min_waitin
             f"waiting and {h['host']} at load {h['load5']:.0f} (hold {s['load_hold']:.0f})")
 
 
+def overloaded(s, hosts, now, cores=96.0, fresh_s=180):
+    """Why the v3 engine counts as overloading a host, or None: it is the one deciding and a build host read in the last
+    fresh_s has a 5-minute load above its cores. A machine above its cores fails timed tests. The engine itself gives up
+    earlier (it exits to the bash picker the moment a pacing file's revert-over is passed); this is the independent check
+    that does not rely on the engine's own reading."""
+    if s.get("mode") != "v3" or not s.get("on_since"):
+        return None
+    over = [h for h in hosts if h.get("reachable") and h.get("load5") is not None and h.get("updated_at") is not None
+            and now - h["updated_at"] <= fresh_s and h["load5"] > cores]
+    if not over:
+        return None
+    h = max(over, key=lambda x: x["load5"])
+    return f"{h['host']} is at 5-minute load {h['load5']:.0f}, above its {cores:.0f} cores, with the v3 engine deciding"
+
+
 def trip(rr, why, now=None):
     """Set the flag aside in one rename and log why. Returns the new name, or None if the flag was already gone."""
     now = time.time() if now is None else now
