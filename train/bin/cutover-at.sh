@@ -9,7 +9,7 @@ mkdir -p "$ST"; LOG="$ST/$L.run.log"; say() { echo "$(date -u +%TZ) $*" | tee -a
 target=$(date -u -d "today $AT" +%s) || exit 2
 say "cutover-at: $L waits for $AT UTC"
 while [ "$(date +%s)" -lt "$target" ]; do sleep 15; done
-quiet() { local newest; newest=$(stat -c %Z "$S9"/*.sh "$S9/autosign-l9.py" "$RR"/automerge*.sh 2>/dev/null | sort -n | tail -n 1); [ $(( $(date +%s) - ${newest:-0} )) -ge 600 ]; }
+quiet() { local newest; newest=$(stat -c %Z "$S9"/*.sh "$S9/autosign-l9.py" "$RR"/automerge*.sh "$RR/slotpick.sh" "$RR/slotdefault.sh" 2>/dev/null | sort -n | tail -n 1); [ $(( $(date +%s) - ${newest:-0} )) -ge 600 ]; }
 for i in $(seq 1 120); do quiet && break; [ "$i" = 1 ] && say "a guarded live file changed in the last 600 s: waiting for 10 quiet minutes (up to 30 min)"; sleep 15; done
 quiet || { say "CUTOVER-NOT-STARTED $L: no 10 quiet minutes within 30 min of $AT; nothing was touched"; exit 3; }
 echo "$(date -u +%FT%TZ) v3 (session -54, operator's order 6 Dec; XO agreed the plan 01:00Z) SERVICE CUT-OVER $L START: the hand-started copy is stopped between rounds and unit train-$L is enabled (install.sh --enable); rollback $ST/$L.rollback; plan /home/reviewer/src/build-train/docs/CUTOVER.md" >> "$RR/CHANGES.md"
