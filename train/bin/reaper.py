@@ -50,6 +50,7 @@ P90_MIN = {"cover": 22, "gate": 22, "gated": 38, "lane": 40, "vector": 88, "test
 NEVER = re.compile(
     r"^(l9union|l6-union|syncmo|l\d+smo|cr[a-z0-9]|gatedr\d|cut\d|l1sl|l6vbc|rc\d|pre-|intpp|c\d+dry|l\d+so\d|sim)")
 NEVER_KINDS = {"union", "release", "sim"}
+LANE_LEFT = "lane row launched after its commit stopped being the head, or the move time is not on record: left"
 BY_CONSTRUCTION = re.compile(r"^(cover|gatefsc|gatecfsc|gate|gated)\d")
 CLONES = [os.path.expanduser(p) for p in ("~/src/sample_project6", "~/src/sample_project")]
 _contains_cache = {}
@@ -158,13 +159,28 @@ def decide(row, f, now):
     age = now - (row["started_at"] or row["queued_at"] or now)
     if age < MIN_AGE_S:
         return "wait", f"row is {age} s old", ev
+    def lane_left():
+        # Observer, 6 Dec: a lane launches rows by hand at a commit that is not the head ON PURPOSE (a red reproduction
+        # before a fix, one side of a bracket). Rows the train launches itself (cover, gate, gated) are superseded whenever
+        # they started; a lane's row is ended only if it was launched BEFORE its commit stopped being the head (or before
+        # the change merged or closed). Launched after, or the time of the move is not on record: left alone, listed as left.
+        if BY_CONSTRUCTION.match(row["stem"]):
+            return False
+        launched = row.get("launched_at") or row.get("queued_at") or row.get("started_at")
+        left = (ch["closed_seen"] if ch["state"] in ("MERGED", "CLOSED") else f.get("left_at", {}).get((row["pr"], sha)))
+        ev.update(launched_at=launched, head_left_at=left)
+        return left is None or launched is None or launched >= left
     if ch["state"] in ("MERGED", "CLOSED"):
         if now - (ch["closed_seen"] or now) < GRACE_S:
             return "wait", "change ended less than the grace ago", ev
+        if lane_left():
+            return "keep", LANE_LEFT, ev
         return "end", f"change is {ch['state']}", ev
     if not twin and not (was_head and RULE == "head"):
         return "unknown", ("commit never seen as this change's head and no twin at the current head" if not was_head
                            else "replaced head but no twin yet (rule twin)"), ev
+    if lane_left():
+        return "keep", LANE_LEFT, ev
     moved = f["moved_at"].get((row["pr"], ch["head"]))
     if moved is not None and now - moved < GRACE_S:
         return "wait", "head moved less than the grace ago", ev
@@ -182,7 +198,7 @@ def gather(c):
     if T.kv_get(c, "changes.ok") != "1" or now - int(T.kv_get(c, "changes.last", "0")) > STALE_FACTS_S:
         return None, "the change list from GitHub is stale or failed"
     f = {"changes": {}, "heads_seen": {}, "moved_at": {}, "open_heads": set(), "pinned": set(), "protect": set(),
-         "rows_by_pr": {}, "p90": {}}
+         "rows_by_pr": {}, "p90": {}, "left_at": {}}
     for r in c.execute("SELECT * FROM changes"):
         f["changes"][r["pr"]] = dict(r)
         f["heads_seen"].setdefault(r["pr"], set()).add(r["head"])
@@ -191,6 +207,7 @@ def gather(c):
     for r in c.execute("SELECT pr, old_head, new_head, seen_at FROM head_moves"):
         f["heads_seen"].setdefault(r["pr"], set()).update((r["old_head"], r["new_head"]))
         f["moved_at"][(r["pr"], r["new_head"])] = r["seen_at"]
+        f["left_at"][(r["pr"], r["old_head"])] = r["seen_at"]
     for q in ("automerge-queue.txt", "automerge-queue-int.txt"):
         try:
             for line in open(os.path.join(T.RR, q)):
@@ -323,6 +340,9 @@ def one_round(c, force_dry=False):
     out, acts = [], 0
     for row in sorted(f["live"], key=lambda r: r["started_at"] or r["queued_at"] or 0):
         verdict, why, ev = decide(row, f, now)
+        if verdict == "keep" and why == LANE_LEFT and told.get(row["tag"]) != "left":
+            T.emit(c, "reaper.left", row["tag"], why=why, row_state=row["state"], host=row["host"], **ev)
+            told[row["tag"]] = "left"
         if verdict != "end":
             continue
         elapsed = now - (row["started_at"] or now) if row["state"] == "running" else 0

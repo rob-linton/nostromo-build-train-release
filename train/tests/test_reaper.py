@@ -67,8 +67,16 @@ ok("running past 85% of its kind's usual length -> keep", R.decide(long_run, fac
 ok("a queued row is never 'nearly done' -> end", R.decide(row("cover15000g1a2b-aaaaaaaa-q", state="queued", started=NOW - 3 * 3600), facts(), NOW)[0] == "end")
 ok("queued row: sha unknown but the 8-hex matches one seen head -> end",
    R.decide(row("cover15000g1a2b-aaaaaaaa-q", state="queued", sha=None), facts(), NOW)[0] == "end")
-ok("lane row on a replaced head -> end", R.decide(row("l3t15000-aaaaaaaa-w"), facts(), NOW)[0] == "end")
-ok("tests-lane row on a replaced head -> end", R.decide(row("tl15000-aaaaaaaa-o"), facts(), NOW)[0] == "end")
+fl = facts(); fl["left_at"] = {(15000, OLD): NOW - 300}
+ok("lane row launched BEFORE its commit stopped being the head -> end", R.decide(row("l3t15000-aaaaaaaa-w", started=NOW - 600), fl, NOW)[0] == "end")
+ok("tests-lane row launched before the move -> end", R.decide(row("tl15000-aaaaaaaa-o", started=NOW - 600), fl, NOW)[0] == "end")
+v = R.decide(row("l3t15000-aaaaaaaa-w", started=NOW - 200), fl, NOW)
+ok("lane row launched AFTER the head moved (a red reproduction at the old commit) -> keep, listed as left", v[0] == "keep" and v[1] == R.LANE_LEFT)
+ok("lane row, move time not on record -> keep", R.decide(row("l3t15000-aaaaaaaa-w", started=NOW - 600), facts(), NOW)[0] == "keep")
+ok("a cover row launched after the head moved is still superseded (the train launched it) -> end", R.decide(row("cover15000g1a2b-aaaaaaaa-q", started=NOW - 200), fl, NOW)[0] == "end")
+fm = facts(state="MERGED", head=OTHER, closed_seen=NOW - 900)
+ok("lane row for a merged change, launched before the merge -> end", R.decide(row("l3t15000-aaaaaaaa-w", started=NOW - 1200), fm, NOW)[0] == "end")
+ok("lane row launched after the merge -> keep", R.decide(row("l3t15000-aaaaaaaa-w", started=NOW - 600), fm, NOW)[0] == "keep")
 fh = facts(seen=(NEW,)); fh["heads8"] = {15000: {"aaaaaaaa"}}
 ok("head known only from the signer's log (8-hex) -> end", R.decide(r, fh, NOW)[0] == "end")
 fh["heads8"] = {15001: {"aaaaaaaa"}}
