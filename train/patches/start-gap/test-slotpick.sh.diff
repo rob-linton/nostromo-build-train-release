@@ -1,6 +1,6 @@
 --- test-slotpick.sh.orig	2026-12-06 14:19:12.790593401 +1100
-+++ test-slotpick.sh	2026-12-06 14:36:22.709372410 +1100
-@@ -237,4 +237,45 @@
++++ test-slotpick.sh	2026-12-06 14:39:20.593009737 +1100
+@@ -237,4 +237,48 @@
  rm -f "$T"/PICK-CHARGE-BY-KIND.reverted-*; printf 'not a table\n4\nx y z\n4 ([bad\n' > "$T/PICK-CHARGE-BY-KIND"; hl worker_a 50.0; hl worker_b 60.0; rm -f "$T/ledger"; SLOTPICK_TAGHINT="x cover15000g1a2b" pl 9 4
  ok "CHARGE: a malformed table (bad lines, a bad regex) charges the flat 10 and still picks" '[ $rc = 0 ] && grep -qE "^# [0-9]+ CHARGE $out 10$" "$T/ledger"'
  rm -f "$T/PICK-CHARGE-BY-KIND"; hl worker_a 1.0; hl worker_b 1.0
@@ -22,6 +22,9 @@
 +ok "GAP above: a host at load5 85, over the 'above 80' line, keeps the 120 s gap (held), and the file stays" '[ -z "$out" ] && [ $rc = 4 ] && grep -q "1 start(s) in the last 120s" "$T/err" && [ -e "$T/PICK-GAP" ]'
 +hl worker_a 79.0; echo "e $(( $(date +%s) - 60 ))" > "$T/ledger"; pl e
 +ok "GAP above (other way): the same host at load5 79 uses the 45 s gap -> starts a row" '[ "$out" = e ] && [ $rc = 0 ]'
++hl worker_a unread; echo "e $(( $(date +%s) - 60 ))" > "$T/ledger"; pl e
++ok "GAP: a host whose load could not be read keeps the 120 s gap (held), file present" '[ -z "$out" ] && [ $rc = 4 ] && grep -q "1 start(s) in the last 120s" "$T/err"'
++hl worker_a 79.0
 +hl worker_a 60.0
 +gapbad=; for gv in "gap 5" "gap 500" "gap abc" "nonsense" "gap"; do printf '%s\n' "$gv" > "$T/PICK-GAP"; echo "e $(( $(date +%s) - 60 ))" > "$T/ledger"; pl e; [ -z "$out" ] && [ $rc = 4 ] && grep -q "in the last 120s" "$T/err" || { gapbad="$gv"; break; }; done
 +ok "GAP: a value under the low-load gap, over the default, or malformed is ignored (120 s stays)" '[ -z "${gapbad:-}" ]'

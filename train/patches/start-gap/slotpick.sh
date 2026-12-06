@@ -258,8 +258,8 @@ PACE=; PKEEP=; PWIN=$(( PGAP > PCHS ? PGAP : PCHS ))
 for h in worker_a worker_b; do
   hs=0; for x in "${L[@]}"; do [ -n "${N[$x]:-}" ] && [ "$(host_of "$x")" = "$h" ] && { hs=1; break; }; done; [ $hs = 1 ] || continue
   hg=$PGAP; [ -n "${L5[$h]:-}" ] && awk -v a="${L5[$h]}" -v f="$PFLOOR" 'BEGIN {exit !(a < f)}' && [ "$PGAPLO" -lt "$PGAP" ] && hg=$PGAPLO   # never above the main gap (0 = off)
-  if [ -n "${PGAPMID:-}" ] && [ "$hg" = "$PGAP" ]; then   # v3 rr/PICK-GAP: the middle gap, at or under its load ceiling (no ceiling line or no load read = it applies)
-    if [ -z "${PGAPCEIL:-}" ] || [ -z "${L5[$h]:-}" ] || awk -v a="${L5[$h]}" -v c="$PGAPCEIL" 'BEGIN {exit !(a <= c)}'; then hg=$PGAPMID; fi; fi
+  if [ -n "${PGAPMID:-}" ] && [ "$hg" = "$PGAP" ] && [ -n "${L5[$h]:-}" ]; then   # v3 rr/PICK-GAP: the middle gap, only for a host whose load was READ (an unread host keeps the default: L6 review) and is at or under the ceiling line when one is given
+    if [ -z "${PGAPCEIL:-}" ] || awk -v a="${L5[$h]}" -v c="$PGAPCEIL" 'BEGIN {exit !(a <= c)}'; then hg=$PGAPMID; fi; fi
   rg=0; rc=0; cs=0; while read -r x t c; do [ "$(host_of "$x")" = "$h" ] || continue; [ "$t" -gt $((now - hg)) ] && rg=$((rg + 1)); [ "$t" -gt $((now - PCHS)) ] && { rc=$((rc + 1)); cs=$(awk -v a="$cs" -v b="$c" 'BEGIN {printf "%.2f", a + b}'); }; done \
     < <(awk -v t=$((now - PWIN)) -v d="$PCHG" '$1 == "#" && $3 == "CHARGE" {ch[$4 " " $2] = $5; next} $1 !~ /^#/ && $2 ~ /^[0-9]+$/ && $2 > t {k = $1 " " $2; print $1, $2, ((k in ch) ? ch[k] : d)}' "$LED" 2>/dev/null)
   why=; [ $rg -gt 0 ] && why="$rg start(s) in the last ${hg}s"

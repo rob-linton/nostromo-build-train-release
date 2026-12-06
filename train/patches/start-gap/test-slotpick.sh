@@ -255,6 +255,9 @@ printf '%s\n' "gap 45" "above 80" "revert-over 90" > "$T/PICK-GAP"; hl worker_a 
 ok "GAP above: a host at load5 85, over the 'above 80' line, keeps the 120 s gap (held), and the file stays" '[ -z "$out" ] && [ $rc = 4 ] && grep -q "1 start(s) in the last 120s" "$T/err" && [ -e "$T/PICK-GAP" ]'
 hl worker_a 79.0; echo "e $(( $(date +%s) - 60 ))" > "$T/ledger"; pl e
 ok "GAP above (other way): the same host at load5 79 uses the 45 s gap -> starts a row" '[ "$out" = e ] && [ $rc = 0 ]'
+hl worker_a unread; echo "e $(( $(date +%s) - 60 ))" > "$T/ledger"; pl e
+ok "GAP: a host whose load could not be read keeps the 120 s gap (held), file present" '[ -z "$out" ] && [ $rc = 4 ] && grep -q "1 start(s) in the last 120s" "$T/err"'
+hl worker_a 79.0
 hl worker_a 60.0
 gapbad=; for gv in "gap 5" "gap 500" "gap abc" "nonsense" "gap"; do printf '%s\n' "$gv" > "$T/PICK-GAP"; echo "e $(( $(date +%s) - 60 ))" > "$T/ledger"; pl e; [ -z "$out" ] && [ $rc = 4 ] && grep -q "in the last 120s" "$T/err" || { gapbad="$gv"; break; }; done
 ok "GAP: a value under the low-load gap, over the default, or malformed is ignored (120 s stays)" '[ -z "${gapbad:-}" ]'

@@ -2,7 +2,7 @@
 
 Made against the live picker with the charge-by-kind code (sha256 1d6b2d33be77). Two control files, both ABSENT =
 today's behaviour; the picker's own 74 tests and the 11 charge tests pass unchanged, plus 16 new cases (101 PASS).
-Version 2 (after lane 6's review, no HIGH): patched `slotpick.sh` sha256 aeb2f532dfab.
+Version 3 (after two lane 6 reviews, no HIGH; an unread host keeps the 120 s gap): patched `slotpick.sh` sha256 5d64a1c282f7; 102 PASS.
 
 ## 1. `rr/PICK-LOAD-WEIGHT` (switch on first)
 
