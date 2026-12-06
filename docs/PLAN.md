@@ -261,3 +261,8 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
    once the service cut-over is complete.
 8. **`install.sh --check` takes over a minute** (a /proc scan per loop), which is the time a loop is down in each
    cut-over between the stop and the enable. Make the scan one pass.
+9. **Heavy picks should weigh host load.** The picker reads load only for the hold at 90, the database-row HOT penalty
+   and a one-minute tie-break; a host at load5 86 still wins a pick whose queue is two minutes shorter. On 6 Dec 13:30
+   AEDT a class-1 lab build landed on worker_b at load5 68 with worker_a at 54, so both lab builds shared a host.
+   Unions already choose the least-loaded host (`upick`). Patch after the charge-by-kind figures are read: a heavy pick
+   (`SLOTPICK_HEAVY=1` or kind tests-lane) takes the host with the lower load5 when they differ by more than about 10.
