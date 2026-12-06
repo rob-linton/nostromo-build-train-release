@@ -874,7 +874,7 @@ def decide_steps(inp):
                 ages, per_slot, act = [], {}, 0.0
                 for x, t, c in pace_rows:
                     ti = test_int(t)
-                    if host_of(x) != h or ti is None:
+                    if place_slot_host(x) != h or ti is None:
                         continue
                     ages.append(now - ti)
                     if ti > now - arith(PCHS):
@@ -946,14 +946,14 @@ def decide_steps(inp):
         d.rc = 4
         return d
     if PLC is not None:
-        live = [h for h in HOSTS if h in PLH and any(host_of(x) == h for x in L if x in N)]
+        live = [h for h in HOSTS if h in PLH and any(place_slot_host(x) == h for x in L if x in N)]
         if PLON and len(live) == 2:
             a, b = PLH[live[0]]['pl'], PLH[live[1]]['pl']
             busier = live[0] if a - b > PLC['margin'] else (live[1] if b - a > PLC['margin'] else None)
             if busier:
                 other = live[1] if busier == live[0] else live[0]
                 for x in L:
-                    if host_of(x) == busier:
+                    if place_slot_host(x) == busier:
                         N.pop(x, None)
                 d.info['place']['prefer'] = other
                 d.say('PLACE: %s projected %.2f is more than %s over %s (%.2f): its slots are not candidates'
@@ -1146,6 +1146,13 @@ def place_host(plc, load1, load5, charged, start_ages, my_charge):
                                              % (pl, '?' if load1 is None else awk_fmt(load1), awk_fmt(load5), awk_fmt(charged),
                                                 awk_fmt(my_charge), awk_fmt(plc['target'])))
     return pl, not why, why, bool(recent) and pl + my_charge <= plc['target']
+
+
+def place_slot_host(x):
+    """The build host a slot letter belongs to, or None. For the placement rule only: the bash picker's host_of() prints
+    its worker_c refusal every time it is asked about such a slot, and the engine reproduces each of those lines; the
+    rule must not add any (found by the observe-mode differential, 6 Dec: 19 of 250 scenarios differed by that line)."""
+    return 'worker_a' if x in I1 else ('worker_b' if x in I2 else None)
 
 
 def place_would(plc, ph):

@@ -84,6 +84,7 @@ class AbsentAndObserve(unittest.TestCase):
         (both('50.0', '67.5'), 'b %d\n' % (NOW - 16)),                           # worker_a inside the 120 s gap
         (both('50.0', '67.5'), 'b %d\n9 %d\n' % (NOW - 16, NOW - 20)),           # both inside the gap: HOLD
         (both('85.0', '67.5'), 'b %d\n' % (NOW - 200)),                          # flat charge takes worker_a over the hold
+        (both('50.0', '67.5'), '3a %d\nb %d\n3c %d\n' % (NOW - 40, NOW - 16, NOW - 200)),   # ledger lines for the terminated third host
         (both('91.0', '20.0'), None),                                             # over the load hold (and under the rule's own bar of 92)
     ]
 
@@ -97,6 +98,17 @@ class AbsentAndObserve(unittest.TestCase):
             b = go(OBS, i1, i2, ledger=led, env={'SLOTPICK_HOLD_OK': '1'})
             self.assertTrue(same_answer(a, b), (led, a.out, b.out, a.effects, b.effects))
             self.assertEqual(b.info['place']['mode'], 'observe')
+
+    def test_the_rule_adds_no_refusal_line_for_the_terminated_third_host(self):
+        # the bash picker prints its worker_c refusal once per host_of() call on such a slot; the engine reproduces each;
+        # the rule's own look at the ledger must add none (in observe mode AND on)
+        i1, i2 = both('50.0', '67.5')
+        led = '3a %d\nb %d\n3c %d\n' % (NOW - 40, NOW - 16, NOW - 200)
+        n0 = len([e for e in go(None, i1, i2, ledger=led).effects if e[0] == 'err' and 'worker_c' in e[1]])
+        self.assertGreater(n0, 0)                         # the fixture does produce the line without the rule
+        for place in (OBS, ON):
+            n = len([e for e in go(place, i1, i2, ledger=led).effects if e[0] == 'err' and 'worker_c' in e[1]])
+            self.assertEqual(n, n0, place)
 
     def test_observe_records_what_the_rule_saw(self):
         (i1, i2), led = self.CASES[1]

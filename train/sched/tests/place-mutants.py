@@ -33,6 +33,7 @@ MUTANTS = {
     'would-ignores-the-wait': ("                if o != g and ph[o].get('cand') and ph[o]['pl'] - ph[g]['pl'] > plc['margin']:\n", "                if False:\n"),
     'would-prefers-busier': ("    return live[1] if a - b > plc['margin'] else (live[0] if b - a > plc['margin'] else 'either')\n", "    return live[0] if a - b > plc['margin'] else (live[1] if b - a > plc['margin'] else 'either')\n"),
     'would-never-either': ("    return live[1] if a - b > plc['margin'] else (live[0] if b - a > plc['margin'] else 'either')\n", "    return live[1] if a - b > 0 else live[0]\n"),
+    'rule-asks-host_of': ("                    if place_slot_host(x) != h or ti is None:\n", "                    if host_of(x) != h or ti is None:\n"),
     'target-above-hold-allowed': ("    lim = {'target': (40.0, 90.0),", "    lim = {'target': (40.0, 200.0),"),
 }
 
