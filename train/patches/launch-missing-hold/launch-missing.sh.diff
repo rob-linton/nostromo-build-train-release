@@ -1,17 +1,29 @@
---- launch-missing.sh.orig	2026-12-06 12:16:36.438488816 +1100
-+++ launch-missing.sh	2026-12-06 13:51:52.433835901 +1100
-@@ -20,6 +20,13 @@
-   [ "${H:0:8}" = "$h8" ] || { echo "SKIP #$P head moved ${h8} -> ${H:0:8}"; continue; }
-   git -C $G fetch -q origin "$3" "+pull/$P/head:refs/l9m/pr$P" 2>/dev/null; mb=$(git -C $G merge-base "origin/$3" "$H") || { echo "SKIP #$P no merge-base"; continue; }
-   re=$(printf '%s' "$lab" | sed 's/[][\.*^$]/\\&/g')
--  o=$(cd $RR && env -u L6_SLOT L6_TAGSFX=$sfx L6_GATED_MODE=--all L6_GATED_ONLY="^T:$re" timeout 180 bash queue-X-gated.sh $H $mb 2>&1 | grep -oE 'DETACHED-LAUNCH rc=[0-9]+ tag=[^ ]+|GATED-NONE.*|ERROR.*' | head -1)
-+  # v3 6 Dec, v2 (operator's order; evidence: 233 of the last 400 LAUNCH lines were "no output", each a 180 s timeout spent in the
-+  # picker's HOLD loop inside the signer's cycle, so a 10-minute timer ran a 37-minute cycle). Each label now gets TWO tries
-+  # 15 s apart (SLOTPICK_HOLD_WAIT_S=LM_HOLD_WAIT_S, default 45; SLOTPICK_HOLD_SLEEP_S=LM_HOLD_SLEEP_S, default 15) instead of
-+  # three tries over 180 s, and a held label prints one HELD line and the loop GOES ON to the next label (a later label may be
-+  # of a class the ordered picker starts first). Every label is still tried every round, as before; a row with no launch
-+  # record is tried again next round, as before. Worst case for 8 held labels: about 3 minutes, not 24.
-+  o=$(cd $RR && env -u L6_SLOT L6_TAGSFX=$sfx L6_GATED_MODE=--all L6_GATED_ONLY="^T:$re" SLOTPICK_HOLD_WAIT_S=${LM_HOLD_WAIT_S:-45} SLOTPICK_HOLD_SLEEP_S=${LM_HOLD_SLEEP_S:-15} timeout 180 bash queue-X-gated.sh $H $mb 2>&1 | grep -oE 'DETACHED-LAUNCH rc=[0-9]+ tag=[^ ]+|GATED-NONE.*|ERROR.*|HELD-NOT-LAUNCHED' | head -1)
-+  case "$o" in HELD-NOT-LAUNCHED*) echo "HELD #$P ${h8} $lab: the picker held it for two tries; it goes again next round"; n=$((n + 1)); continue;; esac
+--- launch-missing.sh.orig	2026-12-06 15:22:53.852946333 +1100
++++ launch-missing.sh	2026-12-06 15:23:18.339026102 +1100
+@@ -7,10 +7,17 @@
+ # rows): until C-A1 intake is live, a PR whose author is not the fleet login (LM_FLEET, default demo-maintainer) gets NO launch; an
+ # unreadable author is not the fleet login. LM_LOG / LM_RR / LM_G are fixture hooks (test-launch-missing-author.sh).
+ set -u; L=${LM_LOG:-/var/tmp/lane-nine/autosign-timer.log}; RR=${LM_RR:-/var/tmp/example-lane/rr}; G=${LM_G:-/home/reviewer/src/sample_project}; MAX=${1:-8}; n=0
++# v3 6 Dec (XO MAJOR, L9's finding): held labels counted toward the cap, so the same front 8 were held every round and rounds
++# 153 and 154 launched nothing; no later label was ever tried. Now ONLY a real launch costs a cap slot. To keep the round short
++# a separate limit, LM_MAX_TRIES (default 3 x the cap), bounds how many labels are tried in one round, and the list starts at a
++# different label each round (rotated by the round number), so labels behind a held front are reached.
++TRIES=${LM_MAX_TRIES:-$((MAX * 3))}; tr=0
+ s=$(grep -n '^== .* round .* ready' $L | tail -n 1 | cut -d: -f1); [ -n "$s" ] || exit 0
+ tail -n +$s $L | awk '/^#[0-9]+ [0-9a-f]{8} /{p=$1; h=$2} /^   R: still running\/queued/{busy[p]=1} /^   G: gated row .* \(missing\)/{if (busy[p]) next; sub(/^   G: gated row /,""); sub(/ has no rc-0 step.*/,""); print substr(p,2), h, $0}' | sort -u |
++awk -v r="$(sed -n "${s}p" "$L" | sed -nE 's/.* round ([0-9]+) ready.*/\1/p')" -v t="$TRIES" '{a[NR] = $0} END {if (!NR) exit; o = ((r + 0) * t) % NR; for (i = 0; i < NR; i++) print a[(o + i) % NR + 1]}' |
+ while read -r P h8 lab; do
+   [ $n -lt $MAX ] || { echo "CAP $MAX reached; the rest next round"; break; }
++  [ $tr -lt $TRIES ] || { echo "TRIES $TRIES reached ($n launched); the rest next round, starting further on"; break; }
+   [ -e /tmp/lane_six/rule3-hold ] && ! grep -qE "^$P( |\$)" "$RR/PRIO-PRS.txt" 2>/dev/null && { echo "SKIP #$P not in PRIO-PRS.txt while /tmp/lane_six/rule3-hold exists (rule 3: no non-35 rows before the cut)"; continue; }
+   k=$(printf '%s' "$lab" | md5sum | cut -c1-4); sfx="${P}g$k"
+   ls $RR | grep -qE "^gated${sfx}-${h8}-[a-z0-9]{1,2}\.launch\.out$" && continue
+@@ -27,6 +34,7 @@
+   # of a class the ordered picker starts first). Every label is still tried every round, as before; a row with no launch
+   # record is tried again next round, as before. Worst case for 8 held labels: about 3 minutes, not 24.
+   o=$(cd $RR && env -u L6_SLOT L6_TAGSFX=$sfx L6_GATED_MODE=--all L6_GATED_ONLY="^T:$re" SLOTPICK_HOLD_WAIT_S=${LM_HOLD_WAIT_S:-45} SLOTPICK_HOLD_SLEEP_S=${LM_HOLD_SLEEP_S:-15} timeout 180 bash queue-X-gated.sh $H $mb 2>&1 | grep -oE 'DETACHED-LAUNCH rc=[0-9]+ tag=[^ ]+|GATED-NONE.*|ERROR.*|HELD-NOT-LAUNCHED' | head -1)
+-  case "$o" in HELD-NOT-LAUNCHED*) echo "HELD #$P ${h8} $lab: the picker held it for two tries; it goes again next round"; n=$((n + 1)); continue;; esac
++  tr=$((tr + 1))
++  case "$o" in HELD-NOT-LAUNCHED*) echo "HELD #$P ${h8} $lab: the picker held it for two tries; it goes again next round"; continue;; esac
    echo "LAUNCH #$P ${h8} $lab: ${o:-no output}"; n=$((n + 1))
  done
