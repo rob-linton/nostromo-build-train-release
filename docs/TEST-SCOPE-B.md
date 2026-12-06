@@ -39,11 +39,21 @@ So: 134 long rows ran where 24 commits were signed. One whole-crate run per sign
 It is a floor: a commit that becomes ready and is then replaced costs option B one more row, and the store has not yet
 counted how often that happens (see "Not known").
 
-How a long row spends its time (process samples once a minute on both hosts, 6 Dec 11:17Z to 12:58Z, 1,224 row-minutes
-of full test-suite rows): a compiler running in 28% of minutes, test programs running with no compiler in 55%, cargo
-alone in 10%, neither in 7%. The sampler runs until about 14:17Z; the final figures replace these. The run is the
-larger part, so the kept worktree (change-revision-def9a821f) cannot take more than about a third off such a row, and selection (fewer
-test programs built AND run) is where the time is.
+How a long row spends its time (final; process samples once a minute on both hosts, 6 Dec 11:17Z to 14:16Z, 180
+minutes; a minute counts as "compiler" when any compiler or linker process ran under the row's worktree, else "tests"
+when a test program ran, else "cargo alone", else "neither"):
+
+| Sample | Row-minutes | Compiler running | Test programs alone | Cargo alone | Neither |
+|---|---|---|---|---|---|
+| 7 full test-suite rows sampled from start to end (70 to 111 minutes, median 103) | 689 | 27% | 64% | 6% | 3% |
+| every sampled minute of rows whose step is the full test-suite check, whole or part | 1,347 | 31% | 57% | 7% | 5% |
+
+(The figure first sent, "28% and 55% of 1,224 row-minutes", had other cover rows mixed in by a loose tag match; the
+table above counts only rows whose recorded step is the check.) So about two thirds of a full test-suite row is test
+programs running and a little over a quarter is compiling and linking. The kept worktree (change-revision-def9a821f) acts on the compile
+part: it cannot take more than about a third off such a row. Selection (fewer test programs built AND run) acts on
+both. The first white paper's figure for this ("about 55 of 85 minutes is building them") is not what this sample
+shows; this is one three-hour window on one night, by process class, not by cargo's own timings.
 
 Minutes of a full test-suite row by what was in scope (the store, 144 rows whose scope line was read):
 
