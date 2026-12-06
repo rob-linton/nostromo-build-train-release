@@ -366,6 +366,45 @@ def shadowdiff(record=False):
     for r in diffs:
         b, v = r.get("bash") or {}, r.get("v3") or {}
         head = f"{f(r['t'])} '{(r.get('hint') or '')[:40]}' bash rc={b.get('rc')} out='{b.get('out')}' | engine rc={v.get('rc')} out='{v.get('out')}'"
+        if b.get("rc") == 0 and v.get("rc") == 4 and str(v.get("reason") or "").startswith("WAIT: head is "):
+            # The bash picker started this caller as the head; the engine, in shadow, says another waiter is the head. In shadow
+            # the caller's own enqueue time is REBUILT (the picker dropped its line when it picked): the picker's `now` minus the
+            # head's wait it computed a moment earlier (its upsert time; rr/slotpick.sh lines 237 and 246). When those two clock
+            # reads straddle a second, the rebuilt time is one second late, and the caller loses a tie with a waiter enqueued in
+            # the SAME second (the picker breaks that tie by id). Classed ENQ-TIE only on the picker's own WAIT lines in the kept
+            # ledger copies: before the pick they name THIS caller as head, after it they name the engine's head, and both were
+            # enqueued in the same second, same class. Not recorded as explained without --record-ties (a ruling is needed).
+            m = re.match(r"WAIT: head is (.*?)\|[0-9]+ \(class (\d), waiting (\d+)s\); you are (.*?)\|[0-9]+ \(class (\d)\)", str(v.get("reason")))
+            verdict = "RULE: the engine names another head and the kept ledger copies do not show a same-second tie"
+            if m:
+                eh, ec, me, mc = m.group(1), m.group(2), m.group(4), m.group(5)
+                enq = {eh: set(), me: set()}
+                hhmm = time.strftime("%H%M%S", time.gmtime(r["t"] - 150)), time.strftime("%H%M%S", time.gmtime(r["t"] + 90))
+                for a in arch:
+                    nm = os.path.basename(a)[4:10]
+                    if not (hhmm[0] <= nm <= hhmm[1]):
+                        continue
+                    try:
+                        txt = gzip.open(a, "rt", errors="replace").read()
+                    except OSError:
+                        continue
+                    for mm in re.finditer(r"^# (\d{10}) WAIT: head is (.*?)\|[0-9]+ \(class (\d), waiting (\d+)s\)", txt, re.M):
+                        if mm.group(2) in enq:
+                            t_ = int(mm.group(1))
+                            if (mm.group(2) == me and t_ <= r["t"]) or (mm.group(2) == eh and t_ >= r["t"] - 1):
+                                enq[mm.group(2)].add(t_ - int(mm.group(4)))
+                if enq[me] and enq[eh] and ec == mc and min(enq[me]) == min(enq[eh]):
+                    verdict = (f"ENQ-TIE: the picker's own lines name '{me[:30]}' as head before the pick and '{eh[:30]}' after it, both class {ec}, "
+                               f"both enqueued in the second {f(min(enq[me]))} (the logged waits put each at {sorted(enq[me])} and {sorted(enq[eh])}: "
+                               f"the one-second jitter is the picker's two clock reads). The shadow rebuilt this caller's enqueue time one second late. Not a rule difference.")
+                    if "--record-ties" in sys.argv and (r["t"], r.get("hint")) not in done:
+                        with open(EXPLAINED, "a") as fh:
+                            fh.write(json.dumps({"t": r["t"], "hint": r.get("hint"), "class": "enq-tie", "bash": b.get("out"), "engine": "WAIT behind " + eh[:60],
+                                                 "enqueued": min(enq[me]), "recorded": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                                 "by": "v3ctl shadowdiff --record-ties (the picker's own WAIT lines)"}) + "\n")
+                        verdict += " Recorded as explained."
+            print(f"{head}\n    {verdict}")
+            continue
         if b.get("rc") != 0 or v.get("rc") != 0 or not b.get("out") or not v.get("out"):
             print(f"{head}\n    RULE: not a pick on both sides; this check has nothing to say about it")
             continue

@@ -167,3 +167,27 @@ lines and a "trim" focus; `tests/shadow-trim.sh` reproduces the shadow's case an
    absorbed. The 1-minute load covers most of that gap; it is one more reason the rule goes on only after the cut, and
    a reason for the engine to keep its own record of starts (the "after parity" list) rather than a text file cut by
    line count.
+
+## A second shadow-only difference: a same-second tie (found 6 Dec 16:59:10Z; written 17:07Z)
+
+**Seen.** Launch `l3c15920 change-revision-8423b0f0b`: the bash picker started it (slot k) as the head of the list; the engine, in shadow,
+answered WAIT behind `l3cl15849 change-revision-938ed991c` ([private quotation omitted]). Host readings identical.
+
+**Cause, shown from the picker's own lines** (kept ledger copies): both launches were enqueued in the same second
+(16:57:13Z), same class; the picker breaks such a tie by id, and `l3c15920` sorts first. Its WAIT lines name
+`l3c15920` as head up to 16:59:09Z with `l3cl15849` second, and `l3cl15849` as head from 16:59:10Z. When the bash
+picker picks, it drops the caller's line, so the shadow has to REBUILD that caller's enqueue time: the picker's `now`
+(read at `rr/slotpick.sh` line 246) minus the head's wait (computed at its list update, line 237, a moment earlier).
+When those two clock reads straddle a second the rebuilt time is one second late, and the caller loses the tie. The
+same one-second jitter is visible in the picker's own lines (the logged waits put each launch at 16:57:13 or :14).
+Reproduced through the engine's decision function: `tests/shadow-tie.py` (the true second starts; one second late
+waits behind the other; deciding, the engine reads the caller's real line and starts it).
+
+**What it is not.** Not a rule difference when the engine decides: it then reads the caller's own line, with its real
+enqueue time, under the lock.
+
+**What it needs.** The picker should hand the shadow the caller's exact enqueue time (or its list-update time); one
+more value on the hand-over's export line, for lane 6's file after the cut, with the ledger hand-off. Until then
+`v3ctl.py shadowdiff` classes such a difference ENQ-TIE only on the picker's own WAIT lines (this caller named as head
+before the pick, the engine's head after it, same class, same enqueue second), and RULE otherwise. It is shown, and
+recorded as explained only with `--record-ties`, which waits for the observer's and the XO's word.
