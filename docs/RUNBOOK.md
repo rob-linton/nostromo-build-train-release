@@ -74,7 +74,8 @@ On one host the watchdog's CAPACITY alert means: start the second host (the XO's
 
 ```
 python3 train/tests/test_reaper.py        # 59 rule cases
-python3 train/tests/test_watchdog.py      # 40 cases
+python3 train/tests/test_watchdog.py      # 49 cases
+python3 train/tests/test_envdeny.py       # 14 cases (gate-weakening variables in a build host's environment)
 python3 train/tests/test_collectors.py    # 14 cases
 bash train/patches/headcheck/test-headcheck.sh
 bash train/services/test-services.sh      # lane 6's unit and one-copy tests (taken over with the units)

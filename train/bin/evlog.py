@@ -62,6 +62,14 @@ def collect_rows(c, ctx):
                           (host, 1, r.get("load1"), r.get("load5"), r.get("load15"), running, queued, r.get("disk_free_gb"), T.now()))
                 T.emit(c, "host.sample", host, load1=r.get("load1"), load5=r.get("load5"), running=running, queued=queued,
                        disk_free_gb=r.get("disk_free_gb"))
+                if "env_names" in r or "env_error" in r:   # rowscan's row-environment report, for the watchdog's ROW-ENV rule:
+                    # names only, plus the values of the launcher's own settings (rowscan sends no other value)
+                    T.kv_set(c, f"rowenv.{host}", json.dumps({
+                        "t": T.now(), "names": r.get("env_names"), "values": r.get("env_values") or {},
+                        "by_file": r.get("env_by_file") or {}, "path_nonstd": r.get("env_path_nonstd"),
+                        "rows_path_nonstd": r.get("env_rows_path_nonstd"),
+                        "rows_sampled": r.get("env_rows_sampled"), "rows_seen": r.get("env_rows_seen"),
+                        "partial": bool(r.get("env_partial")), "error": r.get("env_error")}, sort_keys=True))
                 continue
             if "tag" not in r:
                 continue

@@ -26,6 +26,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, "train", "bin"))
 sys.path.insert(0, os.path.join(REPO, "train", "lib"))
 import trainlib as T   # noqa: E402
+import envdeny as E    # noqa: E402
 import watchdog as W   # noqa: E402
 
 NOW = 1796520000
@@ -462,13 +463,14 @@ def fresh_state():
     return c
 
 
-def tick(c, now, without=(), agent=0, dry=False):
+def tick(c, now, without=(), agent=0, dry=False, arm_units=()):
     """One watchdog pass at `now` with the recorder and drift timer healthy."""
     T.kv_set(c, "evlog.heartbeat", now - 5)
     T.kv_set(c, "drift.last_commit_t", now - 5)
     c.execute("UPDATE hosts SET updated_at=?", (now,))
     c.commit()
     inj = {"procs": [dict(p, start=NOW - 7200) for p in procs(without)], "units": {}, "agent": agent,
+           "arm_units": None if arm_units is None else list(arm_units),
            "gh": {"t": now, "ok": True, "core": 4000, "core_limit": 5000, "graphql": 4000, "graphql_limit": 5000}}
     return quiet(W.run_pass, c, dry=dry, inject=inj, now=now)
 
@@ -583,7 +585,7 @@ def e2e_dry_writes_nothing():
     c.commit()
     c.close()
     ro = T.db(readonly=True)
-    _, open_now, raised, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0,
+    _, open_now, raised, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [],
                                                                               "gh": {"t": NOW, "ok": False, "err": "not read"}})
     eq([a.id for a, _ in raised], ["DRIFT"], "the dry pass still evaluates")
     assert not os.path.exists(W.STATUS_FILE) and not os.path.exists(W.ALERTS_FILE), "dry wrote a file"
@@ -601,7 +603,7 @@ def e2e_busy_store_defers_and_recovers():
     tick(c, NOW)
     other = sqlite3.connect(os.path.join(STATE, "state.db"), timeout=0.2)
     other.execute("BEGIN IMMEDIATE")   # another writer (evlog mid-round) holds the store
-    inj = {"procs": procs(("signer",)), "units": {}, "agent": 0, "gh": {"t": NOW, "ok": False}}
+    inj = {"procs": procs(("signer",)), "units": {}, "agent": 0, "arm_units": [], "gh": {"t": NOW, "ok": False}}
     quiet(W.run_pass, c, inject=inj, now=NOW + 60)
     quiet(W.run_pass, c, inject=inj, now=NOW + 120)
     assert "state store was busy" in open(W.STATUS_FILE).read(), "the page says the write was deferred"
@@ -651,6 +653,189 @@ def status_renders_on_empty_facts():
     text = W.render_status(f, {}, [])
     for want in ("- none", "no host has been recorded yet", "could not be read", "has never written", "- none yet"):
         assert want in text, f"missing {want!r}"
+
+
+# ------------------------------------------------------------ ARM-STALL (check arms waiting on each other)
+
+def arms(units=3, oldest=3000, last=2000):
+    """The `arms` fact: `units` active arm units, the oldest active for `oldest` s, the last arm start or end `last` s ago."""
+    return {"units": units, "oldest_unit_since": None if oldest is None else NOW - oldest, "newest_unit_since": NOW - 60,
+            "last_activity": None if last is None else NOW - last, "newest_log": "/x/arm_worker/run-15847-par.log"}
+
+
+@case
+def arm_stall_warns_after_15_min_then_pages_after_30():
+    eq(W.rule_arm_stall(healthy(arms=arms(last=900))), [], "15 min exactly is not yet a stall")
+    a = W.rule_arm_stall(healthy(arms=arms(last=901)))
+    eq([(x.id, x.severity) for x in a], [("ARM-STALL", "warn")])
+    for want in ("3 check-arm unit(s) are waiting", "the oldest since ", "(50 min)", "no arm has started or ended since ", "(15 min ago)",
+                 "systemctl --user list-units 'l6-arm*'", "/x/arm_worker/run-15847-par.log", "can be signed"):
+        assert want in a[0].message, f"missing {want!r} in {a[0].message}"
+    eq(W.rule_arm_stall(healthy(arms=arms(last=1800)))[0].severity, "warn")
+    b = W.rule_arm_stall(healthy(arms=arms(last=1801)))
+    eq([(x.id, x.severity) for x in b], [("ARM-STALL", "page")])
+    # the same id: one alert that escalates, not a second one
+    open_now, raised, _ = W.transition({}, a, NOW)
+    _, raised, _ = W.transition(open_now, b, NOW + 900)
+    eq([(x.id, x.severity, was) for x, was in raised], [("ARM-STALL", "page", "warn")])
+    # arm units that never wrote a line: judged by how long the oldest has been active
+    eq(W.rule_arm_stall(healthy(arms=arms(oldest=2000, last=None)))[0].severity, "page")
+    assert "ARM-STALL" in ids(W.evaluate(healthy(arms=arms(last=5000)))[0]), "the rule is in RULES"
+
+
+@case
+def arm_stall_silent_when_arms_are_active_recently():
+    eq(W.rule_arm_stall(healthy(arms=arms(oldest=90000, last=120))), [], "an arm started or ended 2 min ago")
+    eq(W.rule_arm_stall(healthy(arms=arms(oldest=600, last=5000))), [], "the oldest unit has been active only 10 min")
+    eq(W.rule_arm_stall(healthy(arms=arms(oldest=1200, last=5000)))[0].severity, "warn", "stalled for the shorter of the two times")
+
+
+@case
+def arm_stall_silent_with_no_arm_units():
+    eq(W.rule_arm_stall(healthy(arms=arms(units=0, oldest=None, last=90000))), [], "no unit, old files")
+    eq(W.rule_arm_stall(healthy(arms=arms(units=None, oldest=None, last=90000))), [], "systemd did not answer")
+    eq(W.rule_arm_stall(healthy(arms=arms(units=2, oldest=None, last=90000))), [], "start times not readable")
+    eq(W.rule_arm_stall(healthy()), [], "no arms fact at all")
+
+
+@case
+def e2e_arm_facts_come_from_the_units_and_the_arm_files():
+    c = fresh_state()
+    shutil.rmtree(W.ARM_WORKER, ignore_errors=True)
+    eq(W.ARM_WORKER, os.path.join(TMP, "arm_worker"), "the arm folder is beside rr, inside the temp folder")
+    write(os.path.join(W.ARM_WORKER, "run-14948-par.log"), "14948 ARM 14948 head=61b1a09b\n", age=2400)
+    write(os.path.join(W.ARM_WORKER, "l6-14948-res-worker_a-par.json"), "{}", age=2000)
+    write(os.path.join(W.ARM_WORKER, "run-15847-par.log"), "15847 ARM 15847 head=9e7d6e38\n", age=2100)
+    write(os.path.join(W.ARM_WORKER, "notes.txt"), "not an arm file", age=5)
+    units = [{"unit": "l6-arm-15134c.service", "since": NOW - 5000}, {"unit": "l6-armpar-i1-15225.service", "since": NOW - 90000},
+             {"unit": "l6-arm-15860.service", "since": None}]
+    f, open_now, raised, _ = tick(c, NOW, arm_units=units)
+    eq(f["arms"], {"units": 3, "last_activity": NOW - 2000, "newest_log": os.path.join(W.ARM_WORKER, "run-15847-par.log"),
+                   "oldest_unit_since": NOW - 90000, "newest_unit_since": NOW - 5000})
+    eq([(a.id, a.severity) for a, _ in raised], [("ARM-STALL", "page")])
+    text = open(W.STATUS_FILE).read()
+    assert "3 unit(s) waiting or running, the oldest since " in text and "; last arm start or end " in text and "(33 min ago)" in text, text
+    write(os.path.join(W.ARM_WORKER, "run-15860-par.log"), "15860 ARM 15860 head=3b6135b8\n", age=20, now=NOW + 60)   # an arm starts
+    _, open_now, _, cleared = tick(c, NOW + 60, arm_units=units)
+    eq(([x[0] for x in cleared], open_now), (["ARM-STALL"], {}))
+    f, open_now, _, _ = tick(c, NOW + 120, arm_units=[])
+    assert "no unit waiting or running; last arm start or end " in open(W.STATUS_FILE).read()
+    shutil.rmtree(W.ARM_WORKER)
+    f, _, _, _ = tick(c, NOW + 180, arm_units=None)
+    eq((f["arms"]["units"], f["arms"]["last_activity"]), (None, None), "no folder and no answer from systemd")
+    assert "units could not be read (systemd did not answer); no arm start or end found" in open(W.STATUS_FILE).read()
+    c.close()
+
+
+# ------------------------------------------------------------ ROW-ENV (a gate-weakening variable in a build host's own environment)
+
+POLICY = E.load_policy(os.path.join(TMP, "no-such-deny.json"))   # the built-in list
+LOGIN = ["DBUS_SESSION_BUS_ADDRESS", "HOME", "LANG", "LOGNAME", "PATH", "PWD", "SHELL", "SHLVL", "SSH_CLIENT", "USER", "_"]
+
+
+def envrep(profile=("HISTSIZE", "PATH"), rows=LOGIN, values=None, by_file=None, age=30, **kw):
+    """A host's row-environment report as evlog stores it in kv rowenv.<host>."""
+    r = {"t": NOW - age, "names": {"profile": list(profile), "rows": list(rows)}, "values": values or {},
+         "by_file": by_file if by_file is not None else {"~/.bashrc": list(profile)}, "path_nonstd": [], "rows_sampled": 4,
+         "rows_seen": 4, "partial": False, "error": None}
+    r.update(kw)
+    return r
+
+
+@case
+def row_env_pages_for_the_host_with_the_name_where_and_why():
+    f = healthy(rowenv={"worker_a": envrep(profile=["HISTSIZE", "MIGRATION_IMMUTABLE_BASE_REF", "PATH"]), "worker_b": envrep()},
+                rowenv_policy=POLICY)
+    a = W.rule_row_env(f)
+    eq([(x.id, x.severity) for x in a], [("ROW-ENV worker_a", "page")])
+    for want in ("A variable that weakens a gate is set in build host worker_a's own environment", "(MIGRATION_IMMUTABLE_BASE_REF)",
+                 "rows there are not trustworthy until it is removed", "MIGRATION_IMMUTABLE_BASE_REF is in the start-up file ~/.bashrc",
+                 "check-migrations-immutable.sh", "names only, never values", "built-in list"):
+        assert want in a[0].message, f"missing {want!r} in {a[0].message}"
+    assert "HISTSIZE" not in a[0].message and "PATH is in" not in a[0].message, a[0].message
+    eq(a[0].evidence["names"], ["MIGRATION_IMMUTABLE_BASE_REF"])
+    assert "ROW-ENV worker_a" in ids(W.evaluate(f)[0]), "the rule is in RULES"
+    # a launcher setting with the launcher's value is clean; with another value it pages
+    ok = envrep(rows=LOGIN + ["RUST_TEST_THREADS"], values={"RUST_TEST_THREADS": ["1"]})
+    eq(W.rule_row_env(healthy(rowenv={"worker_a": ok}, rowenv_policy=POLICY)), [])
+    bad = envrep(rows=LOGIN + ["RUST_TEST_THREADS"], values={"RUST_TEST_THREADS": ["1", "64"]})
+    b = W.rule_row_env(healthy(rowenv={"worker_b": bad}, rowenv_policy=POLICY))
+    eq(ids(b), ["ROW-ENV worker_b"])
+    assert "RUST_TEST_THREADS is in the row environment" in b[0].message and "64" not in b[0].message, b[0].message
+
+
+@case
+def row_env_lists_at_most_ten_names_in_one_alert():
+    many = [f"CARGO_X{i:02d}" for i in range(14)]
+    a = W.rule_row_env(healthy(rowenv={"worker_a": envrep(rows=LOGIN + many)}, rowenv_policy=POLICY))
+    eq(len(a), 1)
+    eq((a[0].evidence["names"], a[0].evidence["names_total"]), (many[:10], 14))
+    assert "CARGO_X09 and 4 more)" in a[0].message and "CARGO_X10" not in a[0].message, a[0].message
+
+
+@case
+def row_env_silent_without_a_fresh_report_and_the_page_says_so():
+    reps = {"worker_a": None, "worker_b": envrep(profile=["BASH_ENV"], age=W.ROWENV_STALE_S + 60)}
+    f = healthy(rowenv=reps, rowenv_policy=POLICY)
+    eq(W.rule_row_env(f), [], "no report yet, and a report too old to judge")
+    eq(W.rowenv_line(f, "worker_a"), "row environment: not checked yet")
+    assert W.rowenv_line(f, "worker_b").startswith("row environment: last checked ") and "no newer report" in W.rowenv_line(f, "worker_b")
+    f = healthy(rowenv={"worker_a": {"t": NOW - 30, "names": None, "error": "PermissionError: Permission denied"}}, rowenv_policy=POLICY)
+    eq(W.rule_row_env(f), [], "the host could not make the report")
+    assert "could not be checked at " in W.rowenv_line(f, "worker_a") and "PermissionError" in W.rowenv_line(f, "worker_a")
+    eq(W.rule_row_env(healthy()), [], "no rowenv fact at all")
+    eq(W.rowenv_line(healthy(), "worker_a"), "row environment: not checked yet")
+    # the reports come through evlog: while it is down the rule does not run and an open ROW-ENV alert is held, not cleared
+    stale = healthy(store_stale=True, rowenv={"worker_a": envrep(profile=["BASH_ENV"])}, rowenv_policy=POLICY)
+    alerts, blind = W.evaluate(stale)
+    assert "ROW-ENV " in blind and "ROW-ENV worker_a" not in ids(alerts), (blind, ids(alerts))
+
+
+@case
+def e2e_row_env_is_read_from_the_store_and_shown_per_host():
+    c = fresh_state()
+    T.kv_set(c, "rowenv.worker_a", json.dumps(envrep(profile=["BASH_ENV", "PATH"], by_file={"~/.profile": ["BASH_ENV", "PATH"]})))
+    T.kv_set(c, "rowenv.worker_b", "not json")
+    f, open_now, raised, _ = tick(c, NOW)
+    eq([(a.id, a.severity) for a, _ in raised], [("ROW-ENV worker_a", "page")])
+    eq((f["rowenv"]["worker_b"], f["rowenv_policy"]["source"]), (None, "built-in list"))
+    text = open(W.STATUS_FILE).read()
+    assert "  - row environment: NOT CLEAN (checked " in text and "BASH_ENV in the start-up file ~/.profile" in text, text
+    assert "  - row environment: not checked yet" in text, text
+    T.kv_set(c, "rowenv.worker_a", json.dumps(envrep(age=-60)))   # the next report (written at NOW + 60) is clean
+    T.kv_set(c, "rowenv.worker_b", json.dumps(envrep(age=-60)))
+    _, open_now, _, cleared = tick(c, NOW + 90)
+    eq(([x[0] for x in cleared], open_now), (["ROW-ENV worker_a"], {}))
+    text = open(W.STATUS_FILE).read()
+    eq(text.count("  - row environment: clean (checked "), 2, text)
+    assert "1 start-up file(s) and 4 running row(s) read, names only; deny list: built-in list" in text, text
+    # a PATH line in a start-up file that adds a folder: a page only when a running row's inherited PATH carries one too
+    T.kv_set(c, "rowenv.worker_a", json.dumps(envrep(age=-150, path_nonstd=["~/.bashrc"], rows_path_nonstd=False)))
+    T.kv_set(c, "rowenv.worker_b", json.dumps(envrep(age=-150, path_nonstd=["~/.bashrc"], rows_path_nonstd=True)))
+    _, open_now, _, _ = tick(c, NOW + 180)
+    eq(sorted(open_now), ["ROW-ENV worker_b"])
+    msg = open_now["ROW-ENV worker_b"]["message"]
+    assert "PATH is in the start-up file ~/.bashrc (a folder outside the standard set, and running rows carry one)" in msg, msg
+    assert "add the folder to ENV_STD_PATH in train/host/rowscan.py" in msg, msg
+    text = open(W.STATUS_FILE).read()
+    assert "; noted, not a violation: PATH in the start-up file ~/.bashrc, assigned with a folder outside the standard set, but the 4 running rows sampled carry only standard folders: that line does not reach rows" in text, text
+    c.close()
+
+
+@case
+def status_shows_the_arms_and_each_hosts_row_environment():
+    f = healthy(arms=arms(units=17, oldest=90000, last=240), rowenv_policy=POLICY,
+                rowenv={"worker_a": envrep(), "worker_b": envrep(rows=LOGIN + ["LD_PRELOAD"])})
+    text = W.render_status(f, {}, [])
+    loops = text.split("## Loops")[1].split("## Build hosts")[0]
+    assert "- check arms (the checks a change's head needs before it can be signed): 17 unit(s) waiting or running, the oldest since " in loops, loops
+    assert "(25 h 00 min); last arm start or end " in loops and "(4 min ago)" in loops, loops
+    hosts = text.split("## Build hosts")[1].split("## Merge queues")[0].splitlines()
+    i1 = next(i for i, l in enumerate(hosts) if l.startswith("- worker_a:"))
+    assert hosts[i1 + 1].startswith("  - row environment: clean (checked "), hosts[i1 + 1]
+    i2 = next(i for i, l in enumerate(hosts) if l.startswith("- worker_b:"))
+    assert hosts[i2 + 1].startswith("  - row environment: NOT CLEAN (checked ") and "LD_PRELOAD in the row environment" in hosts[i2 + 1], hosts[i2 + 1]
+    assert "- check arms (the checks a change's head needs before it can be signed): not read" in W.render_status(healthy(), {}, [])
 
 
 # ------------------------------------------------------------ units and installer

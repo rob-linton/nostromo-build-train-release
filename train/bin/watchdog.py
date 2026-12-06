@@ -29,6 +29,7 @@ import traceback
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 import trainlib as T   # noqa: E402
+import envdeny as E    # noqa: E402
 
 
 def _env(name, default):
@@ -66,6 +67,12 @@ FROZEN_ROW_FIRST_STEP_S = _env("FROZEN_ROW_FIRST_STEP_S", 10800)
 FROZEN_ROW_MAX = _env("FROZEN_ROW_MAX", 10)
 DISK_MIN_GB = _env("DISK_MIN_GB", 300)
 HOLD_LABEL_S = _env("HOLD_LABEL_S", 7200)
+# Check arms: an arm's own run takes minutes (3 to 5 on 6 Dec), so 15 min with units active and no arm starting or ending
+# means they wait (on each other, or on a lock). On 6 Dec they waited 50 min (00:32Z to 01:23Z) and nothing said so.
+ARM_STALL_WARN_S = _env("ARM_STALL_WARN_S", 900)
+ARM_STALL_PAGE_S = _env("ARM_STALL_PAGE_S", 1800)
+ROWENV_STALE_S = _env("ROWENV_STALE_S", 1800)            # a host's row-environment report older than this is not judged
+ROWENV_MAX_NAMES = _env("ROWENV_MAX_NAMES", 10)
 STOP_CODES = (2, 6, 7)
 
 LANE_SIX = os.environ.get("TRAIN_LANE_SIX", "/tmp/lane_six")
@@ -82,6 +89,11 @@ SILENT_LOGS = {   # loop -> (log, threshold): three periods of the loop, rounded
     "union-prune": (os.path.join(T.UNION, "prune-loop.log"), SILENT_PRUNE_S),
     "merge-main": (MERGE_LOG, SILENT_MERGE_S),
 }
+ARM_WORKER = os.environ.get("TRAIN_ARM_WORKER", os.path.join(os.path.dirname(T.RR.rstrip("/")), "arm_worker"))
+ARM_UNIT_GLOBS = ("l6-arm-*", "l6-armpar-*")
+ARM_LOG = re.compile(r"^run-.+-par\.log$")              # an arm appends `ARM <PR> ...` at its start and `ARM-DONE` at its end
+ARM_RES = re.compile(r"^l6-.+-res-.+-par\.json$")       # and writes its result file at the end
+ROWENV_POLICY = os.environ.get("TRAIN_ROWENV_POLICY", os.path.join(T.STAGE89, "after-cut", "gatemap3", "policy", "deny.json"))
 ALERTS_FILE = os.path.join(T.STATE, "ALERTS.jsonl")
 STATUS_FILE = os.path.join(T.STATE, "STATUS.md")
 
@@ -301,6 +313,52 @@ def unit_states():
     return res
 
 
+def arm_units():
+    """Active check-arm units (transient systemd user units), read-only: one list-units, one show.
+    -> [{"unit", "since"}] (since = epoch it became active; None when not readable), or None when systemd did not answer."""
+    rc, out, _ = T.run(["systemctl", "--user", "list-units", "--state=active", "--no-legend", "--plain"] + list(ARM_UNIT_GLOBS),
+                       timeout=30)
+    if rc != 0:
+        return None
+    names = [w[0] for w in (line.split() for line in out.splitlines()) if w and w[0].startswith(("l6-arm-", "l6-armpar-"))]
+    if not names:
+        return []
+    rc, out, _ = T.run(["systemctl", "--user", "show", "--no-pager", "--timestamp=unix", "-p",
+                        "Id,ActiveState,ActiveEnterTimestamp"] + names, timeout=30)
+    since = {}
+    for block in (out.split("\n\n") if rc == 0 else []):
+        d = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        m = re.match(r"@(\d+)", d.get("ActiveEnterTimestamp") or "")
+        if "Id" in d:
+            since[d["Id"]] = (d.get("ActiveState"), int(m.group(1)) if m else None)
+    # a unit that ended between the two reads is no longer waiting
+    return [{"unit": n, "since": since.get(n, (None, None))[1]} for n in names if since.get(n, ("active",))[0] == "active"]
+
+
+def arm_facts(units, arm_worker):
+    """The `arms` fact: how many arm units are active and since when (units None = systemd did not answer), and the newest
+    write among the arms' own files in `arm_worker`, which is the last time any arm started or ended."""
+    last = log_t = newest_log = None
+    try:
+        for e in os.scandir(arm_worker):
+            is_log = bool(ARM_LOG.match(e.name))
+            if not is_log and not ARM_RES.match(e.name):
+                continue
+            try:
+                m = int(e.stat().st_mtime)
+            except OSError:
+                continue
+            if last is None or m > last:
+                last = m
+            if is_log and (log_t is None or m > log_t):
+                log_t, newest_log = m, e.path
+    except OSError:
+        pass
+    since = sorted(u["since"] for u in units or [] if u.get("since"))
+    return {"units": None if units is None else len(units), "last_activity": last, "newest_log": newest_log,
+            "oldest_unit_since": since[0] if since else None, "newest_unit_since": since[-1] if since else None}
+
+
 def agent_rc():
     """ssh-add -l against the build agent: 0 = answers with a key, 1 = answers with no key, 2 = no agent. Output unused."""
     rc, _, _ = T.run(["ssh-add", "-l"], timeout=15, env=dict(os.environ, SSH_AUTH_SOCK=AGENT_SOCK))
@@ -416,11 +474,18 @@ def read_store(c, now):
             exact = str(r["pr"]) in added
             f["held_changes"].append({"pr": r["pr"], "author": r["author"], "base": r["base"], "labels": hl,
                                       "since": added[str(r["pr"])] if exact else r["first_seen"], "exact": exact})
+    f["rowenv"] = {}   # per host: rowscan's row-environment report as evlog stored it (names; no values but the launcher's)
+    for host in T.HOSTS:
+        try:
+            f["rowenv"][host] = json.loads(T.kv_get(c, f"rowenv.{host}") or "null")
+        except ValueError:
+            f["rowenv"][host] = None
     return f
 
 
 def gather(c, now=None, inject=None):
-    """Everything the rules and the status page read. `inject` replaces a live probe (tests): procs, units, agent, gh."""
+    """Everything the rules and the status page read. `inject` replaces a live probe (tests): procs, units, agent, gh,
+    arm_units."""
     inject = inject or {}
     now = T.now() if now is None else now
     f = {"now": now, "errors": []}
@@ -428,7 +493,7 @@ def gather(c, now=None, inject=None):
         f.update(read_store(c, now))
     except sqlite3.Error as e:
         f["errors"].append(f"state store unreadable: {e}")
-        f.update({"kv": {}, "hosts": [], "rows": [], "waits": [], "held_changes": []})
+        f.update({"kv": {}, "hosts": [], "rows": [], "waits": [], "held_changes": [], "rowenv": {}})
     hb = f["kv"].get("evlog.heartbeat")
     # host and row facts come from evlog: when it is not writing, rules over them would judge old data as if it were now
     f["store_stale"] = hb is None or now - hb > HEARTBEAT_STALE_S
@@ -449,6 +514,8 @@ def gather(c, now=None, inject=None):
     units = inject["units"] if "units" in inject else unit_states()
     agent = inject["agent"] if "agent" in inject else agent_rc()
     f["loops"] = match_loops(procs, units, agent, f["kv"], now)
+    f["arms"] = arm_facts(inject["arm_units"] if "arm_units" in inject else arm_units(), ARM_WORKER)
+    f["rowenv_policy"] = E.load_policy(ROWENV_POLICY)
     try:
         prev_gh = json.loads(T.kv_get(c, "watchdog.gh", "null"))
         prev_since = json.loads(T.kv_get(c, "watchdog.since", "{}"))
@@ -673,6 +740,71 @@ def rule_disk(f):
             for h in f["hosts"] if h.get("disk_free_gb") is not None and h["disk_free_gb"] < DISK_MIN_GB]
 
 
+def rule_arm_stall(f):
+    """Arm units are active, the oldest for a while, and no arm has started or ended for as long: they are waiting."""
+    a = f.get("arms") or {}
+    n, oldest, last = a.get("units"), a.get("oldest_unit_since"), a.get("last_activity")
+    if not n or oldest is None:
+        return []
+    waited = f["now"] - oldest
+    quiet = waited if last is None else f["now"] - last
+    stalled = min(waited, quiet)
+    if stalled <= ARM_STALL_WARN_S:
+        return []
+    said = "no arm has written a line yet" if last is None else f"no arm has started or ended since {clock(last)} ({dur(quiet)} ago)"
+    return [Alert("ARM-STALL", "page" if stalled > ARM_STALL_PAGE_S else "warn",
+                  f"{n} check-arm unit(s) are waiting (an arm runs the checks a change's head needs before it can be signed), "
+                  f"the oldest since {clock(oldest)} ({dur(waited)}), and {said}: the arms are held up, probably waiting on each "
+                  f"other, and no change that needs an arm can be signed meanwhile. Read: systemctl --user list-units 'l6-arm*' "
+                  f"and the newest arm log, {a.get('newest_log') or os.path.join(ARM_WORKER, 'run-*-par.log')}.",
+                  {"units": n, "oldest_unit_since": oldest, "newest_unit_since": a.get("newest_unit_since"),
+                   "last_activity": last, "stalled_s": stalled, "newest_log": a.get("newest_log")})]
+
+
+def rowenv_verdict(f, host):
+    """Pure: one host's row-environment report judged against the deny list (train/lib/envdeny.py).
+    -> {"state": "none" (no report yet) | "error" | "old" | "ok", "t", "viol", "info", "rep"}"""
+    r = (f.get("rowenv") or {}).get(host)
+    if not isinstance(r, dict) or not r.get("t"):
+        return {"state": "none", "t": None, "viol": [], "info": [], "rep": {}}
+    out = {"state": "ok", "t": r["t"], "viol": [], "info": [], "rep": r}
+    if r.get("error") or not isinstance(r.get("names"), dict):
+        out["state"] = "error"
+    elif f["now"] - r["t"] > ROWENV_STALE_S:
+        out["state"] = "old"
+    else:
+        out["viol"], out["info"] = E.judge(r["names"], r.get("values"), f.get("rowenv_policy") or E.load_policy(""), r)
+    return out
+
+
+def rule_row_env(f):
+    """A deny-listed variable in what a row inherits from the build host (a start-up file, the launching session): the
+    signer reads a row's own text and cannot see it. Names only; see train/host/rowscan.py for what the host report can
+    and cannot see. Silent until a host has reported."""
+    out = []
+    source = (f.get("rowenv_policy") or {}).get("source", "built-in list")
+    for host in sorted(f.get("rowenv") or {}):
+        v = rowenv_verdict(f, host)
+        if v["state"] != "ok" or not v["viol"]:
+            continue
+        names = list(collections.OrderedDict((x[0], 1) for x in v["viol"]))
+        shown = [x for x in v["viol"] if x[0] in names[:ROWENV_MAX_NAMES]]
+        more = f" and {len(names) - ROWENV_MAX_NAMES} more" if len(names) > ROWENV_MAX_NAMES else ""
+        out.append(Alert(f"ROW-ENV {host}", "page",
+                         f"A variable that weakens a gate is set in build host {host}'s own environment "
+                         f"({', '.join(names[:ROWENV_MAX_NAMES])}{more}); rows there are not trustworthy until it is removed. "
+                         + " ".join(f"{n} is in the {where}: {why}." for n, where, why in shown)
+                         + f" Checked {clock(v['t'])} against the signer's deny list ({source}); names only, never values. "
+                           f"Read on {host}: the file named, or /proc/<pid>/environ of a row's `bash <tag>.sh` process."
+                         + (" For PATH the folder itself is not sent: read the line on the host; if it is a toolchain the builds "
+                            "need, add the folder to ENV_STD_PATH in train/host/rowscan.py (a reviewed change), else remove the line."
+                            if "PATH" in names[:ROWENV_MAX_NAMES] else ""),
+                         {"host": host, "names": names[:ROWENV_MAX_NAMES], "violations": [list(x) for x in shown],
+                          "names_total": len(names), "checked_t": v["t"], "policy": source,
+                          "rows_sampled": v["rep"].get("rows_sampled")}))
+    return out
+
+
 # (rule, alert-id prefix, reads the state store's host/row tables)
 RULES = (
     (rule_loop_down, "LOOP-DOWN ", False),
@@ -689,6 +821,8 @@ RULES = (
     (rule_github_quota, "GITHUB-QUOTA", False),
     (rule_frozen_row, "FROZEN-ROW ", True),
     (rule_disk, "DISK ", True),
+    (rule_arm_stall, "ARM-STALL", False),
+    (rule_row_env, "ROW-ENV ", True),
 )
 
 
@@ -776,6 +910,44 @@ def recent_alert_lines(n=10):
 
 # ---------------------------------------------------------------- the status page
 
+def arms_line(f):
+    a, now = f.get("arms"), f["now"]
+    head = "- check arms (the checks a change's head needs before it can be signed): "
+    if not a:
+        return head + "not read"
+    if a.get("units") is None:
+        said = "units could not be read (systemd did not answer)"
+    elif not a["units"]:
+        said = "no unit waiting or running"
+    else:
+        said = f"{a['units']} unit(s) waiting or running" + (
+            f", the oldest since {clock(a['oldest_unit_since'])} ({dur(now - a['oldest_unit_since'])})" if a.get("oldest_unit_since") else "")
+    last = a.get("last_activity")
+    return head + said + ("; no arm start or end found" if last is None else
+                          f"; last arm start or end {clock(last)} ({dur(now - last)} ago)")
+
+
+def rowenv_line(f, host):
+    """One line: what rows on this host inherit from the host itself, judged against the signer's deny list."""
+    v = rowenv_verdict(f, host)
+    if v["state"] == "none":
+        return "row environment: not checked yet"
+    r, when = v["rep"], clock(v["t"])
+    if v["state"] == "error":
+        return f"row environment: could not be checked at {when} ({one_line(str(r.get('error') or 'no names in the report'), 80)})"
+    if v["state"] == "old":
+        return f"row environment: last checked {when} ({dur(f['now'] - v['t'])} ago), no newer report"
+    if v["viol"]:
+        names = list(collections.OrderedDict((x[0], x[1]) for x in v["viol"]).items())
+        return (f"row environment: NOT CLEAN (checked {when}): " + "; ".join(f"{n} in the {w}" for n, w in names[:ROWENV_MAX_NAMES])
+                + (f"; and {len(names) - ROWENV_MAX_NAMES} more" if len(names) > ROWENV_MAX_NAMES else ""))
+    noted = [x for x in v["info"] if "expected: set by the launcher" not in x[2]]   # found and judged not to be a violation
+    return (f"row environment: clean (checked {when}; {len(r.get('by_file') or {})} start-up file(s) and "
+            f"{r.get('rows_sampled') or 0} running row(s) read, names only; deny list: "
+            f"{(f.get('rowenv_policy') or {}).get('source', 'built-in list')})"
+            + "".join(f"; noted, not a violation: {n} in the {where}, {why}" for n, where, why in noted[:2]))
+
+
 def render_status(f, open_now, recent, note=None):
     """Plain-English page, newest facts first, about 80 lines at most."""
     now, L = f["now"], []
@@ -820,12 +992,14 @@ def render_status(f, open_now, recent, note=None):
     L.append("- drift recorder (copies live script edits into git every 10 min): "
              + ("has never run" if t is None else f"last ran {dur(now - t)} ago")
              + (f"; its last push to GitHub FAILED (rc {push})" if push else ""))
+    L.append(arms_line(f))
 
     L += ["", "## Build hosts" + (" (old figures: see the note at the top)" if f["store_stale"] else "")]
     for h in f["hosts"]:
         L.append(f"- {h['host']}: {'reachable' if h.get('reachable') == 1 else 'NOT REACHABLE'}; 5-minute load "
                  f"{h['load5'] if h.get('load5') is not None else '?'}; {h.get('running') or 0} rows running, {h.get('queued') or 0} waiting; "
                  f"{'%.0f' % h['disk_free_gb'] if h.get('disk_free_gb') is not None else '?'} GB disk free; read {dur(now - (h.get('updated_at') or 0))} ago")
+        L.append("  - " + rowenv_line(f, h["host"]))
     if not f["hosts"]:
         L.append("- no host has been recorded yet")
     q = collections.Counter(r["kind"] for r in f["rows"] if r["state"] == "queued")
