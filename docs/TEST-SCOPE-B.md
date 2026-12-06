@@ -245,28 +245,46 @@ logs on both hosts (`~/review_lane/detached/*-<head8>-*.log`) and of the signer'
 | change-revision-1ff794fdd revision-a8c7d836d | red 4 Dec 10:31Z, green 13:14Z | a second run at the same commit went green; the signer takes the newest |
 | change-revision-95cfcac16 revision-458de4b75 | red 4 Dec 08:07Z, green 10:14Z | the same |
 | change-revision-4efde8858 revision-ad53119a6 | green 4 Dec 07:24Z (one log) | its red was a later named-test re-run in another row, not the full suite |
-| change-revision-6262da8f4 revision-44d8584dc | red 3 Dec 00:09Z, no other | signed and merged 3 Dec 05:12Z with the only full-suite run at its commit red |
-| change-revision-7dc67a1c6 revision-8dced2f78 | red 2 Dec 22:13Z, no other | the same, merged 3 Dec 05:08Z |
-| change-revision-60482e091 revision-fc71e25c0 | red 2 Dec 23:35Z, no other | the same, merged 3 Dec 07:12Z |
-| change-revision-6e4c164c6 revision-688959a88 | red 2 Dec 23:49Z, no other | the same, merged 3 Dec 05:10Z |
-| change-revision-5725a2836 revision-0655adf58 | red 2 Dec 08:35Z, no other | the same, merged 2 Dec 14:18Z |
+| change-revision-6262da8f4 revision-44d8584dc | red 3 Dec 00:09Z, no other | by an XO hand ruling that removed the red row and the arm's NOT-RUN line for this head (merged 3 Dec 05:12Z) |
+| change-revision-7dc67a1c6 revision-8dced2f78 | red 2 Dec 22:13Z, no other | by an XO hand ruling (merged 3 Dec 05:08Z) |
+| change-revision-60482e091 revision-fc71e25c0 | red 2 Dec 23:35Z, no other | by an XO hand ruling (merged 3 Dec 07:12Z) |
+| change-revision-6e4c164c6 revision-688959a88 | red 2 Dec 23:49Z, no other | by an XO hand ruling (merged 3 Dec 05:10Z) |
+| change-revision-5725a2836 revision-0655adf58 | red 2 Dec 08:35Z, no other | by an XO hand ruling crediting a green run at another head (merged 2 Dec 14:18Z) |
 
-For all five the signer's own reason line at the first signing is on record, and it is the same shape. change-revision-6262da8f4, change-revision-7dc67a1c6
-and change-revision-60482e091: "OWN-T: backend/crates/sample_project-api tested: gatecfsc<PR>-<head>.log T:check-full-surface-classification
-pr_2026_08_27_..._tests=4". change-revision-6e4c164c6 and change-revision-5725a2836: "OWN-T: ... T:sample_project-api[embedded-frontend] ...
-pr_2026_07_30_spa_entry_redirect_tests" (6 and 12 tests). The crate counted as tested because a DIFFERENT green row had
-run a handful of tests of ONE of its test programs at that commit, and the red full-suite row was not a refusing reason
-at that date.
+**CORRECTED 13:59Z (lane 9 found it; then verified by this session in `/var/tmp/lane-nine/xo-go-oneoff.txt`).** The first
+version of this section said the five merged because the signer counted the crate as tested through a small green row
+and "the red full-suite row was not a refusing reason at that date". That was wrong. The red full-suite row WAS a
+refusing reason, and so was the arm's NOT-RUN line for the check. Each was removed for that head by a recorded hand
+ruling of the XO in the signer's one-off file:
 
-Today a red newest row refuses ("R: T:<gate> newest rc=..."), and the arm's NOT-RUN for the full test-suite check must
-be covered by a green row of that gate. But the "OWN-T" reading is still in force for the question "was this crate
-tested": today's verdicts show it met by `T:sample_project-api[embedded-frontend]`, a row that runs one test program.
+| Change | One-off lines at its head (file line numbers) | The ruling's stated reason |
+|---|---|---|
+| change-revision-5725a2836 revision-0655adf58 | 20 to 31: `R: T:check-tests-lane newest rc=1`, `A: arm bad scripts/check-tests-lane.sh`, and others | XO 2 Dec 09:2xZ: tests-lane credited from a green full-suite row at another head that contained this change (`l4tl15169b-revision-e1b7ea634-c`) |
+| change-revision-6e4c164c6 revision-688959a88 | 81 to 83, 93: the arm line, the red and the still-running full-suite rows | xo-go 3 Dec 10:36 and 12:1x AEDT (observer 10:33 and 12:17): a test-file-only head; its own changed test programs passed at this head; "other-program reds not this head's" |
+| change-revision-7dc67a1c6 revision-8dced2f78 | 84, 85: the arm line and `R: T:check-tests-lane newest rc=1` | xo-go 3 Dec 10:36 AEDT: test-file-only head, its changed program passed at this head |
+| change-revision-6262da8f4 revision-44d8584dc | 91, 92: the same two | xo-go 3 Dec 11:2x AEDT: the only failure was the timed load test, "not of this head" (it touches one other file); the program was re-run green |
+| change-revision-60482e091 revision-fc71e25c0 | 94, 95: the same two | xo-go 3 Dec 11:5x AEDT: five reds "not of this head", with a same-base control row green and a confirmed cause fixed elsewhere |
+
+So the route by which red full-suite runs merged was the hand ruling: a red judged not to be the change's own, or a
+test-file-only change, each with its reason written down. The "OWN-T" line explains only why no separate [private quotation omitted] reason appeared once the two tests-lane reasons were dropped. How the error was made: the trace read the
+signer's log at the signing, saw no tests-lane reason, and concluded there had been none, without looking for the file
+that removes reasons. Lane 9 graded change-revision-6262da8f4 again on its 26 real logs with the one-off file emptied: it refuses, on the
+red full-suite row, a clippy reason and the arm's NOT-RUN line.
+
+What stays true and matters for the design: the "OWN-T" reading is met by a one-program row (today's verdicts show
+`T:sample_project-api[embedded-frontend]` meeting it), so "a whole-crate run is missing" must be read from the arm's
+uncovered NOT-RUN line, as below.
 
 What this sets for the design:
 - Lane 9's `whole_crate_view` takes "a whole-crate run is still missing" from the arm's uncovered NOT-RUN line for
-  `scripts/check-tests-lane.sh`, never from "OWN-T", which a small row satisfies.
-- The rule "a green selected run is never evidence that a crate was tested" (section 6) must be tested against exactly
-  this shape: a head whose only crate evidence is a small green row and a selected green row must be refused.
+  `scripts/check-tests-lane.sh`, never from "OWN-T", which a small row satisfies. (Built by lane 9 in a private copy,
+  7 Dec: it names the gate, not crates, and does not count as other refusals the two reasons the whole-crate run itself
+  clears.)
+- The rule "a green selected run is never evidence that a crate was tested" (section 6) must be tested against the
+  shape: a head whose only crate evidence is a small green row and a selected green row must be refused.
+- A hand ruling in the one-off file can remove the whole-crate requirement for one head, as it can today. Phase 1 does
+  not change that route; the record-only days should count how often it is used, since a due launch that a hand ruling
+  then makes unnecessary is a wasted row.
 
 Recorded as an observation, not a requirement (the observer, 7 Dec 00:28 AEDT: a stricter rule for crediting a green
 re-run would be a new merge rule, and that is the operator's to make, on evidence): two of the eight are the re-run
