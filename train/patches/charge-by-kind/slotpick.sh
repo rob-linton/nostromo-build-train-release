@@ -214,7 +214,7 @@ if [ -r "$CBK" ]; then CBKON=1
   while read -r kc kre; do kre=${kre%%#*}; kre=${kre%"${kre##*[![:space:]]}"}
     case "$kc" in ''|\#*) continue;; revert-over) [[ "$kre" =~ ^[0-9]+(\.[0-9]+)?$ ]] && CBKREV=$kre; continue;; esac
     [[ "$kc" =~ ^[0-9]+(\.[0-9]+)?$ ]] && [ -n "$kre" ] || continue
-    [ -z "$CBKHIT" ] && [[ " ${SLOTPICK_TAGHINT:-} " =~ $kre ]] && { MYCHG=$kc; CBKHIT=1; }
+    [ -z "$CBKHIT" ] && [[ " ${SLOTPICK_TAGHINT:-} ${SLOTPICK_KIND:+kind:$SLOTPICK_KIND} " =~ $kre ]] && { MYCHG=$kc; CBKHIT=1; }   # a launcher's SLOTPICK_KIND (L6: tests-lane for gate()/rawgate() rows) is matched as "kind:<value>"
   done < "$CBK"
   if [ -n "$CBKREV" ]; then for h in worker_a worker_b; do
     if [ -n "${L5[$h]:-}" ] && awk -v a="${L5[$h]}" -v r="$CBKREV" 'BEGIN {exit !(a > r)}'; then

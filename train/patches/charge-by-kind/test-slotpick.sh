@@ -224,6 +224,8 @@ cbk; printf '9 %s\n9 %s\n9 %s\n9 %s\n' $((now - 200)) $((now - 190)) $((now - 18
 ok "CHARGE (other way): picks with NO charge line count at the flat 10: 60 + 40 = 100 -> held, text says charged by kind" '[ -z "$out" ] && [ $rc = 4 ] && grep -q "worker_b(load5 60.0 + 4 pick(s) charged 40.00 by kind = 100.00 over hold 90)" "$T/err"'
 cbk; rm -f "$T/ledger"; SLOTPICK_TAGHINT="queue-X-gaterow.sh abc cover15000gf384 scripts/check-tests-lane.sh" pl 9 4
 ok "CHARGE: first match wins: a tests-lane cover is charged 10, not the cover line's 4" 'grep -qE "^# [0-9]+ CHARGE $out 10$" "$T/ledger"'
+printf '%s\n' "10 check-tests-lane|kind:tests-lane" "4 l4g62x|cover" > "$T/PICK-CHARGE-BY-KIND"; rm -f "$T/ledger"; SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT="l4g62x15000 #85000" pl 9 4
+ok "CHARGE: a launcher's SLOTPICK_KIND=tests-lane is matched as kind:tests-lane (10), ahead of a later line its hint also matches" 'grep -qE "^# [0-9]+ CHARGE $out 10$" "$T/ledger"'
 cbk; rm -f "$T/ledger"; SLOTPICK_TAGHINT="l5xx15000 #85000" pl 9 4
 ok "CHARGE: a hint no line matches is charged the flat 10" 'grep -qE "^# [0-9]+ CHARGE $out 10$" "$T/ledger"'
 cbk; rm -f "$T/ledger"; SLOTPICK_TAGHINT="queue-X-gated-nx.sh a b gated" pl 9 4

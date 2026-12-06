@@ -1,5 +1,5 @@
 --- slotpick.sh.orig	2026-12-06 12:18:34.958241585 +1100
-+++ slotpick.sh	2026-12-06 12:20:15.159502975 +1100
++++ slotpick.sh	2026-12-06 12:49:16.040178163 +1100
 @@ -198,6 +198,29 @@
  PFLOOR=${SLOTPICK_GAP_FLOOR_LOAD:-48}; PGAPLO=${SLOTPICK_HOST_GAP_LOW_S:-20}
  [[ "$PFLOOR" =~ ^[0-9]+(\.[0-9]+)?$ ]] || PFLOOR=48; [[ "$PGAPLO" =~ ^[0-9]+$ ]] || PGAPLO=20
@@ -20,7 +20,7 @@
 +  while read -r kc kre; do kre=${kre%%#*}; kre=${kre%"${kre##*[![:space:]]}"}
 +    case "$kc" in ''|\#*) continue;; revert-over) [[ "$kre" =~ ^[0-9]+(\.[0-9]+)?$ ]] && CBKREV=$kre; continue;; esac
 +    [[ "$kc" =~ ^[0-9]+(\.[0-9]+)?$ ]] && [ -n "$kre" ] || continue
-+    [ -z "$CBKHIT" ] && [[ " ${SLOTPICK_TAGHINT:-} " =~ $kre ]] && { MYCHG=$kc; CBKHIT=1; }
++    [ -z "$CBKHIT" ] && [[ " ${SLOTPICK_TAGHINT:-} ${SLOTPICK_KIND:+kind:$SLOTPICK_KIND} " =~ $kre ]] && { MYCHG=$kc; CBKHIT=1; }   # a launcher's SLOTPICK_KIND (L6: tests-lane for gate()/rawgate() rows) is matched as "kind:<value>"
 +  done < "$CBK"
 +  if [ -n "$CBKREV" ]; then for h in worker_a worker_b; do
 +    if [ -n "${L5[$h]:-}" ] && awk -v a="${L5[$h]}" -v r="$CBKREV" 'BEGIN {exit !(a > r)}'; then

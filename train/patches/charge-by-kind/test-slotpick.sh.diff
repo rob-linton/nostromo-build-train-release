@@ -1,6 +1,6 @@
 --- test-slotpick.sh.orig	2026-12-06 12:18:34.959947739 +1100
-+++ test-slotpick.sh	2026-12-06 12:22:17.317261940 +1100
-@@ -210,4 +210,27 @@
++++ test-slotpick.sh	2026-12-06 12:49:16.042219598 +1100
+@@ -210,4 +210,29 @@
  out=$(env -u L6_SLOT SLOTPICK_DB=0 SLOTPICK_HOLD_WAIT_S=0 SLOTPICK_HEAVY_SLOTS=" " SLOTPICK_HEAVY_OK=" " bash "$T/queue-X-t.sh" "$S40" cover15564 2>"$T/err"); rc=$?
  ok "PRIO via slotdefault (other way): the same queue file for cover15564 is held (HELD-NOT-LAUNCHED, exit 4)" '[ $rc = 4 ] && grep -q "HELD-NOT-LAUNCHED" "$T/err"'
  rm -f "$T/PRIO-PRS.txt"; hl worker_a 1.0; hl worker_b 1.0
@@ -18,6 +18,8 @@
 +ok "CHARGE (other way): picks with NO charge line count at the flat 10: 60 + 40 = 100 -> held, text says charged by kind" '[ -z "$out" ] && [ $rc = 4 ] && grep -q "worker_b(load5 60.0 + 4 pick(s) charged 40.00 by kind = 100.00 over hold 90)" "$T/err"'
 +cbk; rm -f "$T/ledger"; SLOTPICK_TAGHINT="queue-X-gaterow.sh abc cover15000gf384 scripts/check-tests-lane.sh" pl 9 4
 +ok "CHARGE: first match wins: a tests-lane cover is charged 10, not the cover line's 4" 'grep -qE "^# [0-9]+ CHARGE $out 10$" "$T/ledger"'
++printf '%s\n' "10 check-tests-lane|kind:tests-lane" "4 l4g62x|cover" > "$T/PICK-CHARGE-BY-KIND"; rm -f "$T/ledger"; SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT="l4g62x15000 #85000" pl 9 4
++ok "CHARGE: a launcher's SLOTPICK_KIND=tests-lane is matched as kind:tests-lane (10), ahead of a later line its hint also matches" 'grep -qE "^# [0-9]+ CHARGE $out 10$" "$T/ledger"'
 +cbk; rm -f "$T/ledger"; SLOTPICK_TAGHINT="l5xx15000 #85000" pl 9 4
 +ok "CHARGE: a hint no line matches is charged the flat 10" 'grep -qE "^# [0-9]+ CHARGE $out 10$" "$T/ledger"'
 +cbk; rm -f "$T/ledger"; SLOTPICK_TAGHINT="queue-X-gated-nx.sh a b gated" pl 9 4

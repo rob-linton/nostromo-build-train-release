@@ -5,7 +5,7 @@
 # in the first 10 minutes after a launch, worker_a / worker_b. Differences under about 15 are inside that record's noise,
 # so each charge below is the larger of the two hosts' medians, rounded up, never under 4.
 revert-over 96
-10 check-tests-lane|[[:space:]]l[0-9]tl[0-9]   # +0.4 / -0.5 at first, peaks an hour later: rr/TL-CAP bounds how many run
+10 check-tests-lane|kind:tests-lane|[[:space:]]l[0-9]tl[0-9]   # +0.4 / -0.5 at first, peaks an hour later: rr/TL-CAP bounds how many run
 15 clippy|fmt                                  # +14.9 / +7.3
 4 l9union|union-check                          # +3.5 / -0.6
 4 cover|coversplit|gaterow                     # +1.2 / +3.9 (script gates)
