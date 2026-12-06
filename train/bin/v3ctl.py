@@ -5,6 +5,8 @@
   v3ctl.py gate [hours]          the one-host drain gate (plan WP6): would one build host have carried the last N hours?
   v3ctl.py admission [hours]     picks against HOLD answers and launchers waiting before dispatch
   v3ctl.py slots a,b [hours]     rows on the named slots against the other slots of the same host, by kind (a slot trial)
+  v3ctl.py shadow [hours]        the scheduler's shadow run: calls compared, differences, and whether the switch-on condition is met
+  v3ctl.py shadowcost [minutes]  what the shadow costs the fleet box: runs a minute, decide time, share of one core
 """
 import json
 import os
@@ -307,6 +309,41 @@ def step(c, label, shas):
     return 0
 
 
+def shadow_cost(minutes=10.0):
+    """What the shadow costs the fleet box: decide-only engine runs a minute, their decide time, and the share of one
+    core they use (decide time plus a measured interpreter start for each run). Read-only."""
+    import subprocess
+    path = os.environ.get("SCHED_V3_SHADOW_LOG", os.path.join(T.STATE, "sched-shadow.jsonl"))
+    since = T.now() - minutes * 60
+    ms = []
+    try:
+        for line in open(path, errors="replace"):
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if (r.get("t") or 0) >= since:
+                ms.append(((r.get("v3") or {}).get("ms")) or 0)
+    except OSError:
+        print(f"no shadow log at {path}")
+        return 0
+    t0 = time.monotonic()
+    for _ in range(10):
+        subprocess.run([sys.executable, "-I", "-S", "-c", "pass"], check=False)
+    start_ms = (time.monotonic() - t0) * 100          # mean of 10 starts, in ms
+    n = len(ms)
+    if not n:
+        print(f"no shadow lines in the last {minutes:g} min")
+        return 0
+    ms.sort()
+    total = sum(ms) + n * start_ms
+    print(f"last {minutes:g} min: {n} decide-only runs ({n / minutes:.1f} a minute); decide time median {ms[n // 2]} ms, "
+          f"95th percentile {ms[min(n - 1, int(n * 0.95))]} ms, max {ms[-1]} ms; interpreter start measured now {start_ms:.0f} ms a run")
+    print(f"SHADOW-COST {100 * total / (minutes * 60000):.2f}% of one core (decide time + interpreter start, over the window); "
+          f"load average now {os.getloadavg()[0]:.1f}")
+    return 0
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "step":
@@ -319,6 +356,8 @@ def main():
         return reaper_list(c, hours)
     if cmd == "gate":
         return gate(c, hours)
+    if cmd == "shadowcost":
+        return shadow_cost(float(sys.argv[2]) if len(sys.argv) > 2 else 10)
     if cmd == "shadow":
         return shadow(c, hours)
     if cmd == "batches":

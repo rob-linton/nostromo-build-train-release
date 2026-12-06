@@ -58,7 +58,8 @@ Design and switch-on conditions: `docs/SCHEDULER.md`. The first lines of `STATUS
   engine is deciding).
 - `rr/SCHED-V3-SHADOW` present: the bash picker decides; one call in five is also decided by the engine without writing
   anything, and the pair is logged. `python3 train/bin/v3ctl.py shadow 3` prints the comparison and whether the
-  switch-on condition is met. Remove the file to stop the shadow.
+  switch-on condition is met. Remove the file to stop the shadow. The file's first line is the sample share N
+  (one call in N; 1 = every call); `python3 train/bin/v3ctl.py shadowcost 10` prints what the shadow costs the fleet box.
 - `rr/SCHED-V3-ON` present (it holds the engine's sha256; created only by `bash train/sched/install-engine.sh --switch-on '<reason>'`): the engine decides. **To go back to the bash picker: `rm rr/SCHED-V3-ON`.** Nothing is
   restarted; the next call is answered by bash.
 - The engine switches itself off (`SCHED-V3-ON.tripped-<UTC>`, reason in `rr/sched-v3-fallback.log`) on any fault, on a
