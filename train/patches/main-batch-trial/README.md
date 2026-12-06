@@ -411,17 +411,55 @@ plan a member other than through F5, the integration post-merge tip check, `auto
 (integration's merge step and loop: arm B stops at the credit the chain writes), and the integration `batch-inflight-*`
 stall clock.
 
+## Results on lane 9's swap of 08:16Z (`scripts-live-0816/`: union-chain `a2fccc8f`, union-check `0721a458`; run 2026-12-06T09:37:04Z, `last-run-0816.out`)
+
+`RESULT pass=72 fail=6 (of which tied to a finding: 6)`, of 78 checks (the earlier 71 plus arms B5 and B6, added for this run).
+The same 78 on the older sets: `scripts-live/` (`03429012`) `pass=61 fail=12` (11 tied to a finding); `scripts-live-0515/`
+(`250935ae`) `pass=59 fail=14` (13 tied). On those two older sets "B6 setup" fails without a finding tag: its last clause asks
+for the batch row's plan to hold chat and frontend, which is FINDING-1 itself there.
+
+| Finding | On `a2fccc8f` | Arms |
+|---|---|---|
+| FINDING-1 (a batch plans its tail only) | does not reproduce | P1, P2, P3, B3, B4 pass |
+| FINDING-7 (integration bisect credits an unplanned member) | does not reproduce (a red batch now splits to singles) | B1, B2, B2n pass |
+| FINDING-8 (integration credits without a cover record) | does not reproduce | B6 and its control pass (new arm) |
+| FINDING-2 (cover record keyed by the tail tree) | **reproduces on main (F7) and on integration (B5, new arm)** | F7, B5 fail |
+| FINDING-3 (fallback only on `UNION-ERROR`) | reproduces | F6 fails |
+| FINDING-4 (stall guard holds a tested tip) | reproduces | I8 fails |
+| FINDING-5 (route B stuck on a batch credit) | reproduces | H5 fails |
+| FINDING-6 (`PLAN-PAIRS-MISSING` is a log line) | reproduces | P4 fails |
+
+"Does not reproduce" means by these arms, on a copy, with stub rows; no real batch row has run on this script. Batch size is
+0 on both branches, so none of the five open paths can run today.
+
+**Arm B5 (FINDING-2 on integration), what it does.** Every step but the marked ones is the chain's own. (1) Four members,
+`UNION_BATCH_N=4`: one batch row on the tail tree; one cover record listing all four member trees. (2) The test marks that
+row red: the chain launches singles for #1, #2, #3. (3) The test marks them passed: the chain leaves #5 out (`CHAIN-SKIP`).
+(4) The test removes the red row's status file (a person re-running a flake): the chain launches #5 alone on the SAME tail
+tree ("batch of 1: members 4..4"); the real planner's answer for that row is `UNION-NOTHING` (a docs change), and a second
+cover record is written for the same tree listing only the tail. (5) The test marks that row passed and removes #3's status
+file (its row was cleared, as in F7): the chain credits #3 `PASS-BATCH ... (prefix 1 of 2)` from the lone row, on the
+strength of the first record, which is still within its 24 h life. A frontend change is credited by a row that planned
+nothing. The safe behaviour the arm asks for: `NO-CREDIT` and #3's own union. Does not prove: that step (5)'s precondition
+(a member's status file gone while the tail's is PASS) arises on the real chain; F7 has the same precondition.
+
+**Arm B6 (FINDING-8), what it does.** #1 already holds its own PASS, so the batch is members 2..4 and its plan holds chat and
+frontend but not the backend workspace. The test then removes #1's status file and marks the batch row passed. On
+`a2fccc8f`: `NO-CREDIT #1 ... did not plan this member`, #1 gets its own union, and when that passes #2 and #3 are credited
+from the batch that planned them (the control). On `03429012` and `250935ae`: #1, #2 and #3 are all credited from the batch
+row (reproduces).
+
 ## FINDING-8 (LOW; reported by the script's owner, lane 9, from the review of its own base fix, 6 Dec)
 
 Integration batch credits have no cover record. Main checks `union/batch-covers.txt` (`union-chain.sh:249` at the time of the
 report), but integration credits g+1..pk-1 from whatever PASS is at pk. If a status file in front of the window changes
 between launch and credit, a member can be credited from a union that never planned it. It matters only while batching is
 on. Status per the owner: its staged base fix records covers for integration batch launches and applies the main cover
-check on both branches; this closes when that swap is live. No arm here covers it yet.
+check on both branches; this closes when that swap is live. **Arm B6 covers it; on the 08:16Z swap it does not reproduce.**
 
 ## FINDING-2, wider reach (observer, 6 Dec 06:17Z, from its read of lane 9's one-swap base fix)
 
 Once the base fix records covers for integration batch launches too, FINDING-2 applies on the chat branch as well as main:
 covers are keyed by the tail TREE, so a batch that launched and then died can lend its cover to a later single on the same
 tree. It cannot fire while the batch size is 0. Listed by the XO as required on both branches before batching returns.
-Arm F7 covers main only; an integration variant is still to be added.
+Arm F7 covers main; **arm B5 is the integration variant, and it reproduces on the 08:16Z swap** (results section above).

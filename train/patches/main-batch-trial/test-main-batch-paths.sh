@@ -429,6 +429,39 @@ BNV=4 bworld 0; ub=$(uncovered)
 bad 'B4: integration with batching on (UNION_BATCH_N=4), all four green: the batch row plan covers every member it credits' '[ -z "$ub" ] && allpass' FINDING-1
 binfo "B4" "$ub"
 
+# ---- B5: FINDING-2 on the INTEGRATION branch (a cover record is keyed by the tail TREE, so a later row on that tree inherits it) ----
+# Applies only to a script set that records a cover for an integration batch launch (lane 9's swap of 6 Dec 08:16Z onward).
+# Every step but two is the chain's own: the test writes row verdicts, clears the red row (a person re-running a flake) and
+# removes member 3's status file (its row was cleared), as arm F7 does on main.
+fresh; tqi "1 $H1" "2 $H2" "3 $H3" "5 $H5"; BNV=4 runi > /dev/null
+if [ -s "$U/batch-covers.txt" ]; then
+  ok 'B5 setup: integration, batching on: the batch of four writes ONE cover record on the tail tree that lists all four member trees' \
+    '[ "$(wc -l < "$U/batch-covers.txt")" = 1 ] && [ "$(awk -v t=$T5 "\$1 == t {print NF - 2}" "$U/batch-covers.txt")" = 4 ]'
+  tag=$(awk '{print $2}' "$U/$T5"); setst $T5 "FAIL $tag red: T:x (control GREEN on integration)"; clr; BNV=4 runi > /dev/null; l1=$(awk '{print $1}' "$T/launches" | paste -sd' ')
+  setst $T1 "PASS l9unionc1-x"; setst $T2 "PASS l9unionc2-x"; setst $T3 "PASS l9unionc3-x"; clr; o=$(BNV=4 runi)
+  ok 'B5 setup: the batch goes red: #1, #2, #3 each get their own single; they pass; the red #5 is left out (CHAIN-SKIP); nothing is credited' \
+    '[ "$l1" = "c1 c2 c3" ] && has "CHAIN-SKIP #5 chained tree" "$o" && [ "$(ncred)" = 0 ] && [ "$(nl)" = 0 ]'
+  rm -f "$U/$T5"; clr; o=$(BNV=4 runi); p5=$(grep '^c5 ' "$T/plans" | tail -n 1)
+  ok 'B5 setup: the red row is cleared (a flake is re-run): the chain launches #5 ALONE on the same tail tree; that row plans only the docs change (no chat, no frontend)' \
+    '[ "$(cat "$T/launches")" = "c5 $T5 integration pairs=0" ] && has "members 4..4" "$o" && ! has "chat=1:" "$p5" && ! has "fe=1:" "$p5"'
+  tag=$(awk '{print $2}' "$U/$T5"); setst $T5 "PASS $tag"; rm -f "$U/$T3"; o=$(BNV=4 runi); ub=$(uncovered)
+  bad 'B5: that lone row passing does not credit #3 (frontend), whose own row was cleared: NO-CREDIT and its own union (the red batch cover record must not carry over to a later row on the same tree)' \
+    '! grep -q "^PASS-BATCH" "$U/$T3" 2>/dev/null && [ -z "$ub" ]' FINDING-2
+  echo "     B5: #3 status: $(cut -c1-100 "$U/$T3" 2>/dev/null || echo none); the row that passed planned: ${p5:-<none>}; cover records on the tail tree: $(grep -c "^$T5 " "$U/batch-covers.txt")"
+else echo "NOTE B5 not run: this script set writes no cover record for an integration batch launch (FINDING-8 applies to it instead: see B6)"; fi
+# ---- B6: FINDING-8 (integration credits had no cover record: a member in FRONT of the window could be credited by a batch that never planned it) ----
+fresh; tqi "1 $H1" "2 $H2" "3 $H3" "5 $H5"; setst $T1 "PASS l9unionc1-x"; o=$(BNV=4 runi); p5=$(grep '^c5 ' "$T/plans" | tail -n 1)
+ok 'B6 setup: #1 has its own PASS: the batch is members 2..4, ONE row on the tail tree whose plan holds chat and frontend and not the backend workspace' \
+  '[ "$(cat "$T/launches")" = "c5 $T5 integration pairs=0" ] && has "members 2..4" "$o" && has "chat=1:" "$p5" && has "fe=1:" "$p5" && ! has "crates=[__ALL__]" "$p5"'
+tag=$(awk '{print $2}' "$U/$T5"); rm -f "$U/$T1"; setst $T5 "PASS $tag"; : > "$T/launches"; o=$(BNV=4 runi); ub=$(uncovered)
+bad 'B6: the status file in FRONT of the window is gone when the batch passes: #1 (backend) is not credited by the batch that never planned it' \
+  '! grep -q "^PASS-BATCH" "$U/$T1" 2>/dev/null && [ -z "$ub" ]' FINDING-8
+echo "     B6: #1 status: $(cut -c1-100 "$U/$T1" 2>/dev/null || echo none); launches in that run: $(awk '{print $1}' "$T/launches" | paste -sd' '); not covered by the crediting row plan: ${ub:-none}"
+b6l=$(awk '{print $1}' "$T/launches" | paste -sd' '); if grep -q '^PENDING' "$U/$T1" 2>/dev/null; then tag=$(awk '{print $2}' "$U/$T1"); setst $T1 "PASS $tag"; BNV=4 runi > /dev/null; ub=$(uncovered)
+  ok 'B6 control: #1 got its own union; when it passes, #2 and #3 ARE credited from the batch that planned them (the cover check refuses only the member the batch did not plan)' \
+    '[ "$b6l" = c1 ] && grep -q "^PASS-BATCH" "$U/$T2" && grep -q "^PASS-BATCH" "$U/$T3" && [ -z "$ub" ]'
+else echo "NOTE B6 control not run: #1 was given no union of its own in that run"; fi
+
 echo "== GUARD"
 ok 'GUARD: no gh, ssh, scp, systemctl, systemd-run, aws, sudo, cargo, curl, flutter, rsync, network git or unstubbed train helper was called by any run' '[ ! -s "$T/guard.log" ]'
 [ -s "$T/guard.log" ] && sort "$T/guard.log" | uniq -c

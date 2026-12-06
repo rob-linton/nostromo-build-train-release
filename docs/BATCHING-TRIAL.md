@@ -63,10 +63,23 @@ observer's own statement).
 - Lane 9, which owns the script, has the fix for finding 1 (hand the check the tree before the *first* member) and
   findings 2 to 5.
 
+## Where the fixes stand (20:16 AEDT, after lane 9's first fix went live at 19:16)
+
+Batching is still off on both branches. Lane 9's fix is in the live script, and this session ran the trial's tests against
+a copy of it (78 checks now: two were added for findings 2 and 8):
+
+- **Fixed, by these tests: findings 1, 7 and 8.** A batch is now handed the tree before its *first* member; a red batch on
+  the chat branch splits to single checks; chat-branch credits need a record of what the batch covered.
+- **Still open: findings 2, 3, 4, 5 and 6** (six tests fail, each tied to one of them). Finding 2 now shows on the chat
+  branch as well as main, by the route the observer predicted: a red batch is split, the last change is later re-run
+  alone on the same tree and passes, and an earlier change whose own check was cleared is credited from that lone run,
+  which in the test planned nothing at all.
+- None of the open paths can run while batching is off. No real batch has run on the fixed script.
+
 ## What must pass before batching is offered to you again
 
-- Findings 1 to 5 and 7 fixed, finding 2 on **both** branches (main and chat), and the trial's tests (64 checks, 8 failing today, each tied to a finding, plus a new test for finding 7) passing on the live
-  scripts: 63 of 64, the one left being tied to the minor finding 6 (ruled minor by the XO), or all 64 if it is fixed
+- Findings 1 to 5 and 7 fixed, finding 2 on **both** branches (main and chat), and the trial's tests (78 checks; 6 fail on the live scripts today, each tied to a finding) passing on the live
+  scripts: 77 of 78, the one left being tied to the minor finding 6 (ruled minor by the XO), or all 78 if it is fixed
   with the others.
 - A real red seeded in a member that is *not* the last one, on the real chain: the batch must go red, split, and refuse
   the right change.
