@@ -1,15 +1,45 @@
 #!/bin/bash
-# arm-first-seq-noc.sh (ARM ONLY, no covers: L9 launches the cover sets, 5 Dec) <PR:head40> ...: one at a time, each on the first host (worker_a, then worker_b) with load5 < 90; skip a moved head or the exact `hold` label.
+# arm-first-seq-noc.sh (ARM ONLY, no covers: L9 launches the cover sets, 5 Dec) <PR:head40> ...: one at a time per call; skip a moved head or the exact `hold` label.
+# L6 6 Dec (XO GO 04:0xZ, per-host arm lock): an arm takes ONE host's lock (ARM_LOCKDIR/arm-<host>.lock, non-blocking) on the first
+# host, worker_a then worker_b, that is not in rr/SLOTPICK-AVOID and has load5 < 90, so arms on different hosts run at the same time
+# and two on one host never do. A busy or loaded host falls over to the other; when no host can be taken the arm waits (re-tries every
+# ARM_SLEEP_S, a WAIT line every 10 min) and is never dropped. The lock fd is not passed to the arm (7>&-). What two hosts' arms still
+# share is push-refs.sh's dev-box fetch lock (push-refs.sh:22-26), which serializes the fetch only. Units no longer need the outer
+# `flock -o /tmp/lane_six/armfix/arm.lock`; units that still have it keep working (they take both locks). Once it holds a host lock
+# the arm re-reads its head and runs nothing if the head moved while it waited. Order among ready arms is not set (XO).
 set -u; cd /home/reviewer/src/sample_project6
-for a in "$@"; do p=${a%%:*}; H=${a#*:}; end=$(( $(date +%s) + 7000 ))
-  info=$(gh pr view $p --json headRefOid,labels -q '.headRefOid+" ,"+([.labels[].name]|join(","))+","' 2>/dev/null)
+LD=${ARM_LOCKDIR:-/tmp/lane_six/armfix}; AV=${ARM_AVOID:-/var/tmp/example-lane/rr/SLOTPICK-AVOID}; mkdir -p "$LD"   # -54 LOW 1
+hostload() { if [ -n "${ARM_LOAD_CMD:-}" ]; then $ARM_LOAD_CMD "$1"; else timeout 40 bash /var/tmp/lane-fleet/bh.sh $1 run 'cut -d" " -f2 /proc/loadavg' 2>/dev/null | tail -n 1; fi; }
+prinfo() { if [ -n "${ARM_GH_CMD:-}" ]; then $ARM_GH_CMD "$1"; else gh pr view $1 --json headRefOid,labels -q '.headRefOid+" ,"+([.labels[].name]|join(","))+","' 2>/dev/null; fi; }
+runarm() { if [ -n "${ARM_RUN_CMD:-}" ]; then $ARM_RUN_CMD "$@"; else ( cd /var/tmp/example-lane/rr; echo "ARM$2-START $(date -u +%TZ)"; bash arm-par.sh "$1" "$2" "$3" 2>&1 | tail -n 4 | cut -c1-220; echo "ARM$2-END $(date -u +%TZ) NO-COVERS-BY-DESIGN" ); fi; }
+for a in "$@"; do p=${a%%:*}; H=${a#*:}
+  info=$(prinfo $p)
   case "$info" in "$H "*) ;; *) echo "FS-SKIP #$p head moved ($info)"; continue;; esac
   case "$info" in *",hold,"*) echo "FS-SKIP #$p hold"; continue;; esac
-  while [ $(date +%s) -lt $end ]; do hit=; for h in worker_a worker_b; do grep -qx "$h" /var/tmp/example-lane/rr/SLOTPICK-AVOID 2>/dev/null && continue; l=$(timeout 40 bash /var/tmp/lane-fleet/bh.sh $h run 'cut -d" " -f2 /proc/loadavg' 2>/dev/null | tail -n1)
-      if awk -v l="$l" 'BEGIN{exit !(l+0>0 && l+0<90)}'; then hit=$h; break; fi; done
-    [ -n "$hit" ] && break; sleep 30; done
-  [ -n "$hit" ] || { echo "FS-GIVEUP #$p"; continue; }
-  echo "FS-ARM #$p ${H:0:8} on $hit load5=$l $(date -u +%TZ)"
-  ( cd /var/tmp/example-lane/rr; echo "ARM$p-START $(date -u +%TZ)"; bash arm-par.sh $hit $p $H 2>&1 | tail -n 4 | cut -c1-220; echo "ARM$p-END $(date -u +%TZ) NO-COVERS-BY-DESIGN" ) > /tmp/lane_six/arm$p.out 2>&1
-  echo "FS-DONE #$p $(grep -m1 SUMMARY /tmp/lane_six/arm$p.out | cut -c1-90) $(date -u +%TZ)"
+  # -54 review HIGH: two arms for the SAME change share arm_worker/run-<PR>-par.log and /tmp/lane_six/arm<PR>.out; a per-change lock (fd 6,
+  # blocking) is held from here to the end, so a second arm for one change waits for the first and then its head re-check decides.
+  exec 6>"$LD/arm-pr-$p.lock"; flock 6
+  hit=; w=0; t0=$(date +%s)
+  while :; do
+    for h in worker_a worker_b; do grep -qx "$h" "$AV" 2>/dev/null && continue
+      l=$(hostload $h); awk -v l="$l" 'BEGIN{exit !(l+0>0 && l+0<90)}' || continue
+      exec 7>"$LD/arm-$h.lock"; if flock -n 7; then hit=$h; break; fi; exec 7>&-
+    done
+    [ -n "$hit" ] && break
+    w=$((w + ${ARM_SLEEP_S:-30})); [ $((w % 600)) -lt "${ARM_SLEEP_S:-30}" ] && echo "FS-WAIT #$p no host free or under 90 for $(( $(date +%s) - t0 )) s $(date -u +%TZ)"
+    sleep "${ARM_SLEEP_S:-30}"
+  done
+  # XO/observer 15:00 AEDT (a): the head is read again once the lock is held, as okhead does for rows; a moved head (or a new
+  # `hold` label) releases the lock and runs nothing.
+  # -54 review MED: an answer that is not "<40 hex> ,..." (gh error, rate limit) is re-read 3 times 20 s apart; still unreadable = run
+  # (the head was right before the wait) with FS-UNREAD. Only a READ different head or a read hold label skips.
+  for r in 1 2 3 4; do info=$(prinfo $p); [[ "$info" =~ ^[0-9a-f]{40}\ , ]] && break; [ $r -lt 4 ] && sleep "${ARM_REREAD_S:-20}"; done
+  if [[ "$info" =~ ^[0-9a-f]{40}\ , ]]; then
+    case "$info" in "$H "*) ;; *) exec 7>&- 6>&-; echo "FS-SKIP #$p head moved while waiting ($info); lock arm-$hit released, nothing run"; continue;; esac
+    case "$info" in *",hold,"*) exec 7>&- 6>&-; echo "FS-SKIP #$p hold (after the wait); lock arm-$hit released"; continue;; esac
+  else echo "FS-UNREAD #$p head not readable after the wait (4 tries: ${info:0:60}); running at ${H:0:8}, as read before the wait"; fi
+  echo "FS-ARM #$p ${H:0:8} on $hit load5=$l lock=arm-$hit $(date -u +%TZ)"
+  runarm $hit $p $H > ${ARM_OUTDIR:-/tmp/lane_six}/arm$p.out 2>&1 7>&- 6>&-
+  echo "FS-DONE #$p $(grep -m1 SUMMARY ${ARM_OUTDIR:-/tmp/lane_six}/arm$p.out | cut -c1-90) $(date -u +%TZ)"
+  exec 7>&- 6>&-
 done; echo FS-END
