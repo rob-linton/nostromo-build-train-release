@@ -14,3 +14,14 @@ pick() { local s i; for i in $(seq 1 480); do
 chat() { local p=$1 H=$2 TP=$3 s o; okhead $p $H $TP || return; s=$(pick $TP $p 0); [ -n "$s" ] || { echo "SKIP #$p $TP: no pick"; return; }
   o=$(L6_SLOT=$s L6_CHATTAG=$TP L6_ENV_U=1 timeout 600 bash queue-X-chatfull.sh $H 2>&1)
   echo "#$p $TP-${H:0:8}-$s :: $(res "$o")$(echo "$o" | grep -ac DETACHED-LAUNCH | sed 's/^0$/ NO-LAUNCH-LINE/;s/^[1-9].*$//')"; }
+# L6 6 Dec 02:0xZ (XO + observer 12:46/12:48; launch-kind fix): a gate row whose gate list holds the exact token scripts/check-tests-lane.sh
+# (or scripts/check-tests-lane.sh+<args>) is a full-suite row, but its pick hint ("<tag> #<PR>", "<tag> #int") names no check-tests-lane
+# and its tag need not be l<N>tl<PR>, so rr/TL-CAP never saw it (l4g62x15499/15522 on worker_b at 01:45Z). gate() and rawgate() now pick
+# with SLOTPICK_KIND=tests-lane for such a list, and with no kind otherwise. slotpick's regex is NOT widened. These definitions replace the
+# header's gate() and any later rawgate() a launcher defines must be dropped (lp.sh is sourced after the header).
+lp_tlkind() { local w; for w in $1; do case "$w" in scripts/check-tests-lane.sh|scripts/check-tests-lane.sh+*) echo tests-lane; return;; esac; done; }
+lp_kpick() { local k; k=$(lp_tlkind "$4"); if [ -n "$k" ]; then SLOTPICK_KIND=$k pick "$1" "$2" "$3"; else pick "$1" "$2" "$3"; fi; }
+gate() { local p=$1 H=$2 TP=$3 db=$4 G=$5; okhead $p $H $TP || return; local s; s=$(lp_kpick $TP $p $db "$G"); [ -n "$s" ] || { echo "SKIP #$p $TP: no pick"; return; }
+  echo "#$p $TP-${H:0:8}-$s :: $(res "$(L6_SLOT=$s SLOTPICK_DB=$db L6_ENV_U=1 timeout 200 bash queue-X-gaterow.sh $H $TP "$G" 2>&1)")"; }
+rawgate() { local TP=$1 H=$2 db=$3 G=$4; local s; s=$(lp_kpick $TP int $db "$G"); [ -n "$s" ] || { echo "SKIP $TP: no pick"; return; }
+  echo "int $TP-${H:0:8}-$s :: $(res "$(L6_SLOT=$s SLOTPICK_DB=$db L6_ENV_U=1 SLOTPICK_TAGHINT="$TP int $G" timeout 200 bash queue-X-gaterow.sh $H $TP "$G" 2>&1)")"; }
