@@ -495,6 +495,20 @@ The work to Wednesday, in order of what each buys:
 6. Stopping the host itself: `interim-stop.sh` (dry run twice), stop, never terminate; which host and what hour on
    Wednesday are the operator's or the XO's to say.
 
+### The operator's rulings of 6 Dec, about 23:17 AEDT (/blockers in the observer's terminal; relayed by the observer)
+
+1. **Test scope: "One full run per change (Recommended)"**, option B of `docs/TEST-SELECTION.md`: selection on every
+   pushed commit, plus one whole-crate run of `sample_project-api` at the commit that is otherwise ready to sign, again only
+   if the commit changes after that. His 22:01 words now stand as: no whole-BACKEND run and no hand-launched full suite
+   on the train except the cut's; one whole-crate run per change is allowed (the observer's reading, relayed). Estimated
+   about 40 slot-hours a day on this check against 187 today (the selection's 10 included). The design (what "ready"
+   means mechanically, who launches the whole-crate run, what happens when the head moves, the selection rule and its
+   always-run set, which row the signer credits and that a selected run alone never signs a change that touches the
+   crate, tests both ways with a seeded break, the measured build and run split) goes to the observer before lane 4
+   builds, after change-revision-7568dcca3 and change-revision-def9a821f.
+2. **Wednesday: "Fleet picks host, 18:00 Wed (Recommended)"**: one build host is stopped (not terminated) at 18:00 AEDT
+   on Wednesday 9 December; the XO picks which, after the one-host rehearsal.
+
 ## 13. Skills and standing instructions (operator, 6 Dec about 21:40 AEDT: [private quotation omitted])
 
 A change to the train that the skills do not describe will be undone by the next session that follows the old text.
