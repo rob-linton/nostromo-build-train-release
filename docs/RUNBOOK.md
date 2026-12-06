@@ -116,6 +116,8 @@ python3 train/tests/test_sched_guard.py   # 62 cases (who decides, stall, overlo
 python3 train/tests/test_wholecrate_due.py  # 12 cases (is a commit due its one whole-crate run; never due on a failed look)
 python3 train/sched/tests/test_place.py   # 38 cases: the load-aware host choice (rr/SCHED-V3-PLACE), observe says what on does
 bash train/sched/tests/place-e2e.sh       # 8 cases through the picker's hand-over lines with the rule file
+python3 train/sched/tests/switch-on-test.py   # 10 cases: when install-engine.sh --switch-on creates the flag and when it refuses
+bash train/sched/tests/shadow-trim.sh      # the shadow against the picker's ledger cut (case A red until the picker hands over the cut lines; case C: the engine deciding)
 python3 train/sched/tests/place-mutants.py  # 25 planted faults in the placement rule, each must be caught
 python3 train/sched/tests/test_decide.py  # the engine's decision function
 bash train/sched/tests/handover-test.sh   # 43 cases: the hand-over lines, fail-safe, overload rule, shadow, a caller that gives up

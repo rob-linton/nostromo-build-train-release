@@ -18,7 +18,15 @@ if [ "${1:-}" = --switch-on ]; then
   [ "$(systemctl --user is-active train-sched-guard 2>/dev/null)" = active ] || { echo "REFUSE: the guard (train-sched-guard) is not running"; exit 1; }
   [ -e "$HOME/train-v3/SCHED-GUARD-OFF" ] && { echo "REFUSE: ~/train-v3/SCHED-GUARD-OFF exists (the guard would not act)"; exit 1; }
   [ -e "$RR/SCHED-V3-ON" ] && { echo "REFUSE: already on"; exit 1; }
-  sh=$(python3 "$HERE/../bin/v3ctl.py" shadow 6 2>&1 | tail -n 1); case "$sh" in *"SWITCH-ON CONDITION (shadow part): MET"*) ;; *) [ "${3:-}" = --shadow-not-met-ok ] || { echo "REFUSE: $sh"; exit 1; };; esac
+  # The shadow part must say MET. One exception, by the XO's standing ruling (6 Dec): the item "a hold at the load hold
+  # compared" may be missing when it is the ONLY missing item (the hosts rarely pass the hold; the differential's LOAD-HOLD
+  # scenarios and the planted over-the-hold fault stand in for it), and only with --shadow-not-met-ok given.
+  sh=$(python3 "$HERE/../bin/v3ctl.py" shadow 6 2>&1 | grep 'SWITCH-ON CONDITION (shadow part)' | tail -n 1)
+  case "$sh" in
+    *"SWITCH-ON CONDITION (shadow part): MET"*) ;;
+    "SWITCH-ON CONDITION (shadow part): NOT MET: a hold at the load hold compared") [ "${3:-}" = --shadow-not-met-ok ] || { echo "REFUSE: $sh (the load-hold item alone may be waived with --shadow-not-met-ok)"; exit 1; } ;;
+    *) echo "REFUSE: $sh"; [ "${3:-}" = --shadow-not-met-ok ] && echo "REFUSE: --shadow-not-met-ok waives only the load-hold item when it is the single missing one"; exit 1 ;;
+  esac
   echo "$cur" > "$RR/.SCHED-V3-ON.new" && mv "$RR/.SCHED-V3-ON.new" "$RR/SCHED-V3-ON" || { echo "REFUSE: could not write the flag"; exit 1; }
   echo "$(date -u +%FT%TZ) v3 (session -54) SCHED-V3 ON: rr/SCHED-V3-ON created (engine ${cur:0:12}; $why); the v3 engine decides row starts; undo: rm rr/SCHED-V3-ON (or train/sched/install-engine.sh --switch-off); it also sets itself aside on any fault (rr/sched-v3-fallback.log)" >> "$RR/CHANGES.md"
   echo "SWITCHED-ON $(date -u +%FT%TZ) engine ${cur:0:12}; shadow: $sh"; exit 0
