@@ -343,6 +343,13 @@ def one_round(c, force_dry=False):
         if verdict == "keep" and why == LANE_LEFT and told.get(row["tag"]) != "left":
             T.emit(c, "reaper.left", row["tag"], why=why, row_state=row["state"], host=row["host"], **ev)
             told[row["tag"]] = "left"
+        # A row that is NOT at its change's current head and is not being ended: say why, once per row and reason, so
+        # "why did this row run on after its head moved?" is answered from the record (6 Dec: three rows ran 21 to 51
+        # minutes after the move and nothing said which rule kept them).
+        if (verdict in ("keep", "unknown") and why != LANE_LEFT and ev.get("head") and row.get("sha8")
+                and not str(ev["head"]).startswith(row["sha8"]) and told.get(row["tag"]) != "kept:" + why):
+            T.emit(c, "reaper.kept", row["tag"], verdict=verdict, why=why, row_state=row["state"], host=row["host"], **ev)
+            told[row["tag"]] = "kept:" + why
         if verdict != "end":
             continue
         elapsed = now - (row["started_at"] or now) if row["state"] == "running" else 0
