@@ -277,6 +277,19 @@ def f_signed_not_merging():
 
 
 @case
+def f_waiting_on_chain_order_is_not_stuck():
+    f = healthy(queues={"main": [], "integration": [{"pr": 15295, "head": "c" * 40, "target": "integration/ExampleOrg-agents"}]},
+                held={"queue-head:integration": 9000}, chain_order=[(84943, 15295)], open_prs={84943, 15295})
+    got = W.rule_signed_not_merging(f)
+    eq([(a.id, a.severity) for a in got], [("WAITING-ON-CHAIN integration", "info")])
+    assert "#84943" in got[0].message, got[0].message
+    f["open_prs"] = {15295}      # the predecessor merged: now it really is signed and not merging
+    eq([a.id for a in W.rule_signed_not_merging(f)], ["SIGNED-NOT-MERGING integration"])
+    f["open_prs"] = None         # the change list could not be read: do not excuse it
+    eq([a.id for a in W.rule_signed_not_merging(f)], ["SIGNED-NOT-MERGING integration"])
+
+
+@case
 def f_silent_under_any_hold_that_covers_the_head():
     def facts(**kw):
         f = healthy(queues={"main": [qline(85689)], "integration": []}, **kw)

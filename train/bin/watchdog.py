@@ -570,6 +570,20 @@ def gather(c, now=None, inject=None):
         f["pr_holds"] = sorted(int(m.group(1)) for m in (re.match(r"^HOLD-(\d+)\.txt$", n) for n in os.listdir(T.RR)) if m)
     except OSError:
         f["pr_holds"] = []
+    # rr/chain-order.txt: "A B" = change A must merge before change B. A queued change whose predecessor is still open is
+    # waiting on the chain, not stuck (XO, 6 Dec: #85295 behind #84943).
+    f["chain_order"] = []
+    try:
+        for line in open(os.path.join(T.RR, "chain-order.txt"), errors="replace"):
+            w = line.split("#", 1)[0].split()
+            if len(w) >= 2 and w[0].isdigit() and w[1].isdigit():
+                f["chain_order"].append((int(w[0]), int(w[1])))
+    except OSError:
+        pass
+    try:
+        f["open_prs"] = {r[0] for r in c.execute("SELECT pr FROM changes WHERE state='OPEN'")}
+    except Exception:   # noqa: BLE001
+        f["open_prs"] = None
     f["amrun_stopped"] = file_info(AMRUN_STOPPED, 200)
     last = [l for l in tail_lines(LOOP2_OUT, 4096) if l.strip()][-1:]
     m = re.search(r"LOOP2-EXIT rc=(\d+)", last[0]) if last else None
@@ -689,6 +703,15 @@ def rule_signed_not_merging(f):
     for q, _, hold in QUEUES:
         lines, held = f["queues"][q], f["held"].get("queue-head:" + q, 0)
         if not lines or held <= QUEUE_STUCK_S or "HOLD-ALL" in f["holds"] or hold in f["holds"] or lines[0]["pr"] in held_prs:
+            continue
+        open_prs = f.get("open_prs")
+        before = sorted(a for a, b in f.get("chain_order") or [] if b == lines[0]["pr"] and open_prs is not None and a in open_prs)
+        if before:
+            out.append(Alert(f"WAITING-ON-CHAIN {q}", "info",
+                             f"Change #{lines[0]['pr']} has been first in the {q} merge queue for {dur(held)}: it is signed and waits, "
+                             f"by rr/chain-order.txt, for change(s) {', '.join('#%d' % a for a in before)} to merge first (still open). "
+                             f"Not stuck; look at the predecessor if this goes on.",
+                             {"queue": q, "pr": lines[0]["pr"], "waits_for": before, "first_for_s": held}))
             continue
         out.append(Alert(f"SIGNED-NOT-MERGING {q}", "warn",
                          f"Change #{lines[0]['pr']} has been first in the {q} merge queue for {dur(held)} with no hold in force: "
