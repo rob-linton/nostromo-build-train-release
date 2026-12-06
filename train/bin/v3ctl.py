@@ -7,6 +7,7 @@
   v3ctl.py slots a,b [hours]     rows on the named slots against the other slots of the same host, by kind (a slot trial)
   v3ctl.py shadow [hours]        the scheduler's shadow run: calls compared, differences, and whether the switch-on condition is met
   v3ctl.py shadowcost [minutes]  what the shadow costs the fleet box: runs a minute, decide time, share of one core
+  v3ctl.py place [hours] [targets...]  the load-aware host choice against what the picker did (default targets 80 85)
 """
 import json
 import os
@@ -309,6 +310,88 @@ def step(c, label, shas):
     return 0
 
 
+def place_view(hours=1.0, targets=(80.0, 85.0)):
+    """The placement rule against what the picker really did, from the log lines that carry the rule's view (shadow log
+    while the bash picker decides, decision log once the engine does; rr/SCHED-V3-PLACE present in either mode).
+    Only calls that could have started a row count: a pick, or a hold answered to the head of the queue (a WAIT answer
+    means another launch is ahead). Each target is judged from the line's own figures, with the engine's own function.
+    One-step: each call is judged against what really happened before it."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pick", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sched", "pick.py"))
+    pick = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True
+    spec.loader.exec_module(pick)
+    since = T.now() - hours * 3600
+    calls = []
+    for name, shadow in (("sched-shadow.jsonl", True), ("sched-decisions.jsonl", False)):
+        path = os.environ.get("SCHED_V3_SHADOW_LOG" if shadow else "SCHED_V3_DECISION_LOG", os.path.join(T.STATE, name))
+        try:
+            fh = open(path, errors="replace")
+        except OSError:
+            continue
+        for line in fh:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            pl = r.get("place")
+            if (r.get("t") or 0) < since or not pl or not pl.get("hosts"):
+                continue
+            if shadow:
+                b = r.get("bash") or {}
+                rc, out, reason = b.get("rc"), b.get("out") or "", b.get("reason") or ""
+            else:
+                rc, out, reason = r.get("rc"), r.get("out") or "", r.get("reason") or ""
+            if rc == 0 and out and out not in ("HOLD", "HOLD-FASTPOLL", "PAUSED"):
+                real = "worker_a" if out in pick.I1 else ("worker_b" if out in pick.I2 else "?")
+            elif rc == 4 and reason.startswith("HOLD"):
+                real = "HOLD"
+            else:
+                continue                      # WAIT (not the head), PAUSED, no slot: not a call that could start a row
+            calls.append((r["t"], r.get("hint", ""), real, pl))
+    if not calls:
+        print(f"no log line in the last {hours:g} h carries the placement rule's view (is rr/SCHED-V3-PLACE present?)")
+        return 0
+    calls.sort(key=lambda c: c[0])
+    span = max(60.0, calls[-1][0] - calls[0][0])
+    mode = calls[-1][3].get("mode")
+    f = lambda x: time.strftime("%H:%M:%SZ", time.gmtime(x))
+    print(f"placement rule, {len(calls)} calls that could have started a row, {f(calls[0][0])} to {f(calls[-1][0])} ({span / 60:.0f} min); file mode now: {mode}")
+    started = {c[1] for c in calls if c[2] != "HOLD"}
+    print(f"what happened: {sum(1 for c in calls if c[2] != 'HOLD')} picks ({len(started)} launches, {60 * len(started) / span:.2f} a minute), "
+          f"{sum(1 for c in calls if c[2] == 'HOLD')} holds; picks by host: "
+          + ", ".join(f"{h} {sum(1 for c in calls if c[2] == h)}" for h in ("worker_a", "worker_b")))
+    for tg in targets:
+        same = other = lost = gained = bothhold = 0
+        would_start, peak = set(), {"worker_a": 0.0, "worker_b": 0.0}
+        for t, hint, real, pl in calls:
+            plc = {"margin": pl.get("margin", 5.0), "mingap": pl.get("mingap", 15), "target": tg}
+            ph = {}
+            for h, v in pl["hosts"].items():
+                room = v["pl"] + pl.get("my", 10.0) <= tg and not v.get("over_hold")
+                ph[h] = {"pl": v["pl"], "cand": room and not v.get("recent"), "spacing_only": bool(room and v.get("recent"))}
+            w = pick.place_would(plc, ph)
+            if w != "HOLD":
+                would_start.add(hint)
+                for h in ([w] if w != "either" else list(ph)):
+                    peak[h] = max(peak[h], ph[h]["pl"] + pl.get("my", 10.0))
+            if real == "HOLD":
+                gained += w != "HOLD"
+                bothhold += w == "HOLD"
+            elif w == "HOLD":
+                lost += 1
+            elif w in (real, "either"):
+                same += 1
+            else:
+                other += 1
+        print(f"target {tg:g}: same host {same}; the other host {other}; rule holds where the picker started {lost}; "
+              f"rule starts where the picker held {gained}; both hold {bothhold}. Launches the rule would have started: "
+              f"{len(would_start)} ({60 * len(would_start) / span:.2f} a minute, against {60 * len(started) / span:.2f}). "
+              f"Highest projected load it would have admitted to: worker_a {peak['worker_a']:.1f}, worker_b {peak['worker_b']:.1f}")
+    print("One-step comparison: each call is judged against what really happened before it; a launch counts once however often it polled.")
+    return 0
+
+
 def shadow_cost(minutes=10.0):
     """What the shadow costs the fleet box: decide-only engine runs a minute, their decide time, and the share of one
     core they use (decide time plus a measured interpreter start for each run). Read-only."""
@@ -356,6 +439,8 @@ def main():
         return reaper_list(c, hours)
     if cmd == "gate":
         return gate(c, hours)
+    if cmd == "place":
+        return place_view(float(sys.argv[2]) if len(sys.argv) > 2 else 1, [float(x) for x in sys.argv[3:]] or [80.0, 85.0])
     if cmd == "shadowcost":
         return shadow_cost(float(sys.argv[2]) if len(sys.argv) > 2 else 10)
     if cmd == "shadow":
