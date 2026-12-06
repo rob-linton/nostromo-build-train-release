@@ -317,3 +317,31 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
 - **Main batching trial** (WP8, to finish 6 Dec): stub arms for the four untested paths and the Captain's page are this
   plan's; the seeded red on real chain code and the real-rows half are lane 6's. Switch-on is the XO's GO, after lane 9's
   stack-carry check is in.
+
+## 11. The operator's rulings of 6 Dec, 16:18 to 16:28 AEDT (/blockers in the build-train session)
+
+1. **One server.** "Keep both until safe": both build servers stay (about USD 10,364 a month for the two) until the
+   measured rule (`v3ctl.py gate`) is met; then one is stopped, never deleted (about USD 6,280 a month from then), and
+   the XO is told the minute. Not to be re-asked.
+2. **Scope for 06:00 Monday.** The recommendation was "as built" (grading core unchanged, new platform around it, own
+   scheduler after release 36). The operator chose **[private quotation omitted]**, with the risks stated in the option:
+   no trial time, a fault stops every merge until rolled back, in the week of release 36.
+
+### How the scheduler replacement is done (WP10)
+
+- **Replaced:** the picker's decision engine (which waiting launch starts, on which host, when): `train/sched/pick.py`,
+  Python, one tested place, with a decision log. **Not replaced:** signer, merge step, union check, the launch scripts
+  (they stay the callers), the row format, the stop and cancel tools.
+- **Parity first.** The engine must pass lane 6's five picker suites (`test-slotpick.sh`, `-ordered`, `-ordered2`,
+  `-avoidd`, `-union0`) and a randomised differential test against the bash picker (union-first version) before anything
+  else. Behaviour changes come later, one config line at a time, each with its own window.
+- **Hand-over.** `slotpick.sh` keeps its name, arguments, output and exit codes. A few lines near its top hand the
+  decision to the engine when `rr/SCHED-V3-ON` exists; absent = the bash picker exactly. Undo = remove the file. The
+  lines are a patch lane 6 reviews and installs, on top of its union-first change.
+- **Shadow.** With `rr/SCHED-V3-SHADOW`, a sampled share of calls is also decided by the engine in decide-only mode
+  (no writes) and every difference is logged to `~/train-v3/sched-shadow.jsonl`.
+- **Slots (XO):** hand-over lines after union-first is read back, 10 minutes clear of the signer and runner swaps;
+  switch-on not before the change-revision-41dbb0f68 sync has signed and merged (expected 08:30 to 09:30Z), in a quiet minute, with the
+  shadow differences summarised to the XO.
+- **Batching** is the chain's, not the picker's: it stays off by the XO's ruling until the batch-base defect and the
+  five lesser findings (`train/patches/main-batch-trial/README.md`) are fixed.
