@@ -36,7 +36,7 @@ BACKFILL_LINES = int(os.environ.get("TRAIN_UNION_BACKFILL_LINES", "2000"))
 TREE = re.compile(r"^[0-9a-f]{40}$")
 STATUSES = ("PENDING", "PASS-BATCH", "PASS", "FAIL", "HOLD", "CANCELLED", "WAITING")
 TAG_PR = re.compile(r"^l9union[a-z]*(\d{3,6})-")
-FOR_PR = re.compile(r"\bfor=#(\d+)")
+FOR_PR = re.compile(r"\b(?:for=#|label=)(\d{3,6})\b")     # 'PASS nothing-to-compile ... for=#<PR>', 'WAITING ... label=<PR>'
 LAUNCH = re.compile(r"^\d\d:\d\d:\d\dZ LAUNCH #(?P<pr>\d+)(?: k=(?P<k>\d+))? (?P<batch>BATCH |chained )?tree (?P<tree>[0-9a-f]{8,40})"
                     r".*? sim (?P<sim>[0-9a-f]*)(?: on (?P<tip>[0-9a-f]+))?: (?P<result>.*)$")
 LAUNCH_OK = re.compile(r"^UNION-TREE (?P<tree>[0-9a-f]{40}) TAG (?P<tag>\S+)")

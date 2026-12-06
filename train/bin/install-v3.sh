@@ -20,6 +20,9 @@ NAMES=(train-evlog train-watchdog train-reaper train-drift)
 unit_of() {   # the unit that is enabled for a name: the drift recorder is driven by its timer
   case $1 in train-drift) echo train-drift.timer;; *) echo "$1.service";; esac
 }
+is_transient() {   # started by hand with systemd-run under the same name: that copy outranks the installed file
+  [ "$("${SC[@]}" show "$1" -p Transient --value 2>/dev/null || true)" = yes ]
+}
 copy_units() {
   local f
   for f in "${FILES[@]}"; do [ -f "$SRC/$f" ] || { echo "INSTALL-V3 missing $SRC/$f: nothing copied" >&2; exit 2; }; done
@@ -33,8 +36,9 @@ status() {
   local n u f
   for n in "${NAMES[@]}"; do
     u=$(unit_of "$n")
-    printf '%-22s active=%-10s enabled=%s\n' "$u" "$("${SC[@]}" is-active "$u" 2>/dev/null || true)" \
-      "$("${SC[@]}" is-enabled "$u" 2>/dev/null || true)"
+    printf '%-22s active=%-10s enabled=%s%s\n' "$u" "$("${SC[@]}" is-active "$u" 2>/dev/null || true)" \
+      "$("${SC[@]}" is-enabled "$u" 2>/dev/null || true)" \
+      "$(is_transient "$u" && echo '  (TRANSIENT copy from systemd-run, not the installed file)' || true)"
   done
   for f in "${FILES[@]}"; do
     if [ ! -e "$DST/$f" ]; then echo "file $f: not installed"
@@ -52,8 +56,13 @@ case ${1:-} in
     for n in "${NAMES[@]}"; do [ "$n" = "$name" ] && ok=1; done
     [ $ok = 1 ] || { echo "INSTALL-V3 refuse: '--enable $name' is not one of: ${NAMES[*]}" >&2; exit 2; }
     [ $# -eq 2 ] || { echo "INSTALL-V3 refuse: --enable takes exactly one name" >&2; exit 2; }
-    copy_units
     u=$(unit_of "$name")
+    # enabling beside a transient copy would leave the hand-started one running and the installed file unused
+    if is_transient "$u"; then
+      echo "INSTALL-V3 refuse: $u is running as a transient unit (systemd-run). Stop that copy first" \
+           "(systemctl --user stop $u), then run this again. Nothing was copied or enabled." >&2; exit 3
+    fi
+    copy_units
     "${SC[@]}" enable --now "$u"
     echo "INSTALL-V3 $u: active=$("${SC[@]}" is-active "$u" 2>/dev/null || true) enabled=$("${SC[@]}" is-enabled "$u" 2>/dev/null || true)";;
   *) sed -n '2,12p' "${BASH_SOURCE[0]}" >&2; exit 2;;

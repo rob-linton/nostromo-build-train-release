@@ -25,6 +25,7 @@ COST = {
 # ----------------------------------------------------------------------------------------------------------------------
 
 NO_DATA = "no data yet"
+KILLED_RC = (137, 143)
 
 
 def q(c, sql, args=()):
@@ -214,21 +215,30 @@ def s_rows(c, t0, t1, win, now):
     total_h = sum(r["hours"] for r in rows)
     kinds = {}
     for r in rows:
-        k = kinds.setdefault(r["kind"] or "?", {"n": 0, "h": 0.0, "ended": 0, "red": 0})
+        k = kinds.setdefault(r["kind"] or "?", {"n": 0, "h": 0.0, "ended": 0, "red": 0, "killed": 0})
         k["n"] += 1
         k["h"] += r["hours"]
-        if r["state"] == "ended" and r["rc"] is not None:
+        if r["state"] == "ended":
+            try:
+                steps = json.loads(r["steps"]) if r["steps"] else []
+            except ValueError:
+                steps = []
             k["ended"] += 1
-            k["red"] += r["rc"] != 0
-    krows = [[k, v["n"], f"{v['h']:.1f}", v["ended"], v["red"], f"{100.0 * v['red'] / v['ended']:.0f}%" if v["ended"] else "-"]
-             for k, v in sorted(kinds.items(), key=lambda kv: -kv[1]["h"])]
-    ended = sum(v["ended"] for v in kinds.values())
-    red = sum(v["red"] for v in kinds.values())
+            if r["rc"] in KILLED_RC:
+                k["killed"] += 1
+            elif (r["rc"] or 0) != 0 or any(isinstance(st, list) and st and st[0] != 0 for st in steps):
+                k["red"] += 1
+
+    def krow(name, v):
+        return [name, v["n"], f"{v['h']:.1f}", v["ended"], v["red"], v["killed"], f"{100.0 * v['red'] / v['ended']:.0f}%" if v["ended"] else "-"]
+    krows = [krow(k, v) for k, v in sorted(kinds.items(), key=lambda kv: -kv[1]["h"])]
     if krows:
-        krows.append(["all", len(rows), f"{total_h:.1f}", ended, red, f"{100.0 * red / ended:.0f}%" if ended else "-"])
-    a = section("Rows by kind", ["kind", "rows", "slot-hours", "ended with a result", "red (rc != 0)", "red share"], krows,
+        krows.append(krow("all", {f: sum(v[f] for v in kinds.values()) for f in ("n", "h", "ended", "red", "killed")}))
+    a = section("Rows by kind", ["kind", "rows", "slot-hours", "ended", "red", "ended by a signal", "red share of ended"], krows,
                 f"n={len(rows)} rows; {win}; a row is in the window when it ended, started or was queued in it, or is queued or "
-                f"running now; slot-hours = seconds run / 3600 (a running row counts up to now)")
+                f"running now; slot-hours = seconds run / 3600 (a running row counts up to now); red = a step with a non-zero "
+                f"result or a non-zero row result; ended by a signal = row result 137 or 143 (stopped from outside, counted apart "
+                f"from red); rows that never ran (state notrun) have no result")
     states = {}
     for r in rows:
         s = states.setdefault(r["state"] or "?", [0, 0.0])
@@ -245,7 +255,9 @@ def s_rows(c, t0, t1, win, now):
     if wrows:
         wrows.append(stats_row("all", allw, 1))
     w = section("Queue wait by kind (minutes, started_at - queued_at)", ["kind", "n", "p50", "p90", "max"], wrows,
-                f"n={len(allw)} rows that started in the window with both times recorded; {win}")
+                f"n={len(allw)} rows that started in the window with both times recorded; {win}; queued_at is the time the row "
+                f"was handed to a build host, so this is the wait on the host only: the time a launcher holds a row back before "
+                f"dispatch (load hold, pacing) is not in the rows table (see admission.sample events)")
     # what was tested
     changes = {r["pr"]: dict(r) for r in q(c, "SELECT * FROM changes")}
     moves = {}
@@ -254,7 +266,7 @@ def s_rows(c, t0, t1, win, now):
     order = ["current head of an open change", "earlier head of an open change: row started before the head moved",
              "earlier head of an open change: row started after the head moved",
              "earlier head of an open change: row never started", "merged at that head", "merged at another head", "closed",
-             "unknown (change or head not in the record)"]
+             "unknown: the change is not in the record", "unknown: open change at another head, no head move recorded for this commit"]
     cls = {k: [0, 0.0] for k in order}
     n_pr = 0
     for r in rows:
@@ -277,7 +289,7 @@ def s_rows(c, t0, t1, win, now):
         else:
             mv = [m for m in moves.get(r["pr"], []) if same(m["old_head"])]
             if not mv:
-                k = order[7]
+                k = order[8]
             elif not r["started_at"]:
                 k = order[3]
             else:
@@ -290,7 +302,8 @@ def s_rows(c, t0, t1, win, now):
     fm = T.iso(first_move[0]["f"]) if first_move and first_move[0]["f"] else "(no head move recorded yet)"
     t = section("Rows by what was tested", ["the row's commit is", "rows", "slot-hours", "share of slot-hours"], trows,
                 f"n={n_pr} rows that name a change and a commit (of {len(rows)}); {win}; judged against the change record as it is "
-                f"now; head moves are recorded from {fm}, so a head replaced before that reads as unknown")
+                f"now; head moves are recorded from {fm}, so a head replaced before that reads as unknown; the change record "
+                f"holds changes open at or after the collector's first pass, so a change merged or closed before it is unknown")
     return a, b, w, t
 
 
@@ -302,11 +315,12 @@ def s_hosts(c, t0, t1, win, merges):
     def mean(xs):
         xs = [x for x in xs if x is not None]
         return sum(xs) / len(xs) if xs else None
-    rows = [[h, len(v), fmt(mean([s.get("load5") for s in v]), 1), fmt(mean([s.get("running") for s in v]), 1),
-             fmt(mean([s.get("queued") for s in v]), 1)] for h, v in sorted(per.items())]
+    rows = [[h, len(v), T.iso(v[0]["t"]), T.iso(v[-1]["t"]), fmt(mean([s.get("load5") for s in v]), 1),
+             fmt(mean([s.get("running") for s in v]), 1), fmt(mean([s.get("queued") for s in v]), 1)] for h, v in sorted(per.items())]
     n = sum(len(v) for v in per.values())
-    a = section("Machine sample", ["host", "samples", "mean load5", "mean rows running", "mean rows queued"], rows,
-                f"n={n} samples; {win}; source: host.sample events (one per host per collector round)")
+    a = section("Machine sample", ["host", "samples", "first sample", "last sample", "mean load5", "mean rows running", "mean rows queued"], rows,
+                f"n={n} samples; {win}; source: host.sample events (one per host per collector round); the means cover only the time between "
+                f"the first and last sample")
     hours = (t1 - t0) / 3600.0
     crows = []
     if per:

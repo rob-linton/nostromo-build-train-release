@@ -59,6 +59,10 @@ DRIFT_STALE_S = _env("DRIFT_STALE_S", 1800)
 GH_MIN_REMAINING = _env("GH_MIN_REMAINING", 800)
 GH_EVERY_S = _env("GH_EVERY_S", 300)
 FROZEN_ROW_S = _env("FROZEN_ROW_S", 2700)
+# A row's log is written at its start and at each step's end, and many rows are ONE long step: measured on the store
+# 3-6 Dec, 388 of 2,702 single-step rows ran over 45 min with a silent log and ended normally; the longest ran 162 min.
+# So a row still in its first step gets this longer limit (set it to 2700 for one flat 45-min limit).
+FROZEN_ROW_FIRST_STEP_S = _env("FROZEN_ROW_FIRST_STEP_S", 10800)
 FROZEN_ROW_MAX = _env("FROZEN_ROW_MAX", 10)
 DISK_MIN_GB = _env("DISK_MIN_GB", 300)
 HOLD_LABEL_S = _env("HOLD_LABEL_S", 7200)
@@ -155,6 +159,12 @@ def stamp(t):
 
 def one_line(s, n):
     return " ".join((s or "").split())[:n]
+
+
+def short(s, n):
+    """one_line, cut at a word with '...' when it does not fit (for the status page's history lines)."""
+    s = " ".join((s or "").split())
+    return s if len(s) <= n else s[:n].rsplit(" ", 1)[0] + " ..."
 
 
 def file_info(path, n):
@@ -385,7 +395,7 @@ def read_store(c, now):
     f["hosts"] = [dict(r) for r in c.execute(
         "SELECT host, reachable, load5, running, queued, disk_free_gb, updated_at FROM hosts ORDER BY host")]
     f["rows"] = [dict(r) for r in c.execute(
-        "SELECT tag, host, kind, pr, state, queued_at, launched_at, started_at, log_mtime FROM rows "
+        "SELECT tag, host, kind, pr, state, queued_at, launched_at, started_at, log_mtime, steps FROM rows "
         "WHERE state IN ('queued','running')")]
     f["waits"] = [r[0] for r in c.execute(
         "SELECT started_at - queued_at FROM rows WHERE started_at >= ? AND queued_at IS NOT NULL", (now - CAP_WINDOW_S,))]
@@ -634,13 +644,20 @@ def rule_github_quota(f):
                   {k: g.get(k) for k in ("core", "graphql", "core_reset", "graphql_reset")})]
 
 
+def _frozen_limit(r):
+    return FROZEN_ROW_S if r.get("steps") not in (None, "", "[]") else FROZEN_ROW_FIRST_STEP_S
+
+
 def rule_frozen_row(f):
     frozen = sorted((r for r in f["rows"] if r["state"] == "running" and r.get("log_mtime")
-                     and f["now"] - r["log_mtime"] > FROZEN_ROW_S), key=lambda r: r["log_mtime"])
+                     and f["now"] - r["log_mtime"] > _frozen_limit(r)), key=lambda r: r["log_mtime"])
     return [Alert(f"FROZEN-ROW {r['tag']}", "warn",
-                  f"Row {r['tag']} on {r.get('host') or 'an unknown host'} is marked running but has written no output for "
-                  f"{dur(f['now'] - r['log_mtime'])}: it may be hung and is holding a build slot.",
-                  {"host": r.get("host"), "pr": r.get("pr"), "silent_s": f["now"] - r["log_mtime"], "frozen_total": len(frozen)})
+                  f"Row {r['tag']} on {r.get('host') or 'an unknown host'} is marked running but its log has not grown for "
+                  f"{dur(f['now'] - r['log_mtime'])} (limit {dur(_frozen_limit(r))} for a row "
+                  f"{'that has finished a step' if _frozen_limit(r) == FROZEN_ROW_S else 'still in its first step'}): "
+                  f"it may be hung and is holding a build slot.",
+                  {"host": r.get("host"), "pr": r.get("pr"), "silent_s": f["now"] - r["log_mtime"], "limit_s": _frozen_limit(r),
+                   "frozen_total": len(frozen)})
             for r in frozen[:FROZEN_ROW_MAX]]
 
 
@@ -747,7 +764,7 @@ def recent_alert_lines(n=10):
             r = json.loads(line)
         except ValueError:
             continue
-        what = one_line(r.get("message"), 110) if r.get("event") == "clear" else f"{r.get('severity')}: {one_line(r.get('message'), 110)}"
+        what = short(r.get("message"), 110) if r.get("event") == "clear" else f"{r.get('severity')}: {short(r.get('message'), 110)}"
         out.append(f"- {clock(r.get('t', 0))} {str(r.get('event')).upper()} {r.get('id')} ({what})")
     return out[::-1]
 

@@ -1,0 +1,772 @@
+#!/usr/bin/env python3
+"""Tests for train/bin/watchdog.py and v3's units. Run: python3 train/tests/test_watchdog.py
+Prints PASS/FAIL per case and exits non-zero on any FAIL. Everything runs in a temp folder: the live train, the real
+state store and systemd are never touched (process list, unit states, the agent answer and GitHub quota are injected).
+"""
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import traceback
+
+TMP = tempfile.mkdtemp(prefix="wd-test-")
+RR, STAGE89, LANE_SIX, STATE = (os.path.join(TMP, d) for d in ("rr", "stage89", "lane_six", "state"))
+for d in (RR, os.path.join(STAGE89, "union"), LANE_SIX, STATE):
+    os.makedirs(d)
+# trainlib and the watchdog read their paths at import: point them at the temp folder first
+os.environ.update(TRAIN_V3_STATE=STATE, TRAIN_RR=RR, TRAIN_STAGE89=STAGE89, TRAIN_LANE_SIX=LANE_SIX)
+for k in [k for k in os.environ if k.startswith("TRAIN_WD_")]:
+    del os.environ[k]   # the tests assert the default thresholds
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(REPO, "train", "bin"))
+sys.path.insert(0, os.path.join(REPO, "train", "lib"))
+import trainlib as T   # noqa: E402
+import watchdog as W   # noqa: E402
+
+NOW = 1796520000
+# command lines as they run on the fleet box today (6 Dec), one per loop
+PROCS = {
+    "merge-main": "bash automerge-loop2.sh",
+    "merge-int": f"bash {STAGE89}/amrun.sh",
+    "signer": "bash ./autosign-timer.sh",
+    "union-prune": "bash ./union-prune-loop.sh",
+    "autocover": "/usr/bin/bash /var/tmp/example-lane/rr/autocover-loop.sh",
+    "slot-mover": "python3 slot-mover.py",
+    "guest-intake": "/usr/bin/bash -c while :; do timeout 900 python3 /var/tmp/example-lane/rr/guest-intake.py >> x 2>&1; sleep 120; done",
+    "rampg-avoid-sync": "/usr/bin/bash /var/tmp/example-lane/rr/rampg-avoid-sync.sh",
+    "build-agent": "ssh-agent -a /run/user/1000/nostromo-build.agent",
+}
+
+
+def procs(without=()):
+    return [{"pid": 1000 + i, "cmd": cmd, "start": NOW - 7200, "cwd": "/"} for i, (n, cmd) in enumerate(PROCS.items())
+            if n not in without]
+
+
+def host(name, **kw):
+    h = {"host": name, "reachable": 1, "load5": 80.0, "running": 5, "queued": 0, "disk_free_gb": 4000.0, "updated_at": NOW - 30}
+    h.update(kw)
+    return h
+
+
+def row(tag, state="queued", age=0, host="worker_a", kind="lane", **kw):
+    r = {"tag": tag, "host": host, "kind": kind, "pr": 15000, "state": state, "queued_at": NOW - age, "launched_at": NOW - age,
+         "started_at": None, "log_mtime": NOW - 10, "steps": '[[0, "T:one"]]'}
+    r.update(kw)
+    return r
+
+
+def healthy(without=(), units=None, agent=0, **kw):
+    """Facts for a train with nothing wrong; each test changes one thing."""
+    kv = {"evlog.heartbeat": NOW - 30, "reaper.heartbeat": None, "drift.last_commit_t": NOW - 300, "drift.push_rc": 0}
+    kv.update(kw.pop("kv", {}))
+    f = {"now": NOW, "errors": [], "kv": kv, "store_stale": False, "hosts": [host("worker_a"), host("worker_b")],
+         "rows": [], "waits": [], "held_changes": [], "queues": {"main": [], "integration": []}, "holds": {}, "pr_holds": [],
+         "amrun_stopped": None, "loop2_exit": None, "loop2_tail": "", "merges": [],
+         "logs": {"signer": NOW - 60, "union-prune": NOW - 60, "merge-main": NOW - 60},
+         "gh": {"t": NOW - 10, "ok": True, "core": 4000, "core_limit": 5000, "graphql": 4000, "graphql_limit": 5000},
+         "gh_fresh": False, "since": {}, "held": {}}
+    f.update(kw)
+    f["loops"] = W.match_loops(procs(without), units or {}, agent, kv, NOW)
+    return f
+
+
+def ids(alerts):
+    return sorted(a.id for a in alerts)
+
+
+def qline(pr, target="main"):
+    return {"pr": pr, "head": "%040x" % pr, "target": target}
+
+
+CASES = []
+
+
+def case(fn):
+    CASES.append(fn)
+    return fn
+
+
+def eq(got, want, what=""):
+    assert got == want, f"{what}: got {got!r}, want {want!r}"
+
+
+# ------------------------------------------------------------ process matching
+
+@case
+def loops_all_up_on_todays_command_lines():
+    f = healthy()
+    down = [n for n, l in f["loops"].items() if not l["up"] and l.get("state") != "not-deployed"]
+    eq(down, [], "loops down on a healthy fixture")
+    eq(ids(W.evaluate(f)[0]), [], "alerts on a healthy fixture")
+
+
+@case
+def loops_do_not_match_a_shell_or_editor_that_names_the_script():
+    noise = ["zsh -c ps -ef | grep automerge-loop2.sh", "vim /var/tmp/example-lane/rr/automerge-loop2.sh",
+             "tail -f /var/tmp/lane-nine/autosign-timer.log", "bash -c cd /x && grep -c . autosign-timer.sh",
+             "python3 /home/reviewer/src/build-train/train/bin/watchdog.py --once", "bash /other/place/amrun.sh",
+             "ssh-agent -a /run/user/1000/other.agent", "less slot-mover.py"]
+    lp = W.match_loops([{"pid": 9, "cmd": c, "start": NOW, "cwd": "/"} for c in noise], {}, 2, {}, NOW)
+    eq([n for n, l in lp.items() if l["up"]], [], "loops matched by noise")
+
+
+@case
+def loop_is_up_when_its_unit_is_active_without_a_matching_process():
+    f = healthy(without=("signer",), units={"train-signer": {"active": "active", "pid": 77, "start": NOW - 50, "code": 0, "status": 0}})
+    assert f["loops"]["signer"]["up"] and "train-signer" in f["loops"]["signer"]["how"], f["loops"]["signer"]
+    f["held"] = {"loop-absent:signer": 999}
+    eq(ids(W.rule_loop_down(f)), [])
+
+
+@case
+def loop_runs_under_lane6_unit_command_lines_too():
+    cmds = ["/bin/bash /var/tmp/example-lane/rr/automerge-loop2.sh", "/bin/bash /var/tmp/example-lane/rr/guest-intake-loop.sh",
+            "/usr/bin/python3 /var/tmp/example-lane/rr/slot-mover.py", "/usr/bin/ssh-agent -D -a /run/user/1000/nostromo-build.agent"]
+    lp = W.match_loops([{"pid": 9, "cmd": c, "start": NOW, "cwd": "/"} for c in cmds], {}, 0, {}, NOW)
+    eq([n for n in ("merge-main", "guest-intake", "slot-mover", "build-agent") if not lp[n]["up"]], [])
+
+
+# ------------------------------------------------------------ rule a: LOOP-DOWN
+
+@case
+def a_loop_down_fires_after_grace_and_not_before():
+    f = healthy(without=("signer",))
+    eq(W.conditions(f).get("loop-absent:signer"), True, "condition tracked")
+    f["held"] = {"loop-absent:signer": 10}
+    eq(ids(W.rule_loop_down(f)), [], "inside the grace")
+    f["held"] = {"loop-absent:signer": 60}
+    a = W.rule_loop_down(f)
+    eq(ids(a), ["LOOP-DOWN signer"])
+    eq(a[0].severity, "page")
+
+
+@case
+def a_integration_runner_silent_on_empty_queue():
+    f = healthy(without=("merge-int",))
+    f["held"] = {"loop-absent:merge-int": 99999}
+    eq(ids(W.rule_loop_down(f)), [], "empty integration queue")
+    assert "loop-absent:merge-int" not in W.conditions(f), "an empty queue must not start the absence clock"
+
+
+@case
+def a_integration_runner_fires_only_after_15_min_with_a_queue():
+    f = healthy(without=("merge-int",), queues={"main": [], "integration": [qline(15295, "integration/ExampleOrg-agents")]})
+    assert "loop-absent:merge-int" in W.conditions(f)
+    f["held"] = {"loop-absent:merge-int": 600}
+    eq(ids(W.rule_loop_down(f)), [], "10 min")
+    f["held"] = {"loop-absent:merge-int": 960}
+    eq(ids(W.rule_loop_down(f)), ["LOOP-DOWN merge-int"], "16 min")
+
+
+@case
+def a_build_agent_judged_by_ssh_add():
+    f = healthy(agent=2, held={"loop-absent:build-agent": 60})
+    f["held"] = {"loop-absent:build-agent": 60}
+    eq(ids(W.rule_loop_down(f)), ["LOOP-DOWN build-agent"], "process present but the agent does not answer")
+    f = healthy(agent=1)
+    f["held"] = {"loop-absent:build-agent": 60}
+    assert "holds no key" in W.rule_loop_down(f)[0].message
+    eq(ids(W.rule_loop_down(healthy(agent=0))), [])
+
+
+@case
+def a_v3_services_judged_by_heartbeat():
+    f = healthy(kv={"evlog.heartbeat": NOW - 400})
+    eq(ids(W.rule_loop_down(f)), ["LOOP-DOWN train-evlog"])
+    eq(ids(W.rule_loop_down(healthy(kv={"reaper.heartbeat": None}))), [], "reaper not deployed: no key, no alert")
+    eq(ids(W.rule_loop_down(healthy(kv={"reaper.heartbeat": NOW - 301}))), ["LOOP-DOWN train-reaper"])
+    eq(ids(W.rule_loop_down(healthy(kv={"reaper.heartbeat": NOW - 100}))), [])
+
+
+# ------------------------------------------------------------ rule b: LOOP-STOPPED-ON-PURPOSE
+
+@case
+def b_main_loop_exit_7_is_a_deliberate_stop_and_replaces_loop_down():
+    f = healthy(without=("merge-main",), loop2_exit=7, loop2_tail="LOOP2-EXIT rc=7 00:10:00Z")
+    f["held"] = {"loop-absent:merge-main": 600}
+    a = W.rule_loop_stopped_on_purpose(f)
+    eq(ids(a), ["LOOP-STOPPED-ON-PURPOSE merge-main"])
+    eq(a[0].severity, "page")
+    assert "FOREIGN-TIP" in a[0].message and "automerge-loop2.out" in a[0].message, a[0].message
+    eq(ids(W.evaluate(f)[0]), ["LOOP-STOPPED-ON-PURPOSE merge-main"], "one page for one stopped loop")
+
+
+@case
+def b_silent_on_cap_exit_and_when_the_loop_is_up():
+    eq(ids(W.rule_loop_stopped_on_purpose(healthy(without=("merge-main",), loop2_exit=5))), [], "exit 5 is the cap")
+    eq(ids(W.rule_loop_stopped_on_purpose(healthy(loop2_exit=2))), [], "an old exit line while the loop runs again")
+
+
+@case
+def b_train_unit_exit_status_2_6_7():
+    u = {"train-slot-mover": {"active": "inactive", "code": 1, "status": 6, "pid": 0}}
+    eq(ids(W.rule_loop_stopped_on_purpose(healthy(without=("slot-mover",), units=u))), ["LOOP-STOPPED-ON-PURPOSE slot-mover"])
+    u = {"train-merge-int": {"active": "failed", "code": 1, "status": 2, "pid": 0}}
+    eq(ids(W.rule_loop_stopped_on_purpose(healthy(without=("merge-int",), units=u))), ["LOOP-STOPPED-ON-PURPOSE merge-int"])
+    for bad in ({"active": "inactive", "code": 0, "status": 0}, {"active": "inactive", "code": 1, "status": 1},
+                {"active": "inactive", "code": 2, "status": 2}):   # never ran; plain failure; killed by signal 2
+        eq(ids(W.rule_loop_stopped_on_purpose(healthy(without=("slot-mover",), units={"train-slot-mover": dict(bad, pid=0)}))), [], str(bad))
+
+
+# ------------------------------------------------------------ rule c: LOOP-SILENT
+
+@case
+def c_signer_log_silent_45_min():
+    f = healthy()
+    f["logs"]["signer"] = NOW - 2701
+    a = W.rule_loop_silent(f)
+    eq(ids(a), ["LOOP-SILENT signer"])
+    eq(a[0].severity, "warn")
+    f["logs"]["signer"] = NOW - 2000
+    eq(ids(W.rule_loop_silent(f)), [])
+    f = healthy(without=("signer",))
+    f["logs"]["signer"] = NOW - 9000
+    eq(ids(W.rule_loop_silent(f)), [], "a down loop is LOOP-DOWN, not silent")
+
+
+@case
+def c_prune_and_merge_logs_only_count_with_a_queue():
+    f = healthy()
+    f["logs"].update({"union-prune": NOW - 1900, "merge-main": NOW - 1300})
+    eq(ids(W.rule_loop_silent(f)), [], "queues empty")
+    f["queues"]["integration"] = [qline(1, "integration/ExampleOrg-agents")]
+    eq(ids(W.rule_loop_silent(f)), ["LOOP-SILENT union-prune"], "any queue wakes the prune rule; main queue still empty")
+    f["queues"]["main"] = [qline(2)]
+    eq(ids(W.rule_loop_silent(f)), ["LOOP-SILENT merge-main", "LOOP-SILENT union-prune"])
+    f["holds"] = {"HOLD-MAIN": {"mtime": NOW - 60, "head": "x"}}
+    eq(ids(W.rule_loop_silent(f)), ["LOOP-SILENT union-prune"], "a held merge loop writes nothing by design")
+
+
+# ------------------------------------------------------------ rules d, e, f: files and queues
+
+@case
+def d_runner_stop_file():
+    a = W.rule_runner_stop_file(healthy(amrun_stopped={"mtime": NOW - 300, "head": "2026-12-06T00:00:00Z loop rc=2: TREE-DIFF #1"}))
+    eq(ids(a), ["RUNNER-STOP-FILE"])
+    eq(a[0].severity, "page")
+    assert "TREE-DIFF #1" in a[0].message
+    eq(ids(W.rule_runner_stop_file(healthy())), [])
+
+
+@case
+def e_hold_file_info_then_warn():
+    a = W.rule_hold_file(healthy(holds={"HOLD-MAIN": {"mtime": NOW - 600, "head": "freeze for the cut"}}))
+    eq([(x.id, x.severity) for x in a], [("HOLD-FILE HOLD-MAIN", "info")])
+    a = W.rule_hold_file(healthy(holds={"HOLD-ALL": {"mtime": NOW - 3601, "head": "freeze"}}))
+    eq([(x.id, x.severity) for x in a], [("HOLD-FILE HOLD-ALL", "warn")])
+    assert "freeze" in a[0].message and a[0].evidence["age_s"] == 3601
+    eq(ids(W.rule_hold_file(healthy())), [])
+
+
+@case
+def f_signed_not_merging():
+    f = healthy(queues={"main": [qline(85689), qline(85703)], "integration": []})
+    f["held"] = {"queue-head:main": 7201}
+    a = W.rule_signed_not_merging(f)
+    eq(ids(a), ["SIGNED-NOT-MERGING main"])
+    eq(a[0].severity, "warn")
+    f["held"] = {"queue-head:main": 7100}
+    eq(ids(W.rule_signed_not_merging(f)), [], "under 120 min")
+
+
+@case
+def f_silent_under_any_hold_that_covers_the_head():
+    def facts(**kw):
+        f = healthy(queues={"main": [qline(85689)], "integration": []}, **kw)
+        f["held"] = {"queue-head:main": 9000}
+        return f
+    eq(ids(W.rule_signed_not_merging(facts(holds={"HOLD-ALL": {"mtime": NOW, "head": ""}}))), [], "HOLD-ALL")
+    eq(ids(W.rule_signed_not_merging(facts(holds={"HOLD-MAIN": {"mtime": NOW, "head": ""}}))), [], "HOLD-MAIN")
+    eq(ids(W.rule_signed_not_merging(facts(holds={"HOLD-INTEGRATION": {"mtime": NOW, "head": ""}}))), ["SIGNED-NOT-MERGING main"],
+       "the other queue's hold does not excuse main")
+    eq(ids(W.rule_signed_not_merging(facts(pr_holds=[85689]))), [], "per-change hold file")
+    eq(ids(W.rule_signed_not_merging(facts(held_changes=[{"pr": 85689, "since": NOW, "exact": True}]))), [], "hold label")
+
+
+@case
+def f_queue_head_clock_restarts_when_the_first_line_changes():
+    s1 = W.track({}, {"queue-head:main": "1 aaa"}, 100)
+    s2 = W.track(s1, {"queue-head:main": "1 aaa"}, 200)
+    eq(s2["queue-head:main"]["t"], 100, "same head keeps its start")
+    s3 = W.track(s2, {"queue-head:main": "2 bbb"}, 300)
+    eq(s3["queue-head:main"]["t"], 300, "new head restarts")
+    eq(W.track(s3, {}, 400), {}, "an empty queue drops the clock")
+    eq(W.track({"host-empty:x": {"v": True, "t": 5}}, {}, 400, keep=("host-empty:",)), {"host-empty:x": {"v": True, "t": 5}})
+
+
+# ------------------------------------------------------------ rules g, h, i, j: rows and hosts
+
+@case
+def g_rows_waiting_beside_empty_slots():
+    rows = [row(f"l4t{i}-0000000{i}-a", age=1000) for i in range(6)]
+    f = healthy(rows=rows, hosts=[host("worker_a"), host("worker_b", load5=30.0)])
+    a = W.rule_rows_waiting_beside_empty_slots(f)
+    eq(ids(a), ["ROWS-WAITING-BESIDE-EMPTY-SLOTS"])
+    eq((a[0].severity, a[0].evidence["waiting"], a[0].evidence["load5"]["worker_b"]), ("warn", 6, 30.0))
+    eq(ids(W.rule_rows_waiting_beside_empty_slots(healthy(rows=rows[:5], hosts=[host("worker_a", load5=30.0)]))), [], "5 is not more than 5")
+    eq(ids(W.rule_rows_waiting_beside_empty_slots(healthy(rows=rows))), [], "both hosts loaded")
+    young = [row(f"l4t{i}-0000000{i}-a", age=300) for i in range(9)]
+    eq(ids(W.rule_rows_waiting_beside_empty_slots(healthy(rows=young, hosts=[host("worker_a", load5=30.0)]))), [], "5 min waits")
+    eq(ids(W.rule_rows_waiting_beside_empty_slots(healthy(rows=rows, hosts=[host("worker_a", load5=30.0, reachable=0)]))), [],
+       "an unreachable host is not spare capacity")
+
+
+@case
+def h_host_empty_after_30_min():
+    f = healthy(hosts=[host("worker_a"), host("worker_b", running=0, queued=0)])
+    eq(W.conditions(f).get("host-empty:worker_b"), True)
+    assert "host-empty:worker_a" not in W.conditions(f)
+    f["held"] = {"host-empty:worker_b": 1800}
+    a = W.rule_host_empty(f)
+    eq([(x.id, x.severity) for x in a], [("HOST-EMPTY worker_b", "info")])
+    assert "candidate to stop" in a[0].message
+    f["held"] = {"host-empty:worker_b": 1700}
+    eq(ids(W.rule_host_empty(f)), [])
+    f = healthy(hosts=[host("worker_b", running=0, queued=0)], rows=[row("l4t1-00000001-2a", host="worker_b")])
+    assert "host-empty:worker_b" not in W.conditions(f), "a row recorded for the host means it is not empty"
+
+
+@case
+def i_host_unreachable():
+    a = W.rule_host_unreachable(healthy(hosts=[host("worker_a", reachable=0), host("worker_b")]))
+    eq([(x.id, x.severity) for x in a], [("HOST-UNREACHABLE worker_a", "page")])
+    eq(ids(W.rule_host_unreachable(healthy(hosts=[host("worker_a", updated_at=NOW - 301)]))), ["HOST-UNREACHABLE worker_a"])
+    eq(ids(W.rule_host_unreachable(healthy())), [])
+
+
+@case
+def j_capacity_only_with_exactly_one_host():
+    rows = [row(f"l4t{i:02d}-000000{i:02d}-a", age=1300) for i in range(21)]
+    one = [host("worker_a"), host("worker_b", reachable=0)]
+    a = W.rule_capacity(healthy(rows=rows, hosts=one))
+    eq([(x.id, x.severity) for x in a], [("CAPACITY", "page")])
+    assert "Start the second build host (the XO's action)" in a[0].message
+    eq(ids(W.rule_capacity(healthy(rows=rows))), [], "two hosts up")
+    eq(ids(W.rule_capacity(healthy(rows=rows[:20], hosts=one))), [], "20 is not more than 20")
+    a = W.rule_capacity(healthy(waits=[100] * 8 + [2000, 2500], hosts=one))
+    eq(ids(a), ["CAPACITY"], "90th percentile wait over 30 min")
+    eq(a[0].evidence["wait_p90_s"], 2000)
+    eq(ids(W.rule_capacity(healthy(waits=[100] * 9 + [2500], hosts=one))), [], "p90 is 100")
+    eq(ids(W.rule_capacity(healthy(waits=[2500] * 3, hosts=one))), [], "too few rows for a percentile")
+    eq(W.percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 90), 9)
+
+
+# ------------------------------------------------------------ rules k, l, m, n
+
+@case
+def k_drift_recorder_not_running():
+    a = W.rule_drift(healthy(kv={"drift.last_commit_t": NOW - 1801}))
+    eq([(x.id, x.severity) for x in a], [("DRIFT", "warn")])
+    assert "drift recorder is not running" in a[0].message
+    eq(ids(W.rule_drift(healthy(kv={"drift.last_commit_t": None}))), ["DRIFT"], "never ran")
+    eq(ids(W.rule_drift(healthy())), [])
+
+
+@case
+def l_github_quota():
+    g = {"t": NOW, "ok": True, "core": 799, "core_limit": 5000, "graphql": 4000, "graphql_limit": 5000}
+    a = W.rule_github_quota(healthy(gh=g))
+    eq([(x.id, x.severity) for x in a], [("GITHUB-QUOTA", "warn")])
+    eq(ids(W.rule_github_quota(healthy(gh=dict(g, core=4000, graphql=10)))), ["GITHUB-QUOTA"])
+    eq(ids(W.rule_github_quota(healthy(gh=dict(g, core=800, graphql=800)))), [])
+    eq(ids(W.rule_github_quota(healthy(gh={"t": NOW, "ok": False, "err": "x"}))), [], "an unread quota is not a low quota")
+
+
+@case
+def m_frozen_row():
+    rows = [row("cover1-00000001-a", state="running", log_mtime=NOW - 2701), row("cover2-00000002-b", state="running", log_mtime=NOW - 2600),
+            row("cover3-00000003-c", state="queued", log_mtime=NOW - 9000)]
+    a = W.rule_frozen_row(healthy(rows=rows))
+    eq([(x.id, x.severity) for x in a], [("FROZEN-ROW cover1-00000001-a", "warn")])
+    many = [row(f"cover{i}-000000{i:02d}-a", state="running", log_mtime=NOW - 3000 - i) for i in range(12)]
+    a = W.rule_frozen_row(healthy(rows=many))
+    eq(len(a), 10, "at most 10 listed")
+    eq((a[0].id, a[0].evidence["frozen_total"]), ("FROZEN-ROW cover11-00000011-a", 12))
+    # a row still in its first step is one long silent step by design (measured: up to 162 min): 3 h, not 45 min
+    first = [row("cover1-00000001-a", state="running", log_mtime=NOW - 9000, steps=None)]
+    eq(ids(W.rule_frozen_row(healthy(rows=first))), [], "150 min in the first step")
+    first[0]["log_mtime"] = NOW - 10801
+    a = W.rule_frozen_row(healthy(rows=first))
+    eq(ids(a), ["FROZEN-ROW cover1-00000001-a"], "over 3 h in the first step")
+    assert "still in its first step" in a[0].message
+
+
+@case
+def n_disk():
+    a = W.rule_disk(healthy(hosts=[host("worker_a", disk_free_gb=299.0), host("worker_b")]))
+    eq([(x.id, x.severity) for x in a], [("DISK worker_a", "warn")])
+    eq(ids(W.rule_disk(healthy(hosts=[host("worker_a", disk_free_gb=300.0), host("worker_b", disk_free_gb=None)]))), [])
+
+
+# ------------------------------------------------------------ evaluate and transition
+
+@case
+def stale_store_pauses_its_rules_and_holds_their_alerts():
+    f = healthy(kv={"evlog.heartbeat": NOW - 900}, hosts=[host("worker_a", reachable=0, disk_free_gb=1.0)], store_stale=True)
+    alerts, blind = W.evaluate(f)
+    eq(ids(alerts), ["LOOP-DOWN train-evlog"], "one page for one cause")
+    prev = {"DISK worker_a": {"since": NOW - 100, "severity": "warn", "message": "m"},
+            "DRIFT": {"since": NOW - 100, "severity": "warn", "message": "m"}}
+    open_now, raised, cleared = W.transition(prev, alerts, NOW, blind)
+    assert "DISK worker_a" in open_now, "an alert whose inputs cannot be read is held, not cleared"
+    eq([c[0] for c in cleared], ["DRIFT"])
+
+
+@case
+def a_broken_rule_shows_and_does_not_stop_the_others():
+    f = healthy(amrun_stopped={"mtime": NOW, "head": "x"})
+    f["hosts"] = [{"host": "worker_a"}, None]   # malformed input for the host rules
+    got = ids(W.evaluate(f)[0])
+    assert "RUNNER-STOP-FILE" in got and any(i.startswith("WATCHDOG-RULE-ERROR ") for i in got), got
+
+
+@case
+def transition_raise_hold_escalate_clear():
+    a1 = W.Alert("HOLD-FILE HOLD-MAIN", "info", "m", {})
+    o1, r1, c1 = W.transition({}, [a1], 100)
+    eq((len(r1), len(c1), o1["HOLD-FILE HOLD-MAIN"]["since"]), (1, 0, 100))
+    o2, r2, c2 = W.transition(o1, [a1], 160)
+    eq((len(r2), len(c2), o2["HOLD-FILE HOLD-MAIN"]["since"]), (0, 0, 100), "held: no second event")
+    o3, r3, c3 = W.transition(o2, [a1._replace(severity="warn")], 220)
+    eq((r3[0][1], o3["HOLD-FILE HOLD-MAIN"]["since"]), ("info", 100), "a severity change is reported once, same id")
+    o4, r4, c4 = W.transition(o3, [], 400)
+    eq((o4, r4, [(c[0], c[2]) for c in c4]), ({}, [], [("HOLD-FILE HOLD-MAIN", 300)]))
+
+
+# ------------------------------------------------------------ end to end in a temp folder
+
+def write(path, text, age=None, now=NOW):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as fh:
+        fh.write(text)
+    if age is not None:
+        os.utime(path, (now - age, now - age))
+
+
+def fresh_state():
+    """An empty state store and empty live folders for one end-to-end case."""
+    for d in (STATE, RR, STAGE89, LANE_SIX):
+        shutil.rmtree(d)
+        os.makedirs(d)
+    os.makedirs(os.path.join(STAGE89, "union"))
+    c = T.db()
+    for h in ("worker_a", "worker_b"):
+        c.execute("INSERT INTO hosts (host, reachable, load5, running, queued, disk_free_gb, updated_at) VALUES (?,1,80,5,0,4000,?)", (h, NOW))
+    c.commit()
+    return c
+
+
+def tick(c, now, without=(), agent=0, dry=False):
+    """One watchdog pass at `now` with the recorder and drift timer healthy."""
+    T.kv_set(c, "evlog.heartbeat", now - 5)
+    T.kv_set(c, "drift.last_commit_t", now - 5)
+    c.execute("UPDATE hosts SET updated_at=?", (now,))
+    c.commit()
+    inj = {"procs": [dict(p, start=NOW - 7200) for p in procs(without)], "units": {}, "agent": agent,
+           "gh": {"t": now, "ok": True, "core": 4000, "core_limit": 5000, "graphql": 4000, "graphql_limit": 5000}}
+    return quiet(W.run_pass, c, dry=dry, inject=inj, now=now)
+
+
+def quiet(fn, *a, **kw):
+    """Call fn with stdout discarded: a pass prints its ALERT / CLEAR lines, which would bury the PASS / FAIL lines."""
+    old = sys.stdout
+    sys.stdout = open(os.devnull, "w")
+    try:
+        return fn(*a, **kw)
+    finally:
+        sys.stdout.close()
+        sys.stdout = old
+
+
+def events(c, kind, subject=None):
+    q, args = "SELECT subject, data FROM events WHERE kind=?", [kind]
+    if subject:
+        q, args = q + " AND subject=?", args + [subject]
+    return [(r[0], json.loads(r[1])) for r in c.execute(q, args)]
+
+
+def alert_lines():
+    try:
+        return [json.loads(l) for l in open(W.ALERTS_FILE)]
+    except OSError:
+        return []
+
+
+@case
+def e2e_seeded_stop_raises_within_two_polls_then_one_clear():
+    c = fresh_state()
+    _, open_now, raised, _ = tick(c, NOW)
+    eq((open_now, raised), ({}, []), "healthy first pass")
+    tick(c, NOW + 60, without=("signer",))      # poll 1 after the stop: seen down, inside the grace
+    eq(events(c, "watchdog.alert"), [])
+    tick(c, NOW + 120, without=("signer",))     # poll 2: raised
+    tick(c, NOW + 180, without=("signer",))     # still down: no second alert
+    al = events(c, "watchdog.alert", "LOOP-DOWN signer")
+    eq(len(al), 1, "alert events")
+    eq(al[0][1]["severity"], "page")
+    assert "LOOP-DOWN signer" in open(W.STATUS_FILE).read(), "the open alert is repeated in STATUS.md while it holds"
+    assert "LOOP-DOWN signer" in json.loads(T.kv_get(c, "watchdog.open"))
+    tick(c, NOW + 240)                          # the loop is back
+    cl = events(c, "watchdog.clear", "LOOP-DOWN signer")
+    eq((len(cl), cl[0][1]["stood_s"]), (1, 120), "one clear, with how long it stood")
+    eq(len(events(c, "watchdog.alert", "LOOP-DOWN signer")), 1)
+    eq([(l["event"], l["id"]) for l in alert_lines()], [("alert", "LOOP-DOWN signer"), ("clear", "LOOP-DOWN signer")])
+    eq(json.loads(T.kv_get(c, "watchdog.open")), {})
+    day = os.path.join(STATE, "events", "2026-12-06.jsonl")
+    eq(sorted(json.loads(l)["kind"] for l in open(day)), ["watchdog.alert", "watchdog.clear"], "event log file")
+    c.close()
+
+
+@case
+def e2e_files_holds_queues_and_escalation():
+    c = fresh_state()
+    write(os.path.join(RR, "automerge-queue.txt"), "# main queue\n\n85689 " + "a" * 40 + " main\n85703 " + "b" * 40 + " main\n")
+    write(os.path.join(RR, "automerge-queue-int.txt"), "\n# nothing\n")
+    write(os.path.join(RR, "HOLD-MAIN"), "CODE FREEZE until the claim\nline two " + "x" * 300, age=600)
+    write(os.path.join(RR, "HOLD-MAIN.released-claim33"), "old")
+    write(os.path.join(RR, "HOLD-14357.txt"), "held")
+    write(os.path.join(RR, "HOLD-14035.txt.released"), "released")
+    write(os.path.join(STAGE89, "AMRUN-STOPPED"), "2026-12-06T00:00:00Z loop rc=2: TREE-DIFF " + "y" * 400)
+    write(os.path.join(LANE_SIX, "automerge-loop2.out"), "00:00:01Z GUARD OK\nFOREIGN-TIP: exiting 7\nLOOP2-EXIT rc=7 00:00:02Z\n\n")
+    write(os.path.join(RR, "automerge.log"), "23:52:14Z AUTOMERGED #85717 21920d61 -> main dd0ad9a7fb5e7397 (tree = sim 5d44e453)\n00:01:00Z REFUSE #1 x\n")
+    f, open_now, raised, _ = tick(c, NOW, without=("merge-int", "merge-main"))
+    eq([q["pr"] for q in f["queues"]["main"]], [85689, 85703], "queue lines; blank and # lines ignored")
+    eq(f["queues"]["integration"], [])
+    eq((sorted(f["holds"]), f["pr_holds"]), (["HOLD-MAIN"], [14357]), "released hold files are not holds")
+    eq(len(f["holds"]["HOLD-MAIN"]["head"]), 120)
+    eq((f["loop2_exit"], len(f["amrun_stopped"]["head"])), (7, 200))
+    assert f["merges"] == ["23:52:14Z change #85717 (commit 21920d61) merged into main as 81ce8afd"], f["merges"]
+    got = {a.id: a.severity for a, _ in raised}
+    eq(got, {"HOLD-FILE HOLD-MAIN": "info", "RUNNER-STOP-FILE": "page", "LOOP-STOPPED-ON-PURPOSE merge-main": "page"},
+       "raised (integration runner absent with an empty queue is silent)")
+    _, _, raised, _ = tick(c, NOW + 3100, without=("merge-int", "merge-main"))   # the hold passes 60 min
+    eq([(a.id, a.severity, was) for a, was in raised], [("HOLD-FILE HOLD-MAIN", "warn", "info")])
+    eq(events(c, "watchdog.alert", "HOLD-FILE HOLD-MAIN")[-1][1].get("escalated_from"), "info")
+    os.remove(os.path.join(RR, "HOLD-MAIN"))
+    os.remove(os.path.join(STAGE89, "AMRUN-STOPPED"))
+    _, open_now, _, cleared = tick(c, NOW + 3160, without=("merge-int", "merge-main"))
+    eq(sorted(x[0] for x in cleared), ["HOLD-FILE HOLD-MAIN", "RUNNER-STOP-FILE"])
+    eq(sorted(open_now), ["LOOP-STOPPED-ON-PURPOSE merge-main"])
+    c.close()
+
+
+@case
+def e2e_store_rules_read_the_state_store():
+    c = fresh_state()
+    c.execute("UPDATE hosts SET reachable=0 WHERE host='worker_b'")
+    c.execute("UPDATE hosts SET disk_free_gb=120 WHERE host='worker_a'")
+    for i in range(22):
+        c.execute("INSERT INTO rows (tag, host, kind, state, queued_at) VALUES (?,?,?,?,?)", (f"l4t{i}-0000000{i % 10}-a", "worker_a", "lane", "queued", NOW - 1500))
+    c.execute("INSERT INTO rows (tag, host, kind, state, queued_at, started_at, log_mtime, steps) VALUES ('cover9-00000009-b','worker_a','cover','running',?,?,?,?)",
+              (NOW - 9000, NOW - 9000, NOW - 4000, '[[0, "T:one"]]'))
+    c.execute("INSERT INTO changes (pr, state, labels, author, base, first_seen) VALUES (85120, 'OPEN', '[\"train-hold\"]', 'someone', 'main', ?)", (NOW - 9000,))
+    c.execute("INSERT INTO changes (pr, state, labels, author, base, first_seen) VALUES (15121, 'OPEN', '[\"threshold-docs\"]', 'x', 'main', ?)", (NOW,))
+    T.emit(c, "change.label_added", 85120, t=NOW - 8000, label="train-hold", hold=True)
+    c.commit()
+    f, open_now, _, _ = tick(c, NOW)
+    eq(sorted(open_now), ["CAPACITY", "DISK worker_a", "FROZEN-ROW cover9-00000009-b", "HOST-UNREACHABLE worker_b"])
+    eq([(h["pr"], h["since"], h["exact"]) for h in f["held_changes"] if h["pr"] == 85120], [(85120, NOW - 8000, True)])
+    assert "#85120 2 h 13 min (someone)" in open(W.STATUS_FILE).read()
+    c.close()
+
+
+@case
+def e2e_dry_writes_nothing():
+    c = fresh_state()
+    T.kv_set(c, "evlog.heartbeat", NOW - 5)
+    c.commit()
+    c.close()
+    ro = T.db(readonly=True)
+    _, open_now, raised, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0,
+                                                                              "gh": {"t": NOW, "ok": False, "err": "not read"}})
+    eq([a.id for a, _ in raised], ["DRIFT"], "the dry pass still evaluates")
+    assert not os.path.exists(W.STATUS_FILE) and not os.path.exists(W.ALERTS_FILE), "dry wrote a file"
+    eq(ro.execute("SELECT COUNT(*) FROM events").fetchone()[0], 0)
+    eq(T.kv_get(ro, "watchdog.open"), None)
+    ro.close()
+
+
+@case
+def e2e_busy_store_defers_and_recovers():
+    c = fresh_state()
+    c.close()
+    c = sqlite3.connect(os.path.join(STATE, "state.db"), timeout=0.2)   # short wait so the test is quick
+    c.row_factory = sqlite3.Row
+    tick(c, NOW)
+    other = sqlite3.connect(os.path.join(STATE, "state.db"), timeout=0.2)
+    other.execute("BEGIN IMMEDIATE")   # another writer (evlog mid-round) holds the store
+    inj = {"procs": procs(("signer",)), "units": {}, "agent": 0, "gh": {"t": NOW, "ok": False}}
+    quiet(W.run_pass, c, inject=inj, now=NOW + 60)
+    quiet(W.run_pass, c, inject=inj, now=NOW + 120)
+    assert "state store was busy" in open(W.STATUS_FILE).read(), "the page says the write was deferred"
+    eq(alert_lines(), [], "nothing half-written while busy")
+    other.rollback()
+    other.close()
+    tick(c, NOW + 180, without=("signer",))
+    tick(c, NOW + 240, without=("signer",))
+    eq([l["id"] for l in alert_lines() if l["id"].startswith("LOOP-DOWN")], ["LOOP-DOWN signer"], "recorded once the store is free")
+    c.close()
+
+
+# ------------------------------------------------------------ STATUS.md
+
+@case
+def status_renders_plain_and_short_on_a_busy_day():
+    held = [{"pr": 14000 + i, "author": "someone", "base": "main", "labels": ["train-hold"], "since": NOW - 90000 + i, "exact": i % 2 == 0}
+            for i in range(40)]
+    f = healthy(without=("merge-int", "signer"), kv={"reaper.heartbeat": NOW - 20},
+                queues={"main": [qline(85689 + i) for i in range(9)], "integration": [qline(15295, "integration/ExampleOrg-agents")]},
+                holds={"HOLD-ALL": {"mtime": NOW - 7000, "head": "freeze"}, "HOLD-MAIN": {"mtime": NOW - 100, "head": "tip"}},
+                pr_holds=[14357, 14892], amrun_stopped={"mtime": NOW - 50, "head": "loop rc=2"}, held_changes=held,
+                rows=[row(f"cover{i}-000000{i:02d}-a", state="running", log_mtime=NOW - 3000) for i in range(12)] + [row("l4t1-00000001-b", age=400)],
+                merges=[f"0{i}:00:00Z change #{i} (commit aaaaaaaa) merged into main as bbbbbbbb" for i in range(5)])
+    f["held"] = {"loop-absent:signer": 300, "loop-absent:merge-int": 1000, "queue-head:main": 8000}
+    alerts, blind = W.evaluate(f)
+    open_now, _, _ = W.transition({}, alerts, NOW, blind)
+    assert len(open_now) > 14, f"fixture should overflow the alert list, got {len(open_now)}"
+    text = W.render_status(f, open_now, [f"- 12:0{i} AEDT ALERT X (warn: y)" for i in range(10)])
+    lines = text.splitlines()
+    assert len(lines) <= 80, f"{len(lines)} lines"
+    for want in ("# Build train: status", "AEDT", "UTC)", "## Open alerts: ", " page (needs a person now)", "## Loops", "## Build hosts",
+                 "## Merge queues", "## Holds", "## Last 5 merges", "## GitHub quota", "## Last 10 alert and clear lines",
+                 "signer timer", "DOWN for at least 5 min", "worker_a: reachable", "main: 9 waiting; first in line #85689",
+                 "hold file HOLD-ALL", "AMRUN-STOPPED", "40 open changes carry one", "and 28 more", "core 4000 of 5000", "more (all open alerts"):
+        assert want in text, f"missing {want!r}"
+    first_alert = next(l for l in lines if l.startswith("- PAGE") or l.startswith("- WARN") or l.startswith("- INFO"))
+    assert first_alert.startswith("- PAGE"), "pages are listed first"
+    W.write_status(text)
+    eq(open(W.STATUS_FILE).read(), text)
+    assert not os.path.exists(W.STATUS_FILE + ".tmp"), "the temp file is renamed, not left"
+
+
+@case
+def status_renders_on_empty_facts():
+    f = healthy(hosts=[], gh=None, store_stale=True, kv={"evlog.heartbeat": None, "drift.last_commit_t": None})
+    text = W.render_status(f, {}, [])
+    for want in ("- none", "no host has been recorded yet", "could not be read", "has never written", "- none yet"):
+        assert want in text, f"missing {want!r}"
+
+
+# ------------------------------------------------------------ units and installer
+
+UNITS = os.path.join(REPO, "train", "units")
+SERVICES = ("train-evlog", "train-watchdog", "train-reaper")
+
+
+@case
+def units_have_the_agreed_settings():
+    want = {"train-evlog": "train/bin/evlog.py", "train-watchdog": "train/bin/watchdog.py", "train-reaper": "train/bin/reaper.py --dry-run"}
+    for n in SERVICES:
+        lines = open(os.path.join(UNITS, n + ".service")).read().splitlines()
+        for must in ("Restart=always", "RestartSec=30", "WantedBy=default.target", "WorkingDirectory=%h/src/build-train",
+                     "Environment=PYTHONUNBUFFERED=1", "Environment=HOME=%h"):
+            assert must in lines, f"{n}: missing {must}"
+        ex = [l for l in lines if l.startswith("ExecStart=")]
+        assert len(ex) == 1 and ex[0].endswith(want[n]) and "env -i" not in ex[0], f"{n}: {ex}"
+        path = [l for l in lines if l.startswith("Environment=PATH=")][0]
+        assert all(p in path.split("=", 2)[2].split(":") for p in ("/usr/local/bin", "/usr/bin", "/bin")), path
+    drift = open(os.path.join(UNITS, "train-drift.service")).read().splitlines()
+    assert "Type=oneshot" in drift and "ExecStart=/bin/bash %h/src/build-train/train/bin/drift.sh" in drift
+    assert not any(l.startswith("Restart=") for l in drift), "Restart= is refused by systemd on a oneshot"
+    timer = open(os.path.join(UNITS, "train-drift.timer")).read().splitlines()
+    assert "OnCalendar=*:0/10" in timer and "Unit=train-drift.service" in timer and "WantedBy=timers.target" in timer
+    eq(sorted(os.listdir(UNITS)), ["train-drift.service", "train-drift.timer", "train-evlog.service", "train-reaper.service",
+                                   "train-watchdog.service"])
+
+
+def run_install(args, dst, log, extra=None):
+    stub = os.path.join(TMP, "fake-systemctl.sh")
+    write(stub, '#!/bin/bash\necho "$*" >> "$FAKE_LOG"\ncase $1 in is-active) echo inactive;; is-enabled) echo disabled;; '
+                'show) echo "${FAKE_TRANSIENT:-no}";; esac\n')
+    env = dict(os.environ, TRAIN_V3_UNIT_DIR=dst, TRAIN_V3_SYSTEMCTL=f"bash {stub}", FAKE_LOG=log, **(extra or {}))
+    return subprocess.run(["bash", os.path.join(REPO, "train", "bin", "install-v3.sh")] + args, env=env, capture_output=True, text=True)
+
+
+@case
+def installer_touches_only_v3_units():
+    dst, log = os.path.join(TMP, "unitdir"), os.path.join(TMP, "systemctl.log")
+    shutil.rmtree(dst, ignore_errors=True)
+    write(os.path.join(dst, "train-signer.service"), "lane 9's unit\n")
+    write(log, "")
+    r = run_install([], dst, log)
+    eq(r.returncode, 0, r.stderr)
+    eq(sorted(os.listdir(dst)), ["train-drift.service", "train-drift.timer", "train-evlog.service", "train-reaper.service",
+                                 "train-signer.service", "train-watchdog.service"])
+    eq(open(os.path.join(dst, "train-signer.service")).read(), "lane 9's unit\n", "a unit that is not v3's was changed")
+    eq(open(log).read().split("\n")[:-1], ["daemon-reload"], "a plain install starts nothing")
+    write(log, "")
+    r = run_install(["--enable", "train-signer"], dst, log)
+    eq((r.returncode, open(log).read()), (2, ""), "a name that is not v3's is refused before anything runs")
+    r = run_install(["--enable", "train-watchdog"], dst, log)
+    eq(r.returncode, 0, r.stderr)
+    eq([l for l in open(log).read().splitlines() if l.startswith("enable")], ["enable --now train-watchdog.service"])
+    write(log, "")
+    r = run_install(["--enable", "train-drift"], dst, log)
+    eq([l for l in open(log).read().splitlines() if l.startswith("enable")], ["enable --now train-drift.timer"], "drift = its timer")
+    write(log, "")
+    r = run_install(["--status"], dst, log)
+    eq(r.returncode, 0, r.stderr)
+    assert all(l.split()[0] in ("is-active", "is-enabled", "show") for l in open(log).read().splitlines()), "--status only reads"
+    assert "train-watchdog.service" in r.stdout and "installed, same as the repo" in r.stdout, r.stdout
+    eq(run_install(["--bogus"], dst, log).returncode, 2)
+    # a copy started by hand with systemd-run under the same name outranks the installed file: refuse, change nothing
+    shutil.rmtree(dst)
+    write(log, "")
+    r = run_install(["--enable", "train-evlog"], dst, log, {"FAKE_TRANSIENT": "yes"})
+    eq((r.returncode, os.path.exists(dst)), (3, False), r.stderr)
+    assert not any(l.startswith(("enable", "daemon-reload")) for l in open(log).read().splitlines()), open(log).read()
+    assert "systemctl --user stop train-evlog.service" in r.stderr, r.stderr
+
+
+@case
+def drift_wrapper_records_the_run_and_never_fails():
+    # a copy of the repo layout with a stub snapshot.py: the real one writes to the real repo
+    fake = os.path.join(TMP, "fakerepo")
+    shutil.rmtree(fake, ignore_errors=True)
+    os.makedirs(os.path.join(fake, "train", "bin"))
+    shutil.copytree(os.path.join(REPO, "train", "lib"), os.path.join(fake, "train", "lib"), ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(os.path.join(REPO, "train", "bin", "drift.sh"), os.path.join(fake, "train", "bin", "drift.sh"))
+    c = fresh_state()
+    c.close()
+    for rc, want in ((0, True), (3, False)):
+        write(os.path.join(fake, "train", "bin", "snapshot.py"), f"import sys\nprint('SNAPSHOT stub', sys.argv[1:])\nsys.exit({rc})\n")
+        # GIT_DIR points nowhere so the wrapper's catch-up push can never find a real repository around the temp folder
+        r = subprocess.run(["bash", os.path.join(fake, "train", "bin", "drift.sh")], capture_output=True, text=True, cwd="/",
+                           env=dict(os.environ, GIT_DIR=os.path.join(TMP, "no-such-git-dir")))
+        eq(r.returncode, 0, f"drift.sh must exit 0 (snapshot rc {rc}): {r.stdout} {r.stderr}")
+        assert "['--commit', '--push']" in r.stdout, r.stdout
+        c = T.db(readonly=True)
+        t = T.kv_get(c, "drift.last_commit_t")
+        c.close()
+        eq(t is not None, want, f"drift.last_commit_t after snapshot rc {rc}")
+        if want:
+            assert abs(int(t) - T.now()) < 60
+            c = T.db()
+            c.execute("DELETE FROM kv WHERE key='drift.last_commit_t'")
+            c.commit()
+            c.close()
+
+
+def main():
+    fails = 0
+    for fn in CASES:
+        try:
+            fn()
+            print(f"PASS {fn.__name__}")
+        except Exception as e:   # noqa: BLE001
+            fails += 1
+            where = traceback.extract_tb(e.__traceback__)[-1]
+            print(f"FAIL {fn.__name__}: {type(e).__name__}: {e} (line {where.lineno})")
+    print(f"{len(CASES) - fails} passed, {fails} failed")
+    shutil.rmtree(TMP, ignore_errors=True)
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
