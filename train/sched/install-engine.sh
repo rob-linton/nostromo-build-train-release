@@ -14,6 +14,9 @@ if [ "${1:-}" = --switch-on ]; then
   [ "$src" = "$cur" ] || { echo "REFUSE: the pinned engine (${cur:0:12}) is not the committed source (${src:0:12}): install first"; exit 1; }
   grep -q 'SCHED-V3-ON' "$RR/slotpick.sh" || { echo "REFUSE: rr/slotpick.sh does not carry the hand-over lines"; exit 1; }
   grep -q '/home/reviewer/train-v3/sched/pick.py' "$RR/slotpick.sh" || { echo "REFUSE: the hand-over lines do not name the pinned engine path"; exit 1; }
+  # 6 Dec: the first hand-over lines (picker 598d9a4ecd1a) accept the engine's slot only from the call's arguments, and the
+  # launchers give none: the engine would be set aside at the first pick. The fixed lines carry the picker's own slot list.
+  grep -q '_v3L=" b c d e f g h i j k l m n o p q r s t u v w x y z a 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 1b 1c 1d 1e "' "$RR/slotpick.sh" || { echo "REFUSE: the live picker's hand-over lines are the first version, which accepts the engine's slot only from a call's arguments (every launcher gives none): lane 6 installs train/sched/handover.diff first"; exit 1; }
   [ -e "$RR/SCHED-V3-TESTMODE" ] && { echo "REFUSE: rr/SCHED-V3-TESTMODE exists in the live folder (it must only ever exist in test fixtures)"; exit 1; }
   [ "$(systemctl --user is-active train-sched-guard 2>/dev/null)" = active ] || { echo "REFUSE: the guard (train-sched-guard) is not running"; exit 1; }
   [ -e "$HOME/train-v3/SCHED-GUARD-OFF" ] && { echo "REFUSE: ~/train-v3/SCHED-GUARD-OFF exists (the guard would not act)"; exit 1; }

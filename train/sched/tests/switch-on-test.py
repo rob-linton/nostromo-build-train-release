@@ -10,7 +10,8 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHED = os.path.dirname(HERE)
-PICKER = os.path.join(SCHED, 'slotpick.sh.handover-on-97b3c0d2')
+PICKER = os.path.join(SCHED, 'slotpick.sh.handover2-on-97b3c0d2')      # the fixed hand-over lines
+PICKER_FIRST = os.path.join(SCHED, 'slotpick.sh.handover-on-97b3c0d2')   # the first version, live since 6 Dec 12:10Z
 LH = 'SWITCH-ON CONDITION (shadow part): NOT MET: a hold at the load hold compared'
 CASES = [
     ('the shadow part is met', 'SWITCH-ON CONDITION (shadow part): MET', [], True, {}),
@@ -23,6 +24,7 @@ CASES = [
     ('met, but the pinned engine is not the source', 'SWITCH-ON CONDITION (shadow part): MET', [], False, {'other_engine': True}),
     ('met, but the test-mode file exists in the live folder', 'SWITCH-ON CONDITION (shadow part): MET', [], False, {'testmode': True}),
     ('met, but already on', 'SWITCH-ON CONDITION (shadow part): MET', [], False, {'already': True}),
+    ('met, but the live picker carries the FIRST hand-over lines (slot accepted only from the arguments)', 'SWITCH-ON CONDITION (shadow part): MET', [], False, {'first_lines': True}),
 ]
 
 
@@ -36,7 +38,7 @@ def run(line, extra, opt):
         shutil.copy(os.path.join(SCHED, 'pick.py'), os.path.join(d, 'home/train-v3/sched/pick.py'))
         if opt.get('other_engine'):
             open(os.path.join(d, 'home/train-v3/sched/pick.py'), 'a').write('\n# another version\n')
-        shutil.copy(PICKER, os.path.join(d, 'rr/slotpick.sh'))
+        shutil.copy(PICKER_FIRST if opt.get('first_lines') else PICKER, os.path.join(d, 'rr/slotpick.sh'))
         open(os.path.join(d, 'repo/bin/v3ctl.py'), 'w').write('print("Shadow, last 6 h: stand-in")\nprint(%r)\n' % line)
         open(os.path.join(d, 'stub/systemctl'), 'w').write('#!/bin/bash\necho %s\n' % opt.get('guard', 'active'))
         os.chmod(os.path.join(d, 'stub/systemctl'), 0o755)
