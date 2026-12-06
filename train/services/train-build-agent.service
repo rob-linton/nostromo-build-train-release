@@ -1,0 +1,25 @@
+# Program D (MASTER_PLAN §1D) unit, owner L9 (build-agent-up.sh). Installed by scripts/buildtrain/services/install.sh.
+# The shared build ssh-agent at /run/user/1000/nostromo-build.agent (bh.sh, ssh-interim.sh). Today it is a daemon left in the
+# harness scope by /var/tmp/lane-fleet/build-agent-up.sh. Here it runs in the foreground (-D) in its own unit, and the key is
+# loaded by that same script after the socket appears (SSM -> ssh-add by pipe, never printed).
+# Start refuses while ANY agent answers on the socket (rc 0/1): the old one is stopped by its exact pid first (D-4).
+[Unit]
+Description=Build train: shared build ssh-agent (L9)
+Documentation=file:/var/tmp/example-lane/rr/PROGRAM-D-INVENTORY.md
+StartLimitIntervalSec=1800
+StartLimitBurst=10
+
+[Service]
+Type=simple
+# systemd ignores SIGPIPE in a service by default, so a pipeline here would see EPIPE (exit 1), not SIGPIPE (exit 141).
+IgnoreSIGPIPE=no
+ExecStartPre=/bin/sh -c 'SSH_AUTH_SOCK=/nonexistent/review/disabled-agent ssh-add -l >/dev/null 2>&1; [ $$? -eq 2 ] || { echo "REFUSE: an agent already answers on /run/user/1000/nostromo-build.agent; stop it by its pid first (D-4)"; exit 1; }; rm -f /run/user/1000/nostromo-build.agent'
+ExecStart=/usr/bin/env -i HOME=/home/reviewer PATH=/usr/bin:/bin /usr/bin/ssh-agent -D -a /run/user/1000/nostromo-build.agent
+ExecStartPost=/usr/bin/env -i HOME=/home/reviewer USER=developer LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/1000 PATH=/home/reviewer/.local/bin:/usr/local/bin:/usr/bin:/bin /bin/bash -c 'for i in $$(seq 1 40); do [ -S /run/user/1000/nostromo-build.agent ] && break; sleep 0.25; done; bash /var/tmp/lane-fleet/build-agent-up.sh'
+Restart=on-failure
+RestartSec=30
+StandardOutput=append:/var/tmp/example-lane/rr/loop-logs/train-build-agent.out
+StandardError=inherit
+
+[Install]
+WantedBy=default.target
