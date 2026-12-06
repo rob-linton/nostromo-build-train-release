@@ -17,7 +17,7 @@ SIGN only when ALL hold; anything else REFUSE (it stays with the lane / hand gra
  Never grades by DETACHED-END rc alone or by a FAILED grep. CARRY / INHERITED are NOT automatic here (hand, with
  evidence): a refuse names the reason so the lane or L9 can apply them.
 """
-import json, os, re, subprocess, sys, time, collections, hashlib, calendar
+import json, os, re, subprocess, sys, time, collections, hashlib, calendar, signal
 RR = '/var/tmp/example-lane/rr'; HA = '/var/tmp/example-lane/arm_worker'; OK = '/var/tmp/example-lane/gated-ok'
 G = '/home/reviewer/src/sample_project'; BH = '/var/tmp/lane-fleet/bh.sh'; REPO = 'ExampleOrg/sample_project'
 TARGET = 'integration/ExampleOrg-agents'; BASEARM = HA + '/l6-15029-res-worker_b.json'
@@ -632,6 +632,10 @@ SELFTEST_STRICT = {
     # line with no counts, so it cannot meet SELFTEST_FORM. Keyed "+--self-test": it grades ONLY a row that ran --self-test; the
     # battery's plain (12-gate) row has no key here and grades exactly as before.
     'scripts/config-safety-battery.sh+--self-test': r'\u2705 SELF-TEST GREEN \u2014 battery classifiers \+ verdict math discriminate \(no false-green\)\.',
+    # L9 6 Dec (XO GO + observer GO 15:30, L3 #85878): check-issue-citations' --self-test ends on a line with no counts (:473-474), so
+    # it cannot meet SELFTEST_FORM. Keyed "+--self-test": it grades ONLY a row whose one launcher line is exactly "<script> --self-test"
+    # (selftest_run), never the live check (plain key, no entry here); fullmatch, so SELF-TEST FAILED or a cut line never credits.
+    'scripts/check-issue-citations.py+--self-test': r'SELF-TEST PASSED \u2014 the predicate flags live residuals, ignores historical prose, scopes to present-tense surfaces, and the floor catches a dried-up scan',
 }
 
 # L9 5 Dec (XO GO + observer 15:34/15:46, one rule for every author). A row step whose launcher prints exactly one
@@ -1253,8 +1257,15 @@ def docs_only(files):
 # is UNION-NOTHING and can never PASS (#85202, #84735, #84587, #84745, #84750 all stuck on it). Such a PR needs no TREE-EQ or
 # union; every other docs bar stays (check-anchors, doc-links ok, a clean merge tree, CI, the arm). rr/automerge.sh mirrors it.
 DOCS_MD_RE = re.compile(r'^docs/.+\.md$')
+# XO GO 6 Dec 02:2xZ (DOCS-MD-ONLY widening; L5 #85857, L3 #85190/#85252): every docs-only path (DOCS_RE above: docs/, Documentation/,
+# .claude/skills|rules .md, top-level .md) has nothing to compile, exactly as docs/**.md: union-check.sh files all of them under
+# "nothing" (its `*.md|Documentation/*|docs/*` case) and writes PASS nothing-to-compile. So the D: bar no longer asks a docs-only
+# head for TREE-EQ or a union PASS; every other docs bar stays (check-anchors, regenerate on verification .md, doc-links, a
+# computable merge tree that is not the base's, CI, the arm). The merge loops are unchanged: rr/automerge.sh still merges only
+# docs/**.md with no union and no_union_change() below still mirrors that; any other docs-only path takes the runner's union
+# path, whose union-check row is PASS nothing-to-compile.
 def docs_md_only(files):
-    return bool(files) and all(DOCS_MD_RE.match(f) for f in files)
+    return docs_only(files)
 
 ANCHORS_OK_LINE = 'OK: every resolvable anchor still points at what its sentence claims.'   # check-anchors.py :1215, the scan's last line
 
@@ -1306,7 +1317,9 @@ def docs_path(G, base_ref, H, p, rows, doclinks_cmd=None, union_status_cmd=None,
     us_cmd = union_status_cmd or ['bash', '/var/tmp/lane-nine/union-status.sh']
     mbr, dmb = sh(['git', '-C', G, 'merge-base', base_ref, H]); dmb = dmb.strip()
     if mbr != 0 or not re.fullmatch(r'[0-9a-f]{40}', dmb): return False, [], ''
-    _, dfl = sh(['git', '-C', G, 'diff', '--name-only', dmb, H]); dfiles = [x for x in dfl.splitlines() if x.strip()]
+    # review H1 (DOCS-MD-ONLY widening, 6 Dec): --no-renames, so a file renamed INTO a docs path also lists its old (deleted) name
+    # and a code deletion cannot pass as docs-only (plain --name-only reports a rename's new name only).
+    _, dfl = sh(['git', '-C', G, 'diff', '--name-only', '--no-renames', dmb, H]); dfiles = [x for x in dfl.splitlines() if x.strip()]
     if not docs_only(dfiles): return False, [], ''
     arows = {x['key']: x['rc'] for x in rows} if rows else {}
     _, dl = sh(dl_cmd + [f'{p}:{H}'], t=600)
@@ -1320,7 +1333,7 @@ def docs_path(G, base_ref, H, p, rows, doclinks_cmd=None, union_status_cmd=None,
     _, bt = sh(['git', '-C', G, 'rev-parse', base_ref + '^{tree}']); bt = bt.strip()
     if mt and bt and mt == bt: why.append(f'D: merge tree {mt[:8]} equals the base tree: the head adds nothing on top of base (already merged?)')
     if os.path.exists(RR + '/DOCS-PATH-SUSPENDED'): why.append('D: docs-only path SUSPENDED (XO MAJOR: two PRs read one merge tree; rr/DOCS-PATH-SUSPENDED)')
-    note = f'DOCS-ONLY path (XO 2 Dec (a)): {dl.strip() or "doc-links ?"}; head {H[:8]} merge tree {mt[:8]} ' + ('TREE-EQ' if ht == mt else ('DOCS-MD-ONLY (docs/**.md, nothing to compile; XO 3 Dec)' if docs_md_only(dfiles) and not (ust or '').startswith('PASS') else (ust or 'NONE')[:60]))
+    note = f'DOCS-ONLY path (XO 2 Dec (a)): {dl.strip() or "doc-links ?"}; head {H[:8]} merge tree {mt[:8]} ' + ('TREE-EQ' if ht == mt else ('DOCS-MD-ONLY (docs-only paths, nothing to compile; XO 3 Dec, widened 6 Dec)' if docs_md_only(dfiles) and not (ust or '').startswith('PASS') else (ust or 'NONE')[:60]))
     # review LOW-1 (L2 patch): say so when the green T:check-anchors.py gate row, not the arm, carried check-anchors
     if anchors_row and arows.get(ANCHORS_KEY) != 0: note += f'; check-anchors from the green T:check-anchors.py gate row (arm: {arows.get(ANCHORS_KEY, "missing")})'
     return True, why, note
@@ -1333,6 +1346,7 @@ def arm_notrun_covered(key, newest, logs, backend_touched=None):
     """XO 2 Dec rule: an arm step that did NOT run (train2 skipped / rc 97) counts only when the same gate has a green
     gate row at THIS head: newest[T:<label>] rc 0 AND that log's GATEEV for the same script passes gate_evidence (the
     gate-row evidence rule). Anything else refuses. Pure (fixture: rr/test-arm-notrun.sh)."""
+    if key.split()[1:] == ['--self-test'] and selftest_row_covered(key.split()[0], newest, logs): return True   # L9 6 Dec (XO GO, #85810 gd): an arm "<script> --self-test" step is covered by its green T:<stem>+self-test row (selftest_row_covered: one exact launcher line, gate_evidence); else as before
     n = newest.get('T:' + gate_row_label(key)) if isinstance(newest, dict) else None
     if not n: return False
     sc = os.path.basename(key.split()[0])
@@ -1572,20 +1586,118 @@ def fg_line(text):
     m = _FG_CFG.match(text)
     return m.group(1) if m else FG_OPEN
 
+# XO 6 Dec FEATURE-GATE correction (observer 11:41): a cfg expression is read as a BOOLEAN over (features on, test target).
+# feature="x" = x on; not(...) = the reverse (code under not(feature="x") compiles only with x OFF, so --all-features or a step
+# with x on never covers it); any(...)/all(...) as written; `test` = the step builds the crate's own test target; host terms
+# read for these Linux hosts (unix, target_os="linux", target_family="unix": true; windows, other target_os: false;
+# debug_assertions: true; doc, docsrs, miri, coverage, fuzzing: false). Anything else (target_arch, a cfg it cannot parse) is
+# UNREADABLE (only --all-features covers it, as before). A gate that is a plain feature or all() of features (with true host
+# terms) stays the frozenset it always was; every other readable gate is an FGX and is evaluated per step.
+_FGX_TOK = re.compile(r'\s*(?:(?P<s>"[^"]*")|(?P<i>[A-Za-z_][A-Za-z0-9_]*)|(?P<p>[(),=]))')
+_FG_HOST = {'unix': True, 'windows': False, 'debug_assertions': True, 'doc': False, 'docsrs': False, 'miri': False,
+            'coverage': False, 'fuzzing': False}
+def fg_parse(expr):
+    """Pure. A cfg expression -> AST ('f', name) | ('t',) | ('c', bool) | ('not', a) | ('all'|'any', [a...]), or None."""
+    toks, i = [], 0
+    while i < len(expr):
+        m = _FGX_TOK.match(expr, i)
+        if not m or m.end() == i:
+            if expr[i:].strip() == '': break
+            return None
+        toks.append((m.lastgroup, m.group(m.lastgroup))); i = m.end()
+    pos = [0]
+    def peek(): return toks[pos[0]] if pos[0] < len(toks) else (None, None)
+    def take(): t = peek(); pos[0] += 1; return t
+    def term():
+        k, v = take()
+        if k != 'i': raise ValueError
+        if peek() == ('p', '('):
+            if v not in ('all', 'any', 'not'): raise ValueError
+            take(); args = []
+            while peek() != ('p', ')'):
+                args.append(term())
+                if peek() == ('p', ','): take()
+                elif peek() != ('p', ')'): raise ValueError
+            take()
+            if v == 'not':
+                if len(args) != 1: raise ValueError
+                return ('not', args[0])
+            return (v, args)
+        if peek() == ('p', '='):
+            take(); k2, s = take()
+            if k2 != 's': raise ValueError
+            s = s[1:-1]
+            if v == 'feature': return ('f', s)
+            if v == 'target_os': return ('c', s == 'linux')
+            if v == 'target_family': return ('c', s == 'unix')
+            raise ValueError
+        if v == 'test': return ('t',)
+        if v in _FG_HOST: return ('c', _FG_HOST[v])
+        raise ValueError
+    try:
+        a = term()
+        if pos[0] != len(toks): return None
+        return a
+    except (ValueError, TypeError): return None
+def fg_eval(a, on, test):
+    """Pure. The cfg AST under (features on, test target built)."""
+    k = a[0]
+    if k == 'f': return a[1] in on
+    if k == 't': return bool(test)
+    if k == 'c': return a[1]
+    if k == 'not': return not fg_eval(a[1], on, test)
+    if k == 'all': return all(fg_eval(x, on, test) for x in a[1])
+    return any(fg_eval(x, on, test) for x in a[1])
+def fg_feats(a, neg=False, out=None):
+    """Pure. {(feature, wanted_on)} named by the AST (wanted_on False under an odd number of not())."""
+    out = set() if out is None else out
+    if a[0] == 'f': out.add((a[1], not neg))
+    elif a[0] == 'not': fg_feats(a[1], not neg, out)
+    elif a[0] in ('all', 'any'):
+        for x in a[1]: fg_feats(x, neg, out)
+    return out
+class FGX:
+    """A readable feature gate that is not a plain conjunction of features (not(), any(), test, a false host term)."""
+    __slots__ = ('expr', 'ast')
+    def __init__(self, expr, ast): self.expr, self.ast = expr, ast
+    def __repr__(self): return f'cfg({self.expr})'
+    def __eq__(self, o): return isinstance(o, FGX) and o.expr == self.expr
+    def __hash__(self): return hash(self.expr)
+def fg_on_ok(g, on, test, allf=False):
+    """Pure. True when gate g (frozenset | FGX | 'UNREADABLE') compiles in a step with these features on. allf: --all-features
+    (covers a frozenset or UNREADABLE as before; an FGX is evaluated with every feature on, so a not() is NOT covered)."""
+    if g == 'UNREADABLE': return bool(allf)
+    if isinstance(g, FGX): return fg_eval(g.ast, on, test)
+    return bool(allf) or g <= on
+def fg_test_ctx(d, unit, p):
+    """Pure. Whether invocation d builds the crate's own test target for file p (cfg(test) on): a tests/ file always is (a test
+    target); a src/ file only when the lib/bins are built as tests: no target selector, --lib/--bins, --tests or --all-targets."""
+    if p.startswith(unit + '/tests/'): return True
+    return bool(d['lib'] or d['alltgt'] or not (d['tests'] or d['anytest']))
+
 def fg_gate(expr):
     """Pure. A file-level cfg expression -> frozenset of the features it needs (all of them), None when it names no feature,
     'UNREADABLE' when it uses any()/not() over features or does not close on its line (only --all-features covers it)."""
     if expr == FG_OPEN: return 'UNREADABLE'
     feats = re.findall(r'feature\s*=\s*"([^"]+)"', expr)
     if not feats: return None
-    if re.search(r'\b(any|not)\s*\(', expr): return 'UNREADABLE'
-    return frozenset(feats)
+    a = fg_parse(expr)
+    if a is None: return 'UNREADABLE'
+    # a plain feature, or all() of features and TRUE host terms: the frozenset it always was
+    if a[0] == 'f': return frozenset([a[1]])
+    if a[0] == 'all' and all(x[0] == 'f' or x == ('c', True) for x in a[1]): return frozenset(x[1] for x in a[1] if x[0] == 'f')
+    # a gate no build on these hosts can turn on (e.g. all(windows, feature="x")) compiles nowhere here: no requirement
+    fs = sorted({f for f, _ in fg_feats(a)})
+    if len(fs) <= 8 and not any(fg_eval(a, {f for j, f in enumerate(fs) if mask >> j & 1}, t) for mask in range(1 << len(fs)) for t in (False, True)):
+        return None
+    return FGX(expr, a)
 
 def fg_crate(unit, gated, toml_text):
     """Pure. gated {path: expr} for one unit (test-bearing files with a file-level cfg) + its Cargo.toml text ->
     dict(files={path: frozenset|'UNREADABLE'}, table={feature: [subfeatures]}, default=[...], pkg=name) or None when no file
     is feature-gated; 'UNREADABLE' when the Cargo.toml cannot be parsed."""
-    files = {p: g for p, g in ((p, fg_gate(e)) for p, e in gated.items()) if g is not None}
+    h1 = {p for p, e in gated.items() if e.startswith(FG_H1)}   # H1: gated only through a parent's `mod` line (compile-only)
+    files = {p: g for p, g in ((p, fg_gate(e[len(FG_H1):] if e.startswith(FG_H1) else e)) for p, e in gated.items()) if g is not None}
     try:
         import tomllib; ct = tomllib.loads(toml_text or '')
         table = {k: [x for x in v if isinstance(x, str)] for k, v in (ct.get('features') or {}).items() if isinstance(v, list)}
@@ -1607,6 +1719,7 @@ def fg_crate(unit, gated, toml_text):
             files[f'{unit}/tests/{nm if isinstance(nm, str) else "?"}.rs'] = 'UNREADABLE'; continue
         if not rf: continue
         k = f'{unit}/tests/{nm}.rs'; old = files.get(k)
+        if isinstance(old, FGX): files[k] = FGX('all(' + old.expr + ', ' + ', '.join(f'feature = "{x}"' for x in rf) + ')', ('all', [old.ast] + [('f', x) for x in rf])); continue
         files[k] = 'UNREADABLE' if old == 'UNREADABLE' else frozenset(rf) | (old or frozenset())
     if not files: return None
     if not isinstance(pkg, str) or not pkg: return 'UNREADABLE'
@@ -1614,7 +1727,8 @@ def fg_crate(unit, gated, toml_text):
     # replay (L9 6 Dec): a crate whose every gate its DEFAULT features already turn on compiles them in any run that keeps the
     # defaults: only an invocation with --no-default-features is judged for it (a script row still credits it)
     return dict(files=files, table=table, default=list(table.get('default', [])), pkg=pkg, src=srcp,
-                dflt_only=all(g != 'UNREADABLE' and g <= dc for g in files.values()))
+                dflt_only=all(g != 'UNREADABLE' and (all(w for _, w in fg_feats(g.ast)) and fg_eval(g.ast, dc, False) and fg_eval(g.ast, dc, True) if isinstance(g, FGX) else g <= dc)
+                              for g in files.values()), h1={p for p in h1 if p in files})
 
 def fg_closure(feats, table):
     """Pure. The features turned on by feats, following the crate's own [features] table (dep:/pkg/ entries are not its own)."""
@@ -1701,7 +1815,7 @@ def fg_missing(unit, info, files):
     elif any(f.startswith(unit + '/src/') for f in files): scope = [g for p, g in info['files'].items() if p.startswith(unit + '/src/')]; tests = '--lib'
     else: scope = list(info['files'].values()); tests = '-'
     if any(g == 'UNREADABLE' for g in scope): return info['pkg'], ['ALL'], tests
-    return info['pkg'], sorted(set().union(*[g - dc for g in scope]) if scope else set()), tests
+    return info['pkg'], sorted(set().union(*[((set() if fg_eval(g.ast, dc, True) else {f for f, w in fg_feats(g.ast) if w}) if isinstance(g, FGX) else g) - dc for g in scope]) if scope else set()), tests
 
 def _fg_scope(d, unit, files):
     """Pure. The gated files in one invocation's scope (review HIGH-1: the UNION of what it selects; no selector = all)."""
@@ -1730,11 +1844,16 @@ def fg_why(cmd, unit, info):
         how = fg_targets(d, unit, info['pkg'])
         if how is None: continue
         hit = True
-        if d['all']: continue
+        if d['all'] and not any(isinstance(g, FGX) for g in info['files'].values()): continue
         scope = _fg_scope(d, unit, info['files'])
         if not scope: continue
-        on = _fg_on(d, how, info)
+        on = fg_closure(list(info['table']), info['table']) if d['all'] else _fg_on(d, how, info)
         for p, g in sorted(scope.items()):
+            if isinstance(g, FGX):
+                if fg_eval(g.ast, on, fg_test_ctx(d, unit, p)): continue
+                if d['bad'] or d['barevar']: return f'a $VAR/backquote it cannot read and {p} (cfg({g.expr})) does not compile with its literal flags'
+                return f'{p} (cfg({g.expr})) does not compile in this step (features on: {",".join(sorted(on)) or "none"}; test target: {"yes" if fg_test_ctx(d, unit, p) else "no"})'
+            if d['all']: continue
             if g == 'UNREADABLE': return f'{p} has an any()/not() feature gate (only --all-features covers it)'
             if not g <= on and (d['bad'] or d['barevar']): return f'a $VAR/backquote it cannot read (a features value, or a bare token that may drop the defaults) and its literal features do not turn on {",".join(sorted(g - on))} for {p} (fail closed)'
             if not g <= on: return f'without feature(s) {",".join(sorted(g - on))} {p} compiled EMPTY ({len(scope)} gated file(s) in scope)'
@@ -1749,8 +1868,8 @@ def fg_must(unit, info, files):
     if not isinstance(info, dict): return set()
     fs = set(files or ()); src = info.get('src', {})
     if any(p in (unit + '/src/lib.rs', unit + '/src/main.rs') for p in info['files']) or any(src.get(p) in (unit + '/src/lib.rs', unit + '/src/main.rs') for p in info['files']):
-        return set(info['files'])
-    return {p for p in info['files'] if p in fs or src.get(p) in fs}
+        return set(info['files']) - set(info.get('h1', ()))
+    return {p for p in info['files'] if (p in fs or src.get(p) in fs) and p not in info.get('h1', ())}
 
 def fg_file_ok(cmd, unit, info, p):
     """Pure. True when some invocation of the step targets the crate with gated file p in its scope and p's features on."""
@@ -1759,6 +1878,9 @@ def fg_file_ok(cmd, unit, info, p):
     for d in fg_invocations(cmd):
         how = fg_targets(d, unit, info['pkg'])
         if how is None or p not in _fg_scope(d, unit, info['files']): continue
+        if isinstance(g, FGX):
+            if fg_eval(g.ast, fg_closure(list(info['table']), info['table']) if d['all'] else _fg_on(d, how, info), fg_test_ctx(d, unit, p)): return True
+            continue
         if d['all']: return True
         if g != 'UNREADABLE' and g <= _fg_on(d, how, info): return True
     return False
@@ -1900,8 +2022,31 @@ def clippy_covers(sc, p2u, has_cd):
         return {m.group(1)} if m else set()
     return set()   # review HIGH 3: no -p and no --manifest-path (the cwd's workspace) credits nothing
 
-def t_clippy(files, logs, p2u):
-    """Pure given its inputs. (reasons, notes) for the clippy rule."""
+def fg_clippy_why(cmd, unit, info, files):
+    """Pure. XO 6 Dec FEATURE-GATE H3: None when the ONE cargo clippy call in cmd compiles every CHANGED gated file of unit
+    (fg_why's reading of the call as if it were a test run: features, defaults, --all-features, -p/--manifest-path; test
+    target = --all-targets/--tests), else the reason. A crate whose gates its defaults turn on needs nothing unless the call
+    drops the defaults. Read-only reuse of fg_invocations (clippy's own `-- -D warnings` tail is not read)."""
+    if not isinstance(info, dict): return 'its Cargo.toml [features] could not be read (fail closed)'
+    fs = set(files or ()); srcm = info.get('src', {})
+    gch = {p: g for p, g in info['files'].items() if p in fs or srcm.get(p) in fs}
+    if not gch: return None
+    ds = [d for d in fg_invocations(re.sub(r'\bcargo\s+clippy\b', 'cargo test', cmd, count=1)) if fg_targets(d, unit, info['pkg'])]
+    if info.get('dflt_only') and ds and not any(d['nodef'] or d['barevar'] for d in ds): return None
+    if not ds: return 'the clippy call cannot be read for this crate (fail closed)'
+    for d in ds:
+        how = fg_targets(d, unit, info['pkg']); allon = fg_closure(list(info['table']), info['table'])
+        on = allon if d['all'] else _fg_on(d, how, info); bad = []
+        for p, g in sorted(gch.items()):
+            if p.startswith(unit + '/tests/') and not d['alltgt']: bad.append(p); continue
+            if not fg_on_ok(g, on, bool(d['alltgt']), d['all']): bad.append(p)
+        if not bad: return None
+    g0 = gch[bad[0]]
+    want = sorted({f for f, w in fg_feats(g0.ast) if w}) if isinstance(g0, FGX) else (['ALL'] if g0 == 'UNREADABLE' else sorted(g0))
+    return f'{len(bad)} changed gated file(s) do not compile in it, e.g. {bad[0]} ({g0!r}); a row that clears it: cargo clippy -p {info["pkg"]} --all-targets' + (f' --features {",".join(want)}' if want and want != ['ALL'] else '') + ' -- -D warnings'
+
+def t_clippy(files, logs, p2u, freq=None):
+    """Pure given its inputs. (reasons, notes) for the clippy rule. freq (XO 6 Dec FEATURE-GATE H3): the crates' gate info."""
     need, notes = [], []
     for unit in clippy_rs_units(files):
         hit, near = None, []
@@ -1916,6 +2061,8 @@ def t_clippy(files, logs, p2u):
                 if not wired: near.append(f'{where}: step rc is not clippy\'s own (needs the call at a command position, then only redirections and "; r=$?")'); continue
                 cov = clippy_covers(sc, p2u, cd)
                 if unit in cov:
+                    fw = fg_clippy_why(cmd, unit, freq[unit], files) if freq and unit in freq else None
+                    if fw: near.append(f'{where}: FEATURE-GATE: {fw}'); continue
                     if st[lab] == 0: hit = hit or where
                     else: near.append(f'{where}: red rc={st[lab]}')
                 elif unit in clippy_covers(dict(sc, all_targets=True, deny=True, loose=False), p2u, cd):
@@ -1924,7 +2071,56 @@ def t_clippy(files, logs, p2u):
         else: need.append(f'T: unit {unit}: a .rs file changed and no green clippy step at this head lints it (one `cargo clippy -p <its package> --all-targets -- -D warnings` step)' + (' [' + '; '.join(near[:3]) + ']' if near else ''))
     return need, notes
 
-def t_head_inputs(G, H, units):
+FG_H1 = '\x00H1 '   # an H1 gate's expression in t_head_inputs' gates map (fg_crate strips it and records info['h1'])
+_FG_MODDECL = r'\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+%s\s*([;{])'
+def fg_mod_chain(show, unit, f):
+    """Pure given show(path)->text|None. The cfg expressions on the `mod` lines that reach CHANGED file f (unit/src/...rs) from
+    the crate roots (lib.rs, main.rs; a parent is <dir>.rs or <dir>/mod.rs, so a 2018-style foo.rs declaring `mod bar;`
+    counts), file-level #![cfg( lines of each parent excluded (they gate the parent, read separately). Returns (exprs, ok):
+    ok False = not readable (inline `mod a { mod b; }`, #[path], cfg_attr other than a lint/derive/doc, a multi-line #[cfg(,
+    no declaring parent found): UNREADABLE."""
+    rel = f[len(unit) + 5:]
+    if not rel.endswith('.rs') or rel in ('lib.rs', 'main.rs') or rel.startswith('bin/'): return [], True
+    parts = rel[:-3].split('/')
+    if parts[-1] == 'mod': parts = parts[:-1]
+    out = []
+    for k in range(len(parts)):
+        name, pd = parts[k], '/'.join(parts[:k])
+        parents = [f'{unit}/src/lib.rs', f'{unit}/src/main.rs'] if k == 0 else [f'{unit}/src/{pd}.rs', f'{unit}/src/{pd}/mod.rs']
+        found = False
+        for pp in parents:
+            t = show(pp)
+            if t is None: continue
+            L = t.split('\n')
+            for i, l in enumerate(L):
+                m = re.match(_FG_MODDECL % re.escape(name), l)
+                if not m: continue
+                if m.group(1) == '{': return out, False   # an inline module: its inner `mod` lines are not followed
+                found = True; j = i - 1; blk = []
+                while j >= 0:   # the attribute block right above: stop at a blank line or a code line
+                    s = L[j].strip()
+                    if s == '' or (s.endswith((';', '{', '}')) and not s.startswith(('#', '//'))): break
+                    blk.insert(0, s); j -= 1
+                code = [s for s in blk if not s.startswith('//')]
+                if any(not s.startswith('#[') or not s.endswith(']') for s in code):   # a multi-line attribute
+                    if re.search(r'feature\s*=', ' '.join(code)): return out, False
+                    break
+                for s in code:
+                    if s.startswith('#[path'): return out, False
+                    if s.startswith('#[cfg_attr('):
+                        if re.search(r'feature\s*=', s) and not re.search(r',\s*(allow|warn|deny|expect|derive|doc)\s*[(=]', s): return out, False
+                        continue
+                    if s.startswith('#[cfg('):
+                        mm = re.fullmatch(r'#\[cfg\((.*)\)\]', s)
+                        if not mm: return out, False   # multi-line or trailing text
+                        if re.search(r'feature\s*=', mm.group(1)): out.append(mm.group(1))
+                    elif not s.startswith('#['): return out, False   # a continuation line we cannot read
+                break
+            if found: break
+        if not found: return out, False
+    return out, True
+
+def t_head_inputs(G, H, units, changed=None):
     """Reads the head tree once: (paths, cargo_tomls, grep_hit) or None when it cannot be read (a refusal)."""
     rc, out = sh(['git', '-C', G, 'ls-tree', '-r', '--name-only', H])
     if rc != 0: return None
@@ -1964,6 +2160,23 @@ def t_head_inputs(G, H, units):
             th = {l.split(':', 1)[1] if ':' in l else l for l in o.splitlines()}
             for pth, (un, e) in src.items():
                 if pth in th or any(x.startswith(moddir(pth)) for x in th): gates.setdefault(un, {})[pth] = e   # a gated lib.rs gates all of src/
+    # XO 6 Dec FEATURE-GATE H1 (observer 11:41): a CHANGED src .rs reached only through a cfg(feature) `mod` line in any parent is
+    # gated by those lines (all of them, with its own file-level gate); unreadable -> UNREADABLE. Compile-only (fg_must skips it).
+    if dirs and changed:
+        def show(p):
+            r = subprocess.run(['git', '-C', G, 'show', f'{H}:{p}'], capture_output=True, timeout=60)
+            return r.stdout.decode('utf-8', 'replace') if r.returncode == 0 else None
+        pset = set(paths)
+        for f in sorted(set(changed)):
+            mm = re.match(r'((?:backend/crates|tools|keyservice/crates)/[^/]+)/src/.+\.rs$', f)
+            if not mm or mm.group(1) not in dirs or f not in pset: continue
+            un = mm.group(1); ex, ok = fg_mod_chain(show, un, f)
+            own = cand.get(f, (None, None))[1] if dirs else None
+            if not ok: gates.setdefault(un, {})[f] = FG_H1 + FG_OPEN; continue
+            if not ex: continue
+            allx = ex + ([own] if own and own != FG_OPEN else [])
+            if own == FG_OPEN: gates.setdefault(un, {})[f] = FG_H1 + FG_OPEN; continue
+            gates.setdefault(un, {})[f] = FG_H1 + (allx[0] if len(allx) == 1 else 'all(' + ', '.join(allx) + ')')
     return paths, texts, (lambda u: u in hits), gates
 
 def queue_file(base):
@@ -2347,7 +2560,38 @@ def main():
     T_COLLECT = time.time()   # fresh_sign(): a receipt written after this instant is not withdrawn by this round
     logs_all = collect(sorted({m['headRefOid'][:8] for m in meta.values() if m}))
     res = {}; FGM = {}   # FGM: XO 6 Dec FEATURE-GATE-MISSING (read-only output)
+    # L9 6 Dec (XO MAJOR, observer 17:54: rounds 160-162 hit the 1500 s timeout and printed NOTHING; the skip cache, written only
+    # after the loop, was never saved, so every later round graded all ~200 in full again). In the timer's mode (SKIPMODE):
+    # (3) rr/class-release.txt's changes are judged FIRST, then rr/class-members.txt's (the picker's own class files, the one
+    # source; XO 17:57), so a cut never lands on them; (2) each change's verdict is printed and flushed, and the skip cache saved, as soon as the change is judged (at the
+    # start of the next one, and after the loop); SIGTERM (the timer's `timeout 1500`) sets a stop flag: the change being judged
+    # finishes, "ROUND-TIMEOUT judged N of M" is printed, and the round ends through the normal path (cache, FGM file, summary).
+    # What is accepted is unchanged: only the order, the printing time and the cache-save time move.
+    STREAM = SKIPMODE and not js; EMITTED = set(); STOP = []; prev = None; FGM_OLD = {}
+    if SKIPMODE:
+        def cls_nums(fn):
+            try: return [l.split()[0] for l in open(RR + '/' + fn) if re.match(r'[0-9]+(\s|$)', l)]
+            except OSError: return []
+        rel, mem = set(cls_nums('class-release.txt')), set(cls_nums('class-members.txt'))
+        prs = [p for p in prs if p in rel] + [p for p in prs if p in mem and p not in rel] + [p for p in prs if p not in rel and p not in mem]
+        signal.signal(signal.SIGTERM, lambda s_, f_: STOP.append(time.time()))
+    if STREAM:
+        try: FGM_OLD = json.load(open(FGM_FILE))
+        except (OSError, ValueError): FGM_OLD = {}
+    def done_one(q):
+        if q in EMITTED or q not in res: return
+        r = res[q]
+        if r.get('skipped') and str(q) in FGM_OLD and FGM_OLD[str(q)].get('head') == r.get('head'): r['fgmissing'] = FGM_OLD[str(q)]['missing']
+        emit(q, r); EMITTED.add(q)
+        try:
+            with open(SKIP_CACHE + '.new', 'w') as fh: json.dump(CACHE, fh)
+            os.replace(SKIP_CACHE + '.new', SKIP_CACHE)
+        except OSError: pass
     for p in prs:
+        if STREAM and prev is not None: done_one(prev)
+        if STOP:
+            print(f"ROUND-TIMEOUT judged {sum(1 for q in EMITTED if not res[q].get('interrupted'))} of {len(prs)} (SIGTERM at {time.strftime('%H:%M:%SZ', time.gmtime(STOP[0]))}; next unjudged #{p}; release/sync first)", flush=True); break
+        prev = p
         m = meta[p]; why = []
         if not m: res[p] = dict(verdict='REFUSE', why=['gh view failed']); continue
         H = m['headRefOid']; h8 = H[:8]
@@ -2395,7 +2639,7 @@ def main():
                     if bad: why.append(f'S: sync invariant: {len(bad)} credited file(s) at the head match neither the main parent nor the integration parent ({" ".join(bad[:3])}): refuse')
                     else: tfl = SYNC_INFO[p]['resolved']
                 tun = t_units(tfl)
-                thi = t_head_inputs(G, H, tun) if tun else ([], {}, lambda u: False, {})
+                thi = t_head_inputs(G, H, tun, changed=tfl) if tun else ([], {}, lambda u: False, {})
                 if thi is None: why.append('T: the head tree could not be read (own-tests rule): refuse')
                 else:
                     b2u, p2u, hasd = t_index(thi[1], thi[0])
@@ -2406,7 +2650,7 @@ def main():
                                        lambda pth: sh(['git', '-C', G, 'cat-file', '-e', f'{H}:{pth}'])[0] == 0,
                                        head_text=lambda pth: (lambda r: r[1] if r[0] == 0 else None)(sh(['git', '-C', G, 'show', f'{H}:{pth}'])), feat=feat)
                     why += tn; ignored += tnotes
-                    cn, cnotes = t_clippy(tfl, logs, p2u); why += cn; ignored += cnotes   # XO 5 Dec clippy rule
+                    cn, cnotes = t_clippy(tfl, logs, p2u, freq=freq); why += cn; ignored += cnotes   # XO 5 Dec clippy rule (+ FEATURE-GATE H3, XO 6 Dec)
         for lab in need:
             n = newest.get('T:' + lab) if isinstance(newest, dict) else None
             if not n: why.append(f'G: gated row {lab} has no rc-0 step at this head (missing)')
@@ -2482,6 +2726,7 @@ def main():
             ok = H == recheck and keep_signed(H, why) and not hd
             print(('RECHECK-OK' if ok else 'RECHECK-REFUSE') + f' #{p} {recheck[:8]}' + ('' if ok else ' :: ' + ('head moved to ' + H[:8] if H != recheck else hd or '; '.join(why)[:300] or 'no receipt')))
             sys.exit(0 if ok else 1)
+        if STOP: CACHE.pop(str(p), None); res[p] = dict(head=H, base=m['baseRefName'], verdict='INTERRUPTED', why=['I: the round timeout (SIGTERM) came while this change was judged; its subprocesses may be dead, so no verdict was reached: no sign, receipt, queue, withdraw or cache entry; the next round judges it'], need=[], arm=None, green=[], ignored=[], interrupted=True); continue   # L9 6 Dec (observer 18:09, MED-1): fail closed
         qf = queue_file(m['baseRefName'])   # XO 2 Dec 08:04: the PR's OWN queue (main too), not int only
         if queue and why and not keep_signed(H, why) and fresh_sign(H, T_COLLECT):
             res_w = f'NOT WITHDRAWN from {qf}: its receipt is newer than this round\'s collect (a fresher sign; the next round re-grades)'
@@ -2493,6 +2738,7 @@ def main():
         if res_w: res[p]['withdrawn'] = res_w
         if FGM.get(p): res[p]['fgmissing'] = FGM[p]   # XO 6 Dec: FEATURE-GATE-MISSING (read-only)
         if SKIPMODE: skip_cache_update(CACHE, p, sig_, why, NOW, H)
+        if SKIPMODE and STOP: CACHE.pop(str(p), None)   # L9 6 Dec (XO cond. 2): SIGTERM came while this change was judged: not judged in full, never cached
         if SKIPMODE and res_w and res_w.startswith('NOT WITHDRAWN'): CACHE.pop(str(p), None)   # a fresher sign: always re-grade next round
         if not why and sign:
             rcpt = os.path.join(OK, H)
@@ -2516,10 +2762,11 @@ def main():
             okq, note = queue_with_hold(q, line, p, sh)
             if okq: res[p]['queued'] = True
             if note: res[p]['not_queued' if not okq else 'hold'] = note
+    if STREAM and prev is not None: done_one(prev)
     if SKIPMODE:
         with open(SKIP_CACHE + '.new', 'w') as fh: json.dump(CACHE, fh)
         os.replace(SKIP_CACHE + '.new', SKIP_CACHE)
-        if not js: print(f"SKIP-SUMMARY graded={sum(1 for r in res.values() if not r.get('skipped'))} skipped={sum(1 for r in res.values() if r.get('skipped'))} (unchanged={sum(1 for r in res.values() if r.get('skipped') == 'UNCHANGED')} hold-old={sum(1 for r in res.values() if r.get('skipped') == 'HOLD-OLD')})")
+        if not js: print(f"SKIP-SUMMARY judged={sum(1 for r in res.values() if not r.get('interrupted'))} of {len(prs)} graded={sum(1 for r in res.values() if not r.get('skipped'))} skipped={sum(1 for r in res.values() if r.get('skipped'))} (unchanged={sum(1 for r in res.values() if r.get('skipped') == 'UNCHANGED')} hold-old={sum(1 for r in res.values() if r.get('skipped') == 'HOLD-OLD')})")
     if sign and queue:   # XO 6 Dec: the per-run FEATURE-GATE-MISSING file (L6 autolaunch); a skipped PR keeps its entry while its head is unchanged
         try: old = json.load(open(FGM_FILE))
         except (OSError, ValueError): old = {}
@@ -2536,10 +2783,14 @@ def main():
             if r.get('skipped') and str(p) in new: r['fgmissing'] = new[str(p)]['missing']
     if js: print(json.dumps(res, indent=1)); return
     for p, r in res.items():
+        if p not in EMITTED: emit(p, r)
+
+def emit(p, r):
         print(f"#{p} {r.get('head','')[:8]} base={r.get('base','')} {r['verdict']}" + (' SIGNED' if r.get('signed') else '') + (' QUEUED' if r.get('queued') else '') + (' NOT-QUEUED: ' + r['not_queued'] if r.get('not_queued') else '') + (' HOLD: ' + r['hold'] if r.get('hold') else '') + (' ' + r['withdrawn'] if r.get('withdrawn') else '') + (' SKIPPED-' + r['skipped'] if r.get('skipped') else ''))
         for w in r['why'][:8]: print('   ' + w[:220])
         for w in r.get('ignored', [])[:4]: print('   ' + w[:220])
         for x in r.get('fgmissing', []): print(f"   FEATURE-GATE-MISSING {p} {r.get('head', '')} {x['pkg']}[{','.join(x['features'])}] {x['tests']}")
+        sys.stdout.flush()
 
 if __name__ == '__main__':
     main()
