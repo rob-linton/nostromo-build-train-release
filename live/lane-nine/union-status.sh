@@ -34,5 +34,8 @@ case "$st" in
     elif [ "$erc" != 0 ] || { [ "$want" -ge 0 ] && [ "$got" -lt "$want" ]; }; then rm -f "$U/$T"; echo "NONE (incomplete $tag: end rc=${erc:-?} steps $got/$want)"; exit 0
     else echo "PASS $tag" > "$U/$T"; fi
     cat "$U/$T";;
+  # L6 6 Dec (L9 review of the integration union waiter): a WAITING mark counts only while its waiter unit runs; a mark whose
+  # waiter died (kill, reboot) prints NONE for every reader (chain, runner, post-poll), so the tree is relaunched and re-armed.
+  WAITING*) if systemctl --user is-active -q "l9-uwait-${T:0:12}"; then echo "$st"; else echo "NONE (stale WAITING: its waiter unit l9-uwait-${T:0:12} is gone)"; fi;;
   *) echo "$st";;
 esac

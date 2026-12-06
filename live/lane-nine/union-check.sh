@@ -134,6 +134,17 @@ cwt=0; if { [ -n "${cr// }" ] || [ -n "${tools// }" ]; }; then
         *) echo "$(date -u +%TZ) CWT-STATE-UNKNOWN #$pr (gh timeout/error, ${UNION_GH_TIMEOUT:-20}s): cwt=0 for ${T:0:12}, re-read next union" | tee -a "$U/cwt.log" >&2;;
       esac; done; fi
   [ -e "$CWTF" ] && cwt=1; fi
+# L6 6 Dec (observer 11:25 AEDT, XO): UNION WAITER, INTEGRATION ONLY, on while $U/UNION-WAIT-ON exists (rm it = exactly as before).
+# A held integration launch is not dropped: its tree is marked "WAITING <id> ..." in $U/<tree> (union-status prints it as it is;
+# union-chain.sh keeps the member in its place and launches nothing beside it), and ONE detached child, its own user unit
+# l9-uwait-<tree12> started by systemd-run (no lock fd: outside union/.chain.lock and the prune loop's 900 s timeout), re-runs
+# this same check every UNION_WAIT_EVERY_S (60) s with UNION_WAIT_CHILD=1 until a slot is picked (PENDING), its mark is no
+# longer its own, or UNION_WAIT_MAX_S (3600) passes. Every ask is the ordinary immediate pick below (SLOTPICK_HOLD_WAIT_S=0, no
+# hold fallback): the gap, charge, hold and cap decide exactly as now. A caller that finds a live waiter asks nothing.
+UW=0; [ "$br" = integration ] && [ -e "$U/UNION-WAIT-ON" ] && [ "${UNION_WAIT_CHILD:-0}" != 1 ] && UW=1; UWU=l9-uwait-${T:0:12}
+if [ "$UW" = 1 ]; then ws=; wid=; { read -r ws wid _ < "$U/$T"; } 2>/dev/null
+  [ "$ws" = PENDING ] && { echo "UNION-TREE $T TAG $wid (already PENDING: nothing asked)"; exit 0; }
+  [ "$ws" = WAITING ] && systemctl --user is-active -q "$UWU" && { echo "UNION-WAITING $T child $UWU is asking (mark $wid): nothing asked here"; exit 2; }; fi
 # L9 2 Dec (XO load hold; L6 notice): the runner calls this in the FOREGROUND, so the launch never waits on a HOLD (slotdefault would wait
 # up to 4 h): a held launch prints HELD-NOT-LAUNCHED -> "UNION-ERROR launch: HELD-NOT-LAUNCHED ..." -> chain-skip 15 min -> retried next round.
 o=$(cd /var/tmp/example-lane/rr && env SLOTPICK_HOLD_WAIT_S=0 U_CWT=$cwt U_CG=$cg SLOTPICK_DB=0 L6_SHM_FLOOR=${UNION_SHM_FLOOR:-101} SLOTPICK_HEAVY=$hv U_TAG=l9union$LAB U_CRATES="${cr% }" U_GATED="$gl" U_TOOLS="${tools% }" U_CHAT=$chat U_CHAT_TESTS="${ct# }" U_FE=$fe U_FE_TESTS="${ft# }" bash ${UNION_QUEUE:-queue-X-l9union.sh} "$M" 2>&1)
@@ -144,5 +155,18 @@ case "$tag" in *-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f
 if [ -z "$tag" ]; then why=$(echo "$o" | tail -n 2 | tr '\n' ' ')
   if [ -z "${why// }" ]; then lo=$(ls -t ${UNION_LAUNCH_DIR:-/var/tmp/example-lane/rr}/l9union$LAB-${M:0:8}-*.launch.out 2>/dev/null | head -n 1)
     why="queue printed nothing; ${lo:+${lo##*/}: }$( [ -n "$lo" ] && grep -v '^ *[~^]*$' "$lo" | tail -n 1 | cut -c1-200 || echo 'no launch output file')"; fi
+  if [ "$UW" = 1 ] && grep -q 'HELD-NOT-LAUNCHED' <<< "$o"; then
+    # compare-and-swap under $U/<tree>.lock (L9/XO): a PENDING another caller or a child wrote since our read is never overwritten
+    wid=$(date +%s)-$$; cas=$( { flock -w 10 9 || { echo "lock busy"; exit 0; }; cur=$(head -c 40 "$U/$T" 2>/dev/null)
+      case "$cur" in ""|WAITING*|CANCELLED*) echo "WAITING $wid $M branch=$br label=$LAB since=$(date -u +%FT%TZ)" > "$U/$T.w$$" && mv -f "$U/$T.w$$" "$U/$T" && echo OK;;
+        *) echo "status ${cur%% *}";; esac; } 9>"$U/$T.lock")
+    [ "$cas" = OK ] || { echo "UNION-ERROR launch: $why (no waiter: ${cas:-mark not written})"; exit 2; }
+    ea=(); for v in $(compgen -e | grep -E '^UNION_' | grep -v -E '^UNION_(WAIT_CHILD|PLAN_PAIRS|HOLD_FALLBACK)$') ${UNION_WAIT_PASSENV:-}; do ea+=(-E "$v=${!v}"); done
+    if systemd-run --user --quiet --collect --unit "$UWU" -p RuntimeMaxSec=$(( ${UNION_WAIT_MAX_S:-3600} + 600 )) "${ea[@]}" -E UNION_G="$G" -E UNION_DIR="$U" \
+         /bin/bash "${UNION_WAIT_CHILD_SH:-/var/tmp/lane-nine/union-wait-child.sh}" "$T" "$wid" "$M" "$A" "$B" "$LAB" </dev/null >/dev/null 2>&1; then
+      echo "$(date -u +%TZ) WAIT-ARMED $T $LAB $UWU mark $wid: ${why:0:200}" >> "$U/union-wait.log"
+      echo "UNION-WAITING $T child $UWU armed (asks every ${UNION_WAIT_EVERY_S:-60} s, max ${UNION_WAIT_MAX_S:-3600} s): $why"; exit 2; fi
+    { flock -w 10 9; { read -r ws w2 _ < "$U/$T"; } 2>/dev/null; [ "$ws $w2" = "WAITING $wid" ] && rm -f "$U/$T"; } 9>"$U/$T.lock"
+    echo "UNION-ERROR launch: $why (waiter not armed: systemd-run failed)"; exit 2; fi
   echo "UNION-ERROR launch: $why"; exit 2; fi
-echo "PENDING $tag $M branch=$br crates=[${cr% }] gated=[$gl] tools=[${tools% }] chat=$chat:${ct# } fe=$fe:${ft# } cg=$cg cwt=$cwt$([ "$NPP" -gt 0 ] && echo " plan-pairs=$NPP")" > $U/$T; echo "UNION-TREE $T TAG $tag"
+{ flock -w 10 9; echo "PENDING $tag $M branch=$br crates=[${cr% }] gated=[$gl] tools=[${tools% }] chat=$chat:${ct# } fe=$fe:${ft# } cg=$cg cwt=$cwt$([ "$NPP" -gt 0 ] && echo " plan-pairs=$NPP")" > $U/$T; } 9>"$U/$T.lock"; echo "UNION-TREE $T TAG $tag"

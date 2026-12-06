@@ -156,6 +156,7 @@ while read -r p h t _; do
   case "$st" in FAIL*|HOLD*)
     if [ "$BN" -gt 0 ] && [ "$prev_good" = 0 ]; then echo "CHAIN-KEEP #$p chained tree ${tr:0:8} union ${st%% *}, but the tree before it is not known good: $([ "$BRN" = main ] && echo 'splitting to singles' || echo bisecting), not left out"
     else echo "CHAIN-SKIP #$p chained tree ${tr:0:8} union ${st%% *}: left out, the chain goes on without it"; continue; fi;; esac
+  [[ "$st" == WAITING* ]] && ! systemctl --user is-active -q "l9-uwait-${tr:0:12}" && st="NONE (stale WAITING: its waiter unit is gone)"   # L6 6 Dec: a dead waiter never parks a member
   # XO ruling on review M2: a DEAD PENDING row is RELAUNCHED, never skipped (the sync stays first). Dead = no live process on its
   # host (union-dead.sh) once older than 30 min, or older than the cap: 2 x the measured normal union run (p90 45.5 min, 40 rows,
   # 2 Dec 21:5xZ) = 92 min. An over-cap live row is stopped (or cancelled if still queued) first. UNKNOWN (host unreadable) waits.
@@ -180,7 +181,7 @@ while read -r p h t _; do
   if is_sync "$p" "$h"; then sim=$(git commit-tree "$tr" -p "$S" -p "$h" -m "l9 chain sim: #$p (--merge) on ${S:0:8}")
   else sim=$(git commit-tree "$tr" -p "$S" -m "l9 chain sim: #$p (squash) on ${S:0:8}"); fi
   AP+=("$p"); AH+=("$h"); ATR+=("$tr"); ASIM+=("$sim"); ABASE+=("$S"); AST+=("${st:-NONE}"); [[ "$st" == PASS* ]] && prev_good=1 || prev_good=0
-  [ "$BN" -gt 0 ] || case "$st" in PASS*|PENDING*) ;; *)
+  [ "$BN" -gt 0 ] || case "$st" in PASS*|PENDING*|WAITING*) ;; *)   # L6 6 Dec: WAITING = union-check's waiter asks for it (keeps its place)
     if [ $DRY = 1 ]; then echo "WOULD-LAUNCH #$p chained tree $tr (k=$((k + 1)), status ${st:-NONE})"
     # XO 2 Dec 22:4xZ (worker_b RAM PG full x4, stampede hypothesis): at most UNION_CHAIN_LAUNCH_MAX (3) launches per run, chain
     # front first; the rest stay NONE/CANCELLED and the prune loop's next chain run (>= 10 min later) launches the next batch.
@@ -194,7 +195,7 @@ if [ "$BN" -gt 0 ]; then
   # K0: launch_i <i> <why> [<first member index of the batch>]: on main, a batch launch passes every member's own (base, head)
   # pair, so union-check plans the union of their single plans; a single (no 3rd arg) plans its own pair only, as before.
   # Main batch launches also respect the main in-flight cap (a batch union is ONE row in flight, whatever its size).
-  launch_i() { local i=$1 why=$2 pp= j; case "${AST[$i]}" in PASS*|PENDING*|FAIL*|HOLD*) return;; esac
+  launch_i() { local i=$1 why=$2 pp= j; case "${AST[$i]}" in PASS*|PENDING*|WAITING*|FAIL*|HOLD*) return;; esac
     if [ "$BRN" = main ] && [ -n "${3:-}" ]; then for ((j = $3; j <= i; j++)); do pp="$pp ${ABASE[$j]}:${AH[$j]}"; done; pp=${pp# }; fi
     # K0 review LOW-1: the caps are checked before the dry print, so a dry run reports what a real run would launch
     if [ "$BRN" = main ] && [ $((INFL + launched)) -ge "$MIF" ]; then echo "$(date -u +%TZ) DEFER #${AP[$i]} batch tree ${ATR[$i]:0:8}: main in-flight cap $MIF ($INFL pending + $launched launched this run)"; [ $DRY = 1 ] || echo "$(date -u +%TZ) DEFER #${AP[$i]} batch tree ${ATR[$i]:0:8}: main in-flight cap $MIF" >> "$LOG"; return; fi
