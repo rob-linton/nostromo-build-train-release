@@ -109,6 +109,18 @@ ok("watchdog: tripped two days ago -> quiet", ids(dict(base, sched=dict(tr, trip
 ok("watchdog: switched on again after a trip -> the old trip is quiet", ids(dict(base, sched=dict(v3, last_pick=now - 60, tripped=(now - 600, "x")))) == [])
 ok("watchdog: shadow differences -> info", ids(dict(base, sched=dict(v3, mode="shadow", shadow_n=40, shadow_diff=3))) == ["SCHED-V3-SHADOW-DIFF"])
 ok("watchdog: no sched facts at all -> nothing", ids(dict(base, sched=None)) == [])
+# HUNG-ROW known-slow list
+import re as _re, tempfile as _tf
+ks = os.path.join(_tf.mkdtemp(), "ks"); open(ks, "w").write("# comment\n^l\\dt?bt\\d 150  # self-test du over /tmp\nbad( 10\nnonum x\n")
+K = W.known_slow(ks); ok("known-slow file: one good line read, a bad regex and a non-number skipped", len(K) == 1 and K[0][1] == 9000)
+flat = [(now - 1200 + i * 60, 301.0, 14) for i in range(21)]
+def hf(tag, age, slow): return {"now": now, "rows": [{"tag": tag, "state": "running", "started_at": now - age, "host": "worker_a"}], "row_cpu": {tag: flat}, "known_slow": slow}
+base_h = W.hung_rows(hf("l4g62x85499-b8135bf7-2", 2400, K))
+ok("control: an ordinary row flat for 20 min is reported hung", len(base_h) == 1)
+ok("a known-slow row 40 min into its 150 is NOT reported", W.hung_rows(hf("l5bt85810-0016cb0a-b", 2400, K)) == [])
+ok("the same row with no list is reported (the list is what silences it)", len(W.hung_rows(hf("l5bt85810-0016cb0a-b", 2400, []))) == 1)
+ok("a known-slow row past its 150 minutes IS reported", len(W.hung_rows(hf("l5bt85810-0016cb0a-b", 9100, K))) == 1)
+ok("no known-slow file -> empty list", W.known_slow(ks + ".absent") == [])
 # the signer-round rule
 L = ["== 2026-12-06T05:27:49Z round 159 ready: 1 2", "#1 aaaa base=main REFUSE", "   G: x", "#2 bbbb base=main SIGN", "== round 159 done in 889 s",
      "== 2026-12-06T05:53:16Z round 160 ready: 1 2", "== round 160 done in 1502 s"]

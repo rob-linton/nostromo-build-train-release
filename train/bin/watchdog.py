@@ -616,6 +616,7 @@ def gather(c, now=None, inject=None):
     f["loops"] = match_loops(procs, units, agent, f["kv"], now)
     f["arms"] = arm_facts(inject["arm_units"] if "arm_units" in inject else arm_units(), ARM_WORKER)
     f["rowenv_policy"] = E.load_policy(ROWENV_POLICY)
+    f["known_slow"] = inject["known_slow"] if "known_slow" in inject else known_slow()
     f["signer_rounds"] = inject["signer_rounds"] if "signer_rounds" in inject else signer_rounds(tail_lines(SIGNER_LOG, 1 << 20))
     # which engine decides row starts (bash picker, v3 engine, or v3 in shadow), and whether the stall guard is up
     try:
@@ -868,12 +869,37 @@ def cpu_flat(samples, now):
     return {"flat_s": t1 - since, "since": since, "cpu_s": c1, "procs": procs}
 
 
+KNOWN_SLOW = os.path.join(T.STATE, "HUNG-ROW-KNOWN-SLOW")
+
+
+def known_slow(path=None):
+    """~/train-v3/HUNG-ROW-KNOWN-SLOW: lines "<regex on the row tag> <minutes> # why". A running row whose tag matches is
+    not reported as hung until it has run longer than that many minutes: some steps wait for a long time without using
+    CPU by design or by a known defect, and paging on them teaches people to ignore the alert. Bad lines are skipped."""
+    out = []
+    try:
+        for line in open(path or KNOWN_SLOW, errors="replace"):
+            w = line.split("#", 1)[0].split()
+            if len(w) >= 2 and w[1].isdigit():
+                try:
+                    out.append((re.compile(w[0]), int(w[1]) * 60))
+                except re.error:
+                    pass
+    except OSError:
+        pass
+    return out
+
+
 def hung_rows(f):
     """Pure: running rows whose CPU time has been flat for HUNG_ROW_WARN_S or more, longest first. -> [(row, flat)]"""
     cpu, out = f.get("row_cpu") or {}, []
+    slow = f.get("known_slow") or []
     for r in f["rows"]:
         fl = cpu_flat(cpu.get(r["tag"]), f["now"]) if r["state"] == "running" else None
         if fl and fl["flat_s"] >= HUNG_ROW_WARN_S:
+            limit = max([s for rx, s in slow if rx.search(r["tag"])] or [0])
+            if limit and r.get("started_at") and f["now"] - r["started_at"] < limit:
+                continue
             out.append((r, fl))
     return sorted(out, key=lambda x: (-x[1]["flat_s"], x[0]["tag"]))
 
