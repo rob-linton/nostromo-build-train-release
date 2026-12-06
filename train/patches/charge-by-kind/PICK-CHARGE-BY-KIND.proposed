@@ -8,6 +8,10 @@ revert-over 96
 10 check-tests-lane|kind:tests-lane|[[:space:]]l[0-9]tl[0-9]   # +0.4 / -0.5 at first, peaks an hour later: rr/TL-CAP bounds how many run
 15 clippy|fmt                                  # +14.9 / +7.3
 4 l9union|union-check                          # +3.5 / -0.6
+10 check-vector-security-suites|governance-safety-battery|check-consumer-workspaces-test   # long gates not measured apart from other covers: keep the flat charge
 4 cover|coversplit|gaterow                     # +1.2 / +3.9 (script gates)
 9 gated                                        # +8.5 / +1.9 (feature labels)
 4 chatfull|chat-suite                          # +3.6 / -0.7
+# Lane rows (hints "l<N><kind><PR> #<PR>") match no line and keep the flat 10 for now: some are full test-suite rows launched
+# through gate(), which only lane 6's launch-kind fix marks (kind:tests-lane). Once that is live, a line for lane cargo-test
+# rows (measured -1.6 / +1.9) can be added.
