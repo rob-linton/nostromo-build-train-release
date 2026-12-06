@@ -44,6 +44,7 @@ def collect_rows(c, ctx):
             c.execute("INSERT INTO hosts (host, reachable, updated_at) VALUES (?,0,?) ON CONFLICT(host) DO UPDATE SET "
                       "reachable=0, updated_at=excluded.updated_at", (host, T.now()))
             T.emit(c, "host.unreachable", host, rc=rc, err=err.strip()[-200:])
+            c.commit()   # never hold the write lock across the next host's ssh
             continue
         running = queued = 0
         for line in out.splitlines():

@@ -144,6 +144,16 @@ def main():
     if subprocess.run(git + ["diff", "--cached", "--quiet", "--", "live"]).returncode == 0:
         print("SNAPSHOT-COMMIT nothing to commit")
         return 0
+    # the fleet's own staged-secret scan (product repo), when it is on this box: a finding unstages everything and nothing
+    # is committed or pushed. snapshot's own pattern check above already refused to copy a file that matched.
+    scan = os.path.expanduser("~/src/sample_project/scripts/secret-scan-staged.sh")
+    if os.path.exists(scan):
+        r = subprocess.run(["bash", scan], cwd=a.repo, capture_output=True, text=True)
+        if r.returncode != 0:
+            subprocess.run(git + ["reset", "-q", "--", "live"])
+            print("SNAPSHOT-SECRET-SCAN-BLOCKED rc", r.returncode, (r.stdout + r.stderr).strip()[-300:])
+            return 3
+        print("SNAPSHOT-SECRET-SCAN ok")
     n = len(added) + len(changed) + len(removed)
     names = ", ".join((changed + added + removed)[:6]) + (" ..." if n > 6 else "")
     body = "\n".join([f"changed {r} sha256={sha(os.path.join(live, r))[:12]}" for r in changed[:100]] +
