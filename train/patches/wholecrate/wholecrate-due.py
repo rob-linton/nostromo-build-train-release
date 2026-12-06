@@ -21,6 +21,22 @@ function `whole_crate_view(pr, head40)`. The contract agreed with lanes 9 and 6 
 
 One line on stdout:  <PR> <head40> DUE|NOT-DUE|NO-LOOK key=<key or -> class=<class or -> why=<text>
 
+Where the answer comes from (the XO's GO of 7 Dec, after the direct question was measured at 3 to 5 GitHub GraphQL points
+and 6 to 10 s each, against about 168 ready changes and a shared limit of 5,000 points an hour): the signer writes, at the
+end of each of its rounds, one small file of the commits whose class is the whole-crate class in that round
+(WHOLECRATE_READY, default /var/tmp/lane-nine/wholecrate-ready.json, lane 9's shape: {"t": epoch the round ended,
+"t_collect": ..., "signer": ..., "complete": true|false, "judged": ["<PR> <head40>", ...], "ready": {"<PR> <head40>": key},
+optionally "early": {...}}). This script then
+  - answers NOT-DUE with NO call to the signer for a commit the round JUDGED and did not put on the ready list;
+  - asks the signer ONE direct question to confirm a commit that is on the list: only that can answer DUE (the list is a
+    superset: the round does not know a conflict or the signer's own hold; the question does);
+  - asks the signer directly, with the usual reuse of a NOT-DUE answer, about a commit the round did NOT judge (a commit
+    pushed since the round read the logs, or one a timed-out round never reached): never NOT-DUE on the list alone;
+  - answers NO-LOOK (a failed look) when the file is missing, unreadable, misshapen, or older than WHOLECRATE_READY_MAX_S
+    (3600 s: lane 9 measured the signer's normal gaps between rounds at up to 46 minutes, median 10).
+A whole-crate run therefore starts up to one signer round later than it could (10 to 13 minutes on a run of about an
+hour); the XO accepted that. WHOLECRATE_READY=- asks the signer directly for every commit (tests, and a hand check).
+
 Two readings, on purpose: lane 9's class and the fields it is computed from are checked against each other here. When
 they disagree the answer is NOT-DUE and the line says DISAGREE (the safe side: no launch), and the record keeps it.
 
@@ -59,6 +75,11 @@ CALLS = os.environ.get('WHOLECRATE_CALLS', os.path.expanduser('~/train-v3/wholec
 # 300 s when rows are still running, 600 s for any other reason, 900 s once the row for this key is launched (a retargeted
 # base is then seen within 15 minutes). DUE and NO-LOOK are never reused. WHOLECRATE_CACHE=0 turns reuse off.
 CACHE_ON = os.environ.get('WHOLECRATE_CACHE', '1') != '0'
+READY = os.environ.get('WHOLECRATE_READY', '/var/tmp/lane-nine/wholecrate-ready.json')
+try:
+    READY_MAX_S = int(os.environ.get('WHOLECRATE_READY_MAX_S', '3600'))
+except ValueError:
+    READY_MAX_S = 3600
 TTL_RUNNING, TTL_OTHER, TTL_LAUNCHED = 300, 600, 900
 WHOLECRATE_CLASS = 'W: waiting only for the whole-crate run'      # lane 9's stable class; pinned here: a signer that names another text is a failed look
 KEYS = {'looked': bool, 'head_is_current': bool, 'held': bool, 'needs_whole_crate': list, 'other_refusals': list,
@@ -102,6 +123,44 @@ def judge(v):
         return False, early, 'DISAGREE: the class says %s, the fields say %s (%s)' % (
             'due' if class_due else 'not due', 'due' if fields_due else 'not due', '; '.join(why) or 'every field clear')
     return fields_due, early, ('; '.join(why) or 'the signer would sign this head but for the whole-crate run of ' + ' '.join(map(str, v['needs_whole_crate'])))
+
+
+def ready_list(pr, head, now=None, path=None):
+    """The signer's per-round list -> (what, detail):
+      ('direct', None)                 no list is configured (WHOLECRATE_READY=-): ask the signer for every commit
+      ('nolook', why)                  the file is missing, unreadable, not in the agreed shape, or too old
+      ('listed', (key, age_s, early))      the round put this commit in the whole-crate class
+      ('unlisted', (None, age_s, early))   the round judged this commit and did not
+      ('unjudged', (None, age_s, early))   the round did not judge this commit at all: ask the signer directly
+    early is True/False when the file carries an "early" table, else None. Pure but for reading the file."""
+    path = READY if path is None else path
+    if path == '-':
+        return 'direct', None
+    try:
+        with open(path) as fh:
+            d = json.load(fh)
+    except OSError as e:
+        return 'nolook', "the signer's ready list could not be read (%s)" % (e.strerror or e)
+    except ValueError:
+        return 'nolook', "the signer's ready list is not JSON (a torn write?)"
+    if not isinstance(d, dict) or isinstance(d.get('t'), bool) or not isinstance(d.get('t'), (int, float)) \
+            or not isinstance(d.get('ready'), dict) or not isinstance(d.get('judged'), list):
+        return 'nolook', "the signer's ready list is not in the agreed shape"
+    age = (now if now is not None else time.time()) - d['t']
+    if age > READY_MAX_S:
+        return 'nolook', "the signer's ready list is %d min old: the signer's rounds have stopped or are slow" % (age // 60)
+    if age < -120:
+        return 'nolook', "the signer's ready list is dated %d s in the future" % -age
+    kf = '%s %s' % (pr, head)
+    early = (kf in d['early']) if isinstance(d.get('early'), dict) else None
+    if kf in d['ready']:
+        key = d['ready'][kf]
+        if not isinstance(key, str) or not key:
+            return 'nolook', "the signer's ready list has no key for this commit"
+        return 'listed', (key, int(age), early)
+    if kf in d['judged']:
+        return 'unlisted', (None, int(age), early)
+    return 'unjudged', (None, int(age), early)
 
 
 def ask(pr, head, signer=None):
@@ -324,10 +383,30 @@ def main(argv):
             except OSError:
                 pass
             return 1
-    v, err = ask(pr, head)
-    due, early, why = (None, None, err) if err else judge(v)
+    what, det = ready_list(pr, head, now=t0)
+    asked = False
+    if what == 'nolook':
+        v, err = None, det
+    elif what == 'unlisted':
+        # no call: the signer's own last round did not put this commit in the whole-crate class
+        v, err = {'key': None, '_unlisted': True}, None
+    elif what == 'listed' and launched_at(det[0]):
+        v, err = {'key': det[0], '_launched': launched_at(det[0])}, None     # its row exists: no call while it runs
+    else:
+        v, err = ask(pr, head)
+        asked = True
+    if err:
+        due, early, why = None, None, err
+    elif isinstance(v, dict) and v.get('_unlisted'):
+        due, early, why = False, det[2], "judged by the signer's last round (%d min ago) and not in the whole-crate class: not asked" % (det[1] // 60)
+    elif isinstance(v, dict) and v.get('_launched'):
+        due, early, why = False, det[2], 'already launched for this key at %s' % time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(v['_launched']))
+    else:
+        due, early, why = judge(v)
     key = v.get('key') if isinstance(v, dict) and isinstance(v.get('key'), str) and v.get('key') else None
     cls = v.get('class') if isinstance(v, dict) and isinstance(v.get('class'), str) and v.get('class') else '-'
+    if isinstance(v, dict) and (v.get('_unlisted') or v.get('_launched')):
+        v = None if v.get('_unlisted') else {'key': key}
     if due:
         try:
             at = launched_at(key) or adopt_placeholder(pr, head, key)
@@ -335,8 +414,8 @@ def main(argv):
             at = None
         if at:
             due, why = False, 'already launched for this key at %s' % time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(at))
-    ttl = 0 if due is not False else (TTL_LAUNCHED if str(why).startswith('already launched') else
-                                      TTL_RUNNING if isinstance(v, dict) and v.get('running') else TTL_OTHER)
+    ttl = 0 if (due is not False or not asked) else (TTL_LAUNCHED if str(why).startswith('already launched') else
+                                                     TTL_RUNNING if isinstance(v, dict) and v.get('running') else TTL_OTHER)
     word = 'NO-LOOK' if due is None else ('DUE' if due else 'NOT-DUE')
     print('%s %s %s key=%s class=%s why=%s' % (pr, head, word, key or '-', cls, ' '.join(str(why).split())))
     try:
@@ -352,7 +431,7 @@ def main(argv):
                 st['lastkey'][kf] = key
             _save(STATE, st)
         with open(CALLS, 'a') as fh:
-            fh.write(json.dumps({'t': int(t0), 'pr': str(pr), 'h8': head[:8], 'a': word, 'ms': int((time.time() - t0) * 1000)}) + '\n')
+            fh.write(json.dumps({'t': int(t0), 'pr': str(pr), 'h8': head[:8], 'a': word, 'ms': int((time.time() - t0) * 1000), 'asked': asked}) + '\n')
     except OSError as e:
         print('wholecrate-due: record not written: %s' % e, file=sys.stderr)
     return 2 if due is None else (0 if due else 1)

@@ -256,6 +256,24 @@ Phase 2 (after release 37, change-revision-7568dcca3 and change-revision-def9a82
   reason) or 900 s (already launched); DUE and failed looks are never reused. Every call writes a line (answer,
   milliseconds, reused or not) to `~/train-v3/wholecrate-calls.jsonl`; calls per pass and per hour, and the signer
   timer's transient refusals per round before and after `record` starts, are read from that and from the timer's log.
+- **The answer comes from the signer's round, not from a question per commit** (measured 7 Dec 23:45Z and ruled the same
+  hour by the XO and the observer). One direct question costs 3 to 5 GitHub GraphQL points (+5, +5, +2, +0 around four
+  real questions; idle spells beside them +0 to +2) and 6 to 10 s; with about 168 ready changes and any reuse time that
+  is 5,000 to 10,000 points an hour against a shared limit of 5,000. So lane 9's signer writes, at the end of each
+  round, `/var/tmp/lane-nine/wholecrate-ready.json` (temp file then rename; it can neither fail nor slow a round):
+  `{"t", "t_collect", "signer", "complete", "judged": ["<PR> <head40>", ...], "ready": {"<PR> <head40>": "<key>"}}`.
+  `rr/wholecrate-due.py` then: a commit the round judged and did not list is NOT-DUE with no call; a listed commit gets
+  ONE direct question, and only that says DUE (the list is a superset: the round knows neither a conflict nor the
+  signer's own hold); a commit the round did not judge (pushed since, or a timed-out round) is asked directly; a
+  missing, torn, misshapen or old file is a failed look. Old means over 60 minutes: lane 9 measured the gaps between
+  rounds over 488 rounds at a median of 610 s and normal gaps up to 46 minutes, so the 30 minutes first proposed would
+  have made failed looks out of ordinary slow rounds. Price, accepted by the XO: a whole-crate run starts up to one
+  round later. A skipped change in a round carries its last full grade (up to 30 minutes old); the confirming question
+  is fresh.
+- **Ways back and early launches:** `--void <PR> <head40>` clears a launch mark once when the row ended with no green
+  (due again exactly once; a second void is refused); `--launched-today` reports a launch by today's logic under
+  `record` without changing any later answer; a row launched before any key was known is adopted by the first real key.
+  The state file is locked for every read-change-write.
 - **Phase 2, one line added at the observer's request:** lane 4's `check-tests-select.sh` measures a change against its
   OWN base branch (not main). Its fixture: a chat-branch change of three non-backend files (the shape of change-revision-ec59d7da3)
   selects no backend tests.

@@ -95,7 +95,7 @@ class EndToEnd(unittest.TestCase):
         if signer_text is not None:
             open(sp, 'w').write(signer_text)
         env = dict(os.environ, WHOLECRATE_SIGNER=sp, WHOLECRATE_RECORD=os.path.join(d, 'rec.jsonl'), WHOLECRATE_STATE=os.path.join(d, 'st.json'),
-                   WHOLECRATE_CALLS=os.path.join(d, 'calls.jsonl'), WHOLECRATE_CACHE='0')
+                   WHOLECRATE_CALLS=os.path.join(d, 'calls.jsonl'), WHOLECRATE_CACHE='0', WHOLECRATE_READY='-')
         r = subprocess.run([sys.executable, '-B', SCRIPT, '15000', H, *extra], capture_output=True, text=True, env=env)
         self.env = env
         return r, d
@@ -284,6 +284,102 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual((len(s['launched']), len(s['today'])), (8, 8))
         lines = [json.loads(l) for l in open(os.path.join(d, 'rec.jsonl'))]      # every line whole, none lost
         self.assertEqual(sorted(l.get('event') or 'answer' for l in lines), ['answer'] * 8 + ['launched'] * 8 + ['launched-today'] * 8)
+
+    # ---- the signer's per-round ready list (the XO's GO, 7 Dec): unlisted = no call; listed = ONE question; stale = a failed look
+    COUNTING = "import os\ndef whole_crate_view(p, h):\n    open(os.environ['WCD_COUNT'], 'a').write('x')\n    return %r\n"
+
+    def with_list(self, signer_view, ready, t_off=0, early=None, raw=None, judged=None):
+        r, d = self.run_with(self.COUNTING % (signer_view,))                     # sets the files up (direct mode, not counted below)
+        self.env['WCD_COUNT'] = os.path.join(d, 'count'); open(self.env['WCD_COUNT'], 'w').close()
+        self.env['WHOLECRATE_READY'] = os.path.join(d, 'ready.json')
+        if raw is not None:
+            open(self.env['WHOLECRATE_READY'], 'w').write(raw)
+        elif ready is not None:
+            doc = {'t': int(__import__('time').time()) + t_off, 't_collect': 1, 'signer': 'abc', 'complete': True, 'ready': ready,
+                   'judged': (list(ready) + ['15000 ' + H]) if judged is None else judged}
+            if early is not None:
+                doc['early'] = early
+            json.dump(doc, open(self.env['WHOLECRATE_READY'], 'w'))
+        return d
+
+    def asked(self):
+        return len(open(self.env['WCD_COUNT']).read())
+
+    def test_unlisted_is_not_due_with_no_call_to_the_signer(self):
+        d = self.with_list(view(), {'15999 ' + 'f' * 40: 'k'})                   # another commit is listed; ours is not
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("judged by the signer's last round (0 min ago) and not in the whole-crate class: not asked", r.stdout)
+        self.assertEqual(self.asked(), 0)                                        # NOT asked, though the fake signer would have said DUE
+        c = json.loads(open(os.path.join(d, 'calls.jsonl')).read().splitlines()[-1])
+        self.assertEqual((c['a'], c['asked']), ('NOT-DUE', False))
+
+    def test_listed_gets_one_question_and_only_that_says_due(self):
+        d = self.with_list(view(), {'15000 ' + H: 'aaaaaaaa:main:d0a22d5b'})
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(self.asked(), 1)
+        # listed, but the fresh question says a row is still running (the list is a round old): NOT due
+        d = self.with_list(view(running=['a.log']), {'15000 ' + H: 'aaaaaaaa:main:d0a22d5b'})
+        r = self.again('15000', H, '--record')
+        self.assertEqual((r.returncode, self.asked()), (1, 1))
+        self.assertIn('still running', r.stdout)
+        # listed, and the question fails: a failed look, never DUE on the list alone
+        d = self.with_list(view(looked=False), {'15000 ' + H: 'aaaaaaaa:main:d0a22d5b'})
+        r = self.again('15000', H, '--record')
+        self.assertEqual((r.returncode, self.asked()), (2, 1))
+
+    def test_a_listed_commit_whose_row_is_launched_is_not_asked_again(self):
+        d = self.with_list(view(), {'15000 ' + H: 'aaaaaaaa:main:d0a22d5b'})
+        self.assertEqual(self.again('15000', H, '--record').returncode, 0)
+        self.again('--launched', '15000', H)
+        r = self.again('15000', H, '--record'); r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('already launched for this key', r.stdout)
+        self.assertEqual(self.asked(), 1)                                        # only the confirming question; none while the row runs
+        doc = json.load(open(self.env['WHOLECRATE_READY'])); doc['ready']['15000 ' + H] = 'aaaaaaaa:integration:9999ffff'
+        json.dump(doc, open(self.env['WHOLECRATE_READY'], 'w'))                  # the base is retargeted: the list carries the new key
+        open(self.env['WHOLECRATE_SIGNER'], 'w').write(self.COUNTING % (view(key='aaaaaaaa:integration:9999ffff'),))
+        r = self.again('15000', H, '--record')
+        self.assertEqual((r.returncode, self.asked()), (0, 2))                   # asked once more, due again
+
+    def test_a_missing_stale_torn_or_misshapen_list_is_a_failed_look_with_no_call(self):
+        for name, kw in (('missing', dict(ready=None)), ('61 minutes old', dict(ready={'15000 ' + H: 'k'}, t_off=-3660)),
+                         ('torn', dict(ready=None, raw='{"round": 226, "t": 17')), ('a list, not a table', dict(ready=None, raw='[1, 2]')),
+                         ('no time', dict(ready=None, raw='{"judged": [], "ready": {}}')), ('time is true', dict(ready=None, raw='{"judged": [], "t": true, "ready": {}}')),
+                         ('ready is a list', dict(ready=None, raw='{"judged": [], "t": 1, "ready": []}')),
+                         ('no judged list', dict(ready=None, raw='{"t": %d, "ready": {}}' % __import__('time').time())),
+                         ('dated in the future', dict(ready={'15000 ' + H: 'k'}, t_off=600)),
+                         ('an empty key', dict(ready={'15000 ' + H: ''}))):
+            with self.subTest(name=name):
+                d = self.with_list(view(), **kw)
+                r = self.again('15000', H, '--record')
+                self.assertEqual((r.returncode, self.asked()), (2, 0), (name, r.stdout))
+                self.assertIn('NO-LOOK', r.stdout)
+        d = self.with_list(view(), {'15000 ' + H: 'aaaaaaaa:main:d0a22d5b'}, t_off=-3500)     # 58 minutes old: still good (rounds are up to 46 min apart)
+        self.assertEqual(self.again('15000', H, '--record').returncode, 0)
+
+    def test_a_commit_the_round_did_not_judge_is_asked_directly_never_not_due_on_the_list_alone(self):
+        # a commit pushed since the round read the logs, or one a timed-out round never reached (lane 9, 7 Dec)
+        d = self.with_list(view(), {}, judged=['15999 ' + 'f' * 40])
+        r = self.again('15000', H, '--record')
+        self.assertEqual((r.returncode, self.asked()), (0, 1), r.stdout)         # asked, and DUE on the fresh answer
+        d = self.with_list(view(running=['a.log']), {}, judged=[])
+        r = self.again('15000', H, '--record')
+        self.assertEqual((r.returncode, self.asked()), (1, 1))
+        self.assertIn('still running', r.stdout)
+
+    def test_the_early_answer_comes_from_the_lists_early_table_when_it_has_one(self):
+        d = self.with_list(view(), {}, early={'15000 ' + H: 'aaaaaaaa:main:d0a22d5b'})
+        self.again('15000', H, '--record')
+        l = json.loads(open(os.path.join(d, 'rec.jsonl')).read().splitlines()[-1])
+        self.assertEqual((l['due'], l['early']), (False, True))
+        d = self.with_list(view(), {}, early={})
+        self.again('15000', H, '--record')
+        self.assertEqual(json.loads(open(os.path.join(d, 'rec.jsonl')).read().splitlines()[-1])['early'], False)
+        d = self.with_list(view(), {})                                           # no early table in the file: unknown, not "no"
+        self.again('15000', H, '--record')
+        self.assertIsNone(json.loads(open(os.path.join(d, 'rec.jsonl')).read().splitlines()[-1])['early'])
 
     def test_usage(self):
         r = subprocess.run([sys.executable, '-B', SCRIPT, '15000', 'abc'], capture_output=True, text=True)
