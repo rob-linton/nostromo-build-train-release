@@ -8,7 +8,11 @@
   v3ctl.py shadow [hours]        the scheduler's shadow run: calls compared, differences, and whether the switch-on condition is met
   v3ctl.py shadowcost [minutes]  what the shadow costs the fleet box: runs a minute, decide time, share of one core
   v3ctl.py place [hours] [targets...]  the load-aware host choice against what the picker did (default targets 80 85)
+  v3ctl.py wholecrate [hours]    option B phase 1: the record of rr/wholecrate-due.py against the XO's two conditions for `on`
+                                 (one due launch per commit; none on a head then refused for another reason), failed looks,
+                                 and what the questions cost (default 24 h)
 """
+import collections
 import re
 import json
 import os
@@ -709,6 +713,139 @@ def shadow_cost(minutes=10.0):
     return 0
 
 
+def wholecrate_read(record_lines, call_lines, since, now, signed=None, moved=None):
+    """Pure. The whole-crate record (rr/wholecrate-due.py) read against the XO's two conditions for `on` (TEST-SCOPE-B,
+    ruling 3) and the load question. record_lines / call_lines: parsed JSON lines; signed: {(pr, head): epoch the signer
+    first said SIGN at that head}; moved: {(pr, old head): epoch the head was replaced}. -> a dict of plain figures."""
+    signed, moved = signed or {}, moved or {}
+    rec = [l for l in record_lines if isinstance(l, dict) and (l.get("t") or 0) >= since]
+    calls = [l for l in call_lines if isinstance(l, dict) and (l.get("t") or 0) >= since]
+    out = {"hours": (now - since) / 3600.0}
+    asked = [c for c in calls if c.get("asked") and not c.get("reused")]
+    ms = sorted(c.get("ms") or 0 for c in asked)
+    out["calls"] = {"total": len(calls), "asked": len(asked), "reused": sum(1 for c in calls if c.get("reused")),
+                    "no_call": sum(1 for c in calls if not c.get("asked") and not c.get("reused")),
+                    "by_answer": dict(collections.Counter(c.get("a") for c in calls)),
+                    "asked_ms_median": ms[len(ms) // 2] if ms else None, "asked_ms_p90": ms[min(len(ms) - 1, int(len(ms) * 0.9))] if ms else None,
+                    "commits": len({(c.get("pr"), c.get("h8")) for c in calls})}
+    last_hour = [c for c in calls if (c.get("t") or 0) >= now - 3600]
+    out["last_hour"] = {"total": len(last_hour), "asked": sum(1 for c in last_hour if c.get("asked") and not c.get("reused")),
+                        "commits": len({(c.get("pr"), c.get("h8")) for c in last_hour})}
+    # condition 1: at most one due launch per commit (a retargeted base is a second key and is shown apart)
+    would = collections.defaultdict(list)          # (pr, head) -> [(t, key)]
+    for l in rec:
+        if l.get("would_launch"):
+            would[(str(l.get("pr")), l.get("head"))].append((l["t"], l.get("key")))
+    multi = {k: v for k, v in would.items() if len(v) > 1}
+    out["due"] = {"commits": len(would), "launches": sum(len(v) for v in would.values()),
+                  "more_than_one": [{"pr": k[0], "head": k[1], "keys": [x[1] for x in v],
+                                     "retargeted": len({(x[1] or "").split(":", 1)[-1] for x in v}) == len(v)} for k, v in sorted(multi.items())]}
+    # condition 2: no due launch on a head the signer then refused for another reason
+    after, outcome = [], collections.Counter()
+    for (pr, head), v in sorted(would.items()):
+        t0 = min(x[0] for x in v)
+        later = [l for l in rec if str(l.get("pr")) == pr and l.get("head") == head and l["t"] > t0 and l.get("due") is False
+                 and ((l.get("other") or 0) > 0 or (l.get("red") or 0) > 0 or (l.get("why") or "").startswith("DISAGREE"))]
+        s, m = signed.get((pr, head)), moved.get((pr, head))
+        if later:
+            outcome["refused for another reason after it was due"] += 1
+            after.append({"pr": pr, "head": head, "due_at": t0, "then": (later[0].get("why") or "")[:160], "at": later[0]["t"]})
+        elif s and s >= t0:
+            outcome["signed at that head"] += 1
+        elif m and m >= t0:
+            outcome["head replaced before it was signed (the run would have been wasted)"] += 1
+        else:
+            outcome["still waiting (not signed, not replaced)"] += 1
+    out["after_due"] = {"outcome": dict(outcome), "refused_after": after}
+    # failed looks, by commit
+    fails = collections.defaultdict(int)
+    for l in rec:
+        if l.get("due") is None and l.get("fail_n"):
+            fails[(str(l.get("pr")), l.get("head"))] = max(fails[(str(l.get("pr")), l.get("head"))], l["fail_n"])
+    out["failed_looks"] = {"commits": len(fails), "three_or_more": sorted(({"pr": k[0], "head": k[1], "n": n} for k, n in fails.items() if n >= 3),
+                                                                       key=lambda x: -x["n"])[:20]}
+    ev = collections.Counter(l.get("event") for l in rec if l.get("event"))
+    out["launches"] = {"after_due": sum(1 for l in rec if l.get("event") == "launched" and l.get("after_due")),
+                       "hand_or_fallback": sum(1 for l in rec if l.get("event") == "launched" and not l.get("after_due")),
+                       "today_early": ev.get("launched-today", 0), "voided": ev.get("void", 0)}
+    # the two definitions: how long "early" came before "due", and how many early launches would have been wasted
+    first_early, lead = {}, []
+    for l in rec:
+        k = (str(l.get("pr")), l.get("head"))
+        if l.get("early") is True and k not in first_early:
+            first_early[k] = l["t"]
+    for k, v in would.items():
+        if k in first_early:
+            lead.append(max(0, min(x[0] for x in v) - first_early[k]))
+    lead.sort()
+    out["early"] = {"commits_early": len(first_early), "became_due": len(lead), "lead_s_median": lead[len(lead) // 2] if lead else None,
+                    "early_never_due": sum(1 for k in first_early if k not in would),
+                    "early_then_replaced": sum(1 for k in first_early if k not in would and moved.get(k))}
+    return out
+
+
+def wholecrate_view(c, hours):
+    """The record of rr/wholecrate-due.py against the XO's conditions for `on`, and what the questions cost. Read-only."""
+    now = T.now()
+    since = now - int(hours * 3600)
+    base = os.path.expanduser("~/train-v3")
+    def lines(name):
+        try:
+            return [json.loads(x) for x in open(os.path.join(base, name), errors="replace") if x.strip().startswith("{")]
+        except (OSError, ValueError):
+            return []
+    rec, calls = lines("wholecrate-record.jsonl"), lines("wholecrate-calls.jsonl")
+    signed, moved = {}, {}
+    for pr, head, t in c.execute("select pr, head, min(first_seen) from signer_last where verdict='SIGN' group by pr, head"):
+        signed[(str(pr), head)] = t
+    for pr, old, t in c.execute("select pr, old_head, min(seen_at) from head_moves group by pr, old_head"):
+        moved[(str(pr), old)] = t
+    r = wholecrate_read(rec, calls, since, now, signed, moved)
+    sw = "absent (today's behaviour)"
+    try:
+        sw = (open(os.path.join(T.RR, "WHOLECRATE-WHEN-READY")).readline().split() or ["(empty)"])[0]
+    except OSError:
+        pass
+    ready = "no list file"
+    try:
+        d = json.load(open(os.environ.get("WHOLECRATE_READY", "/var/tmp/lane-nine/wholecrate-ready.json")))
+        ready = (f"written {dur_s(now - d['t'])} ago, {len(d.get('ready') or {})} commit(s) in the whole-crate class, "
+                 f"{len(d.get('judged') or [])} judged, round {'complete' if d.get('complete') else 'NOT complete'}")
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    cl = r["calls"]
+    print(f"whole-crate run when ready: switch {sw}; the signer's ready list: {ready}; record read for the last {hours:g} h "
+          f"({len(rec)} record lines and {len(calls)} call lines on file)")
+    print(f"questions: {cl['total']} in {r['hours']:.1f} h about {cl['commits']} commit(s): {cl['no_call']} with no call to the signer (answered from its list, or the list could not be read), "
+          f"{cl['reused']} reused, {cl['asked']} real questions to the signer (median {cl['asked_ms_median']} ms, 90th percentile {cl['asked_ms_p90']} ms); "
+          f"answers {cl['by_answer']}. Last hour: {r['last_hour']['total']} questions, {r['last_hour']['asked']} real, "
+          f"about {r['last_hour']['commits']} commit(s); at 3 to 5 GitHub GraphQL points a real question (measured 7 Dec) that is "
+          f"{r['last_hour']['asked'] * 3} to {r['last_hour']['asked'] * 5} points of the hour's 5,000.")
+    d = r["due"]
+    print(f"CONDITION 1 (at most one due launch per commit): {d['commits']} commit(s) became due, {d['launches']} due launch(es); "
+          f"{len(d['more_than_one'])} commit(s) with more than one"
+          + ("" if not d["more_than_one"] else ": " + "; ".join(f"#{x['pr']} {x['head'][:8]} ({'base retargeted' if x['retargeted'] else 'SAME BASE: a fault'}: {', '.join(str(k) for k in x['keys'])})" for x in d["more_than_one"][:8])))
+    a = r["after_due"]
+    print(f"CONDITION 2 (no due launch on a head the signer then refused for another reason): after becoming due: {a['outcome'] or 'nothing yet'}")
+    for x in a["refused_after"][:8]:
+        print(f"   #{x['pr']} {x['head'][:8]} due {time.strftime('%H:%M:%SZ', time.gmtime(x['due_at']))}, then at {time.strftime('%H:%M:%SZ', time.gmtime(x['at']))}: {x['then']}")
+    f = r["failed_looks"]
+    print(f"failed looks: {f['commits']} commit(s) had one; with 3 or more in a row (the fallback's bar once on): {len(f['three_or_more'])}"
+          + ("" if not f["three_or_more"] else ": " + ", ".join(f"#{x['pr']} {x['head'][:8]} x{x['n']}" for x in f["three_or_more"][:10])))
+    L = r["launches"]
+    print(f"launches reported: {L['after_due']} after a DUE answer, {L['hand_or_fallback']} hand or fallback, {L['today_early']} by today's logic before ready (record), {L['voided']} voided")
+    e = r["early"]
+    print(f"the second definition (early: arm green, nothing red, other rows may run): {e['commits_early']} commit(s) were early; {e['became_due']} of them later became due, "
+          f"median {dur_s(e['lead_s_median']) if e['lead_s_median'] is not None else 'n/a'} after; {e['early_never_due']} never became due in the window "
+          f"({e['early_then_replaced']} of those had their head replaced: an early launch would have been wasted)")
+    return 0
+
+
+def dur_s(s):
+    s = int(s or 0)
+    return f"{s} s" if s < 120 else (f"{s // 60} min" if s < 7200 else f"{s // 3600} h {s % 3600 // 60:02d} min")
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "step":
@@ -741,6 +878,8 @@ def main():
         return batches(c, hours)
     if cmd == "admission":
         return admission(c, hours)
+    if cmd == "wholecrate":
+        return wholecrate_view(c, float(sys.argv[2]) if len(sys.argv) > 2 else 24.0)
     print(__doc__)
     return 2
 

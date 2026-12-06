@@ -462,6 +462,42 @@ def g_launches_waiting_at_the_picker_beside_a_free_host():
 
 
 @case
+def g_wholecrate_switch_and_the_signers_list():
+    """Option B phase 1: with the switch at record or on, a missing, unreadable or hour-old ready list is a warning."""
+    R = W.rule_wholecrate_list
+    fresh = {"age_s": 400, "ready": 3, "judged": 160, "complete": True}
+    for sw in (None, "", "off", "banana"):
+        eq(ids(R(healthy(wholecrate={"switch": sw, "list": None}))), [], f"switch {sw!r}: off, no list needed")
+    for sw in ("record", "on"):
+        eq(ids(R(healthy(wholecrate={"switch": sw, "list": fresh}))), [], "a fresh list")
+        eq(ids(R(healthy(wholecrate={"switch": sw, "list": dict(fresh, age_s=3600)}))), [], "exactly the limit is not over it")
+        for L, word in ((None, "is not there"), ("unreadable", "cannot be read"), (dict(fresh, age_s=3601), "is 60 min old")):
+            a = R(healthy(wholecrate={"switch": sw, "list": L}))
+            eq(ids(a), ["WHOLECRATE-LIST-STALE"], f"{sw} {L}")
+            eq((a[0].severity, word in a[0].message), ("warn", True), a[0].message)
+    eq("launches its whole-crate run as before" in R(healthy(wholecrate={"switch": "on", "list": None}))[0].message, True)
+    eq("record only" in R(healthy(wholecrate={"switch": "record", "list": None}))[0].message, True)
+    eq(ids(R(healthy())), [], "no wholecrate facts at all")
+    # the facts, from files
+    d = tempfile.mkdtemp()
+    try:
+        sw, rd = os.path.join(d, "sw"), os.path.join(d, "ready.json")
+        eq(W.wholecrate_facts(NOW, sw, rd), {"switch": None, "list": None})
+        open(sw, "w").write("record   # a comment\n")
+        json.dump({"t": NOW - 120, "ready": {"1 a": "k"}, "judged": ["1 a", "2 b"], "complete": False}, open(rd, "w"))
+        eq(W.wholecrate_facts(NOW, sw, rd), {"switch": "record", "list": {"age_s": 120, "ready": 1, "judged": 2, "complete": False}})
+        open(rd, "w").write('{"t": 1, "ready"')
+        eq(W.wholecrate_facts(NOW, sw, rd)["list"], "unreadable")
+        open(rd, "w").write('{"t": 1, "ready": {}}')
+        eq(W.wholecrate_facts(NOW, sw, rd)["list"], "unreadable", "no judged list: not the agreed shape")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    line = W.wholecrate_line(healthy(wholecrate={"switch": "on", "list": dict(fresh, complete=False)}))
+    eq("ON (" in line and "3 commit(s) wait only for the whole-crate run" in line and "did NOT finish" in line, True, line)
+    eq("off (no switch file" in W.wholecrate_line(healthy(wholecrate={"switch": None, "list": None})), True)
+
+
+@case
 def h_host_empty_after_30_min():
     f = healthy(hosts=[host("worker_a"), host("worker_b", running=0, queued=0)])
     eq(W.conditions(f).get("host-empty:worker_b"), True)
@@ -778,6 +814,9 @@ def status_renders_plain_and_short_on_a_busy_day():
     text = W.render_status(f, open_now, [f"- 12:0{i} AEDT ALERT X (warn: y)" for i in range(10)])
     lines = text.splitlines()
     assert len(lines) <= 80, f"{len(lines)} lines"
+    f["wholecrate"] = {"switch": "on", "list": {"age_s": 300, "ready": 2, "judged": 150, "complete": True}}
+    more = W.render_status(f, open_now, [f"- 12:0{i} AEDT ALERT X (warn: y)" for i in range(10)]).splitlines()
+    assert len(more) == len(lines) + 1 <= 81 and any("one whole-crate test run per change" in x for x in more), "option B adds one line when in play"
     for want in ("# Build train: status", "AEDT", "UTC)", "## Open alerts: ", " page (needs a person now)", "## Loops", "## Build hosts",
                  "## Merge queues", "## Holds", "## Last 5 merges", "## GitHub quota", "## Last 10 alert and clear lines",
                  "signer timer", "DOWN for at least 5 min", "worker_a: reachable", "main: 9 waiting; first in line #85689",

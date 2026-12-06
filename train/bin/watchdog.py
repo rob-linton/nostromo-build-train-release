@@ -394,6 +394,65 @@ def launchers_waiting(kv, now, fresh_s=300):
     return int(lw)
 
 
+WC_SWITCH = os.environ.get("TRAIN_WHOLECRATE_SWITCH", os.path.join(T.RR, "WHOLECRATE-WHEN-READY"))
+WC_READY = os.environ.get("WHOLECRATE_READY", "/var/tmp/lane-nine/wholecrate-ready.json")
+WC_READY_MAX_S = _env("WHOLECRATE_READY_MAX_S", 3600)      # the same limit rr/wholecrate-due.py uses
+
+
+def wholecrate_facts(now, switch=None, ready=None):
+    """Option B phase 1 (docs/TEST-SCOPE-B.md): the switch and the signer's per-round ready list. Read-only.
+    -> {"switch": None | "record" | "on" | other text, "list": None (no file) | "unreadable" | {"age_s", "ready", "judged", "complete"}}"""
+    out = {"switch": None, "list": None}
+    try:
+        out["switch"] = (open(switch or WC_SWITCH).readline().split() or [""])[0]
+    except OSError:
+        pass
+    try:
+        d = json.load(open(ready or WC_READY))
+        out["list"] = {"age_s": int(now - d["t"]), "ready": len(d["ready"]), "judged": len(d["judged"]), "complete": bool(d.get("complete"))}
+    except OSError:
+        pass
+    except (ValueError, KeyError, TypeError):
+        out["list"] = "unreadable"
+    return out
+
+
+def wholecrate_line(f):
+    w = f.get("wholecrate") or {}
+    sw, L = w.get("switch"), w.get("list")
+    said = {None: "off (no switch file: today's behaviour, the whole-crate run launches beside the others)",
+            "record": "RECORD (today's behaviour, and every commit's due answer is recorded)",
+            "on": "ON (a commit's whole-crate run waits until the signer would sign it but for that run)"}.get(sw, f"switch file says {sw!r}: read as off")
+    if L is None:
+        lst = "the signer's ready list is not there"
+    elif L == "unreadable":
+        lst = "the signer's ready list cannot be read"
+    else:
+        lst = (f"the signer's ready list was written {dur(L['age_s'])} ago: {L['ready']} commit(s) wait only for the whole-crate run, "
+               f"{L['judged']} judged" + ("" if L["complete"] else "; that round did NOT finish"))
+    return f"- one whole-crate test run per change (option B): {said}; {lst}. Detail: python3 train/bin/v3ctl.py wholecrate"
+
+
+def rule_wholecrate_list(f):
+    """With the switch at record or on, rr/wholecrate-due.py answers from the signer's per-round list; when the list is
+    missing, unreadable or over an hour old every answer is a failed look, and once ON three failed looks launch the run
+    as today: the saving is silently off."""
+    w = f.get("wholecrate") or {}
+    sw, L = w.get("switch"), w.get("list")
+    if sw not in ("record", "on"):
+        return []
+    if isinstance(L, dict) and L["age_s"] <= WC_READY_MAX_S:
+        return []
+    what = "is not there" if L is None else ("cannot be read" if L == "unreadable" else f"is {dur(L['age_s'])} old")
+    return [Alert("WHOLECRATE-LIST-STALE", "warn",
+                  f"The signer's list of commits waiting only for their whole-crate test run {what} (it is rewritten at the end of every "
+                  f"signer round, about every 10 minutes; the limit is {dur(WC_READY_MAX_S)}). The switch is {sw}: every question about "
+                  f"a commit is now a failed look" + ("; after three in a row each held commit launches its whole-crate run as before "
+                  f"the change, so the saving is off until the list is fresh" if sw == "on" else " (record only: nothing is launched differently)")
+                  + f". Look at the signer timer (the list is written by /var/tmp/lane-nine/autosign-l9.py, lane 9). File: {WC_READY}.",
+                  {"switch": sw, "list": L, "limit_s": WC_READY_MAX_S})]
+
+
 def admission_line(f, now):
     """Launches waiting at the slot picker: work that has no row on any host yet, so the rows line below cannot show it."""
     ad, lw = f.get("admission") or {}, f.get("launchers_waiting")
@@ -944,6 +1003,7 @@ def gather(c, now=None, inject=None):
     f["sched_guard_up"] = inject["sched_guard_up"] if "sched_guard_up" in inject else ((units["train-sched-guard"].get("active") == "active") if isinstance(units, dict) and "train-sched-guard" in units else None)
     f["launchers_waiting"] = launchers_waiting(f["kv"], now)
     f["pacing"] = inject["pacing"] if "pacing" in inject else pacing_facts(T.RR, now)
+    f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)
     f["merges_since"] = inject.get("merges_since", {})
@@ -1571,6 +1631,7 @@ RULES = (
     (rule_hold_file, "HOLD-FILE ", False),
     (rule_signed_not_merging, "SIGNED-NOT-MERGING ", False),
     (rule_stale_hold, "STALE-HOLD ", False),
+    (rule_wholecrate_list, "WHOLECRATE-LIST-STALE", False),
     (rule_rows_waiting_beside_empty_slots, "ROWS-WAITING-BESIDE-EMPTY-SLOTS", True),
     (rule_launches_waiting_at_picker, "LAUNCHES-WAITING-AT-PICKER", True),
     (rule_host_empty, "HOST-EMPTY ", True),
@@ -1784,6 +1845,8 @@ def render_status(f, open_now, recent, note=None):
     r_ = collections.Counter(r["kind"] for r in f["rows"] if r["state"] == "running")
     oldest = max([now - (r.get("queued_at") or now) for r in f["rows"] if r["state"] == "queued"], default=0)
     L.append(admission_line(f, now))
+    if any((f.get("wholecrate") or {}).get(k) is not None for k in ("switch", "list")):   # shown once option B phase 1 is in play
+        L.append(wholecrate_line(f))
     L.append(f"- rows already placed on a host (one row = one test run in a build slot) and waiting there: {sum(q.values())}"
              + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(q.items())) + f"; longest wait {dur(oldest)})" if q else "")
              + f"; running: {sum(r_.values())}" + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(r_.items())) + ")" if r_ else ""))
