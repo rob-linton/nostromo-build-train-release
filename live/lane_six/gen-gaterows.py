@@ -5,7 +5,12 @@
 import sys, subprocess
 pr, H, tp, C, B = sys.argv[1:6]
 out = subprocess.run(['python3', '/tmp/lane_six/selg.py', C, H, B], capture_output=True, text=True, check=True).stdout.split('\n')
-plain = [l for l in out if l and not l.startswith('#') and not l.startswith('CARGO ')]
+import re
+OK = re.compile(r'^(scripts|Documentation|deploy|docs|\.claude)/[^ ]+$')
+raw = [l for l in out if l and not l.startswith('#') and not l.startswith('CARGO ') and not l.startswith('NA ')]
+plain = [l for l in raw if OK.match(l.split('+')[0])]
+for l in raw:
+    if l not in plain: print(f'# NOT-ROWED (outside the gate-row allowlist): {l}')
 cargo = [l.split(' ', 1)[1] for l in out if l.startswith('CARGO ')]
 pfx = 'L6_GATEROW_CMDLINE=1 L6_GATEROW_ROOT_CWD=1 '
 for i in range(0, len(plain), 9):

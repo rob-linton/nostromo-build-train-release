@@ -124,7 +124,7 @@ EOF
 ds=$(grep -c '^SAME$' "$T/dual.log"); dd=$(grep -c '^DIFF' "$T/dual.log")
 ok 14 "REPLAY flag OFF: test-slotpick.sh case set $ds identical / $dd different calls; random seed 4242: $R14A identical" '[ "$ds" -gt 30 ] && [ "$dd" = 0 ] && [ "$R14OK" = 1 ]'
 # 15 HEAD-FASTPOLL: the head starts within 5 s of PACE opening (120 s gap, the last start on each host 114 s ago; pick() offers every slot)
-reset; export SLOTPICK_HOST_GAP_S=120; now=$(date +%s); printf 'b %s\n9 %s\n' $((now - 114)) $((now - 114)) > "$T/ledger"; topen=$((now - 114 + 121))
+reset; export SLOTPICK_HOST_GAP_S=120; now=$(date +%s); printf 'b %s\n9 %s\n' $((now - 114)) $((now - 114)) > "$T/ledger"; topen=$((now - 114 + 120))   # L6 6 Dec: the gap opens at +120 (slotpick.sh:265 -gt), review of -54 handover (a)
 call t15:fp15 "fp15 #85998" SLOTPICK_FASTPOLL_OK=1; f1=$out
 ( cd "$T"; okhead() { :; }; . "$LPF"; H=; LP_UNIT=t15 pick fp15 15998 1 > "$T/fp.out" 2>/dev/null ); tdone=$(date +%s)
 ok 15 "HEAD-FASTPOLL: the lone head is told '$f1', then picks $((tdone - topen)) s after PACE opens (<= 6)" '[ "$f1" = HOLD-FASTPOLL ] && [ -s "$T/fp.out" ] && [ $((tdone - topen)) -ge 0 ] && [ $((tdone - topen)) -le 6 ]'
