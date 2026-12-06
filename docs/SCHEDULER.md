@@ -267,3 +267,54 @@ One line of `rr/slotpick.sh` (380): keep every ledger line whose epoch is newer 
   the no-epoch line kept, the backstop), with scenarios for ledgers older than the keep and over 20,000 lines. A new
   engine file, with the whole evidence, on the picker file as installed.
 - Alone first or folded into the one install: the XO's call (asked by lane 6 and by this session).
+
+## The one install (built 7 Dec on lane 6's 000000000000; NOT installed)
+
+Lane 6's ledger fix went live alone at 21:39:26Z on 6 Dec UTC (08:39 AEDT 7 Dec): `rr/slotpick.sh` revision-171324feb to
+133563228112. The one install is built on that file, on branch `one-install`:
+
+| Piece | File | Who installs |
+|---|---|---|
+| picker lines | `train/sched/slotpick.sh.install2-on-000000000000` (revision-770b23885; 21 lines differ from lane 6's file; the diff is `train/sched/handover.diff`) | lane 6, at the XO's minute |
+| engine | `train/sched/pick.py` (revision-40bc164bf) | this session, `install-engine.sh --install`, the same minute |
+
+**What the picker lines change (three things, nothing else):**
+1. *Acceptance of the engine's answer* (only when `rr/SCHED-V3-ON` exists; it does not): the picker asks itself for
+   this call's candidate list (`SLOTPICK_V3_LIST=1`, printed after the SLOT-EXCLUSIVE filter, before any host read) and
+   accepts the engine's slot only if it is on that list. No pipe. This replaces the argument-only rule that is live
+   and inert today.
+2. *The waiter list as the picker saw it, for the shadow* (only on a sampled call, only with `rr/SCHED-V3-SHADOW`):
+   inside the picker's own list update, the list before the update and the list as written are kept in memory with
+   shell built-ins (`mapfile`, an array copy: no process is started under the lock), with the update's clock value.
+   After the lock is released, the shadow trap writes them to `<waiter file>.v3pre.<pid>` and `.v3post.<pid>` and
+   names them to the engine.
+3. *Nothing on the path with no flag file:* a call that is not sampled runs none of these lines (shown by lane 6's
+   four suites on the new file with no flag, and by handover-test P2 and P3).
+
+**What the engine changes:** the age-based ledger cut (same validation of `SLOTPICK_LEDGER_KEEP_S`, the no-epoch line
+kept, the 20,000-line backstop; a keep with a leading zero is read as the shell reads it); in shadow it runs its list
+update on the handed list with the picker's own view of which waiters were alive and the picker's clock, so no enqueue
+time is rebuilt (the cause of the same-second differences); the shadow line gains `enq_handed` and `upsert_same`; the
+asking-head rule and the placement rule are in the file and off without their flag files.
+
+**Where the copies go and how they are bounded.** Two files per sampled call in the picker's folder beside the waiter
+list, each the size of the list (16 KB at 89 waiters on 7 Dec). The engine reads and removes both as its first act on
+them; a shadow engine that never ran (killed by its 20 s timeout before that point, or a missing interpreter) leaves
+its pair, and every later shadow run removes any pair older than 10 minutes. At one sampled call in two (about 50 a
+minute) the folder holds a handful at a time. The engine accepts only paths of exactly that form beside the waiter
+file; any other path in those variables is ignored (shadow-handed.py).
+
+**Lock-hold time on a sampled call** (`tests/lockhold.sh`: both pickers given the same two clock probes, 100 calls a
+side, alternating, an 89-line 16 KB waiter list, stub hosts): HOLD answers 19.3 ms before and 20.4 ms after; picks
+72.1 ms before and 73.3 ms after. About 1 ms, inside the run-to-run spread (the 90th percentile of the HOLD answers
+was lower after: 27.0 against 32.0). A first draft copied the two files with `cp` under the lock; that cost 3 to 8 ms
+a pair on the loaded box and was replaced before any evidence run. For scale, lane 6 measured the live lock-hold at
+135 ms (a hold) to 590 ms (a pick) with real host reads.
+
+**Callers re-checked on the day** (`train/bin/callers.py`, 21:51Z): 28 call signatures against 26 on 6 Dec, no new
+setting. The two new ones are lane 6's tests-lane placer (`/tmp/lane_six/tlplace/tlplace.sh:22`: outside the ordered list,
+`SLOTPICK_KIND=tests-lane`) and a placer with a letter list (`/tmp/lane_six/placer-r37-crall.sh:38`); both are now rows of
+`tests/callers-test.sh`.
+
+**After it is in:** two shadow hours with 0 differences of any class on this pair; the parity summary and both caller
+tables to the observer; the XO's minute for `install-engine.sh --switch-on`.
