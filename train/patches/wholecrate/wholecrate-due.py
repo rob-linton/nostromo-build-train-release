@@ -25,6 +25,8 @@ What lane 9's function returns (a dict; a missing key is a failed look, so a ren
   arm               'green', 'red' or 'none' (no finished arm at this head)
   key               a text that changes when what the whole-crate run would test changes: the head, and the base it would
                     be merged into (a retargeted base makes a commit due again, once)
+Optional keys, recorded when present and never judged: oneoff_whole_crate (the XO's one-off lines at this head that
+removed the whole-crate requirement; then needs_whole_crate is empty), class, why (lane 9's own wording).
 
 One line on stdout: WHOLECRATE-DUE #<PR> <head8> due=<yes|no|unknown> early=<yes|no|unknown> key=<key> why=<text>
 """
@@ -103,7 +105,9 @@ def record(pr, head, v, due, early, why, now=None, path=None, state=None):
     line = {'t': int(now or time.time()), 'pr': str(pr), 'head': head, 'key': key, 'due': due, 'early': early, 'why': why[:300]}
     if isinstance(v, dict):
         line.update(arm=v.get('arm'), running=len(v.get('running') or ()), red=len(v.get('red') or ()),
-                    other=len(v.get('other_refusals') or ()), needs=v.get('needs_whole_crate'))
+                    other=len(v.get('other_refusals') or ()), needs=v.get('needs_whole_crate'),
+                    oneoff=len(v.get('oneoff_whole_crate') or ()) if isinstance(v.get('oneoff_whole_crate'), (list, tuple)) else None,
+                    signer_class=v.get('class') if isinstance(v.get('class'), str) else None)
     with open(path, 'a') as fh:
         fh.write(json.dumps(line) + '\n')
     st[k] = ans
