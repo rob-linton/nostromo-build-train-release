@@ -51,3 +51,10 @@ Deliberate stops (exit 2, 6, 7) do not restart, by design. The watchdog raises L
   01:58Z, second copy refused. The 90 s the loop was down is mostly `install.sh --check` (a /proc scan per loop); the
   watchdog paged LOOP-DOWN and cleared it. The remaining cut-overs follow the XO's chain of lane changes (smodc,
   head re-check, launch-kind fix, charge step 1, launch-missing hold, charge step 2, old-main), then 35 minutes apart.
+- 6 Dec, found 09:57Z: every loop unit carries `Wants=train-build-agent.service`, so enabling guest-intake at 01:52:50Z also
+  asked systemd to start the ssh-agent unit. Its start check refused, as designed, because the hand-started agent
+  (pid 3971071, in the harness scope) already answers on the socket; systemd retried 10 times in 5 minutes and left the
+  unit `failed`. The live agent was not touched (the check refuses before the socket is opened; `ssh-add -l` still
+  lists its key). Cleared with `systemctl --user reset-failed train-build-agent`. The same will happen at each later
+  cut-over until the agent itself is cut over (step 6); it is harmless, and `install.sh --check` shows it as
+  "disabled failed restarts 10". Cut the agent over before the remaining loops, or expect the line.
