@@ -49,6 +49,8 @@ SILENT_PRUNE_S = _env("SILENT_PRUNE_S", 1800)
 SILENT_MERGE_S = _env("SILENT_MERGE_S", 1200)
 HOLD_WARN_S = _env("HOLD_WARN_S", 3600)
 QUEUE_STUCK_S = _env("QUEUE_STUCK_S", 7200)
+STALE_HOLD_S = _env("STALE_HOLD_S", 1800)     # a hold label still on a change this long after its receipt at the same head
+RECEIPTS = os.environ.get("TRAIN_RECEIPTS", "/var/tmp/example-lane/gated-ok")   # the signer's receipt: gated-ok/<head40>
 ROWS_WAIT_N = _env("ROWS_WAIT_N", 5)
 SCHED_STALL_WARN_S = _env("SCHED_STALL_WARN_S", 300)   # the v3 engine deciding and no row started: page here,
 SCHED_STALL_TRIP_S = _env("SCHED_STALL_TRIP_S", 600)   # the guard sets the engine aside here (sched_guard.py)
@@ -814,6 +816,18 @@ def read_store(c, now):
         "SELECT subject, MAX(t) FROM events WHERE kind='change.label_added' AND data LIKE '%\"hold\": true%' GROUP BY subject")}
     f["held_changes"] = []
     f["open_prs"] = {r[0] for r in c.execute("SELECT pr FROM changes WHERE state='OPEN'")}
+    # STALE HOLD (the XO, 7 Dec: #85892's train-hold stayed on for 4.4 h after its receipt, at the head of the chat queue,
+    # with six signed changes behind it): an OPEN change that carries a hold label AND has the signer's receipt at its
+    # CURRENT head. The receipt's time is when the hold stopped having anything to wait for.
+    f["stale_holds"] = []
+    for r in c.execute("SELECT pr, head, base, labels FROM changes WHERE state='OPEN' AND labels LIKE '%hold%'"):
+        try:
+            hl = [l for l in json.loads(r["labels"] or "[]") if "hold" in l.lower()]
+        except ValueError:
+            hl = []
+        rt = mtime(os.path.join(RECEIPTS, r["head"])) if hl and r["head"] and re.fullmatch(r"[0-9a-f]{40}", r["head"]) else None
+        if rt is not None:
+            f["stale_holds"].append({"pr": r["pr"], "head": r["head"], "base": r["base"], "labels": hl, "receipt_t": rt})
     # when each change's hold last ENDED (its hold label came off, or the merge loop stopped refusing it for a hold label):
     # a change that was held is not "signed and not merging" for the time it was held (7 Dec 07:33 AEDT: #85892 was warned
     # as stuck for 3 h 43 min one minute after its train-hold label was removed)
@@ -1058,6 +1072,30 @@ def rule_hold_file(f):
         out.append(Alert(f"HOLD-FILE {name}", "warn" if age > HOLD_WARN_S else "info",
                          f"Hold file {name} has stopped merges into {scope} for {dur(age)}. It says: {s['head']}",
                          {"file": os.path.join(T.RR, name), "head": s["head"], "age_s": age}))
+    return out
+
+
+def rule_stale_hold(f):
+    """A change still carries a hold label STALE_HOLD_S after the signer wrote its receipt at the same head. If it is first in
+    a merge queue, everything signed behind it waits on that label: the message says how many, and for how long."""
+    out = []
+    for h in f.get("stale_holds") or []:
+        age = f["now"] - h["receipt_t"]
+        if age <= STALE_HOLD_S:
+            continue
+        behind, qname = 0, None
+        for q, _, _hold in QUEUES:
+            lines = f["queues"].get(q) or []
+            if lines and lines[0]["pr"] == h["pr"]:
+                behind, qname = len(lines) - 1, q
+        tail = (f" It is FIRST in the {qname} merge queue: {behind} signed change(s) wait behind it and none can merge until the label "
+                f"comes off." if qname else " It is not at the head of a merge queue.")
+        out.append(Alert(f"STALE-HOLD #{h['pr']}", "warn" if qname else "info",
+                         f"Change #{h['pr']} still carries the hold label {', '.join(h['labels'])} {dur(age)} after the signer's receipt at "
+                         f"its current head {h['head'][:8]} (receipt written {clock(h['receipt_t'])}): the hold has nothing left to wait "
+                         f"for.{tail} Whoever placed the label, or lane 9, should lift it or say why it stands.",
+                         {"pr": h["pr"], "head": h["head"], "labels": h["labels"], "receipt_t": h["receipt_t"], "age_s": age,
+                          "queue": qname, "behind": behind}))
     return out
 
 
@@ -1454,6 +1492,7 @@ RULES = (
     (rule_runner_stop_file, "RUNNER-STOP-FILE", False),
     (rule_hold_file, "HOLD-FILE ", False),
     (rule_signed_not_merging, "SIGNED-NOT-MERGING ", False),
+    (rule_stale_hold, "STALE-HOLD ", False),
     (rule_rows_waiting_beside_empty_slots, "ROWS-WAITING-BESIDE-EMPTY-SLOTS", True),
     (rule_host_empty, "HOST-EMPTY ", True),
     (rule_host_unreachable, "HOST-UNREACHABLE ", True),

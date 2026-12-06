@@ -318,6 +318,28 @@ def f_signed_not_merging():
 
 
 @case
+def f_stale_hold_a_label_still_on_after_the_receipt():
+    # 7 Dec (the XO): #85892's train-hold stayed on 4.4 h after its receipt at the same head, first in the chat queue with six
+    # signed changes behind it; the alert of the day said "no hold in force" and fired only after the label came off
+    q = [{"pr": 85892, "head": "c" * 40, "target": "integration/ExampleOrg-agents"}] + [{"pr": 15900 + i, "head": "d" * 40, "target": "integration/ExampleOrg-agents"} for i in range(6)]
+    f = healthy(queues={"main": [], "integration": q}, held={"queue-head:integration": 13380})
+    f["held_changes"] = [{"pr": 85892, "author": "x", "base": "integration/ExampleOrg-agents", "labels": ["train-hold"], "since": NOW - 30000, "exact": True}]
+    f["stale_holds"] = [{"pr": 85892, "head": "c" * 40, "base": "integration/ExampleOrg-agents", "labels": ["train-hold"], "receipt_t": NOW - 1801}]
+    a = W.rule_stale_hold(f)
+    eq([(x.id, x.severity) for x in a], [("STALE-HOLD #85892", "warn")])
+    assert "FIRST in the integration merge queue: 6 signed change(s) wait behind it" in a[0].message and "train-hold" in a[0].message, a[0].message
+    eq(ids(W.rule_signed_not_merging(f)), [], "the held head is the stale-hold rule's, not signed-not-merging's")
+    f["stale_holds"][0]["receipt_t"] = NOW - 1700
+    eq(ids(W.rule_stale_hold(f)), [], "under 30 min since the receipt")
+    f["stale_holds"][0]["receipt_t"] = NOW - 9000
+    f["queues"]["integration"] = q[1:]
+    a = W.rule_stale_hold(f)
+    eq([(x.id, x.severity) for x in a], [("STALE-HOLD #85892", "info")], "not at the head of a queue: information")
+    f["stale_holds"] = []
+    eq(ids(W.rule_stale_hold(f)), [], "a held change with no receipt at its head is simply held")
+
+
+@case
 def f_signed_not_merging_counts_from_the_end_of_a_hold():
     # 7 Dec 07:33 AEDT: #85892 had been first in its queue for 3 h 43 min under a train-hold label; one minute after the
     # label came off it was warned as "signed and not merging with no hold in force"
