@@ -16,6 +16,43 @@
 > - Row 30/31 (overload with idleness): the load-aware host choice is built behind `rr/SCHED-V3-PLACE`, not yet live.
 > - Rows 2, 3, 5 (loops): the XO ruled five loops move under their units tonight (union-prune and lane 6's four); the
 >   ssh agent, signer and chat-branch runner after the release 37 show (owner lane 9).
+>
+> **Changed since, second log (written 6 Dec 13:26Z by the build-train session; each line says measured or built):**
+> - Rows 13, 14 (work on replaced commits): the split is now published by `report.py`. Measured, 24 h to 13:26Z, 1,706
+>   rows: rows that STARTED after their commit had been replaced: 6 rows, 0.2 slot-hours (0%). Rows on an earlier head
+>   that started before the head moved: 391 rows, 132.7 slot-hours (24%, the time they ran before the reaper or their
+>   own end). Rows at the head that merged: 16% of slot-hours (the first paper: 14.0%). 15% is still "unknown" (an
+>   open change at another head with no head move recorded: head moves are recorded only from 6 Dec 00:53Z).
+> - Row 15 (launches per change): the watchdog's CHANGE-OVER-BUDGET is live (information only; 5 open changes over 40
+>   launches at 13:03Z). No enforcement: that is fleet policy.
+> - Row 17 (cost): operator ruling, one build host is stopped at 18:00 AEDT on Wednesday 9 December. Not done yet. The
+>   one-host test on the status page says NOT MET today (combined 5-minute load mean 109.6 against 72).
+> - Row 18: machine cost per merged change from the store, 24 h: USD 5 (62 merges; machine cost only).
+> - Rows 19, 21, 39 (the long test row): measured for the first time where the time goes. Census: the full test-suite
+>   check is 181 of 557 slot-hours a day. In 1.15 days 134 rows of an hour or more ran at 109 commits and the signer
+>   signed 24 of those commits. Operator rulings: the only whole-suite run on the train is the pre-cut one; one
+>   whole-crate run per change, when ready (`docs/TEST-SCOPE-B.md`, accepted by the observer; phase 1 planned on for
+>   Tuesday 8 Dec 20:00 AEDT; nothing live yet). Row 21's figure ("about 55 of 85 minutes is building") is NOT what a
+>   100-minute process sample on both hosts shows: a compiler in 28% of row-minutes, test programs alone in 55%.
+> - Row 22 (lead time): from the store, 24 h: queue entered to merged p50 64 min, p90 368; first SIGN to merged p50 90,
+>   p90 355. Last commit to merge is still not in the store (head-commit time is not recorded).
+> - Row 23 (signer): rounds median 775 s, cycle median 1,623 s over 53 rounds. Not improved.
+> - Row 24 (union): 66 launches in 24 h: PASS 70%, cancelled 12%, no recorded outcome 9%, FAIL 6% (first paper: 52%
+>   cancelled or replaced).
+> - Row 27 (holds): 7 of 62 merged changes were held by a label (11%); SIGN to merged median 347 min against 80.
+> - Row 28 (`HOLD-<PR>.txt`): the status page now says these files hold nothing, and HOLD-FILE-HOLDS-NOTHING warns when
+>   one exists without the label. Built and live.
+> - Row 29 (waiting): the wait moved from the host (now 0 at p90) to before dispatch, and that is now measured: 135
+>   launchers waiting at 13:03Z, longest listed wait 5 h 06 min (class 5); the listed wait understates the real one
+>   because yielding launchers lose their place (141 resets in 15 minutes, measured). Not fixed.
+> - Rows 30, 31 (overload with idleness): the v3 engine has run in shadow since 12:25Z (2,956 calls compared to 13:24Z,
+>   0 different). Two causes of idleness are measured: the per-host start gap chose the host, and a capped or quiet
+>   head of the queue stops everyone behind it. Built for each: the load-aware host choice (in the engine file being
+>   installed at 13:35Z; observe mode from 13:50Z) and the asking-head rule (on a branch with its tests; not installed).
+>   Neither is deciding yet.
+> - Row 38 (main goes red): the watchdog now reads GitHub's two daily full runs on main and the chat branch and pages on
+>   a red one with the merges since the last green run. Built and live; no count of red days is kept yet.
+> - Row 6 (a reader is still needed): unchanged. Nothing pushes an alert to a person; the Slack sink is not built.
 
 Read-only audit. Snapshot: Sunday 6 December 2026, 21:15 to 21:25 AEDT. The plan's own deadline is 06:00 AEDT Monday 7 December and its header reads "Status: IN PROGRESS", so several rows can change overnight. Re-read before the second paper is written.
 
