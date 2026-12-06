@@ -17,6 +17,13 @@ answered WAIT). The head is the best-ranked line in the list, whether or not tha
   up to 120 s without asking, and while it is the head nothing behind it starts; then any caller prunes it and it comes
   back at the end of its class (lane 6's finding; 41 of 130 waiters had lost their place at 11:52Z).
 
+- Shadow log, 6 Dec 12:25Z to 14:23Z (118 minutes, about half of all picker calls sampled; measured 14:23Z): 2,614 sampled
+  calls were answered WAIT behind the head. In 542 of them (21%) the head was a full test-suite row by its hint, and in
+  272 (10% of all WAIT answers; an undercount, since only sampled calls are seen) that head was itself being refused at
+  the cap in the same or a neighbouring minute. The head was a full test-suite row in 38 of the 118 minutes. One row,
+  `l4tl15880 change-revision-69b64532e`, was the head for 274 of the sampled WAIT answers. Observe mode will give the exact count of
+  starts lost, since it sees every waiter's last-seen time and the cap state on each call.
+
 ## The rule
 
 File `rr/SCHED-V3-HEAD` (absent = the bash picker's rule exactly). Lines `name value`, `#` comments: `mode observe|on`
