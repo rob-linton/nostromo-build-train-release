@@ -259,6 +259,27 @@ def c_prune_log_quiet_by_design_when_nothing_changed_since_its_last_pass():
     eq(ids(W.rule_loop_silent(f)), ["LOOP-SILENT union-prune"], "no marker to read: the old rule")
     f["prune_marker_m"], f["queue_m"] = NOW - 1900, None
     eq(ids(W.rule_loop_silent(f)), ["LOOP-SILENT union-prune"], "no queue time to read: the old rule")
+    # by content: a queue file rewritten with the same lines (its time moves, its content does not) is not a change
+    f["prune_marker_m"], f["queue_m"] = NOW - 2200, NOW - 1000
+    f["prune_idle"] = True
+    eq(ids(W.rule_loop_silent(f)), [], "the queues hash to the loop's marker: nothing to do, whatever the file times say")
+    f["prune_idle"] = False
+    eq(ids(W.rule_loop_silent(f)), ["LOOP-SILENT union-prune"], "a queue differs from the marker and the loop has been quiet")
+    import hashlib, tempfile
+    d = tempfile.mkdtemp()
+    qi, qm, mk = (os.path.join(d, n) for n in ("qi", "qm", "marker"))
+    open(qi, "w").write("15892 abc integration/ExampleOrg-agents\n"); open(qm, "w").write("")
+    h = lambda p: hashlib.md5(open(p, "rb").read()).hexdigest()[:12]
+    open(mk, "w").write("a" * 40 + " " + "b" * 40 + " %s %s\n" % (h(qi), h(qm)))
+    eq(W.prune_marker_matches(mk, qi, qm), True, "both queues hash to the marker")
+    open(qm, "w").write("")                                             # rewritten, same content
+    eq(W.prune_marker_matches(mk, qi, qm), True, "rewritten with the same content")
+    open(qi, "a").write("15357 def integration/ExampleOrg-agents\n")
+    eq(W.prune_marker_matches(mk, qi, qm), False, "a line added to a queue")
+    open(mk, "w").write("garbage\n")
+    eq(W.prune_marker_matches(mk, qi, qm), None, "a marker in another form")
+    eq(W.prune_marker_matches(os.path.join(d, "none"), qi, qm), None, "no marker")
+    __import__("shutil").rmtree(d)
 
 
 # ------------------------------------------------------------ rules d, e, f: files and queues

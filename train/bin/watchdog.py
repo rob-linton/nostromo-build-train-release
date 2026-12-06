@@ -876,6 +876,7 @@ def gather(c, now=None, inject=None):
     # file holds what it last saw), or a chain row is stuck: with nothing changed, a quiet log is the loop doing its job
     f["prune_marker_m"] = mtime(PRUNE_MARKER)
     f["queue_m"] = max([m for m in (mtime(Q_MAIN), mtime(Q_INT)) if m is not None], default=None)
+    f["prune_idle"] = prune_marker_matches(PRUNE_MARKER, Q_INT, Q_MAIN)
     f["merges"] = [merge_line(l) for l in tail_lines(MERGE_LOG, 2 << 20) if " AUTOMERGED #" in l][-5:]
     procs = inject["procs"] if "procs" in inject else scan_procs()
     units = inject["units"] if "units" in inject else unit_states()
@@ -990,15 +991,32 @@ def rule_loop_stopped_on_purpose(f):
     return out
 
 
+def prune_marker_matches(marker, q_int, q_main):
+    """Has either merge queue changed IN CONTENT since the union prune loop's last pass? The loop's marker file holds what it
+    last saw: "<tip> <tip> <md5 of the integration queue, 12 hex> <md5 of main's queue, 12 hex>" (union-prune-loop.sh). True =
+    both queue files still hash to the marker's values (nothing for the loop to do, as far as the queues go); False = one
+    differs; None = could not tell (marker or a queue unreadable, or not in that form). By content, not by file time: a queue
+    file rewritten with the same lines (7 Dec 07:17 AEDT, main's empty queue) is not a change."""
+    import hashlib
+    try:
+        fld = open(marker).read().split()
+        if len(fld) != 4 or not all(re.fullmatch(r"[0-9a-f]{12}", x) for x in fld[2:]):
+            return None
+        return [hashlib.md5(open(q, "rb").read()).hexdigest()[:12] for q in (q_int, q_main)] == fld[2:]
+    except OSError:
+        return None
+
+
 def rule_loop_silent(f):
     out = []
     any_queue = any(f["queues"].values())
     main_held = "HOLD-ALL" in f["holds"] or "HOLD-MAIN" in f["holds"]   # a held loop writes nothing to its log by design
     # union-prune: silent only counts when a queue changed AFTER the loop's last pass and it has had its three rounds to
     # react (7 Dec 06:46 AEDT: a false warn while main was frozen for the release run: tips and queues had not moved, the
-    # loop's marker equalled the tips, and its log was quiet by design). No marker or no queue time: the old rule.
+    # loop's marker equalled the tips, and its log was quiet by design). Judged by CONTENT (the queues hash to what the
+    # loop's marker holds); when that cannot be read, by file times; when neither can, the old rule.
     pm, qm = f.get("prune_marker_m"), f.get("queue_m")
-    prune_idle = pm is not None and qm is not None and qm <= pm
+    prune_idle = f.get("prune_idle") is True or (f.get("prune_idle") is None and pm is not None and qm is not None and qm <= pm)
     wanted = {"signer": True, "union-prune": any_queue and not prune_idle, "merge-main": bool(f["queues"]["main"]) and not main_held}
     for loop, (path, limit) in SILENT_LOGS.items():
         m, L = f["logs"].get(loop), f["loops"].get(loop)
