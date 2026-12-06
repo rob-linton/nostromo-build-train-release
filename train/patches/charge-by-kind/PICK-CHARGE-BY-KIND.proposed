@@ -1,0 +1,13 @@
+# rr/PICK-CHARGE-BY-KIND: the load points one start reserves on its host for 300 s, by row kind.
+# Lines: "<charge> <extended regex on the launch's tag hint>"; first match wins; no match = the flat charge (10).
+# Absent file = the flat charge for every pick (the behaviour before 6 Dec). Undo: rm this file.
+# Source: lane 6's measurement B, /var/tmp/lane_six/CHARGE-BY-KIND.md (24 h to 5 Dec 21:49Z, 1,801 rows): median load added
+# in the first 10 minutes after a launch, worker_a / worker_b. Differences under about 15 are inside that record's noise,
+# so each charge below is the larger of the two hosts' medians, rounded up, never under 4.
+revert-over 96
+10 check-tests-lane|[[:space:]]l[0-9]tl[0-9]   # +0.4 / -0.5 at first, peaks an hour later: rr/TL-CAP bounds how many run
+15 clippy|fmt                                  # +14.9 / +7.3
+4 l9union|union-check                          # +3.5 / -0.6
+4 cover|coversplit|gaterow                     # +1.2 / +3.9 (script gates)
+9 gated                                        # +8.5 / +1.9 (feature labels)
+4 chatfull|chat-suite                          # +3.6 / -0.7

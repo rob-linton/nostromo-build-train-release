@@ -1,0 +1,30 @@
+--- test-slotpick.sh.orig	2026-12-06 12:18:34.959947739 +1100
++++ test-slotpick.sh	2026-12-06 12:22:17.317261940 +1100
+@@ -210,4 +210,27 @@
+ out=$(env -u L6_SLOT SLOTPICK_DB=0 SLOTPICK_HOLD_WAIT_S=0 SLOTPICK_HEAVY_SLOTS=" " SLOTPICK_HEAVY_OK=" " bash "$T/queue-X-t.sh" "$S40" cover15564 2>"$T/err"); rc=$?
+ ok "PRIO via slotdefault (other way): the same queue file for cover15564 is held (HELD-NOT-LAUNCHED, exit 4)" '[ $rc = 4 ] && grep -q "HELD-NOT-LAUNCHED" "$T/err"'
+ rm -f "$T/PRIO-PRS.txt"; hl worker_a 1.0; hl worker_b 1.0
++# v3 6 Dec: rr/PICK-CHARGE-BY-KIND (charge by row kind). Both ways: absent = the flat charge exactly as above; present = the sum of
++# the recorded charges; a pick with no CHARGE line counts flat; the revert sets the file aside and falls back in the same pick.
++unset SLOTPICK_HOST_GAP_S SLOTPICK_PICK_CHARGE; export SLOTPICK_HOST_GAP_S=0; rm -f "$T/LOAD-HOLD" "$T/PICK-CHARGE-BY-KIND"
++cbk() { printf '%s\n' "# test table" "revert-over 96" "10 check-tests-lane" "4 cover|gaterow   # script gates" "8 gated" > "$T/PICK-CHARGE-BY-KIND"; }
++now=$(date +%s); hl worker_a 50.0; hl worker_b 60.0
++printf '9 %s\n9 %s\n9 %s\n9 %s\n' $((now - 200)) $((now - 190)) $((now - 180)) $((now - 170)) > "$T/ledger"; pl 9 4
++ok "CHARGE (file absent): worker_b at load5 60 + 4 picks x 10 = 100 > 90 -> held, flat text as before" '[ -z "$out" ] && [ $rc = 4 ] && grep -q "worker_b(load5 60.0 + 4 pick(s) x 10 = 100.00 over hold 90)" "$T/err"'
++cbk; { for d in 200 190 180 170; do echo "# $((now - d)) CHARGE 9 4"; echo "9 $((now - d))"; done; } > "$T/ledger"; SLOTPICK_TAGHINT="queue-X-gaterow.sh abc cover15000g1a2b scripts/check-x.sh" pl 9 4
++ok "CHARGE (file present): the same four picks recorded at 4 each: 60 + 16 = 76 under 90 -> worker_b starts a row" '{ [ "$out" = 9 ] || [ "$out" = 4 ]; } && [ $rc = 0 ]'
++ok "CHARGE: the pick writes its own charge line before its ledger line (cover hint -> 4)" 'grep -qE "^# [0-9]+ CHARGE $out 4$" "$T/ledger" && [ "$(grep -A1 -E "^# [0-9]+ CHARGE $out 4$" "$T/ledger" | tail -n 1 | cut -d" " -f1)" = "$out" ]'
++cbk; printf '9 %s\n9 %s\n9 %s\n9 %s\n' $((now - 200)) $((now - 190)) $((now - 180)) $((now - 170)) > "$T/ledger"; pl 9 4
++ok "CHARGE (other way): picks with NO charge line count at the flat 10: 60 + 40 = 100 -> held, text says charged by kind" '[ -z "$out" ] && [ $rc = 4 ] && grep -q "worker_b(load5 60.0 + 4 pick(s) charged 40.00 by kind = 100.00 over hold 90)" "$T/err"'
++cbk; rm -f "$T/ledger"; SLOTPICK_TAGHINT="queue-X-gaterow.sh abc cover15000gf384 scripts/check-tests-lane.sh" pl 9 4
++ok "CHARGE: first match wins: a tests-lane cover is charged 10, not the cover line's 4" 'grep -qE "^# [0-9]+ CHARGE $out 10$" "$T/ledger"'
++cbk; rm -f "$T/ledger"; SLOTPICK_TAGHINT="l5xx15000 #85000" pl 9 4
++ok "CHARGE: a hint no line matches is charged the flat 10" 'grep -qE "^# [0-9]+ CHARGE $out 10$" "$T/ledger"'
++cbk; rm -f "$T/ledger"; SLOTPICK_TAGHINT="queue-X-gated-nx.sh a b gated" pl 9 4
++ok "CHARGE: a gated row is charged 8" 'grep -qE "^# [0-9]+ CHARGE $out 8$" "$T/ledger"'
++cbk; hl worker_a 97.0; hl worker_b 60.0; { for d in 200 190 180 170; do echo "# $((now - d)) CHARGE 9 4"; echo "9 $((now - d))"; done; } > "$T/ledger"; SLOTPICK_TAGHINT="x cover15000g1a2b" pl 9 4 e
++ok "CHARGE-REVERT: a host over revert-over 96 sets the file aside, logs it, and THIS pick already uses the flat charge (60 + 40 -> held)" '[ ! -e "$T/PICK-CHARGE-BY-KIND" ] && ls "$T"/PICK-CHARGE-BY-KIND.reverted-* >/dev/null 2>&1 && grep -q "CHARGE-REVERT: worker_a load5 97.0" "$T/err" && [ $rc = 4 ] && grep -q "4 pick(s) x 10 = 100.00" "$T/err"'
++rm -f "$T"/PICK-CHARGE-BY-KIND.reverted-*; printf 'not a table\n4\nx y z\n4 ([bad\n' > "$T/PICK-CHARGE-BY-KIND"; hl worker_a 50.0; hl worker_b 60.0; rm -f "$T/ledger"; SLOTPICK_TAGHINT="x cover15000g1a2b" pl 9 4
++ok "CHARGE: a malformed table (bad lines, a bad regex) charges the flat 10 and still picks" '[ $rc = 0 ] && grep -qE "^# [0-9]+ CHARGE $out 10$" "$T/ledger"'
++rm -f "$T/PICK-CHARGE-BY-KIND"; hl worker_a 1.0; hl worker_b 1.0
+ [ $bad = 0 ] && echo "TEST-SLOTPICK PASS" || echo "TEST-SLOTPICK FAIL"; exit $bad
