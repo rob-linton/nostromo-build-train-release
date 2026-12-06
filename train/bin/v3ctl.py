@@ -218,6 +218,60 @@ def batches(c, hours):
     return 0
 
 
+def shadow(c, hours):
+    """The shadow run: calls decided by both the live bash picker and the v3 engine (decide-only), and where they differ.
+
+    A difference is 'timing' when the two host readings in the line differ (the engine read the hosts a moment later);
+    'RULE' when the readings are equal or missing: that kind blocks the switch-on (docs/SCHEDULER.md).
+    """
+    path = os.environ.get("SCHED_V3_SHADOW_LOG", os.path.join(T.STATE, "sched-shadow.jsonl"))
+    since = T.now() - hours * 3600
+    f = lambda x: time.strftime("%H:%M:%SZ", time.gmtime(x))
+    rows = []
+    try:
+        for line in open(path, errors="replace"):
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if (r.get("t") or 0) >= since:
+                rows.append(r)
+    except OSError:
+        print(f"no shadow log at {path}")
+        return 0
+    if not rows:
+        print(f"no shadow lines in the last {hours:g} h")
+        return 0
+    kind = lambda r: ("pick" if (r.get("bash") or {}).get("rc") == 0 else "hold" if (r.get("bash") or {}).get("rc") == 4 else "other")
+    diff = [r for r in rows if not r.get("same", True)]
+    def cls(r):
+        lb, lv = (r.get("loads") or {}).get("bash") or {}, (r.get("loads") or {}).get("v3") or {}
+        return "timing" if lb and lv and lb != lv else "RULE"
+    by = {}
+    for r in rows:
+        by[kind(r)] = by.get(kind(r), 0) + 1
+    hosts = sorted({(r.get("bash") or {}).get("out", "") for r in rows if (r.get("bash") or {}).get("rc") == 0})
+    span = (rows[-1]["t"] - rows[0]["t"]) / 3600
+    unions = sum(1 for r in rows if "l9union" in (r.get("hint") or ""))
+    tl = sum(1 for r in rows if r.get("kind") == "tests-lane" or "check-tests-lane" in (r.get("hint") or ""))
+    ms = sorted((r.get("v3") or {}).get("ms") or 0 for r in rows)
+    print(f"Shadow, last {hours:g} h: {len(rows)} calls compared over {span:.1f} h ({f(rows[0]['t'])} to {f(rows[-1]['t'])}); bash answered {by}")
+    print(f"  union calls {unions}; full-suite calls {tl}; slots the bash picker chose: {' '.join(hosts) or '-'}; engine time median {ms[len(ms) // 2]} ms, worst {ms[-1]} ms")
+    nt = sum(1 for r in diff if cls(r) == "timing")
+    print(f"  different: {len(diff)} ({nt} timing, {len(diff) - nt} RULE)")
+    for r in diff[-12:]:
+        b, v = r.get("bash") or {}, r.get("v3") or {}
+        print(f"    {f(r['t'])} {cls(r):6s} hint '{(r.get('hint') or '')[:40]}' bash rc={b.get('rc')} out='{b.get('out')}' {str(b.get('reason') or '')[:70]} | v3 rc={v.get('rc')} out='{v.get('out')}' {str(v.get('reason') or '')[:70]}")
+    need = []
+    if span < 2: need.append(f"2 h of shadow (have {span:.1f})")
+    if len(rows) < 300: need.append(f"300 compared calls (have {len(rows)})")
+    if len(diff) - nt: need.append(f"{len(diff) - nt} RULE difference(s) explained or fixed")
+    if not by.get("pick"): need.append("at least one pick compared")
+    if not unions: need.append("a union call compared")
+    print("SWITCH-ON CONDITION (shadow part): " + ("MET" if not need else "NOT MET: " + "; ".join(need)))
+    return 0
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "slots":
@@ -228,6 +282,8 @@ def main():
         return reaper_list(c, hours)
     if cmd == "gate":
         return gate(c, hours)
+    if cmd == "shadow":
+        return shadow(c, hours)
     if cmd == "batches":
         return batches(c, hours)
     if cmd == "admission":
