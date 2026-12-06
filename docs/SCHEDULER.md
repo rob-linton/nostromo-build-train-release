@@ -234,3 +234,19 @@ one engine file. Conditions on top of the earlier ones:
 - the two clean shadow hours then mean 0 differences of ANY class on that pair; one that appears is real until shown
   otherwise and goes to the observer before any switch-on request.
 Tonight's seven stay as counted: 5 ledger cut, 1 ENQ-TIE (inferred), 1 RULE (inferred, unrecorded).
+
+## After the cut: the list for lane 6's picker and launchers (collected 17:50Z; none of it built during the cut)
+
+1. **One install:** the corrected hand-over lines, and on a sampled call the picker's inputs as it saw them handed to the
+   shadow (the waiter list copied under the lock, the ledger lines about to be cut). Conditions: the observer's, above.
+2. **Cut the ledger by age, not by line count.** The picker's memory of starts is the ledger; at 600 lines it reached
+   back 150 to 250 seconds on 6 Dec where the charge rule counts 300.
+3. **The lost place** (the same fault seen twice, the observer's words): a launcher that goes quiet for over 120 s (the
+   yield to the cover loop) has its line pruned and re-enters at the end of its class. Measured 6 to 7 Dec: 141 resets in
+   15 minutes at 11:59Z; 83 in the hour to 17:49Z, every one with the same waiting process, median 129 s unseen. It
+   costs those rows their turn, and because they re-enter together, many waiters then carry enqueue times within a
+   second of each other, which is where the shadow's one-second limit produced 4 differing picks in one hour. Fixes on
+   the table: retire the yield once the engine decides (`docs/HEAD-RULE.md`), and the remembered place (a pruned
+   waiter that returns keeps its first enqueue time), an engine rule after parity.
+4. Shadow count for the record, 17:49Z: 9 differing picks in 4.9 hours (5 ledger cut, recorded; 1 ENQ-TIE, inferred; 3
+   left RULE, inferred, unrecorded); 0 differing holds in about 17,000.
