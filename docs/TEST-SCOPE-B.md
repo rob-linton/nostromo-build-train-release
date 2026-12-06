@@ -305,3 +305,24 @@ read what rule B is.) The two red rows in the store started and ended at host lo
 red is re-run. The timed test `mcp_governed_retrieval_load_tests` is red on four of the eight commits; the observer has
 asked that it go to its owning lane after the cut as a test defect. A week's table of red-then-green pairs with the
 host load beside each is the evidence the operator could rule on; it is not built.
+
+## Narrowing a manifest or lock change ("route 2"): measured, and not worth building (6 Dec 16:17Z)
+
+Owed to the observer as a design. Measured first, over the 93 full test-suite rows in the store whose own log said
+WHOLE-backend (165.9 slot-hours; `train/bin/measure/route2.py`, read-only: the store, the rows' scope lines, git
+plumbing in the product clone). For each: why it went whole, and what a narrow rule would have put in scope. The
+narrow rule for `backend/Cargo.lock` is lane 6's `rr/gated-rows.py` (only workspace crates whose locked graph
+changed, and their dependents); for `backend/Cargo.toml`, a rule tried here only on paper (crates that inherit a
+changed `[workspace.dependencies]` entry, and their dependents; any other change to the workspace manifest stays whole).
+
+| Why the row ran the whole backend | Rows | Slot-hours | Under the narrow rule |
+|---|---|---|---|
+| The manifest or lock differ from MAIN only, not from the change's own base | 68 | 121.3 | not this rule's case: the base fix (change-revision-e93a4ba23/change-revision-39dd1c804) already narrows these |
+| It changes `Cargo.lock` (17 rows) or both files (3 rows) against its own base | 17 | 30.3 | `sample_project-api` is still in scope in every one (10 to 63 crates affected) |
+| It changes both files, and the workspace manifest changed outside its dependency table | 4 | 7.1 | stays whole |
+| No manifest or lock in its diff (whole for another reason, not read) | 4 | 7.1 | not this rule's case |
+
+So in none of the 21 rows that really change the manifest or lock would the narrow rule have taken `sample_project-api`
+out of scope, and a run with that crate in scope costs as much as the whole backend (115 against 105 minutes). Measured
+saving: nil. **Route 2 is withdrawn as a proposal.** The cost of these rows is the crate, not the widening; what
+reduces it is running the crate's suite once per change (phase 1) and selecting inside it (phase 2).
