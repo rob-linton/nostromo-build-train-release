@@ -1114,6 +1114,27 @@ def status_names_launches_waiting_at_the_picker():
     assert "0 launcher unit(s)" in W.admission_line(f, NOW)
 
 
+@case
+def launcher_count_reaches_the_stall_rule_from_the_real_store():
+    # 6 Dec: read_store loaded four kv keys only, so f["launchers_waiting"] was always None and SCHED-V3-STALL could never fire
+    c = T.db()
+    T.kv_set(c, "admission.launchers_waiting", 148)
+    T.kv_set(c, "admission.last_t", T.now() - 30)
+    c.commit()
+    kv = W.read_store(c, T.now())["kv"]
+    eq(W.launchers_waiting(kv, T.now()), 148, "fresh count from the store")
+    T.kv_set(c, "admission.last_t", T.now() - 900)
+    c.commit()
+    eq(W.launchers_waiting(W.read_store(c, T.now())["kv"], T.now()), None, "a 15-minute-old count is not used")
+    T.kv_set(c, "admission.launchers_waiting", "")
+    T.kv_set(c, "admission.last_t", T.now())
+    c.commit()
+    eq(W.launchers_waiting(W.read_store(c, T.now())["kv"], T.now()), None, "an empty count (systemctl failed) is not known")
+    c.execute("DELETE FROM kv WHERE key LIKE 'admission.%'")
+    c.commit()
+    c.close()
+
+
 def main():
     fails = 0
     for fn in CASES:

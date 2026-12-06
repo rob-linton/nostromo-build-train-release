@@ -152,6 +152,15 @@ Alert = collections.namedtuple("Alert", "id severity message evidence")
 
 # ---------------------------------------------------------------- small helpers
 
+def launchers_waiting(kv, now, fresh_s=300):
+    """Launcher units waiting at the picker, from the event recorder's last admission sample; None when it is not known
+    or the sample is over fresh_s old (a stale count must not make the stall rule fire or stay silent on old news)."""
+    lw, lt = kv.get("admission.launchers_waiting"), kv.get("admission.last_t")
+    if not isinstance(lw, (int, float)) or not isinstance(lt, (int, float)) or now - lt > fresh_s:
+        return None
+    return int(lw)
+
+
 def admission_line(f, now):
     """Launches waiting at the slot picker: work that has no row on any host yet, so the rows line below cannot show it."""
     ad, lw = f.get("admission") or {}, f.get("launchers_waiting")
@@ -540,7 +549,8 @@ def track(prev, conds, now, keep=()):
 def read_store(c, now):
     f = {}
     f["kv"] = {}
-    for k in ("evlog.heartbeat", "reaper.heartbeat", "drift.last_commit_t", "drift.push_rc"):
+    # admission.launchers_waiting feeds the SCHED-V3-STALL rule: without it here that rule could never fire (found 6 Dec)
+    for k in ("evlog.heartbeat", "reaper.heartbeat", "drift.last_commit_t", "drift.push_rc", "admission.launchers_waiting", "admission.last_t"):
         v = T.kv_get(c, k)
         try:
             f["kv"][k] = None if v is None else int(float(v))
@@ -642,8 +652,7 @@ def gather(c, now=None, inject=None):
         f["sched"] = {"mode": "bash", "tripped": None, "shadow_n": 0, "shadow_diff": 0, "load_hold": 90.0}
         f["errors"].append(f"scheduler state unreadable: {e}")
     f["sched_guard_up"] = inject["sched_guard_up"] if "sched_guard_up" in inject else ((units["train-sched-guard"].get("active") == "active") if isinstance(units, dict) and "train-sched-guard" in units else None)
-    lw = f["kv"].get("admission.launchers_waiting")
-    f["launchers_waiting"] = int(lw) if isinstance(lw, (int, float)) or (isinstance(lw, str) and lw.isdigit()) else None
+    f["launchers_waiting"] = launchers_waiting(f["kv"], now)
     # the latest admission sample: launches still waiting at the picker, BEFORE any row exists on a host (panel K1, 6 Dec)
     f["admission"] = inject.get("admission") if "admission" in inject else None
     if "admission" not in inject:
