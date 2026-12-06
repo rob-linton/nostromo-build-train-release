@@ -2907,5 +2907,105 @@ def emit(p, r):
         for x in r.get('fgmissing', []): print(f"   FEATURE-GATE-MISSING {p} {r.get('head', '')} {x['pkg']}[{','.join(x['features'])}] {x['tests']}")
         sys.stdout.flush()
 
+
+# ── TEST-SCOPE-B phase 1 (L9 7 Dec): would this head be signed if its one whole-crate run were left out? INERT: read only by
+# rr/wholecrate-due.py (-54), never by main() or the timer. One definition of "ready": the signer's own reasons at this head.
+WHOLECRATE_CLASS = 'W: waiting only for the whole-crate run'   # the stable reason class (TEST-SCOPE-B section 6)
+WC_GATE = 'scripts/check-tests-lane.sh'
+_WC_ARM_NOTRUN = re.compile(r'A: arm bad scripts/check-tests-lane\.sh rc=NOT-RUN( |$)')   # uncovered: a covered one is A-COVERED in ignored
+_WC_OWN_T = re.compile(r'T: unit backend/crates/[A-Za-z0-9_.-]+: no green step at this head ran a test of it')
+_WC_RUNNING = 'R: still running/queued: '
+_WC_NO_LOG = 'R: no job log at this head'
+_WC_LOOK = re.compile(r'could not look|cannot read the job logs|cannot compute the gated rows|gh view failed|could not be read', re.I)
+_WC_WHOLE_ROW = re.compile(r'^cover[0-9]+gf384-')   # review HIGH-1: only the gf384 cover (one gate: check-tests-lane.sh) is surely a
+#   whole-crate row; a lane l<n>tl row can run one named test or other gates, so it counts as running (fail-safe: not due)
+_WC_ARM_RED = re.compile(r'A: arm bad \S+ rc=([0-9]+)')
+_WC_ONEOFF_TL = ('XO-GO one-off: dropped "R: T:check-tests-lane', 'XO-GO one-off: dropped "A: arm bad scripts/check-tests-lane.sh')
+_WC_WRITERS = ('union-status.sh', 'precheck-doclinks.sh')   # review HIGH-3: scripts on main()'s path that write; refused here
+
+def whole_crate_split(res, head40, meta):
+    """Pure (fixture: after-cut/wholecrate/test-signer-wcd.sh). res = main()'s --json entry for this PR graded at head40
+    (back-test mode), meta = gh's {state, isDraft, headRefOid, baseRefName, mergeable}. Returns the view -54's
+    wholecrate-due.py reads (exactly its 9 keys, plus 'class' and 'why'). Requirement (1): needs_whole_crate comes only from the
+    arm's uncovered NOT-RUN line for check-tests-lane.sh. When (and only when) that line is present, two reasons the whole-crate
+    run itself clears are not counted as other refusals: "T: unit backend/crates/<c>: no green step at this head ran a test of
+    it" (the run tests every backend crate) and "R: no job log at this head" (the run is a job log). Everything else refuses."""
+    why = list((res or {}).get('why') or [])
+    looked = bool(res) and bool(meta) and 'verdict' in res and res.get('head') == head40 \
+        and not any(_WC_LOOK.search(w) for w in why)
+    needs = [WC_GATE] if any(_WC_ARM_NOTRUN.match(w) for w in why) else []
+    running, red, other = [], [], []
+    for w in why:
+        if w.startswith(_WC_RUNNING):
+            running += [x for x in w[len(_WC_RUNNING):].split() if not _WC_WHOLE_ROW.search(x)]
+            continue
+        if _WC_ARM_NOTRUN.match(w): continue
+        if needs and (_WC_OWN_T.fullmatch(w) or w == _WC_NO_LOG): continue
+        if w.startswith('R: ') and w != _WC_NO_LOG: red.append(w)   # a newest-red row, a stopped row, a vacuous row: red
+        other.append(w)
+    armred = [w for w in why if (lambda m_: m_ and m_.group(1) != '0')(_WC_ARM_RED.match(w))]
+    arm = 'none' if any(w.startswith('A: no arm result') for w in why) else ('red' if armred else 'green')
+    m = meta or {}
+    # review HIGH-2: the signer's own holds too (meta['hold'] = held()'s reason or rr/HOLD-<p>.txt, set by whole_crate_view)
+    held = bool(m) and (m.get('isDraft') is True or m.get('state') != 'OPEN' or m.get('mergeable') == 'CONFLICTING' or bool(m.get('hold')))
+    v = dict(looked=bool(looked), head_is_current=bool(m) and m.get('headRefOid') == head40, held=held,
+             needs_whole_crate=needs, other_refusals=other, running=running, red=red, arm=arm,
+             key=f"{head40}:{m.get('baseRefName', '')}" if m else '')
+    v['class'] = WHOLECRATE_CLASS if (needs and not other and not running and not held and arm == 'green' and looked) else ''
+    # XO + -54 (7 Dec), record only: the XO-GO one-off notes at this head that dropped the whole-crate requirement (the red tl
+    # reason or the arm's tl NOT-RUN). Nothing above reads it: with such a line the signer needs no whole-crate run, needs = [].
+    v['oneoff_whole_crate'] = [x for x in (res or {}).get('ignored') or [] if str(x).startswith(_WC_ONEOFF_TL)]
+    v['why'] = why + ([f"tl requirement removed by a one-off line: {len(v['oneoff_whole_crate'])}"] if v['oneoff_whole_crate'] else []) \
+        + ([f"held: {m['hold']}"] if m.get('hold') else [])
+    return v
+
+def _wc_private_sh(real, refused):
+    """review HIGH-3: main()'s back-test path fetches into refs/l9s/ (the timer's refs) and runs two scripts that write. For
+    this call only: every refs/l9s/ argument goes to the private refs/l9wc/ namespace (consistently, so main()'s own reads see
+    its own fetches), a git fetch never writes FETCH_HEAD, and a writer script is refused (noted in `refused` -> looked=False)."""
+    def sh_(cmd, inp=None, t=200):
+        if isinstance(cmd, (list, tuple)):
+            if any(any(w in str(x) for w in _WC_WRITERS) for x in cmd):
+                refused.append(' '.join(map(str, cmd))[:120]); return 1, ''
+            cmd = [str(x).replace('refs/l9s/', 'refs/l9wc/') for x in cmd]
+            if cmd[:1] == ['git'] and 'fetch' in cmd and '--no-write-fetch-head' not in cmd:
+                cmd.insert(cmd.index('fetch') + 1, '--no-write-fetch-head')
+        elif isinstance(cmd, str):   # the one shell-string call today (gh | ci-grade.py) reads only; the same rules anyway
+            if any(w in cmd for w in _WC_WRITERS) or re.search(r'\bgit\b[^|;&]*\bfetch\b', cmd):
+                refused.append(cmd[:120]); return 1, ''
+            cmd = cmd.replace('refs/l9s/', 'refs/l9wc/')
+        return real(cmd, inp, t)
+    return sh_
+
+def whole_crate_view(pr, head40):
+    """-54's entry point (rr/wholecrate-due.py): this change graded at head40 by main()'s back-test path (`<PR>:<head40>
+    --json`: no receipt, no queue, no cache), then whole_crate_split. Its git fetches go to refs/l9wc/ (never the timer's
+    refs/l9s/, never FETCH_HEAD); a script that writes is refused and the answer is a failed look. Any failure: looked=False."""
+    import io, contextlib
+    global sh
+    pr = str(pr)
+    if not re.fullmatch(r'[0-9]+', pr) or not re.fullmatch(r'[0-9a-f]{40}', str(head40 or '')):
+        return whole_crate_split(None, str(head40), None)
+    rc, o = sh(['gh', 'pr', 'view', pr, '-R', REPO, '--json', 'state,isDraft,headRefOid,baseRefName,mergeable,title'])
+    try: meta = json.loads(o) if rc == 0 else None
+    except ValueError: meta = None
+    if meta:   # review HIGH-2: the signer's own holds
+        hr = held(pr, meta.get('baseRefName'), meta.get('title'))
+        if not hr and os.path.exists(f'{RR}/HOLD-{pr}.txt'): hr = f'rr/HOLD-{pr}.txt is set'
+        meta['hold'] = hr or ''
+    res, buf, argv, real, refused = None, io.StringIO(), sys.argv, sh, []
+    if meta:
+        try:
+            sys.argv = ['autosign-l9', f'{pr}:{head40}', '--json']; sh = _wc_private_sh(real, refused)
+            with contextlib.redirect_stdout(buf): main()
+        except SystemExit: pass
+        except Exception: buf = io.StringIO()
+        finally: sys.argv = argv; sh = real
+        t = buf.getvalue(); i = t.find('{')
+        try: res = json.JSONDecoder().raw_decode(t[i:])[0].get(pr) if i >= 0 else None
+        except (ValueError, AttributeError): res = None
+        if refused: res = None   # a writer was needed: never answer from a partial grade
+    return whole_crate_split(res, head40, meta)
+
 if __name__ == '__main__':
     main()
