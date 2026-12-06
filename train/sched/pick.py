@@ -307,7 +307,7 @@ class Decision(object):
         self.rc = 0
         self.fault = None      # a reason to exit 111 instead (hand-over mode: a data self-revert is due)
         self.info = {'class': None, 'host': None, 'slot': None, 'reason': '', 'loads': {}, 'charged': {},
-                     'waiters_ahead': None}
+                     'waiters_ahead': None, 'waiters_behind': None}
 
     def err(self, text):
         self.effects.append(('err', text))
@@ -531,6 +531,7 @@ def decide_steps(inp):
             O['ranked'] = [r.split('\t')[2] for r in rows]          # v3 head rule only: ids, best first
             O['byid'] = {ln.split('\t')[0]: ln.split('\t') for ln in out}
             d.info['waiters_ahead'] = (int(O['RANK']) - 1) if is_digits(O['RANK']) else None
+            d.info['waiters_behind'] = (len(rows) - int(O['RANK'])) if is_digits(O['RANK']) else None   # logged only
 
         def ord_is_head():                                                                # bash:119
             return O['HEAD'] == OID
@@ -1668,7 +1669,7 @@ def run(argv, env):
         _append_json(path, {'t': int(time.time()), 'hint': env.get('SLOTPICK_TAGHINT', ''), 'kind': env.get('SLOTPICK_KIND', ''),
                             'class': i['class'], 'out': d.out or '', 'rc': d.rc, 'host': i['host'], 'slot': i['slot'],
                             'reason': i['reason'], 'loads': i['loads'], 'charged': i['charged'],
-                            'waiters_ahead': i['waiters_ahead'], 'place': i.get('place'), 'head': i.get('head'),
+                            'waiters_ahead': i['waiters_ahead'], 'waiters_behind': i.get('waiters_behind'), 'place': i.get('place'), 'head': i.get('head'),
                             'ms': int((time.monotonic() - t0) * 1000)})
     return d, err
 
@@ -1754,7 +1755,8 @@ def run_shadow(argv, env):
                                'ms': int((time.monotonic() - t0) * 1000)},
                         'same': (v_out == b_out and v_rc == b_rci),
                         'loads': {'bash': b_loads, 'v3': d.info['loads']},
-                        'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head')})
+                        'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head'),
+                        'waiters_ahead': d.info.get('waiters_ahead'), 'waiters_behind': d.info.get('waiters_behind')})
 
 
 def main():

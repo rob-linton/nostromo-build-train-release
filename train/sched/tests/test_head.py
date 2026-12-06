@@ -202,6 +202,9 @@ class Rule(unittest.TestCase):
         self.assertEqual((h['head'], h['eff_head'], h['cap_full'], h['n_passed'], h['asking']), ('tl', 'me', True, 1, 105))
         self.assertEqual(h['passed'][0], ['tl', 'a full test-suite row and every host is at the cap'])
         self.assertEqual(h['slots_left'], 4)
+        self.assertEqual((d.info['waiters_ahead'], d.info['waiters_behind']), (1, 0))
+        hd = call('tl', 'l1tl85926 #222', self.CAPPED + wline('me', 5, 50) + '\n' + wline('me2', 5, 40) + '\n', OBS, tl=(5, 5))
+        self.assertEqual((hd.rc, hd.info['waiters_ahead'], hd.info['waiters_behind']), (4, 0, 2))   # a refused head, two behind it
         d = call('tl', 'l1tl85926 #222', self.CAPPED + wline('me', 5, 50) + '\n', OBS, tl=(0, 0))   # the real head
         self.assertEqual((d.rc, d.info['head']['would_go_on'], d.info['head']['n_passed']), (0, False, 0))
 
