@@ -237,3 +237,27 @@ was red (count them as red by step, never by wrapper); time from a head's first 
 
 Ownership changes on 6 Dec: the XO ruled this repo the one home for the train's scripts; the service cut-over (D-4)
 moved from lane 6 to this plan, with gaps named by the XO (`docs/CUTOVER.md`); lane 6 runs the batching trial tonight.
+
+## 10. Phase 2 backlog (found while building v3; not in tonight's deadline)
+
+Each item names the evidence. Phase 2 makes this repo the deploy source and replaces conventions with one definition.
+
+1. **One launcher library, launchers as data.** `live/lane_six` holds about 800 hand-generated launcher scripts; 500 define
+   their own `gate()` and 479 source `lp.sh`; 1 define `gate()` or `rawgate()` again after sourcing it. Lane 6's
+   launch-kind fix of 6 Dec (full test-suite rows marked `SLOTPICK_KIND=tests-lane`) holds only while no launcher
+   redefines `rawgate()`: the observer asked that this become one definition, not a convention. Target: one tested
+   library in `train/`, a launch described as a list of rows, and a check in the drift recorder that fails on a local
+   redefinition.
+2. **One writer per row.** Today the mover, the union pruner, the reaper and the lanes can each end or move a row. The
+   reaper only ends rows and records each act; phase 2 gives rows one owner with the state store as the record.
+3. **Admission by measured resource.** The pick charge is a guess at load per row kind (patch `charge-by-kind`). Per-row
+   CPU and memory accounting (a cgroup per row on the hosts) would let the picker admit on what a row actually uses.
+4. **Deploy from git.** `live/` records in-place edits. Invert it: edit here, review, `deploy.sh` installs, and the
+   watchdog pages on a live file that differs from the repo.
+5. **Dated logs at the source.** Eight loops still stamp a time of day with no date; v3 dates them when it reads them.
+6. **A real hung-row signal.** A row's log is written at start and at each step's end, so log age cannot tell a long
+   first step from a hang; the host scanner should report the row's CPU time.
+7. **Retire the product repo's copies** of the train units and scripts with one PR that points here (the XO's ruling),
+   once the service cut-over is complete.
+8. **`install.sh --check` takes over a minute** (a /proc scan per loop), which is the time a loop is down in each
+   cut-over between the stop and the enable. Make the scan one pass.
