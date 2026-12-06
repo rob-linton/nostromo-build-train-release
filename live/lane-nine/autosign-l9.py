@@ -596,6 +596,14 @@ SELFTEST_STRICT = {
     'deploy/ExampleOrg-demo/test-build-deploy-chat-web.sh': r'TEST-BUILD-DEPLOY-CHAT-WEB VERDICT=PASS arms=[1-9][0-9]* failed=0',
     'scripts/check-web-font-fallback.py': r'check-web-font-fallback SELF-TEST VERDICT=PASS cases=[1-9][0-9]* failed=0',
     'scripts/test-build-train.sh': r'TEST-BUILD-TRAIN VERDICT=PASS',
+    # XO GO 6 Dec 07:5xZ + observer 18:53 (L6 read of live e764196f): four gates whose green rows the generic rule cannot credit.
+    # Each is the script's own FULL final line; credit only rc 0, src=repo, GATEEV-STRICT sbad 0, and a count >= 1 with "0 failed"
+    # where the line has one. Test: after-cut/nasdeb/test-signer-nasmap.sh.
+    'scripts/test-build-sampleci-nas-deb.sh': r'VERDICT=PASS  \((?P<n>[1-9][0-9]*) arms\)',   # :671 (blob 94feb9fe), #85810
+    'scripts/test-check-nas-appliance-image.sh': r'test-check-nas-appliance-image: [1-9][0-9]* passed, 0 failed',   # :143, #85733
+    'scripts/test-bake-nas-provision.sh': r'test-bake-nas-provision: [1-9][0-9]* passed, 0 failed',   # :302, #85733
+    # :66 (blob 1f819a3a), #85893: printed only when fail is 0 and pass >= 34 (the line itself carries no count)
+    'scripts/test-g025-script-licence-wiring.sh': r'TEST-G025-WIRING: PASS',
     # L9 5 Dec (XO, MAJOR, DoD-C1 #85667 guest): its summary line carries "FAIL=0" (the generic bad pattern) and its passing
     # lines are "PASS:" (the generic counter wants "PASS "), so only the strict path can read it: sbad 0 + this exact line.
     'scripts/test-warm-build-provision-only.sh': r'== RESULT: PASS=[1-9][0-9]* FAIL=0 NODATA=0 ==',
@@ -637,6 +645,16 @@ SELFTEST_STRICT = {
     # (selftest_run), never the live check (plain key, no entry here); fullmatch, so SELF-TEST FAILED or a cut line never credits.
     'scripts/check-issue-citations.py+--self-test': r'SELF-TEST PASSED \u2014 the predicate flags live residuals, ignores historical prose, scopes to present-tense surfaces, and the floor catches a dried-up scan',
 }
+# Review HIGH-1 (L9 6 Dec): the strict branch reads neither the step command nor the row header, and these four gates have their own
+# redirect hooks (nas-deb --builder :69, image NAS_CHECK_SCRIPT :22, bake NAS_BAKE_SCRIPT :31), so for them the step must be the bare
+# gate command and the row header must name no GLOBAL deny word and none of the gate's own overrides (env census of each script).
+STRICT_PINNED = {
+    'scripts/test-build-sampleci-nas-deb.sh': ['GETENT_RC', 'SAMPLECI_NAS_RC', 'RUN_RC', 'SDRUN_RC'],
+    'scripts/test-check-nas-appliance-image.sh': ['NAS_CHECK_SCRIPT', 'KFP'],
+    'scripts/test-bake-nas-provision.sh': ['NAS_BAKE_SCRIPT', 'BAKE_NOW', 'DPKG_FAIL', 'UPKEY'],
+    'scripts/test-g025-script-licence-wiring.sh': [],
+}
+assert set(STRICT_PINNED) <= set(SELFTEST_STRICT), 'STRICT_PINNED names a gate outside the strict map'
 
 # L9 5 Dec (XO GO + observer 15:34/15:46, one rule for every author). A row step whose launcher prints exactly one
 # "GATE-CMD T:<stem>+self-test <script> --self-test" line is a SELF-TEST RUN: the collector files its GATEEV under the key
@@ -697,6 +715,9 @@ def gate_evidence(ev):
         fin = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', ev.get('final', '')).replace('\r', '').strip()
         if not re.fullmatch(SELFTEST_STRICT[ev['script']], fin):
             return 0, 'final line is not the exact success line of %s (%s)' % (os.path.basename(ev['script']), fin[:90] or 'none')
+        if ev['script'] in STRICT_PINNED:   # review HIGH-1
+            pw = strict_pin_check(ev)
+            if pw: return 0, pw
         return max(ev.get('checks') or 0, 1), 'ok (self-test strict map)'
     if ev['script'] == 'scripts/check-tests-lane.sh':
         fin = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', ev.get('final', '')).replace('\r', '').strip()
@@ -780,6 +801,19 @@ def gate_evidence(ev):
     hit = sorted(w_ for w_ in ev['gw'] if gate_env_denied(g_, w_))
     if hit: return 0, 'gate-map v2: the row header names %s, which can change the verdict of %s: refuse' % (','.join(hit[:6]), g_)
     return n, 'ok (gate-map v2: its exact success line, its pinned command, no override named)'
+
+def strict_pin_check(ev):
+    """Pure (review HIGH-1). None when the STRICT_PINNED gate's step is its bare command and the row header names no denied word."""
+    g_ = ev['script']; inv = ev.get('gi') or []
+    if not inv: return 'strict pin: the step command for %s is not readable in the row header (re-run it through the gate-row launcher)' % g_
+    canon = re.compile(r'(?:env -C \.\. )?(?:bash|python3) (?:\.\./)?' + re.escape(g_))
+    odd = [x for x in inv if not canon.fullmatch(x.strip())]
+    if odd: return 'strict pin: the step runs %s as "%s": only the bare gate command (no prefix, no argument) credits' % (g_, odd[0][:90])
+    if ev.get('gw') is None: return 'strict pin: the row header words were not read'
+    deny = GATE_ENV_DENY_GLOBAL + STRICT_PINNED[g_]
+    hit = sorted(w_ for w_ in ev['gw'] if w_ == 'BASH_FUNC_EXPORTED' or any((d_.endswith('*') and w_.startswith(d_[:-1])) or w_ == d_ for d_ in deny))
+    if hit: return 'strict pin: the row header names %s, which can change the verdict of %s: refuse' % (','.join(hit[:6]), g_)
+    return None
 
 def gate_env_denied(g_, w_):
     """Pure. True when header word w_ is in the GLOBAL list or the gate's own list (an entry ending in * is a prefix)."""
