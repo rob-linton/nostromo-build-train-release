@@ -61,6 +61,21 @@ SELECT r.*, r.rc AS wrapper_rc,
             WHEN COALESCE(r.rc, 0) != 0 THEN 'red-wrapper'
             ELSE 'green' END AS result
 FROM rows r;
+
+-- The attempt number of a row: its place among the launches of the same check (stem) at the same commit, oldest first.
+-- Attempt 2 and later are repeats (a re-run after a red, a void, a stop or a lost row). The first white paper had no
+-- per-attempt record (its section 12).
+DROP VIEW IF EXISTS row_attempts;
+CREATE VIEW row_attempts AS
+SELECT r.*, row_number() OVER (PARTITION BY r.stem, r.sha8 ORDER BY COALESCE(r.launched_at, r.queued_at, r.started_at), r.tag) AS attempt
+FROM rows r;
+
+-- Row launches per change (the first paper: median 9, 90th percentile 40, maximum 131 over a change's life).
+DROP VIEW IF EXISTS change_launches;
+CREATE VIEW change_launches AS
+SELECT r.pr AS pr, count(*) AS launches, count(DISTINCT r.sha8) AS heads,
+       min(COALESCE(r.launched_at, r.queued_at, r.started_at)) AS first_launch, max(COALESCE(r.launched_at, r.queued_at, r.started_at)) AS last_launch
+FROM rows r WHERE r.pr IS NOT NULL GROUP BY r.pr;
 """
 
 

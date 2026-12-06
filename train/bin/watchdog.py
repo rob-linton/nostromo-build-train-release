@@ -152,6 +152,50 @@ Alert = collections.namedtuple("Alert", "id severity message evidence")
 
 # ---------------------------------------------------------------- small helpers
 
+def pacing_facts(rr, now):
+    """One line: the pacing settings the picker reads right now, and any it set aside in the last 24 hours. Each setting
+    is a file beside the picker; absent means the picker's built-in default. Read-only."""
+    def first(name, n=60):
+        try:
+            for line in open(os.path.join(rr, name), errors="replace"):
+                line = line.split("#", 1)[0].strip()
+                if line:
+                    return line[:n]
+        except OSError:
+            return None
+        return ""
+    parts = [f"load hold {first('LOAD-HOLD') or '90 (default)'}"]
+    parts.append("charge by row kind ON" if first("PICK-CHARGE-BY-KIND") is not None else "charge by row kind off (flat 10)")
+    g = first("PICK-GAP")
+    parts.append(f"start gap file ON ({g})" if g is not None else "start gap 120 s (default; no gap file)")
+    lw = first("PICK-LOAD-WEIGHT")
+    if lw is not None:
+        parts.append(f"load weight {lw}")
+    tl = first("TL-CAP")
+    if tl is not None:
+        parts.append(f"full test-suite rows per host capped at {tl}")
+    try:
+        place = open(os.path.join(rr, "SCHED-V3-PLACE"), errors="replace").read()
+        mode = "on" if any(l.split("#", 1)[0].split()[:2] == ["mode", "on"] for l in place.splitlines()) else "observe"
+        parts.append(f"load-aware host choice file present, mode {mode}")
+    except OSError:
+        pass
+    aside = []
+    try:
+        for name in sorted(os.listdir(rr)):
+            if ".reverted-" in name or ".tripped-" in name:
+                try:
+                    age = now - os.path.getmtime(os.path.join(rr, name))
+                    ct = now - os.stat(os.path.join(rr, name)).st_ctime
+                except OSError:
+                    continue
+                if min(age, ct) < 86400:
+                    aside.append(name)
+    except OSError:
+        pass
+    return "; ".join(parts) + (". Set aside in the last 24 h: " + ", ".join(aside[-6:]) if aside else "")
+
+
 def launchers_waiting(kv, now, fresh_s=300):
     """Launcher units waiting at the picker, from the event recorder's last admission sample; None when it is not known
     or the sample is over fresh_s old (a stale count must not make the stall rule fire or stay silent on old news)."""
@@ -653,6 +697,17 @@ def gather(c, now=None, inject=None):
         f["errors"].append(f"scheduler state unreadable: {e}")
     f["sched_guard_up"] = inject["sched_guard_up"] if "sched_guard_up" in inject else ((units["train-sched-guard"].get("active") == "active") if isinstance(units, dict) and "train-sched-guard" in units else None)
     f["launchers_waiting"] = launchers_waiting(f["kv"], now)
+    f["pacing"] = inject["pacing"] if "pacing" in inject else pacing_facts(T.RR, now)
+    if "over_budget" in inject:
+        f["over_budget"] = inject["over_budget"]
+    else:
+        try:
+            f["over_budget"] = [dict(r) for r in c.execute(
+                "SELECT l.pr, l.launches, l.heads, c.author FROM change_launches l JOIN changes c ON c.pr = l.pr "
+                "WHERE upper(c.state) = 'OPEN' AND l.launches > ? ORDER BY l.launches DESC LIMIT 12", (LAUNCH_BUDGET,))]
+        except Exception as e:   # noqa: BLE001
+            f["over_budget"] = []
+            f["errors"].append(f"launch counts unreadable: {e}")
     # the latest admission sample: launches still waiting at the picker, BEFORE any row exists on a host (panel K1, 6 Dec)
     f["admission"] = inject.get("admission") if "admission" in inject else None
     if "admission" not in inject:
@@ -1093,6 +1148,17 @@ def rule_signer_round(f):
     return []
 
 
+def rule_over_budget(f):
+    """Open changes with more row launches than the budget. Information only: a cap needs the operator's ruling."""
+    ob = f.get("over_budget") or []
+    if not ob:
+        return []
+    return [Alert("CHANGE-OVER-BUDGET", "info",
+                  f"{len(ob)} open change(s) have had more than {LAUNCH_BUDGET} row launches: "
+                  + ", ".join(f"#{r['pr']} {r['launches']} launches over {r['heads']} commit(s)" for r in ob[:6])
+                  + ". Each new commit on a change relaunches its checks; nothing caps this.", {"n": len(ob)})]
+
+
 def rule_sched(f):
     """The v3 scheduling engine: stalled, switched itself off, running without its guard, or differing in shadow."""
     s, now, out = f.get("sched") or {}, f["now"], []
@@ -1122,7 +1188,10 @@ def rule_sched(f):
 
 
 # (rule, alert-id prefix, reads the state store's host/row tables)
+LAUNCH_BUDGET = 40    # row launches per change: the first white paper's 90th percentile
+
 RULES = (
+    (rule_over_budget, "CHANGE-OVER-BUDGET", True),
     (rule_loop_down, "LOOP-DOWN ", False),
     (rule_loop_stopped_on_purpose, "LOOP-STOPPED-ON-PURPOSE ", False),
     (rule_loop_silent, "LOOP-SILENT ", False),
@@ -1289,6 +1358,10 @@ def render_status(f, open_now, recent, note=None):
     elif sc.get("mode") == "shadow":
         L.append(f"Row starts are decided by the old picker; the new scheduler runs in shadow ({sc.get('shadow_n', 0)} calls compared "
                  f"in the last hour, {sc.get('shadow_diff', 0)} different).")
+    else:
+        L.append("Row starts are decided by the old picker (rr/slotpick.sh); the new scheduler is not deciding and not in shadow.")
+    if f.get("pacing"):
+        L.append("Pacing in force: " + f["pacing"])
     by = collections.Counter(a["severity"] for a in open_now.values())
     L += ["", f"## Open alerts: {by['page']} page (needs a person now), {by['warn']} warn, {by['info']} info"]
     ordered = sorted(open_now.items(), key=lambda kv: (SEV_ORDER.get(kv[1]["severity"], 9), kv[1]["since"]))

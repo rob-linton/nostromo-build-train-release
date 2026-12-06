@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 TMP = tempfile.mkdtemp(prefix="wd-test-")
@@ -1131,6 +1132,55 @@ def launcher_count_reaches_the_stall_rule_from_the_real_store():
     c.commit()
     eq(W.launchers_waiting(W.read_store(c, T.now())["kv"], T.now()), None, "an empty count (systemctl failed) is not known")
     c.execute("DELETE FROM kv WHERE key LIKE 'admission.%'")
+    c.commit()
+    c.close()
+
+
+@case
+def status_says_which_engine_decides_and_the_pacing_in_force():
+    d = tempfile.mkdtemp(dir=TMP)
+    open(os.path.join(d, "LOAD-HOLD"), "w").write("# c\n90\n")
+    eq(W.pacing_facts(d, NOW), "load hold 90; charge by row kind off (flat 10); start gap 120 s (default; no gap file)", "defaults")
+    open(os.path.join(d, "PICK-CHARGE-BY-KIND"), "w").write("revert-over 96\n5 x\n")
+    open(os.path.join(d, "PICK-GAP.reverted-20261206T095801Z"), "w").write("gap 45\n")
+    os.utime(os.path.join(d, "PICK-GAP.reverted-20261206T095801Z"), (NOW - 3 * 86400, NOW - 3 * 86400))   # an old file, set aside just now
+    open(os.path.join(d, "SCHED-V3-PLACE"), "w").write("mode on  # x\ntarget 80\n")
+    line = W.pacing_facts(d, time.time())
+    for want in ("charge by row kind ON", "start gap 120 s (default; no gap file)", "load-aware host choice file present, mode on",
+                 "Set aside in the last 24 h: PICK-GAP.reverted-20261206T095801Z"):
+        assert want in line, (want, line)
+    f = healthy(pacing=line)
+    page = W.render_status(f, {}, [])
+    assert "Row starts are decided by the old picker (rr/slotpick.sh)" in page and ("Pacing in force: " + line) in page
+
+
+@case
+def changes_over_the_launch_budget_are_listed_as_information():
+    f = healthy(over_budget=[])
+    eq(ids(W.evaluate(f)[0]), [], "no change over the budget: nothing")
+    f = healthy(over_budget=[{"pr": 85836, "launches": 67, "heads": 3, "author": "x"}, {"pr": 15810, "launches": 62, "heads": 5, "author": "y"}])
+    al = W.evaluate(f)[0]
+    eq([(a.id, a.severity) for a in al], [("CHANGE-OVER-BUDGET", "info")], "one information alert")
+    assert "#85836 67 launches over 3 commit(s)" in al[0].message and "more than 40 row launches" in al[0].message
+
+
+@case
+def attempt_numbers_and_launch_counts_come_from_the_real_store():
+    c = T.db()
+    c.execute("DELETE FROM rows")
+    c.execute("DELETE FROM changes")
+    mk = lambda tag, stem, sha8, pr, t: c.execute("INSERT INTO rows (tag, host, slot, sha8, stem, kind, pr, launched_at, state) VALUES (?,?,?,?,?,?,?,?,?)",
+                                                 (tag, "worker_a", "b", sha8, stem, "lane", pr, t, "ended"))
+    mk("l5t1-aaaaaaaa-b", "l5t1", "aaaaaaaa", 1, 100)
+    mk("l5t1-aaaaaaaa-c", "l5t1", "aaaaaaaa", 1, 200)          # the same check at the same commit: attempt 2
+    mk("l5t1-bbbbbbbb-b", "l5t1", "bbbbbbbb", 1, 300)          # a new commit: attempt 1 again
+    mk("l5g1-aaaaaaaa-b", "l5g1", "aaaaaaaa", 1, 150)
+    c.commit()
+    got = {r["tag"]: r["attempt"] for r in c.execute("SELECT tag, attempt FROM row_attempts")}
+    eq(got, {"l5t1-aaaaaaaa-b": 1, "l5t1-aaaaaaaa-c": 2, "l5t1-bbbbbbbb-b": 1, "l5g1-aaaaaaaa-b": 1}, "attempt numbers")
+    r = c.execute("SELECT launches, heads FROM change_launches WHERE pr=1").fetchone()
+    eq((r["launches"], r["heads"]), (4, 2), "launches and commits of change 1")
+    c.execute("DELETE FROM rows")
     c.commit()
     c.close()
 
