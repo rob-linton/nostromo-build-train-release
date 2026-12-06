@@ -287,6 +287,7 @@ class Locked(object):
         self.load_weight = None          # text of rr/PICK-LOAD-WEIGHT when readable
         self.i3cap = None                # text of rr/SLOTPICK-I3-DBCAP
         self.place = None                # text of rr/SCHED-V3-PLACE when readable (v3 only: the load-aware host choice)
+        self.head = None                 # text of rr/SCHED-V3-HEAD when readable (v3 only: the asking head)
         self.__dict__.update(kw)
 
 
@@ -306,7 +307,7 @@ class Decision(object):
         self.rc = 0
         self.fault = None      # a reason to exit 111 instead (hand-over mode: a data self-revert is due)
         self.info = {'class': None, 'host': None, 'slot': None, 'reason': '', 'loads': {}, 'charged': {},
-                     'waiters_ahead': None}
+                     'waiters_ahead': None, 'waiters_behind': None, 'pace': None}
 
     def err(self, text):
         self.effects.append(('err', text))
@@ -477,7 +478,7 @@ def decide_steps(inp):
         OID = env.get('SLOTPICK_WAITER_ID') or ((hint or 'nohint') + '|' + OPID)          # bash:105
         OID = OID.replace('\t', ' ').replace('\n', ' ')
         OHINT = hint.replace('\t', ' ').replace('\n', ' ')
-        O.update(HEAD='', HEADC='', HEADW='', MEC=str(OCLS), RANK='0', LW='0', lines=None)
+        O.update(HEAD='', HEADC='', HEADW='', MEC=str(OCLS), RANK='0', LW='0', lines=None, ranked=[], byid={})
         d.info['class'] = OCLS
         me_awk = awk_v(OID)
 
@@ -527,7 +528,10 @@ def decide_steps(inp):
                     rk, mc = str(nr), f[0]
             O['HEADC'], O['HEADW'], O['RANK'], O['MEC'], O['HEAD'] = read_fields(
                 '\t'.join((hc, hw, rk, mc, hd)), 5, '\t')                                 # bash:118
+            O['ranked'] = [r.split('\t')[2] for r in rows]          # v3 head rule only: ids, best first
+            O['byid'] = {ln.split('\t')[0]: ln.split('\t') for ln in out}
             d.info['waiters_ahead'] = (int(O['RANK']) - 1) if is_digits(O['RANK']) else None
+            d.info['waiters_behind'] = (len(rows) - int(O['RANK'])) if is_digits(O['RANK']) else None   # logged only
 
         def ord_is_head():                                                                # bash:119
             return O['HEAD'] == OID
@@ -916,6 +920,7 @@ def decide_steps(inp):
                         PLH[o]['why'] = WHY[o]
         PACE = ''.join(' %s(%s)' % (h, WHY[h]) for h in HOSTS if WHY.get(h))
         PKEEP = any(not WHY[h] for h in WHY)
+    d.info['pace'] = PACE.strip()[:400]      # logged only: what held which host, in the picker's own wording
     if PLC is not None:              # recorded for every answer, a hold included: what the rule saw on each host
         d.info['place'] = {'mode': PLC['mode'], 'target': PLC['target'], 'mingap': PLC['mingap'], 'margin': PLC['margin'],
                            'my': awk_num(MYCHG), 'hold': float(LH), 'hosts': PLH, 'prefer': None,
@@ -939,12 +944,30 @@ def decide_steps(inp):
                 if (' ' + host_of(x) + '(') in PACE:
                     N.pop(x, None)
             d.say('PACE:%s' % PACE, now)
-    if ORD and not ord_is_head():                                                         # bash:279
+    # v3 asking head (rr/SCHED-V3-HEAD; ABSENT = the bash picker's rule exactly: only the best-ranked waiter may start).
+    # docs/HEAD-RULE.md. A better-ranked waiter is passed over only when it is not asking (the picker last saw it more
+    # than `asking` seconds ago) or cannot start for a reason of its own (it is a full test-suite row, by the picker's
+    # own reading of its hint, and every host was read and is at the cap for such rows). Missing data never lets a
+    # caller jump. This caller has already passed the pause, the load hold, its own cap check and the pace.
+    HDC = head_params(lk.head) if ORD else None
+    head_go = False
+    if HDC is not None:
+        cap_full = int(TLCAP) > 0 and all(h in TLC and int(TLC[h]) >= int(TLCAP) for h in HOSTS)
+        eff, passed = head_effective(O['ranked'], O['byid'], OID, now, HDC['asking'], cap_full)
+        head_go = eff == OID and not ord_is_head()
+        d.info['head'] = {'mode': HDC['mode'], 'asking': HDC['asking'], 'head': O['HEAD'][:120], 'eff_head': (eff or '')[:120],
+                          'passed': [[w[:120], why] for w, why in passed][:20], 'n_passed': len(passed),
+                          'cap_full': cap_full, 'would_go_on': head_go,
+                          'slots_left': len([x for x in L if x in N])}
+    if ORD and not ord_is_head() and not (head_go and HDC['mode'] == 'on'):               # bash:279
         ord_wait(lk)
         if hold_ok:
             d.out = 'HOLD'
         d.rc = 4
         return d
+    if head_go and HDC['mode'] == 'on':
+        d.say('HEAD: %s goes ahead of %d better-ranked waiter(s): %s' % (
+            OID[:80], len(passed), '; '.join('%s (%s)' % (w[:40], why) for w, why in passed[:4])), now)
     if PLC is not None:
         live = [h for h in HOSTS if h in PLH and any(place_slot_host(x) == h for x in L if x in N)]
         if PLON and len(live) == 2:
@@ -1105,6 +1128,54 @@ def decide_steps(inp):
 
 
 PLACE_GRACE = 30      # seconds a pick is charged whatever its slot shows (the row is still on its way to the slot)
+
+
+TL_HINT = re.compile(r'check-tests-lane|[ \t\n\r\f\v]l[0-9]tl[0-9]{4,6}[a-z]?[ \t\n\r\f\v]')   # the picker's own test (bash:178)
+
+
+def head_params(text):
+    """rr/SCHED-V3-HEAD -> its settings, or None when the file is absent. Lines "<name> <value>", # comments:
+    mode observe|on (default observe: answer as the bash picker does, record what the rule would do), asking (seconds
+    since the picker last saw a waiter after which it is not asking; default 105, measured 6 Dec: the longest gap
+    between two polls of a live waiter was 96 s; it must stay under the picker's 120 s prune). Out-of-range or
+    unreadable values keep the default."""
+    if text is None:
+        return None
+    p = {'mode': 'observe', 'asking': 105}
+    for line in text.split('\n'):
+        f = line.split('#', 1)[0].split()
+        if len(f) < 2:
+            continue
+        if f[0] == 'mode' and f[1] in ('observe', 'on'):
+            p['mode'] = f[1]
+        elif f[0] == 'asking' and is_digits(f[1]) and 60 <= int(f[1]) <= 119:
+            p['asking'] = int(f[1])
+    return p
+
+
+def head_effective(ranked, byid, me, now, asking, cap_full):
+    """Who may start, under the asking-head rule -> (id of the effective head, [(id passed over, why)]).
+    `ranked` is the waiter ids best first (the picker's own order), `byid` each waiter's line fields (id, class, enqueue
+    time, last seen, pid, last wait log, hint), `me` this caller. Walking from the best: a waiter is passed over when it
+    was last seen more than `asking` seconds ago, or when `cap_full` (every host read and at the cap for full test-suite
+    rows) and its own hint marks it as such a row. The first waiter that is neither is the effective head; nobody past
+    it is looked at. A waiter whose line cannot be read is never passed over. Pure."""
+    passed = []
+    for wid in ranked:
+        if wid == me:
+            return wid, passed
+        f = byid.get(wid)
+        if not f or len(f) < 7 or not is_digits(f[3]):
+            return wid, passed                       # could not look: it stays the head
+        unseen = now - int(f[3])
+        if unseen > asking:
+            passed.append((wid, 'not asking: last seen %ds ago' % unseen))
+            continue
+        if cap_full and TL_HINT.search(' ' + f[6] + ' '):
+            passed.append((wid, 'a full test-suite row and every host is at the cap'))
+            continue
+        return wid, passed
+    return (ranked[0] if ranked else None), passed   # this caller is not in the list: nothing changes
 
 
 def place_params(text):
@@ -1359,6 +1430,7 @@ def read_locked(base, env, led, lock_ok):
     lk.load_weight = _readable_text(os.path.join(base, 'PICK-LOAD-WEIGHT'))
     lk.i3cap = _text(os.path.join(base, 'SLOTPICK-I3-DBCAP'))
     lk.place = _readable_text(os.path.join(base, 'SCHED-V3-PLACE'))
+    lk.head = _readable_text(os.path.join(base, 'SCHED-V3-HEAD'))
     lk.now = clock()
     return lk
 
@@ -1598,7 +1670,8 @@ def run(argv, env):
         _append_json(path, {'t': int(time.time()), 'hint': env.get('SLOTPICK_TAGHINT', ''), 'kind': env.get('SLOTPICK_KIND', ''),
                             'class': i['class'], 'out': d.out or '', 'rc': d.rc, 'host': i['host'], 'slot': i['slot'],
                             'reason': i['reason'], 'loads': i['loads'], 'charged': i['charged'],
-                            'waiters_ahead': i['waiters_ahead'], 'place': i.get('place'),
+                            'waiters_ahead': i['waiters_ahead'], 'waiters_behind': i.get('waiters_behind'), 'place': i.get('place'), 'head': i.get('head'),
+                            'pace': i.get('pace'),
                             'ms': int((time.monotonic() - t0) * 1000)})
     return d, err
 
@@ -1636,6 +1709,23 @@ def run_shadow(argv, env):
                 if is_digits(b_now):
                     reply.now = int(b_now)
                 lines = awk_records(reply.ledger or '')
+                cut_n = None
+                cutf = env.get('SCHED_V3_BASH_CUT', '')
+                if cutf and os.path.basename(cutf).startswith(os.path.basename(led) + '.v3cut.') and os.path.dirname(cutf) == os.path.dirname(led):
+                    # the bash picker cuts its ledger to 600 lines after a pick (bash:380), before this runs: the lines it
+                    # cut are what its decision counted and this read would miss (6 Dec: four picks differed for that
+                    # alone). The picker hands them over in a file of its own beside the ledger; read once, then removed.
+                    cut = _text(cutf)
+                    if cut is not None:
+                        head_lines = awk_records(cut)
+                        cut_n = len(head_lines)
+                        lines = head_lines + lines
+                    try:
+                        os.unlink(cutf)
+                    except OSError:
+                        pass
+                led_n = len(lines)
+                led_first = next((int(m.group(1)) for m in (re.search(r'(?:^| )(1[0-9]{9})(?: |$)', ln) for ln in lines[:40]) if m), None)
                 if b_last and b_last in lines:
                     lines = lines[:len(lines) - lines[::-1].index(b_last)]
                 if picked and is_digits(b_now):
@@ -1661,6 +1751,12 @@ def run_shadow(argv, env):
     if d.fault:
         v_out, v_rc = '', EXIT_FAULT
     b_reason = ''
+    led_info = None
+    try:                                     # how far back the ledger this decision read reaches (logged only)
+        led_info = {'lines': led_n, 'reach_s': (int(b_now) - led_first) if (led_first and is_digits(b_now)) else None,
+                    'cut_handed': cut_n, 'bash_picked': picked}
+    except NameError:                        # the decision ended before the ledger was read
+        pass
     if b_rc == '4':        # the bash picker's own HOLD or WAIT line: the newest in the ledger's tail that can be this call's
         me = env.get('SLOTPICK_WAITER_ID', '')
         for ln in reversed(awk_records(_text(led) or '')[-80:]):
@@ -1684,7 +1780,10 @@ def run_shadow(argv, env):
                                'ms': int((time.monotonic() - t0) * 1000)},
                         'same': (v_out == b_out and v_rc == b_rci),
                         'loads': {'bash': b_loads, 'v3': d.info['loads']},
-                        'class': d.info['class'], 'place': d.info.get('place')})
+                        'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head'),
+                        'waiters_ahead': d.info.get('waiters_ahead'), 'waiters_behind': d.info.get('waiters_behind'),
+                        'args': list(argv)[:60], 'pace': d.info.get('pace'), 'ledger': led_info,
+                        'env': {k: env[k][:80] for k in sorted(env) if k.startswith('SLOTPICK_') and k not in ('SLOTPICK_TAGHINT', 'SLOTPICK_KIND')}})
 
 
 def main():
