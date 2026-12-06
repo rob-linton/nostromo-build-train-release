@@ -100,7 +100,8 @@ upick() { local RRp=${UPICK_RR:-/var/tmp/example-lane/rr} BHp=${UPICK_BH:-/var/t
     if [ "$cr" = __ALL__ ] && [[ "$hvy" != *" $y "* ]] && [ "${FR[$y]:--1}" -lt "$need" ]; then echo "UPICK skip light $y: free ${FR[$y]:-unread}G < ${need}G (__ALL__ peak ${pk}G + ${mg}G)" >&2; continue; fi
     x="$x$y "; done; done
   [ -n "$x" ] || return 0
-  SLOTPICK_DB=0 SLOTPICK_HEAVY=0 bash $RRp/slotpick.sh $x </dev/null; echo "UPICK order=$(sort -n <<< "${ord%$'\n'}" | tr '\n' ' ')" >&2; }
+  # L9 6 Dec (L6 review M2, XO GO): the probe carries the union hint, so it classes 0 like the launch ask (was "nohint", class 5)
+  SLOTPICK_TAGHINT="queue-X-l9union.sh $M $LAB" SLOTPICK_DB=0 SLOTPICK_HEAVY=0 bash $RRp/slotpick.sh $x </dev/null; echo "UPICK order=$(sort -n <<< "${ord%$'\n'}" | tr '\n' ' ')" >&2; }
 us=; [ -n "${UNION_QUEUE:-}" ] || us=$(upick 2>>$U/upick.log | grep -m1 -xE '[a-z0-9]{1,2}'); if [ -n "$us" ]; then export L6_SLOT=$us; else unset L6_SLOT; fi
 hv=0   # union rows pick as light rows (above); the queue's slotdefault/mover see them as light too
 # XO 2 Dec 23:4xZ: the two train2-skipped COMPILE gates run by name, as the real scripts, on the merged tree whenever Rust moved
