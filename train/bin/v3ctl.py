@@ -92,15 +92,16 @@ def gate(c, hours):
         ("combined load5, 90th percentile", pct(load, 0.9), f"<= {HOLD} (one host's load hold)", pct(load, 0.9) <= HOLD),
         ("rows running on both hosts, mean", mean(run), f"<= {GATE_SLOTS}", mean(run) <= GATE_SLOTS),
         ("row wait on a host before start, p90 s", pct(waits, 0.9), f"< {GATE_WAIT_P90_S}", (pct(waits, 0.9) or 0) < GATE_WAIT_P90_S),
-        ("full test-suite rows waiting now", tl_wait, "= 0", tl_wait == 0),
+        ("full test-suite rows waiting on a host now", tl_wait, "= 0", tl_wait == 0),
+        # since 4 Dec work waits before dispatch, in launchers polling the picker: a host cannot be given up while they queue
+        ("launchers waiting before dispatch, mean", mean(lw) if lw else None, "<= 10", bool(lw) and mean(lw) <= 10),
     ]
     print(f"one-host drain gate over the last {hours} h: {len(both)} minutes sampled, {len(waits)} rows started")
     ok = True
     for name, val, want, good in checks:
         ok = ok and bool(good)
         print(f"  {'PASS' if good else 'FAIL'}  {name}: {val if val is None else round(val, 1)}   want {want}")
-    print(f"  INFO  rows queued on hosts, mean {round(mean(que), 1)}; launchers waiting before dispatch, mean "
-          f"{round(mean(lw), 1) if lw else 'no data'} (these wait on the picker's pacing, not on slots)")
+    print(f"  INFO  rows queued on hosts, mean {round(mean(que), 1)}")
     print("GATE " + ("MET: one host would have carried this window" if ok else "NOT MET: do not drain a host on these numbers"))
     return 0 if ok else 1
 
