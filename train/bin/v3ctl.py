@@ -164,6 +164,60 @@ def slots(c, names, hours):
         print("no rows yet")
 
 
+def batches(c, hours):
+    """Batch unions against single unions: what one union row covered, how long it waited to start, how long it ran.
+
+    A batch is a union row whose tail tree's PASS credits earlier members as "PASS-BATCH <tag> of <tail> (prefix i of N)".
+    Per union row: changes covered, first asked (the chain's first launch attempt for that tree), started, verdict, run
+    seconds. The comparison is with the single unions (one change each) of the same branch in the same window.
+    """
+    import re as _re
+    since = T.now() - hours * 3600
+    f = lambda x: time.strftime("%H:%M:%SZ", time.gmtime(x)) if x else "-"
+    asked, branch = {}, {}
+    for e in c.execute("select t, data from events where kind='union.launch' and t>=? order by t", (since - 6 * 3600,)):
+        d = json.loads(e["data"]); tr = (d.get("tree") or "")[:12]
+        if tr:
+            asked.setdefault(tr, e["t"]); branch[tr] = d.get("branch")
+    members = {}
+    verdict = {}
+    for e in c.execute("select t, subject, data from events where kind='union.status' and t>=? order by t", (since,)):
+        d = json.loads(e["data"]); line = d.get("line") or ""
+        m = _re.match(r"PASS-BATCH (\S+) of (\w+) \(prefix (\d+) of (\d+)\) for=#(\d+)", line)
+        if m:
+            mb = members.setdefault(m.group(1), {"tail": m.group(2), "n": 1, "prs": []})
+            mb["n"] = max(mb["n"], int(m.group(4))); mb["tail"] = m.group(2); mb["prs"].append(int(m.group(5)))
+            verdict.setdefault(m.group(1), e["t"])
+        elif d.get("status") in ("PASS", "FAIL") and d.get("tag"):
+            verdict.setdefault(d["tag"], e["t"]); branch.setdefault("tag:" + d["tag"], None)
+            members.setdefault(d["tag"], {"tail": e["subject"][:12], "n": 1, "prs": [], "status": d["status"]})
+    out = {"batch": [], "single": []}
+    for tag, mb in members.items():
+        r = c.execute("select host, started_at, ended_at, secs, rc from rows where tag=?", (tag,)).fetchone()
+        if not r:
+            continue
+        a = asked.get(mb["tail"]); br = branch.get(mb["tail"]) or "?"
+        rec = dict(tag=tag, branch=br, n=mb["n"], prs=mb["prs"], host=r["host"], asked=a, started=r["started_at"], verdict=verdict[tag],
+                   secs=r["secs"], rc=r["rc"], wait=(r["started_at"] - a) if a and r["started_at"] else None,
+                   total=(verdict[tag] - a) if a else None, status=mb.get("status", "PASS"))
+        out["batch" if mb["n"] > 1 else "single"].append(rec)
+    med = lambda v: (sorted(v)[len(v) // 2] if v else None)
+    print(f"Union rows with a verdict in the last {hours:g} h (asked = the chain's first launch attempt for that tree)")
+    for kind in ("batch", "single"):
+        by = {}
+        for x in out[kind]:
+            by.setdefault(x["branch"], []).append(x)
+        for br, xs in sorted(by.items()):
+            ch = sum(x["n"] for x in xs); run = sum(x["secs"] or 0 for x in xs)
+            print(f"\n{kind} unions on {br}: {len(xs)} rows covering {ch} changes ({ch / len(xs):.1f} a row); run seconds a change {run / max(1, ch):.0f};"
+                  f" median wait to start {med([x['wait'] for x in xs if x['wait'] is not None])} s, median asked-to-verdict {med([x['total'] for x in xs if x['total'] is not None])} s;"
+                  f" red {sum(1 for x in xs if x['status'] != 'PASS' or (x['rc'] or 0) != 0)}")
+            if kind == "batch":
+                for x in sorted(xs, key=lambda x: x["verdict"]):
+                    print(f"  {x['tag']:30s} {x['host']:9s} of {x['n']}: asked {f(x['asked'])} started {f(x['started'])} verdict {f(x['verdict'])} ran {x['secs']} s; also credits {' '.join('#%d' % p for p in x['prs'])}")
+    return 0
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "slots":
@@ -174,6 +228,8 @@ def main():
         return reaper_list(c, hours)
     if cmd == "gate":
         return gate(c, hours)
+    if cmd == "batches":
+        return batches(c, hours)
     if cmd == "admission":
         return admission(c, hours)
     print(__doc__)
