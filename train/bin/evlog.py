@@ -34,6 +34,9 @@ def collect_rows(c, ctx):
     if ctx.get("no_hosts"):
         return
     src = open(ROWSCAN).read()
+    # one CPU-time sample per running row per round (rowscan's cpu_s / procs), for the watchdog's HUNG-ROW rule
+    c.execute("CREATE TABLE IF NOT EXISTS row_cpu (tag TEXT, t INTEGER, cpu_s REAL, procs INTEGER)")
+    c.execute("CREATE INDEX IF NOT EXISTS row_cpu_tag_t ON row_cpu(tag, t)")
     for host in T.HOSTS:
         since = int(T.kv_get(c, f"rowscan.since.{host}", "0"))
         t0 = T.now()
@@ -47,6 +50,7 @@ def collect_rows(c, ctx):
             c.commit()   # never hold the write lock across the next host's ssh
             continue
         running = queued = 0
+        trees = {}   # what each running row's live processes are (rowscan's `tree`), kept only for the current round
         for line in out.splitlines():
             if not line.startswith("{"):
                 continue
@@ -75,11 +79,20 @@ def collect_rows(c, ctx):
                 continue
             if r.get("state") == "running":
                 running += 1
+                if isinstance(r.get("cpu_s"), (int, float)) and not isinstance(r["cpu_s"], bool):   # absent from an older rowscan
+                    c.execute("INSERT INTO row_cpu (tag, t, cpu_s, procs) VALUES (?,?,?,?)",
+                              (r["tag"], T.now(), float(r["cpu_s"]), r.get("procs") if isinstance(r.get("procs"), int) else None))
+                    if isinstance(r.get("tree"), str):
+                        trees[r["tag"]] = {"tree": r["tree"][:300], "own_s": r.get("own_s")}
             elif r.get("state") == "queued":
                 queued += 1
             fold_row(c, host, r)
         T.kv_set(c, f"rowscan.since.{host}", t0)
+        T.kv_set(c, f"rowtree.{host}", json.dumps(trees, sort_keys=True))
         c.commit()
+    # once a round: drop samples older than 6 hours and those of rows that are no longer running
+    c.execute("DELETE FROM row_cpu WHERE t < ? OR tag NOT IN (SELECT tag FROM rows WHERE state='running')", (T.now() - 6 * 3600,))
+    c.commit()
 
 
 def fold_row(c, host, r):

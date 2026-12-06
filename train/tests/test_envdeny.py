@@ -308,7 +308,7 @@ def rowscan_never_fails_and_always_prints_the_host_line():
     # the report itself failing costs only the report: the HOST line still comes, with env_error and no value in it
     boom = ("import sys, runpy; sys.argv = ['rowscan.py', '0', %r]\n"
             "import importlib.util as u; s = u.spec_from_file_location('rowscan', %r); m = u.module_from_spec(s); s.loader.exec_module(m)\n"
-            "def bad():\n    raise PermissionError(13, 'Permission denied', %r)\n"
+            "def bad(*a, **kw):\n    raise PermissionError(13, 'Permission denied', %r)\n"
             "m.env_report = bad; sys.exit(m.main())\n") % (det, ROWSCAN, SECRET)
     r = subprocess.run([sys.executable, "-c", boom], capture_output=True, text=True, env=env, timeout=60)
     eq(r.returncode, 0, r.stderr)

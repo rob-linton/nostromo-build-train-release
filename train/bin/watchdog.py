@@ -65,6 +65,16 @@ FROZEN_ROW_S = _env("FROZEN_ROW_S", 2700)
 # So a row still in its first step gets this longer limit (set it to 2700 for one flat 45-min limit).
 FROZEN_ROW_FIRST_STEP_S = _env("FROZEN_ROW_FIRST_STEP_S", 10800)
 FROZEN_ROW_MAX = _env("FROZEN_ROW_MAX", 10)
+# HUNG-ROW reads CPU time, not the log: on 6 Dec row l4g62x15499-b8135bf7-4 sat for 15 min with its test binary at 57 s of
+# CPU and every thread waiting, and its log age said nothing (a log is written only at a row's start and each step's end).
+# A row is flat when its process tree's CPU time grew by less than HUNG_ROW_FLAT_S (CPU seconds) and never dropped by
+# more than HUNG_ROW_DROP_S (a real drop means a process ended: activity; a smaller one is a helper that ended while the
+# host was reading /proc and was counted twice in one sample).
+HUNG_ROW_FLAT_S = _env("HUNG_ROW_FLAT_S", 20)
+HUNG_ROW_WARN_S = _env("HUNG_ROW_WARN_S", 900)
+HUNG_ROW_PAGE_S = _env("HUNG_ROW_PAGE_S", 1800)
+HUNG_ROW_DROP_S = _env("HUNG_ROW_DROP_S", 1)
+HUNG_ROW_MAX = _env("HUNG_ROW_MAX", 10)
 DISK_MIN_GB = _env("DISK_MIN_GB", 300)
 HOLD_LABEL_S = _env("HOLD_LABEL_S", 7200)
 # Check arms: an arm's own run takes minutes (3 to 5 on 6 Dec), so 15 min with units active and no arm starting or ending
@@ -462,6 +472,18 @@ def read_store(c, now):
         "WHERE state IN ('queued','running')")]
     f["waits"] = [r[0] for r in c.execute(
         "SELECT started_at - queued_at FROM rows WHERE started_at >= ? AND queued_at IS NOT NULL", (now - CAP_WINDOW_S,))]
+    f["row_cpu"] = {}   # tag -> [[t, cpu_s, procs], ...] oldest first: evlog's one sample per running row per round
+    try:
+        for r in c.execute("SELECT tag, t, cpu_s, procs FROM row_cpu ORDER BY tag, t"):
+            f["row_cpu"].setdefault(r[0], []).append([r[1], r[2], r[3]])
+    except sqlite3.OperationalError:
+        pass            # no such table until an evlog that takes the samples has run a round
+    f["row_tree"] = {}  # tag -> {"tree": its live processes by name, busiest first, "own_s"}: the latest round only
+    for host in T.HOSTS:
+        try:
+            f["row_tree"].update(json.loads(T.kv_get(c, f"rowtree.{host}") or "{}"))
+        except (ValueError, TypeError):
+            pass
     added = {r[0]: r[1] for r in c.execute(
         "SELECT subject, MAX(t) FROM events WHERE kind='change.label_added' AND data LIKE '%\"hold\": true%' GROUP BY subject")}
     f["held_changes"] = []
@@ -493,7 +515,7 @@ def gather(c, now=None, inject=None):
         f.update(read_store(c, now))
     except sqlite3.Error as e:
         f["errors"].append(f"state store unreadable: {e}")
-        f.update({"kv": {}, "hosts": [], "rows": [], "waits": [], "held_changes": [], "rowenv": {}})
+        f.update({"kv": {}, "hosts": [], "rows": [], "waits": [], "held_changes": [], "rowenv": {}, "row_cpu": {}, "row_tree": {}})
     hb = f["kv"].get("evlog.heartbeat")
     # host and row facts come from evlog: when it is not writing, rules over them would judge old data as if it were now
     f["store_stale"] = hb is None or now - hb > HEARTBEAT_STALE_S
@@ -733,6 +755,55 @@ def rule_frozen_row(f):
             for r in frozen[:FROZEN_ROW_MAX]]
 
 
+def cpu_flat(samples, now):
+    """Pure. How long a row's CPU time has been flat, counted back from its newest sample.
+    samples [[t, cpu_s, procs], ...] oldest first -> None (no sample, or the newest is too old to speak for now), or
+    {"flat_s", "since", "cpu_s", "procs"}: since `since` the figure grew by less than HUNG_ROW_FLAT_S and never dropped."""
+    if not samples or now - samples[-1][0] > HEARTBEAT_STALE_S:
+        return None
+    t1, c1, procs = samples[-1][:3]
+    since = t1
+    for i in range(len(samples) - 2, -1, -1):
+        t, cpu = samples[i][0], samples[i][1]
+        if cpu - samples[i + 1][1] > HUNG_ROW_DROP_S or c1 - cpu >= HUNG_ROW_FLAT_S:
+            break       # a drop after this sample (a process ended), or real growth since it: the row was moving
+        since = t
+    return {"flat_s": t1 - since, "since": since, "cpu_s": c1, "procs": procs}
+
+
+def hung_rows(f):
+    """Pure: running rows whose CPU time has been flat for HUNG_ROW_WARN_S or more, longest first. -> [(row, flat)]"""
+    cpu, out = f.get("row_cpu") or {}, []
+    for r in f["rows"]:
+        fl = cpu_flat(cpu.get(r["tag"]), f["now"]) if r["state"] == "running" else None
+        if fl and fl["flat_s"] >= HUNG_ROW_WARN_S:
+            out.append((r, fl))
+    return sorted(out, key=lambda x: (-x[1]["flat_s"], x[0]["tag"]))
+
+
+def rule_hung_row(f):
+    """A running row whose whole process tree has used (almost) no CPU time for 15 min (warn) or 30 min (page).
+    Silent without samples spanning that long, and for a row that is no longer running."""
+    out, hung = [], hung_rows(f)
+    for r, fl in hung[:HUNG_ROW_MAX]:
+        tag, host = r["tag"], r.get("host") or "an unknown host"
+        slot = (T.parse_tag(tag) or {}).get("slot")
+        tree = ((f.get("row_tree") or {}).get(tag) or {}).get("tree")
+        out.append(Alert(f"HUNG-ROW {tag}", "page" if fl["flat_s"] >= HUNG_ROW_PAGE_S else "warn",
+                         f"Row {tag} on {host}" + (f", slot {slot}" if slot else "") + (f", change #{r['pr']}" if r.get("pr") else "")
+                         + f", is marked running but its processes have used no CPU time for {dur(fl['flat_s'])}: its CPU time has "
+                           f"stood at {fl['cpu_s']:.0f} s since {clock(fl['since'])}"
+                         + (f", with {fl['procs']} live process(es)" if fl.get("procs") is not None else "")
+                         + (f" (by name, busiest first, with each one's own CPU seconds: {one_line(tree, 200)})" if tree else "")
+                         + f". It is holding its seat (a build slot), so other rows wait behind it. A row waiting for a build lock "
+                           f"or a test lane looks the same, so first read its processes on {host} (the tree under `bash {tag}.sh`: "
+                           f"ps -eo pid,ppid,stat,time,cmd --forest); if it is hung, stop it with rr/ec2-stop-started.sh {tag} "
+                           f"<reason>. The watchdog never acts.",
+                         {"host": r.get("host"), "slot": slot, "pr": r.get("pr"), "flat_s": fl["flat_s"], "flat_since": fl["since"],
+                          "cpu_s": fl["cpu_s"], "procs": fl.get("procs"), "tree": tree, "hung_total": len(hung)}))
+    return out
+
+
 def rule_disk(f):
     return [Alert(f"DISK {h['host']}", "warn",
                   f"Build host {h['host']} has {h['disk_free_gb']:.0f} GB of disk free (alert under {DISK_MIN_GB} GB): builds "
@@ -823,6 +894,7 @@ RULES = (
     (rule_disk, "DISK ", True),
     (rule_arm_stall, "ARM-STALL", False),
     (rule_row_env, "ROW-ENV ", True),
+    (rule_hung_row, "HUNG-ROW ", True),
 )
 
 
@@ -1008,6 +1080,12 @@ def render_status(f, open_now, recent, note=None):
     L.append(f"- rows (one row = one test run in a build slot) waiting: {sum(q.values())}"
              + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(q.items())) + f"; longest wait {dur(oldest)})" if q else "")
              + f"; running: {sum(r_.values())}" + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(r_.items())) + ")" if r_ else ""))
+    hung = hung_rows(f)
+    L.append(f"- rows with flat CPU time (running, but no CPU used for {dur(HUNG_ROW_WARN_S)} or more: hung, or waiting): "
+             + ("not measured yet" if not f.get("row_cpu") else "none" if not hung else
+                "; ".join(f"{r['tag']} on {r.get('host') or '?'} for {dur(fl['flat_s'])} at {fl['cpu_s']:.0f} s"
+                          + (f" ({fl['procs']} processes)" if fl.get("procs") is not None else "") for r, fl in hung[:5])
+                + (f"; and {len(hung) - 5} more" if len(hung) > 5 else "")))
 
     L += ["", "## Merge queues (signed changes, which passed every check, waiting to merge)"]
     for name, _, _ in QUEUES:

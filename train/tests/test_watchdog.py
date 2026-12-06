@@ -838,6 +838,124 @@ def status_shows_the_arms_and_each_hosts_row_environment():
     assert "- check arms (the checks a change's head needs before it can be signed): not read" in W.render_status(healthy(), {}, [])
 
 
+# ------------------------------------------------------------ HUNG-ROW (a running row whose CPU time is flat)
+
+HUNG = "l4g62x85499-b8135bf7-24"
+
+
+def cpu(*points, procs=7, step=60):
+    """CPU samples for one row, one a minute, ending 30 s ago. points: (minutes before the newest sample, cpu_s), newest
+    last; the figure moves in a straight line between points."""
+    out = []
+    for (m0, c0), (m1, c1) in zip(points, points[1:]):
+        n = (m0 - m1) * 60 // step
+        out += [[NOW - 30 - m0 * 60 + i * step, round(c0 + (c1 - c0) * i / n, 2), procs] for i in range(n)]
+    return out + [[NOW - 30 - points[-1][0] * 60, points[-1][1], procs]]
+
+
+def hung(samples, **kw):
+    kw.setdefault("rows", [row(HUNG, state="running", host="worker_b", pr=85499)])
+    return healthy(row_cpu={HUNG: samples}, **kw)
+
+
+@case
+def hung_row_flat_for_15_min_warns_and_for_30_min_pages():
+    a = W.rule_hung_row(hung(cpu((17, 0), (15, 57), (0, 57))))         # worked up to 57 s, then nothing for 15 min
+    eq([(x.id, x.severity) for x in a], [(f"HUNG-ROW {HUNG}", "warn")])
+    for want in (f"Row {HUNG} on worker_b, slot 24, change #85499, is marked running", "no CPU time for 15 min",
+                 "stood at 57 s since ", "with 7 live process(es)", "holding its seat", "read its processes on worker_b",
+                 f"rr/ec2-stop-started.sh {HUNG} <reason>", "The watchdog never acts"):
+        assert want in a[0].message, f"missing {want!r} in {a[0].message}"
+    eq((a[0].evidence["flat_s"], a[0].evidence["cpu_s"], a[0].evidence["procs"]), (900, 57, 7))
+    # when the host said what the row's processes are, the alert carries it (a lock wait reads flock / sleep; a hang, the binary)
+    t = W.rule_hung_row(hung(cpu((17, 0), (15, 57), (0, 57)), row_tree={HUNG: {"tree": "sampleci_test=57.0 cargo=0.4 bash*3=0.0", "own_s": 57.4}}))
+    assert "with 7 live process(es) (by name, busiest first, with each one's own CPU seconds: sampleci_test=57.0 cargo=0.4 bash*3=0.0). It is" in t[0].message, t[0].message
+    eq(W.rule_hung_row(hung(cpu((16, 0), (14, 570), (0, 570)))), [], "flat for 14 min only")
+    b = W.rule_hung_row(hung(cpu((32, 0), (30, 57), (0, 57))))
+    eq([(x.id, x.severity) for x in b], [(f"HUNG-ROW {HUNG}", "page")])
+    assert "no CPU time for 30 min" in b[0].message, b[0].message
+    # under 20 s of growth in the window still counts as flat (a helper loop ticking over); 20 s or more does not
+    eq(W.rule_hung_row(hung(cpu((15, 57), (0, 76.9))))[0].severity, "warn")
+    eq(W.rule_hung_row(hung(cpu((15, 57), (0, 77)))), [])
+    # slow growth: under 20 s in the last 15 min but not in the last 30: a warn that does not become a page
+    eq(W.rule_hung_row(hung(cpu((30, 30), (0, 60))))[0].severity, "warn")
+    # one id that escalates, and the rule is in RULES
+    open_now, _, _ = W.transition({}, a, NOW)
+    _, raised, _ = W.transition(open_now, b, NOW + 900)
+    eq([(x.id, x.severity, was) for x, was in raised], [(f"HUNG-ROW {HUNG}", "page", "warn")])
+    assert f"HUNG-ROW {HUNG}" in ids(W.evaluate(hung(cpu((20, 57), (0, 57))))[0])
+
+
+@case
+def hung_row_silent_while_cpu_grows_or_after_a_drop():
+    eq(W.rule_hung_row(hung(cpu((60, 100), (0, 3700)))), [], "a row using a core")
+    eq(W.rule_hung_row(hung(cpu((40, 500), (10, 500), (9, 300), (0, 300)))), [], "a drop 9 min ago: a process ended")
+    a = W.rule_hung_row(hung(cpu((40, 500), (20, 500), (19, 300), (0, 300))))
+    eq((a[0].severity, a[0].evidence["flat_s"]), ("warn", 19 * 60), "flat since the drop, 19 min ago")
+    # a drop of a tick or two is a helper counted twice in one sample, not the row moving
+    eq(W.rule_hung_row(hung(cpu((20, 57), (10, 57.02), (9, 57), (0, 57))))[0].evidence["flat_s"], 1200)
+
+
+@case
+def hung_row_silent_without_15_min_of_samples_or_when_not_running():
+    eq(W.rule_hung_row(hung([])), [], "no samples")
+    eq(W.rule_hung_row(healthy(rows=[row(HUNG, state="running")])), [], "no row_cpu fact at all")
+    eq(W.rule_hung_row(hung(cpu((14, 57), (0, 57)))), [], "samples span 14 min")
+    eq(W.rule_hung_row(hung(cpu((40, 57), (0, 57)), rows=[row(HUNG, state="queued")])), [], "not running")
+    eq(W.rule_hung_row(hung(cpu((40, 57), (0, 57)), rows=[])), [], "the row ended: samples of a row that is not there")
+    old = [[t - 600, c, p] for t, c, p in cpu((40, 57), (0, 57))]
+    eq(W.rule_hung_row(hung(old)), [], "the newest sample is 10 min old: it does not speak for now")
+    alerts, blind = W.evaluate(hung(cpu((40, 57), (0, 57)), store_stale=True))
+    assert "HUNG-ROW " in blind and not [a for a in alerts if a.id.startswith("HUNG-ROW")], "held while the recorder is down"
+
+
+@case
+def hung_row_lists_at_most_ten_longest_first_and_the_page_shows_them():
+    rows = [row(f"cover{i:02d}-000000{i:02d}-1a", state="running", pr=None) for i in range(12)]
+    f = healthy(rows=rows, row_cpu={r["tag"]: cpu((16 + i, 5), (0, 5), procs=3) for i, r in enumerate(rows)})
+    a = W.rule_hung_row(f)
+    eq(len(a), 10)
+    eq((a[0].id, a[0].evidence["hung_total"], a[0].evidence["pr"]), ("HUNG-ROW cover11-00000011-1a", 12, None))
+    assert ", slot 1a, is marked running" in a[0].message, a[0].message
+    text = W.render_status(f, {}, [])
+    line = next(l for l in text.splitlines() if l.startswith("- rows with flat CPU time"))
+    assert "cover11-00000011-1a on worker_a for 27 min at 5 s (3 processes); " in line and line.endswith("; and 7 more"), line
+    busy = healthy(rows=[row(HUNG, state="running")], row_cpu={HUNG: cpu((30, 0), (0, 1800))})
+    assert "- rows with flat CPU time (running, but no CPU used for 15 min or more: hung, or waiting): none" in W.render_status(busy, {}, [])
+    assert "hung, or waiting): not measured yet" in W.render_status(healthy(), {}, [])
+
+
+@case
+def e2e_hung_row_reads_the_samples_evlog_stores():
+    c = fresh_state()
+    f, open_now, _, _ = tick(c, NOW)
+    eq((f["row_cpu"], open_now), ({}, {}), "no row_cpu table yet (an older evlog): silent, not an error")
+    assert f["errors"] == [] and "not measured yet" in open(W.STATUS_FILE).read()
+    c.execute("CREATE TABLE IF NOT EXISTS row_cpu (tag TEXT, t INTEGER, cpu_s REAL, procs INTEGER)")
+    c.execute("INSERT INTO rows (tag, host, kind, pr, state, queued_at, started_at, log_mtime, steps) VALUES (?,?,?,?,?,?,?,?,?)",
+              (HUNG, "worker_b", "lane", 85499, "running", NOW - 4000, NOW - 3900, NOW - 3900, None))
+    c.executemany("INSERT INTO row_cpu (tag, t, cpu_s, procs) VALUES (?,?,?,?)", [[HUNG] + s for s in cpu((40, 0), (17, 2300), (0, 2300))])
+    c.commit()
+    f, open_now, raised, _ = tick(c, NOW)
+    eq([(a.id, a.severity) for a, _ in raised], [(f"HUNG-ROW {HUNG}", "warn")])
+    eq(len(f["row_cpu"][HUNG]), 41)
+    eq(f["row_tree"], {}, "no rowtree keys yet")
+    T.kv_set(c, "rowtree.worker_b", json.dumps({HUNG: {"tree": "sampleci_test=2300.0 bash*2=0.0", "own_s": 2300.0}}))
+    T.kv_set(c, "rowtree.worker_a", "not json")
+    c.commit()
+    assert f"{HUNG} on worker_b for 17 min at 2300 s (7 processes)" in open(W.STATUS_FILE).read()
+    c.executemany("INSERT INTO row_cpu (tag, t, cpu_s, procs) VALUES (?,?,?,?)", [[HUNG, NOW + 30 + 60 * i, 2300.0, 7] for i in range(14)])
+    c.commit()
+    _, open_now, raised, _ = tick(c, NOW + 840)
+    eq([(a.id, a.severity, was) for a, was in raised], [(f"HUNG-ROW {HUNG}", "page", "warn")], "31 min flat")
+    assert "sampleci_test=2300.0 bash*2=0.0" in raised[0][0].message, raised[0][0].message
+    c.execute("UPDATE rows SET state='notrun' WHERE tag=?", (HUNG,))   # a person stopped it
+    c.commit()
+    _, open_now, _, cleared = tick(c, NOW + 900)
+    eq(([x[0] for x in cleared], open_now), ([f"HUNG-ROW {HUNG}"], {}))
+    c.close()
+
+
 # ------------------------------------------------------------ units and installer
 
 UNITS = os.path.join(REPO, "train", "units")

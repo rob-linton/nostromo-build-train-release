@@ -135,6 +135,7 @@ ENV_STD_PATH = ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/
                 # the fleet's own documented additions in the builder's ~/.bashrc (OD-55, lanes 4 and 6): the Flutter SDK
                 "~/flutter/bin")
 ENV_MAX_ROWS = 10
+PROC = "/proc"
 ENV_MAX_NAMES = 300
 ENV_BUDGET_S = 1.0              # the /proc walk stops here and the report says it is partial
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -206,17 +207,31 @@ def env_path_nonstd(text, home):
     return False
 
 
-def env_row_wrappers(detached, proc, deadline):
-    """Row wrapper processes: stdout is <detached>/<tag>.log and the command line names <tag>.sh.
-    -> ([(start ticks, pid, tag)] newest first, tags with any process on their log, True when the walk ran out of time)"""
+def proc_scan(detached, proc, deadline):
+    """The ONE pass over /proc of a run. For every process: its parent and its CPU ticks (own user + system time, plus
+    that of the children it has already waited for), from /proc/<pid>/stat. And the row wrapper processes: stdout is
+    <detached>/<tag>.log and the command line names <tag>.sh.
+    -> {"stat": {pid: (parent pid, ticks, own ticks, command name)}, "wrappers": [(start ticks, pid, tag)] newest first,
+        "seen": tags with any process on their log, "partial": True when the walk ran out of time, "secs"}"""
+    t0 = time.time()
     real = os.path.realpath(detached)
-    found, seen, partial = [], set(), False
+    stat, found, seen, partial = {}, [], set(), False
     for d in os.listdir(proc):
         if not d.isdigit():
             continue
         if time.time() > deadline:
             partial = True
             break
+        start = None
+        try:
+            with open(os.path.join(proc, d, "stat"), "rb") as f:
+                head, rest = f.read().rsplit(b")", 1)
+            s = rest.split()                                  # after "pid (comm)": state, ppid, ...
+            own = int(s[11]) + int(s[12])                     # utime stime; with cutime cstime: plus waited-for children
+            stat[int(d)] = (int(s[1]), own + int(s[13]) + int(s[14]), own, head.split(b"(", 1)[-1].decode("ascii", "replace"))
+            start = int(s[19])
+        except (OSError, ValueError, IndexError):
+            pass                                      # a process that just ended
         try:
             out = os.readlink(os.path.join(proc, d, "fd", "1"))
         except OSError:
@@ -227,27 +242,91 @@ def env_row_wrappers(detached, proc, deadline):
         if not TAG.match(tag):
             continue
         seen.add(tag)
+        if start is None:
+            continue
         try:
             with open(os.path.join(proc, d, "cmdline"), "rb") as f:
                 args = f.read().split(b"\0")
-            with open(os.path.join(proc, d, "stat"), "rb") as f:
-                start = int(f.read().rsplit(b")", 1)[1].split()[19])
-        except (OSError, ValueError, IndexError):
+        except OSError:
             continue
         scr = (tag + ".sh").encode()
         if any(a == scr or a.endswith(b"/" + scr) for a in args[1:3]):
             found.append((start, int(d), tag))
     found.sort(reverse=True)
-    return found, seen, partial
+    return {"stat": stat, "wrappers": found, "seen": seen, "partial": partial, "secs": time.time() - t0}
 
 
-def env_report(home=None, detached=None, proc="/proc", etc="/etc", environ=None):
-    """The row-environment report for the HOST line (see the comment block above). Reads only."""
+def row_cpu(scan, tick):
+    """CPU seconds used so far by each row's process tree, and how many processes are alive in it. -> {tag: (cpu_s, procs)}
+    The tree is the row's wrapper (`bash <tag>.sh`) and every LIVE descendant; each one's figure is its own CPU time plus
+    that of the children it has already waited for, so the sum only grows while the tree works. A row whose figure stays
+    flat is using no CPU: hung, or waiting (for a lock, a test lane, the network). The watchdog's HUNG-ROW rule reads it.
+    Not counted: a daemon the row started that left the tree (it forked twice or its parent ended, so init adopted it),
+    and the time of any process that ended without being waited for: then the figure DROPS, which also means something
+    in the row is moving. A process that ends while /proc is being read can be counted twice or not at all in that one
+    sample (a small jump, then a small drop)."""
+    return {tag: (round(sum(scan["stat"][p][1] for p in tree) / float(tick), 2), len(tree))
+            for tag, tree in row_trees(scan).items()}
+
+
+def row_trees(scan):
+    """-> {tag: set of the live pids in the row's tree (the wrapper and its descendants)}"""
+    kids = {}
+    for pid, st in scan["stat"].items():
+        kids.setdefault(st[0], []).append(pid)
+    roots, out = {}, {}
+    for _, pid, tag in scan["wrappers"]:
+        roots.setdefault(tag, []).append(pid)
+    for tag, todo in roots.items():
+        todo, tree = list(todo), set()
+        while todo:
+            p = todo.pop()
+            if p in tree or p not in scan["stat"]:
+                continue
+            tree.add(p)
+            todo.extend(kids.get(p, ()))
+        if tree:
+            out[tag] = tree
+    return out
+
+
+def row_tree_text(scan, tick, top=6):
+    """What a row's live processes are, for the person reading a HUNG-ROW alert: command names (never arguments), busiest
+    first, each with the CPU seconds of its OWN (not its ended children's), e.g. "sampleci_test=57.0 cargo=12.3 bash*3=0.1
+    sleep=0.0". A lock wait shows as flock / sleep; a hung test as its binary. -> {tag: (text, own CPU seconds of the tree)}"""
+    out = {}
+    for tag, tree in row_trees(scan).items():
+        by = {}
+        for p in tree:
+            name = re.sub(r"[^A-Za-z0-9._+:@-]", "?", scan["stat"][p][3])[:20] or "?"
+            n, t = by.get(name, (0, 0))
+            by[name] = (n + 1, t + scan["stat"][p][2])
+        items = sorted(by.items(), key=lambda kv: (-kv[1][1], kv[0]))
+        text = " ".join("%s%s=%.1f" % (name, "*%d" % n if n > 1 else "", t / float(tick)) for name, (n, t) in items[:top])
+        if len(items) > top:
+            text += " +%d more" % (len(items) - top)
+        out[tag] = (text, round(sum(scan["stat"][p][2] for p in tree) / float(tick), 2))
+    return out
+
+
+def env_row_wrappers(detached, proc, deadline):
+    """-> (row wrappers newest first, tags with any process on their log, True when the walk ran out of time)"""
+    scan = proc_scan(detached, proc, deadline)
+    return scan["wrappers"], scan["seen"], scan["partial"]
+
+
+def env_report(home=None, detached=None, proc="/proc", etc="/etc", environ=None, scan=None):
+    """The row-environment report for the HOST line (see the comment block above). Reads only.
+    `scan` is this run's proc_scan when main() already made it (one pass over /proc a run)."""
     t0 = time.time()
     home = os.path.expanduser("~") if home is None else home
     detached = D if detached is None else detached
     environ = os.environ if environ is None else environ
-    wrappers, seen, partial = env_row_wrappers(detached, proc, t0 + ENV_BUDGET_S)
+    if scan is None:
+        scan = proc_scan(detached, proc, t0 + ENV_BUDGET_S)
+    else:
+        t0 -= scan.get("secs", 0)                     # env_secs keeps meaning "the walk and the files"
+    wrappers, seen, partial = scan["wrappers"], scan["seen"], scan["partial"]
     row_names, values, bash_env, sampled, rows_path = set(), {}, set(), set(), False
     if environ.get("BASH_ENV"):
         bash_env.add(environ["BASH_ENV"])
@@ -347,12 +426,24 @@ def main():
         if parse_more(e.path, st):
             st["chg"] = now
         st["mtime"] = int(s.st_mtime)
+    scan, cpu, trees = None, {}, {}
+    try:                                              # the one /proc pass of this run: row CPU time and, below, env_report
+        scan = proc_scan(D, PROC, time.time() + ENV_BUDGET_S)
+        if not scan["partial"]:                       # half a process list would under-count a tree: no figure this run
+            cpu = row_cpu(scan, os.sysconf("SC_CLK_TCK"))
+            trees = row_tree_text(scan, os.sysconf("SC_CLK_TCK"))
+    except Exception:   # noqa: BLE001  the rows are still reported, without cpu_s / procs
+        cpu, trees = {}, {}
     for tag, st in list(state.items()):
         if st.get("final") and now - st.get("chg", now) > KEEP_FINAL:
             del state[tag]; continue
         if not st.get("final") or st.get("chg", 0) >= SINCE:
             row = {k: v for k, v in st.items() if k not in ("off",)}
             row["tag"] = tag
+            if st.get("state") == "running" and tag in cpu:
+                row["cpu_s"], row["procs"] = cpu[tag]
+                if tag in trees:
+                    row["tree"], row["own_s"] = trees[tag]
             out.append(row)
     tmp = STF + ".tmp"
     with open(tmp, "w") as f:
@@ -368,7 +459,7 @@ def main():
     except Exception as e:   # noqa: BLE001
         host = {"HOST": "?", "t": now, "error": str(e)}
     try:
-        host.update(env_report())
+        host.update(env_report(proc=PROC, scan=scan))
     except Exception as e:   # noqa: BLE001  the row report must never cost the HOST line; the text carries no value
         host["env_error"] = type(e).__name__ + (": " + str(e.strerror) if isinstance(e, OSError) and e.strerror else "")
     print(json.dumps(host, sort_keys=True))
