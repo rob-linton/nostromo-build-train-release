@@ -63,6 +63,11 @@ Design and switch-on conditions: `docs/SCHEDULER.md`. The first lines of `STATUS
   the pair is logged. After an engine swap the view prints the calls compared on the new file separately. `python3 train/bin/v3ctl.py shadow 3` prints the comparison and whether the
   switch-on condition is met. Remove the file to stop the shadow. The file's first line is the sample share N
   (one call in N; 1 = every call); `python3 train/bin/v3ctl.py shadowcost 10` prints what the shadow costs the fleet box.
+- **NOT TO BE SWITCHED ON with the picker file revision-171324feb** (live since 6 Dec 12:10Z): its hand-over lines accept the
+  engine's slot only from a call's arguments, and the launchers give none; the engine would be set aside at the first
+  pick. The fixed lines are `train/sched/handover.diff`; lane 6 installs them after the release 37 cut. Before any
+  switch-on: `python3 train/bin/callers.py` and `bash train/sched/tests/callers-test.sh <the live picker file>` must
+  show every form accepted.
 - `rr/SCHED-V3-ON` present (it holds the engine's sha256; created only by `bash train/sched/install-engine.sh --switch-on '<reason>'`): the engine decides. **To go back to the bash picker: `rm rr/SCHED-V3-ON`.** Nothing is
   restarted; the next call is answered by bash.
 - The engine switches itself off (`SCHED-V3-ON.tripped-<UTC>`, reason in `rr/sched-v3-fallback.log`) on any fault, on a
@@ -116,10 +121,16 @@ python3 train/tests/test_sched_guard.py   # 62 cases (who decides, stall, overlo
 python3 train/tests/test_wholecrate_due.py  # 12 cases (is a commit due its one whole-crate run; never due on a failed look)
 python3 train/sched/tests/test_place.py   # 38 cases: the load-aware host choice (rr/SCHED-V3-PLACE), observe says what on does
 bash train/sched/tests/place-e2e.sh       # 8 cases through the picker's hand-over lines with the rule file
+python3 train/sched/tests/switch-on-test.py   # 10 cases: when install-engine.sh --switch-on creates the flag and when it refuses
+bash train/sched/tests/shadow-trim.sh      # the shadow against the picker's ledger cut (case A red until the picker hands over the cut lines; case C: the engine deciding)
 python3 train/sched/tests/place-mutants.py  # 25 planted faults in the placement rule, each must be caught
 python3 train/sched/tests/test_decide.py  # the engine's decision function
-bash train/sched/tests/handover-test.sh   # 43 cases: the hand-over lines, fail-safe, overload rule, shadow, a caller that gives up
+bash train/sched/tests/handover-test.sh   # 49 cases: the hand-over lines (handover.diff: the FIXED lines, not yet live), fail-safe, overload rule, shadow, a caller that gives up, callers with no slot letters
+bash train/sched/tests/callers-test.sh    # 17 forms: every way the live scripts call the picker (docs/CALLERS.md), the engine deciding through the hand-over lines; give slotpick.sh.handover-on-revision-5e8767c58 to see today's live file (12 set aside)
+python3 train/bin/callers.py              # the census of the picker's callers; re-run before any switch-on (launchers are generated daily)
 python3 train/sched/tests/diff-test.py --n 200 --seed <n> --bash <picker file>   # bash picker against the engine on random scenarios (about 1.2 s each; one run at a time on the fleet box)
+#   --via-handover <picker with hand-over lines>: the engine reached through the real hand-over lines, as it would be live
+#   --placer: every call in the placers' form (the ordered flag pointed at a missing file); --place/--head '<text>': a rule file on the engine side
 MUT_PAR=1 bash train/sched/tests/mutation-check.sh   # 30 deliberate faults in the engine; each must be caught by the differential
 # lane 6's picker suites, against any picker file (a wrong argument form hangs or fails every arm):
 #   bash rr/test-slotpick.sh <DIR holding slotpick.sh and slotdefault.sh>

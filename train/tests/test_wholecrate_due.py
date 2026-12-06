@@ -115,6 +115,10 @@ class EndToEnd(unittest.TestCase):
         lines = [json.loads(l) for l in open(rec)]
         self.assertEqual([(l['t'], l['due'], l['early']) for l in lines], [(100, False, True), (220, True, True), (340, True, True)])
         self.assertEqual(len({l['key'] for l in lines}), 2)
+        v3 = view(needs_whole_crate=[], oneoff_whole_crate=['xo-go 3 Dec'], **{'class': 'x', 'why': ['y']})
+        self.assertEqual(wcd.judge(v3)[:2], (False, False))                                             # unknown keys are not judged
+        self.assertTrue(wcd.record('2', H, v3, False, False, 'w', now=500, path=rec, state=st))
+        self.assertEqual(json.loads(open(rec).read().splitlines()[-1])['oneoff'], 1)                   # and the one-off count is recorded
 
     def test_record_flag_writes_and_plain_run_does_not(self):
         r, d = self.run_with(self.FAKE % (view(),))

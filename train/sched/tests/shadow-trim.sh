@@ -28,4 +28,12 @@ echo "A. the four starts on worker_b are the oldest lines of a 704-line ledger (
 echo "B. control: the same four starts in a 104-line ledger (nothing is trimmed)"; run 100
 [ "$same" = true ] && [ "$out" = "$v3" ] || { echo "  DIFFERENT in the control"; bad=1; }
 echo "  hand-off files left beside the ledger: $(ls "$T" | grep -c v3cut)"; ls "$T" | grep -q v3cut && bad=1
-[ $bad = 0 ] && echo "SHADOW-TRIM: PASS" || echo "SHADOW-TRIM: FAIL"; exit $bad
+# C. the engine DECIDING (its shim in the picker's place, no shadow): the same 704-line ledger. It reads the ledger under
+# the lock before any cut, so it must answer as bash did in case A, and leave the ledger cut as bash leaves it.
+rm -f "$T/SCHED-V3-SHADOW"; cp "$HERE/../slotpick.sh" "$T/slotpick.sh"; now=$(date +%s)
+{ for x in 9 4 9 4; do echo "$x $((now - 200))"; done; for i in $(seq 1 700); do echo "# $((now - 100)) filler line $i"; done; } > "$T/ledger"
+eout=$(bash "$T/slotpick.sh" b c 9 4 2> "$T/err"); erc=$?
+echo "C. the engine deciding on the 704-line ledger: answered '$eout' (exit $erc: $(grep -o 'PACE:.*' "$T/err" | head -n 1 | cut -c1-90)); ledger $(wc -l < "$T/ledger") lines after"
+cbad=0; [ "$eout" = b ] && [ $erc = 0 ] && grep -q "PACE: worker_b(load5 60.0 + 4 pick(s) x 10 = 100.00 over hold 90)" "$T/err" && [ "$(wc -l < "$T/ledger")" = 601 ] || { echo "  DIFFERENT: the deciding engine did not count the old starts, or did not cut the ledger as bash does"; cbad=1; }
+[ $cbad = 0 ] && echo "SHADOW-TRIM-DECIDING: PASS" || echo "SHADOW-TRIM-DECIDING: FAIL"
+[ $bad = 0 ] && echo "SHADOW-TRIM: PASS" || echo "SHADOW-TRIM: FAIL"; [ $cbad = 0 ] || bad=1; exit $bad

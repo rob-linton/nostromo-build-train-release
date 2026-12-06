@@ -148,4 +148,38 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$D/shadow.jsonl" ] && break; sleep 0.3; 
 ok "N5 M2: a shadowed call reads each host once (the bash picker's own read; $(nlines "$D/bhrec") reads), and the shadow line is written with same=true and both load readings equal" '[ "$(nlines "$D/bhrec")" = 2 ] && [ "$(nlines "$D/shadow.jsonl")" = 1 ] && grep -q "\"same\": true" "$D/shadow.jsonl" && python3 -c "import json,sys; r=json.loads(open(sys.argv[1]).readline()); sys.exit(0 if r[\"loads\"][\"bash\"]==r[\"loads\"][\"v3\"] and r[\"loads\"][\"v3\"] else 1)" "$D/shadow.jsonl"'
 unset BHREC
 
+# O. the callers that give NO slot letters (6 Dec: every live launcher calls `bash slotpick.sh` bare, and the first version
+# of the hand-over lines accepted the engine's slot only when it was among the arguments: 12 of the 17 live call forms would
+# have set the engine aside at their first pick; tests/callers-test.sh runs all 17). Both ways here.
+fresh o1; on; refpick; call
+ok "O1 a bare call (no letters): the engine's slot ($out) is accepted, it is the bash picker's answer ($exp), the flag stays, one pick line" '[ $rc = 0 ] && [ -n "$out" ] && [ "$out" = "$exp" ] && [ -e "$D/SCHED-V3-ON" ] && [ ! -e "$D/sched-v3-fallback.log" ] && [ "$(grep -cE "^[a-z0-9]{1,2} [0-9]{10}$" "$D/ledger")" = 1 ]'
+fresh o2; printf 'print("zz")\n' > "$D/fake.py"; on "$D/fake.py"; refpick; SCHED_V3_ENGINE="$D/fake.py" call
+ok "O2 a bare call and an engine that answers a word that is no slot (zz): refused, the flag is set aside, the bash picker answers ($out)" '[ $rc = 0 ] && [ "$out" = "$exp" ] && [ ! -e "$D/SCHED-V3-ON" ] && grep -q "is not one this picker gives" "$D/sched-v3-fallback.log"'
+fresh o3; printf 'print("3a")\n' > "$D/fake.py"; on "$D/fake.py"; refpick; SCHED_V3_ENGINE="$D/fake.py" call
+ok "O3 a bare call and an engine that answers a slot of the terminated third host (3a): refused, the bash picker answers ($out)" '[ $rc = 0 ] && [ "$out" = "$exp" ] && [ ! -e "$D/SCHED-V3-ON" ]'
+fresh o4; printf 'print("9")\n' > "$D/fake.py"; on "$D/fake.py"; refpick b c; SCHED_V3_ENGINE="$D/fake.py" call b c
+ok "O4 letters given (b c), not heavy, and an engine that answers a real slot outside them (9): still refused (the control: the fix did not widen this)" '[ $rc = 0 ] && [ "$out" = "$exp" ] && [ ! -e "$D/SCHED-V3-ON" ]'
+fresh o5; on; exp=$( (usefix "$R"; SLOTPICK_HEAVY=1 bash "$R/slotpick.sh" 9 4 2>"$R/err") ); exprc=$?; SLOTPICK_HEAVY=1 call 9 4
+ok "O5 SLOTPICK_HEAVY=1 with letters (the picker ignores them): the engine's slot ($out) is accepted though it is not among the letters, and it is the bash picker's answer ($exp)" '[ $rc = "$exprc" ] && [ "$out" = "$exp" ] && [ -e "$D/SCHED-V3-ON" ] && [ ! -e "$D/sched-v3-fallback.log" ]'
+ok "O6 the hand-over lines keep no slot list of their own: they ask the picker's own candidate list for the call (SLOTPICK_V3_LIST), read whole into a variable, with no pipe into grep -q" 'grep -q "_v3L=\$(SLOTPICK_V3_LIST=1 bash \"\$0\" \"\$@\"" "$T/patched.sh" && ! grep -qE "_v3L=\" [a-z0-9]" "$T/patched.sh" && ! grep -q "grep -qx -- \"\$_v3a\"" "$T/patched.sh"'
+fresh o7; printf 'c retired test\n' > "$D/SLOT-EXCLUSIVE"; printf 'c retired test\n' > "$R/SLOT-EXCLUSIVE"; printf 'print("c")\n' > "$D/fake.py"; on "$D/fake.py"; refpick; SCHED_V3_ENGINE="$D/fake.py" call
+ok "O7 a bare call and an engine that answers a slot named in SLOT-EXCLUSIVE (c): refused, the bash picker answers ($out, not c)" '[ $rc = 0 ] && [ "$out" = "$exp" ] && [ "$out" != c ] && [ ! -e "$D/SCHED-V3-ON" ]'
+fresh o7b; printf 'c retired test\n' > "$D/SLOT-EXCLUSIVE"; printf 'c retired test\n' > "$R/SLOT-EXCLUSIVE"; on; refpick; call
+ok "O7 control: the real engine on the same call never answers the reserved slot and is accepted ($out, the bash picker's $exp)" '[ $rc = 0 ] && [ "$out" = "$exp" ] && [ "$out" != c ] && [ -e "$D/SCHED-V3-ON" ] && [ ! -e "$D/sched-v3-fallback.log" ]'
+# the caller restricts the slots through the environment, not through letters (lane 6: per-host proofs, the heavy split)
+fresh o8; on; exp=$( (usefix "$R"; SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS="9 4" SLOTPICK_HEAVY_OK="9 4" bash "$R/slotpick.sh" 2>"$R/err") ); exprc=$?; SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS="9 4" SLOTPICK_HEAVY_OK="9 4" call
+ok "O8 SLOTPICK_HEAVY=1 with the caller's own lists (9 4, one host): the real engine's slot ($out) is inside them, is the bash picker's ($exp), accepted" '[ $rc = "$exprc" ] && [ "$out" = "$exp" ] && { [ "$out" = 9 ] || [ "$out" = 4 ]; } && [ -e "$D/SCHED-V3-ON" ] && [ ! -e "$D/sched-v3-fallback.log" ]'
+fresh o8b; printf 'print("c")\n' > "$D/fake.py"; on "$D/fake.py"; exp=$( (usefix "$R"; SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS="9 4" SLOTPICK_HEAVY_OK="9 4" bash "$R/slotpick.sh" 2>"$R/err") ); SLOTPICK_HEAVY=1 SLOTPICK_HEAVY_SLOTS="9 4" SLOTPICK_HEAVY_OK="9 4" SCHED_V3_ENGINE="$D/fake.py" call
+ok "O8 the same call and an engine that answers a slot on the OTHER host (c): refused, the bash picker answers ($out)" '[ $rc = 0 ] && [ "$out" = "$exp" ] && [ ! -e "$D/SCHED-V3-ON" ] && grep -q "is not one this picker gives" "$D/sched-v3-fallback.log"'
+fresh o9; printf 'import os\nopen(os.environ["MARK"], "w").write("ran")\nprint("b")\n' > "$D/fake.py"; on "$D/fake.py"; echo 1 > "$D/SCHED-V3-SHADOW"
+lst=$(cd "$D" && MARK="$D/engine-ran" SLOTPICK_V3_LIST=1 SCHED_V3_ENGINE="$D/fake.py" bash "$D/slotpick.sh" b c 9 4 2>/dev/null | tr '\n' ' '); sleep 0.5
+ok "O9 the list-only run prints the candidate slots ($lst) and runs neither the engine nor the shadow, reads no host, writes no ledger" '[ "$lst" = "b c 9 4 " ] && [ ! -e "$D/engine-ran" ] && [ ! -e "$D/shadow.jsonl" ] && [ ! -e "$D/ledger" ] && [ -e "$D/SCHED-V3-ON" ]'
+
+# O10 (the observer, 7 Dec): the acceptance check must hold EVERY time for a slot that is in the list, the FIRST candidate
+# above all: the version before this matched through a pipe into `grep -q` and, under the picker's pipefail, refused a valid
+# early slot about 1 time in 10. An engine that always answers the first candidate (b), a bare call, HANDOVER_REPEAT times.
+fresh o10; printf 'print("b")\n' > "$D/fake.py"; acc=0; rep=${HANDOVER_REPEAT:-300}
+for _ in $(seq 1 "$rep"); do on "$D/fake.py"; o=$(SCHED_V3_ENGINE="$D/fake.py" bash "$D/slotpick.sh" 2>/dev/null); [ "$o" = b ] && [ -e "$D/SCHED-V3-ON" ] && acc=$((acc + 1)); done
+ok "O10 an accepted pick of the FIRST candidate, repeated: $acc of $rep accepted, the flag never set aside" '[ "$acc" = "$rep" ] && [ ! -e "$D/sched-v3-fallback.log" ]'
+
 echo "HANDOVER-TEST pass=$pass fail=$fail"; [ $fail = 0 ]

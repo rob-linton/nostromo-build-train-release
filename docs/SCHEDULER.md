@@ -126,3 +126,44 @@ What the engine should do differently, each behind its own switch and window:
 4. Log every decision with the slots offered and why each host was or was not a candidate
    (`~/train-v3/sched-decisions.jsonl` already does this once the engine decides), so the next such question is answered
    from the picker's own record.
+
+## Found in the shadow, 6 Dec 13:32Z to 14:03Z: the picker's ledger is its memory, and it is cut by line count
+
+Written 14:03Z. Verified from kept copies of the ledger (`~/train-v3/ledger-arch/`, one every 20 s since 13:46Z), the
+shadow log and the event store.
+
+**What was seen.** Four shadowed picks in 57 differed: each time the bash picker chose a slot on one host and the engine
+a slot on the other. Zero differences in about 5,600 holds.
+
+**Cause, shown.** The bash picker counts every start of the last 300 s against a host (the charge) by reading its
+ledger, `rr/slotpick-recent.txt`. After it writes a pick it cuts the ledger to its last 600 lines
+(`rr/slotpick.sh` line 380). The shadow engine runs after that cut. Tonight about 125 launches wait in the ordered
+list and each logs a WAIT line a minute, so 600 lines cover 150 to 250 seconds. For the pick of 14:00:58Z the copy taken
+just before holds 6 charged starts on worker_a (total 55, the picker's own figures: "39.82 + 6 pick(s) charged 55.00 =
+94.82 over hold 90"); the copy just after the cut holds 3 (total 30). The bash picker saw worker_a over the hold and
+went to worker_b; the engine, reading after the cut, saw 69.82 and took a slot on worker_a. The same was shown for
+13:55:12Z (7 charged starts, 59, before; 4, 34, after) and on the picker's own line for 13:43:45Z; 13:32:23Z has no
+ledger copy and is recorded as inferred. The differences follow a hold for charges alone, not the kind of caller: of
+the 11 picks compared since the copies began, the 8 where the other host was held for the start gap all agreed (a gap
+line is recent and never cut), and one of the four differences is an ordered-list pick.
+
+**What it is not.** It is not a difference in the engine's rule when the engine decides: then it reads the ledger under
+the lock before any cut, as the bash picker does, and cuts as it does (the differential runs ledgers of 590 to 640
+lines and a "trim" focus; `tests/shadow-trim.sh` reproduces the shadow's case and its control).
+
+**What it means.**
+1. On a pick, the shadow cannot see what the bash picker saw whenever the ledger spans under 300 s. `v3ctl.py shadowdiff`
+   classes a differing pick LEDGER-CUT only on the bash picker's own PACE line (the engine's host named as held for
+   charged starts) with the ledger cut short, and RULE otherwise; `--record` leaves the former out of the shadow view's
+   RULE count, each with its evidence. Exact fix: the picker hands the shadow the lines it cuts (two lines in lane 6's
+   file; after the release 37 cut, with item 2).
+2. **The live picker forgets starts early.** A start stops being charged when its line is cut, tonight after 150 to
+   250 s, not 300. If the waiting list grew to about 300 launches, 600 lines would span under 120 s and the per-host
+   start gap would begin to forget starts as well. Fix for lane 6's file: cut the ledger by age (keep everything
+   younger than the longest window any rule reads), not by count. Not changed tonight (XO: no picker change during the
+   cut).
+3. **The placement rule reads the same ledger** for "starts in the last 300 s whose row is still running". With a short
+   ledger its projected load misses rows older than the ledger's reach that the host's own load figure has not yet
+   absorbed. The 1-minute load covers most of that gap; it is one more reason the rule goes on only after the cut, and
+   a reason for the engine to keep its own record of starts (the "after parity" list) rather than a text file cut by
+   line count.

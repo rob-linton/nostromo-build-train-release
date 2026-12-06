@@ -14,11 +14,23 @@ if [ "${1:-}" = --switch-on ]; then
   [ "$src" = "$cur" ] || { echo "REFUSE: the pinned engine (${cur:0:12}) is not the committed source (${src:0:12}): install first"; exit 1; }
   grep -q 'SCHED-V3-ON' "$RR/slotpick.sh" || { echo "REFUSE: rr/slotpick.sh does not carry the hand-over lines"; exit 1; }
   grep -q '/home/reviewer/train-v3/sched/pick.py' "$RR/slotpick.sh" || { echo "REFUSE: the hand-over lines do not name the pinned engine path"; exit 1; }
+  # 6 Dec: the first hand-over lines (picker 598d9a4ecd1a) accept the engine's slot only from the call's arguments, and the
+  # launchers give none: the engine would be set aside at the first pick. The fixed lines check the engine's slot against
+  # the picker's own candidate list for the call (SLOTPICK_V3_LIST).
+  grep -q 'SLOTPICK_V3_LIST=1 bash "$0" "$@"' "$RR/slotpick.sh" && grep -q '^\[ "${SLOTPICK_V3_LIST:-}" = 1 \] && { printf' "$RR/slotpick.sh" || { echo "REFUSE: the live picker's hand-over lines are the first version, which accepts the engine's slot only from a call's arguments (every launcher gives none): lane 6 installs train/sched/handover.diff first"; exit 1; }
   [ -e "$RR/SCHED-V3-TESTMODE" ] && { echo "REFUSE: rr/SCHED-V3-TESTMODE exists in the live folder (it must only ever exist in test fixtures)"; exit 1; }
   [ "$(systemctl --user is-active train-sched-guard 2>/dev/null)" = active ] || { echo "REFUSE: the guard (train-sched-guard) is not running"; exit 1; }
   [ -e "$HOME/train-v3/SCHED-GUARD-OFF" ] && { echo "REFUSE: ~/train-v3/SCHED-GUARD-OFF exists (the guard would not act)"; exit 1; }
   [ -e "$RR/SCHED-V3-ON" ] && { echo "REFUSE: already on"; exit 1; }
-  sh=$(python3 "$HERE/../bin/v3ctl.py" shadow 6 2>&1 | tail -n 1); case "$sh" in *"SWITCH-ON CONDITION (shadow part): MET"*) ;; *) [ "${3:-}" = --shadow-not-met-ok ] || { echo "REFUSE: $sh"; exit 1; };; esac
+  # The shadow part must say MET. One exception, by the XO's standing ruling (6 Dec): the item "a hold at the load hold
+  # compared" may be missing when it is the ONLY missing item (the hosts rarely pass the hold; the differential's LOAD-HOLD
+  # scenarios and the planted over-the-hold fault stand in for it), and only with --shadow-not-met-ok given.
+  sh=$(python3 "$HERE/../bin/v3ctl.py" shadow 6 2>&1 | grep 'SWITCH-ON CONDITION (shadow part)' | tail -n 1)
+  case "$sh" in
+    *"SWITCH-ON CONDITION (shadow part): MET"*) ;;
+    "SWITCH-ON CONDITION (shadow part): NOT MET: a hold at the load hold compared") [ "${3:-}" = --shadow-not-met-ok ] || { echo "REFUSE: $sh (the load-hold item alone may be waived with --shadow-not-met-ok)"; exit 1; } ;;
+    *) echo "REFUSE: $sh"; [ "${3:-}" = --shadow-not-met-ok ] && echo "REFUSE: --shadow-not-met-ok waives only the load-hold item when it is the single missing one"; exit 1 ;;
+  esac
   echo "$cur" > "$RR/.SCHED-V3-ON.new" && mv "$RR/.SCHED-V3-ON.new" "$RR/SCHED-V3-ON" || { echo "REFUSE: could not write the flag"; exit 1; }
   echo "$(date -u +%FT%TZ) v3 (session -54) SCHED-V3 ON: rr/SCHED-V3-ON created (engine ${cur:0:12}; $why); the v3 engine decides row starts; undo: rm rr/SCHED-V3-ON (or train/sched/install-engine.sh --switch-off); it also sets itself aside on any fault (rr/sched-v3-fallback.log)" >> "$RR/CHANGES.md"
   echo "SWITCHED-ON $(date -u +%FT%TZ) engine ${cur:0:12}; shadow: $sh"; exit 0

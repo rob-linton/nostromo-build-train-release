@@ -526,7 +526,7 @@ steps, so that it describes what is running and not what was planned.
 
 ## 14. The night of 6 to 7 December: what was done, in order (UTC; each line is a CHANGES line, a commit or a ruling)
 
-Kept as it happens; last written 13:36Z. "Live" means it changes or reads the running train; everything else is in the
+Kept as it happens; last written 15:04Z. "Live" means it changes or reads the running train; everything else is in the
 repo only.
 
 | When | What | State |
@@ -539,3 +539,18 @@ repo only.
 | 13:14 to 13:24 | The asking-head rule built on branch `head-rule` (20 tests, 22 planted faults, 10 interface cases); its parity evidence started 13:23 | repo, branch |
 | 13:21 | Extra differential wholly against the live picker file: 400 + 250 scenarios equal | repo |
 | 13:35:00 | Pinned engine swapped to revision-df0b4f376 (XO GO); previous kept as `pick.py.prev`; the bash picker still decides | live |
+| 13:42:10 | Recorder restarted to keep each row's last CPU reading (`row_cpu_last`, for the census's CPU table) | live, reads only |
+| 13:50:01 | `rr/SCHED-V3-PLACE` created in observe mode (XO GO): every answer stays the bash picker's; shadow lines carry where the rule would have sent each start | live, observe |
+| 13:32 to 14:01 | Four shadowed picks differed (of 57; 0 of about 5,600 holds). Cause shown from kept ledger copies: the bash picker cuts its ledger to 600 lines after a pick, before the shadow reads it. Reproduced (`tests/shadow-trim.sh`), recorded as explained by the observer's and the XO's ruling; `docs/SCHEDULER.md` [private quotation omitted] | explained |
+| 14:04 | Differential in the placers' call form (ordered flag pointed at a missing file), engine deciding: 500 of 500 equal | repo |
+| 14:00 | CORRECTION sent to the XO and observer: the five red full-suite merges of 2 to 3 Dec went through recorded XO hand rulings, not through the signer's crate reading (lane 9 found it) | record |
+| 14:06 | `wholecrate-due.py` answered a real head through lane 9's private copy of the signer (not due, with reasons); lane 9's function is through review, 38 fixture arms | repo, private copy |
+| 14:07 | Full evidence restarted on the branch engine (head rule, reading of cut ledger lines, fuller log lines), with the picker's two-line hand-off as a patch for lane 6 after the cut | repo, branch |
+| 14:17 | Final split of a full test-suite row from the three-hour process sample: 7 whole rows, compiler 27% of minutes, test programs alone 64% | measured |
+| 14:19 | Fifth shadow difference, classed by the tool's own test on the bash picker's line and recorded (five in all: four shown, one inferred) | explained |
+| 14:24 | **DEFECT found in the hand-over lines before any switch-on** (this session's code, in the live picker since 12:10Z, inert): the engine's slot was accepted only when it was among the call's arguments, and nearly every launcher calls the picker with none. With the engine on, 12 of 17 live call forms would have set it aside at their first pick. Reproduced; reported; no minute asked | found, inert |
+| 14:27 | XO and observer: no picker change during the release 37 cut; lane 6 installs the fix after the cut; then the summary with the fix's evidence, then the switch-on minute. Tonight ends with the engine in shadow and the rule observing | ruling |
+| 14:40 | The fix (`train/sched/handover.diff`), the census of the picker's callers (`docs/CALLERS.md`, `train/bin/callers.py`), `tests/callers-test.sh` (17 forms: 17 accepted on the fixed lines, 12 set aside on today's), 6 new hand-over cases (49), `diff-test.py --via-handover` (the engine reached through the real hand-over lines) | repo |
+| 14:43 | The engine's own read of both real hosts through the fleet's helper, and one whole decision on live state, run read-only for the first time: both hosts read in 4 to 6 s, answer WAIT behind the head, nothing written | verified, read-only |
+| 14:51 | The placement rule's first hour in observe mode (13:50 to 14:51, about half of all calls sampled): the picker started 68 sampled launches (1.11 a minute); judged one call at a time against what really happened, the rule would have started 240 at target 80 (3.93 a minute) and 250 at 85, never admitting a host past a projected load of 79.9 (84.7 at 85). An upper bound: had those rows started, later loads would have been higher | measured, observe |
+| 14:52 to 15:02 | **Lane 6 checked the caller census and found it incomplete, and the first fix too loose** (it accepted any of the picker's 46 slots for a call with no letters: a caller that restricts slots through `SLOTPICK_HEAVY_SLOTS`, a slot retired in `rr/SLOT-EXCLUSIVE`, a host flagged by the database guard: 6 of 6 out-of-set answers got through). Replaced: the engine's slot is accepted only if it is in the picker's own candidate list for that very call (`SLOTPICK_V3_LIST=1`); `tests/callers-test.sh` 35 rows (29 forms accepted, 6 refusals refused), hand-over test 54, census second version | repo |

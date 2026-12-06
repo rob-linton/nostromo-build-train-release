@@ -33,7 +33,8 @@
 >   signed 24 of those commits. Operator rulings: the only whole-suite run on the train is the pre-cut one; one
 >   whole-crate run per change, when ready (`docs/TEST-SCOPE-B.md`, accepted by the observer; phase 1 planned on for
 >   Tuesday 8 Dec 20:00 AEDT; nothing live yet). Row 21's figure ("about 55 of 85 minutes is building") is NOT what a
->   100-minute process sample on both hosts shows: a compiler in 28% of row-minutes, test programs alone in 55%.
+>   three-hour process sample on both hosts shows: in 7 rows sampled from start to end (689 row-minutes), a compiler ran in
+>   27% of the minutes and test programs alone in 64% (final figures, 14:17Z; `docs/TEST-SCOPE-B.md`).
 > - Row 22 (lead time): from the store, 24 h: queue entered to merged p50 64 min, p90 368; first SIGN to merged p50 90,
 >   p90 355. Last commit to merge is still not in the store (head-commit time is not recorded).
 > - Row 23 (signer): rounds median 775 s, cycle median 1,623 s over 53 rounds. Not improved.

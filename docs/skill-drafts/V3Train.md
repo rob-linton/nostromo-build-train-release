@@ -59,11 +59,18 @@ members, 3 one-thing, 4 ready changes, 5 the rest), then by how long they have w
 pause file, the load hold (`rr/LOAD-HOLD`, 90), the pace (a start gap per host and a charge per recent start), the cap
 on full test-suite rows per host (`rr/TL-CAP`, 5), and not being first in the ordered list.
 
-- STATE: who decides. `rr/SCHED-V3-ON` present: the v3 engine (`~/train-v3/sched/pick.py`, a pinned copy of
+- Who decides. `rr/SCHED-V3-ON` present: the v3 engine (`~/train-v3/sched/pick.py`, a pinned copy of
   `train/sched/pick.py` in the build-train repo) answers; absent: the bash picker answers. The first line of the status
   page says which. **To go back to the bash picker: `rm rr/SCHED-V3-ON`.** Nothing restarts. The engine also steps
   aside by itself on any fault (`rr/sched-v3-fallback.log` says why) and a guard does it when no row has started for 10
   minutes with room on a host or a host is above its 96 cores.
+- STATE (7 Dec, 01:45 AEDT): the bash picker decides. The engine has been compared with it in shadow since 6 Dec
+  23:25 AEDT. It is NOT switched on, and must not be with the picker file of 6 Dec 23:10 AEDT: that file's hand-over
+  lines accept the engine's slot only from a call's arguments, and the launchers give none. Lane 6 installs the fixed
+  lines after the release 37 cut; `bash train/sched/install-engine.sh --switch-on` refuses until then.
+- If you write a new launcher: call the picker the way `rr/slotdefault.sh` or `lp.sh` does, and tell the build-train
+  session, which keeps the list of call forms (`docs/CALLERS.md`) that the engine is tested against. A call form that
+  is not on that list is not covered.
 - `rr/SCHED-V3-SHADOW`: the bash picker decides, and a share of calls is also put to the engine, which writes nothing;
   the pair is logged and compared.
 - STATE: `rr/SCHED-V3-PLACE`: the load-aware host choice (`mode observe` records what it would do; `mode on` sends a

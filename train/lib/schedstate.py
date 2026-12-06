@@ -41,10 +41,31 @@ def last_pick(ledger):
     return best
 
 
-def shadow_stats(path, since):
-    """Decisions compared in shadow since `since`: (compared, different, sample of differences)."""
+def shadow_explained(path=None):
+    """-> {(t, hint)} of shadow differences recorded as explained with evidence (v3ctl.py shadowdiff --record)."""
+    path = path or os.environ.get("SCHED_V3_SHADOW_EXPLAINED", os.path.expanduser("~/train-v3/sched-shadow-explained.jsonl"))
+    out = set()
+    try:
+        with open(path, errors="replace") as fh:
+            for line in fh:
+                try:
+                    r = json.loads(line)
+                    out.add((r["t"], r["hint"]))
+                except (ValueError, KeyError, TypeError):
+                    continue
+    except OSError:
+        pass
+    return out
+
+
+def shadow_stats(path, since, explained=None):
+    """Decisions compared in shadow since `since`: (compared, different and NOT explained, sample of those). A difference
+    recorded as explained (the bash picker cut its ledger before the shadow read it, shown on the picker's own line) is
+    counted in shadow_stats.explained, not as different."""
     n = d = 0
     sample = []
+    ex = shadow_explained() if explained is None else explained
+    shadow_stats.explained = 0
     try:
         with open(path, errors="replace") as fh:
             for line in fh:
@@ -56,6 +77,9 @@ def shadow_stats(path, since):
                     continue
                 n += 1
                 if not r.get("same", True):
+                    if (r.get("t"), r.get("hint")) in ex:
+                        shadow_stats.explained += 1
+                        continue
                     d += 1
                     if len(sample) < 5:
                         sample.append(r)
@@ -90,7 +114,8 @@ def facts(rr, now, ledger=None, shadow_log=None):
         hold = 90.0
     return {"mode": "v3" if on else ("shadow" if sh else "bash"), "on_since": on, "shadow_since": sh,
             "tripped": tripped[-1] if tripped else None, "fallback_last": fb, "last_pick": last_pick(ledger),
-            "shadow_n": n, "shadow_diff": d, "shadow_sample": sample, "load_hold": hold}
+            "shadow_n": n, "shadow_diff": d, "shadow_explained": getattr(shadow_stats, "explained", 0) if (sh or on) else 0,
+            "shadow_sample": sample, "load_hold": hold}
 
 
 def stalled(s, hosts, launchers_waiting, now, stall_s=600, room=20.0, min_waiting=5, fresh_s=180):

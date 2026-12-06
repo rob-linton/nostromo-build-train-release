@@ -1382,7 +1382,12 @@ def rule_sched(f):
         out.append(Alert("SCHED-V3-TRIPPED", "warn",
                          f"The new scheduler switched itself off at {clock(t[0])} and the old picker is deciding row starts; nothing is "
                          f"stopped. Last reason: {one_line(s.get('fallback_last') or 'not recorded', 200)}. To switch it on again after "
-                         f"reading why: mv {T.RR}/{t[1]} {T.RR}/SCHED-V3-ON.", {"file": t[1]}))
+                         f"reading why: mv {T.RR}/{t[1]} {T.RR}/SCHED-V3-ON."
+                         + (" This reason (\"is not one this picker gives to this call\") can also come from a control file changing "
+                            "in the instant between the scheduler's choice and the picker's own list of allowed slots (rr/SLOTPICK-AVOID, "
+                            "rr/SLOTPICK-AVOID-DB.d/*, rr/SLOT-EXCLUSIVE): if one of those was written within a few seconds of the time "
+                            "above, putting the flag back may be all it needs; if not, it is a fault to read before re-arming."
+                            if "is not one this picker gives" in (s.get('fallback_last') or '') else ""), {"file": t[1]}))
     if s.get("shadow_diff"):
         out.append(Alert("SCHED-V3-SHADOW-DIFF", "info",
                          f"Shadow run: the new scheduler would have answered differently from the live picker in {s['shadow_diff']} of "
@@ -1563,7 +1568,9 @@ def render_status(f, open_now, recent, note=None):
                  f"{dur(now - sc['last_pick']) + ' ago' if sc.get('last_pick') else 'never seen'}. Switch back: remove {T.RR}/SCHED-V3-ON.")
     elif sc.get("mode") == "shadow":
         L.append(f"Row starts are decided by the old picker; the new scheduler runs in shadow ({sc.get('shadow_n', 0)} calls compared "
-                 f"in the last hour, {sc.get('shadow_diff', 0)} different).")
+                 f"in the last hour, {sc.get('shadow_diff', 0)} different"
+                 + (f"; {sc['shadow_explained']} more differed and are explained: the old picker cut its ledger before the shadow read it"
+                    if sc.get('shadow_explained') else "") + ").")
     else:
         L.append("Row starts are decided by the old picker (rr/slotpick.sh); the new scheduler is not deciding and not in shadow.")
     if f.get("pacing"):
