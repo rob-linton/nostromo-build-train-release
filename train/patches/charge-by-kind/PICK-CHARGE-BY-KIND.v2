@@ -1,0 +1,20 @@
+# rr/PICK-CHARGE-BY-KIND: the load points one start reserves on its host for 300 s, by row kind.
+# Lines: "<charge> <extended regex on the launch's tag hint>"; first match wins; no match = the flat charge (10).
+# Absent file = the flat charge for every pick (the behaviour before 6 Dec). Undo: rm this file.
+# Source: lane 6's measurement B, /var/tmp/lane_six/CHARGE-BY-KIND.md (24 h to 5 Dec 21:49Z, 1,801 rows): median load added
+# in the first 10 minutes after a launch, worker_a / worker_b. Differences under about 15 are inside that record's noise,
+# so each charge below is the larger of the two hosts' medians, rounded up, never under 4.
+revert-over 96
+10 check-tests-lane|kind:tests-lane|[[:space:]]l[0-9]tl[0-9]   # +0.4 / -0.5 at first, peaks an hour later: rr/TL-CAP bounds how many run
+15 clippy|fmt                                  # +14.9 / +7.3
+4 l9union|union-check                          # +3.5 / -0.6
+10 check-vector-security-suites|governance-safety-battery|check-consumer-workspaces-test   # long gates not measured apart from other covers: keep the flat charge
+4 cover|coversplit|gaterow                     # +1.2 / +3.9 (script gates)
+9 gated                                        # +8.5 / +1.9 (feature labels)
+4 chatfull|chat-suite                          # +3.6 / -0.7
+# Lane rows (hints "l<N><name><PR> #<PR>"), 6 Dec 05:1xZ, XO GO: ordinary cargo-test and script-gate lane rows reserve 5
+# (lane 6's measurement: cargo test -1.6 / +1.9, gate rows -2.4 / -0.9; never under 4). Only names whose rows carried a
+# clippy or fmt step in under 1 row in 5 over the event store's 973 ended lane rows are listed (g 0 of 119, c 1 of 64,
+# t 7 of 41, ck 2 of 18, hc 2 of 19, dg, fe, tf, gc, re, chat 0). Full-suite rows match the first line (10) before this one.
+# Every other lane name (cl, ca, con, e, r, s, pb, f, ks, ...) matches no line and keeps the flat 10, as before.
+5 [[:space:]]l[0-9](g|c|t|ck|dg|hc|fe|tf|gc|re|chat)[0-9]
