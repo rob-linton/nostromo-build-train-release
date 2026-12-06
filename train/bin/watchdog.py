@@ -1183,6 +1183,25 @@ def rule_rows_waiting_beside_empty_slots(f):
                    "oldest": sorted(r["tag"] for r in waiting)[:5]})]
 
 
+def picker_wait_cause(pw):
+    """The sentence that says why and what clears it (observer, 7 Dec: this warning is true for hours at a time; one that
+    is always on and names no cause is read once and then ignored)."""
+    holds = pw.get("holds") or {}
+    top = max(holds.items(), key=lambda kv: kv[1])[0] if holds else None
+    if top == "PACE":
+        return ("This is the KNOWN PACING LIMIT, not a new fault: the picker refuses starts by its start gap (120 s a host) and "
+                "its charge window (each start counted against the load hold for 300 s) while the hosts are under the hold. It "
+                "is with the build-train session under the Captain's order of 6 Dec. It clears when the waiting drains, or "
+                "when the placement rule (rr/SCHED-V3-PLACE, which admits on projected load) is switched from observe to on "
+                "after the new scheduler's switch-on; a change to the gap or the charge before then goes measured through the "
+                "observer to the XO.")
+    if top:
+        return (f"The refusals in that minute were mostly {top}, NOT the known pacing limit: read the HOLD lines in "
+                f"rr/slotpick-recent.txt and tell the build-train session.")
+    return ("The picker logged no refusal in that minute, so the cause is not the known pacing limit: look for launchers that "
+            "have stopped asking (the picker's waiter list, rr/slotpick-waiters.tsv) and tell the build-train session.")
+
+
 def rule_launches_waiting_at_picker(f):
     """Since 4 Dec a row starts within seconds of reaching a host; the waiting is upstream, in launchers the picker
     answers HOLD. The rule above cannot see it (it counts rows on hosts). Found 7 Dec 08:39 AEDT by the observer, not by
@@ -1200,7 +1219,7 @@ def rule_launches_waiting_at_picker(f):
                   f"{', '.join(f'{h} is at 5-minute load {v:g}' for h, v in sorted(pw['free'].items()))}"
                   f"{f' (the load hold is {hold:g})' if isinstance(hold, (int, float)) else ''}, for the last {dur(held)}. "
                   f"In the last sampled minute the picker started {pw['picks'] if pw['picks'] is not None else '?'} and answered HOLD: {holds}. "
-                  f"Starts are being held back by the picker's rules, not by the hosts.",
+                  f"Starts are being held back by the picker's rules, not by the hosts. " + picker_wait_cause(pw),
                   {"waiting": pw["waiting"], "classes": pw["classes"], "free": pw["free"], "holds": pw["holds"],
                    "picks": pw["picks"], "held_s": held, "load_hold": hold})]
 

@@ -431,6 +431,12 @@ def g_launches_waiting_at_the_picker_beside_a_free_host():
     eq(ids(a), ["LAUNCHES-WAITING-AT-PICKER"])
     eq((a[0].severity, a[0].evidence["waiting"], a[0].evidence["free"], a[0].evidence["holds"]), ("warn", 110, {"worker_a": 31.0, "worker_b": 34.0}, {"PACE": 47}))
     eq("110 launches" in a[0].message and "class 5" in a[0].message and "47 for PACE" in a[0].message and "the load hold is 90" in a[0].message, True, a[0].message)
+    eq("KNOWN PACING LIMIT" in a[0].message and "Captain's order" in a[0].message and "rr/SCHED-V3-PLACE" in a[0].message, True, "says cause, owner and what clears it")
+    f = facts(); f["admission"]["holds"] = {"TL-CAP": 30, "PACE": 4}
+    eq("mostly TL-CAP, NOT the known pacing limit" in R(f)[0].message and "KNOWN PACING LIMIT" not in R(f)[0].message, True, "another top reason is said as such")
+    f = facts(); f["admission"]["holds"] = {}
+    eq("no refusal in that minute" in R(f)[0].message and "answered HOLD: none" in R(f)[0].message, True, "no refusals at all is a different fault")
+    eq(a[0].severity, "warn", "never a page")
     eq(W.conditions(facts()).get("picker-wait"), True, "the condition is timed")
     eq(ids(R(facts(held=600))), [], "under 15 minutes: not yet")
     eq(ids(R(facts(held=None))), [], "no clock yet")
@@ -448,7 +454,7 @@ def g_launches_waiting_at_the_picker_beside_a_free_host():
     f = facts(); f["admission"]["ordered_picker"] = {"waiters": 110}
     eq(ids(R(f)), [], "no real ages in the sample (the ordered picker is off)")
     f = facts(); del f["sched"]
-    eq("load hold" not in R(f)[0].message, True, "without the hold figure the sentence leaves it out")
+    eq("(the load hold is" not in R(f)[0].message, True, "without the hold figure the sentence leaves it out")
     eq(W.conditions(facts(store_stale=True)).get("picker-wait"), None, "a stale store times nothing")
     # the listed wait is NOT what is judged: a class listed at 53 s whose processes are 69 min old fires (the lost place)
     f = facts(); f["admission"]["ordered_picker"]["real"]["by_class"]["5"]["listed_median_s"] = 5
