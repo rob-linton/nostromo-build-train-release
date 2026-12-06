@@ -291,7 +291,7 @@ def rowscan_tells_a_standard_path_from_another():
            'PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin"', 'case ":${PATH}:" in')
     for line in std:
         eq(R.env_path_nonstd(line + "\n", home), False, line)
-    for line in ("PATH=/tmp/x:$PATH", 'export PATH="$PATH:/opt/tool/bin"', "PATH=:$PATH", "PATH=.:$PATH", "PATH=$HOME/flutter/bin:$PATH",
+    for line in ("PATH=/tmp/x:$PATH", 'export PATH="$PATH:/opt/tool/bin"', "PATH=:$PATH", "PATH=.:$PATH", "PATH=$HOME/other-sdk/bin:$PATH",
                  "if true; then PATH=/home/demo/bin:$PATH; fi", "PATH=$(cat /tmp/p)"):
         eq(R.env_path_nonstd(line + "\n", home), True, line)
 
