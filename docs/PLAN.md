@@ -423,6 +423,20 @@ Asked after worker_b went above its cores at 20:58 AEDT (docs/SCHEDULER.md, [pri
 2. **The white paper is committed to this repository** (`docs/whitepaper-2026-12-06/`, commit revision-014d35a4c), not pushed as a
    branch of the session-observer repository. His words: [private quotation omitted].
 
+### The operator's ruling of 6 Dec, about 21:50 AEDT (/blockers in the build-train session): re-test only what changed
+
+Asked with tonight's figures (26% of row time on commits later replaced; 1.2% left for the reaper to recover; six
+changes carry 84%; a short quiet period would save 0.3% and is dropped). Offered: re-test only what changed
+(recommended), a cap on rounds from the third commit, both, or neither. **He chose "Re-test only what changed".**
+
+What that is, as put to him: when a change is pushed again, a check whose inputs are byte-for-byte the same tree as an
+earlier green run of that same check is credited from that run and not run again. The merge bar stays the same in
+kind (every check still has a green run on exactly the files it reads); it is a new way for the signer to give credit.
+Owner: lane 9 (the signer's credit paths), with the build-train session supplying the record (the event store already
+has each row's commit, check and result; it needs the tree hash of what each check reads). Built after release 37 is
+out; reviewed; trialled in record-only mode ([private quotation omitted]) before it credits anything; about a week. No cap
+on rounds is built. This is section 4's "row result reuse by (tree, gate)" moved from phase 2 to next.
+
 ## 13. Skills and standing instructions (operator, 6 Dec about 21:40 AEDT: [private quotation omitted])
 
 A change to the train that the skills do not describe will be undone by the next session that follows the old text.
