@@ -4,6 +4,7 @@
   v3ctl.py reaper-list [hours]   rows the reaper would end / has ended, with the evidence for each (for review)
   v3ctl.py gate [hours]          the one-host drain gate (plan WP6): would one build host have carried the last N hours?
   v3ctl.py admission [hours]     picks against HOLD answers and launchers waiting before dispatch
+  v3ctl.py slots a,b [hours]     rows on the named slots against the other slots of the same host, by kind (a slot trial)
 """
 import json
 import os
@@ -51,6 +52,21 @@ def reaper_list(c, hours):
                 e.get("was_head"), e.get("twin"), round((e.get("elapsed") or 0) / 60))))
     live = c.execute("SELECT state, COUNT(*) n FROM rows WHERE state IN ('queued','running') GROUP BY state").fetchall()
     print("counts:", n or "none", "| live rows now:", {r["state"]: r["n"] for r in live})
+    # slot time handed back: for each row ended while running, its kind's usual (median) run minus what it had already run
+    med = {}
+    for r in c.execute("SELECT kind, secs FROM rows WHERE state='ended' AND secs IS NOT NULL AND ended_at>=?", (T.now() - 72 * 3600,)):
+        med.setdefault(r["kind"], []).append(r["secs"])
+    med = {k: pct(v, 0.5) for k, v in med.items() if len(v) >= 20}
+    spent = saved = k = 0
+    for e in events(c, "reaper.ended", since):
+        if e.get("row_state") != "running":
+            continue
+        k += 1
+        spent += e.get("elapsed") or 0
+        saved += max(0, (med.get(e.get("row_kind")) or 0) - (e.get("elapsed") or 0))
+    if k:
+        print(f"started rows ended: {k}; slot-minutes they had already used {round(spent / 60)}; slot-minutes handed back, estimated from each "
+              f"kind's median run {round(saved / 60)} (a full test-suite cover runs far longer than a median cover, so this is a floor)")
 
 
 def gate(c, hours):
@@ -105,8 +121,36 @@ def admission(c, hours):
           f"{round(sum(lw) / len(lw), 1) if lw else 'n/a'}, max {max(lw) if lw else 'n/a'}")
 
 
+def slots(c, names, hours):
+    """Compare rows on the named slots with rows on every other slot of the same host, by kind (the kept-worktree trial)."""
+    since = T.now() - int(hours * 3600)
+    names = set(names.split(","))
+    hosts = {r["host"] for r in c.execute("SELECT DISTINCT host FROM rows WHERE slot IN (%s) AND ended_at>=?" % ",".join("?" * len(names)),
+                                          (*names, since))}
+    print(f"rows ended in the last {hours} h on host(s) {sorted(h for h in hosts if h) or 'none yet'}: slots {sorted(names)} against the other slots")
+    print("kind\tgroup\trows\tmedian s\tp90 s\tred rows\trows on a commit already run on that slot")
+    groups = {}
+    seen = {}
+    for r in c.execute("SELECT tag, host, slot, kind, sha8, secs, rc, steps, started_at FROM rows WHERE state='ended' AND ended_at>=? "
+                       "AND secs IS NOT NULL ORDER BY started_at", (since,)):
+        if hosts and r["host"] not in hosts:
+            continue
+        g = "trial" if r["slot"] in names else "other"
+        red = (r["rc"] or 0) != 0 or any(st[0] != 0 for st in json.loads(r["steps"] or "[]"))
+        again = (r["slot"], r["sha8"]) in seen
+        seen[(r["slot"], r["sha8"])] = 1
+        groups.setdefault((r["kind"], g), []).append((r["secs"], red, again))
+    for (kind, g), v in sorted(groups.items()):
+        secs = [x[0] for x in v]
+        print(f"{kind}\t{g}\t{len(v)}\t{round(pct(secs, 0.5))}\t{round(pct(secs, 0.9))}\t{sum(1 for x in v if x[1])}\t{sum(1 for x in v if x[2])}")
+    if not groups:
+        print("no rows yet")
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "slots":
+        return slots(T.db(readonly=True), sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 6.0)
     hours = float(sys.argv[2]) if len(sys.argv) > 2 else 2.0
     c = T.db(readonly=True)
     if cmd == "reaper-list":
