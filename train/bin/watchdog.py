@@ -1,0 +1,932 @@
+#!/usr/bin/env python3
+"""watchdog.py: the build train's watchdog (WP3). It ALERTS and NEVER ACTS on the train.
+
+Every pass (60 s) it gathers facts read-only (process list, systemd unit state, the live queue/hold/log files, the v3
+state store), runs each rule over them, and records what changed:
+
+  raised   event watchdog.alert (trainlib.emit) and a line in <STATE>/ALERTS.jsonl, when a condition first holds
+  held     repeated in <STATE>/STATUS.md while it holds
+  cleared  event watchdog.clear with how long it stood, and a line in ALERTS.jsonl
+
+Open alerts live in kv `watchdog.open`; "since when" trackers in kv `watchdog.since`. STATUS.md is rewritten every pass
+(temp file, then rename) so the observer and the XO read one page instead of ten logs.
+
+Layout: gather() -> facts dict; rule_*(facts) -> [Alert] (pure, so each has a fixture test); transition() works out
+raised / cleared against the open set; record() writes. Rules read only `facts`.
+
+usage: watchdog.py [--once] [--dry]      --dry prints the alerts and the status page and writes nothing
+"""
+import argparse
+import collections
+import json
+import math
+import os
+import re
+import sqlite3
+import sys
+import time
+import traceback
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+import trainlib as T   # noqa: E402
+
+
+def _env(name, default):
+    return int(os.environ.get("TRAIN_WD_" + name, default))
+
+
+# Thresholds (seconds unless named otherwise). Each can be overridden by TRAIN_WD_<NAME>.
+POLL_S = _env("POLL_S", 60)
+LOOP_DOWN_GRACE_S = _env("LOOP_DOWN_GRACE_S", 45)        # must be seen down on two polls: a unit restart gap is not a page
+INT_RUNNER_ABSENT_S = _env("INT_RUNNER_ABSENT_S", 900)   # the integration runner exits on an empty queue by design
+HEARTBEAT_STALE_S = _env("HEARTBEAT_STALE_S", 300)
+SILENT_SIGNER_S = _env("SILENT_SIGNER_S", 2700)
+SILENT_PRUNE_S = _env("SILENT_PRUNE_S", 1800)
+SILENT_MERGE_S = _env("SILENT_MERGE_S", 1200)
+HOLD_WARN_S = _env("HOLD_WARN_S", 3600)
+QUEUE_STUCK_S = _env("QUEUE_STUCK_S", 7200)
+ROWS_WAIT_N = _env("ROWS_WAIT_N", 5)
+ROWS_WAIT_S = _env("ROWS_WAIT_S", 900)
+LOAD_FREE = _env("LOAD_FREE", 60)
+HOST_EMPTY_S = _env("HOST_EMPTY_S", 1800)
+HOST_STALE_S = _env("HOST_STALE_S", 300)
+CAP_ROWS_N = _env("CAP_ROWS_N", 20)
+CAP_ROWS_S = _env("CAP_ROWS_S", 1200)
+CAP_P90_S = _env("CAP_P90_S", 1800)
+CAP_WINDOW_S = _env("CAP_WINDOW_S", 3600)
+CAP_MIN_SAMPLES = _env("CAP_MIN_SAMPLES", 5)             # a 90th percentile of one or two rows is not a signal
+DRIFT_STALE_S = _env("DRIFT_STALE_S", 1800)
+GH_MIN_REMAINING = _env("GH_MIN_REMAINING", 800)
+GH_EVERY_S = _env("GH_EVERY_S", 300)
+FROZEN_ROW_S = _env("FROZEN_ROW_S", 2700)
+FROZEN_ROW_MAX = _env("FROZEN_ROW_MAX", 10)
+DISK_MIN_GB = _env("DISK_MIN_GB", 300)
+HOLD_LABEL_S = _env("HOLD_LABEL_S", 7200)
+STOP_CODES = (2, 6, 7)
+
+LANE_SIX = os.environ.get("TRAIN_LANE_SIX", "/tmp/lane_six")
+AGENT_SOCK = os.environ.get("TRAIN_BUILD_AGENT_SOCK", "/run/user/1000/nostromo-build.agent")
+Q_MAIN = os.path.join(T.RR, "automerge-queue.txt")
+Q_INT = os.path.join(T.RR, "automerge-queue-int.txt")
+QUEUES = (("main", Q_MAIN, "HOLD-MAIN"), ("integration", Q_INT, "HOLD-INTEGRATION"))
+HOLD_NAMES = ("HOLD-ALL", "HOLD-MAIN", "HOLD-INTEGRATION")
+AMRUN_STOPPED = os.path.join(T.STAGE89, "AMRUN-STOPPED")
+LOOP2_OUT = os.path.join(LANE_SIX, "automerge-loop2.out")
+MERGE_LOG = os.path.join(T.RR, "automerge.log")
+SILENT_LOGS = {   # loop -> (log, threshold): three periods of the loop, rounded up
+    "signer": (os.path.join(T.STAGE89, "autosign-timer.log"), SILENT_SIGNER_S),
+    "union-prune": (os.path.join(T.UNION, "prune-loop.log"), SILENT_PRUNE_S),
+    "merge-main": (MERGE_LOG, SILENT_MERGE_S),
+}
+ALERTS_FILE = os.path.join(T.STATE, "ALERTS.jsonl")
+STATUS_FILE = os.path.join(T.STATE, "STATUS.md")
+
+_B = r"^(?:\S*/)?bash (?:\S+/)?"   # anchored at argv[0]: a shell or editor that merely names the script does not match
+# name, plain name, what it does, command-line pattern, units that may run it, what a person reads when it is down
+LOOPS = (
+    ("merge-main", "main merge loop", "merges signed changes into main",
+     _B + r"automerge-loop2\.sh(?: |$)", ("l6-automerge-loop2", "train-merge-main"), LOOP2_OUT),
+    ("merge-int", "integration merge runner", "merges signed changes into the integration branch",
+     _B + r"amrun\.sh(?: |$)", ("train-merge-int",), os.path.join(T.STAGE89, "amrun.log")),
+    ("signer", "signer timer", "every 10 min signs changes that passed every check into a merge queue",
+     _B + r"autosign-timer\.sh(?: |$)", ("train-signer",), os.path.join(T.STAGE89, "autosign-timer.log")),
+    ("union-prune", "union prune loop", "keeps the merged-result checks in step with the branch tips",
+     _B + r"union-prune-loop\.sh(?: |$)", ("train-union-prune",), os.path.join(T.UNION, "prune-loop.log")),
+    ("autocover", "autocover loop", "launches the test rows a change still needs",
+     _B + r"autocover-loop\.sh(?: |$)", ("l6-autocover", "train-autocover"), "journalctl --user -u l6-autocover"),
+    ("slot-mover", "slot mover", "moves waiting rows to empty build slots",
+     r"^(?:\S*/)?python3?(?:\.\d+)? (?:\S+/)?slot-mover\.py(?: |$)", ("l6-slot-mover", "train-slot-mover"),
+     os.path.join(LANE_SIX, "mover-exit.log") + " and journalctl --user -u l6-slot-mover"),
+    ("guest-intake", "guest intake", "takes in changes from outside authors",
+     r"^(?:\S*/)?bash (?:-c while .*guest-intake\.py|(?:\S+/)?guest-intake-loop\.sh(?: |$))",
+     ("l6-guest-intake", "train-guest-intake"), os.path.join(T.RR, "guest-state", "intake.out")),
+    ("rampg-avoid-sync", "rampg avoid sync", "copies each build host's 'database memory is tight' flag to the slot picker",
+     _B + r"rampg-avoid-sync\.sh(?: |$)", ("train-rampg-avoid-sync",), os.path.join(T.RR, "rampg-avoid-sync.log")),
+    ("build-agent", "build ssh agent", "holds the key every loop uses to reach the build hosts",
+     r"^(?:\S*/)?ssh-agent (?:-D )?-a " + re.escape(AGENT_SOCK) + r"(?: |$)", ("train-build-agent",),
+     f"SSH_AUTH_SOCK={AGENT_SOCK} ssh-add -l (0 = a key is loaded)"),
+)
+HEARTBEATS = (   # v3's own services: judged by the heartbeat they write, so a hung process counts as down
+    ("train-evlog", "event recorder (evlog)", "records rows, changes and hosts into the state store", "evlog.heartbeat", True),
+    ("train-reaper", "reaper", "stops rows whose commit was replaced", "reaper.heartbeat", False),   # optional until deployed
+)
+STOP_MEANING = {
+    2: "exit 2: the merged tree differed from the tree that was checked (TREE-DIFF), or the script hit a STOP",
+    6: "exit 6: the script stopped itself on a condition it will not retry",
+    7: "exit 7: main has a commit the merge loop did not merge (FOREIGN-TIP)",
+}
+SEV_ORDER = {"page": 0, "warn": 1, "info": 2}
+
+Alert = collections.namedtuple("Alert", "id severity message evidence")
+
+
+# ---------------------------------------------------------------- small helpers
+
+def dur(s):
+    s = max(0, int(s))
+    if s < 90:
+        return f"{s} s"
+    if s < 5400:
+        return f"{s // 60} min"
+    if s < 2 * 86400:
+        return f"{s // 3600} h {s % 3600 // 60:02d} min"
+    return f"{s // 86400} d {s % 86400 // 3600} h"
+
+
+def _local(t):
+    try:
+        from zoneinfo import ZoneInfo
+        import datetime
+        return datetime.datetime.fromtimestamp(t, ZoneInfo("Australia/Sydney"))
+    except Exception:   # noqa: BLE001  (no tz database: fall back to the box's own zone)
+        import datetime
+        return datetime.datetime.fromtimestamp(t).astimezone()
+
+
+def clock(t):
+    d = _local(t)
+    return d.strftime("%H:%M ") + (d.tzname() or "")
+
+
+def stamp(t):
+    d = _local(t)
+    return d.strftime("%a %-d %b %Y %H:%M:%S ") + (d.tzname() or "") + time.strftime(" (%H:%M:%S UTC)", time.gmtime(t))
+
+
+def one_line(s, n):
+    return " ".join((s or "").split())[:n]
+
+
+def file_info(path, n):
+    """-> {"mtime", "head"} or None when the file is absent. Never raises."""
+    try:
+        st = os.stat(path)
+        with open(path, "rb") as f:
+            head = f.read(n * 4).decode("utf-8", "replace")
+        return {"mtime": int(st.st_mtime), "head": one_line(head, n)}
+    except OSError:
+        return None
+
+
+def mtime(path):
+    try:
+        return int(os.stat(path).st_mtime)
+    except OSError:
+        return None
+
+
+def tail_lines(path, nbytes=65536):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - nbytes))
+            return f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return []
+
+
+def read_queue(path):
+    """Merge queue lines `<PR> <head40> <target>`; blank and # lines are not entries. -> [{"pr","head","target"}]"""
+    out = []
+    try:
+        with open(path) as f:
+            for line in f:
+                p = line.split()
+                if not p or not p[0].isdigit():
+                    continue
+                out.append({"pr": int(p[0]), "head": p[1] if len(p) > 1 else "", "target": p[2] if len(p) > 2 else ""})
+    except OSError:
+        pass
+    return out
+
+
+def merge_line(line):
+    """`00:28:23Z AUTOMERGED #85794 cbb9dfac -> main 0cc316bb... (tree = sim ...)` as a short plain line."""
+    m = re.search(r"(\S+) AUTOMERGED #(\d+) (\w+) -> (\S+) ([0-9a-f]{8})", line)
+    if not m:
+        return one_line(line, 110)
+    return f"{m.group(1)} change #{m.group(2)} (commit {m.group(3)[:8]}) merged into {m.group(4)} as {m.group(5)}"
+
+
+def percentile(vals, pct):
+    """Nearest-rank percentile; None for an empty list."""
+    if not vals:
+        return None
+    s = sorted(vals)
+    return s[max(0, math.ceil(pct / 100.0 * len(s)) - 1)]
+
+
+def reachable(h, now):
+    return h.get("reachable") == 1 and now - (h.get("updated_at") or 0) <= HOST_STALE_S
+
+
+# ---------------------------------------------------------------- probes (the only code that touches the live box)
+
+def proc_start(pid, btime, hz):
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return btime + int(f.read().rsplit(")", 1)[1].split()[19]) // hz
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _btime():
+    try:
+        with open("/proc/stat") as f:
+            return next(int(line.split()[1]) for line in f if line.startswith("btime"))
+    except (OSError, StopIteration, ValueError):
+        return 0
+
+
+def scan_procs():
+    """Processes whose command line matches a loop pattern. -> [{"pid","cmd","start","cwd"}]. Reads /proc only.
+    /proc rather than `pgrep -f`: one scan for all loops, argv[0]-anchored patterns, and the start time comes with it."""
+    rxs = [re.compile(l[3]) for l in LOOPS]
+    btime, hz, me, out = _btime(), os.sysconf("SC_CLK_TCK"), os.getpid(), []
+    for d in os.listdir("/proc"):
+        if not d.isdigit() or int(d) == me:
+            continue
+        try:
+            with open(f"/proc/{d}/cmdline", "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        cmd = raw.rstrip(b"\0").replace(b"\0", b" ").decode("utf-8", "replace")
+        if not cmd or not any(rx.search(cmd) for rx in rxs):
+            continue
+        try:
+            cwd = os.readlink(f"/proc/{d}/cwd")
+        except OSError:
+            cwd = None
+        out.append({"pid": int(d), "cmd": cmd, "start": proc_start(d, btime, hz), "cwd": cwd})
+    return out
+
+
+def unit_states():
+    """One read-only `systemctl --user show` for every unit a loop may run under. -> {unit: {...}}"""
+    names = [u for l in LOOPS for u in l[4]] + [h[0] for h in HEARTBEATS] + ["train-watchdog", "train-drift.timer"]
+    args = [n if "." in n else n + ".service" for n in names]
+    rc, out, _ = T.run(["systemctl", "--user", "show", "--no-pager", "-p",
+                        "Id,LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,MainPID"] + args, timeout=30)
+    res = {}
+    if rc != 0:
+        return res
+    btime, hz = _btime(), os.sysconf("SC_CLK_TCK")
+    for block in out.split("\n\n"):
+        d = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        if "Id" not in d:
+            continue
+        name = d["Id"][:-len(".service")] if d["Id"].endswith(".service") else d["Id"]
+        pid = int(d.get("MainPID") or 0)
+        res[name] = {"load": d.get("LoadState"), "active": d.get("ActiveState"), "sub": d.get("SubState"),
+                     "result": d.get("Result"), "code": int(d.get("ExecMainCode") or 0),
+                     "status": int(d.get("ExecMainStatus") or 0), "pid": pid,
+                     "start": proc_start(pid, btime, hz) if pid else None}
+    return res
+
+
+def agent_rc():
+    """ssh-add -l against the build agent: 0 = answers with a key, 1 = answers with no key, 2 = no agent. Output unused."""
+    rc, _, _ = T.run(["ssh-add", "-l"], timeout=15, env=dict(os.environ, SSH_AUTH_SOCK=AGENT_SOCK))
+    return rc
+
+
+def gh_quota(prev, now):
+    """GitHub quota from `gh api rate_limit` (a free call), at most every GH_EVERY_S. -> (record, fresh)"""
+    if prev and now - prev.get("t", 0) < GH_EVERY_S:
+        return prev, False
+    rc, out, err = T.run(["gh", "api", "rate_limit"], timeout=30)
+    try:
+        r = json.loads(out)["resources"] if rc == 0 else None
+    except (ValueError, KeyError):
+        r = None
+    if not r:
+        return {"t": now, "ok": False, "err": one_line(err, 120) or f"rc {rc}"}, True
+    return {"t": now, "ok": True, "core": r["core"]["remaining"], "core_limit": r["core"]["limit"],
+            "graphql": r["graphql"]["remaining"], "graphql_limit": r["graphql"]["limit"],
+            "core_reset": r["core"].get("reset"), "graphql_reset": r["graphql"].get("reset")}, True
+
+
+# ---------------------------------------------------------------- facts
+
+def match_loops(procs, units, agent, kv, now):
+    """Pure: fold the process list, unit states, agent answer and heartbeats into one record per loop."""
+    loops = collections.OrderedDict()
+    for name, label, what, rx, unit_names, read in LOOPS:
+        r = re.compile(rx)
+        mine = [p for p in procs if r.search(p["cmd"])]
+        if name == "merge-int":   # another folder's amrun.sh is not this runner
+            mine = [p for p in mine if T.STAGE89 + "/amrun.sh" in p["cmd"] or p.get("cwd") == T.STAGE89]
+        us = {u: units[u] for u in unit_names if u in units}
+        act = [u for u, s in us.items() if s.get("active") == "active"]
+        up = bool(mine) or bool(act)
+        starts = [p["start"] for p in mine if p.get("start")] + [us[u]["start"] for u in act if us[u].get("start")]
+        detail = ""
+        if name == "build-agent":   # the test that matters is whether the agent answers with a key
+            up = agent == 0
+            detail = {0: "", 1: "the agent answers but holds no key", 2: "no agent answers on the socket"}.get(
+                agent, f"ssh-add -l returned {agent}")
+        pid = mine[0]["pid"] if mine else (us[act[0]].get("pid") if act else None)
+        how = (f"unit {act[0]}" if act else "plain process (no unit)") + (f", pid {pid}" if pid else "")
+        loops[name] = {"label": label, "what": what, "kind": "agent" if name == "build-agent" else "process", "up": up,
+                       "pids": [p["pid"] for p in mine], "since": min(starts) if starts else None, "how": how if (mine or act) else "",
+                       "units": us, "detail": detail, "read": read}
+    for name, label, what, key, required in HEARTBEATS:
+        hb = kv.get(key)
+        state = "not-deployed" if hb is None and not required else ""
+        age = None if hb is None else now - int(hb)
+        loops[name] = {"label": label, "what": what, "kind": "heartbeat", "up": age is not None and age <= HEARTBEAT_STALE_S,
+                       "pids": [], "since": None, "how": f"unit {name}" if (units.get(name) or {}).get("active") == "active" else "",
+                       "units": {name: units[name]} if name in units else {}, "detail": "", "state": state, "age": age,
+                       "read": f"journalctl --user -u {name}"}
+    return loops
+
+
+def conditions(f):
+    """Timed conditions -> {key: value}. A key keeps its start time in kv while its value stays the same."""
+    c = {}
+    for name, L in f["loops"].items():
+        if L["kind"] == "heartbeat" or L["up"]:
+            continue
+        if name == "merge-int" and not f["queues"]["integration"]:
+            continue   # an empty integration queue is the runner's normal reason to be absent
+        c["loop-absent:" + name] = True
+    for q, lines in f["queues"].items():
+        if lines:
+            c["queue-head:" + q] = f"{lines[0]['pr']} {lines[0]['head']}"
+    if not f["store_stale"]:
+        busy = collections.Counter(r["host"] for r in f["rows"])
+        for h in f["hosts"]:
+            if reachable(h, f["now"]) and not (h.get("running") or 0) and not (h.get("queued") or 0) and not busy[h["host"]]:
+                c["host-empty:" + h["host"]] = True
+    return c
+
+
+def track(prev, conds, now, keep=()):
+    """Pure: carry each condition's first-seen time. prev/-> {key: {"v": value, "t": first seen}}.
+    Keys starting with a `keep` prefix are carried untouched (their inputs could not be read this pass)."""
+    out = {k: v for k, v in prev.items() if keep and k.startswith(tuple(keep))}
+    for k, v in conds.items():
+        p = prev.get(k)
+        out[k] = p if p and p.get("v") == v else {"v": v, "t": now}
+    return out
+
+
+def read_store(c, now):
+    f = {}
+    f["kv"] = {}
+    for k in ("evlog.heartbeat", "reaper.heartbeat", "drift.last_commit_t", "drift.push_rc"):
+        v = T.kv_get(c, k)
+        try:
+            f["kv"][k] = None if v is None else int(float(v))
+        except ValueError:
+            f["kv"][k] = None
+    f["hosts"] = [dict(r) for r in c.execute(
+        "SELECT host, reachable, load5, running, queued, disk_free_gb, updated_at FROM hosts ORDER BY host")]
+    f["rows"] = [dict(r) for r in c.execute(
+        "SELECT tag, host, kind, pr, state, queued_at, launched_at, started_at, log_mtime FROM rows "
+        "WHERE state IN ('queued','running')")]
+    f["waits"] = [r[0] for r in c.execute(
+        "SELECT started_at - queued_at FROM rows WHERE started_at >= ? AND queued_at IS NOT NULL", (now - CAP_WINDOW_S,))]
+    added = {r[0]: r[1] for r in c.execute(
+        "SELECT subject, MAX(t) FROM events WHERE kind='change.label_added' AND data LIKE '%\"hold\": true%' GROUP BY subject")}
+    f["held_changes"] = []
+    for r in c.execute("SELECT pr, author, base, labels, first_seen FROM changes WHERE state='OPEN' AND labels LIKE '%hold%'"):
+        try:
+            hl = [l for l in json.loads(r["labels"] or "[]") if "hold" in l.lower()]
+        except ValueError:
+            hl = []
+        if hl:   # the exact time is known only when the recorder saw the label go on; else "held since at least first seen"
+            exact = str(r["pr"]) in added
+            f["held_changes"].append({"pr": r["pr"], "author": r["author"], "base": r["base"], "labels": hl,
+                                      "since": added[str(r["pr"])] if exact else r["first_seen"], "exact": exact})
+    return f
+
+
+def gather(c, now=None, inject=None):
+    """Everything the rules and the status page read. `inject` replaces a live probe (tests): procs, units, agent, gh."""
+    inject = inject or {}
+    now = T.now() if now is None else now
+    f = {"now": now, "errors": []}
+    try:
+        f.update(read_store(c, now))
+    except sqlite3.Error as e:
+        f["errors"].append(f"state store unreadable: {e}")
+        f.update({"kv": {}, "hosts": [], "rows": [], "waits": [], "held_changes": []})
+    hb = f["kv"].get("evlog.heartbeat")
+    # host and row facts come from evlog: when it is not writing, rules over them would judge old data as if it were now
+    f["store_stale"] = hb is None or now - hb > HEARTBEAT_STALE_S
+    f["queues"] = {q: read_queue(path) for q, path, _ in QUEUES}
+    f["holds"] = {n: i for n in HOLD_NAMES for i in [file_info(os.path.join(T.RR, n), 120)] if i}
+    try:   # per-change hold files: HOLD-<number>.txt exactly (released ones carry a suffix)
+        f["pr_holds"] = sorted(int(m.group(1)) for m in (re.match(r"^HOLD-(\d+)\.txt$", n) for n in os.listdir(T.RR)) if m)
+    except OSError:
+        f["pr_holds"] = []
+    f["amrun_stopped"] = file_info(AMRUN_STOPPED, 200)
+    last = [l for l in tail_lines(LOOP2_OUT, 4096) if l.strip()][-1:]
+    m = re.search(r"LOOP2-EXIT rc=(\d+)", last[0]) if last else None
+    f["loop2_exit"] = int(m.group(1)) if m else None
+    f["loop2_tail"] = one_line(last[0], 200) if last else ""
+    f["logs"] = {loop: mtime(path) for loop, (path, _) in SILENT_LOGS.items()}
+    f["merges"] = [merge_line(l) for l in tail_lines(MERGE_LOG, 2 << 20) if " AUTOMERGED #" in l][-5:]
+    procs = inject["procs"] if "procs" in inject else scan_procs()
+    units = inject["units"] if "units" in inject else unit_states()
+    agent = inject["agent"] if "agent" in inject else agent_rc()
+    f["loops"] = match_loops(procs, units, agent, f["kv"], now)
+    try:
+        prev_gh = json.loads(T.kv_get(c, "watchdog.gh", "null"))
+        prev_since = json.loads(T.kv_get(c, "watchdog.since", "{}"))
+    except (ValueError, sqlite3.Error):
+        prev_gh, prev_since = None, {}
+    f["gh"], f["gh_fresh"] = (inject["gh"], False) if "gh" in inject else gh_quota(prev_gh, now)
+    f["since"] = track(prev_since, conditions(f), now, keep=("host-empty:",) if f["store_stale"] else ())
+    f["held"] = {k: now - v["t"] for k, v in f["since"].items()}
+    return f
+
+
+# ---------------------------------------------------------------- rules: pure functions over facts
+
+def rule_loop_down(f):
+    out = []
+    for name, L in f["loops"].items():
+        if L["up"] or L.get("state") == "not-deployed":
+            continue
+        if L["kind"] == "heartbeat":
+            age = L.get("age")
+            said = "has never written a heartbeat" if age is None else f"last wrote its heartbeat {dur(age)} ago"
+            effect = " Host and row figures are not being updated." if name == "train-evlog" else ""
+            out.append(Alert(f"LOOP-DOWN {name}", "page",
+                             f"The {L['label']} ({L['what']}) {said}: it is down or hung.{effect} Read: {L['read']}.",
+                             {"heartbeat_age_s": age}))
+            continue
+        held = f["held"].get("loop-absent:" + name, 0)
+        if name == "merge-int":
+            n = len(f["queues"]["integration"])
+            if not n or held <= INT_RUNNER_ABSENT_S:
+                continue
+            msg = (f"The {L['label']} has not been running for {dur(held)} while {n} signed change(s) wait in the integration "
+                   f"queue; nothing can merge there. Read: {L['read']}.")
+        else:
+            if held < LOOP_DOWN_GRACE_S:
+                continue
+            msg = (f"The {L['label']} ({L['what']}) is not running: no process and no active unit for {dur(held)}"
+                   + (f" ({L['detail']})" if L["detail"] else "") + f". Read: {L['read']}.")
+        out.append(Alert(f"LOOP-DOWN {name}", "page", msg,
+                         {"down_s": held, "units": {u: s.get("active") for u, s in L["units"].items()}, "detail": L["detail"]}))
+    return out
+
+
+def rule_loop_stopped_on_purpose(f):
+    out = []
+    for name, L in f["loops"].items():
+        if L["up"] or L["kind"] != "process":
+            continue
+        why = None
+        if name == "merge-main" and f.get("loop2_exit") in (2, 7):
+            rc = f["loop2_exit"]
+            why = (rc, f"{LOOP2_OUT} ends with '{f['loop2_tail']}'", {"file": LOOP2_OUT, "last_line": f["loop2_tail"]})
+        for u, s in L["units"].items():   # code 1 = exited by itself (a signal's number is not an exit status)
+            if (not why and u.startswith("train-") and s.get("active") in ("inactive", "failed") and s.get("code") == 1
+                    and s.get("status") in STOP_CODES):
+                why = (s["status"], f"unit {u} exited with status {s['status']}", {"unit": u, "status": s["status"]})
+        if why:
+            rc, said, ev = why
+            out.append(Alert(f"LOOP-STOPPED-ON-PURPOSE {name}", "page",
+                             f"The {L['label']} stopped itself and will not restart until a person has read why: {said} "
+                             f"({STOP_MEANING.get(rc, f'exit {rc}')}). Read: {L['read']}.", dict(ev, rc=rc)))
+    return out
+
+
+def rule_loop_silent(f):
+    out = []
+    any_queue = any(f["queues"].values())
+    main_held = "HOLD-ALL" in f["holds"] or "HOLD-MAIN" in f["holds"]   # a held loop writes nothing to its log by design
+    wanted = {"signer": True, "union-prune": any_queue, "merge-main": bool(f["queues"]["main"]) and not main_held}
+    for loop, (path, limit) in SILENT_LOGS.items():
+        m, L = f["logs"].get(loop), f["loops"].get(loop)
+        if not L or not L["up"] or not wanted[loop] or m is None or f["now"] - m <= limit:
+            continue
+        out.append(Alert(f"LOOP-SILENT {loop}", "warn",
+                         f"The {L['label']} is running but its log has not grown for {dur(f['now'] - m)} (more than three of its "
+                         f"rounds): it may be stuck. Read: {path}.", {"log": path, "silent_s": f["now"] - m, "limit_s": limit}))
+    return out
+
+
+def rule_runner_stop_file(f):
+    s = f.get("amrun_stopped")
+    if not s:
+        return []
+    return [Alert("RUNNER-STOP-FILE", "page",
+                  f"{AMRUN_STOPPED} exists (for {dur(f['now'] - s['mtime'])}): merges into the integration branch are blocked "
+                  f"until a person reads it and removes it. It says: {s['head']}", {"file": AMRUN_STOPPED, "head": s["head"],
+                                                                                 "age_s": f["now"] - s["mtime"]})]
+
+
+def rule_hold_file(f):
+    out = []
+    for name, s in sorted(f["holds"].items()):
+        age = f["now"] - s["mtime"]
+        scope = {"HOLD-ALL": "both branches", "HOLD-MAIN": "main", "HOLD-INTEGRATION": "the integration branch"}[name]
+        out.append(Alert(f"HOLD-FILE {name}", "warn" if age > HOLD_WARN_S else "info",
+                         f"Hold file {name} has stopped merges into {scope} for {dur(age)}. It says: {s['head']}",
+                         {"file": os.path.join(T.RR, name), "head": s["head"], "age_s": age}))
+    return out
+
+
+def rule_signed_not_merging(f):
+    out = []
+    held_prs = set(f.get("pr_holds") or []) | {h["pr"] for h in f.get("held_changes") or []}
+    for q, _, hold in QUEUES:
+        lines, held = f["queues"][q], f["held"].get("queue-head:" + q, 0)
+        if not lines or held <= QUEUE_STUCK_S or "HOLD-ALL" in f["holds"] or hold in f["holds"] or lines[0]["pr"] in held_prs:
+            continue
+        out.append(Alert(f"SIGNED-NOT-MERGING {q}", "warn",
+                         f"Change #{lines[0]['pr']} has been first in the {q} merge queue for {dur(held)} with no hold in force: "
+                         f"it is signed (passed every check) and not merging. {len(lines)} change(s) are queued behind it or with it.",
+                         {"queue": q, "pr": lines[0]["pr"], "head": lines[0]["head"], "first_for_s": held, "length": len(lines)}))
+    return out
+
+
+def _waiting(f, secs):
+    return [r for r in f["rows"] if r["state"] == "queued"
+            and f["now"] - (r.get("queued_at") or r.get("launched_at") or f["now"]) > secs]
+
+
+def rule_rows_waiting_beside_empty_slots(f):
+    waiting = _waiting(f, ROWS_WAIT_S)
+    free = [h for h in f["hosts"] if reachable(h, f["now"]) and h.get("load5") is not None and h["load5"] < LOAD_FREE]
+    if len(waiting) <= ROWS_WAIT_N or not free:
+        return []
+    loads = {h["host"]: h.get("load5") for h in f["hosts"]}
+    return [Alert("ROWS-WAITING-BESIDE-EMPTY-SLOTS", "warn",
+                  f"{len(waiting)} rows (test runs) have waited over {dur(ROWS_WAIT_S)} while {', '.join(h['host'] for h in free)} "
+                  f"has spare capacity (5-minute load under {LOAD_FREE}): rows are queued behind busy slots beside empty ones.",
+                  {"waiting": len(waiting), "queued_total": sum(1 for r in f["rows"] if r["state"] == "queued"),
+                   "running_total": sum(1 for r in f["rows"] if r["state"] == "running"), "load5": loads,
+                   "oldest": sorted(r["tag"] for r in waiting)[:5]})]
+
+
+def rule_host_empty(f):
+    out = []
+    for h in f["hosts"]:
+        held = f["held"].get("host-empty:" + h["host"], 0)
+        if held >= HOST_EMPTY_S:
+            out.append(Alert(f"HOST-EMPTY {h['host']}", "info",
+                             f"Build host {h['host']} has had no rows running or waiting for {dur(held)}: a candidate to stop "
+                             f"(stopping is the XO's action; the watchdog never does it).", {"empty_s": held, "load5": h.get("load5")}))
+    return out
+
+
+def rule_host_unreachable(f):
+    out = []
+    for h in f["hosts"]:
+        age = f["now"] - (h.get("updated_at") or 0)
+        if h.get("reachable") == 1 and age <= HOST_STALE_S:
+            continue
+        said = "could not be reached on the last read" if h.get("reachable") != 1 else f"has had no fresh reading for {dur(age)}"
+        out.append(Alert(f"HOST-UNREACHABLE {h['host']}", "page",
+                         f"Build host {h['host']} {said}: its rows cannot be seen, and may not be running.",
+                         {"reachable": h.get("reachable"), "reading_age_s": age}))
+    return out
+
+
+def rule_capacity(f):
+    up = [h for h in f["hosts"] if reachable(h, f["now"])]
+    if len(up) != 1:
+        return []
+    longq = _waiting(f, CAP_ROWS_S)
+    p90 = percentile(f["waits"], 90) if len(f["waits"]) >= CAP_MIN_SAMPLES else None
+    why = []
+    if len(longq) > CAP_ROWS_N:
+        why.append(f"{len(longq)} rows have waited over {dur(CAP_ROWS_S)}")
+    if p90 is not None and p90 > CAP_P90_S:
+        why.append(f"one row in ten started in the last hour waited over {dur(p90)}")
+    if not why:
+        return []
+    return [Alert("CAPACITY", "page",
+                  f"One build host ({up[0]['host']}) is not enough right now: {' and '.join(why)}. "
+                  f"Start the second build host (the XO's action).",
+                  {"host": up[0]["host"], "load5": up[0].get("load5"), "queued_long": len(longq), "wait_p90_s": p90,
+                   "samples": len(f["waits"])})]
+
+
+def rule_drift(f):
+    t = f["kv"].get("drift.last_commit_t")
+    if t is not None and f["now"] - t <= DRIFT_STALE_S:
+        return []
+    said = "has never run" if t is None else f"last ran {dur(f['now'] - t)} ago"
+    return [Alert("DRIFT", "warn",
+                  f"The drift recorder is not running: it {said}. Edits to the live train scripts are not reaching git "
+                  f"(it should run every 10 min: unit train-drift.timer).", {"last_run_t": t})]
+
+
+def rule_github_quota(f):
+    g = f.get("gh")
+    if not g or not g.get("ok"):
+        return []
+    low = [f"{k} {g[k]} of {g.get(k + '_limit')}" for k in ("core", "graphql") if g.get(k) is not None and g[k] < GH_MIN_REMAINING]
+    if not low:
+        return []
+    return [Alert("GITHUB-QUOTA", "warn",
+                  f"GitHub's hourly request allowance is nearly used up ({'; '.join(low)} left; alert under {GH_MIN_REMAINING}): "
+                  f"the signer and merge loops fail closed without it.",
+                  {k: g.get(k) for k in ("core", "graphql", "core_reset", "graphql_reset")})]
+
+
+def rule_frozen_row(f):
+    frozen = sorted((r for r in f["rows"] if r["state"] == "running" and r.get("log_mtime")
+                     and f["now"] - r["log_mtime"] > FROZEN_ROW_S), key=lambda r: r["log_mtime"])
+    return [Alert(f"FROZEN-ROW {r['tag']}", "warn",
+                  f"Row {r['tag']} on {r.get('host') or 'an unknown host'} is marked running but has written no output for "
+                  f"{dur(f['now'] - r['log_mtime'])}: it may be hung and is holding a build slot.",
+                  {"host": r.get("host"), "pr": r.get("pr"), "silent_s": f["now"] - r["log_mtime"], "frozen_total": len(frozen)})
+            for r in frozen[:FROZEN_ROW_MAX]]
+
+
+def rule_disk(f):
+    return [Alert(f"DISK {h['host']}", "warn",
+                  f"Build host {h['host']} has {h['disk_free_gb']:.0f} GB of disk free (alert under {DISK_MIN_GB} GB): builds "
+                  f"fail when it fills.", {"disk_free_gb": h["disk_free_gb"]})
+            for h in f["hosts"] if h.get("disk_free_gb") is not None and h["disk_free_gb"] < DISK_MIN_GB]
+
+
+# (rule, alert-id prefix, reads the state store's host/row tables)
+RULES = (
+    (rule_loop_down, "LOOP-DOWN ", False),
+    (rule_loop_stopped_on_purpose, "LOOP-STOPPED-ON-PURPOSE ", False),
+    (rule_loop_silent, "LOOP-SILENT ", False),
+    (rule_runner_stop_file, "RUNNER-STOP-FILE", False),
+    (rule_hold_file, "HOLD-FILE ", False),
+    (rule_signed_not_merging, "SIGNED-NOT-MERGING ", False),
+    (rule_rows_waiting_beside_empty_slots, "ROWS-WAITING-BESIDE-EMPTY-SLOTS", True),
+    (rule_host_empty, "HOST-EMPTY ", True),
+    (rule_host_unreachable, "HOST-UNREACHABLE ", True),
+    (rule_capacity, "CAPACITY", True),
+    (rule_drift, "DRIFT", False),
+    (rule_github_quota, "GITHUB-QUOTA", False),
+    (rule_frozen_row, "FROZEN-ROW ", True),
+    (rule_disk, "DISK ", True),
+)
+
+
+def evaluate(f):
+    """Run every rule. -> (alerts, blind prefixes). While evlog is not writing, the rules over its tables are skipped and
+    their open alerts are held, not cleared: LOOP-DOWN train-evlog is the one page for that cause."""
+    alerts, blind = [], []
+    for rule, prefix, needs_store in RULES:
+        if needs_store and f["store_stale"]:
+            blind.append(prefix)
+            continue
+        try:
+            alerts.extend(rule(f))
+        except Exception as e:   # noqa: BLE001  a broken rule must show, and must not take the others down
+            blind.append(prefix)
+            alerts.append(Alert(f"WATCHDOG-RULE-ERROR {rule.__name__}", "warn",
+                                f"The watchdog's own rule {rule.__name__} failed ({type(e).__name__}: {e}); that check is not running.",
+                                {"where": traceback.format_exc().strip().splitlines()[-2][:160]}))
+    stopped = {a.id.split(" ", 1)[1] for a in alerts if a.id.startswith("LOOP-STOPPED-ON-PURPOSE ")}
+    # a deliberate stop is the more exact report of the same down loop: one page, not two
+    alerts = [a for a in alerts if not (a.id.startswith("LOOP-DOWN ") and a.id.split(" ", 1)[1] in stopped)]
+    return alerts, tuple(blind)
+
+
+# ---------------------------------------------------------------- alert state
+
+def transition(open_prev, alerts, now, blind=()):
+    """Pure. -> (open_now, raised [(Alert, previous severity or None)], cleared [(id, record, stood seconds)])"""
+    cur = collections.OrderedDict((a.id, a) for a in alerts)
+    open_now, raised, cleared = {}, [], []
+    for aid, a in cur.items():
+        p = open_prev.get(aid)
+        open_now[aid] = {"since": p["since"] if p else now, "severity": a.severity, "message": a.message}
+        if p is None:
+            raised.append((a, None))
+        elif p.get("severity") != a.severity:   # e.g. a hold file passing 60 min: say so once, under the same id
+            raised.append((a, p.get("severity")))
+    for aid, p in open_prev.items():
+        if aid in cur:
+            continue
+        if blind and aid.startswith(blind):
+            open_now[aid] = p   # could not look this pass: not the same as cleared
+            continue
+        cleared.append((aid, p, now - p["since"]))
+    return open_now, raised, cleared
+
+
+def _append_alert_line(rec):
+    with open(ALERTS_FILE, "a") as fh:
+        fh.write(json.dumps(rec, sort_keys=True) + "\n")
+
+
+def record(c, f, open_now, raised, cleared):
+    """Write this pass: events, ALERTS.jsonl, kv. One short transaction; raises sqlite3.Error when the store is busy
+    (nothing is written then, and the next pass works the same transitions out again)."""
+    now = f["now"]
+    T.kv_set(c, "watchdog.heartbeat", now)   # first write takes the lock: fail here, before any line is appended
+    for a, was in raised:
+        extra = {"escalated_from": was} if was else {}
+        T.emit(c, "watchdog.alert", a.id, t=now, severity=a.severity, message=a.message, evidence=a.evidence, **extra)
+        _append_alert_line(dict({"ts": T.iso(now), "t": now, "event": "alert", "id": a.id, "severity": a.severity,
+                                 "message": a.message, "evidence": a.evidence}, **extra))
+    for aid, p, stood in cleared:
+        T.emit(c, "watchdog.clear", aid, t=now, severity=p.get("severity"), stood_s=stood, since=p.get("since"))
+        _append_alert_line({"ts": T.iso(now), "t": now, "event": "clear", "id": aid, "severity": p.get("severity"),
+                            "stood_s": stood, "message": f"cleared after {dur(stood)}"})
+    T.kv_set(c, "watchdog.open", json.dumps(open_now, sort_keys=True))
+    T.kv_set(c, "watchdog.since", json.dumps(f["since"], sort_keys=True))
+    if f.get("gh_fresh"):
+        T.kv_set(c, "watchdog.gh", json.dumps(f["gh"], sort_keys=True))
+    c.commit()
+
+
+def recent_alert_lines(n=10):
+    out = []
+    for line in tail_lines(ALERTS_FILE, 65536)[-n:]:
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        what = one_line(r.get("message"), 110) if r.get("event") == "clear" else f"{r.get('severity')}: {one_line(r.get('message'), 110)}"
+        out.append(f"- {clock(r.get('t', 0))} {str(r.get('event')).upper()} {r.get('id')} ({what})")
+    return out[::-1]
+
+
+# ---------------------------------------------------------------- the status page
+
+def render_status(f, open_now, recent, note=None):
+    """Plain-English page, newest facts first, about 80 lines at most."""
+    now, L = f["now"], []
+    L.append("# Build train: status")
+    L.append(f"Written {stamp(now)} by the watchdog. It reports only; it never acts on the train. It rewrites this page "
+             f"every minute: if the time above is over 3 minutes old, the watchdog itself is down.")
+    if note:
+        L.append(f"**{note}**")
+    if f["store_stale"]:
+        hb = f["kv"].get("evlog.heartbeat")
+        L.append(f"**The event recorder (evlog) {'has never written' if hb is None else 'last wrote ' + dur(now - hb) + ' ago'}: "
+                 f"host and row figures below are that old, and the checks that use them are paused.**")
+    for e in f["errors"]:
+        L.append(f"**Could not read: {e}**")
+    by = collections.Counter(a["severity"] for a in open_now.values())
+    L += ["", f"## Open alerts: {by['page']} page (needs a person now), {by['warn']} warn, {by['info']} info"]
+    ordered = sorted(open_now.items(), key=lambda kv: (SEV_ORDER.get(kv[1]["severity"], 9), kv[1]["since"]))
+    for aid, a in ordered[:14]:
+        L.append(f"- {a['severity'].upper()} {aid} (since {clock(a['since'])}, {dur(now - a['since'])}): {one_line(a['message'], 330)}")
+    if len(ordered) > 14:
+        L.append(f"- and {len(ordered) - 14} more (all open alerts: kv key watchdog.open in state.db)")
+    if not ordered:
+        L.append("- none")
+
+    L += ["", "## Loops (the train's background programs)"]
+    for name, lp in f["loops"].items():
+        if lp["kind"] == "heartbeat":
+            if lp.get("state") == "not-deployed":
+                state = "not deployed yet"
+            else:
+                state = ("UP" if lp["up"] else "DOWN") + (f", heartbeat {dur(lp['age'])} ago" if lp.get("age") is not None else ", no heartbeat yet")
+        elif lp["up"]:
+            state = f"UP, {lp['how'] or 'answers'}" + (f", since {clock(lp['since'])} ({dur(now - lp['since'])})" if lp["since"] else "")
+        elif name == "merge-int" and not f["queues"]["integration"]:
+            state = "idle: the integration queue is empty, and the runner exits on an empty queue (the signer starts it again)"
+        else:
+            held = f["held"].get("loop-absent:" + name)
+            state = "DOWN" + (f" for at least {dur(held)}" if held is not None else "") + (f" ({lp['detail']})" if lp["detail"] else "")
+        L.append(f"- {lp['label']} ({lp['what']}): {state}")
+    t = f["kv"].get("drift.last_commit_t")
+    push = f["kv"].get("drift.push_rc")
+    L.append("- drift recorder (copies live script edits into git every 10 min): "
+             + ("has never run" if t is None else f"last ran {dur(now - t)} ago")
+             + (f"; its last push to GitHub FAILED (rc {push})" if push else ""))
+
+    L += ["", "## Build hosts" + (" (old figures: see the note at the top)" if f["store_stale"] else "")]
+    for h in f["hosts"]:
+        L.append(f"- {h['host']}: {'reachable' if h.get('reachable') == 1 else 'NOT REACHABLE'}; 5-minute load "
+                 f"{h['load5'] if h.get('load5') is not None else '?'}; {h.get('running') or 0} rows running, {h.get('queued') or 0} waiting; "
+                 f"{'%.0f' % h['disk_free_gb'] if h.get('disk_free_gb') is not None else '?'} GB disk free; read {dur(now - (h.get('updated_at') or 0))} ago")
+    if not f["hosts"]:
+        L.append("- no host has been recorded yet")
+    q = collections.Counter(r["kind"] for r in f["rows"] if r["state"] == "queued")
+    r_ = collections.Counter(r["kind"] for r in f["rows"] if r["state"] == "running")
+    oldest = max([now - (r.get("queued_at") or now) for r in f["rows"] if r["state"] == "queued"], default=0)
+    L.append(f"- rows (one row = one test run in a build slot) waiting: {sum(q.values())}"
+             + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(q.items())) + f"; longest wait {dur(oldest)})" if q else "")
+             + f"; running: {sum(r_.values())}" + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(r_.items())) + ")" if r_ else ""))
+
+    L += ["", "## Merge queues (signed changes, which passed every check, waiting to merge)"]
+    for name, _, _ in QUEUES:
+        lines = f["queues"][name]
+        if lines:
+            held = f["held"].get("queue-head:" + name, 0)
+            L.append(f"- {name}: {len(lines)} waiting; first in line #{lines[0]['pr']} (commit {lines[0]['head'][:8]}), "
+                     f"first for at least {dur(held)}; then {', '.join('#%d' % x['pr'] for x in lines[1:6]) or 'nothing'}")
+        else:
+            L.append(f"- {name}: empty")
+
+    L += ["", "## Holds"]
+    if f["holds"]:
+        for n, s in sorted(f["holds"].items()):
+            L.append(f"- hold file {n} (stops a whole queue) for {dur(now - s['mtime'])}: {s['head']}")
+    else:
+        L.append("- hold files (HOLD-ALL, HOLD-MAIN, HOLD-INTEGRATION: each stops a whole queue): none")
+    if f.get("amrun_stopped"):
+        L.append(f"- AMRUN-STOPPED (blocks integration merges until a person removes it): {f['amrun_stopped']['head']}")
+    if f.get("pr_holds"):
+        L.append(f"- per-change hold files: {len(f['pr_holds'])} ({', '.join('#%d' % p for p in f['pr_holds'][:12])})")
+    hc = f.get("held_changes") or []
+    queued = {x["pr"] for lines in f["queues"].values() for x in lines}
+    old = sorted((h for h in hc if now - (h["since"] or now) > HOLD_LABEL_S), key=lambda h: (h["pr"] not in queued, h["since"]))
+    L.append(f"- hold labels (a label on a change that keeps it from merging): {len(hc)} open changes carry one; "
+             f"{len(old)} for over {dur(HOLD_LABEL_S)}" + (f"; {len(hc) - len(old)} newer or first seen less than {dur(HOLD_LABEL_S)} ago" if len(hc) > len(old) else ""))
+    for i in range(0, min(len(old), 12), 6):
+        L.append("  - " + "; ".join(f"#{h['pr']} {'' if h['exact'] else 'at least '}{dur(now - h['since'])} ({h['author'] or '?'}"
+                                    + (", IN A MERGE QUEUE" if h["pr"] in queued else "") + ")" for h in old[i:i + 6]))
+    if len(old) > 12:
+        L.append(f"  - and {len(old) - 12} more (oldest first; 'at least' = already held when recording began)")
+
+    L += ["", "## Last 5 merges into main (times in UTC; the merge log carries no date)"]
+    L += [f"- {m}" for m in f["merges"][::-1]] or ["- none found in the merge log"]
+
+    g = f.get("gh")
+    L += ["", "## GitHub quota (requests left this hour; the loops need it)"]
+    if g and g.get("ok"):
+        L.append(f"- core {g['core']} of {g['core_limit']}; graphql {g['graphql']} of {g['graphql_limit']} "
+                 f"(read {dur(now - g['t'])} ago; alert under {GH_MIN_REMAINING})")
+    else:
+        L.append(f"- could not be read ({(g or {}).get('err', 'no reading yet')})")
+
+    L += ["", "## Last 10 alert and clear lines (newest first)"]
+    L += recent or ["- none yet"]
+    return "\n".join(L) + "\n"
+
+
+def write_status(text):
+    os.makedirs(T.STATE, exist_ok=True)
+    tmp = STATUS_FILE + ".tmp"
+    with open(tmp, "w") as fh:
+        fh.write(text)
+    os.replace(tmp, STATUS_FILE)   # readers never see half a page
+
+
+# ---------------------------------------------------------------- one pass, and the loop
+
+def run_pass(c, dry=False, inject=None, now=None):
+    """-> (facts, open_now, raised, cleared)"""
+    f = gather(c, now, inject)
+    alerts, blind = evaluate(f)
+    try:
+        open_prev = json.loads(T.kv_get(c, "watchdog.open", "{}"))
+    except (ValueError, sqlite3.Error):
+        open_prev = {}
+    open_now, raised, cleared = transition(open_prev, alerts, f["now"], blind)
+    if dry:
+        for a, was in raised:
+            print(f"DRY ALERT {a.severity} {a.id}: {a.message}")
+        for aid, _, stood in cleared:
+            print(f"DRY CLEAR {aid} after {dur(stood)}")
+        print(render_status(f, open_now, recent_alert_lines()))
+        return f, open_now, raised, cleared
+    note = None
+    try:
+        record(c, f, open_now, raised, cleared)
+    except sqlite3.Error as e:
+        c.rollback()
+        note = f"The state store was busy ({e}); this pass's alert changes are not recorded yet and will be on the next pass."
+        print(f"WATCHDOG-STORE-BUSY {e}", flush=True)
+    write_status(render_status(f, open_now, recent_alert_lines(), note))
+    for a, was in raised:
+        print(f"ALERT {a.severity} {a.id}: {a.message}", flush=True)
+    for aid, _, stood in cleared:
+        print(f"CLEAR {aid} after {dur(stood)}", flush=True)
+    return f, open_now, raised, cleared
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Build train watchdog: alerts only, never acts.")
+    ap.add_argument("--once", action="store_true", help="one pass, then exit")
+    ap.add_argument("--dry", action="store_true", help="print the alerts and the status page; write nothing")
+    a = ap.parse_args()
+    print(f"watchdog: state={T.STATE} poll={POLL_S}s dry={a.dry}", flush=True)
+    c = None
+    while True:
+        t0 = time.time()
+        try:
+            if c is None:
+                c = T.db(readonly=a.dry)
+            run_pass(c, dry=a.dry)
+        except Exception as e:   # noqa: BLE001  the watchdog outlives any one bad pass
+            print(f"WATCHDOG-PASS-ERROR {type(e).__name__}: {e}\n{traceback.format_exc()}", file=sys.stderr, flush=True)
+            try:
+                c and c.close()
+            except sqlite3.Error:
+                pass
+            c = None
+            if a.once:
+                return 1
+        if a.once:
+            return 0
+        time.sleep(max(5, POLL_S - (time.time() - t0)))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

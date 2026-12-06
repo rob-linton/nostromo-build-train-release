@@ -1,0 +1,18 @@
+# Build train v3 (docs/PLAN.md WP4): one of v3's own units. Edit in this repo, then train/bin/install-v3.sh.
+# No "env -i" here on purpose: the service needs the user's gh login and git credentials (HOME) to work.
+[Unit]
+Description=Build train v3: watchdog (watchdog.py); alerts to ~/train-v3/STATUS.md and ALERTS.jsonl, never acts
+
+[Service]
+Type=simple
+WorkingDirectory=%h/src/build-train
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# the watchdog only tests the build agent (ssh-add -l); it makes no ssh connection
+ExecStart=/usr/bin/python3 %h/src/build-train/train/bin/watchdog.py
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target
