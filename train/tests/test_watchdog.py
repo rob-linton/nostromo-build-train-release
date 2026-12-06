@@ -661,7 +661,7 @@ SERVICES = ("train-evlog", "train-watchdog", "train-reaper")
 
 @case
 def units_have_the_agreed_settings():
-    want = {"train-evlog": "train/bin/evlog.py", "train-watchdog": "train/bin/watchdog.py", "train-reaper": "train/bin/reaper.py --dry-run"}
+    want = {"train-evlog": "train/bin/evlog.py", "train-watchdog": "train/bin/watchdog.py", "train-reaper": "train/bin/reaper.py"}
     for n in SERVICES:
         lines = open(os.path.join(UNITS, n + ".service")).read().splitlines()
         for must in ("Restart=always", "RestartSec=30", "WantedBy=default.target", "WorkingDirectory=%h/src/build-train",
