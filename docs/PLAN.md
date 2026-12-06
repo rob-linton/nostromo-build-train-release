@@ -266,3 +266,11 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
    AEDT a class-1 lab build landed on worker_b at load5 68 with worker_a at 54, so both lab builds shared a host.
    Unions already choose the least-loaded host (`upick`). Patch after the charge-by-kind figures are read: a heavy pick
    (`SLOTPICK_HEAVY=1` or kind tests-lane) takes the host with the lower load5 when they differ by more than about 10.
+10. **Rows on one host share one test database cluster.** Every row on a host uses that host's in-memory PostgreSQL
+    cluster (slot databases beside the lanes' test databases). A cluster-wide value (the change feed's cut-off,
+    `pg_snapshot_xmin`) lets one row's long write transaction fail another row's tests: on 6 Dec 02:46Z five
+    safe-window tests of change-revision-dabdbe6c6 each waited their full 30 s while five full test-suite rows shared worker_a (which
+    row held the transaction is unproven: the RAM cluster has no statement logging). The product fix removes that
+    test's sensitivity; the train-side options are statement logging on the RAM cluster (so the holder can be named)
+    and a cluster per slot for full test-suite rows. Until then such a red beside other full-suite rows is this
+    known cause and is not read away (observer, 6 Dec).
