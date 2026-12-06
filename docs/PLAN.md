@@ -526,7 +526,7 @@ steps, so that it describes what is running and not what was planned.
 
 ## 14. The night of 6 to 7 December: what was done, in order (UTC; each line is a CHANGES line, a commit or a ruling)
 
-Kept as it happens; last written 14:43Z. "Live" means it changes or reads the running train; everything else is in the
+Kept as it happens; last written 15:04Z. "Live" means it changes or reads the running train; everything else is in the
 repo only.
 
 | When | What | State |
@@ -552,3 +552,5 @@ repo only.
 | 14:27 | XO and observer: no picker change during the release 37 cut; lane 6 installs the fix after the cut; then the summary with the fix's evidence, then the switch-on minute. Tonight ends with the engine in shadow and the rule observing | ruling |
 | 14:40 | The fix (`train/sched/handover.diff`), the census of the picker's callers (`docs/CALLERS.md`, `train/bin/callers.py`), `tests/callers-test.sh` (17 forms: 17 accepted on the fixed lines, 12 set aside on today's), 6 new hand-over cases (49), `diff-test.py --via-handover` (the engine reached through the real hand-over lines) | repo |
 | 14:43 | The engine's own read of both real hosts through the fleet's helper, and one whole decision on live state, run read-only for the first time: both hosts read in 4 to 6 s, answer WAIT behind the head, nothing written | verified, read-only |
+| 14:51 | The placement rule's first hour in observe mode (13:50 to 14:51, about half of all calls sampled): the picker started 68 sampled launches (1.11 a minute); judged one call at a time against what really happened, the rule would have started 240 at target 80 (3.93 a minute) and 250 at 85, never admitting a host past a projected load of 79.9 (84.7 at 85). An upper bound: had those rows started, later loads would have been higher | measured, observe |
+| 14:52 to 15:02 | **Lane 6 checked the caller census and found it incomplete, and the first fix too loose** (it accepted any of the picker's 46 slots for a call with no letters: a caller that restricts slots through `SLOTPICK_HEAVY_SLOTS`, a slot retired in `rr/SLOT-EXCLUSIVE`, a host flagged by the database guard: 6 of 6 out-of-set answers got through). Replaced: the engine's slot is accepted only if it is in the picker's own candidate list for that very call (`SLOTPICK_V3_LIST=1`); `tests/callers-test.sh` 35 rows (29 forms accepted, 6 refusals refused), hand-over test 54, census second version | repo |
