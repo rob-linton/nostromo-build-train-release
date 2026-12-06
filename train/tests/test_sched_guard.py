@@ -120,6 +120,11 @@ ok("watchdog: tripped 10 min ago -> SCHED-V3-TRIPPED (warn) with the reason and 
 ok("watchdog: tripped two days ago -> quiet", ids(dict(base, sched=dict(tr, tripped=(now - 2 * 86400, "x")))) == [])
 ok("watchdog: switched on again after a trip -> the old trip is quiet", ids(dict(base, sched=dict(v3, last_pick=now - 60, tripped=(now - 600, "x")))) == [])
 ok("watchdog: shadow differences -> info", ids(dict(base, sched=dict(v3, mode="shadow", shadow_n=40, shadow_diff=3))) == ["SCHED-V3-SHADOW-DIFF"])
+trip = dict(v3, mode="bash", tripped=(now - 600, "SCHED-V3-ON.tripped-20261207T010000Z"))
+m1 = [a for a in W.rule_sched(dict(base, sched=dict(trip, fallback_last="20261207T010000Z exit=0 reason=its answer 'b' is not one this picker gives to this call hint=x")))]
+ok("watchdog: a trip for an out-of-list slot names the control-file cause and how to re-arm", len(m1) == 1 and m1[0].id == "SCHED-V3-TRIPPED" and "SLOT-EXCLUSIVE" in m1[0].message and "putting the flag back may be all it needs" in m1[0].message and "mv " in m1[0].message)
+m2 = [a for a in W.rule_sched(dict(base, sched=dict(trip, fallback_last="20261207T010000Z exit=111 reason=SCHED-V3 overload: worker_a load5 97")))]
+ok("watchdog: a trip for another reason does not carry that note", len(m2) == 1 and "SLOT-EXCLUSIVE" not in m2[0].message)
 ok("watchdog: no sched facts at all -> nothing", ids(dict(base, sched=None)) == [])
 # HUNG-ROW known-slow list
 import re as _re, tempfile as _tf
