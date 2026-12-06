@@ -1,0 +1,156 @@
+"""trainlib: shared paths, the state store and the event log for build train v3.
+
+One writer process per table family is the rule (evlog owns rows/changes/queues/unions; the reaper and the watchdog
+write only events and kv). SQLite runs in WAL mode so readers never block.
+
+Event log: one JSON object per line in <STATE>/events/YYYY-MM-DD.jsonl (UTC date), also mirrored in the events table.
+Every event has: ts (ISO UTC), t (epoch seconds), kind, subject, and its own fields.
+"""
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import time
+
+STATE = os.environ.get("TRAIN_V3_STATE", os.path.expanduser("~/train-v3"))
+RR = os.environ.get("TRAIN_RR", "/var/tmp/example-lane/rr")
+STAGE89 = os.environ.get("TRAIN_STAGE89", "/var/tmp/lane-nine")
+UNION = os.path.join(STAGE89, "union")
+REPO_SLUG = os.environ.get("TRAIN_REPO_SLUG", "ExampleOrg/sample_project")
+PRODUCT_CLONE = os.environ.get("TRAIN_PRODUCT_CLONE", os.path.expanduser("~/src/sample_project"))
+HOSTS = {"worker_a": "1", "worker_b": "2"}   # host name -> the digit that prefixes its two-character slot names
+BRANCHES = ("main", "integration/ExampleOrg-agents")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS rows (
+  tag TEXT PRIMARY KEY, host TEXT, slot TEXT, sha8 TEXT, sha TEXT, stem TEXT, kind TEXT, pr INTEGER,
+  launched_at INTEGER, queued_at INTEGER, started_at INTEGER, ended_at INTEGER,
+  state TEXT,            -- queued | running | ended | notrun
+  rc INTEGER, notrun TEXT, steps TEXT, secs INTEGER, load_start REAL, load_end REAL,
+  script TEXT, log_mtime INTEGER, updated_at INTEGER);
+CREATE INDEX IF NOT EXISTS rows_state ON rows(state);
+CREATE INDEX IF NOT EXISTS rows_pr ON rows(pr);
+CREATE TABLE IF NOT EXISTS changes (
+  pr INTEGER PRIMARY KEY, head TEXT, base TEXT, draft INTEGER, state TEXT,   -- OPEN | MERGED | CLOSED
+  labels TEXT, author TEXT, head_since INTEGER, first_seen INTEGER, closed_seen INTEGER, merge_commit TEXT,
+  updated_at INTEGER);
+CREATE TABLE IF NOT EXISTS head_moves (pr INTEGER, old_head TEXT, new_head TEXT, seen_at INTEGER);
+CREATE INDEX IF NOT EXISTS head_moves_pr ON head_moves(pr);
+CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER, kind TEXT, subject TEXT, data TEXT);
+CREATE INDEX IF NOT EXISTS events_kind_t ON events(kind, t);
+CREATE INDEX IF NOT EXISTS events_subject ON events(subject);
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT, updated_at INTEGER);
+CREATE TABLE IF NOT EXISTS queue (queue TEXT, pr INTEGER, head TEXT, pos INTEGER, entered_at INTEGER,
+  PRIMARY KEY (queue, pr, head));
+CREATE TABLE IF NOT EXISTS unions (tree TEXT PRIMARY KEY, status TEXT, line TEXT, updated_at INTEGER);
+CREATE TABLE IF NOT EXISTS loops (name TEXT PRIMARY KEY, unit TEXT, active TEXT, sub TEXT, result TEXT, pid INTEGER,
+  since INTEGER, log_age INTEGER, detail TEXT, updated_at INTEGER);
+CREATE TABLE IF NOT EXISTS hosts (host TEXT PRIMARY KEY, reachable INTEGER, load1 REAL, load5 REAL, load15 REAL,
+  running INTEGER, queued INTEGER, disk_free_gb REAL, updated_at INTEGER);
+"""
+
+
+def now():
+    return int(time.time())
+
+
+def iso(t=None):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now() if t is None else t))
+
+
+def db(path=None, readonly=False):
+    os.makedirs(STATE, exist_ok=True)
+    path = path or os.path.join(STATE, "state.db")
+    if readonly:
+        c = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+    else:
+        c = sqlite3.connect(path, timeout=30)
+        c.execute("PRAGMA journal_mode=WAL")
+        c.executescript(SCHEMA)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def emit(c, kind, subject, t=None, **data):
+    """Append one event to the JSONL log and the events table. c may be None (log file only)."""
+    t = now() if t is None else int(t)
+    rec = {"ts": iso(t), "t": t, "kind": kind, "subject": str(subject)}
+    rec.update(data)
+    d = os.path.join(STATE, "events")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, time.strftime("%Y-%m-%d", time.gmtime(t)) + ".jsonl"), "a") as f:
+        f.write(json.dumps(rec, sort_keys=True) + "\n")
+    if c is not None:
+        c.execute("INSERT INTO events (t, kind, subject, data) VALUES (?,?,?,?)",
+                  (t, kind, str(subject), json.dumps(data, sort_keys=True)))
+    return rec
+
+
+def kv_get(c, key, default=None):
+    r = c.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+    return default if r is None else r[0]
+
+
+def kv_set(c, key, value):
+    c.execute("INSERT INTO kv (key, value, updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
+              "updated_at=excluded.updated_at", (key, str(value), now()))
+
+
+TAG_RE = re.compile(r"^(?P<stem>.+)-(?P<sha8>[0-9a-f]{8})-(?P<slot>[0-9a-z]{1,2})$")
+PR_IN_STEM = re.compile(r"(?<!\d)(\d{4,5})(?!\d)")
+KINDS = (   # first match wins
+    (re.compile(r"^l9union"), "union"),
+    (re.compile(r"^cover"), "cover"),
+    (re.compile(r"^gated"), "gated"),
+    (re.compile(r"^gate"), "gate"),
+    (re.compile(r"^tl\d"), "tests-lane"),
+    (re.compile(r"^(rc\d|cut\d|pre-|c\d+dry|intpp|.*pp[a-z]*$)"), "release"),
+    (re.compile(r"^sim"), "sim"),
+    (re.compile(r"^vss"), "vector"),
+    (re.compile(r"^l\d"), "lane"),
+)
+
+
+def parse_tag(tag):
+    """-> dict(stem, sha8, slot, host, kind, pr_guess) or None. host from the slot name: a two-character slot starting
+    with a host digit is on that host; a one-character slot predates the second host and is on worker_a."""
+    m = TAG_RE.match(tag)
+    if not m:
+        return None
+    stem, sha8, slot = m.group("stem"), m.group("sha8"), m.group("slot")
+    host = None
+    if len(slot) == 2 and slot[0].isdigit():
+        host = {v: k for k, v in HOSTS.items()}.get(slot[0])
+    kind = "other"
+    for rx, k in KINDS:
+        if rx.match(stem):
+            kind = k
+            break
+    pm = PR_IN_STEM.search(stem)
+    return {"stem": stem, "sha8": sha8, "slot": slot, "host": host, "kind": kind,
+            "pr_guess": int(pm.group(1)) if pm else None}
+
+
+def ssh_host(host, script, timeout=90):
+    """Run a bash script (text) on a build host through the fleet's own helper (key handling stays in one place).
+    -> (rc, stdout, stderr). Never raises."""
+    try:
+        r = subprocess.run(["bash", os.path.join(RR, "ssh-interim.sh"), host], input=script, capture_output=True,
+                           text=True, timeout=timeout)
+        return r.returncode, r.stdout, r.stderr
+    except subprocess.TimeoutExpired:
+        return 124, "", "timeout"
+    except Exception as e:   # noqa: BLE001
+        return 125, "", f"{type(e).__name__}: {e}"
+
+
+def run(cmd, timeout=120, **kw):
+    """subprocess.run that never raises. -> (rc, stdout, stderr)"""
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kw)
+        return r.returncode, r.stdout, r.stderr
+    except subprocess.TimeoutExpired:
+        return 124, "", "timeout"
+    except Exception as e:   # noqa: BLE001
+        return 125, "", f"{type(e).__name__}: {e}"
