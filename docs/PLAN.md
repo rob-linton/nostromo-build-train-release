@@ -378,3 +378,15 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
   shadow differences summarised to the XO.
 - **Batching** is the chain's, not the picker's: it stays off by the XO's ruling until the batch-base defect and the
   five lesser findings (`train/patches/main-batch-trial/README.md`) are fixed.
+
+## 12. The operator's rulings of 6 Dec, 21:10 AEDT (/blockers in the build-train session)
+
+Asked after worker_b went above its cores at 20:58 AEDT (docs/SCHEDULER.md, [private quotation omitted]).
+
+1. **The load-aware placement rule goes live tonight as well**, before 06:00, after about one hour of shadow. The
+   recommendation was to switch the scheduler in at parity tonight and trial the rule after release 36; he chose the rule
+   tonight too. Risk as put to him: a new placement rule live in release week on an hour of evidence; the automatic
+   fall-back catches a crash or a stall, not a rule that places rows badly. The XO still names every live minute and
+   the bar; the rule sits behind its own file (`rr/SCHED-V3-PLACE`, absent = parity) and sets itself aside on load.
+2. **The white paper is committed to this repository** (`docs/whitepaper-2026-12-06/`, commit revision-014d35a4c), not pushed as a
+   branch of the session-observer repository. His words: [private quotation omitted].
