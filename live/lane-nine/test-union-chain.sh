@@ -173,8 +173,8 @@ rm -rf $U; mkdir -p $U; tq "1 $H1" "2 $H2" "3 $H3" "5 $H5"; o=$(UNION_CHAIN_LAUN
 ok 'STAGGER: cap 2 launches the first two members and DEFERs the other two (all four stay in the chain)' '[ "$(nl)" = 2 ] && [ "$(grep -c DEFER <<<"$o")" = 2 ] && [ "$(wc -l < $U/chain-integration.txt)" = 4 ] && [ "$(awk "{print \$1}" $U/launches | tr "\n" " ")" = "c1 c2 " ]'
 o=$(UNION_CHAIN_LAUNCH_MAX=2 run)
 ok 'STAGGER: the next run launches the two deferred members' '[ "$(nl)" = 4 ] && ! grep -q DEFER <<<"$o"'
-# 12. XO 3 Dec BATCHED train (UNION_BATCH_N=4): one union on the batch tail's tree; PASS credits every prefix; a red tail is bisected
-# front half first, and a member is left out only when the tree before it is known good.
+# 12. XO 3 Dec BATCHED train (UNION_BATCH_N=4): one union on the batch tail's tree; PASS credits every prefix; a red tail splits back
+# to SINGLES (L9 6 Dec, XO/observer 16:54: no bisect), and a member is left out only when the tree before it is known good.
 rm -rf $U; mkdir -p $U; tq "1 $H1" "2 $H2" "3 $H3" "5 $H5"; o=$(UNION_BATCH_N=4 run)
 B1=$(plan 1 3); B2=$(plan 2 3); B3=$(plan 3 3); B4=$(plan 5 3)
 ok 'BATCH: four members, ONE union, on the tail tree (all four changes)' '[ "$(nl)" = 1 ] && grep -q "^c5 $B4$" $U/launches && git -C $R show $B4:a.txt | grep -q a1-by-1 && git -C $R show $B4:c.txt | grep -q C-from-3 && git -C $R show $B4:d.txt | grep -q D-from-5'
@@ -184,13 +184,21 @@ ok 'BATCH: tail PASS credits the three prefix trees PASS-BATCH (of the tail tree
 ok 'BATCH: the real union-status.sh prints the prefix as PASS-BATCH (the runner case PASS* merges it at its own chained tree)' '[[ "$(UNION_DIR=$U bash $D/union-status.sh $B1)" == PASS-BATCH* ]]'
 # L9 4 Dec (XO GO, #85378 MAJOR) (a): a batch credit names the member it credits; the bound reader passes it for that member only
 ok 'BATCH-FOR: each credit carries for=#<its member> (1, 2, 3) and reads PASS-BATCH only for that member; the tail PASS only for #5' 'grep -q " for=#1$" $U/$B1 && grep -q " for=#2$" $U/$B2 && grep -q " for=#3$" $U/$B3 && [[ "$(UNION_DIR=$U UNION_FOR=1 bash $T/us.sh $B1)" == PASS-BATCH* ]] && [[ "$(UNION_DIR=$U UNION_FOR=5 bash $T/us.sh $B1)" == FOREIGN* ]] && [[ "$(UNION_DIR=$U UNION_FOR=5 bash $T/us.sh $B4)" == "PASS l9unionc5-x" ]] && [[ "$(UNION_DIR=$U UNION_FOR=1 bash $T/us.sh $B4)" == FOREIGN* ]]'
-# bisect: tail FAIL, nothing before it known good -> #5 kept, union on the front-half prefix (member 2)
+# split (L9 6 Dec, XO/observer 16:54): tail FAIL, nothing before it known good -> #5 kept, every member in front gets its OWN single
 rm -rf $U; mkdir -p $U; o=$(UNION_BATCH_N=4 run); echo "FAIL l9unionc5-x red: T:x (control GREEN on integration)" > $U/$B4; : > $U/launches; o=$(UNION_BATCH_N=4 run)
-ok 'BISECT: red tail with no good prefix: #5 kept (CHAIN-KEEP), one union on the front half (member 2 tree)' 'grep -q "CHAIN-KEEP #5" <<<"$o" && [ "$(nl)" = 1 ] && grep -q "^c2 $B2$" $U/launches'
-echo "PASS l9unionc2-x" > $U/$B2; : > $U/launches; o=$(UNION_BATCH_N=4 run)
-ok 'BISECT: front half PASS credits member 1; next union is member 3 tree' 'grep -q "^PASS-BATCH l9unionc2-x" $U/$B1 && [ "$(nl)" = 1 ] && grep -q "^c3 $B3$" $U/launches'
-echo "PASS l9unionc3-x" > $U/$B3; : > $U/launches; o=$(UNION_BATCH_N=4 run)
-ok 'BISECT: member 3 PASS: the red is #5 own (the tree before it is good): no launch; the next run leaves #5 out' '[ "$(nl)" = 0 ] && o=$(UNION_BATCH_N=4 run) && grep -q "CHAIN-SKIP #5" <<<"$o"'
+ok 'SPLIT: red tail with no good prefix: #5 kept (CHAIN-KEEP), a single on each member in front (1, 2, 3, own trees), no bisect' 'grep -q "CHAIN-KEEP #5" <<<"$o" && [ "$(awk "{print \$1 \$2}" $U/launches | tr "\n" " ")" = "c1$B1 c2$B2 c3$B3 " ] && ! grep -qi bisect <<<"$o"'
+# XO: a red seeded in a LATER member: singles 2 and 3 PASS, but member 1 has no verdict of its own (its row died, status gone)
+rm -f $U/$B1; echo "PASS l9unionc2-x" > $U/$B2; echo "PASS l9unionc3-x" > $U/$B3; : > $U/launches; o=$(UNION_BATCH_N=4 run)
+ok 'SPLIT (XO): singles 2 and 3 PASS do NOT credit member 1 (they never planned it: NO-CREDIT); #1 gets its own union again' '[ "$(head -c 7 $U/$B1)" = PENDING ] && grep -q "NO-CREDIT #1" <<<"$o" && [ "$(cat $U/launches)" = "c1 $B1" ] && ! grep -qE "Z CREDIT #1 tree" <<<"$o"'
+ok 'SPLIT (XO): nothing anywhere is PASS-BATCH (no single credited another member)' '! grep -ls "^PASS-BATCH" $U/* >/dev/null'
+echo "PASS l9unionc1-x" > $U/$B1; : > $U/launches; o=$(UNION_BATCH_N=4 run)
+ok 'SPLIT: all three singles PASS: the red is #5 own (the tree before it is good): no launch; the next run leaves #5 out' '[ "$(nl)" = 0 ] && o=$(UNION_BATCH_N=4 run) && grep -q "CHAIN-SKIP #5" <<<"$o"'
+# a batch launch records its cover (integration too) and a red-free tail PASS still credits its prefix (arm above); a HELD batch
+# launch (union-check answers UNION-WAITING) records none, so its tail PASS later credits nothing in front of it
+rm -rf $U; mkdir -p $U; printf '#!/bin/bash\necho "UNION-WAITING x child armed"; exit 2\n' > $T/ucw.sh; o=$(UCHK=$T/ucw.sh UNION_BATCH_N=4 run)
+ok 'COVER: a held (UNION-WAITING) integration batch launch writes no cover record' '[ ! -s $U/batch-covers.txt ]'
+echo "PASS l9unionc5-x" > $U/$B4; o=$(UNION_BATCH_N=4 run)
+ok 'COVER: that tail PASS (no cover) credits no member in front of it: NO-CREDIT #1, own union' 'grep -q "NO-CREDIT #1" <<<"$o" && [ "$(head -c 7 $U/$B1)" = PENDING ] && [ ! -e $U/$B2 ] && [ ! -e $U/$B3 ]'
 # the window is N: with 4 members and N=2 the first union is on member 2 tree only
 rm -rf $U; mkdir -p $U; o=$(UNION_BATCH_N=2 run)
 ok 'BATCH N=2: the first union is on the second member tree (window of 2)' '[ "$(nl)" = 1 ] && grep -q "^c2 $(plan 2 3)$" $U/launches'
@@ -217,7 +225,7 @@ echo "PASS l9unionc2-x" > $U/$P2; o=$(UNION_BATCH_N=4 run)
 ok 'PIPE: member 2 then PASSes: member 1 is credited (prefix of the tail), no new launch' 'grep -q "^PASS-BATCH l9unionc5-x of ${P4:0:12} (prefix 1 of 4)" $U/$(plan 1 3) && [ "$(nl)" = 2 ]'
 rm -rf $U; mv $T/pipeU $U
 echo "FAIL l9unionc2-x red: T:x (control GREEN on integration)" > $U/$P2; : > $U/launches; o=$(UNION_BATCH_N=4 run)
-ok 'PIPE: the pending member then FAILs: kept (the tree before it is untested), bisect on member 1 tree; member 1 never credited' 'grep -q "CHAIN-KEEP #2" <<<"$o" && [ "$(nl)" = 1 ] && grep -q "^c1 $(plan 1 3)$" $U/launches && [ "$(head -c 7 $U/$(plan 1 3))" != PASS-BA ]'
+ok 'PIPE: the pending member then FAILs: kept (the tree before it is untested), own single on member 1 tree; member 1 never credited' 'grep -q "CHAIN-KEEP #2" <<<"$o" && [ "$(nl)" = 1 ] && grep -q "^c1 $(plan 1 3)$" $U/launches && [ "$(head -c 7 $U/$(plan 1 3))" != PASS-BA ]'
 # 15. XO 3 Dec 01:5x (S8.9): main's queue on the chain (UNION_CHAIN_BRANCH=main): one union per member even when
 # UNION_BATCH_N says batch, its own chain/skip files, UNION_BRANCH=main on each launch, a per-run cap of 2, no batch side effects
 cat > $T/ucm.sh <<'EOF2'
@@ -321,4 +329,24 @@ ok 'RACE (H1, merged + dropped mid-run): the walk reads the queue as snapshotted
 # the runner's merge read is bound to the PR it merges (static: automerge-l9.sh is not run here)
 AML9=${UCT_AML9:-$RRL/automerge-l9.sh}
 ok 'RUNNER: automerge-l9.sh reads the merge tree status with UNION_FOR=$P (exactly once, no unbound read left)' '[ "$(grep -cF "us=\$(UNION_FOR=\$P bash /var/tmp/lane-nine/union-status.sh \"\$CT\")" $AML9)" = 1 ] && ! grep -qF "us=\$(bash /var/tmp/lane-nine/union-status.sh \"\$CT\")" $AML9'
+# 9. STACK CARRY (L9 6 Dec, XO + observer GO; #85548's union PASSED, then the runner refused it on stack carry): the runner's own
+# check, at chain build. Parent #21 (scripts/p.sh); child #22 carries a further commit X (scripts/x.sh) and its own change
+# (scripts/c.sh). MISMATCH: #21 landed squashed AND X landed by another change, so the child's own code diff on the tip lacks X.
+# CONTROLS: #21 landed squashed alone (diff unchanged), and #21 ahead of #22 in the same chain: both chain as before.
+cp ${UCT_STACKCARRY:-$RRL/stack-carry.sh} $T/stack-carry.sh; git -C $R checkout -q --detach $TIP; mkdir -p $R/scripts
+printf 'p1\n' > $R/scripts/p.sh; git -C $R add scripts/p.sh; git -C $R commit -qm parent21; HP=$(git -C $R rev-parse HEAD)
+printf 'x1\n' > $R/scripts/x.sh; git -C $R add scripts/x.sh; git -C $R commit -qm carriedX; HX=$(git -C $R rev-parse HEAD)
+printf 'c1\n' > $R/scripts/c.sh; git -C $R add scripts/c.sh; git -C $R commit -qm child22; HC=$(git -C $R rev-parse HEAD); git -C $R checkout -q --detach $TIP
+TA=$(git -C $R commit-tree $(tr_of $HP) -p $TIP -m 'squash of #21'); TB=$(git -C $R commit-tree $(tr_of $HX) -p $TIP -m 'squash of #21 + X landed elsewhere')
+for x in $HP $HC; do echo r > $T/ok/$x; done; echo "21 22" > $T/chain-order.txt; echo 21 > $T/merged; echo "21 $HP" > $T/heads; export UNION_HEADS=$T/heads
+rm -rf $U; mkdir -p $U; tq "22 $HC"; o=$(CT_TIP=$TB run)
+ok 'STACK-CARRY MISMATCH: parent merged, X landed elsewhere -> #22 left out with CHAIN-SKIP, no union launched' '[ -z "$(plan 22 3)" ] && [ "$(nl)" = 0 ] && grep -q "CHAIN-SKIP #22 stack carry after #21: own code patch-id [0-9a-f]* on its head != [0-9a-f]* on chain base ${TB:0:8}" <<<"$o"'
+ok '... and the runner check on the same inputs refuses too (the chain predicts the runner)' '! (cd $R && bash $T/stack-carry.sh $HP $HC $TB $(git -C $R merge-tree --write-tree $TB $HC | head -n1) >/dev/null)'
+rm -rf $U; mkdir -p $U; tq "22 $HC"; o=$(CT_TIP=$TA run)
+ok 'STACK-CARRY CONTROL (parent merged alone): #22 chained and launched, no CHAIN-SKIP' '[ -n "$(plan 22 3)" ] && [ "$(nl)" = 1 ] && ! grep -q "CHAIN-SKIP #22" <<<"$o"'
+: > $T/merged; rm -rf $U; mkdir -p $U; tq "21 $HP" "22 $HC"; o=$(run)
+ok 'STACK-CARRY CONTROL (parent ahead in the same chain): both chained, no CHAIN-SKIP' '[ -n "$(plan 21 3)" ] && [ -n "$(plan 22 3)" ] && ! grep -q "CHAIN-SKIP" <<<"$o"'
+echo "21 0000000000000000000000000000000000000000" > $T/heads; echo 21 > $T/merged; rm -rf $U; mkdir -p $U; tq "22 $HC"; o=$(CT_TIP=$TB run)
+ok 'STACK-CARRY: an unreadable parent head means no check (the runner skips it too): #22 chained' '[ -n "$(plan 22 3)" ] && ! grep -q "CHAIN-SKIP #22" <<<"$o"'
+unset UNION_HEADS; : > $T/chain-order.txt; : > $T/merged
 [ $bad = 0 ] && echo TEST-UNION-CHAIN PASS || echo TEST-UNION-CHAIN FAIL; exit $bad

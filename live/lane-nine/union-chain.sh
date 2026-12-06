@@ -68,7 +68,7 @@ if [ "$BRN" = main ]; then for f in $(grep -l '^PENDING .* branch=main' "$U"/* 2
 # prefix tree of that batch is credited "PASS-BATCH <tag> of <tail tree>", so the runner merges them in order, each real squash
 # still checked to equal its chained tree (unchanged, fail closed): the tree that lands at the end of the batch is the tested
 # tree. A red tree is pinned on a member only when the tree before it is known good (PASS*, or the tip); otherwise the batch is
-# bisected front half first (one union on the middle prefix) until the culprit is the first not-good member, which is then left out.
+# split back to singles (L9 6 Dec, no bisect on either branch) until the culprit is the first not-good member, which is then left out.
 # L9 6 Dec 05:3xZ (XO URGENT, -54 finding: a batch union plans only its tail member under NARROW): integration batching OFF by default
 # (singles only) until the base fix is live and ruled. Was: BN=${UNION_BATCH_N:-4}. UNION_BATCH_N=<n> still overrides (tests).
 BN=${UNION_BATCH_N:-0}; [[ "$BN" =~ ^[0-9]+$ ]] || BN=0; [ "$BN" -gt 4 ] && BN=4   # the brief: N up to 4 (review LOW)
@@ -154,9 +154,19 @@ while read -r p h t _; do
   [ -z "$blk" ] || { echo "CHAIN-SKIP #$p chain-order parent$blk not ahead in the chain and not merged: left out"; continue; }
   mo=$(git merge-tree --write-tree "$S" "$h" 2>/dev/null); rc=$?; tr=${mo%%$'\n'*}
   [[ "$tr" =~ ^[0-9a-f]{40}$ ]] && [ "$rc" = 0 ] || { echo "CHAIN-SKIP #$p conflicts on the chain (merge-tree rc=$rc): left out"; echo "$p $h" >> "$out.conflict"; continue; }
+  # L9 6 Dec (XO + observer GO; #85548's union PASSED 04:03Z, then the runner refused it on stack carry): the runner's own check
+  # (automerge-l9.sh :121-127, same parents, same ancestor rule, same stack-carry.sh) run on the chain base S and the chained tree
+  # (= the real merge tree), so a stacked member whose own code diff moved is left out before its union. Parent head: a member
+  # ahead in this chain, else GitHub (UNION_HEADS=<file of "PR head"> in tests); unreadable = no check, as the runner.
+  scx=; for a in $(awk -v p="$p" '$2 == p {print $1}' "$RR/chain-order.txt" 2>/dev/null); do ah=$(awk -v a="$a" '$1 == a {print $2; exit}' "$out")
+    [ -n "$ah" ] || ah=$(if [ -n "${UNION_HEADS:-}" ]; then awk -v a="$a" '$1 == a {print $2; exit}' "$UNION_HEADS"; else gh pr view "$a" --json headRefOid -q .headRefOid </dev/null 2>/dev/null; fi)
+    [[ "$ah" =~ ^[0-9a-f]{40}$ ]] || continue; git cat-file -e "$ah^{commit}" 2>/dev/null || [ -n "${UNION_NOFETCH:-}" ] || git fetch -q origin "+refs/pull/$a/head:refs/l9/pr$a" </dev/null 2>/dev/null
+    git merge-base --is-ancestor "$ah" "$h" 2>/dev/null || continue
+    sc=$(bash "${UNION_STACKCARRY:-$RR/stack-carry.sh}" "$ah" "$h" "$S" "$tr" </dev/null 2>/dev/null) || { scx="$a ${sc:-? ?}"; break; }; done
+  [ -z "$scx" ] || { read -r sca scb scc _ <<< "$scx"; echo "CHAIN-SKIP #$p stack carry after #$sca: own code patch-id $scb on its head != ${scc:-?} on chain base ${S:0:8}: left out (the runner refuses it; owner rebases)"; continue; }
   st=$(UNION_DIR=$U UNION_FOR=$p bash "$US" "$tr" </dev/null 2>/dev/null | head -n 1)   # L9 4 Dec: bound to #$p (a FOREIGN PASS is no pass)
   case "$st" in FAIL*|HOLD*)
-    if [ "$BN" -gt 0 ] && [ "$prev_good" = 0 ]; then echo "CHAIN-KEEP #$p chained tree ${tr:0:8} union ${st%% *}, but the tree before it is not known good: $([ "$BRN" = main ] && echo 'splitting to singles' || echo bisecting), not left out"
+    if [ "$BN" -gt 0 ] && [ "$prev_good" = 0 ]; then echo "CHAIN-KEEP #$p chained tree ${tr:0:8} union ${st%% *}, but the tree before it is not known good: splitting to singles, not left out"
     else echo "CHAIN-SKIP #$p chained tree ${tr:0:8} union ${st%% *}: left out, the chain goes on without it"; continue; fi;; esac
   [[ "$st" == WAITING* ]] && ! systemctl --user is-active -q "l9-uwait-${tr:0:12}" && st="NONE (stale WAITING: its waiter unit is gone)"   # L6 6 Dec: a dead waiter never parks a member
   # XO ruling on review M2: a DEAD PENDING row is RELAUNCHED, never skipped (the sync stays first). Dead = no live process on its
@@ -197,13 +207,15 @@ if [ "$BN" -gt 0 ]; then
   # K0: launch_i <i> <why> [<first member index of the batch>]: on main, a batch launch passes every member's own (base, head)
   # pair, so union-check plans the union of their single plans; a single (no 3rd arg) plans its own pair only, as before.
   # Main batch launches also respect the main in-flight cap (a batch union is ONE row in flight, whatever its size).
+  # L9 6 Dec (XO/observer, -54 finding 05:31Z): a batch launch passes the batch's OWN base, the tree before its FIRST member
+  # (ABASE[$3]), as union-check's A, so the narrow A..M plan holds every member's change; a single (no $3) passes its own base as before.
   launch_i() { local i=$1 why=$2 pp= j; case "${AST[$i]}" in PASS*|PENDING*|WAITING*|FAIL*|HOLD*) return;; esac
     if [ "$BRN" = main ] && [ -n "${3:-}" ]; then for ((j = $3; j <= i; j++)); do pp="$pp ${ABASE[$j]}:${AH[$j]}"; done; pp=${pp# }; fi
     # K0 review LOW-1: the caps are checked before the dry print, so a dry run reports what a real run would launch
     if [ "$BRN" = main ] && [ $((INFL + launched)) -ge "$MIF" ]; then echo "$(date -u +%TZ) DEFER #${AP[$i]} batch tree ${ATR[$i]:0:8}: main in-flight cap $MIF ($INFL pending + $launched launched this run)"; [ $DRY = 1 ] || echo "$(date -u +%TZ) DEFER #${AP[$i]} batch tree ${ATR[$i]:0:8}: main in-flight cap $MIF" >> "$LOG"; return; fi
     [ "$launched" -ge "$LCAP" ] && { echo "$(date -u +%TZ) DEFER #${AP[$i]} batch tree ${ATR[$i]:0:8}: launch cap"; [ $DRY = 1 ] || echo "$(date -u +%TZ) DEFER #${AP[$i]} batch tree ${ATR[$i]:0:8}: launch cap" >> "$LOG"; return; }
     if [ $DRY = 1 ]; then echo "WOULD-LAUNCH #${AP[$i]} batch tree ${ATR[$i]} ($why)${pp:+ plan-pairs=$(wc -w <<< "$pp")}"; launched=$((launched + 1)); return; fi
-    lo=$(UNION_PLAN_PAIRS="$pp" UNION_DIR=$U UNION_BRANCH=$BRN UNION_HOLD_FALLBACK=$([ "$BRN" = main ] && echo 1 || echo 0) bash "$UC" "${ASIM[$i]}" "${ABASE[$i]}" "${AH[$i]}" "c${AP[$i]}" 2>&1 | tail -n 1); launched=$((launched + 1))
+    lo=$(UNION_PLAN_PAIRS="$pp" UNION_DIR=$U UNION_BRANCH=$BRN UNION_HOLD_FALLBACK=$([ "$BRN" = main ] && echo 1 || echo 0) bash "$UC" "${ASIM[$i]}" "${ABASE[${3:-$i}]}" "${AH[$i]}" "c${AP[$i]}" 2>&1 | tail -n 1); launched=$((launched + 1))
     # K0 MED-4 (XO 6 Dec): a main BATCH launch that fails (UNION-ERROR, no row) falls back to SINGLES for every member at once,
     # and the batch's tail tree is recorded (union/batch-error-main.txt, 24 h) so later runs go singles for it, never retrying
     # the same batch. No cover record is written for a failed batch (its tail's own single must never credit the prefix).
@@ -213,7 +225,11 @@ if [ "$BN" -gt 0 ]; then
       for ((j = $3; j <= i; j++)); do launch_i $j "fallback single: the batch launch on ${ATR[$i]:0:8} failed"; done; return; fi
     # K0 review HIGH-2: record which member trees this batch union planned (credits on main come only from such a record);
     # LOW-3: a batch launched with pairs whose PENDING line lacks plan-pairs= ran a union-check that ignores them: say so loudly.
-    if [ -n "$pp" ]; then cov=; for ((j = $3; j <= i; j++)); do cov="$cov ${ATR[$j]}"; done; echo "${ATR[$i]} $now$cov" >> "$U/batch-covers.txt"
+    # L9 6 Dec (XO/observer 16:54, -54 LOW-2): an INTEGRATION batch launched now (UNION-TREE; its A is the batch's own base, so A..M
+    # planned every member) records its cover too, and integration credits need it as main's do. A held/waiting or failed launch
+    # records none: its members are never credited from the tail and get their own unions instead.
+    if [ -n "$pp" ] || { [ -n "${3:-}" ] && [[ "$lo" == UNION-TREE* ]]; }; then cov=; for ((j = $3; j <= i; j++)); do cov="$cov ${ATR[$j]}"; done; echo "${ATR[$i]} $now$cov" >> "$U/batch-covers.txt"; fi
+    if [ -n "$pp" ]; then
       grep -q ' plan-pairs=' "$U/${ATR[$i]}" 2>/dev/null || echo "$(date -u +%TZ) PLAN-PAIRS-MISSING #${AP[$i]} batch tree ${ATR[$i]:0:8}: union-check did not record plan-pairs (old union-check.sh?); this batch must not be credited" | tee -a "$LOG"; fi
     echo "$(date -u +%TZ) LAUNCH #${AP[$i]} k=$((i + 1)) BATCH tree ${ATR[$i]} ($why) sim ${ASIM[$i]:0:8}: $lo" | tee -a "$LOG"; }
   n=${#AP[@]}; g=-1
@@ -239,14 +255,17 @@ if [ "$BN" -gt 0 ]; then
         # written at launch: "<tail tree> <epoch> <member trees...>"). A single (a split single, a pre-switch-on single, any union
         # launched without pairs) never planned the members in front of it: no credit; that member gets its own union instead
         # (a dead/NONE row is relaunched, as the M2 rule says), and the walk stops here (g does not advance past it).
-        if [ "$BRN" = main ]; then if [[ "${AST[$pk]}" == PASS-BATCH* ]]; then srct=$(awk '{for (i = 1; i < NF; i++) if ($i == "of") {print $(i + 1); exit}}' <<< "${AST[$pk]}"); else srct=${ATR[$pk]}; fi
+        # L9 6 Dec (XO/observer 16:54, -54 finding 1 by the bisect route): the cover check below runs on BOTH branches now, so an
+        # integration member too is credited only from a batch union whose recorded plan held it, never from a single.
+        if [[ "${AST[$pk]}" == PASS-BATCH* ]]; then srct=$(awk '{for (i = 1; i < NF; i++) if ($i == "of") {print $(i + 1); exit}}' <<< "${AST[$pk]}"); else srct=${ATR[$pk]}; fi
+        if [ "$BRN" = main ]; then
           if awk -v s="$srct" 'index(s, $1) == 1 || index($1, s) == 1 {f=1} END {exit !f}' "$U/batch-revoked-main.txt" 2>/dev/null; then
             echo "BATCH-REVOKED #${AP[$pk]} batch tree ${ATR[$pk]:0:8}: the runner's preflight broke this batch; its members go to singles"
             for ((jj = j; jj < pk; jj++)); do launch_i $jj "split: batch ${ATR[$pk]:0:8} revoked by the runner's preflight, back to singles"; done; nocred=-2; break; fi
-          if [ "${CW[$j]}" = 1 ]; then echo "NO-CREDIT #${AP[$j]} tree ${ATR[$j]:0:8}: route B (deferred check-consumer-workspaces-test) keeps its own single"; nocred=$j; break; fi
-          if ! awk -v s="$srct" -v t="${ATR[$j]}" 'index($1, s) == 1 {for (i = 3; i <= NF; i++) if ($i == t) f = 1} END {exit !f}' "$U/batch-covers.txt" 2>/dev/null; then
-            echo "NO-CREDIT #${AP[$j]} tree ${ATR[$j]:0:8}: the passing union on ${ATR[$pk]:0:8} (#${AP[$pk]}) did not plan this member (main credits only from a batch that covered it): own union"
-            nocred=$j; break; fi; fi
+          if [ "${CW[$j]}" = 1 ]; then echo "NO-CREDIT #${AP[$j]} tree ${ATR[$j]:0:8}: route B (deferred check-consumer-workspaces-test) keeps its own single"; nocred=$j; break; fi; fi
+        if ! awk -v s="$srct" -v t="${ATR[$j]}" 'index($1, s) == 1 {for (i = 3; i <= NF; i++) if ($i == t) f = 1} END {exit !f}' "$U/batch-covers.txt" 2>/dev/null; then
+            echo "NO-CREDIT #${AP[$j]} tree ${ATR[$j]:0:8}: the passing union on ${ATR[$pk]:0:8} (#${AP[$pk]}) did not plan this member (credits only from a batch that covered it): own union"
+            nocred=$j; break; fi
         if [[ "${AST[$pk]}" == PASS-BATCH* ]]; then line="PASS-BATCH $(awk '{print $2, $3, $4}' <<< "${AST[$pk]}") (prefix of a prefix) for=#${AP[$j]}"
         else src=$(sed -E 's/ for=#[0-9]+//g' <<< "${AST[$pk]#PASS }"); line="PASS-BATCH $src of ${ATR[$pk]:0:12} (prefix $((j - g)) of $((pk - g))) for=#${AP[$j]}"; fi
         # K0 review HIGH-1: the source's own " for=#<tail>" (a nothing-to-compile PASS carries one) is stripped above; union-status
@@ -260,9 +279,9 @@ if [ "$BN" -gt 0 ]; then
       # K0 (Captain 5 Dec 21:39): on main a red batch splits back to SINGLES: every member in front of the red tree gets its own
       # union on its own chained tree (its own plan, front first, under the caps); the first red single, once the tree before it
       # is good, is left out by the walk above (its usual rule), and the chain re-sims behind it. No bisect on main.
-      if [ "$BRN" = main ]; then for ((j = g + 1; j < fk; j++)); do launch_i $j "split: batch tree $((fk - g)) is ${AST[$fk]%% *}, back to singles"; done; break; fi
-      m=$((g + (fk - g + 1) / 2)); [ $m -ge $fk ] && m=$((fk - 1))
-      case "${AST[$m]}" in PENDING*) ;; *) launch_i $m "bisect: tree $((fk - g)) of the batch is ${AST[$fk]%% *}, front half first";; esac; break; fi
+      # L9 6 Dec (XO/observer 16:54): the same on the chat branch (integration). The old bisect launched member m as a SINGLE
+      # (own base, own plan) and its PASS credited g+1..m-1 unplanned (-54 finding 1, bisect route). No bisect on either branch.
+      for ((j = g + 1; j < fk; j++)); do launch_i $j "split: batch tree $((fk - g)) is ${AST[$fk]%% *}, back to singles"; done; break; fi
     # XO 3 Dec throughput (pipelined batch): a member signed while an earlier window member's union is PENDING no longer waits
     # ~30 min for it: the window tail (a superset of the pending tree) is launched now unless the tail itself is the PENDING one.
     # Credits stay keyed to exact trees, and a PENDING prefix still gets only its own verdict (review MED), so the bar is unchanged.

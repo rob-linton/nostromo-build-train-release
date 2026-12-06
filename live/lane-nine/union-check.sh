@@ -16,7 +16,9 @@ M=$1 A=$2 B=$3 LAB=${4:-x}; cd $G
 br=${UNION_BRANCH:-}; case "$br" in main) ;; integration*) br=integration;; *) git merge-base --is-ancestor "$A" origin/main 2>/dev/null && br=main || br=integration;; esac
 mb=$(git merge-base "$A" "$B") || { echo "UNION-ERROR merge-base $A $B"; exit 2; }
 T=$(git rev-parse "$M^{tree}") || { echo "UNION-ERROR no tree for $M"; exit 2; }
-files=$( { git diff --name-only "$mb" "$A"; git diff --name-only "$mb" "$B"; } | sort -u)
+# L9 6 Dec (XO, basefix review MED-2): the two-sided set (UNION_NARROW=0) also holds A..M, so a batch launched with its own
+# base (union-chain ABASE[$3]) keeps every member's change on the rollback path too; for a single A..M adds nothing new.
+files=$( { git diff --name-only "$mb" "$A"; git diff --name-only "$mb" "$B"; git diff --name-only "$A" "$M"; } | sort -u)
 # NARROW (the Captain's "Narrow only", 6 Dec 10:03 AEDT; L5): the file set is the change's own net effect on its base,
 # `git diff A M`. union-chain.sh builds M with A as its first parent (a squash sim has A only; a sync sim has A and the
 # head), so A..M is exactly what this merge adds to the branch: a sync's A..M is everything main brought, so its union
