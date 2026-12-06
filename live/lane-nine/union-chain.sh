@@ -69,7 +69,9 @@ if [ "$BRN" = main ]; then for f in $(grep -l '^PENDING .* branch=main' "$U"/* 2
 # still checked to equal its chained tree (unchanged, fail closed): the tree that lands at the end of the batch is the tested
 # tree. A red tree is pinned on a member only when the tree before it is known good (PASS*, or the tip); otherwise the batch is
 # bisected front half first (one union on the middle prefix) until the culprit is the first not-good member, which is then left out.
-BN=${UNION_BATCH_N:-4}; [[ "$BN" =~ ^[0-9]+$ ]] || BN=4; [ "$BN" -gt 4 ] && BN=4   # the brief: N up to 4 (review LOW)
+# L9 6 Dec 05:3xZ (XO URGENT, -54 finding: a batch union plans only its tail member under NARROW): integration batching OFF by default
+# (singles only) until the base fix is live and ruled. Was: BN=${UNION_BATCH_N:-4}. UNION_BATCH_N=<n> still overrides (tests).
+BN=${UNION_BATCH_N:-0}; [[ "$BN" =~ ^[0-9]+$ ]] || BN=0; [ "$BN" -gt 4 ] && BN=4   # the brief: N up to 4 (review LOW)
 # K0 (Captain 5 Dec 21:39, XO 6 Dec): main batches up to 4 queued changes in ONE union, but only while rr/MAIN-BATCH-ON exists
 # (revert = remove the flag: main is then one union per member, exactly as before). Size UNION_MAIN_BATCH_N (default 4, at most 4;
 # non-numeric, 0 or 1 = one union per member). A red main batch splits back to SINGLES (below, not the integration bisect), and a

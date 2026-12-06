@@ -1,0 +1,18 @@
+# Build train v3 (docs/PLAN.md section 11): one of v3's own units. Edit in this repo, then train/bin/install-v3.sh.
+[Unit]
+Description=Build train v3: scheduler guard (sched_guard.py); sets the v3 engine aside if it stops starting rows; does nothing while rr/SCHED-V3-ON is absent
+After=train-evlog.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/src/build-train
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# off switch: touch ~/train-v3/SCHED-GUARD-OFF (it then reports and never acts)
+ExecStart=/usr/bin/python3 %h/src/build-train/train/bin/sched_guard.py
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target
