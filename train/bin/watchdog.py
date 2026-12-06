@@ -23,6 +23,7 @@ import math
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import time
 import traceback
@@ -193,6 +194,44 @@ def rule_inert_hold_file(f):
                   + ", ".join("#%d" % p for p in nothing[:8])
                   + f". No merge or signing script reads {T.RR}/HOLD-<number>.txt, so these changes will merge when signed. "
                   "To hold one, put the hold label on it; then remove the file.", {"prs": nothing[:8]})]
+
+
+def one_host_test(c, now, hours=24, every_s=600):
+    """The measured rule for stopping a build host (v3ctl.py gate), run at most every every_s seconds and kept in the
+    store: could ONE host have carried the last `hours` hours? -> {"t", "met", "fails": [...], "passes": n} or None."""
+    try:
+        prev = json.loads(T.kv_get(c, "watchdog.one_host_test", "null"))
+    except ValueError:
+        prev = None
+    if prev and now - prev.get("t", 0) < every_s:
+        return prev
+    try:
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "v3ctl.py"), "gate", str(hours)],
+                           capture_output=True, text=True, timeout=90)
+    except (OSError, subprocess.TimeoutExpired):
+        return prev
+    lines = [l.strip() for l in r.stdout.splitlines()]
+    verdict = [l for l in lines if l.startswith("GATE ")]
+    if not verdict or "no data yet" in verdict[-1]:
+        return prev
+    res = {"t": int(now), "hours": hours, "met": verdict[-1].startswith("GATE MET"), "verdict": verdict[-1][:120],
+           "fails": [l[4:].strip()[:110] for l in lines if l.startswith("FAIL")], "passes": sum(1 for l in lines if l.startswith("PASS"))}
+    try:
+        T.kv_set(c, "watchdog.one_host_test", json.dumps(res))
+        c.commit()
+    except Exception:   # noqa: BLE001  a read-only store (--dry): show the result, keep nothing
+        pass
+    return res
+
+
+def one_host_line(g, now):
+    if not g:
+        return "- one-host test (could one build host have carried the load?): not measured yet"
+    if g.get("met"):
+        return (f"- one-host test, last {g['hours']} h: MET ({g['passes']} of {g['passes']} lines pass; measured {dur(now - g['t'])} ago). "
+                "A host may be stopped by the runbook's steps, after the XO is told the minute.")
+    return (f"- one-host test, last {g['hours']} h: NOT MET ({len(g['fails'])} of {len(g['fails']) + g['passes']} lines fail; measured {dur(now - g['t'])} ago): "
+            + "; ".join(g["fails"][:4]) + ". Both build hosts are needed.")
 
 
 def pacing_facts(rr, now):
@@ -742,6 +781,7 @@ def gather(c, now=None, inject=None):
     f["sched_guard_up"] = inject["sched_guard_up"] if "sched_guard_up" in inject else ((units["train-sched-guard"].get("active") == "active") if isinstance(units, dict) and "train-sched-guard" in units else None)
     f["launchers_waiting"] = launchers_waiting(f["kv"], now)
     f["pacing"] = inject["pacing"] if "pacing" in inject else pacing_facts(T.RR, now)
+    f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     if "over_budget" in inject:
         f["over_budget"] = inject["over_budget"]
     else:
@@ -1447,6 +1487,8 @@ def render_status(f, open_now, recent, note=None):
         L.append("  - " + rowenv_line(f, h["host"]))
     if not f["hosts"]:
         L.append("- no host has been recorded yet")
+    if "one_host" in f:
+        L.append(one_host_line(f["one_host"], now))
     q = collections.Counter(r["kind"] for r in f["rows"] if r["state"] == "queued")
     r_ = collections.Counter(r["kind"] for r in f["rows"] if r["state"] == "running")
     oldest = max([now - (r.get("queued_at") or now) for r in f["rows"] if r["state"] == "queued"], default=0)

@@ -1201,6 +1201,25 @@ def a_per_change_hold_file_that_holds_nothing_is_said_so():
     eq([a.id for a in W.evaluate(f)[0] if a.id.startswith("HOLD-FILE-HOLDS")], [], "open list unknown: no alert")
 
 
+@case
+def status_carries_the_one_host_test():
+    g = {"t": NOW - 120, "hours": 24, "met": False, "verdict": "GATE NOT MET", "passes": 2,
+         "fails": ["combined load5 of both hosts, mean: 108.7   want <= 72 (75% of one host's cores)", "rows running on both hosts, mean: 23.9   want <= 18"]}
+    line = W.one_host_line(g, NOW)
+    assert "NOT MET (2 of 4 lines fail; measured 2 min ago)" in line and "mean: 108.7" in line and "Both build hosts are needed" in line, line
+    assert line in W.render_status(healthy(one_host=g), {}, [])
+    assert "MET (6 of 6 lines pass" in W.one_host_line({"t": NOW, "hours": 24, "met": True, "passes": 6, "fails": []}, NOW)
+    assert "not measured yet" in W.one_host_line(None, NOW)
+    assert "one-host test" not in W.render_status(healthy(), {}, [])          # facts built without it: no line, no guess
+    c = T.db()
+    T.kv_set(c, "watchdog.one_host_test", json.dumps(dict(g, t=T.now() - 30)))
+    c.commit()
+    eq(W.one_host_test(c, T.now())["verdict"], "GATE NOT MET", "a fresh stored result is reused, the gate is not run again")
+    c.execute("DELETE FROM kv WHERE key='watchdog.one_host_test'")
+    c.commit()
+    c.close()
+
+
 def main():
     fails = 0
     for fn in CASES:
