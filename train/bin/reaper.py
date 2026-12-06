@@ -292,7 +292,8 @@ def one_round(c, force_dry=False):
         if verdict != "end":
             continue
         elapsed = now - (row["started_at"] or now) if row["state"] == "running" else 0
-        base = dict(row_state=row["state"], host=row["host"], row_kind=row["kind"], why=why, elapsed=elapsed, **ev)
+        base = dict(ev)
+        base.update(row_state=row["state"], host=row["host"], row_kind=row["kind"], why=why, elapsed=elapsed)
         act = m == "all" or (m == "queued" and row["state"] == "queued")
         if not act:
             if told.get(row["tag"]) != "would":
