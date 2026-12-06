@@ -554,6 +554,7 @@ def main():
     same = diff = dropped = 0
     kinds = {}
     stats = {}
+    reasons = {}
     diverging = []
     try:
         for i in ([a.only] if a.only is not None else range(a.n)):
@@ -586,6 +587,9 @@ def main():
             b, v = res['bash'], res['v3']
             key = 'rc=%d %s' % (b[1], 'slot' if b[1] == 0 and b[0].strip() else (b[0].decode().strip() or 'none'))
             stats[key] = stats.get(key, 0) + 1
+            import re as _re2
+            for why in set(_re2.findall(rb'HOLD: ([A-Z][A-Z-]+)', b[2])):
+                reasons[why.decode()] = reasons.get(why.decode(), 0) + 1
             if b == v:
                 same += 1
                 shutil.rmtree(base, ignore_errors=True)
@@ -626,6 +630,7 @@ def main():
         sleeper.kill()
     total = same + diff
     print('outcomes of the bash picker over the scenarios: %s' % ', '.join('%s: %d' % kv for kv in sorted(stats.items())))
+    print('scenarios whose bash answer names a hold reason: %s' % (', '.join('%s: %d' % kv for kv in sorted(reasons.items())) or 'none'))
     print('bash error-report lines dropped from the comparison (normalisation 1): %d' % dropped)
     for k, n in sorted(kinds.items(), key=lambda kv: -kv[1]):
         print('    %4d x %s' % (n, k.decode('utf-8', 'replace')))

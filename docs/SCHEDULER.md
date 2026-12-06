@@ -42,6 +42,14 @@ is made with all of those exactly as they stand that minute.
    it is accepted only when the log line shows it. Any difference in rule (class,
    charge, cap, slot choice on equal readings) blocks the switch until fixed. `v3ctl.py shadow` prints the summary; it
    goes to the XO before the switch.
+   **The load-hold item (XO's ruling, 6 Dec 09:40Z).** Live traffic gave 4 load holds in 12 hours (22,882 PACE holds and
+   2,469 TL-CAP refusals in the same time), so a 2-hour shadow at one call in five is unlikely to compare one. The item
+   counts as met by the differential when a 250-scenario seed's summary shows more than zero scenarios ending in a load
+   hold, all equal against the live picker, together with the four deliberate faults in that rule being caught
+   (hold-not-over, eff-over-hold, load-weight, hot-iowait). Every other item stays as written and is met by live
+   traffic. `--shadow-not-met-ok` is used only when the load-hold item is the single item missing, and the CHANGES line
+   names that, the seed, the count and the four faults. A live load hold during the shadow is compared like any other
+   call; a difference there is a RULE difference and blocks. No load hold is ever forced on a live host.
 4. **The XO's slot**: not before the change-revision-41dbb0f68 sync has signed and merged; a quiet minute; the XO told the second.
 
 ## Switching on, and off
