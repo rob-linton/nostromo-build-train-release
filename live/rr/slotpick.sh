@@ -209,6 +209,29 @@ PFLOOR=${SLOTPICK_GAP_FLOOR_LOAD:-48}; PGAPLO=${SLOTPICK_HOST_GAP_LOW_S:-20}
 # TL-CAP, the ordered picker and the governor are untouched. Automatic revert: when any read host's load5 is over revert-over,
 # the file is set aside (PICK-CHARGE-BY-KIND.reverted-<UTC>), one CHARGE-REVERT line is logged, and the flat charge applies
 # again from this pick on. Undo by hand: rm the file.
+# v3 6 Dec (operator's order; found right after the charge by kind went on, 03:15Z): above the floor the start gap is what
+# limits starts, not the charge: 120 s per host means the whole fleet starts at most one row a minute while both hosts are
+# over load5 48, against about 1.25 rows a minute asked for. The gap was added on 4 Dec to stop a burst on a dip of the
+# lagging 5-minute load; the charge does that job and now charges each row kind what it was measured to add.
+# rr/PICK-GAP (ABSENT = the 120 s gap, exactly as before): a line "gap <seconds>" sets the gap above the floor (accepted
+# only from the low-load gap up to the default, else ignored), an optional line "above <load5>" (a host over that load keeps
+# the default gap) and an optional line "revert-over <load5>". When any read
+# host's load5 is over revert-over the file is set aside (PICK-GAP.reverted-<UTC>), one GAP-REVERT line is logged and this
+# pick already uses the default gap. The gap under the floor, the charge, the load hold and TL-CAP are untouched. Undo: rm.
+PGF="$(dirname "$0")/PICK-GAP"
+if [ -r "$PGF" ]; then
+  pgv=$(awk '$1 == "gap" && $2 ~ /^[0-9]+$/ {print $2; exit}' "$PGF" 2>/dev/null); pgr=$(awk '$1 == "revert-over" && $2 ~ /^[0-9]+(\.[0-9]+)?$/ {print $2; exit}' "$PGF" 2>/dev/null)
+  pgc=$(awk '$1 == "above" && $2 ~ /^[0-9]+(\.[0-9]+)?$/ {print $2; exit}' "$PGF" 2>/dev/null)
+  if [ -n "$pgv" ] && [ "$pgv" -ge "$PGAPLO" ] && [ "$pgv" -lt "$PGAP" ]; then pgo=
+    if [ -n "$pgr" ]; then for h in worker_a worker_b; do
+      if [ -n "${L5[$h]:-}" ] && awk -v a="${L5[$h]}" -v r="$pgr" 'BEGIN {exit !(a > r)}'; then
+        mv "$PGF" "$PGF.reverted-$(date -u +%Y%m%dT%H%M%SZ)" 2>/dev/null && say "GAP-REVERT: $h load5 ${L5[$h]} is over revert-over $pgr: rr/PICK-GAP set aside; the start gap is ${PGAP}s again"
+        pgo=1; break; fi; done; fi
+    # L6 review (MED): the middle gap applies per host only while that host's load5 is at or under "above <load5>" (when the
+    # line is given); over it the host keeps the default gap, so the faster gap adds nothing near the hold.
+    [ -z "$pgo" ] && { PGAPMID=$pgv; PGAPCEIL=${pgc:-}; }
+  fi
+fi
 CBK="$(dirname "$0")/PICK-CHARGE-BY-KIND"; MYCHG=$PCHG; CBKON=; CBKREV=; CBKHIT=
 if [ -r "$CBK" ]; then CBKON=1
   while read -r kc kre; do kre=${kre%%[[:space:]]#*}; kre=${kre%"${kre##*[![:space:]]}"}   # a comment starts at whitespace + "#": a regex may name "#85810" (L6 review M1)
@@ -235,6 +258,8 @@ PACE=; PKEEP=; PWIN=$(( PGAP > PCHS ? PGAP : PCHS ))
 for h in worker_a worker_b; do
   hs=0; for x in "${L[@]}"; do [ -n "${N[$x]:-}" ] && [ "$(host_of "$x")" = "$h" ] && { hs=1; break; }; done; [ $hs = 1 ] || continue
   hg=$PGAP; [ -n "${L5[$h]:-}" ] && awk -v a="${L5[$h]}" -v f="$PFLOOR" 'BEGIN {exit !(a < f)}' && [ "$PGAPLO" -lt "$PGAP" ] && hg=$PGAPLO   # never above the main gap (0 = off)
+  if [ -n "${PGAPMID:-}" ] && [ "$hg" = "$PGAP" ] && [ -n "${L5[$h]:-}" ]; then   # v3 rr/PICK-GAP: the middle gap, only for a host whose load was READ (an unread host keeps the default: L6 review) and is at or under the ceiling line when one is given
+    if [ -z "${PGAPCEIL:-}" ] || awk -v a="${L5[$h]}" -v c="$PGAPCEIL" 'BEGIN {exit !(a <= c)}'; then hg=$PGAPMID; fi; fi
   rg=0; rc=0; cs=0; while read -r x t c; do [ "$(host_of "$x")" = "$h" ] || continue; [ "$t" -gt $((now - hg)) ] && rg=$((rg + 1)); [ "$t" -gt $((now - PCHS)) ] && { rc=$((rc + 1)); cs=$(awk -v a="$cs" -v b="$c" 'BEGIN {printf "%.2f", a + b}'); }; done \
     < <(awk -v t=$((now - PWIN)) -v d="$PCHG" '$1 == "#" && $3 == "CHARGE" {ch[$4 " " $2] = $5; next} $1 !~ /^#/ && $2 ~ /^[0-9]+$/ && $2 > t {k = $1 " " $2; print $1, $2, ((k in ch) ? ch[k] : d)}' "$LED" 2>/dev/null)
   why=; [ $rg -gt 0 ] && why="$rg start(s) in the last ${hg}s"
@@ -250,6 +275,19 @@ if [ -n "$PACE" ]; then
     say "HOLD: PACE:$PACE: no start anywhere (exit 4; retry next round)$([ -n "$OFAST" ] && echo "; HEAD-FASTPOLL: $OID is the head (class $OMEC), re-poll in 5 s")"; ord_holdout; exit 4
   else for x in "${L[@]}"; do hx=$(host_of "$x"); [[ "$PACE" == *" $hx("* ]] && unset "N[$x]"; done; say "PACE:$PACE"; fi; fi
 if [ -n "$ORD" ] && ! ord_is_head; then ord_wait; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi
+# v3 6 Dec (observer 13:30 and 14:19; XO): the score below is queue minutes; load only breaks ties, so a host at load5 68 won
+# a class-1 lab build over one at 54 and both lab builds shared a host (98 of 96). rr/PICK-LOAD-WEIGHT (ABSENT = off, exactly
+# as before) holds one number, <points>. For a HEAVY pick (SLOTPICK_HEAVY=1) or a full test-suite row (TLKIND), when BOTH hosts
+# still have a candidate slot and their 5-minute loads differ by more than <points>, the busier host's slots are not
+# candidates. Light picks and one-host picks are untouched; unions already choose the least-loaded host (upick). Undo: rm.
+LWF="$(dirname "$0")/PICK-LOAD-WEIGHT"
+lwre=; [ -r "$LWF" ] && lwre=$(awk '$1 ~ /^[0-9]+(\.[0-9]+)?$/ {print $2; exit}' "$LWF" 2>/dev/null)   # optional 2nd field: an ERE on the tag hint that also counts as heavy (L6: the lab .deb rows, "gs13lab")
+if [ -r "$LWF" ] && { [ $LIGHTPICK = 0 ] || [ -n "$TLKIND" ] || { [ -n "$lwre" ] && [[ " ${SLOTPICK_TAGHINT:-} " =~ $lwre ]]; }; }; then lwp=$(awk '$1 ~ /^[0-9]+(\.[0-9]+)?$/ {print $1; exit}' "$LWF" 2>/dev/null)
+  if [ -n "$lwp" ] && [ -n "${L5[worker_a]:-}" ] && [ -n "${L5[worker_b]:-}" ]; then lw1=0; lw2=0
+    for x in "${L[@]}"; do [ -n "${N[$x]:-}" ] || continue; case "$(host_of "$x")" in worker_a) lw1=1;; worker_b) lw2=1;; esac; done
+    if [ $lw1 = 1 ] && [ $lw2 = 1 ]; then lwb=$(awk -v a="${L5[worker_a]}" -v b="${L5[worker_b]}" -v p="$lwp" 'BEGIN {if (a - b > p) print "worker_a"; else if (b - a > p) print "worker_b"}')
+      if [ -n "$lwb" ]; then for x in "${L[@]}"; do [ "$(host_of "$x")" = "$lwb" ] && unset "N[$x]"; done
+        say "LOAD-WEIGHT: heavy pick: $lwb is more than $lwp over the other host (load5${LOADS}): its slots are not candidates"; fi; fi; fi; fi
 best=; bestn=; lightempty=
 score() { local x=$1 r cm; r=$(awk -v x="$x" -v t=$((now - 90)) '$1 == x && $2 > t' "$LED" 2>/dev/null | wc -l)
   cm=$CM; { [ "$(host_of "$x")" = worker_b ] || [ "$(host_of "$x")" = worker_c ]; } && cm=$CM2
