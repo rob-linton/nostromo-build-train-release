@@ -71,6 +71,13 @@ d = mk(now, shadow=True)
 with open(os.path.join(d, "shadow.jsonl"), "w") as fh:
     fh.write('{"t": %d, "same": true}\n{"t": %d, "same": false, "hint": "l3t1 #1"}\nnot json\n{"t": %d, "same": false}\n' % (now - 10, now - 20, now - 7200))
 s3 = f(d); ok("shadow stats: 2 compared in the last hour, 1 different, old and broken lines ignored", (s3["shadow_n"], s3["shadow_diff"]) == (2, 1))
+ex = os.path.join(d, "explained.jsonl")
+with open(ex, "w") as fh:
+    fh.write('{"t": %d, "hint": "l3t1 #1", "class": "ledger-cut"}\nnot json\n{"t": 5, "hint": "other"}\n' % (now - 20))
+os.environ["SCHED_V3_SHADOW_EXPLAINED"] = ex
+s3x = f(d); ok("shadow stats: a difference recorded as explained is not counted as different, and is counted as explained", (s3x["shadow_n"], s3x["shadow_diff"], s3x["shadow_explained"]) == (2, 0, 1))
+os.environ["SCHED_V3_SHADOW_EXPLAINED"] = os.path.join(d, "none.jsonl")
+s3y = f(d); ok("shadow stats: with no explained file the difference counts again", (s3y["shadow_diff"], s3y["shadow_explained"]) == (1, 0))
 
 ok("OVERLOAD: v3 deciding and a host at 97.5 of 96", "worker_b" in (S.overloaded(s, H(50, 97.5), now) or ""))
 ok("not overload: both hosts at or under 96", S.overloaded(s, H(96.0, 90), now) is None)

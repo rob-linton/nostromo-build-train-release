@@ -1563,7 +1563,9 @@ def render_status(f, open_now, recent, note=None):
                  f"{dur(now - sc['last_pick']) + ' ago' if sc.get('last_pick') else 'never seen'}. Switch back: remove {T.RR}/SCHED-V3-ON.")
     elif sc.get("mode") == "shadow":
         L.append(f"Row starts are decided by the old picker; the new scheduler runs in shadow ({sc.get('shadow_n', 0)} calls compared "
-                 f"in the last hour, {sc.get('shadow_diff', 0)} different).")
+                 f"in the last hour, {sc.get('shadow_diff', 0)} different"
+                 + (f"; {sc['shadow_explained']} more differed and are explained: the old picker cut its ledger before the shadow read it"
+                    if sc.get('shadow_explained') else "") + ").")
     else:
         L.append("Row starts are decided by the old picker (rr/slotpick.sh); the new scheduler is not deciding and not in shadow.")
     if f.get("pacing"):
