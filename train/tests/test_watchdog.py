@@ -541,7 +541,7 @@ def e2e_files_holds_queues_and_escalation():
     eq((sorted(f["holds"]), f["pr_holds"]), (["HOLD-MAIN"], [14357]), "released hold files are not holds")
     eq(len(f["holds"]["HOLD-MAIN"]["head"]), 120)
     eq((f["loop2_exit"], len(f["amrun_stopped"]["head"])), (7, 200))
-    assert f["merges"] == ["23:52:14Z change #85717 (commit 21920d61) merged into main as 81ce8afd"], f["merges"]
+    assert f["merges"] == ["10:52 AEDT (23:52Z) change #85717 (commit 21920d61) merged into main as 81ce8afd"], f["merges"]
     got = {a.id: a.severity for a, _ in raised}
     eq(got, {"HOLD-FILE HOLD-MAIN": "info", "RUNNER-STOP-FILE": "page", "LOOP-STOPPED-ON-PURPOSE merge-main": "page"},
        "raised (integration runner absent with an empty queue is silent)")

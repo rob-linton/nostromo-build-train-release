@@ -216,7 +216,12 @@ def merge_line(line):
     m = re.search(r"(\S+) AUTOMERGED #(\d+) (\w+) -> (\S+) ([0-9a-f]{8})", line)
     if not m:
         return one_line(line, 110)
-    return f"{m.group(1)} change #{m.group(2)} (commit {m.group(3)[:8]}) merged into {m.group(4)} as {m.group(5)}"
+    # the log's time is UTC with no date; the operator reads local time, so print both (the fleet box runs on AEDT, UTC+11)
+    when = m.group(1)
+    hm = re.match(r"(\d\d):(\d\d):(\d\d)Z$", when)
+    if hm:
+        when = f"{(int(hm.group(1)) + 11) % 24:02d}:{hm.group(2)} AEDT ({hm.group(1)}:{hm.group(2)}Z)"
+    return f"{when} change #{m.group(2)} (commit {m.group(3)[:8]}) merged into {m.group(4)} as {m.group(5)}"
 
 
 def percentile(vals, pct):
@@ -861,7 +866,7 @@ def render_status(f, open_now, recent, note=None):
     if len(old) > 12:
         L.append(f"  - and {len(old) - 12} more (oldest first; 'at least' = already held when recording began)")
 
-    L += ["", "## Last 5 merges into main (times in UTC; the merge log carries no date)"]
+    L += ["", "## Last 5 merges into main (local time first; the merge log carries no date)"]
     L += [f"- {m}" for m in f["merges"][::-1]] or ["- none found in the merge log"]
 
     g = f.get("gh")
