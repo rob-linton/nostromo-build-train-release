@@ -450,6 +450,71 @@ def shadow_record_inferred(t, evidence, accepted):
     return 0
 
 
+def head_view(hours=1.0):
+    """The asking-head rule against what the picker really did, from the log lines that carry the rule's view (shadow log
+    while the bash picker decides, decision log once the engine does; rr/SCHED-V3-HEAD present, either mode).
+    A call reaches the head test only after the pause, the load hold, its own cap check and the pace, so "would have gone
+    on" means pacing room existed; whether a slot would then have scored is not known (slots_left says how many of the
+    caller's slots were still candidates). One-step: each call is judged against what really happened before it; a launch
+    that polled many times is counted once under 'launches'."""
+    since = T.now() - hours * 3600
+    f = lambda x: time.strftime("%H:%M:%SZ", time.gmtime(x))
+    rows = []
+    for name, shadow in (("sched-shadow.jsonl", True), ("sched-decisions.jsonl", False)):
+        try:
+            for line in open(os.path.join(T.STATE, name), errors="replace"):
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if (r.get("t") or 0) >= since:
+                    r["_shadow"] = shadow
+                    rows.append(r)
+        except OSError:
+            continue
+    rows.sort(key=lambda r: r.get("t") or 0)
+    hv = [r for r in rows if r.get("head")]
+    if not hv:
+        print(f"no line in the last {hours:g} h carries the head rule's view (rr/SCHED-V3-HEAD absent, or the pinned engine does not know the rule)")
+    else:
+        go = [r for r in hv if r["head"].get("would_go_on")]
+        why = {}
+        for r in go:
+            for _w, reason in r["head"].get("passed") or []:
+                k = "not asking" if reason.startswith("not asking") else "a full test-suite row at the cap" if "cap" in reason else reason[:40]
+                why[k] = why.get(k, 0) + 1
+        launches = {(r.get("hint") or "")[:80] for r in go}
+        mins = (hv[-1]["t"] - hv[0]["t"]) / 60 or 1
+        slots0 = sum(1 for r in go if not r["head"].get("slots_left"))
+        print(f"asking-head rule, {len(hv)} calls that reached the head test, {f(hv[0]['t'])} to {f(hv[-1]['t'])} ({mins:.0f} min); file mode: {hv[-1]['head'].get('mode')}, asking {hv[-1]['head'].get('asking')} s")
+        print(f"  the rule would have let through: {len(go)} calls from {len(launches)} launches ({len(launches) / mins:.2f} launches a minute); "
+              f"of those calls {slots0} had no candidate slot left")
+        print(f"  waiters passed over in those calls, by reason: {why or 'none'}")
+        minutes = {r['t'] // 60 for r in go}
+        print(f"  minutes in which at least one waiting launch would have gone on: {len(minutes)} of {mins:.0f}")
+    # refused heads with waiters behind them, by the reason they were refused for (every line carries waiters_ahead/behind)
+    rh = {}
+    seen = 0
+    for r in rows:
+        ah, bh = r.get("waiters_ahead"), r.get("waiters_behind")
+        if ah is None or bh is None:
+            continue
+        seen += 1
+        rc = (r.get("v3") or {}).get("rc") if r.get("_shadow") else r.get("rc")
+        reason = ((r.get("v3") or {}).get("reason") if r.get("_shadow") else r.get("reason")) or ""
+        if ah == 0 and rc == 4 and bh > 0:
+            k = "TL-CAP" if "TL-CAP" in reason else "PACE" if "PACE" in reason else "LOAD-HOLD" if "LOAD-HOLD" in reason else reason[:30] or "other"
+            g = rh.setdefault(k, [0, 0])
+            g[0] += 1
+            g[1] += bh
+    if seen:
+        print(f"refused heads with waiters behind them ({seen} lines carry the counts): " + ("; ".join(
+            f"{k}: {n} calls, {tot / n:.0f} waiters behind on average" for k, (n, tot) in sorted(rh.items(), key=lambda x: -x[1][0])) or "none"))
+    else:
+        print("no line carries waiters_ahead and waiters_behind yet (they come with the engine that knows the head rule)")
+    return 0
+
+
 def step(c, label, shas):
     """Every run of one step (e.g. T:test-build-train) in the store: its own exit code (not the wrapper's), the row's
     seconds when the row has only that step, and, for each given merge commit, whether the row's commit contains it
@@ -603,6 +668,8 @@ def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "step":
         return step(T.db(readonly=True), sys.argv[2], sys.argv[3:])
+    if cmd == "head":
+        return head_view(float(sys.argv[2]) if len(sys.argv) > 2 else 1)
     if cmd == "shadowdiff":
         if "--record-inferred" in sys.argv:      # a difference with no kept ledger copy, accepted on other evidence: <t> '<evidence>' '<who accepted, when>'
             i = sys.argv.index("--record-inferred")
