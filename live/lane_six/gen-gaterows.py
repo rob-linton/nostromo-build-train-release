@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # gen-gaterows.py <pr> <head40> <tagpfx> <clone> <basebranch>: prints launcher lines for select_gates' list (selg.py): plain gates in
 # rows of <= 9 (<tagpfx>g9<N>x<pr>), CARGO gates as one tests-lane row (<tagpfx>tl<pr>, check-tests-lane.sh) plus one row with the rest
-# (<tagpfx>tl<pr>g). Gate rows use L6_GATEROW_CMDLINE=1 L6_GATEROW_ROOT_CWD=1.
+# (<tagpfx>tg<pr>: NOT tl, so slotpick TL-CAP does not count it; XO + observer, L9 checked 6 Dec). Gate rows use L6_GATEROW_CMDLINE=1 L6_GATEROW_ROOT_CWD=1.
 import sys, subprocess
 pr, H, tp, C, B = sys.argv[1:6]
 out = subprocess.run(['python3', '/tmp/lane_six/selg.py', C, H, B], capture_output=True, text=True, check=True).stdout.split('\n')
@@ -18,5 +18,5 @@ for i in range(0, len(plain), 9):
 if 'scripts/check-tests-lane.sh' in cargo:
     print(f'gate {pr} {H} {tp}tl{pr} 1 "scripts/check-tests-lane.sh"')
 rest = [g for g in cargo if g != 'scripts/check-tests-lane.sh']
-if rest: print(f'{pfx}gate {pr} {H} {tp}tl{pr}g 0 "{" ".join(rest)}"')
+if rest: print(f'{pfx}gate {pr} {H} {tp}tg{pr} 0 "{" ".join(rest)}"')
 print(f'# {tp}{pr}: plain={len(plain)} cargo={len(cargo)}', file=sys.stderr)
