@@ -276,8 +276,14 @@ def shadow(c, hours):
     nx = sum(1 for r in diff if (r.get("t"), r.get("hint")) in done)
     diff_all, diff = diff, [r for r in diff if (r.get("t"), r.get("hint")) not in done]
     nt = sum(1 for r in diff if cls(r) == "timing")
+    tie_keys = set(shadowdiff(quiet=True) or ()) if (len(diff) - nt) else set()
+    ties = [r for r in diff if cls(r) != "timing" and (r.get("t"), r.get("hint")) in tie_keys]
+    diff = [r for r in diff if r not in ties]
     print(f"  different: {len(diff_all)} ({nt} timing, {len(diff) - nt} RULE"
-          + (f", {nx} explained with evidence: the bash picker cut its ledger before the shadow read it; `v3ctl.py shadowdiff`" if nx else "") + ")")
+          + (f", {nx} explained with evidence: the bash picker cut its ledger before the shadow read it; `v3ctl.py shadowdiff`" if nx else "")
+          + (f", {len(ties)} ENQ-TIE (inferred: two launches enqueued in the same second, the shadow rebuilt one enqueue time a second late; shown, not recorded)" if ties else "") + ")")
+    for r in ties:
+        print(f"    {f(r['t'])} ENQ-TIE hint '{(r.get('hint') or '')[:40]}' bash started it on '{(r.get('bash') or {}).get('out')}'; the engine in shadow: {str((r.get('v3') or {}).get('reason') or '')[:90]}")
     # the engine file may have been swapped during the shadow (the log lines do not name it): split at the install time
     try:
         pin = open(os.environ.get("SCHED_V3_PINNED", os.path.join(T.STATE, "sched", "PINNED"))).read().split()
@@ -334,7 +340,7 @@ def explained():
     return out
 
 
-def shadowdiff(record=False):
+def shadowdiff(record=False, quiet=False):
     """Every differing PICK in the shadow log, read against the kept copies of the bash picker's ledger
     (~/train-v3/ledger-arch/led-HHMMSS.gz, one every 20 s).
 
@@ -348,6 +354,7 @@ def shadowdiff(record=False):
     that host, and the ledger after the cut did not reach back 300 s. Anything else stays RULE. --record writes the
     LEDGER-CUT ones to the explained file, which the shadow view then leaves out of its RULE count."""
     import glob
+    say = (lambda *a, **k: None) if quiet else print
     import gzip
     path = os.environ.get("SCHED_V3_SHADOW_LOG", os.path.join(T.STATE, "sched-shadow.jsonl"))
     arch = sorted(glob.glob(os.path.join(os.environ.get("SCHED_V3_LEDGER_ARCH", os.path.join(T.STATE, "ledger-arch")), "led-*.gz")))
@@ -361,19 +368,22 @@ def shadowdiff(record=False):
         if not r.get("same", True):
             diffs.append(r)
     done = explained()
-    print(f"{len(diffs)} differing call(s) in the shadow log; {len(arch)} kept ledger copies; {len(done)} already recorded as explained")
+    say(f"{len(diffs)} differing call(s) in the shadow log; {len(arch)} kept ledger copies; {len(done)} already recorded as explained")
     ts_of = lambda ln: (re.search(r"\b(1[0-9]{9})\b", ln) or [None, None])[1]
+    ties = []
     for r in diffs:
         b, v = r.get("bash") or {}, r.get("v3") or {}
         head = f"{f(r['t'])} '{(r.get('hint') or '')[:40]}' bash rc={b.get('rc')} out='{b.get('out')}' | engine rc={v.get('rc')} out='{v.get('out')}'"
-        if b.get("rc") == 0 and v.get("rc") == 4 and str(v.get("reason") or "").startswith("WAIT: head is "):
+        if b.get("rc") == 0 and v.get("rc") == 4 and str(v.get("reason") or "").startswith("WAIT: head is ") and not r.get("enq_handed"):
             # The bash picker started this caller as the head; the engine, in shadow, says another waiter is the head. In shadow
             # the caller's own enqueue time is REBUILT (the picker dropped its line when it picked): the picker's `now` minus the
             # head's wait it computed a moment earlier (its upsert time; rr/slotpick.sh lines 237 and 246). When those two clock
             # reads straddle a second, the rebuilt time is one second late, and the caller loses a tie with a waiter enqueued in
             # the SAME second (the picker breaks that tie by id). Classed ENQ-TIE only on the picker's own WAIT lines in the kept
             # ledger copies: before the pick they name THIS caller as head, after it they name the engine's head, and both were
-            # enqueued in the same second, same class. Not recorded as explained without --record-ties (a ruling is needed).
+            # enqueued in the same second, same class. INFERRED (the two clock reads are not logged). The observer's ruling,
+            # 7 Dec: its own class, always shown, NEVER recorded away; and once the picker hands the shadow the caller's real
+            # enqueue time (a line with "enq_handed": true), a difference of this shape is a RULE difference.
             m = re.match(r"WAIT: head is (.*?)\|[0-9]+ \(class (\d), waiting (\d+)s\); you are (.*?)\|[0-9]+ \(class (\d)\)", str(v.get("reason")))
             verdict = "RULE: the engine names another head and the kept ledger copies do not show a same-second tie"
             if m:
@@ -396,17 +406,13 @@ def shadowdiff(record=False):
                 if enq[me] and enq[eh] and ec == mc and min(enq[me]) == min(enq[eh]):
                     verdict = (f"ENQ-TIE: the picker's own lines name '{me[:30]}' as head before the pick and '{eh[:30]}' after it, both class {ec}, "
                                f"both enqueued in the second {f(min(enq[me]))} (the logged waits put each at {sorted(enq[me])} and {sorted(enq[eh])}: "
-                               f"the one-second jitter is the picker's two clock reads). The shadow rebuilt this caller's enqueue time one second late. Not a rule difference.")
-                    if "--record-ties" in sys.argv and (r["t"], r.get("hint")) not in done:
-                        with open(EXPLAINED, "a") as fh:
-                            fh.write(json.dumps({"t": r["t"], "hint": r.get("hint"), "class": "enq-tie", "bash": b.get("out"), "engine": "WAIT behind " + eh[:60],
-                                                 "enqueued": min(enq[me]), "recorded": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                                                 "by": "v3ctl shadowdiff --record-ties (the picker's own WAIT lines)"}) + "\n")
-                        verdict += " Recorded as explained."
-            print(f"{head}\n    {verdict}")
+                               f"the one-second jitter is the picker's two clock reads). The shadow rebuilt this caller's enqueue time one second late (INFERRED: the two clock reads are not logged). Shown, never recorded away.")
+            if verdict.startswith("ENQ-TIE"):
+                ties.append((r["t"], r.get("hint")))
+            say(f"{head}\n    {verdict}")
             continue
         if b.get("rc") != 0 or v.get("rc") != 0 or not b.get("out") or not v.get("out"):
-            print(f"{head}\n    RULE: not a pick on both sides; this check has nothing to say about it")
+            say(f"{head}\n    RULE: not a pick on both sides; this check has nothing to say about it")
             continue
         found = None
         for a in arch:                                           # the first kept copy that holds this call's pick line
@@ -422,7 +428,7 @@ def shadowdiff(record=False):
             if found:
                 break
         if not found:
-            print(f"{head}\n    RULE (unread): no kept ledger copy holds this call's pick line (copies begin {os.path.basename(arch[0])[4:10] if arch else 'never'})")
+            say(f"{head}\n    RULE (unread): no kept ledger copy holds this call's pick line (copies begin {os.path.basename(arch[0])[4:10] if arch else 'never'})")
             continue
         a, lines, i = found
         pick_t = int(lines[i].split()[1])
@@ -443,20 +449,20 @@ def shadowdiff(record=False):
         span = (pick_t - first) if first else None
         charged = vh in held and ("charged" in held[vh] or "pick(s) x" in held[vh]) and "over hold" in held[vh]
         cut = span is not None and span < 300 and len(lines) >= 600
-        print(head)
-        print(f"    bash's own line for this call: PACE:{pace or ' (none: bash held no host)'}")
-        print(f"    kept copy {os.path.basename(a)}: {len([x for x in lines if x])} lines, reaching back {span} s before the pick (the charge window is 300 s)")
+        say(head)
+        say(f"    bash's own line for this call: PACE:{pace or ' (none: bash held no host)'}")
+        say(f"    kept copy {os.path.basename(a)}: {len([x for x in lines if x])} lines, reaching back {span} s before the pick (the charge window is 300 s)")
         if charged and cut:
-            print(f"    LEDGER-CUT: bash held {vh} for charged starts and chose {bh}; the engine, reading the ledger after the cut, chose {vh}. Not a rule difference.")
+            say(f"    LEDGER-CUT: bash held {vh} for charged starts and chose {bh}; the engine, reading the ledger after the cut, chose {vh}. Not a rule difference.")
             if record and (r["t"], r.get("hint")) not in done:
                 with open(EXPLAINED, "a") as fh:
                     fh.write(json.dumps({"t": r["t"], "hint": r.get("hint"), "class": "ledger-cut", "bash": b.get("out"), "engine": v.get("out"),
                                          "bash_pace_line": (pace or "")[:300], "ledger_copy": os.path.basename(a), "ledger_span_s": span,
                                          "recorded": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "by": "v3ctl shadowdiff (bash's own PACE line)"}) + "\n")
-                print("    recorded as explained")
+                say("    recorded as explained")
         else:
-            print(f"    RULE: bash's line does not show it holding {vh} for charged starts with a ledger cut short ({'held ' + vh if vh in held else 'not held'}; span {span})")
-    return 0
+            say(f"    RULE: bash's line does not show it holding {vh} for charged starts with a ledger cut short ({'held ' + vh if vh in held else 'not held'}; span {span})")
+    return ties if quiet else 0
 
 
 def shadow_record_inferred(t, evidence, accepted):
@@ -710,6 +716,9 @@ def main():
     if cmd == "head":
         return head_view(float(sys.argv[2]) if len(sys.argv) > 2 else 1)
     if cmd == "shadowdiff":
+        if "--record-ties" in sys.argv:
+            print("REFUSE: an ENQ-TIE is shown in its own class and never recorded away (the observer's ruling, 7 Dec)")
+            return 2
         if "--record-inferred" in sys.argv:      # a difference with no kept ledger copy, accepted on other evidence: <t> '<evidence>' '<who accepted, when>'
             i = sys.argv.index("--record-inferred")
             return shadow_record_inferred(int(sys.argv[i + 1]), sys.argv[i + 2], sys.argv[i + 3])

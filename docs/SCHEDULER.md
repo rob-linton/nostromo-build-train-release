@@ -189,5 +189,18 @@ enqueue time, under the lock.
 **What it needs.** The picker should hand the shadow the caller's exact enqueue time (or its list-update time); one
 more value on the hand-over's export line, for lane 6's file after the cut, with the ledger hand-off. Until then
 `v3ctl.py shadowdiff` classes such a difference ENQ-TIE only on the picker's own WAIT lines (this caller named as head
-before the pick, the engine's head after it, same class, same enqueue second), and RULE otherwise. It is shown, and
-recorded as explained only with `--record-ties`, which waits for the observer's and the XO's word.
+before the pick, the engine's head after it, same class, same enqueue second), and RULE otherwise.
+
+**Ruling (the observer, delegated for the operator, 7 Dec 04:01 AEDT; the XO had accepted the explanation):** an ENQ-TIE
+counts as explained for the parity record, is INFERRED (the two clock reads are not logged) and is said to be so
+wherever it is quoted; it is shown in its own class and never recorded away (`--record-ties` is refused by the tool).
+It does not count toward the switch-on condition either way: the two shadow hours before switch-on are read on a
+shadow that is handed the real enqueue time, and there a difference of this shape is a RULE difference until proven
+otherwise (the tool offers the class only for lines without `"enq_handed": true`).
+
+**One install after the cut** (the observer's second ruling): the corrected hand-over lines, the cut ledger lines and
+the caller's real enqueue time go into the live picker together, as one diff named by hash, read by lane 6 and by the
+observer; the engine file that reads them is named by hash; the caller table, the hand-over test with its repeat rows
+and the differential are re-run on that pair. Owed before switch-on, in order: that install; two clean shadow hours on
+that pair (0 RULE differences, a hold at the load hold compared); the parity summary and both caller tables to the
+observer; the XO's minute. Not built during the cut (the XO).
