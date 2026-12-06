@@ -206,3 +206,34 @@ Each is a patch file with a fixture test in `train/patches/`, applied by the own
 A note to the XO and the observer before each live change: what, why, how to undo. `~/train-v3/STATUS.md` is the
 running state. The operator gets a status report when the plan is sent, at each stage that changes cost or merging,
 and at 06:00.
+
+## 9. Additions, 6 Dec 12:10 AEDT: first data, lane answers and the independent review
+
+An independent research paper (5 Dec, supplied by the operator) and the first hour of v3's own data change four things.
+
+1. **The wait is upstream of the build hosts now.** The independent paper measured log-creation-to-start on the hosts
+   at a median 79.6 minutes on 3 Dec and 9 seconds on 5 Dec; v3's first sample agrees (26 rows running, 1 queued on a
+   host). The waiting moved into launchers that poll the slot picker: at 01:02Z, in one minute, the picker gave 2 picks
+   and 37 HOLD answers, all for pacing, with 107 launcher units waiting, while the hosts' 5-minute loads were about 47
+   and 43 of 96 cores. The event log now records this each minute (`admission.sample`). Admission, not capacity, is
+   what a ready row waits on tonight.
+2. **Admission is a decision already in front of the operator.** Lane 6 measured that every row kind except the full
+   test-suite row adds under 5 to host load in its first ten minutes, while each pick is charged 10 for 300 seconds, and
+   that full test-suite rows peak 50 to 60 minutes after their pick, which the charge never sees
+   (`/var/tmp/lane_six/CHARGE-BY-KIND.md`, `DESIGN-PACING.md`). The cap of five full test-suite rows per host is on trial.
+   v3 does not change a pacing setting tonight; it measures them and puts the charge to the operator with numbers.
+3. **The reaper's rule is narrower than "head moved".** Lane 9: the signer reads only rows at the current head, so a
+   row at an old head can never count. Lane 6: stop a row only if its commit WAS the head when it launched; a commit
+   that never was a head is a deliberate proof. Built that way (53 rule tests). Tonight's waste is small (1 of 19 live
+   rows in the first dry pass); the 45.7% was measured on the busiest days.
+4. **One host is a load question, not a slot question.** 26 running rows produced a combined 5-minute load of about
+   103; one host under the 90 hold carries about 22. The drain gate therefore adds: combined load5 of the two hosts
+   under 72 (75% of one host's cores) over the window, and no full test-suite row waiting. The lever is compile load
+   per row, which is the kept worktree (WP7): lane 8 is rebasing its patches for a PR, lane 6 trials it on two slots.
+
+Measures added to the report from the independent paper's definitions: rows whose wrapper exit was zero while a step
+was red (count them as red by step, never by wrapper); time from a head's first red row to its next push or signature
+(first actionable failure, as far as the logs allow); useful merges per running host-hour; pre-dispatch wait.
+
+Ownership changes on 6 Dec: the XO ruled this repo the one home for the train's scripts; the service cut-over (D-4)
+moved from lane 6 to this plan, with gaps named by the XO (`docs/CUTOVER.md`); lane 6 runs the batching trial tonight.
