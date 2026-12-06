@@ -19,6 +19,7 @@ The watchdog never acts.
 | `train-evlog` | every minute: rows from both hosts, changes from GitHub, merge logs, signer rounds, queues, holds, unions, loops, admission | `~/train-v3/state.db`, `~/train-v3/events/YYYY-MM-DD.jsonl` | `systemctl --user disable --now train-evlog` |
 | `train-watchdog` | every minute: the rules in `train/bin/watchdog.py`; alerts only | `STATUS.md`, `ALERTS.jsonl` | same, `train-watchdog` |
 | `train-reaper` | every minute: finds rows at a replaced head or of a merged/closed change; ends them only in mode `queued` or `all` | events `reaper.*` | `touch ~/train-v3/REAPER-OFF`, or `echo dry > ~/train-v3/REAPER-MODE` |
+| `train-sched-guard` | every minute while `rr/SCHED-V3-ON` exists: sets the v3 engine aside if it stops starting rows or a host passes its cores | `rr/sched-v3-fallback.log`, event `sched.guard.tripped` | `touch ~/train-v3/SCHED-GUARD-OFF` |
 | `train-drift.timer` | every 10 minutes: copies the live scripts into `live/`, secret scan, commit, push | this repo | same, `train-drift.timer` |
 
 On each build host: `~/train-v3/rowscan.py` and its state file, run by the event log over ssh once a minute. It only
@@ -47,6 +48,35 @@ round; any stale read means no action. It uses `rr/ec2-cancel-queued.sh` (queued
 (started: TERM, 180 s grace, log stamped `NOT-RUN stopped-superseded`, which graders read as void, never red).
 If a change is force-pushed back to an old head, rows the reaper stopped at that head must be re-run (lane 9).
 
+## The scheduler (which row starts, where, when)
+
+Design and switch-on conditions: `docs/SCHEDULER.md`. The first lines of `STATUS.md` say which engine decides.
+
+- Today's picker is `rr/slotpick.sh` (bash, lane 6's file). The v3 engine is `train/sched/pick.py`; the copy the picker
+  would run is the pinned one, `~/train-v3/sched/pick.py` (`bash train/sched/install-engine.sh --check` shows its
+  sha256, commit and whether the flags are on; `install-engine.sh` installs a committed version and refuses while the
+  engine is deciding).
+- `rr/SCHED-V3-SHADOW` present: the bash picker decides; one call in five is also decided by the engine without writing
+  anything, and the pair is logged. `python3 train/bin/v3ctl.py shadow 3` prints the comparison and whether the
+  switch-on condition is met. Remove the file to stop the shadow.
+- `rr/SCHED-V3-ON` present: the engine decides. **To go back to the bash picker: `rm rr/SCHED-V3-ON`.** Nothing is
+  restarted; the next call is answered by bash.
+- The engine switches itself off (`SCHED-V3-ON.tripped-<UTC>`, reason in `rr/sched-v3-fallback.log`) on any fault, on a
+  host passing a pacing file's bar, and through `train-sched-guard` when no row has started for 10 minutes with room on
+  a host or a host is above its 96 cores. After a trip the train is on the bash picker; read the reason before putting
+  the flag back (`mv rr/SCHED-V3-ON.tripped-... rr/SCHED-V3-ON`).
+- Alerts: `SCHED-V3-STALL` (page), `SCHED-GUARD-DOWN` (page), `SCHED-V3-TRIPPED` (warn, one day), `SCHED-V3-SHADOW-DIFF`
+  (info). Guard off switch: `touch ~/train-v3/SCHED-GUARD-OFF`.
+- Each decision the engine makes is one JSON line in `~/train-v3/sched-decisions.jsonl`.
+
+## The build hosts
+
+- `train/host/rowscan.py`: the read-only row scanner the event log runs each minute.
+- `train/host/armleft.sh list|end`: leftover processes of finished check arms, ended by process group, never in a
+  worktree with a running arm (13 ended on 6 Dec; the cause was fixed by lane 6's runner revision-95cc1d5d8).
+- `train/host/sshd-maxstartups.sh apply|status|undo`: the ssh server's connection limit (raised to 200:30:400 on both
+  hosts on 6 Dec; `status` prints connections dropped in the last hour).
+
 ## The loops (the train itself)
 
 Each loop is moved to its unit `train-<loop>` by `train/bin/cutover.sh <loop>` (or `cutover-at.sh <HH:MM> <loop>`):
@@ -73,11 +103,16 @@ On one host the watchdog's CAPACITY alert means: start the second host (the XO's
 ## Tests
 
 ```
-python3 train/tests/test_reaper.py        # 59 rule cases
-python3 train/tests/test_watchdog.py      # 54 cases
+python3 train/tests/test_reaper.py        # 64 rule cases
+python3 train/tests/test_watchdog.py      # 57 cases
 python3 train/tests/test_hungrow.py       # 6 cases (a row's CPU time from the host; the hung-row rule)
 python3 train/tests/test_envdeny.py       # 14 cases (gate-weakening variables in a build host's environment)
 python3 train/tests/test_collectors.py    # 14 cases
+python3 train/tests/test_sched_guard.py   # 48 cases (who decides, stall, overload, the guard's trip, the watchdog's rules)
+python3 train/sched/tests/test_decide.py  # the engine's decision function
+bash train/sched/tests/handover-test.sh   # 32 cases: the hand-over lines, fail-safe, overload rule, shadow
+python3 train/sched/tests/diff-test.py --n 200 --seed <n>   # bash picker against the engine on random scenarios (minutes; one at a time on the fleet box)
+bash train/patches/main-batch-trial/test-main-batch-paths.sh <script dir>   # the batching trial's arms (fails until lane 9's fixes land)
 bash train/patches/headcheck/test-headcheck.sh
 bash train/services/test-services.sh      # lane 6's unit and one-copy tests (taken over with the units)
 ```
