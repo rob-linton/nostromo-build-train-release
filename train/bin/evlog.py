@@ -37,6 +37,9 @@ def collect_rows(c, ctx):
     # one CPU-time sample per running row per round (rowscan's cpu_s / procs), for the watchdog's HUNG-ROW rule
     c.execute("CREATE TABLE IF NOT EXISTS row_cpu (tag TEXT, t INTEGER, cpu_s REAL, procs INTEGER)")
     c.execute("CREATE INDEX IF NOT EXISTS row_cpu_tag_t ON row_cpu(tag, t)")
+    # the LAST reading of every row, kept after the row ends (row_cpu itself is pruned to running rows): a row's total
+    # CPU time to within one round, for the census's CPU table (a slot-hour of one kind of row is not another's load)
+    c.execute("CREATE TABLE IF NOT EXISTS row_cpu_last (tag TEXT PRIMARY KEY, t INTEGER, cpu_s REAL, procs INTEGER)")
     for host in T.HOSTS:
         since = int(T.kv_get(c, f"rowscan.since.{host}", "0"))
         t0 = T.now()
@@ -81,6 +84,10 @@ def collect_rows(c, ctx):
                 running += 1
                 if isinstance(r.get("cpu_s"), (int, float)) and not isinstance(r["cpu_s"], bool):   # absent from an older rowscan
                     c.execute("INSERT INTO row_cpu (tag, t, cpu_s, procs) VALUES (?,?,?,?)",
+                              (r["tag"], T.now(), float(r["cpu_s"]), r.get("procs") if isinstance(r.get("procs"), int) else None))
+                    # the figure can drop when a process ends unwaited: keep the largest seen, with its time
+                    c.execute("INSERT INTO row_cpu_last (tag, t, cpu_s, procs) VALUES (?,?,?,?) ON CONFLICT(tag) DO UPDATE SET "
+                              "t=excluded.t, cpu_s=max(cpu_s, excluded.cpu_s), procs=excluded.procs",
                               (r["tag"], T.now(), float(r["cpu_s"]), r.get("procs") if isinstance(r.get("procs"), int) else None))
                     if isinstance(r.get("tree"), str):
                         trees[r["tag"]] = {"tree": r["tree"][:300], "own_s": r.get("own_s")}
