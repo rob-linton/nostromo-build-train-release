@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """wholecrate-due.py <PR> <head40> [--record]: is this commit due its ONE whole-crate test run (docs/TEST-SCOPE-B.md, phase 1)?
-   wholecrate-due.py --launched <PR> <head40>   lane 6's launcher says: the whole-crate row for this commit was launched.
+   wholecrate-due.py --launched <PR> <head40>         a whole-crate row was launched for this commit after a DUE answer, or
+                                                       as a fallback or hand row once `on`: no second row for this key
+   wholecrate-due.py --launched-today <PR> <head40>   under `record`: today's logic launched the row early (before the commit
+                                                       was ready). Recorded; later answers are NOT changed by it
+   wholecrate-due.py --void <PR> <head40>             the launched row ended with no green (voided, stopped, host lost): the
+                                                       launch mark is cleared ONCE, so the commit is due again exactly once
 
 Read-only on the train (it writes only its own record files under ~/train-v3). It holds no rule of its own about what
 "ready" means: it loads the signer as a module (sys.argv = ['x'], as the signer's dry tools do) and asks lane 9's
@@ -34,7 +39,11 @@ Files (all under ~/train-v3; WHOLECRATE_* environment variables move them for te
                              its count of consecutive failed looks (the XO, 7 Dec: a look that always fails must be seen)
   wholecrate-calls.jsonl     one short line per call: time, change, head8, answer, milliseconds (the load question)
   wholecrate-record.state.json   last answer and failed-look count per (change, head, key); launches per key
+Every read-change-write of the state file is made under an exclusive lock on <state file>.lock (the observer and the
+XO, 7 Dec: two calls at once must both land), and the record's lines are appended under the same lock.
 """
+import contextlib
+import fcntl
 import importlib.util
 import json
 import os
@@ -121,6 +130,23 @@ def ask(pr, head, signer=None):
         sys.argv = argv
 
 
+@contextlib.contextmanager
+def locked(state):
+    """exclusive lock for one read-change-write of the state file (and the record lines that go with it)."""
+    fh = open(state + '.lock', 'a')
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+        finally:
+            fh.close()
+
+
+KEYS_STATE = ('ans', 'fails', 'launched', 'would', 'cache', 'lastkey', 'today', 'voided')
+
+
 def _state(state):
     try:
         st = json.load(open(state))
@@ -128,13 +154,13 @@ def _state(state):
         st = {}
     if not isinstance(st, dict) or 'ans' not in st:          # the first version kept answers at the top level
         st = {'ans': st if isinstance(st, dict) else {}, 'fails': {}, 'launched': {}, 'would': {}}
-    for k in ('ans', 'fails', 'launched', 'would', 'cache', 'lastkey'):
+    for k in KEYS_STATE:
         st.setdefault(k, {})
     return st
 
 
 def _save(state, st):
-    for k in ('ans', 'fails', 'launched', 'would', 'cache', 'lastkey'):          # oldest first out; the record itself is the history
+    for k in KEYS_STATE:          # oldest first out; the record itself is the history
         if len(st.get(k, {})) > 4000:
             for old in list(st[k])[:len(st[k]) - 4000]:
                 del st[k][old]
@@ -149,24 +175,69 @@ def launched_at(key, state=None):
     return _state(state or STATE)['launched'].get(key) if key else None
 
 
-def mark_launched(pr, head, key=None, now=None, path=None, state=None, by='launcher'):
-    """Lane 6's launcher: the whole-crate row for this commit was launched. The key is the one this script last answered
-    for (change, head); a launch for a commit this script never answered is recorded under '<head>:?' and as a HAND row.
+def mark_launched(pr, head, key=None, now=None, path=None, state=None, by='launcher', today=False):
+    """A whole-crate row was launched for this commit. The key is the one this script last answered for (change, head);
+    a launch for a commit it never answered is recorded under '<head>:?' and as a HAND row (the first real key seen later
+    for that commit adopts it, so it cannot cause a second row).
+    today=True (--launched-today, under `record`): today's logic launched the row early; it is recorded with its time and
+    changes no later answer, so the record still shows when the commit WOULD have become due.
     -> (key, first time or None when it was already recorded)."""
     path, state = path or RECORD, state or STATE
-    st = _state(state)
-    known = st['lastkey'].get('%s %s' % (pr, head))
-    key = key or known or '%s:?' % head
-    if key in st['launched']:
-        return key, None
-    t = int(now or time.time())
-    st['launched'][key] = t
-    st['cache'].pop('%s %s' % (pr, head), None)      # the next question is graded afresh (and answers "already launched")
-    with open(path, 'a') as fh:
-        fh.write(json.dumps({'t': t, 'pr': str(pr), 'head': head, 'key': key, 'event': 'launched', 'by': by,
-                             'hand': known is None, 'after_due': key in st['would']}) + '\n')
-    _save(state, st)
-    return key, t
+    with locked(state):
+        st = _state(state)
+        kf = '%s %s' % (pr, head)
+        known = st['lastkey'].get(kf)
+        key = key or known or '%s:?' % head
+        book = st['today'] if today else st['launched']
+        if key in book:
+            return key, None
+        t = int(now or time.time())
+        book[key] = t
+        if not today:
+            st['cache'].pop(kf, None)                # the next question is graded afresh (and answers "already launched")
+        with open(path, 'a') as fh:
+            fh.write(json.dumps({'t': t, 'pr': str(pr), 'head': head, 'key': key, 'event': 'launched-today' if today else 'launched',
+                                 'by': by, 'hand': known is None, 'after_due': key in st['would']}) + '\n')
+        _save(state, st)
+        return key, t
+
+
+def void_launch(pr, head, now=None, path=None, state=None):
+    """The launched whole-crate row for this commit ended with no green (voided, stopped, host lost, or a red a re-run
+    clears): clear the launch mark so the commit is due again. ONCE per key: a second void of the same key is refused
+    (then only a hand row the XO names can run it again). -> (key, 'cleared' | 'no launch is recorded' | 'already voided once')."""
+    path, state = path or RECORD, state or STATE
+    with locked(state):
+        st = _state(state)
+        kf = '%s %s' % (pr, head)
+        key = st['lastkey'].get(kf)
+        if key not in st['launched']:
+            key = '%s:?' % head if '%s:?' % head in st['launched'] else key
+        if not key or key not in st['launched']:
+            return key, 'no launch is recorded'
+        if key in st['voided']:
+            return key, 'already voided once'
+        t = int(now or time.time())
+        st['voided'][key] = t
+        was = st['launched'].pop(key)
+        st['cache'].pop(kf, None)
+        with open(path, 'a') as fh:
+            fh.write(json.dumps({'t': t, 'pr': str(pr), 'head': head, 'key': key, 'event': 'void', 'launched_at': was}) + '\n')
+        _save(state, st)
+        return key, 'cleared'
+
+
+def adopt_placeholder(pr, head, key, state=None):
+    """A row launched for this commit before any key was known (a fallback after failed looks, a hand row) counts as the
+    row for the first real key seen. -> the launch time now recorded for `key`, or None."""
+    state = state or STATE
+    with locked(state):
+        st = _state(state)
+        ph = '%s:?' % head
+        if key and key not in st['launched'] and ph in st['launched'] and key not in st['voided']:
+            st['launched'][key] = st['launched'].pop(ph)
+            _save(state, st)
+        return st['launched'].get(key) if key else None
 
 
 def record(pr, head, v, due, early, why, now=None, path=None, state=None):
@@ -174,6 +245,11 @@ def record(pr, head, v, due, early, why, now=None, path=None, state=None):
     always a line, with its count of consecutive failed looks; the first DUE for a key is marked would_launch (the launch
     that would have happened: under `record` nothing acts on it). -> True when a line was written."""
     path, state = path or RECORD, state or STATE
+    with locked(state):
+        return _record(pr, head, v, due, early, why, now, path, state)
+
+
+def _record(pr, head, v, due, early, why, now, path, state):
     key = (v or {}).get('key') if isinstance(v, dict) else None
     ans = {'due': due, 'early': early}
     st = _state(state)
@@ -211,18 +287,28 @@ def record(pr, head, v, due, early, why, now=None, path=None, state=None):
 def main(argv):
     args = [a for a in argv[1:] if not a.startswith('--')]
     flags = [a for a in argv[1:] if a.startswith('--')]
-    if len(args) != 2 or len(args[1]) != 40 or any(f not in ('--record', '--launched') for f in flags):
-        print('usage: wholecrate-due.py <PR> <head40> [--record] | --launched <PR> <head40>', file=sys.stderr)
+    if len(args) != 2 or len(args[1]) != 40 or any(f not in ('--record', '--launched', '--launched-today', '--void') for f in flags) \
+            or (len(flags) > 1):
+        print('usage: wholecrate-due.py <PR> <head40> [--record] | --launched <PR> <head40> | --launched-today <PR> <head40> | --void <PR> <head40>', file=sys.stderr)
         return 2
     pr, head = args[0].lstrip('#'), args[1]
-    if '--launched' in flags:
+    if '--launched' in flags or '--launched-today' in flags:
+        today = '--launched-today' in flags
         try:
-            key, t = mark_launched(pr, head)
+            key, t = mark_launched(pr, head, today=today)
         except OSError as e:
             print('%s %s LAUNCH-NOT-RECORDED why=%s' % (pr, head, e))
             return 2
-        print('%s %s LAUNCHED key=%s %s' % (pr, head, key, 'recorded' if t else 'already recorded'))
+        print('%s %s %s key=%s %s' % (pr, head, 'LAUNCHED-TODAY' if today else 'LAUNCHED', key, 'recorded' if t else 'already recorded'))
         return 0
+    if '--void' in flags:
+        try:
+            key, what = void_launch(pr, head)
+        except OSError as e:
+            print('%s %s VOID-NOT-RECORDED why=%s' % (pr, head, e))
+            return 2
+        print('%s %s VOID key=%s %s' % (pr, head, key or '-', what))
+        return 0 if what == 'cleared' else 1
     t0 = time.time()
     kf = '%s %s' % (pr, head)
     if CACHE_ON:
@@ -244,7 +330,7 @@ def main(argv):
     cls = v.get('class') if isinstance(v, dict) and isinstance(v.get('class'), str) and v.get('class') else '-'
     if due:
         try:
-            at = launched_at(key)
+            at = launched_at(key) or adopt_placeholder(pr, head, key)
         except OSError:
             at = None
         if at:
@@ -256,9 +342,9 @@ def main(argv):
     try:
         if '--record' in flags:
             record(pr, head, v, due, early, str(why))
-        if CACHE_ON:
+        with locked(STATE):
             st = _state(STATE)
-            if ttl:
+            if CACHE_ON and ttl:
                 st['cache'][kf] = [int(t0), ttl, key, cls, ' '.join(str(why).split())[:300]]
             else:
                 st['cache'].pop(kf, None)

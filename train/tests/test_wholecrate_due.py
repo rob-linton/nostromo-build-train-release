@@ -214,6 +214,77 @@ class EndToEnd(unittest.TestCase):
         calls = [json.loads(l) for l in open(os.path.join(d, 'calls.jsonl'))]
         self.assertEqual([bool(c.get('reused')) for c in calls][-8:], [False, True, False, False, False, True, False, False])
 
+    def test_an_early_launch_under_record_is_recorded_and_changes_no_answer(self):
+        # under `record` today's logic launches the row before the commit is ready (lane 6's review, 7 Dec): reported with
+        # --launched-today, it must not stop the record seeing the commit become due later
+        r, d = self.run_with(self.FAKE % (view(running=['a.log']),), '--record')
+        self.assertEqual(r.returncode, 1)
+        r = self.again('--launched-today', '15000', H)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, '15000 %s LAUNCHED-TODAY key=aaaaaaaa:main:d0a22d5b recorded' % H))
+        open(self.env['WHOLECRATE_SIGNER'], 'w').write(self.FAKE % (view(),))    # the other rows finish: the commit is ready
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 0, r.stdout)                              # DUE: the early launch did not turn it NOT-DUE
+        lines = [json.loads(l) for l in open(os.path.join(d, 'rec.jsonl'))]
+        self.assertEqual([l.get('event') or ('would' if l.get('would_launch') else 'answer') for l in lines], ['answer', 'launched-today', 'would'])
+        self.assertLess(lines[1]['t'] - 1, lines[2]['t'])                        # the record holds both times: early launch, then would-launch
+
+    def test_a_row_that_ended_with_no_green_is_due_again_exactly_once(self):
+        r, d = self.run_with(self.FAKE % (view(),), '--record')
+        self.again('--launched', '15000', H)
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 1)                                        # not voided: not due (the row is the commit's row)
+        r = self.again('--void', '15000', H)                                     # lane 6 voids the row (stopped, host lost, red a re-run clears)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, '15000 %s VOID key=aaaaaaaa:main:d0a22d5b cleared' % H))
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 0, r.stdout)                              # due again
+        self.again('--launched', '15000', H)
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 1)
+        r = self.again('--void', '15000', H)                                     # the second row fails too: no second way back
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('already voided once', r.stdout)
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 1, r.stdout)
+        r = self.again('--void', '15002', 'e' * 40)                              # nothing was launched for this commit
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('no launch is recorded', r.stdout)
+        ev = [l.get('event') for l in map(json.loads, open(os.path.join(d, 'rec.jsonl'))) if l.get('event')]
+        self.assertEqual(ev, ['launched', 'void', 'launched'])
+
+    def test_a_fallback_or_hand_row_counts_as_the_row_for_the_first_real_key(self):
+        r, d = self.run_with("def whole_crate_view(p, h):\n    raise RuntimeError('x')\n", '--record')   # looks fail: no key is known
+        self.again('--launched', '15000', H)                                     # lane 6's fallback launch after three failed looks
+        open(self.env['WHOLECRATE_SIGNER'], 'w').write(self.FAKE % (view(),))    # the look works now and the commit reads as due
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 1, r.stdout)                              # the fallback row IS its row: no second launch
+        self.assertIn('already launched', r.stdout)
+        st = json.load(open(self.env['WHOLECRATE_STATE']))
+        self.assertEqual(list(st['launched']), ['aaaaaaaa:main:d0a22d5b'])       # the placeholder was adopted by the real key
+
+    def test_two_writers_at_once_both_land(self):
+        # without the lock: two read-change-writes that overlap lose one entry (shown first, with the script's own pieces)
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__('shutil').rmtree(d, ignore_errors=True))
+        st = os.path.join(d, 's.json')
+        a = wcd._state(st); b = wcd._state(st)                                   # both read before either writes
+        a['launched']['k1'] = 1; wcd._save(st, a)
+        b['launched']['k2'] = 2; wcd._save(st, b)
+        self.assertEqual(sorted(wcd._state(st)['launched']), ['k2'])             # k1 is lost: the fault the lock is for
+        # with the lock, through the real entry points, from 24 processes started together
+        r, d = self.run_with(self.FAKE % (view(),))
+        procs = []
+        for i in range(24):
+            args = ['--launched' if i % 3 == 0 else ('--launched-today' if i % 3 == 1 else '--record'), str(16000 + i), ('%02d' % i) * 20]
+            if args[0] == '--record':
+                args = [args[1], args[2], '--record']
+            procs.append(subprocess.Popen([sys.executable, '-B', SCRIPT, *args], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=self.env))
+        errs = [p.communicate()[1] for p in procs]
+        self.assertEqual([e for e in errs if e], [])
+        s = json.load(open(self.env['WHOLECRATE_STATE']))
+        self.assertEqual((len(s['launched']), len(s['today'])), (8, 8))
+        lines = [json.loads(l) for l in open(os.path.join(d, 'rec.jsonl'))]      # every line whole, none lost
+        self.assertEqual(sorted(l.get('event') or 'answer' for l in lines), ['answer'] * 8 + ['launched'] * 8 + ['launched-today'] * 8)
+
     def test_usage(self):
         r = subprocess.run([sys.executable, '-B', SCRIPT, '15000', 'abc'], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
