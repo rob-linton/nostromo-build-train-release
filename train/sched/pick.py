@@ -1,0 +1,1481 @@
+#!/usr/bin/env python3
+"""pick.py: the build train's slot picker as one tested decision engine (train v3, 6 Dec 2026).
+
+An exact behavioural port of rr/slotpick.sh (the union0 version, sha256 97b3c0d2...): same arguments, environment
+variables and defaults, control files, ledger and waiter-file formats, stdout, stderr text and exit codes
+(0 picked or nothing to pick, 3 no slot or paused, 4 held). "bash:NNN" comments name the line of
+/var/tmp/lane_six/stage-union0/slotpick.sh.new that the code below ports.
+
+Shape:  read inputs  ->  decide (PURE: decide_steps / decide)  ->  apply effects (as late and as atomically as possible).
+
+Run it through slotpick.sh (the shim) or the hand-over lines in the bash picker: both set SCHED_V3_DIR (the directory
+of the slotpick.sh that was called: every control file is looked up there, as `$(dirname "$0")` in the bash picker)
+and SCHED_V3_PPID (the caller's pid). Any internal error exits 111 with nothing on stdout.
+
+Extra environment (none of it read by the bash picker):
+  SCHED_V3_DIR           directory of the called slotpick.sh (required)
+  SCHED_V3_PPID          pid of the picker's caller (bash's $PPID); default: this process's parent
+  SCHED_V3_HANDOVER=1    set by the hand-over lines: a data self-revert is NOT performed, exit 111 instead
+  SCHED_V3_DRY=1         shadow mode: decide only, write nothing but one line in the shadow log, never fail
+  SCHED_V3_DECISION_LOG  decision log path ("off" = none). Default ~/train-v3/sched-decisions.jsonl, but OFF
+                         when SLOTPICK_LEDGER names anything other than the live ledger (tests never write the real one)
+  SCHED_V3_SHADOW_LOG    shadow log path, same rule (default ~/train-v3/sched-shadow.jsonl)
+  SCHED_V3_DEADLINE_S    the engine's own deadline (default 280 s): past it, exit 111
+  SCHED_V3_TEST_NOW      tests only: stands in for every `date +%s` the bash picker runs
+  SCHED_V3_FAULT         tests only: 1 = exit 111 at once, hang = sleep until killed
+"""
+import os
+import re
+import sys
+import time
+
+LIVE_LEDGER = '/var/tmp/example-lane/rr/slotpick-recent.txt'
+LIVE_BH = '/var/tmp/lane-fleet/bh.sh'
+HOSTS = ('worker_a', 'worker_b')            # bash:128; also the order bash walks "${!L5[@]}" and "${!HOT[@]}" (measured, bash 5.3)
+I1 = frozenset('h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e'.split())                 # bash:23
+I2 = frozenset('l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g'.split())
+REFUSE = ('REFUSE worker_c (i-00000000000000000) is TERMINATED by Captain order 2 Dec 21:36 AEDT: no row is queued, '
+          'moved, started or read there; no third build machine unless the Captain directs it')
+DEFAULT_LETTERS = 'b c d e f g h i j k l m n o p q r s t u v w x y z a 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 1b 1c 1d 1e'.split()
+DEFAULT_HEAVY = 'g a c 0 1 n b d 2c 2g h i p x'                                           # bash:32
+DEFAULT_HEAVY_OK = 'j k q r s y z e f'                                                    # bash:37
+EXIT_FAULT = 111
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# bash and awk semantics, reproduced where they decide a comparison or a printed number
+# ---------------------------------------------------------------------------------------------------------------
+_DIGITS = re.compile(r'[0-9]+\Z')
+_DECIMAL = re.compile(r'[0-9]+(\.[0-9]+)?\Z')
+_AWK_NUM = re.compile(r'[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?')
+_AWK_WS = ' \t\n\r\f\v'
+_TEST_INT = re.compile(r'[ \t\n]*([-+]?[0-9]+)[ \t\n]*\Z')
+_IFS_SPLIT = re.compile(r'[ \t\n]+')
+
+
+def is_digits(s):
+    """bash [[ $s =~ ^[0-9]+$ ]]"""
+    return _DIGITS.match(s) is not None
+
+
+def is_decimal(s):
+    """bash [[ $s =~ ^[0-9]+(\\.[0-9]+)?$ ]]"""
+    return _DECIMAL.match(s) is not None
+
+
+def awk_looks_numeric(s):
+    """awk's "strnum" test for a field or a -v value: decimal only, optional sign, surrounding blanks allowed."""
+    t = s.strip(_AWK_WS)
+    m = _AWK_NUM.match(t)
+    if m is not None and m.end() == len(t) and t:
+        return True
+    return t.lower() in ('+inf', '-inf', '+nan', '-nan')
+
+
+def awk_num(s):
+    """awk string -> number: the leading numeric prefix, else 0."""
+    t = s.lstrip(_AWK_WS)
+    m = _AWK_NUM.match(t)
+    if m is None:
+        low = t.lower()
+        if low[:4] in ('+inf', '-inf', '+nan', '-nan'):
+            return float(low[:4])
+        return 0.0
+    try:
+        return float(m.group(0))
+    except ValueError:
+        return 0.0
+
+
+def awk_cmp(a, b):
+    """awk comparison of two strnum-capable strings: numeric when both look numeric, else as strings (bytes)."""
+    if awk_looks_numeric(a) and awk_looks_numeric(b):
+        x, y = awk_num(a), awk_num(b)
+    else:
+        x, y = a.encode('utf-8', 'surrogateescape'), b.encode('utf-8', 'surrogateescape')
+    return (x > y) - (x < y)
+
+
+def awk_fmt(x):
+    """awk number -> output string (integral values print as integers, the rest with %.6g)."""
+    if x == int(x) and abs(x) < 1e16:
+        return '%d' % int(x)
+    return '%.6g' % x
+
+
+def awk_fields(rec):
+    """awk default field splitting."""
+    t = rec.strip(' \t\n')
+    return _IFS_SPLIT.split(t) if t else []
+
+
+def awk_records(text):
+    """the lines awk (and grep, tail) see in a file."""
+    if not text:
+        return []
+    recs = text.split('\n')
+    if recs[-1] == '':
+        recs.pop()
+    return recs
+
+
+def awk_v(s):
+    """the value awk gives `-v name=s`: backslash escapes are processed (gawk's warnings are not reproduced)."""
+    if '\\' not in s:
+        return s
+    out, i, n = [], 0, len(s)
+    simple = {'\\': '\\', '"': '"', '/': '/', 'a': '\a', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t', 'v': '\v'}
+    while i < n:
+        c = s[i]
+        if c != '\\' or i + 1 >= n:
+            out.append(c)
+            i += 1
+            continue
+        d = s[i + 1]
+        if d in simple:
+            out.append(simple[d])
+            i += 2
+        elif d in '01234567':
+            j = i + 1
+            while j < n and j < i + 4 and s[j] in '01234567':
+                j += 1
+            out.append(chr(int(s[i + 1:j], 8) & 0xff))
+            i = j
+        else:
+            out.append(d)
+            i += 2
+    return ''.join(out)
+
+
+def test_int(s):
+    """the integer bash's `[ a -gt b ]` reads from a string; None where bash says "integer expression expected"."""
+    m = _TEST_INT.match(s)
+    if m is None:
+        return None
+    v = int(m.group(1))
+    return v if -2 ** 63 <= v < 2 ** 63 else None
+
+
+def arith(s):
+    """a validated number as bash arithmetic $(( )) reads it: a leading 0 means octal."""
+    neg = s.startswith('-')
+    t = s[1:] if neg else s
+    if len(t) > 1 and t[0] == '0' and re.match(r'[0-7]+\Z', t):
+        v = int(t, 8)
+    else:
+        v = int(t) if is_digits(t) else 0        # 08/09 and non-numbers: bash errors here; see README "unsure"
+    return -v if neg else v
+
+
+def ifs_split(s):
+    """unquoted $var word splitting (pathname expansion is not reproduced)."""
+    t = s.strip(' \t\n')
+    return _IFS_SPLIT.split(t) if t else []
+
+
+def read_fields(line, n, ifs=' \t\n'):
+    """bash `read -r v1 .. vn` on one line: the last variable takes the rest, trailing IFS blanks dropped."""
+    t = line.strip(ifs)
+    out = []
+    for _ in range(n - 1):
+        i = 0
+        while i < len(t) and t[i] not in ifs:
+            i += 1
+        out.append(t[:i])
+        t = t[i:].lstrip(ifs)
+    out.append(t)
+    return out
+
+
+def terminated_lines(text):
+    """the lines a `while read; done < file` loop runs its body for: a last line with no newline is skipped."""
+    if not text:
+        return []
+    return text.split('\n')[:-1]
+
+
+def cmdsub(text):
+    """$(command) on text: NULs dropped, trailing newlines removed."""
+    return text.replace('\0', '').rstrip('\n')
+
+
+_libc = None
+
+
+def ere_search(pattern, text):
+    """bash `[[ text =~ $pattern ]]`: the C library's POSIX ERE, the engine bash itself calls; an invalid pattern is no match."""
+    global _libc
+    try:
+        import ctypes
+        if _libc is None:
+            _libc = ctypes.CDLL(None)
+            _libc.setlocale.restype = ctypes.c_char_p
+            for cat in (0, 3):                    # LC_CTYPE, LC_COLLATE from the environment, as bash has them
+                _libc.setlocale(cat, b'')
+        buf = ctypes.create_string_buffer(512)
+        if _libc.regcomp(buf, pattern.encode('utf-8', 'surrogateescape'), 1 | 8) != 0:     # REG_EXTENDED | REG_NOSUB
+            return False
+        try:
+            return _libc.regexec(buf, text.encode('utf-8', 'surrogateescape'), 0, None, 0) == 0
+        finally:
+            _libc.regfree(buf)
+    except Exception:
+        try:
+            return re.search(pattern, text) is not None
+        except re.error:
+            return False
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# inputs and the decision record
+# ---------------------------------------------------------------------------------------------------------------
+class Inputs(object):
+    """Everything known before the hosts are read."""
+
+    def __init__(self, args=(), env=None, **kw):
+        self.args = list(args)
+        self.env = dict(env or {})
+        self.pause = None            # text of rr/SLOTPICK-PAUSE (first 120 bytes), None = absent
+        self.avoid = ''              # $(cat rr/SLOTPICK-AVOID)
+        self.avoid_db = ''           # $(cat rr/SLOTPICK-AVOID-DB rr/SLOTPICK-AVOID-DB.d/*)
+        self.exclusive = None        # text of rr/SLOT-EXCLUSIVE
+        self.ordered = False         # rr/PICKER-ORDERED exists
+        self.class_files = {}        # class-release.txt / class-members.txt / class-onething.txt -> text or None
+        self.c4 = None               # (mtime, text) of class-ready-prs.json when readable
+        self.now0 = 0                # date +%s at the class-4 age test
+        self.real_now = 0.0          # time.time() for the class-4 "updated in the last 36 h" test
+        self.ppid = 0                # the caller ($PPID)
+        self.gppid = ''              # the caller's caller: `ps -o ppid= -p $PPID`
+        self.handover = False        # SCHED_V3_HANDOVER=1: no data self-revert, fault instead
+        self.shadow_enq = None       # shadow only: the enqueue time the bash picker's dropped head had
+        self.__dict__.update(kw)
+
+
+class HostState(object):
+    """What the host reads returned, and the two files bash reads right after them."""
+
+    def __init__(self, outs=None, load_hold=None, tl_cap=None):
+        self.outs = dict(outs or {})     # host -> (text or None when both tries failed, date +%s after the read)
+        self.load_hold = load_hold       # text of rr/LOAD-HOLD or None
+        self.tl_cap = tl_cap             # text of rr/TL-CAP or None
+
+
+class Locked(object):
+    """What is read under the ledger lock."""
+
+    def __init__(self, **kw):
+        self.lock_ok = True
+        self.now = 0
+        self.ledger = None               # text of the ledger or None
+        self.waiters = None              # text of the waiter file when readable, else None
+        self.alive = None                # callable(pid string) -> bool, the `[ -d /proc/<pid> ]` test
+        self.pick_gap = None             # text of rr/PICK-GAP when readable
+        self.charge_by_kind = None       # text of rr/PICK-CHARGE-BY-KIND when readable
+        self.prio = None                 # text of rr/PRIO-PRS.txt
+        self.load_weight = None          # text of rr/PICK-LOAD-WEIGHT when readable
+        self.i3cap = None                # text of rr/SLOTPICK-I3-DBCAP
+        self.__dict__.update(kw)
+
+
+class Decision(object):
+    """The ordered effects of one call and its answer. Effects:
+       ('err', text)                 one stderr line
+       ('say', text, epoch)          stderr "slotpick: text" and ledger "# epoch text"
+       ('ledger', line)              one raw ledger line
+       ('revert', name, text, epoch) set the control file rr/<name> aside; on success say text
+       ('waiters', [lines])          the waiter file's new content
+       ('trim',)                     the ledger is cut to its last 600 lines here
+    """
+
+    def __init__(self):
+        self.effects = []
+        self.out = None        # stdout line, None = nothing
+        self.rc = 0
+        self.fault = None      # a reason to exit 111 instead (hand-over mode: a data self-revert is due)
+        self.info = {'class': None, 'host': None, 'slot': None, 'reason': '', 'loads': {}, 'charged': {},
+                     'waiters_ahead': None}
+
+    def err(self, text):
+        self.effects.append(('err', text))
+
+    def say(self, text, t):
+        self.effects.append(('say', text, t))
+
+    def stderr_lines(self):
+        out = []
+        for e in self.effects:
+            if e[0] == 'err':
+                out.append(e[1])
+            elif e[0] == 'say':
+                out.append('slotpick: ' + e[1])
+        return out
+
+    def says(self):
+        return [e[1] for e in self.effects if e[0] == 'say']
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# the decision: pure. It asks for the host reads and for the state under the lock when it reaches them.
+# ---------------------------------------------------------------------------------------------------------------
+def decide_steps(inp):
+    """Generator. Yields ('hosts', [(host, [slots])]) and expects a HostState; yields ('lock', upsert_only) and
+    expects a Locked. Returns the Decision. No side effects."""
+    d = Decision()
+    env = inp.env
+
+    def E(name, default=''):
+        """${name:-default}"""
+        return env.get(name) or default
+
+    def host_of(x):                                                                       # bash:23
+        if x in I1:
+            return 'worker_a'
+        if x in I2:
+            return 'worker_b'
+        if len(x) == 2 and x[0] == '3' and 'a' <= x[1] <= 'x':
+            d.err(REFUSE)
+        return ''
+
+    # bash:24-26 the letters
+    L = []
+    for a in inp.args:
+        for x in ifs_split(a):
+            if host_of(x):
+                L.append(x)
+            else:
+                d.err("slotpick: ignoring unknown slot letter '%s'" % x)
+    if not inp.args:
+        L = list(DEFAULT_LETTERS)
+    HEAVY = ifs_split(E('SLOTPICK_HEAVY_SLOTS', DEFAULT_HEAVY))                             # bash:32
+    HEAVY_OK = ifs_split(E('SLOTPICK_HEAVY_OK', DEFAULT_HEAVY_OK))                          # bash:37
+    lightpick = True
+    if E('SLOTPICK_HEAVY', '0') == '1':                                                    # bash:38
+        L = HEAVY + HEAVY_OK
+        lightpick = False
+    hint = env.get('SLOTPICK_TAGHINT', '')
+    kind = env.get('SLOTPICK_KIND', '')
+    hold_ok = E('SLOTPICK_HOLD_OK', '0') == '1'
+    fallback = E('SLOTPICK_HOLD_FALLBACK', '0') == '1'
+    DB = E('SLOTPICK_DB', '1') == '1'
+
+    # bash:43 PAUSE
+    if inp.pause is not None:
+        d.err('slotpick: PAUSED: disk (%s)' % inp.pause)
+        d.out, d.rc = 'PAUSED', 3
+        d.info['reason'] = 'PAUSED'
+        return d
+    # bash:46-53 AVOID
+    AVL = inp.avoid
+    if DB:
+        AVL = AVL + '\n' + inp.avoid_db
+    if AVL != '':
+        avl = AVL.split('\n')
+        K = [x for x in L if host_of(x) not in avl]
+        if not K:
+            d.err('slotpick: every candidate host is in SLOTPICK-AVOID')
+            d.info['reason'] = 'every candidate host is in SLOTPICK-AVOID'
+            return d
+        L = K
+    # bash:56-58 EXCLUSIVE
+    exl = []
+    for rec in awk_records(inp.exclusive or ''):
+        f = awk_fields(rec)
+        if f and not f[0].startswith('#'):
+            exl.append(f[0])
+    if exl:
+        L = [x for x in L if x not in exl]
+    if not L:
+        d.err('slotpick: no known slot letter in: %s; printing nothing (queue-X default applies)' % ' '.join(inp.args))
+        d.info['reason'] = 'no known slot letter'
+        return d
+    # bash:63-65
+    JM = E('SLOTPICK_JOB_MIN', '15')
+    CM = E('SLOTPICK_COLD_MIN', '0')
+    if not is_digits(JM):
+        JM = '15'
+    if not is_digits(CM):
+        CM = '30'
+    CM2 = E('SLOTPICK_COLD_MIN_WORKER_B', '0')
+    if not is_digits(CM2):
+        CM2 = '0'
+
+    # bash:74-124 the ordered picker: this caller's class and identity
+    ORD = bool(inp.ordered)
+    O = {}
+    if ORD:
+        OC4AGE = E('SLOTPICK_CLASS4_MAX_AGE_S', '1800')
+        OSTALE = E('SLOTPICK_WAITER_STALE_S', '120')
+        OAGE = E('SLOTPICK_AGE_UP_S', '10800')
+        OWLOG = E('SLOTPICK_WAIT_LOG_S', '60')
+        if not is_digits(OC4AGE):
+            OC4AGE = '1800'
+        if not is_digits(OSTALE):
+            OSTALE = '120'
+        if not is_digits(OAGE):
+            OAGE = '10800'
+        if not is_digits(OWLOG):
+            OWLOG = '60'
+        m = re.search(r'#[0-9]+', hint)                                                   # bash:80
+        OPR = m.group(0)[1:] if m else ''
+        if not OPR:                                                                       # bash:81
+            for tok in re.split(r'[ \n]', hint):
+                if re.match(r'[0-9]{4,6}\Z', tok):
+                    OPR = tok
+                    break
+
+        def oin(name):                                                                    # bash:82
+            text = inp.class_files.get(name)
+            if text is None:
+                return False
+            for rec in awk_records(text):
+                f = awk_fields(rec)
+                if f and not f[0].startswith('#') and awk_cmp(f[0], OPR) == 0:
+                    return True
+            return False
+
+        OHINT0 = hint.replace('\t', ' ').replace('\n', ' ')                               # bash:88
+
+        def otag(name):                                                                   # bash:89
+            text = inp.class_files.get(name)
+            if text is None:
+                return False
+            h = awk_v(' ' + OHINT0 + ' ')
+            for rec in awk_records(text):
+                f = awk_fields(rec)
+                if f and f[0].startswith('tag:') and len(f[0]) > 4 and (' ' + f[0][4:]) in h:
+                    return True
+            return False
+
+        OCLS = 5
+        if OHINT0.split(' ', 1)[0] == 'queue-X-l9union.sh':                               # bash:92 (union0: class 0)
+            OCLS = 0
+        elif oin('class-release.txt') or otag('class-release.txt'):
+            OCLS = 1
+        elif oin('class-members.txt') or otag('class-members.txt'):
+            OCLS = 2
+        elif oin('class-onething.txt') or otag('class-onething.txt'):
+            OCLS = 3
+        elif OPR:                                                                         # bash:95-100
+            if inp.c4 is not None and inp.now0 - inp.c4[0] <= int(OC4AGE) and _class4(inp.c4[1], OPR, inp.real_now):
+                OCLS = 4
+        OPID = env.get('SLOTPICK_WAITER_PID') or inp.gppid                                # bash:104
+        if not is_digits(OPID):
+            OPID = str(inp.ppid)
+        OID = env.get('SLOTPICK_WAITER_ID') or ((hint or 'nohint') + '|' + OPID)          # bash:105
+        OID = OID.replace('\t', ' ').replace('\n', ' ')
+        OHINT = hint.replace('\t', ' ').replace('\n', ' ')
+        O.update(HEAD='', HEADC='', HEADW='', MEC=str(OCLS), RANK='0', LW='0', lines=None)
+        d.info['class'] = OCLS
+        me_awk = awk_v(OID)
+
+        def ord_upsert(lk):                                                               # bash:109-118
+            t = lk.now
+            out, me = [], None
+            if lk.waiters is not None:
+                for line in terminated_lines(lk.waiters):
+                    wid, c, e, sn, pd, lw, h = read_fields(line, 7, '\t')
+                    if not wid:
+                        continue
+                    if not is_digits(c + e + sn + pd):
+                        continue
+                    sni = test_int(sn)
+                    if sni is None or not sni >= t - arith(OSTALE):
+                        continue
+                    if not lk.alive(pd):
+                        continue
+                    if wid == OID:
+                        me = '\t'.join((wid, str(OCLS), e, str(t), OPID, lw or '0', OHINT))
+                        O['LW'] = lw or '0'
+                    else:
+                        out.append('\t'.join((wid, c, e, sn, pd, lw or '0', h)))
+            if me is None:
+                enq = t if inp.shadow_enq is None else inp.shadow_enq
+                me = '\t'.join((OID, str(OCLS), str(enq), str(t), OPID, '0', OHINT))
+            out.append(me)
+            O['lines'] = out
+            d.effects.append(('waiters', list(out)))
+            rows = []                                                                     # bash:116 rank
+            for line in out:
+                f = line.split('\t')
+                f += [''] * (3 - len(f))
+                c = f[1]
+                over3 = (awk_num(c) > 3) if awk_looks_numeric(c) else (c.encode('utf-8', 'surrogateescape') > b'3')
+                if over3 and t - awk_num(f[2]) >= awk_num(OAGE):
+                    c = awk_fmt(awk_num(c) - 1)
+                rows.append(c + '\t' + f[2] + '\t' + f[0])
+            rows.sort(key=lambda r: (_sort_n(r.split('\t')[0]), _sort_n(r.split('\t')[1]),
+                                     r.split('\t')[2].encode('utf-8', 'surrogateescape'), r.encode('utf-8', 'surrogateescape')))
+            hd = hc = hw = rk = mc = ''
+            for nr, r in enumerate(rows, 1):                                              # bash:117
+                f = r.split('\t')
+                if nr == 1:
+                    hd, hc, hw = f[2], f[0], awk_fmt(t - awk_num(f[1]))
+                if awk_cmp(f[2], me_awk) == 0:
+                    rk, mc = str(nr), f[0]
+            O['HEADC'], O['HEADW'], O['RANK'], O['MEC'], O['HEAD'] = read_fields(
+                '\t'.join((hc, hw, rk, mc, hd)), 5, '\t')                                 # bash:118
+            d.info['waiters_ahead'] = (int(O['RANK']) - 1) if is_digits(O['RANK']) else None
+
+        def ord_is_head():                                                                # bash:119
+            return O['HEAD'] == OID
+
+        def ord_drop():                                                                   # bash:120
+            if O['lines'] is None:
+                return
+            O['lines'] = [ln for ln in O['lines'] if awk_cmp(ln.split('\t')[0], me_awk) != 0]
+            d.effects.append(('waiters', list(O['lines'])))
+
+        def wait_text():
+            return ('WAIT: head is %s (class %s, waiting %ss); you are %s (class %s), %sth (ordered picker)'
+                    % (O['HEAD'], O['HEADC'], O['HEADW'], OID, O['MEC'], O['RANK']))
+
+        def ord_wait(lk):                                                                 # bash:121-123
+            t = lk.now
+            d.info['reason'] = wait_text()[:200]
+            if not t - arith(O['LW']) >= int(OWLOG):
+                return
+            d.say(wait_text(), t)
+            new = []
+            for ln in O['lines'] or []:
+                f = ln.split('\t')
+                if awk_cmp(f[0], me_awk) == 0:
+                    f += [''] * (6 - len(f))
+                    f[5] = str(t)
+                    ln = '\t'.join(f)
+                new.append(ln)
+            O['lines'] = new
+            d.effects.append(('waiters', list(new)))
+
+    # bash:128-146 read the hosts
+    req = []
+    for host in HOSTS:
+        mine = [x for x in L if host_of(x) == host]
+        if mine:
+            req.append((host, mine))
+    hs = yield ('hosts', req)
+    N, W, A, HOT, L5, TLC = {}, {}, {}, {}, {}, {}
+    last_t = inp.now0
+    for host, mine in req:
+        out, t_read = hs.outs.get(host, (None, last_t))
+        last_t = t_read
+        if out is None:                                                                   # bash:137
+            d.say("WARN: could not read %s's slot queues (2 tries); its slots %s are NOT scored this pick"
+                  % (host, ' '.join(mine)), t_read)
+            out = ''
+        lines = out.split('\n')
+        for line in lines:                                                                # bash:138
+            x, c, w, a = read_fields(line, 4)
+            if re.match(r'[a-z0-9]{1,2}\Z', x) and is_digits(c):
+                N[x], W[x], A[x] = c, (w or '0'), (a or '-1')
+        hl = hn = hw = h5 = tlc = ''
+        for line in lines:                                                                # bash:141
+            if line.startswith('HOSTLOAD '):
+                _, hl, hn, hw, h5 = read_fields(line, 5)
+                break
+        for line in lines:                                                                # bash:142
+            if line.startswith('TLCOUNT '):
+                _, tlc = read_fields(line, 2)
+                break
+        if is_digits(tlc):
+            TLC[host] = tlc
+        l5 = h5 or hl                                                                     # bash:143
+        if is_decimal(l5):
+            L5[host] = l5
+        if is_digits(hn) and is_digits(hw):                                               # bash:144
+            x10 = E('SLOTPICK_HOT_LOAD_X10', '13')
+            iw = E('SLOTPICK_HOT_IOWAIT', '20')
+            if awk_num(hl or '0') * 10 > awk_num(hn) * awk_num(x10) or awk_cmp(hw, iw) >= 0:
+                HOT[host] = 'load %s on %s cores, iowait %s%%' % (hl, hn, hw)
+    now = last_t
+    for h in HOSTS:
+        if h in L5:
+            d.info['loads'][h] = float(L5[h])
+
+    # bash:155-170 LOAD-HOLD
+    LH = ''
+    for rec in awk_records(hs.load_hold or ''):
+        f = awk_fields(rec)
+        if f and not f[0].startswith('#'):
+            LH = f[0]
+            break
+    if not is_decimal(LH):
+        LH = '90'
+    if float(LH) < 1:
+        LH = '1'
+    LO = ''
+    for h in HOSTS:
+        if h in L5 and (not LO or float(L5[h]) < float(L5[LO])):
+            LO = h
+    OVER, KEEP = '', False
+    for h in HOSTS:
+        if h in L5:
+            if float(L5[h]) > float(LH):
+                OVER += ' ' + h
+            else:
+                KEEP = True
+    LOADS = ''.join(' %s=%s' % (h, L5.get(h, '?')) for h in HOSTS)
+
+    def hold_exit(reason):
+        """bash:167-168 and 184-185: a HOLD decided before the lock; an ordered caller is still upserted under it."""
+        d.info['reason'] = reason[:200]
+        if ORD:
+            lk = yield ('lock', True)
+            if lk.lock_ok:
+                ord_upsert(lk)
+        if hold_ok:
+            d.out = 'HOLD'
+        d.rc = 4
+
+    if OVER:
+        if not KEEP and fallback:
+            d.say('HOLD-FALLBACK: LOAD-HOLD %s: load5%s; every read host is over; SLOTPICK_HOLD_FALLBACK=1 -> picking '
+                  'anyway (the mover places it later)' % (LH, LOADS), now)
+        elif not KEEP:
+            text = ('HOLD: LOAD-HOLD %s: load5%s; every read host is over: no start anywhere (exit 4; retry next round)'
+                    % (LH, LOADS))
+            d.say(text, now)
+            yield from hold_exit(text)
+            return d
+        else:
+            for x in L:
+                if (' ' + host_of(x) + ' ') in (' ' + OVER + ' '):
+                    N.pop(x, None)
+            d.say('LOAD-HOLD %s: load5%s; over:%s' % (LH, LOADS, OVER), now)
+    # bash:176-186 TL-CAP
+    TLCAP = ''
+    for rec in awk_records(hs.tl_cap or ''):
+        f = awk_fields(rec)
+        if f and not f[0].startswith('#'):
+            TLCAP = f[0]
+            break
+    if not is_digits(TLCAP):
+        TLCAP = '0'
+    TLKIND = kind == 'tests-lane'
+    if re.search(r'check-tests-lane|[ \t\n\r\f\v]l[0-9]tl[0-9]{4,6}[a-z]?[ \t\n\r\f\v]', ' ' + hint + ' '):
+        TLKIND = True
+    if int(TLCAP) > 0 and TLKIND:
+        TLOVER, TLKEEP = '', False
+        for h in HOSTS:
+            hs_any = False
+            for x in L:
+                if x in N and host_of(x) == h:
+                    hs_any = True
+                    break
+            if not hs_any:
+                continue
+            if h not in TLC or int(TLC[h]) >= int(TLCAP):
+                TLOVER += ' %s(%s/%s)' % (h, TLC.get(h, 'unread'), TLCAP)
+                for x in L:
+                    if host_of(x) == h:
+                        N.pop(x, None)
+            else:
+                TLKEEP = True
+        if TLOVER and not TLKEEP:
+            text = ('HOLD: TL-CAP:%s: every host already runs its check-tests-lane rows; no start (exit 4; retry next '
+                    'round)' % TLOVER)
+            d.say(text, now)
+            yield from hold_exit(text)
+            return d
+        elif TLOVER:
+            d.say('TL-CAP:%s: no more check-tests-lane rows there' % TLOVER, now)
+
+    # bash:187-188 the ledger lock
+    lk = yield ('lock', False)
+    if not lk.lock_ok:
+        d.say('WARN: ledger lock busy %s s; picking without it' % E('SLOTPICK_LOCK_WAIT', '90'), lk.now)
+    if ORD:
+        ord_upsert(lk)
+    now = lk.now                                                                          # bash:196
+    ledger = awk_records(lk.ledger or '')
+    led_fields = [awk_fields(r) for r in ledger]
+    PGAP = E('SLOTPICK_HOST_GAP_S', '120')
+    PCHS = E('SLOTPICK_CHARGE_S', '300')
+    PCHG = E('SLOTPICK_PICK_CHARGE', '10')
+    PFLOOR = E('SLOTPICK_GAP_FLOOR_LOAD', '48')
+    PGAPLO = E('SLOTPICK_HOST_GAP_LOW_S', '20')
+    if not is_decimal(PFLOOR):
+        PFLOOR = '48'
+    if not is_digits(PGAPLO):
+        PGAPLO = '20'
+    if not is_digits(PGAP):
+        PGAP = '120'
+    if not is_digits(PCHS):
+        PCHS = '300'
+    if not is_decimal(PCHG):
+        PCHG = '10'
+    # bash:223-236 rr/PICK-GAP (PGAPMID and PGAPCEIL are never initialised in the bash: an exported variable shows through)
+    PGAPMID, PGAPCEIL = env.get('PGAPMID', ''), env.get('PGAPCEIL', '')
+    if lk.pick_gap is not None:
+        pgv = pgr = pgc = ''
+        recs = [awk_fields(r) for r in awk_records(lk.pick_gap)]
+        for f in recs:
+            if len(f) > 1 and f[0] == 'gap' and is_digits(f[1]):
+                pgv = f[1]
+                break
+        for f in recs:
+            if len(f) > 1 and f[0] == 'revert-over' and is_decimal(f[1]):
+                pgr = f[1]
+                break
+        for f in recs:
+            if len(f) > 1 and f[0] == 'above' and is_decimal(f[1]):
+                pgc = f[1]
+                break
+        if pgv and int(pgv) >= int(PGAPLO) and int(pgv) < int(PGAP):
+            pgo = False
+            if pgr:
+                for h in HOSTS:
+                    if h in L5 and float(L5[h]) > float(pgr):
+                        if inp.handover:
+                            d.fault = "SCHED-V3 overload: %s load5 %s over rr/PICK-GAP's revert-over %s" % (h, L5[h], pgr)
+                            return d
+                        d.effects.append(('revert', 'PICK-GAP', 'GAP-REVERT: %s load5 %s is over revert-over %s: '
+                                          'rr/PICK-GAP set aside; the start gap is %ss again' % (h, L5[h], pgr, PGAP), now))
+                        pgo = True
+                        break
+            if not pgo:
+                PGAPMID, PGAPCEIL = pgv, pgc
+    # bash:237-248 rr/PICK-CHARGE-BY-KIND
+    MYCHG, CBKON, CBKREV, CBKHIT = PCHG, False, '', False
+    if lk.charge_by_kind is not None:
+        CBKON = True
+        subject = ' %s %s ' % (hint, ('kind:' + kind) if kind else '')
+        for line in terminated_lines(lk.charge_by_kind):
+            kc, kre = read_fields(line, 2)
+            m = re.search(r'[ \t\n\r\f\v]#', kre)                                         # bash:239
+            if m:
+                kre = kre[:m.start()]
+            kre = kre.rstrip(_AWK_WS)
+            if kc == '' or kc.startswith('#'):
+                continue
+            if kc == 'revert-over':
+                if is_decimal(kre):
+                    CBKREV = kre
+                continue
+            if not (is_decimal(kc) and kre):
+                continue
+            if not CBKHIT and ere_search(kre, subject):
+                MYCHG, CBKHIT = kc, True
+        if CBKREV:
+            for h in HOSTS:
+                if h in L5 and float(L5[h]) > float(CBKREV):
+                    if inp.handover:
+                        d.fault = ("SCHED-V3 overload: %s load5 %s over rr/PICK-CHARGE-BY-KIND's revert-over %s"
+                                   % (h, L5[h], CBKREV))
+                        return d
+                    d.effects.append(('revert', 'PICK-CHARGE-BY-KIND', 'CHARGE-REVERT: %s load5 %s is over revert-over '
+                                      '%s: rr/PICK-CHARGE-BY-KIND set aside; the flat charge %s applies again'
+                                      % (h, L5[h], CBKREV, PCHG), now))
+                    CBKON, MYCHG = False, PCHG
+                    break
+    # bash:252-258 PRIO-PRS (logged only)
+    PPRIO = ''
+    if hint:
+        toks = (hint.replace(' ', '\n') + '\n').split('\n')[:-1]
+        phint = ' ' + ''.join(tok + ' ' for tok in toks if not re.match(r'[0-9a-f]{40}\Z', tok)) + ' '
+        for rec in awk_records(lk.prio or ''):
+            f = awk_fields(rec)
+            if f and not f[0].startswith('#') and is_digits(f[0]):
+                if re.search('[^0-9\n]' + f[0] + '([^0-9\n]|$)', phint, re.M):
+                    PPRIO = f[0]
+                    break
+    if PPRIO:
+        d.say('PACE-PRIO: the launch names PRIO-PRS #%s: gap and charge apply as for every pick (bypass removed 5 Dec)'
+              % PPRIO, now)
+    # bash:259-273 PACE
+    PACE, PKEEP = '', False
+    PWIN = max(arith(PGAP), arith(PCHS))
+    pace_rows = []                                                                        # bash:266
+    ch = {}
+    tcut = float(now - PWIN)
+    for f in led_fields:
+        f1 = f[0] if f else ''
+        f2 = f[1] if len(f) > 1 else ''
+        if f1 == '#' and len(f) > 2 and f[2] == 'CHARGE':
+            ch[(f[3] if len(f) > 3 else '') + ' ' + f2] = f[4] if len(f) > 4 else ''
+            continue
+        if not f1.startswith('#') and is_digits(f2) and float(f2) > tcut:
+            k = f1 + ' ' + f2
+            pace_rows.append((f1, f2, ch[k] if k in ch else PCHG))
+    for h in HOSTS:
+        hs_any = False
+        for x in L:
+            if x in N and host_of(x) == h:
+                hs_any = True
+                break
+        if not hs_any:
+            continue
+        hg = PGAP                                                                         # bash:262
+        if h in L5 and float(L5[h]) < float(PFLOOR) and int(PGAPLO) < int(PGAP):
+            hg = PGAPLO
+        if PGAPMID and hg == PGAP and h in L5:                                            # bash:263-264
+            if not PGAPCEIL or awk_cmp(L5[h], PGAPCEIL) <= 0:
+                hg = PGAPMID
+        rg = rc = 0
+        cs = '0'
+        for x, t, c in pace_rows:                                                         # bash:265
+            if host_of(x) != h:
+                continue
+            ti = test_int(t)
+            if ti is not None and ti > now - arith(hg):
+                rg += 1
+            if ti is not None and ti > now - arith(PCHS):
+                rc += 1
+                cs = '%.2f' % (awk_num(cs) + awk_num(awk_v(c)))
+        why = ''
+        if rg > 0:
+            why = '%d start(s) in the last %ss' % (rg, hg)
+        if h in L5:                                                                       # bash:268-271
+            if CBKON:
+                eff = '%.2f' % (float(L5[h]) + awk_num(cs))
+                cht = '%d pick(s) charged %s by kind' % (rc, cs)
+                d.info['charged'][h] = awk_num(cs)
+            else:
+                eff = '%.2f' % (float(L5[h]) + rc * float(PCHG))
+                cht = '%d pick(s) x %s' % (rc, PCHG)
+                d.info['charged'][h] = rc * float(PCHG)
+            if float(eff) > float(LH):
+                why = (why + '; ' if why else '') + 'load5 %s + %s = %s over hold %s' % (L5[h], cht, eff, LH)
+        if why:
+            PACE += ' %s(%s)' % (h, why)
+        else:
+            PKEEP = True
+    if PACE:                                                                              # bash:274-278
+        if not PKEEP and fallback:
+            d.say('PACE-FALLBACK:%s; SLOTPICK_HOLD_FALLBACK=1 -> picking anyway' % PACE, now)
+        elif not PKEEP:
+            ofast = ORD and ord_is_head()
+            text = 'HOLD: PACE:%s: no start anywhere (exit 4; retry next round)' % PACE
+            if ofast:
+                text += '; HEAD-FASTPOLL: %s is the head (class %s), re-poll in 5 s' % (OID, O['MEC'])
+            d.say(text, now)
+            d.info['reason'] = text[:200]
+            if hold_ok:                                                                   # bash:126-127
+                d.out = 'HOLD-FASTPOLL' if (ofast and E('SLOTPICK_FASTPOLL_OK', '0') == '1') else 'HOLD'
+            d.rc = 4
+            return d
+        else:
+            for x in L:
+                if (' ' + host_of(x) + '(') in PACE:
+                    N.pop(x, None)
+            d.say('PACE:%s' % PACE, now)
+    if ORD and not ord_is_head():                                                         # bash:279
+        ord_wait(lk)
+        if hold_ok:
+            d.out = 'HOLD'
+        d.rc = 4
+        return d
+    # bash:285-292 rr/PICK-LOAD-WEIGHT
+    if lk.load_weight is not None:
+        lwre = lwp = ''
+        for f in (awk_fields(r) for r in awk_records(lk.load_weight)):
+            if f and is_decimal(f[0]):
+                lwp, lwre = f[0], (f[1] if len(f) > 1 else '')
+                break
+        if not lightpick or TLKIND or (lwre and ere_search(lwre, ' ' + hint + ' ')):
+            if lwp and 'worker_a' in L5 and 'worker_b' in L5:
+                lw1 = lw2 = False
+                for x in L:
+                    if x not in N:
+                        continue
+                    hx = host_of(x)
+                    if hx == 'worker_a':
+                        lw1 = True
+                    elif hx == 'worker_b':
+                        lw2 = True
+                if lw1 and lw2:
+                    a, b, p = float(L5['worker_a']), float(L5['worker_b']), float(lwp)
+                    lwb = 'worker_a' if a - b > p else ('worker_b' if b - a > p else '')
+                    if lwb:
+                        for x in L:
+                            if host_of(x) == lwb:
+                                N.pop(x, None)
+                        d.say('LOAD-WEIGHT: heavy pick: %s is more than %s over the other host (load5%s): its slots are '
+                              'not candidates' % (lwb, lwp, LOADS), now)
+    # bash:293-307
+    HOT_MIN = E('SLOTPICK_HOT_MIN', '600')
+    I3CAP = re.sub(r'[^0-9]', '', lk.i3cap or '') or E('SLOTPICK_I3_DBCAP', '12')          # bash:304
+    if not is_digits(I3CAP):
+        I3CAP = '12'
+    for x in L:                                                                           # bash:305 (worker_c is gone: never busy)
+        host_of(x)
+    i3busy = 0
+    i3c = test_int(I3CAP)
+    I3PREF = DB and i3c is not None and i3busy < i3c
+    t90 = str(now - 90)
+
+    def score(x):                                                                         # bash:294-299
+        r = 0
+        for f in led_fields:
+            if f and awk_cmp(f[0], x) == 0 and awk_cmp(f[1] if len(f) > 1 else '', t90) > 0:
+                r += 1
+        cm = CM
+        if host_of(x) == 'worker_b' or host_of(x) == 'worker_c':
+            cm = CM2
+        n = (arith(N[x]) + r) * arith(JM)
+        wi = test_int(W.get(x, '0'))
+        if not (wi is not None and wi >= 1000):
+            n += arith(cm)
+        q = arith(N[x]) + r
+        if I3PREF:
+            host_of(x)
+        if DB and HOT.get(host_of(x)):
+            n += arith(HOT_MIN)
+        hx = host_of(x)
+        if LO and hx in L5 and float(L5[hx]) > float(L5[LO]):
+            n += 1
+        return n, q
+
+    SM = E('SLOTPICK_STALE_MIN', '45')                                                    # bash:310
+    if not is_digits(SM):
+        SM = '45'
+
+    def stale(x):
+        a = test_int(A.get(x, '-1'))
+        return a is not None and a > int(SM)
+
+    fresh = False
+    for x in L:
+        if x in N and not stale(x):
+            fresh = True
+            break
+
+    def skipst(x):
+        return fresh and stale(x)
+
+    st = ''
+    for x in L:
+        if x in N and skipst(x):
+            st += ' %s(%sm)' % (x, A[x])
+    if st:
+        d.say('skipping slots held over %s min:%s' % (SM, st), now)
+    lightempty = False
+    if lightpick:                                                                         # bash:316-317
+        for x in L:
+            if x not in N:
+                continue
+            if skipst(x):
+                continue
+            if x in HEAVY:
+                continue
+            if DB and HOT.get(host_of(x)):
+                continue
+            _, q = score(x)
+            if q == 0:
+                lightempty = True
+                break
+    best, bestn = '', 0
+    for x in L:                                                                           # bash:318-324
+        if x not in N:
+            continue
+        if skipst(x):
+            continue
+        if lightempty and x in HEAVY:
+            continue
+        n, _ = score(x)
+        if not lightpick and x in HEAVY_OK:
+            n += 1
+        if not best or n < bestn:
+            best, bestn = x, n
+    if lightempty:
+        d.say('light pick: a light slot is empty, so heavy slots (%s) were not candidates' % ' '.join(HEAVY), now)
+    if not best:                                                                          # bash:326
+        d.say('WARN: could not read any queue for: %s; printing NO slot (no fixed-letter fallback, XO 2 Dec)'
+              % ' '.join(L), now)
+        d.rc = 3
+        d.info['reason'] = 'no slot: no queue could be read'
+        return d
+    if CBKON:                                                                             # bash:327
+        d.effects.append(('ledger', '# %d CHARGE %s %s' % (now, best, MYCHG)))
+    d.effects.append(('ledger', '%s %d' % (best, now)))                                   # bash:328
+    if ORD:
+        ord_drop()
+    d.effects.append(('trim',))                                                           # bash:330
+    summary = ' '.join('%s=%s/%s' % (x, N.get(x, '?'), W.get(x, '?')) for x in L)
+    for h in HOSTS:                                                                       # bash:332
+        if h in HOT and DB:
+            d.say('HOT host %s (%s): DB rows +%s min there' % (h, HOT[h], HOT_MIN), now)
+    d.say('%s (score %d min) [load5%s hold %s] of queue/deps %s%s'
+          % (best, bestn, LOADS, LH, summary,
+             (' [worker_c DB preference: %d/%s busy]' % (i3busy, I3CAP)) if I3PREF else ''), now)
+    d.out, d.rc = best, 0
+    d.info['slot'] = best
+    d.info['host'] = 'worker_a' if best in I1 else ('worker_b' if best in I2 else None)
+    return d
+
+
+def _sort_n(s):
+    """the number `sort -n` reads at the start of a key."""
+    m = re.match(r'[ \t]*(-?[0-9]*\.?[0-9]*)', s)
+    t = m.group(1) if m else ''
+    if t in ('', '-', '.', '-.'):
+        return 0
+    try:
+        return int(t)
+    except ValueError:
+        return float(t)
+
+
+def _class4(text, opr, real_now):
+    """bash:96-100: the PR is in the ready cache, not a draft, updated within 36 h; any error is "no"."""
+    try:
+        import calendar
+        import json
+        for x in json.loads(text):
+            if (str(x.get('number')) == opr and not x.get('isDraft')
+                    and real_now - calendar.timegm(time.strptime(x['updatedAt'], '%Y-%m-%dT%H:%M:%SZ')) <= 36 * 3600):
+                return True
+        return False
+    except Exception:
+        return False
+
+
+def decide(inp, hosts, locked):
+    """The whole decision from complete state (for tests and the shadow): inp Inputs, hosts HostState, locked Locked."""
+    gen = decide_steps(inp)
+    try:
+        req = next(gen)
+        while True:
+            req = gen.send(hosts if req[0] == 'hosts' else locked)
+    except StopIteration as stop:
+        return stop.value
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# reading the inputs (the only code that touches the machine before the decision is complete)
+# ---------------------------------------------------------------------------------------------------------------
+RCMD = ("for x in %s; do f=~/locks/BUILD-VM-IN-USE-${x^^}.lock; c=0; [ -e $f ] && c=$(grep -cE '^(HOLDER|WAITING)' $f); "
+        "a=-1; h=$(grep -m1 '^HOLDER' $f 2>/dev/null | grep -o 'since_utc\":\"[^\"]*' | cut -d'\"' -f3); "
+        "[ -n \"$h\" ] && a=$(( ($(date +%%s) - $(date -d \"$h\" +%%s 2>/dev/null || date +%%s)) / 60 )); "
+        "echo $x $c $(ls ~/review_lane-$x/remote-target-l6/debug/deps 2>/dev/null | wc -l) $a; done; "
+        "if [ -r ~/.slotpick-hostload ]; then cat ~/.slotpick-hostload; else echo HOSTLOAD $(cut -d' ' -f1 /proc/loadavg) "
+        "$(nproc) $(vmstat 1 2 | tail -n 1 | awk '{print $16}') $(cut -d' ' -f2 /proc/loadavg); fi; n=0; "
+        "for f in $(find ~/review_lane/detached -maxdepth 1 -name '*.sh' -mmin -${TLWIN:-300} 2>/dev/null); do "
+        "grep -q check-tests-lane $f || continue; grep -q DETACHED-END ${f%%.sh}.log 2>/dev/null || n=$((n+1)); done; "
+        "echo TLCOUNT $n; echo SLOTPICK-READ-OK")                                         # bash:134
+
+
+def _text(path):
+    try:
+        with open(path, 'rb') as f:
+            return f.read().decode('utf-8', 'surrogateescape')
+    except OSError:
+        return None
+
+
+def _readable_text(path):
+    """`[ -r path ]` and then its text."""
+    return _text(path) if os.access(path, os.R_OK) else None
+
+
+def clock():
+    v = os.environ.get('SCHED_V3_TEST_NOW', '')
+    return int(v) if is_digits(v) else int(time.time())
+
+
+def _parent_of(pid):
+    """`ps -o ppid= -p pid`"""
+    try:
+        with open('/proc/%d/stat' % pid, 'rb') as f:
+            s = f.read().decode('ascii', 'replace')
+        return s[s.rindex(')') + 2:].split()[1]
+    except (OSError, ValueError, IndexError):
+        return ''
+
+
+_child = None
+
+
+def read_host(bh, host, mine):
+    """bash:135-137: the host's slot state through the helper, one retry; None when neither try ends with the OK line."""
+    global _child
+    import subprocess
+    rcmd = RCMD % ' '.join(mine)
+    for _ in range(2):
+        try:
+            _child = subprocess.Popen(['timeout', '40', 'bash', bh, host, 'run', rcmd], stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            raw = _child.communicate()[0]
+            _child = None
+        except OSError:
+            raw = b''
+        out = cmdsub(raw.decode('utf-8', 'surrogateescape'))
+        if 'SLOTPICK-READ-OK' in out.split('\n'):
+            return out
+    return None
+
+
+def gather(base, env, argv):
+    inp = Inputs(args=argv, env=env)
+    p = os.path.join(base, 'SLOTPICK-PAUSE')
+    if os.path.exists(p):
+        try:
+            with open(p, 'rb') as f:
+                inp.pause = cmdsub(f.read(120).decode('utf-8', 'surrogateescape'))
+        except OSError:
+            inp.pause = ''
+    av = os.path.join(base, 'SLOTPICK-AVOID')
+    inp.avoid = cmdsub(_text(av) or '')
+    parts = [_text(av + '-DB') or '']
+    try:
+        for name in sorted(os.listdir(av + '-DB.d')):
+            if not name.startswith('.'):
+                parts.append(_text(os.path.join(av + '-DB.d', name)) or '')
+    except OSError:
+        pass
+    inp.avoid_db = cmdsub(''.join(parts))
+    inp.exclusive = _text(os.path.join(base, 'SLOT-EXCLUSIVE'))
+    ordf = env.get('SLOTPICK_ORDERED_FLAG') or os.path.join(base, 'PICKER-ORDERED')
+    inp.ordered = os.path.exists(ordf)
+    ppid = env.get('SCHED_V3_PPID', '')
+    inp.ppid = int(ppid) if is_digits(ppid) else os.getppid()
+    inp.now0 = clock()
+    inp.real_now = time.time()
+    if inp.ordered:
+        ocd = env.get('SLOTPICK_CLASS_DIR') or base
+        for name in ('class-release.txt', 'class-members.txt', 'class-onething.txt'):
+            inp.class_files[name] = _text(os.path.join(ocd, name))
+        oc4 = env.get('SLOTPICK_CLASS4_JSON') or os.path.join(base, 'class-ready-prs.json')
+        if os.access(oc4, os.R_OK):
+            try:
+                mtime = int(os.stat(oc4).st_mtime)
+            except OSError:
+                mtime = 0
+            text = _text(oc4)
+            if text is not None:
+                inp.c4 = (mtime, text)
+        if not env.get('SLOTPICK_WAITER_PID'):
+            inp.gppid = _parent_of(inp.ppid)
+    return inp
+
+
+def read_hosts(base, env, req):
+    bh = env.get('SLOTPICK_BH') or LIVE_BH
+    hs = HostState()
+    for host, mine in req:
+        out = read_host(bh, host, mine)
+        hs.outs[host] = (out, clock())
+    hs.load_hold = _text(os.path.join(base, 'LOAD-HOLD'))
+    hs.tl_cap = _text(os.path.join(base, 'TL-CAP'))
+    return hs
+
+
+def read_locked(base, env, led, lock_ok):
+    lk = Locked(lock_ok=lock_ok)
+    lk.ledger = _text(led)
+    lk.waiters = _readable_text(env.get('SLOTPICK_WAITERS') or os.path.join(base, 'slotpick-waiters.tsv'))
+    lk.alive = lambda pd: os.path.isdir('/proc/' + pd)
+    lk.pick_gap = _readable_text(os.path.join(base, 'PICK-GAP'))
+    lk.charge_by_kind = _readable_text(os.path.join(base, 'PICK-CHARGE-BY-KIND'))
+    lk.prio = _text(env.get('SLOTPICK_PRIO_FILE') or os.path.join(base, 'PRIO-PRS.txt'))
+    lk.load_weight = _readable_text(os.path.join(base, 'PICK-LOAD-WEIGHT'))
+    lk.i3cap = _text(os.path.join(base, 'SLOTPICK-I3-DBCAP'))
+    lk.now = clock()
+    return lk
+
+
+class _LockTimeout(Exception):
+    pass
+
+
+class _Deadline(Exception):
+    pass
+
+
+_deadlines = {}
+
+
+def _arm():
+    import signal
+    if _deadlines:
+        signal.setitimer(signal.ITIMER_REAL, max(min(_deadlines.values()) - time.monotonic(), 0.001))
+    else:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+
+
+def _on_alarm(signum, frame):
+    now = time.monotonic()
+    for name in sorted(_deadlines, key=_deadlines.get):
+        if now >= _deadlines[name] - 0.0005:
+            del _deadlines[name]
+            _arm()
+            if name == 'lock':
+                raise _LockTimeout()
+            raise _Deadline('the engine passed its own deadline')
+    _arm()
+
+
+def take_lock(led, wait):
+    """bash:187 `exec 9>>"$LED.lock"; flock -w wait 9`. Returns (fd or None, got it)."""
+    import fcntl
+    try:
+        fd = os.open(led + '.lock', os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o666)
+    except OSError:
+        return None, False
+    if not re.match(r'[0-9]+(\.[0-9]*)?\Z', wait):
+        return fd, False
+    w = float(wait)
+    try:
+        if w <= 0:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd, True
+        _deadlines['lock'] = time.monotonic() + w
+        _arm()
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        finally:
+            _deadlines.pop('lock', None)
+            _arm()
+        return fd, True
+    except (_LockTimeout, OSError):
+        return fd, False
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# effects: every write of the call happens here, after the decision is complete
+# ---------------------------------------------------------------------------------------------------------------
+def apply_effects(d, base, env, led):
+    """Returns the stderr lines. Order: control-file reverts, the ledger (ONE append, or ONE replace when the pick
+    trims it), then the waiter file (ONE replace). A failed write is reported on stderr and the pick still answers,
+    as in the bash picker."""
+    err, batch, after_trim, trim, waiters = [], [], [], False, None
+    for e in d.effects:
+        k = e[0]
+        if k == 'err':
+            err.append(e[1])
+        elif k == 'say':
+            err.append('slotpick: ' + e[1])
+            (after_trim if trim else batch).append('# %d %s' % (e[2], e[1]))
+        elif k == 'ledger':
+            (after_trim if trim else batch).append(e[1])
+        elif k == 'revert':
+            path = os.path.join(base, e[1])
+            try:
+                os.rename(path, path + '.reverted-' + time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(clock())))
+            except OSError:
+                continue
+            err.append('slotpick: ' + e[2])
+            batch.append('# %d %s' % (e[3], e[2]))
+        elif k == 'waiters':
+            waiters = e[1]
+        elif k == 'trim':
+            trim = True
+
+    def enc(lines):
+        return ''.join(ln + '\n' for ln in lines).encode('utf-8', 'surrogateescape')
+
+    try:
+        if trim:                                                                          # bash:330
+            try:
+                with open(led, 'rb') as f:
+                    cur = f.read()
+            except OSError:
+                cur = b''
+            kept = (cur + enc(batch)).splitlines(True)[-600:]
+            with open(led + '.tmp', 'wb') as f:
+                f.write(b''.join(kept) + enc(after_trim))
+            os.replace(led + '.tmp', led)
+        elif batch:
+            fd = os.open(led, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o666)
+            try:
+                os.write(fd, enc(batch))
+            finally:
+                os.close(fd)
+    except OSError as ex:
+        err.append('slotpick: cannot write the ledger %s: %s' % (led, ex.strerror))
+    if waiters is not None:
+        owf = env.get('SLOTPICK_WAITERS') or os.path.join(base, 'slotpick-waiters.tsv')
+        tmp = '%s.tmp.%d' % (owf, os.getpid())
+        try:
+            with open(tmp, 'wb') as f:
+                f.write(enc(waiters))
+            os.replace(tmp, owf)
+        except OSError as ex:
+            err.append('slotpick: cannot write the waiter file %s: %s' % (owf, ex.strerror))
+    return err
+
+
+def _log_path(env, name, default_file, led):
+    v = env.get(name)
+    if v is not None:
+        return None if v in ('', 'off') else v
+    if led != LIVE_LEDGER:
+        return None
+    return os.path.join(os.path.expanduser('~'), 'train-v3', default_file)
+
+
+def _append_json(path, obj):
+    try:
+        import json
+        line = (json.dumps(obj, sort_keys=False, ensure_ascii=True) + '\n').encode('ascii')
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, line)
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
+
+
+def run(argv, env):
+    t0 = time.monotonic()
+    fault = env.get('SCHED_V3_FAULT', '')
+    if fault == 'hang':
+        time.sleep(86400)
+    if fault:
+        raise RuntimeError('SCHED_V3_FAULT=%s (test switch)' % fault)
+    base = env.get('SCHED_V3_DIR')
+    if not base:
+        raise RuntimeError('SCHED_V3_DIR is not set: run pick.py through slotpick.sh, never directly')
+    led = env.get('SLOTPICK_LEDGER') or LIVE_LEDGER
+    inp = gather(base, env, argv)
+    inp.handover = env.get('SCHED_V3_HANDOVER') == '1'
+    gen = decide_steps(inp)
+    lock_fd = None
+    d = None
+    try:
+        req = next(gen)
+        while True:
+            if req[0] == 'hosts':
+                reply = read_hosts(base, env, req[1])
+            else:
+                if lock_fd is None:
+                    lock_fd, ok = take_lock(led, env.get('SLOTPICK_LOCK_WAIT') or '90')
+                else:
+                    ok = True
+                reply = read_locked(base, env, led, ok)
+            req = gen.send(reply)
+    except StopIteration as stop:
+        d = stop.value
+    if d.fault:
+        raise RuntimeError(d.fault)
+    err = apply_effects(d, base, env, led)
+    path = _log_path(env, 'SCHED_V3_DECISION_LOG', 'sched-decisions.jsonl', led)
+    if path:
+        i = d.info
+        _append_json(path, {'t': int(time.time()), 'hint': env.get('SLOTPICK_TAGHINT', ''), 'kind': env.get('SLOTPICK_KIND', ''),
+                            'class': i['class'], 'out': d.out or '', 'rc': d.rc, 'host': i['host'], 'slot': i['slot'],
+                            'reason': i['reason'], 'loads': i['loads'], 'charged': i['charged'],
+                            'waiters_ahead': i['waiters_ahead'], 'ms': int((time.monotonic() - t0) * 1000)})
+    return d, err
+
+
+def run_shadow(argv, env):
+    """SCHED_V3_DRY=1: what would the engine have answered to the call the bash picker has just answered? Reads
+    only; the one write is the line in the shadow log. The state is put back to what the bash picker decided on:
+    the ledger is cut after the bash picker's last line and its own pick line is taken out; an ordered head that
+    the bash picker dropped is put back with the enqueue time it had; the clock is the bash picker's."""
+    t0 = time.monotonic()
+    base = env['SCHED_V3_DIR']
+    led = env.get('SLOTPICK_LEDGER') or LIVE_LEDGER
+    path = _log_path(env, 'SCHED_V3_SHADOW_LOG', 'sched-shadow.jsonl', led)
+    if not path:
+        return
+    b_out, b_rc, b_now = env.get('SCHED_V3_BASH_OUT', ''), env.get('SCHED_V3_BASH_RC', ''), env.get('SCHED_V3_BASH_NOW', '')
+    b_last, b_headw = env.get('SCHED_V3_BASH_LAST', ''), env.get('SCHED_V3_BASH_HEADW', '')
+    picked = b_rc == '0' and b_out != ''
+    inp = gather(base, env, argv)
+    if picked and is_digits(b_now) and is_digits(b_headw):
+        inp.shadow_enq = int(b_now) - int(b_headw)
+    gen = decide_steps(inp)
+    d = None
+    try:
+        req = next(gen)
+        while True:
+            if req[0] == 'hosts':
+                reply = read_hosts(base, env, req[1])
+            else:
+                reply = read_locked(base, env, led, True)
+                if is_digits(b_now):
+                    reply.now = int(b_now)
+                lines = awk_records(reply.ledger or '')
+                if b_last and b_last in lines:
+                    lines = lines[:len(lines) - lines[::-1].index(b_last)]
+                if picked and is_digits(b_now):
+                    mine = '%s %s' % (b_out, b_now)
+                    if mine in lines:
+                        i = len(lines) - 1 - lines[::-1].index(mine)
+                        del lines[i]
+                        if i > 0 and lines[i - 1].startswith('# %s CHARGE %s ' % (b_now, b_out)):
+                            del lines[i - 1]
+                reply.ledger = ''.join(ln + '\n' for ln in lines)
+            req = gen.send(reply)
+    except StopIteration as stop:
+        d = stop.value
+    v_out, v_rc = d.out or '', d.rc
+    if d.fault:
+        v_out, v_rc = '', EXIT_FAULT
+    b_reason = ''
+    m = re.match(r'# [0-9]+ ((?:HOLD|WAIT)[:-].*)', b_last)
+    if m and b_rc == '4':
+        b_reason = m.group(1)[:200]
+    b_loads = {}
+    for h, v in re.findall(r'(interim[12])=([0-9.]+|\?)', env.get('SCHED_V3_BASH_LOADS', '')):
+        b_loads[h] = float(v) if is_decimal(v) else None
+    try:
+        b_rci = int(b_rc)
+    except ValueError:
+        b_rci = None
+    _append_json(path, {'t': int(time.time()), 'hint': env.get('SLOTPICK_TAGHINT', ''), 'kind': env.get('SLOTPICK_KIND', ''),
+                        'bash': {'out': b_out, 'rc': b_rci, 'reason': b_reason},
+                        'v3': {'out': v_out, 'rc': v_rc, 'reason': (d.fault or d.info['reason'] or '')[:200],
+                               'ms': int((time.monotonic() - t0) * 1000)},
+                        'same': (v_out == b_out and v_rc == b_rci),
+                        'loads': {'bash': b_loads, 'v3': d.info['loads']},
+                        'class': d.info['class']})
+
+
+def main():
+    env = os.environ
+    if env.get('SCHED_V3_DRY') == '1':
+        try:                                    # the shadow never answers anyone and never fails
+            import signal
+            signal.signal(signal.SIGALRM, signal.SIG_DFL)
+            signal.alarm(20)
+            fd = os.open(os.devnull, os.O_RDWR)
+            for i in (0, 1, 2):
+                os.dup2(fd, i)
+            run_shadow(sys.argv[1:], dict(env))
+        except BaseException:
+            pass
+        os._exit(0)
+    try:
+        import signal
+        signal.signal(signal.SIGALRM, _on_alarm)
+        dl = env.get('SCHED_V3_DEADLINE_S', '')
+        _deadlines['engine'] = time.monotonic() + (float(dl) if is_decimal(dl) and float(dl) > 0 else 280.0)
+        _arm()
+        d, err = run(sys.argv[1:], dict(env))
+        _deadlines.clear()
+        _arm()
+        text = ''.join(ln + '\n' for ln in err)
+        if text:
+            os.write(2, text.encode('utf-8', 'surrogateescape'))
+        if d.out is not None:
+            os.write(1, (d.out + '\n').encode('utf-8', 'surrogateescape'))
+        rc = d.rc
+    except Exception as ex:
+        try:
+            if _child is not None:
+                _child.kill()
+        except Exception:
+            pass
+        why = str(ex) if str(ex).startswith('SCHED-V3 overload') else (
+            'SCHED-V3 engine fault: %s: %s' % (type(ex).__name__, ' '.join(str(ex).split())[:160]))
+        try:
+            os.write(2, (why + '\n').encode('utf-8', 'replace'))
+        except OSError:
+            pass
+        if env.get('SCHED_V3_HANDOVER') == '1':
+            try:                                # the hand-over lines read the reason on fd 3 (a pipe) for the fallback log
+                import stat
+                if stat.S_ISFIFO(os.fstat(3).st_mode):
+                    os.write(3, (why + '\n').encode('utf-8', 'replace'))
+            except OSError:
+                pass
+        os._exit(EXIT_FAULT)
+    sys.stdout.flush()
+    os._exit(rc)
+
+
+if __name__ == '__main__':
+    main()

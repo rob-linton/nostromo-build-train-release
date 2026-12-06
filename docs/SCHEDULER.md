@@ -69,6 +69,11 @@ is made with all of those exactly as they stand that minute.
 
 ## After parity (each a config line, off until trialled, one at a time with its own window)
 
+- **Admit to a target load** instead of reserving a fixed 5 to 10 points per start for five minutes. On 6 Dec, after
+  three pacing steps on the bash picker (charge by kind, start gap, lane-row line: starts from 0.47 to 1.67 a minute), the
+  two hosts still averaged 46 and 56 of 96 cores in use while 140 launches from 108 open changes waited, because most
+  rows cost 1 to 4 points. This is the change that uses the idle half; same pass bar as the pacing steps (no host over
+  96, timed reds per 100 rows not up, starts per minute up).
 - **Host-state cache**: one host reading shared by every caller for a few seconds, instead of a new ssh connection per
   poll (about 330 logins a minute across the two hosts on 6 Dec, which the hosts' ssh servers were dropping).
 - **Head re-check at dispatch**: refuse a launch whose change has a newer head (from the event store), so a row is never

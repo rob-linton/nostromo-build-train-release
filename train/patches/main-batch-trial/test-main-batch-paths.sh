@@ -1,11 +1,12 @@
 #!/bin/bash
-# test-main-batch-paths.sh [<script dir>]: OFFLINE stub arms F, G, H, I (+ P) for the build train's main-branch batching (K0).
+# test-main-batch-paths.sh [<script dir>]: OFFLINE stub arms F, G, H, I (+ P, B) for the build train's main-branch batching (K0).
 # Companion to the other lane's test-k0-main-batch.sh (arms A to E); nothing is sourced from it.
 #   F  a batch launch that FAILS falls back to singles; nothing is left credited or stuck
 #   G  a batch REVOKED by the merge step's preflight is not re-credited: its members get singles
 #   H  route B (receipt line "DEFERRED-TO-UNION: check-consumer-workspaces-test") never rides or lands from a batch
 #   I  what happens when a main batch stalls: the K0 stall guard (rr/HOLD-MAIN), a batch row that never ends, a hold mid-batch
 #   P  what a batch union actually PLANS (the real union-check.sh planner, dry mode only)
+#   B  INTEGRATION branch (added for FINDING-7): after a red batch, no member is credited by a row that did not plan its change
 # Script dir: $1, else MBT_SC, else K0_SC, else ./scripts-live. It must hold union-chain.sh and union-status.sh; batch-preflight.sh,
 # automerge.sh and union-check.sh are taken from it when present, else from ./scripts-live (a NOTE line says so).
 # What runs: COPIES of union-chain.sh, union-status.sh, batch-preflight.sh (whole files, every path seam pointed into the mktemp
@@ -27,7 +28,7 @@ export HOME=$T GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 pass=0; fail=0; findings=0
 ok() { if eval "$2"; then echo "PASS $1"; pass=$((pass + 1)); else echo "FAIL $1"; fail=$((fail + 1)); fi; }
 # bad <label = the SAFE behaviour> <condition for it> <FINDING-n>: PASS if the code does the safe thing, else a FAIL tied to a finding
-bad() { if eval "$2"; then echo "PASS $1 (the finding $3 does not reproduce on this script set)"; pass=$((pass + 1)); else echo "FAIL $1 [$3]"; fail=$((fail + 1)); findings=$((findings + 1)); fi; }
+bad() { if eval "$2"; then echo "PASS $1 ($3 does not reproduce by this check on this script set)"; pass=$((pass + 1)); else echo "FAIL $1 [$3]"; fail=$((fail + 1)); findings=$((findings + 1)); fi; }
 has() { grep -qF -- "$1" <<< "$2"; }
 
 # ---- the mirrored layout: $L9 stands for /var/tmp/lane-nine, $L6 for /var/tmp/example-lane, $T/src for /home/reviewer/src ----
@@ -148,10 +149,10 @@ git checkout -q --detach "$TIP"; cd "$T" || exit 9
 seq 1 100 > "$T/open"; : > "$T/held"; : > "$T/merged"; : > "$T/titles"
 
 run() { ( cd "$T" && env -i PATH="$T/guard:$OPATH" HOME="$T" TMPDIR="$T/tmp" LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-  UNION_CHAIN_BRANCH=main UNION_G="$R" UNION_DIR="$U" UNION_RR="$RR" UNION_CHECK="${UCS:-$ST/uc.sh}" UNION_STATUS="$ST/us.sh" \
+  UNION_CHAIN_BRANCH="${BRV:-main}" UNION_G="$R" UNION_DIR="$U" UNION_RR="$RR" UNION_CHECK="${UCS:-$ST/uc.sh}" UNION_STATUS="$ST/us.sh" \
   UNION_HELD="$T/held" UNION_OPEN="$T/open" UNION_MERGED="$T/merged" UNION_TITLES="$T/titles" UNION_NOFETCH=1 \
   UNION_TIP="${TIPV:-$TIP}" UNION_REMOTE_TIP="${TIPV:-$TIP}" UNION_MAIN="$TIP" UNION_DEAD="$ST/dead.sh" UNION_STARTED="$ST/started.sh" \
-  ${MIFT:+UNION_MAIN_INFLIGHT=$MIFT} ${NARROWV:+UNION_NARROW=$NARROWV} bash "$L9/union-chain.sh" "$@" 2>&1 ); }
+  ${MIFT:+UNION_MAIN_INFLIGHT=$MIFT} ${NARROWV:+UNION_NARROW=$NARROWV} ${BNV:+UNION_BATCH_N=$BNV} bash "$L9/union-chain.sh" "$@" 2>&1 ); }
 # the merge step's union gate: an EXTRACT of automerge.sh (HOLD lines + "turn() {" .. the TREE-EQ line), live roots rewritten
 { echo '#!/bin/bash'; echo 'set -uo pipefail'
   echo '# header written by the test: the inputs automerge.sh computes on lines 15-76 (P, H, T, RR, CT = the merged tree, HT, DMD, BF, C) and its say()'
@@ -374,6 +375,52 @@ bad 'P3: a batch holding a backend crate, a chat and a frontend change is not pa
 fresh; touch "$T/ctl/no-pairs-line"; o=$(run); setst $T5 "PASS l9unionc5-x"; clr; o2=$(run)
 bad 'P4: a batch whose row did not record plan-pairs= (the chain logs PLAN-PAIRS-MISSING "this batch must not be credited") is not credited' \
   'has "PLAN-PAIRS-MISSING #5" "$o" && [ "$(ncred)" = 0 ]' FINDING-6
+
+echo "== ARM B: a red batch on the INTEGRATION branch (the bisect route; real union-check.sh planner, UNION_DRY=1)"
+# The merge bar: a member may be credited (PASS-BATCH) only by a row whose plan held that member's own change. Each launch's plan
+# is what the REAL planner answers (dry) for the arguments the chain passes (stub/ucplan.sh, as in arm P). "Script default" = no
+# UNION_BATCH_N in the environment, which is how union-prune-loop.sh runs the integration chain; "batching on" = UNION_BATCH_N=4.
+QI=$RR/automerge-queue-int.txt
+tqi() { : > "$QI"; local x; for x in "$@"; do echo "$x integration/ExampleOrg-agents" >> "$QI"; done; }
+runi() { BRV=integration UCS=$ST/ucplan.sh run "$@"; }
+sig() { case "$1" in 1) echo 'crates=[__ALL__]';; 2) echo 'chat=1:';; 3) echo 'fe=1:';; esac; }   # the mark of each member's own single plan (P0)
+# uncovered: for every member tree holding a PASS-BATCH credit, the row that credit names; printed when that row's plan lacks the member's mark
+uncovered() { local p x t line lab pln out=
+  for p in 1 2 3; do x=T$p; t=${!x}; line=$(cat "$U/$t" 2>/dev/null); case "$line" in PASS-BATCH*) ;; *) continue;; esac
+    lab=$(sed -nE 's/^PASS-BATCH l9union(c[0-9]+)-.*/\1/p' <<< "$line"); pln=$(grep "^${lab:-no-label} " "$T/plans" | tail -n 1)
+    has "$(sig $p)" "$pln" || out="$out #$p<-${lab:-?}"; done; echo "${out# }"; }
+allpass() { local p x; for p in 1 2 3; do x=T$p; grep -q '^PASS' "$U/${!x}" 2>/dev/null || return 1; done; }
+# bworld <culprit PR or 0>: drives the integration chain to rest. After each run every PENDING row gets its verdict from one rule:
+# a row on a tree that holds the culprit's change goes red (FAIL, control green), every other row passes. Verdicts are written by the test.
+bworld() { local cul=$1 r p x t st tag n; fresh; tqi "1 $H1" "2 $H2" "3 $H3" "5 $H5"; : > "$T/b.log"; : > "$T/b.launches"
+  for r in 1 2 3 4 5 6 7 8; do runi >> "$T/b.log"; cat "$T/launches" >> "$T/b.launches"; : > "$T/launches"; n=0
+    for p in 1 2 3 5; do x=T$p; t=${!x}; st=$(cat "$U/$t" 2>/dev/null); case "$st" in PENDING*) ;; *) continue;; esac; n=$((n + 1)); tag=$(awk '{print $2}' <<< "$st")
+      if [ "$cul" = 5 ] && [ $p = 5 ]; then setst $t "FAIL $tag red: T:x (control GREEN on integration)"; else setst $t "PASS $tag"; fi; done
+    [ $n = 0 ] && break; done; }
+binfo() { echo "     $1: launches in order: $(awk '{print $1}' "$T/b.launches" | paste -sd' '); credits: $(grep -h '^PASS-BATCH' "$U/$T1" "$U/$T2" "$U/$T3" 2>/dev/null | sed -E 's/^PASS-BATCH l9union(c[0-9]+)-.* (for=#[0-9]+)$/\2<-\1/' | paste -sd' '); not covered by the crediting row plan: ${2:-none}"; }
+fresh; echo "c2 pairs=0 :: UNION-DRY tree=x crates=[] gated=[] tools=[] chat=1: fe=0:" > "$T/plans"; setst $T1 "PASS-BATCH l9unionc2-0000-x of 000000000000 (prefix 1 of 2) for=#1"; u1=$(uncovered)
+echo "c2 pairs=0 :: UNION-DRY tree=x crates=[__ALL__] gated=[s] tools=[] chat=1: fe=0:" > "$T/plans"; u2=$(uncovered)
+ok 'B0 control (the checker alone, no chain run): a hand-written credit of #1 (backend crate) from a row that planned chat only is flagged; the same credit from a row that planned the backend workspace is accepted' \
+  '[ "$u1" = "#1<-c2" ] && [ -z "$u2" ]'
+bworld 5; ub=$(uncovered)
+bad 'B1: integration, script default, #1 backend, #2 chat, #3 frontend, #5 red: no member is credited by a row that did not plan its own change; #1-#3 end passed and the red #5 is left out' \
+  '[ -z "$ub" ] && allpass && grep -q "CHAIN-SKIP #5 chained tree" "$T/b.log"' FINDING-7
+binfo "B1" "$ub"
+BNV=4 bworld 5; ub=$(uncovered); bp2=$(grep '^c2 ' "$T/plans" | tail -n 1)
+ok 'B2 setup: integration with batching on (UNION_BATCH_N=4): the first launch is ONE row on the four-member tail tree, and it goes red' \
+  '[ "$(head -n 1 "$T/b.launches")" = "c5 $T5 integration pairs=0" ] && grep -q "CHAIN-KEEP #5\|CHAIN-SKIP #5" "$T/b.log"'
+bad 'B2: after that red batch of four, no member is credited by a row that did not plan its own change (every member its own single, or a bisect row whose plan covers each member it credits); #1-#3 end passed, #5 left out' \
+  '[ -z "$ub" ] && allpass && grep -q "CHAIN-SKIP #5 chained tree" "$T/b.log"' FINDING-7
+binfo "B2" "$ub"; echo "     B2 the row on the #2 tree planned: ${bp2:-<no such row>}"
+NARROWV=0 BNV=4 bworld 5; ub=$(uncovered)
+ok 'B2 control (UNION_NARROW=0, the two-sided plans union-check.sh keeps as its rollback): the same red batch: every credit comes from a row whose plan held the credited member change (so B2 can pass by the bisect route; the narrow base is what leaves #1 unplanned)' \
+  '[ -z "$ub" ] && allpass'
+bworld 0; ub=$(uncovered)
+bad 'B3: integration, script default, all four green: no member is credited by a row that did not plan its own change' '[ -z "$ub" ] && allpass' FINDING-1
+binfo "B3" "$ub"
+BNV=4 bworld 0; ub=$(uncovered)
+bad 'B4: integration with batching on (UNION_BATCH_N=4), all four green: the batch row plan covers every member it credits' '[ -z "$ub" ] && allpass' FINDING-1
+binfo "B4" "$ub"
 
 echo "== GUARD"
 ok 'GUARD: no gh, ssh, scp, systemctl, systemd-run, aws, sudo, cargo, curl, flutter, rsync, network git or unstubbed train helper was called by any run' '[ ! -s "$T/guard.log" ]'

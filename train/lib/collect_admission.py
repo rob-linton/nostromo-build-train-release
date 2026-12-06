@@ -60,7 +60,8 @@ def collect(c, ctx):
             m = re.match(r"\s*(\d+)\s+(.*)", line)
             if m and "queue-X-gaterow.sh" in m.group(2) and "check-tests-lane" in m.group(2) and m.group(2).lstrip().startswith(("bash", "/bin/bash", "/usr/bin/bash")):
                 tl_wait += 1
-                tl_longest = max(tl_longest, int(m.group(1)))
+                if int(m.group(1)) < 7 * 86400:   # ps can report an absurd elapsed time for a process it caught mid-exec
+                    tl_longest = max(tl_longest, int(m.group(1)))
     ordered = None
     try:
         wf = os.path.join(T.RR, "slotpick-waiters.tsv")

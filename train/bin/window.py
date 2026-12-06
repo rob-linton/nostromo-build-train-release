@@ -24,7 +24,7 @@ def win(c, name, a, b, rx):
             holds[k] = holds.get(k, 0) + v
     lw = [e["launchers_waiting"] for e in ev if e.get("launchers_waiting") is not None]
     tl = [e["tl_cover_launchers_waiting"] for e in ev if e.get("tl_cover_launchers_waiting") is not None]
-    tll = [e.get("tl_cover_longest_s") or 0 for e in ev]
+    tll = [x for x in (e.get("tl_cover_longest_s") or 0 for e in ev) if x < 7 * 86400]   # drop absurd elapsed times
     hs = {}
     for r in c.execute("select subject, data from events where kind='host.sample' and t>=? and t<?", (a, b)):
         hs.setdefault(r["subject"], []).append(json.loads(r["data"]).get("load5") or 0)

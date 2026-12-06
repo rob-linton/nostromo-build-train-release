@@ -319,6 +319,14 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
   against its launchers (struck t, ck, hc, gc; added ch, red). Applied with `apply-table.sh` after lane 9's first
   launch-missing counts. Lane clippy rows match no line today and reserve the flat 10, not 15; lane 6 will make the
   launcher state its kind (`SLOTPICK_KIND=clippy`), which retires the name list.
+- **Lane-row charge, result** (table revision-9a3bf788e on 05:29:20Z): 30 minutes before against after: picks 1.30 then 1.67
+  a minute; load5 max 63.8 then 69.9; reds 12 then 10 per 100; TL-CAP holds 183 then 3. Bar met; the table stays. The
+  queue did not drain (138 to 145 waiting; arrivals about 1.90 a minute against 1.67 picked) and it is real demand: 140
+  waiting launches from 108 open changes, 34 of the 38 that name a commit still current. No more pacing steps on the bash
+  picker; admitting to a target load goes in the new engine after parity (`docs/SCHEDULER.md`).
+- **Build hosts' ssh servers** were dropping the train's own connections (default `MaxStartups 10:30:100` against about
+  165 new connections a minute per host: 1,964 dropped on worker_b and 187 on worker_a in 24 hours; one refused change-revision-d8a629f44
+  at the signer). Raised to 200:30:400 on both at 05:50Z (`train/host/sshd-maxstartups.sh`); 0 dropped since.
 - **launch-missing version 3** live 05:07:34Z (lane 9), both tests passing on the live file.
 - **Leftover arm processes**: 13 orphaned `sampleci-stub-appliance.py` groups from finished arms (4 to 49 hours old) ended on
   the two hosts with `train/host/armleft.sh` at 05:08 to 05:09Z; cause (a gate timeout kills the gate's shell, not its
