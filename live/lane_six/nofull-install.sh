@@ -1,6 +1,6 @@
 #!/bin/bash
 # NOFULL install (XO GO, narrowed): ONLY queue-X-gated.sh.new d2f5dae5 + queue-X-fe.sh.new 0ae1f4ed (chatfull HELD), then rows-519 same minute.
-set -u; RR=/var/tmp/example-lane/rr; T=$(date -u -d '12:06:10' +%s)
+set -u; RR=/var/tmp/example-lane/rr; T=$(date -u -d "${AT:-12:20:10}" +%s)
 while [ $(date +%s) -lt $T ]; do sleep 5; done
 for h in worker_a worker_b; do r=$(timeout 60 bash /var/tmp/lane-fleet/bh.sh $h run 'for f in $(find ~/review_lane/detached -maxdepth 1 -name "l9union*.log" -mmin -15); do tail -n 1 $f | grep -q DETACHED-END || echo "RUNNING ${f##*/}"; done' 2>/dev/null | grep RUNNING); [ -n "$r" ] && { echo "ABORT: union running on $h: $r $(date -u +%TZ)"; exit 1; }; done
 cd $RR; [ "$(sha256sum queue-X-gated.sh.new | cut -c1-12)" = bf7de4d696fb ] && [ "$(sha256sum queue-X-fe.sh.new | cut -c1-12)" = 2bc113c11daf ] || { echo "ABORT: staged sha mismatch"; exit 1; }
