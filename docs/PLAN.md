@@ -300,8 +300,10 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
 15. **`T:test-build-train` is slow and unstable.** 63 to 113 minutes per single-step row on the build hosts, nearly all inside
    a `du -xs $HOME/* /tmp` over the host's whole /tmp (the disk guard's diagnostic, run by the self-test; lane 5 is fixing
    the self-test and has offered a 60 s bound on the live path), and its result varies at a fixed commit: 14 green, 12
-   exit 2 (`VERDICT=NO_DATA arms_nodata=1`: one arm could not be judged; which arm is not kept in the row) and 5 exit 1
-   over 31 rows. About 19 slot-hours in two days.
+   exit 2 and 5 exit 1 over 31 rows. Every exit 2 opened (8 of 8, from the full step logs kept under
+   `~/review_lane/raw/gate-logs/`) is the disk-floor arm d3 or d2 printing `HARNESS: an unreadable process appeared during
+   the arm; target_in_use could not look — NO DATA`; hypothesis: root-owned sshd processes from the train's own 165
+   logins a minute per host. Lane 5 has the lines. About 19 slot-hours in two days.
 
 ### Install order agreed for the evening of 6 Dec (UTC), one live change at a time, 10 minutes apart
 
