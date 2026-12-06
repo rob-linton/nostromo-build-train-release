@@ -47,12 +47,16 @@ export GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$
 # prove the retry alone.
 # XO 2 Dec ~19:4xZ (CHANGES #285): the host clone's HEAD is DETACHED (nothing checked out), so the push may update refs/heads/main
 # too (slot clones fetch it as their origin/main); a symref there made HEAD resolve to origin/main and every push was refused.
+# XO 6 Dec 02:1xZ: refs/heads/integration/ExampleOrg-agents is pushed too, for the same reason as refs/heads/main: a slot clone fetches
+# the host repo's BRANCHES, so without it "git fetch origin integration/ExampleOrg-agents" in a row failed ("couldn't find remote ref",
+# #85810's smo row at 01:31Z) and L6 had to set a static ref by hand, stale at the next integration merge.
 exec 8>"$D/.push.lock"; [ -n "${PUSHREFS_TEST_NOLOCK:-}" ] || flock -w "${PUSHREFS_LOCK_WAIT_S:-900}" 8 || { cause=lock-timeout; echo "push lock $D/.push.lock not free in ${PUSHREFS_LOCK_WAIT_S:-900} s" >> "$log"; }
 if [ "$cause" != lock-timeout ]; then
   for try in 1 2 3 4; do
     echo "== try $try $(date -u +%TZ)" >> "$log"
     timeout "${PUSHREFS_PUSH_TIMEOUT_S:-600}" git -C $R push -q -f builder@$(cat $D/ip):${PUSHREFS_REPO:-sample_project} "$SHA:refs/l9/pr-$N" "refs/remotes/origin/main:refs/remotes/origin/main" "refs/remotes/origin/main:refs/heads/main" \
-      "refs/remotes/origin/integration/ExampleOrg-agents:refs/remotes/origin/integration/ExampleOrg-agents" 2> "$log.t"; r=$?
+      "refs/remotes/origin/integration/ExampleOrg-agents:refs/remotes/origin/integration/ExampleOrg-agents" \
+      "refs/remotes/origin/integration/ExampleOrg-agents:refs/heads/integration/ExampleOrg-agents" 2> "$log.t"; r=$?
     cat "$log.t" >> "$log"; [ $r = 0 ] && { rc=0; rm -f "$log.t"; break; }
     [ $r = 124 ] && { cause=push-timeout; echo "push timed out after ${PUSHREFS_PUSH_TIMEOUT_S:-600} s" >> "$log"; break; }
     grep -qE "$LOCKRE" "$log.t" || { cause=refused; break; }
