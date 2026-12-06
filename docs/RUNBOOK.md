@@ -109,7 +109,7 @@ python3 train/tests/test_watchdog.py      # 59 cases
 python3 train/tests/test_hungrow.py       # 6 cases (a row's CPU time from the host; the hung-row rule)
 python3 train/tests/test_envdeny.py       # 14 cases (gate-weakening variables in a build host's environment)
 python3 train/tests/test_collectors.py    # 14 cases
-python3 train/tests/test_sched_guard.py   # 61 cases (who decides, stall, overload, the guard's trip, the watchdog's rules)
+python3 train/tests/test_sched_guard.py   # 62 cases (who decides, stall, overload, the guard's trip, the watchdog's rules)
 python3 train/sched/tests/test_decide.py  # the engine's decision function
 bash train/sched/tests/handover-test.sh   # 43 cases: the hand-over lines, fail-safe, overload rule, shadow, a caller that gives up
 python3 train/sched/tests/diff-test.py --n 200 --seed <n> --bash <picker file>   # bash picker against the engine on random scenarios (about 1.2 s each; one run at a time on the fleet box)

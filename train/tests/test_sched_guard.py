@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Tests for schedstate (who decides, stalled or not) and the guard's trip. No live file is touched."""
 import os, sys, tempfile, time
+# The guard emits its trip event through trainlib, whose event log and store live under TRAIN_V3_STATE. Set it BEFORE
+# anything imports trainlib: on 6 Dec this file ran without it and wrote 11 made-up "sched.guard.tripped" events into
+# the live event log (~/train-v3/events/2026-12-06.jsonl; moved out to 2026-12-06.test-leak.jsonl the same evening).
+_STATE = tempfile.mkdtemp(prefix="sched-guard-test.")
+os.environ["TRAIN_V3_STATE"] = _STATE
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 import schedstate as S
 
@@ -137,4 +142,5 @@ d = mk(now, flag_age=120, picks=(5,)); T.RR = d; G.T.RR = d
 c.execute("UPDATE hosts SET load5=98.2, updated_at=? WHERE host='worker_b'", (now - 20,)); T.kv_set(c, "admission.launchers_waiting", 0); c.commit(); state = {}
 r1 = G.round_(c, state, now=now); r2 = G.round_(c, state, now=now + 60)
 ok("guard: a host above its cores on two rounds sets the engine aside, rows starting or not", r1[0] == "seen-once" and r2[0] == "tripped" and "above its 96 cores" in r2[1] and not os.path.exists(os.path.join(d, S.FLAG)))
+ok("every event these tests emitted went under the temp state dir, not ~/train-v3", T.STATE == _STATE and any("sched.guard.tripped" in open(os.path.join(_STATE, "events", f)).read() for f in os.listdir(os.path.join(_STATE, "events"))))
 print(f"{ok_n} passed, {bad_n} failed"); sys.exit(1 if bad_n else 0)
