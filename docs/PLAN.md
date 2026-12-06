@@ -302,8 +302,12 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
    the self-test and has offered a 60 s bound on the live path), and its result varies at a fixed commit: 14 green, 12
    exit 2 and 5 exit 1 over 31 rows. Every exit 2 opened (8 of 8, from the full step logs kept under
    `~/review_lane/raw/gate-logs/`) is the disk-floor arm d3 or d2 printing `HARNESS: an unreadable process appeared during
-   the arm; target_in_use could not look — NO DATA`; hypothesis: root-owned sshd processes from the train's own 165
-   logins a minute per host. Lane 5 has the lines. About 19 slot-hours in two days.
+   the arm; target_in_use could not look — NO DATA`; cause, found by lane 5: those arms decide through `build_train.target_in_use()`,
+   which scans all of /proc and answers "could not look" when ANY cargo or rustc process is unreadable to it, and on a
+   build host another row's cargo or rustc is. (My guess that the train's ssh logins were the trigger was wrong: the
+   scan skips everything that is not cargo or rustc.) Fixes: change-revision-7568dcca3 (the arms read a private process root; the step
+   names its failed and no-data arms) and change-revision-64e5cd6a7 (the self-test's du). The exit-1 runs are the self-test's
+   "receipt run (paired)" arm, separate. About 19 slot-hours in two days.
 
 ### Install order agreed for the evening of 6 Dec (UTC), one live change at a time, 10 minutes apart
 
