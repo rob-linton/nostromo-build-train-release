@@ -318,7 +318,7 @@ changed `[workspace.dependencies]` entry, and their dependents; any other change
 | Why the row ran the whole backend | Rows | Slot-hours | Under the narrow rule |
 |---|---|---|---|
 | The manifest or lock differ from MAIN only, not from the change's own base | 68 | 121.3 | not this rule's case: the base fix (change-revision-e93a4ba23/change-revision-39dd1c804) already narrows these |
-| It changes `Cargo.lock` (17 rows) or both files (3 rows) against its own base | 17 | 30.3 | `sample_project-api` is still in scope in every one (10 to 63 crates affected) |
+| It changes `Cargo.lock` (14 rows) or both files (3 rows) against its own base | 17 | 30.3 | `sample_project-api` is still in scope in every one (10 to 63 crates affected) |
 | It changes both files, and the workspace manifest changed outside its dependency table | 4 | 7.1 | stays whole |
 | No manifest or lock in its diff (whole for another reason, not read) | 4 | 7.1 | not this rule's case |
 
