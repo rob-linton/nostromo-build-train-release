@@ -4,6 +4,26 @@ For the observer's read before lane 4 builds. Written 6 Dec 2026, 13:02Z. Nothin
 operator's (6 Dec about 23:17 AEDT, at the observer's /blockers, relayed by the observer): [private quotation omitted], option B of `docs/TEST-SELECTION.md`. Order of work stays as ruled: release 37, then change-revision-7568dcca3 and change-revision-def9a821f,
 then this.
 
+Read by the observer 7 Dec 00:05 AEDT and accepted with five changes and a split into two phases; this version (13:05Z)
+carries them. The parts go to lanes 4, 6 and 9 through the XO.
+
+## Two phases (the observer's sequencing point; this session's recommendation to the XO)
+
+The saving in the table below (24 long rows where 134 ran) comes from WHEN the whole-crate run is launched, not from the
+selected run. Holding the whole-crate cover until a commit is otherwise ready needs no change in the product repo. One
+build host stops at 18:00 AEDT on Wednesday 9 December, so the part that saves the rows goes first.
+
+| | Phase 1: the whole-crate cover waits until the commit is otherwise ready | Phase 2: the selected run on every pushed commit |
+|---|---|---|
+| What changes | lane 9's due function in the signer, `rr/wholecrate-due.py` (this session), lane 6's `tlhold_filter` change, one switch file | lane 4's new gate `scripts/check-tests-select.sh` in the product repo, through the train |
+| Product-repo change | none | yes |
+| Aim | recorded-only on Monday, on by Tuesday night | when lane 4's gate has landed and had its side-by-side day |
+| What a lane loses meanwhile | no crate-wide test result on a commit until it is otherwise ready: a break outside the tests the lane ran itself shows one round later than today | nothing: the selected run gives each pushed commit a result in minutes |
+| What a lane keeps meanwhile | everything it does today for early feedback: rows that name test programs (`cargo test --test <name>`), the arm, clippy and the other gates | the same |
+
+If the XO or lane 9 finds that phase 1 cannot be safely live by Tuesday night, the observer is told on Monday: one host
+on Wednesday then rests on the kept worktree (change-revision-def9a821f) and the scheduler alone.
+
 ## The size of it (measured from the event store, 5 Dec 09:14Z to 6 Dec 12:57Z, 1.15 days)
 
 | | Count | Slot-hours |
@@ -25,6 +45,17 @@ alone in 10%, neither in 7%. The sampler runs until about 14:17Z; the final figu
 larger part, so the kept worktree (change-revision-def9a821f) cannot take more than about a third off such a row, and selection (fewer
 test programs built AND run) is where the time is.
 
+Minutes of a full test-suite row by what was in scope (the store, 144 rows whose scope line was read):
+
+| In scope | Rows | Median minutes | 90th percentile |
+|---|---|---|---|
+| whole backend (a manifest or lock change, or a base the script could not narrow) | 93 | 105 | 117 |
+| `sample_project-api` (alone or with others) | 15 | 115 | 132 |
+| `sample_storage-api` with other crates, without `sample_project-api` | 17 | 43 | 45 |
+| `sample_storage-api` only | 3 | 29 | 29 |
+| other crates only (inference, iceberg) | 4 | 25 to 27 | |
+| nothing in scope | 12 | 12 | 13 |
+
 ## How it works today (read from the live scripts)
 
 1. Each pushed commit gets an arm (the cheap gates). The arm does not run `scripts/check-tests-lane.sh`; it records it
@@ -41,7 +72,7 @@ test programs built AND run) is where the time is.
 
 ## The design
 
-### 1. Two checks with two names
+### 1. Two checks with two names (phase 2)
 
 - `scripts/check-tests-lane.sh` keeps its name and meaning: every test program of the crates in scope. This is the
   whole-crate run. Its verdict lines do not change, so everything that reads them today still does.
@@ -57,7 +88,7 @@ test programs built AND run) is where the time is.
   a migration, a file under `tests/common` or any shared test helper, the selection rule's own files, or a file the rule
   cannot map to a module. WHOLE means the whole-crate run is this commit's only test evidence, as today.
 
-### 2. What the selected run holds
+### 2. What the selected run holds (phase 2)
 
 Lane 4's rule R2b from its replay (`/var/tmp/l4-replay/out/`): the crate's unit tests, every test file the change
 touches, every test file that names a changed module, and a fixed always-run set of whole-table tests (22 in R2b, 48 in
@@ -66,6 +97,19 @@ results on 40 red commits, R2b would have run 24 and not run 31; R2a 32 and 23 (
 were inherited or fail on unrelated changes). Under option B a miss is caught by the whole-crate run before the merge,
 so the always-run set is tuned for speed of feedback, not for safety. The set lives in one file in the product repo
 with a test that fails when a listed test no longer exists.
+
+Because a red selected run refuses a change (section 6), one flaky test in the always-run set would fail every change.
+So the always-run file is built from lane 4's replay MINUS every target that went red on more than one unrelated change
+in the replay week and MINUS the load tests (the timed tests that go red on a loaded host), each exclusion listed in the
+file with its reason. And the train's rule for a red on a loaded host holds for this gate as for any other: a red from a
+row whose host was above 85 on its 5-minute load is re-run before it is believed.
+
+Other backend crates (the observer's question; minutes from the table above): the selected run selects inside
+`sample_project-api` only. Every other crate is run whole, as today, because it is cheap: `sample_storage-api` (233 test files)
+29 minutes alone and 43 with its neighbours, the small crates 25 to 27. Those crate-scoped runs are complete evidence
+for their crates and need no second run at ready. A change that puts the whole backend in scope (manifest or lock) is
+the case `rr/gated-rows.py` already narrows for the feature rows; narrowing it for this check is the separate design
+owed to the observer ("route 2"), and until then such a change gets its one whole run when ready, like the big crate.
 
 ### 3. "Ready": one definition, the signer's
 
@@ -78,8 +122,19 @@ signer's.
   every refusing reason is the missing whole-crate evidence for a crate the selected run covered; exit 1 with the other
   reasons; exit 2 when it could not look (never DUE on a failed look). Lane 9 owns the function it calls, so the
   signer's text is never parsed by another lane.
-- A commit whose selected run said WHOLE is due at once (there is no other test evidence to wait for).
+- A commit whose selected run said WHOLE is due when otherwise ready, like every other commit (the observer's change:
+  "due at once" would put a whole-crate run on every pushed head of such a change, which is what the operator's choice
+  ends). The record-only day counts how often WHOLE happens; if it is rare and the lanes need the early signal, it comes
+  back as a measured exception.
 - A draft, a held change, a change with a conflict, or one whose selected run is red is never due.
+- A commit with any other row still running is NOT due under this definition (no red is not the same as green).
+
+A second definition is recorded beside it, not acted on: "early" = the arm is green, the selected run is green (phase 2;
+in phase 1: the lane's own named-test rows, if any, are not red) and nothing at this head is red yet, other rows may
+still be running. Under the first definition the long run starts last and adds its whole length to the change; under
+"early" it starts sooner and is wasted more often. During the record-only days `wholecrate-due.py` writes one line per
+commit under BOTH: would the whole-crate run have been launched, when, and was that commit later signed at that head.
+The choice between them is then made from wasted rows against lead time, from the record.
 
 ### 4. Who launches it
 
@@ -130,10 +185,14 @@ They stay the backstop for everything outside the crate and for main as merged. 
 | A seeded break | a commit that breaks a test OUTSIDE the selection: the selected run is green, the whole-crate run is red, the signer refuses | the same commit with the whole-crate row removed: the signer must still refuse (a selected green alone never signs) |
 | Due | fixture: every other reason clear: DUE | fixture: one other red reason; a draft; a failed look: not DUE |
 | One per commit | DUE twice, and DUE beside a hand row: one launch record | a new head: the old commit's row is not counted for the new one |
+| A row still running | n/a | the due function asked about a commit with another row still running: not due (first definition); the same commit is "early" in the record |
+| Base retargeted | a commit that was due, got its row, and then had its base changed: due again, once (the merge result differs), and only once however many passes ask | the same commit asked again after that second row: not due |
 | Side by side, record only | for one day both run on every commit as today; the recorder lists each commit where the selected run was green and the whole-crate run red, with the test | n/a: this is the measurement that sets the always-run set before the whole-crate run is held back |
 
 The switch is one file (`rr/WHOLECRATE-WHEN-READY`; absent = today's behaviour: the whole-crate cover launches beside
-the others). It goes on only after the side-by-side day, at a minute the XO names, and its removal is the undo.
+the others; first line `record` = today's behaviour plus the record under both definitions; `on` = the cover waits).
+Phase 1 goes to `record` first and to `on` at a minute the XO names; removing the file is the undo. Phase 2's selected
+run is credited for nothing until its own side-by-side day is read.
 
 ## Not known (and how each gets measured)
 
@@ -150,9 +209,16 @@ the others). It goes on only after the side-by-side day, at a minute the XO name
 
 ## Owners and order
 
-1. Lane 4: `check-tests-select.sh`, its always-run file, its tests, the gate line (product repo, through the train).
-2. Lane 9: the signer's rule in section 6 and the function `wholecrate-due.py` calls, with the fixtures above.
-3. Lane 6: the `tlhold_filter` change and the marker, with its fixture.
-4. This session: the recorder's side-by-side table, the watchdog line, the measurement of a selected row, the charge
-   line, and the skill text.
-5. The XO: the minute for the switch file, and the policy on hand-launched rows.
+Phase 1 (aim: `record` on Monday, `on` by Tuesday night, before the host stops on Wednesday):
+
+1. Lane 9: the function in the signer that answers [private quotation omitted], the stable reason class, the red-selected-run refusal left for phase 2; fixtures from the table.
+2. This session: `rr/wholecrate-due.py` (calls lane 9's function; both definitions; record lines), the store's count of
+   ready-then-replaced commits, the watchdog line, the skill text.
+3. Lane 6: the `tlhold_filter` change and the held marker, with its fixture; the ready-class hint on the launch.
+4. The XO: the minutes for `record` and `on`, and the policy on hand-launched whole-crate rows.
+
+Phase 2 (after release 37, change-revision-7568dcca3 and change-revision-def9a821f):
+
+5. Lane 4: `check-tests-select.sh`, its always-run file with the listed exclusions, its tests, the gate line.
+6. Lane 9: a red selected run refuses; a green one is never crate evidence.
+7. This session: the side-by-side table, the measurement of a selected row, its charge line.
