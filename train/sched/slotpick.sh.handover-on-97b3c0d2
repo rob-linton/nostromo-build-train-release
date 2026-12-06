@@ -65,6 +65,8 @@ elif [ -e "$_v3d/SCHED-V3-SHADOW" ]; then
       [ -n "${ORD:-}" ] && [ -n "${OID:-}" ] && export SLOTPICK_WAITER_ID="$OID" SLOTPICK_WAITER_PID="${OPID:-}"
       exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&-; exec timeout -k 2 20 python3 -I -S "$e" "$@" ) </dev/null >/dev/null 2>&1 &
     return 0; }
+  # This is the picker's ONLY EXIT trap, and it is set only on a sampled call. A later change that adds another EXIT trap to
+  # this script must chain to _v3_shadow (or the two will replace each other): lane 6 review, 6 Dec.
   [ "$_v3n" -gt 0 ] && [ $(( RANDOM % _v3n )) = 0 ] && { _v3sh=1; trap '_v3_shadow "$@"' EXIT; }
 fi
 host_of() { case $1 in h|i|j|k|p|q|r|s|x|y|z|a|b|c|d|e|f|g|1b|1c|1d|1e) echo worker_a;; l|m|n|o|t|u|v|w|2|3|4|5|6|7|8|9|0|1|2b|2c|2d|2e|2f|2g) echo worker_b;; 3[a-x]) echo "REFUSE worker_c (i-00000000000000000) is TERMINATED by Captain order 2 Dec 21:36 AEDT: no row is queued, moved, started or read there; no third build machine unless the Captain directs it" >&2; exit 3;; *) echo "";; esac; }
