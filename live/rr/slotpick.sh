@@ -87,7 +87,9 @@ if [ -n "$ORD" ]; then
   # number (rows-306's hint is "gatedr36 #int"). Keep stems long enough to name one row family.
   OHINT0=${SLOTPICK_TAGHINT:-}; OHINT0=${OHINT0//[$'\t\n']/ }
   otag() { awk -v h=" $OHINT0 " 'NF && $1 ~ /^tag:./ {if (index(h, " " substr($1, 5)) > 0) f = 1} END {exit !f}' "$OCD/$1" 2>/dev/null; }
-  if [ "${OHINT0%% *}" = queue-X-l9union.sh ]; then OCLS=1
+  # L6 6 Dec 05:2xZ (XO ruling on -54's v3ctl batches 12: chat unions ran ~100 s but waited 18-58 min behind class-1 release
+  # rows): a union launch is CLASS 0, ahead of class 1 (it still pays PACE, the start gap and its load points under the hold).
+  if [ "${OHINT0%% *}" = queue-X-l9union.sh ]; then OCLS=0
   elif oin class-release.txt || otag class-release.txt; then OCLS=1; elif oin class-members.txt || otag class-members.txt; then OCLS=2
   elif oin class-onething.txt || otag class-onething.txt; then OCLS=3
   elif [ -n "$OPR" ]; then

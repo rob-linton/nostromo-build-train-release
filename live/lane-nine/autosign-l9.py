@@ -1821,6 +1821,8 @@ SYNC_BASE = 'integration/ExampleOrg-agents'; UNION_DIR = '/var/tmp/lane-nine/uni
 # own. Main's evidence credits a file only when its head blob is byte-identical to the main parent's (it is outside d_m):
 # checked from the trees, never from the title.
 SYNC_TOP_MAX = 8
+SYNC_OLDMAIN_MAX = 300   # XO 6 Dec old-main credit: how far back main's first-parent history of a path is searched
+SYNC_OLDMAIN_CONFLICTS = True   # variant (XO/observer to rule): a git CONFLICT path whose integration copy is an older main blob is credited too
 _SYNC_FETCH = {}; _SYNC_FP = {}   # follow-up perf: per-run caches (a run is one process)
 
 def sync_walk(G_, H, sh_fn=None):
@@ -1883,6 +1885,23 @@ def sync_scope(G_, base_ref, H, main_ref, sh_fn=None):
     if d_auto is None: return ('ERR', 'cannot diff the head against git\'s merge of the parents')
     # plus: both sides changed it AND the two parents still differ there (an identical change on both sides chose nothing)
     res = (d_i & d_m) | (s_i & s_m & d_pp) | d_auto | conf
+    # XO 6 Dec (old-main credit, STAGED; #85810 e2e files): a file both sides changed, whose head copy IS the main parent's and
+    # whose integration copy is an OLDER main blob (an earlier single-parent sync, e.g. 12e89b10, carried main's version in; git
+    # cannot see it, so the merge-base is older and its three-way merge reads both sides as changed). Nothing of integration's
+    # is dropped, so main's evidence credits it. Bounded to main's first-parent history of that path (newest SYNC_OLDMAIN_MAX
+    # commits that touched it). Never a conflict path; top-commit files are added back below. A git error refuses (ERR).
+    old = set()
+    for f_ in sorted((res if SYNC_OLDMAIN_CONFLICTS else res - conf) & (d_i - d_m)):   # variant: a conflict here is main-old vs main-new only
+        r1, bi = sh_fn(['git', '-C', G_, 'rev-parse', '-q', '--verify', f'{pi}:{f_}'])
+        if r1 != 0 or not re.fullmatch(r'[0-9a-f]{40}', bi.strip()): continue   # integration has no such blob: stays own
+        r2, cl = sh_fn(['git', '-C', G_, 'log', '--first-parent', f'-n{SYNC_OLDMAIN_MAX}', '--format=%H', pm, '--', f_])
+        if r2 != 0: return ('ERR', f"cannot read main's history of {f_}")
+        cs = [c for c in cl.split() if re.fullmatch(r'[0-9a-f]{40}', c)]
+        if not cs: continue
+        r3, bo = sh_fn(['git', '-C', G_, 'cat-file', '--batch-check'], inp=''.join(f'{c}:{f_}\n' for c in cs))
+        if r3 != 0: return ('ERR', f"cannot read main's blobs of {f_}")
+        if any(l.split()[0] == bi.strip() for l in bo.splitlines() if l.split()): old.add(f_)
+    res -= old
     if tops:   # option (ii): every file a top commit touches is the change's own (each commit's list, and the M..H tree diff)
         d_top = names(M, H)
         if d_top is None: return ('ERR', 'cannot diff the head against the sync merge')
@@ -1892,7 +1911,7 @@ def sync_scope(G_, base_ref, H, main_ref, sh_fn=None):
             d_top |= {l for l in x_.splitlines() if l.strip()}
         res |= d_top
     cred = d_i - res
-    return ('SYNC', dict(pi=pi, pm=pm, resolved=sorted(res), main_side=len(cred), M=M, tops=list(tops)))
+    return ('SYNC', dict(pi=pi, pm=pm, resolved=sorted(res), main_side=len(cred), M=M, tops=list(tops), old_main=sorted(old - res)))
 
 def sync_tree_check(G_, H, pm, pi, files, sh_fn=None):
     """Follow-up m3 (L2 review): the files a sync credits, checked from the trees. Each must be byte-identical (ls-tree mode,
