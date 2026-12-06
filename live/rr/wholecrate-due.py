@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""wholecrate-due.py <PR> <head40> [--record]: is this commit due its ONE whole-crate test run (docs/TEST-SCOPE-B.md, phase 1)?
+   wholecrate-due.py --launched <PR> <head40>   lane 6's launcher says: the whole-crate row for this commit was launched.
+
+Read-only on the train (it writes only its own record files under ~/train-v3). It holds no rule of its own about what
+"ready" means: it loads the signer as a module (sys.argv = ['x'], as the signer's dry tools do) and asks lane 9's
+function `whole_crate_view(pr, head40)`. The contract agreed with lanes 9 and 6 on 7 Dec:
+
+  exit 0  DUE      looked and head_is_current and class == 'W: waiting only for the whole-crate run' (lane 9's stable
+                   class, never reworded), AND this script's own reading of the view's fields agrees, AND no whole-crate
+                   row has been launched for this key yet
+  exit 1  NOT-DUE  with the reasons
+  exit 2  NO-LOOK  the signer could not be loaded, has no such function, raised, said it could not look, returned a view
+                   this script cannot read, or names a different class constant. Never DUE on a failed look. Lane 6 treats
+                   any other exit code (a timeout's 124 included) as a failed look too.
+
+One line on stdout:  <PR> <head40> DUE|NOT-DUE|NO-LOOK key=<key or -> class=<class or -> why=<text>
+
+Two readings, on purpose: lane 9's class and the fields it is computed from are checked against each other here. When
+they disagree the answer is NOT-DUE and the line says DISAGREE (the safe side: no launch), and the record keeps it.
+
+One launch per key (the design's rows "One per commit" and "Base retargeted"): the key is lane 9's text that changes
+when what the run would test changes (the head, and the base it would be merged into). `--launched` records key -> time;
+while a key is in that record the answer is NOT-DUE ("already launched"). A retargeted base gives a new key, so the
+commit is due again, once. Under `record` (nothing acts on the answer) the first DUE for a key is written as the launch
+that WOULD have happened, and counted the same way, so the XO's two conditions for `on` can be read from real heads:
+at most one due launch per commit, and none on a head the signer then refused for another reason.
+
+A second answer, "early" (the arm is green and nothing at this head is red; other rows may still be running), is worked
+out and recorded beside the first; nothing acts on it (the observer, 7 Dec: choose between them from the record).
+
+Files (all under ~/train-v3; WHOLECRATE_* environment variables move them for tests):
+  wholecrate-record.jsonl    one line per CHANGE of answer per (change, head, key); every failed look is a line, with
+                             its count of consecutive failed looks (the XO, 7 Dec: a look that always fails must be seen)
+  wholecrate-calls.jsonl     one short line per call: time, change, head8, answer, milliseconds (the load question)
+  wholecrate-record.state.json   last answer and failed-look count per (change, head, key); launches per key
+"""
+import importlib.util
+import json
+import os
+import sys
+import time
+
+SIGNER = os.environ.get('WHOLECRATE_SIGNER', '/var/tmp/lane-nine/autosign-l9.py')
+RECORD = os.environ.get('WHOLECRATE_RECORD', os.path.expanduser('~/train-v3/wholecrate-record.jsonl'))
+STATE = os.environ.get('WHOLECRATE_STATE', os.path.expanduser('~/train-v3/wholecrate-record.state.json'))
+CALLS = os.environ.get('WHOLECRATE_CALLS', os.path.expanduser('~/train-v3/wholecrate-calls.jsonl'))
+# One question is a full grade by the signer (5.4 to 6.9 s and one GitHub call, measured on five real heads, 7 Dec), and
+# lane 6's cover loop asks for every held commit on every pass. A NOT-DUE answer is therefore reused for a short time:
+# 300 s when rows are still running, 600 s for any other reason, 900 s once the row for this key is launched (a retargeted
+# base is then seen within 15 minutes). DUE and NO-LOOK are never reused. WHOLECRATE_CACHE=0 turns reuse off.
+CACHE_ON = os.environ.get('WHOLECRATE_CACHE', '1') != '0'
+TTL_RUNNING, TTL_OTHER, TTL_LAUNCHED = 300, 600, 900
+WHOLECRATE_CLASS = 'W: waiting only for the whole-crate run'      # lane 9's stable class; pinned here: a signer that names another text is a failed look
+KEYS = {'looked': bool, 'head_is_current': bool, 'held': bool, 'needs_whole_crate': list, 'other_refusals': list,
+        'running': list, 'red': list, 'arm': str, 'key': str}
+
+
+def judge(v):
+    """the signer's view -> (due, early, why). due/early are True, False, or None for a failed look. Pure."""
+    if not isinstance(v, dict):
+        return None, None, 'the signer returned %s, not a view' % type(v).__name__
+    for k, t in KEYS.items():
+        if k not in v:
+            return None, None, 'the view lacks %r' % k
+        if not isinstance(v[k], t):
+            return None, None, 'the view\'s %r is %s, not %s' % (k, type(v[k]).__name__, t.__name__)
+    if v['arm'] not in ('green', 'red', 'none'):
+        return None, None, 'the view\'s arm is %r' % v['arm']
+    if not v['looked']:
+        said = v.get('why')                         # lane 9's own wording of what it could not read, when it gives one
+        said = '; '.join(map(str, said))[:240] if isinstance(said, (list, tuple)) else (str(said)[:240] if said else '')
+        return None, None, 'the signer could not look' + (': ' + said if said else '')
+    if not v['key']:
+        return None, None, 'the view has an empty key'
+    why = []
+    if not v['head_is_current']: why.append('not the change\'s head now')
+    if v['held']: why.append('held (draft, hold label or conflict)')
+    if not v['needs_whole_crate']: why.append('no whole-crate run is missing at this head')
+    if v['red']: why.append('red: ' + ' '.join(map(str, v['red']))[:160])
+    if v['arm'] != 'green': why.append('arm %s' % v['arm'])
+    blocked_both = bool(why)                       # each of these stops both definitions
+    if v['other_refusals']: why.append('other refusal(s): ' + '; '.join(map(str, v['other_refusals']))[:200])
+    early = not blocked_both
+    if v['running']: why.append('still running: ' + ' '.join(map(str, v['running']))[:160])
+    fields_due = not why
+    cls = v.get('class')
+    if not isinstance(cls, str):
+        return None, None, "the view's 'class' is missing or not text"
+    class_due = v['head_is_current'] and cls == WHOLECRATE_CLASS
+    if fields_due != class_due:
+        # the two readings of the same view disagree: never a launch; said aloud so the record shows it
+        return False, early, 'DISAGREE: the class says %s, the fields say %s (%s)' % (
+            'due' if class_due else 'not due', 'due' if fields_due else 'not due', '; '.join(why) or 'every field clear')
+    return fields_due, early, ('; '.join(why) or 'the signer would sign this head but for the whole-crate run of ' + ' '.join(map(str, v['needs_whole_crate'])))
+
+
+def ask(pr, head, signer=None):
+    """-> (view or None, error text or None). Any failure is a failed look."""
+    path = signer or SIGNER
+    argv = sys.argv
+    try:
+        sys.argv = ['x']                            # as the signer's dry tools load it: its top level must not read OUR arguments
+        try:
+            spec = importlib.util.spec_from_file_location('autosign', path)
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+        except (Exception, SystemExit) as e:        # any failure to load is a failed look; an exit inside the signer must not become this script's exit 0
+            return None, 'the signer could not be loaded (%s: %s)' % (type(e).__name__, str(e)[:120])
+        f = getattr(m, 'whole_crate_view', None)
+        if not callable(f):
+            return None, 'the signer has no whole_crate_view (lane 9\'s part has not landed)'
+        named = getattr(m, 'WHOLECRATE_CLASS', WHOLECRATE_CLASS)
+        if named != WHOLECRATE_CLASS:
+            return None, 'the signer names its class %r, not the agreed text' % (named,)
+        try:
+            return f(pr, head), None
+        except (Exception, SystemExit) as e:
+            return None, 'whole_crate_view raised %s: %s' % (type(e).__name__, str(e)[:120])
+    finally:
+        sys.argv = argv
+
+
+def _state(state):
+    try:
+        st = json.load(open(state))
+    except (OSError, ValueError):
+        st = {}
+    if not isinstance(st, dict) or 'ans' not in st:          # the first version kept answers at the top level
+        st = {'ans': st if isinstance(st, dict) else {}, 'fails': {}, 'launched': {}, 'would': {}}
+    for k in ('ans', 'fails', 'launched', 'would', 'cache', 'lastkey'):
+        st.setdefault(k, {})
+    return st
+
+
+def _save(state, st):
+    for k in ('ans', 'fails', 'launched', 'would', 'cache', 'lastkey'):          # oldest first out; the record itself is the history
+        if len(st.get(k, {})) > 4000:
+            for old in list(st[k])[:len(st[k]) - 4000]:
+                del st[k][old]
+    tmp = state + '.new'
+    with open(tmp, 'w') as fh:
+        json.dump(st, fh)
+    os.replace(tmp, state)
+
+
+def launched_at(key, state=None):
+    """-> the epoch a whole-crate row was launched for this key (lane 6's --launched), or None."""
+    return _state(state or STATE)['launched'].get(key) if key else None
+
+
+def mark_launched(pr, head, key=None, now=None, path=None, state=None, by='launcher'):
+    """Lane 6's launcher: the whole-crate row for this commit was launched. The key is the one this script last answered
+    for (change, head); a launch for a commit this script never answered is recorded under '<head>:?' and as a HAND row.
+    -> (key, first time or None when it was already recorded)."""
+    path, state = path or RECORD, state or STATE
+    st = _state(state)
+    known = st['lastkey'].get('%s %s' % (pr, head))
+    key = key or known or '%s:?' % head
+    if key in st['launched']:
+        return key, None
+    t = int(now or time.time())
+    st['launched'][key] = t
+    st['cache'].pop('%s %s' % (pr, head), None)      # the next question is graded afresh (and answers "already launched")
+    with open(path, 'a') as fh:
+        fh.write(json.dumps({'t': t, 'pr': str(pr), 'head': head, 'key': key, 'event': 'launched', 'by': by,
+                             'hand': known is None, 'after_due': key in st['would']}) + '\n')
+    _save(state, st)
+    return key, t
+
+
+def record(pr, head, v, due, early, why, now=None, path=None, state=None):
+    """Append one line when the answer for (change, head, key) differs from the last one recorded; a failed look is
+    always a line, with its count of consecutive failed looks; the first DUE for a key is marked would_launch (the launch
+    that would have happened: under `record` nothing acts on it). -> True when a line was written."""
+    path, state = path or RECORD, state or STATE
+    key = (v or {}).get('key') if isinstance(v, dict) else None
+    ans = {'due': due, 'early': early}
+    st = _state(state)
+    k = '%s %s %s' % (pr, head, key)
+    kf = '%s %s' % (pr, head)
+    if key:
+        st['lastkey'][kf] = key
+    if due is None:
+        st['fails'][kf] = st['fails'].get(kf, 0) + 1
+    else:
+        st['fails'].pop(kf, None)
+    first_due = bool(due) and bool(key) and key not in st['would']
+    if first_due:
+        st['would'][key] = int(now or time.time())
+    if st['ans'].get(k) == ans and due is not None and not first_due:
+        _save(state, st)
+        return False
+    line = {'t': int(now or time.time()), 'pr': str(pr), 'head': head, 'key': key, 'due': due, 'early': early, 'why': why[:300]}
+    if due is None:
+        line['fail_n'] = st['fails'][kf]
+    if first_due:
+        line['would_launch'] = True
+    if isinstance(v, dict):
+        line.update(arm=v.get('arm'), running=len(v.get('running') or ()), red=len(v.get('red') or ()),
+                    other=len(v.get('other_refusals') or ()), needs=v.get('needs_whole_crate'),
+                    oneoff=len(v.get('oneoff_whole_crate') or ()) if isinstance(v.get('oneoff_whole_crate'), (list, tuple)) else None,
+                    signer_class=v.get('class') if isinstance(v.get('class'), str) else None)
+    with open(path, 'a') as fh:
+        fh.write(json.dumps(line) + '\n')
+    st['ans'][k] = ans
+    _save(state, st)
+    return True
+
+
+def main(argv):
+    args = [a for a in argv[1:] if not a.startswith('--')]
+    flags = [a for a in argv[1:] if a.startswith('--')]
+    if len(args) != 2 or len(args[1]) != 40 or any(f not in ('--record', '--launched') for f in flags):
+        print('usage: wholecrate-due.py <PR> <head40> [--record] | --launched <PR> <head40>', file=sys.stderr)
+        return 2
+    pr, head = args[0].lstrip('#'), args[1]
+    if '--launched' in flags:
+        try:
+            key, t = mark_launched(pr, head)
+        except OSError as e:
+            print('%s %s LAUNCH-NOT-RECORDED why=%s' % (pr, head, e))
+            return 2
+        print('%s %s LAUNCHED key=%s %s' % (pr, head, key, 'recorded' if t else 'already recorded'))
+        return 0
+    t0 = time.time()
+    kf = '%s %s' % (pr, head)
+    if CACHE_ON:
+        try:
+            c = _state(STATE)['cache'].get(kf)
+        except OSError:
+            c = None
+        if c and t0 - c[0] < c[1]:
+            print('%s %s NOT-DUE key=%s class=%s why=%s (answer of %d s ago, reused)' % (pr, head, c[2] or '-', c[3], c[4], t0 - c[0]))
+            try:
+                with open(CALLS, 'a') as fh:
+                    fh.write(json.dumps({'t': int(t0), 'pr': str(pr), 'h8': head[:8], 'a': 'NOT-DUE', 'ms': int((time.time() - t0) * 1000), 'reused': True}) + '\n')
+            except OSError:
+                pass
+            return 1
+    v, err = ask(pr, head)
+    due, early, why = (None, None, err) if err else judge(v)
+    key = v.get('key') if isinstance(v, dict) and isinstance(v.get('key'), str) and v.get('key') else None
+    cls = v.get('class') if isinstance(v, dict) and isinstance(v.get('class'), str) and v.get('class') else '-'
+    if due:
+        try:
+            at = launched_at(key)
+        except OSError:
+            at = None
+        if at:
+            due, why = False, 'already launched for this key at %s' % time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(at))
+    ttl = 0 if due is not False else (TTL_LAUNCHED if str(why).startswith('already launched') else
+                                      TTL_RUNNING if isinstance(v, dict) and v.get('running') else TTL_OTHER)
+    word = 'NO-LOOK' if due is None else ('DUE' if due else 'NOT-DUE')
+    print('%s %s %s key=%s class=%s why=%s' % (pr, head, word, key or '-', cls, ' '.join(str(why).split())))
+    try:
+        if '--record' in flags:
+            record(pr, head, v, due, early, str(why))
+        if CACHE_ON:
+            st = _state(STATE)
+            if ttl:
+                st['cache'][kf] = [int(t0), ttl, key, cls, ' '.join(str(why).split())[:300]]
+            else:
+                st['cache'].pop(kf, None)
+            if key:
+                st['lastkey'][kf] = key
+            _save(STATE, st)
+        with open(CALLS, 'a') as fh:
+            fh.write(json.dumps({'t': int(t0), 'pr': str(pr), 'h8': head[:8], 'a': word, 'ms': int((time.time() - t0) * 1000)}) + '\n')
+    except OSError as e:
+        print('wholecrate-due: record not written: %s' % e, file=sys.stderr)
+    return 2 if due is None else (0 if due else 1)
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
