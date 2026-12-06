@@ -109,6 +109,18 @@ ok("watchdog: tripped two days ago -> quiet", ids(dict(base, sched=dict(tr, trip
 ok("watchdog: switched on again after a trip -> the old trip is quiet", ids(dict(base, sched=dict(v3, last_pick=now - 60, tripped=(now - 600, "x")))) == [])
 ok("watchdog: shadow differences -> info", ids(dict(base, sched=dict(v3, mode="shadow", shadow_n=40, shadow_diff=3))) == ["SCHED-V3-SHADOW-DIFF"])
 ok("watchdog: no sched facts at all -> nothing", ids(dict(base, sched=None)) == [])
+# the signer-round rule
+L = ["== 2026-12-06T05:27:49Z round 159 ready: 1 2", "#1 aaaa base=main REFUSE", "   G: x", "#2 bbbb base=main SIGN", "== round 159 done in 889 s",
+     "== 2026-12-06T05:53:16Z round 160 ready: 1 2", "== round 160 done in 1502 s"]
+R = W.signer_rounds(L)
+ok("signer rounds parsed: 159 judged 2, 160 judged 0", [(r["n"], r["verdicts"], r["secs"]) for r in R] == [(159, 2, 889), (160, 0, 1502)])
+ok("a round with no verdict lines -> SIGNER-ROUND-EMPTY (page)", [a.id for a in W.rule_signer_round({"signer_rounds": R})] == ["SIGNER-ROUND-EMPTY"] and W.rule_signer_round({"signer_rounds": R})[0].severity == "page")
+ok("a healthy last round -> nothing (an older empty round is history)", W.rule_signer_round({"signer_rounds": R + W.signer_rounds(["== 2026-12-06T06:45:45Z round 162 ready: 1", "#1 a base=main REFUSE", "== round 162 done in 1210 s"])}) == [])
+C = W.signer_rounds(["== 2026-12-06T07:40:00Z round 164 ready: 1 2 3", "#1 a base=main REFUSE", "ROUND-TIMEOUT judged 1 of 3", "== round 164 done in 1500 s"])
+ok("a cut round that judged some -> SIGNER-ROUND-CUT (warn) with the counts", [a.id for a in W.rule_signer_round({"signer_rounds": C})] == ["SIGNER-ROUND-CUT"] and "1 of 3" in W.rule_signer_round({"signer_rounds": C})[0].message)
+ok("an unfinished round is not judged", W.signer_rounds(["== 2026-12-06T07:16:04Z round 163 ready: 1"]) == [])
+ok("the log tail starting mid-round: that fragment is ignored", [r["n"] for r in W.signer_rounds(["#9 x base=main SIGN", "== round 158 done in 5 s"] + L)] == [159, 160])
+ok("no rounds read -> nothing", W.rule_signer_round({"signer_rounds": []}) == [])
 d = mk(now, flag_age=120, picks=(5,)); T.RR = d; G.T.RR = d
 c.execute("UPDATE hosts SET load5=98.2, updated_at=? WHERE host='worker_b'", (now - 20,)); T.kv_set(c, "admission.launchers_waiting", 0); c.commit(); state = {}
 r1 = G.round_(c, state, now=now); r2 = G.round_(c, state, now=now + 60)

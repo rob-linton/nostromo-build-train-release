@@ -616,6 +616,7 @@ def gather(c, now=None, inject=None):
     f["loops"] = match_loops(procs, units, agent, f["kv"], now)
     f["arms"] = arm_facts(inject["arm_units"] if "arm_units" in inject else arm_units(), ARM_WORKER)
     f["rowenv_policy"] = E.load_policy(ROWENV_POLICY)
+    f["signer_rounds"] = inject["signer_rounds"] if "signer_rounds" in inject else signer_rounds(tail_lines(SIGNER_LOG, 1 << 20))
     # which engine decides row starts (bash picker, v3 engine, or v3 in shadow), and whether the stall guard is up
     try:
         f["sched"] = inject["sched"] if "sched" in inject else SS.facts(T.RR, now)
@@ -978,6 +979,59 @@ def rule_row_env(f):
     return out
 
 
+SIGNER_LOG = os.path.join(T.STAGE89, "autosign-timer.log")
+_ROUND_READY = re.compile(r"^== (\S+Z) round (\d+) ready")
+_ROUND_DONE = re.compile(r"^== round (\d+) done in (\d+) s")
+_ROUND_CUT = re.compile(r"ROUND-TIMEOUT judged (\d+) of (\d+)")
+
+
+def signer_rounds(lines):
+    """The signer's finished rounds found in the given log lines, oldest first: number, seconds, how many changes it
+    printed a verdict for (lines "#<number> ..."), and the "judged N of M" of a ROUND-TIMEOUT line if it was cut."""
+    out, cur = [], None
+    for line in lines:
+        m = _ROUND_READY.match(line)
+        if m:
+            cur = {"n": int(m.group(2)), "at": m.group(1), "verdicts": 0, "cut": None}
+            continue
+        if cur is None:
+            continue
+        m = _ROUND_DONE.match(line)
+        if m:
+            if int(m.group(1)) == cur["n"]:
+                cur["secs"] = int(m.group(2))
+                out.append(cur)
+            cur = None
+            continue
+        if re.match(r"^#\d+ ", line):
+            cur["verdicts"] += 1
+        m = _ROUND_CUT.search(line)
+        if m:
+            cur["cut"] = (int(m.group(1)), int(m.group(2)))
+    return out
+
+
+def rule_signer_round(f):
+    """A signer round that judged nothing, or was cut by its time limit (observer, 6 Dec: rounds 160 and 161 ran to the
+    1500 s limit and printed no verdict; the status page said nothing for that hour)."""
+    rounds = f.get("signer_rounds") or []
+    if not rounds:
+        return []
+    last = rounds[-1]
+    empty = [r for r in rounds[-3:] if r["verdicts"] == 0]
+    if last["verdicts"] == 0:
+        return [Alert("SIGNER-ROUND-EMPTY", "page",
+                      f"The signer's last finished round ({last['n']}, started {last['at']}, {dur(last['secs'])}) printed no verdict for "
+                      f"any change{' (' + str(len(empty)) + ' of the last 3 rounds did the same)' if len(empty) > 1 else ''}: nothing can be "
+                      f"signed until a round completes. Read {SIGNER_LOG} for that round (lane 9 owns the signer).",
+                      {"round": last["n"], "secs": last["secs"]})]
+    if last["cut"]:
+        return [Alert("SIGNER-ROUND-CUT", "warn",
+                      f"The signer's last finished round ({last['n']}) was cut by its time limit: it judged {last['cut'][0]} of "
+                      f"{last['cut'][1]} changes; the rest wait for the next round.", {"round": last["n"], "judged": last["cut"]})]
+    return []
+
+
 def rule_sched(f):
     """The v3 scheduling engine: stalled, switched itself off, running without its guard, or differing in shadow."""
     s, now, out = f.get("sched") or {}, f["now"], []
@@ -1026,6 +1080,7 @@ RULES = (
     (rule_row_env, "ROW-ENV ", True),
     (rule_hung_row, "HUNG-ROW ", True),
     (rule_sched, "SCHED-", True),
+    (rule_signer_round, "SIGNER-ROUND-", False),
 )
 
 
