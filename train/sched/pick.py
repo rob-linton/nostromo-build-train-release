@@ -307,7 +307,7 @@ class Decision(object):
         self.rc = 0
         self.fault = None      # a reason to exit 111 instead (hand-over mode: a data self-revert is due)
         self.info = {'class': None, 'host': None, 'slot': None, 'reason': '', 'loads': {}, 'charged': {},
-                     'waiters_ahead': None, 'waiters_behind': None}
+                     'waiters_ahead': None, 'waiters_behind': None, 'pace': None}
 
     def err(self, text):
         self.effects.append(('err', text))
@@ -920,6 +920,7 @@ def decide_steps(inp):
                         PLH[o]['why'] = WHY[o]
         PACE = ''.join(' %s(%s)' % (h, WHY[h]) for h in HOSTS if WHY.get(h))
         PKEEP = any(not WHY[h] for h in WHY)
+    d.info['pace'] = PACE.strip()[:400]      # logged only: what held which host, in the picker's own wording
     if PLC is not None:              # recorded for every answer, a hold included: what the rule saw on each host
         d.info['place'] = {'mode': PLC['mode'], 'target': PLC['target'], 'mingap': PLC['mingap'], 'margin': PLC['margin'],
                            'my': awk_num(MYCHG), 'hold': float(LH), 'hosts': PLH, 'prefer': None,
@@ -1670,6 +1671,7 @@ def run(argv, env):
                             'class': i['class'], 'out': d.out or '', 'rc': d.rc, 'host': i['host'], 'slot': i['slot'],
                             'reason': i['reason'], 'loads': i['loads'], 'charged': i['charged'],
                             'waiters_ahead': i['waiters_ahead'], 'waiters_behind': i.get('waiters_behind'), 'place': i.get('place'), 'head': i.get('head'),
+                            'pace': i.get('pace'),
                             'ms': int((time.monotonic() - t0) * 1000)})
     return d, err
 
@@ -1707,6 +1709,23 @@ def run_shadow(argv, env):
                 if is_digits(b_now):
                     reply.now = int(b_now)
                 lines = awk_records(reply.ledger or '')
+                cut_n = None
+                cutf = env.get('SCHED_V3_BASH_CUT', '')
+                if cutf and os.path.basename(cutf).startswith(os.path.basename(led) + '.v3cut.') and os.path.dirname(cutf) == os.path.dirname(led):
+                    # the bash picker cuts its ledger to 600 lines after a pick (bash:380), before this runs: the lines it
+                    # cut are what its decision counted and this read would miss (6 Dec: four picks differed for that
+                    # alone). The picker hands them over in a file of its own beside the ledger; read once, then removed.
+                    cut = _text(cutf)
+                    if cut is not None:
+                        head_lines = awk_records(cut)
+                        cut_n = len(head_lines)
+                        lines = head_lines + lines
+                    try:
+                        os.unlink(cutf)
+                    except OSError:
+                        pass
+                led_n = len(lines)
+                led_first = next((int(m.group(1)) for m in (re.search(r'(?:^| )(1[0-9]{9})(?: |$)', ln) for ln in lines[:40]) if m), None)
                 if b_last and b_last in lines:
                     lines = lines[:len(lines) - lines[::-1].index(b_last)]
                 if picked and is_digits(b_now):
@@ -1732,6 +1751,12 @@ def run_shadow(argv, env):
     if d.fault:
         v_out, v_rc = '', EXIT_FAULT
     b_reason = ''
+    led_info = None
+    try:                                     # how far back the ledger this decision read reaches (logged only)
+        led_info = {'lines': led_n, 'reach_s': (int(b_now) - led_first) if (led_first and is_digits(b_now)) else None,
+                    'cut_handed': cut_n, 'bash_picked': picked}
+    except NameError:                        # the decision ended before the ledger was read
+        pass
     if b_rc == '4':        # the bash picker's own HOLD or WAIT line: the newest in the ledger's tail that can be this call's
         me = env.get('SLOTPICK_WAITER_ID', '')
         for ln in reversed(awk_records(_text(led) or '')[-80:]):
@@ -1756,7 +1781,9 @@ def run_shadow(argv, env):
                         'same': (v_out == b_out and v_rc == b_rci),
                         'loads': {'bash': b_loads, 'v3': d.info['loads']},
                         'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head'),
-                        'waiters_ahead': d.info.get('waiters_ahead'), 'waiters_behind': d.info.get('waiters_behind')})
+                        'waiters_ahead': d.info.get('waiters_ahead'), 'waiters_behind': d.info.get('waiters_behind'),
+                        'args': list(argv)[:60], 'pace': d.info.get('pace'), 'ledger': led_info,
+                        'env': {k: env[k][:80] for k in sorted(env) if k.startswith('SLOTPICK_') and k not in ('SLOTPICK_TAGHINT', 'SLOTPICK_KIND')}})
 
 
 def main():
