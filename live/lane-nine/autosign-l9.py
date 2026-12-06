@@ -616,6 +616,16 @@ SELFTEST_STRICT = {
     'scripts/test-g025-script-licence-wiring.sh': r'TEST-G025-WIRING: PASS',
     # r37 item 1 (XO 6 Dec, #85899): :65 (blob e7899a4b) prints it only when FAILN is 0 and N >= FLOOR (:64-65)
     'scripts/test-dev-iceberg-stack-admin-password.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=[1-9][0-9]*',
+    # XO GO 6 Dec + observer 20:15 (#85788, R37 must-ship): :406-407 (blob 2b20b129 at 28139001) prints PASS only when FAILN is 0 and
+    # N >= FLOOR, and exits 2 with VERDICT=NO-DATA when it cannot look. Its PASSING arm names contain FAIL (FBI-SETUP-CODE-FAIL,
+    # I3-CLEAR-FAIL, FBI-GW-POLICY-FAIL-STOPS), so the generic bad count cannot read it. The pattern does NOT pin the floor
+    # value (47 at 28139001): a reviewer reads any FLOOR change in a later PR. Test: after-cut/fsc/test-signer-fsc.sh.
+    'scripts/test-first-start-console.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=[1-9][0-9]*',
+    # XO GO 6 Dec (#85788; L6 traced the refusal: "last verdict line is not its own PASS (none)"): :311-312 (blob 756816cb at 28139001)
+    # print "ALL PASS (T tests)" and exit 0 only when F is 0, else "F/T FAILED" and exit 1; T and F change only in eq/like (:26-33),
+    # none of whose 91 calls runs in a subshell or pipe. Its failure lines are "  FAIL <label>" (sbad). NOT pinned: the test count
+    # (no floor; a section that errors before its asserts drops them silently, set -uo pipefail without -e) and the wizard it sources.
+    'deploy/test-sampleci-cluster-deploy.sh': r'ALL PASS \([1-9][0-9]* tests\)',
     # L9 5 Dec (XO, MAJOR, DoD-C1 #85667 guest): its summary line carries "FAIL=0" (the generic bad pattern) and its passing
     # lines are "PASS:" (the generic counter wants "PASS "), so only the strict path can read it: sbad 0 + this exact line.
     'scripts/test-warm-build-provision-only.sh': r'== RESULT: PASS=[1-9][0-9]* FAIL=0 NODATA=0 ==',
@@ -666,6 +676,14 @@ STRICT_PINNED = {
     'scripts/test-bake-nas-provision.sh': ['NAS_BAKE_SCRIPT', 'BAKE_NOW', 'DPKG_FAIL', 'UPKEY'],
     'scripts/test-g025-script-licence-wiring.sh': [],
     'scripts/test-dev-iceberg-stack-admin-password.sh': ['SAMPLECI_DEV_ADMIN_PASSWORD'],   # r37 item 1 (SUT fixed at :25)
+    # census of the script at 28139001 (L9 6 Dec, observer 20:15): read and never set (FIRST_START_TEST_ROOT re-roots the tree under test),
+    # then every word set only in some arms and read with a default elsewhere; all kept (none proven arm-only)
+    'scripts/test-first-start-console.sh': ['FIRST_START_TEST_ROOT', 'BG_RC', 'FS_FAILED_RC', 'FS_STATE', 'IP_ADDR', 'IP_FAILS', 'SAMPLECICTL_RC',
+                                            'SAMPLECI_GENERIC', 'SAMPLECI_KMS_PASSPHRASE', 'SAMPLECI_WEBAUTHN_RP_ID', 'SEED', 'SOVCTL_RC', 'FIRST_START_SRC',
+                                            '_SAMPLECI_GENERIC_SHOW_ONCE', 'NEW_STEPS', 'NOCODE'],
+    # census of the script at 28139001 (L9 6 Dec): the enroll stub's default RCC_STUB_RC (and the RCC_STUB_ARGV it writes), and the words read
+    # only in its quoted probe code or grep text (ALB_SG_ID, CURRENT_PHASE_LABEL, PHASE_TIMINGS); the rest are bash built-ins or loop vars
+    'deploy/test-sampleci-cluster-deploy.sh': ['RCC_STUB_RC', 'RCC_STUB_ARGV', 'ALB_SG_ID', 'CURRENT_PHASE_LABEL', 'PHASE_TIMINGS'],
 }
 assert set(STRICT_PINNED) <= set(SELFTEST_STRICT), 'STRICT_PINNED names a gate outside the strict map'
 
@@ -703,6 +721,9 @@ def gate_evidence(ev):
     if ev['script'].endswith(SELFTEST_SUFFIX):
         f = ev['script'][:-len(SELFTEST_SUFFIX)]
         if not selftest_run(ev): return 0, 'a --self-test run without exactly one launcher line "GATE-CMD %s %s --self-test"' % (selftest_label(f), f)
+        # fsc review HIGH-1 (L9 6 Dec): a STRICT_PINNED gate is credited only by its bare, pinned gate run. Its self-test evidence carries no
+        # step command (@@GI attaches to the plain key only), so strict_pin_check cannot read it: never credit that route.
+        if f in STRICT_PINNED: return 0, 'strict pin: %s is credited only by its bare gate row (T:%s), never by a --self-test run' % (f, gate_row_label(f))
         if ev['rc'] != 0: return 0, 'rc %d' % ev['rc']
         if ev['src'] != 'repo': return 0, 'not the repo script at this head (src=%s)' % ev['src']
         if ev.get('sbad') is None: return 0, 'no GATEEV-STRICT line: re-run it'
