@@ -273,6 +273,19 @@ def shadow(c, hours):
     print(f"  union calls {unions}; full-suite calls {tl}; slots the bash picker chose: {' '.join(hosts) or '-'}; engine time median {ms[len(ms) // 2]} ms, worst {ms[-1]} ms")
     nt = sum(1 for r in diff if cls(r) == "timing")
     print(f"  different: {len(diff)} ({nt} timing, {len(diff) - nt} RULE)")
+    # the engine file may have been swapped during the shadow (the log lines do not name it): split at the install time
+    try:
+        pin = open(os.environ.get("SCHED_V3_PINNED", os.path.join(T.STATE, "sched", "PINNED"))).read().split()
+        import calendar
+        t_in = calendar.timegm(time.strptime(pin[-1], "%Y-%m-%dT%H:%M:%SZ"))
+        new = [r for r in rows if (r.get("t") or 0) >= t_in]
+        if new and len(new) < len(rows):
+            dn = [r for r in new if not r.get("same", True)]
+            print(f"  on the engine file installed {pin[-1]} ({pin[0][:12]}): {len(new)} calls over {(new[-1]['t'] - new[0]['t']) / 3600:.1f} h, "
+                  f"{len(dn)} different ({sum(1 for r in dn if cls(r) == 'timing')} timing); picks {sum(1 for r in new if kind(r) == 'pick')}, "
+                  f"union calls {sum(1 for r in new if 'l9union' in (r.get('hint') or ''))}; before it: {len(rows) - len(new)} calls")
+    except (OSError, ValueError, IndexError):
+        pass
     for r in diff[-12:]:
         b, v = r.get("bash") or {}, r.get("v3") or {}
         print(f"    {f(r['t'])} {cls(r):6s} hint '{(r.get('hint') or '')[:40]}' bash rc={b.get('rc')} out='{b.get('out')}' {str(b.get('reason') or '')[:70]} | v3 rc={v.get('rc')} out='{v.get('out')}' {str(v.get('reason') or '')[:70]}")
