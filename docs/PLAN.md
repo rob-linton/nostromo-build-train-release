@@ -274,3 +274,11 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
     test's sensitivity; the train-side options are statement logging on the RAM cluster (so the holder can be named)
     and a cluster per slot for full test-suite rows. Until then such a red beside other full-suite rows is this
     known cause and is not read away (observer, 6 Dec).
+11. **The union chain should leave out a member the runner will refuse on stack carry.** `union-chain.sh` leaves out
+    every member the merge runner would cheaply refuse, except this one. On 6 Dec change-revision-47ffd0f7f headed a union that passed
+    at 04:03Z and was then refused on stack carry three times (its own code's patch-id on its parent's head differed
+    from the one on the chain base): about 87 minutes of union for nothing. Spec from lane 9 (XO's item): after the
+    `sim=` line, for each chain-order parent whose head is an ancestor of the member's head, run the runner's own
+    `stack-carry.sh`; on exit 1 print one CHAIN-SKIP line and leave the member out. Test arm in `test-union-chain.sh`
+    (a child whose diff changes once rebased: skipped, no launch; an unchanged-diff control: chained as before).
+    To be built as a patch for lane 9 after the start-gap window is read.
