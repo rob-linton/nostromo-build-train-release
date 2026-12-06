@@ -198,6 +198,29 @@ PGAP=${SLOTPICK_HOST_GAP_S:-120}; PCHS=${SLOTPICK_CHARGE_S:-300}; PCHG=${SLOTPIC
 PFLOOR=${SLOTPICK_GAP_FLOOR_LOAD:-48}; PGAPLO=${SLOTPICK_HOST_GAP_LOW_S:-20}
 [[ "$PFLOOR" =~ ^[0-9]+(\.[0-9]+)?$ ]] || PFLOOR=48; [[ "$PGAPLO" =~ ^[0-9]+$ ]] || PGAPLO=20
 [[ "$PGAP" =~ ^[0-9]+$ ]] || PGAP=120; [[ "$PCHS" =~ ^[0-9]+$ ]] || PCHS=300; [[ "$PCHG" =~ ^[0-9]+(\.[0-9]+)?$ ]] || PCHG=10
+# v3 6 Dec (operator's order on the train's speed and cost; the observer's recommendation of 11:48; L6 measurement B,
+# /var/tmp/lane_six/CHARGE-BY-KIND.md): the flat charge of 10 per pick is 3 to 10 times what most row kinds add in their first 10
+# minutes, and it cannot see a full test-suite row at all (that is rr/TL-CAP's job). At 01:02Z it gave 2 picks against 37 PACE
+# holds in a minute with 107 launchers waiting and both hosts at load5 45. rr/PICK-CHARGE-BY-KIND (ABSENT = the flat charge for
+# every pick, exactly as before) holds lines "<charge> <ERE on the launch's tag hint>", first match wins, no match = the flat
+# charge; and one optional line "revert-over <load5>". With the file present each pick writes "# <t> CHARGE <slot> <charge>"
+# before its ledger line, and a host's effective load is load5 + the SUM of the charges of its picks in the last
+# SLOTPICK_CHARGE_S. A pick with no CHARGE line (an older picker copy) counts at the flat charge. The gap, the load hold,
+# TL-CAP, the ordered picker and the governor are untouched. Automatic revert: when any read host's load5 is over revert-over,
+# the file is set aside (PICK-CHARGE-BY-KIND.reverted-<UTC>), one CHARGE-REVERT line is logged, and the flat charge applies
+# again from this pick on. Undo by hand: rm the file.
+CBK="$(dirname "$0")/PICK-CHARGE-BY-KIND"; MYCHG=$PCHG; CBKON=; CBKREV=; CBKHIT=
+if [ -r "$CBK" ]; then CBKON=1
+  while read -r kc kre; do kre=${kre%%[[:space:]]#*}; kre=${kre%"${kre##*[![:space:]]}"}   # a comment starts at whitespace + "#": a regex may name "#85810" (L6 review M1)
+    case "$kc" in ''|\#*) continue;; revert-over) [[ "$kre" =~ ^[0-9]+(\.[0-9]+)?$ ]] && CBKREV=$kre; continue;; esac
+    [[ "$kc" =~ ^[0-9]+(\.[0-9]+)?$ ]] && [ -n "$kre" ] || continue
+    [ -z "$CBKHIT" ] && [[ " ${SLOTPICK_TAGHINT:-} ${SLOTPICK_KIND:+kind:$SLOTPICK_KIND} " =~ $kre ]] && { MYCHG=$kc; CBKHIT=1; }   # a launcher's SLOTPICK_KIND (L6: tests-lane for gate()/rawgate() rows) is matched as "kind:<value>"
+  done < "$CBK"
+  if [ -n "$CBKREV" ]; then for h in worker_a worker_b; do
+    if [ -n "${L5[$h]:-}" ] && awk -v a="${L5[$h]}" -v r="$CBKREV" 'BEGIN {exit !(a > r)}'; then
+      mv "$CBK" "$CBK.reverted-$(date -u +%Y%m%dT%H%M%SZ)" 2>/dev/null && say "CHARGE-REVERT: $h load5 ${L5[$h]} is over revert-over $CBKREV: rr/PICK-CHARGE-BY-KIND set aside; the flat charge $PCHG applies again"
+      CBKON=; MYCHG=$PCHG; break; fi; done; fi
+fi
 # L9 4 Dec (XO, release 34: #85563's rows sat ~12 min in "HOLD: PACE"): a launch whose tag hint (SLOTPICK_TAGHINT, from
 # slotdefault.sh) names a PR in rr/PRIO-PRS.txt (first field, digits not part of a longer number; 40-hex shas ignored) skips
 # the start gap and the pick charge. LOAD-HOLD above still applies. The pick is still written to the ledger (others see it).
@@ -212,11 +235,13 @@ PACE=; PKEEP=; PWIN=$(( PGAP > PCHS ? PGAP : PCHS ))
 for h in worker_a worker_b; do
   hs=0; for x in "${L[@]}"; do [ -n "${N[$x]:-}" ] && [ "$(host_of "$x")" = "$h" ] && { hs=1; break; }; done; [ $hs = 1 ] || continue
   hg=$PGAP; [ -n "${L5[$h]:-}" ] && awk -v a="${L5[$h]}" -v f="$PFLOOR" 'BEGIN {exit !(a < f)}' && [ "$PGAPLO" -lt "$PGAP" ] && hg=$PGAPLO   # never above the main gap (0 = off)
-  rg=0; rc=0; while read -r x t; do [ "$(host_of "$x")" = "$h" ] || continue; [ "$t" -gt $((now - hg)) ] && rg=$((rg + 1)); [ "$t" -gt $((now - PCHS)) ] && rc=$((rc + 1)); done \
-    < <(awk -v t=$((now - PWIN)) '$1 !~ /^#/ && $2 ~ /^[0-9]+$/ && $2 > t {print $1, $2}' "$LED" 2>/dev/null)
+  rg=0; rc=0; cs=0; while read -r x t c; do [ "$(host_of "$x")" = "$h" ] || continue; [ "$t" -gt $((now - hg)) ] && rg=$((rg + 1)); [ "$t" -gt $((now - PCHS)) ] && { rc=$((rc + 1)); cs=$(awk -v a="$cs" -v b="$c" 'BEGIN {printf "%.2f", a + b}'); }; done \
+    < <(awk -v t=$((now - PWIN)) -v d="$PCHG" '$1 == "#" && $3 == "CHARGE" {ch[$4 " " $2] = $5; next} $1 !~ /^#/ && $2 ~ /^[0-9]+$/ && $2 > t {k = $1 " " $2; print $1, $2, ((k in ch) ? ch[k] : d)}' "$LED" 2>/dev/null)
   why=; [ $rg -gt 0 ] && why="$rg start(s) in the last ${hg}s"
-  if [ -n "${L5[$h]:-}" ]; then eff=$(awk -v a="${L5[$h]}" -v n=$rc -v c="$PCHG" 'BEGIN {printf "%.2f", a + n * c}')
-    awk -v e="$eff" -v t="$LH" 'BEGIN {exit !(e > t)}' && why="${why:+$why; }load5 ${L5[$h]} + $rc pick(s) x $PCHG = $eff over hold $LH"; fi
+  if [ -n "${L5[$h]:-}" ]; then
+    if [ -n "$CBKON" ]; then eff=$(awk -v a="${L5[$h]}" -v s="$cs" 'BEGIN {printf "%.2f", a + s}'); cht="$rc pick(s) charged $cs by kind"
+    else eff=$(awk -v a="${L5[$h]}" -v n=$rc -v c="$PCHG" 'BEGIN {printf "%.2f", a + n * c}'); cht="$rc pick(s) x $PCHG"; fi
+    awk -v e="$eff" -v t="$LH" 'BEGIN {exit !(e > t)}' && why="${why:+$why; }load5 ${L5[$h]} + $cht = $eff over hold $LH"; fi
   if [ -n "$why" ]; then PACE="$PACE $h($why)"; else PKEEP=1; fi
 done
 if [ -n "$PACE" ]; then
@@ -259,6 +284,7 @@ for x in "${L[@]}"; do
 done
 [ -n "$lightempty" ] && say "light pick: a light slot is empty, so heavy slots (${HEAVY[*]}) were not candidates"
 if [ -z "$best" ]; then say "WARN: could not read any queue for: ${L[*]}; printing NO slot (no fixed-letter fallback, XO 2 Dec)"; exit 3; fi
+[ -n "$CBKON" ] && echo "# $now CHARGE $best $MYCHG" >> "$LED"   # v3 6 Dec: this pick's charge by kind, read back by the PACE sum above
 echo "$best $now" >> "$LED"
 [ -n "$ORD" ] && ord_drop
 tail -n 600 "$LED" > "$LED.tmp" 2>/dev/null && mv "$LED.tmp" "$LED"
