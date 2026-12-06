@@ -45,11 +45,23 @@ status page says so and raises HOLD-FILE-HOLDS-NOTHING when one exists without t
   (FULL-RUN-RED, with the merges since the last green run) and warns when none has run for 14 hours.
 - The long row is `scripts/check-tests-lane.sh` with `sample_project-api` in scope: about 105 to 115 minutes, most of it
   running the crate's 1,400 test programs, not compiling them. Other crates take 25 to 45 minutes.
-- STATE: from the switch `rr/WHOLECRATE-WHEN-READY` (`docs/TEST-SCOPE-B.md` in the build-train repo; `record` first,
-  `on` planned for Tuesday 8 December 20:00 AEDT): that long row is launched once per commit, when the commit is
-  otherwise ready to sign, by the cover loop. Do not launch it by hand at a commit that is not ready; for early
-  crate-wide evidence launch a row that names the test programs you care about (`cargo test --test <name>`). The only
-  exception is a row the XO names in `rr/CHANGES.md`.
+- STATE: from the switch `rr/WHOLECRATE-WHEN-READY` (`docs/TEST-SCOPE-B.md` in the build-train repo; `record` first, then
+  `on` once the record has covered a full day of real commits): that long row is launched once per commit, when the
+  commit is otherwise ready to sign, by the cover loop. Do not launch it by hand at a commit that is not ready; for
+  early crate-wide evidence launch a row that names the test programs you care about (`cargo test --test <name>`). The
+  only exception is a row the XO names in `rr/CHANGES.md`.
+  - "Ready" is the signer's word, not a second rule: each signer round writes the commits that wait only for that run
+    to `/var/tmp/lane-nine/wholecrate-ready.json`; `rr/wholecrate-due.py <PR> <head40>` answers from it (exit 0 due, 1 not
+    due, 2 could not look) and asks the signer one fresh question before it ever says due. So a commit becomes due up
+    to one signer round (about 10 minutes, at worst 45) after its last other row goes green. That wait is by design.
+  - Why your commit has no whole-crate row yet: run `python3 /var/tmp/example-lane/rr/wholecrate-due.py <PR> <head40>`
+    and read the `why=` text (it changes nothing without `--record`). The usual answers: another row is still running;
+    a row is red; the arm has not run; the change is a draft, held or in conflict.
+  - A whole-crate row that was stopped or lost is launched again once, by itself, when lane 6 voids it
+    (`void-row.sh`); a second loss needs a row the XO names.
+  - The fleet's view: `python3 train/bin/v3ctl.py wholecrate` (commits that became due, what happened to each after,
+    failed looks, what the questions cost). The status page shows the switch and the list's age; the watchdog warns
+    (WHOLECRATE-LIST-STALE) when the list is over an hour old.
 - A red on a host whose 5-minute load was above 85 is re-run before it is believed.
 
 ## Which row starts next, and where
