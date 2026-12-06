@@ -41,6 +41,7 @@ python3 train/bin/report.py --since 24       # the white paper's tables from the
 ## The reaper
 
 Mode file `~/train-v3/REAPER-MODE`: `dry` (default when absent), `queued`, `all`. No restart is needed.
+**Live stage: `all`, since 6 Dec 01:38Z** (`cat ~/train-v3/REAPER-MODE`; the CHANGES line "REAPER LIVE mode all").
 A row is ended only when its change merged or closed, or its commit was that change's head and no longer is; never a
 union, proof, cut, sync, solo or sim row, a `pp-protect.txt` row, a head pinned in a merge queue, or another open
 change's head. Three minutes' grace after a head move; a fresh `gh pr view` before each act; at most six acts a

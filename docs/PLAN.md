@@ -4,7 +4,8 @@ Status: IN PROGRESS. Written Sun 6 Dec 2026, 11:45 AEDT. Deadline: running by 06
 Owner: session `example-observer-54`, on the operator's order of 6 Dec. Told to: the XO
 (`example-observer-b4`) and the observer (`example-observer-bb`).
 
-Evidence base: the white paper `reports/whitepapers/build-train-2026-12-06/build-train-white-paper.md` in the
+Evidence base: the white paper, now in this repository at `docs/whitepaper-2026-12-06/build-train-white-paper.md`
+(commit revision-014d35a4c; written as `reports/whitepapers/build-train-2026-12-06/build-train-white-paper.md` in the
 harness repo (sections cited below as WP §n).
 
 ## 1. The order
@@ -48,7 +49,7 @@ rulings, are being corrected today, and are the part that works. v3 is a new pla
 | Rows on replaced heads | queued cover rows cancelled; started rows run on | a reaper stops every row (queued or started) whose head was replaced, closed or merged |
 | Main's merged-result check | one union per change | batches of up to four, red splits to singles (the lanes' code, switched on after the trial) |
 | Build per row | new worktree, 88 crates rebuilt | kept worktree per slot with commit affinity (lane 8's proven recipe), trialled then rolled out |
-| Machines | two 96-core hosts always on | one host by default; the second runs only while the queue needs it |
+| Machines | two 96-core hosts always on | one host by default; the second runs only while the queue needs it (NOT reached: the operator ruled [private quotation omitted] on 6 Dec, section 11, and the measured gate is not met) |
 | Decision rules (signer, merge step, union check) | live files | the same files, byte for byte, now tracked |
 
 Phase 2 (after Monday, not in this plan's deadline): replace the polling loops with one scheduler that owns row and
@@ -59,16 +60,16 @@ gives the replay data to prove a new scheduler gives the same verdicts.
 
 | Lesson | Source (WP §9, §2) | Use in v3 |
 |---|---|---|
-| Rank work by the probability its result will be used; do not build what will be thrown away | Uber SubmitQueue 2019; probabilistic prioritisation 2025 (builds per change 3.4-5.4 down to 1.9-2.6) | The reaper (WP6). "Will this head still be current when the row ends" is the local form of P(needed). Later: a quiet period before expensive rows. |
+| Rank work by the probability its result will be used; do not build what will be thrown away | Uber SubmitQueue 2019; probabilistic prioritisation 2025 (builds per change 3.4-5.4 down to 1.9-2.6) | The reaper (WP5). "Will this head still be current when the row ends" is the local form of P(needed). Later: a quiet period before expensive rows. |
 | Do not abort in-flight builds without need; preemption hit 40-65% of builds | Uber 2025; Uber open-source allocator keeps running builds | Keep in-flight unions valid: newly eligible members go behind in-flight ones (WP8 patch for lane 9). |
-| Batch and split on failure when the failure rate is low | Zuul, bors rollups, GitHub merge groups, Tide; Beheshtian 2021 (batch of 4 saves about half) | Main batching up to four (WP8). Local union failure rate: none in 479 trees. |
+| Batch and split on failure when the failure rate is low | Zuul, bors rollups, GitHub merge groups, Tide; Beheshtian 2021 (batch of 4 saves about half) | Main batching up to four (trial: docs/BATCHING-TRIAL.md; off on both branches until its findings are fixed). Local union failure rate: none in 479 trees. |
 | Small or independent changes bypass the queue | Uber BLRD 2023 | Already present (docs-only, tree-equal, nothing-to-compile). Kept. |
-| A verified pointer rather than trust in the tip | Google green head; Uber 2026 "verified main" | Already present (main tip guard). Its stops become alerts (WP5). |
+| A verified pointer rather than trust in the tip | Google green head; Uber 2026 "verified main" | Already present (main tip guard). Its stops become alerts (WP3, the watchdog). |
 | Reuse results keyed on content | Chromium CQ reuse window | Union status is already keyed by tree. Row reuse by (tree, gate): phase 2, needs the event log. |
-| Cap an agent change's CI rounds | Stripe (two rounds) | The event log counts launches per change; the watchdog reports changes over a budget. Enforcement needs an operator ruling. |
-| Record flaky signal per attempt with host load; resource limits change failure rates | Google, Meta, Silva et al. | Event log records each row's result, attempt number and host load. No retry or quarantine policy is added. |
+| Cap an agent change's CI rounds | Stripe (two rounds) | The event log counts launches per change (store view `change_launches`); the watchdog lists open changes over 40 launches as information (`CHANGE-OVER-BUDGET`, live 6 Dec evening). Enforcement needs an operator ruling. |
+| Record flaky signal per attempt with host load; resource limits change failure rates | Google, Meta, Silva et al. | Event log records each row's result (store view `row_results`: its worst step, not the wrapper's exit), its attempt number (view `row_attempts`, 6 Dec evening) and the host load at its start and end. No retry or quarantine policy is added. |
 | Supervision and recovery time are first-class metrics | DORA | Watchdog: stop-to-alert time recorded per incident. |
-| Build once, test many; freshness by file time makes fresh worktrees cold | Cargo docs, nextest archives, matklad | Kept worktree (WP7). |
+| Build once, test many; freshness by file time makes fresh worktrees cold | Cargo docs, nextest archives, matklad | Kept worktree (WP7; not live: lane 8's change change-revision-def9a821f is with lane 6 for signing). |
 
 Not adopted: deep speculation and full BLRD (need workers on the order of the arrival rate); relax-then-verify-after
 (gives up the tree-equality guarantee).
@@ -113,8 +114,9 @@ Each package lists what it changes on a live path. "None" means it can go live a
   and no hold in force; rows waiting beside empty offered slots; a build host empty for 30 min (candidate for a
   stop) or absent; the build ssh agent missing; live files differing from the last snapshot for over 20 min.
 - Sinks: `~/train-v3/ALERTS.jsonl` and `~/train-v3/STATUS.md` (rewritten each minute; the observer's check and the
-  XO's tick read one file instead of ten logs), plus Slack through the fleet's sender when one is reachable from a
-  service.
+  XO's tick read one file instead of ten logs), plus Slack through the fleet's sender when one is reachable from a service (NOT BUILT: the only Slack sender is the
+  harness broker's, and a train service using the broker's token needs the XO's ruling; until then an alert reaches a
+  person only through a reader of `STATUS.md`, which is the first paper's finding still standing).
 - Done when: a seeded stop of a test loop raises its alert within two polls; each alert has a fixture test.
 
 ### WP4. Services (WP §11.4 candidate 1; D-4, handed over by lane 6) — live path: process ownership, in XO gaps
@@ -168,14 +170,17 @@ Each package lists what it changes on a live path. "None" means it can go live a
 ### WP8. Changes to lane-owned live files, proposed as patches through the XO
 1. Main batching on (`MAIN-BATCH-ON`), after the trial numbers: the integration branch's record since 2 Dec and a
    replay of main's last 5 days of single unions grouped in fours.
-2. Signer loop: take `launch-missing.sh` out of the signing pass (its own unit) and fix the skip-cache age, so a
+2. Signer loop (BUILT SMALLER than written here: the patch that went live shortens `launch-missing.sh`'s hold wait
+   inside the signing pass; it is not a separate unit, and the skip-cache age is not fixed). As planned: take
+   `launch-missing.sh` out of the signing pass (its own unit) and fix the skip-cache age, so a
    round is the 10 minutes it was designed to be (WP §6.3: 23-40 min rounds, median 74 min to a signature).
 3. In-flight unions stay valid: a newly eligible member is queued behind the last in-flight one.
 4. Dated lines in every loop's log.
 Each is a patch file with a fixture test in `train/patches/`, applied by the owning lane in its own gap.
 
 ### WP9. Hold visibility (WP §11.4 candidate 8)
-- From WP2's change records: who has which change held, since when. `STATUS.md` lists holds older than 2 hours.
+- From WP2's change records: which changes carry a hold label and since when (the page prints the change's AUTHOR; who
+  placed the hold and why are not recorded yet). `STATUS.md` lists holds older than 2 hours.
   63 of 194 merges were held; their median from signed to merged was 226 minutes against 7.
 
 ## 6. Schedule (AEDT)
@@ -255,8 +260,9 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
 4. **Deploy from git.** `live/` records in-place edits. Invert it: edit here, review, `deploy.sh` installs, and the
    watchdog pages on a live file that differs from the repo.
 5. **Dated logs at the source.** Eight loops still stamp a time of day with no date; v3 dates them when it reads them.
-6. **A real hung-row signal.** A row's log is written at start and at each step's end, so log age cannot tell a long
-   first step from a hang; the host scanner should report the row's CPU time.
+6. **A real hung-row signal.** DONE 6 Dec: the host scanner reports each row's CPU time, the watchdog's HUNG-ROW rule
+   uses it (`test_hungrow.py`), and the status page lists rows with flat CPU time. (A row's log is written at start and
+   at each step's end, so log age could not tell a long first step from a hang.)
 7. **Retire the product repo's copies** of the train units and scripts with one PR that points here (the XO's ruling),
    once the service cut-over is complete.
 8. **`install.sh --check` takes over a minute** (a /proc scan per loop), which is the time a loop is down in each
@@ -336,10 +342,20 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
   launch-missing counts. Lane clippy rows match no line today and reserve the flat 10, not 15; lane 6 will make the
   launcher state its kind (`SLOTPICK_KIND=clippy`), which retires the name list.
 - **Lane-row charge, result** (table revision-9a3bf788e on 05:29:20Z): 30 minutes before against after: picks 1.30 then 1.67
-  a minute; load5 max 63.8 then 69.9; reds 12 then 10 per 100; TL-CAP holds 183 then 3. Bar met; the table stays. The
+  a minute; load5 max 63.8 then 69.9; reds 12 then 10 per 100; TL-CAP holds 183 then 3. Bar met at the time. **It did not hold: at 09:58Z a host went over its cores and the picker
+  set both pacing files aside by its own rules; the charge table was put back at 10:21:21Z on the XO's GO, the start gap
+  stays off (next entry).** The
   queue did not drain (138 to 145 waiting; arrivals about 1.90 a minute against 1.67 picked) and it is real demand: 140
   waiting launches from 108 open changes, 34 of the 38 that name a commit still current. No more pacing steps on the bash
   picker; admitting to a target load goes in the new engine after parity (`docs/SCHEDULER.md`).
+- **Overload, 09:58Z** (verified from the picker's ledger and the hosts): worker_b reached a 5-minute load of 96.69 and a
+  1-minute load of 110 with 19 rows running, while worker_a was at about 46 with 6. The picker set aside `rr/PICK-GAP`
+  (09:58:01Z, bar 90) and `rr/PICK-CHARGE-BY-KIND` (09:58:57Z, bar 96). This fails the pacing bar [private quotation omitted].
+  Cause, reconstructed from the store (the bash picker keeps no decision record): of the 38 rows that went to worker_b
+  in the hour before, worker_a was inside its 45 s start gap for 29 (2 of those also over the hold by its charges); the
+  gap chose the host, not the load, and worker_b's rows were the long ones. Rows that ran on worker_b from about 09:44Z
+  are treated as suspect on a timed-test red and re-run (the XO's ruling). The start gap stays off. The fix is the
+  load-aware host choice in the new engine (section 12; `docs/SCHEDULER.md`).
 - **Build hosts' ssh servers** were dropping the train's own connections (default `MaxStartups 10:30:100` against about
   165 new connections a minute per host: 1,964 dropped on worker_b and 187 on worker_a in 24 hours; one refused change-revision-d8a629f44
   at the signer). Raised to 200:30:400 on both at 05:50Z (`train/host/sshd-maxstartups.sh`); 0 dropped since.
