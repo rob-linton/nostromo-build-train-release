@@ -21,8 +21,12 @@ steps=(); real=0; for s in "$@"; do
   # credits a clippy step only with it). clippy-at.py adds it where missing and says so; a step with no clippy is untouched.
   case "$st" in *"cargo clippy"*) n=$(printf '%s' "$st" | python3 -I /tmp/lane_six/clippy-at.py) || n=$st
     [ -n "$n" ] && [ "$n" != "$st" ] && { echo "CLIPPY-ALL-TARGETS added: ${st%%|*}"; st=$n; };; esac
+  # L6 6 Dec (XO + observer 22:00 AEDT; rr/tl-dup.sh): a hand step running scripts/check-tests-lane.sh is DROPPED when a cover row of
+  # it at this head is RUNNING or GREEN (one copy per head; R37 not exempt). Other steps: unchanged.
+  case "$st" in *test-check-tests-lane.sh*) ;; */check-tests-lane.sh*) [ -n "${l6tld+x}" ] || { . ./tl-dup.sh; l6_tl_dup "$H" "$T" && l6tld=1 || l6tld=0; }
+    [ "$l6tld" = 1 ] && { echo "TL-DUP ${H:0:8} step ${st%%|*} dropped for $T: a running/green cover copy exists"; continue; };; esac
   steps+=("$st"); real=$((real+1)); done
 [ $real -gt 0 ] || { echo "ERROR: no step left to launch for ${T} (only skipped steps)"; exit 2; }
 q ${T}-${H:0:8}-${L6_SLOT} $H "${steps[@]}"
-) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^SKIPPED |^CLIPPY-ALL-TARGETS '
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^SKIPPED |^CLIPPY-ALL-TARGETS |^TL-DUP '
 )

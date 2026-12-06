@@ -24,6 +24,12 @@ case " $G " in *" scripts/check-tests-lane.sh "*|*" scripts/check-tests-lane.sh+
   if ! git -C $C6 show "$H:scripts/check-tests-lane.sh" 2>/dev/null | grep -q CHECK_TESTS_LANE_TEST_THREADS; then G2=
     for g in $G; do case "$g" in scripts/check-tests-lane.sh|scripts/check-tests-lane.sh+*) echo "TL-NOFIX ${H:0:8} $g dropped: head lacks the tests-lane fix (#85235/#85236)";; *) G2="$G2 $g";; esac; done
     G=${G2# }; [ -n "$G" ] || { echo "TL-NOFIX ${H:0:8}: no gate left, nothing launched"; exit 0; }; fi; fi;; esac
+# L6 6 Dec (XO + observer 22:00 AEDT; rr/tl-dup.sh): ONE tests-lane copy per head. A hand row (tag not cover*) drops its
+# check-tests-lane step when a cover row of it at this head is RUNNING or GREEN; a cover row (cover*) drops it when a lane GATE row
+# of it is. Red/killed/unreadable copies do not count. R37 is not exempt. A row left with no gate is not launched.
+case " $G " in *" scripts/check-tests-lane.sh "*|*" scripts/check-tests-lane.sh+"*) . ./tl-dup.sh
+  if l6_tl_dup "$H" "$TP"; then G2=; for g in $G; do case "$g" in scripts/check-tests-lane.sh|scripts/check-tests-lane.sh+*) echo "TL-DUP ${H:0:8} $g dropped for $TP: a running/green copy exists";; *) G2="$G2 $g";; esac; done
+    G=${G2# }; [ -n "$G" ] || { echo "TL-DUP ${H:0:8}: no gate left, nothing launched"; exit 0; }; fi;; esac
 # L6 2 Dec 23:4xZ (XO MAJOR: check-tests-lane never finished; rc 124 = l5cg.sh TO=3600, and this row runs all steps under
 # build_train REMOTE_RUN_TIMEOUT, default 21600 s): a row holding check-tests-lane gets 43200 s unless the caller set one.
 # 23:5xZ: also vector-security-suites (7200 s alone) and any row of 6+ gates: the slot mover relaunches from the launch record
@@ -80,6 +86,11 @@ print(base64.b64encode(json.dumps(d).encode()).decode())' 2>/dev/null) || l6rcb=
   # L6 4 Dec (XO item (3)): L6_GATEROW_ROOT_CWD=1 runs the gate itself from the repo root (env -C .., coreutils 9.4 on both hosts);
   # its wrappers (GATEROW_PRE, pre) and the GATEEV snippet still run from backend/. Unset or 0: the step text is byte-identical.
   gx="$run ../$g$ga"; [ "${L6_GATEROW_ROOT_CWD:-0}" = 1 ] && gx="env -C .. $run $g$ga"
+  # L6 6 Dec (XO MAJOR, #85912): a tests-lane step diffs from the slot clone's origin/main, which only moved when something pushed it
+  # (56 of 58 slot clones sat at 47a10ee9, 5 Dec 18:03Z; 14 tl rows since 06:00Z ran on a stale base, 4 of them WHOLE-backend only
+  # because of it). Each slot clone's origin IS the host mirror ~/sample_project, which push-refs keeps at main: one local fetch of main
+  # right before the step. A failed fetch leaves the ref as it was and says so; the step runs either way.
+  l6mf=; case "$g" in scripts/check-tests-lane.sh|scripts/check-tests-lane.sh+*) l6mf="git -c gc.auto=0 fetch -q origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null && echo MAIN-FRESH origin/main=\$(git rev-parse --short=10 origin/main) || echo MAIN-FRESH-FAILED origin/main=\$(git rev-parse --short=10 origin/main 2>/dev/null); ";; esac
   # L6 5 Dec (XO, DoD-C1 item 1 (c); L9 credit needs the command): "GATE-CMD T:<label> <gate> <args>" goes into the row log
   # just before the gate runs, outside its output file.
   # Observer 15:57: GATE-CMD is printed ONLY on a new-style self-test row: the flag (set by whichever launcher answers the
@@ -97,8 +108,8 @@ print(base64.b64encode(json.dumps(d).encode()).decode())' 2>/dev/null) || l6rcb=
   # and exits 3 (NO DATA) without running the gate. Nothing fetched or written on the host. Every other gate: l6mon empty, step text unchanged.
   l6mon=; [ "$g" = scripts/test-monitoring-vector-targets.sh ] && l6mon="M=\$HOME/review_lane/tools/monitoring-bin; if [ \"\$(sha256sum < \$M/promtool 2>/dev/null | cut -c1-64)\" = 0000000000000000000000000000000000000000000000000000000000000000 ] && [ \"\$(sha256sum < \$M/amtool 2>/dev/null | cut -c1-64)\" = 0000000000000000000000000000000000000000000000000000000000000000 ]; then export PATH=\"\$M:\$PATH\"; echo L6-MONITORING-BIN LOADED \$M promtool+amtool sha256 match; else echo L6-MONITORING-BIN NOT LOADED: COULD NOT LOOK, promtool/amtool sha256 mismatch or missing in \$M: NO DATA; exit 3; fi; "
   l6st=; case "$(basename "$g")" in test-*) l6st="unset CHECK_TESTS_LANE_BATCH RUST_TEST_THREADS LC_DB_PREFIX CARGO_TARGET_DIR; ";; esac   # L6 2 Dec 09:3xZ (XO): +LC_DB_PREFIX CARGO_TARGET_DIR (test-ci-isolated-test-runner failed 10+1 arms on the slot values). L6 2 Dec: a self-test asserts the gate DEFAULTS (test-check-tests-lane wants --batch 25); the slot-wide batch-100 export must not reach it
-  A+=("T:$lb|( export SAMPLECI_TEST_LANES=10-33 SAMPLECI_TEST_LANE_WAIT=1800; ${l6lk}${l6mon}${l6st}${l6se}echo LOAD-START \$(cut -d' ' -f1-3 /proc/loadavg); t0=\$(date +%s); o=\$(mktemp); ${l6rc}${l6gc}${pre}$gx > \$o 2>&1; r=\$?; cat \$o; G=$g; $(cat /var/tmp/example-lane/rr/l6-gateev.snip); mkdir -p \$HOME/review_lane/raw/gate-logs; cp \$o \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh)-\$(date -u +%H%M%S).log 2>/dev/null; echo GATE-LOG-KEPT \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh); rm -f \$o; echo STEPSECS=\$(( \$(date +%s)-t0 )) LOAD-END \$(cut -d' ' -f1-3 /proc/loadavg); exit \$r )")
+  A+=("T:$lb|( export SAMPLECI_TEST_LANES=10-33 SAMPLECI_TEST_LANE_WAIT=1800; ${l6lk}${l6mon}${l6st}${l6se}echo LOAD-START \$(cut -d' ' -f1-3 /proc/loadavg); t0=\$(date +%s); o=\$(mktemp); ${l6rc}${l6gc}${l6mf}${pre}$gx > \$o 2>&1; r=\$?; cat \$o; G=$g; $(cat /var/tmp/example-lane/rr/l6-gateev.snip); mkdir -p \$HOME/review_lane/raw/gate-logs; cp \$o \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh)-\$(date -u +%H%M%S).log 2>/dev/null; echo GATE-LOG-KEPT \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh); rm -f \$o; echo STEPSECS=\$(( \$(date +%s)-t0 )) LOAD-END \$(cut -d' ' -f1-3 /proc/loadavg); exit \$r )")
 done
 q ${TP}-${H:0:8}-${L6_SLOT} $H "${A[@]}"
-) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error'
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^TL-DUP '
 )

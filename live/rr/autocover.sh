@@ -38,10 +38,13 @@ cover_launch() {
   k=$(python3 $RR/armcover-list.py $p $H 2>&1 | tail -n 1)
   case "$k" in scripts/*|Documentation/*) ;; *) echo "$now NONE #$p $h8 ($k)" >> "$LOG"; rm -f "$hm"; return;; esac
   k=$(tlhold_filter "$p" "$k"); [ -n "$k" ] || { echo "$now NONE #$p $h8 (TL-HOLD-INT left no gate)" >> "$LOG"; rm -f "$hm"; return; }
-  if [ -e "$hm" ]; then
-    k2=; for g in $k; do kk=$(printf '%s' "$g" | md5sum | cut -c1-4); gate_launched "$p" "$h8" "$H" "$g" || k2="$k2 $g"; done; k=${k2# }
-    [ -n "$k" ] || { echo "$now HELD-DONE #$p $h8 every gate has a launch record" >> "$LOG"; rm -f "$hm"; return; }
-  fi
+  # L6 6 Dec (XO; L9 finding 12:16Z): EVERY cover_launch, held or new-arm, launches only the gates with no launch record at this
+  # sha (a hand row's or an earlier cover's). Before, only a held PR was filtered: the new-arm pass launched cover15926gf384 six
+  # minutes after l1tl15926 ran the same gate at the same head, and it held the ordered head at TL-CAP for 11+ minutes.
+  k2=; for g in $k; do gate_launched "$p" "$h8" "$H" "$g" || k2="$k2 $g"; done; k=${k2# }
+  if [ -z "$k" ]; then
+    if [ -e "$hm" ]; then echo "$now HELD-DONE #$p $h8 every gate has a launch record" >> "$LOG"; rm -f "$hm"
+    else echo "$now NEW-DONE #$p $h8 every gate has a launch record (no cover launched)" >> "$LOG"; fi; return; fi
   if [ "${AUTOCOVER_DRY:-0}" = 1 ]; then echo "$now DRY #$p $h8 would launch: $k" >> "$LOG"; return; fi
   # (a) L6 5 Dec (XO): the marker goes down BEFORE the launch, so a pass killed mid-launch leaves it and the held loop retries
   # only the gates with no launch record; it is removed once every gate has one (cover_finish, or HELD-DONE).
