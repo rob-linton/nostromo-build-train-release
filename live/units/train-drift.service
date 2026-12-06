@@ -1,0 +1,15 @@
+# Build train v3 (docs/PLAN.md WP1, WP4): one drift-recorder pass, started by train-drift.timer every 10 minutes.
+# A one-shot started by a timer: Restart=always is not allowed on Type=oneshot and the timer is what runs it again,
+# so this unit has no Restart= and no [Install] section (enable the timer, not this).
+# No "env -i" here on purpose: the push needs the user's git credentials and gh login (HOME).
+[Unit]
+Description=Build train v3: drift recorder pass (drift.sh: snapshot the live train scripts into git, commit, push)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/src/build-train
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash %h/src/build-train/train/bin/drift.sh
+TimeoutStartSec=300

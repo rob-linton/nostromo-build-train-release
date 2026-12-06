@@ -1,0 +1,12 @@
+# Build train v3 (docs/PLAN.md WP1, WP4): every 10 minutes, record edits to the live train scripts in git.
+[Unit]
+Description=Build train v3: drift recorder, every 10 minutes (starts train-drift.service)
+
+[Timer]
+OnCalendar=*:0/10
+AccuracySec=30s
+Unit=train-drift.service
+
+[Install]
+# a timer is started through timers.target (the user manager's default.target pulls that in)
+WantedBy=timers.target

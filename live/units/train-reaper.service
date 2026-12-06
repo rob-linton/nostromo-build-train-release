@@ -1,0 +1,20 @@
+# Build train v3 (docs/PLAN.md WP4): one of v3's own units. Edit in this repo, then train/bin/install-v3.sh.
+# No "env -i" here on purpose: the service needs the user's gh login and git credentials (HOME) to work.
+[Unit]
+Description=Build train v3: reaper (reaper.py); dry run unless ~/train-v3/REAPER-MODE says queued or all
+
+[Service]
+Type=simple
+WorkingDirectory=%h/src/build-train
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# the reaper reaches the build hosts through the shared build agent
+Environment=SSH_AUTH_SOCK=%t/nostromo-build.agent
+# the mode comes from ~/train-v3/REAPER-MODE (absent or unreadable = dry); ~/train-v3/REAPER-OFF stops it entirely
+ExecStart=/usr/bin/python3 %h/src/build-train/train/bin/reaper.py
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target
