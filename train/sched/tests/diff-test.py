@@ -543,6 +543,7 @@ def main():
     ap.add_argument('--max-diverging', type=int, default=0, help='stop after this many divergences (0 = run them all)')
     ap.add_argument('--place', default=None, help='text of rr/SCHED-V3-PLACE to put on the ENGINE side only, e.g. "mode observe" '
                     '(normalisation 2: the engine setting that file aside, which the bash picker cannot do, is taken out of the comparison and counted)')
+    ap.add_argument('--head', default=None, help='text of rr/SCHED-V3-HEAD to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker\'s')
     a = ap.parse_args()
     global ENGINE
     if a.engine:
@@ -575,6 +576,8 @@ def main():
                 shutil.copy(script, os.path.join(d, 'slotpick.sh'))
                 if a.place is not None and side == 'v3':
                     w(os.path.join(d, 'SCHED-V3-PLACE'), a.place.replace('\\n', '\n') + '\n')
+                if a.head is not None and side == 'v3':
+                    w(os.path.join(d, 'SCHED-V3-HEAD'), a.head.replace('\\n', '\n') + '\n')
                 out, err, rc = run(d, args, env, now, bindir, os.path.abspath(a.ref_engine) if (a.ref_engine and side == 'bash') else None)
                 if side == 'bash':
                     kept = []
@@ -590,6 +593,8 @@ def main():
                     err = b'\n'.join(kept)
                 res[side] = (out, rc, err, snapshot(d))
             b, v = res['bash'], res['v3']
+            if a.head is not None:           # normalisation 3: the rule file exists on the engine side only
+                v = (v[0], v[1], v[2], {k: val for k, val in v[3].items() if k != 'SCHED-V3-HEAD'})
             if a.place is not None:          # normalisation 2
                 vout, vrc, verr, vsnap = v
                 if b'PLACE-REVERT' in verr or any(k.startswith('SCHED-V3-PLACE.reverted-') for k in vsnap):
@@ -644,6 +649,8 @@ def main():
     total = same + diff
     print('outcomes of the bash picker over the scenarios: %s' % ', '.join('%s: %d' % kv for kv in sorted(stats.items())))
     print('scenarios whose bash answer names a hold reason: %s' % (', '.join('%s: %d' % kv for kv in sorted(reasons.items())) or 'none'))
+    if a.head is not None:
+        print('engine side ran with rr/SCHED-V3-HEAD = %r' % a.head)
     if a.place is not None:
         print('engine side ran with rr/SCHED-V3-PLACE = %r; scenarios in which the engine set that file aside (taken out of the comparison): %d' % (a.place, place_reverts))
     print('bash error-report lines dropped from the comparison (normalisation 1): %d' % dropped)
