@@ -210,3 +210,55 @@ observer's): any waiter passed as "not asking" while that decision took over 20 
 against the engine's own recent decision time, not in wall seconds (the observer's idea), so a slow picker cannot make
 every waiter look asleep at once.
 
+## The yield under the engine, measured (7 Dec 2026, read 09:24Z), and the proposal to retire it
+
+**Proposal, lane 6's launcher behaviour, through the observer to the XO; nothing is changed by this text.**
+
+**What it is** (read in the files): `/tmp/lane_six/lp.sh` line 9: a launcher sleeps 30 s and does not call the picker while
+any `rr/launch/.autocover-wait-*` file under 20 minutes old exists. `rr/yield-governor.sh` (unit `l6-yield-governor`)
+bounds that: for the first 120 s of every 300 s by the clock it leaves the wait files in place (launchers silent), for
+the other 180 s it renames them away (launchers ask).
+
+**The silent blocks seen after the lean flip were this, not the flip** (the governor's own log): no cover was waiting
+from 08:45:03Z to 09:02:01Z; a cover for change-revision-67a768b0f began waiting at 09:01:44Z; the governor's cover window then opened at
+09:05:02Z, 09:10:02Z, 09:15:03Z, 09:20:04Z. A launcher's last answer at 09:04:41Z and its next at 09:07:14Z is 30 s of
+sleep, 120 s of window and one call: the 154 s gaps measured (248 of them in fifteen minutes).
+
+**Measured, 16 minutes with no cover waiting (08:46Z to 09:02Z) against 18 minutes with the governor cycling (09:05Z to
+09:23Z):**
+
+| | no cover waiting | governor cycling |
+|---|---|---|
+| decisions a minute | 160 | 126 |
+| starts | 19 (1.19 a minute) | 25 (1.39 a minute) |
+| starts inside the first 120 s of each 300 s | 11 | 2, neither of them a cover row |
+| a launcher's answers more than 120 s apart (pruned from the list, re-entered as new) | 1 | 267, by 87 launchers |
+| longest stretch of WAIT answers before a start (pacing clear, the head not asking) | 39 s | 149 s |
+
+**Over the whole evening under the engine (06:32Z to 09:24Z, 2.9 h, 177 starts; a cover was waiting at 167 of the
+governor's last 177 windows):** 36 starts fell inside the cover windows (40% of the time) and 141 outside: 0.52 a
+minute inside against 1.35 outside. Cover rows: 13 starts, 6 inside the windows and 7 outside; 9 of the 13 were class 1
+(release covers, which the ordered list puts first anyway).
+
+**Reading.** The window is meant to let a waiting cover start. Under the ordered list it mostly produces silence: the
+quiet launchers stay at the head until some caller prunes them at 120 s unseen, so covers behind them are answered WAIT
+for most of the window (the table in the section above), and the launchers then re-enter with a new enqueue time.
+The cost is measured (starts at well under half the rate for 40% of the time; 87 launchers losing their place every
+five minutes); the gain was 6 cover starts in 2.9 hours.
+
+**What is proposed.** Retire the yield now that the engine decides, as its own step, at the XO's minute, by lane 6:
+run the governor with a cover window of 0 s (`LPG_FRESH_S=0` in the unit's environment and a restart of
+`l6-yield-governor`): the script then keeps every wait file renamed away at every tick and no launcher yields. **Not by
+stopping the unit:** its stop handler restores every wait file, and without the governor every launcher yields for as
+long as any cover waits (the starvation of 5 Dec that the governor was written to end). No picker, engine or launcher
+file changes. Undo: remove the environment line and restart the unit.
+**What the covers lose:** the 120 s in 300 in which launchers do not ask. What serves them instead: their class (the
+ready-commit whole-crate rows are class 2 since 08:28:36Z; release covers class 1), their enqueue time within the
+class, and the picker's ageing of a long wait. If the record after the change shows cover rows of class 5 waiting
+materially longer, the remedy is a class line or an explicit share in the engine that can be observed first, not
+launchers going quiet.
+**Before-and-after to take** (fifteen minutes each side, the step at least 15 minutes clear of any other train change):
+starts a minute and by kind (cover, lane); a launcher's answers more than 120 s apart; the longest WAIT stretch before
+a start; cover rows' wait from first ask to start, by class; decisions a minute. If cover starts fall and nothing else
+improves, it is undone and said so.
+
