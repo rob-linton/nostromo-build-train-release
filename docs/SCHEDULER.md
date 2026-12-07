@@ -289,7 +289,7 @@ then 94). Shown: a start is now charged for its whole 300 seconds, so charge ref
 not shown: that this is why starts were lower (one half-hour each side, load higher after, and the ten-minute counts
 overlap: 14, 22, 17 before; 16, 11, 15 after). The ledger-cut difference in the shadow cannot occur on this picker.
 
-## The one install (built 7 Dec on lane 6's 000000000000; NOT installed)
+## The one install (built 7 Dec on lane 6's 000000000000; INSTALLED 7 Dec 04:25Z: guard 04:25:00Z, engine revision-291d6e3dc 04:25:03Z, picker revision-770b23885 by lane 6 04:25:19Z)
 
 Lane 6's ledger fix went live alone at 21:39:26Z on 6 Dec UTC (08:39 AEDT 7 Dec): `rr/slotpick.sh` revision-171324feb to
 133563228112. The one install is built on that file, on branch `one-install`:
@@ -394,3 +394,36 @@ tables to the observer; the XO's minute for `install-engine.sh --switch-on`.
    pacing file must be gone: under the engine its revert bar sets the engine aside), while the guard is not running,
    and while the shadow condition is not met.
 6. After switch-on: the first hours under the guard; then `place.sh on` at the XO's bar; `head.sh observe`.
+
+### What the shadow compares, and the switch-on's gate (found 7 Dec 05:49Z, 36 minutes before the window's end; written 06:04Z)
+
+Two things about the shadow evidence that were not written down before, both verified by reading the code and running it.
+
+**The gate judged the wrong rows.** `install-engine.sh --switch-on` refuses unless `v3ctl.py shadow 6` prints
+`SWITCH-ON CONDITION (shadow part): MET`. Until build-train revision-26bdcea52 that line was judged over the whole six-hour view,
+whatever had been installed inside it: differences made by the previous engine and picker files counted against the
+new pair, the "2 h" test compared the view's span with its own length, and nothing asked for two hours on the files
+actually installed. `switch-on-test.py` feeds the tool a stand-in line, so the real condition had no test. Now
+`v3ctl.shadow_condition` (pure; `train/tests/test_shadow_condition.py`) counts from the first compared call, at or
+after the pair's install second (the later of `PINNED`'s time and the live picker's change time), that carries the
+picker's handed waiter list. It needs two hours since then and a compared call in the last five minutes; 300 calls; no
+difference of ANY class; a pick, a union call and a TL-CAP refusal (a hold kind counts only when both sides name it on
+one call); and a load hold, the one item the tool may waive (XO's ruling, 6 Dec, confirmed 7 Dec). Older differences
+are printed and not judged. The observer read the diff before the minute.
+
+**A shadow line is "same" on the exit code and the slot printed, nothing else** (`pick.py`, the shadow branch). The
+reason text is not compared, and the bash reason in a log line is the newest hold line in the ledger's tail at or
+after the call's clock, which can be another call's (hold lines do not name their caller): on the new pair the two
+logged reasons differ on about one call in eight with the same answer. The reasons are compared byte for byte in the
+differential (`tests/diff-test.py`, on identical state). For the shadow, `train/bin/measure/shadow_reasons.py` reads
+the engine's reason on every compared hold against the lines the bash picker itself wrote in those seconds (the
+20-second ledger copies and the live ledger). On the pair, 04:25:49Z to 06:00:18Z, 6,258 calls: every PACE text
+(3,040) found within 2 s; every TL-CAP text (301) within 95 s (that line is written before the picker waits for the
+lock); 2,310 WAIT lines, which name the caller, found exactly; 568 WAIT calls with no line to compare (one WAIT line
+per caller per 60 s, and each of the 568 had one in the 60 s before); 39 picks on the same slot; nothing not found.
+The picker hands its own host readings to the shadow engine (`SCHED_V3_HOSTREAD_*`), so both sides judge the same
+readings. 23 calls on the pair carried no handed waiter list: full-suite rows whose launcher runs with the ordered
+picker off (`SLOTPICK_ORDERED_FLAG=/nonexistent`), where no list exists.
+
+For the next gate: run the gate's own command on live data the hour the bar is agreed, and test the real condition,
+not a stand-in.
