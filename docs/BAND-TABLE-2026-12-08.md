@@ -42,13 +42,21 @@ is an upper bound on willingness, not a forecast. Reds are by step result; a sto
 | 15:42 to 15:43, 15:51 | worker_a | 3 | 97.5 | 4.8% | release 38 full run 1 on this host |
 | 17:41 to 17:42 | worker_b | 2 | 102.3 | 5.9% | the charge file was in; a cover of a compile gate charged 4 used 10 cores |
 | 19:31 | worker_b | 1 | 103.2 | 6.8% | |
-| 19:56 to 19:58 | worker_b | 3 | **151.5** | **18.2%** | release 38 run 2's cut-ready rows: eight started seven seconds apart at 19:51:10Z to 19:52:00Z, five on pinned slots with no picker start, on top of four picker starts |
+| 19:56 to 19:58 | worker_b | 3 | **151.5** | **18.2%** | release 38 run 2's cut-ready rows: eight started seven seconds apart at 19:51:10Z to 19:52:00Z, ALL EIGHT on pinned slots with no picker call (corrected 21:43Z 7 Dec: an earlier "five" was a slot match, not a read of the calls), beside five picker starts on this host; the peak came five minutes after them, see the note below |
 | 20:28 to 20:29 | worker_a | 2 | 100.8 | 6.1% | release 38 full run 2 on this host |
 
 28 host-minutes of 1,324 (2.1%). The 30-second sampler saw fewer and lower peaks than these (its highest was 129.4).
 
 - The largest peak of the night, 1.58 times the cores with pressure at 18%, was not made by the pacing at all: the
   cut-ready rows are placed by pin, outside the picker, a few seconds apart. All eight of them ended green.
+  Corrected and narrowed 21:43Z on 7 Dec, from the engine's log, lane 6's launcher output and the row CPU totals. No
+  cut-ready row called the picker at all (0 calls 19:30Z to 20:05Z; the launcher printed eight pinned launches from
+  its free list m n o u w 0 1 2). But "the eight pins made the peak" is a HYPOTHESIS and at most part of it: at
+  19:57:10Z eleven rows were running on the host; three of the eight had already ended (crcon, crks, crimg); only two
+  are heavy (crlkh 8.8 cores on average over its run, crfe-full 4.3; the other three still running 0.9 to 1.6). The
+  30-second sampler names the busy programs through the peak in the slots of crlkh and crfe-full, a union check
+  (slot 2b, 3.7 cores on average), a one-gate cover (slot l, 4.5), the release row r2gA (slot m) and lane 9's
+  offload work (up to 19 processes at 19:57:50Z). Six sources meeting in their compile minutes, two of them cut rows.
 - The second largest (11:02Z) came with only four starts in twelve minutes: rows already running met in their heavy
   phases. No pacing on starts would have seen it coming from the 5-minute load.
 
