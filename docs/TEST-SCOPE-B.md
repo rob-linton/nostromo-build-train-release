@@ -353,6 +353,30 @@ installed inside the scheduler's install-to-switch-on window of 7 Dec** (the obs
 make any oddity impossible to place); the XO's minute after the switch-on has settled; it runs under `record`; then **`on` needs a third condition** (the XO, 7 Dec): a full day of `record` in which no whole-crate launch
 reaches the record with `asked_before` false, except the pre-cut run. Tuesday 20:00 AEDT may move to Wednesday.
 
+### Added to the proposal on 7 Dec 07:35Z, from the first night under the engine
+
+- **Measured, why the guard is the bigger lever.** Of the ten full-suite rows running at 07:30Z (both hosts at the cap of
+  5), 8 were never asked the due question before launch, 1 was told "not yet" and launched anyway (record mode), 1 was
+  due. Since 03:17:56Z, 16 of 22 whole-crate launches reported were not asked first. In the 24 hours to 07:33Z: 1,650
+  rows, 495 row-hours; 170 full-suite rows took 179 row-hours (36% of row time, median 70 min); 101 of them ran on a
+  commit later replaced (108 row-hours, 22% of ALL row time); the time beyond one run per change was 47 row-hours (10%).
+  What the guard can remove lies between those two figures; its own record measures where.
+- **A hand order from the XO must be written into the guard.** Today a hand-placed launcher row (lane 6's
+  `postcut-rows-795b`, the class-1 release row `l4gtl15957` of 7 Dec) is never asked, so the switch at `on` does not
+  touch it; that is how the XO runs a full suite regardless. Once the guard is in, the same row would be answered
+  NOT-DUE and lose its step. The guard therefore honours the cover loop's one-time force file
+  (`rr/launch/.wholecrate-force-<PR>-<h8>`, read through `rr/tlhold-int.sh`), by change number and head, one CHANGES
+  line each (the observer's terms, 7 Dec). The placer does not honour it and need not: an item the XO wants run
+  regardless is placed by hand through a launcher.
+- **Dates (observer, 7 Dec 18:33 AEDT).** One file with lane 6's staged base-check change, built on the live
+  `rr/queue-X-gaterow.sh` revision-6f2a11775; record from install on the observer's clean read; `on` as early as the record
+  allows and no later than Tue 8 Dec 12:00 AEDT. Until then lane 6 asks the due question by hand before placing a set
+  that holds a full-suite row.
+- **The switch went to `on` for the two asking paths on 7 Dec** (the cover loop `rr/autocover.sh` and the placer
+  `/tmp/lane_six/tlplace/tlplace.sh`, both through `rr/tlhold-int.sh`), on the record since 03:17:56Z: 311 questions about 21
+  changes, 3 due, 308 not yet, none of the "not yet" answers for a change the signer had judged ready, no failed look.
+  In the placer a "not yet" holds the whole item (SKIP-NOTDUE) and a failed look falls back after 3 in a row or 24 h.
+
 ## The XO's rulings on phase 1 (7 Dec, received 13:07Z; relayed text, not verified by this session beyond reading it)
 
 1. Lanes 9 and 6 are briefed and start only after the release 37 cut. `rr/wholecrate-due.py` may be written now,

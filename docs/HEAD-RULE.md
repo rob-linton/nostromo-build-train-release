@@ -178,3 +178,35 @@ and for each such minute whether a slot and pacing room existed (so the count is
 Upper bound from the proxy: 126 of 664 minutes with a cap refusal and no start. What share of those minutes had pacing
 room and a free slot is not known until observe mode records it; the gain is in starts per minute and waiting time, not
 in slot-hours.
+
+## First night live (7 Dec 2026): what observe found, and how it went on
+
+**The case arrived for real.** At 06:57:20Z, 25 minutes after the scheduler's switch-on, starts stopped: two full
+test-suite rows had just been given class 1 (`l4gtl15957` change-revision-3b4a92fd8, `l3tl15952` change-revision-940f505e1) while both hosts were at the cap
+of 5 such rows. They were answered HOLD: TL-CAP and every other launch (141) WAIT. No start until 07:06:46Z, when lane 6
+stopped the two launchers on the XO's order. The old picker has the same rule; the engine was not at fault.
+
+**Observe (07:06:33Z) found two things before anything was switched on.**
+1. *At the default 105 s the "not asking" clause passes live waiters when the picker is slow.* At 07:06:58Z a class-5 row
+   would have gone ahead of 48 better-ranked waiters, each "last seen 112 s ago": decisions were taking 22 to 37 s (slow
+   ssh host reads on loaded hosts), so every launcher was polling that slowly. The observer ruled the default out. At
+   119 s the clause can pass a waiter only in the second before the picker prunes it at 120 s, so it is in effect off:
+   in the next 20 minutes 282 "not asking" passes were logged at 105, every one aged 106 to 119 s, none over 119.
+2. *The rule cannot see a full-suite row whose launcher states its kind without the words in its hint.* It recognises
+   a capped row among the WAITERS by the picker's own text test on the hint (`check-tests-lane` or a tag `l<N>tl<PR>`).
+   `l4gtl15957` told the picker its kind through `SLOTPICK_KIND=tests-lane`, which the picker honours for the caller and
+   does not write into the waiter list: the rule took it for an ordinary head, it sat at the cap, nobody passed it (67
+   of 67 lines [private quotation omitted]). Lane 6 re-placed both rows with the words in the hint (07:10:29Z) and re-places every
+   unlaunched full-suite launcher of that family the same way. **Until the engine carries the stated kind in the waiter
+   line (a new engine, a new shadow window), the rule is sound only for rows whose hint carries the words.**
+
+**On at 07:28:47Z, `asking 119`**, on the XO's GO and the observer's ruling, on 999 observe lines: 591 stepped past the
+one capped head with every host read at the cap; the row named next was class 2 in 589 (class 3 in 2, when class 2 had
+emptied); in the 5 lines where that row was itself the caller, one waiter was ahead and one was passed. First step past
+a capped head live: 07:30:46Z, a class-1 cover row of change-revision-3b4a92fd8 ahead of a full-suite cover row of change-revision-940f505e1. Tripwire (the
+observer's): any waiter passed as "not asking" while that decision took over 20 s turns the rule off.
+
+**For the next engine:** carry the caller's stated kind in the waiter line; and measure "not asking" in missed polls or
+against the engine's own recent decision time, not in wall seconds (the observer's idea), so a slow picker cannot make
+every waiter look asleep at once.
+
