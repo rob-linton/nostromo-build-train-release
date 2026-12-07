@@ -48,12 +48,15 @@ is refused tomorrow, with no change here. Cost: one more start of the picker, up
 
 ## What callers-test.sh covers: the picker of the one install, then today's live file
 
-Regenerated 7 Dec 2026. First table: `tests/callers-test.sh` on the picker file to be installed
+Regenerated 7 Dec 2026 at 04:11Z. First table: `tests/callers-test.sh` on the picker file to be installed
 (`train/sched/slotpick.sh.install2-on-000000000000`, revision-770b23885) with the engine to be installed (revision-291d6e3dc) deciding
-through the hand-over lines; 43 forms, the repeat row 300 times (the re-run of 03:12Z to 03:49Z). Forms added since
-6 Dec, each from a census of the day: lane 6's tests-lane placer (`tlplace.sh`, with and without the `wcready` word), a
-placer that names its letters (`placer-r37-crall.sh`), the pre-cut launcher's call as changed at 03:06:04Z (class 1 by
-`tag:crall-`: alone, ahead of a class-5 waiter, behind a union waiter), and `rcpt-move.sh` (a one-gate row on main).
+through the hand-over lines; **47 forms**, the repeat row 300 times. Forms added since 6 Dec, each from a census of the
+day or from lane 6's re-check of these tables: lane 6's tests-lane placer (`tlplace.sh`, with and without the `wcready`
+word), a placer that names its letters (`placer-r37-crall.sh`), the pre-cut launcher's call as changed at 03:06:04Z
+(class 1 by `tag:crall-`: alone, ahead of a class-5 waiter, behind a union waiter), `rcpt-move.sh` (a one-gate row on
+main), and four named by lane 6 at 04:04Z, each with its class line of the day and a class-5 waiter already listed: a
+pre-cut non-backend group (`cutready-nonbackend.sh`, `tag:crcon`), the pre-cut frontend row (`tag:crfe`), the licence row
+(`tag:l9lic15423`, class 3) and the cover loop's row for change-revision-4353fd904 (`tag:cover15972g`).
 
 ```
 /tmp/lane_six/lp.sh:10, 757 launcher files, lp-pick.ordered.sh:12 | SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
@@ -63,6 +66,14 @@ rr/lp-pick.ordered.sh:20 (the ordered launcher poll)       | SLOTPICK_WAITER_ID=
 /tmp/lane_six/placer-r37-*.sh:26 (41 placers)                   | SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="l5tl15915m change-revision-c67283f2e" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
     answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
 /tmp/lane_six/tlplace/tlplace.sh:22 (the tests-lane placer of 7 Dec: outside the ordered list, kind tests-lane) | SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/tmp/lane_six/cutready-nonbackend.sh via slotdefault.sh (a pre-cut non-backend group, class 1 by tag:crcon) | SLOTPICK_TAGHINT="queue-X-gaterow.sh revision-b7a603cf5 crcon scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/tmp/lane_six/cutready-nonbackend.sh:49 (the pre-cut frontend row: crfe in the hint through L6_TAGSFX, class 1 by tag:crfe) | SLOTPICK_TAGHINT="queue-X-fe.sh full revision-b7a603cf5 crfe  " SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/tmp/lane_six/lp.sh pick for the licence row (hint "l9lic15423 change-revision-1442ae1a7", class 3 by tag:l9lic15423) | SLOTPICK_TAGHINT="l9lic15423 change-revision-1442ae1a7" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+rr/autocover.sh via slotdefault.sh for change-revision-4353fd904 (class 1 by tag:cover15972g) | SLOTPICK_TAGHINT="queue-X-gaterow.sh revision-b7a603cf5 cover15972g0dac scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
     answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
 /tmp/lane_six/tlplace/tlplace.sh:53 once the whole-crate switch is on (the hint gains the word wcready) | SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT="l5tl15915m change-revision-c67283f2e check-tests-lane wcready" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
     answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
@@ -143,7 +154,7 @@ a caller that names the host helper itself (SLOTPICK_BH)   | SLOTPICK_BH="$PWD/b
 the per-host proof form, repeated in fresh fixtures        | the launch-bat277.sh:5 call, 300 times
     300 of 300 accepted with answer j (the first slot of the list), the engine never set aside
 
-picker under test: revision-770b23885 (slotpick.sh.install2-on-000000000000); engine revision-291d6e3dc; 43 forms
+picker under test: revision-770b23885 (slotpick.sh.install2-on-000000000000); engine revision-291d6e3dc; 47 forms
 CALLERS-TEST: PASS (every form accepted with the bash picker's own answer; every out-of-set answer refused)
 ```
 

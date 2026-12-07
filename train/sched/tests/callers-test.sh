@@ -42,6 +42,16 @@ form 'rr/lp-pick.ordered.sh:20 (the ordered launcher poll)' 'SLOTPICK_WAITER_ID=
 form '/tmp/lane_six/placer-r37-*.sh:26 (41 placers)' 'SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="l5tl15915m #85915" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
 # two forms that appeared after the census of 6 Dec (callers.py, 7 Dec 21:51Z): lane 6's tests-lane placer and a placer with letters
 form '/tmp/lane_six/tlplace/tlplace.sh:22 (the tests-lane placer of 7 Dec: outside the ordered list, kind tests-lane)' 'SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT="l5tl15915m #85915 check-tests-lane" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
+# named forms lane 6 asked for when it re-checked the tables (7 Dec 04:04Z): each calls through a form above, but its
+# class comes from a tag line written today, so each runs with that line present and a class-5 waiter already listed.
+SETUP='echo tag:crcon > class-release.txt; printf "l5t15000 #85000|$$\\t5\\t%s\\t%s\\t$$\\t0\\tl5t15000 #85000\\n" "$(( $(date +%s) - 600 ))" "$(date +%s)" > w.tsv'
+form '/tmp/lane_six/cutready-nonbackend.sh via slotdefault.sh (a pre-cut non-backend group, class 1 by tag:crcon)' 'SLOTPICK_TAGHINT="queue-X-gaterow.sh 9d570c945c765a2b2c5a5339a0c9f88d151556b8 crcon scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null'
+SETUP='echo tag:crfe > class-release.txt; printf "l5t15000 #85000|$$\\t5\\t%s\\t%s\\t$$\\t0\\tl5t15000 #85000\\n" "$(( $(date +%s) - 600 ))" "$(date +%s)" > w.tsv'
+form '/tmp/lane_six/cutready-nonbackend.sh:49 (the pre-cut frontend row: crfe in the hint through L6_TAGSFX, class 1 by tag:crfe)' 'SLOTPICK_TAGHINT="queue-X-fe.sh full 9d570c945c765a2b2c5a5339a0c9f88d151556b8 crfe  " SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null'
+SETUP='echo tag:l9lic15423 > class-onething.txt; printf "l5t15000 #85000|$$\\t5\\t%s\\t%s\\t$$\\t0\\tl5t15000 #85000\\n" "$(( $(date +%s) - 600 ))" "$(date +%s)" > w.tsv'
+form '/tmp/lane_six/lp.sh pick for the licence row (hint "l9lic15423 #85423", class 3 by tag:l9lic15423)' 'SLOTPICK_TAGHINT="l9lic15423 #85423" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
+SETUP='echo tag:cover15972g > class-release.txt; printf "l5t15000 #85000|$$\\t5\\t%s\\t%s\\t$$\\t0\\tl5t15000 #85000\\n" "$(( $(date +%s) - 600 ))" "$(date +%s)" > w.tsv'
+form 'rr/autocover.sh via slotdefault.sh for #85972 (class 1 by tag:cover15972g)' 'SLOTPICK_TAGHINT="queue-X-gaterow.sh 9d570c945c765a2b2c5a5339a0c9f88d151556b8 cover15972g0dac scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null'
 # two more forms from the census of the install day (callers.py, 7 Dec 03:13Z):
 form '/tmp/lane_six/tlplace/tlplace.sh:53 once the whole-crate switch is on (the hint gains the word wcready)' 'SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT="l5tl15915m #85915 check-tests-lane wcready" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
 form '/tmp/lane_six/rcpt-move.sh:10 (a one-gate row on main: hint "<tag> #main", no database)' 'SLOTPICK_TAGHINT="l6rcpt #main" SLOTPICK_DB=0 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
