@@ -446,6 +446,56 @@ def launcher_drops(now):
         return None
 
 
+MAIN_TARGETS = ("main", "integration/ExampleOrg-agents")
+
+
+def stacks_from(prs):
+    """Pure. prs: [(number, base branch, head branch)] of the open changes -> {bottom change: open changes stacked on it},
+    a bottom being a change that targets main or integration and has at least one open change on its branch, directly or
+    through others."""
+    by_head = {h: (n, b) for n, b, h in prs}
+    out = collections.Counter()
+    for n, b, h in prs:
+        if b in MAIN_TARGETS:
+            continue
+        seen, cur = {n}, b
+        while cur in by_head and by_head[cur][0] not in seen:
+            pn, pb = by_head[cur]
+            seen.add(pn)
+            if pb in MAIN_TARGETS:
+                out[pn] += 1
+                break
+            cur = pb
+    return dict(out)
+
+
+def stack_bottoms(c, now, every_s=900):
+    """Which open changes are the bottom of a stack, and how many open changes sit on each, from GitHub's list of open
+    changes (their target and source branches). Read at most every 15 minutes and kept in kv `watchdog.stacks`.
+    -> {change number (int): n} or None when GitHub has never been read."""
+    try:
+        prev = json.loads(T.kv_get(c, "watchdog.stacks", "null"))
+    except (ValueError, sqlite3.Error):
+        prev = None
+    if prev and now - prev.get("t", 0) < every_s:
+        return {int(k): v for k, v in prev["bottoms"].items()}
+    rc, out, _ = T.run(["gh", "api", f"repos/{T.REPO_SLUG}/pulls?state=open&per_page=100", "--paginate", "--jq",
+                        ".[] | [.number, .base.ref, .head.ref] | @tsv"], timeout=90)
+    if rc != 0:
+        return {int(k): v for k, v in prev["bottoms"].items()} if prev else None
+    prs = []
+    for ln in out.split("\n"):
+        p_ = ln.split("\t")
+        if len(p_) == 3 and p_[0].isdigit():
+            prs.append((int(p_[0]), p_[1], p_[2]))
+    res = stacks_from(prs)
+    try:
+        T.kv_set(c, "watchdog.stacks", json.dumps({"t": now, "bottoms": res}))
+    except sqlite3.Error:
+        pass
+    return res
+
+
 def drops_line(f):
     d = f["launcher_drops"]
     line = (f"- rows a launcher gave up on (it waited four hours for a slot, printed SKIP and moved on; nothing puts such a row "
@@ -463,26 +513,44 @@ def drops_line(f):
 
 def rule_rows_dropped_and_owed(f):
     """A row its launcher gave up on is still owed (the change is open at the same commit, the row never ran and is not in
-    the queue) DROPS_OWED_WARN_S after the launcher was written, on a change that is not a draft. Nothing in the train puts
-    such a row back: a lane does."""
+    the queue) DROPS_OWED_WARN_S after the launcher was written, on a change that is not a draft, AND the change is one
+    where that matters most (the observer's term, 8 Dec: a warning naming 58 changes all day is read once and ignored;
+    the status line carries the full count):
+      - the bottom of a stack: other open changes cannot merge before it; or
+      - idle apart from the dropped row: it targets main or integration, is not held, and nothing else of it is running,
+        placed or waiting, so the dropped row is the only thing that could still move it.
+    Nothing in the train puts such a row back: a lane does."""
     d = f.get("launcher_drops")
     if not d:
         return []
-    late = [o for o in d["owed"] if not o.get("draft") and f["now"] - o["first_t"] > DROPS_OWED_WARN_S]
+    stacks = f.get("stacks")
+    held = {str(h["pr"]) for h in f.get("held_changes") or []}
+    late = []
+    for o in d["owed"]:
+        if o.get("draft") or f["now"] - o["first_t"] <= DROPS_OWED_WARN_S:
+            continue
+        on_top = (stacks or {}).get(int(o["pr"]), 0) if str(o["pr"]).isdigit() else 0
+        idle = o.get("base") in MAIN_TARGETS and not o.get("in_flight") and str(o["pr"]) not in held
+        if on_top or idle:
+            late.append(dict(o, on_top=on_top, idle=idle))
     if not late:
         return []
-    late.sort(key=lambda o: o["first_t"])
+    late.sort(key=lambda o: (-o["on_top"], o["first_t"]))
     rows = sum(len(o["tags"]) for o in late)
-    show = "; ".join(f"#{o['pr']} at {o['head']}: {' '.join(o['tags'][:4])}" + (" ..." if len(o["tags"]) > 4 else "") for o in late[:8])
+    why = lambda o: (f"{o['on_top']} open change(s) sit on it" if o["on_top"] else "nothing else of it is running or waiting")
+    show = "; ".join(f"#{o['pr']} at {o['head']} ({why(o)}): {' '.join(o['tags'][:4])}" + (" ..." if len(o["tags"]) > 4 else "") for o in late[:8])
     more = f"; and {len(late) - 8} more change(s)" if len(late) > 8 else ""
+    blind = "" if stacks is not None else " (GitHub's list of open changes was not read, so stack bottoms are not marked.)"
     return [Alert("ROWS-DROPPED-AND-OWED", "warn",
                   f"{rows} test run(s) on {len(late)} open change(s) were dropped by their launcher after waiting four hours for a "
-                  f"slot, and nobody has put them back; the oldest launcher was written {dur(f['now'] - late[0]['first_t'])} ago. "
-                  f"Each change is still open at the same commit, so the run its lane asked for has not happened (whether the "
-                  f"signer needs it is in the signer's reasons for that change): {show}{more}. The lane that owns each change "
-                  f"re-places its rows, or says they are not needed. "
+                  f"slot, and nobody has put them back; the oldest launcher was written "
+                  f"{dur(f['now'] - min(o['first_t'] for o in late))} ago. Named here are only the changes that are the bottom of a "
+                  f"stack or have nothing else running or waiting; the status line has the full count ({d['owed_rows']} row(s) on "
+                  f"{len(d['owed'])} change(s)). Each is still open at the same commit, so the run its lane asked for has not "
+                  f"happened (whether the signer needs it is in the signer's reasons for that change): {show}{more}.{blind} The "
+                  f"lane that owns each change re-places its rows, or says they are not needed. "
                   f"Full list: python3 train/bin/measure/skip_census.py",
-                  {"rows": rows, "changes": [o["pr"] for o in late]})]
+                  {"rows": rows, "changes": [o["pr"] for o in late], "bottoms": {o["pr"]: o["on_top"] for o in late if o["on_top"]}})]
 
 
 def gaveup_line(f):
@@ -1197,6 +1265,7 @@ def gather(c, now=None, inject=None):
     f["pacing_aside"] = inject["pacing_aside"] if "pacing_aside" in inject else pacing_aside(T.RR, now)
     f["gaveup"] = inject["gaveup"] if "gaveup" in inject else gaveup_facts(T.RR, now)
     f["launcher_drops"] = inject["launcher_drops"] if "launcher_drops" in inject else launcher_drops(now)
+    f["stacks"] = inject["stacks"] if "stacks" in inject else stack_bottoms(c, now)
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)

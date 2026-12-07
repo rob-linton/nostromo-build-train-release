@@ -319,24 +319,40 @@ def f_signed_not_merging():
 
 @case
 def rows_a_launcher_dropped_and_nobody_put_back_warn_after_six_hours():
-    # 8 Dec (the observer): about 105 "SKIP ... no pick" lines sat in live launchers and nothing read them; 65 rows were
-    # still owed on 41 open changes, eleven of them the bottom of a stack
-    owed = [{"pr": "84954", "head": "651813a5", "draft": False, "tags": ["l3cl84954", "l3mc84954", "l3tn84954"], "first_t": NOW - 7 * 3600},
-            {"pr": "85306", "head": "08951188", "draft": False, "tags": ["l2c85306"], "first_t": NOW - 5 * 3600},           # under six hours: not yet
-            {"pr": "85462", "head": "aaaaaaaa", "draft": True, "tags": ["l2t85462"], "first_t": NOW - 30 * 3600}]            # a draft: owed, but no warning
-    d = {"distinct": 248, "changes": 128, "by_what": {}, "owed": owed, "owed_rows": 5, "alive": 13, "launchers": 156, "moved": 399}
-    f = healthy(launcher_drops=d)
+    # 8 Dec (the observer): about 105 "SKIP ... no pick" lines sat in live launchers and nothing read them. Its term for the
+    # warning: name only stack bottoms and changes with nothing else in flight; the status line keeps the full count.
+    I = "integration/ExampleOrg-agents"
+    owed = [{"pr": "84954", "head": "651813a5", "draft": False, "base": I, "in_flight": True, "tags": ["l3cl84954", "l3mc84954", "l3tn84954"], "first_t": NOW - 7 * 3600},   # a stack bottom: named though other rows are in flight
+            {"pr": "85553", "head": "a7df0af9", "draft": False, "base": "main", "in_flight": False, "tags": ["l2fe85553"], "first_t": NOW - 9 * 3600},     # idle apart from the dropped row: named
+            {"pr": "85947", "head": "ba38a30b", "draft": False, "base": I, "in_flight": True, "tags": ["l4t85947"], "first_t": NOW - 9 * 3600},         # other rows in flight, no stack: not named
+            {"pr": "85002", "head": "bbbbbbbb", "draft": False, "base": I, "in_flight": False, "tags": ["l4hi85002"], "first_t": NOW - 9 * 3600},       # idle but HELD: not named
+            {"pr": "15400", "head": "cccccccc", "draft": False, "base": "PR/agents-x", "in_flight": False, "tags": ["l3t15400"], "first_t": NOW - 9 * 3600},   # stacked itself, not a bottom: not named
+            {"pr": "85306", "head": "08951188", "draft": False, "base": "main", "in_flight": False, "tags": ["l2c85306"], "first_t": NOW - 5 * 3600},   # under six hours: not yet
+            {"pr": "85462", "head": "aaaaaaaa", "draft": True, "base": "main", "in_flight": False, "tags": ["l2t85462"], "first_t": NOW - 30 * 3600}]   # a draft: no warning
+    d = {"distinct": 533, "changes": 216, "by_what": {}, "owed": owed, "owed_rows": 9, "alive": 17, "launchers": 156, "moved": 399}
+    f = healthy(launcher_drops=d, stacks={84954: 16})
+    f["held_changes"] = [{"pr": 85002, "author": "x", "base": I, "labels": ["train-hold"], "since": NOW - 30000, "exact": True}]
     a = W.rule_rows_dropped_and_owed(f)
     eq([(x.id, x.severity) for x in a], [("ROWS-DROPPED-AND-OWED", "warn")])
-    assert "3 test run(s) on 1 open change(s)" in a[0].message and "#84954 at 651813a5: l3cl84954 l3mc84954 l3tn84954" in a[0].message, a[0].message
-    assert "85306" not in a[0].message and "85462" not in a[0].message, a[0].message
+    m = a[0].message
+    assert "4 test run(s) on 2 open change(s)" in m and "#84954 at 651813a5 (16 open change(s) sit on it): l3cl84954 l3mc84954 l3tn84954" in m, m
+    assert "#85553 at a7df0af9 (nothing else of it is running or waiting): l2fe85553" in m and "the full count (9 row(s) on 7 change(s))" in m, m
+    assert not any(x in m for x in ("85947", "85002", "15400", "85306", "85462")), m
+    assert m.index("#84954") < m.index("#85553"), "the largest stack first"
+    f["stacks"] = None                                           # GitHub not read: the idle one still warns, and the message says so
+    m = W.rule_rows_dropped_and_owed(f)[0].message
+    assert "#85553" in m and "#84954" not in m and "stack bottoms are not marked" in m, m
+    f["stacks"] = {84954: 16}
     line = W.drops_line(f)
-    assert "248 on 128 change(s)" in line and "5 row(s) STILL OWED on 3 open change(s)" in line and "#84954 (3)" in line, line
+    assert "533 on 216 change(s)" in line and "9 row(s) STILL OWED on 7 open change(s)" in line and "#84954 (3)" in line, line
     f["launcher_drops"] = dict(d, owed=[], owed_rows=0)
     eq(ids(W.rule_rows_dropped_and_owed(f)), [], "nothing owed")
     assert "none still owed" in W.drops_line(f)
     f["launcher_drops"] = None                                   # the census could not be made: no alert, and no line on the page
     eq(ids(W.rule_rows_dropped_and_owed(f)), [])
+    # which changes are stack bottoms, from the open changes' target and source branches
+    prs = [(1, "main", "PR/a"), (2, "PR/a", "PR/b"), (3, "PR/b", "PR/c"), (4, I, "PR/d"), (5, "PR/d", "PR/e"), (6, "main", "PR/f"), (7, "PR/gone", "PR/g")]
+    eq(W.stacks_from(prs), {1: 2, 4: 1})
 
 
 @case
@@ -541,7 +557,7 @@ def g_a_launcher_that_gave_up_keeps_the_picker_warning_until_it_is_put_back_or_r
     f = facts(waiting=False); f["now"] = NOW
     line = W.gaveup_line(f)
     eq("1 gave up (1 in the last hour), 0 put back" in line and "**1 still open**" in line and "#85345 cover85345g0dac" in line, True, line)
-    f["gaveup"] = G(ln(NOW - 200000, "GAVEUP", pr="85001", tag="old1"), ln(NOW - 100000, "GAVEUP", pr="15002", tag="old2"))
+    f["gaveup"] = G(ln(NOW - 200000, "GAVEUP", pr="85001", tag="old1"), ln(NOW - 100000, "GAVEUP", pr="85002", tag="old2"))
     eq("none open" in W.gaveup_line(f) and "**2 OLDER THAN A DAY never put back or ruled**" in W.gaveup_line(f) and "oldest #85001 old1" in W.gaveup_line(f), True, W.gaveup_line(f))
     eq(ids(R(facts(waiting=False, gaveup=f["gaveup"]))), [], "the old ones are on the page, not in the warning")
     f["gaveup"] = G(ln(NOW - 2000, "GAVEUP"), ln(NOW - 60, "REPLACED"), "junk")
@@ -775,7 +791,7 @@ def tick(c, now, without=(), agent=0, dry=False, arm_units=()):
     # full_runs and launcher_drops are injected as "not read": left out, a pass reads GitHub's real full runs and this
     # box's real launcher files, and eight of these tests failed on 8 Dec for as long as a real full run was red
     inj = {"procs": [dict(p, start=NOW - 7200) for p in procs(without)], "units": {}, "agent": agent,
-           "arm_units": None if arm_units is None else list(arm_units), "full_runs": None, "launcher_drops": None,
+           "arm_units": None if arm_units is None else list(arm_units), "full_runs": None, "launcher_drops": None, "stacks": None,
            "gh": {"t": now, "ok": True, "core": 4000, "core_limit": 5000, "graphql": 4000, "graphql_limit": 5000}}
     return quiet(W.run_pass, c, dry=dry, inject=inj, now=now)
 
@@ -890,7 +906,7 @@ def e2e_dry_writes_nothing():
     c.commit()
     c.close()
     ro = T.db(readonly=True)
-    _, open_now, raised, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "launcher_drops": None,
+    _, open_now, raised, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "launcher_drops": None, "stacks": None,
                                                                               "gh": {"t": NOW, "ok": False, "err": "not read"}})
     eq([a.id for a, _ in raised], ["DRIFT"], "the dry pass still evaluates")
     assert not os.path.exists(W.STATUS_FILE) and not os.path.exists(W.ALERTS_FILE), "dry wrote a file"
@@ -908,7 +924,7 @@ def e2e_busy_store_defers_and_recovers():
     tick(c, NOW)
     other = sqlite3.connect(os.path.join(STATE, "state.db"), timeout=0.2)
     other.execute("BEGIN IMMEDIATE")   # another writer (evlog mid-round) holds the store
-    inj = {"procs": procs(("signer",)), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "launcher_drops": None, "gh": {"t": NOW, "ok": False}}
+    inj = {"procs": procs(("signer",)), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "launcher_drops": None, "stacks": None, "gh": {"t": NOW, "ok": False}}
     quiet(W.run_pass, c, inject=inj, now=NOW + 60)
     quiet(W.run_pass, c, inject=inj, now=NOW + 120)
     assert "state store was busy" in open(W.STATUS_FILE).read(), "the page says the write was deferred"

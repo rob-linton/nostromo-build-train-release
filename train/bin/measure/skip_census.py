@@ -70,7 +70,8 @@ def collect(since, now=None, lane_six=None, state=None, waiters_path=None):
     lane_six = lane_six or LANE_SIX
     state = state or STATE
     c = sqlite3.connect('file:%s?mode=ro' % os.path.join(state, 'state.db'), uri=True, timeout=5)
-    ch = {str(pr): (st, head, draft) for pr, st, head, draft in c.execute('select pr, state, head, draft from changes')}
+    ch = {str(pr): (st, head, draft, base) for pr, st, head, draft, base in c.execute('select pr, state, head, draft, base from changes')}
+    busy = {str(r[0]) for r in c.execute("select pr from rows where state in ('running', 'queued') and pr is not null")}   # changes with a row in flight
     ran = collections.defaultdict(set)          # row name -> heads (8) it ran at
     fam = collections.defaultdict(set)          # (change, head8) -> row names that ran there
     for stem, sha, pr in c.execute('select stem, sha, pr from rows where started_at is not null'):
@@ -84,6 +85,9 @@ def collect(since, now=None, lane_six=None, state=None, waiters_path=None):
             f = rest.split('\t')
             if now - int(f[3]) <= 180 and hint.split():
                 waiting.add(hint.split()[0])
+                m = re.search(r'#(\d+)', hint) or re.search(r'cover(\d{4,6})', hint)
+                if m:
+                    busy.add(m.group(1))                     # ... or a launch waiting for a slot
     except (OSError, ValueError, IndexError):
         pass
     alive = set()
@@ -118,13 +122,13 @@ def collect(since, now=None, lane_six=None, state=None, waiters_path=None):
                 continue
             pr, tag = m.group(1), m.group(2)
             want = wanted(script, pr, tag)
-            state_, head, draft = ch.get(pr, ('?', '', None))
+            state_, head, draft, base = ch.get(pr, ('?', '', None, None))
             heads = ran.get(tag, set())
             what = classify(state_, head, want, bool(want and want[:8] in heads), bool(heads))
             if what.startswith('STILL OWED'):
                 what = refine(tag, fam.get((pr, (head or '')[:8]), ()), waiting)
             out.append({'launcher': os.path.basename(sh), 'script_t': int(st), 'out_t': int(os.stat(outp).st_mtime), 'alive': sh in alive, 'pr': pr, 'tag': tag,
-                        'want': want, 'state': state_, 'head': head, 'draft': str(draft) == '1', 'what': what})
+                        'want': want, 'state': state_, 'head': head, 'draft': str(draft) == '1', 'base': base, 'in_flight': pr in busy, 'what': what})
     return out, moved
 
 
@@ -155,7 +159,8 @@ def summary(rows):
     for (pr, tag), r in uniq.items():
         if r['what'].startswith('STILL OWED'):
             by[pr].append((tag, first[(pr, tag)], r))
-    owed = [{'pr': pr, 'head': (v[0][2]['head'] or '')[:8], 'draft': v[0][2]['draft'], 'tags': sorted(t for t, _, _ in v), 'first_t': min(f for _, f, _ in v)}
+    owed = [{'pr': pr, 'head': (v[0][2]['head'] or '')[:8], 'draft': v[0][2]['draft'], 'base': v[0][2].get('base'), 'in_flight': bool(v[0][2].get('in_flight')),
+             'tags': sorted(t for t, _, _ in v), 'first_t': min(f for _, f, _ in v)}
             for pr, v in by.items()]
     owed.sort(key=lambda o: (-len(o['tags']), o['first_t']))
     return {'distinct': len(uniq), 'changes': len({k[0] for k in uniq}), 'by_what': dict(collections.Counter(r['what'] for r in uniq.values())),
