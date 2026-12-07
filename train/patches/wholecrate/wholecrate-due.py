@@ -157,7 +157,10 @@ def ready_list(pr, head, now=None, path=None):
     # written before a swap, stays good until the next round rewrites it.
     try:
         live = hashlib.sha256(open(SIGNER, 'rb').read()).hexdigest()
-        swapped = os.path.getmtime(SIGNER)
+        # "put in place" is the inode change time, which a rename into place and a copy both set to now; the modification
+        # time is not (a file prepared earlier and renamed in keeps its old one, and so does a rollback copy made with its
+        # times preserved): with it the previous signer's good list would read as written "after install" (observer, 7 Dec)
+        swapped = os.stat(SIGNER).st_ctime
     except OSError:
         live, swapped = None, None
     by = d.get('signer')

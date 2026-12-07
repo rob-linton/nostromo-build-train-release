@@ -379,8 +379,10 @@ class EndToEnd(unittest.TestCase):
         def put(signer, t_off=0):
             json.dump({'t': int(_t.time()) + t_off, 'signer': signer, 'complete': True, 'judged': ['15000 ' + H],
                        'ready': {'15000 ' + H: 'aaaaaaaa:main:d0a22d5b'}}, open(self.env['WHOLECRATE_READY'], 'w'))
-        os.utime(sp, (_t.time() - 600, _t.time() - 600))                         # the live signer was installed 10 minutes ago
-        put('311ab4a69084faf2')                                                  # another signer wrote the list just now
+        # "installed" is when the file was put in place (its inode change time), not its modification time: a touch back
+        # to an old modification time changes nothing, the file was still put there a moment ago
+        put('311ab4a69084faf2', t_off=5)                                         # another signer writes the list after the install
+        os.utime(sp, (_t.time() - 3600, _t.time() - 3600))
         r = self.again('15000', H, '--record')
         self.assertEqual((r.returncode, self.asked()), (2, 0), r.stdout)
         self.assertIn('written by another signer (311ab4a69084faf2)', r.stdout)
@@ -388,6 +390,19 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.again('15000', H, '--record').returncode, 0)
         put('311ab4a69084faf2', t_off=-900)                                      # the PREVIOUS signer's last round, before the swap: still good
         self.assertEqual(self.again('15000', H, '--record').returncode, 0)
+        # the observer's case: the new signer was prepared an hour ago and RENAMED into place now; the previous signer's
+        # list, written between those two times, must stay good until the next round rewrites it
+        staged = sp + '.staged'
+        open(staged, 'w').write(open(sp).read() + '# the next version\n')
+        os.utime(staged, (_t.time() - 3600, _t.time() - 3600))                   # prepared an hour ago
+        put(live[:16], t_off=-600)                                               # the previous (until now live) signer's round, 10 minutes ago
+        os.rename(staged, sp)                                                    # the swap: by rename, the old modification time is kept
+        self.assertLess(os.path.getmtime(sp), _t.time() - 3000)
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 0, r.stdout)                              # good: written before the swap
+        put(live[:16], t_off=5)                                                  # but the OLD signer writing again after the swap is refused
+        r = self.again('15000', H, '--record')
+        self.assertEqual(r.returncode, 2, r.stdout)
         put('')                                                                  # no signer named: nothing to compare, accepted
         self.assertEqual(self.again('15000', H, '--record').returncode, 0)
 
