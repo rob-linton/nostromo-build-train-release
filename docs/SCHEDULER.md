@@ -340,6 +340,20 @@ setting. The two new ones are lane 6's tests-lane placer (`/tmp/lane_six/tlplace
 **After it is in:** two shadow hours with 0 differences of any class on this pair; the parity summary and both caller
 tables to the observer; the XO's minute for `install-engine.sh --switch-on`.
 
+### For the next picker change (after tonight's switch-on; none of it built)
+
+1. **The picker hands the class it computed to the shadow** (as the one install hands the waiter list): on 7 Dec
+   01:30Z an edit of `class-members.txt` gave three differing holds, because the picker reads the class at the start of
+   a call and the shadow at its end. Until then the rule is procedural (no control-file edit in a shadow window).
+2. **`say` starts on a fresh line when the ledger does not end in a newline** (lane 6's line 111; the engine follows).
+   Today a first line said onto an unterminated last line destroys the start that line carried, on the picker and
+   (mirrored) on the engine. Measured 7 Dec: 0 unterminated copies and 0 merged lines in 2,323 twenty-second copies
+   over 12.8 hours; every writer of the ledger ends its line. Observer: on lane 6's list for after switch-on.
+3. **Rows run a pinned copy of `scripts/build_train.py`**, not a lane's working tree (`train/patches/kept-wt/README.md`).
+4. **The host read lists every slot's build folder, sorted, on every call** (82,000 to 105,000 entries, 140 to 194 ms
+   each on worker_a, about 3 to 6 cores a host): a cached or unsorted count; measured proposal to the observer first.
+5. **`10#$LKEEP`** in the age cut's arithmetic (a keep such as 0900 stops it today; nobody sets the variable).
+
 ### Run sheet for the install and the switch-on (kept here so nothing is carried in memory)
 
 1. Evidence run green on the pair to be installed (picker `slotpick.sh.install2-on-000000000000`, engine `pick.py`);
