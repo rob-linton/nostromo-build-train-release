@@ -90,14 +90,14 @@ def gather(now=None):
 
 # ---------------------------------------------------------------------------------------------------------------------
 # What a row is, in words. A row's launch file (rr/launch/<tag>.json) carries the scripts or test steps it was given.
-NAMES = {'check-tests-lane': 'Full test suite', 'check-tests-lane+--self-test': 'Test-suite self-test', 'check-bin-target-tests': 'Binary target tests',
+NAMES = {'check-tests-lane': 'Whole-crate tests for this change', 'check-tests-lane+--self-test': 'Test-suite self-test', 'check-bin-target-tests': 'Binary target tests',
          'check-vector-security-suites': 'Vector security suites', 'check-consumer-workspaces-test': 'Consumer workspaces tests',
          'check-consumer-workspaces-compile': 'Consumer workspaces compile', 'check-integration-targets-compile': 'Integration targets compile',
          'check-full-surface-classification': 'Full-surface classification', 'governance-safety-battery': 'Governance safety battery'}
 KINDS = {'cover': 'Automatic check', 'lane': 'Lane check', 'gated': 'Feature-gated tests', 'union': 'Merged-result check', 'other': 'Other'}
 
 
-LANE_CODES = {'tl': 'Full test suite', 'cl': 'Clippy (lint)', 'fc': 'Format and clippy', 't': 'Tests', 'c': 'Chat tests', 'ch': 'Chat checks'}
+LANE_CODES = {'tl': 'Whole-crate tests for this change', 'cl': 'Clippy (lint)', 'fc': 'Format and clippy', 't': 'Tests', 'c': 'Chat tests', 'ch': 'Chat checks'}
 
 
 def clean(tok):
@@ -128,6 +128,8 @@ def code_words(stem):
         return LANE_CODES[k]
     if re.match(r'^g\d+x$', k):
         return 'Script gates'
+    if k in ('crall', 'crcon') or (stem or '').startswith(('crall', 'crcon')):
+        return 'RELEASE FULL RUN (whole suite, on the cut tip)'
     if k.startswith('cover'):
         return 'Automatic check'
     if k == 'gated':
@@ -251,6 +253,8 @@ def enrich(d, now):
                 pass
             stem = stems.get(r['tag']) or ''
             r['what'], r['given'], r['done'] = what_of(args, steps.get(r['tag']), r['kind'], stem)
+            if stem.startswith(('crall', 'crcon')):
+                r['what'] = code_words(stem)
             if not r['pr']:                                  # the store has no change number for a few rows: the tag ends with it
                 m = re.search(r'(\d{5})$', stem)
                 r['pr'] = m.group(1) if m else None
