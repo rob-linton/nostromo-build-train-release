@@ -1,4 +1,4 @@
-# Interim pacing step: rr/PICK-GAP (NOT installed; waiting for a quieter stretch)
+# Interim pacing step: rr/PICK-GAP (NOT installed; ruled out for 7 Dec)
 
 Asked for by the observer on 7 Dec (the pacing limit as the plan's main brake: over 120 launches waiting at the picker
 with the hosts under the load hold). The real fix is the v3 engine's switch-on and then the placement rule; this is a
@@ -48,3 +48,11 @@ Bars when it runs, the two hours before against the two hours after:
 - it comes off at or before the engine's switch-on: `install-engine.sh --switch-on` refuses while it exists.
 - the clone move's "after" window ends at this step's minute; dropped rows are stated beside the starts; lane 3's
   routing-eval windows on worker_b are marked in the tables.
+
+## Final ruling for 7 Dec (the observer, 12:39 AEDT; the XO the same minute)
+
+The step does NOT run today and no minute is named: 5.4% of host-minutes above the cores and a 5-minute load of 92.7
+in the hours before it, a gain of perhaps fifty rows until the evening's fix, and this session's own lowered confidence
+that overload minutes would stay flat; the timed tests are not traded for speed. The file stays staged and unread by
+the picker. It comes back only if the engine's switch-on slips past tonight: then a fresh two-hour read, for a quiet
+stretch, on the bars above, through the observer.
