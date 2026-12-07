@@ -1,0 +1,7 @@
+# rr/PICK-GAP: the start gap per host above the load floor (load5 48 or over). Absent = 120 s (the behaviour before).
+# INTERIM, 7 Dec 2026 (build-train session; XO minute; off at or before the v3 engine's switch-on): half the gap only
+# while a host's 5-minute load is between 48 and 60; a host over 60 keeps the 120 s gap. The file sets itself aside
+# when a read host's load5 passes revert-over. Undo: rm this file.
+gap 60
+above 60
+revert-over 88
