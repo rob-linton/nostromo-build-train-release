@@ -52,7 +52,10 @@ l6wcg_mode=off; l6wcg_f=${L6_WCG_SWITCH:-/var/tmp/example-lane/rr/WHOLECRATE-GAT
 l6wcg_rep=
 if [ "$l6wcg_mode" != off ] && [[ " $G " == *" scripts/check-tests-lane.sh"* ]]; then
   RR=${RR:-/var/tmp/example-lane/rr}
-  case "${L6_WCG_PATH:-$(ps -o args= -p $PPID 2>/dev/null)}" in
+  # L6 7 Dec (XO + observer 19:14): every caller runs this script under `timeout 200`, so $PPID is timeout and every row read
+  # path=other (first guarded row l5tl14967g, rows-282t). Through a timeout parent, read ITS parent (the launcher, the placer...).
+  l6wcg_pa=$(ps -o args= -p $PPID 2>/dev/null); case "$l6wcg_pa" in timeout\ *) l6wcg_pa=$(ps -o args= -p "$(ps -o ppid= -p $PPID 2>/dev/null | tr -d ' ')" 2>/dev/null);; esac
+  case "${L6_WCG_PATH:-$l6wcg_pa}" in
     *postcut-rows*|*lp.sh*) l6wcg_path=launcher;; *autocover*) l6wcg_path=cover;; *tlplace*) l6wcg_path=placer;; *guest*) l6wcg_path=guest;;
     *coversplit*) l6wcg_path=coversplit;; *move*|*bandwait*|*requeue*) l6wcg_path=mover;; *) l6wcg_path=other;; esac
   [ -n "${L6_WCG_PATH:-}" ] && l6wcg_path=$L6_WCG_PATH
@@ -127,7 +130,7 @@ if [ "${L6_GATEROW_CMDLINE:-0}" = 1 ]; then eval "$(declare -f q | sed 's#tail -
 # launch, never from a caller: a caller's CHECK_TESTS_LANE_BASE in L6_STEP_ENV or GATEROW_PRE refuses the launch. Every other
 # gate, and a head whose script lacks the variable, is byte-identical to before.
 case " ${L6_STEP_ENV:-} ${GATEROW_PRE:-}" in *CHECK_TESTS_LANE_BASE*) echo "ERROR CHECK_TESTS_LANE_BASE refused: the launcher reads the PR's base itself"; exit 2;; esac
-l6tlb=; l6tlc=; case " $G " in *" scripts/check-tests-lane.sh "*|*" scripts/check-tests-lane.sh+"*) . ./tl-base.sh; l6_tl_base "$H"; l6tlb=$L6_TLB_PRE; l6tlc=$L6_TLB_POST; case " $G " in *" scripts/check-tests-lane.sh "*) [ -n "${L6_TLB_BASE:-}" ] && { L6_LAUNCH_ENV="${L6_LAUNCH_ENV:-}L6_TLB_BASE=$L6_TLB_BASE "; export L6_LAUNCH_ENV; };; esac;; esac
+l6tlb=; l6tlc=; case " $G " in *" scripts/check-tests-lane.sh "*|*" scripts/check-tests-lane.sh+"*) . ./tl-base.sh; l6tlbo=$(mktemp); l6_tl_base "$H" > "$l6tlbo" 2>&1; cat "$l6tlbo"; sed "s|^|$(date -u +%FT%TZ) tag=$TP |" "$l6tlbo" >> /var/tmp/example-lane/rr/tl-base.log; rm -f "$l6tlbo"; l6tlb=$L6_TLB_PRE; l6tlc=$L6_TLB_POST; case " $G " in *" scripts/check-tests-lane.sh "*) [ -n "${L6_TLB_BASE:-}" ] && { L6_LAUNCH_ENV="${L6_LAUNCH_ENV:-}L6_TLB_BASE=$L6_TLB_BASE "; export L6_LAUNCH_ENV; };; esac;; esac
 l6se=; if [ -n "${L6_STEP_ENV:-}" ]; then [[ "$L6_STEP_ENV" =~ ^[A-Z_][A-Z0-9_]*=[A-Za-z0-9._/:-]*(\ [A-Z_][A-Z0-9_]*=[A-Za-z0-9._/:-]*)*$ ]] || { echo "ERROR L6_STEP_ENV refused: $L6_STEP_ENV"; exit 2; }
   l6se="export $L6_STEP_ENV; echo L6-STEP-ENV $L6_STEP_ENV; "; fi
 A=(); for g in $G; do
