@@ -295,7 +295,8 @@ class EndToEnd(unittest.TestCase):
         if raw is not None:
             open(self.env['WHOLECRATE_READY'], 'w').write(raw)
         elif ready is not None:
-            doc = {'t': int(__import__('time').time()) + t_off, 't_collect': 1, 'signer': 'abc', 'complete': True, 'ready': ready,
+            live = __import__('hashlib').sha256(open(self.env['WHOLECRATE_SIGNER'], 'rb').read()).hexdigest()[:16]   # as a round of the live signer writes it
+            doc = {'t': int(__import__('time').time()) + t_off, 't_collect': 1, 'signer': live, 'complete': True, 'ready': ready,
                    'judged': (list(ready) + ['15000 ' + H]) if judged is None else judged}
             if early is not None:
                 doc['early'] = early
@@ -368,6 +369,27 @@ class EndToEnd(unittest.TestCase):
         r = self.again('15000', H, '--record')
         self.assertEqual((r.returncode, self.asked()), (1, 1))
         self.assertIn('still running', r.stdout)
+
+    def test_a_list_written_by_another_signer_after_the_live_one_was_installed_is_a_failed_look(self):
+        # 7 Dec 23:55Z: a staged signer's fixture wrote its list to the live path. Such a file must never be read as a round.
+        import hashlib, time as _t
+        d = self.with_list(view(), {'15000 ' + H: 'aaaaaaaa:main:d0a22d5b'})
+        sp = self.env['WHOLECRATE_SIGNER']
+        live = hashlib.sha256(open(sp, 'rb').read()).hexdigest()
+        def put(signer, t_off=0):
+            json.dump({'t': int(_t.time()) + t_off, 'signer': signer, 'complete': True, 'judged': ['15000 ' + H],
+                       'ready': {'15000 ' + H: 'aaaaaaaa:main:d0a22d5b'}}, open(self.env['WHOLECRATE_READY'], 'w'))
+        os.utime(sp, (_t.time() - 600, _t.time() - 600))                         # the live signer was installed 10 minutes ago
+        put('311ab4a69084faf2')                                                  # another signer wrote the list just now
+        r = self.again('15000', H, '--record')
+        self.assertEqual((r.returncode, self.asked()), (2, 0), r.stdout)
+        self.assertIn('written by another signer (311ab4a69084faf2)', r.stdout)
+        put(live[:16])                                                           # the live signer's own list: good
+        self.assertEqual(self.again('15000', H, '--record').returncode, 0)
+        put('311ab4a69084faf2', t_off=-900)                                      # the PREVIOUS signer's last round, before the swap: still good
+        self.assertEqual(self.again('15000', H, '--record').returncode, 0)
+        put('')                                                                  # no signer named: nothing to compare, accepted
+        self.assertEqual(self.again('15000', H, '--record').returncode, 0)
 
     def test_the_early_answer_comes_from_the_lists_early_table_when_it_has_one(self):
         d = self.with_list(view(), {}, early={'15000 ' + H: 'aaaaaaaa:main:d0a22d5b'})
