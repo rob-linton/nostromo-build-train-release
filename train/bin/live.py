@@ -240,6 +240,9 @@ def enrich(d, now):
     recent['reds'].sort(key=lambda r: r['mins_ago'])
     d['recent'] = recent
     d['started_1h'] = c.execute("select count(*) from rows where started_at is not null and cast(started_at as integer) > ?", (int(now) - 3600,)).fetchone()[0]
+    cpu = collections.defaultdict(list)
+    for tag, t, cs, procs in c.execute('select tag, t, cpu_s, procs from row_cpu order by tag, t'):
+        cpu[tag].append((int(t), float(cs or 0), int(procs or 0)))
     stems = dict(c.execute("select tag, stem from rows where state='running'").fetchall())
     steps = dict(c.execute("select tag, steps from rows where state='running'").fetchall())
     c.close()
@@ -259,6 +262,7 @@ def enrich(d, now):
                 m = re.search(r'(\d{5})$', stem)
                 r['pr'] = m.group(1) if m else None
             r['title'] = tt.get(str(r['pr']), '')
+            r['cores'], r['procs'], r['cpu_age'] = cores_of(cpu.get(r['tag']), now)
             r['lane'] = lane_of(r['tag'])
             t = typical.get(type_key(stems.get(r['tag']) or ''))
             r['typ'], r['p90'] = (t[0] / 60.0, t[1] / 60.0) if t else (None, None)
@@ -302,6 +306,28 @@ def enrich(d, now):
         dur(max((x['wait'] for x in d['queue']), default=0)), recent['green'] + recent['red'], recent['red'], (' %d run(s) are taking much longer than usual.' % longs) if longs else '')
 
 
+def cores_of(samples, now):
+    """Pure. samples: [(t, cumulative CPU seconds, processes)] oldest first -> (cores in use between the last two samples,
+    processes, age of the newest sample in s); (None, None, None) with under two samples."""
+    if not samples or len(samples) < 2:
+        return None, (samples[-1][2] if samples else None), ((now - samples[-1][0]) if samples else None)
+    (t0, c0, _), (t1, c1, p1) = samples[-2], samples[-1]
+    return max(0.0, (c1 - c0) / max(1, t1 - t0)), p1, now - t1
+
+
+def heat(cores):
+    """Pure. The colour step for a slot: 0 free, 1 under one core, 2 one to four, 3 four to eight, 4 eight to sixteen, 5 more."""
+    if cores is None:
+        return 1
+    return 1 if cores < 1 else 2 if cores < 4 else 3 if cores < 8 else 4 if cores < 16 else 5
+
+
+def heat_host(load1):
+    """Pure. The colour step for a server by its load as a share of its cores: under 25%, 50%, 75%, 100%, over."""
+    x = 100.0 * load1 / CORES
+    return 1 if x < 25 else 2 if x < 50 else 3 if x < 75 else 4 if x <= 100 else 5
+
+
 def dur(m):
     """Pure. Minutes as words."""
     return ('%d h %02d min' % (m // 60, m % 60)) if m >= 60 else ('%.0f min' % m)
@@ -340,7 +366,7 @@ def text(d):
         out.append('%s: %s. Load %.0f of %d cores now (%d%%), %.0f over 5 min (starts pause at %.0f). CPU pressure %s%%, I/O %s%%. %d of %d slots busy. Figures %.0f s old%s' % (
             h.upper(), word, v['load1'], CORES, round(100 * v['load1'] / CORES), v['load5'], d['hold'], f(v['cpu60']), f(v['io10']), len(v['slots']), len(SLOTS.get(h, [])), v['age'], ' (STALE)' if v['age'] > 60 else ''))
         for s, r in sorted(v['slots'].items(), key=lambda kv: -(kv[1]['mins'] or 0)):
-            out.append('  %-3s #%-6s %-34s %-10s %4s min%s%s%s  %s' % (s, r['pr'] or '-', r['what'][:34], r['lane'], f(r['mins'], '%.0f'), (' of ~%.0f' % r['typ']) if r['typ'] else '',
+            out.append('  %-3s #%-6s %-34s %-10s %5s cores %4s min%s%s%s  %s' % (s, r['pr'] or '-', r['what'][:34], r['lane'], f(r.get('cores')), f(r['mins'], '%.0f'), (' of ~%.0f' % r['typ']) if r['typ'] else '',
                        '  LONG' if r['long'] else '', '  RELEASE' if r['release'] else '', (r['title'] or '')[:60]))
         idle = [s for s in SLOTS.get(h, []) if s not in v['slots']]
         out.append('  idle slots (%d): %s' % (len(idle), ' '.join(idle) or 'none'))
@@ -358,25 +384,33 @@ def text(d):
 
 
 CSS = """
-:root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--ink:#84171a;--mute:#5a636e;--line:#d8dce1;--track:#e4e7eb;--fill:#3b6ea5;--ok:#1f7a4a;--warn:#946200;--crit:#b3261e;--busy:#f1f5fa;--rel:#fff7e0}
-@media (prefers-color-scheme:dark){:root{--bg:#101316;--card:#191d22;--ink:#e9ecef;--mute:#9aa4af;--line:#2b3239;--track:#262c33;--fill:#7aa7d9;--ok:#5fc28b;--warn:#e0b252;--crit:#f28b82;--busy:#1e2731;--rel:#2c2716}}
-*{box-sizing:border-box}body{margin:0;padding:22px 26px;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
-h1{font-size:22px;margin:0}.when{color:var(--mute);margin:2px 0 10px}.head{font-size:17px;margin:0 0 18px;max-width:1100px}
-.wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(620px,1fr));gap:18px;align-items:start}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
-.card h2{font-size:19px;margin:0 0 12px;display:flex;justify-content:space-between;align-items:center}
+:root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--ink:#84171a;--mute:#5a636e;--line:#d0d5db;--track:#e4e7eb;--fill:#3b6ea5;--ok:#1f7a4a;--warn:#946200;--crit:#b3261e;
+ --h1:#eef3f9;--h2:#cfe0f3;--h3:#a3c3e8;--h4:#6b9bd3;--h5:#2c5a93;--h5ink:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#101316;--card:#191d22;--ink:#e9ecef;--mute:#9aa4af;--line:#333b44;--track:#262c33;--fill:#7aa7d9;--ok:#5fc28b;--warn:#e0b252;--crit:#f28b82;
+ --h1:#1d242c;--h2:#92364b;--h3:#2a4a6e;--h4:#35639a;--h5:#8ab6ea;--h5ink:#0e1114}}
+*{box-sizing:border-box}body{margin:0;padding:20px 24px;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+h1{font-size:22px;margin:0}.when{color:var(--mute);margin:2px 0 8px}.head{font-size:17px;margin:0 0 14px;max-width:1200px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start;margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;min-width:0}
+.card h2{font-size:20px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:center}
 .badge{font-size:13px;font-weight:600;padding:3px 10px;border-radius:999px;border:1.5px solid currentColor;white-space:nowrap}.ok{color:var(--ok)}.warn{color:var(--warn)}.crit{color:var(--crit)}
-.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:6px}.tile .k{color:var(--mute);font-size:13px}.tile .v{font-size:30px;font-weight:650;line-height:1.15;font-variant-numeric:tabular-nums}.tile .u{color:var(--mute);font-size:13px}
-.meter{position:relative;height:12px;background:var(--track);border-radius:6px;margin:10px 0 30px}.meter i{position:absolute;left:0;top:0;bottom:0;background:var(--fill);border-radius:6px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:6px}.tile{border-radius:8px;padding:6px 10px}.tile .k{font-size:13px;opacity:.8}.tile .v{font-size:30px;font-weight:650;line-height:1.15;font-variant-numeric:tabular-nums}.tile .u{font-size:12.5px;opacity:.8}
+.hh1{background:var(--h1)}.hh2{background:var(--h2)}.hh3{background:var(--h3)}.hh4{background:var(--h4)}.hh5{background:var(--h5);color:var(--h5ink)}
+.meter{position:relative;height:12px;background:var(--track);border-radius:6px;margin:10px 0 28px}.meter i{position:absolute;left:0;top:0;bottom:0;background:var(--fill);border-radius:6px}
 .meter b{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}.meter span{position:absolute;top:17px;font-size:12px;color:var(--mute);white-space:nowrap}
-h3{font-size:14px;color:var(--mute);font-weight:600;margin:14px 0 8px;text-transform:none}
-.rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(285px,1fr));gap:8px}
-.row{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--busy);min-width:0}.row.rel{background:var(--rel)}
-.row .top{display:flex;justify-content:space-between;gap:8px;font-weight:650}.row .top span:last-child{font-weight:500;color:var(--mute);white-space:nowrap}
-.row .ttl{font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:1px 0 3px}.row .meta{font-size:12.5px;color:var(--mute);display:flex;justify-content:space-between;gap:8px}
-.bar{height:4px;background:var(--track);border-radius:2px;margin-top:5px;overflow:hidden}.bar i{display:block;height:100%;background:var(--fill)}.bar.over i{background:var(--warn)}
-.tag{font-size:11.5px;font-weight:650;border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-left:6px}
-.idle{color:var(--mute);font-size:13.5px;margin:10px 0 0}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;font-size:12.5px;color:var(--mute);margin:0 0 10px}.legend i{display:inline-block;width:16px;height:12px;border-radius:3px;border:1px solid var(--line);vertical-align:-1px;margin-right:5px}
+.legend i.free{background:transparent;border-style:dashed}
+h3{font-size:14px;color:var(--mute);font-weight:600;margin:12px 0 8px}
+.slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:7px}
+.slot{border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-width:0;min-height:86px}
+.slot.free{border-style:dashed;color:var(--mute);background:transparent;display:flex;align-items:center;gap:8px;min-height:86px}
+.slot.rel{border-left:5px solid var(--ink)}
+.slot .top{display:flex;justify-content:space-between;gap:6px;align-items:baseline}.slot .sl{font-size:12px;font-weight:650;border:1px solid currentColor;border-radius:4px;padding:0 5px;opacity:.75;margin-right:6px}
+.slot .pr{font-weight:700;font-size:15.5px}.slot .cores{font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums}
+.slot .what{font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.slot .ttl{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.85}
+.slot .meta{font-size:12px;opacity:.85;display:flex;justify-content:space-between;gap:6px;white-space:nowrap}.slot .meta span:first-child{overflow:hidden;text-overflow:ellipsis}
+.bar{height:4px;background:rgba(127,127,127,.3);border-radius:2px;margin-top:4px;overflow:hidden}.bar i{display:block;height:100%;background:currentColor;opacity:.75}
+.tag{font-size:11px;font-weight:700;border:1px solid currentColor;border-radius:4px;padding:0 4px;margin-left:5px;white-space:nowrap}
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 12px 6px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;vertical-align:top}th{color:var(--mute);font-weight:500;font-size:13px}
 td.t{max-width:0;width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.num{white-space:nowrap}
 .foot{color:var(--mute);font-size:13px;margin:10px 0 0}.stale{color:var(--crit);font-weight:600}
@@ -391,36 +425,41 @@ def page(d, every):
     out = ['<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="%d"><title>Build servers, live</title><style>%s</style></head><body>' % (every, CSS)]
     out.append('<h1>Build servers, live</h1><p class="when">%s (%s UTC) &middot; refreshes every %d s &middot; scheduler: %s</p><p class="head">%s</p>' % (
         e(local(d['now'])), time.strftime('%H:%M:%S', time.gmtime(d['now'])), every, ('new v3 engine' if d['engine'] else 'old picker (engine off)'), e(d['headline'])))
-    out.append('<div class="wrap">')
+    out.append('<div class="two">')
     for h in sorted(d['hosts']):
         v = d['hosts'][h]
         word, cls = state_of(v['load1'], v['load5'], d['hold'])
         mark = {'ok': '&#80003; ', 'warn': '&#9650; ', 'crit': '&#9632; '}[cls]
-        nslots = len(SLOTS.get(h, []))
+        order = SLOTS.get(h, []) + sorted(set(v['slots']) - set(SLOTS.get(h, [])))
+        used = sum((r.get('cores') or 0.0) for r in v['slots'].values())
         out.append('<div class="card"><h2><span>%s</span><span class="badge %s">%s%s</span></h2>' % (e(h), cls, mark, e(word)))
-        out.append('<div class="tiles">' + ''.join('<div class="tile"><div class="k">%s</div><div class="v">%s</div><div class="u">%s</div></div>' % t for t in (
-            ('Load right now', '%.0f' % v['load1'], '%d%% of its %d cores' % (round(100 * v['load1'] / CORES), CORES)),
-            ('Load, last 5 minutes', '%.0f' % v['load5'], 'new starts pause at %.0f' % d['hold']),
-            ('Tests waiting for a CPU', f(v['cpu60']) + '%', 'of the last minute (CPU pressure)'),
-            ('Slots in use', '%d of %d' % (len(v['slots']), nslots), '%d free' % (nslots - len(v['slots']))))) + '</div>')
+        out.append('<div class="tiles">' + ''.join('<div class="tile %s"><div class="k">%s</div><div class="v">%s</div><div class="u">%s</div></div>' % t for t in (
+            ('hh%d' % heat_host(v['load1']), 'Load right now', '%.0f' % v['load1'], '%d%% of its %d cores' % (round(100 * v['load1'] / CORES), CORES)),
+            ('hh%d' % heat_host(v['load5']), 'Load, last 5 minutes', '%.0f' % v['load5'], 'new starts pause at %.0f' % d['hold']),
+            ('', 'Cores used by test runs', '%.0f' % used, 'of %d, over the last minute' % CORES),
+            ('', 'Slots in use', '%d of %d' % (len(v['slots']), len(order)), 'tests waiting for a CPU: %s%%' % f(v['cpu60'])))) + '</div>')
         out.append('<div class="meter" title="load right now, on a scale of 0 to %d"><i style="width:%.1f%%"></i><b style="left:%.1f%%"></b><span style="left:%.1f%%;transform:translateX(-100%%)">starts pause (%.0f)&nbsp;</span><b style="left:%.1f%%"></b><span style="left:%.1f%%">&nbsp;all %d cores busy</span></div>' % (
             scale, pct(v['load1']), pct(d['hold']), pct(d['hold']), d['hold'], pct(CORES), pct(CORES), CORES))
-        out.append('<h3>Running now, longest first</h3><div class="rows">')
-        for s, r in sorted(v['slots'].items(), key=lambda kv: -(kv[1]['mins'] or 0)):
+        out.append('<div class="legend"><span>Slot colour = cores that run used over the last minute:</span><span><i class="free"></i>free</span>' + ''.join(
+            '<span><i class="hh%d"></i>%s</span>' % t for t in ((1, 'under 1'), (2, '1 to 4'), (3, '4 to 8'), (4, '8 to 16'), (5, '16 or more'))) + '</div><div class="slots">')
+        for s in order:
+            r = v['slots'].get(s)
+            if not r:
+                out.append('<div class="slot free"><span class="sl">%s</span><span>free</span></div>' % e(s))
+                continue
             mins = r['mins'] or 0
             base = r['p90'] or 0
             w = min(100.0, 100.0 * mins / base) if base else 0
-            steps = (' &middot; %d of %d checks done' % (r['done'], r['given'])) if r['given'] and r['given'] > 1 else ''
-            out.append('<div class="row%s" title="%s (slot %s)"><div class="top"><span>#%s &nbsp;%s%s%s</span><span>%s</span></div><div class="ttl">%s</div><div class="meta"><span>%s &middot; slot %s%s</span><span>%s</span></div>%s</div>' % (
-                ' rel' if r['release'] else '', e(r['tag']), e(s), e(str(r['pr'] or '-')), e(r['what']),
-                '<span class="tag warn">&#9650; long</span>' if r['long'] else '', '<span class="tag">release</span>' if r['release'] else '', dur(mins),
-                e(r['title'] or '(no title on record)'), e(r['lane'] or r['kind']), e(s), steps,
-                ('usually %s' % dur(r['typ'])) if r['typ'] else 'no usual time yet',
-                ('<div class="bar%s"><i style="width:%.0f%%"></i></div>' % (' over' if r['long'] else '', w)) if base else ''))
-        idle = [s for s in SLOTS.get(h, []) if s not in v['slots']]
-        out.append('</div><p class="idle">%d free slots: %s</p>' % (len(idle), e(' '.join(idle)) or 'none'))
-        out.append('<p class="foot">I/O pressure %s%% &middot; 15-minute load %.0f &middot; disk free %.0f GB &middot; placed on this server and waiting: %d &middot; figures read <span class="%s">%.0f s ago%s</span></p></div>' % (
+            cores = ('%.1f cores' % r['cores']) if r.get('cores') is not None else 'just started'
+            steps = (' &middot; %d/%d checks' % (r['done'], r['given'])) if r['given'] and r['given'] > 1 else ''
+            out.append('<div class="slot hh%d%s" title="%s &#10;%s&#10;%s processes; CPU figure %s s old"><div class="top"><span><span class="sl">%s</span><span class="pr">#%s</span>%s%s</span><span class="cores">%s</span></div><div class="what">%s</div><div class="ttl">%s</div><div class="meta"><span>%s%s</span><span>%s%s</span></div>%s</div>' % (
+                heat(r.get('cores')), ' rel' if r['release'] else '', e(r['tag']), e(r['title'] or ''), r.get('procs') if r.get('procs') is not None else '-', ('%.0f' % r['cpu_age']) if r.get('cpu_age') is not None else '-',
+                e(s), e(str(r['pr'] or '-')), '<span class="tag">release</span>' if r['release'] else '', '<span class="tag">&#9650; long</span>' if r['long'] else '', cores,
+                e(r['what']), e(r['title'] or '(no title on record)'), e(r['lane'] or r['kind']), steps, dur(mins), (' of ~%s' % dur(r['typ'])) if r['typ'] else '',
+                ('<div class="bar"><i style="width:%.0f%%"></i></div>' % w) if base else ''))
+        out.append('</div><p class="foot">I/O pressure %s%% &middot; 15-minute load %.0f &middot; disk free %.0f GB &middot; placed on this server and waiting: %d &middot; server figures read <span class="%s">%.0f s ago%s</span>; each run\'s cores are measured once a minute</p></div>' % (
             f(v['io10']), v['load15'], v['disk_free_gb'], v['placed_waiting'], 'stale' if v['age'] > 60 else '', v['age'], ' (STALE)' if v['age'] > 60 else ''))
+    out.append('</div><div class="two">')
     nq = sum(x['n'] for x in d['queue'])
     out.append('<div class="card"><h2><span>Waiting for a slot</span><span class="badge" style="color:var(--mute)">%d launches, %d changes</span></h2>' % (nq, len(d['queue'])))
     out.append('<table><tr><th>Priority</th><th>Change</th><th>What is waiting</th><th>Waited</th></tr>')
