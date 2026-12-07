@@ -613,7 +613,7 @@ step; the sixteen have not yet been read for timing. In the burst on worker_a (t
 ended red, change-revision-b74c63466 and change-revision-9d17a4518: each one test program failing in about 3 s with no timeout text, and change-revision-9d17a4518's program
 was already red on another change before the burst.
 
-### The reds since the rule went into observe, read for timing (09:31Z to 14:19Z on 7 Dec; written 14:21Z)
+### The reds since the rule went into observe, read for timing (09:31Z to 14:19Z on 7 Dec; written 14:20Z)
 
 For the band table the observer asked that reds be read for timing, not just counted. Every row started since
 09:31:00Z that had ended red by 14:19Z (31 of 364, by step result) was read on its host for any timeout, deadline or
