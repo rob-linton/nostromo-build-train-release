@@ -63,14 +63,33 @@ def classify(pr_state, pr_head, want, ran_at_want, ran_any):
     return 'open; wanted head not readable from the script' + ('; a row of this tag ran at some head' if ran_any else '')
 
 
-def main():
-    since = calendar.timegm(time.strptime(sys.argv[1] if len(sys.argv) > 1 else '2026-12-06', '%Y-%m-%d'))
-    c = sqlite3.connect('file:%s?mode=ro' % os.path.join(STATE, 'state.db'), uri=True)
-    ch = {str(pr): (state, head) for pr, state, head in c.execute('select pr, state, head from changes')}
-    ran = collections.defaultdict(set)
-    for stem, sha, s in c.execute('select stem, sha, started_at from rows where started_at is not null'):
+def collect(since, now=None, lane_six=None, state=None, waiters_path=None):
+    """Every "no pick" line in launchers whose script was written since `since` (epoch), one dict a line, each with what
+    it means now. Read-only. -> (rows, number of correct moved-head skips in the same files)"""
+    now = now or time.time()
+    lane_six = lane_six or LANE_SIX
+    state = state or STATE
+    c = sqlite3.connect('file:%s?mode=ro' % os.path.join(state, 'state.db'), uri=True, timeout=5)
+    ch = {str(pr): (st, head, draft, base) for pr, st, head, draft, base in c.execute('select pr, state, head, draft, base from changes')}
+    busy = {str(r[0]) for r in c.execute("select pr from rows where state in ('running', 'queued') and pr is not null")}   # changes with a row in flight
+    ran = collections.defaultdict(set)          # row name -> heads (8) it ran at
+    fam = collections.defaultdict(set)          # (change, head8) -> row names that ran there
+    for stem, sha, pr in c.execute('select stem, sha, pr from rows where started_at is not null'):
         ran[stem].add((sha or '')[:8])
-    out, launchers, moved = [], 0, 0
+        fam[(str(pr), (sha or '')[:8])].add(stem)
+    c.close()
+    waiting = set()
+    try:
+        for ln in open(waiters_path or '/var/tmp/example-lane/rr/slotpick-waiters.tsv', errors='replace'):
+            hint, rest = ln.split('|', 1)
+            f = rest.split('\t')
+            if now - int(f[3]) <= 180 and hint.split():
+                waiting.add(hint.split()[0])
+                m = re.search(r'#(\d+)', hint) or re.search(r'cover(\d{4,6})', hint)
+                if m:
+                    busy.add(m.group(1))                     # ... or a launch waiting for a slot
+    except (OSError, ValueError, IndexError):
+        pass
     alive = set()
     for d in os.listdir('/proc'):
         if d.isdigit():
@@ -78,20 +97,22 @@ def main():
                 cl = open('/proc/%s/cmdline' % d, 'rb').read().replace(b'\0', b' ').decode('utf-8', 'replace')
             except OSError:
                 continue
-            m = re.search(r'(%s/\S+\.sh)' % re.escape(LANE_SIX), cl)
+            m = re.search(r'(%s/\S+\.sh)' % re.escape(lane_six), cl)
             if m:
                 alive.add(m.group(1))
-    for outp in sorted(glob.glob(os.path.join(LANE_SIX, '*.out'))):
+    out, moved = [], 0
+    for outp in sorted(glob.glob(os.path.join(lane_six, '*.out'))):
         sh = outp[:-4] + '.sh'
         try:
             st = os.stat(sh).st_mtime
+            if st < since:
+                continue
             txt = open(outp, errors='replace').read()
         except OSError:
             continue
-        if st < since or 'SKIP' not in txt:
+        if 'SKIP' not in txt:
             continue
         script = open(sh, errors='replace').read()
-        launchers += 1
         for ln in txt.split('\n'):
             if MOVED.match(ln):
                 moved += 1
@@ -101,27 +122,68 @@ def main():
                 continue
             pr, tag = m.group(1), m.group(2)
             want = wanted(script, pr, tag)
-            state, head = ch.get(pr, ('?', ''))
+            state_, head, draft, base = ch.get(pr, ('?', '', None, None))
             heads = ran.get(tag, set())
+            what = classify(state_, head, want, bool(want and want[:8] in heads), bool(heads))
+            if what.startswith('STILL OWED'):
+                what = refine(tag, fam.get((pr, (head or '')[:8]), ()), waiting)
             out.append({'launcher': os.path.basename(sh), 'script_t': int(st), 'out_t': int(os.stat(outp).st_mtime), 'alive': sh in alive, 'pr': pr, 'tag': tag,
-                        'want': want, 'state': state, 'head': head,
-                        'what': classify(state, head, want, bool(want and want[:8] in heads), bool(heads))})
-    f = lambda t: time.strftime('%d %b %H:%MZ', time.gmtime(t))
-    cat = collections.Counter(r['what'] for r in out)
-    print('rows a launcher gave up on ("no pick" after four hours), launchers written since %s: %d rows in %d launchers (%d still alive); correct skips for a moved head in the same files: %d' % (
-        f(since), len(out), len({r['launcher'] for r in out}), len({r['launcher'] for r in out if r['alive']}), moved))
-    for k, n in cat.most_common():
-        print('  %4d  %s' % (n, k))
-    owed = [r for r in out if r['what'].startswith('STILL OWED')]
+                        'want': want, 'state': state_, 'head': head, 'draft': str(draft) == '1', 'base': base, 'in_flight': pr in busy, 'what': what})
+    return out, moved
+
+
+def refine(tag, ran_here, waiting):
+    """Pure. A row that looks owed is not when it is waiting for a slot again, or ran under a suffixed name at that head."""
+    if tag in waiting or any(w.startswith(tag) for w in waiting):
+        return 'owed, and waiting in the queue again now'
+    base = re.sub(r'[a-z]$', '', tag)
+    sib = sorted(s for s in ran_here if s != tag and (s.startswith(tag) or s.startswith(base)))
+    if sib:
+        return 'a re-placed row of the same name ran at that head'
+    return 'STILL OWED: the change is open at the same head and the row never ran'
+
+
+def summary(rows):
+    """Pure. Rows counted once per (change, row name), the newest launcher's verdict kept.
+    -> {'distinct', 'changes', 'by_what': {...}, 'owed': [{'pr', 'head', 'draft', 'tags': [...], 'first_t'}], 'owed_rows', 'alive'}"""
+    uniq = {}
+    for r in rows:
+        k = (r['pr'], r['tag'])
+        if k not in uniq or r['script_t'] > uniq[k]['script_t']:
+            uniq[k] = r
+    first = collections.defaultdict(lambda: None)
+    for r in rows:
+        k = (r['pr'], r['tag'])
+        first[k] = r['script_t'] if first[k] is None else min(first[k], r['script_t'])
     by = collections.defaultdict(list)
-    for r in owed:
-        by[r['pr']].append(r)
-    print('changes with work still owed: %d' % len(by))
-    for pr, v in sorted(by.items(), key=lambda kv: -len(kv[1])):
-        print('  #%s head %s: %d rows never ran: %s  (launchers %s, written %s)' % (pr, (v[0]['head'] or '')[:8], len(v), ' '.join(sorted({x['tag'] for x in v}))[:110], ', '.join(sorted({x['launcher'] for x in v}))[:60], f(min(x['script_t'] for x in v))))
-    days = collections.Counter(time.strftime('%d %b', time.gmtime(r['script_t'])) for r in out)
-    print('by the day the launcher was written: %s; wanted head readable for %d of %d' % (dict(days), sum(1 for r in out if r['want']), len(out)))
-    json.dump(out, open(os.path.join(STATE, 'skip-census.json'), 'w'), indent=1)
+    for (pr, tag), r in uniq.items():
+        if r['what'].startswith('STILL OWED'):
+            by[pr].append((tag, first[(pr, tag)], r))
+    owed = [{'pr': pr, 'head': (v[0][2]['head'] or '')[:8], 'draft': v[0][2]['draft'], 'base': v[0][2].get('base'), 'in_flight': bool(v[0][2].get('in_flight')),
+             'tags': sorted(t for t, _, _ in v), 'first_t': min(f for _, f, _ in v)}
+            for pr, v in by.items()]
+    owed.sort(key=lambda o: (-len(o['tags']), o['first_t']))
+    return {'distinct': len(uniq), 'changes': len({k[0] for k in uniq}), 'by_what': dict(collections.Counter(r['what'] for r in uniq.values())),
+            'owed': owed, 'owed_rows': sum(len(o['tags']) for o in owed), 'alive': len({r['launcher'] for r in rows if r['alive']}),
+            'launchers': len({r['launcher'] for r in rows})}
+
+
+def main():
+    since = calendar.timegm(time.strptime(sys.argv[1] if len(sys.argv) > 1 else '2026-12-06', '%Y-%m-%d'))
+    rows, moved = collect(since)
+    s = summary(rows)
+    f = lambda t: time.strftime('%d %b %H:%MZ', time.gmtime(t))
+    print('rows a launcher gave up on ("no pick" after four hours), launchers written since %s: %d distinct rows on %d changes, in %d launchers (%d still alive); correct skips for a moved head in the same files: %d' % (
+        f(since), s['distinct'], s['changes'], s['launchers'], s['alive'], moved))
+    for k, n in sorted(s['by_what'].items(), key=lambda kv: -kv[1]):
+        print('  %4d  %s' % (n, k))
+    now = time.time()
+    ages = sorted((now - o['first_t']) / 3600.0 for o in s['owed'])
+    print('STILL OWED: %d rows on %d changes; hours since the first launcher that dropped them was written: median %.0f, longest %.0f' % (
+        s['owed_rows'], len(s['owed']), ages[len(ages) // 2] if ages else 0, ages[-1] if ages else 0))
+    for o in s['owed']:
+        print('  #%s head %s%s: %d row(s) never ran: %s  (first dropped by a launcher written %s)' % (o['pr'], o['head'], ' (draft)' if o['draft'] else '', len(o['tags']), ' '.join(o['tags'])[:110], f(o['first_t'])))
+    json.dump({'rows': rows, 'summary': s}, open(os.path.join(STATE, 'skip-census.json'), 'w'), indent=1)
     return 0
 
 

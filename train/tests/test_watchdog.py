@@ -330,6 +330,45 @@ def an_arm_unit_that_has_exited_is_not_waiting_at_the_lock():
 
 
 @case
+def rows_a_launcher_dropped_and_nobody_put_back_warn_after_six_hours():
+    # 8 Dec (the observer): about 105 "SKIP ... no pick" lines sat in live launchers and nothing read them. Its term for the
+    # warning: name only stack bottoms and changes with nothing else in flight; the status line keeps the full count.
+    I = "integration/ExampleOrg-agents"
+    owed = [{"pr": "84954", "head": "651813a5", "draft": False, "base": I, "in_flight": True, "tags": ["l3cl84954", "l3mc84954", "l3tn84954"], "first_t": NOW - 7 * 3600},   # a stack bottom: named though other rows are in flight
+            {"pr": "85553", "head": "a7df0af9", "draft": False, "base": "main", "in_flight": False, "tags": ["l2fe85553"], "first_t": NOW - 9 * 3600},     # idle apart from the dropped row: named
+            {"pr": "85947", "head": "ba38a30b", "draft": False, "base": I, "in_flight": True, "tags": ["l4t85947"], "first_t": NOW - 9 * 3600},         # other rows in flight, no stack: not named
+            {"pr": "85002", "head": "bbbbbbbb", "draft": False, "base": I, "in_flight": False, "tags": ["l4hi85002"], "first_t": NOW - 9 * 3600},       # idle but HELD: not named
+            {"pr": "15400", "head": "cccccccc", "draft": False, "base": "PR/agents-x", "in_flight": False, "tags": ["l3t15400"], "first_t": NOW - 9 * 3600},   # stacked itself, not a bottom: not named
+            {"pr": "85306", "head": "08951188", "draft": False, "base": "main", "in_flight": False, "tags": ["l2c85306"], "first_t": NOW - 5 * 3600},   # under six hours: not yet
+            {"pr": "85462", "head": "aaaaaaaa", "draft": True, "base": "main", "in_flight": False, "tags": ["l2t85462"], "first_t": NOW - 30 * 3600}]   # a draft: no warning
+    d = {"distinct": 533, "changes": 216, "by_what": {}, "owed": owed, "owed_rows": 9, "alive": 17, "launchers": 156, "moved": 399}
+    f = healthy(launcher_drops=d, stacks={84954: 16})
+    f["held_changes"] = [{"pr": 85002, "author": "x", "base": I, "labels": ["train-hold"], "since": NOW - 30000, "exact": True}]
+    a = W.rule_rows_dropped_and_owed(f)
+    eq([(x.id, x.severity) for x in a], [("ROWS-DROPPED-AND-OWED", "warn")])
+    m = a[0].message
+    assert "4 test run(s) on 2 open change(s)" in m and "#84954 at 651813a5 (16 open change(s) sit on it): l3cl84954 l3mc84954 l3tn84954" in m, m
+    assert "#85553 at a7df0af9 (nothing else of it is running or waiting): l2fe85553" in m and "the full count (9 row(s) on 7 change(s))" in m, m
+    assert not any(x in m for x in ("85947", "85002", "15400", "85306", "85462")), m
+    assert m.index("#84954") < m.index("#85553"), "the largest stack first"
+    assert "hold file (rr/hold-int.txt) is not seen here" in m, m      # the observer's term: #85002 was named for that reason on 8 Dec
+    f["stacks"] = None                                           # GitHub not read: the idle one still warns, and the message says so
+    m = W.rule_rows_dropped_and_owed(f)[0].message
+    assert "#85553" in m and "#84954" not in m and "stack bottoms are not marked" in m, m
+    f["stacks"] = {84954: 16}
+    line = W.drops_line(f)
+    assert "533 on 216 change(s)" in line and "9 row(s) STILL OWED on 7 open change(s)" in line and "#84954 (3)" in line, line
+    f["launcher_drops"] = dict(d, owed=[], owed_rows=0)
+    eq(ids(W.rule_rows_dropped_and_owed(f)), [], "nothing owed")
+    assert "none still owed" in W.drops_line(f)
+    f["launcher_drops"] = None                                   # the census could not be made: no alert, and no line on the page
+    eq(ids(W.rule_rows_dropped_and_owed(f)), [])
+    # which changes are stack bottoms, from the open changes' target and source branches
+    prs = [(1, "main", "PR/a"), (2, "PR/a", "PR/b"), (3, "PR/b", "PR/c"), (4, I, "PR/d"), (5, "PR/d", "PR/e"), (6, "main", "PR/f"), (7, "PR/gone", "PR/g")]
+    eq(W.stacks_from(prs), {1: 2, 4: 1})
+
+
+@case
 def f_stale_hold_a_label_still_on_after_the_receipt():
     # 7 Dec (the XO): #85892's train-hold stayed on 4.4 h after its receipt at the same head, first in the chat queue with six
     # signed changes behind it; the alert of the day said "no hold in force" and fired only after the label came off
@@ -340,6 +379,39 @@ def f_stale_hold_a_label_still_on_after_the_receipt():
     a = W.rule_stale_hold(f)
     eq([(x.id, x.severity) for x in a], [("STALE-HOLD #85892", "warn")])
     assert "FIRST in the integration merge queue: 6 signed change(s) wait behind it" in a[0].message and "train-hold" in a[0].message, a[0].message
+    assert "worked head-first" in a[0].message and "NOT blocked" not in a[0].message, a[0].message
+    # 7 Dec, the XO's correction: on MAIN a held head blocks nothing (loop2 skips a labelled line), so the alert is information
+    # and must say so; this session twice relayed "none can merge" for #84357 and #85955 from the old wording
+    qm = [{"pr": 85955, "head": "e" * 40, "target": "main"}] + [{"pr": 15958 + i, "head": "f" * 40, "target": "main"} for i in range(3)]
+    fm = healthy(queues={"main": qm, "integration": []}, held={"queue-head:main": 3400})
+    fm["held_changes"] = [{"pr": 85955, "author": "x", "base": "main", "labels": ["train-hold"], "since": NOW - 30000, "exact": True}]
+    fm["stale_holds"] = [{"pr": 85955, "head": "e" * 40, "base": "main", "labels": ["train-hold"], "receipt_t": NOW - 3400}]
+    fm["stale_holds"][0]["label_t"] = NOW - 2 * 86400            # a young label (GitHub's event): information
+    am = W.rule_stale_hold(fm)
+    eq([(x.id, x.severity) for x in am], [("STALE-HOLD #85955", "info")])
+    assert "Those are NOT blocked" in am[0].message and "none can merge" not in am[0].message and "deliberate" in am[0].message, am[0].message
+    assert "GitHub's record" in am[0].message and "answers once" not in am[0].message, am[0].message
+    # the observer's condition (8 Dec): the same line is a WARNING once the label is over three days old by GitHub's event:
+    # #84357 sat signed on main under a hold of 22 Nov, unread for fifteen days
+    fm["stale_holds"][0]["label_t"] = NOW - 15 * 86400
+    am = W.rule_stale_hold(fm)
+    eq([(x.id, x.severity) for x in am], [("STALE-HOLD #85955", "warn")])
+    assert "answers once in stale-hold-answers.txt" in am[0].message and "NOT blocked" in am[0].message, am[0].message
+    fm["stale_holds"][0]["label_t"] = NOW - 3 * 86400            # exactly at the threshold is not over it
+    eq([x.severity for x in W.rule_stale_hold(fm)], ["info"])
+    fm["stale_holds"][0]["label_t"] = NOW - 15 * 86400
+    fm["hold_answers"] = {85955: "XO, 8 Dec: lifts when the three members have merged"}   # answered once: information, with the answer
+    am = W.rule_stale_hold(fm)
+    eq([x.severity for x in am], ["info"])
+    assert "Its owner has answered: XO, 8 Dec" in am[0].message, am[0].message
+    fm["hold_answers"] = {}
+    fm["stale_holds"][0]["label_t"] = None                         # GitHub not read: never a warning on a guess
+    am = W.rule_stale_hold(fm)
+    eq([x.severity for x in am], ["info"])
+    assert "could not be read" in am[0].message, am[0].message
+    eq(W.parse_label_time('2026-11-22T02:33:30Z\n2026-12-01T10:00:00Z\n'), 1796119200)
+    eq(W.parse_label_time(''), None)
+    eq(W.parse_label_time('not a time'), None)
     eq(ids(W.rule_signed_not_merging(f)), [], "the held head is the stale-hold rule's, not signed-not-merging's")
     f["stale_holds"][0]["receipt_t"] = NOW - 1700
     eq(ids(W.rule_stale_hold(f)), [], "under 30 min since the receipt")
@@ -531,7 +603,7 @@ def g_a_launcher_that_gave_up_keeps_the_picker_warning_until_it_is_put_back_or_r
     f = facts(waiting=False); f["now"] = NOW
     line = W.gaveup_line(f)
     eq("1 gave up (1 in the last hour), 0 put back" in line and "**1 still open**" in line and "#85345 cover85345g0dac" in line, True, line)
-    f["gaveup"] = G(ln(NOW - 200000, "GAVEUP", pr="85001", tag="old1"), ln(NOW - 100000, "GAVEUP", pr="15002", tag="old2"))
+    f["gaveup"] = G(ln(NOW - 200000, "GAVEUP", pr="85001", tag="old1"), ln(NOW - 100000, "GAVEUP", pr="85002", tag="old2"))
     eq("none open" in W.gaveup_line(f) and "**2 OLDER THAN A DAY never put back or ruled**" in W.gaveup_line(f) and "oldest #85001 old1" in W.gaveup_line(f), True, W.gaveup_line(f))
     eq(ids(R(facts(waiting=False, gaveup=f["gaveup"]))), [], "the old ones are on the page, not in the warning")
     f["gaveup"] = G(ln(NOW - 2000, "GAVEUP"), ln(NOW - 60, "REPLACED"), "junk")
@@ -762,8 +834,10 @@ def tick(c, now, without=(), agent=0, dry=False, arm_units=()):
     T.kv_set(c, "drift.last_commit_t", now - 5)
     c.execute("UPDATE hosts SET updated_at=?", (now,))
     c.commit()
+    # full_runs and launcher_drops are injected as "not read": left out, a pass reads GitHub's real full runs and this
+    # box's real launcher files, and eight of these tests failed on 8 Dec for as long as a real full run was red
     inj = {"procs": [dict(p, start=NOW - 7200) for p in procs(without)], "units": {}, "agent": agent,
-           "arm_units": None if arm_units is None else list(arm_units), "full_runs": None,   # not read: a pass must not read GitHub's real full runs (8 Dec: eight tests failed while a real run was red)
+           "arm_units": None if arm_units is None else list(arm_units), "full_runs": None, "launcher_drops": None, "stacks": None,
            "gh": {"t": now, "ok": True, "core": 4000, "core_limit": 5000, "graphql": 4000, "graphql_limit": 5000}}
     return quiet(W.run_pass, c, dry=dry, inject=inj, now=now)
 
@@ -825,7 +899,7 @@ def e2e_files_holds_queues_and_escalation():
     write(os.path.join(RR, "automerge-queue-int.txt"), "\n# nothing\n")
     write(os.path.join(RR, "HOLD-MAIN"), "CODE FREEZE until the claim\nline two " + "x" * 300, age=600)
     write(os.path.join(RR, "HOLD-MAIN.released-claim33"), "old")
-    write(os.path.join(RR, "HOLD-14357.txt"), "held")
+    write(os.path.join(RR, "HOLD-84357.txt"), "held")
     write(os.path.join(RR, "HOLD-14035.txt.released"), "released")
     write(os.path.join(STAGE89, "AMRUN-STOPPED"), "2026-12-06T00:00:00Z loop rc=2: TREE-DIFF " + "y" * 400)
     write(os.path.join(LANE_SIX, "automerge-loop2.out"), "00:00:01Z GUARD OK\nFOREIGN-TIP: exiting 7\nLOOP2-EXIT rc=7 00:00:02Z\n\n")
@@ -833,7 +907,7 @@ def e2e_files_holds_queues_and_escalation():
     f, open_now, raised, _ = tick(c, NOW, without=("merge-int", "merge-main"))
     eq([q["pr"] for q in f["queues"]["main"]], [85689, 85703], "queue lines; blank and # lines ignored")
     eq(f["queues"]["integration"], [])
-    eq((sorted(f["holds"]), f["pr_holds"]), (["HOLD-MAIN"], [14357]), "released hold files are not holds")
+    eq((sorted(f["holds"]), f["pr_holds"]), (["HOLD-MAIN"], [84357]), "released hold files are not holds")
     eq(len(f["holds"]["HOLD-MAIN"]["head"]), 120)
     eq((f["loop2_exit"], len(f["amrun_stopped"]["head"])), (7, 200))
     assert f["merges"] == ["10:52 AEDT (23:52Z) change #85717 (commit 21920d61) merged into main as 81ce8afd"], f["merges"]
@@ -878,7 +952,7 @@ def e2e_dry_writes_nothing():
     c.commit()
     c.close()
     ro = T.db(readonly=True)
-    _, open_now, raised, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "full_runs": None,
+    _, open_now, raised, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "launcher_drops": None, "stacks": None,
                                                                               "gh": {"t": NOW, "ok": False, "err": "not read"}})
     eq([a.id for a, _ in raised], ["DRIFT"], "the dry pass still evaluates")
     assert not os.path.exists(W.STATUS_FILE) and not os.path.exists(W.ALERTS_FILE), "dry wrote a file"
@@ -896,7 +970,7 @@ def e2e_busy_store_defers_and_recovers():
     tick(c, NOW)
     other = sqlite3.connect(os.path.join(STATE, "state.db"), timeout=0.2)
     other.execute("BEGIN IMMEDIATE")   # another writer (evlog mid-round) holds the store
-    inj = {"procs": procs(("signer",)), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "gh": {"t": NOW, "ok": False}}
+    inj = {"procs": procs(("signer",)), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "launcher_drops": None, "stacks": None, "gh": {"t": NOW, "ok": False}}
     quiet(W.run_pass, c, inject=inj, now=NOW + 60)
     quiet(W.run_pass, c, inject=inj, now=NOW + 120)
     assert "state store was busy" in open(W.STATUS_FILE).read(), "the page says the write was deferred"
@@ -918,7 +992,7 @@ def status_renders_plain_and_short_on_a_busy_day():
     f = healthy(without=("merge-int", "signer"), kv={"reaper.heartbeat": NOW - 20},
                 queues={"main": [qline(85689 + i) for i in range(9)], "integration": [qline(15295, "integration/ExampleOrg-agents")]},
                 holds={"HOLD-ALL": {"mtime": NOW - 7000, "head": "freeze"}, "HOLD-MAIN": {"mtime": NOW - 100, "head": "tip"}},
-                pr_holds=[14357, 14892], amrun_stopped={"mtime": NOW - 50, "head": "loop rc=2"}, held_changes=held,
+                pr_holds=[84357, 14892], amrun_stopped={"mtime": NOW - 50, "head": "loop rc=2"}, held_changes=held,
                 rows=[row(f"cover{i}-000000{i:02d}-a", state="running", log_mtime=NOW - 3000) for i in range(12)] + [row("l4t1-00000001-b", age=400)],
                 merges=[f"0{i}:00:00Z change #{i} (commit aaaaaaaa) merged into main as bbbbbbbb" for i in range(5)])
     f["held"] = {"loop-absent:signer": 300, "loop-absent:merge-int": 1000, "queue-head:main": 8000}
@@ -1474,9 +1548,9 @@ def attempt_numbers_and_launch_counts_come_from_the_real_store():
 @case
 def a_per_change_hold_file_that_holds_nothing_is_said_so():
     # the first paper: HOLD-<PR>.txt files look like holds and no merge script reads them (re-checked on the live scripts 6 Dec)
-    f = healthy(pr_holds=[14357, 14893, 85085], open_prs={14357, 85085},
-                held_changes=[{"pr": 14357, "author": "a", "base": "main", "labels": ["train-hold"], "since": NOW - 9000, "exact": False}])
-    eq(W.pr_hold_facts(f), ([14357], [85085], [14893]), "held by its label / open and not held / not open")
+    f = healthy(pr_holds=[84357, 14893, 85085], open_prs={84357, 85085},
+                held_changes=[{"pr": 84357, "author": "a", "base": "main", "labels": ["train-hold"], "since": NOW - 9000, "exact": False}])
+    eq(W.pr_hold_facts(f), ([84357], [85085], [14893]), "held by its label / open and not held / not open")
     al = [a for a in W.evaluate(f)[0] if a.id == "HOLD-FILE-HOLDS-NOTHING"]
     eq([(a.severity, a.evidence) for a in al], [("warn", {"prs": [85085]})], "one warning, naming the open change with no label")
     page = W.render_status(f, {}, [])
