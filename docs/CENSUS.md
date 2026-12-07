@@ -81,3 +81,24 @@ _the 24 largest are 74% of row time; 430 distinct first steps_
 | T:check-share-cap-guard | 6 | 1.3 | 0.1 | 40 | 1.1 | 0.7 | 0.8x |
 
 _a ratio well over 1 means the step does more work for a change that does not target main: check which base it measures against_
+
+## Where a union's seconds go (first cut, 7 Dec 2026 11:24Z; the observer's idea, no change proposed)
+
+`train/bin/measure/union_steps.py` (read-only, idle priority on the hosts). 81 union rows ended in the 24 hours to
+11:24Z on 7 Dec: 26.7 row-hours, 5.4% of the day's 492 row-hours.
+
+| kind of union | rows | row-hours | median run | workspace check | api check | feature and crate checks | fixed steps + set-up (median) | share of the group |
+|---|---|---|---|---|---|---|---|---|
+| Rust union with the workspace check | 32 | 19.6 | 2,151 s | 484 s | 392 s | 277 s | 897 s | 37% |
+| union with the fixed steps, no workspace check | 16 | 6.1 | 1,399 s | none | none | 3 s | 1,398 s | 99% |
+| chat union and others | 33 | 1.0 | 95 s | none | none | none | 95 s | all |
+
+- Limit: a union log carries no seconds per step. The script sums the times cargo prints inside each step; the three
+  fixed steps (integration-targets compile, consumer-workspaces compile and test) print none, so their time is the
+  remainder of the run and includes worktree set-up: an upper bound.
+- Cost: the fixed steps are at most 13.5 of 492 row-hours a day (2.7%). Not a cost item.
+- Merge time: 15 minutes of a 36-minute Rust union, and all 23 minutes of the sixteen unions that run nothing else
+  of size.
+- Reds on the 48 unions carrying the fixed steps that day: 0 (one day; too little to say what they catch).
+- Before any decision: true seconds per fixed step (one printed line a step in the union script, lane 9's file), the
+  reverse-dependency list of what those steps check, and a week of their reds.
