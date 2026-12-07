@@ -368,6 +368,13 @@ reaches the record with `asked_before` false, except the pre-cut run. Tuesday 20
   (`rr/launch/.wholecrate-force-<PR>-<h8>`, read through `rr/tlhold-int.sh`), by change number and head, one CHANGES
   line each (the observer's terms, 7 Dec). The placer does not honour it and need not: an item the XO wants run
   regardless is placed by hand through a launcher.
+- **The guard's ON condition (XO, 7 Dec, replacing "a full day of record"):** at least 30 guard questions through at
+  least 3 launch paths since install; zero whole-crate launches with `asked_before` false other than the counted
+  exemptions (the pre-cut run by tag, the self-test form, a mover's relaunch, a forced row); zero "not yet" for a change
+  the signer had judged ready. No later than Tue 8 Dec 12:00 AEDT, or it goes back to the observer with the figures.
+- **Fallback starts are counted by kind** (`train/bin/measure/wc_fallbacks.py`): "three failed looks in a row" apart
+  from "24 hours after the first not-yet". If the 24-hour kind turns out to be many, that figure goes back to the
+  observer with its count (XO, 7 Dec).
 - **Dates (observer, 7 Dec 18:33 AEDT).** One file with lane 6's staged base-check change, built on the live
   `rr/queue-X-gaterow.sh` revision-6f2a11775; record from install on the observer's clean read; `on` as early as the record
   allows and no later than Tue 8 Dec 12:00 AEDT. Until then lane 6 asks the due question by hand before placing a set
