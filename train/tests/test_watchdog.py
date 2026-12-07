@@ -335,9 +335,32 @@ def f_stale_hold_a_label_still_on_after_the_receipt():
     fm = healthy(queues={"main": qm, "integration": []}, held={"queue-head:main": 3400})
     fm["held_changes"] = [{"pr": 85955, "author": "x", "base": "main", "labels": ["train-hold"], "since": NOW - 30000, "exact": True}]
     fm["stale_holds"] = [{"pr": 85955, "head": "e" * 40, "base": "main", "labels": ["train-hold"], "receipt_t": NOW - 3400}]
+    fm["stale_holds"][0]["label_t"] = NOW - 2 * 86400            # a young label (GitHub's event): information
     am = W.rule_stale_hold(fm)
     eq([(x.id, x.severity) for x in am], [("STALE-HOLD #85955", "info")])
     assert "Those are NOT blocked" in am[0].message and "none can merge" not in am[0].message and "deliberate" in am[0].message, am[0].message
+    assert "GitHub's record" in am[0].message and "answers once" not in am[0].message, am[0].message
+    # the observer's condition (8 Dec): the same line is a WARNING once the label is over three days old by GitHub's event:
+    # #84357 sat signed on main under a hold of 22 Nov, unread for fifteen days
+    fm["stale_holds"][0]["label_t"] = NOW - 15 * 86400
+    am = W.rule_stale_hold(fm)
+    eq([(x.id, x.severity) for x in am], [("STALE-HOLD #85955", "warn")])
+    assert "answers once in stale-hold-answers.txt" in am[0].message and "NOT blocked" in am[0].message, am[0].message
+    fm["stale_holds"][0]["label_t"] = NOW - 3 * 86400            # exactly at the threshold is not over it
+    eq([x.severity for x in W.rule_stale_hold(fm)], ["info"])
+    fm["stale_holds"][0]["label_t"] = NOW - 15 * 86400
+    fm["hold_answers"] = {85955: "XO, 8 Dec: lifts when the three members have merged"}   # answered once: information, with the answer
+    am = W.rule_stale_hold(fm)
+    eq([x.severity for x in am], ["info"])
+    assert "Its owner has answered: XO, 8 Dec" in am[0].message, am[0].message
+    fm["hold_answers"] = {}
+    fm["stale_holds"][0]["label_t"] = None                         # GitHub not read: never a warning on a guess
+    am = W.rule_stale_hold(fm)
+    eq([x.severity for x in am], ["info"])
+    assert "could not be read" in am[0].message, am[0].message
+    eq(W.parse_label_time('2026-11-22T02:33:30Z\n2026-12-01T10:00:00Z\n'), 1796119200)
+    eq(W.parse_label_time(''), None)
+    eq(W.parse_label_time('not a time'), None)
     eq(ids(W.rule_signed_not_merging(f)), [], "the held head is the stale-hold rule's, not signed-not-merging's")
     f["stale_holds"][0]["receipt_t"] = NOW - 1700
     eq(ids(W.rule_stale_hold(f)), [], "under 30 min since the receipt")
