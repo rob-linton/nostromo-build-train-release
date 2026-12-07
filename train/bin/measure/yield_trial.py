@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""yield_trial.py <from> <to> [<from> <to> ...]: the before-and-after table for retiring the launchers' yield
+(docs/HEAD-RULE.md, last section), one column per window. Times are UTC HH:MM[:SS] today, or epochs. Read-only, from the
+engine's decision log (~/train-v3/sched-decisions.jsonl).
+Per window: decisions and starts a minute; starts by kind (cover row, lane or gated row, full-suite row, union);
+starts inside the first 120 s of each 300 s by the clock (the governor's cover window) and outside it; a launcher's
+answers more than 120 s apart (it was pruned from the waiter list and re-entered as new) and how many launchers that
+happened to; the longest and median stretch of WAIT answers before a start (pacing clear, the head not asking); for
+rows that STARTED in the window, the wait from the row's first ask to its start, by kind and class; cover and other
+launchers still asking at the end of the window, with the longest time since first ask."""
+import calendar
+import collections
+import json
+import os
+import re
+import sys
+import time
+
+STATE = os.environ.get('TRAIN_V3_STATE', os.path.expanduser('~/train-v3'))
+
+
+def when(s):
+    if s.isdigit() and len(s) >= 9:
+        return int(s)
+    p = [int(x) for x in s.split(':')]
+    d = time.gmtime()
+    return calendar.timegm((d.tm_year, d.tm_mon, d.tm_mday, p[0], p[1], p[2] if len(p) > 2 else 0))
+
+
+def fam(h):
+    if h.startswith('queue-X-l9union'):
+        return 'union'
+    if re.search(r'check-tests-lane|(^| )l[0-9][a-z]*tl[0-9]', h):
+        return 'full-suite'
+    if h.startswith('queue-X-gaterow'):
+        return 'cover'
+    return 'lane or gated'
+
+
+def kind(r):
+    s = r.get('reason') or ''
+    return 'pick' if r.get('rc') == 0 else 'WAIT' if s.startswith('WAIT') else 'PACE' if s.startswith('HOLD: PACE') else 'TLCAP' if 'TL-CAP' in s else 'other'
+
+
+def med(v):
+    return sorted(v)[len(v) // 2] if v else None
+
+
+def window(rows, first_ask, a, b):
+    """Pure. rows: every decision (time order); first_ask: {hint: time of its first decision in the log}."""
+    w = [r for r in rows if a <= r.get('t', 0) < b]
+    mins = max(1e-9, (b - a) / 60.0)
+    picks = [r for r in w if r.get('rc') == 0]
+    inw = lambda r: (r['t'] % 300) < 120
+    by = collections.Counter(fam(r.get('hint') or '') for r in picks)
+    callers = collections.defaultdict(list)
+    for r in w:
+        callers[r.get('hint') or ''].append(r['t'])
+    gaps = [(h, y - x) for h, ts in callers.items() for x, y in zip(ts, ts[1:]) if y - x > 120]
+    waits = []
+    for p in picks:
+        first = None
+        for r in reversed([x for x in w if x['t'] <= p['t']]):
+            k = kind(r)
+            if k in ('PACE', 'pick') and r is not p:
+                break
+            if k == 'WAIT':
+                first = r['t']
+        if first:
+            waits.append(p['t'] - first)
+    started = collections.defaultdict(list)
+    for p in picks:
+        h = p.get('hint') or ''
+        started[(fam(h), str(p.get('class')))].append(p['t'] - first_ask.get(h, p['t']))
+    still = collections.defaultdict(list)
+    done = {p.get('hint') or '' for p in picks}
+    for h, ts in callers.items():
+        if h not in done and ts[-1] >= b - 180:
+            still[fam(h)].append(b - first_ask.get(h, ts[0]))
+    out = [('minutes', '%.1f' % mins), ('decisions a minute', '%.0f' % (len(w) / mins)),
+           ('starts', '%d (%.2f a minute)' % (len(picks), len(picks) / mins)),
+           ('starts by kind', ', '.join('%s %d' % kv for kv in sorted(by.items())) or '-'),
+           ('starts in the first 120 s of each 300 s', '%d (cover %d)' % (sum(1 for r in picks if inw(r)), sum(1 for r in picks if inw(r) and fam(r.get('hint') or '') == 'cover'))),
+           ('starts in the other 180 s', '%d (cover %d)' % (sum(1 for r in picks if not inw(r)), sum(1 for r in picks if not inw(r) and fam(r.get('hint') or '') == 'cover'))),
+           ('answers over 120 s apart (pruned, re-entered)', '%d, by %d launchers' % (len(gaps), len({g[0] for g in gaps}))),
+           ('WAIT stretch before a start, s: median / longest', '%s / %s (n %d)' % (med(waits), max(waits) if waits else None, len(waits)))]
+    for (f, c), v in sorted(started.items()):
+        out.append(('started: %s class %s, first ask to start, min' % (f, c), 'n %d, median %.0f, longest %.0f' % (len(v), med(v) / 60.0, max(v) / 60.0)))
+    for f in ('cover', 'lane or gated', 'full-suite'):
+        v = still.get(f, [])
+        out.append(('still asking at the end: %s' % f, ('%d, longest %.0f min since first ask' % (len(v), max(v) / 60.0)) if v else '0'))
+    return out
+
+
+def main():
+    a = sys.argv[1:]
+    if len(a) < 2 or len(a) % 2:
+        print(__doc__)
+        return 2
+    wins = [(when(a[i]), when(a[i + 1])) for i in range(0, len(a), 2)]
+    rows, first_ask = [], {}
+    for l in open(os.path.join(STATE, 'sched-decisions.jsonl'), errors='replace'):
+        try:
+            r = json.loads(l)
+        except ValueError:
+            continue
+        if 't' not in r:
+            continue
+        first_ask.setdefault(r.get('hint') or '', r['t'])
+        rows.append(r)
+    f = lambda t: time.strftime('%H:%M:%SZ', time.gmtime(t))
+    cols = [dict(window(rows, first_ask, x, y)) for x, y in wins]
+    labels = []
+    for c in cols:
+        for k in c:
+            if k not in labels:
+                labels.append(k)
+    print('%-58s %s' % ('', '   '.join('%-34s' % ('%s to %s' % (f(x), f(y))) for x, y in wins)))
+    for k in labels:
+        print('%-58s %s' % (k, '   '.join('%-34s' % c.get(k, '-') for c in cols)))
+    print('(a row\'s "first ask" is its first line in the engine\'s decision log, which begins 06:32Z on 7 Dec; a launcher pruned and re-entered keeps the same hint, so its wait here is from its first ask, not from its last re-entry)')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
