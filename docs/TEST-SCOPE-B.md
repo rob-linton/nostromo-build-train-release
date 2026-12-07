@@ -299,25 +299,45 @@ carries the exact token `scripts/check-tests-lane.sh` (with or without `+args`),
 | `record` | asks `rr/wholecrate-due.py <PR> <head40> --record`, drops nothing, and after the launch reports `--launched-today`: the record then sees every path |
 | `on` | asks; DUE: the row launches as written and reports `--launched`; NOT-DUE: that ONE step is dropped and logged (`TL-NOTDUE <sha8> <gate> dropped for <tag>: <the script's reason>`), the row runs its other gates, and a row left with no gate is not launched; a failed look: counted per commit in the same held marker the cover loop uses, and after 3 in a row the row launches as today, logged `WC-FALLBACK` |
 
-- The step dropped from a lane's row is not lost: the cover loop launches the commit's whole-crate cover when the commit
-  is ready (section 4). The lane sees `TL-NOTDUE` in its row's log with the reason.
+- The step dropped from a lane's row is not lost, by this route (read in `rr/autocover.sh` and `rr/armcover-list.py`):
+  the cover loop takes, for a change's CURRENT head with a finished arm, the gates that arm reports as not run;
+  `scripts/check-tests-lane.sh` is one of them until a green row of it exists at that head; the loop's filter asks the
+  due question for it on every pass and launches it when the answer is DUE. A head with no finished arm gets no cover
+  from the loop, and is not DUE either (DUE needs a green arm), so the two agree.
+- What the signer sees for a multi-gate row that ran without the step: a row with its other gates' results and no
+  result for the test-suite step; the arm's not-run line for `check-tests-lane.sh` stays uncovered, which is exactly
+  the reason that makes the commit "waiting only for the whole-crate run" once everything else is clear.
+- The lane sees `TL-NOTDUE` in its row's log with the reason. A lane that wants early crate-wide evidence launches a
+  row naming the test programs it cares about (section on tests in the skill), not the whole-crate gate.
 - The script reaches this point after it has its slot (`slotdefault.sh` is sourced first), so the question is asked at
   the moment of launch; for most rows it is a 1 ms answer from the signer's list.
 - The PR number: from the row's tag or launch hint, as TL-DUP and the placer take it; a row for which no PR can be read
   (a main or integration row) is not asked and launches as today, logged.
-- Exempt: the pre-cut whole-suite run (it does not go through this script; if it ever does, by its `crall-` tag), and a
-  row the XO names, by an override variable in the launch (`L6_TL_NOTDUE_OK=1`, the form TL-NOFIX has), which the launch
-  record keeps.
+- **Exempt, and it has to be WRITTEN: the pre-cut whole-suite run.** It DOES go through this script (the observer's
+  correction, 7 Dec; read in `/tmp/lane_six/crall-when-settled2.sh` line 10 and `/tmp/lane_six/placer-r37-crall.sh` line 41:
+  `bash queue-X-gaterow.sh <main commit> crall scripts/check-tests-lane.sh+--all`). Its first argument is a commit of
+  main, not a change's head, so the question cannot be answered for it; unexempted it would be dropped as not due, or
+  launched only after three failed looks. The guard skips a row whose tag prefix (argument 2) is exactly `crall`, and
+  says so in the row's log (`TL-NOTDUE-EXEMPT crall: the pre-cut whole-suite run`). The first draft of this proposal
+  said the pre-cut run did not pass through this script; that was written without reading the launcher.
+- Also exempt: a row the XO names, by an override variable in the launch (`L6_TL_NOTDUE_OK=1`, the form TL-NOFIX has),
+  which the launch record keeps.
 - The cover loop's filter and the placer's gate stay: they are the early checks; this guard is the one that cannot be
   walked round.
 
 **Tests, both ways (lane 6's fixture, this session's script unchanged):** switch absent: the script's text path is
 unchanged; `record`: asked, nothing dropped, launch reported; `on` and DUE: launched and reported; `on` and NOT-DUE: a
 pure test-suite row is not launched, a multi-gate row launches without that step; `on` and three failed looks: launched
-as today; the override: launched and the launch record shows it; a row with no readable PR: not asked.
+as today; the override: launched and the launch record shows it; a row with no readable PR: not asked;
+**the pre-cut row (tag `crall`, gate `scripts/check-tests-lane.sh+--all`) is never asked and never dropped, under
+`record` and under `on`, while an ordinary row with the same gate token IS asked** (the observer's case, both ways).
+And one thing shown by a fixture or a real case under `record`, not by this text (the observer's point 2): for a commit
+whose only whole-crate request was inside a hand row, the step is dropped there and the cover loop then launches the
+commit's whole-crate cover when it becomes DUE.
 
-**Order.** Lane 6 builds it with its fixture; the observer reads the difference; the XO's minute; it runs under
-`record`; then **`on` needs a third condition** (the XO, 7 Dec): a full day of `record` in which no whole-crate launch
+**Order.** Lane 6 builds it with its fixture (today if it has the hands); the observer reads the difference; **it is not
+installed inside the scheduler's install-to-switch-on window of 7 Dec** (the observer: two train changes in one evening
+make any oddity impossible to place); the XO's minute after the switch-on has settled; it runs under `record`; then **`on` needs a third condition** (the XO, 7 Dec): a full day of `record` in which no whole-crate launch
 reaches the record with `asked_before` false, except the pre-cut run. Tuesday 20:00 AEDT may move to Wednesday.
 
 ## The XO's rulings on phase 1 (7 Dec, received 13:07Z; relayed text, not verified by this session beyond reading it)
