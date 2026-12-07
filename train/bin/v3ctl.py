@@ -304,17 +304,69 @@ def shadow(c, hours):
     for r in diff[-12:]:
         b, v = r.get("bash") or {}, r.get("v3") or {}
         print(f"    {f(r['t'])} {cls(r):6s} hint '{(r.get('hint') or '')[:40]}' bash rc={b.get('rc')} out='{b.get('out')}' {str(b.get('reason') or '')[:70]} | v3 rc={v.get('rc')} out='{v.get('out')}' {str(v.get('reason') or '')[:70]}")
-    need = []
-    if span < 2: need.append(f"2 h of shadow (have {span:.1f})")
-    if len(rows) < 300: need.append(f"300 compared calls (have {len(rows)})")
-    if len(diff) - nt: need.append(f"{len(diff) - nt} RULE difference(s) explained or fixed")
-    if not by.get("pick"): need.append("at least one pick compared")
-    if not unions: need.append("a union call compared")
-    reasons = " ".join(str((r.get("bash") or {}).get("reason") or "") for r in rows)
-    if "TL-CAP" not in reasons: need.append("a refusal at TL-CAP compared")
-    if "LOAD-HOLD" not in reasons: need.append("a hold at the load hold compared")
+    start, pr, need = shadow_condition(rows, pair_installed(), T.now())
+    dp = [r for r in pr if not r.get("same", True)]
+    print(f"  the installed pair (engine and picker as they are now), compared from {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(start))}: "
+          f"{len(pr)} calls over {(T.now() - start) / 3600:.2f} h, {len(dp)} different; "
+          f"differences in this view from BEFORE that second: {len([r for r in diff_all if (r.get('t') or 0) < start])} (another engine or picker file: shown above, not judged)")
     print("SWITCH-ON CONDITION (shadow part): " + ("MET" if not need else "NOT MET: " + "; ".join(need)))
     return 0
+
+
+def pair_installed():
+    """Epoch at which the pair now live was complete: the later of the pinned engine's install time (the PINNED file)
+    and the live picker file's change time (a rename into place sets it). None when either cannot be read."""
+    try:
+        import calendar
+        pin = open(os.environ.get("SCHED_V3_PINNED", os.path.join(T.STATE, "sched", "PINNED"))).read().split()
+        t_engine = calendar.timegm(time.strptime(pin[-1], "%Y-%m-%dT%H:%M:%SZ"))
+        t_picker = os.stat(os.environ.get("SCHED_V3_PICKER", os.path.join(T.RR, "slotpick.sh"))).st_ctime
+        return max(t_engine, int(t_picker))
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def shadow_condition(rows, t_pair, now):
+    """Pure. The shadow part of the switch-on condition, judged ON THE INSTALLED PAIR only (7 Dec 2026).
+    Before, it judged a fixed window (6 h from install-engine.sh) whatever had been installed inside it: differences
+    made by an earlier engine or picker counted against the new pair, the "2 h" test compared a window's own span with
+    its length, and nothing asked for two hours on the files actually installed. Found 36 minutes before the first
+    switch-on it would have judged.
+    The pair's count starts at the first compared call, at or after t_pair, in which the picker handed its waiter list
+    to the engine (a call that began on the previous picker file has none); with no such call, at t_pair.
+    Needed: two hours since that second and a compared call in the last 5 minutes; 300 compared calls; NO difference of
+    any class (the observer's bar, 7 Dec: none is explained away after the fact); a pick, a union call and a refusal at
+    TL-CAP compared; a hold at the load hold compared (the one item the XO's standing ruling lets install-engine.sh
+    waive, and only when it is the single missing item, so it is listed LAST and worded exactly as before).
+    -> (start epoch, the pair's rows, [what is missing])."""
+    if t_pair is None:
+        return now, [], ["the installed pair's install time could not be read (PINNED or the live picker file)"]
+    pr = [r for r in rows if (r.get("t") or 0) >= t_pair]
+    handed = next((r["t"] for r in pr if r.get("enq_handed")), None)
+    start = handed if handed is not None else t_pair
+    pr = [r for r in pr if r["t"] >= start]
+    need = []
+    if now - start < 7200:
+        need.append(f"2 h of shadow on the installed pair (have {(now - start) / 3600:.2f} h, since {time.strftime('%H:%M:%SZ', time.gmtime(start))})")
+    if not pr or now - pr[-1]["t"] > 300:
+        need.append("a compared call in the last 5 minutes (the shadow has stopped comparing)")
+    if len(pr) < 300:
+        need.append(f"300 compared calls on the installed pair (have {len(pr)})")
+    nd = sum(1 for r in pr if not r.get("same", True))
+    if nd:
+        need.append(f"{nd} difference(s) on the installed pair (a difference of any class blocks)")
+    if not any((r.get("bash") or {}).get("rc") == 0 for r in pr):
+        need.append("at least one pick compared")
+    if not any("l9union" in (r.get("hint") or "") for r in pr):
+        need.append("a union call compared")
+    # a hold of one kind counts when BOTH sides name it on one call: the bash reason in a log line is the newest hold
+    # line in the ledger's tail, which can be another call's (hold lines do not name their caller)
+    both = lambda word: any(word in str((r.get("bash") or {}).get("reason") or "") and word in str((r.get("v3") or {}).get("reason") or "") for r in pr)
+    if not both("TL-CAP"):
+        need.append("a refusal at TL-CAP compared")
+    if not both("LOAD-HOLD"):
+        need.append("a hold at the load hold compared")
+    return start, pr, need
 
 
 SLOT_HOSTS = {"worker_a": "h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e".split(),
