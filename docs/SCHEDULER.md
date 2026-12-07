@@ -713,3 +713,51 @@ Order of work after the tag, each as text to the observer first (its ruling; not
 3. Ageing that reaches class 3, and a floor for class 5, each LOGGED without acting for one full day, so the Captain gets
    each class's wait with and without.
 4. The pacer reading a faster load figure beside the 5-minute one.
+
+## Step A: pick charges from measured cores (in at 22:56:00Z on 7 Dec; written 23:27Z)
+
+**State: `rr/PICK-CHARGE-BY-KIND` is IN (sha256 revision-cf35434db, 1,890 bytes; a copy is `train/sched/charges/`), at the
+XO's minute, on the observer's rulings of 09:41 and 10:13 AEDT 8 Dec.** Undo: `rm rr/PICK-CHARGE-BY-KIND`.
+
+Why, measured (`train/bin/measure/charge_whatif.py`, the engine's own refusal lines):
+
+- Refusals by reason before the file: the start gap alone 67% in the last hour, 74% and 68% over six hours, 82% and
+  74% over the day; the flat charge alone 25 to 32% in the last hour, 15 to 23% over the day. The 120 s gap begins
+  at a 5-minute load of 48 (`SLOTPICK_GAP_FLOOR_LOAD`), and the hosts' 24-hour medians were 50.0 and 49.2: the picker
+  holds both hosts at the load where its own gap lengthens.
+- Cores a row uses (event store, 2,469 ended rows, mean over the run): no type's 90th percentile is above 5.7; light
+  gate rows 0.4 to 2.4, test lanes 1.5 to 3.0, unions 4.0, clippy and compile lanes 4.5 to 5.1, whole-crate 4.7.
+  The flat 10 over-charges every type.
+- The placement rule in observe, with the flat charge inside its projection, would have refused 37% of the starts
+  actually made: its projection cannot be judged until the charges are true.
+
+The file: 4 points for the light gate rows, test lanes and seven light covers; 6 for unions; 7 for lane g3x; 10 for
+whole-crate and full-suite rows, for every unlisted kind, and (the observer's amendment) for the kinds that compile in a
+burst: gated rows, the clippy and compile lanes, the integration-targets compile cover. No revert-over line.
+
+The watch that takes it out (`train/sched/charges/charge-tripwire-v3.py`, this session's, running): a 5-minute load
+at or over 80; a 1-minute load over 96 on two samples 30 s apart; any single 1-minute reading at or over 110; CPU
+pressure over 10% for five minutes; a class 1 row ending red (held, for a person to read first, for the tags
+cut38-clippy-prod and n1capstone2). Pre-agreed by the observer short of removal: after two excursions over 96 of 30 s
+or longer inside an hour, the light line goes from 4 to 6.
+
+First half hour (22:56:00Z to 23:26Z; `train/bin/measure/stepa_report.py`):
+
+| five-minute block | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| starts | 12 | 11 | 12 | 6 | 8 | 7 |
+
+- First quarter hour: 139 starts an hour against 96 in the hour before, at 5-minute loads in the 30s. Then the extra
+  work lifted the medians to 43.6 and 51.5, the gap returned (88% of refusals) and the rate fell back near 85 an
+  hour, about the arrival rate. As expected: the charge helps in the dips, the gap at 48 sets the level.
+- Class 2 backlog 11 to 6. Class 5: 28 waiting, none started (and none in the hour before); oldest 258 minutes. The
+  ordered picker serves classes strictly in order and the class 2 stream never pauses.
+- Load: no bar reached. worker_b's 1-minute load read 96.2 to 97.1 on six engine readings at 23:09 to 23:10Z, in two
+  runs of at most 16 and 20 s (first reported, wrongly, as one run of 47 s). No excursion of 30 s.
+- Rows ended 45; red by step 2, neither from load (an Azurite stand-in that refused its own options; one chat test).
+- Once the charge was out of the way a further ceiling showed: only the head of the queue may start, each waiting
+  launcher asks every 34 s, and a host takes one start per 20 s: about 150 starts an hour at most under a load of 48.
+
+What it means: the charge was not what starves the lowest class. The gap's load level and strict class order are.
+Next, through the observer: the placement rule at its built target (step B) with a what-if on these minutes, and
+the ageing of long-waiting class 5 rows.

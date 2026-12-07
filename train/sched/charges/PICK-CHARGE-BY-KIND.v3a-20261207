@@ -1,0 +1,15 @@
+# rr/PICK-CHARGE-BY-KIND: the load points one start reserves on its host for 300 s, by row kind.
+# Lines: "<charge> <extended regex on the launch's tag hint>"; first match wins; no match = the flat charge (10).
+# Absent file = the flat charge for every pick. Undo: rm this file. No revert-over line: an outside watch removes it.
+# Charges of 8 Dec 2026, from measured cores (event store, 2,469 ended rows, 6 Dec 13:44Z to 7 Dec 22:35Z): the 90th
+# percentile of a row type's mean cores over its run, rounded up, plus 1, never under 4. Types not listed keep 10.
+# The observer's amendment (09:41 AEDT 8 Dec): kinds that compile in a burst keep 10 until first-five-minute cores are on
+# file for them: the clippy and compile lanes, the gated rows and the integration-targets compile cover.
+10 check-tests-lane|kind:tests-lane|[[:space:]]l[0-9]tlg?[0-9]   # whole-crate and full-suite rows: unchanged (rr/TL-CAP bounds them)
+6 l9union|union-check|queue-X-l[0-9]*union                      # unions: p90 4.0 cores; lane 6 measured +3.5 load
+10 check-integration-targets-compile                             # cover 8d97: mean p90 4.1, single minutes to 14: kept at the flat charge
+4 check-consumer-workspaces|check-api-only-build|check-bin-target-tests|governance-safety-battery|check-share-cap-guard|check-vector-security-suites|check-retrieval-eval   # covers: p90 0.8 to 2.9
+10 gated                                                         # feature-label rows: mean p90 2.4, lane 6 measured +8.5 load: kept at the flat charge
+10 [[:space:]]l[0-9](cl|k|fc|cf|cr|ck|c|pb|ag|ks)[0-9]           # clippy and compile lanes: mean p90 3.4 to 5.1, lane 6 measured +14.9: kept at the flat charge
+7 [[:space:]]l[0-9]g3x[0-9]                                      # p90 5.7
+4 [[:space:]]l[0-9](g9[0-9]+x|g[1245]x|t|tg|ta|ti|tu|tb|ts|tn|gx|gc|gd|gm|gv|sg|s|st|fe|hc|ch|ci|mt|lib)[0-9]   # p90 0.4 to 3.0
