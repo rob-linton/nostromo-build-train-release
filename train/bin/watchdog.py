@@ -1137,6 +1137,7 @@ def gather(c, now=None, inject=None):
     f["pacing"] = inject["pacing"] if "pacing" in inject else pacing_facts(T.RR, now)
     f["pacing_aside"] = inject["pacing_aside"] if "pacing_aside" in inject else pacing_aside(T.RR, now)
     f["gaveup"] = inject["gaveup"] if "gaveup" in inject else gaveup_facts(T.RR, now)
+    f["head_unsafe"] = inject["head_unsafe"] if "head_unsafe" in inject else head_unsafe_facts(now)
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)
@@ -1292,6 +1293,69 @@ def rule_hold_file(f):
                          f"Hold file {name} has stopped merges into {scope} for {dur(age)}. It says: {s['head']}",
                          {"file": os.path.join(T.RR, name), "head": s["head"], "age_s": age}))
     return out
+
+
+HEAD_SLOW_MS = _env("HEAD_SLOW_MS", 20000)       # a decision slower than this that passes a waiter as "not asking" is unsafe
+HEAD_ALARM_S = _env("HEAD_ALARM_S", 600)         # the alarm stands this long after the last such decision
+DECISIONS = os.path.join(T.STATE, "sched-decisions.jsonl")
+HEAD_SH = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sched", "head.sh"))
+
+
+def head_unsafe(lines, now, slow_ms=None, window=None):
+    """Pure. The observer's condition for the asking-head rule being ON (7 Dec 2026): no waiter is passed as "not asking"
+    while the decision itself was slow. A waiter counts as not asking when the picker has not seen it for `asking`
+    seconds; a slow decision makes every waiter look unseen at once (7 Dec 07:06Z: 48 better-ranked waiters were 112 s
+    unseen while decisions took 22 to 37 s). Same condition as the hand-started tripwire it replaces: mode "on", any
+    waiter in "passed" with a "not asking" reason, the decision over 20 s; the answer given (start or wait) is not read.
+    Observe-mode lines are left out on purpose: nothing starts on them. lines: decision-log lines (text). -> the offending decisions of the last
+    `window` seconds, newest last: [{"t", "ms", "n", "waiter", "unseen", "hint"}]."""
+    slow_ms = HEAD_SLOW_MS if slow_ms is None else slow_ms
+    window = HEAD_ALARM_S if window is None else window
+    out = []
+    for ln in lines:
+        if '"not asking' not in ln:
+            continue
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue
+        h = r.get("head") or {}
+        if h.get("mode") != "on" or (r.get("ms") or 0) <= slow_ms or now - r.get("t", 0) > window:
+            continue
+        na = [(w, m.group(1)) for w, why in (h.get("passed") or []) for m in [re.match(r"not asking: last seen (\d+)s ago", why or "")] if m]
+        if na:
+            out.append({"t": r["t"], "ms": r.get("ms"), "n": len(na), "waiter": na[0][0][:60], "unseen": int(na[0][1]), "hint": (r.get("hint") or "")[:60]})
+    return out
+
+
+def head_unsafe_facts(now, path=None, back=3 << 20):
+    """The tail of the engine's decision log read for head_unsafe (about the last ten minutes at three decisions a second).
+    -> list, or None when the log cannot be read."""
+    try:
+        with open(path or DECISIONS, "rb") as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - back))
+            lines = fh.read().decode("utf-8", "replace").split("\n")[1:]
+    except OSError:
+        return None
+    return head_unsafe(lines, now)
+
+
+def rule_head_rule_slow_decision(f):
+    """STANDING ALARM for the asking-head rule (the observer, 8 Dec: its twelve-hour tripwire becomes this). The watchdog
+    never acts: the page gives the one command that turns the rule off."""
+    bad = f.get("head_unsafe") or []
+    if not bad:
+        return []
+    last = bad[-1]
+    return [Alert("HEAD-RULE-SLOW-DECISION", "page",
+                  f"The asking-head rule passed over {sum(b['n'] for b in bad)} waiter(s) as \"not asking\" in {len(bad)} decision(s) "
+                  f"that each took over {HEAD_SLOW_MS // 1000} s, in the last {dur(HEAD_ALARM_S)}; the newest at {clock(last['t'])} took "
+                  f"{last['ms'] / 1000.0:.0f} s and passed {last['waiter']} (unseen {last['unseen']} s) for {last['hint']}. When "
+                  f"decisions are that slow every waiter looks absent, so rows can start ahead of better-ranked ones. Turn the "
+                  f"rule off until decisions are fast again: bash {HEAD_SH} off "
+                  f"'<who>' (or remove rr/SCHED-V3-HEAD). The watchdog does not do it.",
+                  {"decisions": len(bad), "newest_t": last["t"], "newest_ms": last["ms"]})]
 
 
 def rule_stale_hold(f):
@@ -1778,6 +1842,7 @@ RULES = (
     (rule_hold_file, "HOLD-FILE ", False),
     (rule_signed_not_merging, "SIGNED-NOT-MERGING ", False),
     (rule_stale_hold, "STALE-HOLD ", False),
+    (rule_head_rule_slow_decision, "HEAD-RULE-SLOW-DECISION", False),
     (rule_pacing_aside, "PACING-FILE-SET-ASIDE ", False),
     (rule_wholecrate_list, "WHOLECRATE-LIST-STALE", False),
     (rule_rows_waiting_beside_empty_slots, "ROWS-WAITING-BESIDE-EMPTY-SLOTS", True),

@@ -318,6 +318,70 @@ def f_signed_not_merging():
 
 
 @case
+def the_asking_head_rule_pages_when_a_slow_decision_passes_a_waiter_as_not_asking():
+    # the observer's condition for the rule being on (7 Dec), kept as a standing alarm (8 Dec) instead of a hand-started watch
+    def ln(t, ms, mode="on", why="not asking: last seen 130s ago", hint="l2g91x85306 #85306"):
+        return json.dumps({"t": t, "ms": ms, "rc": 0, "hint": hint, "head": {"mode": mode, "n_passed": 1, "passed": [["l4tl85957 #85957|123", why]]}})
+    lines = [ln(NOW - 30, 25000),                                              # slow and passed as not asking: the case
+             ln(NOW - 40, 4000),                                               # fast: the rule working as designed
+             ln(NOW - 50, 25000, mode="observe"),                              # observe: nothing was started on it
+             ln(NOW - 60, 25000, why="a full test-suite row and every host is at the cap"),   # passed for the cap, not for absence
+             ln(NOW - 4000, 30000),                                            # old: outside the window
+             "not json \"not asking", ""]
+    bad = W.head_unsafe(lines, NOW)
+    eq([(b["t"], b["ms"], b["unseen"]) for b in bad], [(NOW - 30, 25000, 130)])
+    f = healthy(head_unsafe=bad)
+    a = W.rule_head_rule_slow_decision(f)
+    eq([(x.id, x.severity) for x in a], [("HEAD-RULE-SLOW-DECISION", "page")])
+    assert "took 25 s" in a[0].message and "head.sh" in a[0].message and "does not do it" in a[0].message, a[0].message
+    eq(ids(W.rule_head_rule_slow_decision(healthy(head_unsafe=[]))), [])
+    eq(ids(W.rule_head_rule_slow_decision(healthy(head_unsafe=None))), [], "the log could not be read: no alarm on a guess")
+    eq(W.head_unsafe([ln(NOW - 30, 20000)], NOW), [], "exactly at the bar is not over it")
+
+
+# Two lines copied from the live decision log (~/train-v3/sched-decisions.jsonl, 7 Dec 2026), trimmed to the fields read:
+# a 29 s decision in observe mode that passed three waiters as not asking, and a 14 s decision with the rule on.
+REAL_OBSERVE_SLOW = ('{"t": 1796627508, "ms": 29119, "rc": 4, "hint": "queue-X-gaterow.sh 1cae0e746b04dab002629b2df1497ab1baac1913 cover85838gb5f1 '
+                     'scripts/check-vector-security-suites.sh   ", "class": 5, "host": null, "slot": null, "head": {"mode": "observe", "asking": 105, '
+                     '"head": "l4t85982 #85982|3259766", "eff_head": "l1g92x85986 #85986|3435392", "passed": [["l4t85982 #85982|3259766", '
+                     '"not asking: last seen 112s ago"], ["l1g92x85971 #85971|3432904", "not asking: last seen 106s ago"], ["l5ta85874 #85874|2912174", '
+                     '"not asking: last seen 106s ago"]], "n_passed": 3, "cap_full": false, "would_go_on": false, "slots_left": 43}}')
+REAL_ON_FAST = ('{"t": 1796630198, "ms": 14052, "rc": 4, "hint": "l3t85049r #85049", "class": 5, "host": null, "slot": null, "head": {"mode": "on", '
+                '"asking": 119, "head": "gated85984g #85984|1109812", "eff_head": "l3t85923h #85923|1876775", "passed": [["gated85984g #85984|1109812", '
+                '"not asking: last seen 120s ago"]], "n_passed": 1, "cap_full": true, "would_go_on": false, "slots_left": 21}}')
+
+
+@case
+def the_asking_head_alarm_reads_the_engines_real_lines():
+    at = 1796630198 + 60
+    eq(W.head_unsafe([REAL_OBSERVE_SLOW, REAL_ON_FAST], at, window=4000), [], "as they were written: observe mode, and a fast decision with the rule on")
+    on_slow = REAL_OBSERVE_SLOW.replace('"mode": "observe"', '"mode": "on"')
+    assert on_slow != REAL_OBSERVE_SLOW
+    bad = W.head_unsafe([on_slow, REAL_ON_FAST], at, window=4000)
+    eq([(b["t"], b["ms"], b["n"], b["waiter"], b["unseen"]) for b in bad], [(1796627508, 29119, 3, "l4t85982 #85982|3259766", 112)],
+       "the same real slow line, had the rule been on")
+    eq(ids(W.rule_head_rule_slow_decision(healthy(head_unsafe=bad))), ["HEAD-RULE-SLOW-DECISION"])
+    al, blind = W.evaluate(healthy(head_unsafe=bad))
+    assert "HEAD-RULE-SLOW-DECISION" in ids(al), ("a full pass runs the rule (it is in the table)", ids(al))
+    assert "HEAD-RULE-SLOW-DECISION" not in ids(W.evaluate(healthy(head_unsafe=[]))[0])
+    # a line passing one waiter for absence and one for the cap counts the first only
+    mixed = on_slow.replace('["l1g92x85971 #85971|3432904", "not asking: last seen 106s ago"]',
+                            '["l1g92x85971 #85971|3432904", "a full test-suite row and every host is at the cap"]')
+    assert mixed != on_slow
+    eq([(b["n"], b["unseen"]) for b in W.head_unsafe([mixed], at, window=4000)], [(2, 112)])
+    # the reader takes the tail of a real file, and says None (not "nothing") when there is no file
+    d = tempfile.mkdtemp(prefix="wd-head-")
+    try:
+        p = os.path.join(d, "sched-decisions.jsonl")
+        with open(p, "w") as fh:
+            fh.write(REAL_ON_FAST + "\n" + on_slow + "\n")
+        eq(len(W.head_unsafe_facts(1796627508 + 30, path=p)), 1)
+        eq(W.head_unsafe_facts(1796627508 + 30, path=os.path.join(d, "absent")), None)
+    finally:
+        shutil.rmtree(d)
+
+
+@case
 def f_stale_hold_a_label_still_on_after_the_receipt():
     # 7 Dec (the XO): #85892's train-hold stayed on 4.4 h after its receipt at the same head, first in the chat queue with six
     # signed changes behind it; the alert of the day said "no hold in force" and fired only after the label came off
@@ -751,7 +815,7 @@ def tick(c, now, without=(), agent=0, dry=False, arm_units=()):
     c.execute("UPDATE hosts SET updated_at=?", (now,))
     c.commit()
     inj = {"procs": [dict(p, start=NOW - 7200) for p in procs(without)], "units": {}, "agent": agent,
-           "arm_units": None if arm_units is None else list(arm_units), "full_runs": None,   # not read: a pass must not read GitHub's real full runs (8 Dec: eight tests failed while a real run was red)
+           "arm_units": None if arm_units is None else list(arm_units), "full_runs": None, "head_unsafe": None,   # not read: a pass must not read GitHub's real full runs (8 Dec: eight tests failed while a real run was red)
            "gh": {"t": now, "ok": True, "core": 4000, "core_limit": 5000, "graphql": 4000, "graphql_limit": 5000}}
     return quiet(W.run_pass, c, dry=dry, inject=inj, now=now)
 
@@ -866,7 +930,7 @@ def e2e_dry_writes_nothing():
     c.commit()
     c.close()
     ro = T.db(readonly=True)
-    _, open_now, raised, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "full_runs": None,
+    _, open_now, raised, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "head_unsafe": None,
                                                                               "gh": {"t": NOW, "ok": False, "err": "not read"}})
     eq([a.id for a, _ in raised], ["DRIFT"], "the dry pass still evaluates")
     assert not os.path.exists(W.STATUS_FILE) and not os.path.exists(W.ALERTS_FILE), "dry wrote a file"
@@ -884,7 +948,7 @@ def e2e_busy_store_defers_and_recovers():
     tick(c, NOW)
     other = sqlite3.connect(os.path.join(STATE, "state.db"), timeout=0.2)
     other.execute("BEGIN IMMEDIATE")   # another writer (evlog mid-round) holds the store
-    inj = {"procs": procs(("signer",)), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "gh": {"t": NOW, "ok": False}}
+    inj = {"procs": procs(("signer",)), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "head_unsafe": None, "gh": {"t": NOW, "ok": False}}
     quiet(W.run_pass, c, inject=inj, now=NOW + 60)
     quiet(W.run_pass, c, inject=inj, now=NOW + 120)
     assert "state store was busy" in open(W.STATUS_FILE).read(), "the page says the write was deferred"

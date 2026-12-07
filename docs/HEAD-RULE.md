@@ -335,3 +335,14 @@ median 94, longest 259.
   it ended clean at 20:48:58Z and was restarted once by hand. It is to become a STANDING alarm inside the watchdog
   (an alert if a waiter is ever passed as "not asking" during a slow decision), not a timer restarted by hand. Until
   that watchdog change lands after the release 38 cut, the hand-started watch runs to about 08:49Z on 8 Dec.
+- BUILT, NOT INSTALLED (branch `head-rule-standing-alarm`, written 21:09Z on 7 Dec): watchdog rule
+  `HEAD-RULE-SLOW-DECISION`, a page. It is STANDING: it runs on every watchdog pass for as long as the watchdog
+  runs, with nothing to restart. Each pass reads the last 3 MiB of `~/train-v3/sched-decisions.jsonl` (about 40
+  minutes at the present rate; 0.01 s) and pages when, in the last 10 minutes, a decision with the rule `on` took over
+  20 s and passed a waiter as "not asking". Same condition as the hand-started watch. Two differences, both on
+  purpose: the watchdog does not turn the rule off (the page gives the one command, `head.sh off`), and a log it
+  cannot read raises nothing rather than a guess. Checked against the real log: of 129 lines that passed a waiter as
+  not asking (07:06:56Z to 09:56:45Z on 7 Dec), 95 were in observe mode (21 of them slow) and 34 with the rule on,
+  none of those slow, so the alarm would not have fired on any real line; the same real slow line with its mode set to
+  `on` fires it (a test). Ten planted faults, ten caught. It goes in at the watchdog restart after the release 38 cut;
+  the hand-started watch is stopped in the same step.
