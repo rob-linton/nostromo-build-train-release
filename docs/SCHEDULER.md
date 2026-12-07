@@ -359,8 +359,16 @@ tables to the observer; the XO's minute for `install-engine.sh --switch-on`.
 1. Evidence run green on the pair to be installed (picker `slotpick.sh.install2-on-000000000000`, engine `pick.py`);
    its output, the 21-line picker difference, the engine summary, the difference in `install-engine.sh` (the PICK-GAP
    refusal) with its test case, and both caller tables (regenerated the same day) to the observer and lane 6 to read.
-2. The XO's minute for the install: lane 6 installs the picker file; this session runs `install-engine.sh --install`;
-   read-backs of both hashes; the shadow flag stays as it is.
+2. The XO's minute for the install, **in this order**:
+   a. this session restarts its unit `train-sched-guard` (build-train main revision-225de623c: the guard sweeps waiter-list
+      copies older than 10 minutes every round), with a CHANGES line; read back active;
+   b. this session runs `install-engine.sh --install '<who, when>'` (the new engine; the old one kept as
+      `pick.py.prev`); read back the pinned hash. The new engine with the OLD picker is the shadow of today, unchanged
+      in what it compares (no copies are handed, so it takes the old path);
+   c. only then lane 6 installs the picker file; read back its hash.
+   The ENGINE GOES FIRST because the engine pinned today (revision-df0b4f376) does not know the waiter-list copies: the new
+   picker with the old engine would write two files per sampled call that nothing reads or removes. Going back is the
+   reverse order: the picker first, then `install-engine.sh --rollback`. The shadow flag stays as it is throughout.
 3. **Two shadow hours with no difference of any class on the new pair.** This session names the window to the XO the
    moment the install is in. **During the window no picker control file is edited** (`class-*.txt`, `PRIO-PRS.txt`,
    `PICK-*`, `LOAD-HOLD`, `TL-CAP`, `SLOTPICK-*`, `SLOT-EXCLUSIVE`): on 7 Dec 01:30Z an edit of `class-members.txt`
