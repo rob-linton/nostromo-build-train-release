@@ -57,7 +57,10 @@ cover_launch() {
   k2=; for g in $k; do
     if [ "$g" = scripts/check-tests-lane.sh ] && [ -e "$RR/launch/.wholecrate-force-$p-$h8" ]; then k2="$k2 $g"; continue; fi
     gate_launched "$p" "$h8" "$H" "$g" || k2="$k2 $g"; done; k=${k2# }
-  ut=; wd=0; if [ -e "$RR/launch/.wholecrate-ready-$p-$h8" ]; then [ "$k" = scripts/check-tests-lane.sh ] && ut=wcready; [[ " $k " == *" scripts/check-tests-lane.sh "* ]] && wd=1; rm -f "$RR/launch/.wholecrate-ready-$p-$h8"; fi
+  ut=; wd=0; ak=; if [ -e "$RR/launch/.wholecrate-ready-$p-$h8" ]; then [ "$k" = scripts/check-tests-lane.sh ] && ut=wcready; [[ " $k " == *" scripts/check-tests-lane.sh "* ]] && wd=1; ak=; [ $wd = 1 ] && ak=$(head -n 1 "$RR/launch/.wholecrate-ready-$p-$h8" 2>/dev/null); [[ "$ak" =~ ^$H:[A-Za-z0-9._/-]+$ ]] || ak=; rm -f "$RR/launch/.wholecrate-ready-$p-$h8"; fi
+  # L6 7 Dec (XO + observer 19:32): this pass's own DUE answer (key from the ready file) rides to the guard, so it is not asked again;
+  # WCG_CALLER=cover labels the guard's path. Neither is L6_-prefixed (the launch record does not keep them).
+  ac="WCG_CALLER=cover"; [ -n "${ak:-}" ] && ac="$ac WCG_ASKED_BY=cover WCG_ASKED_KEY=$ak L6_PR=$p"
   if [ -z "$k" ]; then
     if [ -e "$hm" ]; then echo "$now HELD-DONE #$p $h8 every gate has a launch record" >> "$LOG"; rm -f "$hm"
     else echo "$now NEW-DONE #$p $h8 every gate has a launch record (no cover launched)" >> "$LOG"; fi; return; fi
@@ -65,7 +68,7 @@ cover_launch() {
   # (a) L6 5 Dec (XO): the marker goes down BEFORE the launch, so a pass killed mid-launch leaves it and the held loop retries
   # only the gates with no launch record; it is removed once every gate has one (cover_finish, or HELD-DONE).
   : > "$hm"; : > "$RR/launch/.autocover-wait-$p-$h8"
-  export RR LOG now; U_TAG="$ut" WC_MODE="$(wc_mode)" WC_DUE="${WC_DUE:-}" WC_DUELAUNCH=$wd setsid bash -c "$(declare -f cover_finish); cover_finish \"\$@\"" _ "$p" "$H" "$h8" "$k" "$hm" "$RR/launch/.autocover-wait-$p-$h8" "${AUTOCOVER_WAIT_S:-14400}" </dev/null >/dev/null 2>&1 &
+  export RR LOG now; U_TAG="$ut" WC_MODE="$(wc_mode)" WC_DUE="${WC_DUE:-}" WC_DUELAUNCH=$wd env $ac setsid bash -c "$(declare -f cover_finish); cover_finish \"\$@\"" _ "$p" "$H" "$h8" "$k" "$hm" "$RR/launch/.autocover-wait-$p-$h8" "${AUTOCOVER_WAIT_S:-14400}" </dev/null >/dev/null 2>&1 &
   echo "$now LAUNCH-BG #$p $h8 gates: $k${ut:+ hint=$ut} (waits up to ${AUTOCOVER_WAIT_S:-14400}s for slots, pid $!)" >> "$LOG"
 }
 for j in $(find "$HA" -maxdepth 1 -name 'l6-*-res-*-par.json' -newer "$ST" 2>/dev/null); do

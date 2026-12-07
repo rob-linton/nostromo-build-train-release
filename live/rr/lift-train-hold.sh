@@ -2,6 +2,11 @@
 # L6 29 Nov (XO: no half batch). Usage lift-train-hold.sh [--go] <pr> <pr> ...
 # Lifts train-hold from every named PR in ONE GraphQL request (aliased removeLabelsFromLabelable), then reads back.
 # Without --go: prints the mutation and the PRs' current labels only (dry run).
+# AFTER A LIFT (observer ruling 7 Dec 20:44 AEDT, delegated; text only): after lifting train-hold on a queued PR:
+#   (1) wait until that PR's last line in union/chain-skip-main.txt (or -integration) is 15 minutes old;
+#   (2) move /var/tmp/lane-nine/union/.prune-loop.last aside with a backup (.bak-<PR>-<ts>);
+#   (3) confirm a '[main] ... LAUNCH #<PR>' (or UNION-NOTHING) line in prune-loop.log within one loop pass.
+#   Whoever lifts the hold owns all three steps. (Why: a label lift is not a chain trigger; #85952 waited 09:22-09:39Z on 7 Dec.)
 set -euo pipefail
 GO=0; [ "${1:-}" = --go ] && { GO=1; shift; }
 [ $# -ge 1 ] || { echo "usage: $0 [--go] <pr>..."; exit 2; }
