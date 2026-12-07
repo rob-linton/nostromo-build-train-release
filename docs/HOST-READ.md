@@ -1,7 +1,7 @@
 # The host read: what a decision costs, and the proposal to cut it
 
-Written 7 Dec 2026 07:54Z by the build-train session, on the first night under the v3 engine. Status: **the engine was swapped in at 08:48:39Z on 7 Dec (settings file absent, so the host read was unchanged);
-the lean flip is its own step** (see "The swap, live" at the end). Read by: the observer first, then the XO.
+Written 7 Dec 2026 07:54Z by the build-train session, on the first night under the v3 engine. Status: **live. The engine was swapped in at 08:48:39Z on 7 Dec and the lean read switched on at 09:05:00Z**
+(see "The swap, live" and "The lean flip, live" at the end). Read by: the observer first, then the XO.
 Nothing here touches the load hold (90), the cap on full test-suite rows (5) or any pacing file.
 
 ## What was measured (7 Dec, both build hosts, 96 cores each)
@@ -259,4 +259,54 @@ started on the old engine. It now prints how many started after the flag-on.
 
 The lean flip (`rr/SCHED-V3-READ`, `mode lean`) is a separate step at the XO's minute, at least 15 minutes after the
 swap and 15 minutes clear of any other train change, with `read_trial.py`'s table before and after.
+
+## The lean flip, live (7 Dec 2026, 09:05:00Z), and its before-and-after
+
+`rr/SCHED-V3-READ` (`mode lean`) was written at 09:05:00Z on the XO's minute, 16 minutes after the swap and with no
+other train change in the 15 minutes before (the XO held lane 6's and lane 9's work for it). The lean command had been
+run once against both real hosts beforehand, read-only (08:33:54Z): the same lines as the full command except the count
+column (0) and the added PSI line, about 1.7 s a host.
+
+The first lean decision as logged (09:05:16Z): `"read": "lean"`, loads worker_a 65.04 and worker_b 35.76,
+`"psi": {"worker_a": [3.32, 3.2, 2.56], "worker_b": [0.0, 0.03, 3.4]}` (cpu 10 s, cpu 60 s, io 10 s), 3,794 ms.
+
+`read_trial.py`, 15 minutes each side (`lean-trial-before-after.txt`):
+
+| | before, 08:50:00Z to 09:05:00Z | after, 09:05:00Z to 09:20:00Z |
+|---|---|---|
+| decisions | 2,421 (161 a minute) | 1,996 (133 a minute) |
+| starts | 19 (1.27 a minute) | 23 (1.53 a minute) |
+| decision time, s: median / 90th / worst | 10.1 / 12.0 / 18.5 | 3.8 / 4.3 / 11.6 |
+| decisions on the lean read | 0 of 2,421 | 1,967 of 1,996 |
+| holds by kind | PACE 1,329, WAIT 1,073 | WAIT 1,175, PACE 798 |
+| worker_a 1-minute load: mean / highest | 55.5 / 80.1 | 43.9 / 75.7 |
+| worker_a 5-minute load: mean / highest | 56.2 / 64.3 | 48.1 / 65.0 |
+| worker_a CPU pressure %: median / highest | 0.8 / 3.6 | 0.1 / 3.1 |
+| worker_a `ls` processes at a sample: mean / most | 4.5 / 18 | 0.0 / 0 |
+| worker_a ssh sessions at a sample: mean / most | 12.0 / 34 | 4.1 / 11 |
+| worker_b 1-minute load: mean / highest | 45.1 / 76.8 | 39.0 / 61.2 |
+| worker_b 5-minute load: mean / highest | 45.6 / 54.7 | 36.8 / 49.7 |
+| worker_b CPU pressure %: median / highest | 0.2 / 2.0 | 0.1 / 1.1 |
+| worker_b `ls` processes at a sample: mean / most | 10.1 / 46 | 0.1 / 1 |
+| worker_b ssh sessions at a sample: mean / most | 18.1 / 62 | 4.6 / 7 |
+
+No sample over 96 cores in either window; no fallback log, no tripped flag, no exit code other than hold and start.
+The 29 decisions not on the lean read after the flip were calls already inside their old read at 09:05:00Z (the after
+window's worst time is one of them; the lean reads' own worst was 5.7 s).
+
+**What it shows.** The cost of asking fell as forecast: a decision in under 4 s instead of 10, the listing processes
+gone from the hosts, ssh sessions down by about two thirds.
+**What it does not show.** That starts rise. 19 against 23 in two quiet quarter hours is not a rise anyone can claim;
+with both hosts in the 40s and 50s against a hold of 90, pacing limits starts and the read does not. The loads are
+lower on every line, in the direction the loop hypothesis predicts, and the rows running were not the same, so that
+proves nothing either. The observer ruled (7 Dec 20:07 AEDT) that the hypothesis is neither dropped nor confirmed on
+this pair: it is judged on the next busy stretch (a host over 80 on the 1-minute figure with over a hundred launches
+waiting), against 07:25Z and 07:40Z, by starts a minute and the share of holds that are load holds; and if a day
+passes without such a stretch because the read itself was the spike, that is said too.
+**Not explained:** decisions a minute fell (161 to 133) though each call got shorter; the count of launches waiting was
+about the same (123 and 121).
+**What it leaves for the next proposal:** pacing (the 120 s gap and the 300 s charge) is now plainly the main brake on a
+quiet train, which is the case the placement rule was built for; its next version has honest inputs (no listing waves in
+the load, the pressure figure in the log) and one design point from 07:42Z (its own bar took it out while it was only
+observing).
 
