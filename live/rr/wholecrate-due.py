@@ -422,6 +422,11 @@ def main(argv):
     cls = v.get('class') if isinstance(v, dict) and isinstance(v.get('class'), str) and v.get('class') else '-'
     if isinstance(v, dict) and (v.get('_unlisted') or v.get('_launched')):
         v = None if v.get('_unlisted') else {'key': key}
+    if key is None and what == 'listed':
+        # the confirming question failed for a LISTED commit: keep the list's key, so the record shows which base the
+        # failed look belongs to (7 Dec: every main-based commit failed its confirm; the report splits by base)
+        key = det[0]
+        v = {'key': key} if not isinstance(v, dict) else dict(v, key=key)
     if due:
         try:
             at = launched_at(key) or adopt_placeholder(pr, head, key)
