@@ -278,7 +278,7 @@ Phase 2 (after release 37, change-revision-7568dcca3 and change-revision-def9a82
   OWN base branch (not main). Its fixture: a chat-branch change of three non-backend files (the shape of change-revision-ec59d7da3)
   selects no backend tests.
 
-## PROPOSAL (7 Dec 03:50Z, lane 6's four points folded in 04:15Z; not built; lane 6 and this session, through the XO to the observer): the due question at the gate-row launcher
+## PROPOSAL (7 Dec 03:50Z, lane 6's four points folded in 04:12Z; not built; lane 6 and this session, through the XO to the observer): the due question at the gate-row launcher
 
 **Why.** The switch as built holds the whole-crate run back on two paths only: the cover loop (`rr/autocover.sh`, its
 filter) and the tests-lane placer (`tlplace.sh`). Every other launch (a lane's row launcher, guest intake, a hand launch
