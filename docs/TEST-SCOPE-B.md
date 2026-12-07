@@ -372,7 +372,7 @@ reaches the record with `asked_before` false, except the pre-cut run. Tuesday 20
   `rr/queue-X-gaterow.sh` revision-6f2a11775; record from install on the observer's clean read; `on` as early as the record
   allows and no later than Tue 8 Dec 12:00 AEDT. Until then lane 6 asks the due question by hand before placing a set
   that holds a full-suite row.
-- **The switch went to `on` for the two asking paths on 7 Dec** (the cover loop `rr/autocover.sh` and the placer
+- **The switch was ARMED at 07:34Z on 7 Dec to go to `on` for the two asking paths at the first quiet moment between signer rounds; the second it was written is in `rr/CHANGES.md`, and this line is corrected once it is in** (the cover loop `rr/autocover.sh` and the placer
   `/tmp/lane_six/tlplace/tlplace.sh`, both through `rr/tlhold-int.sh`), on the record since 03:17:56Z: 311 questions about 21
   changes, 3 due, 308 not yet, none of the "not yet" answers for a change the signer had judged ready, no failed look.
   In the placer a "not yet" holds the whole item (SKIP-NOTDUE) and a failed look falls back after 3 in a row or 24 h.
