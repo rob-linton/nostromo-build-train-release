@@ -369,6 +369,10 @@ tables to the observer; the XO's minute for `install-engine.sh --switch-on`.
    The ENGINE GOES FIRST because the engine pinned today (revision-df0b4f376) does not know the waiter-list copies: the new
    picker with the old engine would write two files per sampled call that nothing reads or removes. Going back is the
    reverse order: the picker first, then `install-engine.sh --rollback`. The shadow flag stays as it is throughout.
+   Read-backs (observer, 7 Dec): after (a) the guard's log shows a clean round or the new "swept" line; after (b) and
+   (c) both hashes; and **ten minutes after the picker is installed, count the waiter-list copies in rr/**
+   (`ls rr/slotpick-waiters.tsv.v3p* | wc -l`) and say the number: a handful, none older than 10 minutes, is right;
+   hundreds means the shadow engine is not consuming them, and that is said BEFORE the two shadow hours are counted.
 3. **Two shadow hours with no difference of any class on the new pair.** This session names the window to the XO the
    moment the install is in. **During the window no picker control file is edited** (`class-*.txt`, `PRIO-PRS.txt`,
    `PICK-*`, `LOAD-HOLD`, `TL-CAP`, `SLOTPICK-*`, `SLOT-EXCLUSIVE`): on 7 Dec 01:30Z an edit of `class-members.txt`
