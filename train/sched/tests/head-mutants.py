@@ -10,7 +10,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = open(os.path.join(HERE, '..', 'pick.py')).read()
 CAP = "        cap_full = int(TLCAP) > 0 and all(h in TLC and int(TLC[h]) >= int(TLCAP) for h in HOSTS)\n"
-TEST = "    if ORD and not ord_is_head() and not (head_go and HDC['mode'] == 'on'):               # bash:279\n"
+TEST = "    if ORD and not ord_is_head() and not (head_go and HDC['mode'] == 'on') and not floor_on:   # bash:279\n"
 CAPPED = "        if cap_full and TL_HINT.search(' ' + f[6] + ' '):\n"
 MUTANTS = {
     'asking-boundary': ("        if unseen > asking:\n", "        if unseen >= asking:\n"),
@@ -26,7 +26,7 @@ MUTANTS = {
     'cap-boundary': (CAP, CAP.replace('>= int(TLCAP) for', '> int(TLCAP) for')),
     'no-cap-in-force-still-full': (CAP, CAP.replace('int(TLCAP) > 0 and ', '')),
     'observe-decides': (TEST, TEST.replace("(head_go and HDC['mode'] == 'on')", 'head_go')),
-    'on-does-nothing': (TEST, TEST.replace(" and not (head_go and HDC['mode'] == 'on')", '')),
+    'on-does-nothing': (TEST, TEST.replace(" and not (head_go and HDC['mode'] == 'on') and not floor_on", '')),
     'default-mode-on': ("    p = {'mode': 'observe', 'asking': 105}\n", "    p = {'mode': 'on', 'asking': 105}\n"),
     'default-asking': ("    p = {'mode': 'observe', 'asking': 105}\n", "    p = {'mode': 'observe', 'asking': 90}\n"),
     'asking-any-value': ("is_digits(f[1]) and 60 <= int(f[1]) <= 119:\n", "is_digits(f[1]):\n"),

@@ -82,6 +82,7 @@ if [ "${1:-}" = --swap-equal ]; then
   dargs=(--n "$n" --seed "$(date +%s)" --engine "$HERE/pick.py" --ref-engine "$D/pick.py"); live=
   [ -r "$RR/SCHED-V3-HEAD" ] && { dargs+=(--head "$(flat "$RR/SCHED-V3-HEAD")"); live="$live HEAD[$(flat "$RR/SCHED-V3-HEAD" | sed 's/\\n/; /g')]"; }
   [ -r "$RR/SCHED-V3-PLACE" ] && { dargs+=(--place "$(flat "$RR/SCHED-V3-PLACE")"); live="$live PLACE[$(flat "$RR/SCHED-V3-PLACE" | sed 's/\\n/; /g')]"; }
+  [ -r "$RR/SCHED-V3-FLOOR" ] && { dargs+=(--floor "$(flat "$RR/SCHED-V3-FLOOR")"); live="$live FLOOR[$(flat "$RR/SCHED-V3-FLOOR" | sed 's/\\n/; /g')]"; }
   [ -n "$live" ] && dargs+=(--settings-both)
   echo "differential: ${cur:0:12} (deciding) against ${src:0:12} (to install), $n scenarios, v3 settings on both sides:${live:- none}; started $(date -u +%FT%TZ)"
   dout=$(python3 -B "$HERE/tests/diff-test.py" "${dargs[@]}" 2>&1); dlast=$(tail -n 1 <<< "$dout")
