@@ -438,6 +438,15 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(r.returncode, 2)                                        # a failed look stays a failed look
         self.assertIn('could not look: a writer was needed', r.stdout)
 
+    def test_a_launch_report_says_whether_the_commit_was_asked_about_first(self):
+        # answered from the list with no call (no key on file), then launched by today's logic: asked first, NOT a hand row
+        d = self.with_list(view(), {'15999 ' + 'f' * 40: 'k'})
+        self.assertEqual(self.again('15000', H, '--record').returncode, 1)
+        self.again('--launched-today', '15000', H)
+        self.again('--launched-today', '15001', 'c' * 40)                        # a commit never asked about (the placer under record)
+        ev = [json.loads(l) for l in open(os.path.join(d, 'rec.jsonl')) if '"event"' in l]
+        self.assertEqual([(e['pr'], e['asked_before'], e['hand']) for e in ev], [('15000', True, False), ('15001', False, True)])
+
     def test_usage(self):
         r = subprocess.run([sys.executable, '-B', SCRIPT, '15000', 'abc'], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
