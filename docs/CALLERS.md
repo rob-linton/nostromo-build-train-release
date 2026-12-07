@@ -2,7 +2,7 @@
 
 Made 6 Dec 2026 14:59Z by `python3 train/bin/callers.py` over the live script folders (/var/tmp/example-lane/rr,
 /var/tmp/lane_six, /tmp/lane_six, /var/tmp/lane-fleet, /var/tmp/lane-nine). Backups, tests, logs and staged copies are left out, so
-counts here are lower than a plain search of every file. **The tables below were regenerated on 7 Dec 2026 (the install day) at 03:50Z: 43 call forms, against 26 call signatures on 6 Dec.** The text up to them is the second version of 6 Dec. Lane 6 checked the first
+counts here are lower than a plain search of every file. **The tables below were regenerated on 7 Dec 2026 (the install day) at 03:49Z: 43 call forms, against 26 call signatures on 6 Dec.** The text up to them is the second version of 6 Dec. Lane 6 checked the first
 (revision-092c8dc8f) and found it incomplete: 13 scripts that source `rr/slotdefault.sh` outside the `queue-X-*` names, and
 every caller that restricts its slots through the ENVIRONMENT (`SLOTPICK_HEAVY_SLOTS`, `SLOTPICK_HEAVY_OK`) or
 relies on `rr/SLOT-EXCLUSIVE`. Lane 6 found no caller in a systemd unit, a crontab or a lane's clone.
@@ -235,7 +235,7 @@ CALLERS-TEST: FAIL
 
 ## The census (callers.py output)
 
-Run 7 Dec 2026 03:50Z.
+Run 7 Dec 2026 03:49Z.
 
 ```
 files read that name slotpick.sh (scripts only; backups, tests, logs and staged copies left out): 1946
