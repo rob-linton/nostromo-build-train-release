@@ -463,7 +463,7 @@ def rows_a_launcher_dropped_and_nobody_put_back_warn_after_six_hours():
             {"pr": "85306", "head": "08951188", "draft": False, "base": "main", "in_flight": False, "tags": ["l2c85306"], "first_t": NOW - 5 * 3600},   # under six hours: not yet
             {"pr": "85462", "head": "aaaaaaaa", "draft": True, "base": "main", "in_flight": False, "tags": ["l2t85462"], "first_t": NOW - 30 * 3600}]   # a draft: no warning
     d = {"distinct": 533, "changes": 216, "by_what": {}, "owed": owed, "owed_rows": 9, "alive": 17, "launchers": 156, "moved": 399}
-    f = healthy(launcher_drops=d, stacks={84954: 16})
+    f = healthy(launcher_drops=d, stacks={84954: 16}, hold_file=set())
     f["held_changes"] = [{"pr": 85002, "author": "x", "base": I, "labels": ["train-hold"], "since": NOW - 30000, "exact": True}]
     a = W.rule_rows_dropped_and_owed(f)
     eq([(x.id, x.severity) for x in a], [("ROWS-DROPPED-AND-OWED", "warn")])
@@ -472,7 +472,17 @@ def rows_a_launcher_dropped_and_nobody_put_back_warn_after_six_hours():
     assert "#85553 at a7df0af9 (nothing else of it is running or waiting): l2fe85553" in m and "the full count (9 row(s) on 7 change(s))" in m, m
     assert not any(x in m for x in ("85947", "85002", "15400", "85306", "85462")), m
     assert m.index("#84954") < m.index("#85553"), "the largest stack first"
-    assert "hold file (rr/hold-int.txt) is not seen here" in m, m      # the observer's term: #85002 was named for that reason on 8 Dec
+    assert "hold-int.txt" not in m, m                                 # the file was read and holds none of these: nothing to say
+    # 8 Dec: the warning named #84954 first and line 74 of rr/hold-int.txt held it. A change held there is left out, and said.
+    f["hold_file"] = {"84954"}
+    m = W.rule_rows_dropped_and_owed(f)[0].message
+    assert "#84954 at" not in m and "#85553" in m and "Left out because rr/hold-int.txt holds them on purpose: #84954." in m, m
+    f["hold_file"] = {"84954", "85553"}
+    eq(ids(W.rule_rows_dropped_and_owed(f)), [], "every late change is held in the file: no warning")
+    f["hold_file"] = None                                        # the file could not be read: named as before, with the caution
+    m = W.rule_rows_dropped_and_owed(f)[0].message
+    assert "#84954 at" in m and "hold file (rr/hold-int.txt) could not be read" in m, m
+    f["hold_file"] = set()
     f["stacks"] = None                                           # GitHub not read: the idle one still warns, and the message says so
     m = W.rule_rows_dropped_and_owed(f)[0].message
     assert "#85553" in m and "#84954" not in m and "stack bottoms are not marked" in m, m
@@ -487,6 +497,64 @@ def rows_a_launcher_dropped_and_nobody_put_back_warn_after_six_hours():
     # which changes are stack bottoms, from the open changes' target and source branches
     prs = [(1, "main", "PR/a"), (2, "PR/a", "PR/b"), (3, "PR/b", "PR/c"), (4, I, "PR/d"), (5, "PR/d", "PR/e"), (6, "main", "PR/f"), (7, "PR/gone", "PR/g")]
     eq(W.stacks_from(prs), {1: 2, 4: 1})
+
+
+@case
+def the_hold_file_is_read_by_its_first_field():
+    d = tempfile.mkdtemp(prefix="wd-holdfile-")
+    try:
+        eq(W.hold_file_prs(d), None, "no file: not read, which is not the same as holding nothing")
+        open(os.path.join(d, "hold-int.txt"), "w").write(
+            "# rr/hold-int.txt (XO 2 Dec): signed OK, NOT merged until 14928 is in\n85384 L2 draft; needs #85405\n\n  84954 L9: chain, waits #84946\nnot-a-number 15999\n85507 # only a comment after it\n")
+        eq(W.hold_file_prs(d), {"85384", "84954", "85507"}, "the first field of a line; numbers inside a reason or a comment do not count")
+    finally:
+        shutil.rmtree(d)
+
+
+@case
+def label_dates_keep_nothing_in_a_dry_pass_and_stop_at_their_time_budget():
+    d = tempfile.mkdtemp(prefix="wd-labels-")
+    try:
+        p = os.path.join(d, "label-times.json")
+        calls = []
+        def run(cmd, timeout=0):
+            calls.append((cmd[2], timeout))
+            return 0, "2026-11-22T03:13:30Z\n", ""
+        holds = [{"pr": 84357}, {"pr": 85955}]
+        times, read_at = W.label_times(holds, NOW, path=p, keep=False, run=run)
+        eq((len(calls), times[84357] is not None, read_at), (2, True, {84357: NOW, 85955: NOW}))
+        eq(os.listdir(d), [], "keep=False (a --dry pass): the dates are read and shown, and no file is written")
+        W.label_times(holds, NOW, path=p, keep=True, run=run)
+        eq(os.listdir(d), ["label-times.json"], "a live pass keeps them")
+        del calls[:]
+        W.label_times(holds, NOW + 3600, path=p, run=run)
+        eq(calls, [], "inside six hours the kept dates are used and GitHub is not asked")
+        # the budget: every read 'takes' 15 s on a clock the test moves; 20 s allow two reads, then no more this pass
+        clk = [1000.0]
+        def slow(cmd, timeout=0):
+            calls.append((cmd[2], timeout)); clk[0] += 15
+            return 0, "2026-12-01T00:00:00Z\n", ""
+        many = [{"pr": 100 + i} for i in range(6)]
+        times, read_at = W.label_times(many, NOW, path=os.path.join(d, "none.json"), keep=False, run=slow, clock=lambda: clk[0], budget_s=20)
+        eq(len(calls), 2, "two reads fit in the budget")
+        eq(calls[1][1], 5, "the second read is given only what is left of the budget")
+        eq([times[100 + i] is not None for i in range(6)], [True, True, False, False, False, False])
+        # a kept date that cannot be re-read (GitHub failing, or the budget gone) is still returned, with when it was read
+        fail = lambda cmd, timeout=0: (1, "", "boom")
+        times, read_at = W.label_times(holds, NOW + 8 * 3600, path=p, run=fail)
+        eq((times[84357] is not None, read_at[84357]), (True, NOW), "the old date stands, marked with its read time; never a blank")
+        times, read_at = W.label_times(holds, NOW + 8 * 3600, path=p, run=run, budget_s=0)
+        eq((times[84357] is not None, read_at[84357]), (True, NOW), "no budget: no read, the old date stands")
+    finally:
+        shutil.rmtree(d)
+    # the page says when a date is an old reading
+    fm = healthy(queues={"main": [{"pr": 85955, "head": "e" * 40}, {"pr": 2, "head": "f" * 40}], "integration": []})
+    fm["stale_holds"] = [{"pr": 85955, "head": "e" * 40, "base": "main", "labels": ["train-hold"], "receipt_t": NOW - 3400,
+                          "label_t": NOW - 15 * 86400, "label_read_t": NOW - 9 * 3600}]
+    m = W.rule_stale_hold(fm)[0].message
+    assert "that record was last read 9 h 00 min ago and could not be re-read since" in m, m
+    fm["stale_holds"][0]["label_read_t"] = NOW - 3600
+    assert "could not be re-read" not in W.rule_stale_hold(fm)[0].message
 
 
 @case
@@ -1080,6 +1148,64 @@ def e2e_dry_writes_nothing():
     eq(ro.execute("SELECT COUNT(*) FROM events").fetchone()[0], 0)
     eq(T.kv_get(ro, "watchdog.open"), None)
     ro.close()
+
+
+def tree(*dirs):
+    """Every file under the folders -> {path: (size, sha256)}; the store's -wal and -shm side files are left out (a
+    read-only reader may touch them)."""
+    import hashlib
+    out = {}
+    for d in dirs:
+        for root, _, names in os.walk(d):
+            for n in names:
+                if n.endswith(("-wal", "-shm")):
+                    continue
+                p = os.path.join(root, n)
+                with open(p, "rb") as fh:
+                    b = fh.read()
+                out[p] = (len(b), hashlib.sha256(b).hexdigest())
+    return out
+
+
+@case
+def e2e_a_dry_pass_changes_no_file_even_when_it_reads_label_dates():
+    # 8 Dec: my own --dry pass wrote <STATE>/label-times.json. The observer's test: fail if ANY file under the state
+    # folder (or the live folders) changes during a dry pass, on a fixture that makes the pass read a label date.
+    c = fresh_state()
+    T.kv_set(c, "evlog.heartbeat", NOW - 5)
+    head = "a" * 40
+    c.execute("INSERT INTO changes (pr, head, state, labels, author, base, first_seen) VALUES (84357, ?, 'OPEN', '[\"train-hold\"]', 'x', 'main', ?)", (head, NOW - 90000))
+    c.commit()
+    c.close()
+    rec = tempfile.mkdtemp(prefix="wd-receipts-")
+    old_rec, old_run, asked = W.RECEIPTS, T.run, []
+    try:
+        open(os.path.join(rec, head), "w").close()
+        os.utime(os.path.join(rec, head), (NOW - 7200, NOW - 7200))
+        W.RECEIPTS = rec
+        def run(cmd, timeout=120, **kw):
+            asked.append(cmd)
+            return (0, "2026-11-22T03:13:30Z\n", "") if cmd[:2] == ["gh", "api"] and "/issues/84357/events" in cmd[2] else (1, "", "not in this test")
+        T.run = run
+        before = tree(STATE, RR, STAGE89, LANE_SIX, rec)
+        ro = T.db(readonly=True)
+        f, _, _, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "full_runs": None,
+                                                                   "launcher_drops": None, "stacks": None, "head_unsafe": None, "head_rule": None, "hold_file": set(),
+                                                                   "gh": {"t": NOW, "ok": False, "err": "not read"}})
+        ro.close()
+        st = [h for h in f["stale_holds"] if h["pr"] == 84357]
+        eq((len(st), st and st[0]["label_t"] is not None), (1, True), "the fixture did make the pass read the label's date")
+        assert any("/issues/84357/events" in " ".join(x) for x in asked), asked
+        eq(tree(STATE, RR, STAGE89, LANE_SIX, rec), before, "a dry pass changed, added or removed a file")
+        # the same pass, not dry, does keep the date: the test can tell the two apart
+        rw = T.db()
+        quiet(W.run_pass, rw, dry=False, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "launcher_drops": None,
+                                                          "stacks": None, "head_unsafe": None, "head_rule": None, "hold_file": set(), "gh": {"t": NOW, "ok": False, "err": "not read"}})
+        rw.close()
+        assert os.path.exists(W.LABEL_TIMES), "a live pass keeps the label dates"
+    finally:
+        W.RECEIPTS, T.run = old_rec, old_run
+        shutil.rmtree(rec)
 
 
 @case

@@ -512,6 +512,21 @@ def drops_line(f):
     return line
 
 
+def hold_file_prs(rr):
+    """rr/hold-int.txt -> the change numbers it holds, as strings, or None when it cannot be read. One change a line: the
+    first field is the number, the rest is the reason; '#' starts a comment. (No program of the train parses this file;
+    the lanes and the XO read it. 8 Dec: the dropped-rows warning named #84954 first, and line 74 of this file held it.)"""
+    try:
+        out = set()
+        for ln in open(os.path.join(rr, "hold-int.txt"), errors="replace"):
+            f0 = ln.split("#", 1)[0].split()
+            if f0 and f0[0].isdigit():
+                out.add(f0[0])
+        return out
+    except OSError:
+        return None
+
+
 def rule_rows_dropped_and_owed(f):
     """A row its launcher gave up on is still owed (the change is open at the same commit, the row never ran and is not in
     the queue) DROPS_OWED_WARN_S after the launcher was written, on a change that is not a draft, AND the change is one
@@ -526,9 +541,13 @@ def rule_rows_dropped_and_owed(f):
         return []
     stacks = f.get("stacks")
     held = {str(h["pr"]) for h in f.get("held_changes") or []}
-    late = []
+    in_file = f.get("hold_file")                 # None: the file could not be read
+    late, left_out = [], []
     for o in d["owed"]:
         if o.get("draft") or f["now"] - o["first_t"] <= DROPS_OWED_WARN_S:
+            continue
+        if in_file and str(o["pr"]) in in_file:
+            left_out.append(o["pr"])             # held on purpose by a line in rr/hold-int.txt: not a row to chase
             continue
         on_top = (stacks or {}).get(int(o["pr"]), 0) if str(o["pr"]).isdigit() else 0
         idle = o.get("base") in MAIN_TARGETS and not o.get("in_flight") and str(o["pr"]) not in held
@@ -542,14 +561,17 @@ def rule_rows_dropped_and_owed(f):
     show = "; ".join(f"#{o['pr']} at {o['head']} ({why(o)}): {' '.join(o['tags'][:4])}" + (" ..." if len(o["tags"]) > 4 else "") for o in late[:8])
     more = f"; and {len(late) - 8} more change(s)" if len(late) > 8 else ""
     blind = "" if stacks is not None else " (GitHub's list of open changes was not read, so stack bottoms are not marked.)"
+    hf = (" The train's hold file (rr/hold-int.txt) could not be read, so a change held only there may be named: check it "
+          "before chasing one." if in_file is None else
+          f" Left out because rr/hold-int.txt holds them on purpose: {', '.join('#' + str(x) for x in left_out[:10])}"
+          f"{' and more' if len(left_out) > 10 else ''}." if left_out else "")
     return [Alert("ROWS-DROPPED-AND-OWED", "warn",
                   f"{rows} test run(s) on {len(late)} open change(s) were dropped by their launcher after waiting four hours for a "
                   f"slot, and nobody has put them back; the oldest launcher was written "
                   f"{dur(f['now'] - min(o['first_t'] for o in late))} ago. Named here are only the changes that are the bottom of a "
                   f"stack or have nothing else running or waiting; the status line has the full count ({d['owed_rows']} row(s) on "
                   f"{len(d['owed'])} change(s)). Each is still open at the same commit, so the run its lane asked for has not "
-                  f"happened (whether the signer needs it is in the signer's reasons for that change): {show}{more}.{blind} A hold "
-                  f"kept only in the train's hold file (rr/hold-int.txt) is not seen here, so check that file before chasing one. The "
+                  f"happened (whether the signer needs it is in the signer's reasons for that change): {show}{more}.{blind}{hf} The "
                   f"lane that owns each change re-places its rows, or says they are not needed. "
                   f"Full list: python3 train/bin/measure/skip_census.py",
                   {"rows": rows, "changes": [o["pr"] for o in late], "bottoms": {o["pr"]: o["on_top"] for o in late if o["on_top"]}})]
@@ -1140,7 +1162,7 @@ def track(prev, conds, now, keep=()):
     return out
 
 
-def read_store(c, now):
+def read_store(c, now, dry=False, inject=None):
     f = {}
     f["kv"] = {}
     # admission.launchers_waiting feeds the SCHED-V3-STALL rule: without it here that rule could never fire (found 6 Dec)
@@ -1186,9 +1208,11 @@ def read_store(c, now):
         if rt is not None:
             f["stale_holds"].append({"pr": r["pr"], "head": r["head"], "base": r["base"], "labels": hl, "receipt_t": rt})
     main_stale = [h for h in f["stale_holds"] if h["base"] == "main"]
-    times = label_times(main_stale, now) if main_stale else {}
+    times, read_at = ((inject or {})["label_times"] if "label_times" in (inject or {}) else
+                      label_times(main_stale, now, keep=not dry) if main_stale else ({}, {}))
     for h in main_stale:
         h["label_t"] = times.get(h["pr"])
+        h["label_read_t"] = read_at.get(h["pr"])
     f["hold_answers"] = hold_answers()
     # when each change's hold last ENDED (its hold label came off, or the merge loop stopped refusing it for a hold label):
     # a change that was held is not "signed and not merging" for the time it was held (7 Dec 07:33 AEDT: #85892 was warned
@@ -1218,14 +1242,14 @@ def read_store(c, now):
     return f
 
 
-def gather(c, now=None, inject=None):
+def gather(c, now=None, inject=None, dry=False):
     """Everything the rules and the status page read. `inject` replaces a live probe (tests): procs, units, agent, gh,
     arm_units."""
     inject = inject or {}
     now = T.now() if now is None else now
     f = {"now": now, "errors": []}
     try:
-        f.update(read_store(c, now))
+        f.update(read_store(c, now, dry=dry, inject=inject))
     except sqlite3.Error as e:
         f["errors"].append(f"state store unreadable: {e}")
         f.update({"kv": {}, "hosts": [], "rows": [], "waits": [], "held_changes": [], "rowenv": {}, "row_cpu": {}, "row_tree": {}})
@@ -1287,6 +1311,7 @@ def gather(c, now=None, inject=None):
     f["head_rule"] = inject["head_rule"] if "head_rule" in inject else head_rule_mode(T.RR)
     f["launcher_drops"] = inject["launcher_drops"] if "launcher_drops" in inject else launcher_drops(now)
     f["stacks"] = inject["stacks"] if "stacks" in inject else stack_bottoms(c, now)
+    f["hold_file"] = inject["hold_file"] if "hold_file" in inject else hold_file_prs(T.RR)
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)
@@ -1575,34 +1600,48 @@ def parse_label_time(out):
     return best
 
 
-def label_times(holds, now, path=None, limit=12, max_age=6 * 3600):
+LABEL_READ_BUDGET_S = _env("LABEL_READ_BUDGET_S", 20)   # all of one pass's GitHub reads for label dates together
+LABEL_DATE_OLD_S = _env("LABEL_DATE_OLD_S", 7 * 3600)    # a kept label date read longer ago than this is said to be old (it is re-read every six hours)
+
+
+def label_times(holds, now, path=None, limit=12, max_age=6 * 3600, keep=True, budget_s=None, run=None, clock=None):
     """When each change's train-hold label was put on, by GitHub's own event (not this page's first sight of it). Kept in
-    <STATE>/label-times.json and re-read after six hours; at most `limit` GitHub reads a round. -> {pr: epoch or None}"""
+    <STATE>/label-times.json and re-read after six hours; at most `limit` GitHub reads a round and at most `budget_s`
+    seconds for all of them together (8 Dec: twelve reads of 40 s each could have held one pass for minutes and let the
+    page go stale). A date that could not be re-read is still returned, with the time it was read, so the page can say
+    it is old; it is never dropped to a blank. keep=False (a --dry pass) writes nothing.
+    -> ({pr: epoch or None}, {pr: when that date was read, or None})"""
     path = path or LABEL_TIMES
+    run = run or T.run
+    clock = clock or time.time
+    budget_s = LABEL_READ_BUDGET_S if budget_s is None else budget_s
     try:
         cache = json.load(open(path))
     except (OSError, ValueError):
         cache = {}
-    out, reads = {}, 0
+    out, read_at, reads, t0 = {}, {}, 0, clock()
     for h in holds:
         k = str(h["pr"])
         c = cache.get(k)
-        if (c is None or now - c.get("read", 0) > max_age) and reads < limit:
+        left = budget_s - (clock() - t0)
+        if (c is None or now - c.get("read", 0) > max_age) and reads < limit and left >= 1:
             reads += 1
-            rc, txt, _ = T.run(["gh", "api", f"repos/{T.REPO_SLUG}/issues/{h['pr']}/events", "--paginate", "--jq",
-                                '.[] | select(.event=="labeled" and .label.name=="train-hold") | .created_at'], timeout=40)
+            rc, txt, _ = run(["gh", "api", f"repos/{T.REPO_SLUG}/issues/{h['pr']}/events", "--paginate", "--jq",
+                              '.[] | select(.event=="labeled" and .label.name=="train-hold") | .created_at'],
+                             timeout=max(1, min(15, int(left))))
             if rc == 0:
                 c = {"t": parse_label_time(txt), "read": now}
                 cache[k] = c
         out[h["pr"]] = (c or {}).get("t")
-    if reads:
+        read_at[h["pr"]] = (c or {}).get("read")
+    if reads and keep:
         try:
             with open(path + ".tmp", "w") as fh:
                 json.dump(cache, fh)
             os.replace(path + ".tmp", path)
         except OSError:
             pass
-    return out
+    return out, read_at
 
 
 def hold_answers(path=None):
@@ -1647,7 +1686,10 @@ def rule_stale_hold(f):
             ans = (f.get("hold_answers") or {}).get(h["pr"])
             old = lt is not None and f["now"] - lt > STALE_HOLD_MAIN_WARN_S
             sev = "warn" if old and not ans else "info"
-            when = (f" The label went on {dur(f['now'] - lt)} ago ({clock(lt)}, GitHub's record)." if lt is not None
+            rd = h.get("label_read_t")
+            stale_read = (f"; that record was last read {dur(f['now'] - rd)} ago and could not be re-read since"
+                          if rd is not None and f["now"] - rd > LABEL_DATE_OLD_S else "")
+            when = (f" The label went on {dur(f['now'] - lt)} ago ({clock(lt)}, GitHub's record{stale_read})." if lt is not None
                     else " GitHub's time for the label could not be read, so its age is unknown.")
             tail = (f" It is first in the main merge queue with {behind} signed change(s) behind it. Those are NOT blocked: the main "
                     f"merge loop skips a labelled change and goes on to the next. Only this change waits, and only for its label.{when}")
@@ -2425,7 +2467,7 @@ def write_status(text):
 
 def run_pass(c, dry=False, inject=None, now=None):
     """-> (facts, open_now, raised, cleared)"""
-    f = gather(c, now, inject)
+    f = gather(c, now, inject, dry=dry)
     alerts, blind = evaluate(f)
     try:
         open_prev = json.loads(T.kv_get(c, "watchdog.open", "{}"))
