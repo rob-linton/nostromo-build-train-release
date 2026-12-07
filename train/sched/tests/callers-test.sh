@@ -55,6 +55,15 @@ form 'rr/pp-loop2.sh:40 (heavy, L6_PP_SLOTS unset)' 'SLOTPICK_HEAVY=1 bash slotp
 form '/tmp/lane_six/postcut-rows-454.sh:30 (a letter list)' 'SLOTPICK_TAGHINT="l5t15000 #85000" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh 1c 1d d b e z g p x r 1e j a i c k f s q h 1b y </dev/null'
 form '/tmp/lane_six/postcut-heldq.sh:9 (heavy flag, one host)' "SLOTPICK_TAGHINT=\"l5t15000 #85000\" SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh $I2 </dev/null"
 form '/tmp/lane_six/crall-when-settled2.sh:8, relaunch-t21-special.sh:22, launchlist-t21.sh:23' "SLOTPICK_HOLD_OK=1 bash slotpick.sh $LET </dev/null"
+# the pre-cut whole-suite launcher as lane 6 changed it on 7 Dec 03:06:04Z (crall-when-settled2.sh 72ad8da4): a hint
+# "crall-<sha8> <sha40>" that the class file line "tag:crall-" makes a class-1 waiter; it polls once a minute, holds no
+# waiter id between polls and sets no SLOTPICK_FASTPOLL_OK. Run with that class line present, and behind another waiter.
+SETUP='echo tag:crall- > class-release.txt'
+form '/tmp/lane_six/crall-when-settled2.sh:8 since 7 Dec (class 1 by tag:crall-, letters given)' "SLOTPICK_HOLD_OK=1 SLOTPICK_TAGHINT=\"crall-5643b53b 1869ed32b4826275fd9c50351484619414dac3e0\" bash slotpick.sh $LET </dev/null"
+SETUP='echo tag:crall- > class-release.txt; printf "l5t15000 #85000|$$\t5\t%s\t%s\t$$\t0\tl5t15000 #85000\n" "$(( $(date +%s) - 600 ))" "$(date +%s)" > w.tsv'
+form '  the same call with a class-5 waiter already in the list (class 1 goes first)' "SLOTPICK_HOLD_OK=1 SLOTPICK_TAGHINT=\"crall-5643b53b 1869ed32b4826275fd9c50351484619414dac3e0\" bash slotpick.sh $LET </dev/null"
+SETUP='echo tag:crall- > class-release.txt; printf "queue-X-l9union.sh 15000 abc|$$\t0\t%s\t%s\t$$\t0\tqueue-X-l9union.sh 15000 abc\n" "$(( $(date +%s) - 60 ))" "$(date +%s)" > w.tsv'; WANT=0
+form '  the same call behind a class-0 union waiter (it must wait: HOLD, no pick)' "SLOTPICK_HOLD_OK=1 SLOTPICK_TAGHINT=\"crall-5643b53b 1869ed32b4826275fd9c50351484619414dac3e0\" bash slotpick.sh $LET </dev/null"
 form '/var/tmp/lane-nine/launch-when-free.sh:7 (bare, no hint)' 'SLOTPICK_HOLD_OK=1 bash slotpick.sh'
 form '/var/tmp/lane-nine/bvq/tl-waves.sh:74 (the letters as ONE quoted word)' "SLOTPICK_HOLD_OK=1 bash slotpick.sh \"$I1\""
 # ---- forms that restrict the slots through the ENVIRONMENT, not through letters (lane 6's check of the census, 7 Dec) ----
