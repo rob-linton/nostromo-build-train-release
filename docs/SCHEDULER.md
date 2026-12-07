@@ -544,3 +544,30 @@ load over the file's revert-over (96) takes the ENGINE off for good (the picker 
 picker sets the file aside; and in the hour before 03:19:34Z the 1-minute load was over the cores in 7.5% of
 host-minutes, with an outside 8-core job, the old host read and the yield all still present. The placement rule
 (which charges a row only while it runs) is the lasting answer and waits on the band table above.
+
+### The charge file stays out: a burst under the flat charge, 11:00Z to 11:05Z on 7 Dec (written 11:11Z)
+
+The proposal above was read by the observer at 10:57Z (no objection, with withdraw figures: a 5-minute load at or over
+90, CPU pressure over 10% for five minutes, a timed red on a release row) and a minute was being set. Before it was
+given, with the file still absent:
+
+- worker_a's 1-minute load went 72.9 (11:00:22Z), 91.7, 106.0, 129.4 (11:02:06Z), 125.9, 114.4, 106.0, 91.8, 64.4
+  (11:05:24Z). The 5-minute load as the engine read it peaked at 91.2 (11:03). CPU pressure (60 s) was 12.2%, 12.6%
+  and 11.0% in three successive minutes. I/O pressure stayed at 2 to 4%.
+- The scheduler had started only 4 rows on that host in the 12 minutes from 10:54Z. Thirteen rows were running, four
+  of them whole-crate or full-suite (change-revision-b74c63466, change-revision-9d17a4518, change-revision-3c2058f24, the cover of change-revision-95d7424d2) and one a package build; busy
+  threads at the peak were rust-lld 47, lto 32, rustc up to 32, postgres up to 76. Inferred: rows already running
+  reached their link and test phases together.
+- Lane 9's offload removal first touched worker_a at 11:01:42Z, after the climb began, paused itself at 11:02:33Z and
+  made its first rm at 11:03:21Z (lane 9's times); it runs no python3 on the host. It did not start the burst.
+
+So the observer's first withdraw figure would have fired within minutes of the file going in, and the file's own bar
+(96, which with the engine deciding takes the ENGINE off) was 5 points away under the flat charge. This session
+withdrew its request and the observer agreed (22:08 AEDT): the file stays out. Nothing was changed live. The scratch
+apply script and tripwire were built and tested but not used; the tripwire does nothing while the file is absent.
+
+What it settles: the hosts have room at the median (5-minute load about 42 with 119 launches waiting) and none at the
+peaks (1.35 times the cores for three minutes), and the peaks come from where running rows are in their life, not
+from recent starts. A smaller flat reservation does not fit that; a rule that charges a row while it runs does. This
+burst is carried as a named case for the placement band table (`~/train-v3/marked-windows.json`): the case a target
+of 80 to 85 has to survive.
