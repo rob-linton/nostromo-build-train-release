@@ -22,6 +22,7 @@ Nothing here touches a live path: every run is given SLOTPICK_LEDGER, SLOTPICK_B
 inside its own state directory, and the scripts under test are copies in that directory.
 """
 import hashlib
+import re
 import argparse
 import os
 import random
@@ -684,7 +685,11 @@ def main():
                     # picker, answering the same call, does the revert (docs/SCHEDULER.md). Counted; the rest must be equal.
                     overload_trips += 1
                     verr = b'\n'.join(ln for ln in verr.split(b'\n') if b'SCHED-V3-TRIP: ' not in ln and not ln.startswith(b'SCHED-V3 overload: '))
-                    vsnap = {k: (b''.join(ln for ln in val.splitlines(True) if b'SCHED-V3-TRIP: ' not in ln) if k == 'ledger' else val)
+                    # The trip line is taken out as the BYTES the picker's `say` wrote ("# <t> SCHED-V3-TRIP: ...\n"), not as
+                    # a whole line: on a ledger whose last line has no final newline the say lands on the end of that line,
+                    # and dropping the line dropped the start it carried (7 Dec: 44 of 200 open-ledger scenarios through
+                    # the hand-over lines "differed" by that start alone; both sides had answered the same).
+                    vsnap = {k: (re.sub(rb'# [0-9]+ SCHED-V3-TRIP: [^\n]*\n', b'', val) if k == 'ledger' else val)
                              for k, val in vsnap.items() if not k.startswith('SCHED-V3-ON.tripped') and k != 'sched-v3-fallback.log'}
                 elif tripped:
                     handover_trips += 1
