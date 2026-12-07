@@ -1138,6 +1138,7 @@ def gather(c, now=None, inject=None):
     f["pacing_aside"] = inject["pacing_aside"] if "pacing_aside" in inject else pacing_aside(T.RR, now)
     f["gaveup"] = inject["gaveup"] if "gaveup" in inject else gaveup_facts(T.RR, now)
     f["head_unsafe"] = inject["head_unsafe"] if "head_unsafe" in inject else head_unsafe_facts(now)
+    f["head_rule"] = inject["head_rule"] if "head_rule" in inject else head_rule_mode(T.RR)
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)
@@ -1328,23 +1329,74 @@ def head_unsafe(lines, now, slow_ms=None, window=None):
     return out
 
 
-def head_unsafe_facts(now, path=None, back=3 << 20):
-    """The tail of the engine's decision log read for head_unsafe (about the last ten minutes at three decisions a second).
-    -> list, or None when the log cannot be read."""
+def _first_t(lines):
+    for ln in lines[:50]:
+        try:
+            return json.loads(ln).get("t", 0)
+        except ValueError:
+            continue
+    return float("inf")
+
+
+def head_unsafe_facts(now, path=None, back=3 << 20, cap=96 << 20):
+    """The tail of the engine's decision log read for head_unsafe. 3 MiB reached back 43 minutes when measured (8 Dec
+    2026, 21:10Z: 2,313 decisions, about 0.9 a second, longest line 1,790 bytes). If the tail does not reach back the
+    whole alarm window the read is widened fourfold, up to `cap`; past that the answer is None.
+    -> list, or None when the log cannot be read or cannot be read far enough back (the rule then warns that it is blind)."""
+    path = path or DECISIONS
     try:
-        with open(path or DECISIONS, "rb") as fh:
-            fh.seek(0, 2)
-            fh.seek(max(0, fh.tell() - back))
-            lines = fh.read().decode("utf-8", "replace").split("\n")[1:]
+        size = os.path.getsize(path)
+        while True:
+            with open(path, "rb") as fh:
+                fh.seek(max(0, size - back))
+                lines = fh.read().decode("utf-8", "replace").split("\n")
+            whole = back >= size
+            if not whole:
+                lines = lines[1:]            # the first piece is the end of a cut line
+            if whole or _first_t(lines) <= now - HEAD_ALARM_S:
+                break
+            if back >= cap:
+                return None
+            back *= 4
     except OSError:
         return None
     return head_unsafe(lines, now)
 
 
+def head_rule_mode(rr):
+    """rr/SCHED-V3-HEAD -> "on", "observe", or None when the file is absent. Parsed by the engine's own function
+    (train/sched/pick.py head_params), so a default or a spelling cannot drift from it; if the engine cannot be loaded
+    here a present file counts as "on" (the alarm then errs towards speaking)."""
+    try:
+        text = open(os.path.join(rr, "SCHED-V3-HEAD"), errors="replace").read()
+    except OSError:
+        return None
+    try:
+        sys.path.insert(0, os.path.dirname(HEAD_SH))
+        import pick
+        return (pick.head_params(text) or {}).get("mode")
+    except Exception:   # noqa: BLE001
+        return "on"
+    finally:
+        if sys.path and sys.path[0] == os.path.dirname(HEAD_SH):
+            sys.path.pop(0)
+
+
 def rule_head_rule_slow_decision(f):
-    """STANDING ALARM for the asking-head rule (the observer, 8 Dec: its twelve-hour tripwire becomes this). The watchdog
-    never acts: the page gives the one command that turns the rule off."""
-    bad = f.get("head_unsafe") or []
+    """STANDING ALARM for the asking-head rule (the observer, 8 Dec: its twelve-hour tripwire becomes this). It runs on
+    every pass for as long as the watchdog runs; nothing restarts it. The watchdog never acts: the page gives the one
+    command that turns the rule off. OWNER of the page (the observer, 8 Dec): the build-train session runs that command
+    at once, without asking, and tells the XO and the observer afterwards; when that session is down, the XO does.
+    With the rule on and the log unreadable it warns that it is blind (HEAD-RULE-ALARM-BLIND)."""
+    if f.get("head_unsafe") is None:
+        if f.get("head_rule") != "on":
+            return []
+        return [Alert("HEAD-RULE-ALARM-BLIND", "warn",
+                      f"The asking-head rule is on and its standing alarm cannot read the scheduler's decision log ({DECISIONS}) "
+                      f"back {dur(HEAD_ALARM_S)}: a slow decision that passed a waiter as \"not asking\" would not be seen. Check the "
+                      f"file exists and is being written; if it cannot be mended soon, turn the rule off (bash {HEAD_SH} off '<why>').",
+                      {})]
+    bad = f["head_unsafe"]
     if not bad:
         return []
     last = bad[-1]
@@ -1354,7 +1406,8 @@ def rule_head_rule_slow_decision(f):
                   f"{last['ms'] / 1000.0:.0f} s and passed {last['waiter']} (unseen {last['unseen']} s) for {last['hint']}. When "
                   f"decisions are that slow every waiter looks absent, so rows can start ahead of better-ranked ones. Turn the "
                   f"rule off until decisions are fast again: bash {HEAD_SH} off "
-                  f"'<who>' (or remove rr/SCHED-V3-HEAD). The watchdog does not do it.",
+                  f"'<who>' (or remove rr/SCHED-V3-HEAD). The watchdog does not do it: the build-train session does, at once and "
+                  f"without asking, then tells the XO and the observer; the XO does when that session is down.",
                   {"decisions": len(bad), "newest_t": last["t"], "newest_ms": last["ms"]})]
 
 
@@ -1842,7 +1895,7 @@ RULES = (
     (rule_hold_file, "HOLD-FILE ", False),
     (rule_signed_not_merging, "SIGNED-NOT-MERGING ", False),
     (rule_stale_hold, "STALE-HOLD ", False),
-    (rule_head_rule_slow_decision, "HEAD-RULE-SLOW-DECISION", False),
+    (rule_head_rule_slow_decision, "HEAD-RULE-", False),
     (rule_pacing_aside, "PACING-FILE-SET-ASIDE ", False),
     (rule_wholecrate_list, "WHOLECRATE-LIST-STALE", False),
     (rule_rows_waiting_beside_empty_slots, "ROWS-WAITING-BESIDE-EMPTY-SLOTS", True),

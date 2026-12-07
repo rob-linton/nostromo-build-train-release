@@ -346,3 +346,16 @@ median 94, longest 259.
   none of those slow, so the alarm would not have fired on any real line; the same real slow line with its mode set to
   `on` fires it (a test). Ten planted faults, ten caught. It goes in at the watchdog restart after the release 38 cut;
   the hand-started watch is stopped in the same step.
+- OWNER OF THE PAGE (the observer's ruling, 08:11 AEDT 8 Dec): on HEAD-RULE-SLOW-DECISION the build-train session runs
+  `bash train/sched/head.sh off '<why>'` AT ONCE, without asking anyone, and tells the XO and the observer afterwards;
+  when that session is down, the XO does. The page says so.
+- The observer's two conditions, met on the branch (written 21:13Z on 7 Dec): (A) one test takes the reason from the
+  engine's own `head_effective`, not a pasted line, so a wording change in the engine turns it red (two planted
+  wording changes in `pick.py`, both caught); the rule's mode is read through the engine's own `head_params`. (B) with
+  the rule `on` and the decision log unreadable, or not readable back the full ten minutes, the same rule raises the
+  warning HEAD-RULE-ALARM-BLIND (never a page, never silence; nothing in observe mode or with the rule off). The
+  tail read starts at 3 MiB (43 minutes when measured, 2,313 decisions at about 0.9 a second) and widens fourfold, to
+  96 MiB at most, when it does not reach back ten minutes. Tests 76 of 76; ten more planted faults, nine caught, the
+  tenth has no effect (a cut first line never parses).
+- If the release 38 cut has not come when the hand-started watch ends (about 08:49Z on 8 Dec) it is restarted once
+  more: the rule stays on, so there is no hour without an alarm.

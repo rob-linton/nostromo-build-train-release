@@ -382,6 +382,63 @@ def the_asking_head_alarm_reads_the_engines_real_lines():
 
 
 @case
+def the_asking_head_alarm_matches_the_reason_the_engine_itself_writes():
+    # the observer's condition A (8 Dec): the alarm finds a passed waiter by the engine's reason TEXT; a pasted line is a
+    # copy, so the reason here comes out of the engine's own function. A wording change in pick.py turns this red.
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(W.__file__)), "..", "sched"))
+    try:
+        import pick
+    finally:
+        sys.path.pop(0)
+    by = {"gone": ["gone", "2", str(NOW - 900), str(NOW - 130), "1", "", "l4tl85957 #85957"],
+          "me": ["me", "5", str(NOW - 60), str(NOW - 1), "2", "", "l2g91x85306 #85306"]}
+    eff, passed = pick.head_effective(["gone", "me"], by, "me", NOW, 119, False)
+    eq((eff, [w for w, _ in passed]), ("me", ["gone"]), "the engine passes the unseen waiter")
+    line = json.dumps({"t": NOW - 5, "ms": 25000, "rc": 0, "hint": "l2g91x85306 #85306",
+                       "head": {"mode": "on", "asking": 119, "passed": [list(x) for x in passed], "n_passed": len(passed)}})
+    bad = W.head_unsafe([line], NOW)
+    eq([(b["n"], b["waiter"], b["unseen"]) for b in bad], [(1, "gone", 130)], "the engine's own reason is recognised, with its seconds")
+    # the mode comes through the engine's parser too: its default (a file with no mode line) is observe
+    d = tempfile.mkdtemp(prefix="wd-headmode-")
+    try:
+        eq(W.head_rule_mode(d), None, "no file: the rule is off")
+        open(os.path.join(d, "SCHED-V3-HEAD"), "w").write("mode on\nasking 119\n")
+        eq(W.head_rule_mode(d), "on")
+        open(os.path.join(d, "SCHED-V3-HEAD"), "w").write("asking 119\n")
+        eq(W.head_rule_mode(d), "observe")
+    finally:
+        shutil.rmtree(d)
+
+
+@case
+def the_asking_head_alarm_says_when_it_is_blind():
+    # the observer's condition B (8 Dec): rule on and the log unreadable is a warning, never silence and never a page
+    a = W.rule_head_rule_slow_decision(healthy(head_unsafe=None, head_rule="on"))
+    eq([(x.id, x.severity) for x in a], [("HEAD-RULE-ALARM-BLIND", "warn")])
+    assert "cannot read" in a[0].message and "head.sh" in a[0].message, a[0].message
+    eq(ids(W.rule_head_rule_slow_decision(healthy(head_unsafe=None, head_rule="observe"))), [], "observe: nothing starts on the rule")
+    eq(ids(W.rule_head_rule_slow_decision(healthy(head_unsafe=None, head_rule=None))), [], "rule off: nothing to guard")
+    eq(ids(W.rule_head_rule_slow_decision(healthy(head_unsafe=[], head_rule="on"))), [], "read, and nothing found")
+    assert "HEAD-RULE-ALARM-BLIND" in ids(W.evaluate(healthy(head_unsafe=None, head_rule="on"))[0]), "a full pass raises it"
+    # a tail that does not reach back the whole window is widened; if it still cannot, the answer is None (blind), not "nothing"
+    d = tempfile.mkdtemp(prefix="wd-headtail-")
+    try:
+        p = os.path.join(d, "sched-decisions.jsonl")
+        pad = "x" * 900
+        slow = json.dumps({"t": NOW - 500, "ms": 25000, "pad": pad, "head": {"mode": "on", "passed": [["w #1|1", "not asking: last seen 130s ago"]]}})
+        with open(p, "w") as fh:
+            fh.write(json.dumps({"t": NOW - 5000, "ms": 10, "pad": pad}) + "\n" + slow + "\n")
+            for i in range(400):
+                fh.write(json.dumps({"t": NOW - 400 + i, "ms": 10, "pad": pad}) + "\n")
+        eq(len(W.head_unsafe([slow], NOW)), 1)
+        eq(len(W.head_unsafe_facts(NOW, path=p, back=4096)), 1, "a 4 KiB tail is 4 s of this log: widened until it reaches the slow line")
+        eq(W.head_unsafe_facts(NOW, path=p, back=4096, cap=4096), None, "cannot reach back ten minutes inside the cap: blind")
+        eq(W.head_unsafe_facts(NOW, path=os.path.join(d, "absent")), None)
+    finally:
+        shutil.rmtree(d)
+
+
+@case
 def f_stale_hold_a_label_still_on_after_the_receipt():
     # 7 Dec (the XO): #85892's train-hold stayed on 4.4 h after its receipt at the same head, first in the chat queue with six
     # signed changes behind it; the alert of the day said "no hold in force" and fired only after the label came off
@@ -815,7 +872,7 @@ def tick(c, now, without=(), agent=0, dry=False, arm_units=()):
     c.execute("UPDATE hosts SET updated_at=?", (now,))
     c.commit()
     inj = {"procs": [dict(p, start=NOW - 7200) for p in procs(without)], "units": {}, "agent": agent,
-           "arm_units": None if arm_units is None else list(arm_units), "full_runs": None, "head_unsafe": None,   # not read: a pass must not read GitHub's real full runs (8 Dec: eight tests failed while a real run was red)
+           "arm_units": None if arm_units is None else list(arm_units), "full_runs": None, "head_unsafe": None, "head_rule": None,   # not read: a pass must not read GitHub's real full runs (8 Dec: eight tests failed while a real run was red)
            "gh": {"t": now, "ok": True, "core": 4000, "core_limit": 5000, "graphql": 4000, "graphql_limit": 5000}}
     return quiet(W.run_pass, c, dry=dry, inject=inj, now=now)
 
@@ -930,7 +987,7 @@ def e2e_dry_writes_nothing():
     c.commit()
     c.close()
     ro = T.db(readonly=True)
-    _, open_now, raised, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "head_unsafe": None,
+    _, open_now, raised, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "head_unsafe": None, "head_rule": None,
                                                                               "gh": {"t": NOW, "ok": False, "err": "not read"}})
     eq([a.id for a, _ in raised], ["DRIFT"], "the dry pass still evaluates")
     assert not os.path.exists(W.STATUS_FILE) and not os.path.exists(W.ALERTS_FILE), "dry wrote a file"
@@ -948,7 +1005,7 @@ def e2e_busy_store_defers_and_recovers():
     tick(c, NOW)
     other = sqlite3.connect(os.path.join(STATE, "state.db"), timeout=0.2)
     other.execute("BEGIN IMMEDIATE")   # another writer (evlog mid-round) holds the store
-    inj = {"procs": procs(("signer",)), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "head_unsafe": None, "gh": {"t": NOW, "ok": False}}
+    inj = {"procs": procs(("signer",)), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "head_unsafe": None, "head_rule": None, "gh": {"t": NOW, "ok": False}}
     quiet(W.run_pass, c, inject=inj, now=NOW + 60)
     quiet(W.run_pass, c, inject=inj, now=NOW + 120)
     assert "state store was busy" in open(W.STATUS_FILE).read(), "the page says the write was deferred"
