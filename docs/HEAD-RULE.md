@@ -262,3 +262,34 @@ starts a minute and by kind (cover, lane); a launcher's answers more than 120 s 
 a start; cover rows' wait from first ask to start, by class; decisions a minute. If cover starts fall and nothing else
 improves, it is undone and said so.
 
+### The yield retired (7 Dec 2026, 10:06:05Z), and the first before-and-after
+
+Lane 6 restarted `l6-yield-governor` with `LPG_FRESH_S=0` (a drop-in, `lpg-fresh-0.conf`) at 10:06:05Z on the XO's
+minute, after the observer's read; the governor logged `START cover=0s open=180s tick=5s`. `yield_trial.py`, the 15
+minutes before against the 15 after (`yield-trial-before-after.txt`):
+
+| | before, 09:51:05Z to 10:06:05Z | after, 10:06:05Z to 10:21:05Z |
+|---|---|---|
+| kind of window | covers waiting, the yield active (3 cover windows opened with a cover waiting; a wait file in 29 of 73 ten-second samples) | covers waiting in 90 of 90 samples, a wait file in 0 of 90: nobody yielded |
+| a launcher's answers over 120 s apart (pruned, re-entered as new) | 158, by 82 launchers | 0 |
+| decisions a minute | 125 | 181 |
+| starts | 25 (1.67 a minute) | 20 (1.33 a minute) |
+| starts by kind | cover 4, full-suite 2, lane or gated 17, union 2 | cover 0, full-suite 1, lane or gated 18, union 1 |
+| WAIT stretch before a start, s: median / longest | 25 / 67 | 26 / 34 |
+| class-3 lane rows started, wait from first ask | 3 | 10, median 174 min, longest 223 |
+| class-3 cover rows started, wait from first ask | 4, median 12 min | 0 |
+| holds | WAIT 1,221, PACE 630 | PACE 1,434, WAIT 1,258 |
+| worker_a 1-minute load, mean / highest | 39.9 / 66.9 | 62.2 / 100.8 (one sample over 96, 10:14:03Z: compiles in rows, CPU pressure 15.8%) |
+| worker_b 1-minute load, mean / highest | 46.6 / 59.1 | 51.9 / 77.1 |
+
+**What it shows.** The yield's cost is gone: no launcher lost its place, and long-waiting rows were served in order.
+**What fell.** Cover starts, 4 to 0, and total starts, 25 to 20. The four covers before were class-3 covers 12 minutes
+old starting ahead of class-3 lane rows three hours old: the yield served covers by resetting every lane launcher's
+enqueue time each five minutes, not in its window (no cover started inside a cover window in any read). With it gone a
+cover takes its turn by class and age; 38 of the 40 covers asking were class 5. Total starts fell with the hosts fuller
+(pacing holds more than doubled), which is not attributed to the step and not proven unrelated.
+**Open, the XO's and observer's to rule:** whether covers should wait behind long-waiting lane rows. The observable
+remedies are a class line for the covers concerned or an explicit share in the engine. Re-read at 10:51Z, with one
+fault condition: a cover of class 3 or better waiting longer than lane rows of its own class. Undo: lane 6 removes the
+drop-in and restarts the unit.
+
