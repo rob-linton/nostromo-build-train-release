@@ -483,3 +483,41 @@ placement rule's next version; the shared host reading (step 2 of `docs/HOST-REA
 launcher's stated kind in the waiter line; the gate-row guard on by Tue 8 Dec 12:00 AEDT (lane 6's file, this session's
 record tables); the kept-worktree baseline table at 00:53:39Z on 8 Dec.
 
+
+### The placement rule in observe, by band of projected load (first read 7 Dec 2026, 09:31:00Z to 10:25:44Z; written 10:30Z)
+
+The observer ruled (message received in this session before 10:25Z on 7 Dec): the placement rule does not go on
+tonight; it stays in observe (since 09:31:00Z) and the choice of target is made from one table, by band of projected
+load, of the calls on which the rule would start against the calls the picker did start, at targets 80, 85 and 90,
+with the highest 1-minute load, CPU pressure and reds beside each band. A target above the rule's built default goes
+to the Captain. The table is `train/bin/measure/place_bands.py [from [to]]` (read-only; commit 0140575).
+
+First read, 0.9 h in observe, 7,921 decision lines carrying the rule, 224 launchers, 88 picker starts:
+
+| band (lowest projected load among usable hosts) | calls | picker started | rule would start at 80 | at 85 | at 90 | top 1-min load | CPU pressure median / max | picker-started rows ended, red |
+|---|---|---|---|---|---|---|---|---|
+| 0-40 | 57 | 2 | 57 | 57 | 57 | 30.8 | 0.0 / 0.4% | 2, 0 |
+| 40-50 | 356 | 7 | 322 | 322 | 322 | 40.5 | 0.2 / 0.4% | 7, 0 |
+| 50-60 | 735 | 16 | 526 | 526 | 526 | 55.3 | 0.1 / 0.6% | 12, 0 |
+| 60-70 | 1,713 | 29 | 1,490 | 1,521 | 1,530 | 63.9 | 0.1 / 0.4% | 24, 0 |
+| 70-80 | 2,839 | 23 | 3 | 1,054 | 2,308 | 102.6 | 0.3 / 7.7% | 7, 0 |
+| 80-90 | 1,858 | 9 | 0 | 0 | 0 | 102.6 | 0.6 / 8.3% | 5, 0 |
+| 90+ | 363 | 2 | 0 | 0 | 0 | 102.5 | 3.4 / 8.3% | 0, 0 |
+
+How to read it, and what it does not show:
+
+- 34 of the picker's 88 starts (39%) were made when the lightest usable host was already projected at 70 or more; the
+  rule at its built target of 80 would have started on 3 such calls. All of the samples with a 1-minute load over 96
+  are in those bands.
+- The three targets differ only in the 70-80 band.
+- [private quotation omitted] is counted per call and one step at a time: a launcher that asks thirty times counts thirty times, and
+  the load of a start the rule would have made is not carried into the next call. The counts are an upper bound on
+  willingness, not a forecast of starts. The script recomputes "would" from each host's record on the line and leaves
+  out one refinement of the rule (a busier host waits for a lighter host that is only inside its spacing); at target
+  80 its count and the rule's own field agree to within 6 calls in every band.
+- Reds: none among the 57 picker-started rows that had ended. Too few rows and too short a time to say anything about
+  timed reds; most rows started in the 70+ bands were still running.
+
+Next: the same table over a full day (due to the observer by 22:00Z on 7 Dec with what there is, and again with a
+day's data), with the reds filled in as rows end; then the revised design (a revert bar that judges only the rule's
+own admissions, or steps down to observe; CPU pressure as an input).
