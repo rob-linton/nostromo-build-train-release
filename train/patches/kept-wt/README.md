@@ -73,3 +73,18 @@ Rows run `scripts/build_train.py` from a lane's working tree (`rr/detached-rr.py
 came to be 289 commits behind main. Rows should run a pinned copy: a named commit of the script, installed like the
 scheduler engine (hash in a control file, a change line per swap), so that moving a lane's checkout never changes what
 every row runs.
+
+## Two steps, not one (found before the trial, 7 Dec 00:44Z; agreed by the observer 11:45 AEDT)
+
+Today's baseline (the 24 hours to 00:44:28Z, saved at `~/train-v3/kept-wt/baseline-before-clone-move.json`): slots f and
+v saw 4 rows of the pure compile kind, 6 of bin-target tests, 8 four-step lane rows and 12 full test-suite rows; 157
+rows of every kind (median 435 s, 5.1 reds per 100), against 1,655 on the other slots (median 474 s, 3.0 per 100).
+Two slots cannot support a by-kind figure in a day, and they already run 2.1 reds per 100 above the rest with no switch.
+
+1. **Safety step: slots f and v, 24 hours.** Reported: the kept mode's own errors (exit 91, 94, 95); the ten-row sample
+   (ten greens on f or v re-run once on ordinary slots at the same commit, all green); trees reused against re-made;
+   reds per 100 read against the difference f and v already show (5.1 against 3.0), not against zero; and ONE pooled
+   speed figure (every row on f and v), with the plain statement that by-kind figures there are too few to read.
+2. **Measuring step, only on a clean safety table and its own minute: six slots on each host, two days**, against the
+   other two thirds of the same host on the same days. That gives about 25 to 70 rows a day of each measured kind, so
+   the by-kind table means something.
