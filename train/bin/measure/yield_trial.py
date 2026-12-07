@@ -92,6 +92,46 @@ def window(rows, first_ask, a, b):
     return out
 
 
+def governor_today(text, day_start):
+    """Pure. rr/yield-governor.log carries a time of day and no date, oldest first. -> [(epoch, text)] for the lines of
+    the day that starts at day_start: read from the end while the time of day does not go up (the previous day's lines
+    come before a jump back up)."""
+    out, last = [], None
+    for ln in reversed([l for l in text.split('\n') if l.strip()]):
+        m = re.match(r'([0-9]{2}):([0-9]{2}):([0-9]{2})Z (.*)', ln)
+        if not m:
+            continue
+        s = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+        if last is not None and s > last:
+            break
+        last = s
+        out.append((day_start + s, m.group(4)))
+    return out[::-1]
+
+
+def cover_state(gov, samples, a, b):
+    """Pure. What the cover queue was through a window (the XO's and observer's request, 7 Dec: a window with no cover
+    waiting has no silent blocks, so each window says which kind it was). gov: governor lines [(epoch, text)]; samples:
+    [(epoch, wait files, paused files)] from the ten-second sampler (~/train-v3/cover-queue.log; it began 7 Dec 2026 09:53Z)."""
+    g = [(t, x) for t, x in gov if a <= t < b]
+    opened = [(t, int(m.group(1))) for t, x in g for m in [re.match(r'COVER resumed ([0-9]+)', x)] if m]
+    with_cover = [o for o in opened if o[1] > 0]
+    s = [x for x in samples if a <= x[0] < b]
+    f = lambda t: time.strftime('%H:%M:%SZ', time.gmtime(t))
+    out = [('governor: cover windows opened, with a cover waiting', '%d, %d (%s)' % (len(opened), len(with_cover), ' '.join('%s:%d' % (f(t), n) for t, n in opened) or '-')),
+           ('governor settings seen in the window', '; '.join(sorted({x for t, x in g if x.startswith('START')})) or 'no restart in the window')]
+    if s:
+        anyc = sum(1 for x in s if x[1] + x[2] > 0)
+        out.append(('cover-wait files (launchers yield while one exists)', 'present in %d of %d ten-second samples; most %d' % (sum(1 for x in s if x[1] > 0), len(s), max(x[1] for x in s))))
+        out.append(('covers waiting (wait or paused files)', 'in %d of %d samples; most %d' % (anyc, len(s), max(x[1] + x[2] for x in s))))
+    else:
+        first = min((x[0] for x in samples), default=None)
+        out.append(('cover-wait files (launchers yield while one exists)', 'no ten-second samples for this window (the sampler\'s first sample: %s)' % (time.strftime('%d %b %H:%M:%SZ', time.gmtime(first)) if first else 'none yet')))
+    kind = 'covers waiting, the yield active' if with_cover else ('a cover waited at some point, no cover window opened on it' if s and any(x[1] + x[2] > 0 for x in s) else 'NO cover waiting: no yield in this window')
+    out.append(('KIND OF WINDOW', kind))
+    return out
+
+
 def main():
     a = sys.argv[1:]
     if len(a) < 2 or len(a) % 2:
@@ -109,7 +149,21 @@ def main():
         first_ask.setdefault(r.get('hint') or '', r['t'])
         rows.append(r)
     f = lambda t: time.strftime('%H:%M:%SZ', time.gmtime(t))
-    cols = [dict(window(rows, first_ask, x, y)) for x, y in wins]
+    d = time.gmtime(wins[0][0])
+    day0 = calendar.timegm((d.tm_year, d.tm_mon, d.tm_mday, 0, 0, 0))
+    try:
+        gov = governor_today(open(os.environ.get('YIELD_GOVERNOR_LOG', '/var/tmp/example-lane/rr/yield-governor.log'), errors='replace').read(), day0)
+    except OSError:
+        gov = []
+    samples = []
+    try:
+        for l in open(os.path.join(STATE, 'cover-queue.log'), errors='replace'):
+            m = re.match(r'(\S+Z) wait=([0-9]+) paused=([0-9]+)', l)
+            if m:
+                samples.append((calendar.timegm(time.strptime(m.group(1), '%Y-%m-%dT%H:%M:%SZ')), int(m.group(2)), int(m.group(3))))
+    except OSError:
+        pass
+    cols = [dict(cover_state(gov, samples, x, y) + window(rows, first_ask, x, y)) for x, y in wins]
     labels = []
     for c in cols:
         for k in c:
