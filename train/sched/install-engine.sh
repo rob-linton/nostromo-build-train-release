@@ -112,7 +112,7 @@ if [ "${1:-}" = --swap-equal ]; then
     race=$(set_race_lines_aside "$stoff") || { rm -f "$RR/.SCHED-V3-ON.swap.$$"; echo "FAILED after the install: $race. The new engine ${src:0:12} is pinned and the flag is OFF: THE BASH PICKER DECIDES. A real fault was logged while the flag was off; read it, then --switch-on (the shadow gate applies)"; exit 3; }
     echo "off window: $race"
     echo "$src" > "$RR/.SCHED-V3-ON.new" && mv "$RR/.SCHED-V3-ON.new" "$flag" || { echo "FAILED after the install: the new engine ${src:0:12} is pinned but the flag could not be written; THE BASH PICKER DECIDES. To finish: bash install-engine.sh --switch-on (the shadow gate applies)"; exit 3; }
-    rm -f "$RR/.SCHED-V3-ON.swap.$$"; Ton=$(date -u +%FT%TZ)
+    rm -f "$RR/.SCHED-V3-ON.swap.$$"; Ton=$(date -u +%FT%TZ); t1=$(date +%s)
   else
     cp -p "$D/pick.py.prev" "$D/pick.py" 2>/dev/null; mv "$RR/.SCHED-V3-ON.swap.$$" "$flag"
     echo "FAILED: the install did not complete; the previous engine ${cur:0:12} and its flag were put back (check: $(sha256sum "$D/pick.py" | cut -c1-12), flag $(cut -c1-12 "$flag" 2>/dev/null))"; exit 3
@@ -130,18 +130,21 @@ if [ "${1:-}" = --swap-equal ]; then
   wait_s=90; [ "$RR" != /var/tmp/example-lane/rr ] && wait_s=${SWAP_EQUAL_TEST_WAIT:-0}
   DL=$HOME/train-v3/sched-decisions.jsonl; seen=
   for _ in $(seq 1 $((wait_s / 3 + 1))); do
-    seen=$(python3 - "$DL" "$t0" <<'PY'
+    seen=$(python3 - "$DL" "$t0" "$t1" <<'PY'
 import json, sys
-n = head = 0; modes = set()
+# counted from the flag-OFF: a decision logged after it may have started on the OLD engine before it (7 Dec: the first
+# wording said "by the new engine"). A decision that STARTED after the flag-on (its end time minus its own duration) is the new engine's.
+n = new = head = 0; modes = set()
 try:
-    for l in open(sys.argv[1], errors='replace').read().split('\n')[-400:]:
+    for l in open(sys.argv[1], errors='replace').read().split('\n')[-600:]:
         try: r = json.loads(l)
         except ValueError: continue
         if r.get('t', 0) >= int(sys.argv[2]):
             n += 1
+            if r['t'] - (r.get('ms') or 0) / 1000.0 >= int(sys.argv[3]): new += 1
             if r.get('head'): head += 1; modes.add(str(r['head'].get('mode')) + (' asking ' + str(r['head'].get('asking')) if r['head'].get('asking') else ''))
 except OSError: pass
-if n >= 5: print('%d decisions by the new engine since the swap; %d reached the ordered stage and carry the head rule (%s)' % (n, head, ', '.join(sorted(modes)) or 'none yet'))
+if n >= 5: print('%d decisions logged since the flag-off, %d of them started after the flag-on (the new engine); %d reached the ordered stage and carry the head rule (%s)' % (n, new, head, ', '.join(sorted(modes)) or 'none yet'))
 PY
 )
     [ -n "$seen" ] && break; [ "$wait_s" -gt 0 ] && sleep 3
