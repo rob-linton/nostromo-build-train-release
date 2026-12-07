@@ -278,7 +278,7 @@ Phase 2 (after release 37, change-revision-7568dcca3 and change-revision-def9a82
   OWN base branch (not main). Its fixture: a chat-branch change of three non-backend files (the shape of change-revision-ec59d7da3)
   selects no backend tests.
 
-## PROPOSAL (7 Dec 03:50Z; not built; lane 6 and this session, through the XO to the observer): the due question at the gate-row launcher
+## PROPOSAL (7 Dec 03:50Z, lane 6's four points folded in 04:15Z; not built; lane 6 and this session, through the XO to the observer): the due question at the gate-row launcher
 
 **Why.** The switch as built holds the whole-crate run back on two paths only: the cover loop (`rr/autocover.sh`, its
 filter) and the tests-lane placer (`tlplace.sh`). Every other launch (a lane's row launcher, guest intake, a hand launch
@@ -290,8 +290,10 @@ rows, 37 multi-gate rows carrying the gate; lane 6's count), held only by the pa
 whole-crate run early as it got its slot.
 
 **What.** One more guard in `rr/queue-X-gaterow.sh`, beside TL-DUP and of the same shape. For a row whose gate list
-carries the exact token `scripts/check-tests-lane.sh` (with or without `+args`), read the switch
-`rr/WHOLECRATE-WHEN-READY`:
+carries the PLAIN token `scripts/check-tests-lane.sh`, read the switch `rr/WHOLECRATE-WHEN-READY`. Only the plain token
+(lane 6, 7 Dec): `scripts/check-tests-lane.sh+--self-test` is the script's self-test, not a whole-crate run, and is
+never asked or dropped (a row can carry both forms; only the plain one is dropped); the pre-cut run's `+--all` form is
+exempt by its tag (below); any other `+args` form is left alone and logged, so its count can be read later.
 
 | switch | what the guard does |
 |---|---|
@@ -309,10 +311,19 @@ carries the exact token `scripts/check-tests-lane.sh` (with or without `+args`),
   the reason that makes the commit "waiting only for the whole-crate run" once everything else is clear.
 - The lane sees `TL-NOTDUE` in its row's log with the reason. A lane that wants early crate-wide evidence launches a
   row naming the test programs it cares about (section on tests in the skill), not the whole-crate gate.
-- The script reaches this point after it has its slot (`slotdefault.sh` is sourced first), so the question is asked at
-  the moment of launch; for most rows it is a 1 ms answer from the signer's list.
-- The PR number: from the row's tag or launch hint, as TL-DUP and the placer take it; a row for which no PR can be read
-  (a main or integration row) is not asked and launches as today, logged.
+- The question is asked at the moment of launch; for most rows it is a 1 ms answer from the signer's list.
+- The PR number (lane 6, 7 Dec: the script gets only the head, the tag prefix and the gate list, and a tag such as
+  `l4g91x15923` carries other digits, so it is NOT parsed from the tag): the callers that know it export `L6_PR=<n>`
+  (`lp.sh` gate and rows, the placer, the cover loop, the cover splitter) and the guard reads that first. Unset: one
+  GitHub look for an open change whose head is this commit, counted as a look (a failure counts toward the three). No
+  change found: [private quotation omitted], the row launches as today, logged.
+- A relaunch by a mover re-runs the whole launcher command, so the guard would ask and report a second time for one
+  run, and under `on` could drop a row whose first question passed. The movers export `L6_MOVED=1` (and the band-wait
+  relaunch takes it from the launch record's environment); with it set the guard neither asks nor reports.
+- Where it sits: after the slot is held (`slotdefault.sh` is sourced first; `lp.sh`, the placer and the pre-cut pins
+  pass a slot already picked). Cost, accepted for `record` and to be measured there: under `on` a NOT-DUE that drops a
+  row's only gate leaves a picked slot, and its pacing charge, unused. If the record shows that count is material, the
+  lanes' launcher asks before it picks.
 - **Exempt, and it has to be WRITTEN: the pre-cut whole-suite run.** It DOES go through this script (the observer's
   correction, 7 Dec; read in `/tmp/lane_six/crall-when-settled2.sh` line 10 and `/tmp/lane_six/placer-r37-crall.sh` line 41:
   `bash queue-X-gaterow.sh <main commit> crall scripts/check-tests-lane.sh+--all`). Its first argument is a commit of
@@ -328,7 +339,9 @@ carries the exact token `scripts/check-tests-lane.sh` (with or without `+args`),
 **Tests, both ways (lane 6's fixture, this session's script unchanged):** switch absent: the script's text path is
 unchanged; `record`: asked, nothing dropped, launch reported; `on` and DUE: launched and reported; `on` and NOT-DUE: a
 pure test-suite row is not launched, a multi-gate row launches without that step; `on` and three failed looks: launched
-as today; the override: launched and the launch record shows it; a row with no readable PR: not asked;
+as today; the override: launched and the launch record shows it; a row with no readable PR: not asked; a row carrying
+both the plain token and the `+--self-test` form: only the plain one is asked and dropped; `L6_MOVED=1`: neither asked
+nor reported; `L6_PR` set against unset (the one GitHub look, and its failure counted);
 **the pre-cut row (tag `crall`, gate `scripts/check-tests-lane.sh+--all`) is never asked and never dropped, under
 `record` and under `on`, while an ordinary row with the same gate token IS asked** (the observer's case, both ways).
 And one thing shown by a fixture or a real case under `record`, not by this text (the observer's point 2): for a commit
