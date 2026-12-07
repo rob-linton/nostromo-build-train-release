@@ -218,7 +218,7 @@ def locked(state):
             fh.close()
 
 
-KEYS_STATE = ('ans', 'fails', 'launched', 'would', 'cache', 'lastkey', 'today', 'voided')
+KEYS_STATE = ('ans', 'fails', 'launched', 'would', 'cache', 'lastkey', 'today', 'voided', 'asked')
 
 
 def _state(state):
@@ -270,8 +270,13 @@ def mark_launched(pr, head, key=None, now=None, path=None, state=None, by='launc
         if not today:
             st['cache'].pop(kf, None)                # the next question is graded afresh (and answers "already launched")
         with open(path, 'a') as fh:
+            # asked_before: this script was asked about this commit (any answer) before the launch was reported. A launch
+            # with asked_before false came by a path that does not ask first (under `record` the tests-lane placer, by
+            # design). 'hand' kept its first meaning until 7 Dec and was misleading: it said "no keyed answer on file",
+            # which is true of every commit answered from the list with no call. It now means: never asked at all.
+            asked_before = kf in st['asked']
             fh.write(json.dumps({'t': t, 'pr': str(pr), 'head': head, 'key': key, 'event': 'launched-today' if today else 'launched',
-                                 'by': by, 'hand': known is None, 'after_due': key in st['would']}) + '\n')
+                                 'by': by, 'asked_before': asked_before, 'hand': not asked_before, 'after_due': key in st['would']}) + '\n')
         _save(state, st)
         return key, t
 
@@ -455,6 +460,7 @@ def main(argv):
                 st['cache'].pop(kf, None)
             if key:
                 st['lastkey'][kf] = key
+            st['asked'].setdefault(kf, int(t0))          # the first time this commit was asked about, whatever the answer
             _save(STATE, st)
         with open(CALLS, 'a') as fh:
             fh.write(json.dumps({'t': int(t0), 'pr': str(pr), 'h8': head[:8], 'a': word, 'ms': int((time.time() - t0) * 1000), 'asked': asked}) + '\n')
