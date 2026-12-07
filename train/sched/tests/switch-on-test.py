@@ -24,6 +24,7 @@ CASES = [
     ('met, but the pinned engine is not the source', 'SWITCH-ON CONDITION (shadow part): MET', [], False, {'other_engine': True}),
     ('met, but the test-mode file exists in the live folder', 'SWITCH-ON CONDITION (shadow part): MET', [], False, {'testmode': True}),
     ('met, but already on', 'SWITCH-ON CONDITION (shadow part): MET', [], False, {'already': True}),
+    ('met, but the interim pacing file rr/PICK-GAP is still there', 'SWITCH-ON CONDITION (shadow part): MET', [], False, {'pick_gap': True}),
     ('met, but the live picker carries the FIRST hand-over lines (slot accepted only from the arguments)', 'SWITCH-ON CONDITION (shadow part): MET', [], False, {'first_lines': True}),
 ]
 
@@ -44,6 +45,8 @@ def run(line, extra, opt):
         os.chmod(os.path.join(d, 'stub/systemctl'), 0o755)
         if opt.get('testmode'):
             open(os.path.join(d, 'rr/SCHED-V3-TESTMODE'), 'w').close()
+        if opt.get('pick_gap'):
+            open(os.path.join(d, 'rr/PICK-GAP'), 'w').write('gap 60\nabove 60\nrevert-over 88\n')
         if opt.get('already'):
             open(os.path.join(d, 'rr/SCHED-V3-ON'), 'w').write('x\n')
         env = dict(os.environ, HOME=os.path.join(d, 'home'), SCHED_RR=os.path.join(d, 'rr'), PATH=os.path.join(d, 'stub') + ':' + os.environ['PATH'])
