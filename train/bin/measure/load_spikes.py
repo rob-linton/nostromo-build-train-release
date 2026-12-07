@@ -73,20 +73,20 @@ def main():
     for (h, host), xs in sorted(by.items()):
         over = [x for x in xs if x['l1'] > CORES]
         ps = [x['psi60'] for x in xs if x['psi60'] is not None]
-        print('  hour from %s %s: %d samples, %d over (about %.1f min); highest 1-minute load %.1f, 5-minute %.1f; CPU pressure (60 s) median %s, highest %s; most host-read processes at one sample: ls %d, vmstat %d, ssh sessions %d' % (
+        print('  hour from %s %s: %d samples, %d over (about %.1f min); highest 1-minute load %.1f, 5-minute %.1f; CPU pressure (60 s) median %s, highest %s; most host-read processes at one sample: ls %d, vmstat %d, ssh sessions %d; offload route threads: most %d, samples with any %d' % (
             time.strftime('%H:%MZ', time.gmtime(h)), host, len(xs), len(over), len(over) * 0.5, max(x['l1'] for x in xs), max(x['l5'] for x in xs),
-            ('%.1f%%' % sorted(ps)[len(ps) // 2]) if ps else '?', ('%.1f%%' % max(ps)) if ps else '?', max(x['ls'] for x in xs), max(x['vmstat'] for x in xs), max(x['ssh'] for x in xs)))
+            ('%.1f%%' % sorted(ps)[len(ps) // 2]) if ps else '?', ('%.1f%%' % max(ps)) if ps else '?', max(x['ls'] for x in xs), max(x['vmstat'] for x in xs), max(x['ssh'] for x in xs), max(x['slot'].get('OFFLOAD', 0) for x in xs), sum(1 for x in xs if x['slot'].get('OFFLOAD'))))
     hot = collections.defaultdict(set)
     for x in [x for x in s if x['l1'] > CORES]:
         rows = rows_at(c, x['host'], x['t'])
         running_fs = sum(1 for tag in rows.values() if FS.match(tag or ''))
-        busy = [(k, n, rows.get(k)) for k, n in sorted(x['slot'].items(), key=lambda kv: -kv[1]) if n >= BUSY_N]
+        busy = [(k, n, rows.get(k)) for k, n in sorted(x['slot'].items(), key=lambda kv: -kv[1]) if n >= BUSY_N and k != 'OFFLOAD']
         nfs = sum(1 for k, n, tag in busy if tag and FS.match(tag))
         hot[x['host']].add(x['t'] // 60)
         print('  %s %s load %.1f / %.1f, pressure %s%% / %s%%, host reads ls %d vmstat %d ssh %d; threads by program: %s; full-suite rows running %d, busy %d; busy slots: %s' % (
             f(x['t']), x['host'], x['l1'], x['l5'], x['psi10'], x['psi60'], x['ls'], x['vmstat'], x['ssh'],
             ' '.join('%s %d' % kv_ for kv_ in sorted(x['prog'].items(), key=lambda kv_: -kv_[1])[:6]) or '-', running_fs, nfs,
-            '; '.join('%s %d (%s)' % (k, n, tag or 'no row in the store') for k, n, tag in busy) or 'none with %d threads' % BUSY_N))
+            ('; '.join('%s %d (%s)' % (k, n, tag or 'no row in the store') for k, n, tag in busy) or 'none with %d threads' % BUSY_N) + '; offload route threads %d' % x['slot'].get('OFFLOAD', 0)))
     for host, mins in sorted(hot.items()):
         a, b = min(mins) * 60, max(mins) * 60 + 60
         red = [r for r in c.execute("select tag, pr, started_at, ended_at, rc from rows where host=? and ended_at>=? and started_at<=? and coalesce(rc, 0) != 0 order by ended_at", (host, a, b + 7200))

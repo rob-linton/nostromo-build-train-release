@@ -1,13 +1,15 @@
 #!/bin/bash
 # load-sampler.sh [hours]: read-only. Every 30 s reads each build host's load, CPU pressure (the kernel's /proc/pressure/cpu)
 # and how many of the picker's own host-read processes are running (ls, vmstat, ssh sessions). When the 1-minute load is
-# over the host's 96 cores it also records the runnable or blocked threads BY PROGRAM NAME and, for threads whose process
+# over the host's 96 cores (first version; now in every sample) it also records the runnable or blocked threads BY PROGRAM NAME and, for threads whose process
 # runs INSIDE a slot's work folder (its cwd; never its command line: the picker's host read names every slot folder on
-# its command line), by slot. Appends to ~/train-v3/load-spikes.log. Changes nothing on the hosts.
+# its command line), by slot. Threads of processes running under ~/offload (lane 9's offload route: jobs no slot
+# holds) are counted under the heading OFFLOAD. Since 08:07Z on 7 Dec every sample carries these counts, not only the
+# overloaded ones (the XO's and observer's question: the offload route's share of the load). Appends to ~/train-v3/load-spikes.log. Changes nothing on the hosts.
 # 7 Dec 2026: the first version grouped by command line too and counted the picker's own `ls` of each slot's build folder
 # as that slot's row being busy; this session named rows from it and had to correct the record.
 H=${1:-3}; OUT=$HOME/train-v3/load-spikes.log; end=$(( $(date +%s) + ${H%.*} * 3600 ))
-R='l=$(cut -d" " -f1-3 /proc/loadavg); p=$(sed -n "s/^some avg10=\([0-9.]*\) avg60=\([0-9.]*\).*/\1 \2/p" /proc/pressure/cpu 2>/dev/null); echo "LOAD $l PSI ${p:-? ?} READS ls=$(pgrep -c -x ls) vmstat=$(pgrep -c -x vmstat) ssh=$(pgrep -c -f "sshd: builder@notty")"; if awk -v x="${l%% *}" "BEGIN {exit !(x > 96)}"; then ps -eLo stat=,comm= | awk "\$1 ~ /^[RD]/ {c[\$2]++} END {for (k in c) if (c[k] >= 3) printf \"%s=%d \", k, c[k]; print \"\"}" | sed "s/^/PROG /"; ps -eLo stat=,pid= | awk "\$1 ~ /^[RD]/ {print \$2}" | sort | uniq -c | while read n p; do c=$(readlink /proc/$p/cwd 2>/dev/null | grep -o "review_lane-[a-z0-9]*" | head -n 1); [ -n "$c" ] && echo "$n ${c#review_lane-}"; done | awk "{s[\$2] += \$1} END {for (k in s) if (s[k] >= 3) printf \"%s=%d \", k, s[k]; print \"\"}" | sed "s/^/SLOTCWD /"; fi'
+R='l=$(cut -d" " -f1-3 /proc/loadavg); p=$(sed -n "s/^some avg10=\([0-9.]*\) avg60=\([0-9.]*\).*/\1 \2/p" /proc/pressure/cpu 2>/dev/null); echo "LOAD $l PSI ${p:-? ?} READS ls=$(pgrep -c -x ls) vmstat=$(pgrep -c -x vmstat) ssh=$(pgrep -c -f "sshd: builder@notty")"; if true; then ps -eLo stat=,comm= | awk "\$1 ~ /^[RD]/ {c[\$2]++} END {for (k in c) if (c[k] >= 3) printf \"%s=%d \", k, c[k]; print \"\"}" | sed "s/^/PROG /"; ps -eLo stat=,pid= | awk "\$1 ~ /^[RD]/ {print \$2}" | sort | uniq -c | while read n p; do w=$(readlink /proc/$p/cwd 2>/dev/null); c=$(echo "$w" | grep -o "review_lane-[a-z0-9]*" | head -n 1); case "$w" in */offload/*) c=review_lane-OFFLOAD;; esac; [ -n "$c" ] && echo "$n ${c#review_lane-}"; done | awk "{s[\$2] += \$1} END {for (k in s) if (s[k] >= 3) printf \"%s=%d \", k, s[k]; print \"\"}" | sed "s/^/SLOTCWD /"; fi'
 while [ "$(date +%s)" -lt $end ]; do
   for h in worker_a worker_b; do
     o=$(timeout 25 bash /var/tmp/lane-fleet/bh.sh $h run "$R" 2>/dev/null | grep -E '^(LOAD|PROG|SLOTCWD)' | tr '\n' ' ')
