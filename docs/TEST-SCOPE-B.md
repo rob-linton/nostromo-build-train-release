@@ -278,6 +278,48 @@ Phase 2 (after release 37, change-revision-7568dcca3 and change-revision-def9a82
   OWN base branch (not main). Its fixture: a chat-branch change of three non-backend files (the shape of change-revision-ec59d7da3)
   selects no backend tests.
 
+## PROPOSAL (7 Dec 03:50Z; not built; lane 6 and this session, through the XO to the observer): the due question at the gate-row launcher
+
+**Why.** The switch as built holds the whole-crate run back on two paths only: the cover loop (`rr/autocover.sh`, its
+filter) and the tests-lane placer (`tlplace.sh`). Every other launch (a lane's row launcher, guest intake, a hand launch
+through `lp.sh`, an old requeue file) goes through `rr/queue-X-gaterow.sh`, whose two tests-lane guards (TL-NOFIX,
+TL-DUP) do not ask. Counted 7 Dec: since `record` began (01:25:00Z) 12 rows naming `scripts/check-tests-lane.sh` were
+launched, 3 by the cover loop and 9 by the placer, none by another path (from the 116 launch records written in that
+time); but 90 such gate rows were WAITING in 52 row launchers, 53 at their change's current head (16 pure test-suite
+rows, 37 multi-gate rows carrying the gate; lane 6's count), held only by the pacing queue. At `on` each would start the
+whole-crate run early as it got its slot.
+
+**What.** One more guard in `rr/queue-X-gaterow.sh`, beside TL-DUP and of the same shape. For a row whose gate list
+carries the exact token `scripts/check-tests-lane.sh` (with or without `+args`), read the switch
+`rr/WHOLECRATE-WHEN-READY`:
+
+| switch | what the guard does |
+|---|---|
+| absent | nothing (today) |
+| `record` | asks `rr/wholecrate-due.py <PR> <head40> --record`, drops nothing, and after the launch reports `--launched-today`: the record then sees every path |
+| `on` | asks; DUE: the row launches as written and reports `--launched`; NOT-DUE: that ONE step is dropped and logged (`TL-NOTDUE <sha8> <gate> dropped for <tag>: <the script's reason>`), the row runs its other gates, and a row left with no gate is not launched; a failed look: counted per commit in the same held marker the cover loop uses, and after 3 in a row the row launches as today, logged `WC-FALLBACK` |
+
+- The step dropped from a lane's row is not lost: the cover loop launches the commit's whole-crate cover when the commit
+  is ready (section 4). The lane sees `TL-NOTDUE` in its row's log with the reason.
+- The script reaches this point after it has its slot (`slotdefault.sh` is sourced first), so the question is asked at
+  the moment of launch; for most rows it is a 1 ms answer from the signer's list.
+- The PR number: from the row's tag or launch hint, as TL-DUP and the placer take it; a row for which no PR can be read
+  (a main or integration row) is not asked and launches as today, logged.
+- Exempt: the pre-cut whole-suite run (it does not go through this script; if it ever does, by its `crall-` tag), and a
+  row the XO names, by an override variable in the launch (`L6_TL_NOTDUE_OK=1`, the form TL-NOFIX has), which the launch
+  record keeps.
+- The cover loop's filter and the placer's gate stay: they are the early checks; this guard is the one that cannot be
+  walked round.
+
+**Tests, both ways (lane 6's fixture, this session's script unchanged):** switch absent: the script's text path is
+unchanged; `record`: asked, nothing dropped, launch reported; `on` and DUE: launched and reported; `on` and NOT-DUE: a
+pure test-suite row is not launched, a multi-gate row launches without that step; `on` and three failed looks: launched
+as today; the override: launched and the launch record shows it; a row with no readable PR: not asked.
+
+**Order.** Lane 6 builds it with its fixture; the observer reads the difference; the XO's minute; it runs under
+`record`; then **`on` needs a third condition** (the XO, 7 Dec): a full day of `record` in which no whole-crate launch
+reaches the record with `asked_before` false, except the pre-cut run. Tuesday 20:00 AEDT may move to Wednesday.
+
 ## The XO's rulings on phase 1 (7 Dec, received 13:07Z; relayed text, not verified by this session beyond reading it)
 
 1. Lanes 9 and 6 are briefed and start only after the release 37 cut. `rr/wholecrate-due.py` may be written now,
