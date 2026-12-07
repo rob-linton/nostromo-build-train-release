@@ -26,7 +26,7 @@ pick() {   # sets PS to a free i2 letter (consumed from I2FREE) while i2 load5 <
 run() {   # run <tag-prefix> <cmd...>: launch (or print in DRY) with an i2 pin if one is free
   local pfx=$1; shift; pick; local s=$PS
   if [ "$DRY" = 1 ]; then echo "DRY $pfx-$M8-${s:-<slotpick>}  L6_SLOT=${s:-unset} :: $*" | cut -c1-260; return 0; fi
-  ( [ -n "$s" ] && export L6_SLOT=$s || unset L6_SLOT; "$@" 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|HELD-NOT-LAUNCHED' | cut -c1-140 ) }
+  ( [ -n "$s" ] && export L6_SLOT=$s || unset L6_SLOT; "$@" 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|HELD-NOT-LAUNCHED|NOFULL' | cut -c1-140 ) }
 if [ "$DRY" = 1 ]; then for f in scripts/test-sampleci-console.sh scripts/test-bake-nas-provision.sh scripts/test-first-start-console.sh scripts/test-check-nas-appliance-image.sh scripts/test-console-banner-no-login.sh scripts/test-sampleci-appliance-arm.sh scripts/test-appliance-image-vmware.sh scripts/test-postinst-catalog-account-adopt.sh scripts/test-build-nocloud-iso-site-options.sh scripts/test-pipe-grep-sweep.sh scripts/test-bootstrap-lakekeeper-sa-clearance.sh scripts/test-lakekeeper-warehouse-heal.sh scripts/build-lakekeeper.sh backend/crates/sample_project-api/tests/pr_2026_11_21_in_product_doc_links_tests.rs backend/crates/sample_project-api/tests/pr_2026_11_21_preflight_doc_links_tests.rs backend/crates/sample_project-api/tests/pr_2026_07_27_node_fingerprint_single_implementation_tests.rs keyservice/Cargo.toml tools/sampleci-ctl/Cargo.toml; do git -C /home/reviewer/src/sample_project6 cat-file -e $M:$f 2>/dev/null || echo "DRY-ABSENT-AT-${M8} $f"; done; fi
 i2state; echo "CUTREADY-NB main $M8 i2 load5=$I2LOAD free=[$I2FREE] dry=$DRY $(date -u +%TZ)"
 run crcon bash queue-X-gaterow.sh $M crcon scripts/test-sampleci-console.sh
@@ -46,6 +46,6 @@ run crscr bash queue-X-gaterow.sh $M crscr 'scripts/test-build-nocloud-iso-site-
 run crlkh bash queue-X-l1-rows.sh crlkh $M \
   "T:build-lakekeeper|(cd .. && bash scripts/build-lakekeeper.sh --arch x86_64 && ln -sf lakekeeper-bin-x86_64 dist/lakekeeper-bin-native && ls -la dist/lakekeeper-bin-native)" \
   "T:test-lakekeeper-warehouse-heal|$(sed "s/@KEEP@/crlkh-$M8/" /tmp/lane_six/heal-keep-step.txt)"
-run crfe env L6_FETAG=crfe bash queue-X-fe.sh full $M
+run crfe env L6_CUT_FULL=1 L6_FETAG=crfe L6_TAGSFX=crfe bash queue-X-fe.sh full $M   # L6 7 Dec (XO): NOFULL's own pre-cut exemption + crfe in the picker hint (tag:crfe); R37 needed a hand relaunch
 [ "$DRY" = 1 ] || echo "$(date -u +%FT%TZ) L6 CUT-READY non-backend rows launched at main $M8 (crcon cr3bin crctl crks crimg crscr crlkh crfe; observer 04:20 AEDT)" >> $RR/CHANGES.md
 echo "CUTREADY-NB-END $(date -u +%TZ)"
