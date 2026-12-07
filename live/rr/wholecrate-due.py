@@ -60,6 +60,7 @@ XO, 7 Dec: two calls at once must both land), and the record's lines are appende
 """
 import contextlib
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -151,6 +152,20 @@ def ready_list(pr, head, now=None, path=None):
         return 'nolook', "the signer's ready list is %d min old: the signer's rounds have stopped or are slow" % (age // 60)
     if age < -120:
         return 'nolook', "the signer's ready list is dated %d s in the future" % -age
+    # Written by a signer that is not the live one, AFTER the live one was put in place: a fixture or a staged copy wrote
+    # to the live path (it happened on 7 Dec 23:55Z, before anything read the file). A list from the previous signer,
+    # written before a swap, stays good until the next round rewrites it.
+    try:
+        live = hashlib.sha256(open(SIGNER, 'rb').read()).hexdigest()
+        # "put in place" is the inode change time, which a rename into place and a copy both set to now; the modification
+        # time is not (a file prepared earlier and renamed in keeps its old one, and so does a rollback copy made with its
+        # times preserved): with it the previous signer's good list would read as written "after install" (observer, 7 Dec)
+        swapped = os.stat(SIGNER).st_ctime
+    except OSError:
+        live, swapped = None, None
+    by = d.get('signer')
+    if live and isinstance(by, str) and by and not live.startswith(by) and d['t'] > swapped:
+        return 'nolook', "the signer's ready list was written by another signer (%s), not the live one (%s), after the live one was installed" % (by[:16], live[:16])
     kf = '%s %s' % (pr, head)
     early = (kf in d['early']) if isinstance(d.get('early'), dict) else None
     if kf in d['ready']:
