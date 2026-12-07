@@ -2,7 +2,14 @@
 # L6 1 Dec: grade a PR's checks keeping only the LATEST entry per check name (a cancelled duplicate run must not read as red).
 # stdin: gh pr view N --json statusCheckRollup. prints PENDING | GREEN | RED:<names>; NONE if no checks (fail closed upstream).
 import json, sys
-r = json.load(sys.stdin).get("statusCheckRollup") or []
+# L9 LANDING-38-SIGNER (DAYLIST-38-SIGNER 2; #86006 19:34:59Z "C: CI " with no value): gh printed nothing during the GitHub
+# outage and json.load raised, so callers saw an empty verdict. Unreadable input now says so; callers still refuse (not GREEN).
+try:
+    _j = json.load(sys.stdin)
+except ValueError:
+    _j = None
+if not isinstance(_j, dict): print("COULD-NOT-READ"); sys.exit()
+r = _j.get("statusCheckRollup") or []
 # L6 5 Dec (XO GO, L9 finding): the context named EXACTLY "sampleci-train" is the train's own C-A2 status (an output, never an input);
 # grading it made every guest PR wait on itself ("C: CI PENDING"). Any other name (sampleci-train-x, ci/sampleci-train, a workflow job) still counts.
 r = [c for c in r if not ((c.get("name") or c.get("context")) == "sampleci-train" and not c.get("workflowName"))]

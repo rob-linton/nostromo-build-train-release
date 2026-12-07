@@ -1260,6 +1260,48 @@ def rows_verdict(logs):
     if tests == 0 and not why: why.append('T: zero tests reported at this head')
     return why, newest
 
+EMPTY_TREE = '4b32157437041870ecddbb6f5534baf8fc5a9b0e'
+def gh_mergeable(p, H, sh_fn):
+    """GitHub's mergeable for PR p, counted only when GitHub reports it for head H; anything else is 'UNKNOWN'."""
+    rc, o = sh_fn(['gh', 'pr', 'view', str(p), '-R', REPO, '--json', 'mergeable,headRefOid'], t=30)
+    try: j = json.loads(o) if rc == 0 else {}
+    except ValueError: j = {}
+    return (j.get('mergeable') or 'UNKNOWN') if isinstance(j, dict) and j.get('headRefOid') == H else 'UNKNOWN'
+
+def mergeable_refusal(p, m, H, sh_fn, retry_s=5):
+    """(refusal or None, note or None) for queueing a SIGNED head (LANDING-38-SIGNER; PROPOSAL-SIGNER-MERGEABLE accepted in
+    direction, observer 07:58 AEDT 8 Dec). Read PER CHANGE at queue time (not from the batch list: observer term 1).
+    GitHub first: the runner merges THROUGH GitHub, so its answer decides. UNKNOWN (computed lazily after the base moves) -> one
+    re-read after retry_s. Still UNKNOWN -> a local merge-tree of H into refs/l9s/base-<p> with attributes from the EMPTY tree
+    (git --attr-source), so a merge=union file (Documentation/MINOR-LOG.md) conflicts here as on GitHub. merge-tree exits 1 for
+    a bad ref too, so a conflict / clean answer counts only with the tree id on its first line; anything else = could not look."""
+    st = gh_mergeable(p, H, sh_fn)
+    if st == 'UNKNOWN':
+        time.sleep(retry_s); st = gh_mergeable(p, H, sh_fn)
+    if st == 'CONFLICTING': return f"M: GitHub says CONFLICTING with {(m or {}).get('baseRefName', '?')}: not queued (restack)", None
+    if st == 'MERGEABLE': return None, None
+    rc, o = sh_fn(['git', '--attr-source=' + EMPTY_TREE, '-C', G, 'merge-tree', '--write-tree', '--name-only', f'refs/l9s/base-{p}', H])
+    first = (o.splitlines() or [''])[0].strip()
+    if rc == 1 and re.fullmatch(r'[0-9a-f]{40}', first):
+        files = [l for l in o.split('\n\n')[0].splitlines()[1:] if l.strip()]
+        return (f"M: GitHub UNKNOWN; local merge-tree (no merge drivers) conflicts in {len(files)} file(s)"
+                f" (first: {files[0] if files else '?'}): not queued (restack)"), None
+    # DELIBERATE FAIL-OPEN (observer term 2, 07:58 AEDT 8 Dec): GitHub still UNKNOWN + a clean drivers-off merge-tree QUEUES.
+    # Do not "fix" this to fail closed: the merge loop's merged-tree check (rr/automerge.sh premerge-sim, merge-tree rc=0 on the
+    # base it merges into) stands behind it at merge time, and GitHub refuses a CONFLICTING merge itself. Failing closed here
+    # would stall every change GitHub is slow to compute after each main move.
+    if rc == 0 and re.fullmatch(r'[0-9a-f]{40}', first): return None, 'M?: GitHub mergeable UNKNOWN; local merge-tree (no merge drivers) clean: queued'
+    return f'M: could not read mergeability (GitHub UNKNOWN, merge-tree rc {rc}): not queued this round', None
+
+def look_failed(why, failed=False):
+    """(LANDING-38-SIGNER, DAYLIST-38-SIGNER 1; #86006 19:34:59Z) True when there is at least one reason and this grade rests on
+    a look that could not be made: `failed` (the caller's own state: the job logs could not be collected, or the head could not
+    be fetched; those failures add follow-on reasons such as 'R: no job log at this head' that no wording test can tell from a
+    judgement: landing review HIGH 1), or EVERY reason is a failed look by its wording (gh / CI read / gated rows). Never
+    vacuous: an empty why is a SIGN, and 'no receipt' is not a look-failure (review HIGH on the day-list text). Fail-safe: a
+    True here only defers a withdraw; the runner's --recheck still refuses the merge (exit 2) until a full look says OK."""
+    return bool(why) and (bool(failed) or all(_WC_LOOK.search(w) or w.strip() in ('C: CI', 'C: CI COULD-NOT-READ') for w in why))
+
 def held(p, base, title):
     """XO sequencing ruling (MASTER_PLAN 5 line 4437): into integration, Stage 14/15 rows wait for G-S13. Listed PRs
     (rr/hold-int.txt) and any S14.x / S15.x title except the Captain-direction rows S14.15-S14.22 are HELD: they may be
@@ -2665,7 +2707,8 @@ def main():
     for p in prs:
         if p in BATCH: meta[p] = dict(BATCH[p]); CUR[p] = meta[p]['headRefOid']; continue
         rc, o = sh(['gh', 'pr', 'view', p, '-R', REPO, '--json', 'state,isDraft,baseRefName,headRefOid,headRefName,isCrossRepository,statusCheckRollup,title'])
-        meta[p] = json.loads(o) if rc == 0 else None
+        try: meta[p] = json.loads(o) if rc == 0 else None
+        except ValueError: meta[p] = None   # landing review HIGH 2: unparseable gh output is a failed look, not a crash (exit 1 = withdraw)
         if meta[p]: CUR[p] = meta[p]['headRefOid']
         if meta[p] and p in AT: meta[p]['headRefOid'] = AT[p]
     SYNC_INFO = {}
@@ -2705,6 +2748,8 @@ def main():
             print(f"ROUND-TIMEOUT judged {sum(1 for q in EMITTED if not res[q].get('interrupted'))} of {len(prs)} (SIGTERM at {time.strftime('%H:%M:%SZ', time.gmtime(STOP[0]))}; next unjudged #{p}; release/sync first)", flush=True); break
         prev = p
         m = meta[p]; why = []
+        if not m and recheck:   # landing review HIGH 2: was `continue` -> main() returned -> exit 0 = "RECHECK OK" with no look at all
+            print(f'RECHECK-COULD-NOT-LOOK #{p} {recheck[:8]} :: gh view failed'); sys.exit(2)   # rr/automerge.sh:45 keeps the line, no merge
         if not m: res[p] = dict(verdict='REFUSE', why=['gh view failed']); continue
         H = m['headRefOid']; h8 = H[:8]
         if queue and p not in AT:   # L9 6 Dec (observer 20:56): a moved head takes its old queue line with it (before any early exit)
@@ -2835,16 +2880,19 @@ def main():
             _, ci = sh(f"gh pr view {p} -R {REPO} --json statusCheckRollup | python3 {RR}/ci-grade.py | tail -n 1")
         if ci.strip() != 'GREEN': why.append('C: CI ' + ci.strip())
         green = sorted(f for f, v in logs.items() if v['end'] == 'DETACHED-END rc=0')
+        lf_ = look_failed(why, bool(COLLECT_FAIL) or frc != 0)   # landing review HIGH 1: from the failure state, not only the wording
         if recheck:
             hd = held(p, m['baseRefName'], m.get('title'))
             ok = H == recheck and keep_signed(H, why) and not hd
+            if not ok and H == recheck and not hd and os.path.exists(os.path.join(OK, H)) and lf_:
+                print(f'RECHECK-COULD-NOT-LOOK #{p} {recheck[:8]} :: ' + '; '.join(why)[:300]); sys.exit(2)   # rr/automerge.sh:45 keeps the line
             print(('RECHECK-OK' if ok else 'RECHECK-REFUSE') + f' #{p} {recheck[:8]}' + ('' if ok else ' :: ' + ('head moved to ' + H[:8] if H != recheck else hd or '; '.join(why)[:300] or 'no receipt')))
             sys.exit(0 if ok else 1)
         if STOP: CACHE.pop(str(p), None); res[p] = dict(head=H, base=m['baseRefName'], verdict='INTERRUPTED', why=['I: the round timeout (SIGTERM) came while this change was judged; its subprocesses may be dead, so no verdict was reached: no sign, receipt, queue, withdraw or cache entry; the next round judges it'], need=[], arm=None, green=[], ignored=[], interrupted=True); continue   # L9 6 Dec (observer 18:09, MED-1): fail closed
         qf = queue_file(m['baseRefName'])   # XO 2 Dec 08:04: the PR's OWN queue (main too), not int only
         if queue and why and not keep_signed(H, why) and fresh_sign(H, T_COLLECT):
             res_w = f'NOT WITHDRAWN from {qf}: its receipt is newer than this round\'s collect (a fresher sign; the next round re-grades)'
-        elif queue and why and not keep_signed(H, why) and withdraw(RR + '/' + qf, p, H):
+        elif queue and why and not keep_signed(H, why) and not lf_ and withdraw(RR + '/' + qf, p, H):   # a failed look never withdraws (LANDING-38-SIGNER)
             res_w = f'WITHDRAWN from {qf} ({why[0][:120]})'
         else: res_w = None
         res[p] = dict(head=H, base=m['baseRefName'], verdict='SIGN' if not why else 'REFUSE', why=why, need=need,
@@ -2869,6 +2917,13 @@ def main():
         hd = held(p, m['baseRefName'], m.get('title'))
         if not why and queue and hd: res[p]['not_queued'] = hd; stopped = True   # XO sequencing ruling: signed, never queued
         if queue and hd and withdraw(RR + '/' + qf, p, H): res[p]['withdrawn'] = 'WITHDRAWN (' + hd + ')'
+        if not why and queue and not stopped and not STOP and m['baseRefName'] in QUEUES:   # LANDING-38-SIGNER: never queue a CONFLICTING head
+            mr_, mn_ = mergeable_refusal(p, m, H, sh)
+            if mn_: res[p]['mergeable_note'] = mn_
+            if mr_:
+                res[p]['not_queued'] = mr_; stopped = True
+                if mr_.startswith('M: GitHub says CONFLICTING') or 'conflicts in' in mr_:
+                    if withdraw(RR + '/' + qf, p, H): res[p]['withdrawn'] = 'WITHDRAWN (' + mr_ + ')'
         if not why and queue and not stopped and m['baseRefName'] in QUEUES:
             q = RR + '/' + QUEUES[m['baseRefName']]; line = f"{p} {H} {m['baseRefName']}"
             try: rtxt = open(os.path.join(OK, H)).read()

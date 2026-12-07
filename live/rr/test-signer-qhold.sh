@@ -19,7 +19,16 @@ class FakeQ:
 m.QEDIT = FakeQ
 def gh_ok(cmd, **kw): calls.append(cmd); order.append('label'); return 0, ''
 def gh_bad(cmd, **kw): calls.append(cmd); order.append('label'); return 1, 'HTTP 502'
-# 1 behind others: labelled, then appended, label first
+# 0 (L9 LANDING-38-SIGNER) the LIVE rule since XO GO 5 Dec: HOLD_NO_UNION_BEHIND = False (the merge loop refuses "not its
+#   turn"), so a PR queued behind others is appended with NO label and no gh call. Arms 1 and 3 below test the DORMANT label
+#   path, which still exists in the code behind that flag, so they run with the flag forced on (restored after).
+ok('the live flag is off (queue order kept by the merge loop, XO GO 5 Dec)', getattr(m, 'HOLD_NO_UNION_BEHIND', None) is False)
+calls.clear(); order.clear(); open(q, 'w').write('15356 ' + 'a'*40 + ' main\n15283 ' + 'b'*40 + ' main\n')
+r = m.queue_with_hold(q, '15377 ' + 'z'*40 + ' main', 15377, gh_ok)
+ok('flag off: a PR behind others is queued with no label and no gh call', r[0] is True and not calls and '15377 ' in open(q).read())
+_live_flag = m.HOLD_NO_UNION_BEHIND; m.HOLD_NO_UNION_BEHIND = True
+# 1 behind others: labelled, then appended, label first (dormant path, flag forced on)
+calls.clear(); order.clear()
 open(q, 'w').write('15356 ' + 'a'*40 + ' main\n15283 ' + 'b'*40 + ' main\n')
 r = m.queue_with_hold(q, '15378 ' + 'c'*40 + ' main', 15378, gh_ok)
 ok('a PR queued behind others is queued', r[0] is True)
@@ -34,6 +43,7 @@ ok('a PR that is next in order goes in unheld', r[0] is True and not calls)
 calls.clear(); order.clear(); open(q, 'w').write('15356 ' + 'a'*40 + ' main\n')
 r = m.queue_with_hold(q, '15401 ' + 'e'*40 + ' main', 15401, gh_bad)
 ok('a label that cannot be added leaves it unqueued (fail closed)', r[0] is False and '15401 ' not in open(q).read() and 'train-hold' in r[1])
+m.HOLD_NO_UNION_BEHIND = _live_flag   # back to the live value for the arms below
 # 4 its own stale line only (re-queue of the same PR): not "behind others"
 calls.clear(); open(q, 'w').write('15402 ' + 'f'*40 + ' main\n')
 r = m.queue_with_hold(q, '15402 ' + 'g'*40 + ' main', 15402, gh_ok)
