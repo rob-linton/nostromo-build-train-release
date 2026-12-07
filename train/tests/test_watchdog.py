@@ -462,6 +462,65 @@ def g_launches_waiting_at_the_picker_beside_a_free_host():
 
 
 @case
+def g_a_launcher_that_gave_up_keeps_the_picker_warning_until_it_is_put_back_or_ruled():
+    """XO's condition, 7 Dec: LAUNCHES-WAITING-AT-PICKER must not clear merely because the count fell. A launcher that
+    gives up leaves the picker's waiter list; lane 6 logs it (rr/picker-gaveup.log) from the scheduler's switch-on."""
+    H, H2 = "a" * 40, "b" * 40
+    ln = lambda t, kind, pr="85345", head=H, tag="cover85345g0dac", waited="14400", who="queue-X-gaterow.sh": "\t".join(
+        [str(t), "2026-12-07T00:00:00Z", kind, pr, head, tag, waited, who])
+    G = lambda *lines: W.gaveup_read("\n".join(lines) + "\n", NOW)
+    g = G(ln(NOW - 5000, "GAVEUP"), ln(NOW - 900, "GAVEUP", pr="85853", tag="cover85853g0dac"), ln(NOW - 300, "REPLACED", pr="85853", tag="cover85853g0dac"))
+    eq((g["n"], g["last_hour"], g["bad"]), ({"GAVEUP": 2, "REPLACED": 1}, 1, 0))
+    eq([(o["pr"], o["tag"], o["waited_s"]) for o in g["open"]], [("85345", "cover85345g0dac", 14400)], "the one put back is closed; the other is open")
+    eq(G(ln(NOW - 5000, "GAVEUP"), ln(NOW - 100, "RULED"))["open"], [], "a ruling closes it too")
+    eq(len(G(ln(NOW - 5000, "GAVEUP"), ln(NOW - 100, "REPLACED", head=H2))["open"]), 1, "a line for another head does not close it")
+    eq(len(G(ln(NOW - 5000, "GAVEUP"), ln(NOW - 100, "REPLACED", tag="cover85345other"))["open"]), 1, "nor one for another tag")
+    eq(len(G(ln(NOW - 100, "REPLACED"), ln(NOW - 50, "GAVEUP"))["open"]), 1, "a put-back BEFORE the give-up does not close it")
+    eq(len(G(ln(NOW - 5000, "GAVEUP"), ln(NOW - 4000, "REPLACED"), ln(NOW - 30, "GAVEUP"))["open"]), 1, "given up again after being put back: open again")
+    eq(G(ln(NOW - 86401, "GAVEUP"))["open"], [], "a give-up over a day old is no longer shown as open")
+    eq(len(G(ln(NOW - 86400, "GAVEUP"))["open"]), 1, "exactly a day: still open")
+    eq(G(ln(NOW - 86401, "GAVEUP"))["n"], {}, "and not in the 24-hour counts")
+    g = G("not a line", "123\tx\tELSE\t1\t" + H + "\ttag", ln(NOW - 10, "GAVEUP", waited=""), "")
+    eq((g["bad"], len(g["open"]), g["open"][0]["waited_s"]), (2, 1, None), "unreadable lines are counted, never guessed; an empty wait is None")
+    eq(W.gaveup_read("", NOW), {"n": {}, "last_hour": 0, "bad": 0, "open": []})
+    with tempfile.TemporaryDirectory() as d:
+        eq(W.gaveup_facts(d, NOW), None, "no log yet: no fact")
+        open(os.path.join(d, "picker-gaveup.log"), "w").write(ln(NOW - 60, "GAVEUP") + "\n")
+        eq(len(W.gaveup_facts(d, NOW)["open"]), 1)
+    R = W.rule_launches_waiting_at_picker
+    one = G(ln(NOW - 2000, "GAVEUP"))
+    def facts(waiting=True, held=1200, gaveup=one, **kw):
+        f = healthy(hosts=[host("worker_a", load5=31.0), host("worker_b", load5=34.0)], **kw)
+        n = 110 if waiting else 3
+        f["admission"] = {"t": NOW - 40, "picks": 4, "holds": {"PACE": 47}, "ordered_picker": {"waiters": n, "real": {"by_class": {
+            "5": {"n": n, "listed_median_s": 53, "real_median_s": 4163, "lost_place": 59}}}}}
+        f["sched"] = {"load_hold": 90.0}
+        f["gaveup"] = gaveup
+        f["held"] = {"picker-wait": held} if held is not None else {}
+        return f
+    a = R(facts(waiting=False))
+    eq(ids(a), ["LAUNCHES-WAITING-AT-PICKER"], "the count fell under the line, one give-up is open: the warning stays")
+    eq("not because they all" in a[0].message and "#85345 cover85345g0dac" in a[0].message and "after waiting 4 h" in a[0].message and "lane 6 puts each back" in a[0].message, True, a[0].message)
+    eq((a[0].severity, a[0].evidence["waiting"], len(a[0].evidence["gave_up_open"])), ("warn", None, 1))
+    eq(W.conditions(facts(waiting=False)).get("picker-wait"), True, "and its clock keeps running (the same key, so the time held carries over)")
+    eq(ids(R(facts(waiting=False, gaveup=G(ln(NOW - 2000, "GAVEUP"), ln(NOW - 60, "REPLACED"))))), [], "put back: it clears")
+    eq(W.conditions(facts(waiting=False, gaveup=G(ln(NOW - 2000, "GAVEUP"), ln(NOW - 60, "RULED")))).get("picker-wait"), None, "ruled: the clock stops")
+    eq(ids(R(facts(waiting=False, gaveup=None))), [], "no log at all: as before")
+    eq(ids(R(facts(waiting=False, held=600))), [], "a give-up alone warns only after the same 15 minutes")
+    a = R(facts())
+    eq("110 launches" in a[0].message and "Also: 1 launch(es) GAVE UP" in a[0].message and len(a[0].evidence["gave_up_open"]) == 1, True, "still waiting AND a give-up open: both said in one warning")
+    eq("GAVE UP" in R(facts(gaveup=G()))[0].message, False, "nothing open: the warning reads as before")
+    eq(W.conditions(facts(waiting=False, store_stale=True)).get("picker-wait"), None, "a stale store times nothing")
+    six = G(*[ln(NOW - 3000 + i, "GAVEUP", pr=str(15000 + i), tag="t%d" % i) for i in range(6)])
+    eq("and more" in R(facts(waiting=False, gaveup=six))[0].message and "6 launch(es)" in R(facts(waiting=False, gaveup=six))[0].message, True, "five are named, the rest counted")
+    f = facts(waiting=False); f["now"] = NOW
+    line = W.gaveup_line(f)
+    eq("1 gave up (1 in the last hour), 0 put back" in line and "**1 still open**" in line and "#85345 cover85345g0dac" in line, True, line)
+    f["gaveup"] = G(ln(NOW - 2000, "GAVEUP"), ln(NOW - 60, "REPLACED"), "junk")
+    eq("none open" in W.gaveup_line(f) and "1 line(s) in the log could not be read" in W.gaveup_line(f), True, W.gaveup_line(f))
+
+
+@case
 def g_wholecrate_switch_and_the_signers_list():
     """Option B phase 1: with the switch at record or on, a missing, unreadable or hour-old ready list is a warning."""
     R = W.rule_wholecrate_list

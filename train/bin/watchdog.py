@@ -380,6 +380,65 @@ def pacing_aside(rr, now, changes=None):
     return out
 
 
+GAVEUP_KINDS = ("GAVEUP", "REPLACED", "RULED")
+
+
+def gaveup_read(text, now, day=86400):
+    """Pure. Lane 6's log of launchers that stopped asking the slot picker (rr/picker-gaveup.log, written from the
+    scheduler's switch-on, 7 Dec 2026). One tab-separated line each: epoch, UTC time, GAVEUP|REPLACED|RULED, PR, head (40),
+    tag, seconds waited, launcher. A GAVEUP is OPEN until a later REPLACED (the launch was put back in the queue) or RULED
+    (someone decided it need not run) line names the same PR, head and tag. Lines that do not parse are counted, not
+    guessed at. -> {"n": {kind: lines in the last 24 h}, "last_hour": give-ups in the last hour, "bad": n,
+    "open": [{"t", "pr", "head", "tag", "waited_s", "launcher"}] oldest first, give-ups of the last 24 h only}."""
+    n, bad, last_hour, opened = collections.Counter(), 0, 0, {}
+    for ln in text.split("\n"):
+        if not ln.strip():
+            continue
+        c = ln.split("\t")
+        if len(c) < 6 or not c[0].isdigit() or c[2] not in GAVEUP_KINDS:
+            bad += 1
+            continue
+        ts, kind, key = int(c[0]), c[2], (c[3], c[4], c[5])
+        if kind == "GAVEUP":
+            opened[key] = {"t": ts, "pr": c[3], "head": c[4], "tag": c[5],
+                           "waited_s": int(c[6]) if len(c) > 6 and c[6].isdigit() else None, "launcher": c[7] if len(c) > 7 else ""}
+            if now - ts <= 3600:
+                last_hour += 1
+        else:
+            g = opened.get(key)
+            if g and g["t"] <= ts:
+                del opened[key]
+        if now - ts <= day:
+            n[kind] += 1
+    return {"n": dict(n), "last_hour": last_hour, "bad": bad,
+            "open": sorted((g for g in opened.values() if now - g["t"] <= day), key=lambda g: g["t"])}
+
+
+def gaveup_facts(rr, now):
+    """-> gaveup_read of rr/picker-gaveup.log, or None when the file does not exist (before lane 6 writes it). Read-only."""
+    try:
+        return gaveup_read(open(os.path.join(rr, "picker-gaveup.log"), errors="replace").read(), now)
+    except OSError:
+        return None
+
+
+def gaveup_line(f):
+    g = f["gaveup"]
+    n = g["n"]
+    line = (f"- launchers that stopped asking the slot picker (lane 6's log rr/picker-gaveup.log), last 24 hours: "
+            f"{n.get('GAVEUP', 0)} gave up ({g['last_hour']} in the last hour), {n.get('REPLACED', 0)} put back in the queue, "
+            f"{n.get('RULED', 0)} ruled not needed")
+    if g["open"]:
+        o = g["open"][0]
+        line += (f"; **{len(g['open'])} still open** (given up, not put back, not ruled): oldest #{o['pr']} {o['tag']} "
+                 f"{dur(f['now'] - o['t'])} ago")
+    else:
+        line += "; none open"
+    if g["bad"]:
+        line += f"; {g['bad']} line(s) in the log could not be read"
+    return line
+
+
 def rule_pacing_aside(f):
     out = []
     for a in f.get("pacing_aside") or []:
@@ -900,7 +959,9 @@ def picker_wait(f):
 def conditions(f):
     """Timed conditions -> {key: value}. A key keeps its start time in kv while its value stays the same."""
     c = {}
-    if not f["store_stale"] and picker_wait(f):
+    # the clock keeps running while a launcher that GAVE UP has not been put back or ruled: a waiter that stops asking
+    # leaves the picker's list, so the count falls without anything having started (XO's condition, 7 Dec)
+    if not f["store_stale"] and (picker_wait(f) or (f.get("gaveup") or {}).get("open")):
         c["picker-wait"] = True
     for name, L in f["loops"].items():
         if L["kind"] == "heartbeat" or L["up"]:
@@ -1066,6 +1127,7 @@ def gather(c, now=None, inject=None):
     f["launchers_waiting"] = launchers_waiting(f["kv"], now)
     f["pacing"] = inject["pacing"] if "pacing" in inject else pacing_facts(T.RR, now)
     f["pacing_aside"] = inject["pacing_aside"] if "pacing_aside" in inject else pacing_aside(T.RR, now)
+    f["gaveup"] = inject["gaveup"] if "gaveup" in inject else gaveup_facts(T.RR, now)
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)
@@ -1331,8 +1393,20 @@ def rule_launches_waiting_at_picker(f):
     this watchdog: 108 launches waiting, both hosts at a third of the load hold, every refusal a pacing one."""
     pw = picker_wait(f)
     held = f["held"].get("picker-wait", 0)
-    if not pw or held < PICKER_WAIT_HELD_S:
+    gone = (f.get("gaveup") or {}).get("open") or []
+    if held < PICKER_WAIT_HELD_S or not (pw or gone):
         return []
+    gave = ""
+    if gone:
+        names = ", ".join(f"#{g['pr']} {g['tag']} ({dur(f['now'] - g['t'])} ago" + (f", after waiting {dur(g['waited_s'])}" if g.get("waited_s") is not None else "") + ")" for g in gone[:5])
+        gave = (f"{len(gone)} launch(es) GAVE UP waiting and have not been put back in the queue or ruled not needed "
+                f"(lane 6's log rr/picker-gaveup.log): {names}{' and more' if len(gone) > 5 else ''}. A launcher that gives up leaves "
+                f"the picker's list, so a falling count is not a start. Owner: lane 6 puts each back (a REPLACED line) or the XO "
+                f"rules it not needed (a RULED line); this warning stays until every one has such a line, or is a day old.")
+    if not pw:
+        return [Alert("LAUNCHES-WAITING-AT-PICKER", "warn",
+                      f"The count of launches waiting at the slot picker is under the warning line now, but not because they all "
+                      f"started: " + gave, {"waiting": None, "gave_up_open": gone[:20], "held_s": held})]
     worst = max(pw["classes"].items(), key=lambda kv: kv[1]["real_median_s"])
     holds = ", ".join(f"{n} for {k}" for k, n in sorted(pw["holds"].items(), key=lambda kv: -kv[1])) or "none"
     hold = (f.get("sched") or {}).get("load_hold")
@@ -1342,9 +1416,10 @@ def rule_launches_waiting_at_picker(f):
                   f"{', '.join(f'{h} is at 5-minute load {v:g}' for h, v in sorted(pw['free'].items()))}"
                   f"{f' (the load hold is {hold:g})' if isinstance(hold, (int, float)) else ''}, for the last {dur(held)}. "
                   f"In the last sampled minute the picker started {pw['picks'] if pw['picks'] is not None else '?'} and answered HOLD: {holds}. "
-                  f"Starts are being held back by the picker's rules, not by the hosts. " + picker_wait_cause(pw),
+                  f"Starts are being held back by the picker's rules, not by the hosts. " + picker_wait_cause(pw)
+                  + (" Also: " + gave if gave else ""),
                   {"waiting": pw["waiting"], "classes": pw["classes"], "free": pw["free"], "holds": pw["holds"],
-                   "picks": pw["picks"], "held_s": held, "load_hold": hold})]
+                   "picks": pw["picks"], "held_s": held, "load_hold": hold, "gave_up_open": gone[:20]})]
 
 
 def rule_host_empty(f):
@@ -1909,6 +1984,8 @@ def render_status(f, open_now, recent, note=None):
     r_ = collections.Counter(r["kind"] for r in f["rows"] if r["state"] == "running")
     oldest = max([now - (r.get("queued_at") or now) for r in f["rows"] if r["state"] == "queued"], default=0)
     L.append(admission_line(f, now))
+    if f.get("gaveup") is not None:          # shown once lane 6's log exists
+        L.append(gaveup_line(f))
     if any((f.get("wholecrate") or {}).get(k) is not None for k in ("switch", "list")):   # shown once option B phase 1 is in play
         L.append(wholecrate_line(f))
     L.append(f"- rows already placed on a host (one row = one test run in a build slot) and waiting there: {sum(q.values())}"
