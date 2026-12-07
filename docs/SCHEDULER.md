@@ -634,3 +634,49 @@ check-timeout-probe-safety (its red step was test-argv-secret-patterns), one pri
 So in five hours that included a host at 1.35 times its cores for three minutes (11:02Z) and another over-cores
 minute (12:03Z), no row failed for timing. That bounds what the current pacing protects against on this evidence: it
 is not zero risk, it is no observed cost at peaks of that size and length.
+
+### Charge by kind, in for 22 minutes 47 seconds and out on its tripwire (7 Dec, 17:20:00Z to 17:42:47Z; written 17:44:16Z)
+
+The observer asked (04:03 AEDT 8 Dec) why 38 launches were held off two half-idle hosts and lifted its own hold on the
+charge file for the quiet stretch before release 38's second full run. What was measured first:
+
+- A pick counts for 300 s at a flat 10. The picker's own comment says what the 10 is: [private quotation omitted]. It is a rate cap, not a measured cost.
+- Mean cores a row uses over its run (median; rows ended in 48 h): script gates 0.9 for 2.4 min; automatic covers of
+  one gate 1.3 for 7.6 min (90th percentile 3.7); lane tests 1.4; other lane rows 1.6; feature-gated 2.1; merged-result
+  3.2; clippy 4.0; whole-crate 4.2 for 100 min.
+- Class 5 had started THREE rows since 06:32Z, against 137, 303 and 286 at classes 1, 2 and 3: under the ordered queue
+  class 5 starts only when nothing better waits, and the pacing never lets the queue empty.
+
+The step, at the XO's minute and on the observer's terms: rr/PICK-CHARGE-BY-KIND as approved on 6 Dec minus its line
+"revert-over 96" (20 lines, sha256 revision-214d31cb6; without that line the file cannot set the engine aside), written
+17:20:00Z after a 200-of-200 equal live replay; a tripwire of this session at a 5-minute load of 70 on either host,
+CPU pressure over 10% for five minutes, or a red class 1 row; out at 18:15Z regardless.
+
+| | the hour before | with the file in (22.8 min) |
+|---|---|---|
+| starts a minute | about 1.4 | 2.1 (48 starts) |
+| class 5 starts | 3 in ten and a half hours | 12 on worker_b alone from 17:34Z |
+| the class 3 queue | 6 waiting | empty by 17:35Z |
+| charges written | all 10 | by 17:35Z: 8 at 4, 11 at 5, 2 at 9, 13 at 10 |
+
+It came out at 17:42:47Z: worker_b's 5-minute load read 70.30. Its 1-minute load went 76.4 (17:40:45Z), 94.8, 102.3
+(17:41:53Z, one sample over its cores), 93.6; CPU pressure (60 s) to 5.6%; worker_a stayed at 42. The engine stayed on
+and no class 1 row went red. Raw output: `~/train-v3/evidence-host-read/charge-step-20261207T1720Z.out` and
+`charge-tripwire-20261207T1720Z.out`.
+
+Why, from the rows on worker_b at 17:42Z: about 58 cores in use, 31 by rows started before the file (two whole-crate
+rows at 13.9 and 11.0) and 27 by rows started with it in. Two of the latter were not light: a cover of the
+integration-targets COMPILE gate, charged 4, was using 10.1 cores, and a feature-gated row charged 9 was using 6.9.
+Eleven starts had been made on that host between 17:30Z and 17:39Z while its 5-minute load read 37 to 45.
+
+What it settles:
+
+- This session's claim that the file [private quotation omitted] was wrong. [private quotation omitted] is right for a cover
+  of a script check and wrong for a cover of a compile gate. A table of charges has to be built from measured cores by
+  the gate a row runs, not by the row's name.
+- The picker paces on the 5-minute load, which read 45 while the 1-minute load was already 76. Any faster pace in that
+  lag overshoots; the lag, not the charge, is what a faster rule has to deal with.
+- Class 5 moved as soon as the classes above it emptied. A floor for class 5 in the ordered queue (the observer's
+  next question, to go to the Captain) may do most of what the file did without loosening the pace.
+
+By the observer's term the file stays out until after the release 38 tag, and it does not come back in this form.
