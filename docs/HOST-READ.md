@@ -1,7 +1,7 @@
 # The host read: what a decision costs, and the proposal to cut it
 
 Written 7 Dec 2026 07:54Z by the build-train session, on the first night under the v3 engine. Status: **proposal; the
-engine change is being built in this repository and is NOT installed.** Read by: the observer first, then the XO.
+engine change is built on branch `host-read` and is NOT installed** (see [private quotation omitted] at the end). Read by: the observer first, then the XO.
 Nothing here touches the load hold (90), the cap on full test-suite rows (5) or any pacing file.
 
 ## What was measured (7 Dec, both build hosts, 96 cores each)
@@ -114,3 +114,73 @@ with the gate-row guard's install; until then the fallback is slower and correct
 
 The load hold's level; the cap of 5; the placement rule (off until the load is understood); the charge table.
 Whether 90 is the right number is a question for the Captain with a day of pressure figures beside the load.
+
+## What is built (7 Dec 08:08Z; branch `host-read`, commit revision-854566338; nothing installed)
+
+| file | installed / main | branch `host-read` |
+|---|---|---|
+| `train/sched/pick.py` (the engine) | revision-291d6e3dc | revision-ceb73ec4c |
+| `train/sched/install-engine.sh` | revision-6155dd725 | revision-2a80d239b |
+| `rr/slotpick.sh` (lane 6's picker) | revision-770b23885 | not touched |
+
+The two diffs for the observer's read, and the test output, are in `~/train-v3/evidence-host-read/`:
+`engine-revision-291d6e3dc-to-revision-ceb73ec4c.diff` (131 lines), `install-engine-swap-equal.diff` (99 lines),
+`diff-test-two-options.diff` (73 lines), `test_read.out`, `read-mutants.out`, `swap-equal-test.out`,
+`existing-suites.out`, `differentials.summary` with one file per differential.
+
+**The engine diff, in words.** (1) The two cold penalties are computed by one function, `cold_penalties`, used by the
+decision (where the same three lines stood) and by the read. (2) `RCMD_LEAN` is built from `RCMD` by three replacements,
+each asserted to occur exactly once: the listing becomes `0`; the cached load file is used only at 15 s old or less; a
+`PSI` line is printed before the closing line. (3) `read_params` and `read_is_lean`: only a first non-comment line
+reading exactly `mode lean`, and only when both of the call's penalties are 0. (4) `read_hosts` passes that to
+`read_host`. (5) The decision parses a `PSI` line into its log record and marks the record `read: lean`; both fields
+are written to the decision log only when the lean read was used, so a full read's log line is unchanged. No rule
+reads either.
+
+**The observer's five conditions (7 Dec 18:56 AEDT) and where each is met.**
+1. *Absent = today's command, checked as a string.* `test_read.py` holds the fingerprints of the command the installed
+   engine composes (taken from `~/train-v3/sched/pick.py`, revision-291d6e3dc) for four slot lists and of its template, and
+   checks them twice: against the new engine's `RCMD`, and against the command actually handed to the ssh helper's
+   stand-in on a call with the settings file absent. (The differential does run the real command too: its stand-in
+   helper executes it with HOME set to a made-up host folder. The string check is there all the same.)
+2. *`--swap-equal` as its own diff.* Built as a separate path; the shadow gate of `--switch-on` is untouched. It runs
+   the differential itself, between the pinned file and the source file, with the texts of `rr/SCHED-V3-HEAD` and
+   `rr/SCHED-V3-PLACE` as they are at that moment on BOTH sides (`diff-test.py --settings-both`), 300 scenarios (only a
+   folder that is not the live one may ask for fewer), and refuses on anything but `equal=300 diverging=0`. It also
+   refuses when the flag is absent or names another engine than the pinned one, when a fallback log or a tripped flag
+   exists, when the guard is not running, when `rr/SCHED-V3-READ` already exists, when the picker lacks the current
+   hand-over lines, or when anything moved while the differential ran. Then flag off, install (the old engine kept as
+   `pick.py.prev`), flag on with the new hash; one CHANGES line names both hashes and the differential's result. It
+   reads back: the flag and the pinned hash; that `rr/SCHED-V3-HEAD` is present and unchanged; the guard's state and
+   whether its start time moved; the fallback log and tripped flags; and, within 90 s, that the first decisions of the
+   new engine carry the head rule. **This path is for an engine whose diff the observer has read and whose minute the XO
+   has named. The tool cannot check that; the run sheet does.** `swap-equal-test.py`: 13 cases with the real
+   differential (two swaps, one refusal for an engine that decides differently, ten other refusals).
+3. *The engine diff read against the installed file.* It is the first file listed above; both hashes are in its name.
+4. *Other readers of the count, and other listers of the folders.* `slot-mover.py` line 72 reads the pick line with
+   `re.search(r"load5((?: [a-z0-9]+=[0-9.?]+)+)", line)`: the loads only. Census 08:06Z of the live script folders for
+   anything naming a slot's `debug/deps`: the picker; `prio_move.py` line 216 (its own listing of every slot, not running
+   and in no unit); `loadprobe.sh` and `hogprobe.sh` (lane 6's hand probes, last touched 3 Dec, not running);
+   `sp-live-ctl.sh` (a copy of the picker under test control); the rest are row scripts that build in the folder. On a
+   timer today, then: every call of the picker (launchers, the cover loop, the placer, the slot mover), and the
+   observer's own train check, which it is changing to a first-entry test. This repository's watchdog, collectors and
+   sampler do not list the folders.
+5. *The lean flip is its own measured step*, at least 15 minutes clear of any other train change (lane 6's placer fix
+   and the gate-row guard's install included), with: decision time, decisions per minute beside starts per minute, `ls`
+   and ssh sessions on the hosts, both loads, CPU pressure. If starts do not rise when the read gets cheap, that is said
+   plainly and the loop hypothesis is dropped.
+
+**Test results** (the evidence files carry the lines): `test_read.py` 11 tests pass; `read-mutants.py` 20 of 20
+one-place faults caught; `swap-equal-test.py` 13 cases pass; the engine's existing suites pass on the new file
+(`test_decide` 52, `test_place` 38, `test_head` 20). The four differentials against the installed engine (settings
+file absent, 300 scenarios; lean, 300; the live head setting on both sides, 300; lean with the live head setting, 200)
+are recorded in `differentials.summary` when they end.
+
+## A correction recorded here because this document's figures came out of it
+
+At 07:44Z this session told the XO and the observer that worker_b's load spike was [private quotation omitted]. That was read from a sampler that counted any process whose command line named a slot folder, and the
+picker's own `ls` of every slot's build folder does. Withdrawn at 07:51Z. The sampler now groups by program and by the
+folder a process runs in (`train/bin/measure/load-sampler.sh`), and counts lane 9's offload route (jobs no slot holds)
+under its own heading. What a full-suite row itself costs is measured by that sampler from now; one sample at 08:07Z
+did show two full-suite rows with 39 and 21 runnable threads of their own (a compile and link phase) at a load of 69.
+
