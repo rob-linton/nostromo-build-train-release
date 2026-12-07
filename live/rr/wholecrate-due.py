@@ -436,6 +436,12 @@ def main(argv):
             due, why = False, 'already launched for this key at %s' % time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(at))
     ttl = 0 if (due is not False or not asked) else (TTL_LAUNCHED if str(why).startswith('already launched') else
                                                      TTL_RUNNING if isinstance(v, dict) and v.get('running') else TTL_OTHER)
+    # lane 9's note that the two helper results (doc-links, union status) came from the signer's round and were not run
+    # afresh ("reused from the round (same head, base tip unchanged): ...") is carried into the line and the record, so a
+    # DUE that rests on a reused result says so. It changes no answer (7 Dec, lane 9's hr3).
+    notes = [w for w in (v.get('why') if isinstance(v, dict) and isinstance(v.get('why'), (list, tuple)) else []) if isinstance(w, str) and w.startswith('reused from the round')]
+    if notes and due is not None:
+        why = '%s; %s' % (why, '; '.join(notes)[:300])
     word = 'NO-LOOK' if due is None else ('DUE' if due else 'NOT-DUE')
     print('%s %s %s key=%s class=%s why=%s' % (pr, head, word, key or '-', cls, ' '.join(str(why).split())))
     try:
