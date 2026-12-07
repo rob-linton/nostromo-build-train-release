@@ -601,3 +601,14 @@ For the revised rule (this week; nothing changed on 7 Dec): before any question 
 whole-crate, full-suite and package rows running on each host as an input, and send a heavy row to the host with
 fewer. The engine already counts full-suite rows per host for the cap of five. A higher target alone admits more of
 the same case.
+
+### Correction to the band table's reds (found 11:50Z on 7 Dec)
+
+The first read above says no picker-started row had ended red. That was wrong: the table judged a row by its exit
+code, and a row can end with exit code 0 and a red step (the event store's `rc` is the launcher's exit code; the
+result is in `steps`). Fixed in commit revision-913c99d59, with the load report and the union table. Over the whole observe
+period to 11:50:00Z (199 picker starts, 167 ended) the reds by band of lowest projected load are: 0-40, 0 of 3;
+40-50, 1 of 8; 50-60, 4 of 33; 60-70, 4 of 58; 70-80, 3 of 48; 80-90, 4 of 13; 90+, 0 of 4. A red here is any failed
+step; the sixteen have not yet been read for timing. In the burst on worker_a (the named case) two full-suite rows
+ended red, change-revision-b74c63466 and change-revision-9d17a4518: each one test program failing in about 3 s with no timeout text, and change-revision-9d17a4518's program
+was already red on another change before the burst.
