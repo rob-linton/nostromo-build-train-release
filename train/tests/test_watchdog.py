@@ -318,6 +318,28 @@ def f_signed_not_merging():
 
 
 @case
+def rows_a_launcher_dropped_and_nobody_put_back_warn_after_six_hours():
+    # 8 Dec (the observer): about 105 "SKIP ... no pick" lines sat in live launchers and nothing read them; 65 rows were
+    # still owed on 41 open changes, eleven of them the bottom of a stack
+    owed = [{"pr": "84954", "head": "651813a5", "draft": False, "tags": ["l3cl84954", "l3mc84954", "l3tn84954"], "first_t": NOW - 7 * 3600},
+            {"pr": "85306", "head": "08951188", "draft": False, "tags": ["l2c85306"], "first_t": NOW - 5 * 3600},           # under six hours: not yet
+            {"pr": "85462", "head": "aaaaaaaa", "draft": True, "tags": ["l2t85462"], "first_t": NOW - 30 * 3600}]            # a draft: owed, but no warning
+    d = {"distinct": 248, "changes": 128, "by_what": {}, "owed": owed, "owed_rows": 5, "alive": 13, "launchers": 156, "moved": 399}
+    f = healthy(launcher_drops=d)
+    a = W.rule_rows_dropped_and_owed(f)
+    eq([(x.id, x.severity) for x in a], [("ROWS-DROPPED-AND-OWED", "warn")])
+    assert "3 test run(s) on 1 open change(s)" in a[0].message and "#84954 at 651813a5: l3cl84954 l3mc84954 l3tn84954" in a[0].message, a[0].message
+    assert "85306" not in a[0].message and "85462" not in a[0].message, a[0].message
+    line = W.drops_line(f)
+    assert "248 on 128 change(s)" in line and "5 row(s) STILL OWED on 3 open change(s)" in line and "#84954 (3)" in line, line
+    f["launcher_drops"] = dict(d, owed=[], owed_rows=0)
+    eq(ids(W.rule_rows_dropped_and_owed(f)), [], "nothing owed")
+    assert "none still owed" in W.drops_line(f)
+    f["launcher_drops"] = None                                   # the census could not be made: no alert, and no line on the page
+    eq(ids(W.rule_rows_dropped_and_owed(f)), [])
+
+
+@case
 def f_stale_hold_a_label_still_on_after_the_receipt():
     # 7 Dec (the XO): #85892's train-hold stayed on 4.4 h after its receipt at the same head, first in the chat queue with six
     # signed changes behind it; the alert of the day said "no hold in force" and fired only after the label came off
@@ -750,8 +772,10 @@ def tick(c, now, without=(), agent=0, dry=False, arm_units=()):
     T.kv_set(c, "drift.last_commit_t", now - 5)
     c.execute("UPDATE hosts SET updated_at=?", (now,))
     c.commit()
+    # full_runs and launcher_drops are injected as "not read": left out, a pass reads GitHub's real full runs and this
+    # box's real launcher files, and eight of these tests failed on 8 Dec for as long as a real full run was red
     inj = {"procs": [dict(p, start=NOW - 7200) for p in procs(without)], "units": {}, "agent": agent,
-           "arm_units": None if arm_units is None else list(arm_units), "full_runs": None,   # not read: a pass must not read GitHub's real full runs (8 Dec: eight tests failed while a real run was red)
+           "arm_units": None if arm_units is None else list(arm_units), "full_runs": None, "launcher_drops": None,
            "gh": {"t": now, "ok": True, "core": 4000, "core_limit": 5000, "graphql": 4000, "graphql_limit": 5000}}
     return quiet(W.run_pass, c, dry=dry, inject=inj, now=now)
 
@@ -866,7 +890,7 @@ def e2e_dry_writes_nothing():
     c.commit()
     c.close()
     ro = T.db(readonly=True)
-    _, open_now, raised, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "full_runs": None,
+    _, open_now, raised, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "launcher_drops": None,
                                                                               "gh": {"t": NOW, "ok": False, "err": "not read"}})
     eq([a.id for a, _ in raised], ["DRIFT"], "the dry pass still evaluates")
     assert not os.path.exists(W.STATUS_FILE) and not os.path.exists(W.ALERTS_FILE), "dry wrote a file"
@@ -884,7 +908,7 @@ def e2e_busy_store_defers_and_recovers():
     tick(c, NOW)
     other = sqlite3.connect(os.path.join(STATE, "state.db"), timeout=0.2)
     other.execute("BEGIN IMMEDIATE")   # another writer (evlog mid-round) holds the store
-    inj = {"procs": procs(("signer",)), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "gh": {"t": NOW, "ok": False}}
+    inj = {"procs": procs(("signer",)), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "launcher_drops": None, "gh": {"t": NOW, "ok": False}}
     quiet(W.run_pass, c, inject=inj, now=NOW + 60)
     quiet(W.run_pass, c, inject=inj, now=NOW + 120)
     assert "state store was busy" in open(W.STATUS_FILE).read(), "the page says the write was deferred"

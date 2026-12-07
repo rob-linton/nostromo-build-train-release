@@ -426,6 +426,64 @@ def gaveup_facts(rr, now):
         return None
 
 
+DROPS_WINDOW_S = _env("DROPS_WINDOW_S", 3 * 86400)   # launchers written in this window are read for dropped rows
+DROPS_OWED_WARN_S = _env("DROPS_OWED_WARN_S", 6 * 3600)   # a dropped row still owed this long after its launcher was written warns
+
+
+def launcher_drops(now):
+    """Rows a lane launcher gave up on after four hours without a slot ("SKIP #<PR> <tag>: no pick" in its .out file under
+    /tmp/lane_six), read with train/bin/measure/skip_census.py (the observer's finding, 8 Dec 2026: about 105 such lines in
+    live launchers and nothing read them; lane 6's rr/picker-gaveup.log, which the lines above read, was never written).
+    -> skip_census.summary(...) plus "moved", or None when the census cannot be made. Read-only."""
+    try:
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "measure"))
+        import skip_census as SC
+        rows, moved = SC.collect(now - DROPS_WINDOW_S, now=now)
+        s = SC.summary(rows)
+        s["moved"] = moved
+        return s
+    except Exception:   # noqa: BLE001  (a census that cannot be made must not stop the status page)
+        return None
+
+
+def drops_line(f):
+    d = f["launcher_drops"]
+    line = (f"- rows a launcher gave up on (it waited four hours for a slot, printed SKIP and moved on; nothing puts such a row "
+            f"back): {d['distinct']} on {d['changes']} change(s) in launchers written in the last {dur(DROPS_WINDOW_S)}, "
+            f"{d['alive']} of those launchers still alive")
+    if d["owed"]:
+        show = ", ".join(f"#{o['pr']} ({len(o['tags'])})" for o in d["owed"][:12])
+        more = f" and {len(d['owed']) - 12} more" if len(d["owed"]) > 12 else ""
+        line += (f"; **{d['owed_rows']} row(s) STILL OWED on {len(d['owed'])} open change(s)** (open at the same commit, the row "
+                 f"never ran, not in the queue): {show}{more}. Detail: python3 train/bin/measure/skip_census.py")
+    else:
+        line += "; none still owed"
+    return line
+
+
+def rule_rows_dropped_and_owed(f):
+    """A row its launcher gave up on is still owed (the change is open at the same commit, the row never ran and is not in
+    the queue) DROPS_OWED_WARN_S after the launcher was written, on a change that is not a draft. Nothing in the train puts
+    such a row back: a lane does."""
+    d = f.get("launcher_drops")
+    if not d:
+        return []
+    late = [o for o in d["owed"] if not o.get("draft") and f["now"] - o["first_t"] > DROPS_OWED_WARN_S]
+    if not late:
+        return []
+    late.sort(key=lambda o: o["first_t"])
+    rows = sum(len(o["tags"]) for o in late)
+    show = "; ".join(f"#{o['pr']} at {o['head']}: {' '.join(o['tags'][:4])}" + (" ..." if len(o["tags"]) > 4 else "") for o in late[:8])
+    more = f"; and {len(late) - 8} more change(s)" if len(late) > 8 else ""
+    return [Alert("ROWS-DROPPED-AND-OWED", "warn",
+                  f"{rows} test run(s) on {len(late)} open change(s) were dropped by their launcher after waiting four hours for a "
+                  f"slot, and nobody has put them back; the oldest launcher was written {dur(f['now'] - late[0]['first_t'])} ago. "
+                  f"Each change is still open at the same commit, so the work is owed and the change cannot be signed without "
+                  f"it: {show}{more}. The lane that owns each change re-places its rows (or marks the change draft). "
+                  f"Full list: python3 train/bin/measure/skip_census.py",
+                  {"rows": rows, "changes": [o["pr"] for o in late]})]
+
+
 def gaveup_line(f):
     g = f["gaveup"]
     n = g["n"]
@@ -1137,6 +1195,7 @@ def gather(c, now=None, inject=None):
     f["pacing"] = inject["pacing"] if "pacing" in inject else pacing_facts(T.RR, now)
     f["pacing_aside"] = inject["pacing_aside"] if "pacing_aside" in inject else pacing_aside(T.RR, now)
     f["gaveup"] = inject["gaveup"] if "gaveup" in inject else gaveup_facts(T.RR, now)
+    f["launcher_drops"] = inject["launcher_drops"] if "launcher_drops" in inject else launcher_drops(now)
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)
@@ -1778,6 +1837,7 @@ RULES = (
     (rule_hold_file, "HOLD-FILE ", False),
     (rule_signed_not_merging, "SIGNED-NOT-MERGING ", False),
     (rule_stale_hold, "STALE-HOLD ", False),
+    (rule_rows_dropped_and_owed, "ROWS-DROPPED-AND-OWED", False),
     (rule_pacing_aside, "PACING-FILE-SET-ASIDE ", False),
     (rule_wholecrate_list, "WHOLECRATE-LIST-STALE", False),
     (rule_rows_waiting_beside_empty_slots, "ROWS-WAITING-BESIDE-EMPTY-SLOTS", True),
@@ -1995,6 +2055,8 @@ def render_status(f, open_now, recent, note=None):
     L.append(admission_line(f, now))
     if f.get("gaveup") is not None:          # shown once lane 6's log exists
         L.append(gaveup_line(f))
+    if f.get("launcher_drops") is not None:
+        L.append(drops_line(f))
     if any((f.get("wholecrate") or {}).get(k) is not None for k in ("switch", "list")):   # shown once option B phase 1 is in play
         L.append(wholecrate_line(f))
     L.append(f"- rows already placed on a host (one row = one test run in a build slot) and waiting there: {sum(q.values())}"
