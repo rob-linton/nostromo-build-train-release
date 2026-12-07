@@ -1,7 +1,7 @@
 #!/bin/bash
 # gw.sh (L6 7 Dec): end-watcher for rows-704 and up, no ceiling (8xx added 09:0xZ after the l6pkgv15952 miss; PRIO-END first line for gw-prio.txt tags) launched tags; prints newly ended (not in gw-graded.txt) with rc lines; exits on first batch.
 cd "${GW_DIR:-/tmp/lane_six}"; touch gw-graded.txt
-gw_tags() { ls postcut-rows-*.out 2>/dev/null | awk -F'[-.]' '{n=$3+0; if (n>=704) print}' | xargs -r grep -h "DETACHED-LAUNCH" 2>/dev/null | awk '{print $2}' | sort -u; }   # no upper bound (XO 09:0xZ)
+gw_tags() { { ls postcut-rows-*.out 2>/dev/null | awk -F'[-.]' '{n=$3+0; if (n>=704) print}' | xargs -r grep -h "DETACHED-LAUNCH" 2>/dev/null | awk '{print $2}'; grep -h ' START .*DETACHED-LAUNCH' ${GW_PLACER:-/tmp/lane_six/tlplace/tlplace.out} 2>/dev/null | awk '{print $5}'; } | grep -E '^[a-z0-9]+-[0-9a-f]{8}-[a-z0-9]+$' | sort -u; }   # L6 10:1xZ: + placer START tags (l1tl15971/l2tl15984 ends were missed)   # no upper bound (XO 09:0xZ)
 [ "${GW_TAGS_ONLY:-0}" = 1 ] && { gw_tags; exit 0; }
 for i in $(seq 1 60); do
   gw_tags > gw-tags.txt
