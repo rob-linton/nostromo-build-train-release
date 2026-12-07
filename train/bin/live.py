@@ -47,7 +47,43 @@ def last_decision(path, back=400000):
             last = r
         if r.get('rc') == 0:
             starts.append(r)
+        if (r.get('reason') or '').startswith('HOLD: PACE'):
+            LAST_PACE[0] = r
     return last, starts
+
+
+LAST_PACE = [None]          # the newest pacing refusal seen in the decision log's tail
+
+
+def holding(host, v, pace, hold, waiting, now, last_start):
+    """Pure. One sentence on what is holding the next start on a server.
+    v: the server's figures; pace: the newest pacing refusal line (or None); last_start: epoch of the newest start here."""
+    if not waiting:
+        return 'Nothing is waiting, so nothing is being held back.'
+    if not pace or now - pace.get('t', 0) > 30:
+        return 'The scheduler has not refused a start in the last half minute: this server is free to take the next one.'
+    text = pace.get('pace') or ''
+    i = text.find(host + '(')
+    if i < 0:
+        return 'Free to take the next start; the launch at the head of the queue is being offered a slot.'
+    j = text.find(' interim', i + 1)
+    part = text[i:j if j > 0 else len(text)]
+    g = re.search(r'in the last (\d+)s', part)
+    over = re.search(r'load5 ([0-9.]+) \+ (.*?) = ([0-9.]+) over hold', part)
+    out = []
+    if g and last_start and now - last_start >= int(g.group(1)) and not over:
+        return 'The gap after the last start has passed: this server can take the next start now.'
+    if g:
+        gap = int(g.group(1))
+        ago = (now - last_start) if last_start else None
+        left = max(0, gap - ago) if ago is not None else None
+        out.append('Waiting out the gap between starts: one run may start here every %s%s%s.' % (
+            '2 minutes' if gap == 120 else '%d seconds' % gap, (' (the last started %.0f s ago' % ago) if ago is not None else '',
+            (', so the next can start in about %.0f s)' % left) if left is not None else (')' if ago is not None else '')))
+    if over:
+        out.append('%soad budget is full: 5-minute load %.0f plus %.0f points set aside for runs just started is over the limit of %.0f.' % (
+            'Also, the l' if g else 'The l', float(over.group(1)), float(over.group(3)) - float(over.group(1)), hold))
+    return ' '.join(out) or 'Held by the scheduler\'s pacing.'
 
 
 def gather(now=None):
@@ -72,6 +108,9 @@ def gather(now=None):
         p = ((last or {}).get('psi') or {}).get(h) or []
         v['cpu10'], v['cpu60'], v['io10'] = (list(p) + [None, None, None])[:3]
     d['starts_15m'] = collections.Counter(h for h, t in st)          # from the event store: rows that began in the last 15 minutes
+    d['last_start'] = {}
+    for h, t in st:
+        d['last_start'][h] = max(t, d['last_start'].get(h, 0))
     d['last_start_age'] = (now - max(t for h, t in st)) if st else None
     w = collections.defaultdict(list)
     try:
@@ -299,6 +338,8 @@ def enrich(d, now):
     d['merge'] = mq
     busy = sum(len(v['slots']) for v in d['hosts'].values())
     waiting = sum(x['n'] for x in d['queue'])
+    for h, v in d['hosts'].items():
+        v['holding'] = holding(h, v, LAST_PACE[0], d['hold'], waiting, now, d['last_start'].get(h))
     worst = max((state_of(v['load1'], v['load5'], d['hold']) for v in d['hosts'].values()), key=lambda t: ('ok', 'warn', 'crit').index(t[1]), default=('ok', 'ok'))
     longs = sum(1 for v in d['hosts'].values() for r in v['slots'].values() if r.get('long'))
     d['headline'] = '%s %d test runs going on %d slots; %d launches waiting for a slot (longest %s); %d finished in the last hour, %d of them red.%s' % (
@@ -365,6 +406,7 @@ def text(d):
         word, _ = state_of(v['load1'], v['load5'], d['hold'])
         out.append('%s: %s. Load %.0f of %d cores now (%d%%), %.0f over 5 min (starts pause at %.0f). CPU pressure %s%%, I/O %s%%. %d of %d slots busy. Figures %.0f s old%s' % (
             h.upper(), word, v['load1'], CORES, round(100 * v['load1'] / CORES), v['load5'], d['hold'], f(v['cpu60']), f(v['io10']), len(v['slots']), len(SLOTS.get(h, [])), v['age'], ' (STALE)' if v['age'] > 60 else ''))
+        out.append('  next start: ' + (v.get('holding') or '-'))
         for s, r in sorted(v['slots'].items(), key=lambda kv: -(kv[1]['mins'] or 0)):
             out.append('  %-3s #%-6s %-34s %-10s %5s cores %4s min%s%s%s  %s' % (s, r['pr'] or '-', r['what'][:34], r['lane'], f(r.get('cores')), f(r['mins'], '%.0f'), (' of ~%.0f' % r['typ']) if r['typ'] else '',
                        '  LONG' if r['long'] else '', '  RELEASE' if r['release'] else '', (r['title'] or '')[:60]))
@@ -413,6 +455,10 @@ h3{font-size:14px;color:var(--mute);font-weight:600;margin:12px 0 8px}
 .tag{font-size:11px;font-weight:700;border:1px solid currentColor;border-radius:4px;padding:0 4px;margin-left:5px;white-space:nowrap}
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 12px 6px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;vertical-align:top}th{color:var(--mute);font-weight:500;font-size:13px}
 td.t{max-width:0;width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.num{white-space:nowrap}
+.next{border-left:4px solid var(--fill);padding:6px 10px;margin:0 0 12px;background:var(--h1);border-radius:0 6px 6px 0;font-size:14px}.next b{font-weight:650}
+.key{margin-bottom:16px}.key h2{margin-bottom:8px}.key dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:6px 28px;margin:0}
+.key dt{font-weight:650;display:inline}.key dd{display:inline;margin:0;color:var(--ink)}.key div{font-size:13.5px;line-height:1.45}
+.sw{display:inline-block;width:18px;height:13px;border-radius:3px;border:1px solid var(--line);vertical-align:-2px;margin:0 4px 0 8px}.sw.free{background:transparent;border-style:dashed}
 .foot{color:var(--mute);font-size:13px;margin:10px 0 0}.stale{color:var(--crit);font-weight:600}
 """
 
@@ -425,6 +471,24 @@ def page(d, every):
     out = ['<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="%d"><title>Build servers, live</title><style>%s</style></head><body>' % (every, CSS)]
     out.append('<h1>Build servers, live</h1><p class="when">%s (%s UTC) &middot; refreshes every %d s &middot; scheduler: %s</p><p class="head">%s</p>' % (
         e(local(d['now'])), time.strftime('%H:%M:%S', time.gmtime(d['now'])), every, ('new v3 engine' if d['engine'] else 'old picker (engine off)'), e(d['headline'])))
+    sw = lambda c: '<i class="sw %s"></i>' % c
+    key = [
+        ('Slot colour', 'how many CPU cores that test run used over the last minute. Darker means working harder:' + sw('free') + 'free' + sw('hh1') + 'under 1' + sw('hh2') + '1 to 4' + sw('hh3') + '4 to 8' + sw('hh4') + '8 to 16' + sw('hh5') + '16 or more cores. A run can be busy for an hour and then idle while it waits on something.'),
+        ('Server colour', 'the two load boxes use the same blues for load as a share of the 96 cores:' + sw('hh1') + 'under 25%' + sw('hh2') + '25 to 50%' + sw('hh3') + '50 to 75%' + sw('hh4') + '75 to 100%' + sw('hh5') + 'over 100%.'),
+        ('Load', 'how many test processes are running or queued for a CPU on that server. 96 means every core is busy; above 96, tests are waiting for a CPU and timed tests can fail.'),
+        ('Starts pause at %.0f' % d['hold'], 'the scheduler starts no new run on a server while its 5-minute load, plus an allowance for runs that have just started, is over %.0f. It also leaves a gap between starts. That is why slots stay free while launches wait.' % d['hold']),
+        ('Badge', '<b class="ok">&#80003; healthy</b>, <b class="warn">&#9650; at the load hold</b> (no new starts for now), or <b class="crit">&#9632; over its cores</b> (overloaded).'),
+        ('<span class="tag">release</span> and the dark left edge', 'this change belongs to the release now being cut, so its runs go to the front of the queue. It is one change\'s own test, not the test of the release.'),
+        ('RELEASE FULL RUN', 'the one test of the whole release, run once on the final combined code just before the cut. It appears in a slot under that name.'),
+        ('Whole-crate tests for this change', 'one change\'s own big test run, done once when the change is otherwise ready to merge.'),
+        ('automatic / lane 4', 'who started the run: the train itself, for a change that is close to merging, or the team (lane) working on that change.'),
+        ('42 min of ~58 min, and the thin bar', 'time so far against the usual time for that kind of run. The bar fills towards the time nine in ten such runs finish by.'),
+        ('<span class="tag">&#9650; long</span>', 'the run has taken more than one and a half times as long as nine in ten of its kind: worth a look.'),
+        ('1/4 checks', 'the run was given four checks and has finished one.'),
+        ('Tests waiting for a CPU', 'the share of the last minute in which at least one test had to wait for a free core. Near 0% means there is spare CPU.'),
+        ('Priority', 'release (1) first, then high (2), raised (3), normal (5). Within a priority the longest wait goes first.'),
+    ]
+    out.append('<div class="card key"><h2><span>How to read this page</span></h2><dl>' + ''.join('<div><dt>%s:</dt> <dd>%s</dd></div>' % kv for kv in key) + '</dl></div>')
     out.append('<div class="two">')
     for h in sorted(d['hosts']):
         v = d['hosts'][h]
@@ -440,8 +504,7 @@ def page(d, every):
             ('', 'Slots in use', '%d of %d' % (len(v['slots']), len(order)), 'tests waiting for a CPU: %s%%' % f(v['cpu60'])))) + '</div>')
         out.append('<div class="meter" title="load right now, on a scale of 0 to %d"><i style="width:%.1f%%"></i><b style="left:%.1f%%"></b><span style="left:%.1f%%;transform:translateX(-100%%)">starts pause (%.0f)&nbsp;</span><b style="left:%.1f%%"></b><span style="left:%.1f%%">&nbsp;all %d cores busy</span></div>' % (
             scale, pct(v['load1']), pct(d['hold']), pct(d['hold']), d['hold'], pct(CORES), pct(CORES), CORES))
-        out.append('<div class="legend"><span>Slot colour = cores that run used over the last minute:</span><span><i class="free"></i>free</span>' + ''.join(
-            '<span><i class="hh%d"></i>%s</span>' % t for t in ((1, 'under 1'), (2, '1 to 4'), (3, '4 to 8'), (4, '8 to 16'), (5, '16 or more'))) + '</div><div class="slots">')
+        out.append('<p class="next"><b>What is holding the next start here:</b> %s</p><div class="slots">' % e(v.get('holding') or '-'))
         for s in order:
             r = v['slots'].get(s)
             if not r:
