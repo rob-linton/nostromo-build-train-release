@@ -318,6 +318,18 @@ def f_signed_not_merging():
 
 
 @case
+def an_arm_unit_that_has_exited_is_not_waiting_at_the_lock():
+    # 8 Dec: l6-arm-15346a (remain-after-exit) finished at 13:51:59Z and stayed "active (exited)"; with no main pid its stage
+    # read as "lock", and ARM-STALL was raised three times for an arm that had ended five hours before
+    shown = {"l6-arm-15346a.service": ("active", NOW - 20000, 0, "exited"),          # finished: not counted
+             "l6-arm-15400b.service": ("active", NOW - 600, 0, "running"),           # alive, pid not readable: counted, at the lock
+             "l6-arm-15500c.service": ("inactive", NOW - 900, 0, "dead")}            # ended between the two reads: not counted
+    got = W.arm_units_from(["l6-arm-15346a.service", "l6-arm-15400b.service", "l6-arm-15500c.service", "l6-arm-unknown.service"], shown, {})
+    eq([(u["unit"], u["stage"]) for u in got], [("l6-arm-15400b.service", "lock"), ("l6-arm-unknown.service", "lock")])
+    eq(W.arm_units_from(["l6-arm-15346a.service"], shown, {}), [])
+
+
+@case
 def f_stale_hold_a_label_still_on_after_the_receipt():
     # 7 Dec (the XO): #85892's train-hold stayed on 4.4 h after its receipt at the same head, first in the chat queue with six
     # signed changes behind it; the alert of the day said "no hold in force" and fired only after the label came off

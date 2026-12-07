@@ -793,17 +793,29 @@ def arm_units():
     if not names:
         return []
     rc, out, _ = T.run(["systemctl", "--user", "show", "--no-pager", "--timestamp=unix", "-p",
-                        "Id,ActiveState,ActiveEnterTimestamp,MainPID"] + names, timeout=30)
+                        "Id,ActiveState,SubState,ActiveEnterTimestamp,MainPID"] + names, timeout=30)
     since = {}
     for block in (out.split("\n\n") if rc == 0 else []):
         d = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
         m = re.match(r"@(\d+)", d.get("ActiveEnterTimestamp") or "")
         if "Id" in d:
-            since[d["Id"]] = (d.get("ActiveState"), int(m.group(1)) if m else None, int(d.get("MainPID") or 0))
+            since[d["Id"]] = (d.get("ActiveState"), int(m.group(1)) if m else None, int(d.get("MainPID") or 0), d.get("SubState"))
     kids = proc_children()
-    # a unit that ended between the two reads is no longer waiting
-    return [{"unit": n, "since": since.get(n, (None, None, 0))[1], "stage": arm_stage(since.get(n, (None, None, 0))[2], kids)}
-            for n in names if since.get(n, ("active",))[0] == "active"]
+    return arm_units_from(names, since, kids)
+
+
+def arm_units_from(names, shown, kids):
+    """Pure. names: the active arm units; shown: {unit: (ActiveState, since, MainPID, SubState)} from `systemctl show`.
+    A unit that ended between the two reads is no longer waiting. Nor is one that is "active (exited)": started with
+    remain-after-exit, its process has FINISHED and only the unit lingers (8 Dec: l6-arm-15346a ended in 64 s at 13:51:59Z
+    and was reported as "waiting at the arm lock" for five and a half hours, raising ARM-STALL three times)."""
+    out = []
+    for n in names:
+        st = shown.get(n, ("active", None, 0, None))
+        if st[0] != "active" or (len(st) > 3 and st[3] == "exited"):
+            continue
+        out.append({"unit": n, "since": st[1], "stage": arm_stage(st[2], kids)})
+    return out
 
 
 def proc_cmdline(pid):
