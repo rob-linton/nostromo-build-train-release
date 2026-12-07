@@ -457,7 +457,7 @@ at 32 against a hold of 90. That is the pacing limit; the placement rule (`place
 Next, each at the XO's minute, one at a time: `head.sh observe`; one watchdog restart to load PACING-FILE-SET-ASIDE
 (revision-09fa91417) and the give-up reader (revision-578302f65, revision-d28e6d9a5); `place.sh on` at the XO's bar.
 
-### State of the scheduler at 09:24Z on 7 Dec 2026 (the first evening under the engine), and where each piece is written up
+### State of the scheduler at 09:23Z on 7 Dec 2026 (the first evening under the engine), and where each piece is written up
 
 | piece | state | since | written up in |
 |---|---|---|---|
