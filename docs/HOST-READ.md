@@ -1,7 +1,7 @@
 # The host read: what a decision costs, and the proposal to cut it
 
-Written 7 Dec 2026 07:54Z by the build-train session, on the first night under the v3 engine. Status: **proposal; the
-engine change is built on branch `host-read` and is NOT installed** (see [private quotation omitted] at the end). Read by: the observer first, then the XO.
+Written 7 Dec 2026 07:54Z by the build-train session, on the first night under the v3 engine. Status: **the engine was swapped in at 08:48:39Z on 7 Dec (settings file absent, so the host read was unchanged);
+the lean flip is its own step** (see "The swap, live" at the end). Read by: the observer first, then the XO.
 Nothing here touches the load hold (90), the cap on full test-suite rows (5) or any pacing file.
 
 ## What was measured (7 Dec, both build hosts, 96 cores each)
@@ -120,7 +120,7 @@ Whether 90 is the right number is a question for the Captain with a day of press
 | file | installed / main | branch `host-read` |
 |---|---|---|
 | `train/sched/pick.py` (the engine) | revision-291d6e3dc | revision-ceb73ec4c |
-| `train/sched/install-engine.sh` | revision-6155dd725 | revision-e9975dc7a (revision-2a80d239b before the race fix) |
+| `train/sched/install-engine.sh` | revision-6155dd725 | revision-e9975dc7a at the swap (revision-2a80d239b before the race fix; revision-d0b405019 after a read-back wording fix) |
 | `rr/slotpick.sh` (lane 6's picker) | revision-770b23885 | not touched |
 
 The two diffs for the observer's read, and the test output, are in `~/train-v3/evidence-host-read/`:
@@ -237,4 +237,26 @@ with the flag off).
 The 47 call forms through the installed hand-over lines with the new engine deciding: PASS (08:13:11Z). Not re-run: the
 differential's own 37-mutant check (hours; its two new options are off by default); the observer asked for it overnight,
 before the lean read is relied on for a day.
+
+## The swap, live (7 Dec 2026, 08:48:39Z)
+
+On the XO's start minute 08:44:00Z, after the observer's read of both diffs (19:13 and 19:32 AEDT).
+`install-engine.sh --swap-equal` (revision-e9975dc7a) ran its own comparison under the live head setting on both sides:
+`DIFF-TEST seed=1796633040 scenarios=300 equal=300 diverging=0` (08:44:00Z to 08:48:31Z). Flag off 08:48:31Z, on
+08:48:39Z: **8 seconds**, in which the bash picker decided and the head rule was off (rr/CHANGES.md says so). No
+engine process started before the flag-off was still running; no caller was caught inside the hand-over lines (no
+fallback line); the 2 s re-check passed. Read-backs: flag and pinned engine revision-ceb73ec4c, the previous engine kept as
+`pick.py.prev` (revision-291d6e3dc), `rr/SCHED-V3-HEAD` unchanged (`mode on`, `asking 119`), the guard active and not
+restarted. The observer verified the same on disk at 08:49:20Z. The whole output is `swap-live-output.txt`.
+
+First minute from the flag-on (08:48:39Z to 08:49:54Z): 213 decisions, 212 holds and 1 start, no other exit code;
+decision time median 10.1 s, 90th percentile 11.0, worst 12.0; no lean read (the file was absent); the head rule on
+all 54 lines that reached the ordered stage.
+
+One wording fault found in the live run and corrected (revision-566e62a1e, the tool is now revision-d0b405019): the last read-back said
+"31 decisions by the new engine since the swap" but counted from the flag-off, so it included decisions that had
+started on the old engine. It now prints how many started after the flag-on.
+
+The lean flip (`rr/SCHED-V3-READ`, `mode lean`) is a separate step at the XO's minute, at least 15 minutes after the
+swap and 15 minutes clear of any other train change, with `read_trial.py`'s table before and after.
 
