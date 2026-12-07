@@ -547,7 +547,8 @@ def rule_rows_dropped_and_owed(f):
                   f"{dur(f['now'] - min(o['first_t'] for o in late))} ago. Named here are only the changes that are the bottom of a "
                   f"stack or have nothing else running or waiting; the status line has the full count ({d['owed_rows']} row(s) on "
                   f"{len(d['owed'])} change(s)). Each is still open at the same commit, so the run its lane asked for has not "
-                  f"happened (whether the signer needs it is in the signer's reasons for that change): {show}{more}.{blind} The "
+                  f"happened (whether the signer needs it is in the signer's reasons for that change): {show}{more}.{blind} A hold "
+                  f"kept only in the train's hold file (rr/hold-int.txt) is not seen here, so check that file before chasing one. The "
                   f"lane that owns each change re-places its rows, or says they are not needed. "
                   f"Full list: python3 train/bin/measure/skip_census.py",
                   {"rows": rows, "changes": [o["pr"] for o in late], "bottoms": {o["pr"]: o["on_top"] for o in late if o["on_top"]}})]

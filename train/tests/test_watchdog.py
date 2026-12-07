@@ -339,6 +339,7 @@ def rows_a_launcher_dropped_and_nobody_put_back_warn_after_six_hours():
     assert "#85553 at a7df0af9 (nothing else of it is running or waiting): l2fe85553" in m and "the full count (9 row(s) on 7 change(s))" in m, m
     assert not any(x in m for x in ("85947", "85002", "15400", "85306", "85462")), m
     assert m.index("#84954") < m.index("#85553"), "the largest stack first"
+    assert "hold file (rr/hold-int.txt) is not seen here" in m, m      # the observer's term: #85002 was named for that reason on 8 Dec
     f["stacks"] = None                                           # GitHub not read: the idle one still warns, and the message says so
     m = W.rule_rows_dropped_and_owed(f)[0].message
     assert "#85553" in m and "#84954" not in m and "stack bottoms are not marked" in m, m
