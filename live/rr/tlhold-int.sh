@@ -72,7 +72,7 @@ wc_filter() {
   if [ "$WC_RC" = 0 ]; then   # on, DUE: launch it; a new key after an earlier DUE launch (base retargeted) is let past once
     rm -f "$hm"; local kf="$RR/launch/.wholecrate-key-$p-$h8"
     if [ -e "$kf" ] && [ -n "${WC_KEY:-}" ] && [[ "$(cat "$kf")" != *:\? ]] && [ "$(cat "$kf")" != "$WC_KEY" ]; then : > "$RR/launch/.wholecrate-force-$p-$h8"; wc_log "WC-RETARGET #$p $h8 key $(cat "$kf") -> $WC_KEY: one more launch"; fi
-    : > "$RR/launch/.wholecrate-ready-$p-$h8"; echo "$k"; return; fi
+    printf '%s\n' "${WC_KEY:-}" > "$RR/launch/.wholecrate-ready-$p-$h8"; echo "$k"; return; fi   # L6 7 Dec (XO + observer 19:32): the file holds this DUE's key (autocover carries it to the guard)
   if [ "$WC_RC" = 2 ] && [ "$fails" -ge "${WC_LOOKFAIL_N:-3}" ]; then
     rm -f "$hm"; wc_log "WC-FALLBACK #$p $h8 n=$fails failed looks: launches as today"; echo "$k"; return; fi
   if [ $((now_s - first)) -ge "${WC_MAX_AGE_S:-86400}" ]; then
