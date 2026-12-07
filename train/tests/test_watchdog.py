@@ -478,11 +478,14 @@ def g_a_launcher_that_gave_up_keeps_the_picker_warning_until_it_is_put_back_or_r
     eq(len(G(ln(NOW - 100, "REPLACED"), ln(NOW - 50, "GAVEUP"))["open"]), 1, "a put-back BEFORE the give-up does not close it")
     eq(len(G(ln(NOW - 5000, "GAVEUP"), ln(NOW - 4000, "REPLACED"), ln(NOW - 30, "GAVEUP"))["open"]), 1, "given up again after being put back: open again")
     eq(G(ln(NOW - 86401, "GAVEUP"))["open"], [], "a give-up over a day old is no longer shown as open")
+    eq([(o["pr"], o["t"]) for o in G(ln(NOW - 86401, "GAVEUP"))["old_open"]], [("85345", NOW - 86401)], "but it is kept apart, never dropped")
+    eq(G(ln(NOW - 86400, "GAVEUP"))["old_open"], [], "exactly a day is not yet old")
+    eq(G(ln(NOW - 200000, "GAVEUP"), ln(NOW - 100000, "RULED"))["old_open"], [], "an old one that was ruled is closed")
     eq(len(G(ln(NOW - 86400, "GAVEUP"))["open"]), 1, "exactly a day: still open")
     eq(G(ln(NOW - 86401, "GAVEUP"))["n"], {}, "and not in the 24-hour counts")
     g = G("not a line", "123\tx\tELSE\t1\t" + H + "\ttag", ln(NOW - 10, "GAVEUP", waited=""), "")
     eq((g["bad"], len(g["open"]), g["open"][0]["waited_s"]), (2, 1, None), "unreadable lines are counted, never guessed; an empty wait is None")
-    eq(W.gaveup_read("", NOW), {"n": {}, "last_hour": 0, "bad": 0, "open": []})
+    eq(W.gaveup_read("", NOW), {"n": {}, "last_hour": 0, "bad": 0, "open": [], "old_open": []})
     with tempfile.TemporaryDirectory() as d:
         eq(W.gaveup_facts(d, NOW), None, "no log yet: no fact")
         open(os.path.join(d, "picker-gaveup.log"), "w").write(ln(NOW - 60, "GAVEUP") + "\n")
@@ -516,6 +519,9 @@ def g_a_launcher_that_gave_up_keeps_the_picker_warning_until_it_is_put_back_or_r
     f = facts(waiting=False); f["now"] = NOW
     line = W.gaveup_line(f)
     eq("1 gave up (1 in the last hour), 0 put back" in line and "**1 still open**" in line and "#85345 cover85345g0dac" in line, True, line)
+    f["gaveup"] = G(ln(NOW - 200000, "GAVEUP", pr="85001", tag="old1"), ln(NOW - 100000, "GAVEUP", pr="15002", tag="old2"))
+    eq("none open" in W.gaveup_line(f) and "**2 OLDER THAN A DAY never put back or ruled**" in W.gaveup_line(f) and "oldest #85001 old1" in W.gaveup_line(f), True, W.gaveup_line(f))
+    eq(ids(R(facts(waiting=False, gaveup=f["gaveup"]))), [], "the old ones are on the page, not in the warning")
     f["gaveup"] = G(ln(NOW - 2000, "GAVEUP"), ln(NOW - 60, "REPLACED"), "junk")
     eq("none open" in W.gaveup_line(f) and "1 line(s) in the log could not be read" in W.gaveup_line(f), True, W.gaveup_line(f))
 

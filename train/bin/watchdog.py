@@ -389,7 +389,10 @@ def gaveup_read(text, now, day=86400):
     tag, seconds waited, launcher. A GAVEUP is OPEN until a later REPLACED (the launch was put back in the queue) or RULED
     (someone decided it need not run) line names the same PR, head and tag. Lines that do not parse are counted, not
     guessed at. -> {"n": {kind: lines in the last 24 h}, "last_hour": give-ups in the last hour, "bad": n,
-    "open": [{"t", "pr", "head", "tag", "waited_s", "launcher"}] oldest first, give-ups of the last 24 h only}."""
+    "open": [{"t", "pr", "head", "tag", "waited_s", "launcher"}] oldest first, give-ups of the last 24 h only,
+    "old_open": the same for give-ups OVER a day old that were never put back or ruled}. The warning names the last day's;
+    the older ones stay counted on the status page so that none vanishes by ageing (observer, 7 Dec: a row nobody put
+    back for a day is the worst case, not a closed one)."""
     n, bad, last_hour, opened = collections.Counter(), 0, 0, {}
     for ln in text.split("\n"):
         if not ln.strip():
@@ -411,7 +414,8 @@ def gaveup_read(text, now, day=86400):
         if now - ts <= day:
             n[kind] += 1
     return {"n": dict(n), "last_hour": last_hour, "bad": bad,
-            "open": sorted((g for g in opened.values() if now - g["t"] <= day), key=lambda g: g["t"])}
+            "open": sorted((g for g in opened.values() if now - g["t"] <= day), key=lambda g: g["t"]),
+            "old_open": sorted((g for g in opened.values() if now - g["t"] > day), key=lambda g: g["t"])}
 
 
 def gaveup_facts(rr, now):
@@ -434,6 +438,11 @@ def gaveup_line(f):
                  f"{dur(f['now'] - o['t'])} ago")
     else:
         line += "; none open"
+    old = g.get("old_open") or []
+    if old:
+        o = old[0]
+        line += (f"; **{len(old)} OLDER THAN A DAY never put back or ruled** (no longer in the warning; lane 6 or the XO "
+                 f"closes each with a REPLACED or RULED line): oldest #{o['pr']} {o['tag']} {dur(f['now'] - o['t'])} ago")
     if g["bad"]:
         line += f"; {g['bad']} line(s) in the log could not be read"
     return line
