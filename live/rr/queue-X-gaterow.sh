@@ -59,17 +59,33 @@ if [ "$l6wcg_mode" != off ] && [[ " $G " == *" scripts/check-tests-lane.sh"* ]];
     *postcut-rows*|*lp.sh*) l6wcg_path=launcher;; *autocover*) l6wcg_path=cover;; *tlplace*) l6wcg_path=placer;; *guest*) l6wcg_path=guest;;
     *coversplit*) l6wcg_path=coversplit;; *move*|*bandwait*|*requeue*) l6wcg_path=mover;; *) l6wcg_path=other;; esac
   [ -n "${L6_WCG_PATH:-}" ] && l6wcg_path=$L6_WCG_PATH
+  # L6 7 Dec (XO + observer 19:32) [HUNK B, separate]: coversplit has several callers (autocover, bandwait-relaunch.py, guest-intake.py,
+  # hand scripts), so its own name is not the path. autocover marks its launches WCG_CALLER=cover (not kept in the launch record).
+  [ -z "${L6_WCG_PATH:-}" ] && [ "$l6wcg_path" = coversplit ] && [ "${WCG_CALLER:-}" = cover ] && l6wcg_path=cover
   l6wcg_pr=${L6_PR:-}; [[ "$l6wcg_pr" =~ ^[0-9]+$ ]] || l6wcg_pr=
   l6wcg() { local e=$1; shift; echo "WCG $e mode=$l6wcg_mode tag=$TP sha=${H:0:8} pr=${l6wcg_pr:--} $*"
     echo "$(date -u +%FT%TZ) WCG $e mode=$l6wcg_mode path=$l6wcg_path tag=$TP sha=${H:0:8} pr=${l6wcg_pr:--} $*" >> "$RR/gaterow-wcguard.log"; }
   l6wcg_drop() { local G2='' g; for g in $G; do [ "$g" = scripts/check-tests-lane.sh ] || G2="$G2 $g"; done; G=${G2# }
     echo "TL-NOTDUE ${H:0:8} scripts/check-tests-lane.sh dropped for $TP: $1"; [ -n "$G" ] || { l6wcg NOLAUNCH "no gate left, nothing launched"; exit 0; }; }
+  l6wcg_carry() { local w= b=${WCG_ASKED_BY:-} k=${WCG_ASKED_KEY:-}   # [HUNK A] 0 = take the carried DUE; 1 = refused, asked as today
+    case "$b" in cover|placer) ;; *) w="by '$b' is not cover or placer";; esac
+    [ -n "$w" ] || [[ "$k" =~ ^[0-9a-f]{40}:[A-Za-z0-9._/-]+$ ]] || w="key '$k' malformed"
+    [ -n "$w" ] || [ "${k%%:*}" = "$H" ] || w="key head ${k:0:8} is not ${H:0:8}"
+    [ -n "$w" ] || [ -n "$l6wcg_pr" ] || w="no L6_PR with the answer"
+    [ -z "$w" ] && return 0; l6wcg ASKED-BY-REFUSED "by=${b:--} key=${k:--} why=$w: asked as today"; return 1; }
   for l6wcg_g in $G; do case "$l6wcg_g" in scripts/check-tests-lane.sh+--self-test|scripts/check-tests-lane.sh) ;;
     scripts/check-tests-lane.sh+*) [ "$TP" = crall ] || l6wcg OTHERFORM "$l6wcg_g left alone, not asked";; esac; done
   if [ "${L6_MOVED:-0}" = 1 ]; then l6wcg EXEMPT-MOVED "a mover's relaunch: not asked, not reported"
   elif [ "$TP" = crall ]; then l6wcg EXEMPT-CRALL "TL-NOTDUE-EXEMPT crall: the pre-cut whole-suite run"
   elif [[ " $G " != *" scripts/check-tests-lane.sh "* ]]; then :   # only the self-test or another +args form: nothing to ask
   elif [ "${L6_TL_NOTDUE_OK:-0}" = 1 ]; then l6wcg EXEMPT-OVERRIDE "L6_TL_NOTDUE_OK=1 (XO): not asked"; [ -n "$l6wcg_pr" ] && l6wcg_rep=override
+  # L6 7 Dec (XO + observer 19:32) [HUNK A]: a launch whose own caller asked and was answered DUE for this commit (the cover loop's
+  # ready file, the placer's wc_gate) carries that answer in: WCG_ASKED_BY=cover|placer, WCG_ASKED_KEY=<head40>:<base>, L6_PR.
+  # It is not asked again and its step is never dropped (a busy signer writer gave cover15986gf384 a LOOKFAIL at its slot).
+  # Not L6_-prefixed, so the launch record does not keep them: a mover's relaunch is asked as today. A bad carry is refused.
+  elif [ -n "${WCG_ASKED_BY:-}${WCG_ASKED_KEY:-}" ] && l6wcg_carry; then
+    l6wcg ASKED-BY "by=$WCG_ASKED_BY key=$WCG_ASKED_KEY: the caller's own DUE answer for this commit; not asked again, never dropped"
+    if [ "$l6wcg_mode" = record ]; then l6wcg_rep=today; else rm -f "$RR/launch/.wholecrate-held-$l6wcg_pr-${H:0:8}"; l6wcg_rep=launched; fi
   else
     l6wcg_look=ok
     if [ -z "$l6wcg_pr" ]; then
