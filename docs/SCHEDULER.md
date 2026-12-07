@@ -545,7 +545,7 @@ picker sets the file aside; and in the hour before 03:19:34Z the 1-minute load w
 host-minutes, with an outside 8-core job, the old host read and the yield all still present. The placement rule
 (which charges a row only while it runs) is the lasting answer and waits on the band table above.
 
-### The charge file stays out: a burst under the flat charge, 11:00Z to 11:05Z on 7 Dec (written 11:11Z)
+### The charge file stays out: a burst under the flat charge, 11:00Z to 11:05Z on 7 Dec (written 11:09Z)
 
 The proposal above was read by the observer at 10:57Z (no objection, with withdraw figures: a 5-minute load at or over
 90, CPU pressure over 10% for five minutes, a timed red on a release row) and a minute was being set. Before it was
