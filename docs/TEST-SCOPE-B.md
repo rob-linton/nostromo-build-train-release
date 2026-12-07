@@ -379,6 +379,14 @@ reaches the record with `asked_before` false, except the pre-cut run. Tuesday 20
   `rr/queue-X-gaterow.sh` revision-6f2a11775; record from install on the observer's clean read; `on` as early as the record
   allows and no later than Tue 8 Dec 12:00 AEDT. Until then lane 6 asks the due question by hand before placing a set
   that holds a full-suite row.
+- **A flip of the switch is followed in the same minute by a restart of the placer (found 7 Dec 07:42Z).** The cover
+  loop reads the switch every pass. The placer reads it ONCE per pass over its whole item list (`tlplace.sh` line 43), and
+  an item can wait hours for a slot: the pass running at the 07:38:11Z flip had read `record` and started the
+  full-suite row `l4tl15924` change-revision-d1a719298 unasked at 07:42:21Z (reported in the record form; no question in the call log).
+  Lane 6 stopped the placer by its STOP file at 07:46:23Z with 1 row through and the pass at item 42 of 145. The read
+  after any flip therefore lists, per reader, the mode its first line logged, and counts launches reported in the old
+  mode's form. The lasting fix (read the mode per item) is lane 6's, with the guard. The cover loop stamps its lines
+  with the pass's start time, so count by the call log's times, not by its stamps.
 - **The switch went to `on` for the two asking paths at 07:38:11Z on 7 Dec**, 23 s after signer round 256 ended (the cover loop `rr/autocover.sh` and the placer
   `/tmp/lane_six/tlplace/tlplace.sh`, both through `rr/tlhold-int.sh`), on the record since 03:17:56Z: 311 questions about 21
   changes, 3 due, 308 not yet, none of the "not yet" answers for a change the signer had judged ready, no failed look.
