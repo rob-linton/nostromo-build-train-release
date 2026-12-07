@@ -155,4 +155,16 @@ c.execute("UPDATE hosts SET load5=98.2, updated_at=? WHERE host='worker_b'", (no
 r1 = G.round_(c, state, now=now); r2 = G.round_(c, state, now=now + 60)
 ok("guard: a host above its cores on two rounds sets the engine aside, rows starting or not", r1[0] == "seen-once" and r2[0] == "tripped" and "above its 96 cores" in r2[1] and not os.path.exists(os.path.join(d, S.FLAG)))
 ok("every event these tests emitted went under the temp state dir, not ~/train-v3", T.STATE == _STATE and any("sched.guard.tripped" in open(os.path.join(_STATE, "events", f)).read() for f in os.listdir(os.path.join(_STATE, "events"))))
+# ---- the sweep of the shadow's waiter-list copies (one install): old copies go, young ones and every other file stay
+sw = tempfile.mkdtemp(prefix="sched-guard-sweep.")
+def _f(name, age):
+    p = os.path.join(sw, name); open(p, "w").write("x\n"); os.utime(p, (now - age, now - age)); return p
+old1, old2 = _f("slotpick-waiters.tsv.v3pre.4242", 601), _f("slotpick-waiters.tsv.v3post.4242", 9000)
+young = _f("slotpick-waiters.tsv.v3pre.4243", 599)
+others = [_f(n, 9000) for n in ("slotpick-waiters.tsv", "slotpick-waiters.tsv.tmp.77", "slotpick-waiters.tsv.v3pre.", "slotpick-waiters.tsv.v3pre.12x",
+                                 "slotpick-waiters.tsv.v3pre.12.bak", "slotpick-recent.txt", "x.v3pre.12", "class-members.txt")]
+ok("sweep, dry: counts 2 old and 1 young, removes nothing", G.sweep_copies(sw, now, dry=True) == (2, 1) and os.path.exists(old1) and os.path.exists(old2))
+ok("sweep: the two copies older than 10 minutes are removed, the younger one is left", G.sweep_copies(sw, now) == (2, 1) and not os.path.exists(old1) and not os.path.exists(old2) and os.path.exists(young))
+ok("sweep: the waiter list itself, its temp file, the ledger, a class file and near-miss names are never touched", all(os.path.exists(p) for p in others))
+ok("sweep: a second round finds nothing old; a folder that does not exist is no error", G.sweep_copies(sw, now) == (0, 1) and G.sweep_copies(os.path.join(sw, "nope"), now) == (0, 0))
 print(f"{ok_n} passed, {bad_n} failed"); sys.exit(1 if bad_n else 0)

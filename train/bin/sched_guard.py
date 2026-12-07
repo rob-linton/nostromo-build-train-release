@@ -8,6 +8,13 @@ a host's 5-minute load above its cores). Every 60 s it reads the picker's ledger
 count of waiting launches; when either gives a reason on two consecutive rounds it sets the flag aside (one rename), so the bash picker decides again, and records why
 in rr/sched-v3-fallback.log, rr/CHANGES.md and the event log. It never switches the engine ON, and it does nothing when
 the flag is absent. Off switch: touch ~/train-v3/SCHED-GUARD-OFF.
+
+One housekeeping duty, done every round whatever the flag says (it changes no decision): the picker of the one install
+writes, for each SAMPLED shadow call, two copies of the waiter list beside it (slotpick-waiters.tsv.v3pre.<pid> and
+.v3post.<pid>), which the shadow engine reads and removes. The engine also removes any pair older than 10 minutes, but
+only when an engine runs: with a shadow engine that is missing, broken, an older version, or killed every time, nothing
+would remove them (about 3,600 pairs an hour). This guard removes every copy older than 10 minutes each round, and says
+so in its log and the event log when it removed 20 or more in one round (a shadow engine that is not consuming them).
 """
 import os
 import sys
@@ -29,6 +36,35 @@ def read(c, now):
     lt = int(float(T.kv_get(c, "admission.last_t", "0") or 0))
     waiting = int(lw) if str(lw).isdigit() and now - lt <= 180 else None
     return hosts, waiting
+
+
+SWEEP_AGE_S = int(os.environ.get("TRAIN_SCHED_SWEEP_AGE_S", "600"))
+
+
+def sweep_copies(rr=None, now=None, dry=False):
+    """Remove the shadow's waiter-list copies older than SWEEP_AGE_S from the picker's folder. Only files named exactly
+    slotpick-waiters.tsv.v3pre.<digits> or .v3post.<digits>; nothing else is touched. -> (removed, left younger)."""
+    rr = rr or T.RR
+    now = time.time() if now is None else now
+    removed = left = 0
+    try:
+        names = os.listdir(rr)
+    except OSError:
+        return 0, 0
+    for n in names:
+        for pre in ("slotpick-waiters.tsv.v3pre.", "slotpick-waiters.tsv.v3post."):
+            if n.startswith(pre) and n[len(pre):].isdigit():
+                p = os.path.join(rr, n)
+                try:
+                    if now - os.stat(p).st_mtime > SWEEP_AGE_S:
+                        if not dry:
+                            os.unlink(p)
+                        removed += 1
+                    else:
+                        left += 1
+                except OSError:
+                    pass
+    return removed, left
 
 
 def round_(c, state, dry=False, now=None):
@@ -58,6 +94,12 @@ def main():
     while True:
         try:
             c = T.db()
+            swept, left = sweep_copies(dry=dry)
+            if swept:
+                print(time.strftime("%H:%M:%SZ", time.gmtime()), "swept", swept, "waiter-list copies older than", SWEEP_AGE_S, "s;", left, "younger left", flush=True)
+                if swept >= 20 and not dry:
+                    T.emit(c, "sched.guard.swept", "picker", removed=swept, left=left)
+                    c.commit()
             r = round_(c, state, dry=dry)
             if r:
                 print(time.strftime("%H:%M:%SZ", time.gmtime()), *r, flush=True)
