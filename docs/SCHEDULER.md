@@ -572,7 +572,7 @@ from recent starts. A smaller flat reservation does not fit that; a rule that ch
 burst is carried as a named case for the placement band table (`~/train-v3/marked-windows.json`): the case a target
 of 80 to 85 has to survive.
 
-### The named case read against the placement rule: it would not have prevented the burst (written 11:12Z on 7 Dec)
+### The named case read against the placement rule: it would not have prevented the burst (written 11:10:53Z on 7 Dec)
 
 The observer asked what the placement rule would have done with the heavy rows that met on worker_a. From the observe
 record the rule wrote at each start (built target 80; a row is charged a flat 10 while it runs):
