@@ -69,6 +69,7 @@ def judge_pending(prev, lst, asker):
 
 def main(argv):
     n = int(argv[1]) if len(argv) > 1 else 10
+    os.makedirs(BASE, exist_ok=True)          # before any question: the due script writes its own files here
     try:
         lst = json.load(open(READY))
         assert isinstance(lst['judged'], list) and isinstance(lst['ready'], dict) and time.time() - lst['t'] < 3600
@@ -88,7 +89,6 @@ def main(argv):
         word, key, why, secs = ask(pr, head)
         lines.append({'t': int(time.time()), 'pr': pr, 'head': head, 'a': word, 'key': key, 'why': why, 's': round(secs, 1),
                       'list_t': lst['t'], 'list_t_collect': lst.get('t_collect'), 'in_early': '%s %s' % (pr, head) in (lst.get('early') or {})})
-    os.makedirs(BASE, exist_ok=True)
     with open(OUT, 'a') as fh:
         for l in lines:
             fh.write(json.dumps(l) + '\n')
