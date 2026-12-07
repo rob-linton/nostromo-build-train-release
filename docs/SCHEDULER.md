@@ -714,10 +714,11 @@ Order of work after the tag, each as text to the observer first (its ruling; not
    each class's wait with and without.
 4. The pacer reading a faster load figure beside the 5-minute one.
 
-## Step A: pick charges from measured cores (in at 22:56:00Z on 7 Dec; written 23:27Z)
+## Step A: pick charges from measured cores (in 22:56:00Z to 23:31:28Z on 7 Dec; OUT, closed)
 
-**State: `rr/PICK-CHARGE-BY-KIND` is IN (sha256 revision-cf35434db, 1,890 bytes; a copy is `train/sched/charges/`), at the
-XO's minute, on the observer's rulings of 09:41 and 10:13 AEDT 8 Dec.** Undo: `rm rr/PICK-CHARGE-BY-KIND`.
+**State: OUT. The file (sha256 revision-cf35434db, 1,890 bytes; a copy is `train/sched/charges/`) went in at the XO's minute
+on the observer's rulings of 09:41 and 10:13 AEDT 8 Dec, and this session's watch took it out at 23:31:28Z on the
+observer's high bar (kept as `rr/PICK-CHARGE-BY-KIND.withdrawn-20261207T233128Z`). Not asked back on 8 Dec.**
 
 Why, measured (`train/bin/measure/charge_whatif.py`, the engine's own refusal lines):
 
@@ -761,3 +762,26 @@ First half hour (22:56:00Z to 23:26Z; `train/bin/measure/stepa_report.py`):
 What it means: the charge was not what starves the lowest class. The gap's load level and strict class order are.
 Next, through the observer: the placement rule at its built target (step B) with a what-if on these minutes, and
 the ageing of long-waiting class 5 rows.
+
+### The trip, 23:31:28Z (written 23:55Z on 7 Dec)
+
+- worker_a's 1-minute load, engine readings: 66 at 23:30:51Z, 96, 103 (23:31:12Z), 113 (23:31:27Z: the reading at or
+  over 110 that fired the watch), peak 134.2 at 23:31:45Z, back under 96 at 23:33:15Z: 118 seconds over the cores.
+  The 5-minute figure was 67 at the trip (bar 80). worker_b never passed 93.
+- Cause, as far as it can be said: both the train's own load, which the file's extra starts had lifted from the high
+  30s to 48 on the 5-minute figure, and work outside the picker. Busy threads on worker_a in processes under
+  ~/offload (lane 9's offload route, used by lanes for their own builds, at nice 19) went 3, 28, 38 in the sampler's
+  three lines across that minute. The picker had made 7 starts there in the seven minutes before. The shares cannot
+  be separated: the sampler did not record nice then (it does from 23:52Z: `NICE n19=.. other=..`).
+- Harm measured: of the 17 rows running on worker_a through it, none red so far (8 ended green by 23:53Z; four
+  whole-crate covers still running when this was written).
+- The file's 35 minutes: 64 starts (108 an hour; 96 in the hour before), 139 an hour in the first quarter and about 85
+  after; no class 5 start; 53 rows ended, 3 red by step, none from load.
+- A finding for what the hold and the bars read, not a change: on a host with offload work running the load average
+  counts work that gives way to slot rows, so it overstates the harm; whether the load without nice-19 work or CPU
+  pressure is the better figure is to be read from the next event's split.
+- The placement rule's own record (`train/bin/measure/place_whatif.py`), with true charges in its projection
+  (22:56:00Z to 23:31:28Z): it would have refused 22 of the 64 starts made (34%; at those the 1-minute load was 51 and
+  the points reserved 30, projected 80) and had a host for the row in 64% of the 931 pacing refusals. At its built
+  target of 80 the projection is reached at a load of about 50, because the reservations of recent starts are added:
+  it would re-time starts more than add them.
