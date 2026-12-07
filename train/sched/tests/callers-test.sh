@@ -42,6 +42,9 @@ form 'rr/lp-pick.ordered.sh:20 (the ordered launcher poll)' 'SLOTPICK_WAITER_ID=
 form '/tmp/lane_six/placer-r37-*.sh:26 (41 placers)' 'SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="l5tl15915m #85915" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
 # two forms that appeared after the census of 6 Dec (callers.py, 7 Dec 21:51Z): lane 6's tests-lane placer and a placer with letters
 form '/tmp/lane_six/tlplace/tlplace.sh:22 (the tests-lane placer of 7 Dec: outside the ordered list, kind tests-lane)' 'SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT="l5tl15915m #85915 check-tests-lane" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
+# two more forms from the census of the install day (callers.py, 7 Dec 03:13Z):
+form '/tmp/lane_six/tlplace/tlplace.sh:53 once the whole-crate switch is on (the hint gains the word wcready)' 'SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT="l5tl15915m #85915 check-tests-lane wcready" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
+form '/tmp/lane_six/rcpt-move.sh:10 (a one-gate row on main: hint "<tag> #main", no database)' 'SLOTPICK_TAGHINT="l6rcpt #main" SLOTPICK_DB=0 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
 form '/tmp/lane_six/placer-r37-crall.sh:38 (a placer that names its letters)' "SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT=\"crall #6728874e3d31d8e4bec2\" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh $LET </dev/null"
 form 'rr/slotdefault.sh:16,26 (609 queue-X scripts), light row' 'SLOTPICK_TAGHINT="queue-X-gaterow.sh 9d570c945c765a2b2c5a5339a0c9f88d151556b8 cover15000g0dac scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null'
 form 'rr/slotdefault.sh:16,26, heavy row (cut pre-proof, --all)' 'SLOTPICK_TAGHINT="queue-X-cut33pp.sh abc" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 bash "$PWD/slotpick.sh" </dev/null'
