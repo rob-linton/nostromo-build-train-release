@@ -58,3 +58,18 @@ the same host on the same day, for rows with exactly the same step list: the pur
 - a compile or link failure on f or v passes when re-run on another slot at the same commit;
 - reds per 100 on the two slots run more than 5 above the host's other slots over at least 30 rows;
 - any of the ten sampled greens is red on an ordinary slot.
+
+## Order agreed (observer, 7 Dec 11:43 AEDT; ruling with the XO)
+
+1. Lane 6's clone move from d94f6d42 to main 0caf6dd8 at the XO's minute (the observer read all 504 lines of the
+   difference and gave its GO). It brings six commits; with the switch unset the one change for every row is #85742 (the
+   launch's main shipped as the host's origin/main). It gets its own before and after.
+2. At least a full day of rows on the moved clone with the switch off: the baseline for this trial.
+3. The two slot lines at the XO's minute; 24 hours; the table by row kind; the ten-row sample.
+
+## For the design list (observer, not today)
+
+Rows run `scripts/build_train.py` from a lane's working tree (`rr/detached-rr.py` line 33), which is how the launch script
+came to be 289 commits behind main. Rows should run a pinned copy: a named commit of the script, installed like the
+scheduler engine (hash in a control file, a change line per swap), so that moving a lane's checkout never changes what
+every row runs.
