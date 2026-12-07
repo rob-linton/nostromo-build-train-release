@@ -485,3 +485,21 @@ So in none of the 21 rows that really change the manifest or lock would the narr
 out of scope, and a run with that crate in scope costs as much as the whole backend (115 against 105 minutes). Measured
 saving: nil. **Route 2 is withdrawn as a proposal.** The cost of these rows is the crate, not the widening; what
 reduces it is running the crate's suite once per change (phase 1) and selecting inside it (phase 2).
+
+### The gate-row guard ON (10:27:00Z on 7 Dec) and its first read (10:51:36Z; written 10:57Z)
+
+Lane 6 moved `rr/WHOLECRATE-GATEROW` from record to on at 10:27:00.291Z on the XO's order (rr/CHANGES.md 10:27:06Z;
+undo: the same move with `record`). First read, 25 minutes, with this session's `guard-effect.py` (scratch) and the
+guard's own log `rr/gaterow-wcguard.log`:
+
+- Rows started 34; whole-crate rows started 2: change-revision-3c2058f24 revision-60b26593a at 10:37:23Z (release 38: the guard answered NOT-DUE
+  and the row launched once on its force file, logged EXEMPT-FORCE) and change-071804852 revision-0f8b932cb at 10:39:55Z (the placer's own
+  DUE answer of 10:37:54Z). The guard has refused nothing yet, so there is no effect of the guard itself to measure.
+- A third row first counted here, l5st15737 at 10:29:45Z, is `check-tests-lane.sh --self-test` (52 s), not a
+  whole-crate run: the count matched on the script name. Lane 6 confirms the guard acts only on the exact gate token
+  `scripts/check-tests-lane.sh`, so the self-test is outside it by design. Its hint does carry "check-tests-lane", so
+  the asking-head rule and the picker's full-suite cap treat it as a full-suite waiter.
+- Whole-crate share of row time: rows started since 10:27:00Z, 0.4 of 3.6 row-hours = 12%; counting rows already
+  running across 10:27:00Z, 22%. Before: 30% for 07:38Z to 10:21Z, 37% in the 24 hours before option B.
+- Due questions since: 215 about 57 commits, 212 NOT-DUE and 3 DUE. Launch reports 2, both asked first; unasked
+  launches none. READY changes without a whole-crate row: none (change-071804852 and change-revision-95d7424d2 each have one running).

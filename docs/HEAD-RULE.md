@@ -293,3 +293,31 @@ remedies are a class line for the covers concerned or an explicit share in the e
 fault condition: a cover of class 3 or better waiting longer than lane rows of its own class. Undo: lane 6 removes the
 drop-in and restarts the unit.
 
+
+### The yield retired: the 10:51Z re-read (three fifteen-minute windows from 10:06:05Z; written 10:57Z on 7 Dec)
+
+Read at 10:51:11Z with `train/bin/measure/yield_trial.py` (output kept in
+`~/train-v3/evidence-host-read/yield-trial-reread-1051-full.txt`).
+
+| | 10:06:05Z to 10:21:05Z | 10:21:05Z to 10:36:05Z | 10:36:05Z to 10:51:05Z |
+|---|---|---|---|
+| decisions a minute | 181 | 180 | 177 |
+| starts | 20 | 19 | 24 |
+| cover starts | 0 | 2 | 0 |
+| launchers pruned and re-entered | 0 | 0 | 1 |
+| cover-wait files present (ten-second samples) | 0 of 90 | 0 of 89 | 0 of 89 |
+| longest wait at the head before a start | 34 s | 48 s | 37 s |
+
+Still asking at 10:51:05Z, minutes since first ask: cover class 3, 1 launcher, 16; cover class 5, 36 launchers, median
+181, longest 258; lane or gated class 3, 20 launchers, median 15, longest 173; lane or gated class 5, 62 launchers,
+median 94, longest 259.
+
+- The fault condition agreed for this step (a cover of class 3 or better waiting longer than lane rows of its class)
+  did not occur. The XO ruled at about 10:24Z that the yield stays retired.
+- The 36 class-5 covers are the longest-waiting group. Lane 6 changed the cover loop at 10:42:54Z (rr/autocover.sh
+  revision-7e223ca6c to revision-3b8ed18e4, reported by lane 6, hash checked here): a cover launched from then on carries "#<PR>" in its
+  hint and takes its change's class. The covers already waiting were not re-placed and keep class 5; whether to
+  re-place them is with the XO.
+- To read beside the figures: lane 9's read-only offload walks overlapped the windows (worker_a to 10:10:08Z, worker_b
+  10:10:09Z to 10:34:53Z; lane 9's times; no du or find among the busy programs in any sample), and the cover-class
+  change falls inside the third window.

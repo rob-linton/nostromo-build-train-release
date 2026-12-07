@@ -521,3 +521,26 @@ How to read it, and what it does not show:
 Next: the same table over a full day (due to the observer by 22:00Z on 7 Dec with what there is, and again with a
 day's data), with the reds filled in as rows end; then the revised design (a revert bar that judges only the rule's
 own admissions, or steps down to observe; CPU pressure as an input).
+
+### What held starts on the evening of 7 Dec: the flat reservation and the gap, not load (10:36:05Z to 10:51:05Z; written 10:57Z)
+
+The status page raised LAUNCHES-WAITING-AT-PICKER at 10:38Z: 97 launches waiting while both hosts sat under half the
+load hold. From the engine's decision log for 10:36:05Z to 10:51:05Z: 119 launchers asking, 24 starts; when a host
+refused, its 5-minute load was median 41.5 (worker_a) and 42.8 (worker_b) against the hold of 90, CPU pressure median
+0.0% and 0.3%. Of 1,138 pacing refusals, worker_b refused in 73% on the points reserved for recent starts (a flat 10
+points a start for 300 s: median 50 points on a real load of 43); worker_a refused by the 120 s start gap in 38% and on
+reserved points in 36%.
+
+`train/bin/measure/charge_whatif.py <from> <to> [file]` (commit revision-3dfa6a1c8; it matches launches with the engine's own
+code) recomputes each refusal's reserved points at a charge-by-kind file and keeps the gap part as it was. With the
+file set aside at 03:19:34Z: the window's 24 starts would be charged 8 at 5, 2 at 9 and 14 at 10 (unlisted lane names
+and full-suite rows keep 10); some host would not have been refused in 177 of the 324 refusing seconds. For 10:06:05Z
+to 10:36:05Z it is 127 of 805: worker_a was at a 5-minute load of 65 and the 120 s gap did 90% of the refusing. These
+are one-step upper bounds, not forecasts (output kept in `~/train-v3/evidence-host-read/charge-whatif-1036-1051.txt`).
+
+Proposed to the observer at 10:56Z, not decided: put `rr/PICK-CHARGE-BY-KIND` back byte for byte, at the XO's minute,
+at least 15 minutes after lane 9's offload removals end. To weigh: with the engine deciding, one read of a 5-minute
+load over the file's revert-over (96) takes the ENGINE off for good (the picker sets its flag aside) before the bash
+picker sets the file aside; and in the hour before 03:19:34Z the 1-minute load was over the cores in 7.5% of
+host-minutes, with an outside 8-core job, the old host read and the yield all still present. The placement rule
+(which charges a row only while it runs) is the lasting answer and waits on the band table above.
