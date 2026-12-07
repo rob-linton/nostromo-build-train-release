@@ -421,6 +421,23 @@ class EndToEnd(unittest.TestCase):
         self.again('15000', H, '--record')
         self.assertIsNone(json.loads(open(os.path.join(d, 'rec.jsonl')).read().splitlines()[-1])['early'])
 
+    def test_the_signers_note_that_helper_results_were_reused_is_carried_and_changes_no_answer(self):
+        note = 'reused from the round (same head, base tip unchanged): precheck-doclinks.sh, union-status.sh'
+        r, d = self.run_with(self.FAKE % (view(why=['A: something', note]),), '--record')
+        self.assertEqual(r.returncode, 0, r.stdout)                              # still DUE
+        self.assertIn('DUE key=', r.stdout)
+        self.assertIn('; ' + note, r.stdout)
+        self.assertNotIn('A: something', r.stdout)                               # only the reuse note is carried, not the view's other lines
+        self.assertIn(note, json.loads(open(os.path.join(d, 'rec.jsonl')).read().splitlines()[-1])['why'])
+        r, d = self.run_with(self.FAKE % (view(running=['a.log'], why=[note]),))
+        self.assertEqual(r.returncode, 1)                                        # still NOT-DUE, with both reasons
+        self.assertIn('still running: a.log; ' + note, r.stdout)
+        r, d = self.run_with(self.FAKE % (view(why=['no note here']),))
+        self.assertEqual(r.stdout.strip().split(' why=')[1], 'the signer would sign this head but for the whole-crate run of sample_project-api')
+        r, d = self.run_with(self.FAKE % (view(looked=False, why=['could not look: a writer was needed: x', note]),))
+        self.assertEqual(r.returncode, 2)                                        # a failed look stays a failed look
+        self.assertIn('could not look: a writer was needed', r.stdout)
+
     def test_usage(self):
         r = subprocess.run([sys.executable, '-B', SCRIPT, '15000', 'abc'], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
