@@ -2851,6 +2851,7 @@ def main():
         if res_w: res[p]['withdrawn'] = res_w
         if FGM.get(p): res[p]['fgmissing'] = FGM[p]   # XO 6 Dec: FEATURE-GATE-MISSING (read-only)
         if SKIPMODE: skip_cache_update(CACHE, p, sig_, why, NOW, H)
+        if SKIPMODE: wc_cache_store(CACHE, p, res[p], H, m)   # the W-list: the class at this FULL grade (never raises)
         if SKIPMODE and STOP: CACHE.pop(str(p), None)   # L9 6 Dec (XO cond. 2): SIGTERM came while this change was judged: not judged in full, never cached
         if SKIPMODE and res_w and res_w.startswith('NOT WITHDRAWN'): CACHE.pop(str(p), None)   # a fresher sign: always re-grade next round
         if not why and sign:
@@ -2894,6 +2895,10 @@ def main():
         except OSError: pass
         for p, r in res.items():
             if r.get('skipped') and str(p) in new: r['fgmissing'] = new[str(p)]['missing']
+        # XO 7 Dec (observer + -54): the W-list, read only by rr/wholecrate-due.py. Additive; never read by main().
+        try:   # observer 10:48: a round killed at the limit (SIGTERM, STOP) writes nothing
+            if not STOP: wc_ready_write(res, meta, len(prs), bool(STOP), T_COLLECT, quiet=js, cache=CACHE)
+        except Exception as e_: print(f'WC-READY not written: {type(e_).__name__}: {str(e_)[:120]}', flush=True)
     if js: print(json.dumps(res, indent=1)); return
     for p, r in res.items():
         if p not in EMITTED: emit(p, r)
@@ -3006,6 +3011,69 @@ def whole_crate_view(pr, head40):
         except (ValueError, AttributeError): res = None
         if refused: res = None   # a writer was needed: never answer from a partial grade
     return whole_crate_split(res, head40, meta)
+
+# ── The W-list (L9 7 Dec; XO + observer, -54's proposal: the direct due question costs 3-5 GraphQL points a call, too many
+# for every held commit on every pass). Written at the end of each timer round from that round's OWN grades:
+#   judged = every "<PR> <head40>" this round graded in full, or skipped with a class stored at its last full grade at that
+#   head (never an interrupted one, never a skipped one with no stored class); ready = the judged commits whose class is
+#   WHOLECRATE_CLASS (looked, head current), each with its key "<head40>:<baseRefName>"; early = the design's second
+#   definition (head current, not held, a whole-crate run missing, arm green, nothing red; other rows/refusals allowed).
+# The round's batch meta has no 'mergeable' and no signer hold, so ready is a SUPERSET on those two: -54 confirms each listed
+# commit with one whole_crate_view call. "judged and not ready" = not due; "not judged" = ask directly (never "not due").
+WC_READY_LIVE = '/var/tmp/lane-nine/wholecrate-ready.json'
+def wc_ready_default(signer_path):
+    """-54 23:57Z + observer 10:58: a staged copy wrote the live path. ONLY the live signer file (/var/tmp/lane-nine/autosign-l9.py)
+    defaults to the live list, and only from the timer's --sign --queue round (the one call site, in main()'s sign-and-queue
+    block). Any other copy writes only where AUTOSIGN_WC_READY points, and NOWHERE if it is unset."""
+    return WC_READY_LIVE if os.path.abspath(signer_path) == '/var/tmp/lane-nine/autosign-l9.py' else None
+WC_READY_FILE = os.environ.get('AUTOSIGN_WC_READY') or wc_ready_default(__file__)
+
+def wc_at_grade(r, H, m):
+    v = whole_crate_split(r, H, m)
+    ok_ = bool(v.get('looked') and v.get('head_is_current') and v.get('key'))
+    early = ok_ and not v.get('held') and bool(v.get('needs_whole_crate')) and v.get('arm') == 'green' and not v.get('red')
+    return dict(H=H, w=bool(ok_ and v.get('class') == WHOLECRATE_CLASS), early=bool(early), key=v.get('key') or '')
+
+def wc_cache_store(cache, p, r, H, m):
+    try:
+        c = cache.get(str(p))
+        if c is not None: c['wc'] = wc_at_grade(r, H, m)
+    except Exception:
+        try: cache.get(str(p), {}).pop('wc', None)
+        except Exception: pass
+
+def wc_ready_doc(res, meta, n_prs, timed_out, t_collect, now=None, cache=None):
+    judged, ready, early = [], {}, {}
+    for p in sorted(res, key=lambda x: int(x) if str(x).isdigit() else 0):
+        r = res[p]
+        H = str((r or {}).get('head', ''))
+        if not r or r.get('interrupted') or not re.fullmatch(r'[0-9a-f]{40}', H): continue
+        m = (meta or {}).get(p)
+        if r.get('skipped') == 'UNCHANGED':   # observer: the class stored at its last FULL grade at this head, never recomputed
+            c = (cache or {}).get(str(p)) or {}
+            wc = c.get('wc') if isinstance(c.get('wc'), dict) and c.get('H') == H and c['wc'].get('H') == H else None
+            if wc is None: continue           # no stored class: not judged (-54 asks directly)
+        elif r.get('skipped'):                # HOLD-OLD: held by rr/HOLD-<PR>.txt: judged, never ready or early
+            wc = dict(w=False, early=False, key='')
+        elif not m: wc = dict(w=False, early=False, key='')
+        else: wc = wc_at_grade(r, H, m)
+        judged.append(f'{p} {H}')
+        if wc.get('w') and wc.get('key'): ready[f'{p} {H}'] = wc['key']
+        if wc.get('early') and wc.get('key'): early[f'{p} {H}'] = wc['key']
+    try: me = hashlib.sha256(open(os.path.abspath(__file__), 'rb').read()).hexdigest()[:16]
+    except OSError: me = ''
+    return dict(t=int(now if now is not None else time.time()), t_collect=int(t_collect or 0), signer=me,
+                complete=bool(not timed_out and len(judged) == n_prs), n_prs=int(n_prs), judged=judged, ready=ready, early=early)
+
+def wc_ready_write(res, meta, n_prs, timed_out, t_collect, path=None, quiet=False, cache=None):
+    path = path or WC_READY_FILE
+    if not path: return None   # not the live signer and AUTOSIGN_WC_READY unset: write nothing
+    doc = wc_ready_doc(res, meta, n_prs, timed_out, t_collect, cache=cache)
+    tmp = path + '.new'
+    with open(tmp, 'w') as fh: json.dump(doc, fh, indent=1)
+    os.replace(tmp, path)
+    if not quiet: print(f"WC-READY ready={len(doc['ready'])} early={len(doc['early'])} judged={len(doc['judged'])} of {n_prs} complete={doc['complete']}", flush=True)
+    return doc
 
 if __name__ == '__main__':
     main()
