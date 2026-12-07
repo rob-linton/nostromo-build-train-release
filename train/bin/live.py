@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""live.py: a live view of the two build hosts: load, pressure and what is in every build slot.
+"""live.py: a live view of the two build servers: load, what every slot is running (in words, with the change's title
+and how long it usually takes), what is waiting, the last hour's results and the merge queues.
 
   python3 live.py --once                     one text snapshot to the terminal
   python3 live.py --html ~/train-v3/live.html [--every 5] [--hours 12]
@@ -8,7 +9,8 @@
 It adds NO read of the build hosts: everything comes from what the train already records on this box. Loads, rows
 running and disk from the event store's `hosts` and `rows` tables (the event recorder refreshes them every few seconds);
 CPU and I/O pressure and the newest 5-minute load from the scheduler engine's last decision line; the launches waiting
-for a slot from the picker's waiter file. Each figure's age is shown, and a figure over 60 s old is marked stale.
+for a slot from the picker's waiter file; what a row is from its launch file under rr/launch; change titles from GitHub
+at most every ten minutes (kept in ~/train-v3/pr-titles.json). Each figure's age is shown, and a figure over 60 s old is marked stale.
 Read-only, except for the one page it writes."""
 import collections
 import html
@@ -82,16 +84,233 @@ def gather(now=None):
         pass
     d['waiting'] = {k: (len(v), max(v)) for k, v in sorted(w.items())}
     d['engine'] = (open(os.path.join(RR, 'SCHED-V3-ON')).read()[:12] if os.path.exists(os.path.join(RR, 'SCHED-V3-ON')) else None)
+    enrich(d, now)
     return d
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# What a row is, in words. A row's launch file (rr/launch/<tag>.json) carries the scripts or test steps it was given.
+NAMES = {'check-tests-lane': 'Full test suite', 'check-tests-lane+--self-test': 'Test-suite self-test', 'check-bin-target-tests': 'Binary target tests',
+         'check-vector-security-suites': 'Vector security suites', 'check-consumer-workspaces-test': 'Consumer workspaces tests',
+         'check-consumer-workspaces-compile': 'Consumer workspaces compile', 'check-integration-targets-compile': 'Integration targets compile',
+         'check-full-surface-classification': 'Full-surface classification', 'governance-safety-battery': 'Governance safety battery'}
+KINDS = {'cover': 'Automatic check', 'lane': 'Lane check', 'gated': 'Feature-gated tests', 'union': 'Merged-result check', 'other': 'Other'}
+
+
+LANE_CODES = {'tl': 'Full test suite', 'cl': 'Clippy (lint)', 'fc': 'Format and clippy', 't': 'Tests', 'c': 'Chat tests', 'ch': 'Chat checks'}
+
+
+def clean(tok):
+    """Pure. One launch-argument token as a script or step name: drops shell escapes, a step's command after '|', and
+    a '+argument' suffix. -> (name, suffix)."""
+    tok = re.split(r'\\?\|', tok or '')[0].rstrip('\\')
+    base, _, extra = tok.partition('+')
+    return base.rstrip('\\'), extra
+
+
+def nice(name):
+    """Pure. A script or step name as words: 'scripts/check-no-system-openssl.sh' -> 'No system openssl'."""
+    base, extra = clean(name)
+    n = re.sub(r'^(scripts/|Documentation/|T:)', '', base)
+    n = re.sub(r'\.(sh|py)$', '', n)
+    if n == 'check-tests-lane' and 'self-test' in extra:
+        return 'Test-suite self-test'
+    if n in NAMES:
+        return NAMES[n]
+    n = re.sub(r'^(check|test)-', '', n).replace('-', ' ').replace('_', ' ').strip()
+    return (n[:1].upper() + n[1:]) if n else ''
+
+
+def code_words(stem):
+    """Pure. A lane row's sort from its tag when nothing better is known: 'l3tl15958' -> 'Full test suite'."""
+    k = type_key(stem)
+    if k in LANE_CODES:
+        return LANE_CODES[k]
+    if re.match(r'^g\d+x$', k):
+        return 'Script gates'
+    if k.startswith('cover'):
+        return 'Automatic check'
+    if k == 'gated':
+        return 'Feature-gated tests'
+    return 'Lane check'
+
+
+def what_of(args, steps, kind, stem=''):
+    """Pure. -> (headline, number of checks given or None, number done) from a row's launch arguments and steps so far."""
+    parts = [x for x in (args or '').split() if x.startswith('scripts/') or x.startswith('T:')]
+    try:
+        done = json.loads(steps or '[]')
+    except ValueError:
+        done = []
+    names = [nice(x) for x in parts] or [nice(x[1]) for x in done]
+    names = [x for x in names if x]
+    if not names:
+        return (KINDS[kind] if kind in ('union', 'gated', 'cover') or not stem else code_words(stem)), None, len(done)
+    head = names[0] if len(names) == 1 else '%s + %d more' % (names[0], len(names) - 1)
+    return head, (len(parts) or None), len(done)
+
+
+def type_key(stem):
+    """Pure. Rows of the same sort share a key: 'l3tl15958' -> 'tl', 'cover15662gf384' -> 'cover:gf384', 'gated85871n' -> 'gated'."""
+    m = re.match(r'^cover\d+(g[0-9a-f]{4})', stem or '')
+    if m:
+        return 'cover:' + m.group(1)
+    m = re.match(r'^l\d([a-z]+(?:\d+x)?)\d{4,6}', stem or '')         # digits belong to the code only before an 'x' (g93x)
+    if m:
+        return m.group(1)
+    m = re.match(r'^([a-z]+)\d', stem or '')
+    return m.group(1) if m else (stem or '')
+
+
+def lane_of(tag):
+    m = re.match(r'^l(\d)', tag or '')
+    return ('lane %s' % m.group(1)) if m else ('automatic' if (tag or '').startswith('cover') else '')
+
+
+def titles(now, every=600):
+    """Open pull-request titles, from GitHub at most every ten minutes, kept in ~/train-v3/pr-titles.json between reads."""
+    path = os.path.join(STATE, 'pr-titles.json')
+    try:
+        cur = json.load(open(path))
+    except (OSError, ValueError):
+        cur = {'at': 0, 't': {}}
+    if now - cur.get('at', 0) > every:
+        import subprocess
+        try:
+            p = subprocess.run(['gh', 'api', 'repos/ExampleOrg/sample_project/pulls?state=open&per_page=100', '--paginate', '--jq', '.[] | [.number, .title] | @tsv'],
+                               capture_output=True, text=True, timeout=60)
+            t = dict(cur.get('t') or {})
+            for ln in p.stdout.split('\n'):
+                if '\t' in ln:
+                    n, title = ln.split('\t', 1)
+                    t[n] = title
+            if p.returncode == 0 and t:
+                cur = {'at': now, 't': t}
+                with open(path + '.tmp', 'w') as fh:
+                    json.dump(cur, fh)
+                os.replace(path + '.tmp', path)
+            else:
+                cur['at'] = now - every + 120            # GitHub did not answer: try again in two minutes, keep what we have
+        except Exception:                               # noqa: BLE001  (a view must not stop on a failed title read)
+            cur['at'] = now - every + 120
+    return cur.get('t') or {}
+
+
+def release_marks():
+    """-> (change numbers, tag prefixes) named in the release class file."""
+    nums, tags = set(), []
+    try:
+        for ln in open(os.path.join(RR, 'class-release.txt'), errors='replace'):
+            for tok in ln.split('#', 1)[0].split():
+                if tok.isdigit():
+                    nums.add(tok)
+                elif tok.startswith('tag:'):
+                    tags.append(tok[4:])
+    except OSError:
+        pass
+    return nums, tags
+
+
+def enrich(d, now):
+    tt = titles(now)
+    rel_n, rel_t = release_marks()
+    c = sqlite3.connect('file:%s?mode=ro' % os.path.join(STATE, 'state.db'), uri=True, timeout=5)
+    # typical run time per sort of row, from rows that ended green in the last 48 hours
+    typ = collections.defaultdict(list)
+    recent = {'green': 0, 'red': 0, 'stopped': 0, 'reds': []}
+    for stem, secs, steps, rc, notrun, ended, pr, tag in c.execute(
+            "select stem, secs, steps, rc, notrun, ended_at, pr, tag from rows where ended_at is not null and cast(ended_at as integer) > ?", (int(now) - 48 * 3600,)):
+        try:
+            st = json.loads(steps or '[]')
+        except ValueError:
+            st = []
+        bad = [x[1] for x in st if x[0] != 0]
+        if not bad and not notrun and secs:
+            typ[type_key(stem)].append(int(secs))
+        if int(ended) > now - 3600:
+            if notrun:
+                recent['stopped'] += 1
+            elif bad or (rc not in (0, None) and not st):
+                recent['red'] += 1
+                recent['reds'].append({'pr': pr, 'tag': tag, 'what': nice(bad[0]) if bad else 'ended with an error', 'mins_ago': (now - int(ended)) / 60.0, 'title': tt.get(str(pr), '')})
+            else:
+                recent['green'] += 1
+    recent['reds'].sort(key=lambda r: r['mins_ago'])
+    d['recent'] = recent
+    d['started_1h'] = c.execute("select count(*) from rows where started_at is not null and cast(started_at as integer) > ?", (int(now) - 3600,)).fetchone()[0]
+    stems = dict(c.execute("select tag, stem from rows where state='running'").fetchall())
+    steps = dict(c.execute("select tag, steps from rows where state='running'").fetchall())
+    c.close()
+    typical = {k: (sorted(v)[len(v) // 2], sorted(v)[int(len(v) * 0.9)]) for k, v in typ.items() if len(v) >= 3}
+    for h, v in d['hosts'].items():
+        for s, r in v['slots'].items():
+            args = ''
+            try:
+                args = json.load(open(os.path.join(RR, 'launch', r['tag'] + '.json'))).get('args', '')
+            except (OSError, ValueError):
+                pass
+            stem = stems.get(r['tag']) or ''
+            r['what'], r['given'], r['done'] = what_of(args, steps.get(r['tag']), r['kind'], stem)
+            if not r['pr']:                                  # the store has no change number for a few rows: the tag ends with it
+                m = re.search(r'(\d{5})$', stem)
+                r['pr'] = m.group(1) if m else None
+            r['title'] = tt.get(str(r['pr']), '')
+            r['lane'] = lane_of(r['tag'])
+            t = typical.get(type_key(stems.get(r['tag']) or ''))
+            r['typ'], r['p90'] = (t[0] / 60.0, t[1] / 60.0) if t else (None, None)
+            r['release'] = (str(r['pr']) in rel_n) or any(r['tag'].startswith(x) for x in rel_t)
+            r['long'] = bool(r['p90'] and r['mins'] is not None and r['mins'] > 1.5 * r['p90'])
+    # the queue, by change
+    q = collections.defaultdict(lambda: {'n': 0, 'wait': 0.0, 'cls': 9, 'what': collections.Counter()})
+    try:
+        for ln in open(os.path.join(RR, 'slotpick-waiters.tsv'), errors='replace'):
+            hint, rest = ln.split('|', 1)
+            f = rest.rstrip('\n').split('\t')
+            if now - int(f[3]) > 180:
+                continue
+            m = re.search(r'#(\d+)', hint) or re.search(r'cover(\d{4,6})', hint)
+            k = m.group(1) if m else '?'
+            x = q[k]
+            x['n'] += 1
+            x['wait'] = max(x['wait'], (now - int(f[2])) / 60.0)
+            x['cls'] = min(x['cls'], int(f[1]))
+            sc = re.search(r'(scripts/\S+)', hint)
+            x['what'][nice(sc.group(1)) if sc else code_words(hint.split()[0] if hint.split() else '')] += 1
+    except (OSError, ValueError, IndexError):
+        pass
+    d['queue'] = sorted(({'pr': k, 'title': tt.get(k, ''), 'n': v['n'], 'wait': v['wait'], 'cls': v['cls'], 'release': k in rel_n,
+                          'what': ', '.join('%s%s' % (a, (' x%d' % b) if b > 1 else '') for a, b in v['what'].most_common(2))} for k, v in q.items()),
+                        key=lambda x: (x['cls'], -x['wait']))
+    mq = {}
+    for name, fn in (('main', 'automerge-queue.txt'), ('integration', 'automerge-queue-int.txt')):
+        try:
+            ls = [ln.split() for ln in open(os.path.join(RR, fn), errors='replace') if ln.strip() and not ln.startswith('#')]
+        except OSError:
+            ls = []
+        mq[name] = [{'pr': x[0], 'title': tt.get(x[0], '')} for x in ls if x and x[0].isdigit()]
+    d['merge'] = mq
+    busy = sum(len(v['slots']) for v in d['hosts'].values())
+    waiting = sum(x['n'] for x in d['queue'])
+    worst = max((state_of(v['load1'], v['load5'], d['hold']) for v in d['hosts'].values()), key=lambda t: ('ok', 'warn', 'crit').index(t[1]), default=('ok', 'ok'))
+    longs = sum(1 for v in d['hosts'].values() for r in v['slots'].values() if r.get('long'))
+    d['headline'] = '%s %d test runs going on %d slots; %d launches waiting for a slot (longest %s); %d finished in the last hour, %d of them red.%s' % (
+        'Both servers are healthy.' if worst[1] == 'ok' else 'A server is %s.' % worst[0], busy, sum(len(SLOTS[h]) for h in SLOTS), waiting,
+        dur(max((x['wait'] for x in d['queue']), default=0)), recent['green'] + recent['red'], recent['red'], (' %d run(s) are taking much longer than usual.' % longs) if longs else '')
+
+
+def dur(m):
+    """Pure. Minutes as words."""
+    return ('%d h %02d min' % (m // 60, m % 60)) if m >= 60 else ('%.0f min' % m)
+
+
+
 def state_of(load1, load5, hold):
-    """Pure. -> (word, css class) for a host's load."""
+    """Pure. -> (words, css class) for a host's load."""
     if load1 > CORES:
         return 'over its cores', 'crit'
     if load5 >= hold:
         return 'at the load hold', 'warn'
-    return 'ok', 'ok'
+    return 'healthy', 'ok'
 
 
 def short(tag):
@@ -99,39 +318,64 @@ def short(tag):
     return re.sub(r'-[0-9a-f]{8}(-[0-9a-z]{1,2})?$', '', tag or '')
 
 
+def local(now):
+    try:
+        from zoneinfo import ZoneInfo
+        import datetime
+        return datetime.datetime.fromtimestamp(now, ZoneInfo('Australia/Sydney')).strftime('%H:%M:%S %Z')
+    except Exception:   # noqa: BLE001
+        return time.strftime('%H:%M:%S UTC', time.gmtime(now))
+
+
 def text(d):
     f = lambda v, s='%.1f': (s % v) if v is not None else '-'
-    out = ['build hosts at %s UTC   engine %s   last start %s ago' % (time.strftime('%H:%M:%S', time.gmtime(d['now'])), d['engine'] or 'OFF (bash picker)', ('%.0f s' % d['last_start_age']) if d['last_start_age'] is not None else '-')]
+    out = ['BUILD SERVERS  %s (%s UTC)' % (local(d['now']), time.strftime('%H:%M:%S', time.gmtime(d['now']))), d['headline'], '']
     for h in sorted(d['hosts']):
         v = d['hosts'][h]
         word, _ = state_of(v['load1'], v['load5'], d['hold'])
-        out.append('%s  load 1-min %5.1f  5-min %5.1f  15-min %5.1f  of %d cores (hold %.0f): %s   CPU pressure 10 s %s%%  60 s %s%%   I/O 10 s %s%%   slots busy %d of %d   disk free %.0f GB   read %.0f s ago%s' % (
-            h, v['load1'], v['load5'], v['load15'], CORES, d['hold'], word.upper() if word != 'ok' else word, f(v['cpu10']), f(v['cpu60']), f(v['io10']), len(v['slots']), len(SLOTS.get(h, [])), v['disk_free_gb'], v['age'], '  STALE' if v['age'] > 60 else ''))
-        for s in SLOTS.get(h, []) + sorted(set(v['slots']) - set(SLOTS.get(h, []))):
-            r = v['slots'].get(s)
-            if r:
-                out.append('    %-3s %-22s #%-6s %-6s %s' % (s, short(r['tag'])[:22], r['pr'] or '-', r['kind'], ('%.0f min' % r['mins']) if r['mins'] is not None else '-'))
+        out.append('%s: %s. Load %.0f of %d cores now (%d%%), %.0f over 5 min (starts pause at %.0f). CPU pressure %s%%, I/O %s%%. %d of %d slots busy. Figures %.0f s old%s' % (
+            h.upper(), word, v['load1'], CORES, round(100 * v['load1'] / CORES), v['load5'], d['hold'], f(v['cpu60']), f(v['io10']), len(v['slots']), len(SLOTS.get(h, [])), v['age'], ' (STALE)' if v['age'] > 60 else ''))
+        for s, r in sorted(v['slots'].items(), key=lambda kv: -(kv[1]['mins'] or 0)):
+            out.append('  %-3s #%-6s %-34s %-10s %4s min%s%s%s  %s' % (s, r['pr'] or '-', r['what'][:34], r['lane'], f(r['mins'], '%.0f'), (' of ~%.0f' % r['typ']) if r['typ'] else '',
+                       '  LONG' if r['long'] else '', '  RELEASE' if r['release'] else '', (r['title'] or '')[:60]))
         idle = [s for s in SLOTS.get(h, []) if s not in v['slots']]
-        out.append('    idle: %s' % (' '.join(idle) or 'none'))
-    out.append('waiting for a slot: %s' % (', '.join('class %d: %d (longest %.0f min)' % (k, n, m) for k, (n, m) in d['waiting'].items()) or 'none'))
-    out.append('rows started in the last 15 min: %s' % (', '.join('%s %d' % kv for kv in sorted(d['starts_15m'].items())) or 'none'))
+        out.append('  idle slots (%d): %s' % (len(idle), ' '.join(idle) or 'none'))
+        out.append('')
+    out.append('WAITING FOR A SLOT: %d launches for %d changes' % (sum(x['n'] for x in d['queue']), len(d['queue'])))
+    for x in d['queue'][:10]:
+        out.append('  class %d  #%-6s waited %-11s %d launch(es): %-30s %s' % (x['cls'], x['pr'], dur(x['wait']), x['n'], x['what'][:30], (x['title'] or '')[:60]))
+    r = d['recent']
+    out.append('')
+    out.append('LAST HOUR: %d started, %d finished green, %d red, %d stopped as superseded' % (d['started_1h'], r['green'], r['red'], r['stopped']))
+    for x in r['reds'][:6]:
+        out.append('  RED %2.0f min ago  #%-6s %-30s %s' % (x['mins_ago'], x['pr'] or '-', x['what'][:30], (x['title'] or '')[:60]))
+    out.append('MERGE QUEUES: ' + '; '.join('%s %d%s' % (k, len(v), (' (first #%s)' % v[0]['pr']) if v else '') for k, v in d['merge'].items()))
     return '\n'.join(out)
 
 
 CSS = """
-:root{color-scheme:light dark;--bg:#f6f7f8;--card:#fff;--ink:#86191d;--mute:#5d6672;--line:#d9dde2;--track:#e6e9ed;--fill:#3b6ea5;--ok:#1f7a4a;--warn:#9a6700;--crit:#b3261e;--busy:#eef3f9}
-@media (prefers-color-scheme:dark){:root{--bg:#111417;--card:#1a1e23;--ink:#e8ebee;--mute:#9aa4af;--line:#2c333b;--track:#262c33;--fill:#7aa7d9;--ok:#5fc28b;--warn:#e0b252;--crit:#f28b82;--busy:#1f2831}}
-*{box-sizing:border-box}body{margin:0;padding:20px;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
-h1{font-size:18px;margin:0 0 2px}.sub{color:var(--mute);margin:0 0 16px}.wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}.card h2{font-size:16px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:baseline}
-.badge{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid currentColor}.ok{color:var(--ok)}.warn{color:var(--warn)}.crit{color:var(--crit)}
-.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:10px}.tile .k{color:var(--mute);font-size:12px}.tile .v{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}.tile .u{color:var(--mute);font-size:12px}
-.meter{position:relative;height:10px;background:var(--track);border-radius:5px;margin:4px 0 14px}.meter i{position:absolute;left:0;top:0;bottom:0;background:var(--fill);border-radius:5px}
-.meter b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}.meter span{position:absolute;top:12px;font-size:11px;color:var(--mute);transform:translateX(-50%)}
-.slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:6px;margin-top:22px}.slot{border:1px solid var(--line);border-radius:6px;padding:5px 7px;min-height:54px}
-.slot.busy{background:var(--busy)}.slot .s{font-weight:600}.slot .t{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.slot .m{font-size:12px;color:var(--mute)}.slot.idle{color:var(--mute)}
-table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:4px 10px 4px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}th{color:var(--mute);font-weight:500;font-size:12px}
-.stale{color:var(--crit);font-weight:600}
+:root{color-scheme:light dark;--bg:#f5f6f8;--card:#fff;--ink:#84171a;--mute:#5a636e;--line:#d8dce1;--track:#e4e7eb;--fill:#3b6ea5;--ok:#1f7a4a;--warn:#946200;--crit:#b3261e;--busy:#f1f5fa;--rel:#fff7e0}
+@media (prefers-color-scheme:dark){:root{--bg:#101316;--card:#191d22;--ink:#e9ecef;--mute:#9aa4af;--line:#2b3239;--track:#262c33;--fill:#7aa7d9;--ok:#5fc28b;--warn:#e0b252;--crit:#f28b82;--busy:#1e2731;--rel:#2c2716}}
+*{box-sizing:border-box}body{margin:0;padding:22px 26px;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+h1{font-size:22px;margin:0}.when{color:var(--mute);margin:2px 0 10px}.head{font-size:17px;margin:0 0 18px;max-width:1100px}
+.wrap{display:grid;grid-template-columns:repeat(auto-fit,minmax(620px,1fr));gap:18px;align-items:start}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+.card h2{font-size:19px;margin:0 0 12px;display:flex;justify-content:space-between;align-items:center}
+.badge{font-size:13px;font-weight:600;padding:3px 10px;border-radius:999px;border:1.5px solid currentColor;white-space:nowrap}.ok{color:var(--ok)}.warn{color:var(--warn)}.crit{color:var(--crit)}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:6px}.tile .k{color:var(--mute);font-size:13px}.tile .v{font-size:30px;font-weight:650;line-height:1.15;font-variant-numeric:tabular-nums}.tile .u{color:var(--mute);font-size:13px}
+.meter{position:relative;height:12px;background:var(--track);border-radius:6px;margin:10px 0 30px}.meter i{position:absolute;left:0;top:0;bottom:0;background:var(--fill);border-radius:6px}
+.meter b{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}.meter span{position:absolute;top:17px;font-size:12px;color:var(--mute);white-space:nowrap}
+h3{font-size:14px;color:var(--mute);font-weight:600;margin:14px 0 8px;text-transform:none}
+.rows{display:grid;grid-template-columns:repeat(auto-fill,minmax(285px,1fr));gap:8px}
+.row{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--busy);min-width:0}.row.rel{background:var(--rel)}
+.row .top{display:flex;justify-content:space-between;gap:8px;font-weight:650}.row .top span:last-child{font-weight:500;color:var(--mute);white-space:nowrap}
+.row .ttl{font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:1px 0 3px}.row .meta{font-size:12.5px;color:var(--mute);display:flex;justify-content:space-between;gap:8px}
+.bar{height:4px;background:var(--track);border-radius:2px;margin-top:5px;overflow:hidden}.bar i{display:block;height:100%;background:var(--fill)}.bar.over i{background:var(--warn)}
+.tag{font-size:11.5px;font-weight:650;border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-left:6px}
+.idle{color:var(--mute);font-size:13.5px;margin:10px 0 0}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 12px 6px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;vertical-align:top}th{color:var(--mute);font-weight:500;font-size:13px}
+td.t{max-width:0;width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.num{white-space:nowrap}
+.foot{color:var(--mute);font-size:13px;margin:10px 0 0}.stale{color:var(--crit);font-weight:600}
 """
 
 
@@ -140,36 +384,66 @@ def page(d, every):
     f = lambda v, s='%.1f': (s % v) if v is not None else '-'
     scale = 130.0
     pct = lambda x: max(0.0, min(100.0, 100.0 * x / scale))
-    out = ['<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="%d"><title>Build hosts, live</title><style>%s</style></head><body>' % (every, CSS)]
-    out.append('<h1>Build hosts, live</h1><p class="sub">Written %s UTC, refreshes every %d s. Scheduler: %s. Last row started %s ago. No extra read of the hosts: figures come from the train\'s own records.</p>' % (
-        time.strftime('%H:%M:%S', time.gmtime(d['now'])), every, ('v3 engine ' + e(d['engine'])) if d['engine'] else 'bash picker (engine off)', ('%.0f s' % d['last_start_age']) if d['last_start_age'] is not None else '-'))
+    out = ['<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="%d"><title>Build servers, live</title><style>%s</style></head><body>' % (every, CSS)]
+    out.append('<h1>Build servers, live</h1><p class="when">%s (%s UTC) &middot; refreshes every %d s &middot; scheduler: %s</p><p class="head">%s</p>' % (
+        e(local(d['now'])), time.strftime('%H:%M:%S', time.gmtime(d['now'])), every, ('new v3 engine' if d['engine'] else 'old picker (engine off)'), e(d['headline'])))
     out.append('<div class="wrap">')
     for h in sorted(d['hosts']):
         v = d['hosts'][h]
         word, cls = state_of(v['load1'], v['load5'], d['hold'])
         mark = {'ok': '&#80003; ', 'warn': '&#9650; ', 'crit': '&#9632; '}[cls]
+        nslots = len(SLOTS.get(h, []))
         out.append('<div class="card"><h2><span>%s</span><span class="badge %s">%s%s</span></h2>' % (e(h), cls, mark, e(word)))
         out.append('<div class="tiles">' + ''.join('<div class="tile"><div class="k">%s</div><div class="v">%s</div><div class="u">%s</div></div>' % t for t in (
-            ('Load, 1 minute', '%.1f' % v['load1'], 'of %d cores' % CORES), ('Load, 5 minutes', '%.1f' % v['load5'], 'hold at %.0f' % d['hold']),
-            ('CPU pressure', f(v['cpu60']) + '%', '60 s; 10 s: %s%%' % f(v['cpu10'])), ('Slots busy', '%d' % len(v['slots']), 'of %d; I/O pressure %s%%' % (len(SLOTS.get(h, [])), f(v['io10']))))) + '</div>')
-        out.append('<div class="meter" title="1-minute load on a scale of 0 to %d"><i style="width:%.1f%%"></i><b style="left:%.1f%%"></b><span style="left:%.1f%%">hold %.0f</span><b style="left:%.1f%%"></b><span style="left:%.1f%%">%d cores</span></div>' % (
-            scale, pct(v['load1']), pct(d['hold']), pct(d['hold']) - 6, d['hold'], pct(CORES), pct(CORES) + 6, CORES))
-        out.append('<div class="slots">')
-        for s in SLOTS.get(h, []) + sorted(set(v['slots']) - set(SLOTS.get(h, []))):
-            r = v['slots'].get(s)
-            if r:
-                out.append('<div class="slot busy" title="%s"><div class="s">%s <span class="m">%s</span></div><div class="t">%s</div><div class="m">#%s &middot; %s</div></div>' % (
-                    e(r['tag']), e(s), e(r['kind']), e(short(r['tag'])), e(str(r['pr'] or '-')), ('%.0f min' % r['mins']) if r['mins'] is not None else '-'))
-            else:
-                out.append('<div class="slot idle"><div class="s">%s</div><div class="m">idle</div></div>' % e(s))
-        out.append('</div><p class="sub" style="margin:12px 0 0">15-minute load %.1f &middot; disk free %.0f GB &middot; rows placed and waiting on the host %d &middot; host figures read <span class="%s">%.0f s ago%s</span></p></div>' % (
-            v['load15'], v['disk_free_gb'], v['placed_waiting'], 'stale' if v['age'] > 60 else '', v['age'], ' (STALE)' if v['age'] > 60 else ''))
-    out.append('<div class="card"><h2><span>Waiting for a slot</span><span class="sub" style="margin:0">%d launches</span></h2><table><tr><th>Priority class</th><th>Launches waiting</th><th>Longest wait</th></tr>' % sum(n for n, m in d['waiting'].values()))
-    for k, (n, m) in d['waiting'].items():
-        out.append('<tr><td>class %d</td><td>%d</td><td>%s</td></tr>' % (k, n, ('%d h %02d min' % (m // 60, m % 60)) if m >= 60 else '%.0f min' % m))
-    if not d['waiting']:
-        out.append('<tr><td colspan="3">none</td></tr>')
-    out.append('</table><p class="sub" style="margin:12px 0 0">Rows started in the last 15 minutes: %s. Lower class number = higher priority (1 is a release).</p></div>' % (', '.join('%s %d' % (e(str(a)), b) for a, b in sorted(d['starts_15m'].items())) or 'none'))
+            ('Load right now', '%.0f' % v['load1'], '%d%% of its %d cores' % (round(100 * v['load1'] / CORES), CORES)),
+            ('Load, last 5 minutes', '%.0f' % v['load5'], 'new starts pause at %.0f' % d['hold']),
+            ('Tests waiting for a CPU', f(v['cpu60']) + '%', 'of the last minute (CPU pressure)'),
+            ('Slots in use', '%d of %d' % (len(v['slots']), nslots), '%d free' % (nslots - len(v['slots']))))) + '</div>')
+        out.append('<div class="meter" title="load right now, on a scale of 0 to %d"><i style="width:%.1f%%"></i><b style="left:%.1f%%"></b><span style="left:%.1f%%;transform:translateX(-100%%)">starts pause (%.0f)&nbsp;</span><b style="left:%.1f%%"></b><span style="left:%.1f%%">&nbsp;all %d cores busy</span></div>' % (
+            scale, pct(v['load1']), pct(d['hold']), pct(d['hold']), d['hold'], pct(CORES), pct(CORES), CORES))
+        out.append('<h3>Running now, longest first</h3><div class="rows">')
+        for s, r in sorted(v['slots'].items(), key=lambda kv: -(kv[1]['mins'] or 0)):
+            mins = r['mins'] or 0
+            base = r['p90'] or 0
+            w = min(100.0, 100.0 * mins / base) if base else 0
+            steps = (' &middot; %d of %d checks done' % (r['done'], r['given'])) if r['given'] and r['given'] > 1 else ''
+            out.append('<div class="row%s" title="%s (slot %s)"><div class="top"><span>#%s &nbsp;%s%s%s</span><span>%s</span></div><div class="ttl">%s</div><div class="meta"><span>%s &middot; slot %s%s</span><span>%s</span></div>%s</div>' % (
+                ' rel' if r['release'] else '', e(r['tag']), e(s), e(str(r['pr'] or '-')), e(r['what']),
+                '<span class="tag warn">&#9650; long</span>' if r['long'] else '', '<span class="tag">release</span>' if r['release'] else '', dur(mins),
+                e(r['title'] or '(no title on record)'), e(r['lane'] or r['kind']), e(s), steps,
+                ('usually %s' % dur(r['typ'])) if r['typ'] else 'no usual time yet',
+                ('<div class="bar%s"><i style="width:%.0f%%"></i></div>' % (' over' if r['long'] else '', w)) if base else ''))
+        idle = [s for s in SLOTS.get(h, []) if s not in v['slots']]
+        out.append('</div><p class="idle">%d free slots: %s</p>' % (len(idle), e(' '.join(idle)) or 'none'))
+        out.append('<p class="foot">I/O pressure %s%% &middot; 15-minute load %.0f &middot; disk free %.0f GB &middot; placed on this server and waiting: %d &middot; figures read <span class="%s">%.0f s ago%s</span></p></div>' % (
+            f(v['io10']), v['load15'], v['disk_free_gb'], v['placed_waiting'], 'stale' if v['age'] > 60 else '', v['age'], ' (STALE)' if v['age'] > 60 else ''))
+    nq = sum(x['n'] for x in d['queue'])
+    out.append('<div class="card"><h2><span>Waiting for a slot</span><span class="badge" style="color:var(--mute)">%d launches, %d changes</span></h2>' % (nq, len(d['queue'])))
+    out.append('<table><tr><th>Priority</th><th>Change</th><th>What is waiting</th><th>Waited</th></tr>')
+    names = {0: 'merge check', 1: 'release', 2: 'high', 3: 'raised', 4: 'normal', 5: 'normal'}
+    for x in d['queue'][:12]:
+        out.append('<tr><td class="num">%s (%d)</td><td class="t"><b>#%s</b> %s</td><td>%s%s</td><td class="num">%s</td></tr>' % (
+            names.get(x['cls'], 'normal'), x['cls'], e(x['pr']), e(x['title'] or ''), e(x['what']), (' &middot; %d launches' % x['n']) if x['n'] > 1 else '', dur(x['wait'])))
+    if not d['queue']:
+        out.append('<tr><td colspan="4">nothing is waiting</td></tr>')
+    by = collections.Counter()
+    for x in d['queue']:
+        by[x['cls']] += x['n']
+    out.append('</table><p class="foot">%s%s. Highest priority first; within a priority, longest wait first.</p></div>' % (
+        ('Showing 12 of %d changes. ' % len(d['queue'])) if len(d['queue']) > 12 else '', 'By priority: ' + ', '.join('%s (%d): %d' % (names.get(k, 'normal'), k, n) for k, n in sorted(by.items())) if by else 'Queue empty'))
+    r = d['recent']
+    out.append('<div class="card"><h2><span>Last hour</span></h2><div class="tiles">' + ''.join('<div class="tile"><div class="k">%s</div><div class="v">%s</div><div class="u">%s</div></div>' % t for t in (
+        ('Test runs started', '%d' % d['started_1h'], 'about %.1f a minute' % (d['started_1h'] / 60.0)), ('Finished green', '%d' % r['green'], 'passed'),
+        ('Finished red', '%d' % r['red'], 'a check failed'), ('Stopped', '%d' % r['stopped'], 'replaced by a newer commit'))) + '</div>')
+    out.append('<h3>Most recent red runs</h3><table><tr><th>When</th><th>Change</th><th>What failed</th></tr>')
+    for x in r['reds'][:6]:
+        out.append('<tr><td class="num">%.0f min ago</td><td class="t"><b>#%s</b> %s</td><td>%s</td></tr>' % (x['mins_ago'], e(str(x['pr'] or '-')), e(x['title'] or ''), e(x['what'])))
+    if not r['reds']:
+        out.append('<tr><td colspan="3">none in the last hour</td></tr>')
+    out.append('</table><h3>Signed and waiting to merge</h3><table><tr><th>Queue</th><th>Changes</th><th>First in line</th></tr>')
+    for k, v in d['merge'].items():
+        out.append('<tr><td>%s</td><td class="num">%d</td><td class="t">%s</td></tr>' % (e(k), len(v), ('<b>#%s</b> %s' % (e(v[0]['pr']), e(v[0]['title']))) if v else 'empty'))
+    out.append('</table><p class="foot">This page reads only what the train already records on this machine; it adds no load to the build servers.</p></div>')
     out.append('</div></body></html>')
     return '\n'.join(out)
 
@@ -188,8 +462,8 @@ def main():
             with open(path + '.tmp', 'w') as fh:
                 fh.write(doc)
             os.replace(path + '.tmp', path)
-        except (sqlite3.Error, OSError, ValueError) as ex:
-            print('%s not written this round: %s' % (time.strftime('%H:%M:%SZ', time.gmtime()), ex), flush=True)
+        except (sqlite3.Error, OSError, ValueError, KeyError) as ex:
+            print('%s not written this round: %s: %s' % (time.strftime('%H:%M:%SZ', time.gmtime()), type(ex).__name__, ex), flush=True)
         time.sleep(every)
     return 0
 
