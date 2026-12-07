@@ -322,7 +322,7 @@ median 94, longest 259.
   10:10:09Z to 10:34:53Z; lane 9's times; no du or find among the busy programs in any sample), and the cover-class
   change falls inside the third window.
 
-### Installed, idle, and its tripwire becomes a standing alarm (the observer's ruling, 07:49 AEDT 8 Dec; written 20:51Z on 7 Dec)
+### Installed, idle, and its tripwire becomes a standing alarm (the observer's ruling, 07:49 AEDT 8 Dec; written 20:50Z on 7 Dec)
 
 - Measured: four starts went past a capped head because of the rule, all between 07:30:46Z and 07:37:32Z on 7 Dec, in
   the incident it was built for. In the twelve hours from 08:48:57Z, 22 decisions passed over a head and none led to a
