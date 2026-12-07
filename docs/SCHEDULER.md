@@ -339,3 +339,23 @@ setting. The two new ones are lane 6's tests-lane placer (`/tmp/lane_six/tlplace
 
 **After it is in:** two shadow hours with 0 differences of any class on this pair; the parity summary and both caller
 tables to the observer; the XO's minute for `install-engine.sh --switch-on`.
+
+### Run sheet for the install and the switch-on (kept here so nothing is carried in memory)
+
+1. Evidence run green on the pair to be installed (picker `slotpick.sh.install2-on-000000000000`, engine `pick.py`);
+   its output, the 21-line picker difference, the engine summary, the difference in `install-engine.sh` (the PICK-GAP
+   refusal) with its test case, and both caller tables (regenerated the same day) to the observer and lane 6 to read.
+2. The XO's minute for the install: lane 6 installs the picker file; this session runs `install-engine.sh --install`;
+   read-backs of both hashes; the shadow flag stays as it is.
+3. **Two shadow hours with no difference of any class on the new pair.** This session names the window to the XO the
+   moment the install is in. **During the window no picker control file is edited** (`class-*.txt`, `PRIO-PRS.txt`,
+   `PICK-*`, `LOAD-HOLD`, `TL-CAP`, `SLOTPICK-*`, `SLOT-EXCLUSIVE`): on 7 Dec 01:30Z an edit of `class-members.txt`
+   produced three differing holds in the shadow, because the picker reads the class file at the start of a call and the
+   shadow at its end. The XO holds lane 6 and itself to it (lane 6's re-placing of given-up rows writes
+   `class-onething.txt`: finished before the window or paused during it). An edit inside the window restarts the two
+   hours from that second.
+4. The parity summary (`parity-summary.sh`) and both caller tables to the observer.
+5. The XO's minute for `install-engine.sh --switch-on '<who, when>'`. It refuses while `rr/PICK-GAP` exists (the interim
+   pacing file must be gone: under the engine its revert bar sets the engine aside), while the guard is not running,
+   and while the shadow condition is not met.
+6. After switch-on: the first hours under the guard; then `place.sh on` at the XO's bar; `head.sh observe`.
