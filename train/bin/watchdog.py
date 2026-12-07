@@ -1309,12 +1309,23 @@ def rule_stale_hold(f):
                 behind, qname = len(lines) - 1, q
         if not qname:
             continue          # away from a queue's head it is listed on the page (stale_hold_line), with no alert
-        tail = (f" It is FIRST in the {qname} merge queue: {behind} signed change(s) wait behind it and none can merge until the label "
-                f"comes off. Nothing in the train's code removes this label for a change in this queue: it is lifted by hand.")
-        out.append(Alert(f"STALE-HOLD #{h['pr']}", "warn",
+        # The two queues are drained differently (7 Dec, the XO: this alert said a held head blocked main's queue, and it does
+        # not). Main's loop (rr/automerge-loop2.sh) reads every line each pass: a labelled line gets its own REFUSE and the
+        # loop goes on, so nothing behind it waits. The integration runner works head-first: there the changes behind do wait.
+        if qname == "main":
+            sev = "info"
+            tail = (f" It is first in the main merge queue with {behind} signed change(s) behind it. Those are NOT blocked: the main "
+                    f"merge loop skips a labelled change and goes on to the next. Only this change waits, and only for its label.")
+        else:
+            sev = "warn"
+            tail = (f" It is FIRST in the {qname} merge queue: {behind} signed change(s) wait behind it and none can merge until the "
+                    f"label comes off (this queue is worked head-first).")
+        out.append(Alert(f"STALE-HOLD #{h['pr']}", sev,
                          f"Change #{h['pr']} still carries the hold label {', '.join(h['labels'])} {dur(age)} after the signer's receipt at "
-                         f"its current head {h['head'][:8]} (receipt written {clock(h['receipt_t'])}): the hold has nothing left to wait "
-                         f"for.{tail} Whoever placed the label, or lane 9, should lift it or say why it stands.",
+                         f"its current head {h['head'][:8]} (receipt written {clock(h['receipt_t'])}): it is signed, so its checks are no "
+                         f"longer what it waits for.{tail} Nothing in the train's code removes this label: it is lifted by hand. If the "
+                         f"hold is deliberate (an order of merging, a freeze before a cut), it stands; otherwise whoever placed it, or "
+                         f"lane 9, lifts it.",
                          {"pr": h["pr"], "head": h["head"], "labels": h["labels"], "receipt_t": h["receipt_t"], "age_s": age,
                           "queue": qname, "behind": behind}))
     return out

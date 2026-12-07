@@ -328,6 +328,16 @@ def f_stale_hold_a_label_still_on_after_the_receipt():
     a = W.rule_stale_hold(f)
     eq([(x.id, x.severity) for x in a], [("STALE-HOLD #85892", "warn")])
     assert "FIRST in the integration merge queue: 6 signed change(s) wait behind it" in a[0].message and "train-hold" in a[0].message, a[0].message
+    assert "worked head-first" in a[0].message and "NOT blocked" not in a[0].message, a[0].message
+    # 7 Dec, the XO's correction: on MAIN a held head blocks nothing (loop2 skips a labelled line), so the alert is information
+    # and must say so; this session twice relayed "none can merge" for #84357 and #85955 from the old wording
+    qm = [{"pr": 85955, "head": "e" * 40, "target": "main"}] + [{"pr": 15958 + i, "head": "f" * 40, "target": "main"} for i in range(3)]
+    fm = healthy(queues={"main": qm, "integration": []}, held={"queue-head:main": 3400})
+    fm["held_changes"] = [{"pr": 85955, "author": "x", "base": "main", "labels": ["train-hold"], "since": NOW - 30000, "exact": True}]
+    fm["stale_holds"] = [{"pr": 85955, "head": "e" * 40, "base": "main", "labels": ["train-hold"], "receipt_t": NOW - 3400}]
+    am = W.rule_stale_hold(fm)
+    eq([(x.id, x.severity) for x in am], [("STALE-HOLD #85955", "info")])
+    assert "Those are NOT blocked" in am[0].message and "none can merge" not in am[0].message and "deliberate" in am[0].message, am[0].message
     eq(ids(W.rule_signed_not_merging(f)), [], "the held head is the stale-hold rule's, not signed-not-merging's")
     f["stale_holds"][0]["receipt_t"] = NOW - 1700
     eq(ids(W.rule_stale_hold(f)), [], "under 30 min since the receipt")
@@ -813,7 +823,7 @@ def e2e_files_holds_queues_and_escalation():
     write(os.path.join(RR, "automerge-queue-int.txt"), "\n# nothing\n")
     write(os.path.join(RR, "HOLD-MAIN"), "CODE FREEZE until the claim\nline two " + "x" * 300, age=600)
     write(os.path.join(RR, "HOLD-MAIN.released-claim33"), "old")
-    write(os.path.join(RR, "HOLD-14357.txt"), "held")
+    write(os.path.join(RR, "HOLD-84357.txt"), "held")
     write(os.path.join(RR, "HOLD-14035.txt.released"), "released")
     write(os.path.join(STAGE89, "AMRUN-STOPPED"), "2026-12-06T00:00:00Z loop rc=2: TREE-DIFF " + "y" * 400)
     write(os.path.join(LANE_SIX, "automerge-loop2.out"), "00:00:01Z GUARD OK\nFOREIGN-TIP: exiting 7\nLOOP2-EXIT rc=7 00:00:02Z\n\n")
@@ -821,7 +831,7 @@ def e2e_files_holds_queues_and_escalation():
     f, open_now, raised, _ = tick(c, NOW, without=("merge-int", "merge-main"))
     eq([q["pr"] for q in f["queues"]["main"]], [85689, 85703], "queue lines; blank and # lines ignored")
     eq(f["queues"]["integration"], [])
-    eq((sorted(f["holds"]), f["pr_holds"]), (["HOLD-MAIN"], [14357]), "released hold files are not holds")
+    eq((sorted(f["holds"]), f["pr_holds"]), (["HOLD-MAIN"], [84357]), "released hold files are not holds")
     eq(len(f["holds"]["HOLD-MAIN"]["head"]), 120)
     eq((f["loop2_exit"], len(f["amrun_stopped"]["head"])), (7, 200))
     assert f["merges"] == ["10:52 AEDT (23:52Z) change #85717 (commit 21920d61) merged into main as 81ce8afd"], f["merges"]
@@ -906,7 +916,7 @@ def status_renders_plain_and_short_on_a_busy_day():
     f = healthy(without=("merge-int", "signer"), kv={"reaper.heartbeat": NOW - 20},
                 queues={"main": [qline(85689 + i) for i in range(9)], "integration": [qline(15295, "integration/ExampleOrg-agents")]},
                 holds={"HOLD-ALL": {"mtime": NOW - 7000, "head": "freeze"}, "HOLD-MAIN": {"mtime": NOW - 100, "head": "tip"}},
-                pr_holds=[14357, 14892], amrun_stopped={"mtime": NOW - 50, "head": "loop rc=2"}, held_changes=held,
+                pr_holds=[84357, 14892], amrun_stopped={"mtime": NOW - 50, "head": "loop rc=2"}, held_changes=held,
                 rows=[row(f"cover{i}-000000{i:02d}-a", state="running", log_mtime=NOW - 3000) for i in range(12)] + [row("l4t1-00000001-b", age=400)],
                 merges=[f"0{i}:00:00Z change #{i} (commit aaaaaaaa) merged into main as bbbbbbbb" for i in range(5)])
     f["held"] = {"loop-absent:signer": 300, "loop-absent:merge-int": 1000, "queue-head:main": 8000}
@@ -1462,9 +1472,9 @@ def attempt_numbers_and_launch_counts_come_from_the_real_store():
 @case
 def a_per_change_hold_file_that_holds_nothing_is_said_so():
     # the first paper: HOLD-<PR>.txt files look like holds and no merge script reads them (re-checked on the live scripts 6 Dec)
-    f = healthy(pr_holds=[14357, 14893, 85085], open_prs={14357, 85085},
-                held_changes=[{"pr": 14357, "author": "a", "base": "main", "labels": ["train-hold"], "since": NOW - 9000, "exact": False}])
-    eq(W.pr_hold_facts(f), ([14357], [85085], [14893]), "held by its label / open and not held / not open")
+    f = healthy(pr_holds=[84357, 14893, 85085], open_prs={84357, 85085},
+                held_changes=[{"pr": 84357, "author": "a", "base": "main", "labels": ["train-hold"], "since": NOW - 9000, "exact": False}])
+    eq(W.pr_hold_facts(f), ([84357], [85085], [14893]), "held by its label / open and not held / not open")
     al = [a for a in W.evaluate(f)[0] if a.id == "HOLD-FILE-HOLDS-NOTHING"]
     eq([(a.severity, a.evidence) for a in al], [("warn", {"prs": [85085]})], "one warning, naming the open change with no label")
     page = W.render_status(f, {}, [])
