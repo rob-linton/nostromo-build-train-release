@@ -24,14 +24,16 @@ gate_launched() { local p=$1 h8=$2 H=$3 g=$4 f a
 # one slotpick try per pass, under the per-PR lock (fd 8, inherited), so no other pass relaunches the PR while it waits.
 # .autocover-wait-<PR>-<h8> tells L6's launchers (lp.sh pick) to yield for 20 min, so a waiting cover wins the next PACE window.
 cover_finish() {
-  local p=$1 H=$2 h8=$3 k=$4 hm=$5 wf=$6 W=$7 o nl ng ntl lr lk
+  local p=$1 H=$2 h8=$3 k=$4 hm=$5 wf=$6 W=$7 o nl ng ntl lr lk lf
   o=$(SLOTPICK_HOLD_WAIT_S=$W bash $RR/queue-X-coversplit.sh $p $H "$k" 8>&- 2>&1 | grep -oE '[a-z0-9]+-[0-9a-f]{8}-[a-z0-9]+ DETACHED-LAUNCH rc=0|NO LAUNCH LINE|TL-NOFIX-NOT-LAUNCHED|Error.*' | sed 's/ DETACHED-LAUNCH rc=0//' | tr '\n' ' ')
   rm -f "$wf"; echo "$now LAUNCH #$p $h8 gates: $k -> $o (ended $(date -u +%TZ))" >> "$LOG"
-  # L6 7 Dec (option B phase 1; -54 contract): after an actual whole-crate launch (switch record|on) report it with --launched, keep
-  # its key for the retarget check, and drop the one-time force file
+  # L6 7 Dec (option B phase 1; -54 contract e7ffe5e9): after an actual whole-crate launch report it: under record with
+  # --launched-today (recorded, no later answer changes, so the record still sees DUE), under on with --launched (DUE or fallback);
+  # keep a DUE launch's key for the retarget check, and drop the one-time force file
   if [ "${WC_MODE:-off}" != off ] && grep -q "g$(printf '%s' scripts/check-tests-lane.sh | md5sum | cut -c1-4)-$h8-" <<< "$o"; then
     rm -f "$RR/launch/.wholecrate-force-$p-$h8"
-    lr=$(timeout 60 python3 "${WC_DUE:-$RR/wholecrate-due.py}" --launched "$p" "$H" 2>/dev/null </dev/null | tail -n 1)
+    lf=--launched; [ "$WC_MODE" = record ] && lf=--launched-today
+    lr=$(timeout 60 python3 "${WC_DUE:-$RR/wholecrate-due.py}" $lf "$p" "$H" 2>/dev/null </dev/null | tail -n 1)
     lk=$(grep -oE 'key=[^ ]+' <<< "$lr" | head -n 1 | cut -c5-)
     # review HIGH-1: only a launch that followed a DUE keeps its key, and never a placeholder key (":?", no key known)
     [ "${WC_DUELAUNCH:-0}" = 1 ] && [ -n "$lk" ] && [ "$lk" != - ] && [[ "$lk" != *:\? ]] && echo "$lk" > "$RR/launch/.wholecrate-key-$p-$h8"
