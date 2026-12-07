@@ -1,7 +1,19 @@
 # The asking head: a waiter that cannot start does not stop the waiters behind it
 
-Design for the observer's read, 6 Dec 2026. Nothing is built. It is a rule of the v3 engine behind its own file, like
-the load-aware host choice; with the file absent every answer is the bash picker's.
+Design for the observer's read, 6 Dec 2026. **State on 7 Dec 2026: BUILT and in the engine installed at 04:25:03Z
+(revision-291d6e3dc), OFF: `rr/SCHED-V3-HEAD` does not exist, and has never existed.** (`train/sched/pick.py` `head_params`,
+`head_effective`; `train/sched/head.sh observe|on|off|status`; tests `test_head.py` 20, `head-mutants.py` 22 of 22 planted
+faults caught, `head-e2e.sh`; the differential with the file in observe mode equals the bash picker.) It is a rule of
+the v3 engine behind its own file, like the load-aware host choice; with the file absent every answer is the bash
+picker's. Order after the engine's switch-on has settled: `head.sh observe` (it records what it would do and changes
+no answer), then `on` at the XO's bar.
+
+**Measured again on 7 Dec** (`train/bin/measure/head_held.py`, the 12 hours to 05:28Z, after the observer found an
+11-minute case at 05:04Z): the head was a full test-suite row with every host at the cap in 40 of 720 minutes (5.6%),
+in 10 episodes, the longest 12 and 11 minutes; row starts ran at 31.5 an hour in those minutes against 68.4 in the
+others, and 68% of them had no start at all against 35%. So about 25 starts lost in 12 hours (some 3% of starts; an
+upper bound, the hosts were busier in those minutes). Sharp when it happens (the last hour: 11 of 60 minutes, starts
+at 5.5 an hour), small over the day: the pacing limit, not this, is the main brake.
 
 ## The measured loss
 
