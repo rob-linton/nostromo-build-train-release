@@ -1,6 +1,6 @@
 # The host read: what a decision costs, and the proposal to cut it
 
-Written 7 Dec 2026 07:55Z by the build-train session, on the first night under the v3 engine. Status: **proposal; the
+Written 7 Dec 2026 07:54Z by the build-train session, on the first night under the v3 engine. Status: **proposal; the
 engine change is being built in this repository and is NOT installed.** Read by: the observer first, then the XO.
 Nothing here touches the load hold (90), the cap on full test-suite rows (5) or any pacing file.
 
