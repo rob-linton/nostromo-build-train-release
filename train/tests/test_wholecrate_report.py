@@ -55,6 +55,16 @@ class Read(unittest.TestCase):
                        ans(20, 2, B, False, why='DISAGREE: the class says due, the fields say not due (x)')])
         self.assertEqual(r['after_due']['outcome'], {'refused for another reason after it was due': 2})
 
+    def test_main_based_and_chat_based_commits_are_counted_apart(self):
+        rec = [ans(10, 1, A, True, key=A + ':integration/ExampleOrg-agents', would_launch=True),
+               ans(10, 2, B, None, key=B + ':main', fail_n=1), ans(20, 2, B, None, key=B + ':main', fail_n=2),
+               ans(10, 3, C, False, key=C + ':main', other=1), {'t': 10, 'pr': '4', 'head': 'd' * 40, 'key': None, 'due': None, 'early': None, 'why': 'x', 'fail_n': 1},
+               {'t': 11, 'pr': '1', 'head': A, 'key': A + ':integration/ExampleOrg-agents', 'event': 'launched', 'after_due': True, 'hand': False}]
+        r = self.read(rec)
+        self.assertEqual(r['by_base'], {'(base not known)': {'due_commits': 0, 'failed_look_commits': 1, 'answered_commits': 1},
+                                        'integration/ExampleOrg-agents': {'due_commits': 1, 'failed_look_commits': 0, 'answered_commits': 1},
+                                        'main': {'due_commits': 0, 'failed_look_commits': 1, 'answered_commits': 2}})
+
     def test_failed_looks_by_commit(self):
         rec = [ans(t, 1, A, None, fail_n=n) for t, n in ((10, 1), (20, 2), (30, 3), (40, 4))] + [ans(10, 2, B, None, fail_n=1)]
         r = self.read(rec)

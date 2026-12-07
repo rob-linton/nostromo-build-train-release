@@ -764,6 +764,20 @@ def wholecrate_read(record_lines, call_lines, since, now, signed=None, moved=Non
             fails[(str(l.get("pr")), l.get("head"))] = max(fails[(str(l.get("pr")), l.get("head"))], l["fail_n"])
     out["failed_looks"] = {"commits": len(fails), "three_or_more": sorted(({"pr": k[0], "head": k[1], "n": n} for k, n in fails.items() if n >= 3),
                                                                        key=lambda x: -x["n"])[:20]}
+    # by base branch (the key is "<head40>:<base branch>"): main-based commits and chat-branch commits are counted apart,
+    # so a saving on one is not read as a saving on both (observer, 7 Dec: main-based commits failed every confirm)
+    base_of = lambda l: (l.get("key") or "").split(":", 1)[1] if ":" in (l.get("key") or "") else "(base not known)"
+    by_base = collections.defaultdict(lambda: {"due_commits": set(), "failed_look_commits": set(), "answered_commits": set()})
+    for l in rec:
+        if l.get("event"):
+            continue
+        b, k = by_base[base_of(l)], (str(l.get("pr")), l.get("head"))
+        b["answered_commits"].add(k)
+        if l.get("would_launch"):
+            b["due_commits"].add(k)
+        if l.get("due") is None:
+            b["failed_look_commits"].add(k)
+    out["by_base"] = {b: {k: len(v) for k, v in d.items()} for b, d in sorted(by_base.items())}
     ev = collections.Counter(l.get("event") for l in rec if l.get("event"))
     out["launches"] = {"after_due": sum(1 for l in rec if l.get("event") == "launched" and l.get("after_due")),
                        "hand_or_fallback": sum(1 for l in rec if l.get("event") == "launched" and not l.get("after_due")),
@@ -829,6 +843,8 @@ def wholecrate_view(c, hours):
     print(f"CONDITION 2 (no due launch on a head the signer then refused for another reason): after becoming due: {a['outcome'] or 'nothing yet'}")
     for x in a["refused_after"][:8]:
         print(f"   #{x['pr']} {x['head'][:8]} due {time.strftime('%H:%M:%SZ', time.gmtime(x['due_at']))}, then at {time.strftime('%H:%M:%SZ', time.gmtime(x['at']))}: {x['then']}")
+    for b, d in r["by_base"].items():
+        print(f"   base {b}: {d['answered_commits']} commit(s) with a recorded answer, {d['due_commits']} became due, {d['failed_look_commits']} had a failed look")
     f = r["failed_looks"]
     print(f"failed looks: {f['commits']} commit(s) had one; with 3 or more in a row (the fallback's bar once on): {len(f['three_or_more'])}"
           + ("" if not f["three_or_more"] else ": " + ", ".join(f"#{x['pr']} {x['head'][:8]} x{x['n']}" for x in f["three_or_more"][:10])))

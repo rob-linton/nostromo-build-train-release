@@ -329,6 +329,9 @@ class EndToEnd(unittest.TestCase):
         d = self.with_list(view(looked=False), {'15000 ' + H: 'aaaaaaaa:main:d0a22d5b'})
         r = self.again('15000', H, '--record')
         self.assertEqual((r.returncode, self.asked()), (2, 1))
+        self.assertIn('NO-LOOK key=aaaaaaaa:main:d0a22d5b', r.stdout)            # the list's key is kept: the record knows the base
+        l = json.loads(open(os.path.join(d, 'rec.jsonl')).read().splitlines()[-1])
+        self.assertEqual((l['due'], l['key'], l['fail_n']), (None, 'aaaaaaaa:main:d0a22d5b', 1))
 
     def test_a_listed_commit_whose_row_is_launched_is_not_asked_again(self):
         d = self.with_list(view(), {'15000 ' + H: 'aaaaaaaa:main:d0a22d5b'})
