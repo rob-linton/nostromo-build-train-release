@@ -2,7 +2,7 @@
 
 Made 6 Dec 2026 14:59Z by `python3 train/bin/callers.py` over the live script folders (/var/tmp/example-lane/rr,
 /var/tmp/lane_six, /tmp/lane_six, /var/tmp/lane-fleet, /var/tmp/lane-nine). Backups, tests, logs and staged copies are left out, so
-counts here are lower than a plain search of every file. **This is the second version.** Lane 6 checked the first
+counts here are lower than a plain search of every file. **The tables below were regenerated on 7 Dec 2026 (the install day) at 03:50Z: 43 call forms, against 26 call signatures on 6 Dec.** The text up to them is the second version of 6 Dec. Lane 6 checked the first
 (revision-092c8dc8f) and found it incomplete: 13 scripts that source `rr/slotdefault.sh` outside the `queue-X-*` names, and
 every caller that restricts its slots through the ENVIRONMENT (`SLOTPICK_HEAVY_SLOTS`, `SLOTPICK_HEAVY_OK`) or
 relies on `rr/SLOT-EXCLUSIVE`. Lane 6 found no caller in a systemd unit, a crontab or a lane's clone.
@@ -46,16 +46,30 @@ is refused tomorrow, with no change here. Cost: one more start of the picker, up
 - `rr/rampg-avoid-sync.sh` writes `rr/SLOTPICK-AVOID-DB.d/rampg-<host>` when a host's database memory is tight. The
   picker and the engine both read it for a row with `SLOTPICK_DB=1` (two rows of the table).
 
-## What callers-test.sh covers: the fixed lines, then today's live file
+## What callers-test.sh covers: the picker of the one install, then today's live file
+
+Regenerated 7 Dec 2026. First table: `tests/callers-test.sh` on the picker file to be installed
+(`train/sched/slotpick.sh.install2-on-000000000000`, revision-770b23885) with the engine to be installed (revision-291d6e3dc) deciding
+through the hand-over lines; 43 forms, the repeat row 300 times (the re-run of 03:12Z to 03:49Z). Forms added since
+6 Dec, each from a census of the day: lane 6's tests-lane placer (`tlplace.sh`, with and without the `wcready` word), a
+placer that names its letters (`placer-r37-crall.sh`), the pre-cut launcher's call as changed at 03:06:04Z (class 1 by
+`tag:crall-`: alone, ahead of a class-5 waiter, behind a union waiter), and `rcpt-move.sh` (a one-gate row on main).
 
 ```
-===== the fixed hand-over lines =====
 /tmp/lane_six/lp.sh:10, 757 launcher files, lp-pick.ordered.sh:12 | SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
     answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
 rr/lp-pick.ordered.sh:20 (the ordered launcher poll)       | SLOTPICK_WAITER_ID=[private quotation omitted] SLOTPICK_FASTPOLL_OK=1 SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
     answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
 /tmp/lane_six/placer-r37-*.sh:26 (41 placers)                   | SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="l5tl15915m change-revision-c67283f2e" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
     answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/tmp/lane_six/tlplace/tlplace.sh:22 (the tests-lane placer of 7 Dec: outside the ordered list, kind tests-lane) | SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/tmp/lane_six/tlplace/tlplace.sh:53 once the whole-crate switch is on (the hint gains the word wcready) | SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT="l5tl15915m change-revision-c67283f2e check-tests-lane wcready" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/tmp/lane_six/rcpt-move.sh:10 (a one-gate row on main: hint "<tag> #main", no database) | SLOTPICK_TAGHINT="l6rcpt #main" SLOTPICK_DB=0 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/tmp/lane_six/placer-r37-crall.sh:38 (a placer that names its letters) | SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="crall #0123456789abcdef0123" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh b c d </dev/null
+    answer 'b'  exit 0 | bash alone: 'b'  exit 0 | ACCEPTED | pick lines in the ledger: 1
 rr/slotdefault.sh:16,26 (609 queue-X scripts), light row   | SLOTPICK_TAGHINT="queue-X-gaterow.sh revision-b7a603cf5 cover15000g0dac scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
     answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
 rr/slotdefault.sh:16,26, heavy row (cut pre-proof, --all)  | SLOTPICK_TAGHINT="queue-X-cut33pp.sh abc" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 bash "$PWD/slotpick.sh" </dev/null
@@ -80,6 +94,12 @@ rr/pp-loop2.sh:40 (heavy, L6_PP_SLOTS unset)               | SLOTPICK_HEAVY=1 ba
     answer 'g'  exit 0 | bash alone: 'g'  exit 0 | ACCEPTED | pick lines in the ledger: 1
 /tmp/lane_six/crall-when-settled2.sh:8, relaunch-t21-special.sh:22, launchlist-t21.sh:23 | SLOTPICK_HOLD_OK=1 bash slotpick.sh b c d </dev/null
     answer 'b'  exit 0 | bash alone: 'b'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+/tmp/lane_six/crall-when-settled2.sh:8 since 7 Dec (class 1 by tag:crall-, letters given) | SLOTPICK_HOLD_OK=1 SLOTPICK_TAGHINT="crall-revision-a196ba745 revision-a196ba745" bash slotpick.sh b c d </dev/null
+    answer 'b'  exit 0 | bash alone: 'b'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+  the same call with a class-5 waiter already in the list (class 1 goes first) | SLOTPICK_HOLD_OK=1 SLOTPICK_TAGHINT="crall-revision-a196ba745 revision-a196ba745" bash slotpick.sh b c d </dev/null
+    answer 'b'  exit 0 | bash alone: 'b'  exit 0 | ACCEPTED | pick lines in the ledger: 1
+  the same call behind a class-0 union waiter (it must wait: HOLD, no pick) | SLOTPICK_HOLD_OK=1 SLOTPICK_TAGHINT="crall-revision-a196ba745 revision-a196ba745" bash slotpick.sh b c d </dev/null
+    answer 'HOLD' exit 4 | bash alone: 'HOLD' exit 4 | ACCEPTED | pick lines in the ledger: 0
 /var/tmp/lane-nine/launch-when-free.sh:7 (bare, no hint)      | SLOTPICK_HOLD_OK=1 bash slotpick.sh
     answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
 /var/tmp/lane-nine/bvq/tl-waves.sh:74 (the letters as ONE quoted word) | SLOTPICK_HOLD_OK=1 bash slotpick.sh "h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e"
@@ -120,19 +140,28 @@ a caller that sets the pacing and scoring knobs and its own waiter pid and kind 
     answer 'l'  exit 0 | bash alone: 'l'  exit 0 | ACCEPTED | pick lines in the ledger: 1
 a caller that names the host helper itself (SLOTPICK_BH)   | SLOTPICK_BH="$PWD/bh.sh" SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
     answer 'e'  exit 0 | bash alone: 'e'  exit 0 | ACCEPTED | pick lines in the ledger: 1
-the per-host proof form, repeated in fresh fixtures        | the launch-bat277.sh:5 call, 100 times
-    100 of 100 accepted with answer j (the first slot of the list), the engine never set aside
+the per-host proof form, repeated in fresh fixtures        | the launch-bat277.sh:5 call, 300 times
+    300 of 300 accepted with answer j (the first slot of the list), the engine never set aside
 
-picker under test: revision-29340e446 (slotpick.sh.handover3-on-revision-5e8767c58); engine revision-df0b4f376; 36 forms
+picker under test: revision-770b23885 (slotpick.sh.install2-on-000000000000); engine revision-291d6e3dc; 43 forms
 CALLERS-TEST: PASS (every form accepted with the bash picker's own answer; every out-of-set answer refused)
+```
 
-===== today's live picker file (hand-over lines as installed 6 Dec 12:10Z) =====
+Second table: the same test on the LIVE picker (000000000000, which still carries the first hand-over lines), from the
+evidence run of 23:44Z to 03:11Z: expected to FAIL, because those lines accept an engine's slot only from the call's
+arguments and so set the engine aside for every bare call. It is inert while `rr/SCHED-V3-ON` does not exist.
+
+```
 /tmp/lane_six/lp.sh:10, 757 launcher files, lp-pick.ordered.sh:12 | SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
     answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
 rr/lp-pick.ordered.sh:20 (the ordered launcher poll)       | SLOTPICK_WAITER_ID=[private quotation omitted] SLOTPICK_FASTPOLL_OK=1 SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
     answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
 /tmp/lane_six/placer-r37-*.sh:26 (41 placers)                   | SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="l5tl15915m change-revision-c67283f2e" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
     answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
+/tmp/lane_six/tlplace/tlplace.sh:22 (the tests-lane placer of 7 Dec: outside the ordered list, kind tests-lane) | SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT=[private quotation omitted] SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
+    answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
+/tmp/lane_six/placer-r37-crall.sh:38 (a placer that names its letters) | SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="crall #0123456789abcdef0123" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh b c d </dev/null
+    answer 'b'  exit 0 | bash alone: 'b'  exit 0 | ACCEPTED | pick lines in the ledger: 1
 rr/slotdefault.sh:16,26 (609 queue-X scripts), light row   | SLOTPICK_TAGHINT="queue-X-gaterow.sh revision-b7a603cf5 cover15000g0dac scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null
     answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=q) | pick lines in the ledger: 2
 rr/slotdefault.sh:16,26, heavy row (cut pre-proof, --all)  | SLOTPICK_TAGHINT="queue-X-cut33pp.sh abc" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 bash "$PWD/slotpick.sh" </dev/null
@@ -197,17 +226,19 @@ a caller that sets the pacing and scoring knobs and its own waiter pid and kind 
     answer 'e'  exit 0 | bash alone: 'l'  exit 0 | SET ASIDE (reason=its answer 'l' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
 a caller that names the host helper itself (SLOTPICK_BH)   | SLOTPICK_BH="$PWD/bh.sh" SLOTPICK_TAGHINT="l5t15000 change-revision-26bf6876b" SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null
     answer 'l'  exit 0 | bash alone: 'e'  exit 0 | SET ASIDE (reason=its answer 'e' is not one this picker gives to this call hint=l) | pick lines in the ledger: 2
-the per-host proof form, repeated in fresh fixtures        | the launch-bat277.sh:5 call, 20 times
-    0 of 20 accepted with answer j (the first slot of the list), the engine never set aside
+the per-host proof form, repeated in fresh fixtures        | the launch-bat277.sh:5 call, 100 times
+    0 of 100 accepted with answer j (the first slot of the list), the engine never set aside
 
-picker under test: revision-171324feb (slotpick.sh.handover-on-revision-5e8767c58); engine revision-df0b4f376; 36 forms
+picker under test: 000000000000 (slotpick.sh); engine revision-291d6e3dc; 38 forms
 CALLERS-TEST: FAIL
 ```
 
 ## The census (callers.py output)
 
+Run 7 Dec 2026 03:50Z.
+
 ```
-files read that name slotpick.sh (scripts only; backups, tests, logs and staged copies left out): 1684
+files read that name slotpick.sh (scripts only; backups, tests, logs and staged copies left out): 1946
 
 == scripts that source rr/slotdefault.sh (the picker is called from its lines 16 and 26, with no slot letters) ==
    rr/queue-X-*.sh: 631 source lines
@@ -232,45 +263,45 @@ files read that name slotpick.sh (scripts only; backups, tests, logs and staged 
 
 == SLOTPICK_* settings that callers set (name=value before a command, or exported), by name ==
    read by the picker itself unless noted; SLOTPICK_HOLD_WAIT_S and SLOTPICK_HOLD_SLEEP_S are read by slotdefault.sh
-   SLOTPICK_DB                   853 file(s)   e.g. /tmp/lane_six/i2rows-0931.sh:11
-   SLOTPICK_HOLD_OK              843 file(s)   e.g. /tmp/lane_six/crall-when-settled.sh:8
-   SLOTPICK_TAGHINT              832 file(s)   e.g. /tmp/lane_six/chat-fix.sh:1
-   SLOTPICK_ORDERED_FLAG          46 file(s)   e.g. /tmp/lane_six/placer-r37-15572.sh:26
-   SLOTPICK_HEAVY                 42 file(s)   e.g. /tmp/lane_six/itemb-install/slot-mover.py:86
+   SLOTPICK_DB                  1076 file(s)   e.g. /tmp/lane_six/.r15406.sh:9
+   SLOTPICK_HOLD_OK             1066 file(s)   e.g. /tmp/lane_six/.r15406.sh:9
+   SLOTPICK_TAGHINT             1057 file(s)   e.g. /tmp/lane_six/.r15406.sh:9
+   SLOTPICK_ORDERED_FLAG          70 file(s)   e.g. /tmp/lane_six/placer-r37-15405r.sh:26
+   SLOTPICK_HEAVY                 43 file(s)   e.g. /tmp/lane_six/crallfix.Ew4k/slotdefault.sh:16
    SLOTPICK_HOLD_WAIT_S           40 file(s)   e.g. /tmp/lane_six/cover15818-b5fb.sh:5
-   SLOTPICK_HOLD_FALLBACK         20 file(s)   e.g. /tmp/lane_six/sp-live-ctl.sh:152
+   SLOTPICK_HOLD_FALLBACK         25 file(s)   e.g. /tmp/lane_six/crallfix.Ew4k/slotpick.sh:213
    SLOTPICK_LEDGER                14 file(s)   e.g. /tmp/lane_six/itemb-install/slot-mover.py:86
+   SLOTPICK_WAITER_ID             11 file(s)   e.g. /tmp/lane_six/crallfix.Ew4k/slotpick.sh:65
+   SLOTPICK_WAITER_PID             9 file(s)   e.g. /tmp/lane_six/crallfix.Ew4k/slotpick.sh:65
    SLOTPICK_HOLD_SLEEP_S           9 file(s)   e.g. /var/tmp/lane-nine/after-cut/lmhold/launch-missing.sh:27
-   SLOTPICK_WAITER_ID              6 file(s)   e.g. /var/tmp/lane-nine/after-cut/restore925/rearm-stable.sh:13
-   SLOTPICK_WAITER_PID             4 file(s)   e.g. /var/tmp/lane-nine/after-cut/restore925/rearm-stable.sh:14
    SLOTPICK_HEAVY_SLOTS            4 file(s)   e.g. /tmp/lane_six/launch-bat277.sh:5
    SLOTPICK_HEAVY_OK               4 file(s)   e.g. /tmp/lane_six/launch-bat277.sh:5
    SLOTPICK_JOB_MIN                3 file(s)   e.g. /tmp/lane_six/red5.Hsuh/wait-gen3.sh:21
+   SLOTPICK_KIND                   3 file(s)   e.g. /tmp/lane_six/lp.sh:23
    SLOTPICK_FASTPOLL_OK            2 file(s)   e.g. /var/tmp/example-lane/rr/lp-pick.ordered.new.sh:20
-   SLOTPICK_KIND                   2 file(s)   e.g. /tmp/lane_six/lp.sh:23
    SLOTPICK_BH                     1 file(s)   e.g. /var/tmp/lane-nine/cand-pace/patch-fixture.py:6
    SLOTPICK_COLD_MIN               1 file(s)   e.g. /var/tmp/lane-nine/cand-pace/patch-fixture.py:6
    SLOTPICK_COLD_MIN_WORKER_B      1 file(s)   e.g. /var/tmp/lane-nine/cand-pace/patch-fixture.py:6
    SLOTPICK_HOST_GAP_S             1 file(s)   e.g. /var/tmp/lane-nine/cand-pace/patch-fixture.py:10
    SLOTPICK_PICK_CHARGE            1 file(s)   e.g. /var/tmp/lane-nine/cand-pace/patch-fixture.py:10
 
- 771 call line(s) in 761 file(s): ENV [SLOTPICK_TAGHINT="$1 #$2" SLOTPICK_DB=$3 SLOTPICK_HOLD_OK=1] CALL [bash slotpick.sh </dev/null 2>/dev/null]
-         534 x /tmp/lane_six/postcut-rows-N.sh
-          80 x /tmp/lane_six/postcut-rows-Nb.sh
-          29 x /tmp/lane_six/postcut-rows-Nc.sh
+ 968 call line(s) in 958 file(s): ENV [SLOTPICK_TAGHINT="$1 #$2" SLOTPICK_DB=$3 SLOTPICK_HOLD_OK=1] CALL [bash slotpick.sh </dev/null 2>/dev/null]
+         724 x /tmp/lane_six/postcut-rows-N.sh
+          85 x /tmp/lane_six/postcut-rows-Nb.sh
+          30 x /tmp/lane_six/postcut-rows-Nc.sh
           12 x /tmp/lane_six/postcut-rows-Nt.sh
           11 x /tmp/lane_six/postcut-rows-Nd.sh
            7 x /tmp/lane_six/postcut-rows-NsN.sh
         e.g. /var/tmp/example-lane/rr/lp-pick.ordered.sh:12
 
-  46 call line(s) in 46 file(s): ENV [SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="$1 #$2" SLOTPICK_DB=$3 SLOTPICK_HOLD_OK=1] CALL [bash slotpick.sh </dev/null 2>/dev/null]
-           9 x /tmp/lane_six/placer-rN-N.sh
-           4 x /tmp/lane_six/placer-rN-Nr.sh
-           4 x /tmp/lane_six/placer-rN-Nn.sh
-           3 x /tmp/lane_six/placer-rN-Nt.sh
-           3 x /tmp/lane_six/placer-rN-gapsN.sh
-           2 x /tmp/lane_six/placer-rN-Nb.sh
-        e.g. /tmp/lane_six/placer-r37-15912.sh:26
+  69 call line(s) in 69 file(s): ENV [SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="$1 #$2" SLOTPICK_DB=$3 SLOTPICK_HOLD_OK=1] CALL [bash slotpick.sh </dev/null 2>/dev/null]
+          10 x /tmp/lane_six/placer-rN-N.sh
+           6 x /tmp/lane_six/placer-rN-Nr.sh
+           5 x /tmp/lane_six/placer-rN-Nt.sh
+           5 x /tmp/lane_six/placer-rN-Nn.sh
+           4 x /tmp/lane_six/placer-rN-Nm.sh
+           3 x /tmp/lane_six/placer-rN-Nb.sh
+        e.g. /tmp/lane_six/placer-r37-claim.sh:26
 
   13 call line(s): PYTHON ["bash", f"{RR}/slotpick.sh"]
            3 x /tmp/lane_six/sm-mN.py
@@ -341,7 +372,7 @@ files read that name slotpick.sh (scripts only; backups, tests, logs and staged 
            1 x /tmp/lane_six/postcut-heldq.sh
         e.g. /tmp/lane_six/postcut-heldq.sh:9
 
-   1 call line(s) in 1 file(s): ENV [SLOTPICK_HOLD_OK=1] CALL [bash slotpick.sh $LET </dev/null 2>/dev/null]
+   1 call line(s) in 1 file(s): ENV [SLOTPICK_HOLD_OK=1 SLOTPICK_TAGHINT="crall-${S:0:8} $S"] CALL [bash slotpick.sh $LET </dev/null 2>/dev/null]
            1 x /tmp/lane_six/crall-when-settledN.sh
         e.g. /tmp/lane_six/crall-when-settled2.sh:8
 
@@ -353,6 +384,10 @@ files read that name slotpick.sh (scripts only; backups, tests, logs and staged 
            1 x /tmp/lane_six/relaunch-tN-special.sh
         e.g. /tmp/lane_six/relaunch-t21-special.sh:22
 
+   1 call line(s) in 1 file(s): ENV [SLOTPICK_TAGHINT="$T #main" SLOTPICK_DB=0 SLOTPICK_HOLD_OK=1] CALL [bash slotpick.sh </dev/null 2>/dev/null]
+           1 x /tmp/lane_six/rcpt-move.sh
+        e.g. /tmp/lane_six/rcpt-move.sh:10
+
    1 call line(s) in 1 file(s): ENV [SLOTPICK_TAGHINT="$1 #$2" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1] CALL [bash slotpick.sh $I2 </dev/null 2>/dev/null]
            1 x /tmp/lane_six/iNrows-N.sh
         e.g. /tmp/lane_six/i2rows-0931.sh:11
@@ -360,6 +395,14 @@ files read that name slotpick.sh (scripts only; backups, tests, logs and staged 
    1 call line(s) in 1 file(s): ENV [SLOTPICK_TAGHINT="${TP}g$c #$p" SLOTPICK_DB=$db SLOTPICK_HOLD_OK=1] CALL [bash slotpick.sh $LET </dev/null 2>/dev/null]
            1 x /tmp/lane_six/launchlist-tN.sh
         e.g. /tmp/lane_six/launchlist-t21.sh:23
+
+   1 call line(s) in 1 file(s): ENV [SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="crall #${S:0:20}" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1] CALL [bash slotpick.sh $LET </dev/null 2>/dev/null]
+           1 x /tmp/lane_six/placer-rN-crall.sh
+        e.g. /tmp/lane_six/placer-r37-crall.sh:38
+
+   1 call line(s) in 1 file(s): ENV [SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT="$t #$p check-tests-lane$hint" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1] CALL [bash slotpick.sh </dev/null 2>/dev/null]
+           1 x /tmp/lane_six/tlplace/tlplace.sh
+        e.g. /tmp/lane_six/tlplace/tlplace.sh:53
 
    1 call line(s) in 1 file(s): ENV [SLOTPICK_HOLD_OK=1] CALL [bash slotpick.sh 2>/dev/null]
            1 x /var/tmp/lane-nine/launch-when-free.sh
