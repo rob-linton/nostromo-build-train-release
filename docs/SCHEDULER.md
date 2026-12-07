@@ -353,6 +353,15 @@ tables to the observer; the XO's minute for `install-engine.sh --switch-on`.
 4. **The host read lists every slot's build folder, sorted, on every call** (82,000 to 105,000 entries, 140 to 194 ms
    each on worker_a, about 3 to 6 cores a host): a cached or unsorted count; measured proposal to the observer first.
 5. **`10#$LKEEP`** in the age cut's arithmetic (a keep such as 0900 stops it today; nobody sets the variable).
+6. **The cap's count of test-suite rows on a host reads one too many when a row merely NAMES a script containing the
+   words.** The host read counts detached row scripts whose text contains `check-tests-lane` (line 198), so a row
+   carrying `scripts/check-tests-lane-readers.py` or the `+--self-test` form counts toward `rr/TL-CAP`. Seen 7 Dec
+   05:04Z to 05:21Z: "worker_b(6/5)" with five real test-suite rows and `l3g92x15687e` (nine script gates, the readers
+   check among them). The cap was not exceeded; it bites one row early while such a row runs. Fix: count the plain
+   token only (`scripts/check-tests-lane.sh` followed by a space, a quote or `+--all`). The engine takes the same host
+   read, so the two change together. The other way round, a row whose TAG looks like a test-suite row (`l3tl15687g`)
+   but runs other gates is treated as one by the picker's hint test (capped and charged as one) and is not counted by
+   the host: a naming matter for lane 6's launchers.
 
 ### Run sheet for the install and the switch-on (kept here so nothing is carried in memory)
 
