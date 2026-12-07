@@ -498,6 +498,43 @@ def g_wholecrate_switch_and_the_signers_list():
 
 
 @case
+def g_a_pacing_file_the_picker_set_aside_is_a_warning_until_someone_writes_what_was_decided():
+    """7 Dec 2026: rr/PICK-CHARGE-BY-KIND set itself aside at 03:19:34Z and nobody noticed for 67 minutes."""
+    d = tempfile.mkdtemp()
+    try:
+        ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(NOW - 4000))
+        name = "PICK-CHARGE-BY-KIND.reverted-" + ts
+        p = os.path.join(d, name); open(p, "w").write("5 x\n"); os.utime(p, (NOW - 90000, NOW - 90000))    # a rename keeps the OLD file time
+        open(os.path.join(d, "PICK-CHARGE-BY-KIND.reverted-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(NOW - 70000))), "w").write("x\n")   # yesterday's
+        open(os.path.join(d, "PICK-GAP.reverted-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(NOW - 90000))), "w").write("x\n")               # over 24 h ago
+        open(os.path.join(d, "PICK-LOAD-WEIGHT.bak-r37"), "w").write("x\n"); open(os.path.join(d, "CHANGES.md"), "w").write("- nothing about it\n")
+        a = W.pacing_aside(d, NOW)
+        eq([(x["file"], x["name"], x["t"], x["said"]) for x in a], [("PICK-CHARGE-BY-KIND", name, NOW - 4000, False)], "the newest set-aside inside 24 h, dated from its NAME")
+        al = W.rule_pacing_aside(healthy(pacing_aside=a))
+        eq([(x.id, x.severity) for x in al], [("PACING-FILE-SET-ASIDE PICK-CHARGE-BY-KIND", "warn")])
+        eq("the flat charge of 10 a start applies" in al[0].message and "no line of rr/CHANGES.md names " + name in al[0].message and "cp rr/" + name in al[0].message, True, al[0].message)
+        open(os.path.join(d, "CHANGES.md"), "a").write("2026 v3 PICK-CHARGE-BY-KIND REVERTED ... File is now rr/" + name + " (kept); it stays off\n")
+        a = W.pacing_aside(d, NOW)
+        eq(a[0]["said"], True, "a CHANGES line that names the set-aside file")
+        al = W.rule_pacing_aside(healthy(pacing_aside=a))
+        eq((al[0].severity, "the decision is written there" in al[0].message), ("info", True), "written down: shown, no longer a warning")
+        open(os.path.join(d, "PICK-CHARGE-BY-KIND"), "w").write("5 x\n")
+        eq(W.pacing_aside(d, NOW), [], "the live file is back: nothing")
+        os.unlink(os.path.join(d, "PICK-CHARGE-BY-KIND"))
+        eq(W.pacing_aside(d, NOW + 86400 - 3999), [x for x in W.pacing_aside(d, NOW + 86400 - 3999)], "self-consistent")
+        eq(len(W.pacing_aside(d, NOW + 86400 - 4001)), 1, "one second inside 24 hours")
+        eq(W.pacing_aside(d, NOW + 86400 - 3999), [], "one second past 24 hours: gone")
+        eq(W.pacing_aside(os.path.join(d, "nope"), NOW), [], "no folder: nothing, no error")
+        eq(ids(W.rule_pacing_aside(healthy())), [], "no fact: no alert")
+        open(os.path.join(d, "SCHED-V3-PLACE.reverted-" + ts), "w").write("mode on\n")
+        eq(sorted(x["file"] for x in W.pacing_aside(d, NOW)), ["PICK-CHARGE-BY-KIND", "SCHED-V3-PLACE"], "the placement rule's file the same way")
+        open(os.path.join(d, "PICK-GAP.reverted-notatime"), "w").write("x\n")
+        eq(len(W.pacing_aside(d, NOW)), 2, "a name with no readable time is ignored")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+@case
 def h_host_empty_after_30_min():
     f = healthy(hosts=[host("worker_a"), host("worker_b", running=0, queued=0)])
     eq(W.conditions(f).get("host-empty:worker_b"), True)

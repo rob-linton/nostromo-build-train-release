@@ -341,6 +341,68 @@ def full_run_lines(f, now):
     return L
 
 
+_ASIDE = re.compile(r"^(PICK-[A-Z-]+|SCHED-V3-PLACE|SCHED-V3-HEAD)\.reverted-(\d{8}T\d{6}Z)$")
+WHAT_INSTEAD = {"PICK-CHARGE-BY-KIND": "the flat charge of 10 a start applies", "PICK-GAP": "the default start gap of 120 s applies",
+                "SCHED-V3-PLACE": "the load-aware host choice is off", "SCHED-V3-HEAD": "the asking-head rule is off"}
+
+
+def pacing_aside(rr, now, changes=None):
+    """Pacing files the PICKER set aside by its own rule in the last 24 hours and that nobody has put back.
+    The picker renames the file to <name>.reverted-<UTC time> when a host passes the file's own revert bar; the time is
+    read from that name (the file keeps its old modification time). -> [{"file", "name", "t", "said"}]: said = True when a
+    line of rr/CHANGES.md names the set-aside file (a person has seen it and written what was decided).
+    7 Dec 2026: PICK-CHARGE-BY-KIND set itself aside at 03:19:34Z and nobody noticed for 67 minutes; the status page
+    showed the state and no rule alerted. Read-only."""
+    out = []
+    try:
+        names = os.listdir(rr)
+    except OSError:
+        return out
+    try:
+        log = open(changes or os.path.join(rr, "CHANGES.md"), errors="replace").read()
+    except OSError:
+        log = ""
+    newest = {}
+    for n in names:
+        m = _ASIDE.match(n)
+        if not m:
+            continue
+        try:
+            ts = calendar.timegm(time.strptime(m.group(2), "%Y%m%dT%H%M%SZ"))
+        except ValueError:
+            continue
+        if ts > newest.get(m.group(1), (0, ""))[0]:
+            newest[m.group(1)] = (ts, n)
+    for base, (ts, n) in sorted(newest.items()):
+        if now - ts > 86400 or ts > now + 300 or base in names:      # old, misdated, or the live file is back
+            continue
+        out.append({"file": base, "name": n, "t": ts, "said": n in log})
+    return out
+
+
+def rule_pacing_aside(f):
+    out = []
+    for a in f.get("pacing_aside") or []:
+        instead = WHAT_INSTEAD.get(a["file"], "the picker's built-in default applies")
+        loads = ", ".join(f"{h['host']} at 5-minute load {h['load5']:g}" for h in f["hosts"] if h.get("load5") is not None)
+        if a["said"]:
+            out.append(Alert(f"PACING-FILE-SET-ASIDE {a['file']}", "info",
+                             f"The slot picker set its own pacing file rr/{a['file']} aside at {clock(a['t'])} ({dur(f['now'] - a['t'])} ago) "
+                             f"and it has not been put back; {instead}. rr/CHANGES.md has a line naming it, so the decision is "
+                             f"written there. Shown for 24 hours or until the file is back.",
+                             {"file": a["file"], "set_aside": a["name"], "t": a["t"], "said": True}))
+            continue
+        out.append(Alert(f"PACING-FILE-SET-ASIDE {a['file']}", "warn",
+                         f"The slot picker set its own pacing file rr/{a['file']} aside at {clock(a['t'])} ({dur(f['now'] - a['t'])} ago): "
+                         f"a build host's 5-minute load passed the file's own revert bar. Since then {instead}, which changes how "
+                         f"many rows start. Nobody has written what was decided: no line of rr/CHANGES.md names "
+                         f"{a['name']}. Now: {loads or 'host loads not known'}. For the build-train session: read the picker's "
+                         f"REVERT line for that second, decide whether it stays off or goes back at the XO's minute "
+                         f"(cp rr/{a['name']} rr/{a['file']}), and write the CHANGES line; this warning stays until then.",
+                         {"file": a["file"], "set_aside": a["name"], "t": a["t"], "said": False}))
+    return out
+
+
 def pacing_facts(rr, now):
     """One line: the pacing settings the picker reads right now, and any it set aside in the last 24 hours. Each setting
     is a file beside the picker; absent means the picker's built-in default. Read-only."""
@@ -1003,6 +1065,7 @@ def gather(c, now=None, inject=None):
     f["sched_guard_up"] = inject["sched_guard_up"] if "sched_guard_up" in inject else ((units["train-sched-guard"].get("active") == "active") if isinstance(units, dict) and "train-sched-guard" in units else None)
     f["launchers_waiting"] = launchers_waiting(f["kv"], now)
     f["pacing"] = inject["pacing"] if "pacing" in inject else pacing_facts(T.RR, now)
+    f["pacing_aside"] = inject["pacing_aside"] if "pacing_aside" in inject else pacing_aside(T.RR, now)
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)
@@ -1631,6 +1694,7 @@ RULES = (
     (rule_hold_file, "HOLD-FILE ", False),
     (rule_signed_not_merging, "SIGNED-NOT-MERGING ", False),
     (rule_stale_hold, "STALE-HOLD ", False),
+    (rule_pacing_aside, "PACING-FILE-SET-ASIDE ", False),
     (rule_wholecrate_list, "WHOLECRATE-LIST-STALE", False),
     (rule_rows_waiting_beside_empty_slots, "ROWS-WAITING-BESIDE-EMPTY-SLOTS", True),
     (rule_launches_waiting_at_picker, "LAUNCHES-WAITING-AT-PICKER", True),
