@@ -2655,7 +2655,6 @@ def main():
     meta = {}; CUR = {}
     SKIPMODE = sign and queue and not recheck and not AT and os.environ.get('AUTOSIGN_NOSKIP') != '1'
     BATCH = {}; CACHE = {}; NOW = time.time()
-    if SKIPMODE: wc_helpers_begin()   # observer 11:39: record the two writer helpers' results for whole_crate_view (never raises)
     if SKIPMODE:   # one gh call for every PR's head/state/rollup instead of one per PR (same GraphQL fields as gh pr view)
         brc, bo = sh(['gh', 'pr', 'list', '-R', REPO, '--state', 'open', '--limit', '400', '--json', 'number,state,isDraft,baseRefName,headRefOid,headRefName,isCrossRepository,statusCheckRollup,title,createdAt'], t=120)
         try: BATCH = {str(x['number']): x for x in json.loads(bo)} if brc == 0 else {}
@@ -2900,9 +2899,6 @@ def main():
         try:   # observer 10:48: a round killed at the limit (SIGTERM, STOP) writes nothing
             if not STOP: wc_ready_write(res, meta, len(prs), bool(STOP), T_COLLECT, quiet=js, cache=CACHE)
         except Exception as e_: print(f'WC-READY not written: {type(e_).__name__}: {str(e_)[:120]}', flush=True)
-        try:
-            if not STOP: wc_helpers_save()
-        except Exception as e_: print(f'WC-HELPERS not written: {type(e_).__name__}: {str(e_)[:120]}', flush=True)
     if js: print(json.dumps(res, indent=1)); return
     for p, r in res.items():
         if p not in EMITTED: emit(p, r)
@@ -2968,18 +2964,14 @@ def whole_crate_split(res, head40, meta):
         + ([f"held: {m['hold']}"] if m.get('hold') else [])
     return v
 
-def _wc_private_sh(real, refused, reused=None, pr=None, head40=None):
+def _wc_private_sh(real, refused):
     """review HIGH-3: main()'s back-test path fetches into refs/l9s/ (the timer's refs) and runs two scripts that write. For
     this call only: every refs/l9s/ argument goes to the private refs/l9wc/ namespace (consistently, so main()'s own reads see
     its own fetches), a git fetch never writes FETCH_HEAD, and a writer script is refused (noted in `refused` -> looked=False)."""
     def sh_(cmd, inp=None, t=200):
         if isinstance(cmd, (list, tuple)):
             if any(any(w in str(x) for w in _WC_WRITERS) for x in cmd):
-                k_ = ' '.join(map(str, cmd)); st_ = _wc_stored(k_, pr, head40, real) if reused is not None else None
-                if st_:
-                    reused.append(f"{k_[:100]} (round {time.strftime('%H:%M:%SZ', time.gmtime(st_['t']))}, base tip {st_['base_tip'][:8]})")
-                    return st_['rc'], st_['out']
-                refused.append(k_[:120]); return 1, ''
+                refused.append(' '.join(map(str, cmd))[:120]); return 1, ''
             cmd = [str(x).replace('refs/l9s/', 'refs/l9wc/') for x in cmd]
             if cmd[:1] == ['git'] and 'fetch' in cmd and '--no-write-fetch-head' not in cmd:
                 cmd.insert(cmd.index('fetch') + 1, '--no-write-fetch-head')
@@ -3006,10 +2998,10 @@ def whole_crate_view(pr, head40):
         hr = held(pr, meta.get('baseRefName'), meta.get('title'))
         if not hr and os.path.exists(f'{RR}/HOLD-{pr}.txt'): hr = f'rr/HOLD-{pr}.txt is set'
         meta['hold'] = hr or ''
-    res, buf, argv, real, refused, reused = None, io.StringIO(), sys.argv, sh, [], []
+    res, buf, argv, real, refused = None, io.StringIO(), sys.argv, sh, []
     if meta:
         try:
-            sys.argv = ['autosign-l9', f'{pr}:{head40}', '--json']; sh = _wc_private_sh(real, refused, reused, pr, head40)
+            sys.argv = ['autosign-l9', f'{pr}:{head40}', '--json']; sh = _wc_private_sh(real, refused)
             with contextlib.redirect_stdout(buf): main()
         except SystemExit: pass
         except Exception: buf = io.StringIO()
@@ -3018,12 +3010,7 @@ def whole_crate_view(pr, head40):
         try: res = json.JSONDecoder().raw_decode(t[i:])[0].get(pr) if i >= 0 else None
         except (ValueError, AttributeError): res = None
         if refused: res = None   # a writer was needed: never answer from a partial grade
-    v = whole_crate_split(res, head40, meta)
-    if refused and not v.get('looked'):   # observer 11:39 (a): name what could not be read
-        v['why'] = list(v.get('why') or []) + ['could not look: a writer was needed: ' + '; '.join(refused[:3])]
-    if reused and v.get('looked'):        # observer 11:39 (b): name the reuse
-        v['why'] = list(v.get('why') or []) + ['reused from the round (same head, base tip unchanged): ' + '; '.join(reused[:3])]
-    return v
+    return whole_crate_split(res, head40, meta)
 
 # ── The W-list (L9 7 Dec; XO + observer, -54's proposal: the direct due question costs 3-5 GraphQL points a call, too many
 # for every held commit on every pass). Written at the end of each timer round from that round's OWN grades:
@@ -3087,81 +3074,6 @@ def wc_ready_write(res, meta, n_prs, timed_out, t_collect, path=None, quiet=Fals
     os.replace(tmp, path)
     if not quiet: print(f"WC-READY ready={len(doc['ready'])} early={len(doc['early'])} judged={len(doc['judged'])} of {n_prs} complete={doc['complete']}", flush=True)
     return doc
-
-# ── The writer helpers' results, for whole_crate_view (observer 11:39 AEDT 7 Dec (delegated; not the Captain's words), via XO;
-# -54's shape). The timer round records each precheck-doclinks.sh / union-status.sh call it makes, keyed by the exact command,
-# with the PR, its head (refs/l9s/pr<p>) and the base tip it saw (refs/l9s/base-<p>). The view reuses one only for the same PR
-# and head while ITS OWN fresh fetch of the base (refs/l9wc/base-<p>) is the same commit. Nothing in main()'s verdicts reads it.
-WC_HELPERS_LIVE = '/var/tmp/lane-nine/wc-helpers.json'
-def wc_helpers_default(signer_path):
-    return WC_HELPERS_LIVE if os.path.abspath(signer_path) == '/var/tmp/lane-nine/autosign-l9.py' else None
-WC_HELPERS_FILE = os.environ.get('AUTOSIGN_WC_HELPERS') or wc_helpers_default(__file__)
-_WC_REC = {}; _WC_CUR = {'p': None}
-_WC_BASE_FETCH = re.compile(r':refs/l9s/base-([0-9]+)$')
-
-def wc_helpers_begin():
-    """Wrap sh() for this round: pass every call through unchanged; after a writer-helper call, record its result. Never raises."""
-    global sh
-    try:
-        real = sh
-        if getattr(real, '_wc_rec', False): return
-        def rec(cmd, inp=None, t=200):
-            if isinstance(cmd, (list, tuple)) and cmd[:1] == ['git'] and 'fetch' in cmd:
-                for x in cmd:
-                    m_ = _WC_BASE_FETCH.search(str(x))
-                    if m_: _WC_CUR['p'] = m_.group(1)
-            rc, out = real(cmd, inp, t)
-            try:
-                k = ' '.join(map(str, cmd)) if isinstance(cmd, (list, tuple)) else None
-                p = _WC_CUR['p']
-                if k and p and any(w in k for w in _WC_WRITERS):
-                    _, bt = real(['git', '-C', G, 'rev-parse', '--verify', '-q', f'refs/l9s/base-{p}^{{commit}}'])
-                    _, hd = real(['git', '-C', G, 'rev-parse', '--verify', '-q', f'refs/l9s/pr{p}^{{commit}}'])
-                    bt, hd = bt.strip(), hd.strip()
-                    # observer 12:43 (c): a command that names its own change (doc-links "<p>:<head>", union "UNION_FOR=<p>") is
-                    # recorded only when that is the change whose base was fetched last, at that head; else it is not recorded.
-                    pm_ = re.search(r'(?:^| )([0-9]+):([0-9a-f]{40})(?: |$)', k); um_ = re.search(r'\bUNION_FOR=([0-9]+)\b', k)
-                    named_ok = not ((pm_ and (pm_.group(1) != p or pm_.group(2) != hd)) or (um_ and um_.group(1) != p))
-                    if named_ok and re.fullmatch(r'[0-9a-f]{40}', bt) and re.fullmatch(r'[0-9a-f]{40}', hd):
-                        _WC_REC[k] = dict(p=p, head=hd, base_tip=bt, rc=rc, out=out, t=int(time.time()))
-            except Exception: pass
-            return rc, out
-        rec._wc_rec = True
-        sh = rec
-    except Exception: pass
-
-def wc_helpers_save(path=None, now=None):
-    path = path or WC_HELPERS_FILE
-    if not path: return None   # not the live signer and AUTOSIGN_WC_HELPERS unset: write nothing
-    now = now if now is not None else time.time()
-    try: old = json.load(open(path))
-    except (OSError, ValueError): old = {}
-    keep = {k: v for k, v in (old.items() if isinstance(old, dict) else []) if isinstance(v, dict) and 0 <= now - v.get('t', 0) < 86400}
-    keep.update(_WC_REC)
-    tmp = path + '.new'
-    with open(tmp, 'w') as fh: json.dump(keep, fh)
-    os.replace(tmp, path)
-    return len(_WC_REC)
-
-def _wc_stored(cmd_key, pr, head40, real):
-    """The round's stored result for this exact writer command, only for the same PR and head, and only while the view's own
-    fresh base fetch (refs/l9wc/base-<pr>) is the commit the round saw. Anything else: None (the caller refuses, as before)."""
-    try:
-        if not WC_HELPERS_FILE or not pr or not head40: return None
-        st = json.load(open(WC_HELPERS_FILE)).get(cmd_key)
-        if not isinstance(st, dict) or str(st.get('p')) != str(pr) or st.get('head') != head40: return None
-        if not (0 <= time.time() - float(st.get('t', 0)) < 86400): return None   # review HIGH-1: never older than the store's prune age
-        _, bt = real(['git', '-C', G, 'rev-parse', '--verify', '-q', f'refs/l9wc/base-{pr}^{{commit}}'])
-        if not (bt.strip() and bt.strip() == st.get('base_tip')): return None
-        if 'precheck-doclinks.sh' in cmd_key:
-            # review HIGH-1: doc-links grades against origin/main (it fetches main itself), not the PR's base: reuse only while
-            # main's tip NOW (a read-only ls-remote) is the main the stored result names ("DOCLINKS main <m8> broken=N").
-            m_ = re.search(r'^DOCLINKS main ([0-9a-f]{8}) broken=[0-9]+$', str(st.get('out', '')), re.M)
-            rc_, lr = real(['git', '-C', G, 'ls-remote', 'origin', 'refs/heads/main'])
-            now_main = (lr.split() or [''])[0] if rc_ == 0 else ''
-            if not m_ or not re.fullmatch(r'[0-9a-f]{40}', now_main) or now_main[:8] != m_.group(1): return None
-        return st
-    except Exception: return None
 
 if __name__ == '__main__':
     main()
