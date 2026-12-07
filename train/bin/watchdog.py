@@ -478,8 +478,9 @@ def rule_rows_dropped_and_owed(f):
     return [Alert("ROWS-DROPPED-AND-OWED", "warn",
                   f"{rows} test run(s) on {len(late)} open change(s) were dropped by their launcher after waiting four hours for a "
                   f"slot, and nobody has put them back; the oldest launcher was written {dur(f['now'] - late[0]['first_t'])} ago. "
-                  f"Each change is still open at the same commit, so the work is owed and the change cannot be signed without "
-                  f"it: {show}{more}. The lane that owns each change re-places its rows (or marks the change draft). "
+                  f"Each change is still open at the same commit, so the run its lane asked for has not happened (whether the "
+                  f"signer needs it is in the signer's reasons for that change): {show}{more}. The lane that owns each change "
+                  f"re-places its rows, or says they are not needed. "
                   f"Full list: python3 train/bin/measure/skip_census.py",
                   {"rows": rows, "changes": [o["pr"] for o in late]})]
 
