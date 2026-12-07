@@ -751,7 +751,7 @@ def tick(c, now, without=(), agent=0, dry=False, arm_units=()):
     c.execute("UPDATE hosts SET updated_at=?", (now,))
     c.commit()
     inj = {"procs": [dict(p, start=NOW - 7200) for p in procs(without)], "units": {}, "agent": agent,
-           "arm_units": None if arm_units is None else list(arm_units),
+           "arm_units": None if arm_units is None else list(arm_units), "full_runs": None,   # not read: a pass must not read GitHub's real full runs (8 Dec: eight tests failed while a real run was red)
            "gh": {"t": now, "ok": True, "core": 4000, "core_limit": 5000, "graphql": 4000, "graphql_limit": 5000}}
     return quiet(W.run_pass, c, dry=dry, inject=inj, now=now)
 
@@ -866,7 +866,7 @@ def e2e_dry_writes_nothing():
     c.commit()
     c.close()
     ro = T.db(readonly=True)
-    _, open_now, raised, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [],
+    _, open_now, raised, _ = quiet(W.run_pass, ro, dry=True, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "full_runs": None,
                                                                               "gh": {"t": NOW, "ok": False, "err": "not read"}})
     eq([a.id for a, _ in raised], ["DRIFT"], "the dry pass still evaluates")
     assert not os.path.exists(W.STATUS_FILE) and not os.path.exists(W.ALERTS_FILE), "dry wrote a file"
@@ -884,7 +884,7 @@ def e2e_busy_store_defers_and_recovers():
     tick(c, NOW)
     other = sqlite3.connect(os.path.join(STATE, "state.db"), timeout=0.2)
     other.execute("BEGIN IMMEDIATE")   # another writer (evlog mid-round) holds the store
-    inj = {"procs": procs(("signer",)), "units": {}, "agent": 0, "arm_units": [], "gh": {"t": NOW, "ok": False}}
+    inj = {"procs": procs(("signer",)), "units": {}, "agent": 0, "arm_units": [], "full_runs": None, "gh": {"t": NOW, "ok": False}}
     quiet(W.run_pass, c, inject=inj, now=NOW + 60)
     quiet(W.run_pass, c, inject=inj, now=NOW + 120)
     assert "state store was busy" in open(W.STATUS_FILE).read(), "the page says the write was deferred"
