@@ -65,10 +65,13 @@ cover_launch() {
     if [ -e "$hm" ]; then echo "$now HELD-DONE #$p $h8 every gate has a launch record" >> "$LOG"; rm -f "$hm"
     else echo "$now NEW-DONE #$p $h8 every gate has a launch record (no cover launched)" >> "$LOG"; fi; return; fi
   if [ "${AUTOCOVER_DRY:-0}" = 1 ]; then echo "$now DRY #$p $h8 would launch: $k${ut:+ hint=$ut}" >> "$LOG"; return; fi
+  # L6 7 Dec (XO 10:24Z, observer ruling 21:24 AEDT): L6_TAGSFX="#<PR>" puts the change number into the slot hint
+  # (slotdefault.sh builds it from L6_TAGSFX), so slotpick classes the cover as its own change: release 1, members 2,
+  # one-thing 3, else 4/5 as for any row naming a PR. L6_TAGSFX is kept in the launch record, so a mover relaunch keeps it.
   # (a) L6 5 Dec (XO): the marker goes down BEFORE the launch, so a pass killed mid-launch leaves it and the held loop retries
   # only the gates with no launch record; it is removed once every gate has one (cover_finish, or HELD-DONE).
   : > "$hm"; : > "$RR/launch/.autocover-wait-$p-$h8"
-  export RR LOG now; U_TAG="$ut" WC_MODE="$(wc_mode)" WC_DUE="${WC_DUE:-}" WC_DUELAUNCH=$wd env $ac setsid bash -c "$(declare -f cover_finish); cover_finish \"\$@\"" _ "$p" "$H" "$h8" "$k" "$hm" "$RR/launch/.autocover-wait-$p-$h8" "${AUTOCOVER_WAIT_S:-14400}" </dev/null >/dev/null 2>&1 &
+  export RR LOG now; U_TAG="$ut" L6_TAGSFX="#$p" WC_MODE="$(wc_mode)" WC_DUE="${WC_DUE:-}" WC_DUELAUNCH=$wd env $ac setsid bash -c "$(declare -f cover_finish); cover_finish \"\$@\"" _ "$p" "$H" "$h8" "$k" "$hm" "$RR/launch/.autocover-wait-$p-$h8" "${AUTOCOVER_WAIT_S:-14400}" </dev/null >/dev/null 2>&1 &
   echo "$now LAUNCH-BG #$p $h8 gates: $k${ut:+ hint=$ut} (waits up to ${AUTOCOVER_WAIT_S:-14400}s for slots, pid $!)" >> "$LOG"
 }
 for j in $(find "$HA" -maxdepth 1 -name 'l6-*-res-*-par.json' -newer "$ST" 2>/dev/null); do
