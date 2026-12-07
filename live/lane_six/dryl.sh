@@ -1,0 +1,5 @@
+#!/bin/bash
+# dryl.sh <n>: dry run of postcut-rows-<n>.sh with every row function stubbed (okhead SKIPs the arm), from rr/. Prints DRY lines.
+n=$1; f=/tmp/lane_six/postcut-rows-$n.sh; m=$(grep -nE '^(L6_[A-Z_=0-9 ]+)?(gate|gated|rowsr|rows|rq|chat) |^o=\$\(rowsr|^okhead .* arm' $f | head -n1 | cut -d: -f1)
+{ sed -n "1,$((m-1))p" $f; echo 'okhead(){ [ "${3:-}" = arm ] && { echo "DRY-ARM-SKIPPED"; return 1; }; return 0; }; Y(){ declare -f pick pick0 2>/dev/null | grep -c l6-run2; }; HN(){ declare -f pick pick0 2>/dev/null | grep -o "SLOTPICK_TAGHINT=\"[^\"]*\"" | head -n1; }; gate(){ echo "DRY gate #$1 $3-${2:0:8} G=[$(echo "$5" | wc -w)] kind=[$(lp_tlkind "$5")] y=$(Y) $(HN)"; }; gated(){ echo "DRY gated #$1 gated$5-${2:0:8} base=${3:0:8} only=$4 y=$(Y)"; }; rowsr(){ local p=$1 H=$2 TP=$3; shift 4; echo "DRY rowsr #$p $TP-${H:0:8} steps=$# y=$(Y) $(HN)"; for a; do echo "   ${a%%|*}"; done; }; rows(){ rowsr "$@"; }'; sed -n "$m,\$p" $f; } > /tmp/lane_six/after-run2/dry-$n.sh
+cd /var/tmp/example-lane/rr && timeout 60 bash /tmp/lane_six/after-run2/dry-$n.sh 2>&1 | grep -E '^(DRY|   T:|SKIP|.*REFUSE|POSTCUT|ROWS)' | cut -c1-140

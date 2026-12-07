@@ -45,6 +45,9 @@ def last_decision(path, back=400000):
             continue
         if r.get('loads'):
             last = r
+        for h_, x_ in (r.get('psi') or {}).items():      # a decision reads only the hosts it may use: keep each host's newest reading
+            if x_:
+                LAST_PSI[h_] = (r.get('t', 0), x_)
         if r.get('rc') == 0:
             starts.append(r)
         if (r.get('reason') or '').startswith('HOLD: PACE'):
@@ -52,6 +55,7 @@ def last_decision(path, back=400000):
     return last, starts
 
 
+LAST_PSI = {}                # host -> (epoch, [cpu 10 s, cpu 60 s, io 10 s]) from the newest decision that read that host
 LAST_PACE = [None]          # the newest pacing refusal seen in the decision log's tail
 
 
@@ -105,7 +109,7 @@ def gather(now=None):
     last, _ = last_decision(os.path.join(STATE, 'sched-decisions.jsonl'))
     d['engine_age'] = (now - last['t']) if last else None
     for h, v in d['hosts'].items():
-        p = ((last or {}).get('psi') or {}).get(h) or []
+        p = (LAST_PSI.get(h) or (0, []))[1] if now - (LAST_PSI.get(h) or (0, []))[0] <= 120 else []
         v['cpu10'], v['cpu60'], v['io10'] = (list(p) + [None, None, None])[:3]
     d['starts_15m'] = collections.Counter(h for h, t in st)          # from the event store: rows that began in the last 15 minutes
     d['last_start'] = {}
