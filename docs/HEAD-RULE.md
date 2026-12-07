@@ -321,3 +321,17 @@ median 94, longest 259.
 - To read beside the figures: lane 9's read-only offload walks overlapped the windows (worker_a to 10:10:08Z, worker_b
   10:10:09Z to 10:34:53Z; lane 9's times; no du or find among the busy programs in any sample), and the cover-class
   change falls inside the third window.
+
+### Installed, idle, and its tripwire becomes a standing alarm (the observer's ruling, 07:49 AEDT 8 Dec; written 20:50Z on 7 Dec)
+
+- Measured: four starts went past a capped head because of the rule, all between 07:30:46Z and 07:37:32Z on 7 Dec, in
+  the incident it was built for. In the twelve hours from 08:48:57Z, 22 decisions passed over a head and none led to a
+  start. The fall in full-suite cap refusals over the same day (489 before the rule, 348 in its first 80 minutes, 20 in
+  the twelve hours after) is option B's effect: the cap is rarely reached now. An earlier line in
+  `docs/RESULTS-2026-12-07.md` credited this rule with it and is corrected there.
+- The rule stays on, idle: the incident it answers can recur.
+- The observer's condition for it being on (no waiter passed as "not asking" during a decision of over 20 s) cannot be
+  met while decisions take under 7 s, as they have since the lean read at 09:05Z. The twelve-hour watch that guarded
+  it ended clean at 20:48:58Z and was restarted once by hand. It is to become a STANDING alarm inside the watchdog
+  (an alert if a waiter is ever passed as "not asking" during a slow decision), not a timer restarted by hand. Until
+  that watchdog change lands after the release 38 cut, the hand-started watch runs to about 08:49Z on 8 Dec.

@@ -49,6 +49,7 @@ SILENT_PRUNE_S = _env("SILENT_PRUNE_S", 1800)
 SILENT_MERGE_S = _env("SILENT_MERGE_S", 1200)
 HOLD_WARN_S = _env("HOLD_WARN_S", 3600)
 QUEUE_STUCK_S = _env("QUEUE_STUCK_S", 7200)
+STALE_HOLD_MAIN_WARN_S = _env("STALE_HOLD_MAIN_WARN_S", 3 * 86400)   # on main: a label older than this, by GitHub's own event, is a warning (the observer, 8 Dec)
 STALE_HOLD_S = _env("STALE_HOLD_S", 1800)     # a hold label still on a change this long after its receipt at the same head
 RECEIPTS = os.environ.get("TRAIN_RECEIPTS", "/var/tmp/example-lane/gated-ok")   # the signer's receipt: gated-ok/<head40>
 ROWS_WAIT_N = _env("ROWS_WAIT_N", 5)
@@ -1172,6 +1173,11 @@ def read_store(c, now):
         rt = mtime(os.path.join(RECEIPTS, r["head"])) if hl and r["head"] and re.fullmatch(r"[0-9a-f]{40}", r["head"]) else None
         if rt is not None:
             f["stale_holds"].append({"pr": r["pr"], "head": r["head"], "base": r["base"], "labels": hl, "receipt_t": rt})
+    main_stale = [h for h in f["stale_holds"] if h["base"] == "main"]
+    times = label_times(main_stale, now) if main_stale else {}
+    for h in main_stale:
+        h["label_t"] = times.get(h["pr"])
+    f["hold_answers"] = hold_answers()
     # when each change's hold last ENDED (its hold label came off, or the merge loop stopped refusing it for a hold label):
     # a change that was held is not "signed and not merging" for the time it was held (7 Dec 07:33 AEDT: #85892 was warned
     # as stuck for 3 h 43 min one minute after its train-hold label was removed)
@@ -1424,6 +1430,67 @@ def rule_hold_file(f):
     return out
 
 
+HOLD_ANSWERS = os.path.join(T.STATE, "stale-hold-answers.txt")
+LABEL_TIMES = os.path.join(T.STATE, "label-times.json")
+
+
+def parse_label_time(out):
+    """Pure. The newest ISO time in `gh api .../events` output filtered to the label's 'labeled' events -> epoch or None."""
+    best = None
+    for ln in (out or "").split():
+        try:
+            t = calendar.timegm(time.strptime(ln.strip().strip('"'), "%Y-%m-%dT%H:%M:%SZ"))
+        except ValueError:
+            continue
+        best = t if best is None or t > best else best
+    return best
+
+
+def label_times(holds, now, path=None, limit=12, max_age=6 * 3600):
+    """When each change's train-hold label was put on, by GitHub's own event (not this page's first sight of it). Kept in
+    <STATE>/label-times.json and re-read after six hours; at most `limit` GitHub reads a round. -> {pr: epoch or None}"""
+    path = path or LABEL_TIMES
+    try:
+        cache = json.load(open(path))
+    except (OSError, ValueError):
+        cache = {}
+    out, reads = {}, 0
+    for h in holds:
+        k = str(h["pr"])
+        c = cache.get(k)
+        if (c is None or now - c.get("read", 0) > max_age) and reads < limit:
+            reads += 1
+            rc, txt, _ = T.run(["gh", "api", f"repos/{T.REPO_SLUG}/issues/{h['pr']}/events", "--paginate", "--jq",
+                                '.[] | select(.event=="labeled" and .label.name=="train-hold") | .created_at'], timeout=40)
+            if rc == 0:
+                c = {"t": parse_label_time(txt), "read": now}
+                cache[k] = c
+        out[h["pr"]] = (c or {}).get("t")
+    if reads:
+        try:
+            with open(path + ".tmp", "w") as fh:
+                json.dump(cache, fh)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            pass
+    return out
+
+
+def hold_answers(path=None):
+    """<STATE>/stale-hold-answers.txt: one line a change, '<number> <why the hold stands, who, when>'; '#' starts a comment.
+    An answered hold is shown as information with its answer. -> {pr: text}"""
+    out = {}
+    try:
+        for ln in open(path or HOLD_ANSWERS, errors="replace"):
+            ln = ln.split("#", 1)[0].strip()
+            n, _, why = ln.partition(" ")
+            if n.isdigit() and why.strip():
+                out[int(n)] = why.strip()[:200]
+    except OSError:
+        pass
+    return out
+
+
 def rule_stale_hold(f):
     """A change still carries a hold label STALE_HOLD_S after the signer wrote its receipt at the same head. If it is first in
     a merge queue, everything signed behind it waits on that label: the message says how many, and for how long."""
@@ -1439,12 +1506,37 @@ def rule_stale_hold(f):
                 behind, qname = len(lines) - 1, q
         if not qname:
             continue          # away from a queue's head it is listed on the page (stale_hold_line), with no alert
-        tail = (f" It is FIRST in the {qname} merge queue: {behind} signed change(s) wait behind it and none can merge until the label "
-                f"comes off. Nothing in the train's code removes this label for a change in this queue: it is lifted by hand.")
-        out.append(Alert(f"STALE-HOLD #{h['pr']}", "warn",
+        # The two queues are drained differently (7 Dec, the XO: this alert said a held head blocked main's queue, and it does
+        # not). Main's loop (rr/automerge-loop2.sh) reads every line each pass: a labelled line gets its own REFUSE and the
+        # loop goes on, so nothing behind it waits. The integration runner works head-first: there the changes behind do wait.
+        if qname == "main":
+            # Information while the label is young; a warning once it is older than STALE_HOLD_MAIN_WARN_S by GitHub's own
+            # label event (the observer's condition, 8 Dec: #84357 sat signed on main under a hold of 22 Nov whose reason
+            # named a commit that no longer existed, unread for fifteen days). An owner's answer in the answers file makes
+            # it information again, once, for that label.
+            lt = h.get("label_t")
+            ans = (f.get("hold_answers") or {}).get(h["pr"])
+            old = lt is not None and f["now"] - lt > STALE_HOLD_MAIN_WARN_S
+            sev = "warn" if old and not ans else "info"
+            when = (f" The label went on {dur(f['now'] - lt)} ago ({clock(lt)}, GitHub's record)." if lt is not None
+                    else " GitHub's time for the label could not be read, so its age is unknown.")
+            tail = (f" It is first in the main merge queue with {behind} signed change(s) behind it. Those are NOT blocked: the main "
+                    f"merge loop skips a labelled change and goes on to the next. Only this change waits, and only for its label.{when}")
+            if ans:
+                tail += f" Its owner has answered: {ans}"
+            elif old:
+                tail += (f" That is over {dur(STALE_HOLD_MAIN_WARN_S)}: whoever owns the hold re-reads its reason, then lifts it or "
+                         f"answers once in {os.path.basename(HOLD_ANSWERS)} (one line: the change number, then why it stands).")
+        else:
+            sev = "warn"
+            tail = (f" It is FIRST in the {qname} merge queue: {behind} signed change(s) wait behind it and none can merge until the "
+                    f"label comes off (this queue is worked head-first).")
+        out.append(Alert(f"STALE-HOLD #{h['pr']}", sev,
                          f"Change #{h['pr']} still carries the hold label {', '.join(h['labels'])} {dur(age)} after the signer's receipt at "
-                         f"its current head {h['head'][:8]} (receipt written {clock(h['receipt_t'])}): the hold has nothing left to wait "
-                         f"for.{tail} Whoever placed the label, or lane 9, should lift it or say why it stands.",
+                         f"its current head {h['head'][:8]} (receipt written {clock(h['receipt_t'])}): it is signed, so its checks are no "
+                         f"longer what it waits for.{tail} Nothing in the train's code removes this label: it is lifted by hand. If the "
+                         f"hold is deliberate (an order of merging, a freeze before a cut), it stands; otherwise whoever placed it, or "
+                         f"lane 9, lifts it.",
                          {"pr": h["pr"], "head": h["head"], "labels": h["labels"], "receipt_t": h["receipt_t"], "age_s": age,
                           "queue": qname, "behind": behind}))
     return out

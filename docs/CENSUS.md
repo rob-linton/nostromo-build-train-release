@@ -104,3 +104,60 @@ _a ratio well over 1 means the step does more work for a change that does not ta
   first reported from exit codes alone.
 - Before any decision: true seconds per fixed step (one printed line a step in the union script, lane 9's file), the
   reverse-dependency list of what those steps check, and a week of their reds.
+
+## Rows per merged change: where the launches go (first cut, 7 Dec 2026 21:20Z; the observer's first item after the release 38 tag, no change proposed)
+
+`train/bin/measure/launch_census.py`, `head_move_kinds.py`, `docs_only_repeat.py` (read-only: the event store, and git
+read commands on a clone that holds the replaced heads). The 61 changes merged in the 24 hours to 21:17Z on 7 Dec; 59
+of them have rows in the store. Every row the store holds for them is counted, whenever it ran (the store's rows go
+back to 3 Dec, its record of head moves to 00:53Z on 6 Dec).
+
+| where a row ran | rows | row-minutes | share of minutes |
+|---|---|---|---|
+| on the head that merged | 456 | 8,365 | 48% |
+| on a head the author later replaced | 405 | 7,428 | 43% |
+| the union check on a trial merge commit | 74 | 1,531 | 9% |
+| another commit | 4 | 30 | 0% |
+
+- Per merged change: 11 rows at the median, nine in ten at or under 31, the most 67. 31 changes merged on the only
+  head that had rows (median 6 rows, 109 minutes); 28 had rows on more than one head (median 19 rows, 427 minutes).
+- By base: chat-branch changes spent 55% of their minutes on replaced heads (29 changes, 20 rows each), main-based
+  changes 28% (30 changes, 12 rows each).
+- A replaced head's rows had mostly FINISHED before the push that replaced it: 67% of replaced-head minutes; 6% were
+  running at the push, and 189 minutes (3%) ran on after it; none started after it. A quarter (1,868 minutes) are
+  on heads whose move is before the store's record. So stopping rows of a dead head has almost nothing left to give:
+  the reaper already does it.
+- How long a replaced head stood before the next push, with the minutes run on it: under 15 minutes, 10 heads and no
+  rows; 15 to 60 minutes, 7 heads, 390 minutes (2.5% of the day's 15,824 non-union minutes); 1 to 3 hours, 11 heads,
+  1,161; 3 to 12 hours, 14 heads, 2,028; over 12 hours, 3 heads, 186. The first row starts 10 minutes after a head
+  arrives at the median. So a "wait for the head to settle" rule would save at most 2.5% for an hour's wait: not
+  worth an hour on every change.
+- What kind of push replaced a tested head (81 head moves, the change's own patch compared before and after):
+
+| kind of push | moves | minutes that had run on the replaced head |
+|---|---|---|
+| an edit to documentation files only (.md, .txt, docs/, Documentation/) | 34 | 2,062 |
+| an edit that touched code (Rust in 21 of the 41) | 41 | 3,021 |
+| the base only: a re-base or merge-in, the patch identical | 6 | 478 |
+
+  An edit changed 2 files at the median, a quarter of the files in the change.
+- **The measured repeat:** after the 34 documentation-only pushes, 209 rows (4,324 minutes) ran on the new heads; 63
+  of them (1,021 minutes, 44 lane rows and 17 covers) were a row type that had already ended green on the head
+  before the push. That is 6.5% of the day's non-union row-minutes, about 17 row-hours, re-run on an unchanged
+  code tree. After the 6 base-only pushes: 3 rows, 17 minutes. The files those pushes changed are the verification
+  module pages and their generated site copies, and the release notes.
+- The same row type run twice on one head: 3 extra rows, 117 minutes. Union rows: 1 per merged change at the median,
+  the most 5.
+- NOT in these figures: a launch that never reached a slot. The store holds a row from the moment it is queued on a
+  slot; a launcher that gave up waiting for the picker is counted from its own SKIP lines (`skip_census.py`: 533
+  dropped rows on 216 changes in three days, 119 of them owed to a change that could otherwise be signed). The gap
+  between launches and starts (98 against 75 an hour) is there, in the lowest class of one-gate covers (26.8
+  launched an hour, 6.6 started), not in the rows above.
+- What this ranks, by measured size: (1) carrying a green result across a documentation-only push, 6.5% of row-minutes
+  (the Captain's [private quotation omitted], after 38, record-only first; the rows that READ documentation must be
+  left out of the carry: the documentation gates); (2) the never-started cover launches, which cost launcher
+  processes and queue length, not machine time; (3) everything else here is under 3%.
+- Limits: one day; merged changes only (of the 1,748 rows launched in these 24 hours, 490 were for these changes; the
+  other 1,258, for changes still open, closed or merged outside the window, are not classed);
+  "documentation" is by path and suffix, not by what each row reads; the row type is the stem with the change number
+  removed, so two rows of one type on different slots count as the same type.
