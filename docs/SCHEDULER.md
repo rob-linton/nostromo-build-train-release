@@ -680,3 +680,36 @@ What it settles:
   next question, to go to the Captain) may do most of what the file did without loosening the pace.
 
 By the observer's term the file stays out until after the release 38 tag, and it does not come back in this form.
+
+### The queue by class, and the order of work after the release 38 tag (written 18:38Z on 7 Dec; the observer's ruling of 05:36 AEDT 8 Dec)
+
+Measured over the engine's first 12 hours (06:32Z to 18:35Z on 7 Dec), launches by the class the picker gave them:
+
+| class | launched an hour | started an hour | never started | wait of those started: median, 90th |
+|---|---|---|---|---|
+| 0 merged-result | 3.9 | 2.6 | 16 | 0, 1 min |
+| 1 release | 12.3 | 12.0 | 4 | 1, 4 min |
+| 2 members | 26.1 | 25.7 | 5 | 2, 25 min |
+| 3 one-thing | 28.5 | 26.7 | 21 | 27, 132 min |
+| 5 everything else | 26.8 | 6.6 | 244 (117 asked 3.5 h or more) | 34, 228 min |
+
+- About 98 rows are launched an hour and about 75 start. The gap of 23 an hour is what makes the queue; the ordered
+  queue puts nearly all of it on class 5. Ordering chooses who waits and who is dropped; it does not shrink the gap.
+- Classes 1 to 3 are hand-kept lists (rr/class-release.txt, class-members.txt, class-onething.txt: 16, 52 and 67 change
+  numbers plus tag prefixes). Class 4, "a ready change updated in the last 36 hours", is in the picker and the engine
+  and never applies: it reads rr/class-ready-prs.json (wanted under 30 minutes old), and no script on the fleet box or
+  in this repo writes that file; only readers were found. So class 5 is every change nobody listed by hand: 112 of the
+  182 open ready changes that target main or integration, and 24 of the 42 stack bottoms (98 of 196 stacked changes).
+- The picker already ages a waiter: after SLOTPICK_AGE_UP_S (10,800 s) a waiter of class 4 or 5 ranks one class
+  better. For class 5 that is class 4, which still ranks behind every class 3 row, so the rule changes nothing while
+  class 3 is never empty. It is why the four-hour drop happens in spite of an ageing rule.
+
+Order of work after the tag, each as text to the observer first (its ruling; nothing before run 2 has ended):
+
+1. Fewer launches: a census per merged change of rows launched by kind and how many were needed to sign (the
+   whole-workspace combined check, checks for changes that then merge on tree equality, rows re-run on an identical
+   tree, rows launched for heads that move before they start), ranked by row-minutes.
+2. The ready cache: a mechanism that reads a file nobody writes is a defect. Restoring it needs only the observer's read.
+3. Ageing that reaches class 3, and a floor for class 5, each LOGGED without acting for one full day, so the Captain gets
+   each class's wait with and without.
+4. The pacer reading a faster load figure beside the 5-minute one.
