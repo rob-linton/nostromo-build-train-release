@@ -571,3 +571,33 @@ peaks (1.35 times the cores for three minutes), and the peaks come from where ru
 from recent starts. A smaller flat reservation does not fit that; a rule that charges a row while it runs does. This
 burst is carried as a named case for the placement band table (`~/train-v3/marked-windows.json`): the case a target
 of 80 to 85 has to survive.
+
+### The named case read against the placement rule: it would not have prevented the burst (written 11:12Z on 7 Dec)
+
+The observer asked what the placement rule would have done with the heavy rows that met on worker_a. From the observe
+record the rule wrote at each start (built target 80; a row is charged a flat 10 while it runs):
+
+| start | row | picker put it on | rule would have | projected load worker_a / worker_b |
+|---|---|---|---|---|
+| 09:39:30Z | change-revision-b74c63466 full-suite | worker_a | worker_a | 56.7 / 77.6 |
+| 09:50:23Z | change-revision-95d7424d2 whole-crate cover | worker_a | held it | 85.5 / 80.0 |
+| 09:52:57Z | change-revision-3c2058f24 package build | worker_a | either host | 65.1 / 65.7 |
+| 09:55:02Z | change-revision-9d17a4518 full-suite | worker_a | held it | 86.5 / 106.0 |
+| 10:37:13Z | change-revision-3c2058f24 full-suite | worker_a | worker_a | 60.7 / 77.3 |
+| 10:39:30Z | change-071804852 full-suite | worker_b | worker_a | 68.6 / 87.4 |
+| 10:40:08Z | change-071804852 whole-crate cover | worker_b | worker_a | 56.0 / 85.3 |
+| 11:05:03Z | change-revision-115ed3172 full-suite | worker_a | worker_b | 84.9 / 60.0 |
+
+- The fifth heavy row on worker_a would have gone there under the rule as well, and two minutes later the rule would
+  have moved both of change-071804852's heavy rows onto the same host: seven heavy rows at the 11:02Z peak instead of five.
+- The rule's one clear win is 11:05:03Z: the picker put a full-suite row on a host at a 5-minute load of 84.9 while
+  the other stood at 50.
+- Cause, inferred from the record: the rule projects from the load now plus a flat charge for recent starts. A
+  full-suite row adds almost nothing at its start and peaks at its link and test phases 25 to 60 minutes later, so
+  the host that looks lightest now is filled with rows that peak together. The rule does not count the heavy rows a
+  host already carries.
+
+For the revised rule (this week; nothing changed on 7 Dec): before any question of a target above 80, add the count of
+whole-crate, full-suite and package rows running on each host as an input, and send a heavy row to the host with
+fewer. The engine already counts full-suite rows per host for the cap of five. A higher target alone admits more of
+the same case.
