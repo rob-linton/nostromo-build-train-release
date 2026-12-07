@@ -457,3 +457,29 @@ at 32 against a hold of 90. That is the pacing limit; the placement rule (`place
 Next, each at the XO's minute, one at a time: `head.sh observe`; one watchdog restart to load PACING-FILE-SET-ASIDE
 (revision-09fa91417) and the give-up reader (revision-578302f65, revision-d28e6d9a5); `place.sh on` at the XO's bar.
 
+### State of the scheduler at 09:24Z on 7 Dec 2026 (the first evening under the engine), and where each piece is written up
+
+| piece | state | since | written up in |
+|---|---|---|---|
+| the v3 engine decides row starts | on; engine revision-ceb73ec4c (revision-291d6e3dc until the swap), picker revision-770b23885 | 06:32:13Z; swapped 08:48:39Z | this file; `docs/HOST-READ.md` (the swap) |
+| the asking-head rule, `rr/SCHED-V3-HEAD` | on, `asking 119`; tripwire watched | observe 07:06:33Z, on 07:28:47Z | `docs/HEAD-RULE.md` (first night) |
+| the lean host read, `rr/SCHED-V3-READ` | on, `mode lean` | 09:05:00Z | `docs/HOST-READ.md` |
+| one whole-crate run per change at the ready commit, `rr/WHOLECRATE-WHEN-READY` | on for the cover loop and the placer; lane 6's gate-row guard recording (its file) | on 07:38:11Z | `docs/TEST-SCOPE-B.md` |
+| the placement rule, `rr/SCHED-V3-PLACE` | OFF: the engine set the file aside in observe mode at 07:42:11Z (worker_b 5-minute load 92.01); not put back | 07:42:11Z | this file; the next version's notes in `docs/HOST-READ.md` |
+| the charge table, `rr/PICK-CHARGE-BY-KIND` | off (set itself aside 03:19:34Z); flat charge 10 | 03:19:34Z | this file |
+| watchdog rules PACING-FILE-SET-ASIDE and the give-up log reader | loaded | 07:00:00Z | `train/bin/watchdog.py` |
+
+What the evening found that the plan did not have: a capped full-suite row at the head of the queue stops every start
+(06:57Z to 07:06Z; the head rule's case); a rule that recognises rows by their hint cannot see a row whose launcher
+states its kind another way; a switch read once per pass lets the running pass go on unasked; a flag swapped under
+running callers can be set aside by a caller already past its test; the picker's own host read was about 70% of a
+decision and a visible part of the load it read back; the load figure is mostly waiting threads, with CPU pressure at
+0 to 4%; and, still open, lane launchers that fall silent for about 154 s on a five-minute cycle (seen from 09:04:41Z).
+Each is in the document named above or in rr/CHANGES.md with its time.
+
+Open, in order: lane 6's answer on the silent blocks, then a clean fifteen-minute pair for the read's effect on asking;
+the loop hypothesis judged on the next busy stretch (`train/bin/measure/load_spikes.py`, `read_trial.py`); the
+placement rule's next version; the shared host reading (step 2 of `docs/HOST-READ.md`); the engine carrying a
+launcher's stated kind in the waiter line; the gate-row guard on by Tue 8 Dec 12:00 AEDT (lane 6's file, this session's
+record tables); the kept-worktree baseline table at 00:53:39Z on 8 Dec.
+
