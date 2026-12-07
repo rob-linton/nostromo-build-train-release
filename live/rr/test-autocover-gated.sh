@@ -1,4 +1,7 @@
 #!/bin/bash
+# L6 7 Dec (XO 21:00, MINOR): STALE vs live autocover: the feature-gated branch exists only in rr/autocover.sh.new (5 Dec, never installed);
+# the live autocover (2030047c) has none, so against it every gated case FAILs by design. Run it against a file that has the branch.
+grep -q featgate "${1:-/nonexistent}" 2>/dev/null || { echo "SKIP: no feature-gated branch in ${1:-?} (live autocover has none; see header)"; exit 0; }
 # test-autocover-gated.sh <autocover.sh> (L6 5 Dec 18:5xZ, XO GO part (a)): autocover's gated_launch, against stubs in a temp RR
 # (gated-rows.py prints labels from a file; queue-X-gated.sh records its env and writes a launch record; no slotpick, no ssh).
 # Real shas from the clone (main and its parent) so the clone lookups succeed without a fetch.
