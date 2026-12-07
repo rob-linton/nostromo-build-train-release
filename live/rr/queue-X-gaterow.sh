@@ -30,6 +30,78 @@ case " $G " in *" scripts/check-tests-lane.sh "*|*" scripts/check-tests-lane.sh+
 case " $G " in *" scripts/check-tests-lane.sh "*|*" scripts/check-tests-lane.sh+"*) . ./tl-dup.sh
   if l6_tl_dup "$H" "$TP"; then G2=; for g in $G; do case "$g" in scripts/check-tests-lane.sh|scripts/check-tests-lane.sh+*) echo "TL-DUP ${H:0:8} $g dropped for $TP: a running/green copy exists";; *) G2="$G2 $g";; esac; done
     G=${G2# }; [ -n "$G" ] || { echo "TL-DUP ${H:0:8}: no gate left, nothing launched"; exit 0; }; fi;; esac
+# L6 7 Dec (TEST-SCOPE-B guard, build-train a942745 lines 284-376; XO order + observer points a-d, 18:36 AEDT): the whole-crate
+# due question at the gate-row launcher. Its OWN switch, rr/WHOLECRATE-GATEROW (L6_WCG_SWITCH overrides; absent or any first
+# line other than record/on = OFF: no ask, no line, no file touched, the launch byte-identical to before). It is NOT the cover
+# loop's rr/WHOLECRATE-WHEN-READY: that one is "on" since 07:38:11Z, and this guard installs in record. Only the PLAIN token
+# scripts/check-tests-lane.sh is asked or dropped; +--self-test never; +--all only as the crall exemption; other +args logged.
+#   record: asks wholecrate-due.py <PR> <head40> --record, drops nothing, writes no held marker (the cover loop's markers stay its
+#           own), and after a launch reports --launched-today.
+#   on:     DUE = launch, report --launched. NOT-DUE = that ONE step dropped (TL-NOTDUE line), the other gates launch, a row left
+#           with no gate is not launched. A failed look counts in the cover loop's held marker launch/.wholecrate-held-<PR>-<h8>;
+#           after WC_LOOKFAIL_N (3) in a row, or WC_MAX_AGE_S (24 h) after the first not-due, it launches as today (WC-FALLBACK).
+#           No readable PR (observer point a): dropped like a not-due one; L6_TL_NOTDUE_OK=1 is the way through.
+#   Exemptions, each one countable line (observer point b): L6_MOVED=1 (a mover's relaunch: neither asked nor reported), tag
+#   prefix exactly crall (the pre-cut whole-suite run), L6_TL_NOTDUE_OK=1 (the XO's override; the launch record keeps it), and the
+#   cover loop's one-time force file launch/.wholecrate-force-<PR>-<h8> (a hand row the XO orders run regardless: at on and
+#   NOT-DUE it launches once and the file is consumed; one CHANGES line each, by the XO's terms).
+#   PR: L6_PR from the caller; else one GitHub look for an open change whose head is this commit (a failure counts as a look).
+#   Counters (observer point d): every event is one line in rr/gaterow-wcguard.log, "<UTC> WCG <EVENT> mode= path= tag= sha= pr=".
+l6wcg_mode=off; l6wcg_f=${L6_WCG_SWITCH:-/var/tmp/example-lane/rr/WHOLECRATE-GATEROW}
+[ -e "$l6wcg_f" ] && case "$(head -n 1 "$l6wcg_f" 2>/dev/null | tr -d ' \r\t')" in record) l6wcg_mode=record;; on) l6wcg_mode=on;; esac
+l6wcg_rep=
+if [ "$l6wcg_mode" != off ] && [[ " $G " == *" scripts/check-tests-lane.sh"* ]]; then
+  RR=${RR:-/var/tmp/example-lane/rr}
+  case "${L6_WCG_PATH:-$(ps -o args= -p $PPID 2>/dev/null)}" in
+    *postcut-rows*|*lp.sh*) l6wcg_path=launcher;; *autocover*) l6wcg_path=cover;; *tlplace*) l6wcg_path=placer;; *guest*) l6wcg_path=guest;;
+    *coversplit*) l6wcg_path=coversplit;; *move*|*bandwait*|*requeue*) l6wcg_path=mover;; *) l6wcg_path=other;; esac
+  [ -n "${L6_WCG_PATH:-}" ] && l6wcg_path=$L6_WCG_PATH
+  l6wcg_pr=${L6_PR:-}; [[ "$l6wcg_pr" =~ ^[0-9]+$ ]] || l6wcg_pr=
+  l6wcg() { local e=$1; shift; echo "WCG $e mode=$l6wcg_mode tag=$TP sha=${H:0:8} pr=${l6wcg_pr:--} $*"
+    echo "$(date -u +%FT%TZ) WCG $e mode=$l6wcg_mode path=$l6wcg_path tag=$TP sha=${H:0:8} pr=${l6wcg_pr:--} $*" >> "$RR/gaterow-wcguard.log"; }
+  l6wcg_drop() { local G2='' g; for g in $G; do [ "$g" = scripts/check-tests-lane.sh ] || G2="$G2 $g"; done; G=${G2# }
+    echo "TL-NOTDUE ${H:0:8} scripts/check-tests-lane.sh dropped for $TP: $1"; [ -n "$G" ] || { l6wcg NOLAUNCH "no gate left, nothing launched"; exit 0; }; }
+  for l6wcg_g in $G; do case "$l6wcg_g" in scripts/check-tests-lane.sh+--self-test|scripts/check-tests-lane.sh) ;;
+    scripts/check-tests-lane.sh+*) [ "$TP" = crall ] || l6wcg OTHERFORM "$l6wcg_g left alone, not asked";; esac; done
+  if [ "${L6_MOVED:-0}" = 1 ]; then l6wcg EXEMPT-MOVED "a mover's relaunch: not asked, not reported"
+  elif [ "$TP" = crall ]; then l6wcg EXEMPT-CRALL "TL-NOTDUE-EXEMPT crall: the pre-cut whole-suite run"
+  elif [[ " $G " != *" scripts/check-tests-lane.sh "* ]]; then :   # only the self-test or another +args form: nothing to ask
+  elif [ "${L6_TL_NOTDUE_OK:-0}" = 1 ]; then l6wcg EXEMPT-OVERRIDE "L6_TL_NOTDUE_OK=1 (XO): not asked"; [ -n "$l6wcg_pr" ] && l6wcg_rep=override
+  else
+    l6wcg_look=ok
+    if [ -z "$l6wcg_pr" ]; then
+      l6wcg_o=$(timeout 60 "${L6_WCG_GH:-gh}" pr list -R ExampleOrg/sample_project --state open --search "$H" --json number,headRefOid -q ".[] | select(.headRefOid==\"$H\") | .number" 2>/dev/null </dev/null); l6wcg_rc=$?
+      if [ $l6wcg_rc != 0 ]; then l6wcg_look=failed; l6wcg LOOKFAIL-PR "GitHub look rc=$l6wcg_rc"
+      elif [ "$(echo "$l6wcg_o" | grep -cE '^[0-9]+$')" = 1 ]; then l6wcg_pr=$(echo "$l6wcg_o" | grep -E '^[0-9]+$'); l6wcg PR-LOOKED "from GitHub"
+      else l6wcg_look=nopr; fi
+    fi
+    if [ "$l6wcg_look" = nopr ]; then
+      if [ "$l6wcg_mode" = record ]; then l6wcg NOPR "no readable PR for ${H}: launches as today (record)"
+      else l6wcg NOPR "no readable PR for ${H}: step dropped (on; L6_TL_NOTDUE_OK=1 is the way through)"; l6wcg_drop "no readable PR"; fi
+    else
+      l6wcg_hm="$RR/launch/.wholecrate-held-${l6wcg_pr:-nopr}-${H:0:8}"; l6wcg_now=$(date +%s)
+      read -r l6wcg_first l6wcg_fails l6wcg_okey 2>/dev/null < "$l6wcg_hm" || { l6wcg_first=$l6wcg_now; l6wcg_fails=0; l6wcg_okey=-; }
+      [[ "$l6wcg_first" =~ ^[0-9]+$ ]] || l6wcg_first=$l6wcg_now; [[ "$l6wcg_fails" =~ ^[0-9]+$ ]] || l6wcg_fails=0
+      if [ "$l6wcg_look" = failed ]; then WC_RC=2; WC_KEY=; WC_WHY="no PR: GitHub look failed"
+      else . "$RR/tlhold-int.sh"; wc_ask "$l6wcg_pr" "$H"; rm -f "$RR/launch/.wholecrate-spent-$$"; fi
+      case $WC_RC in 0) l6wcg_v=DUE; l6wcg_fails=0;; 1) l6wcg_v=NOT-DUE; l6wcg_fails=0;; *) l6wcg_v=LOOKFAIL; l6wcg_fails=$((l6wcg_fails + 1));; esac
+      l6wcg ASK "verdict=$l6wcg_v n=$l6wcg_fails key=${WC_KEY:--} why=${WC_WHY:--}"
+      l6wcg_ff="$RR/launch/.wholecrate-force-${l6wcg_pr:-nopr}-${H:0:8}"
+      if [ "$l6wcg_mode" = record ]; then l6wcg_rep=today
+      elif [ "$WC_RC" = 0 ]; then rm -f "$l6wcg_hm"; l6wcg_rep=launched
+      elif [ -e "$l6wcg_ff" ]; then rm -f "$l6wcg_ff" "$l6wcg_hm"; l6wcg EXEMPT-FORCE "force file $(basename "$l6wcg_ff") consumed: launches once"; l6wcg_rep=launched
+      elif [ "$WC_RC" = 2 ] && [ "$l6wcg_fails" -ge "${WC_LOOKFAIL_N:-3}" ]; then rm -f "$l6wcg_hm"; l6wcg WC-FALLBACK "kind=looks n=$l6wcg_fails failed looks: launches as today"; l6wcg_rep=launched
+      elif [ $((l6wcg_now - l6wcg_first)) -ge "${WC_MAX_AGE_S:-86400}" ]; then rm -f "$l6wcg_hm"; l6wcg WC-FALLBACK "kind=age held $((l6wcg_now - l6wcg_first))s: launches as today"; l6wcg_rep=launched
+      else echo "$l6wcg_first $l6wcg_fails ${WC_KEY:-$l6wcg_okey}" > "$l6wcg_hm"; l6wcg_drop "${WC_WHY:-not due}"; fi
+      [ -n "$l6wcg_pr" ] || l6wcg_rep=
+    fi
+  fi
+  # after the launch (called inside the q subshell): report it, only when the launch record says DETACHED-LAUNCH rc=0
+  l6wcg_report() { [ -n "$l6wcg_rep" ] && [[ " $G " == *" scripts/check-tests-lane.sh "* ]] || return 0
+    grep -q 'DETACHED-LAUNCH rc=0' "${TP}-${H:0:8}-${L6_SLOT}.launch.out" 2>/dev/null || { l6wcg NOT-REPORTED "no DETACHED-LAUNCH rc=0"; return 0; }
+    local lf=--launched; [ "$l6wcg_rep" = today ] && lf=--launched-today
+    l6wcg REPORTED "$lf: $(timeout 60 python3 "${WC_DUE:-$RR/wholecrate-due.py}" $lf "$l6wcg_pr" "$H" 2>/dev/null </dev/null | tail -n 1 | cut -c1-160)"; }
+fi
 # L6 2 Dec 23:4xZ (XO MAJOR: check-tests-lane never finished; rc 124 = l5cg.sh TO=3600, and this row runs all steps under
 # build_train REMOTE_RUN_TIMEOUT, default 21600 s): a row holding check-tests-lane gets 43200 s unless the caller set one.
 # 23:5xZ: also vector-security-suites (7200 s alone) and any row of 6+ gates: the slot mover relaunches from the launch record
@@ -40,7 +112,7 @@ set -- $G; case " $G " in *check-tests-lane*|*check-vector-security-suites*) l6l
 # script fix is on main, a row running test-lakekeeper-fips-runtime gets LK_RT_PG_PORT in 61000-65499 (it also uses +1, +2) via
 # L6_STEP_ENV, env only. A caller's own LK_RT_PG_PORT wins. A mover relaunch re-runs this and draws a fresh port.
 case " $G " in *test-lakekeeper-fips-runtime*) case " ${L6_STEP_ENV:-} " in *" LK_RT_PG_PORT="*) ;; *) L6_STEP_ENV="${L6_STEP_ENV:+$L6_STEP_ENV }LK_RT_PG_PORT=$((61000 + RANDOM % 4500))"; echo "GATEROW-LKPORT $L6_STEP_ENV";; esac;; esac
-( . ./slot${L6_SLOT}-q.sh; P="$P|STEPSECS|LOAD|VERDICT|FAILED|COULD NOT LOOK|floor|^test result|PASS|FAIL|^GATEEV|^RCC-CONTEXTS-SHIPPED|^L6-LAKEKEEPER-BIN"
+( . ./slot${L6_SLOT}-q.sh; P="$P|STEPSECS|LOAD|VERDICT|FAILED|COULD NOT LOOK|floor|^test result|PASS|FAIL|^GATEEV|^RCC-CONTEXTS-SHIPPED|^L6-LAKEKEEPER-BIN|^CHECK-TESTS-LANE-BASE|^TL-BASE-PRIOR|^TL-BASE-RESTORED"
 [ "${L6_GATEROW_CMDLINE:-0}" = 1 ] && P="$P|^GATE-CMD "   # L6 5 Dec (c): the row log keeps the GATE-CMD line (flag only)
 # L6 5 Dec 01:0xZ (XO OK, L9 row-evidence fix; evidence only): the per-step result grep also keeps cargo's 'Running'/'Doc-tests' lines, so the signer can tie each 'test result' to its binary and crate (a green --all row then credits db/audit/iceberg). No test selection or verdict change.
 eval "$(declare -f q | sed 's/head -n 40/head -n 400/; s/grep -E -A4/grep -E -A6/; s/tail -n 8/tail -n 30/; s#grep -E '\''^test result'\'' /tmp/l6o#grep -E '\''^ *Running |^ *Doc-tests |^test result'\'' /tmp/l6o#')"
@@ -51,6 +123,11 @@ if [ "${L6_GATEROW_CMDLINE:-0}" = 1 ]; then eval "$(declare -f q | sed 's#tail -
 # (names [A-Z_][A-Z0-9_]*, values [A-Za-z0-9._/:-]*, anything else refuses the launch). L6_ prefix: the launch record keeps it.
 # XO 2 Dec 06:3xZ (fix A): gate scripts call scripts/test-lane.sh themselves; without this they got its default 10-15 (6 lanes
 # per host, 600 s) while slot test steps share 10-33. Each step exports the slot range; Milvus pre keeps its explicit 13-15.
+# L6 6 Dec (XO + observer 21:57 AEDT; tl-base.sh): a tests-lane step diffs from its PR's OWN base, read here from GitHub at
+# launch, never from a caller: a caller's CHECK_TESTS_LANE_BASE in L6_STEP_ENV or GATEROW_PRE refuses the launch. Every other
+# gate, and a head whose script lacks the variable, is byte-identical to before.
+case " ${L6_STEP_ENV:-} ${GATEROW_PRE:-}" in *CHECK_TESTS_LANE_BASE*) echo "ERROR CHECK_TESTS_LANE_BASE refused: the launcher reads the PR's base itself"; exit 2;; esac
+l6tlb=; l6tlc=; case " $G " in *" scripts/check-tests-lane.sh "*|*" scripts/check-tests-lane.sh+"*) . ./tl-base.sh; l6_tl_base "$H"; l6tlb=$L6_TLB_PRE; l6tlc=$L6_TLB_POST; case " $G " in *" scripts/check-tests-lane.sh "*) [ -n "${L6_TLB_BASE:-}" ] && { L6_LAUNCH_ENV="${L6_LAUNCH_ENV:-}L6_TLB_BASE=$L6_TLB_BASE "; export L6_LAUNCH_ENV; };; esac;; esac
 l6se=; if [ -n "${L6_STEP_ENV:-}" ]; then [[ "$L6_STEP_ENV" =~ ^[A-Z_][A-Z0-9_]*=[A-Za-z0-9._/:-]*(\ [A-Z_][A-Z0-9_]*=[A-Za-z0-9._/:-]*)*$ ]] || { echo "ERROR L6_STEP_ENV refused: $L6_STEP_ENV"; exit 2; }
   l6se="export $L6_STEP_ENV; echo L6-STEP-ENV $L6_STEP_ENV; "; fi
 A=(); for g in $G; do
@@ -107,9 +184,11 @@ print(base64.b64encode(json.dumps(d).encode()).decode())' 2>/dev/null) || l6rcb=
   # deploy/sampleci/monitoring pins) first on PATH, ONLY when both files hash to -54's verified sha256; otherwise the step prints COULD NOT LOOK
   # and exits 3 (NO DATA) without running the gate. Nothing fetched or written on the host. Every other gate: l6mon empty, step text unchanged.
   l6mon=; [ "$g" = scripts/test-monitoring-vector-targets.sh ] && l6mon="M=\$HOME/review_lane/tools/monitoring-bin; if [ \"\$(sha256sum < \$M/promtool 2>/dev/null | cut -c1-64)\" = 0000000000000000000000000000000000000000000000000000000000000000 ] && [ \"\$(sha256sum < \$M/amtool 2>/dev/null | cut -c1-64)\" = 0000000000000000000000000000000000000000000000000000000000000000 ]; then export PATH=\"\$M:\$PATH\"; echo L6-MONITORING-BIN LOADED \$M promtool+amtool sha256 match; else echo L6-MONITORING-BIN NOT LOADED: COULD NOT LOOK, promtool/amtool sha256 mismatch or missing in \$M: NO DATA; exit 3; fi; "
+  l6tlx=; l6tly=; case "$g" in scripts/check-tests-lane.sh) l6tlx=$l6tlb; l6tly=$l6tlc;; esac   # L6 6 Dec: tl-base prefix, the tests-lane gate only (not its self-test)
   l6st=; case "$(basename "$g")" in test-*) l6st="unset CHECK_TESTS_LANE_BATCH RUST_TEST_THREADS LC_DB_PREFIX CARGO_TARGET_DIR; ";; esac   # L6 2 Dec 09:3xZ (XO): +LC_DB_PREFIX CARGO_TARGET_DIR (test-ci-isolated-test-runner failed 10+1 arms on the slot values). L6 2 Dec: a self-test asserts the gate DEFAULTS (test-check-tests-lane wants --batch 25); the slot-wide batch-100 export must not reach it
-  A+=("T:$lb|( export SAMPLECI_TEST_LANES=10-33 SAMPLECI_TEST_LANE_WAIT=1800; ${l6lk}${l6mon}${l6st}${l6se}echo LOAD-START \$(cut -d' ' -f1-3 /proc/loadavg); t0=\$(date +%s); o=\$(mktemp); ${l6rc}${l6gc}${l6mf}${pre}$gx > \$o 2>&1; r=\$?; cat \$o; G=$g; $(cat /var/tmp/example-lane/rr/l6-gateev.snip); mkdir -p \$HOME/review_lane/raw/gate-logs; cp \$o \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh)-\$(date -u +%H%M%S).log 2>/dev/null; echo GATE-LOG-KEPT \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh); rm -f \$o; echo STEPSECS=\$(( \$(date +%s)-t0 )) LOAD-END \$(cut -d' ' -f1-3 /proc/loadavg); exit \$r )")
+  A+=("T:$lb|( export SAMPLECI_TEST_LANES=10-33 SAMPLECI_TEST_LANE_WAIT=1800; ${l6lk}${l6mon}${l6st}${l6se}echo LOAD-START \$(cut -d' ' -f1-3 /proc/loadavg); t0=\$(date +%s); o=\$(mktemp); ${l6rc}${l6gc}${l6mf}${l6tlx}${pre}$gx > \$o 2>&1; r=\$?; ${l6tly} cat \$o; G=$g; $(cat /var/tmp/example-lane/rr/l6-gateev.snip); mkdir -p \$HOME/review_lane/raw/gate-logs; cp \$o \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh)-\$(date -u +%H%M%S).log 2>/dev/null; echo GATE-LOG-KEPT \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh); rm -f \$o; echo STEPSECS=\$(( \$(date +%s)-t0 )) LOAD-END \$(cut -d' ' -f1-3 /proc/loadavg); exit \$r )")
 done
 q ${TP}-${H:0:8}-${L6_SLOT} $H "${A[@]}"
-) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^TL-DUP '
+[ "$l6wcg_mode" != off ] && declare -F l6wcg_report >/dev/null && l6wcg_report   # TEST-SCOPE-B guard: report the launch (switch on only)
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^TL-DUP |^TL-BASE |^WCG |^TL-NOTDUE'
 )
