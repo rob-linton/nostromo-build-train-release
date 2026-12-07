@@ -203,6 +203,14 @@ def type_key(stem):
     return m.group(1) if m else (stem or '')
 
 
+def steady_sort(key):
+    """Pure. Is a "usual time" meaningful for this sort of row? Yes where the same work runs each time (the whole-crate
+    run, an automatic check of one named gate, feature-gated tests, the merged-result check, clippy). No for a lane's
+    script-gate and test rows, whose list of checks differs from change to change: on 8 Dec a 38-minute row of six
+    checks was flagged "long" against a "usual" of one minute taken from other changes' shorter lists."""
+    return key in ('tl', 'gated', 'cl', 'fc', 'tg') or key.startswith('cover:') or key.startswith('union')
+
+
 def lane_of(tag):
     m = re.match(r'^l(\d)', tag or '')
     return ('lane %s' % m.group(1)) if m else ('automatic' if (tag or '').startswith('cover') else '')
@@ -303,7 +311,7 @@ def enrich(d, now):
             r['title'] = tt.get(str(r['pr']), '')
             r['cores'], r['procs'], r['cpu_age'] = cores_of(cpu.get(r['tag']), now)
             r['lane'] = lane_of(r['tag'])
-            t = typical.get(type_key(stems.get(r['tag']) or ''))
+            t = typical.get(type_key(stems.get(r['tag']) or '')) if steady_sort(type_key(stems.get(r['tag']) or '')) else None
             r['typ'], r['p90'] = (t[0] / 60.0, t[1] / 60.0) if t else (None, None)
             r['release'] = (str(r['pr']) in rel_n) or any(r['tag'].startswith(x) for x in rel_t)
             r['long'] = bool(r['p90'] and r['mins'] is not None and r['mins'] > 1.5 * r['p90'])
