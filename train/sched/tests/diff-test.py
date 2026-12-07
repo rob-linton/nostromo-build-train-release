@@ -605,6 +605,8 @@ def main():
     ap.add_argument('--max-diverging', type=int, default=0, help='stop after this many divergences (0 = run them all)')
     ap.add_argument('--place', default=None, help='text of rr/SCHED-V3-PLACE to put on the ENGINE side only, e.g. "mode observe" '
                     '(normalisation 2: the engine setting that file aside, which the bash picker cannot do, is taken out of the comparison and counted)')
+    ap.add_argument('--settings-both', action='store_true', help='with --ref-engine: put the --place and --head files on BOTH sides (two engines under the same settings; normalisations 2 and 3 are then not applied)')
+    ap.add_argument('--read', default=None, help='text of rr/SCHED-V3-READ to put on the ENGINE side only, e.g. "mode lean" (normalisation 6: the per-slot count after each "/" in a pick line\'s "queue/deps" list is taken out of the comparison on both sides, and counted)')
     ap.add_argument('--head', default=None, help='text of rr/SCHED-V3-HEAD to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker\'s')
     ap.add_argument('--placer', action='store_true', help="every call is made as lane 6's release placers make it: SLOTPICK_ORDERED_FLAG=/nonexistent (outside the ordered list even when rr/PICKER-ORDERED exists), SLOTPICK_HOLD_OK=1, SLOTPICK_DB 0 or 1, a '<tag> #<PR>' hint")
     ap.add_argument('--via-handover', default=None, metavar='PATCHED_PICKER', help='the engine side is THIS bash picker with the hand-over lines and rr/SCHED-V3-ON set (the engine deciding through the real hand-over lines, as it would live), not the test shim. The engine being set aside in any scenario is a divergence.')
@@ -627,6 +629,7 @@ def main():
     stats = {}
     reasons = {}
     place_reverts = 0
+    read_counts = 0
     handover_trips = 0
     overload_trips = 0
     diverging = []
@@ -654,10 +657,12 @@ def main():
                     shutil.copy(a.via_handover, os.path.join(d, 'slotpick.sh'))
                     w(os.path.join(d, 'SCHED-V3-TESTMODE'), '')          # lets the fixture name the engine file and the test clock
                     w(os.path.join(d, 'SCHED-V3-ON'), hashlib.sha256(open(ENGINE, 'rb').read()).hexdigest() + '\n')
-                if a.place is not None and side == 'v3':
+                if a.place is not None and (side == 'v3' or a.settings_both):
                     w(os.path.join(d, 'SCHED-V3-PLACE'), a.place.replace('\\n', '\n') + '\n')
-                if a.head is not None and side == 'v3':
+                if a.head is not None and (side == 'v3' or a.settings_both):
                     w(os.path.join(d, 'SCHED-V3-HEAD'), a.head.replace('\\n', '\n') + '\n')
+                if a.read is not None and side == 'v3':
+                    w(os.path.join(d, 'SCHED-V3-READ'), a.read.replace('\\n', '\n') + '\n')
                 out, err, rc = run(d, args, env, now, bindir, os.path.abspath(a.ref_engine) if (a.ref_engine and side == 'bash') else None)
                 if side == 'bash' or a.via_handover:     # via the hand-over lines the bash picker can run on the engine side too (after a step-aside)
                     kept = []
@@ -673,7 +678,15 @@ def main():
                     err = b'\n'.join(kept)
                 res[side] = (out, rc, err, snapshot(d))
             b, v = res['bash'], res['v3']
-            if a.head is not None:           # normalisation 3: the rule file exists on the engine side only
+            if a.read is not None:           # normalisation 6: the lean read prints 0 for the per-slot count; the settings file is on the engine side only
+                def _nocount(blob):
+                    return b''.join((re.sub(rb'(=[0-9?]+)/[0-9?]+', rb'\1/W', ln) if b'of queue/deps ' in ln else ln) for ln in blob.splitlines(True))
+                b2 = (b[0], b[1], _nocount(b[2]), {k: (_nocount(val) if k == 'ledger' else val) for k, val in b[3].items()})
+                v = (v[0], v[1], _nocount(v[2]), {k: (_nocount(val) if k == 'ledger' else val) for k, val in v[3].items() if k != 'SCHED-V3-READ'})
+                if b2 != b:
+                    read_counts += 1
+                b = b2
+            if a.head is not None and not a.settings_both:           # normalisation 3: the rule file exists on the engine side only
                 v = (v[0], v[1], v[2], {k: val for k, val in v[3].items() if k != 'SCHED-V3-HEAD'})
             if a.via_handover:               # normalisation 4: the two flag files exist on the engine side only; a trip stays visible
                 vout, vrc, verr, vsnap = v
@@ -694,7 +707,7 @@ def main():
                 elif tripped:
                     handover_trips += 1
                 v = (vout, vrc, verr, {k: val for k, val in vsnap.items() if k not in ('SCHED-V3-ON', 'SCHED-V3-TESTMODE')})
-            if a.place is not None:          # normalisation 2
+            if a.place is not None and not a.settings_both:          # normalisation 2
                 vout, vrc, verr, vsnap = v
                 if b'PLACE-REVERT' in verr or any(k.startswith('SCHED-V3-PLACE.reverted-') for k in vsnap):
                     place_reverts += 1
@@ -750,6 +763,10 @@ def main():
     print('scenarios whose bash answer names a hold reason: %s' % (', '.join('%s: %d' % kv for kv in sorted(reasons.items())) or 'none'))
     if a.head is not None:
         print('engine side ran with rr/SCHED-V3-HEAD = %r' % a.head)
+    if a.read is not None:
+        print('engine side ran with rr/SCHED-V3-READ = %r; scenarios whose reference pick line carried a per-slot count that was taken out of the comparison (normalisation 6): %d' % (a.read, read_counts))
+    if a.settings_both:
+        print('the --place and --head files were on BOTH sides')
     if a.via_handover:
         print('engine side: the engine deciding through the hand-over lines of %s (%s); scenarios in which the engine was set aside for any other reason (each is a divergence): %d; scenarios in which it stepped aside by design for a host over a pacing file\'s revert bar and the bash picker answered (taken out, the rest compared): %d' % (os.path.basename(a.via_handover), hashlib.sha256(open(a.via_handover, 'rb').read()).hexdigest()[:12], handover_trips, overload_trips))
     if a.place is not None:

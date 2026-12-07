@@ -406,14 +406,9 @@ def decide_steps(inp):
         return d
     # bash:63-65
     JM = E('SLOTPICK_JOB_MIN', '15')
-    CM = E('SLOTPICK_COLD_MIN', '0')
     if not is_digits(JM):
         JM = '15'
-    if not is_digits(CM):
-        CM = '30'
-    CM2 = E('SLOTPICK_COLD_MIN_WORKER_B', '0')
-    if not is_digits(CM2):
-        CM2 = '0'
+    CM, CM2 = cold_penalties(env)
 
     # bash:74-124 the ordered picker: this caller's class and identity
     ORD = bool(inp.ordered)
@@ -598,6 +593,10 @@ def decide_steps(inp):
                 break
         if is_digits(tlc):
             TLC[host] = tlc
+        for line in lines:               # v3 lean read only: the kernel's pressure figures. Logged, never acted on.
+            if line.startswith('PSI '):
+                d.info.setdefault('psi', {})[host] = [float(v) if is_decimal(v) else None for v in line.split()[1:4]]
+                break
         l5 = h5 or hl                                                                     # bash:143
         if is_decimal(l5):
             L5[host] = l5
@@ -609,6 +608,8 @@ def decide_steps(inp):
             if awk_num(hl or '0') * 10 > awk_num(hn) * awk_num(x10) or awk_cmp(hw, iw) >= 0:
                 HOT[host] = 'load %s on %s cores, iowait %s%%' % (hl, hn, hw)
     now = last_t
+    if getattr(hs, 'lean', False):
+        d.info['read'] = 'lean'
     for h in HOSTS:
         if h in L5:
             d.info['loads'][h] = float(L5[h])
@@ -1329,6 +1330,54 @@ RCMD = ("for x in %s; do f=~/locks/BUILD-VM-IN-USE-${x^^}.lock; c=0; [ -e $f ] &
         "grep -q check-tests-lane $f || continue; grep -q DETACHED-END ${f%%.sh}.log 2>/dev/null || n=$((n+1)); done; "
         "echo TLCOUNT $n; echo SLOTPICK-READ-OK")                                         # bash:134
 
+# The LEAN read (rr/SCHED-V3-READ "mode lean", and only for a call whose two cold penalties are both 0; 7 Dec 2026,
+# docs/HOST-READ.md). Measured that day: listing every slot's build folder was about 70% of a 9 to 12 s decision (3.5
+# million directory entries across the two hosts), and its count feeds one thing, the cold-slot penalty, which is 0.
+# Three differences from RCMD and no other: (1) the count column is 0, no listing; (2) the cached load file is used only
+# when it is 15 s old or less (RCMD takes it at any age); (3) one more line, PSI, the kernel's pressure figures.
+_LS = "$(ls ~/review_lane-$x/remote-target-l6/debug/deps 2>/dev/null | wc -l)"
+_CACHE = "if [ -r ~/.slotpick-hostload ]; then"
+_END = "echo TLCOUNT $n; echo SLOTPICK-READ-OK"
+assert RCMD.count(_LS) == 1 and RCMD.count(_CACHE) == 1 and RCMD.count(_END) == 1
+RCMD_LEAN = (RCMD.replace(_LS, "0")
+             .replace(_CACHE, "if [ -r ~/.slotpick-hostload ] && [ $(( $(date +%%s) - $(stat -c %%Y ~/.slotpick-hostload "
+                              "2>/dev/null || echo 0) )) -le 15 ]; then")
+             .replace(_END, "echo TLCOUNT $n; echo PSI $(sed -n 's/^some avg10=\\([0-9.]*\\) avg60=\\([0-9.]*\\).*/\\1 \\2/p' "
+                            "/proc/pressure/cpu 2>/dev/null) $(sed -n 's/^some avg10=\\([0-9.]*\\).*/\\1/p' /proc/pressure/io "
+                            "2>/dev/null); echo SLOTPICK-READ-OK"))
+
+
+def cold_penalties(env):
+    """bash:63-65. The two cold-slot penalties of THIS call, as the decision uses them: SLOTPICK_COLD_MIN (worker_a;
+    default 0, a non-number reads as 30) and SLOTPICK_COLD_MIN_WORKER_B (default 0, a non-number reads as 0). One
+    function, so the read and the decision cannot disagree about whether the listing can matter."""
+    cm = env.get('SLOTPICK_COLD_MIN') or '0'
+    if not is_digits(cm):
+        cm = '30'
+    cm2 = env.get('SLOTPICK_COLD_MIN_WORKER_B') or '0'
+    if not is_digits(cm2):
+        cm2 = '0'
+    return cm, cm2
+
+
+def read_params(text):
+    """rr/SCHED-V3-READ -> 'lean' or None. Only a first non-comment line reading exactly "mode lean" turns it on; an
+    absent, empty or unreadable file, or any other word, means today's full read."""
+    for rec in (text or '').split('\n'):
+        f = rec.split('#', 1)[0].split()
+        if not f:
+            continue
+        return 'lean' if f == ['mode', 'lean'] else None
+    return None
+
+
+def read_is_lean(base, env):
+    """The lean read applies to this call: the settings file says so AND both of the call's cold penalties are 0."""
+    if read_params(_text(os.path.join(base, 'SCHED-V3-READ'))) != 'lean':
+        return False
+    cm, cm2 = cold_penalties(env)
+    return int(cm) == 0 and int(cm2) == 0
+
 
 def _text(path):
     try:
@@ -1361,11 +1410,11 @@ def _parent_of(pid):
 _child = None
 
 
-def read_host(bh, host, mine):
+def read_host(bh, host, mine, lean=False):
     """bash:135-137: the host's slot state through the helper, one retry; None when neither try ends with the OK line."""
     global _child
     import subprocess
-    rcmd = RCMD % ' '.join(mine)
+    rcmd = (RCMD_LEAN if lean else RCMD) % ' '.join(mine)
     for _ in range(2):
         try:
             _child = subprocess.Popen(['timeout', '40', 'bash', bh, host, 'run', rcmd], stdin=subprocess.DEVNULL,
@@ -1427,8 +1476,9 @@ def gather(base, env, argv):
 def read_hosts(base, env, req):
     bh = env.get('SLOTPICK_BH') or LIVE_BH
     hs = HostState()
+    hs.lean = read_is_lean(base, env)
     for host, mine in req:
-        out = read_host(bh, host, mine)
+        out = read_host(bh, host, mine, hs.lean)
         hs.outs[host] = (out, clock())
     hs.load_hold = _text(os.path.join(base, 'LOAD-HOLD'))
     hs.tl_cap = _text(os.path.join(base, 'TL-CAP'))
@@ -1732,7 +1782,9 @@ def run(argv, env):
                             'reason': i['reason'], 'loads': i['loads'], 'charged': i['charged'],
                             'waiters_ahead': i['waiters_ahead'], 'waiters_behind': i.get('waiters_behind'), 'place': i.get('place'), 'head': i.get('head'),
                             'pace': i.get('pace'),
-                            'ms': int((time.monotonic() - t0) * 1000)})
+                            'ms': int((time.monotonic() - t0) * 1000),
+                            # the lean read only (absent otherwise, so a full read's line is unchanged): logged, never acted on
+                            **({'read': i['read'], 'psi': i.get('psi')} if i.get('read') else {})})
     return d, err
 
 
