@@ -427,3 +427,33 @@ picker off (`SLOTPICK_ORDERED_FLAG=/nonexistent`), where no list exists.
 
 For the next gate: run the gate's own command on live data the hour the bar is agreed, and test the real condition,
 not a stand-in.
+
+### The switch-on (7 Dec 2026, 06:32:13Z; 17:32 AEDT) and its first ten minutes (written 06:43Z)
+
+`rr/SCHED-V3-ON` was written at **06:32:13Z** by `install-engine.sh --switch-on --shadow-not-met-ok` on the XO's GO
+for 06:32:00Z (the tool re-read its gate after the minute, 13 s). Engine revision-291d6e3dc, picker revision-770b23885. Gate at
+06:31:30Z: 8,111 calls on the installed pair over 2.10 h, 0 different of any class; the load-hold item alone missing,
+waived by the XO for that item (load5 never reached the hold while a call was compared). The observer had read
+revision-26bdcea52. The freeze on settings files ended at the flag's second; lane 6 edited `class-release.txt` and
+`class-members.txt` at 06:32:45Z and `class-members.txt` again at 06:37:43Z, on the XO's order.
+
+First ten minutes, 06:32:31Z to 06:42:25Z (the engine's own log, `~/train-v3/sched-decisions.jsonl`): 1,362 decisions;
+1,350 holds (PACE 676, WAIT 674, TL-CAP 0), 12 picks (6 class 1, 3 class 2, 1 class 3, 2 full-suite rows; worker_b 9,
+worker_a 3), no other exit code. No engine pick before lane 6's first edit. One pick line in the ledger at 06:32:25Z
+is not in the engine's log: inferred to be an old-picker call already in flight at the flag's second. No step-aside:
+no `.tripped` file, no `rr/sched-v3-fallback.log`, no SCHED-V3 line in the ledger; the guard was active and silent.
+
+**Measured for the first time: a decision takes a median 9.3 s end to end** (8.2 to 11.2 s by minute, worst 23.6 s,
+limit 300 s). It is the two host reads over ssh, made one after the other with the same helper command the bash
+picker runs the same way (`slotpick.sh` lines 192 to 199; `pick.py` `read_host`); a sampled engine process has one
+helper child at a time, about 5 s old on an engine about 10 s old. In shadow the engine showed 30 ms because the
+picker hands it the readings. Not a regression, but with about 130 launchers asking, over a hundred ssh sessions are
+open at any moment. A cut (one shared reading a few seconds old, or both hosts read at once) is a proposal to
+measure and send through the observer; nothing is built.
+
+Unchanged at parity, as expected: at 06:42Z 128 launches waited at the picker with worker_a at load 45 and worker_b
+at 32 against a hold of 90. That is the pacing limit; the placement rule (`place.sh on`) is what addresses it.
+
+Next, each at the XO's minute, one at a time: `head.sh observe`; one watchdog restart to load PACING-FILE-SET-ASIDE
+(revision-09fa91417) and the give-up reader (revision-578302f65, revision-d28e6d9a5); `place.sh on` at the XO's bar.
+
