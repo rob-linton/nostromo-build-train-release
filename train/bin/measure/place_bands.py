@@ -102,9 +102,16 @@ def main():
             rows.append(r)
     c = sqlite3.connect('file:%s?mode=ro' % os.path.join(STATE, 'state.db'), uri=True)
     ended = {}
-    for host, slot, s, e, rc in c.execute("select host, slot, coalesce(queued_at, launched_at, started_at), ended_at, rc from rows where coalesce(queued_at, launched_at, started_at)>=? and ended_at is not null", (t0 - 120,)):
+    # red = a red STEP, or a non-zero exit code on a row that was not stopped as superseded (7 Dec: the exit code alone
+    # called two full-suite rows with a red tests step green)
+    for host, slot, s, e, rc, steps, notrun in c.execute("select host, slot, coalesce(queued_at, launched_at, started_at), ended_at, rc, steps, notrun from rows where coalesce(queued_at, launched_at, started_at)>=? and ended_at is not null", (t0 - 120,)):
+        try:
+            bad = any(x[0] != 0 for x in json.loads(steps or '[]'))
+        except ValueError:
+            bad = False
+        red = 1 if (bad or (rc not in (0, None) and not notrun)) else 0
         for m in (s // 60 - 1, s // 60, s // 60 + 1):
-            ended.setdefault((host, slot, m), rc or 0)
+            ended.setdefault((host, slot, m), red)
     f = lambda t: time.strftime('%d %b %H:%M:%SZ', time.gmtime(t))
     modes = collections.Counter(r['place'].get('mode') for r in rows)
     print('placement rule by band of projected load, %s to %s (%.1f h): %d decision lines carrying the rule (mode on the lines: %s); %d launchers; the picker started %d' % (

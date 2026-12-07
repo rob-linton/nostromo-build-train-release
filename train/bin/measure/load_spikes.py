@@ -9,6 +9,7 @@ them, with how many were full test-suite rows. Then rows that ended red and were
 7 Dec 2026: the first sampler grouped by command line as well and counted the picker's own `ls` of every slot's build
 folder as that slot's row; its log is kept as load-spikes.v1-by-command-line.log and is not read here."""
 import collections
+import json
 import os
 import re
 import sqlite3
@@ -89,8 +90,16 @@ def main():
             ('; '.join('%s %d (%s)' % (k, n, tag or 'no row in the store') for k, n, tag in busy) or 'none with %d threads' % BUSY_N) + '; offload route threads %d' % x['slot'].get('OFFLOAD', 0)))
     for host, mins in sorted(hot.items()):
         a, b = min(mins) * 60, max(mins) * 60 + 60
-        red = [r for r in c.execute("select tag, pr, started_at, ended_at, rc from rows where host=? and ended_at>=? and started_at<=? and coalesce(rc, 0) != 0 order by ended_at", (host, a, b + 7200))
-               if any(r[2] <= m * 60 + 59 and (r[3] or now) >= m * 60 for m in mins)]
+        # a row is red when a STEP is red, whatever the row's own exit code (7 Dec: two full-suite rows ended "rc 0"
+        # with a red tests step and this line said 0); a row stopped as superseded or not run is not a red
+        red = []
+        for r in c.execute("select tag, pr, started_at, ended_at, rc, steps, notrun from rows where host=? and ended_at>=? and started_at<=? order by ended_at", (host, a, b + 7200)):
+            try:
+                bad = [s[1] for s in json.loads(r[5] or '[]') if s[0] != 0]
+            except ValueError:
+                bad = []
+            if (bad or (r[4] not in (0, None) and not r[6])) and any(r[2] <= m * 60 + 59 and (r[3] or now) >= m * 60 for m in mins):
+                red.append((r[0], r[1], r[2], r[3], '%s; red steps: %s' % (r[4], ', '.join(bad)[:120] or 'none recorded')))
         print('  rows on %s that ended red and were running in a minute over %d (read each against the load first): %d' % (host, CORES, len(red)))
         for r in red[:20]:
             print('    %s #%s started %s ended %s rc %s' % (r[0], r[1], f(r[2]), f(r[3]), r[4]))

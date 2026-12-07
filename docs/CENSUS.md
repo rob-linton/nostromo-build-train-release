@@ -100,5 +100,7 @@ _a ratio well over 1 means the step does more work for a change that does not ta
 - Merge time: 15 minutes of a 36-minute Rust union, and all 23 minutes of the sixteen unions that run nothing else
   of size.
 - Reds on the 48 unions carrying the fixed steps that day: 0 (one day; too little to say what they catch).
+  Counted by step result (a row can end with exit code 0 and a red step); the chat unions had 6 reds that day, not the 1
+  first reported from exit codes alone.
 - Before any decision: true seconds per fixed step (one printed line a step in the union script, lane 9's file), the
   reverse-dependency list of what those steps check, and a week of their reds.

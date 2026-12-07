@@ -69,7 +69,7 @@ def line(name, g):
     feat = [sum(s[2] for s in r['steps'] if s[0].startswith('T:union-feat') or s[0].startswith('T:union-check')) for r in g]
     return '%-48s %4d rows %5.1f row-hours | run median %5d s | workspace %4d | api %4d | feature and crate %4d | not printed (fixed steps + set-up) median %5d s, %3d%% of the group | reds %d' % (
         name, len(g), tot / 3600.0, med([r['secs'] for r in g]), med([step(r, 'T:union-cargo-check-workspace') for r in g]), med([step(r, 'T:union-cargo-check-api-apif') for r in g]),
-        med(feat), med(rest), (100 * sum(rest) / tot) if tot else 0, sum(1 for r in g if r['rc'] != 0))
+        med(feat), med(rest), (100 * sum(rest) / tot) if tot else 0, sum(1 for r in g if r['rc'] != 0 or any(s[1] != 0 for s in r['steps'])))
 
 
 def main():
