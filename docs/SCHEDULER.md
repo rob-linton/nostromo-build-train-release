@@ -612,3 +612,25 @@ period to 11:50:00Z (199 picker starts, 167 ended) the reds by band of lowest pr
 step; the sixteen have not yet been read for timing. In the burst on worker_a (the named case) two full-suite rows
 ended red, change-revision-b74c63466 and change-revision-9d17a4518: each one test program failing in about 3 s with no timeout text, and change-revision-9d17a4518's program
 was already red on another change before the burst.
+
+### The reds since the rule went into observe, read for timing (09:31Z to 14:19Z on 7 Dec; written 14:21Z)
+
+For the band table the observer asked that reds be read for timing, not just counted. Every row started since
+09:31:00Z that had ended red by 14:19Z (31 of 364, by step result) was read on its host for any timeout, deadline or
+kill text and for what failed (read-only; the raw result is in
+`~/train-v3/evidence-host-read/red-rows-read-for-timing-20261207T1420Z.json`).
+
+| what the red was | rows |
+|---|---|
+| the integration branch's known red (the agent-grant and chat-turns test programs, broken on the branch by change-revision-bbffd9b32) | 7 |
+| a deliberate red reproduction (steps named "…-RED") | 2 |
+| an ordinary failure: lint, a document or contract check, a test assertion | 22 |
+| a timeout, a deadline or a killed process | 0 |
+
+Four logs matched the timing search and were read by hand: two name the crate `hyper-timeout`, one a gate called
+check-timeout-probe-safety (its red step was test-argv-secret-patterns), one prints test names containing "timeout"
+(its red step was test-sampleci-console). None is a timing failure.
+
+So in five hours that included a host at 1.35 times its cores for three minutes (11:02Z) and another over-cores
+minute (12:03Z), no row failed for timing. That bounds what the current pacing protects against on this evidence: it
+is not zero risk, it is no observed cost at peaks of that size and length.
