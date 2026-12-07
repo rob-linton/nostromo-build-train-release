@@ -115,16 +115,16 @@ with the gate-row guard's install; until then the fallback is slower and correct
 The load hold's level; the cap of 5; the placement rule (off until the load is understood); the charge table.
 Whether 90 is the right number is a question for the Captain with a day of pressure figures beside the load.
 
-## What is built (7 Dec 08:08Z; branch `host-read`, commit revision-854566338; nothing installed)
+## What is built (7 Dec 08:08Z, race fix 08:30Z; branch `host-read`, commit revision-f82c06233; nothing installed)
 
 | file | installed / main | branch `host-read` |
 |---|---|---|
 | `train/sched/pick.py` (the engine) | revision-291d6e3dc | revision-ceb73ec4c |
-| `train/sched/install-engine.sh` | revision-6155dd725 | revision-2a80d239b |
+| `train/sched/install-engine.sh` | revision-6155dd725 | revision-e9975dc7a (revision-2a80d239b before the race fix) |
 | `rr/slotpick.sh` (lane 6's picker) | revision-770b23885 | not touched |
 
 The two diffs for the observer's read, and the test output, are in `~/train-v3/evidence-host-read/`:
-`engine-revision-291d6e3dc-to-revision-ceb73ec4c.diff` (131 lines), `install-engine-swap-equal.diff` (99 lines),
+`engine-revision-291d6e3dc-to-revision-ceb73ec4c.diff` (131 lines), `install-engine-swap-equal.v2.diff` (137 lines; the first version, 99 lines, is kept beside it),
 `diff-test-two-options.diff` (73 lines), `test_read.out`, `read-mutants.out`, `swap-equal-test.out`,
 `existing-suites.out`, `differentials.summary` with one file per differential.
 
@@ -183,4 +183,58 @@ picker's own `ls` of every slot's build folder does. Withdrawn at 07:51Z. The sa
 folder a process runs in (`train/bin/measure/load-sampler.sh`), and counts lane 9's offload route (jobs no slot holds)
 under its own heading. What a full-suite row itself costs is measured by that sampler from now; one sample at 08:07Z
 did show two full-suite rows with 39 and 21 runnable threads of their own (a compile and link phase) at a load of 69.
+
+## The race at a flag-off (found by the observer reading the picker, 7 Dec 19:13 AEDT), and how the swap closes it
+
+A caller of the picker tests for `rr/SCHED-V3-ON` (`rr/slotpick.sh` revision-770b23885, line 42), then reads the flag's engine name
+and hashes the engine file (line 46). If the flag is taken away between those lines it reads no name; if the engine
+file is replaced between the read and the hash it reads the old name beside the new file. Either way it takes the
+mismatch branch (line 64, exit 112), APPENDS a line to `rr/sched-v3-fallback.log` (line 66) and tries to move the flag to
+`.tripped` (line 67). With no flag there the move does nothing. **With a new flag already written, it sets the NEW engine
+aside.** The same holds for a decision already running on the old engine that fails after the new flag exists.
+
+What `--swap-equal` does about it (`install-engine.sh` revision-e9975dc7a):
+1. After the flag is set aside it waits at least 3 s, then until no engine process that started before the flag-off is
+   still running, at most 90 s. The bash picker decides throughout.
+2. Before the new flag is written it reads the fallback log. Lines stamped at or after the flag-off with `exit=112` and
+   the "names engine ... but the installed engine is ..." reason are this race: when the log holds only such lines it is
+   renamed `sched-v3-fallback.log.flag-off-<stamp>` and the count printed. Any other line: the tool stops with the flag
+   OFF and the new engine pinned, and says the bash picker decides.
+3. Two seconds after the new flag it checks again: flag present, no tripped flag, no fallback log; otherwise it says
+   PROBLEM AFTER THE SWAP and exits 4.
+**A fallback line stamped at a flag-off is therefore expected**, at a swap and at a plain `--switch-off` (which now waits
+3 s and sets such lines aside the same way). It is not an engine fault.
+
+Who reacts to the fallback log (read from the code): the guard never reads it (it writes it when it sets the engine
+aside itself); the watchdog's SCHED-V3-TRIPPED warning needs a tripped FLAG file and the engine not deciding, and uses
+the log's last line only as its text. This repository's own tools refuse while the log exists, which is why the expected
+lines are moved aside.
+
+Shown (`tests/swap-race-test.py`: eight caller loops through the real hand-over lines of the installed picker file, the
+engine's path the one string changed; 7 Dec 08:17Z to 08:28Z, evidence files `swap-race-test.out`,
+`swap-race-slow-hash.out`):
+
+| callers | off window | runs | result |
+|---|---|---|---|
+| ordinary | as built | 8 | 8 clean (566 to 809 picker calls a run) |
+| ordinary | removed | 12 | 0 hit the race: the picker's own window is a few milliseconds, so this did not show it |
+| their hash slowed by 0.4 s | removed | 6 | 6 ended with the tool reporting the problem; in 5 the new engine had been set aside |
+| their hash slowed by 0.4 s | as built | 8 | 8 clean: flag names the new engine, no tripped flag, no fallback log |
+
+`swap-equal-test.py` is 15 cases: the two added ones write a line into the fallback log the instant the flag
+disappears (the expected kind: the swap completes and the line is kept in its own file; a real fault: the tool stops
+with the flag off).
+
+## Comparisons against the installed engine (all ended 7 Dec 08:25:06Z; `differentials.summary`)
+
+| run | seed | scenarios | equal |
+|---|---|---|---|
+| settings file absent | 2026 | 300 | 300 (byte for byte, counts included) |
+| the live head setting (`mode on`, `asking 119`) on both sides | 2028 | 300 | 300 |
+| lean | 2027 | 300 | 300 (in 221 the reference pick line carried a real count, taken out of the comparison) |
+| lean with the live head setting on both sides | 2029 | 200 | 200 (143 likewise) |
+
+The 47 call forms through the installed hand-over lines with the new engine deciding: PASS (08:13:11Z). Not re-run: the
+differential's own 37-mutant check (hours; its two new options are off by default); the observer asked for it overnight,
+before the lean read is relied on for a day.
 
