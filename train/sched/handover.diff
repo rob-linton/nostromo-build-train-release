@@ -1,38 +1,20 @@
---- rr/slotpick.sh 4d9ed827ec3a	2026-12-06 16:18:05.124153112 +1100
-+++ slotpick.sh (with the hand-over lines)	2026-12-07 02:05:34.229563760 +1100
-@@ -20,6 +20,65 @@
- # `while read` loop over its command file must keep its remaining lines).
- set -uo pipefail
- exec </dev/null
-+# v3 hand-over (operator's order, 6 Dec 2026; ExampleOrg/build-train train/sched/README.md; lane 6 review H1, M1, M2, L1, L2, L5 applied).
-+# With NEITHER flag file beside this script, the three lines below do two file tests and nothing else.
-+# rr/SCHED-V3-ON (its first word = the sha256 of the installed engine, written by train/sched/install-engine.sh --switch-on):
-+# the decision engine ~/train-v3/sched/pick.py answers this call. The path is fixed and the engine's test switches are
-+# cleared from the environment (unless rr/SCHED-V3-TESTMODE exists, which only test fixtures create). It is RUN, not exec'd,
-+# under a hard timeout (300 s: this picker's own worst case is 2 hosts x 2 reads x 40 s + the 90 s lock wait = 250 s), and it
-+# writes nothing if this bash has gone by the time it has decided. Accepted answers: exit 0 with nothing or one of the slots
-+# this call offered; exit 3 with nothing or PAUSED; exit 4 with nothing, or HOLD / HOLD-FASTPOLL when the caller asked for
-+# them. ANYTHING else (a flag that does not name the installed engine; 111 = the engine's own fault, or a host over a
-+# revert-over bar, which the engine never acts on in this mode; 124/137 = timeout; a crash; an answer outside the contract):
-+# the flag is set aside in one rename (SCHED-V3-ON.tripped-<UTC>), one line goes to rr/sched-v3-fallback.log and one
-+# "# <epoch> SCHED-V3-TRIP" line to the ledger, and THIS call is answered by the bash below (which then applies its own
-+# revert rules as always).
-+# rr/SCHED-V3-SHADOW (and no SCHED-V3-ON): for 1 call in N (the file's first line, else 5; 0 = none) the engine is asked,
-+# AFTER this call is decided, recorded and its lock released, what it would have answered, on the host readings this call
-+# itself made (it makes no ssh of its own; decide only, background, 20 s limit); it appends one line to
-+# ~/train-v3/sched-shadow.jsonl and can change neither the output nor the exit code.
-+case "$0" in */*) _v3d=${0%/*};; *) _v3d=.;; esac; _v3sh=
+--- slotpick.sh.base-000000000000	2026-12-07 08:11:35.381984576 +1100
++++ slotpick.sh.install2-on-000000000000	2026-12-07 08:41:41.462269351 +1100
+@@ -38,7 +38,8 @@
+ # itself made (it makes no ssh of its own; decide only, background, 20 s limit); it appends one line to
+ # ~/train-v3/sched-shadow.jsonl and can change neither the output nor the exit code.
+ case "$0" in */*) _v3d=${0%/*};; *) _v3d=.;; esac; _v3sh=
+-if [ -e "$_v3d/SCHED-V3-ON" ]; then
 +if [ "${SLOTPICK_V3_LIST:-}" = 1 ]; then :   # the list-only run (below): no engine, no shadow
 +elif [ -e "$_v3d/SCHED-V3-ON" ]; then
-+  _v3e=/home/reviewer/train-v3/sched/pick.py; _v3t=300; _v3want=
-+  if [ -e "$_v3d/SCHED-V3-TESTMODE" ]; then _v3e=${SCHED_V3_ENGINE:-$_v3e}; _v3t=${SCHED_V3_TIMEOUT_S:-300}
-+  else unset SCHED_V3_TEST_NOW SCHED_V3_FAULT SCHED_V3_FAULT_AT SCHED_V3_FAULT_SLEEP SCHED_V3_DEADLINE_S SCHED_V3_DRY SCHED_V3_DECISION_LOG SCHED_V3_SHADOW_LOG; fi
-+  read -r _v3want _ < "$_v3d/SCHED-V3-ON" 2>/dev/null; _v3have=$(sha256sum "$_v3e" 2>/dev/null); _v3have=${_v3have%% *}; _v3ok=
-+  if [ ${#_v3have} = 64 ] && [ "${_v3want:-}" = "$_v3have" ]; then
-+    _v3a=$( { _v3w=$(SCHED_V3_HANDOVER=1 SCHED_V3_BASH_PID=$$ SCHED_V3_DIR="$_v3d" SCHED_V3_PPID=$PPID timeout -k 5 "$_v3t" python3 -I -S "$_v3e" "$@" 3>&1 1>&4 4>&-); printf '\n%s\n%s.' $? "${_v3w:0:200}"; } 4>&1 )
-+    _v3w=${_v3a##*$'\n'}; _v3w=${_v3w%.}; _v3a=${_v3a%$'\n'*}; _v3r=${_v3a##*$'\n'}; _v3a=${_v3a%$'\n'*}; _v3a=${_v3a%$'\n'}   # the engine's reason (its fd 3), exit code, stdout
-+    case "$_v3r:$_v3a" in 0:|3:|3:PAUSED|4:) _v3ok=1;; 4:HOLD) [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && _v3ok=1;;
-+      4:HOLD-FASTPOLL) [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && [ "${SLOTPICK_FASTPOLL_OK:-0}" = 1 ] && _v3ok=1;;
+   _v3e=/home/reviewer/train-v3/sched/pick.py; _v3t=300; _v3want=
+   if [ -e "$_v3d/SCHED-V3-TESTMODE" ]; then _v3e=${SCHED_V3_ENGINE:-$_v3e}; _v3t=${SCHED_V3_TIMEOUT_S:-300}
+   else unset SCHED_V3_TEST_NOW SCHED_V3_FAULT SCHED_V3_FAULT_AT SCHED_V3_FAULT_SLEEP SCHED_V3_DEADLINE_S SCHED_V3_DRY SCHED_V3_DECISION_LOG SCHED_V3_SHADOW_LOG; fi
+@@ -48,7 +49,16 @@
+     _v3w=${_v3a##*$'\n'}; _v3w=${_v3w%.}; _v3a=${_v3a%$'\n'*}; _v3r=${_v3a##*$'\n'}; _v3a=${_v3a%$'\n'*}; _v3a=${_v3a%$'\n'}   # the engine's reason (its fd 3), exit code, stdout
+     case "$_v3r:$_v3a" in 0:|3:|3:PAUSED|4:) _v3ok=1;; 4:HOLD) [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && _v3ok=1;;
+       4:HOLD-FASTPOLL) [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && [ "${SLOTPICK_FASTPOLL_OK:-0}" = 1 ] && _v3ok=1;;
+-      0:[a-z0-9]|0:[a-z0-9][a-z0-9]) case " $* " in *" $_v3a "*) _v3ok=1;; esac;; esac
 +      # a slot is accepted only when THIS picker could have given it to THIS call: it must be in the picker's own candidate
 +      # list for these arguments and this environment (the letters given or the default list; SLOTPICK_HEAVY with the
 +      # caller's SLOTPICK_HEAVY_SLOTS and SLOTPICK_HEAVY_OK; the avoid files; rr/SLOT-EXCLUSIVE), which the picker prints when
@@ -43,30 +25,22 @@
 +      # slot that IS in the list: about 1 time in 10 for an early slot, the observer's measurement, 7 Dec.)
 +      0:[a-z0-9]|0:[a-z0-9][a-z0-9]) _v3L=$(SLOTPICK_V3_LIST=1 bash "$0" "$@" 2>/dev/null </dev/null) || _v3L=
 +        case $'\n'"$_v3L"$'\n' in *$'\n'"$_v3a"$'\n'*) _v3ok=1;; esac;; esac
-+    [ -n "$_v3ok" ] && { [ -n "$_v3a" ] && printf '%s\n' "$_v3a"; exit "$_v3r"; }
-+    case "$_v3r" in 0|3|4) _v3w="its answer '${_v3a:0:40}' is not one this picker gives to this call";; esac
-+  else _v3r=112; _v3w="rr/SCHED-V3-ON names engine '${_v3want:0:12}' but the installed engine is '${_v3have:0:12}'"; fi
-+  _v3u=$(date -u +%Y%m%dT%H%M%SZ); _v3m="SCHED-V3-TRIP: the engine exited $_v3r (${_v3w:-no reason given}): rr/SCHED-V3-ON set aside; the bash picker answers this call and every later one"
-+  echo "$_v3u exit=$_v3r reason=${_v3w:-none given} hint=${SLOTPICK_TAGHINT:-}" >> "$_v3d/sched-v3-fallback.log" 2>/dev/null
-+  mv "$_v3d/SCHED-V3-ON" "$_v3d/SCHED-V3-ON.tripped-$_v3u" 2>/dev/null && { echo "slotpick: $_v3m" >&2; echo "# $(date +%s) $_v3m" >> "${SLOTPICK_LEDGER:-/var/tmp/example-lane/rr/slotpick-recent.txt}" 2>/dev/null; }
-+elif [ -e "$_v3d/SCHED-V3-SHADOW" ]; then
-+  _v3n=; read -r _v3n _ < "$_v3d/SCHED-V3-SHADOW" 2>/dev/null; [[ "${_v3n:-}" =~ ^[0-9]{1,5}$ ]] || _v3n=5; _v3n=$((10#$_v3n))   # 0 = no call is sampled
-+  _v3_shadow() { local r=$? o= l= e=/home/reviewer/train-v3/sched/pick.py; [ "$BASHPID" = "$$" ] || return 0; case $r in 0|3|4) ;; *) return 0;; esac
-+    [ -e "$_v3d/SCHED-V3-TESTMODE" ] && e=${SCHED_V3_ENGINE:-$e}
-+    l=$(tail -n 1 "${LED:-/dev/null}" 2>/dev/null); exec 9>&-   # this call's last ledger line, read under the lock; then the lock is released
-+    case $r in 0) o=${best:-};; 3) [ -e "$_v3d/SLOTPICK-PAUSE" ] && o=PAUSED;; 4) [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && { o=HOLD; [ -n "${ORD:-}" ] && [ "${SLOTPICK_FASTPOLL_OK:-0}" = 1 ] && [[ "$l" == *"; HEAD-FASTPOLL: "* ]] && o=HOLD-FASTPOLL; };; esac
-+    ( export SCHED_V3_DRY=1 SCHED_V3_HOSTREADS=1 SCHED_V3_HOSTREAD_worker_a="${_v3o_worker_a:-}" SCHED_V3_HOSTREAD_worker_b="${_v3o_worker_b:-}" SCHED_V3_DIR="$_v3d" SCHED_V3_PPID="$PPID" SCHED_V3_BASH_OUT="$o" SCHED_V3_BASH_RC="$r" SCHED_V3_BASH_NOW="${now:-}" SCHED_V3_BASH_LAST="$l" SCHED_V3_BASH_LOADS="${LOADS:-}" SCHED_V3_BASH_HEADW="${OHEADW:-}"
-+      [ -n "${ORD:-}" ] && [ -n "${OID:-}" ] && export SLOTPICK_WAITER_ID="$OID" SLOTPICK_WAITER_PID="${OPID:-}"
-+      exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&-; exec timeout -k 2 20 python3 -I -S "$e" "$@" ) </dev/null >/dev/null 2>&1 &
-+    return 0; }
-+  # This is the picker's ONLY EXIT trap, and it is set only on a sampled call. A later change that adds another EXIT trap to
-+  # this script must chain to _v3_shadow (or the two will replace each other): lane 6 review, 6 Dec.
-+  [ "$_v3n" -gt 0 ] && [ $(( RANDOM % _v3n )) = 0 ] && { _v3sh=1; trap '_v3_shadow "$@"' EXIT; }
-+fi
- host_of() { case $1 in h|i|j|k|p|q|r|s|x|y|z|a|b|c|d|e|f|g|1b|1c|1d|1e) echo worker_a;; l|m|n|o|t|u|v|w|2|3|4|5|6|7|8|9|0|1|2b|2c|2d|2e|2f|2g) echo worker_b;; 3[a-x]) echo "REFUSE worker_c (i-00000000000000000) is TERMINATED by Captain order 2 Dec 21:36 AEDT: no row is queued, moved, started or read there; no third build machine unless the Captain directs it" >&2; exit 3;; *) echo "";; esac; }
- L=(); for a in "$@"; do for x in $a; do
-   if [ -n "$(host_of "$x")" ]; then L+=("$x"); else echo "slotpick: ignoring unknown slot letter '$x'" >&2; fi; done; done
-@@ -56,6 +115,7 @@
+     [ -n "$_v3ok" ] && { [ -n "$_v3a" ] && printf '%s\n' "$_v3a"; exit "$_v3r"; }
+     case "$_v3r" in 0|3|4) _v3w="its answer '${_v3a:0:40}' is not one this picker gives to this call";; esac
+   else _v3r=112; _v3w="rr/SCHED-V3-ON names engine '${_v3want:0:12}' but the installed engine is '${_v3have:0:12}'"; fi
+@@ -60,8 +70,10 @@
+   _v3_shadow() { local r=$? o= l= e=/home/reviewer/train-v3/sched/pick.py; [ "$BASHPID" = "$$" ] || return 0; case $r in 0|3|4) ;; *) return 0;; esac
+     [ -e "$_v3d/SCHED-V3-TESTMODE" ] && e=${SCHED_V3_ENGINE:-$e}
+     l=$(tail -n 1 "${LED:-/dev/null}" 2>/dev/null); exec 9>&-   # this call's last ledger line, read under the lock; then the lock is released
++    # the two waiter lists this call saw are written for the engine only now, after the lock is released; the engine removes them
++    [ -n "${_v3ut:-}" ] && { { [ -n "${_v3wr:-}" ] && printf %s "${_v3wa[@]}" > "$OWF.v3pre.$$"; printf '%s\n' "${_v3wb[@]}" > "$OWF.v3post.$$"; } 2>/dev/null; }
+     case $r in 0) o=${best:-};; 3) [ -e "$_v3d/SLOTPICK-PAUSE" ] && o=PAUSED;; 4) [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && { o=HOLD; [ -n "${ORD:-}" ] && [ "${SLOTPICK_FASTPOLL_OK:-0}" = 1 ] && [[ "$l" == *"; HEAD-FASTPOLL: "* ]] && o=HOLD-FASTPOLL; };; esac
+-    ( export SCHED_V3_DRY=1 SCHED_V3_HOSTREADS=1 SCHED_V3_HOSTREAD_worker_a="${_v3o_worker_a:-}" SCHED_V3_HOSTREAD_worker_b="${_v3o_worker_b:-}" SCHED_V3_DIR="$_v3d" SCHED_V3_PPID="$PPID" SCHED_V3_BASH_OUT="$o" SCHED_V3_BASH_RC="$r" SCHED_V3_BASH_NOW="${now:-}" SCHED_V3_BASH_LAST="$l" SCHED_V3_BASH_LOADS="${LOADS:-}" SCHED_V3_BASH_HEADW="${OHEADW:-}"
++    ( export SCHED_V3_DRY=1 SCHED_V3_HOSTREADS=1 SCHED_V3_HOSTREAD_worker_a="${_v3o_worker_a:-}" SCHED_V3_HOSTREAD_worker_b="${_v3o_worker_b:-}" SCHED_V3_DIR="$_v3d" SCHED_V3_PPID="$PPID" SCHED_V3_BASH_OUT="$o" SCHED_V3_BASH_RC="$r" SCHED_V3_BASH_NOW="${now:-}" SCHED_V3_BASH_LAST="$l" SCHED_V3_BASH_LOADS="${LOADS:-}" SCHED_V3_BASH_HEADW="${OHEADW:-}" SCHED_V3_BASH_UPSERT_T="${_v3ut:-}" SCHED_V3_BASH_WPRE="$([ -n "${_v3ut:-}" ] && echo "$OWF.v3pre.$$")" SCHED_V3_BASH_WPOST="$([ -n "${_v3ut:-}" ] && echo "$OWF.v3post.$$")"
+       [ -n "${ORD:-}" ] && [ -n "${OID:-}" ] && export SLOTPICK_WAITER_ID="$OID" SLOTPICK_WAITER_PID="${OPID:-}"
+       exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&-; exec timeout -k 2 20 python3 -I -S "$e" "$@" ) </dev/null >/dev/null 2>&1 &
+     return 0; }
+@@ -105,6 +117,7 @@
  EXL=$(awk 'NF && $1 !~ /^#/ {print $1}' "$(dirname "$0")/SLOT-EXCLUSIVE" 2>/dev/null)
  if [ -n "$EXL" ]; then K=(); for x in "${L[@]}"; do grep -qx "$x" <<< "$EXL" || K+=("$x"); done; L=("${K[@]}"); fi
  [ ${#L[@]} -gt 0 ] || { echo "slotpick: no known slot letter in: $*; printing nothing (queue-X default applies)" >&2; exit 0; }
@@ -74,11 +48,18 @@
  BH=${SLOTPICK_BH:-/var/tmp/lane-fleet/bh.sh}; LED=${SLOTPICK_LEDGER:-/var/tmp/example-lane/rr/slotpick-recent.txt}; now=$(date +%s)
  # L9 2 Dec (XO): every stderr line also goes to the ledger as a '# <epoch>' line (callers often send stderr to /dev/null),
  # and the scoring + ledger write is serialised on the ledger lock, so two launches seconds apart no longer take the same free slot.
-@@ -135,6 +195,7 @@
-   out=$(timeout 40 bash "$BH" "$host" run "$rcmd" 2>/dev/null) || true
-   grep -qx SLOTPICK-READ-OK <<< "$out" || { out=$(timeout 40 bash "$BH" "$host" run "$rcmd" 2>/dev/null) || true; }
-   grep -qx SLOTPICK-READ-OK <<< "$out" || { say "WARN: could not read $host's slot queues (2 tries); its slots ${mine[*]} are NOT scored this pick"; out=; }
-+  [ -n "$_v3sh" ] && printf -v "_v3o_$host" %s "$out"   # v3 shadow: this call's own reading of the host, handed to the engine (no second ssh)
-   while read -r x c w a; do [[ "$x" =~ ^[a-z0-9]{1,2}$ && "$c" =~ ^[0-9]+$ ]] && { N[$x]=$c; W[$x]=${w:-0}; A[$x]=${a:--1}; }; done <<< "$out"
-   # L9 2 Dec 00:4xZ (XO MAJOR, worker_b jam: load 247 on 96 cores, iowait 63%): a host over SLOTPICK_HOT_LOAD_X10/10 (1.3) x its
-   # cores, or at SLOTPICK_HOT_IOWAIT (20)% iowait or more, is HOT; a DB row's score there gets +SLOTPICK_HOT_MIN (600) min.
+@@ -156,12 +169,14 @@
+   OHEAD=; OHEADC=; OHEADW=; OMEC=$OCLS; ORANK=0; OLW=0
+   # prune (seen older than OSTALE s, or a pid that is gone), upsert this caller (enq kept, seen and pid refreshed), rank
+   ord_upsert() { local t id c e sn pd lw h out=() me=; t=$(date +%s)
++    [ -n "${_v3sh:-}" ] && { _v3ut=$t; _v3wr=; _v3wa=(); [ -r "$OWF" ] && { _v3wr=1; mapfile _v3wa < "$OWF"; }; }   # v3 shadow, sampled calls only: the list before this update, kept in memory (a builtin: no process is started under the lock)
+     if [ -r "$OWF" ]; then while IFS=$'\t' read -r id c e sn pd lw h; do [ -n "$id" ] || continue
+         [[ "$c$e$sn$pd" =~ ^[0-9]+$ ]] || continue; [ "$sn" -ge $(( t - OSTALE )) ] || continue; [ -d "/proc/$pd" ] || continue
+         if [ "$id" = "$OID" ]; then me="$id"$'\t'"$OCLS"$'\t'"$e"$'\t'"$t"$'\t'"$OPID"$'\t'"${lw:-0}"$'\t'"$OHINT"; OLW=${lw:-0}; else out+=("$id"$'\t'"$c"$'\t'"$e"$'\t'"$sn"$'\t'"$pd"$'\t'"${lw:-0}"$'\t'"$h"); fi
+       done < "$OWF"; fi
+     [ -n "$me" ] || me="$OID"$'\t'"$OCLS"$'\t'"$t"$'\t'"$t"$'\t'"$OPID"$'\t'0$'\t'"$OHINT"
+     out+=("$me"); printf '%s\n' "${out[@]}" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"
++    [ -n "${_v3sh:-}" ] && _v3wb=("${out[@]}")   # v3 shadow: the list after this update, as just written (who survived the prune)
+     local r; r=$(awk -F'\t' -v t="$t" -v ag="$OAGE" -v me="$OID" '{c = $2; if (c > 3 && t - $3 >= ag) c = c - 1; print c "\t" $3 "\t" $1}' "$OWF" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 \
+       | awk -F'\t' -v me="$OID" -v t="$t" 'NR == 1 {hd = $3; hc = $1; hw = t - $2} $3 == me {rk = NR; mc = $1} END {print hc "\t" hw "\t" rk "\t" mc "\t" hd}')
+     IFS=$'\t' read -r OHEADC OHEADW ORANK OMEC OHEAD <<< "$r"; }

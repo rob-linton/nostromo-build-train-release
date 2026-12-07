@@ -288,6 +288,7 @@ class Locked(object):
         self.i3cap = None                # text of rr/SLOTPICK-I3-DBCAP
         self.place = None                # text of rr/SCHED-V3-PLACE when readable (v3 only: the load-aware host choice)
         self.head = None                 # text of rr/SCHED-V3-HEAD when readable (v3 only: the asking head)
+        self.upsert_now = None           # shadow only: the clock value of the bash picker's own list update (handed over)
         self.__dict__.update(kw)
 
 
@@ -298,7 +299,8 @@ class Decision(object):
        ('ledger', line)              one raw ledger line
        ('revert', name, text, epoch) set the control file rr/<name> aside; on success say text
        ('waiters', [lines])          the waiter file's new content
-       ('trim',)                     the ledger is cut to its last 600 lines here
+       ('trim', cutoff)              the ledger is cut here: lines whose second field is an epoch <= cutoff are dropped,
+                                     then at most the last 20000 lines are kept (lane 6's age rule, 7 Dec)
     """
 
     def __init__(self):
@@ -483,7 +485,7 @@ def decide_steps(inp):
         me_awk = awk_v(OID)
 
         def ord_upsert(lk):                                                               # bash:109-118
-            t = lk.now
+            t = lk.now if lk.upsert_now is None else lk.upsert_now
             out, me = [], None
             if lk.waiters is not None:
                 for line in terminated_lines(lk.waiters):
@@ -706,8 +708,25 @@ def decide_steps(inp):
     if ORD:
         ord_upsert(lk)
     now = lk.now                                                                          # bash:196
-    ledger = awk_records(lk.ledger or '')
-    led_fields = [awk_fields(r) for r in ledger]
+
+    def led_view():
+        """The ledger's records as the bash picker sees them at this point of the call. bash appends every `say` line to
+        the ledger as it goes, so each later read of the file includes this call's own lines; the engine writes its lines
+        at the end. The two differ only for a ledger whose last line has no newline: the first line said lands on the END
+        of that line (a start "1d <epoch>" becomes "1d <epoch># <epoch> LOAD-HOLD ..." and is no longer a start: its
+        second field is not a number). Found by the differential on 7 Dec (seed 91, scenario 278): a start 29 s old was
+        not counted by bash and was counted here. A live ledger always ends in a newline; a torn write is the exception."""
+        text = lk.ledger or ''
+        if not text or text.endswith('\n'):
+            if _lv[0] is None:                    # the usual case: parsed once for the whole call
+                _lv[0] = [awk_fields(r) for r in awk_records(text)]
+            return _lv[0]
+        # the lines said so far, in order: a `say`, and the line a revert says when it sets its file aside (GAP-REVERT,
+        # CHARGE-REVERT: said between the lock and the pacing read; found by the led-open scenarios, seed 5 nos 28 and 175)
+        text += ''.join('# %d %s\n' % ((e[2], e[1]) if e[0] == 'say' else (e[3], e[2])) for e in d.effects if e[0] in ('say', 'revert'))
+        return [awk_fields(r) for r in awk_records(text)]
+
+    _lv = [None]
     PGAP = E('SLOTPICK_HOST_GAP_S', '120')
     PCHS = E('SLOTPICK_CHARGE_S', '300')
     PCHG = E('SLOTPICK_PICK_CHARGE', '10')
@@ -820,7 +839,7 @@ def decide_steps(inp):
     pace_rows = []                                                                        # bash:266
     ch = {}
     tcut = float(now - PWIN)
-    for f in led_fields:
+    for f in led_view():
         f1 = f[0] if f else ''
         f2 = f[1] if len(f) > 1 else ''
         if f1 == '#' and len(f) > 2 and f[2] == 'CHARGE':
@@ -1029,7 +1048,7 @@ def decide_steps(inp):
 
     def score(x):                                                                         # bash:294-299
         r = 0
-        for f in led_fields:
+        for f in led_view():
             if f and awk_cmp(f[0], x) == 0 and awk_cmp(f[1] if len(f) > 1 else '', t90) > 0:
                 r += 1
         cm = CM
@@ -1113,7 +1132,21 @@ def decide_steps(inp):
     d.effects.append(('ledger', '%s %d' % (best, now)))                                   # bash:328
     if ORD:
         ord_drop()
-    d.effects.append(('trim',))                                                           # bash:330
+    # bash:380-385 (lane 6, 7 Dec): the ledger is cut by AGE, not by line count: every line whose second field is an epoch
+    # newer than now - SLOTPICK_LEDGER_KEEP_S (1800; a value that is not digits or is under the pacing window keeps 1800)
+    # stays, a line with no epoch stays, and a 20000-line backstop bounds the file.
+    LKEEP = E('SLOTPICK_LEDGER_KEEP_S', '1800')
+    lk_ok = is_digits(LKEEP)
+    if lk_ok:
+        li = test_int(LKEEP)
+        lk_ok = li is not None and li >= PWIN
+    if not lk_ok:
+        LKEEP = '1800'
+    # A keep written with a leading zero and an 8 or 9 in it (0900) passes the picker's test above and then stops its
+    # arithmetic ("value too great for base"): the awk is not run, an empty ledger.tmp is left and the ledger is NOT cut.
+    # Mirrored as it is (cutoff None), and reported to lane 6; nobody sets this variable today.
+    lbad = len(LKEEP) > 1 and LKEEP[0] == '0' and not re.match(r'[0-7]+\Z', LKEEP)
+    d.effects.append(('trim', None if lbad else now - arith(LKEEP)))
     summary = ' '.join('%s=%s/%s' % (x, N.get(x, '?'), W.get(x, '?')) for x in L)
     for h in HOSTS:                                                                       # bash:332
         if h in HOT and DB:
@@ -1495,11 +1528,32 @@ def take_lock(led, wait):
 # ---------------------------------------------------------------------------------------------------------------
 # effects: every write of the call happens here, after the decision is complete
 # ---------------------------------------------------------------------------------------------------------------
+_EPOCH2 = re.compile(rb'[0-9]+\Z')
+
+
+def ledger_keep(data, cutoff):
+    """bash:385 `awk -v t=<cutoff> '$2 !~ /^[0-9]+$/ || $2 > t' ledger | tail -n 20000` -> the lines kept, each ending in a
+    newline (awk prints every record with one, so a last line that had none gains it). Records are split on newlines, fields
+    on runs of blanks, as awk does; a line with fewer than two fields has no epoch and is kept."""
+    if not data:
+        return []
+    recs = data.split(b'\n')
+    if recs and recs[-1] == b'':
+        recs.pop()
+    out = []
+    for rec in recs:
+        f = [x for x in re.split(rb'[ \t]+', rec) if x]      # awk's default field split: runs of spaces and tabs
+        f2 = f[1] if len(f) > 1 else b''
+        if not _EPOCH2.match(f2) or int(f2) > cutoff:
+            out.append(rec + b'\n')
+    return out[-20000:]
+
+
 def apply_effects(d, base, env, led):
     """Returns the stderr lines. Order: control-file reverts, the ledger (ONE append, or ONE replace when the pick
     trims it), then the waiter file (ONE replace). A failed write is reported on stderr and the pick still answers,
     as in the bash picker."""
-    err, batch, after_trim, trim, waiters = [], [], [], False, None
+    err, batch, after_trim, trim, waiters, cutoff = [], [], [], False, None, 0
     for e in d.effects:
         k = e[0]
         if k == 'err':
@@ -1521,6 +1575,7 @@ def apply_effects(d, base, env, led):
             waiters = e[1]
         elif k == 'trim':
             trim = True
+            cutoff = e[1]
 
     def enc(lines):
         return ''.join(ln + '\n' for ln in lines).encode('utf-8', 'surrogateescape')
@@ -1532,10 +1587,15 @@ def apply_effects(d, base, env, led):
                     cur = f.read()
             except OSError:
                 cur = b''
-            kept = (cur + enc(batch)).splitlines(True)[-600:]
-            with open(led + '.tmp', 'wb') as f:
-                f.write(b''.join(kept) + enc(after_trim))
-            os.replace(led + '.tmp', led)
+            if cutoff is None:                    # the picker's cut did not run (see the 'trim' effect): nothing is dropped
+                open(led + '.tmp', 'wb').close()
+                with open(led, 'ab') as f:
+                    f.write(enc(batch) + enc(after_trim))
+            else:
+                kept = ledger_keep(cur + enc(batch), cutoff)
+                with open(led + '.tmp', 'wb') as f:
+                    f.write(b''.join(kept) + enc(after_trim))
+                os.replace(led + '.tmp', led)
         elif batch:
             fd = os.open(led, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o666)
             try:
@@ -1676,6 +1736,24 @@ def run(argv, env):
     return d, err
 
 
+def _sweep_snapshots(owf):
+    """remove waiter-list copies (<waiter file>.v3pre.<pid>, .v3post.<pid>) left by a shadowed call whose engine never read
+    them (the picker was killed, or the shadow was): anything older than 10 minutes. Bounded: a handful of small files."""
+    try:
+        d, b = os.path.dirname(owf) or '.', os.path.basename(owf)
+        cut = time.time() - 600
+        for n in os.listdir(d):
+            if n.startswith(b + '.v3pre.') or n.startswith(b + '.v3post.'):
+                p = os.path.join(d, n)
+                try:
+                    if os.stat(p).st_mtime < cut:
+                        os.unlink(p)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
 def run_shadow(argv, env):
     """SCHED_V3_DRY=1: what would the engine have answered to the call the bash picker has just answered? Reads
     only; the one write is the line in the shadow log. The state is put back to what the bash picker decided on:
@@ -1695,8 +1773,13 @@ def run_shadow(argv, env):
     b_last, b_headw = env.get('SCHED_V3_BASH_LAST', ''), env.get('SCHED_V3_BASH_HEADW', '')
     picked = b_rc == '0' and b_out != ''
     inp = gather(base, env, argv)
-    if picked and is_digits(b_now) and is_digits(b_headw):
-        inp.shadow_enq = int(b_now) - int(b_headw)
+    owf = env.get('SLOTPICK_WAITERS') or os.path.join(base, 'slotpick-waiters.tsv')
+    handed = (is_digits(env.get('SCHED_V3_BASH_UPSERT_T', '')) and env.get('SCHED_V3_BASH_WPRE', '').startswith(owf + '.v3pre.')
+              and env.get('SCHED_V3_BASH_WPOST', '').startswith(owf + '.v3post.'))
+    post_text = [None]
+    if not handed and picked and is_digits(b_now) and is_digits(b_headw):
+        inp.shadow_enq = int(b_now) - int(b_headw)      # an older picker: the dropped head's enqueue time has to be rebuilt
+    _sweep_snapshots(owf)
     gen = decide_steps(inp)
     d = None
     try:
@@ -1709,21 +1792,6 @@ def run_shadow(argv, env):
                 if is_digits(b_now):
                     reply.now = int(b_now)
                 lines = awk_records(reply.ledger or '')
-                cut_n = None
-                cutf = env.get('SCHED_V3_BASH_CUT', '')
-                if cutf and os.path.basename(cutf).startswith(os.path.basename(led) + '.v3cut.') and os.path.dirname(cutf) == os.path.dirname(led):
-                    # the bash picker cuts its ledger to 600 lines after a pick (bash:380), before this runs: the lines it
-                    # cut are what its decision counted and this read would miss (6 Dec: four picks differed for that
-                    # alone). The picker hands them over in a file of its own beside the ledger; read once, then removed.
-                    cut = _text(cutf)
-                    if cut is not None:
-                        head_lines = awk_records(cut)
-                        cut_n = len(head_lines)
-                        lines = head_lines + lines
-                    try:
-                        os.unlink(cutf)
-                    except OSError:
-                        pass
                 led_n = len(lines)
                 led_first = next((int(m.group(1)) for m in (re.search(r'(?:^| )(1[0-9]{9})(?: |$)', ln) for ln in lines[:40]) if m), None)
                 if b_last and b_last in lines:
@@ -1736,7 +1804,24 @@ def run_shadow(argv, env):
                         if i > 0 and lines[i - 1].startswith('# %s CHARGE %s ' % (b_now, b_out)):
                             del lines[i - 1]
                 reply.ledger = ''.join(ln + '\n' for ln in lines)
-                if reply.waiters is not None and is_digits(b_now):      # waiters that arrived after the bash decision
+                wpre, wpost = env.get('SCHED_V3_BASH_WPRE', ''), env.get('SCHED_V3_BASH_WPOST', '')
+                if handed:
+                    # The picker handed over the waiter list AS IT SAW IT: the file before its own list update, the file
+                    # after it (who survived its prune), and that update's clock value. The engine's update then runs on
+                    # the picker's exact input with the picker's own view of which waiting processes were alive, and no
+                    # enqueue time is rebuilt (the cause of the same-second differences of 6 to 7 Dec).
+                    reply.waiters = _readable_text(wpre)
+                    post = _text(wpost) or ''
+                    alive = {ln.split('\t')[4] for ln in terminated_lines(post) if len(ln.split('\t')) > 4}
+                    reply.alive = lambda pd, _a=alive: pd in _a
+                    reply.upsert_now = int(env['SCHED_V3_BASH_UPSERT_T'])
+                    post_text[0] = post
+                    for fn in (wpre, wpost):
+                        try:
+                            os.unlink(fn)
+                        except OSError:
+                            pass
+                elif reply.waiters is not None and is_digits(b_now):      # waiters that arrived after the bash decision
                     keep = []
                     for ln in terminated_lines(reply.waiters):
                         f = ln.split('\t')
@@ -1747,6 +1832,7 @@ def run_shadow(argv, env):
             req = gen.send(reply)
     except StopIteration as stop:
         d = stop.value
+    first_waiters = [next((e[1] for e in d.effects if e[0] == 'waiters'), None)]      # the engine's own list update
     v_out, v_rc = d.out or '', d.rc
     if d.fault:
         v_out, v_rc = '', EXIT_FAULT
@@ -1754,7 +1840,7 @@ def run_shadow(argv, env):
     led_info = None
     try:                                     # how far back the ledger this decision read reaches (logged only)
         led_info = {'lines': led_n, 'reach_s': (int(b_now) - led_first) if (led_first and is_digits(b_now)) else None,
-                    'cut_handed': cut_n, 'bash_picked': picked}
+'bash_picked': picked}
     except NameError:                        # the decision ended before the ledger was read
         pass
     if b_rc == '4':        # the bash picker's own HOLD or WAIT line: the newest in the ledger's tail that can be this call's
@@ -1783,6 +1869,9 @@ def run_shadow(argv, env):
                         'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head'),
                         'waiters_ahead': d.info.get('waiters_ahead'), 'waiters_behind': d.info.get('waiters_behind'),
                         'args': list(argv)[:60], 'pace': d.info.get('pace'), 'ledger': led_info,
+                        'enq_handed': bool(handed),
+                        'upsert_same': (None if not handed or post_text[0] is None or first_waiters[0] is None
+                                        else ''.join(x + '\n' for x in first_waiters[0]) == post_text[0]),
                         'env': {k: env[k][:80] for k in sorted(env) if k.startswith('SLOTPICK_') and k not in ('SLOTPICK_TAGHINT', 'SLOTPICK_KIND')}})
 
 

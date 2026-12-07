@@ -267,3 +267,121 @@ One line of `rr/slotpick.sh` (380): keep every ledger line whose epoch is newer 
   the no-epoch line kept, the backstop), with scenarios for ledgers older than the keep and over 20,000 lines. A new
   engine file, with the whole evidence, on the picker file as installed.
 - Alone first or folded into the one install: the XO's call (asked by lane 6 and by this session).
+
+### The ledger fix installed and measured (21:39:26Z on 6 Dec UTC, 08:39 AEDT 7 Dec)
+
+`rr/slotpick.sh` revision-171324feb to 000000000000 by lane 6 at the XO's minute, alone. The half-hour either side
+(`train/bin/measure/pace_reasons.py` over the 20-second ledger copies; lane 6's tests-lane placer started at 22:10:02Z,
+outside both windows):
+
+| | before, 21:09 to 21:39Z | after, 21:40 to 22:10Z |
+|---|---|---|
+| starts | 51 | 43 |
+| HOLD: PACE, start gap only | 583 | 678 |
+| HOLD: PACE with a charge clause | 100 | 192 |
+| host refused for charges over the hold | 117 | 191 |
+| TL-CAP refusals, load-hold lines | 0 | 0 |
+| host 5-minute load, mean / max | 38.3 / 53.2 | 45.0 / 62.8 |
+| shadow: calls compared / picks / different | 1,455 / 32 / 0 | 1,618 / 21 / 0 |
+
+Lane 6's own count on the exact seconds agrees in direction (starts 53 then 42; gap holds 252 then 307; charge holds 65
+then 94). Shown: a start is now charged for its whole 300 seconds, so charge refusals rose by about two thirds. Inferred,
+not shown: that this is why starts were lower (one half-hour each side, load higher after, and the ten-minute counts
+overlap: 14, 22, 17 before; 16, 11, 15 after). The ledger-cut difference in the shadow cannot occur on this picker.
+
+## The one install (built 7 Dec on lane 6's 000000000000; NOT installed)
+
+Lane 6's ledger fix went live alone at 21:39:26Z on 6 Dec UTC (08:39 AEDT 7 Dec): `rr/slotpick.sh` revision-171324feb to
+133563228112. The one install is built on that file, on branch `one-install`:
+
+| Piece | File | Who installs |
+|---|---|---|
+| picker lines | `train/sched/slotpick.sh.install2-on-000000000000` (revision-770b23885; 21 lines differ from lane 6's file; the diff is `train/sched/handover.diff`) | lane 6, at the XO's minute |
+| engine | `train/sched/pick.py` (revision-40bc164bf) | this session, `install-engine.sh --install`, the same minute |
+
+**What the picker lines change (three things, nothing else):**
+1. *Acceptance of the engine's answer* (only when `rr/SCHED-V3-ON` exists; it does not): the picker asks itself for
+   this call's candidate list (`SLOTPICK_V3_LIST=1`, printed after the SLOT-EXCLUSIVE filter, before any host read) and
+   accepts the engine's slot only if it is on that list. No pipe. This replaces the argument-only rule that is live
+   and inert today.
+2. *The waiter list as the picker saw it, for the shadow* (only on a sampled call, only with `rr/SCHED-V3-SHADOW`):
+   inside the picker's own list update, the list before the update and the list as written are kept in memory with
+   shell built-ins (`mapfile`, an array copy: no process is started under the lock), with the update's clock value.
+   After the lock is released, the shadow trap writes them to `<waiter file>.v3pre.<pid>` and `.v3post.<pid>` and
+   names them to the engine.
+3. *Nothing on the path with no flag file:* a call that is not sampled runs none of these lines (shown by lane 6's
+   four suites on the new file with no flag, and by handover-test P2 and P3).
+
+**What the engine changes:** the age-based ledger cut (same validation of `SLOTPICK_LEDGER_KEEP_S`, the no-epoch line
+kept, the 20,000-line backstop; a keep with a leading zero is read as the shell reads it); in shadow it runs its list
+update on the handed list with the picker's own view of which waiters were alive and the picker's clock, so no enqueue
+time is rebuilt (the cause of the same-second differences); the shadow line gains `enq_handed` and `upsert_same`; the
+asking-head rule and the placement rule are in the file and off without their flag files.
+
+**Where the copies go and how they are bounded.** Two files per sampled call in the picker's folder beside the waiter
+list, each the size of the list (16 KB at 89 waiters on 7 Dec). The engine reads and removes both as its first act on
+them; a shadow engine that never ran (killed by its 20 s timeout before that point, or a missing interpreter) leaves
+its pair, and every later shadow run removes any pair older than 10 minutes. At one sampled call in two (about 50 a
+minute) the folder holds a handful at a time. The engine accepts only paths of exactly that form beside the waiter
+file; any other path in those variables is ignored (shadow-handed.py).
+
+**Lock-hold time on a sampled call** (`tests/lockhold.sh`: both pickers given the same two clock probes, 100 calls a
+side, alternating, an 89-line 16 KB waiter list, stub hosts): HOLD answers 19.3 ms before and 20.4 ms after; picks
+72.1 ms before and 73.3 ms after. About 1 ms, inside the run-to-run spread (the 90th percentile of the HOLD answers
+was lower after: 27.0 against 32.0). A first draft copied the two files with `cp` under the lock; that cost 3 to 8 ms
+a pair on the loaded box and was replaced before any evidence run. For scale, lane 6 measured the live lock-hold at
+135 ms (a hold) to 590 ms (a pick) with real host reads.
+
+**Callers re-checked on the day** (`train/bin/callers.py`, 21:51Z): 28 call signatures against 26 on 6 Dec, no new
+setting. The two new ones are lane 6's tests-lane placer (`/tmp/lane_six/tlplace/tlplace.sh:22`: outside the ordered list,
+`SLOTPICK_KIND=tests-lane`) and a placer with a letter list (`/tmp/lane_six/placer-r37-crall.sh:38`); both are now rows of
+`tests/callers-test.sh`.
+
+**After it is in:** two shadow hours with 0 differences of any class on this pair; the parity summary and both caller
+tables to the observer; the XO's minute for `install-engine.sh --switch-on`.
+
+### For the next picker change (after tonight's switch-on; none of it built)
+
+1. **The picker hands the class it computed to the shadow** (as the one install hands the waiter list): on 7 Dec
+   01:30Z an edit of `class-members.txt` gave three differing holds, because the picker reads the class at the start of
+   a call and the shadow at its end. Until then the rule is procedural (no control-file edit in a shadow window).
+2. **`say` starts on a fresh line when the ledger does not end in a newline** (lane 6's line 111; the engine follows).
+   Today a first line said onto an unterminated last line destroys the start that line carried, on the picker and
+   (mirrored) on the engine. Measured 7 Dec: 0 unterminated copies and 0 merged lines in 2,323 twenty-second copies
+   over 12.8 hours; every writer of the ledger ends its line. Observer: on lane 6's list for after switch-on.
+3. **Rows run a pinned copy of `scripts/build_train.py`**, not a lane's working tree (`train/patches/kept-wt/README.md`).
+4. **The host read lists every slot's build folder, sorted, on every call** (82,000 to 105,000 entries, 140 to 194 ms
+   each on worker_a, about 3 to 6 cores a host): a cached or unsorted count; measured proposal to the observer first.
+5. **`10#$LKEEP`** in the age cut's arithmetic (a keep such as 0900 stops it today; nobody sets the variable).
+
+### Run sheet for the install and the switch-on (kept here so nothing is carried in memory)
+
+1. Evidence run green on the pair to be installed (picker `slotpick.sh.install2-on-000000000000`, engine `pick.py`);
+   its output, the 21-line picker difference, the engine summary, the difference in `install-engine.sh` (the PICK-GAP
+   refusal) with its test case, and both caller tables (regenerated the same day) to the observer and lane 6 to read.
+2. The XO's minute for the install, **in this order**:
+   a. this session restarts its unit `train-sched-guard` (build-train main revision-225de623c: the guard sweeps waiter-list
+      copies older than 10 minutes every round), with a CHANGES line; read back active;
+   b. this session runs `install-engine.sh --install '<who, when>'` (the new engine; the old one kept as
+      `pick.py.prev`); read back the pinned hash. The new engine with the OLD picker is the shadow of today, unchanged
+      in what it compares (no copies are handed, so it takes the old path);
+   c. only then lane 6 installs the picker file; read back its hash.
+   The ENGINE GOES FIRST because the engine pinned today (revision-df0b4f376) does not know the waiter-list copies: the new
+   picker with the old engine would write two files per sampled call that nothing reads or removes. Going back is the
+   reverse order: the picker first, then `install-engine.sh --rollback`. The shadow flag stays as it is throughout.
+   Read-backs (observer, 7 Dec): after (a) the guard's log shows a clean round or the new "swept" line; after (b) and
+   (c) both hashes; and **ten minutes after the picker is installed, count the waiter-list copies in rr/**
+   (`ls rr/slotpick-waiters.tsv.v3p* | wc -l`) and say the number: a handful, none older than 10 minutes, is right;
+   hundreds means the shadow engine is not consuming them, and that is said BEFORE the two shadow hours are counted.
+3. **Two shadow hours with no difference of any class on the new pair.** This session names the window to the XO the
+   moment the install is in. **During the window no picker control file is edited** (`class-*.txt`, `PRIO-PRS.txt`,
+   `PICK-*`, `LOAD-HOLD`, `TL-CAP`, `SLOTPICK-*`, `SLOT-EXCLUSIVE`): on 7 Dec 01:30Z an edit of `class-members.txt`
+   produced three differing holds in the shadow, because the picker reads the class file at the start of a call and the
+   shadow at its end. The XO holds lane 6 and itself to it (lane 6's re-placing of given-up rows writes
+   `class-onething.txt`: finished before the window or paused during it). An edit inside the window restarts the two
+   hours from that second.
+4. The parity summary (`parity-summary.sh`) and both caller tables to the observer.
+5. The XO's minute for `install-engine.sh --switch-on '<who, when>'`. It refuses while `rr/PICK-GAP` exists (the interim
+   pacing file must be gone: under the engine its revert bar sets the engine aside), while the guard is not running,
+   and while the shadow condition is not met.
+6. After switch-on: the first hours under the guard; then `place.sh on` at the XO's bar; `head.sh observe`.

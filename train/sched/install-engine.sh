@@ -21,6 +21,10 @@ if [ "${1:-}" = --switch-on ]; then
   [ -e "$RR/SCHED-V3-TESTMODE" ] && { echo "REFUSE: rr/SCHED-V3-TESTMODE exists in the live folder (it must only ever exist in test fixtures)"; exit 1; }
   [ "$(systemctl --user is-active train-sched-guard 2>/dev/null)" = active ] || { echo "REFUSE: the guard (train-sched-guard) is not running"; exit 1; }
   [ -e "$HOME/train-v3/SCHED-GUARD-OFF" ] && { echo "REFUSE: ~/train-v3/SCHED-GUARD-OFF exists (the guard would not act)"; exit 1; }
+  # The interim pacing file of 7 Dec (rr/PICK-GAP: gap 60 between load5 48 and 60) must be gone before the engine decides:
+  # with the engine deciding, a pacing file passing its own revert bar sets the ENGINE aside (pick.py: "SCHED-V3 overload").
+  # The observer and the XO put this on the switch-on's run sheet; here it is a refusal, so it cannot be forgotten.
+  [ -e "$RR/PICK-GAP" ] && { echo "REFUSE: rr/PICK-GAP exists (the interim pacing file): remove it first, with its CHANGES line; under the engine its revert bar would set the engine aside"; exit 1; }
   [ -e "$RR/SCHED-V3-ON" ] && { echo "REFUSE: already on"; exit 1; }
   # The shadow part must say MET. One exception, by the XO's standing ruling (6 Dec): the item "a hold at the load hold
   # compared" may be missing when it is the ONLY missing item (the hosts rarely pass the hold; the differential's LOAD-HOLD

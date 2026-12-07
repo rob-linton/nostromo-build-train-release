@@ -5,11 +5,11 @@
 # call left in the ledger (two would mean the engine and the bash picker both started a row).
 # The forms are copied from the callers' own lines (file and line in each case; the census is docs/CALLERS.md, made by
 # train/bin/callers.py). A caller missing from this list is the failure this test exists to prevent: lane 6 checks it.
-# Default picker: the fixed hand-over lines (slotpick.sh.handover3-on-97b3c0d2). Give slotpick.sh.handover-on-97b3c0d2 to
+# Default picker: the fixed hand-over lines (slotpick.sh.install2-on-000000000000). Give slotpick.sh.handover-on-97b3c0d2 to
 # see today's live file (598d9a4ecd1a): its bare forms are set aside. Exit 0 = every form accepted with the bash picker's own
 # answer, and every `refuse` row (an engine answering a slot outside what the caller may be given) refused.
 set -u; HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/fixture.sh"; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-PICKER=${1:-$HERE/../slotpick.sh.handover3-on-97b3c0d2}; ENG=${SCHED_V3_ENGINE:-$HERE/../pick.py}; bad=0; n=0
+PICKER=${1:-$HERE/../slotpick.sh.install2-on-000000000000}; ENG=${SCHED_V3_ENGINE:-$HERE/../pick.py}; bad=0; n=0
 I1="h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e"; I2="l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g"; LET="b c d"
 fresh() { D=$T/$1; mkfix "$D"; for x in $I1; do mk "$D" worker_a $x none; done; for x in $I2; do mk "$D" worker_b $x none; done
   cp "$PICKER" "$D/slotpick.sh"; : > "$D/SCHED-V3-TESTMODE"; : > "$D/PICKER-ORDERED"; export SCHED_V3_ENGINE=$ENG
@@ -40,6 +40,12 @@ RRp=.    # the callers run in rr/ or name it by an absolute path; here the fixtu
 form '/tmp/lane_six/lp.sh:10, 757 launcher files, lp-pick.ordered.sh:12' 'SLOTPICK_TAGHINT="l5t15000 #85000" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
 form 'rr/lp-pick.ordered.sh:20 (the ordered launcher poll)' 'SLOTPICK_WAITER_ID="l5t15000 #85000|4242" SLOTPICK_FASTPOLL_OK=1 SLOTPICK_TAGHINT="l5t15000 #85000" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
 form '/tmp/lane_six/placer-r37-*.sh:26 (41 placers)' 'SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT="l5tl15915m #85915" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
+# two forms that appeared after the census of 6 Dec (callers.py, 7 Dec 21:51Z): lane 6's tests-lane placer and a placer with letters
+form '/tmp/lane_six/tlplace/tlplace.sh:22 (the tests-lane placer of 7 Dec: outside the ordered list, kind tests-lane)' 'SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT="l5tl15915m #85915 check-tests-lane" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
+# two more forms from the census of the install day (callers.py, 7 Dec 03:13Z):
+form '/tmp/lane_six/tlplace/tlplace.sh:53 once the whole-crate switch is on (the hint gains the word wcready)' 'SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_KIND=tests-lane SLOTPICK_TAGHINT="l5tl15915m #85915 check-tests-lane wcready" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
+form '/tmp/lane_six/rcpt-move.sh:10 (a one-gate row on main: hint "<tag> #main", no database)' 'SLOTPICK_TAGHINT="l6rcpt #main" SLOTPICK_DB=0 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null'
+form '/tmp/lane_six/placer-r37-crall.sh:38 (a placer that names its letters)' "SLOTPICK_ORDERED_FLAG=/nonexistent SLOTPICK_TAGHINT=\"crall #6728874e3d31d8e4bec2\" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh $LET </dev/null"
 form 'rr/slotdefault.sh:16,26 (609 queue-X scripts), light row' 'SLOTPICK_TAGHINT="queue-X-gaterow.sh 9d570c945c765a2b2c5a5339a0c9f88d151556b8 cover15000g0dac scripts/x.sh" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null'
 form 'rr/slotdefault.sh:16,26, heavy row (cut pre-proof, --all)' 'SLOTPICK_TAGHINT="queue-X-cut33pp.sh abc" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=1 SLOTPICK_HEAVY=1 bash "$PWD/slotpick.sh" </dev/null'
 form 'rr/slotdefault.sh via queue-X-l9union.sh (the union launch)' 'SLOTPICK_TAGHINT="queue-X-l9union.sh 15000 abc" SLOTPICK_HOLD_OK=1 SLOTPICK_DB=0 SLOTPICK_HEAVY=0 bash "$PWD/slotpick.sh" </dev/null'
@@ -52,6 +58,15 @@ form 'rr/pp-loop2.sh:40 (heavy, L6_PP_SLOTS unset)' 'SLOTPICK_HEAVY=1 bash slotp
 form '/tmp/lane_six/postcut-rows-454.sh:30 (a letter list)' 'SLOTPICK_TAGHINT="l5t15000 #85000" SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh 1c 1d d b e z g p x r 1e j a i c k f s q h 1b y </dev/null'
 form '/tmp/lane_six/postcut-heldq.sh:9 (heavy flag, one host)' "SLOTPICK_TAGHINT=\"l5t15000 #85000\" SLOTPICK_DB=1 SLOTPICK_HEAVY=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh $I2 </dev/null"
 form '/tmp/lane_six/crall-when-settled2.sh:8, relaunch-t21-special.sh:22, launchlist-t21.sh:23' "SLOTPICK_HOLD_OK=1 bash slotpick.sh $LET </dev/null"
+# the pre-cut whole-suite launcher as lane 6 changed it on 7 Dec 03:06:04Z (crall-when-settled2.sh 72ad8da4): a hint
+# "crall-<sha8> <sha40>" that the class file line "tag:crall-" makes a class-1 waiter; it polls once a minute, holds no
+# waiter id between polls and sets no SLOTPICK_FASTPOLL_OK. Run with that class line present, and behind another waiter.
+SETUP='echo tag:crall- > class-release.txt'
+form '/tmp/lane_six/crall-when-settled2.sh:8 since 7 Dec (class 1 by tag:crall-, letters given)' "SLOTPICK_HOLD_OK=1 SLOTPICK_TAGHINT=\"crall-5643b53b 1869ed32b4826275fd9c50351484619414dac3e0\" bash slotpick.sh $LET </dev/null"
+SETUP='echo tag:crall- > class-release.txt; printf "l5t15000 #85000|$$\t5\t%s\t%s\t$$\t0\tl5t15000 #85000\n" "$(( $(date +%s) - 600 ))" "$(date +%s)" > w.tsv'
+form '  the same call with a class-5 waiter already in the list (class 1 goes first)' "SLOTPICK_HOLD_OK=1 SLOTPICK_TAGHINT=\"crall-5643b53b 1869ed32b4826275fd9c50351484619414dac3e0\" bash slotpick.sh $LET </dev/null"
+SETUP='echo tag:crall- > class-release.txt; printf "queue-X-l9union.sh 15000 abc|$$\t0\t%s\t%s\t$$\t0\tqueue-X-l9union.sh 15000 abc\n" "$(( $(date +%s) - 60 ))" "$(date +%s)" > w.tsv'; WANT=0
+form '  the same call behind a class-0 union waiter (it must wait: HOLD, no pick)' "SLOTPICK_HOLD_OK=1 SLOTPICK_TAGHINT=\"crall-5643b53b 1869ed32b4826275fd9c50351484619414dac3e0\" bash slotpick.sh $LET </dev/null"
 form '/var/tmp/lane-nine/launch-when-free.sh:7 (bare, no hint)' 'SLOTPICK_HOLD_OK=1 bash slotpick.sh'
 form '/var/tmp/lane-nine/bvq/tl-waves.sh:74 (the letters as ONE quoted word)' "SLOTPICK_HOLD_OK=1 bash slotpick.sh \"$I1\""
 # ---- forms that restrict the slots through the ENVIRONMENT, not through letters (lane 6's check of the census, 7 Dec) ----

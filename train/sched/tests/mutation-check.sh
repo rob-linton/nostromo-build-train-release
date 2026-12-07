@@ -7,14 +7,14 @@
 # Exit 0 = every mutant was caught.
 set -u; HERE=$(cd "$(dirname "$0")" && pwd); N=${1:-400}; SEED=${2:-77}; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; bad=0
 PAR=${MUT_PAR:-4}; go() { mut "$@" & while [ "$(jobs -rp | wc -l)" -ge "$PAR" ]; do wait -n; done; }
-mut() { local name=$1 from=$2 to=$3 f=$T/$1.py
+mut() { local name=$1 from=$2 to=$3 f=$T/$1.py   # $4: extra options for the differential (unquoted on purpose: "--trim-age 40")
   echo "$name" >> "$T/names"; python3 -B - "$HERE/../pick.py" "$f" "$from" "$to" <<'PY' || { echo "MUTANT $name: the text to change was not found (update this check)"; return; }
 import sys
 s = open(sys.argv[1]).read()
 if s.count(sys.argv[3]) != 1: sys.exit(1)
 open(sys.argv[2], 'w').write(s.replace(sys.argv[3], sys.argv[4]))
 PY
-  local out; out=$(python3 -B "$HERE/diff-test.py" --n "$N" --seed "$SEED" --ref-engine "$HERE/../pick.py" --engine "$f" --max-diverging 1 --work "$T/w-$name" 2>&1 | tail -n 1)
+  local out; out=$(python3 -B "$HERE/diff-test.py" --n "$N" --seed "$SEED" --ref-engine "$HERE/../pick.py" --engine "$f" --max-diverging 1 --work "$T/w-$name" ${4:-} 2>&1 | tail -n 1)
   case "$out" in *"diverging=0"*) echo "MUTANT $name: NOT CAUGHT ($out)";; *diverging=*) echo "MUTANT $name: caught (${out#DIFF-TEST })"; : > "$T/caught.$name";; *) echo "MUTANT $name: the run broke ($out)";; esac; rm -rf "$T/w-$name"; }
 go gap-boundary     "if ti is not None and ti > now - arith(hg):" "if ti is not None and ti >= now - arith(hg):"
 go charge-window    "if ti is not None and ti > now - arith(PCHS):" "if ti is not None and ti >= now - arith(PCHS):"
@@ -44,7 +44,16 @@ go waiter-stale     "                    if sni is None or not sni >= t - arith(
 go hot-iowait       "awk_num(hn) * awk_num(x10) or awk_cmp(hw, iw) >= 0:" "awk_num(hn) * awk_num(x10) or awk_cmp(hw, iw) > 0:"
 go load-weight      "                    lwb = 'worker_a' if a - b > p else ('worker_b' if b - a > p else '')" "                    lwb = 'worker_a' if a - b >= p else ('worker_b' if b - a >= p else '')"
 go wait-log         "            if not t - arith(O['LW']) >= int(OWLOG):" "            if not t - arith(O['LW']) > int(OWLOG):"
-go trim-600         "splitlines(True)[-600:]" "splitlines(True)[-601:]"
+# a ledger whose last line has no final newline: the engine reads it with this call's own lines on the end (7 Dec)
+go led-open-no-merge "        if not text or text.endswith('\\n'):" "        if True:" "--led-open 80"
+go led-open-no-revert-line "for e in d.effects if e[0] in ('say', 'revert'))" "for e in d.effects if e[0] in ('say',))" "--led-open 80"
+# the age cut (lane 6, 7 Dec): the boundary, the no-epoch line, the backstop, the keep's validation, the octal reading
+go trim-age-boundary "        if not _EPOCH2.match(f2) or int(f2) > cutoff:" "        if not _EPOCH2.match(f2) or int(f2) >= cutoff:" "--trim-age 40"
+go trim-no-epoch-dropped "        if not _EPOCH2.match(f2) or int(f2) > cutoff:" "        if _EPOCH2.match(f2) and int(f2) > cutoff:" "--trim-age 40"
+go trim-backstop    "    return out[-20000:]" "    return out[-20001:]" "--trim-age 40"
+go trim-keep-under-window "        lk_ok = li is not None and li >= PWIN" "        lk_ok = li is not None" "--trim-age 40"
+go trim-keep-decimal "    d.effects.append(('trim', None if lbad else now - arith(LKEEP)))" "    d.effects.append(('trim', None if lbad else now - int(LKEEP)))" "--trim-age 40"
+go trim-bad-keep-cuts "    lbad = len(LKEEP) > 1 and LKEEP[0] == '0' and not re.match(r'[0-7]+\\Z', LKEEP)" "    lbad = False" "--trim-age 40"
 go class4-cache-age "inp.now0 - inp.c4[0] <= int(OC4AGE)" "inp.now0 - inp.c4[0] < int(OC4AGE)"
 go cold-1000        "        if not (wi is not None and wi >= 1000):" "        if not (wi is not None and wi > 1000):"
 go light-empty      "            if q == 0:

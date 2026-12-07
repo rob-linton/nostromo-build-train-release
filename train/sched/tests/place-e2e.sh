@@ -31,7 +31,7 @@ ok 'a host over 92: the file is set aside (kept as .reverted-<UTC>), the ledger 
   '[ ! -e "$T/SCHED-V3-PLACE" ] && ls "$T"/SCHED-V3-PLACE.reverted-* >/dev/null 2>&1 && grep -q "PLACE-REVERT: worker_b load5 93.0 is over revert-over 92" "$T/ledger" && last | grep -q "\"place\": null"'
 ask; ok 'the next call finds no file and no second revert line is written' '[ "$(grep -c PLACE-REVERT "$T/ledger")" = 1 ]'
 # through the hand-over lines of the patched bash picker (the engine pinned by sha, test mode only inside this temp dir)
-rm -f "$T"/SCHED-V3-PLACE*; hl "$T" worker_b 67.5; cp "$HERE/../slotpick.sh.handover-on-97b3c0d2" "$T/slotpick.sh"; : > "$T/SCHED-V3-TESTMODE"
+rm -f "$T"/SCHED-V3-PLACE*; hl "$T" worker_b 67.5; cp "$HERE/../slotpick.sh.install2-on-000000000000" "$T/slotpick.sh"; : > "$T/SCHED-V3-TESTMODE"
 export SCHED_V3_ENGINE="$HERE/../pick.py"; sha256sum "$SCHED_V3_ENGINE" | cut -d' ' -f1 > "$T/SCHED-V3-ON"; printf 'mode on\n' > "$T/SCHED-V3-PLACE"
 seed 30; ask
 ok 'hand-over lines + rule on: the answer is accepted, the row goes to the lighter host, the engine flag stays' \

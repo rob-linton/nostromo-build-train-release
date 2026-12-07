@@ -1,11 +1,13 @@
 #!/bin/bash
-# handover-test.sh [bash-picker-file]: the hand-over lines (../handover.diff applied to the union0 bash picker) and the
+# handover-test.sh [reference picker without hand-over lines]: the hand-over lines (../handover.diff applied to the live
+# picker it is cut against, slotpick.sh.base-<hash>; the reference is that picker with the first hand-over lines taken out) and the
 # shadow mode, on the stub fixture. Temp dirs only: the patched picker is built in a temp dir with `patch -o`, and every
 # path variable of the picker points into the temp dir. Exit 0 = every arm PASS.
-set -u; HERE=$(cd "$(dirname "$0")" && pwd); REF=${1:-/var/tmp/lane_six/stage-union0/slotpick.sh.new}; ENG=$HERE/../pick.py
+set -u; HERE=$(cd "$(dirname "$0")" && pwd); REF=${1:-$HERE/../slotpick.sh.ref-agetrim}; ENG=${SCHED_V3_ENGINE:-$HERE/../pick.py}
+BASEP=${HANDOVER_BASE:-$HERE/../slotpick.sh.base-000000000000}     # the picker handover.diff is cut against (lane 6's file with the age cut)
 . "$HERE/fixture.sh"; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; pass=0; fail=0
 ok() { if eval "$2"; then pass=$((pass + 1)); echo "PASS $1"; else fail=$((fail + 1)); echo "FAIL $1 (out='${out:-}' rc=${rc:-} exp='${exp:-}' err=$(tail -n 3 "$D/err" 2>/dev/null | tr '\n' ' ' | cut -c1-300))"; fi; }
-patch -s -o "$T/patched.sh" "$REF" "$HERE/../handover.diff" || { echo "FAIL handover.diff does not apply to $REF"; exit 1; }
+patch -s -o "$T/patched.sh" "$BASEP" "$HERE/../handover.diff" || { echo "FAIL handover.diff does not apply to $BASEP"; exit 1; }
 export SCHED_V3_ENGINE=$ENG
 # fresh <name>: a new state dir D with the patched picker, and its twin R with the unpatched reference (the expected answer)
 fresh() { D=$T/$1; R=$T/$1.ref; for d in "$D" "$R"; do mkfix "$d"; mk "$d" worker_a b 1; mk "$d" worker_a c none; mk "$d" worker_b 9 1; mk "$d" worker_b 4 2; hl "$d" worker_a 30.0; hl "$d" worker_b 40.0; done
@@ -181,5 +183,21 @@ ok "O9 the list-only run prints the candidate slots ($lst) and runs neither the 
 fresh o10; printf 'print("b")\n' > "$D/fake.py"; acc=0; rep=${HANDOVER_REPEAT:-300}
 for _ in $(seq 1 "$rep"); do on "$D/fake.py"; o=$(SCHED_V3_ENGINE="$D/fake.py" bash "$D/slotpick.sh" 2>/dev/null); [ "$o" = b ] && [ -e "$D/SCHED-V3-ON" ] && acc=$((acc + 1)); done
 ok "O10 an accepted pick of the FIRST candidate, repeated: $acc of $rep accepted, the flag never set aside" '[ "$acc" = "$rep" ] && [ ! -e "$D/sched-v3-fallback.log" ]'
+
+# P. the waiter list is handed to the shadow as the picker saw it (the one install, 7 Dec): on a shadowed call with the
+# ordered list on, the picker copies the list before and after its own update; the shadow engine decides on those copies,
+# says so in its line, its own list update gives the picker's result, and no copy is left behind. With no shadow flag the
+# picker makes no copy at all.
+fresh p1; : > "$D/PICKER-ORDERED"; : > "$R/PICKER-ORDERED"; echo 1 > "$D/SCHED-V3-SHADOW"
+printf 'other #2|%s\t5\t%s\t%s\t%s\t0\tother #2\n' $$ $(( $(date +%s) - 50 )) $(( $(date +%s) - 2 )) $$ > "$D/w.tsv"; cp "$D/w.tsv" "$R/w.tsv"
+exp=$( (usefix "$R"; SLOTPICK_WAITER_ID="me #1|$$" SLOTPICK_WAITER_PID=$$ SLOTPICK_TAGHINT="me #1" SLOTPICK_HOLD_OK=1 bash "$R/slotpick.sh" b c 9 4 2>"$R/err") ); exprc=$?
+SLOTPICK_WAITER_ID="me #1|$$" SLOTPICK_WAITER_PID=$$ SLOTPICK_TAGHINT="me #1" SLOTPICK_HOLD_OK=1 call b c 9 4
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$D/shadow.jsonl" ] && break; sleep 0.3; done; sleep 0.5
+ok "P1 a shadowed ordered call: bash answers as without the shadow ($out, exit $rc); the shadow line says the list was handed over, same=true, and the engine's own list update gave the picker's result" '[ "$out" = "$exp" ] && [ $rc = "$exprc" ] && tail -n 1 "$D/shadow.jsonl" | grep -q "\"enq_handed\": true" && tail -n 1 "$D/shadow.jsonl" | grep -q "\"same\": true" && tail -n 1 "$D/shadow.jsonl" | grep -q "\"upsert_same\": true"'
+ok "P1 no copy of the waiter list is left behind ($(ls "$D" | grep -c "v3p") files)" '! ls "$D" | grep -q "v3p"'
+fresh p2; : > "$D/PICKER-ORDERED"; SLOTPICK_WAITER_ID="me #1|$$" SLOTPICK_WAITER_PID=$$ SLOTPICK_HOLD_OK=1 call b c 9 4
+ok "P2 no shadow flag: the picker copies nothing (no v3pre or v3post file is ever written)" '! ls "$D" | grep -q "v3p" && [ ! -e "$D/shadow.jsonl" ]'
+fresh p3; : > "$D/PICKER-ORDERED"; echo 0 > "$D/SCHED-V3-SHADOW"; SLOTPICK_WAITER_ID="me #1|$$" SLOTPICK_WAITER_PID=$$ SLOTPICK_HOLD_OK=1 call b c 9 4
+ok "P3 a shadow flag with share 0 (no call is sampled): the picker copies nothing" '! ls "$D" | grep -q "v3p"'
 
 echo "HANDOVER-TEST pass=$pass fail=$fail"; [ $fail = 0 ]
