@@ -713,7 +713,7 @@ def shadow_cost(minutes=10.0):
     return 0
 
 
-def wholecrate_read(record_lines, call_lines, since, now, signed=None, moved=None):
+def wholecrate_read(record_lines, call_lines, since, now, signed=None, moved=None, bases=None):
     """Pure. The whole-crate record (rr/wholecrate-due.py) read against the XO's two conditions for `on` (TEST-SCOPE-B,
     ruling 3) and the load question. record_lines / call_lines: parsed JSON lines; signed: {(pr, head): epoch the signer
     first said SIGN at that head}; moved: {(pr, old head): epoch the head was replaced}. -> a dict of plain figures."""
@@ -766,7 +766,10 @@ def wholecrate_read(record_lines, call_lines, since, now, signed=None, moved=Non
                                                                        key=lambda x: -x["n"])[:20]}
     # by base branch (the key is "<head40>:<base branch>"): main-based commits and chat-branch commits are counted apart,
     # so a saving on one is not read as a saving on both (observer, 7 Dec: main-based commits failed every confirm)
-    base_of = lambda l: (l.get("key") or "").split(":", 1)[1] if ":" in (l.get("key") or "") else "(base not known)"
+    # an answer given from the signer's list with no call has no key (the list carries keys only for listed commits):
+    # its base then comes from the change's own record (bases: {pr: base branch}), found missing in the first hour, 7 Dec
+    bases = bases or {}
+    base_of = lambda l: ((l.get("key") or "").split(":", 1)[1] if ":" in (l.get("key") or "") else bases.get(str(l.get("pr")), "(base not known)"))
     by_base = collections.defaultdict(lambda: {"due_commits": set(), "failed_look_commits": set(), "answered_commits": set()})
     for l in rec:
         if l.get("event"):
@@ -814,7 +817,8 @@ def wholecrate_view(c, hours):
         signed[(str(pr), head)] = t
     for pr, old, t in c.execute("select pr, old_head, min(seen_at) from head_moves group by pr, old_head"):
         moved[(str(pr), old)] = t
-    r = wholecrate_read(rec, calls, since, now, signed, moved)
+    bases = {str(pr): b for pr, b in c.execute("select pr, base from changes where base is not null and base != ''")}
+    r = wholecrate_read(rec, calls, since, now, signed, moved, bases)
     sw = "absent (today's behaviour)"
     try:
         sw = (open(os.path.join(T.RR, "WHOLECRATE-WHEN-READY")).readline().split() or ["(empty)"])[0]

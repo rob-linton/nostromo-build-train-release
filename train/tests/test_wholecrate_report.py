@@ -25,8 +25,8 @@ def call(t, pr, head, a, asked=True, reused=False, ms=6000):
 
 
 class Read(unittest.TestCase):
-    def read(self, rec, calls=(), signed=None, moved=None, since=0):
-        return v3ctl.wholecrate_read(list(rec), list(calls), since, NOW, signed, moved)
+    def read(self, rec, calls=(), signed=None, moved=None, since=0, bases=None):
+        return v3ctl.wholecrate_read(list(rec), list(calls), since, NOW, signed, moved, bases)
 
     def test_condition_one_one_due_launch_per_commit(self):
         r = self.read([ans(10, 1, A, True, would_launch=True), ans(20, 2, B, True, would_launch=True), ans(30, 1, A, True)])
@@ -61,6 +61,10 @@ class Read(unittest.TestCase):
                ans(10, 3, C, False, key=C + ':main', other=1), {'t': 10, 'pr': '4', 'head': 'd' * 40, 'key': None, 'due': None, 'early': None, 'why': 'x', 'fail_n': 1},
                {'t': 11, 'pr': '1', 'head': A, 'key': A + ':integration/ExampleOrg-agents', 'event': 'launched', 'after_due': True, 'hand': False}]
         r = self.read(rec)
+        # an answer from the list with no call has no key: its base comes from the change's own record
+        r2 = self.read(rec, bases={'4': 'main', '9': 'x'})
+        self.assertEqual(r2['by_base']['main'], {'due_commits': 0, 'failed_look_commits': 2, 'answered_commits': 3})
+        self.assertNotIn('(base not known)', r2['by_base'])
         self.assertEqual(r['by_base'], {'(base not known)': {'due_commits': 0, 'failed_look_commits': 1, 'answered_commits': 1},
                                         'integration/ExampleOrg-agents': {'due_commits': 1, 'failed_look_commits': 0, 'answered_commits': 1},
                                         'main': {'due_commits': 0, 'failed_look_commits': 1, 'answered_commits': 2}})
