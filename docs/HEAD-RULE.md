@@ -359,3 +359,9 @@ median 94, longest 259.
   tenth has no effect (a cut first line never parses).
 - If the release 38 cut has not come when the hand-started watch ends (about 08:49Z on 8 Dec) it is restarted once
   more: the rule stays on, so there is no hour without an alarm.
+- INSTALLED 22:31:45Z on 7 Dec (written 22:34Z), at the XO's minute after the release 38 claim merged (22:16:12Z), the
+  last of four watchdog branches put in one at a time (stale-hold wording 22:24:31Z, dropped-rows line and warning
+  22:27:00Z, a finished arm unit not counted as waiting 22:29:07Z; main revision-96fa1bea5). The installed watchdog change is line
+  for line the diff the observer read (sha revision-5992cd20a). First passes: no rule error, no head-rule alert; importing
+  the engine file takes 0.016 s once and starts nothing (0 child processes, 1 thread); a dry pass takes 0.8 to 1.0 s
+  with all four branches against 0.6 to 0.7 s before. The hand-started watch was stopped in the same step. Tests 78.
