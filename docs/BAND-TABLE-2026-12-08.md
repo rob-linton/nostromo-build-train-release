@@ -126,7 +126,7 @@ Over the engine's first 12 hours: 98 rows launched an hour, 75 started.
 Launchers written in the three days to 16:38Z on 7 Dec: 533 rows dropped on 216 changes; 119 still owed on 67 open
 changes (open at the same commit, the row never ran, not in the queue). Since 6 Dec alone: 248 and 67. Thirteen stack
 bottoms are among the owed, with change-revision-9b4efc2d2 (16 changes on it), change-revision-9eb5e383a (12), change-revision-96ad75d26 (9), change-revision-96022e65b (6), change-revision-dd5b7f5e6 (6). One of
-them, change-revision-27f00d824, also owes eight feature-gated rows by the signer's own reasons at revision-39d4ab2f3 (its newest block, read 20:37Z): a bottom held
+them, change-revision-27f00d824, also owes eight feature-gated rows by the signer's own reasons at revision-39d4ab2f3 (its newest block, read 20:36Z): a bottom held
 by rows nobody placed as well as by a dropped one.
 
 ## 8. Two things beside the table
