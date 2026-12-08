@@ -3,7 +3,7 @@
 #   signed ($OK/<head40> exists), head moved, PR closed or merged -> lift; for a PR with a tl tag also: its scoped tl ended red or NOT-RUN -> lift.
 # An unreadable head, state or host is never a reason to lift. Log: /tmp/lane_six/hold-lift.log
 OK=$1; C=/home/reviewer/src/sample_project6; P=/var/tmp/example-lane/rr/placements.log; LG=/tmp/lane_six/hold-lift.log
-SET="16054:daf75308:l4tls16054 16057:f200c1f8:l4tls16057 15442:86c2c675: 15384:e88a31af: 15948:73ffc2bc: 15816:cc2ef58c: 15967:cc03f435: 15962:e83d262f: 15045:25066bf7:"
+SET="16054:daf75308:l4tls16054 16057:f200c1f8:l4tls16057 15442:86c2c675: 15384:e88a31af: 15948:73ffc2bc: 15816:cc2ef58c: 15967:cc03f435: 15962:e83d262f: 15045:25066bf7: 16046:cb4c78e3:l3tls16046 16037:4b5b0b8e:l5tls16037"
 say() { echo "$(date -u +%FT%TZ) $*" >> $LG; }
 say "START ok-dir=$OK"
 while :; do n=0; for x in $SET; do IFS=: read -r p h t <<< "$x"; u=l6-autocover-hold-$p; systemctl --user -q is-active $u || continue; n=$((n+1)); why=
