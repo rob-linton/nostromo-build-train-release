@@ -84,9 +84,15 @@ def _l6_place_exit():
             os.write(_fd, (line[:4000] + "\n").encode())
         finally:
             os.close(_fd)
-        sys.stderr._s.write("PLACEMENT " + line + "\n"); sys.stderr._s.flush()
+        # L6 8 Dec 06:5xZ (-54 LIVE FAULT): NO echo into launch.out. Every slot q() prints `$tag $(tail -n 1 $tag.launch.out)` and its
+        # callers (union-check.sh, lp.sh res, the row launchers) look for "DETACHED-LAUNCH rc=0" there; a PLACEMENT echo after it hid the
+        # launch line and the union launcher relaunched unions that had launched. The line is in placements.log only.
     except Exception as e:
-        sys.__stderr__.write(f"PLACEMENT-WRITE-FAIL tag={tag} {type(e).__name__}: {e} (launch unaffected)\n")
+        try:   # a failure note must not become launch.out's last line either: it goes to a side file
+            with open(os.environ.get("L6_PLACEMENTS", "/var/tmp/example-lane/rr/placements.log") + ".fail", "a") as _ff:
+                _ff.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} PLACEMENT-WRITE-FAIL tag={tag} {type(e).__name__}: {e} (launch unaffected)\n")
+        except Exception:
+            pass
 def _l6_term(signum, frame):
     # Fix 2 (XO 16:06): the handler never changes what a stop does. Write the one line, put back the default action, then send
     # the same signal to this process again, so it dies by that signal exactly as it does with no handler (no SystemExit, no
