@@ -47,7 +47,7 @@ run crks bash queue-X-l1-rows.sh crks $M \
   "T:fmt-keyservice|(cd ../keyservice && cargo fmt --check -p keyservice-api && echo FMT-OK)" \
   "T:keyservice-api-tests|@TL@ cargo test --locked --manifest-path ../keyservice/Cargo.toml -p keyservice-api --no-fail-fast"
 run crimg bash queue-X-gaterow.sh $M crimg 'scripts/test-bake-nas-provision.sh scripts/test-first-start-console.sh scripts/test-check-nas-appliance-image.sh scripts/test-console-banner-no-login.sh scripts/test-sampleci-appliance-arm.sh scripts/test-appliance-image-vmware.sh scripts/test-postinst-catalog-account-adopt.sh'
-run crscr bash queue-X-gaterow.sh $M crscr 'scripts/test-build-nocloud-iso-site-options.sh scripts/test-pipe-grep-sweep.sh scripts/test-bootstrap-lakekeeper-sa-clearance.sh'
+run crscr bash queue-X-gaterow.sh $M crscr 'scripts/test-build-nocloud-iso-site-options.sh scripts/test-pipe-grep-sweep.sh scripts/test-bootstrap-lakekeeper-sa-clearance.sh scripts/test-first-boot-portal-licence.sh scripts/test-postinst-portal-token-leftover.sh'
 run crlkh bash queue-X-l1-rows.sh crlkh $M \
   "T:build-lakekeeper|(cd .. && bash scripts/build-lakekeeper.sh --arch x86_64 && ln -sf lakekeeper-bin-x86_64 dist/lakekeeper-bin-native && ls -la dist/lakekeeper-bin-native)" \
   "T:test-lakekeeper-warehouse-heal|$(sed "s/@KEEP@/crlkh-$M8/" /tmp/lane_six/heal-keep-step.txt)"
