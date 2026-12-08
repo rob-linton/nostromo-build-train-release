@@ -1430,6 +1430,69 @@ DOCS_DROPS = ('R: no job log at this head', 'T: zero tests reported at this head
 def docs_drop(why):
     return [w for w in why if w not in DOCS_DROPS]
 
+# XO 8 Dec 02:0xZ (#85962; Captain 6 Dec "re-test only what changed"): on the docs-only path (docs_path() below: every changed
+# path, --no-renames, is on the strict DOCS_RE allowlist, so no .rs/.toml/.lock/.dart/.sh/.py or other code file) the arm's
+# check-tests-lane step that did NOT RUN is credited as not needed, ONLY when docs_tl_block() finds (1) no row of the head's own
+# scripts/check-tests-lane-readers.tsv (exact path, glob, or dir/** walking a folder) matching a changed path (observer 13:10 AEDT,
+# delegated: the table is the fleet's list of backend tests that read files outside backend/), and (2) no changed path named by
+# any file under backend/ or tools/ at the head (review HIGH-1, second guard: metrics_exposition_tests include_str!s
+# docs/admin-manual/src/instrumentation/metrics.md). A matched row KEEPS the reason (no by-binary credit yet): the readers it
+# names must run. Only that exact reason (NOT-RUN, this key); a red rc, a CB step, any other key and every D:/C:/G: reason
+# still apply. Fixture: docs-tl/test-docs-tl.sh.
+DOCS_TL_NOTRUN_RE = re.compile(r'A: arm bad scripts/check-tests-lane\.sh rc=NOT-RUN \([^()]*\)')
+
+READERS_TSV = 'scripts/check-tests-lane-readers.tsv'
+
+def readers_glob_match(pattern, path):
+    """Pure. The lane's own rule (scripts/check-tests-lane-readers.py glob_match): `dir/**` matches anything under dir and
+    dir itself; any other pattern is fnmatchcase."""
+    import fnmatch
+    if pattern.endswith('/**'):
+        b_ = pattern[:-3]; return path == b_ or path.startswith(b_ + '/')
+    return fnmatch.fnmatchcase(path, pattern)
+
+def docs_tl_block(G_, base_ref, H, sh_fn=None):
+    """None when no path this head changes (vs its merge-base with base_ref, --no-renames) matches a row of
+    check-tests-lane-readers.tsv AND none is named, by full path or file name, in any file under backend/ or tools/ --
+    both read at the HEAD and at base_ref (XO 02:2xZ MED-a: a reader the base added later counts); else the reason the
+    credit is withheld. Fails closed: a merge-base, diff, table or grep it cannot read, or ANY exception (MED-b: a
+    non-UTF-8 table must never crash the round), withholds."""
+    try:
+        return _docs_tl_block(G_, base_ref, H, sh_fn or sh)
+    except Exception as e_:
+        return f'docs-tl check raised {type(e_).__name__}: could not look'
+
+def _docs_tl_block(G_, base_ref, H, sh_fn):
+    r1, mb_ = sh_fn(['git', '-C', G_, 'merge-base', base_ref, H]); mb_ = mb_.strip()
+    if r1 != 0 or not re.fullmatch(r'[0-9a-f]{40}', mb_): return 'merge-base could not be read'
+    r2, fl = sh_fn(['git', '-C', G_, 'diff', '--name-only', '--no-renames', mb_, H]); fs = [x for x in fl.splitlines() if x.strip()]
+    if r2 != 0 or not fs: return 'changed paths could not be read'
+    pats = sorted({x for x in set(fs) | {os.path.basename(f) for f in fs} if x})
+    for side, ref in (('head', H), ('base', base_ref)):
+        rt_, tab = sh_fn(['git', '-C', G_, 'show', f'{ref}:{READERS_TSV}'])
+        if rt_ != 0: return f'{READERS_TSV} could not be read at the {side}: could not look'
+        rows_ = []
+        for n_, ln in enumerate(tab.splitlines(), 1):
+            if not ln.strip() or ln.startswith('#'): continue
+            cols = ln.split('\t')
+            if len(cols) < 3 or not all(cols[:3]): return f'{READERS_TSV}:{n_} at the {side} is not <glob>TAB<crate>TAB<binary|*>: could not look'
+            rows_.append(cols[:3])
+        if not rows_: return f'{READERS_TSV} has no rows at the {side}: could not look'
+        hit_ = [(f, r) for f in fs for r in rows_ if readers_glob_match(r[0], f)]
+        if hit_:
+            rb = sorted({f'{r[1]}:{r[2]}' for _, r in hit_})
+            return f'{len(hit_)} {READERS_TSV} match(es) at the {side}, e.g. {hit_[0][0]} -> {hit_[0][1][0]} ({hit_[0][1][1]} {hit_[0][1][2]}); the readers must run: {" ".join(rb[:6])}'
+        r3, hits = sh_fn(['git', '-C', G_, 'grep', '-l', '-F', '-f', '/dev/stdin', ref, '--', 'backend/', 'tools/'], inp='\n'.join(pats) + '\n')
+        if r3 == 0:
+            hl = [h.split(':', 1)[-1] for h in hits.splitlines() if h.strip()]
+            return f'a changed doc is named by {len(hl)} backend/tools file(s) at the {side}, e.g. {hl[0] if hl else "?"}: a test may read it'
+        if r3 != 1: return f'git grep could not look at the {side} (rc={r3})'
+    return None
+
+def docs_tl_drop(why):
+    hit = [w for w in why if DOCS_TL_NOTRUN_RE.fullmatch(w)]
+    return [w for w in why if w not in hit], [f'A-DOCS-NOT-NEEDED: {w[3:]} (docs-only head: no code file, check-tests-lane has nothing to run; XO 8 Dec)' for w in hit]
+
 def docs_path(G, base_ref, H, p, rows, doclinks_cmd=None, union_status_cmd=None, anchors_row=False):
     """Returns (is_docs_only, D-reasons, receipt note). The merge tree is git merge-tree <base_ref> <H> of THIS head, and the
     union status is read for THAT tree only (XO 2 Dec MAJOR: two PRs must never read one another's status). Commands are
@@ -2880,6 +2943,10 @@ def main():
             if isdocs:
                 why = docs_drop(why) + dwhy
                 ignored.append(dnote)
+                if any(DOCS_TL_NOTRUN_RE.fullmatch(w) for w in why):   # XO 8 Dec: a docs-only head needs no check-tests-lane run
+                    blk_ = docs_tl_block(G, f'refs/l9s/base-{p}', H)   # review HIGH-1: unless a backend/tools file names a changed doc
+                    if blk_ is None: why, tln_ = docs_tl_drop(why); ignored += tln_
+                    else: ignored.append(f'A-DOCS-TL-KEPT: check-tests-lane NOT-RUN still needs its row: {blk_}')   # the reason stays in why
         why, xg = xo_go_apply(p, H, why); ignored += xg
         if p in AT and AT[p] != CUR.get(p):   # a PAST head: its own check runs (GREEN = >=1, all completed, none failed); the current head uses ci-grade as live
             _, cr = sh(['gh', 'api', f'repos/{REPO}/commits/{H}/check-runs?per_page=100', '-q', '.check_runs[]|.status+" "+(.conclusion//"")'])
