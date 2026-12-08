@@ -1603,6 +1603,8 @@ RULE_WATCHES = (
      "or start the watch again (bash {sched}/charges/charge-watch-run.sh)"),
     ("SCHED-V3-FLOOR", "on", "floor-watch.py", None,
      "put the floor back to observe (bash {sched}/floor.sh observe '<why>'), or start the watch again (python3 {sched}/floor-watch.py)"),
+    ("SCHED-V3-CAPHEAD", "on", "caphead-watch.py", None,
+     "put the rule back to observe (bash {sched}/caphead.sh observe '<why>'), or start the watch again (python3 {sched}/caphead-watch.py)"),
     ("SCHED-V3-NEXT", "on", "next-watch.py", None,
      "put the rule back to observe (bash {sched}/next.sh observe '<why>'), or start the watch again (python3 {sched}/next-watch.py)"),
 )
