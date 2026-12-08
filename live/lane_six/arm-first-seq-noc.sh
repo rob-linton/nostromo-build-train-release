@@ -23,7 +23,12 @@ for a in "$@"; do p=${a%%:*}; H=${a#*:}
   while :; do
     for h in worker_a worker_b; do grep -qx "$h" "$AV" 2>/dev/null && continue
       l=$(hostload $h); awk -v l="$l" 'BEGIN{exit !(l+0>0 && l+0<90)}' || continue
-      exec 7>"$LD/arm-$h.lock"; if flock -n 7; then hit=$h; break; fi; exec 7>&-
+      # L6 9 Dec 23:0xZ (XO GO, Captain: do not throttle): up to ARM_PER_HOST (default 3) arms per host, one lock file each
+      # (k=1 keeps the old name arm-<host>.lock). Safe side by side: each arm has its own worktree ~/gatearm/wt-<PR>-par and
+      # /tmp/l6-<PR>-* files, cargo is stubbed (no target dir), and the executor's SERIAL gates and fixed-resource gates take
+      # host-wide locks (l6-docsgate-exec-par.py:18-26 and :183).
+      for k in $(seq 1 "${ARM_PER_HOST:-3}"); do lk=arm-$h; [ "$k" = 1 ] || lk=arm-$h-$k
+        exec 7>"$LD/$lk.lock"; if flock -n 7; then hit=$h; break 2; fi; exec 7>&-; done
     done
     [ -n "$hit" ] && break
     w=$((w + ${ARM_SLEEP_S:-30})); [ $((w % 600)) -lt "${ARM_SLEEP_S:-30}" ] && echo "FS-WAIT #$p no host free or under 90 for $(( $(date +%s) - t0 )) s $(date -u +%TZ)"
@@ -35,10 +40,10 @@ for a in "$@"; do p=${a%%:*}; H=${a#*:}
   # (the head was right before the wait) with FS-UNREAD. Only a READ different head or a read hold label skips.
   for r in 1 2 3 4; do info=$(prinfo $p); [[ "$info" =~ ^[0-9a-f]{40}\ , ]] && break; [ $r -lt 4 ] && sleep "${ARM_REREAD_S:-20}"; done
   if [[ "$info" =~ ^[0-9a-f]{40}\ , ]]; then
-    case "$info" in "$H "*) ;; *) exec 7>&- 6>&-; echo "FS-SKIP #$p head moved while waiting ($info); lock arm-$hit released, nothing run"; continue;; esac
-    case "$info" in *",hold,"*) exec 7>&- 6>&-; echo "FS-SKIP #$p hold (after the wait); lock arm-$hit released"; continue;; esac
+    case "$info" in "$H "*) ;; *) exec 7>&- 6>&-; echo "FS-SKIP #$p head moved while waiting ($info); lock $lk released, nothing run"; continue;; esac
+    case "$info" in *",hold,"*) exec 7>&- 6>&-; echo "FS-SKIP #$p hold (after the wait); lock $lk released"; continue;; esac
   else echo "FS-UNREAD #$p head not readable after the wait (4 tries: ${info:0:60}); running at ${H:0:8}, as read before the wait"; fi
-  echo "FS-ARM #$p ${H:0:8} on $hit load5=$l lock=arm-$hit $(date -u +%TZ)"
+  echo "FS-ARM #$p ${H:0:8} on $hit load5=$l lock=$lk $(date -u +%TZ)"
   runarm $hit $p $H > ${ARM_OUTDIR:-/tmp/lane_six}/arm$p.out 2>&1 7>&- 6>&-
   echo "FS-DONE #$p $(grep -m1 SUMMARY ${ARM_OUTDIR:-/tmp/lane_six}/arm$p.out | cut -c1-90) $(date -u +%TZ)"
   exec 7>&- 6>&-
