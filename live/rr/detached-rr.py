@@ -30,6 +30,18 @@ if "--stdin-input" in argv[:_dd]:
         sys.stderr.write(f"DETACHED-LAUNCH-ERROR tag={tag}: --stdin-input: nothing on stdin\n")
         sys.stderr.write(f"DETACHED-LAUNCH rc=2 tag={tag} log=~/review_lane/detached/{tag}.log\n")
         sys.exit(2)
+# L6 8 Dec (XO 15:18 AEDT, observer; census: 13 rows refused since 6 Dec by build_train's one-ssh-argument check, among them
+# gated85671*, gated86004*, l2deny16006 and l2t16011c, all silent): a row command over L6_STDIN_AUTO_BYTES (default 32768;
+# build_train's wrapping can triple it before its 131,071-byte check) goes in as the row's INPUT FILE, exactly as
+# --stdin-input does (written 0600 and sha256-checked by the host prefix in popen() below), and the argument build_train sees
+# becomes `bash "$HOME/review_lane/detached/<tag>.in"`. One file, so every path is covered: slot q(), the mover, cover rows.
+# A smaller command, an explicit --stdin-input and any argv without exactly one word after "--" are unchanged.
+if STDIN_DATA is None and "--" in argv and argv.index("--") == len(argv) - 2:
+    _c = argv[-1].encode()
+    if len(_c) > int(os.environ.get("L6_STDIN_AUTO_BYTES", "32768")):
+        STDIN_DATA = _c
+        argv[-1] = f'bash "$HOME/review_lane/detached/{tag}.in"'
+        sys.stderr.write(f"DETACHED-STDIN-AUTO tag={tag}: the {len(_c)}-byte row command goes in as the row input file\n")
 repo = "/home/reviewer/src/sample_project6"
 real_popen = subprocess.Popen
 
