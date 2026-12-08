@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""placements.py: read rr/placements.log, the one line every placement of a row ends in (lane 6's launcher half, 8 Dec
+2026; text agreed with the observer in /var/tmp/train-v3-placements-text-20261208.md), and say which rows that were
+asked for were NOT launched and are still owed.
+
+    <UTC> LAUNCHED <tag> <host> <slot> pr=<n|-> head=<h8>
+    <UTC> NOT-LAUNCHED <tag> pr=<n|-> head=<h8> why=<word> :: <first refusing line verbatim>
+
+<tag> is the row's stem and head, "<stem>-<h8>", the same string in both forms; the slot is its own field. One line per
+ATTEMPT. The file is only ever appended to; a rotated part keeps the name rr/placements.log.1.
+
+Read-only. The watchdog (train/bin/watchdog.py) calls read_lines() and judge(); run by hand it prints the open lines:
+    python3 train/bin/measure/placements.py
+"""
+import calendar
+import collections
+import os
+import re
+import sqlite3
+import sys
+import time
+
+RR = os.environ.get('TRAIN_RR', '/var/tmp/example-lane/rr')
+STATE = os.environ.get('TRAIN_V3_STATE', os.path.expanduser('~/train-v3'))
+WINDOW_S = 7 * 86400      # an open line is a page for this long (the observer's ruling, 8 Dec: not 2 h, which lets an owed
+                          # row clear its own page, and not 24 h, which is the same fault a day later)
+OLD_S = 14 * 86400        # between 7 and 14 days an open line is no longer a page; it is counted in the dropped-rows warning
+COUNT_S = 2 * 3600        # the window of the counts line on the status page
+OWED = ('no-pick', 'refused', 'error')                 # a launch that was owed did not happen
+QUIET = ('head-moved', 'not-due', 'duplicate', 'nothing-to-run')   # the train doing what it was told
+FIXED_OWED = ('head-moved', 'not-due')                 # ... except on a release row at a fixed commit (pr=-, release tag line)
+WORDS = OWED + QUIET
+
+_T = r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)'
+_LA = re.compile('^' + _T + r' LAUNCHED (\S+) (\S+) (\S+) pr=(\d+|-) head=([0-9a-f]{6,40})\s*$')
+_NL = re.compile('^' + _T + r' NOT-LAUNCHED (\S+) pr=(\d+|-) head=([0-9a-f]{6,40}) why=(\S+) ::(?: (.*))?$')
+
+
+def parse(line):
+    """Pure. One line of the file -> dict, or None when it is not one of the two forms."""
+    m = _LA.match(line)
+    if m:
+        t, tag, host, slot, pr, head = m.groups()
+        kind, why, text = 'LAUNCHED', None, ''
+    else:
+        m = _NL.match(line)
+        if not m:
+            return None
+        t, tag, pr, head, why, text = m.groups()
+        kind, host, slot = 'NOT-LAUNCHED', None, None
+    try:
+        t = calendar.timegm(time.strptime(t, '%Y-%m-%dT%H:%M:%SZ'))
+    except ValueError:
+        return None
+    return {'t': t, 'kind': kind, 'tag': tag, 'host': host, 'slot': slot, 'pr': pr, 'head': head[:8], 'why': why, 'text': (text or '').strip()}
+
+
+def _tail(paths, nbytes):
+    """The last nbytes of the files taken as one (paths newest first; the result is oldest first), cut to whole lines.
+    -> (text, True when nothing older was left unread). Raises OSError only for the first (live) file."""
+    parts, left, whole = [], nbytes, True
+    for i, p in enumerate(paths):
+        try:
+            size = os.path.getsize(p)
+            if left <= 0:
+                whole = whole and size == 0
+                break
+            cut = size > left
+            with open(p, 'rb') as fh:
+                if cut:
+                    fh.seek(size - left)
+                    data = fh.read()
+                    data = data.split(b'\n', 1)[1] if b'\n' in data else b''      # drop the line the cut landed in
+                else:
+                    data = fh.read()
+        except OSError:
+            if i == 0:
+                raise
+            continue                      # no rotated part: nothing older exists
+        if data and not data.endswith(b'\n'):
+            data += b'\n'
+        parts.insert(0, data)
+        left -= size
+        if cut:
+            whole = False
+            break
+    return b''.join(parts).decode('utf-8', 'replace'), whole
+
+
+def read_lines(path, now, reach_s=OLD_S, start=4 << 20, cap=32 << 20):
+    """The file's lines, oldest first, read from its end as far back as reach_s (following <path>.1). The read starts at
+    `start` bytes and is widened fourfold, up to `cap`, until it reaches that far or the whole file is read.
+    -> (lines, None), or (None, reason) when the file cannot be read: the caller then says the rule is blind."""
+    n = start
+    while True:
+        try:
+            text, whole = _tail([path, path + '.1'], n)
+        except OSError as e:
+            return None, e.strerror or str(e)
+        lines = text.split('\n')
+        if whole or n >= cap:
+            break
+        first = next((p for p in (parse(x) for x in lines[:50]) if p), None)
+        if first and first['t'] <= now - reach_s:
+            break
+        n = min(n * 4, cap)
+    return [x for x in lines if x.strip()], None
+
+
+def release_class(path):
+    """rr/class-release.txt as the live picker reads it: a bare number a line, or "tag:<prefix>"; '#' starts a comment.
+    -> {'prs': set of str, 'tags': [prefix]} (both empty when the file cannot be read)."""
+    out = {'prs': set(), 'tags': []}
+    try:
+        for ln in open(path, errors='replace'):
+            f0 = ln.split('#', 1)[0].split()
+            if not f0:
+                continue
+            if f0[0].isdigit():
+                out['prs'].add(f0[0])
+            elif f0[0].startswith('tag:') and len(f0[0]) > 4:
+                out['tags'].append(f0[0][4:])
+    except OSError:
+        pass
+    return out
+
+
+def exempt_prs(path):
+    """rr/HOLD-INTEGRATION's EXEMPT lines. Its reader is rr/automerge-l9.sh's `grep -qxF "EXEMPT $P"`: the whole line,
+    exactly "EXEMPT <n>". -> set of str (empty when there is no such file)."""
+    try:
+        return {m.group(1) for m in (re.match(r'^EXEMPT (\d+)$', ln.rstrip('\n')) for ln in open(path, errors='replace')) if m}
+    except OSError:
+        return set()
+
+
+def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WINDOW_S, old_s=OLD_S, count_s=COUNT_S):
+    """Pure. Which NOT-LAUNCHED lines are still open, and the counts for the status page.
+      lines     raw lines, oldest first (file order is the order of events)
+      changes   {change number (str): (state, head)} from the event store
+      launched  {"<stem>-<h8>": the latest time the store shows a row of that stem and head placed or started}
+      release   release_class(); bottoms {change (int): open changes stacked on it} or None when unknown; exempt set of str
+    A line is OPEN when (1) its word is owed: no-pick, refused, error, a word outside the seven (treated as error), or, for
+    a release row at a fixed commit only (pr=-, tag on a release tag line), head-moved or not-due; (2) its change is open at
+    that head, or it is such a release row; (3) no LATER LAUNCHED line has the same tag and head; (4) the store shows no row
+    of that tag and head placed or started since the line.
+    -> {'bad', 'bad_first', 'counts' {LAUNCHED and each word: n in the last count_s}, 'notdue' [changes], 'open' [...],
+        'old' [...] (open, older than window_s: counted, not paged)}; each open item is one row (tag and head) with its
+        first line's time, word and text, the number of attempts, and 'page'/'cls' when the row is one that pages."""
+    recs, bad, bad_first = [], 0, None
+    for raw in lines:
+        if not raw.strip():
+            continue
+        p = parse(raw)
+        if p is None:
+            bad += 1
+            bad_first = bad_first or raw[:160]
+            continue
+        recs.append(p)
+    last_launch = {}                       # (tag, head) -> index of its last LAUNCHED line
+    for i, p in enumerate(recs):
+        if p['kind'] == 'LAUNCHED':
+            last_launch[(p['tag'], p['head'])] = i
+    counts = collections.Counter()
+    notdue, rows = set(), collections.OrderedDict()
+    for i, p in enumerate(recs):
+        fixed = p['pr'] == '-' and any(p['tag'].startswith(x) for x in release['tags'])
+        if p['kind'] == 'LAUNCHED':
+            if p['t'] >= now - count_s:
+                counts['LAUNCHED'] += 1
+            continue
+        word = p['why'] if p['why'] in WORDS else 'error'
+        if p['t'] >= now - count_s:
+            counts[word] += 1
+            if word == 'not-due' and p['pr'] != '-':
+                notdue.add(p['pr'])
+        if not (word in OWED or (fixed and word in FIXED_OWED)):
+            continue
+        if p['pr'] == '-':
+            if not fixed:
+                continue                   # no change and not a release row: nothing could ever close it; counted only
+        else:
+            st, head = changes.get(p['pr'], ('OPEN', None))      # a change the store has not seen yet is taken as open
+            if st != 'OPEN' or (head is not None and not head.startswith(p['head'])):
+                continue
+        if last_launch.get((p['tag'], p['head']), -1) > i or launched.get(p['tag'], 0) >= p['t']:
+            continue
+        if p['t'] < now - old_s:
+            continue
+        k = (p['pr'], p['tag'])
+        if k not in rows:
+            cls = None
+            if fixed:
+                cls = 'a release row at a fixed commit'
+            elif p['pr'] in release['prs'] or any(p['tag'].startswith(x) for x in release['tags']):
+                cls = 'release class'
+            elif p['pr'].isdigit() and (bottoms or {}).get(int(p['pr'])):
+                cls = 'the bottom of a stack: %d open change(s) sit on it' % bottoms[int(p['pr'])]
+            elif p['pr'] in exempt:
+                cls = 'named on an EXEMPT line of rr/HOLD-INTEGRATION'
+            rows[k] = {'pr': p['pr'], 'tag': p['tag'], 'head': p['head'], 'why': word, 'said': p['why'], 't': p['t'], 'text': p['text'],
+                       'n': 0, 'cls': cls, 'page': bool(cls)}
+        rows[k]['n'] += 1
+    allrows = list(rows.values())
+    return {'bad': bad, 'bad_first': bad_first, 'counts': dict(counts), 'notdue': sorted(notdue),
+            'open': [r for r in allrows if r['t'] >= now - window_s], 'old': [r for r in allrows if r['t'] < now - window_s]}
+
+
+def store_facts(now, state=None):
+    """From the event store, read-only: the changes' state and head, the latest placing or start of each row name at each
+    head, and how many rows were placed or started in the last day. -> (changes, launched, rows in the last 24 h)"""
+    c = sqlite3.connect('file:%s?mode=ro' % os.path.join(state or STATE, 'state.db'), uri=True, timeout=5)
+    try:
+        changes = {str(pr): (st, head or '') for pr, st, head in c.execute('select pr, state, head from changes')}
+        launched, day = {}, 0
+        for stem, sha, t in c.execute('select stem, sha, max(max(coalesce(started_at, 0)), max(coalesce(launched_at, 0)), max(coalesce(queued_at, 0))) '
+                                      'from rows where stem is not null and sha is not null group by stem, substr(sha, 1, 8)'):
+            launched['%s-%s' % (stem, sha[:8])] = t or 0
+        day = c.execute('select count(*) from rows where coalesce(started_at, launched_at, queued_at, 0) > ?', (now - 86400,)).fetchone()[0]
+    finally:
+        c.close()
+    return changes, launched, day
+
+
+def facts(now, rr=None, state=None, bottoms=None):
+    """Everything the watchdog needs, or {'unread': reason} when the file cannot be read."""
+    rr = rr or RR
+    path = os.path.join(rr, 'placements.log')
+    lines, why = read_lines(path, now)
+    if lines is None:
+        return {'unread': why}
+    changes, launched, day = store_facts(now, state)
+    res = judge(lines, now, changes, launched, release_class(os.path.join(rr, 'class-release.txt')), bottoms, exempt_prs(os.path.join(rr, 'HOLD-INTEGRATION')))
+    res['last_write'] = int(os.path.getmtime(path))
+    res['store_rows_24h'] = day
+    res['lines'] = len(lines)
+    return res
+
+
+def main():
+    now = time.time()
+    r = facts(now)
+    if 'unread' in r:
+        print('rr/placements.log could not be read: %s' % r['unread'])
+        return 1
+    c = r['counts']
+    print('rr/placements.log: %d line(s) read, %d could not be read; last 2 h: %d launched; not launched: %s' % (
+        r['lines'], r['bad'], c.get('LAUNCHED', 0), ', '.join('%s %d' % (w, c.get(w, 0)) for w in WORDS)))
+    for name, rows in (('OPEN (asked for, not launched, still owed)', r['open']), ('OPEN and older than 7 days (counted, no longer a page)', r['old'])):
+        print('%s: %d row(s)' % (name, len(rows)))
+        for o in rows:
+            print('  %s %s pr=%s %s x%d, %.1f h ago%s :: %s' % ('PAGE' if o['page'] else '    ', o['tag'], o['pr'], o['why'], o['n'], (now - o['t']) / 3600.0,
+                                                               ' (%s)' % o['cls'] if o['cls'] else '', o['text'][:160]))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
