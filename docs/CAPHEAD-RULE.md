@@ -64,5 +64,12 @@ rule's own tests and mutants still pass (34 of 34, 22 of 22). Differential runs:
 
 Install by `install-engine.sh --swap-equal` at the XO's minute with the standing read-back of live against candidate;
 the tool carries the file on both sides and its guard hashes it. Then `mode observe` and its lines read; then `mode on`
-on the observer's word. Undo: remove the file. Its bar (the observer): no whole-crate head waits longer than it does
-today; watched by the head's own wait in the decision log.
+on the observer's word, through `train/sched/caphead.sh observe|on|off|status` (on only from observe and only with the
+asking-head rule on). Undo of on: `caphead.sh observe`.
+
+Its bar (the observer): no whole-crate head waits longer than it does today. Today, measured over 20 hours and 135
+whole-crate rows from the decision log: a whole-crate row spent a median 0.6 minutes at the head of the queue before
+it started, 90% under 2.6 minutes, 99% under 31. The watch `train/sched/caphead-watch.py` (15 test cases) runs only
+while the file says on and puts it back to observe, once, when a whole-crate row has been at the head, asking, for
+over 31 minutes AND the rule made a start in the last 10 minutes; or when the engine's flag goes. A long wait with no
+start by the rule is not the rule's doing and does not pull.
