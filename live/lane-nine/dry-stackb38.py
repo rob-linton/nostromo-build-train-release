@@ -463,6 +463,18 @@ def backend_scope_touched(files):
                 or any(d in ('proto', 'schema', 'schemas') for d in parts[:-1]) or f.startswith(LANE_SCRIPT_PREFIXES))
     return any(hit(f) for f in files)
 
+# XO 14:01 AEDT 8 Dec (observer's order, delegated; not the Captain's words): the round's backend read for the nothing-to-run
+# credit diffs with --no-renames, so a file renamed OUT of backend/ counts as touching backend (git's default rename detection
+# listed only the new path). The own-tests T rule keeps its own file list (dfl2) unchanged.
+def backend_touched_read(G_, mb_, H, sh_fn=None):
+    """True / False from backend_scope_touched() over the --no-renames file list (a rename lists its old and its new path);
+    None when the diff cannot be read or anything raises (refuse)."""
+    try:
+        r_, fl = (sh_fn or sh)(['git', '-C', G_, '-c', 'diff.ignoreSubmodules=none', 'diff', '--name-only', '--no-renames', mb_, H])
+        return backend_scope_touched([x for x in fl.splitlines() if x.strip()]) if r_ == 0 else None
+    except Exception:
+        return None
+
 # XO / observer ruling 3 Dec (the Captain's, 11:28), route B, for check-consumer-workspaces-test ONLY: a head row whose rc 2 is
 # EXACTLY the euid-0 CANNOT-TELL of render_dir_group_writable_chmods_dir_0770 (sampleci-ctl self-skips as non-root) is deferred to
 # the union ("DEFERRED-TO-UNION: check-consumer-workspaces-test") when #85195 (the fix) is an ancestor of the PR's base. The
@@ -2915,7 +2927,7 @@ def main():
         btouch = None   # XO 3 Dec: independent backend-scope read for the NOTHING-TO-RUN rule (None = could not read = refuse)
         if frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb):
             drc, dfl2 = sh(['git', '-C', G, '-c', 'diff.ignoreSubmodules=none', 'diff', '--name-only', mb, H])   # follow-up m2
-            if drc == 0: btouch = backend_scope_touched([x for x in dfl2.splitlines() if x.strip()])
+            if drc == 0: btouch = backend_touched_read(G, mb, H)   # observer/XO 14:01 (8 Dec): renames read as both paths
             if btouch is False: rblock = readers_ntr_block(G, f'refs/l9s/base-{p}', mb, H)   # observer 13:53: the nothing-to-run readers guard
             # XO ruling 2 Dec 07:2xZ: the own-tests T rule replaces "T: zero tests reported" and the scripts-only special case
             why = [w for w in why if w != SCRIPTS_ONLY_ZERO]

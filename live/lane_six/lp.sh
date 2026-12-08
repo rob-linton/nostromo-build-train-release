@@ -5,12 +5,17 @@
 # head can move meanwhile (l1md15759 passed okhead at 795b87c4, then #85759 moved to d282abde). A moved head = no slot (SKIP).
 # L6 5 Dec (XO, autocover (b)): yield while an autocover cover waits for a slot (a fresh rr/launch/.autocover-wait-* file, under
 # 20 min old), so the cover wins the next PACE window instead of losing every one to this 30 s loop.
-pick() { local s i; for i in $(seq 1 480); do
-  if [ -n "$(find "${LP_WAITDIR:-/var/tmp/example-lane/rr/launch}" -maxdepth 1 -name '.autocover-wait-*' -mmin -20 2>/dev/null | head -n 1)" ]; then sleep "${LP_YIELD_S:-30}"; continue; fi
-  s=$(SLOTPICK_TAGHINT="$1 #$2" SLOTPICK_DB=$3 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null 2>/dev/null)
+# 8 Dec (observer 14:06 AEDT; proposed by the build-train session): the head's fast poll. The call asks with
+# SLOTPICK_FASTPOLL_OK=1; the answer HOLD-FASTPOLL means "this row is the head and only pacing holds it": ask again in
+# LP_FAST_S (5) s instead of 30. It is never a slot. Six fast asks count as one of the 480, so a head held for hours
+# still gives up after about the same time as before (480 x 34 s; now also 2,880 x 9 s at the most).
+pick() { local s i=0 f=0; while [ $i -lt 480 ]; do
+  if [ -n "$(find "${LP_WAITDIR:-/var/tmp/example-lane/rr/launch}" -maxdepth 1 -name '.autocover-wait-*' -mmin -20 2>/dev/null | head -n 1)" ]; then sleep "${LP_YIELD_S:-30}"; i=$((i + 1)); continue; fi
+  s=$(SLOTPICK_FASTPOLL_OK=1 SLOTPICK_TAGHINT="$1 #$2" SLOTPICK_DB=$3 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null 2>/dev/null)
+  if [ "$s" = HOLD-FASTPOLL ]; then f=$((f + 1)); [ $((f % 6)) = 0 ] && i=$((i + 1)); sleep "${LP_FAST_S:-5}"; continue; fi
   if [ -n "$s" ] && [ "$s" != HOLD ]; then
     if [ -n "${H:-}" ] && [[ "$2" =~ ^[0-9]+$ ]] && ! okhead "$2" "$H" "$1" >&2; then echo ""; return; fi
-    echo "$s"; return; fi; sleep 30; done; echo ""; }
+    echo "$s"; return; fi; i=$((i + 1)); sleep 30; done; echo ""; }
 chat() { local p=$1 H=$2 TP=$3 s o; okhead $p $H $TP || return; s=$(pick $TP $p 0); [ -n "$s" ] || { echo "SKIP #$p $TP: no pick"; return; }
   o=$(L6_SLOT=$s L6_CHATTAG=$TP L6_ENV_U=1 timeout 600 bash queue-X-chatfull.sh $H 2>&1)
   echo "#$p $TP-${H:0:8}-$s :: $(res "$o")$(echo "$o" | grep -ac DETACHED-LAUNCH | sed 's/^0$/ NO-LAUNCH-LINE/;s/^[1-9].*$//')"; }
