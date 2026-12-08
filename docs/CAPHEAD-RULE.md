@@ -1,0 +1,68 @@
+# The confined head: a host at its whole-crate cap is not shut to ordinary rows
+
+Design and evidence, 8 Dec 2026 (AEDT), for the observer's read. **State: BUILT on branch `sched-caphead` (commit
+revision-9a0c73491, engine `train/sched/pick.py` sha256 revision-526638acb), NOT installed. `rr/SCHED-V3-CAPHEAD` does not exist.**
+Ordered by the observer (13:31 AEDT 8 Dec): [private quotation omitted]
+
+## The fault, measured
+
+A whole-crate row (the picker's own test of the hint: `check-tests-lane` or a tag `l<N>tl<digits>`) is kept off a host
+that already runs its five (`rr/TL-CAP`, per host). When such a row is the head of the ordered queue and the OTHER host
+is paced, the head is refused; and the host at its cap, which the pace would let take a start, stays shut to every
+other row, because only the head may start. The asking-head rule passes over whole-crate rows only when EVERY host is
+at the cap.
+
+One record, 00:08:20Z on 8 Dec: head `cover15134gf384` (a whole-crate cover, class 2), 36 rows behind it, refused on
+worker_a by the points charged; worker_b was not offered to it at all; callers that had worker_b open were told to wait.
+
+`train/bin/measure/head_confined.py` (read-only, the decision log; seconds in which a caller was told to wait behind
+the head while a host it could use was open and the head's own last answer was a pacing refusal on other hosts only):
+
+| window (UTC) | seconds | share of the window | stretches | longest |
+|---|---|---|---|---|
+| 7 Dec 14:00 to 20:00 | 90 | 0.4% | 7 | 63 s |
+| 7 Dec 20:00 to 8 Dec 02:00 | 617 | 2.9% | 33 | 193 s |
+| 8 Dec 00:00 to 02:10 | 591 | 7.6% | 30 | 193 s |
+| 8 Dec 01:30 to 02:18 | 0 | 0% | | |
+
+`open_time.py` puts it at 22% of 00:00Z to 01:30Z when the seconds between decisions are carried, and 0% after 02:56Z.
+It comes when whole-crate rows head the queue and one host is at its cap: a relaunch sweep brings it back. A start
+every 20 s through the 00:00Z to 02:10Z stretches would be 82 starts beside the 136 made (an upper bound, one-step).
+
+## The rule
+
+`rr/SCHED-V3-CAPHEAD`, lines `mode observe|on`. Absent: every answer is as without the rule. It has no numbers of its
+own: it reads `rr/TL-CAP` and the asking-head rule's `asking`.
+
+A caller that is NOT a whole-crate row, and whose own open hosts (those left to it after the pause, the load hold and
+the pace) are ALL at the whole-crate cap, has no whole-crate row ahead of it on any host it could start on. For that
+caller the effective head is found exactly as the asking-head rule finds it when every host is at the cap: whole-crate
+rows and not-asking rows are passed over. If the caller is that effective head, it may start.
+
+- Only with the asking-head rule present, and it acts only while that rule is `on`.
+- A whole-crate caller never goes by it. A host whose count was not read is not "at the cap". No cap file: no host is.
+- A better-ranked ordinary row that is asking is still ahead. A release row that is ordinary is never passed.
+- A start the asking-head rule or the floor already gives is not counted as this rule's; a floor start keeps its mark.
+- No pacing number moves. The whole-crate head keeps its place for the host it can use.
+
+Log: every ordered decision carries `caphead: {mode, open, capped, confined, eff_head, n_passed, would_go_on}`; a start
+by the rule says `CAPHEAD: <row> starts on <host>, at its cap for full test-suite rows; the head <row> cannot use it`.
+
+## What it does to whole-crate rows
+
+None loses its place. The five already running on the capped host get ordinary rows beside them up to what the pace
+admits, as on the other host today. From 412 whole-crate rows over four days: green median 103 min with the host's load
+under 40, 105 at 40 to 50, 106 at 50 to 60; reds do not rise with load.
+
+## Tests
+
+`tests/test_caphead.py` 21 cases, both halves of each clause. `tests/caphead-mutants.py` 22 of 22 one-line mutants
+caught. `tests/caphead-e2e.sh` 9 of 9 on the stub fixture (engine, hand-over lines, shadow). The floor's and head
+rule's own tests and mutants still pass (34 of 34, 22 of 22). Differential runs: `~/train-v3/evidence-caphead/`.
+
+## Switch, undo, watch
+
+Install by `install-engine.sh --swap-equal` at the XO's minute with the standing read-back of live against candidate;
+the tool carries the file on both sides and its guard hashes it. Then `mode observe` and its lines read; then `mode on`
+on the observer's word. Undo: remove the file. Its bar (the observer): no whole-crate head waits longer than it does
+today; watched by the head's own wait in the decision log.
