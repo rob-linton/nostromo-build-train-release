@@ -3,7 +3,7 @@
 #   signed ($OK/<head40> exists), head moved, PR closed or merged -> lift; for a PR with a tl tag also: its scoped tl ended red or NOT-RUN -> lift.
 # An unreadable head, state or host is never a reason to lift. Log: /tmp/lane_six/hold-lift.log
 OK=$1; C=/home/reviewer/src/sample_project6; P=/var/tmp/example-lane/rr/placements.log; LG=/tmp/lane_six/hold-lift.log
-SET="16054:daf75308:l4tls16054 16057:f200c1f8:l4tls16057 15442:86c2c675: 15384:e88a31af: 15948:73ffc2bc: 15816:cc2ef58c: 15967:cc03f435: 15962:e83d262f: 15045:25066bf7: 16046:cb4c78e3:l3tls16046 16037:fe33de3d:l5tls16037 16062:01082f0b:l4tls16062 16064:0ef04800:l5tls16064 16042:95421553:l1tls16042 16029:6c7f9dd1:l2tls16029 16026:5be793d5:l8tls16026 16025:722ace79:l4tls16025 16060:79bf6dcd:l1tls16060 15974:c03bf772:l3tls15974 15976:14b5e089:l3tls15976 15673:a54a1b97:l1tls15673 15660:4c79aeef:l4tls15660 15027:35285733: 16038:5de15a4b:l5tls16038"
+SET="16054:daf75308:l4tls16054 16057:f200c1f8:l4tls16057 15442:86c2c675: 15384:e88a31af: 15948:81ca5325: 15816:cc2ef58c: 15967:cc03f435: 15962:e83d262f: 15045:25066bf7: 16046:cb4c78e3:l3tls16046 16037:fe33de3d:l5tls16037 16062:01082f0b:l4tls16062 16064:aa3ced96: 16042:95421553:l1tls16042 16029:6c7f9dd1:l2tls16029 16026:5be793d5:l8tls16026 16025:722ace79:l4tls16025 16060:79bf6dcd:l1tls16060 15974:c03bf772:l3tls15974 15976:14b5e089:l3tls15976 15673:a54a1b97:l1tls15673 15660:4c79aeef:l4tls15660 15027:35285733: 16038:5de15a4b:l5tls16038"
 say() { echo "$(date -u +%FT%TZ) $*" >> $LG; }
 say "START ok-dir=$OK"
 while :; do n=0; for x in $SET; do IFS=: read -r p h t <<< "$x"; u=l6-autocover-hold-$p; systemctl --user -q is-active $u || continue; n=$((n+1)); why=
