@@ -15,13 +15,14 @@ load_ok() { awk -v m="$LOADMAX" '{exit !($1 <= m)}' /proc/loadavg; }
 load_ok || { echo "RECLAIM SKIP-LOAD load1=$(cut -d' ' -f1 /proc/loadavg) > $LOADMAX: no pass; free/pct:$(free)"; exit 0; }
 busy_lock() { grep -q '^\(HOLDER\|WAITING\)' "$1" 2>/dev/null; }
 MIN_G=${MIN_G:-40}
+AUTO=0
 if [ $# -eq 0 ]; then
-  # Auto: every slot whose lock is idle now, largest target first, targets of at least MIN_G GB only.
+  # Auto (fixed 10:3xZ: sizing every idle slot first ran past the pass timeout and moved nothing): list the slots whose
+  # lock is idle now, no du here; each is sized and judged ONE at a time in the loop below (targets >= MIN_G GB only).
+  AUTO=1
   set -- $(for d in "$HOME"/review_lane-*/remote-target-l6; do [ -d "$d" ] || continue; s=${d%/remote-target-l6}; x=${s##*/review_lane-}
-    X=$(echo "$x" | tr a-z A-Z); f=$HOME/locks/BUILD-VM-IN-USE-$X.lock; [ -f "$f" ] || continue; busy_lock "$f" && continue
-    load_ok || { echo "STOP-LOAD" >&2; break; }; g=$(timeout 120 ionice -c3 nice -n19 du -sBG --apparent-size "$d" 2>/dev/null | cut -f1 | tr -d G); [ -n "$g" ] && [ "$g" -ge "$MIN_G" ] && echo "$g $x"
-  done | sort -rn | awk '{print $2}')
-  echo "auto: idle slots with >= ${MIN_G}G targets: ${*:-none}"
+    X=$(echo "$x" | tr a-z A-Z); f=$HOME/locks/BUILD-VM-IN-USE-$X.lock; [ -f "$f" ] || continue; busy_lock "$f" || echo "$x"; done)
+  echo "auto: idle slots now: ${*:-none} (each sized in turn; >= ${MIN_G}G reclaimed)"
 fi
 moved=()
 for x in "$@"; do
@@ -39,6 +40,7 @@ for x in "$@"; do
   busy_lock "$f" && { echo "$x: SKIP lock turned busy"; continue; }
   load_ok || { echo "RECLAIM STOP-LOAD load1=$(cut -d' ' -f1 /proc/loadavg) > $LOADMAX before $x"; break; }
   sz=$(timeout 120 ionice -c3 nice -n19 du -sBG --apparent-size "$d/remote-target-l6" 2>/dev/null | cut -f1)
+  if [ "$AUTO" = 1 ]; then g=${sz%G}; { [ -n "$g" ] && [ "$g" -ge "$MIN_G" ]; } || { echo "$x: small or unread (${sz:-?}), skip"; continue; }; fi
   if [ "$MODE" = delete ]; then
     mv "$d/remote-target-l6" "$d/remote-target-l6.reclaim-$TS" && { moved+=("$d/remote-target-l6.reclaim-$TS"); echo "$x: MOVED aside ($sz)"; }
   else echo "$x: WOULD reclaim remote-target-l6 ($sz)"; fi
