@@ -28,7 +28,9 @@ case " $G " in *" scripts/check-tests-lane.sh "*|*" scripts/check-tests-lane.sh+
 # check-tests-lane step when a cover row of it at this head is RUNNING or GREEN; a cover row (cover*) drops it when a lane GATE row
 # of it is. Red/killed/unreadable copies do not count. R37 is not exempt. A row left with no gate is not launched.
 case " $G " in *" scripts/check-tests-lane.sh "*|*" scripts/check-tests-lane.sh+"*) . ./tl-dup.sh
-  if l6_tl_dup "$H" "$TP"; then G2=; for g in $G; do case "$g" in scripts/check-tests-lane.sh|scripts/check-tests-lane.sh+*) echo "TL-DUP ${H:0:8} $g dropped for $TP: a running/green copy exists";; *) G2="$G2 $g";; esac; done
+  # L6 8 Dec (XO 18:3xZ): crall, the pre-cut whole-suite run, never gives way to a cover copy at the cut head (the same exemption
+  # as WCG EXEMPT-CRALL below); it always runs its own tests-lane step. Every other tag is unchanged.
+  if [ "$TP" != crall ] && l6_tl_dup "$H" "$TP"; then G2=; for g in $G; do case "$g" in scripts/check-tests-lane.sh|scripts/check-tests-lane.sh+*) echo "TL-DUP ${H:0:8} $g dropped for $TP: a running/green copy exists";; *) G2="$G2 $g";; esac; done
     G=${G2# }; [ -n "$G" ] || { echo "TL-DUP ${H:0:8}: no gate left, nothing launched"; exit 0; }; fi;; esac
 # L6 7 Dec (TEST-SCOPE-B guard, build-train a942745 lines 284-376; XO order + observer points a-d, 18:36 AEDT): the whole-crate
 # due question at the gate-row launcher. Its OWN switch, rr/WHOLECRATE-GATEROW (L6_WCG_SWITCH overrides; absent or any first
