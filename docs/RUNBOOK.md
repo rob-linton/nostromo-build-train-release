@@ -115,9 +115,35 @@ Only when `v3ctl.py gate` says MET and the XO has been told the minute. Then, wi
 row; then without `--dry-run`. It marks the host avoided, waits for its rows, and stops the instance. Never terminate.
 On one host the watchdog's CAPACITY alert means: start the second host (the XO's action).
 
+## Running a train program by hand: its dry mode still writes
+
+A dry flag on a train program is about what it DOES to the train (end a row, rename a file, restart a unit). It is not
+a promise that it writes nothing. Twice a hand run "to look" changed what the page reads:
+
+- 7 Dec 2026: a `watchdog.py --dry` pass rewrote `~/train-v3/label-times.json`.
+- 8 Dec 2026: a branch's `reaper.py --once --dry-run` wrote its heartbeat, the mode "dry", its last-round line and a
+  new key into `~/train-v3/state.db`. No row was touched and the live service wrote its own status back 25 s later,
+  but for that time the store said the reaper was in dry mode.
+
+The rule: a trial of an uninstalled branch runs against a COPY of the state, never the live one.
+
+```
+cp -a ~/train-v3/state.db /tmp/<scratch>/state.db        # and any other file the program reads from the state folder
+TRAIN_V3_STATE=/tmp/<scratch> python3 <branch>/train/bin/<program>.py --once --dry-run
+```
+
+Before running any train program by hand, with or without a dry flag, read what it writes: `grep -n "kv_set\|emit(\|open(.*'w'\|os.rename\|os.replace" <program>`. Read-only views are listed under "Views" above; everything
+under `train/bin/measure/` only reads. The picker's rule tools (`head.sh`, `place.sh`, `floor.sh`, `next.sh`) write a
+live rule file and a CHANGES line on every form except `status`; their tests point `*_RR` at a temporary folder.
+
 ## Tests
 
 ```
+python3 train/tests/test_onehost_demand.py  # 12 cases: the one-host test's demand line (could one machine carry the work?)
+python3 train/sched/tests/test_floor.py     # 21 cases: the class floor (rr/SCHED-V3-FLOOR); floor-mutants.py 34 faults; floor-e2e.sh 12 cases
+bash train/sched/tests/floor-watch-test.sh  # 8 cases: the floor watch's three pulls, against a temporary folder
+bash train/sched/charges/test-charge-tripwire-v4.sh   # 25 cases: the charge watch's bar on runs of readings
+bash train/sched/charges/test-charge-watch-run.sh     # 5 cases: the charge watch's restarting wrapper
 python3 train/tests/test_reaper.py        # 64 rule cases
 python3 train/tests/test_watchdog.py      # 65 cases
 python3 train/tests/test_hungrow.py       # 6 cases (a row's CPU time from the host; the hung-row rule)
