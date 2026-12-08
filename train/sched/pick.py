@@ -289,6 +289,7 @@ class Locked(object):
         self.place = None                # text of rr/SCHED-V3-PLACE when readable (v3 only: the load-aware host choice)
         self.head = None                 # text of rr/SCHED-V3-HEAD when readable (v3 only: the asking head)
         self.floor = None                # text of rr/SCHED-V3-FLOOR when readable (v3 only: the class floor)
+        self.caphead = None              # text of rr/SCHED-V3-CAPHEAD when readable (v3 only: the confined head)
         self.upsert_now = None           # shadow only: the clock value of the bash picker's own list update (handed over)
         self.__dict__.update(kw)
 
@@ -995,7 +996,25 @@ def decide_steps(inp):
                            'since': fl_since, 'row': (fl_row or '')[:120],
                            'passed': [[w[:120], why] for w, why in fl_passed][:10], 'would_go_on': floor_go}
     floor_on = floor_go and FLC['mode'] == 'on'
-    if ORD and not ord_is_head() and not (head_go and HDC['mode'] == 'on') and not floor_on:   # bash:279
+    # v3 confined head (rr/SCHED-V3-CAPHEAD; ABSENT = the rules above exactly). docs/CAPHEAD-RULE.md. A full test-suite
+    # row is kept off a host that already runs its cap of such rows. When it is the head and the other host is paced,
+    # it is refused, and the host at its cap, which the pace would let take a start, stays shut to every other row
+    # (8 Dec: 591 s of 130 min). The asking-head rule passes over full test-suite rows only when EVERY host is at the
+    # cap. This rule does the same for a caller whose own open hosts are ALL at the cap: no full test-suite row can use
+    # any host this caller could start on, so none of them is ahead of it there. Only with the asking-head rule
+    # present; a full test-suite caller never; a host whose count was not read is not "at the cap".
+    CHC = caphead_params(lk.caphead) if (ORD and HDC is not None) else None
+    cap_go = False
+    if CHC is not None:
+        ch_open = sorted({host_of(x) for x in L if x in N})
+        ch_capped = [h for h in ch_open if int(TLCAP) > 0 and h in TLC and is_digits(str(TLC[h])) and int(TLC[h]) >= int(TLCAP)]
+        ch_conf = bool(ch_open) and len(ch_capped) == len(ch_open) and not TLKIND and not cap_full
+        ch_eff, ch_passed = (head_effective(O['ranked'], O['byid'], OID, now, HDC['asking'], True) if ch_conf else (None, []))
+        cap_go = ch_conf and ch_eff == OID and not ord_is_head() and not head_go
+        d.info['caphead'] = {'mode': CHC['mode'], 'open': ch_open, 'capped': ch_capped, 'confined': ch_conf,
+                             'eff_head': (ch_eff or '')[:120], 'n_passed': len(ch_passed), 'would_go_on': cap_go}
+    cap_on = cap_go and CHC['mode'] == 'on' and HDC['mode'] == 'on'
+    if ORD and not ord_is_head() and not (head_go and HDC['mode'] == 'on') and not floor_on and not cap_on:   # bash:279
         ord_wait(lk)
         if hold_ok:
             d.out = 'HOLD'
@@ -1004,6 +1023,9 @@ def decide_steps(inp):
     if floor_on:
         d.say('FLOOR-TURN: %s (waiting %ss) takes the 1-in-%d start ahead of %s better-ranked waiter(s); head is %s'
               % (OID[:80], now - int(O['byid'][OID][2]), FLC['every'], d.info.get('waiters_ahead'), O['HEAD'][:80]), now)
+    if cap_on and not floor_on:
+        d.say('CAPHEAD: %s starts on %s, at its cap for full test-suite rows; the head %s cannot use it (%d full test-suite '
+              'or not-asking waiter(s) passed over)' % (OID[:80], '+'.join(ch_open), O['HEAD'][:80], len(ch_passed)), now)
     if head_go and HDC['mode'] == 'on':
         d.say('HEAD: %s goes ahead of %d better-ranked waiter(s): %s' % (
             OID[:80], len(passed), '; '.join('%s (%s)' % (w[:40], why) for w, why in passed[:4])), now)
@@ -1205,6 +1227,20 @@ def head_params(text):
             p['mode'] = f[1]
         elif f[0] == 'asking' and is_digits(f[1]) and 60 <= int(f[1]) <= 119:
             p['asking'] = int(f[1])
+    return p
+
+
+def caphead_params(text):
+    """rr/SCHED-V3-CAPHEAD -> its settings, or None when the file is absent (then every answer is as without the rule).
+    Lines "<name> <value>", # comments: mode observe|on (default observe: answer as without the rule, record what it
+    would do). The rule has no numbers of its own: it reads rr/TL-CAP and the asking-head rule's `asking`."""
+    if text is None:
+        return None
+    p = {'mode': 'observe'}
+    for line in text.split('\n'):
+        f = line.split('#', 1)[0].split()
+        if len(f) >= 2 and f[0] == 'mode' and f[1] in ('observe', 'on'):
+            p['mode'] = f[1]
     return p
 
 
@@ -1604,6 +1640,7 @@ def read_locked(base, env, led, lock_ok):
     lk.place = _readable_text(os.path.join(base, 'SCHED-V3-PLACE'))
     lk.head = _readable_text(os.path.join(base, 'SCHED-V3-HEAD'))
     lk.floor = _readable_text(os.path.join(base, 'SCHED-V3-FLOOR'))
+    lk.caphead = _readable_text(os.path.join(base, 'SCHED-V3-CAPHEAD'))
     lk.now = clock()
     return lk
 
@@ -1870,7 +1907,7 @@ def run(argv, env):
         _append_json(path, {'t': int(time.time()), 'hint': env.get('SLOTPICK_TAGHINT', ''), 'kind': env.get('SLOTPICK_KIND', ''),
                             'class': i['class'], 'out': d.out or '', 'rc': d.rc, 'host': i['host'], 'slot': i['slot'],
                             'reason': i['reason'], 'loads': i['loads'], 'charged': i['charged'],
-                            'waiters_ahead': i['waiters_ahead'], 'waiters_behind': i.get('waiters_behind'), 'place': i.get('place'), 'head': i.get('head'), 'floor': i.get('floor'),
+                            'waiters_ahead': i['waiters_ahead'], 'waiters_behind': i.get('waiters_behind'), 'place': i.get('place'), 'head': i.get('head'), 'floor': i.get('floor'), 'caphead': i.get('caphead'),
                             'pace': i.get('pace'),
                             'ms': int((time.monotonic() - t0) * 1000),
                             # the lean read only (absent otherwise, so a full read's line is unchanged): logged, never acted on
@@ -2008,7 +2045,7 @@ def run_shadow(argv, env):
                                'ms': int((time.monotonic() - t0) * 1000)},
                         'same': (v_out == b_out and v_rc == b_rci),
                         'loads': {'bash': b_loads, 'v3': d.info['loads']},
-                        'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head'), 'floor': d.info.get('floor'),
+                        'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head'), 'floor': d.info.get('floor'), 'caphead': d.info.get('caphead'),
                         'waiters_ahead': d.info.get('waiters_ahead'), 'waiters_behind': d.info.get('waiters_behind'),
                         'args': list(argv)[:60], 'pace': d.info.get('pace'), 'ledger': led_info,
                         'enq_handed': bool(handed),
