@@ -59,8 +59,8 @@ if [ "${1:-}" = --swap-equal ]; then
   # the engine and its head rule. This path is for an engine whose diff the OBSERVER HAS READ and whose minute the XO HAS
   # NAMED; the tool cannot check either, the run sheet does. What the tool does check, itself, every time:
   #   the engine being replaced is the one rr/SCHED-V3-ON names; no fallback log and no tripped flag; the guard is up;
-  #   rr/SCHED-V3-READ (the new engine's own settings file) is absent; and the differential, run here and now between the
-  #   two engine files under the v3 settings files that are live (rr/SCHED-V3-HEAD, rr/SCHED-V3-PLACE, on both sides), finds
+  #   and the differential, run here and now between the two engine files under the v3 settings files that are live
+  #   (rr/SCHED-V3-HEAD, -PLACE, -FLOOR and -READ, each on both sides), finds
   #   NO difference on 300 scenarios. Then: flag off, install, flag on with the new hash, in that order (the bash picker
   #   decides for those seconds), one CHANGES line naming both hashes, and the read-backs.
   why=${2:?--swap-equal needs a reason in quotes (who read the diff, who gave the minute)}
@@ -76,14 +76,20 @@ if [ "${1:-}" = --swap-equal ]; then
   [ ! -e "$HOME/train-v3/SCHED-GUARD-OFF" ] || ref "~/train-v3/SCHED-GUARD-OFF exists (the guard would not act)"
   [ ! -e "$RR/sched-v3-fallback.log" ] || ref "rr/sched-v3-fallback.log exists: the engine has stepped aside at least once; read it first"
   ls "$RR" | grep -q '^SCHED-V3-ON\.tripped' && ref "a tripped flag (rr/SCHED-V3-ON.tripped-*) exists: read it and move it away first"
-  [ ! -e "$RR/SCHED-V3-READ" ] || ref "rr/SCHED-V3-READ exists: the new settings file must not be present at the swap (the lean flip is its own step, at its own minute)"
   n=300; [ "$RR" != /var/tmp/example-lane/rr ] && n=${SWAP_EQUAL_TEST_N:-300}       # only a test folder may ask for fewer
   flat() { grep -v '^#' "$1" | sed '/^[[:space:]]*$/d' | awk 'NR > 1 {printf "\\n"} {printf "%s", $0}'; }
   dargs=(--n "$n" --seed "$(date +%s)" --engine "$HERE/pick.py" --ref-engine "$D/pick.py"); live=
   [ -r "$RR/SCHED-V3-HEAD" ] && { dargs+=(--head "$(flat "$RR/SCHED-V3-HEAD")"); live="$live HEAD[$(flat "$RR/SCHED-V3-HEAD" | sed 's/\\n/; /g')]"; }
   [ -r "$RR/SCHED-V3-PLACE" ] && { dargs+=(--place "$(flat "$RR/SCHED-V3-PLACE")"); live="$live PLACE[$(flat "$RR/SCHED-V3-PLACE" | sed 's/\\n/; /g')]"; }
   [ -r "$RR/SCHED-V3-FLOOR" ] && { dargs+=(--floor "$(flat "$RR/SCHED-V3-FLOOR")"); live="$live FLOOR[$(flat "$RR/SCHED-V3-FLOOR" | sed 's/\\n/; /g')]"; }
+  # rr/SCHED-V3-READ (the lean host read, live since 09:05Z on 7 Dec): on 7 Dec the swap refused while this file existed,
+  # because the engine coming in was the first to know it. Both engines know it now, so it goes on both sides like the
+  # other three (8 Dec; the observer read this change). An engine that does not know the file would decide differently
+  # under it and the differential would refuse the swap.
+  [ -r "$RR/SCHED-V3-READ" ] && { dargs+=(--read "$(flat "$RR/SCHED-V3-READ")"); live="$live READ[$(flat "$RR/SCHED-V3-READ" | sed 's/\\n/; /g')]"; }
   [ -n "$live" ] && dargs+=(--settings-both)
+  setsum() { for f in SCHED-V3-HEAD SCHED-V3-PLACE SCHED-V3-FLOOR SCHED-V3-READ; do echo "$f $(sha256sum "$RR/$f" 2>/dev/null | cut -d' ' -f1)"; done; }
+  set0=$(setsum)       # the four settings files as the differential is given them: none may change while it runs
   echo "differential: ${cur:0:12} (deciding) against ${src:0:12} (to install), $n scenarios, v3 settings on both sides:${live:- none}; started $(date -u +%FT%TZ)"
   dout=$(python3 -B "$HERE/tests/diff-test.py" "${dargs[@]}" 2>&1); dlast=$(tail -n 1 <<< "$dout")
   case "$dlast" in
@@ -92,7 +98,7 @@ if [ "${1:-}" = --swap-equal ]; then
   esac
   echo "differential: $dlast; ended $(date -u +%FT%TZ)"
   # nothing may have moved while the differential ran
-  read -r want2 _ < "$flag" 2>/dev/null; [ "${want2:-}" = "$cur" ] && [ "$(sha256sum "$D/pick.py" | cut -d' ' -f1)" = "$cur" ] && [ "$(sha256sum "$HERE/pick.py" | cut -d' ' -f1)" = "$src" ] && [ ! -e "$RR/sched-v3-fallback.log" ] && [ ! -e "$RR/SCHED-V3-READ" ] || ref "the flag, an engine file, the fallback log or rr/SCHED-V3-READ changed while the differential ran"
+  read -r want2 _ < "$flag" 2>/dev/null; [ "${want2:-}" = "$cur" ] && [ "$(sha256sum "$D/pick.py" | cut -d' ' -f1)" = "$cur" ] && [ "$(sha256sum "$HERE/pick.py" | cut -d' ' -f1)" = "$src" ] && [ ! -e "$RR/sched-v3-fallback.log" ] && [ "$(setsum)" = "$set0" ] || ref "the flag, an engine file, the fallback log or a v3 settings file (rr/SCHED-V3-HEAD, -PLACE, -FLOOR, -READ) changed while the differential ran"
   headsum=$(sha256sum "$RR/SCHED-V3-HEAD" 2>/dev/null | cut -d' ' -f1); g0=$(systemctl --user show train-sched-guard -p ActiveEnterTimestamp --value 2>/dev/null)
   # off (the bash picker decides), install, on
   # THE OFF WINDOW (the observer's race, 7 Dec). A caller already past the picker's test for the flag must be allowed to

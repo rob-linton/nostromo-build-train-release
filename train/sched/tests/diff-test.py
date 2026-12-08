@@ -605,7 +605,7 @@ def main():
     ap.add_argument('--max-diverging', type=int, default=0, help='stop after this many divergences (0 = run them all)')
     ap.add_argument('--place', default=None, help='text of rr/SCHED-V3-PLACE to put on the ENGINE side only, e.g. "mode observe" '
                     '(normalisation 2: the engine setting that file aside, which the bash picker cannot do, is taken out of the comparison and counted)')
-    ap.add_argument('--settings-both', action='store_true', help='with --ref-engine: put the --place and --head files on BOTH sides (two engines under the same settings; normalisations 2 and 3 are then not applied)')
+    ap.add_argument('--settings-both', action='store_true', help='with --ref-engine: put the --place, --head, --floor and --read files on BOTH sides (two engines under the same settings; normalisations 2 and 3 are then not applied)')
     ap.add_argument('--read', default=None, help='text of rr/SCHED-V3-READ to put on the ENGINE side only, e.g. "mode lean" (normalisation 6: the per-slot count after each "/" in a pick line\'s "queue/deps" list is taken out of the comparison on both sides, and counted)')
     ap.add_argument('--head', default=None, help='text of rr/SCHED-V3-HEAD to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker\'s')
     ap.add_argument('--floor', default=None, help='text of rr/SCHED-V3-FLOOR to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker')
@@ -664,7 +664,7 @@ def main():
                     w(os.path.join(d, 'SCHED-V3-HEAD'), a.head.replace('\\n', '\n') + '\n')
                 if a.floor is not None and (side == 'v3' or a.settings_both):
                     w(os.path.join(d, 'SCHED-V3-FLOOR'), a.floor.replace('\\n', '\n') + '\n')
-                if a.read is not None and side == 'v3':
+                if a.read is not None and (side == 'v3' or a.settings_both):
                     w(os.path.join(d, 'SCHED-V3-READ'), a.read.replace('\\n', '\n') + '\n')
                 out, err, rc = run(d, args, env, now, bindir, os.path.abspath(a.ref_engine) if (a.ref_engine and side == 'bash') else None)
                 if side == 'bash' or a.via_handover:     # via the hand-over lines the bash picker can run on the engine side too (after a step-aside)
@@ -681,7 +681,8 @@ def main():
                     err = b'\n'.join(kept)
                 res[side] = (out, rc, err, snapshot(d))
             b, v = res['bash'], res['v3']
-            if a.read is not None:           # normalisation 6: the lean read prints 0 for the per-slot count; the settings file is on the engine side only
+            if a.read is not None and not a.settings_both:   # normalisation 6: the lean read prints 0 for the per-slot count; the settings file is on the engine side only
+                                                             # (with --settings-both the file is on both sides and both print the same: nothing is normalised)
                 def _nocount(blob):
                     return b''.join((re.sub(rb'(=[0-9?]+)/[0-9?]+', rb'\1/W', ln) if b'of queue/deps ' in ln else ln) for ln in blob.splitlines(True))
                 b2 = (b[0], b[1], _nocount(b[2]), {k: (_nocount(val) if k == 'ledger' else val) for k, val in b[3].items()})
