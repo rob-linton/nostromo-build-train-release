@@ -88,6 +88,11 @@ HUNG_ROW_PAGE_S = _env("HUNG_ROW_PAGE_S", 1800)
 HUNG_ROW_DROP_S = _env("HUNG_ROW_DROP_S", 1)
 HUNG_ROW_MAX = _env("HUNG_ROW_MAX", 10)
 DISK_MIN_GB = _env("DISK_MIN_GB", 300)
+# The row guard on a build host stops rows at 90% of the disk used: about 800 GB free on the 7,935 GB disks of worker_a and
+# worker_b (read by df on 8 Dec 2026). The alert has to come BEFORE that line, with the time left at the current rate.
+DISK_GUARD_GB = _env("DISK_GUARD_GB", 800)
+DISK_WARN_MIN, DISK_PAGE_MIN = _env("DISK_WARN_MIN", 180), _env("DISK_PAGE_MIN", 60)       # minutes to the guard's line
+DISK_WARN_ABOVE_GB, DISK_PAGE_ABOVE_GB = _env("DISK_WARN_ABOVE_GB", 400), _env("DISK_PAGE_ABOVE_GB", 100)   # by level alone
 HOLD_LABEL_S = _env("HOLD_LABEL_S", 7200)
 # Check arms: an arm's own run takes minutes (3 to 5 on 6 Dec), so 15 min with units active and no arm starting or ending
 # means they wait (on each other, or on a lock). On 6 Dec they waited 50 min (00:32Z to 01:23Z) and nothing said so.
@@ -1342,6 +1347,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["launcher_drops"] = inject["launcher_drops"] if "launcher_drops" in inject else launcher_drops(now)
     f["stacks"] = inject["stacks"] if "stacks" in inject else stack_bottoms(c, now)
     f["hold_file"] = inject["hold_file"] if "hold_file" in inject else hold_file_prs(T.RR)
+    f["disk_rate"] = inject["disk_rate"] if "disk_rate" in inject else disk_rates(c, now)
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)
@@ -2100,11 +2106,66 @@ def rule_hung_row(f):
     return out
 
 
+def disk_rate_of(samples, now, window_s=3600, min_n=10, min_span_s=1200):
+    """Pure. samples [(t, free GB)] -> GB an hour over the last window_s (negative = filling), or None when there are
+    fewer than min_n samples or they span less than min_span_s: too little to call a rate."""
+    w = [(t, g) for t, g in samples if t >= now - window_s]
+    if len(w) < min_n or w[-1][0] - w[0][0] < min_span_s:
+        return None
+    return (w[-1][1] - w[0][1]) / ((w[-1][0] - w[0][0]) / 3600.0)
+
+
+def disk_rates(c, now):
+    """Each build host's free-disk rate from the recorder's own samples of the last hour. -> {host: GB an hour}."""
+    by = collections.defaultdict(list)
+    try:
+        for t, subj, data in c.execute("SELECT t, subject, data FROM events WHERE kind='host.sample' AND t > ? ORDER BY t", (now - 3600,)):
+            try:
+                v = json.loads(data).get("disk_free_gb")
+            except ValueError:
+                continue
+            if isinstance(v, (int, float)):
+                by[subj].append((t, v))
+    except sqlite3.Error:
+        return {}
+    return {h: r for h, r in ((h, disk_rate_of(v, now)) for h, v in by.items()) if r is not None}
+
+
 def rule_disk(f):
-    return [Alert(f"DISK {h['host']}", "warn",
-                  f"Build host {h['host']} has {h['disk_free_gb']:.0f} GB of disk free (alert under {DISK_MIN_GB} GB): builds "
-                  f"fail when it fills.", {"disk_free_gb": h["disk_free_gb"]})
-            for h in f["hosts"] if h.get("disk_free_gb") is not None and h["disk_free_gb"] < DISK_MIN_GB]
+    """A build host's disk is near the row guard's line (90% used, DISK_GUARD_GB free), by its level or by the time left
+    at the last hour's rate. 8 Dec 2026: worker_a fell from 2,851 GB free to 1,281 in eight hours while this alert stood
+    at 300 GB, below the line at which the guard was about to stop rows; lane 6 caught it, not the page.
+    A warning under DISK_WARN_MIN minutes to the line or within DISK_WARN_ABOVE_GB of it; a page under DISK_PAGE_MIN
+    minutes, within DISK_PAGE_ABOVE_GB, or past it."""
+    out = []
+    rates = f.get("disk_rate") or {}
+    for h in f["hosts"]:
+        free = h.get("disk_free_gb")
+        if free is None:
+            continue
+        rate = rates.get(h["host"])
+        above = free - DISK_GUARD_GB
+        mins = above / (-rate) * 60 if (rate is not None and rate < -1 and above > 0) else None
+        if above <= 0 or above < DISK_PAGE_ABOVE_GB or (mins is not None and mins < DISK_PAGE_MIN):
+            sev = "page"
+        elif above < DISK_WARN_ABOVE_GB or (mins is not None and mins < DISK_WARN_MIN):
+            sev = "warn"
+        else:
+            continue
+        if rate is None:
+            trend = "its rate over the last hour is not known"
+        elif rate < -1:
+            trend = f"it is filling at {-rate:.0f} GB an hour over the last hour"
+        else:
+            trend = "it is not falling over the last hour"
+        left = (f"; at that rate it reaches the line in {dur(mins * 60)}" if mins is not None else "")
+        past = (f"It is already {-above:.0f} GB past the row guard's line: the guard is stopping rows. " if above <= 0 else "")
+        out.append(Alert(f"DISK {h['host']}", sev,
+                         f"Build host {h['host']} has {free:.0f} GB of disk free; {trend}{left}. {past}The row guard on the host "
+                         f"stops rows at 90% used, about {DISK_GUARD_GB} GB free, and builds fail when the disk fills. Lane 6 "
+                         f"reclaims idle slots; check the other host before sending rows to it (python3 train/bin/v3ctl.py status).",
+                         {"disk_free_gb": free, "rate_gb_h": rate, "minutes_to_guard": mins}))
+    return out
 
 
 def rule_arm_stall(f):

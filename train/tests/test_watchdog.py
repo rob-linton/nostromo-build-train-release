@@ -955,8 +955,8 @@ def m_frozen_row():
 @case
 def n_disk():
     a = W.rule_disk(healthy(hosts=[host("worker_a", disk_free_gb=299.0), host("worker_b")]))
-    eq([(x.id, x.severity) for x in a], [("DISK worker_a", "warn")])
-    eq(ids(W.rule_disk(healthy(hosts=[host("worker_a", disk_free_gb=300.0), host("worker_b", disk_free_gb=None)]))), [])
+    eq([(x.id, x.severity) for x in a], [("DISK worker_a", "page")], "until 8 Dec a warning at 300 GB; that is past the row guard's line")
+    eq(ids(W.rule_disk(healthy(hosts=[host("worker_a", disk_free_gb=1300.0), host("worker_b", disk_free_gb=None)]))), [])
 
 
 # ------------------------------------------------------------ evaluate and transition
@@ -1955,6 +1955,40 @@ def the_one_host_line_on_the_page_keeps_each_failing_figure_whole():
     fmt = [l for l in src.splitlines() if "one host's hourly starts at the level in force" in l]
     eq(len(fmt), 1, "the demand line's format string")
     assert fmt[0].index(";") < fmt[0].index("median of"), fmt[0]
+
+
+@case
+def the_disk_alert_fires_before_the_row_guard_does_and_says_how_long_is_left():
+    # 8 Dec 2026: worker_a fell from 2,851 GB free to 1,281 in eight hours (about 230 GB an hour). The row guard stops rows at
+    # 90% used, about 800 GB free on these 7,935 GB disks; this alert stood at 300 GB, so the page would have said nothing
+    # until after rows were being stopped. Lane 6 caught it, not the watchdog.
+    def al(free, rate=None, other=4000.0):
+        f = healthy(hosts=[host("worker_a", disk_free_gb=free), host("worker_b", disk_free_gb=other)], disk_rate={} if rate is None else {"worker_a": rate})
+        return [(a.id, a.severity) for a in W.rule_disk(f)], (W.rule_disk(f)[0].message if W.rule_disk(f) else "")
+    eq(al(4000.0, -230.0)[0], [], "13 hours to the line: nothing")
+    eq(al(1448.0, -230.0)[0], [("DISK worker_a", "warn")], "2 h 49 min to the line at this rate: a warning")
+    m = al(1448.0, -230.0)[1]
+    assert "1448 GB" in m and "230 GB an hour" in m and "2 h 49 min" in m and "800 GB" in m and "row guard" in m, m
+    eq(al(1010.0, -230.0)[0], [("DISK worker_a", "page")], "under an hour to the line: a page")
+    eq(al(1700.0, -230.0)[0], [], "3 h 54 min: not yet")
+    eq(al(1700.0, -330.0)[0], [("DISK worker_a", "warn")], "the same disk filling faster: 2 h 43 min")
+    # with no rate known, or the disk not falling, the level alone decides: a warning within 400 GB of the line, a page within 100
+    eq(al(1250.0)[0], [], "no rate, 450 GB above the line")
+    eq(al(1150.0)[0], [("DISK worker_a", "warn")])
+    eq(al(1150.0, 50.0)[0], [("DISK worker_a", "warn")], "rising, but close")
+    eq(al(880.0, 50.0)[0], [("DISK worker_a", "page")])
+    assert "not falling" in al(1150.0, 50.0)[1], al(1150.0, 50.0)[1]
+    eq(al(700.0)[0], [("DISK worker_a", "page")], "past the line: the row guard is already stopping rows")
+    assert "is already" in al(700.0)[1], al(700.0)[1]
+    # each host by itself; a host with no reading is skipped
+    f = healthy(hosts=[host("worker_a", disk_free_gb=890.0), host("worker_b", disk_free_gb=None)], disk_rate={"worker_a": -100.0})
+    eq([(a.id, a.severity) for a in W.rule_disk(f)], [("DISK worker_a", "page")])
+    eq(al(900.0, -100.0)[0], [("DISK worker_a", "warn")], "exactly 100 GB above and exactly 60 minutes: still a warning")
+    # the rate comes from the recorder's own samples of the last hour
+    samples = [(NOW - 3600 + 60 * i, 2000.0 - 4.0 * i) for i in range(61)]          # 240 GB an hour
+    eq(round(W.disk_rate_of(samples, NOW)), -240)
+    eq(W.disk_rate_of(samples[:5], NOW), None, "too few samples, or too short a span, is no rate")
+    eq(W.disk_rate_of([(NOW - 100, 1000.0), (NOW - 90, 990.0)] * 6, NOW), None)
 
 
 def main():
