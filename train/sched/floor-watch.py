@@ -6,7 +6,8 @@ A pull is `floor.sh observe '<why>'` (the observer's undo), once, then exit 3. P
   B. a class 2 row's wait passes 60 minutes. Not counted: a row already over 60 minutes when this watch first saw it in
      class 2 (lifted there by hand from a lower class with its old wait, or waiting before the floor went on): its wait
      is not the floor's doing. They are listed once;
-  C. the engine's flag rr/SCHED-V3-ON is gone or a tripped/fallback file is there: the floor must not come back on with it.
+  C. the engine's flag is gone: a tripped/fallback file at once, or rr/SCHED-V3-ON absent on two looks 20 s or more apart
+     (a swap takes it away for a few seconds): the floor must not come back on with it.
 Reads rr/slotpick-waiters.tsv (label, class, enqueued, last seen) and the ledger rr/slotpick-recent.txt ("# <epoch> FLOOR <id>").
 FLOOR_RR points both this and floor.sh at another folder (tests)."""
 import os, subprocess, sys, time
@@ -14,6 +15,7 @@ import os, subprocess, sys, time
 RR = os.environ.get('FLOOR_RR', '/var/tmp/example-lane/rr')
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASKING, REL_WAIT, C2_WAIT, MARK_BACK = 119, 600, 3600, 600
+FLAG_GONE_S = 20          # the engine's flag counts as gone only when absent on looks this many seconds apart
 
 
 def stamp():
@@ -57,11 +59,34 @@ def name(label):
     return ' '.join(x for x in label.split() if not x.startswith('queue-') and len(x) != 40)[:70]
 
 
+def flag_gone(since, present, bad, now):
+    """Pure. Is the engine's flag GONE? -> (gone, since). A tripped or fallback file (`bad`) is gone at once: a swap never
+    makes one. The flag file merely absent is gone only when it has been absent on every look for FLAG_GONE_S: every
+    engine swap takes the flag away for a few seconds by design (8 Dec 2026: this watch would have put the floor back
+    to observe had its sample fallen inside a swap's three seconds). since: when first seen absent, or None."""
+    if bad:
+        return True, since
+    if present:
+        return False, None
+    if since is None:
+        return False, now
+    return now - since >= FLAG_GONE_S, since
+
+
 def check(now, seen):
-    """-> (why to pull or None, a one-line state). `seen`: label -> True when exempt from pull B."""
+    """-> (why to pull or None, a one-line state). `seen`: label -> True when exempt from pull B; its key '' holds when
+    the engine's flag was first seen absent."""
     flagbad = [x for x in os.listdir(RR) if x.startswith('SCHED-V3-ON.tripped') or x.startswith('sched-v3-fallback')]
-    if not os.path.exists(os.path.join(RR, 'SCHED-V3-ON')) or flagbad:
-        return 'C: the engine\'s flag is gone or tripped (%s)' % (', '.join(flagbad) or 'rr/SCHED-V3-ON absent'), ''
+    present = os.path.exists(os.path.join(RR, 'SCHED-V3-ON'))
+    gone, since = flag_gone(seen.get(''), present, flagbad, now)
+    if since is None:
+        seen.pop('', None)
+    else:
+        seen[''] = since
+    if gone:
+        return 'C: the engine\'s flag is gone or tripped (%s)' % (', '.join(flagbad) or 'rr/SCHED-V3-ON absent for %d s' % (now - since)), ''
+    if not present:
+        return None, 'the engine\'s flag is absent (first seen %d s ago): it counts as gone only if still absent at the next look %d s on' % (now - since, FLAG_GONE_S)
     ws = waiters()
     mk = marks(now)
     rel = [(now - e, lab) for lab, c, e, s in ws if c < 2 and now - e > REL_WAIT and now - s <= ASKING]
@@ -82,7 +107,7 @@ def check(now, seen):
         if now - e > C2_WAIT:
             return 'B: class 2 row %s has waited %d min (over 60)' % (name(lab), (now - e) // 60), ''
     return None, 'floor starts in the last 10 min: %d; class 0/1 rows waiting: %d (over 10 min and asking: %d); class 2 oldest counted wait: %d min (%s); class 2 rows not counted: %d' % (
-        len(mk), sum(1 for w in ws if w[1] < 2), len(rel), worst[0] // 60, name(worst[1]) or 'none', sum(1 for v in seen.values() if v))
+        len(mk), sum(1 for w in ws if w[1] < 2), len(rel), worst[0] // 60, name(worst[1]) or 'none', sum(1 for k, v in seen.items() if k and v))
 
 
 def main():

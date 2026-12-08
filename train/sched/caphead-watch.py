@@ -8,7 +8,8 @@ head from its own host (their load, their pacing gap), the head's wait grows.
 It runs only while the file says `mode on`, and ends when it does not. One pull is `caphead.sh observe`, then exit 3:
   A. a whole-crate row has been at the head of the queue, asking, for over HEAD_BAR_S (31 minutes) and the rule made a
      start in the last 10 minutes;
-  C. the engine's flag rr/SCHED-V3-ON is gone or a tripped or fallback file is there.
+  C. the engine's flag is gone: a tripped or fallback file at once, or rr/SCHED-V3-ON absent on two looks 20 s or more
+     apart (a swap takes it away for a few seconds).
 Reads the engine's decision log (the last 45 minutes). CAPHEAD_RR / CAPHEAD_STATE point it and caphead.sh elsewhere."""
 import json, os, re, subprocess, sys, time
 
@@ -17,6 +18,7 @@ ST = os.environ.get('CAPHEAD_STATE', os.path.expanduser('~/train-v3'))
 HERE = os.path.dirname(os.path.abspath(__file__))
 TL = re.compile(r'check-tests-lane|\sl[0-9]tl[0-9]{4,6}[a-z]?\s')
 HEAD_BAR_S, RECENT_S, ASKING_S, BACK_S = 1860, 600, 150, 2700
+FLAG_GONE_S = 20          # the engine's flag counts as gone only when absent on looks this many seconds apart
 stamp = lambda: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
 
 
@@ -30,6 +32,18 @@ def mode():
         return m
     except OSError:
         return None
+
+
+def flag_gone(since, present, bad, now):
+    """Pure. Is the engine's flag GONE? -> (gone, since). A tripped or fallback file is gone at once; the flag file merely
+    absent only when absent on every look for FLAG_GONE_S (a swap takes it away for a few seconds). See floor-watch.py."""
+    if bad:
+        return True, since
+    if present:
+        return False, None
+    if since is None:
+        return False, now
+    return now - since >= FLAG_GONE_S, since
 
 
 def judge(rows, now):
@@ -82,7 +96,7 @@ def main():
     a = sys.argv[1:]
     hours = float(a[a.index('--hours') + 1]) if '--hours' in a else 11
     every = float(a[a.index('--every') + 1]) if '--every' in a else 30
-    end, last = time.time() + hours * 3600, 0
+    end, last, flag_since = time.time() + hours * 3600, 0, None
     print('%s confined-head watch up: every %ds for %.1f h on %s; back to observe on A (a whole-crate head over %d min at the head while the rule starts rows) or C (flag gone)' % (stamp(), every, hours, RR, HEAD_BAR_S // 60), flush=True)
     while time.time() < end:
         m = mode()
@@ -91,8 +105,12 @@ def main():
             return 0
         now = int(time.time())
         bad = [x for x in os.listdir(RR) if x.startswith('SCHED-V3-ON.tripped') or x.startswith('sched-v3-fallback')]
-        if not os.path.exists(os.path.join(RR, 'SCHED-V3-ON')) or bad:
-            why, state = 'C: the engine\'s flag is gone or tripped (%s)' % (', '.join(bad) or 'rr/SCHED-V3-ON absent'), ''
+        present = os.path.exists(os.path.join(RR, 'SCHED-V3-ON'))
+        gone, flag_since = flag_gone(flag_since, present, bad, now)
+        if gone:
+            why, state = 'C: the engine\'s flag is gone or tripped (%s)' % (', '.join(bad) or 'rr/SCHED-V3-ON absent for %d s' % (now - flag_since)), ''
+        elif not present:
+            why, state = None, 'the engine\'s flag is absent: it counts as gone only if still absent at the next look'
         else:
             why, state = judge(window(now), now)
         if why:

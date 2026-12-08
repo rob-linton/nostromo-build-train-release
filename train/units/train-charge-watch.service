@@ -1,0 +1,21 @@
+# Build train v3: one of v3's own units. Edit in this repo, then train/bin/install-v3.sh.
+# The watch on rr/PICK-CHARGE-BY-KIND under its restarting wrapper (train/sched/charges/). The observer, 8 Dec 2026: a watch
+# started from a session's shell dies with the session, with the charge file still in. As a unit it outlives the session and
+# a reboot. With no file in, the wrapper waits armed (CHARGE_ARM_S: ten years); when the watch takes the file out, or the
+# file goes by another hand, the unit starts again and waits armed for the next time.
+[Unit]
+Description=Build train v3: charge-file watch (charge-watch-run.sh); takes rr/PICK-CHARGE-BY-KIND out on its bar, nothing else
+
+[Service]
+Type=simple
+WorkingDirectory=%h/src/build-train
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=CHARGE_ARM_S=315360000
+ExecStart=/bin/bash %h/src/build-train/train/sched/charges/charge-watch-run.sh
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

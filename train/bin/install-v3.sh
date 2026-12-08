@@ -1,9 +1,10 @@
 #!/bin/bash
-# install-v3.sh: install build train v3's own systemd USER units (docs/PLAN.md WP4). It touches exactly the five unit
+# install-v3.sh: install build train v3's own systemd USER units (docs/PLAN.md WP4). It touches exactly the unit
 # files named below and no other unit: lane 6's train-* loop units and every l6-*/l9-* unit are left alone.
 #
-#   install-v3.sh                  copy the five unit files to ~/.config/systemd/user and daemon-reload; starts nothing
+#   install-v3.sh                  copy the unit files to ~/.config/systemd/user and daemon-reload; starts nothing
 #   install-v3.sh --enable <name>  the same, then enable and start ONE of: train-evlog train-watchdog train-reaper train-sched-guard
+#                                  train-charge-watch train-floor-watch (the two rule watches, 8 Dec 2026)
 #                                  train-drift (train-drift enables its timer, which runs the service every 10 min)
 #   install-v3.sh --status         is-active / is-enabled for each, and whether the installed file matches the repo
 #
@@ -14,8 +15,9 @@ REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 SRC=$REPO/train/units
 DST=${TRAIN_V3_UNIT_DIR:-$HOME/.config/systemd/user}
 read -r -a SC <<< "${TRAIN_V3_SYSTEMCTL:-systemctl --user}"
-FILES=(train-evlog.service train-watchdog.service train-reaper.service train-drift.service train-drift.timer train-sched-guard.service)
-NAMES=(train-evlog train-watchdog train-reaper train-drift train-sched-guard)
+FILES=(train-evlog.service train-watchdog.service train-reaper.service train-drift.service train-drift.timer train-sched-guard.service
+       train-charge-watch.service train-floor-watch.service)
+NAMES=(train-evlog train-watchdog train-reaper train-drift train-sched-guard train-charge-watch train-floor-watch)
 
 unit_of() {   # the unit that is enabled for a name: the drift recorder is driven by its timer
   case $1 in train-drift) echo train-drift.timer;; *) echo "$1.service";; esac

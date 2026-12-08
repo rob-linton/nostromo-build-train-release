@@ -15,8 +15,9 @@ A run ends at a reading at or under its bar. A host with no reading for 90 secon
 silence proves nothing either way. Readings: the engine's decision lines (5-minute load and pressure on every line; the
 1-minute load when rr/SCHED-V3-PLACE is present) and the load sampler's lines every 30 s (1- and 5-minute loads).
 Every ended run over 96 goes to ~/train-v3/charge-runs.jsonl with its length, peak and the sampler's last line for the host.
-Red rows are reported, not acted on. It exits, changing nothing, when the file has gone without it or the engine's flag
-has gone. Heartbeat: ~/train-v3/charge-tripwire.beat. CHARGE_TRIPWIRE_RR / CHARGE_TRIPWIRE_STATE point it elsewhere (tests)."""
+Red rows are reported, not acted on. It exits, changing nothing, when the file has gone without it, or when the engine's
+flag has gone: a tripped or fallback file at once, the flag file absent only after FLAG_GONE_S (20 s) of looks, since
+every engine swap takes the flag away for a few seconds. Heartbeat: ~/train-v3/charge-tripwire.beat. CHARGE_TRIPWIRE_RR / CHARGE_TRIPWIRE_STATE point it elsewhere (tests)."""
 import collections, json, os, re, sys, time
 
 RR = os.environ.get('CHARGE_TRIPWIRE_RR', '/var/tmp/example-lane/rr')
@@ -29,6 +30,7 @@ L5_BAR, L5_RUN_S = 85.0, 180          # (c)
 PSI_BAR, PSI_SECS = 10.0, 300         # (d)
 SOFT_RUN_S, SOFT_RUNS, SOFT_WINDOW = 30, 2, 3600
 SILENT_S = 90
+FLAG_GONE_S = 20          # the engine's flag counts as gone only when absent on looks this many seconds apart
 stamp = lambda t=None: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t))
 say = lambda *a: print(stamp(), *a, flush=True)
 
@@ -96,6 +98,20 @@ def lighten(text):
     return '\n'.join(out), n
 
 
+def flag_gone(since, present, bad, now):
+    """Pure. Is the engine's flag GONE? -> (gone, since). A tripped or fallback file (`bad`) is gone at once: a swap never
+    makes one. The flag file merely absent is gone only when it has been absent on every look for FLAG_GONE_S: every
+    engine swap takes the flag away for a few seconds by design (8 Dec 2026: a three-second flag-off ended this watch
+    and left the charge file in with nothing watching it for 23 s). since: when it was first seen absent, or None."""
+    if bad:
+        return True, since
+    if present:
+        return False, None
+    if since is None:
+        return False, now
+    return now - since >= FLAG_GONE_S, since
+
+
 def tail_lines(fh):
     out = []
     while True:
@@ -149,7 +165,7 @@ def main():
     fs = open(SAMP, errors='replace'); fs.seek(0, 2)
     r1 = collections.defaultdict(lambda: Run(L1_BAR)); r5 = collections.defaultdict(lambda: Run(L5_BAR, True))
     psi = collections.defaultdict(list); seen = {}; lastsamp = {}; over_min = set(); ended = []; softened = False
-    t_in = None; last_note = 0
+    t_in = None; last_note = 0; flag_since = None
     say('armed: waiting for %s. Bars: 1-minute load over %.0f for %d s running; over %.0f in more than %d of the last %d host-minutes; 5-minute load at or over %.0f for %d s running; CPU pressure over %.0f%% for %d s. Short of removal: %d runs over %.0f of %d s or more inside an hour moves the light line 4 to 6.'
         % (F, L1_BAR, L1_RUN_S, L1_BAR, MIN_OVER, 2 * MIN_WINDOW, L5_BAR, L5_RUN_S, PSI_BAR, PSI_SECS, SOFT_RUNS, L1_BAR, SOFT_RUN_S))
     while time.time() < end:
@@ -193,9 +209,16 @@ def main():
         if not os.path.exists(F):
             say('EXIT: the file has gone without this watch: rr now holds %s' % ' '.join(sorted(x for x in os.listdir(RR) if x.startswith('PICK-CHARGE-BY-KIND') or x.startswith('SCHED-V3-ON') or 'fallback' in x)))
             return 4
-        if not os.path.exists(os.path.join(RR, 'SCHED-V3-ON')):
-            say('EXIT: the engine flag has gone while the file is in')
+        bad = [x for x in os.listdir(RR) if x.startswith('SCHED-V3-ON.tripped') or x.startswith('sched-v3-fallback')]
+        was = flag_since
+        gone, flag_since = flag_gone(flag_since, os.path.exists(os.path.join(RR, 'SCHED-V3-ON')), bad, now)
+        if gone:
+            say('EXIT: the engine flag has gone while the file is in (%s)' % (', '.join(bad) if bad else 'rr/SCHED-V3-ON absent for %d s' % (now - flag_since)))
             return 5
+        if flag_since is not None and was is None:
+            say('the engine flag is absent: watching on; it counts as gone only if still absent in %d s (a swap takes it away for a few seconds)' % FLAG_GONE_S)
+        if flag_since is None and was is not None:
+            say('the engine flag is back after %d s: nothing done' % (now - was))
         for t, h, v in one:
             seen[h] = now
             if v > L1_BAR:

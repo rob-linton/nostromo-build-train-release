@@ -1,7 +1,9 @@
 # The confined head: a host at its whole-crate cap is not shut to ordinary rows
 
-Design and evidence, 8 Dec 2026 (AEDT), for the observer's read. **State: BUILT on branch `sched-caphead` (commit
-revision-9a0c73491, engine `train/sched/pick.py` sha256 revision-526638acb), NOT installed. `rr/SCHED-V3-CAPHEAD` does not exist.**
+Design and evidence, 8 Dec 2026 (AEDT), for the observer's read. **State: the engine that carries the rule is INSTALLED
+and deciding since 04:16:08Z on 8 Dec (`train/sched/pick.py` sha256 revision-526638acb, swapped in from revision-bed9f7bf0 by
+`install-engine.sh --swap-equal`; the tool's differential 300 of 300 equal); the rule itself is OFF:
+`rr/SCHED-V3-CAPHEAD` does not exist. Next: `mode observe` on the observer's word, then `mode on` on its word.**
 Ordered by the observer (13:31 AEDT 8 Dec): [private quotation omitted]
 
 ## The fault, measured
@@ -73,3 +75,20 @@ it started, 90% under 2.6 minutes, 99% under 31. The watch `train/sched/caphead-
 while the file says on and puts it back to observe, once, when a whole-crate row has been at the head, asking, for
 over 31 minutes AND the rule made a start in the last 10 minutes; or when the engine's flag goes. A long wait with no
 start by the rule is not the rule's doing and does not pull.
+
+## The differential runs and the swap, 8 Dec 2026
+
+Seven runs, 03:06:52Z to 04:02:51Z, 1,850 scenarios, none diverging (`~/train-v3/evidence-caphead/`): no file against
+the live picker (250); head and confined-head files in observe (250); all four rule files in observe (250); the rule
+ON with the head rule only observing, the proof that it cannot act alone (250); through the hand-over lines in observe
+(250); and the candidate against the installed engine under the live files on both sides (300, twice).
+
+The swap, at the XO's minute 04:12:00Z: live revision-bed9f7bf0 against candidate revision-526638acb read back as 40 lines added
+and 3 removed (the wait test gains ` and not cap_on`; the two log lines gain the `caphead` record), read by the
+observer and the XO beforehand. The tool's differential 04:12:00Z to 04:16:05Z: seed 1796703120, 300 of 300 equal.
+Flag off 04:16:05Z, on 04:16:08Z; no fallback line, no tripped flag, the guard not restarted.
+
+What the swap showed that nobody had thought of: the three seconds with the flag off ended the charge watch, which is
+built to stop when the engine's flag goes; the charge file was unwatched for 23 seconds until the session restarted
+the watch. The floor's watch has the same clause as its pull C and was not caught only because its 15-second sample
+fell either side. Fix: in every watch the flag counts as gone only on two looks 20 seconds apart.

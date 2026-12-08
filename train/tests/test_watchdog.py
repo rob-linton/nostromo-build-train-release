@@ -1623,8 +1623,19 @@ def units_have_the_agreed_settings():
     assert not any(l.startswith("Restart=") for l in drift), "Restart= is refused by systemd on a oneshot"
     timer = open(os.path.join(UNITS, "train-drift.timer")).read().splitlines()
     assert "OnCalendar=*:0/10" in timer and "Unit=train-drift.service" in timer and "WantedBy=timers.target" in timer
-    eq(sorted(os.listdir(UNITS)), ["train-drift.service", "train-drift.timer", "train-evlog.service", "train-reaper.service",
-                                   "train-sched-guard.service", "train-watchdog.service"])
+    # the two rule watches (8 Dec 2026): a wrapper under bash, armed for ever, restarted like the rest
+    for n, ex_end, env in (("train-charge-watch", "train/sched/charges/charge-watch-run.sh", "CHARGE_ARM_S=315360000"),
+                           ("train-floor-watch", "train/sched/watch-run.sh SCHED-V3-FLOOR floor-watch.py", "WATCH_ARM_S=315360000")):
+        lines = open(os.path.join(UNITS, n + ".service")).read().splitlines()
+        for must in ("Restart=always", "RestartSec=30", "WantedBy=default.target", "WorkingDirectory=%h/src/build-train",
+                     "Environment=PYTHONUNBUFFERED=1", "Environment=HOME=%h", "Environment=" + env):
+            assert must in lines, f"{n}: missing {must}"
+        ex = [l for l in lines if l.startswith("ExecStart=")]
+        assert ex == ["ExecStart=/bin/bash %h/src/build-train/" + ex_end], f"{n}: {ex}"
+        assert os.path.exists(os.path.join(REPO, ex_end.split()[0])), f"{n}: its script is not in the repo"
+    eq(sorted(os.listdir(UNITS)), ["train-charge-watch.service", "train-drift.service", "train-drift.timer", "train-evlog.service",
+                                   "train-floor-watch.service", "train-reaper.service", "train-sched-guard.service",
+                                   "train-watchdog.service"])
 
 
 def run_install(args, dst, log, extra=None):
@@ -1643,8 +1654,9 @@ def installer_touches_only_v3_units():
     write(log, "")
     r = run_install([], dst, log)
     eq(r.returncode, 0, r.stderr)
-    eq(sorted(os.listdir(dst)), ["train-drift.service", "train-drift.timer", "train-evlog.service", "train-reaper.service",
-                                 "train-sched-guard.service", "train-signer.service", "train-watchdog.service"])
+    eq(sorted(os.listdir(dst)), ["train-charge-watch.service", "train-drift.service", "train-drift.timer", "train-evlog.service",
+                                 "train-floor-watch.service", "train-reaper.service", "train-sched-guard.service",
+                                 "train-signer.service", "train-watchdog.service"])
     eq(open(os.path.join(dst, "train-signer.service")).read(), "lane 9's unit\n", "a unit that is not v3's was changed")
     eq(open(log).read().split("\n")[:-1], ["daemon-reload"], "a plain install starts nothing")
     write(log, "")
@@ -1756,9 +1768,53 @@ def status_says_which_engine_decides_and_the_pacing_in_force():
     for want in ("charge by row kind ON", "start gap 120 s (default; no gap file)", "load-aware host choice file present, mode on",
                  "Set aside in the last 24 h: PICK-GAP.reverted-20261206T095801Z"):
         assert want in line, (want, line)
+    assert "class floor" not in line, line
+    open(os.path.join(d, "SCHED-V3-FLOOR"), "w").write("mode observe\n# mode on in a comment is not the mode\n")
+    assert "class floor file present, mode observe (it only records)" in W.pacing_facts(d, time.time())
+    open(os.path.join(d, "SCHED-V3-FLOOR"), "w").write("mode on\n# c\n")
+    line = W.pacing_facts(d, time.time())
+    assert "class floor ON (one start in three" in line and "load-aware host choice file present, mode on" in line, line
     f = healthy(pacing=line)
     page = W.render_status(f, {}, [])
     assert "Row starts are decided by the old picker (rr/slotpick.sh)" in page and ("Pacing in force: " + line) in page
+
+
+@case
+def a_rule_file_acting_with_its_watch_dead_is_a_page():
+    d = tempfile.mkdtemp(dir=TMP)
+    beat = os.path.join(d, "beat")
+    watches = tuple((n, a, s_, (beat if b_ else None), st) for n, a, s_, b_, st in W.RULE_WATCHES)
+    py = lambda script: ["/usr/bin/python3", "-B", "/x/train/sched/" + script, "11"]
+    facts = lambda cmds: W.rule_watch_facts(d, NOW, cmdlines=cmds, watches=watches)
+    eq(facts([]), [], "no rule file: nothing to watch")
+    open(os.path.join(d, "SCHED-V3-FLOOR"), "w").write("mode observe\n# mode on in a comment\n")
+    open(os.path.join(d, "SCHED-V3-NEXT"), "w").write("mode observe\nrows 4\n")
+    eq(facts([]), [], "files in observe act on nothing: no watch is owed")
+    open(os.path.join(d, "SCHED-V3-FLOOR"), "w").write("mode on\n")
+    f1 = facts([py("floor-watch.py")])
+    eq([(w["file"], w["running"], w["dead"]) for w in f1], [("SCHED-V3-FLOOR", True, False)], "floor on, its watch running")
+    eq([(w["file"], w["dead"]) for w in facts([py("next-watch.py"), ["bash", "-c", "x floor-watch.py"], ["/usr/bin/vim", "/x/floor-watch.py"]])],
+       [("SCHED-V3-FLOOR", True)], "a shell or an editor that merely names the script is not the watch")
+    open(os.path.join(d, "PICK-CHARGE-BY-KIND"), "w").write("4 x\n")
+    open(beat, "w").write("%d watching\n" % (NOW - 5))
+    both = [py("floor-watch.py"), ["python3", "-B", "/x/charges/charge-tripwire-v4.py", "11"]]
+    eq([(w["file"], w["dead"]) for w in facts(both)], [("PICK-CHARGE-BY-KIND", False), ("SCHED-V3-FLOOR", False)], "both alive")
+    open(beat, "w").write("%d watching\n" % (NOW - 120))
+    eq(facts(both)[0]["dead"], False, "a heartbeat exactly at the limit is alive")
+    open(beat, "w").write("%d watching\n" % (NOW - 121))
+    eq((facts(both)[0]["dead"], facts(both)[0]["beat_age"]), (True, 121), "a process that has stopped writing its heartbeat is dead")
+    os.remove(beat)
+    eq((facts(both)[0]["dead"], facts(both)[0]["beat_age"]), (True, None), "no heartbeat file: dead")
+    open(beat, "w").write("%d watching\n" % (NOW - 5))
+    eq(facts([py("floor-watch.py")])[0]["dead"], True, "a fresh heartbeat with no process is dead too (the file outlives its writer)")
+    eq(ids(W.rule_rule_watch_dead(healthy(rule_watches=facts(both)))), [])
+    eq(ids(W.rule_rule_watch_dead(healthy())), [], "facts not gathered: no alarm on a guess")
+    a = W.rule_rule_watch_dead(healthy(rule_watches=facts([])))
+    eq([(x.id, x.severity) for x in a], [("RULE-WATCH-DEAD PICK-CHARGE-BY-KIND", "page"), ("RULE-WATCH-DEAD SCHED-V3-FLOOR", "page")])
+    assert "no process is running it" in a[0].message and "PICK-CHARGE-BY-KIND.withdrawn-" in a[0].message and "charge-watch-run.sh" in a[0].message, a[0].message
+    assert "floor.sh observe" in a[1].message and "the XO does when that session is down" in a[1].message, a[1].message
+    page = W.render_status(healthy(rule_watches=facts([])), {x.id: {"severity": x.severity, "message": x.message, "since": NOW} for x in a}, [])
+    assert "RULE-WATCH-DEAD SCHED-V3-FLOOR" in page, page[:600]
 
 
 @case

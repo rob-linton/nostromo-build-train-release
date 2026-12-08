@@ -160,6 +160,19 @@ PY
   done
   [ -n "$seen" ] || seen="no five decisions in the decision log within $wait_s s of the swap (read ~/train-v3/sched-decisions.jsonl by hand)"
   echo "read-back: $seen"
+  # The watches of the acting rules (8 Dec 2026: this step's three seconds with the flag off ended the charge watch, and
+  # the person swapping learned it from being woken). Printed here so it is read with the swap; nothing is restarted.
+  python3 -B - "$RR" "$HERE" <<'PY' 2>/dev/null || echo "read-back: THE RULE WATCHES COULD NOT BE READ here: check each by hand (charge-tripwire.beat, floor-watch.py, caphead-watch.py, next-watch.py)"
+import os, sys, time
+sys.path.insert(0, os.path.join(sys.argv[2], "..", "bin"))
+import watchdog as W
+ws = W.rule_watch_facts(sys.argv[1], time.time())
+if not ws:
+    print("read-back: no rule file that has a watch is acting")
+for w in ws:
+    print("read-back: the watch of rr/%s (%s) is %s" % (w["file"], w["watch"], "ALIVE" if not w["dead"] else
+          "DEAD (%s). NOW: %s" % ("no process is running it" if not w["running"] else "its heartbeat is old or unread", w["step"])))
+PY
   exit 0
 fi
 case "${1:-}" in ''|--install|--force|--rollback) ;; *) echo "REFUSE: unknown argument '$1' (nothing was changed)"; exit 2;; esac

@@ -16,4 +16,12 @@ mk; echo f > $T/rr/PICK-CHARGE-BY-KIND; fake 'sys.exit(6)'
 [ "$(run)" = 6 ] && [ -e $T/rr/PICK-CHARGE-BY-KIND ] && grep -q 'COULD NOT RENAME' $T/out && ok "the watch's exit 6 ends the wrapper loudly, no restart" || bad "exit 6"
 mk; fake 'sys.exit(3)'
 [ "$(ARM=0 run)" = 0 ] && grep -q 'no file went in within the arming time' $T/out && ok "no file within the arming time: the wrapper ends" || bad "arming time"
+mk; echo f > $T/rr/PICK-CHARGE-BY-KIND; touch $T/rr/SCHED-V3-ON; fake 'sys.exit(5 if n < 1 else 4)'
+[ "$(run)" = 4 ] && [ "$(grep -c "WATCH RESTARTED after the engine's flag went and came back" $T/out)" = 1 ] && [ -e $T/rr/PICK-CHARGE-BY-KIND ] && ok "the watch says the flag went, the file is in and the flag is there: the watch is started again, the file untouched" || bad "flag back ($(tail -n 1 $T/out))"
+mk; echo f > $T/rr/PICK-CHARGE-BY-KIND; fake 'sys.exit(5)'
+[ "$(CHARGE_FLAG_WAIT_S=4 run)" = 5 ] && grep -q "has stayed gone" $T/out && [ "$(wc -c < $T/n)" = 1 ] && [ -e $T/rr/PICK-CHARGE-BY-KIND ] && ok "the flag stays gone: the wrapper ends with 5 after its wait and says nothing is watching the file" || bad "flag stays gone ($(tail -n 1 $T/out))"
+mk; echo f > $T/rr/PICK-CHARGE-BY-KIND; touch $T/rr/SCHED-V3-ON $T/rr/SCHED-V3-ON.tripped-x; fake 'sys.exit(5)'
+[ "$(CHARGE_FLAG_WAIT_S=4 run)" = 5 ] && grep -q "has stayed gone (or a tripped" $T/out && ok "a tripped file beside the flag: no restart" || bad "tripped ($(tail -n 1 $T/out))"
+mk; touch $T/rr/SCHED-V3-ON; fake 'sys.exit(5)'
+[ "$(run)" = 5 ] && ! grep -q RESTARTED $T/out && ok "the flag went with no file in: the wrapper ends as before" || bad "no file"
 [ $fail = 0 ] && echo "CHARGE-WATCH-RUN-TEST PASS" || { echo "CHARGE-WATCH-RUN-TEST FAIL"; exit 1; }
