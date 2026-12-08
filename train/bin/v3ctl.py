@@ -703,11 +703,50 @@ def step(c, label, shas):
     return 0
 
 
+def place_counts(pick, calls, tg):
+    """One target's counts for place_view, pure. calls: (t, hint, real, pl, waiters_ahead), oldest first; real is a
+    host name or "HOLD". A hold counts for the rule only when it was answered to the HEAD of the queue (waiters_ahead
+    0): the picker gives the same pacing hold to rows behind the head, and the rule would not start those (8 Dec: this
+    line once read 11,503 "starts where the picker held" and 228 of them were head rows). Counted as launches, since a
+    row polls many times; the polls are given beside them."""
+    c = {"same": 0, "other": 0, "lost": 0, "bothhold": 0, "gained": set(), "gained_polls": 0, "behind": 0, "unknown": 0,
+         "would_start": set(), "peak": {"worker_a": 0.0, "worker_b": 0.0}}
+    for t, hint, real, pl, ahead in calls:
+        plc = {"margin": pl.get("margin", 5.0), "mingap": pl.get("mingap", 15), "target": tg}
+        ph = {}
+        for h, v in pl["hosts"].items():
+            room = v["pl"] + pl.get("my", 10.0) <= tg and not v.get("over_hold")
+            ph[h] = {"pl": v["pl"], "cand": room and not v.get("recent"), "spacing_only": bool(room and v.get("recent"))}
+        w = pick.place_would(plc, ph)
+        head = real != "HOLD" or ahead == 0
+        if real == "HOLD" and w != "HOLD" and not head:
+            c["unknown" if ahead is None else "behind"] += 1
+            continue
+        if w != "HOLD":
+            c["would_start"].add(hint)
+            for h in ([w] if w != "either" else list(ph)):
+                c["peak"][h] = max(c["peak"].get(h, 0.0), ph[h]["pl"] + pl.get("my", 10.0))
+        if real == "HOLD":
+            if w != "HOLD":
+                c["gained"].add(hint)
+                c["gained_polls"] += 1
+            else:
+                c["bothhold"] += 1
+        elif w == "HOLD":
+            c["lost"] += 1
+        elif w in (real, "either"):
+            c["same"] += 1
+        else:
+            c["other"] += 1
+    return c
+
+
 def place_view(hours=1.0, targets=(80.0, 85.0)):
     """The placement rule against what the picker really did, from the log lines that carry the rule's view (shadow log
     while the bash picker decides, decision log once the engine does; rr/SCHED-V3-PLACE present in either mode).
     Only calls that could have started a row count: a pick, or a hold answered to the head of the queue (a WAIT answer
-    means another launch is ahead). Each target is judged from the line's own figures, with the engine's own function.
+    means another launch is ahead; a pacing HOLD is answered to rows behind the head too, so place_counts asks the
+    line's waiters_ahead). Each target is judged from the line's own figures, with the engine's own function.
     One-step: each call is judged against what really happened before it."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("pick", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sched", "pick.py"))
@@ -741,7 +780,7 @@ def place_view(hours=1.0, targets=(80.0, 85.0)):
                 real = "HOLD"
             else:
                 continue                      # WAIT (not the head), PAUSED, no slot: not a call that could start a row
-            calls.append((r["t"], r.get("hint", ""), real, pl))
+            calls.append((r["t"], r.get("hint", ""), real, pl, r.get("waiters_ahead")))
     if not calls:
         print(f"no log line in the last {hours:g} h carries the placement rule's view (is rr/SCHED-V3-PLACE present?)")
         return 0
@@ -755,32 +794,13 @@ def place_view(hours=1.0, targets=(80.0, 85.0)):
           f"{sum(1 for c in calls if c[2] == 'HOLD')} holds; picks by host: "
           + ", ".join(f"{h} {sum(1 for c in calls if c[2] == h)}" for h in ("worker_a", "worker_b")))
     for tg in targets:
-        same = other = lost = gained = bothhold = 0
-        would_start, peak = set(), {"worker_a": 0.0, "worker_b": 0.0}
-        for t, hint, real, pl in calls:
-            plc = {"margin": pl.get("margin", 5.0), "mingap": pl.get("mingap", 15), "target": tg}
-            ph = {}
-            for h, v in pl["hosts"].items():
-                room = v["pl"] + pl.get("my", 10.0) <= tg and not v.get("over_hold")
-                ph[h] = {"pl": v["pl"], "cand": room and not v.get("recent"), "spacing_only": bool(room and v.get("recent"))}
-            w = pick.place_would(plc, ph)
-            if w != "HOLD":
-                would_start.add(hint)
-                for h in ([w] if w != "either" else list(ph)):
-                    peak[h] = max(peak[h], ph[h]["pl"] + pl.get("my", 10.0))
-            if real == "HOLD":
-                gained += w != "HOLD"
-                bothhold += w == "HOLD"
-            elif w == "HOLD":
-                lost += 1
-            elif w in (real, "either"):
-                same += 1
-            else:
-                other += 1
-        print(f"target {tg:g}: same host {same}; the other host {other}; rule holds where the picker started {lost}; "
-              f"rule starts where the picker held {gained}; both hold {bothhold}. Launches the rule would have started: "
-              f"{len(would_start)} ({60 * len(would_start) / span:.2f} a minute, against {60 * len(started) / span:.2f}). "
-              f"Highest projected load it would have admitted to: worker_a {peak['worker_a']:.1f}, worker_b {peak['worker_b']:.1f}")
+        c = place_counts(pick, calls, tg)
+        print(f"target {tg:g}: same host {c['same']}; the other host {c['other']}; rule holds where the picker started {c['lost']}; "
+              f"rule starts where the picker held the HEAD row: {len(c['gained'])} launches ({c['gained_polls']} polls); both hold {c['bothhold']}. "
+              f"Not counted: {c['behind']} polls by rows BEHIND the head (the picker answers them the same pacing hold; the rule would not start them)"
+              + (f" and {c['unknown']} polls whose place in the queue the line does not carry" if c['unknown'] else "")
+              + f". Launches the rule would have started: {len(c['would_start'])} ({60 * len(c['would_start']) / span:.2f} a minute, against {60 * len(started) / span:.2f}). "
+              f"Highest projected load it would have admitted to: worker_a {c['peak']['worker_a']:.1f}, worker_b {c['peak']['worker_b']:.1f}")
     print("One-step comparison: each call is judged against what really happened before it; a launch counts once however often it polled.")
     return 0
 
