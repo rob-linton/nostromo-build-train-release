@@ -1,8 +1,9 @@
 # mkset.py: build a standard row-set launcher from a PR's changed files (L6 8 Dec). Args: n p H pfx tl(0|1) [chatfiles...]
-import subprocess,sys,re
+import subprocess,sys,re,os
+BB=os.environ.get('L6_MKSET_BASE','integration/ExampleOrg-agents')  # L6 8 Dec 05:12Z: main-based PRs (#86031) set L6_MKSET_BASE=main
 n,p,H,pf,tlok=sys.argv[1],sys.argv[2],sys.argv[3],sys.argv[4],sys.argv[5]=='1'; chat=sys.argv[6:]
 G='/home/reviewer/src/sample_project6'
-B=subprocess.run(['git','-C',G,'rev-parse','origin/integration/ExampleOrg-agents'],capture_output=True,text=True).stdout.strip()
+B=subprocess.run(['git','-C',G,'rev-parse','origin/'+BB],capture_output=True,text=True).stdout.strip()
 files=subprocess.run(['git','-C',G,'diff','--name-only',f'{B}...{H}'],capture_output=True,text=True).stdout.split()
 L=open('/tmp/lane_six/postcut-rows-1050.sh').read().split('\n'); hdr='\n'.join(L[:28])+'\n'
 ev=[x for x in L if x.startswith('eval "$(declare -f pick')]
@@ -18,9 +19,9 @@ out=[f'# postcut-rows-{n}.sh (L6 8 Dec, mkset.py): #{p} at {H[:8]}; gated base {
 out+=rowsr(f'{pf}k{p}',0,["  'T:fmt|cargo fmt --check "+' '.join('-p '+c for c in crates)+"'"]+[f"  'T:clippy-{c}|cargo clippy --locked -p {c}"+(' '+F[c] if c in F and c!='sample_project-api' else '')+" --all-targets -- -D warnings'" for c in crates])
 out.append(f"gated {p} $H {B} '^T:' {p}")
 if tlok:
-    g=subprocess.run(['python3','/tmp/lane_six/gen-gaterows.py',p,H,pf,G,'integration/ExampleOrg-agents'],capture_output=True,text=True).stdout.split('\n')
+    g=subprocess.run(['python3','/tmp/lane_six/gen-gaterows.py',p,H,pf,G,BB],capture_output=True,text=True).stdout.split('\n')
 else:
-    g=subprocess.run(['python3','/tmp/lane_six/gen-gaterows.py',p,H,pf,G,'integration/ExampleOrg-agents'],capture_output=True,text=True).stdout.split('\n')
+    g=subprocess.run(['python3','/tmp/lane_six/gen-gaterows.py',p,H,pf,G,BB],capture_output=True,text=True).stdout.split('\n')
 gl=[x for x in g if x.startswith(('L6_GATEROW','gate '))]
 tl=[x for x in gl if f' {pf}tl{p} ' in x]; rest=[x for x in gl if f' {pf}tl{p} ' not in x]
 if tlok: out+= [ev[0]]+tl+[ev[1]]
