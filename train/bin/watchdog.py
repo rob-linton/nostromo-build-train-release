@@ -650,6 +650,13 @@ def pacing_facts(rr, now):
         parts.append(f"load-aware host choice file present, mode {mode}")
     except OSError:
         pass
+    try:
+        floor = open(os.path.join(rr, "SCHED-V3-FLOOR"), errors="replace").read()
+        mode = "on" if any(l.split("#", 1)[0].split()[:2] == ["mode", "on"] for l in floor.splitlines()) else "observe"
+        parts.append("class floor ON (one start in three goes to the oldest row waiting over two hours, never ahead of a release row)"
+                     if mode == "on" else "class floor file present, mode observe (it only records)")
+    except OSError:
+        pass
     aside = []
     try:
         for name in sorted(os.listdir(rr)):

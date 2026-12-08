@@ -1756,6 +1756,12 @@ def status_says_which_engine_decides_and_the_pacing_in_force():
     for want in ("charge by row kind ON", "start gap 120 s (default; no gap file)", "load-aware host choice file present, mode on",
                  "Set aside in the last 24 h: PICK-GAP.reverted-20261206T095801Z"):
         assert want in line, (want, line)
+    assert "class floor" not in line, line
+    open(os.path.join(d, "SCHED-V3-FLOOR"), "w").write("mode observe\n# mode on in a comment is not the mode\n")
+    assert "class floor file present, mode observe (it only records)" in W.pacing_facts(d, time.time())
+    open(os.path.join(d, "SCHED-V3-FLOOR"), "w").write("mode on\n# c\n")
+    line = W.pacing_facts(d, time.time())
+    assert "class floor ON (one start in three" in line and "load-aware host choice file present, mode on" in line, line
     f = healthy(pacing=line)
     page = W.render_status(f, {}, [])
     assert "Row starts are decided by the old picker (rr/slotpick.sh)" in page and ("Pacing in force: " + line) in page
