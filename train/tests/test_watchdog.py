@@ -1785,7 +1785,7 @@ def a_rule_file_acting_with_its_watch_dead_is_a_page():
     beat = os.path.join(d, "beat")
     watches = tuple((n, a, s_, (beat if b_ else None), st) for n, a, s_, b_, st in W.RULE_WATCHES)
     py = lambda script: ["/usr/bin/python3", "-B", "/x/train/sched/" + script, "11"]
-    facts = lambda cmds: W.rule_watch_facts(d, NOW, cmdlines=cmds, watches=watches)
+    facts = lambda cmds: W.rule_watch_facts(d, NOW, cmdlines=cmds, watches=watches, sched="/x/train/sched")
     eq(facts([]), [], "no rule file: nothing to watch")
     open(os.path.join(d, "SCHED-V3-FLOOR"), "w").write("mode observe\n# mode on in a comment\n")
     open(os.path.join(d, "SCHED-V3-NEXT"), "w").write("mode observe\nrows 4\n")
@@ -1797,7 +1797,10 @@ def a_rule_file_acting_with_its_watch_dead_is_a_page():
        [("SCHED-V3-FLOOR", True)], "a shell or an editor that merely names the script is not the watch")
     open(os.path.join(d, "PICK-CHARGE-BY-KIND"), "w").write("4 x\n")
     open(beat, "w").write("%d watching\n" % (NOW - 5))
-    both = [py("floor-watch.py"), ["python3", "-B", "/x/charges/charge-tripwire-v4.py", "11"]]
+    both = [py("floor-watch.py"), ["python3", "-B", "/x/train/sched/charges/charge-tripwire-v4.py", "11"]]
+    eq([(w["file"], w["dead"]) for w in facts([["python3", "-B", "/other/checkout/train/sched/floor-watch.py", "--every", "2"],
+                                                ["python3", "-B", "floor-watch.py"], both[1]])],
+       [("PICK-CHARGE-BY-KIND", False), ("SCHED-V3-FLOOR", True)], "a copy of the script run from another checkout (a test) is not the installed watch")
     eq([(w["file"], w["dead"]) for w in facts(both)], [("PICK-CHARGE-BY-KIND", False), ("SCHED-V3-FLOOR", False)], "both alive")
     open(beat, "w").write("%d watching\n" % (NOW - 120))
     eq(facts(both)[0]["dead"], False, "a heartbeat exactly at the limit is alive")

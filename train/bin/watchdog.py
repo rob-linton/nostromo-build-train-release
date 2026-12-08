@@ -1593,12 +1593,15 @@ def rule_head_rule_slow_decision(f):
 
 
 SCHED_DIR = os.path.dirname(HEAD_SH)
+# where the watch units run from (train/units/*.service: %h/src/build-train), whatever checkout this file is read from:
+# the swap tool runs from a candidate's checkout and must still find the live watches
+INSTALLED_SCHED = os.environ.get("TRAIN_V3_INSTALLED_SCHED", os.path.expanduser("~/src/build-train/train/sched"))
 CHARGE_BEAT = os.path.join(T.STATE, "charge-tripwire.beat")
 WATCH_BEAT_S = 120
 # (the rule's file in rr, the mode in which it acts or None when its presence is enough, its watch's script, a heartbeat
 #  file or None, what a person does when the watch is dead)
 RULE_WATCHES = (
-    ("PICK-CHARGE-BY-KIND", None, "charge-tripwire-v4.py", CHARGE_BEAT,
+    ("PICK-CHARGE-BY-KIND", None, "charges/charge-tripwire-v4.py", CHARGE_BEAT,
      "take the file out (mv {rr}/PICK-CHARGE-BY-KIND {rr}/PICK-CHARGE-BY-KIND.withdrawn-<UTC>: the flat charge of 10 a start applies again), "
      "or start the watch again (bash {sched}/charges/charge-watch-run.sh)"),
     ("SCHED-V3-FLOOR", "on", "floor-watch.py", None,
@@ -1621,11 +1624,11 @@ def all_cmdlines():
     return out
 
 
-def rule_watch_facts(rr, now, cmdlines=None, watches=RULE_WATCHES):
+def rule_watch_facts(rr, now, cmdlines=None, watches=RULE_WATCHES, sched=None):
     """For each rule file that is ACTING (present, and in its acting mode when it has one): is its watch alive? A watch is
     what takes its rule back when the rule's bar is passed; a rule left acting with no watch has no bar (the observer,
     8 Dec 2026: "a pacing file in with nothing watching, tonight of all nights"). Alive: a python process whose
-    arguments name the watch's script, and, where the watch writes a heartbeat, that file no older than WATCH_BEAT_S.
+    arguments name the watch's INSTALLED script by its full path (INSTALLED_SCHED, where the units run from), and, where the watch writes a heartbeat, that file no older than WATCH_BEAT_S.
     -> [{"file", "watch", "running", "beat_age" (seconds, None = no heartbeat kept or unread), "dead", "step"}]. Read-only."""
     out = []
     for name, acting, script, beat, step in watches:
@@ -1643,7 +1646,11 @@ def rule_watch_facts(rr, now, cmdlines=None, watches=RULE_WATCHES):
                 continue
         if cmdlines is None:
             cmdlines = all_cmdlines()
-        running = any(c and os.path.basename(c[0]).startswith("python") and any(os.path.basename(x) == script for x in c[1:3]) for c in cmdlines)
+        # the INSTALLED script by its full path (the observer, 8 Dec 2026: a test run of a copy elsewhere, with the same
+        # file name, read as the live watch for its minute)
+        full = os.path.join(sched or INSTALLED_SCHED, script)
+        running = any(c and os.path.basename(c[0]).startswith("python") and any(os.path.abspath(x) == full for x in c[1:3] if x.startswith("/"))
+                      for c in cmdlines)
         age, stale = None, False
         if beat is not None:
             try:
@@ -1651,8 +1658,8 @@ def rule_watch_facts(rr, now, cmdlines=None, watches=RULE_WATCHES):
             except (OSError, ValueError, IndexError):
                 age = None
             stale = age is None or age > WATCH_BEAT_S
-        out.append({"file": name, "watch": script, "running": running, "beat_age": age, "beat_kept": beat is not None,
-                    "dead": (not running) or stale, "step": step.format(rr=rr, sched=SCHED_DIR)})
+        out.append({"file": name, "watch": os.path.basename(script), "running": running, "beat_age": age, "beat_kept": beat is not None,
+                    "dead": (not running) or stale, "step": step.format(rr=rr, sched=sched or INSTALLED_SCHED)})
     return out
 
 
