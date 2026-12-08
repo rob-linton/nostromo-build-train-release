@@ -150,9 +150,34 @@ if [ "$UW" = 1 ]; then ws=; wid=; { read -r ws wid _ < "$U/$T"; } 2>/dev/null
   [ "$ws" = WAITING ] && systemctl --user is-active -q "$UWU" && { echo "UNION-WAITING $T child $UWU is asking (mark $wid): nothing asked here"; exit 2; }; fi
 # L9 2 Dec (XO load hold; L6 notice): the runner calls this in the FOREGROUND, so the launch never waits on a HOLD (slotdefault would wait
 # up to 4 h): a held launch prints HELD-NOT-LAUNCHED -> "UNION-ERROR launch: HELD-NOT-LAUNCHED ..." -> chain-skip 15 min -> retried next round.
-o=$(cd /var/tmp/example-lane/rr && env SLOTPICK_HOLD_WAIT_S=0 U_CWT=$cwt U_CG=$cg SLOTPICK_DB=0 L6_SHM_FLOOR=${UNION_SHM_FLOOR:-101} SLOTPICK_HEAVY=$hv U_TAG=l9union$LAB U_CRATES="${cr% }" U_GATED="$gl" U_TOOLS="${tools% }" U_CHAT=$chat U_CHAT_TESTS="${ct# }" U_FE=$fe U_FE_TESTS="${ft# }" bash ${UNION_QUEUE:-queue-X-l9union.sh} "$M" 2>&1)
-tag=$(echo "$o" | awk '/DETACHED-LAUNCH rc=0/{print $1; exit}')   # the FULL tag is field 1 (the tag= field is truncated by the launcher)
-case "$tag" in *-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-z]*) ;; *) tag=;; esac
+# L9 8 Dec (XO + observer 17:54, the relaunch fault: since detached-rr.py's placement line (05:31:16Z) the queue printed no launch
+# line, this reader saw none, no PENDING was written and the waiter and the chain launched the same union again, up to 7 copies):
+# (1) THE GUARD: a copy of this exact label+sim LAUNCHED in rr/placements.log in the last UNION_GUARD_S (21600) s whose own log has
+#     union-dead.sh reads LIVE is adopted (the newest 3 such lines are read): its PENDING is written below and nothing launches.
+#     ENDED, DEAD, NOLOG or UNKNOWN adopts nothing.
+# (2) THE READER: the launch line is found anywhere in THIS launch's own launch output (rr/<label>-<sim8>-<slot>.launch.out written
+#     during this call), not only where the queue prints it.
+# (3) THE WARNING: a label+sim LAUNCHED 3 or more times in the last hour is flagged in union-wait.log and on stderr.
+PLF=${UNION_PLACEMENTS:-/var/tmp/example-lane/rr/placements.log}; LDIR=${UNION_LAUNCH_DIR:-/var/tmp/example-lane/rr}; key=l9union$LAB-${M:0:8}
+tag=; adopt=; o=
+if [ -r "$PLF" ]; then gcut=$(date -ud "@$(( $(date +%s) - ${UNION_GUARD_S:-21600} ))" +%FT%TZ)
+  for t_ in $(awk -v k="$key" -v c="$gcut" '$2 == "LAUNCHED" && $3 == k && $1 >= c {print k "-" $5}' "$PLF" | tac | head -n 3); do
+    # XO/observer 8 Dec (v2): adopt ONLY on positive proof of life: union-dead.sh says LIVE (a process on its host holds the row's
+    # log as fd1, the queue waiter included, or the log grew in the last 600 s). ENDED, DEAD, NOLOG and UNKNOWN (host unread, an
+    # ssh error) adopt nothing, so a corpse or an unreadable host leads to a fresh launch, never a wait.
+    [ "$(bash "${UNION_DEAD:-/var/tmp/lane-nine/union-dead.sh}" "$t_" 2>/dev/null </dev/null)" = LIVE ] || continue
+    tag=$t_; adopt=1; echo "UNION-ADOPT $T: live copy $t_ (launched, not ended): nothing launched" >&2; break; done; fi
+if [ -z "$adopt" ]; then ts0=$(( $(date +%s) - 1 ))
+  o=$(cd /var/tmp/example-lane/rr && env SLOTPICK_HOLD_WAIT_S=0 U_CWT=$cwt U_CG=$cg SLOTPICK_DB=0 L6_SHM_FLOOR=${UNION_SHM_FLOOR:-101} SLOTPICK_HEAVY=$hv U_TAG=l9union$LAB U_CRATES="${cr% }" U_GATED="$gl" U_TOOLS="${tools% }" U_CHAT=$chat U_CHAT_TESTS="${ct# }" U_FE=$fe U_FE_TESTS="${ft# }" bash ${UNION_QUEUE:-queue-X-l9union.sh} "$M" 2>&1)
+  tag=$(echo "$o" | awk '/DETACHED-LAUNCH rc=0/{print $1; exit}')   # the FULL tag is field 1 (the tag= field is truncated by the launcher)
+  case "$tag" in *-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-z]*) ;; *) tag=;; esac
+  if [ -z "$tag" ]; then lo=$(find "$LDIR" -maxdepth 1 -name "$key-*.launch.out" -newermt "@$ts0" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-)
+    [ -n "$lo" ] && tag=$(sed -nE 's/^DETACHED-LAUNCH rc=0 tag=([^ ]+).*/\1/p' "$lo" | head -n 1)
+    case "$tag" in "$key"-[0-9a-z]*) ;; *) tag=;; esac; fi
+  if [ -n "$tag" ] && [ -r "$PLF" ]; then hc=$(date -ud "@$(( $(date +%s) - 3600 ))" +%FT%TZ)
+    n_=$(awk -v k="$key" -v c="$hc" '$2 == "LAUNCHED" && $3 == k && $1 >= c' "$PLF" | wc -l)
+    [ "$n_" -ge 3 ] && { echo "$(date -u +%TZ) UNION-RELAUNCH-WARN $key launched $n_ times in the last hour (latest $tag)" >> "$U/union-wait.log"; echo "UNION-RELAUNCH-WARN $key launched $n_ times in the last hour (latest $tag)" >&2; }; fi
+fi
 # XO 2 Dec 09:3x: an empty UNION-ERROR hid #85120's E2BIG for 20 min (the queue's output filter drops a launcher traceback).
 # When the queue printed nothing, quote the row's own launch output (rr/<tag>.launch.out, newest for this label + sim).
 if [ -z "$tag" ]; then why=$(echo "$o" | tail -n 2 | tr '\n' ' ')
