@@ -4,8 +4,8 @@
 # each with optional "+arg" parts of [A-Za-z0-9._=:,/-], one space apart, no "..". Anything else: ERROR ... refused, exit 2.
 [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR gate key refused: head is not 40 hex"; exit 2; }
 [[ "${2:-}" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { echo "ERROR gate key refused: tagprefix outside [A-Za-z0-9_-]"; exit 2; }
-[[ "${3:-}" =~ ^(scripts|Documentation|deploy|docs|\.claude)/[A-Za-z0-9._/-]+\.(sh|py)(\+[A-Za-z0-9._=:,/-]+)*(\ (scripts|Documentation|deploy|docs|\.claude)/[A-Za-z0-9._/-]+\.(sh|py)(\+[A-Za-z0-9._=:,/-]+)*)*$ ]] && [[ "${3:-}" != *..* ]] \
-  || { echo "ERROR gate key refused: the gate list is not scripts/, Documentation/, deploy/, docs/ or .claude/<path>.sh|.py tokens (allowed: letters, digits . _ / - and +args of . _ = : , / -)"; exit 2; }
+[[ "${3:-}" =~ ^(scripts|Documentation|deploy|docs|\.claude|keyservice)/[A-Za-z0-9._/-]+\.(sh|py)(\+[A-Za-z0-9._=:,/-]+)*(\ (scripts|Documentation|deploy|docs|\.claude|keyservice)/[A-Za-z0-9._/-]+\.(sh|py)(\+[A-Za-z0-9._=:,/-]+)*)*$ ]] && [[ "${3:-}" != *..* ]] \
+  || { echo "ERROR gate key refused: the gate list is not scripts/, Documentation/, deploy/, docs/, .claude/ or keyservice/<path>.sh|.py tokens (allowed: letters, digits . _ / - and +args of . _ = : , / -)"; exit 2; }
 . /var/tmp/example-lane/rr/slotdefault.sh  # L9 2 Dec (XO): unset L6_SLOT -> slotpick.sh, never a fixed letter; no pick = no launch
 # L6 2 Dec (XO ruling: a gate that cannot run in the arm runs where it can): run each named gate script with REAL cargo on a
 # slot, one step each, serially, under the slot's own 6 h timeout; LOAD and STEPSECS printed. args: <head40> <tagprefix> "<gate scripts>".

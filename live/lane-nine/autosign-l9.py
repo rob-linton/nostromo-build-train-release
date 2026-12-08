@@ -3126,6 +3126,11 @@ _WC_ARM_NOTRUN = re.compile(r'A: arm bad scripts/check-tests-lane\.sh rc=NOT-RUN
 _WC_OWN_T = re.compile(r'T: unit backend/crates/[A-Za-z0-9_.-]+: no green step at this head ran a test of it')
 _WC_RUNNING = 'R: still running/queued: '
 _WC_NO_LOG = 'R: no job log at this head'
+# Observer YES 14:12 AEDT 8 Dec (delegated; not the Captain's words), via XO (Path B, #85928): a change to check-tests-lane.sh itself
+# owes the scripts-only T line below, and the whole-crate run (a green T:check-tests-lane gate row) is the row that clears it. Waived
+# ONLY while needs_whole_crate is set, ONLY this exact line; every other scripts-only line still refuses.
+_WC_TL_SCRIPTS_ONLY = ('T: scripts-only PR: scripts/check-tests-lane.sh needs a green gate row T:check-tests-lane at this head '
+                       'gate=scripts/check-tests-lane.sh (its self-test or the gate it serves)')
 _WC_LOOK = re.compile(r'could not look|cannot read the job logs|cannot compute the gated rows|gh view failed|could not be read', re.I)
 _WC_WHOLE_ROW = re.compile(r'^cover[0-9]+gf384-')   # review HIGH-1: only the gf384 cover (one gate: check-tests-lane.sh) is surely a
 #   whole-crate row; a lane l<n>tl row can run one named test or other gates, so it counts as running (fail-safe: not due)
@@ -3150,7 +3155,7 @@ def whole_crate_split(res, head40, meta):
             running += [x for x in w[len(_WC_RUNNING):].split() if not _WC_WHOLE_ROW.search(x)]
             continue
         if _WC_ARM_NOTRUN.match(w): continue
-        if needs and (_WC_OWN_T.fullmatch(w) or w == _WC_NO_LOG): continue
+        if needs and (_WC_OWN_T.fullmatch(w) or w == _WC_NO_LOG or w == _WC_TL_SCRIPTS_ONLY): continue
         if w.startswith('R: ') and w != _WC_NO_LOG: red.append(w)   # a newest-red row, a stopped row, a vacuous row: red
         other.append(w)
     armred = [w for w in why if (lambda m_: m_ and m_.group(1) != '0')(_WC_ARM_RED.match(w))]
