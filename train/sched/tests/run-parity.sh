@@ -21,6 +21,8 @@
 set -u; HERE=$(cd "$(dirname "$0")" && pwd); REF=${REF:-/var/tmp/lane_six/stage-union0/slotpick.sh.new}; RR=${RR:-/var/tmp/example-lane/rr}
 U0=${U0:-/var/tmp/lane_six/stage-union0/test-slotpick-union0.sh}; W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/ref" "$W/eng" "$W/pat"; cp "$RR/slotdefault.sh" "$W/ref/"; cp "$RR/slotdefault.sh" "$W/eng/"; cp "$RR/slotdefault.sh" "$W/pat/"
+# the engine copy of the shim must run THIS checkout's engine, not the installed one (8 Dec 2026: it never said so)
+: "${SCHED_V3_ENGINE:=$HERE/../pick.py}"; export SCHED_V3_ENGINE
 cp "$REF" "$W/ref/slotpick.sh"; cp "$HERE/../slotpick.sh" "$W/eng/slotpick.sh"
 patch -s -o "$W/pat/slotpick.sh" "$REF" "$HERE/../handover.diff" || { echo "run-parity: handover.diff does not apply to $REF"; exit 2; }
 SUITES="test-slotpick ordered ordered2 avoidd union0 avoidd-engine"

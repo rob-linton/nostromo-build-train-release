@@ -1,6 +1,13 @@
 # fixture.sh: sourced by the tests. mkfix <dir>: a stub build-host fixture in the suites' format under <dir> (no ssh):
 #   <dir>/fix/<host>/locks/BUILD-VM-IN-USE-<X>.lock, <dir>/fix/<host>/.slotpick-hostload, <dir>/bh.sh
 # and the exports that keep every path of the picker inside <dir>. Nothing outside <dir> is read or written.
+# WHICH ENGINE A TEST JUDGES. The shim (train/sched/slotpick.sh) runs the engine named by SCHED_V3_ENGINE and otherwise the
+# INSTALLED checkout's file (it has to: the lanes' suites copy the shim alone into a temp folder). Until 8 Dec 2026 five
+# scripts here (place-e2e.sh for its first cases, avoidd-engine.sh, gap-boundary.sh, loadweight-ere.sh, timing.sh) never
+# set it, so run from a side branch they passed on the installed engine, not on the candidate. Sourcing this file now
+# points the shim at the engine of the checkout this file is in, unless the caller named another one on purpose.
+# tests/engine-under-test.sh fails if any script here runs an engine from outside its own checkout.
+: "${SCHED_V3_ENGINE:=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/pick.py}"; export SCHED_V3_ENGINE
 mkfix() { local T=$1 h; mkdir -p "$T"
   for h in worker_a worker_b; do mkdir -p "$T/fix/$h/locks"; echo "HOSTLOAD 20.0 96 2 20.0" > "$T/fix/$h/.slotpick-hostload"; done
   cat > "$T/bh.sh" <<'EOB'
