@@ -675,7 +675,25 @@ SELFTEST_STRICT = {
     # (sbad). Keyed "+--self-test": it grades ONLY a row whose one launcher line is exactly "<script> --self-test" (selftest_run);
     # the script's plain live-deploy run has no key here and grades exactly as before (:744). Not in STRICT_PINNED.
     'scripts/verify-post-deploy-readiness.sh+--self-test': r'\u2705 SELF-TEST GREEN \u2014 verdict logic discriminates \(no false-green, no false-red\)\.',
+    # #85194 (observer YES 13:36 AEDT 8 Dec (delegated; not the Captain's words), via XO): its passing lines "  PASS  <stem>: ... => FAIL"
+    # and "... FAIL signal=TERM ..." name the bad word (bad=18 on the real green at 43377e0e), so the generic count can never be 0; its real
+    # failures print "  FAIL " (sbad) and its last line is exactly this (:164). Also needs SELFTEST_STRICT_MIN checks (below).
+    'scripts/test-gate-verdict-lines.sh': r'TEST-GATE-VERDICT-LINES: PASS',
 }
+# Observer YES 13:36 AEDT 8 Dec (delegated; not the Captain's words), via XO: a per-gate MINIMUM of counted check lines (GATEEV checks =
+# the step's "  ok "/"  PASS " lines), applied in the strict path after the final-line match, for a gate whose final line carries no
+# count. Every other strict entry keeps today's rule (no minimum). test-gate-verdict-lines: 26 = its arm calls at 43377e0e (#85194):
+# 23 top-level arm/sigarm calls + 2 mutant arms + the --list-workspaces check, each printing one "  PASS  " line (real green: checks=26).
+# Recount them (grep -cE '^ *(arm|sigarm) "' + the list check) whenever that script's arms change.
+SELFTEST_STRICT_MIN = {'scripts/test-gate-verdict-lines.sh': 26}
+assert set(SELFTEST_STRICT_MIN) <= set(SELFTEST_STRICT), 'SELFTEST_STRICT_MIN names a gate outside the strict map'
+
+def strict_min_why(ev, g_):
+    """Pure. None when g_ has no minimum or the step counted at least that many check lines; else the refusal."""
+    mn = SELFTEST_STRICT_MIN.get(g_)
+    if mn is None or (ev.get('checks') or 0) >= mn: return None
+    return 'strict minimum: %d check line(s) counted for %s, needs at least %d (its arm count; a run that lost arms)' % (ev.get('checks') or 0, os.path.basename(g_), mn)
+
 # Review HIGH-1 (L9 6 Dec): the strict branch reads neither the step command nor the row header, and these four gates have their own
 # redirect hooks (nas-deb --builder :69, image NAS_CHECK_SCRIPT :22, bake NAS_BAKE_SCRIPT :31), so for them the step must be the bare
 # gate command and the row header must name no GLOBAL deny word and none of the gate's own overrides (env census of each script).
@@ -741,6 +759,8 @@ def gate_evidence(ev):
         pat = SELFTEST_STRICT.get(ev['script']) or SELFTEST_STRICT.get(f)
         if pat:
             if not re.fullmatch(pat, fin): return 0, 'final line is not the exact self-test line of %s (%s)' % (os.path.basename(f), fin[:90] or 'none')
+            mw = strict_min_why(ev, f)
+            if mw: return 0, mw
             return max(ev.get('checks') or 0, 1), 'ok (self-test run, strict map)'
         m = SELFTEST_FORM.fullmatch(fin)
         if not m or m.group('name') != os.path.basename(f):
@@ -758,6 +778,8 @@ def gate_evidence(ev):
         fin = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', ev.get('final', '')).replace('\r', '').strip()
         if not re.fullmatch(SELFTEST_STRICT[ev['script']], fin):
             return 0, 'final line is not the exact success line of %s (%s)' % (os.path.basename(ev['script']), fin[:90] or 'none')
+        mw = strict_min_why(ev, ev['script'])
+        if mw: return 0, mw
         if ev['script'] in STRICT_PINNED:   # review HIGH-1
             pw = strict_pin_check(ev)
             if pw: return 0, pw

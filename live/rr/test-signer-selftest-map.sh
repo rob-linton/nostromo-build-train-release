@@ -43,6 +43,14 @@ sed '$d' "$SD/body-trainfix-RED.txt" > $T/tf0.txt; shiplog dbc4efa5 scripts/trai
 shiplog 33637d74 scripts/ship-merge.sh ship-merge 1 "$SD/body-shipmerge-GREEN.txt"                              # PASS line, rc 1
 { cat "$SD/body-shiptrain-GREEN.txt"; echo "trailing output"; } > $T/st2.txt; shiplog a5335797 scripts/ship-train-only.sh ship-train-only 0 $T/st2.txt   # PASS not final
 { cat "$SD/body-skillgate-GREEN.txt"; echo "  FAIL arm 180 broke"; echo "SKILLGATE-HOOK-SELFTEST rc=0"; } > $T/sk2.txt; shiplog 82eec0dd scripts/skillgate-hook-selftest.sh skillgate-hook-selftest 0 $T/sk2.txt   # a real "  FAIL " line
+# XO/observer 13:36 AEDT 8 Dec (#85194): the REAL green of scripts/test-gate-verdict-lines.sh at 43377e0e (run by L9 on a scratch copy,
+# stub cargo; checks=26 bad=18 sbad=0), and three made from it: one PASS line dropped (25), a real "  FAIL " line, the FAIL final line + rc 1
+RG=${REAL_GVL_LOG:-$(dirname "$0")/real-15194-gvl.log}; [ -s "$RG" ] || { echo "FAIL no real #85194 gate log at $RG"; exit 1; }
+gvlog() { shiplog "$1" scripts/test-gate-verdict-lines.sh test-gate-verdict-lines "$2" "$3"; }
+gvlog 740e1d74 0 "$RG"
+awk '/^  PASS  /&&!d{d=1;next}1' "$RG" > $T/gv25.txt; gvlog e9eb9f66 0 $T/gv25.txt
+{ grep -v '^TEST-GATE-VERDICT-LINES' "$RG"; echo "  FAIL  check-tests-lane: an arm broke"; echo "TEST-GATE-VERDICT-LINES: PASS"; } > $T/gvf.txt; gvlog 58b9d701 0 $T/gvf.txt
+{ grep -v '^TEST-GATE-VERDICT-LINES' "$RG"; echo "TEST-GATE-VERDICT-LINES: FAIL"; } > $T/gvx.txt; gvlog a826bf7e 1 $T/gvx.txt
 python3 -I - "$SIGNER" "$T" <<'PY'
 import importlib.util, sys, subprocess, os
 spec = importlib.util.spec_from_file_location('a', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
@@ -146,6 +154,27 @@ for sha, s, name in (('dbc4efa5', 'scripts/train-fix.sh', 'rc 0 but the final li
 ok('0 arms / FAIL / extra text never match the ship entries', all(ge(dict(sev('fcccd5b7', 'scripts/ship-train-only.sh'), final=x))[0] == 0 for x in ('SELF-TEST PASSED (0 arms)', 'SELF-TEST FAILED', 'SELF-TEST PASSED (46 arms) x', '')))
 ok('row labels match the signer: gate_row_label gives train-fix / ship-train-only / ship-merge / skillgate-hook-selftest',
    [m.gate_row_label(x) for x in ('scripts/train-fix.sh', 'scripts/ship-train-only.sh', 'scripts/ship-merge.sh', 'scripts/skillgate-hook-selftest.sh', 'scripts/train-verdict-notice.sh')] == ['train-fix', 'ship-train-only', 'ship-merge', 'skillgate-hook-selftest', 'train-verdict-notice'])
+# XO/observer 13:36 AEDT 8 Dec (#85194): test-gate-verdict-lines, strict entry + a minimum of 26 check lines (its arm calls at 43377e0e)
+GV = 'scripts/test-gate-verdict-lines.sh'
+g0 = sev('740e1d74', GV); c, why = ge(g0)
+ok('gvl real green via collector: rc=0 checks=26 bad=18 sbad=0 final=TEST-GATE-VERDICT-LINES: PASS', (g0.get('rc'), g0.get('checks'), g0.get('bad'), g0.get('sbad'), g0.get('final')) == (0, 26, 18, 0, 'TEST-GATE-VERDICT-LINES: PASS'))
+ok('gvl real green (checks=26) -> credited 26 [%s]' % why, c == 26)
+ok('gvl real green under an unmapped name -> refused (the entry is what credits it)', ge(dict(g0, script='scripts/not-in-the-map.sh'))[0] == 0)
+g1 = sev('e9eb9f66', GV); c, why = ge(g1)
+ok('gvl real green with one PASS line dropped (checks=25, PASS final line) -> refused by the minimum [%s]' % why, g1.get('checks') == 25 and g1.get('final') == 'TEST-GATE-VERDICT-LINES: PASS' and c == 0 and 'strict minimum' in why)
+ok('gvl checks=25 (dict) -> refused; checks=27 -> credited', ge(dict(g0, checks=25))[0] == 0 and ge(dict(g0, checks=27))[0] == 27)
+g2 = sev('58b9d701', GV); c, why = ge(g2)
+ok('gvl a real "  FAIL " line before the PASS line (sbad 1) -> refused [%s]' % why, g2.get('sbad') == 1 and c == 0)
+g3 = sev('a826bf7e', GV); c, why = ge(g3)
+ok('gvl FAIL final line, rc 1 -> refused [%s]' % why, g3.get('final') == 'TEST-GATE-VERDICT-LINES: FAIL' and c == 0)
+ok('gvl FAIL final line with rc 0 -> refused', ge(dict(g0, final='TEST-GATE-VERDICT-LINES: FAIL'))[0] == 0)
+ok('gvl rc 1 / rc 2 with the PASS line -> refused', ge(dict(g0, rc=1))[0] == 0 and ge(dict(g0, rc=2))[0] == 0)
+ok('gvl modified script or no GATEEV-STRICT -> refused', ge(dict(g0, src='adhoc'))[0] == 0 and ge(dict(g0, sbad=None))[0] == 0)
+ok('gvl PASS + extra text / another final line -> refused', all(ge(dict(g0, final=x))[0] == 0 for x in ('TEST-GATE-VERDICT-LINES: PASS x', 'checks=26 failed=0', '')))
+GS = GV + m.SELFTEST_SUFFIX; gst = dict(g0, script=GS, gcmd=[(m.selftest_label(GV), GV, '--self-test')])
+ok('gvl through the --self-test route: 26 -> credited, 25 -> refused by the minimum', ge(gst)[0] == 26 and ge(dict(gst, checks=25))[0] == 0 and 'strict minimum' in ge(dict(gst, checks=25))[1])
+ok('every other strict entry keeps no minimum: test-build-lock with checks=1, tests-lane self-test with checks=1 -> credited', ge(dict(L, checks=1))[0] == 1 and ge(dict(TC, checks=1))[0] == 1)
+ok('the minimum names only test-gate-verdict-lines (26)', getattr(m, 'SELFTEST_STRICT_MIN', None) == {GV: 26})
 sv = os.environ.get('SERVES_FILE', '')
 if sv:
     sd = dict(l.split()[:2] for l in open(sv) if len(l.split()) >= 2 and not l.startswith('#'))
