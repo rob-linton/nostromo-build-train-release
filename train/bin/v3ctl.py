@@ -144,7 +144,7 @@ def gate(c, hours):
         ("demand, rows arriving an hour", dm["demand"],
          ("<= one host's starts an hour when offered work all hour: not measured yet (%d of %d host-hours with a backlog)" % (dm["hours"], GATE_MIN_HOURS)
           if dm["capacity"] is None else
-          "<= %.1f, what one host starts an hour when offered work all hour (median of %d host-hours with a backlog; arrivals = %d started %+d waiting)"
+          "<= %.1f, one host's starts an hour at the level in force with work on offer (median of %d host-hours with a backlog; arrivals = %d started %+d waiting)"
           % (dm["capacity"], dm["hours"], dm["starts"], dm["grow"])),
          dm["capacity"] is not None and dm["demand"] <= dm["capacity"]),
         ("rows running on both hosts, mean", mean(run), f"<= {GATE_SLOTS}", mean(run) <= GATE_SLOTS),
@@ -158,6 +158,10 @@ def gate(c, hours):
     for name, val, want, good in checks:
         ok = ok and bool(good)
         print(f"  {'PASS' if good else 'FAIL'}  {name}: {val if val is None else round(val, 1)}   want {want}")
+    print("  INFO  the one-host rate is measured at the level in force, while two hosts share one queue head and a host often stands open "
+          "waiting for the head's launcher. One host alone would not be starved by the other, so its real rate is probably higher: the "
+          "demand line can keep a machine running that could have stopped; it cannot stop one that was needed. The proof either way is "
+          "a one-host hour (the observer, 8 Dec 2026)")
     for name, val, want, good in old:
         print(f"  OLD   {name}: {val if val is None else round(val, 1)}   was: want {want}; would {'pass' if good else 'fail'} (the level the picker holds, not the demand; printed until 15 Dec, not counted)")
     print(f"  INFO  rows queued on hosts, mean {round(mean(que), 1)}")
