@@ -9,6 +9,15 @@ MODE=${MODE:-dry}; TS=$(date -u +%Y%m%dT%H%M%SZ)
 free() { df -BG --output=avail,pcent / | tail -n 1 | tr -s ' '; }
 echo "RECLAIM START $TS mode=$MODE free/pct:$(free)"
 busy_lock() { grep -q '^\(HOLDER\|WAITING\)' "$1" 2>/dev/null; }
+MIN_G=${MIN_G:-40}
+if [ $# -eq 0 ]; then
+  # Auto: every slot whose lock is idle now, largest target first, targets of at least MIN_G GB only.
+  set -- $(for d in "$HOME"/review_lane-*/remote-target-l6; do [ -d "$d" ] || continue; s=${d%/remote-target-l6}; x=${s##*/review_lane-}
+    X=$(echo "$x" | tr a-z A-Z); f=$HOME/locks/BUILD-VM-IN-USE-$X.lock; [ -f "$f" ] || continue; busy_lock "$f" && continue
+    g=$(timeout 120 du -sBG --apparent-size "$d" 2>/dev/null | cut -f1 | tr -d G); [ -n "$g" ] && [ "$g" -ge "$MIN_G" ] && echo "$g $x"
+  done | sort -rn | awk '{print $2}')
+  echo "auto: idle slots with >= ${MIN_G}G targets: ${*:-none}"
+fi
 moved=()
 for x in "$@"; do
   d=$HOME/review_lane-$x; X=$(echo "$x" | tr a-z A-Z); f=$HOME/locks/BUILD-VM-IN-USE-$X.lock
@@ -17,8 +26,8 @@ for x in "$@"; do
   busy_lock "$f" && { echo "$x: SKIP lock busy"; continue; }
   hit=""
   for p in /proc/[0-9]*; do
-    c=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null); w=$(readlink "$p/cwd" 2>/dev/null)
-    e=$(tr '\0' '\n' < "$p/environ" 2>/dev/null | grep -m1 '^CARGO_TARGET_DIR=')
+    c=$( { tr '\0' ' ' < "$p/cmdline"; } 2>/dev/null); w=$(readlink "$p/cwd" 2>/dev/null)
+    e=$( { tr '\0' '\n' < "$p/environ"; } 2>/dev/null | grep -m1 '^CARGO_TARGET_DIR=')
     case "$c|$w/|$e/" in *"review_lane-$x/"*) hit=${p#/proc/}; break;; esac
   done
   [ -n "$hit" ] && { echo "$x: SKIP in use by pid $hit"; continue; }
