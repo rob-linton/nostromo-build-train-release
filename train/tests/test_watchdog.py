@@ -307,6 +307,40 @@ def e_hold_file_info_then_warn():
 
 
 @case
+def e_gate_hold_file_is_named_like_the_other_hold_files():
+    """rr/TL-HOLD-INT (9 Dec 2026, the observer's condition): autocover drops the tests-lane gate for changes not based
+    on main while it exists. It stops no merge, so it is not one of the queue holds, and it is named the same way."""
+    a = W.rule_hold_file(healthy(gate_holds={"TL-HOLD-INT": {"mtime": NOW - 600, "head": "until 39's cut, XO"}}))
+    eq([(x.id, x.severity) for x in a], [("HOLD-FILE TL-HOLD-INT", "info")])
+    assert "check-tests-lane" in a[0].message and "not based on main" in a[0].message and "until 39's cut, XO" in a[0].message, a[0].message
+    assert "stops no merge" in a[0].message and "stopped merges" not in a[0].message, a[0].message
+    a = W.rule_hold_file(healthy(gate_holds={"TL-HOLD-INT": {"mtime": NOW - 3601, "head": "x"}}))
+    eq([(x.id, x.severity, x.evidence["age_s"]) for x in a], [("HOLD-FILE TL-HOLD-INT", "warn", 3601)])
+    both = W.rule_hold_file(healthy(holds={"HOLD-MAIN": {"mtime": NOW - 60, "head": "freeze"}}, gate_holds={"TL-HOLD-INT": {"mtime": NOW - 60, "head": "x"}}))
+    eq(sorted(x.id for x in both), ["HOLD-FILE HOLD-MAIN", "HOLD-FILE TL-HOLD-INT"])
+    eq(ids(W.rule_hold_file(healthy(gate_holds={}))), [])
+    eq(set(n for n, _ in W.GATE_HOLDS) & set(W.HOLD_NAMES), set(), "a gate hold must never read as a queue hold")
+
+
+@case
+def e2e_gate_hold_file_is_read_shown_and_holds_no_queue():
+    c = fresh_state()
+    write(os.path.join(RR, "TL-HOLD-INT"), "TL-HOLD-INT: tests-lane deferred for non-main PRs until 39's cut (XO, observer ruling)\nline two", age=600)
+    write(os.path.join(RR, "TL-HOLD-INT.removed-20261209"), "old")
+    f, open_now, raised, _ = tick(c, NOW)
+    eq((sorted(f["gate_holds"]), f["holds"]), (["TL-HOLD-INT"], {}), "read as a gate hold, never as a queue hold")
+    eq([(a.id, a.severity) for a, _ in raised if a.id.startswith("HOLD-FILE")], [("HOLD-FILE TL-HOLD-INT", "info")])
+    text = W.render_status(f, open_now, [])
+    line = [l for l in text.splitlines() if l.startswith("- hold file TL-HOLD-INT")]
+    assert len(line) == 1 and "stops no queue" in line[0] and "until 39's cut" in line[0], line
+    assert "each stops a whole queue): none" in text, "the queue holds still read none"
+    os.remove(os.path.join(RR, "TL-HOLD-INT"))
+    f, open_now, raised, cleared = tick(c, NOW + 60)
+    eq((f["gate_holds"], [x[0] for x in cleared]), ({}, ["HOLD-FILE TL-HOLD-INT"]), "removed: the alert clears")
+    assert "hold file TL-HOLD-INT" not in W.render_status(f, open_now, [])
+
+
+@case
 def f_signed_not_merging():
     f = healthy(queues={"main": [qline(85689), qline(85703)], "integration": []})
     f["held"] = {"queue-head:main": 7201}

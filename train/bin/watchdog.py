@@ -103,6 +103,9 @@ Q_MAIN = os.path.join(T.RR, "automerge-queue.txt")
 Q_INT = os.path.join(T.RR, "automerge-queue-int.txt")
 QUEUES = (("main", Q_MAIN, "HOLD-MAIN"), ("integration", Q_INT, "HOLD-INTEGRATION"))
 HOLD_NAMES = ("HOLD-ALL", "HOLD-MAIN", "HOLD-INTEGRATION")
+# Hold files that stop NO queue: each defers one gate while it exists. Named by the same alert as the queue holds, kept
+# out of f["holds"] because rules over that ask "are merges held?". (name, what it keeps from happening)
+GATE_HOLDS = (("TL-HOLD-INT", "autocover from launching the whole-suite test gate (check-tests-lane) for changes not based on main"),)
 AMRUN_STOPPED = os.path.join(T.STAGE89, "AMRUN-STOPPED")
 LOOP2_OUT = os.path.join(LANE_SIX, "automerge-loop2.out")
 MERGE_LOG = os.path.join(T.RR, "automerge.log")
@@ -1265,6 +1268,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["store_stale"] = hb is None or now - hb > HEARTBEAT_STALE_S
     f["queues"] = {q: read_queue(path) for q, path, _ in QUEUES}
     f["holds"] = {n: i for n in HOLD_NAMES for i in [file_info(os.path.join(T.RR, n), 120)] if i}
+    f["gate_holds"] = {n: i for n, _ in GATE_HOLDS for i in [file_info(os.path.join(T.RR, n), 120)] if i}
     try:   # per-change hold files: HOLD-<number>.txt exactly (released ones carry a suffix)
         f["pr_holds"] = sorted(int(m.group(1)) for m in (re.match(r"^HOLD-(\d+)\.txt$", n) for n in os.listdir(T.RR)) if m)
     except OSError:
@@ -1474,6 +1478,13 @@ def rule_hold_file(f):
         out.append(Alert(f"HOLD-FILE {name}", "warn" if age > HOLD_WARN_S else "info",
                          f"Hold file {name} has stopped merges into {scope} for {dur(age)}. It says: {s['head']}",
                          {"file": os.path.join(T.RR, name), "head": s["head"], "age_s": age}))
+    for name, what in GATE_HOLDS:
+        s = (f.get("gate_holds") or {}).get(name)
+        if s:
+            age = f["now"] - s["mtime"]
+            out.append(Alert(f"HOLD-FILE {name}", "warn" if age > HOLD_WARN_S else "info",
+                             f"Hold file {name} has kept {what} for {dur(age)}. It stops no merge. Remove the file to end it. "
+                             f"It says: {s['head']}", {"file": os.path.join(T.RR, name), "head": s["head"], "age_s": age}))
     return out
 
 
@@ -2519,6 +2530,10 @@ def render_status(f, open_now, recent, note=None):
             L.append(f"- hold file {n} (stops a whole queue) for {dur(now - s['mtime'])}: {s['head']}")
     else:
         L.append("- hold files (HOLD-ALL, HOLD-MAIN, HOLD-INTEGRATION: each stops a whole queue): none")
+    for n, what in GATE_HOLDS:
+        s = (f.get("gate_holds") or {}).get(n)
+        if s:
+            L.append(f"- hold file {n} (stops no queue: it keeps {what}) for {dur(now - s['mtime'])}: {s['head']}")
     if f.get("amrun_stopped"):
         L.append(f"- AMRUN-STOPPED (blocks integration merges until a person removes it): {f['amrun_stopped']['head']}")
     if f.get("pr_holds"):
