@@ -289,6 +289,7 @@ class Locked(object):
         self.place = None                # text of rr/SCHED-V3-PLACE when readable (v3 only: the load-aware host choice)
         self.head = None                 # text of rr/SCHED-V3-HEAD when readable (v3 only: the asking head)
         self.floor = None                # text of rr/SCHED-V3-FLOOR when readable (v3 only: the class floor)
+        self.nxt = None                  # text of rr/SCHED-V3-NEXT when readable (v3 only: the fast poll for the rows next to start)
         self.upsert_now = None           # shadow only: the clock value of the bash picker's own list update (handed over)
         self.__dict__.update(kw)
 
@@ -941,6 +942,22 @@ def decide_steps(inp):
                         PLH[o]['why'] = WHY[o]
         PACE = ''.join(' %s(%s)' % (h, WHY[h]) for h in HOSTS if WHY.get(h))
         PKEEP = any(not WHY[h] for h in WHY)
+    # v3 next rows (rr/SCHED-V3-NEXT; ABSENT = every answer as without it). docs/NEXT-RULE.md. The head is told to re-poll
+    # in 5 s when only the pace holds it (HEAD-FASTPOLL). The row that BECOMES the head when the one ahead starts learns
+    # it only at its next ordinary poll, 30 or 60 s later (8 Dec: a host stood open for that 52% of the time). This
+    # gives the same answer, HOLD-FASTPOLL, to the first `rows` ASKING waiters in the picker's own order, at a pacing
+    # hold and at a wait behind the head, and only to a caller that asks for it (SLOTPICK_FASTPOLL_OK=1). It changes how
+    # soon a row asks again, never who may start. A waiter line that cannot be read: nobody is told.
+    NXC = next_params(lk.nxt) if ORD else None
+
+    def next_fast(is_head):
+        if NXC is None:
+            return False
+        nr = next_rows(O['ranked'], O['byid'], now, (head_params(lk.head) or {'asking': 105})['asking'], NXC['rows'])
+        pos = nr.index(OID) + 1 if OID in nr else 0
+        d.info['next'] = {'mode': NXC['mode'], 'rows': NXC['rows'], 'pos': pos, 'would_fastpoll': bool(pos) and not is_head}
+        return bool(pos) and not is_head and NXC['mode'] == 'on'
+
     d.info['pace'] = PACE.strip()[:400]      # logged only: what held which host, in the picker's own wording
     if PLC is not None:              # recorded for every answer, a hold included: what the rule saw on each host
         d.info['place'] = {'mode': PLC['mode'], 'target': PLC['target'], 'mingap': PLC['mingap'], 'margin': PLC['margin'],
@@ -951,13 +968,16 @@ def decide_steps(inp):
             d.say('PACE-FALLBACK:%s; SLOTPICK_HOLD_FALLBACK=1 -> picking anyway' % PACE, now)
         elif not PKEEP:
             ofast = ORD and ord_is_head()
+            nfast = next_fast(ofast)
             text = 'HOLD: PACE:%s: no start anywhere (exit 4; retry next round)' % PACE
             if ofast:
                 text += '; HEAD-FASTPOLL: %s is the head (class %s), re-poll in 5 s' % (OID, O['MEC'])
+            elif nfast:
+                text += '; NEXT-FASTPOLL: %s is asking row %d of the %d next to start, re-poll in 5 s' % (OID, d.info['next']['pos'], NXC['rows'])
             d.say(text, now)
             d.info['reason'] = text[:200]
             if hold_ok:                                                                   # bash:126-127
-                d.out = 'HOLD-FASTPOLL' if (ofast and E('SLOTPICK_FASTPOLL_OK', '0') == '1') else 'HOLD'
+                d.out = 'HOLD-FASTPOLL' if ((ofast or nfast) and E('SLOTPICK_FASTPOLL_OK', '0') == '1') else 'HOLD'
             d.rc = 4
             return d
         else:
@@ -997,8 +1017,9 @@ def decide_steps(inp):
     floor_on = floor_go and FLC['mode'] == 'on'
     if ORD and not ord_is_head() and not (head_go and HDC['mode'] == 'on') and not floor_on:   # bash:279
         ord_wait(lk)
+        nfast = next_fast(False)
         if hold_ok:
-            d.out = 'HOLD'
+            d.out = 'HOLD-FASTPOLL' if (nfast and E('SLOTPICK_FASTPOLL_OK', '0') == '1') else 'HOLD'
         d.rc = 4
         return d
     if floor_on:
@@ -1206,6 +1227,42 @@ def head_params(text):
         elif f[0] == 'asking' and is_digits(f[1]) and 60 <= int(f[1]) <= 119:
             p['asking'] = int(f[1])
     return p
+
+
+def next_params(text):
+    """rr/SCHED-V3-NEXT -> its settings, or None when the file is absent (then every answer is as without the rule).
+    Lines "<name> <value>", # comments: mode observe|on (default observe: answer as without the rule, record who would
+    be told); rows N (how many asking waiters from the head down are told to re-poll soon; 1 to 8, default 4: with
+    starts 20 to 30 s apart and ordinary polls 34 or 64 s apart the head changes up to three times inside one poll).
+    Out-of-range or unreadable values keep the default."""
+    if text is None:
+        return None
+    p = {'mode': 'observe', 'rows': 4}
+    for line in text.split('\n'):
+        f = line.split('#', 1)[0].split()
+        if len(f) < 2:
+            continue
+        if f[0] == 'mode' and f[1] in ('observe', 'on'):
+            p['mode'] = f[1]
+        elif f[0] == 'rows' and is_digits(f[1]) and 1 <= int(f[1]) <= 8:
+            p['rows'] = int(f[1])
+    return p
+
+
+def next_rows(ranked, byid, now, asking, n):
+    """The first `n` ASKING waiters in the picker's own order -> their ids. A waiter is asking when the picker last saw it
+    no more than `asking` seconds ago (the asking-head rule's own test). A line that cannot be read -> [] (nobody is told:
+    missing data never changes an answer). Pure."""
+    out = []
+    for wid in ranked:
+        f = byid.get(wid)
+        if not f or len(f) < 4 or not is_digits(f[3]):
+            return []
+        if now - int(f[3]) <= asking:
+            out.append(wid)
+            if len(out) >= n:
+                break
+    return out
 
 
 def head_effective(ranked, byid, me, now, asking, cap_full):
@@ -1604,6 +1661,7 @@ def read_locked(base, env, led, lock_ok):
     lk.place = _readable_text(os.path.join(base, 'SCHED-V3-PLACE'))
     lk.head = _readable_text(os.path.join(base, 'SCHED-V3-HEAD'))
     lk.floor = _readable_text(os.path.join(base, 'SCHED-V3-FLOOR'))
+    lk.nxt = _readable_text(os.path.join(base, 'SCHED-V3-NEXT'))
     lk.now = clock()
     return lk
 
@@ -1870,7 +1928,7 @@ def run(argv, env):
         _append_json(path, {'t': int(time.time()), 'hint': env.get('SLOTPICK_TAGHINT', ''), 'kind': env.get('SLOTPICK_KIND', ''),
                             'class': i['class'], 'out': d.out or '', 'rc': d.rc, 'host': i['host'], 'slot': i['slot'],
                             'reason': i['reason'], 'loads': i['loads'], 'charged': i['charged'],
-                            'waiters_ahead': i['waiters_ahead'], 'waiters_behind': i.get('waiters_behind'), 'place': i.get('place'), 'head': i.get('head'), 'floor': i.get('floor'),
+                            'waiters_ahead': i['waiters_ahead'], 'waiters_behind': i.get('waiters_behind'), 'place': i.get('place'), 'head': i.get('head'), 'floor': i.get('floor'), 'next': i.get('next'),
                             'pace': i.get('pace'),
                             'ms': int((time.monotonic() - t0) * 1000),
                             # the lean read only (absent otherwise, so a full read's line is unchanged): logged, never acted on
@@ -2008,7 +2066,7 @@ def run_shadow(argv, env):
                                'ms': int((time.monotonic() - t0) * 1000)},
                         'same': (v_out == b_out and v_rc == b_rci),
                         'loads': {'bash': b_loads, 'v3': d.info['loads']},
-                        'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head'), 'floor': d.info.get('floor'),
+                        'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head'), 'floor': d.info.get('floor'), 'next': d.info.get('next'),
                         'waiters_ahead': d.info.get('waiters_ahead'), 'waiters_behind': d.info.get('waiters_behind'),
                         'args': list(argv)[:60], 'pace': d.info.get('pace'), 'ledger': led_info,
                         'enq_handed': bool(handed),
