@@ -214,6 +214,19 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
             'open': [r for r in allrows if r['t'] >= now - window_s], 'old': [r for r in allrows if r['t'] < now - window_s]}
 
 
+def write_fails(path, now, window_s=86400):
+    """rr/placements.log.fail: one line for every placement line a launcher could NOT write to the log (lane 6's
+    detached-rr.py and placed.sh write there, and only there, since 8 Dec 2026; the launch itself goes on). Each such
+    line is a placement the log does not hold, so the rule is blind to it. -> {'n': lines in the file, 'recent': True
+    when the file was written in the last window_s, 'last': its last line}, or None when there is no such file."""
+    try:
+        t = os.path.getmtime(path)
+        lines = [l.rstrip('\n') for l in open(path, errors='replace') if l.strip()]
+    except OSError:
+        return None
+    return {'n': len(lines), 'recent': bool(lines) and now - t <= window_s, 'last_t': int(t), 'last': (lines[-1] if lines else '')[:200]}
+
+
 def store_facts(now, state=None):
     """From the event store, read-only: the changes' state and head, the latest placing or start of each row name at each
     head, and how many rows were placed or started in the last day. -> (changes, launched, rows in the last 24 h)"""
@@ -240,6 +253,7 @@ def facts(now, rr=None, state=None, bottoms=None):
     changes, launched, day = store_facts(now, state)
     res = judge(lines, now, changes, launched, release_class(os.path.join(rr, 'class-release.txt')), bottoms, exempt_prs(os.path.join(rr, 'HOLD-INTEGRATION')))
     res['last_write'] = int(os.path.getmtime(path))
+    res['write_fails'] = write_fails(path + '.fail', now)
     res['store_rows_24h'] = day
     res['lines'] = len(lines)
     return res
@@ -251,6 +265,9 @@ def main():
     if 'unread' in r:
         print('rr/placements.log could not be read: %s' % r['unread'])
         return 1
+    wf = r.get('write_fails')
+    if wf and wf['n']:
+        print('rr/placements.log.fail: %d placement line(s) could NOT be written to the log; the last: %s' % (wf['n'], wf['last']))
     c = r['counts']
     print('rr/placements.log: %d line(s) read, %d could not be read; last 2 h: %d launched; not launched: %s' % (
         r['lines'], r['bad'], c.get('LAUNCHED', 0), ', '.join('%s %d' % (w, c.get(w, 0)) for w in WORDS)))

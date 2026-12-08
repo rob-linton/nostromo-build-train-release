@@ -57,6 +57,9 @@ M = {
     "launches-over-any-span-count-as-a-loop": (PL, "            if p['t'] >= now - REPEAT_S:\n                again", "            if True:\n                again"),
     "another-commit-counts-as-the-same-row": (PL, "again.setdefault(p['tag'], []).append(p['t'])", "again.setdefault(p['tag'].rsplit('-', 1)[0], []).append(p['t'])"),
     "the-loop-rule-is-not-in-the-list": (WD, '    (rule_row_launched_repeatedly, "ROW-LAUNCHED-REPEATEDLY ", False),\n', ''),
+    "a-failed-write-is-not-seen": (WD, '    if wf and wf.get("recent"):\n', '    if False:\n'),
+    "a-failed-write-warns-for-ever": (PL, "'recent': bool(lines) and now - t <= window_s,", "'recent': bool(lines),"),
+    "an-empty-fail-file-warns": (PL, "'recent': bool(lines) and now - t <= window_s,", "'recent': now - t <= window_s,"),
     "the-rules-are-not-in-the-list": (WD, '    (rule_row_not_launched, "ROW-NOT-LAUNCHED ", False),\n', ''),
 }
 

@@ -314,6 +314,29 @@ def a_row_launched_again_and_again_inside_an_hour_warns_at_three_and_pages_at_si
 
 
 @case
+def a_placement_line_that_could_not_be_written_is_a_warning_that_the_log_has_a_hole():
+    # lane 6, 8 Dec: a failed write of a placement line goes to rr/placements.log.fail and nowhere else
+    p = os.path.join(RR, "placements.log")
+    eq(P.write_fails(p + ".fail", NOW), None, "no such file: nothing to say")
+    open(p + ".fail", "w").write("2026-12-06T12:00:00Z PLACEMENT-WRITE-FAIL tag=l1x86004-11111111 OSError: [Errno 28] No space left on device (launch unaffected)\n")
+    os.utime(p + ".fail", (NOW - 600, NOW - 600))
+    wf = P.write_fails(p + ".fail", NOW)
+    eq((wf["n"], wf["recent"]), (1, True))
+    f = facts([la(100, "l2z85553-22222222", "85553")])
+    f["placements"].update(last_write=NOW - 60, store_rows_24h=10, write_fails=wf)
+    eq(alerts(f), [("PLACEMENTS-UNREAD", "warn")])
+    m = msg(f, "PLACEMENTS-UNREAD")
+    assert "1 placement line(s) could not be written" in m and "No space left on device" in m and "10 min ago" in m, m
+    os.utime(p + ".fail", (NOW - 2 * 86400, NOW - 2 * 86400))            # a day after its last write the warning has gone
+    f["placements"]["write_fails"] = P.write_fails(p + ".fail", NOW)
+    eq(alerts(f), [])
+    open(p + ".fail", "w").close()                                       # an empty file is no failure
+    os.utime(p + ".fail", (NOW - 60, NOW - 60))
+    eq(P.write_fails(p + ".fail", NOW)["recent"], False)
+    os.remove(p + ".fail")
+
+
+@case
 def the_status_page_and_the_rule_list_carry_the_new_rules():
     names = [r.__name__ for r, _, _ in W.RULES]
     assert "rule_row_not_launched" in names and "rule_placements_unread" in names, names

@@ -711,6 +711,13 @@ def rule_placements_unread(f):
         return [Alert("PLACEMENTS-UNREAD", "warn",
                       f"rr/placements.log could not be read ({why}), so the watchdog is blind to rows that were asked for and not "
                       f"launched: ROW-NOT-LAUNCHED cannot fire. Lane 6's launchers write the file; check it exists and is readable.", {})]
+    wf = p.get("write_fails")
+    if wf and wf.get("recent"):
+        return [Alert("PLACEMENTS-UNREAD", "warn",
+                      f"{wf['n']} placement line(s) could not be written to rr/placements.log (rr/placements.log.fail, last written "
+                      f"{dur(f['now'] - wf['last_t'])} ago; the last: \"{wf['last'][:160]}\"). The launches went on, but the log does "
+                      f"not hold them, so a row among them that was not launched is invisible to ROW-NOT-LAUNCHED. Lane 6 reads the "
+                      f".fail file and the disk; the warning stands for a day after the file's last write.", {"n": wf["n"]})]
     idle = f["now"] - (p.get("last_write") or f["now"])
     if idle > 86400 and (p.get("store_rows_24h") or 0) > 0:
         return [Alert("PLACEMENTS-UNREAD", "warn",
