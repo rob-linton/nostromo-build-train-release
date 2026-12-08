@@ -1347,9 +1347,9 @@ def gather(c, now=None, inject=None, dry=False):
     f["launcher_drops"] = inject["launcher_drops"] if "launcher_drops" in inject else launcher_drops(now)
     f["stacks"] = inject["stacks"] if "stacks" in inject else stack_bottoms(c, now)
     f["hold_file"] = inject["hold_file"] if "hold_file" in inject else hold_file_prs(T.RR)
-    f["disk_rate"] = inject["disk_rate"] if "disk_rate" in inject else disk_rates(c, now)
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
+    f["disk_rate"] = inject["disk_rate"] if "disk_rate" in inject else disk_rates(c, now)
     f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)
     f["merges_since"] = inject.get("merges_since", {})
     if "merges_since" not in inject and f["full_runs"]:
