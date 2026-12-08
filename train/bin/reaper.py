@@ -78,6 +78,54 @@ def contains(head, sha8):
     return ans
 
 
+_tree_cache = {}
+SAME_TREE = ("row's commit has the same tree as the change's current head (a re-parent with identical content): left to "
+             "finish; its result reaches the new head only through carry lines")
+TREE_UNREAD = "the tree of the row's commit or of the current head could not be read on this box: nothing done this round"
+
+
+def same_tree(a, b):
+    """Do the commits a and b have the same tree? True / False / None (cannot tell). The tree ids are read from git in
+    the fleet's clones on this box, never from a message or a label. 8 Dec 2026: #86004's head was re-parented onto an
+    identical tree and two rows still running at the old head were ended four minutes later, against the XO's order to
+    let them finish. A same-tree row left running earns credit at the new head only through carry lines: "not
+    superseded" here means "let it finish", nothing more."""
+    def tree(x):
+        if not x:
+            return None
+        if x in _tree_cache:
+            return _tree_cache[x]
+        for g in CLONES:
+            rc, out, _ = T.run(["git", "-C", g, "rev-parse", "--verify", "-q", x + "^{tree}"], timeout=20)
+            if rc == 0 and re.fullmatch(r"[0-9a-f]{40}", out.strip()):
+                _tree_cache[x] = out.strip()
+                return out.strip()
+        return None
+    ta, tb = tree(a), tree(b)
+    if ta is None or tb is None:
+        return None
+    return ta == tb
+
+
+TREE_UNREAD_REPORT_S = 600
+
+
+def tree_unread_track(state, tags, now):
+    """Pure. "Unknown" must not become "never" (the observer, 8 Dec 2026): a row whose tree could not be read is left a
+    round, which is right while the new head is not yet on this box; a row left so round after round is a replaced row
+    running to its end unseen. state: {tag: [first seen unread, reported?]}; tags: the rows unread THIS round.
+    -> (new state, [(tag, seconds unread)] to report now: each row once, when it has been unread TREE_UNREAD_REPORT_S).
+    A row that is read again, or gone, drops out and would start afresh."""
+    new, report = {}, []
+    for t in tags:
+        first, said = state.get(t, [now, False])
+        if not said and now - first >= TREE_UNREAD_REPORT_S:
+            report.append((t, now - first))
+            said = True
+        new[t] = [first, said]
+    return new, report
+
+
 def load_never(path=None):
     """<STATE>/REAPER-NEVER: rows the fleet has named as never to be ended, whatever their commit. One rule a line:
     tag:<regex on the row tag>, sha:<hex prefix of the row's commit>, pr:<change number>. '#' starts a comment.
@@ -181,6 +229,14 @@ def decide(row, f, now):
                            else "replaced head but no twin yet (rule twin)"), ev
     if lane_left():
         return "keep", LANE_LEFT, ev
+    # an OPEN change whose head moved: the row's commit against the current head, by tree (a merged or closed change's
+    # rows are ended above whatever their tree). A read that fails means do nothing this round, as every other read.
+    same = f.get("same_tree", lambda x, y: None)(sha or row["sha8"], ch["head"])
+    ev.update(same_tree=same)
+    if same is True:
+        return "keep", SAME_TREE, ev
+    if same is None:
+        return "unknown", TREE_UNREAD, ev
     moved = f["moved_at"].get((row["pr"], ch["head"]))
     if moved is not None and now - moved < GRACE_S:
         return "wait", "head moved less than the grace ago", ev
@@ -243,6 +299,7 @@ def gather(c):
     f["live"] = live
     f["never"] = load_never()
     f["contains"] = contains
+    f["same_tree"] = same_tree
     return f, None
 
 
@@ -337,7 +394,7 @@ def one_round(c, force_dry=False):
     now = T.now()
     told = json.loads(T.kv_get(c, "reaper.told", "{}"))       # tag -> verdict already recorded, so each row is logged once
     told = {t: v for t, v in told.items() if any(r["tag"] == t for r in f["live"])}
-    out, acts = [], 0
+    out, acts, unread, unread_ev = [], 0, [], {}
     for row in sorted(f["live"], key=lambda r: r["started_at"] or r["queued_at"] or 0):
         verdict, why, ev = decide(row, f, now)
         if verdict == "keep" and why == LANE_LEFT and told.get(row["tag"]) != "left":
@@ -350,6 +407,9 @@ def one_round(c, force_dry=False):
                 and not str(ev["head"]).startswith(row["sha8"]) and told.get(row["tag"]) != "kept:" + why):
             T.emit(c, "reaper.kept", row["tag"], verdict=verdict, why=why, row_state=row["state"], host=row["host"], **ev)
             told[row["tag"]] = "kept:" + why
+        if verdict == "unknown" and why == TREE_UNREAD:
+            unread.append(row["tag"])
+            unread_ev[row["tag"]] = dict(ev, row_state=row["state"], host=row["host"])
         if verdict != "end":
             continue
         elapsed = now - (row["started_at"] or now) if row["state"] == "running" else 0
@@ -376,8 +436,21 @@ def one_round(c, force_dry=False):
         told[row["tag"]] = "ended" if done else "refused"
         out.append(("ended" if done else "refused", row["tag"], last))
         c.commit()
+    try:
+        ust = json.loads(T.kv_get(c, "reaper.tree_unread", "{}"))
+    except ValueError:
+        ust = {}
+    ust, rep = tree_unread_track(ust, unread, now)
+    for tag, secs in rep:
+        T.emit(c, "reaper.tree_unread_long", tag, seconds=secs, why=TREE_UNREAD, **unread_ev.get(tag, {}))
+        print(f"reaper: TREE-UNREAD-LONG {tag}: its tree or its change's current head's tree has not been readable on this box for {secs} s; "
+              f"a replaced row may be running on unseen", flush=True)
+    T.kv_set(c, "reaper.tree_unread", json.dumps(ust))
+    if unread:
+        T.kv_set(c, "reaper.tree_unread_rounds", int(T.kv_get(c, "reaper.tree_unread_rounds", "0") or 0) + len(unread))
     T.kv_set(c, "reaper.told", json.dumps(told))
-    T.kv_set(c, "reaper.last", f"mode {m}: {len(f['live'])} live rows, {len(out)} superseded, {acts} acted on")
+    T.kv_set(c, "reaper.last", f"mode {m}: {len(f['live'])} live rows, {len(out)} superseded, {acts} acted on"
+             + (f", {len(unread)} with a tree unread this round" if unread else ""))
     c.commit()
     return out
 
