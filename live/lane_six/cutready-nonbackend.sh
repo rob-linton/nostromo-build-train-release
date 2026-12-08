@@ -16,6 +16,8 @@
 # command and launches NOTHING.
 set -u; RR=/var/tmp/example-lane/rr; cd $RR
 M=${1:?main40}; [ ${#M} = 40 ] || { echo NEED-FULL-SHA; exit 2; }; M8=${M:0:8}; DRY=${DRY:-0}
+# L6 8 Dec 18:0xZ (XO): crtools is a MUST-39 row; a changed steps file stops the WHOLE cut launch here, before any row, never a quiet skip.
+CS=/var/tmp/l1-rel39/crtools-steps.sh; CSH=$(sha256sum < $CS 2>/dev/null | cut -c1-8); [ "$CSH" = 840f5a75 ] || { echo "FAIL crtools steps file $CS sha=${CSH:-unreadable}, want 840f5a75: cut launch STOPPED, nothing launched $(date -u +%TZ)"; exit 3; }
 F="--features s3,azure,test-hooks,test-license-injection,dev-mock-storage,test-harness"
 I2FREE=""; I2LOAD=""
 i2state() { local o; o=$(timeout 60 bash ssh-interim.sh worker_b < /tmp/lane_six/free-i2.sh 2>/dev/null); I2LOAD=$(echo "$o" | head -n 1); I2FREE=$(echo "$o" | tail -n 1); }
@@ -46,6 +48,9 @@ run crscr bash queue-X-gaterow.sh $M crscr 'scripts/test-build-nocloud-iso-site-
 run crlkh bash queue-X-l1-rows.sh crlkh $M \
   "T:build-lakekeeper|(cd .. && bash scripts/build-lakekeeper.sh --arch x86_64 && ln -sf lakekeeper-bin-x86_64 dist/lakekeeper-bin-native && ls -la dist/lakekeeper-bin-native)" \
   "T:test-lakekeeper-warehouse-heal|$(sed "s/@KEEP@/crlkh-$M8/" /tmp/lane_six/heal-keep-step.txt)"
+# L6 8 Dec 17:5xZ (XO word pending; observer 00:39:27 AEDT 9 Dec item C; MUST-39 line /var/tmp/l1-rel39/RUNSHEET-39.md:16): crtools, L1's 9 steps
+# (/var/tmp/l1-rel39/crtools-steps.sh; its sha is checked BEFORE any row launches, see the CS line after M=). No ci.yml line runs these tools; grading /var/tmp/l1-rel39/CUT-39-TOOLS-ROW.md.
+run crtools bash $CS $M launch
 run crfe env L6_CUT_FULL=1 L6_FETAG=crfe L6_TAGSFX=crfe bash queue-X-fe.sh full $M   # L6 7 Dec (XO): NOFULL's own pre-cut exemption + crfe in the picker hint (tag:crfe); R37 needed a hand relaunch
 [ "$DRY" = 1 ] || echo "$(date -u +%FT%TZ) L6 CUT-READY non-backend rows launched at main $M8 (crcon cr3bin crctl crks crimg crscr crlkh crfe; observer 04:20 AEDT)" >> $RR/CHANGES.md
 echo "CUTREADY-NB-END $(date -u +%TZ)"
