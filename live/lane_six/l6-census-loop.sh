@@ -8,7 +8,8 @@ while [ $(date +%s) -lt $end ]; do
   out=$(timeout 60 bash /var/tmp/lane-fleet/bh.sh worker_a run '
     f=$(ls -t ~/l6-census-*.txt 2>/dev/null | head -n 1); last=$(tail -n 1 "$f" 2>/dev/null)
     case "$last" in CENSUS-END*|"") running=0;; *) running=1;; esac
-    complete=0; [ "$running" = 0 ] && tail -n 2 "$f" 2>/dev/null | grep -q STOP-LOAD || { [ "$running" = 0 ] && [ -n "$f" ] && complete=1; }
+    pgrep -u "$(id -u)" -f "[b]ash .*/l6-census[.]sh" | grep -qvx "$$" || running=0   # L6 11:15Z: a run killed by its timeout 1200 leaves no CENSUS-END
+    complete=0; case "$last" in CENSUS-END*) tail -n 2 "$f" 2>/dev/null | grep -q STOP-LOAD || complete=1;; esac   # L6 11:15Z: complete only on a real CENSUS-END
     echo "STATE running=$running complete=$complete load1=$(cut -d" " -f1 /proc/loadavg) file=$f"
     cat ~/l6-census-*.txt 2>/dev/null | grep -vE "^CENSUS START" ' 2>/dev/null </dev/null)
   st=$(echo "$out" | grep '^STATE' | tail -n 1)

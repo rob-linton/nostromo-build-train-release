@@ -17,7 +17,14 @@ for d in /home/builduser/*/ /home/builduser/.[!.]*/; do
   grep -qF "UNMEASURED-LOAD $d" "$HOME"/l6-census-*.txt 2>/dev/null && continue
   if [ "$(cat "$HOME"/l6-census-*.txt 2>/dev/null | grep -cF "STOP-LOAD during $d ")" -ge 3 ]; then
     echo "UNMEASURED-LOAD $d ($(basename "$d"): unmeasured (load), 3 load stops) $(date -u +%TZ)" >> "$O"; continue; fi
+  # XO 22:1x AEDT 8 Dec: a folder begun twice that ended in neither a figure nor a load stop (the run's timeout 1200 killed
+  # it) is skipped and recorded once as UNMEASURED-TIMEOUT; it is reported as unmeasured, never as small.
+  grep -qF "UNMEASURED-TIMEOUT $d" "$HOME"/l6-census-*.txt 2>/dev/null && continue
+  nb=$(cat "$HOME"/l6-census-*.txt 2>/dev/null | grep -cF "BEGIN $d "); ns=$(cat "$HOME"/l6-census-*.txt 2>/dev/null | grep -cF "STOP-LOAD during $d ")
+  if [ $((nb - ns)) -ge 2 ]; then
+    echo "UNMEASURED-TIMEOUT $d ($(basename "$d"): unmeasured (timeout), $((nb - ns)) timeouts of 1200 s) $(date -u +%TZ)" >> "$O"; continue; fi
   over && { echo "STOP-LOAD before $d load1=$(load1) $(date -u +%TZ)" >> "$O"; break; }
+  echo "BEGIN $d $(date -u +%TZ)" >> "$O"
   t=$(mktemp); ionice -c3 nice -n19 du -sxBG --exclude=remote-target-l6 "$d" > "$t" 2>/dev/null & c=$!
   stopped=0
   while kill -0 "$c" 2>/dev/null; do sleep 10; over && { kill -TERM "$c"; stopped=1; break; }; done
