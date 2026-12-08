@@ -45,7 +45,10 @@ Log: `next: {mode, rows, pos, would_fastpoll}` on every decision that is not a s
 Four rows polling every 9 s instead of every 34 or 64 is about 27 decisions a minute on 126, about a fifth more, and
 about two more host reads running at once. The observer's terms: decision time in every read-back; if the ten-minute
 median passes 5 s or the 99% point passes 7 s with the rule on, it drops to two rows. `train/sched/next-watch.py` does
-that once through `next.sh rows 2`; still over ten minutes later, it ends and a person decides.
+that once through `next.sh rows 2`; still over ten minutes later, it takes the rule back to observe itself (`next.sh observe`, one CHANGES line) and ends with 3.
+The watch runs as a unit (`train-next-watch`, under `watch-run.sh`), where nobody hears an exit code: leaving the file "for a
+person" would have left a rule that slows the decisions on, with its watch restarting every ten minutes. After the pull the
+unit starts again and waits armed; `next.sh on` turns the rule on again.
 
 ## Tests
 

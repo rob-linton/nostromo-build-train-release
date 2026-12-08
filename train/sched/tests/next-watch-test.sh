@@ -39,6 +39,6 @@ m.window = lambda now: [5200] * 400              # still slow whatever the rows
 sys.argv = ['next-watch.py', '--every', '1']
 raise SystemExit(m.main())
 PY
-[ $rc = 3 ] && grep -q 'STEPPED DOWN TO 2 ROWS' $T/out2 && grep -q 'STILL OVER AT 2 ROWS' $T/out2 && [ "$(sed -n 1,2p $T/rr/SCHED-V3-NEXT | tr '\n' ' ')" = "mode on rows 2 " ] && ok "still over ten minutes after the step down: the watch ends with 3 and leaves the file for a person" || bad "still over (rc $rc; $(tail -n 2 $T/out2 | cut -c1-200))"
+[ $rc = 3 ] && grep -q 'STEPPED DOWN TO 2 ROWS' $T/out2 && grep -q 'STILL OVER AT 2 ROWS' $T/out2 && [ "$(sed -n 1,2p $T/rr/SCHED-V3-NEXT | tr '\n' ' ')" = "mode observe rows 2 " ] && grep -q 'PULLED BACK TO OBSERVE' $T/out2 && [ "$(grep -c 'NEXT OBSERVE (next watch pull: still over at 2 rows' $T/rr/CHANGES.md)" = 1 ] && ok "still over ten minutes after the step down: the watch takes the rule back to observe itself (one CHANGES line) and ends with 3" || bad "still over (rc $rc; $(tail -n 2 $T/out2 | cut -c1-200))"
 unset NEXT_RR NEXT_STATE NEXT_ENGINE
 [ $fail = 0 ] && echo "NEXT-WATCH-TEST PASS" || { echo "NEXT-WATCH-TEST FAIL"; exit 1; }

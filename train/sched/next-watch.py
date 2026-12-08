@@ -4,7 +4,10 @@
 slows the decisions the rule steps down by itself: when the median decision time over the last ten minutes passes 5 s,
 or 99% of them are not inside 7 s, with the rule on and more than two rows, it is set to two rows, once, through
 `next.sh rows 2` (one CHANGES line), and the watch goes on. If ten minutes later the figures are still over at two
-rows, the watch ends with 3 and says so: a person decides (the undo is `next.sh observe`).
+rows, the watch takes the rule back itself, `next.sh observe` (one CHANGES line), and ends with 3. (Until 8 Dec it ended
+with 3 and left the file "for a person"; as a unit nobody hears an exit code, so a rule that is still slowing the
+decisions would have stayed on with its watch restarting every ten minutes. Observe is today's behaviour and one word
+turns the rule on again.)
 It runs only while the file says `mode on`, and ends when it does not. At least 300 decisions are needed for a
 judgement; with fewer nothing is judged. Reads ~/train-v3/sched-decisions.jsonl. NEXT_RR / NEXT_STATE point it and
 next.sh elsewhere (tests)."""
@@ -75,7 +78,10 @@ def main():
             print('%s STEPPED DOWN TO 2 ROWS: median %d ms, 99%% point %d ms over %d decisions | next.sh: %s (exit %d) | file now: %s' % (stamp(), med, p99, n, (r.stdout + r.stderr).strip()[:160], r.returncode, settings()), flush=True)
             stepped = now
         elif over and rows <= 2 and stepped is not None and now - stepped >= WINDOW_S:
-            print('%s STILL OVER AT %d ROWS ten minutes after the step down: median %d ms, 99%% point %d ms over %d decisions. The watch ends; a person decides (undo: next.sh observe)' % (stamp(), rows, med, p99, n), flush=True)
+            why = 'next watch pull: still over at %d rows ten minutes on: ten-minute decision time median %d ms, 99%% point %d ms over %d decisions (bars %d and %d)' % (rows, med, p99, n, MEDIAN_MS, P99_MS)
+            r = subprocess.run(['bash', os.path.join(HERE, 'next.sh'), 'observe', why], capture_output=True, text=True, timeout=60)
+            print('%s STILL OVER AT %d ROWS ten minutes after the step down: median %d ms, 99%% point %d ms over %d decisions. PULLED BACK TO OBSERVE | next.sh: %s (exit %d) | file now: %s. Turn it on again with next.sh on; tell the observer and the XO' % (
+                stamp(), rows, med, p99, n, (r.stdout + r.stderr).strip()[:160], r.returncode, settings()), flush=True)
             return 3
         elif over and rows <= 2 and stepped is None:
             stepped = now                    # already at two rows or fewer when first seen over: give it the same ten minutes
