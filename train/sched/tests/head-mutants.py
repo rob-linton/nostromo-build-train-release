@@ -10,7 +10,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = open(os.path.join(HERE, '..', 'pick.py')).read()
 CAP = "        cap_full = int(TLCAP) > 0 and all(h in TLC and int(TLC[h]) >= int(TLCAP) for h in HOSTS)\n"
-TEST = "    if ORD and not ord_is_head() and not (head_go and HDC['mode'] == 'on') and not floor_on:   # bash:279\n"
+TEST = "    if ORD and not ord_is_head() and not (head_go and HDC['mode'] == 'on') and not floor_on and not cap_on:   # bash:279\n"
 CAPPED = "        if cap_full and TL_HINT.search(' ' + f[6] + ' '):\n"
 MUTANTS = {
     'asking-boundary': ("        if unseen > asking:\n", "        if unseen >= asking:\n"),

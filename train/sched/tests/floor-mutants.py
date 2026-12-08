@@ -10,7 +10,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = open(os.path.join(HERE, '..', 'pick.py')).read()
 GO = "        floor_go = fl_due and fl_row == OID and not ord_is_head() and not (head_go and HDC['mode'] == 'on')\n"
-TEST = "    if ORD and not ord_is_head() and not (head_go and HDC['mode'] == 'on') and not floor_on:   # bash:279\n"
+TEST = "    if ORD and not ord_is_head() and not (head_go and HDC['mode'] == 'on') and not floor_on and not cap_on:   # bash:279\n"
 ON = "    floor_on = floor_go and FLC['mode'] == 'on'\n"
 MARK = "    if ORD and floor_on:             # after the start line, so that this start is not counted towards the next floor start\n"
 DEF = "    p = {'mode': 'observe', 'every': 3, 'over': 7200}\n"

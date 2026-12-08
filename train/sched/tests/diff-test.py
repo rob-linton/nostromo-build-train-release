@@ -605,10 +605,11 @@ def main():
     ap.add_argument('--max-diverging', type=int, default=0, help='stop after this many divergences (0 = run them all)')
     ap.add_argument('--place', default=None, help='text of rr/SCHED-V3-PLACE to put on the ENGINE side only, e.g. "mode observe" '
                     '(normalisation 2: the engine setting that file aside, which the bash picker cannot do, is taken out of the comparison and counted)')
-    ap.add_argument('--settings-both', action='store_true', help='with --ref-engine: put the --place, --head, --floor and --read files on BOTH sides (two engines under the same settings; normalisations 2 and 3 are then not applied)')
+    ap.add_argument('--settings-both', action='store_true', help='with --ref-engine: put the --place, --head, --floor, --caphead and --read files on BOTH sides (two engines under the same settings; normalisations 2 and 3 are then not applied)')
     ap.add_argument('--read', default=None, help='text of rr/SCHED-V3-READ to put on the ENGINE side only, e.g. "mode lean" (normalisation 6: the per-slot count after each "/" in a pick line\'s "queue/deps" list is taken out of the comparison on both sides, and counted)')
     ap.add_argument('--head', default=None, help='text of rr/SCHED-V3-HEAD to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker\'s')
     ap.add_argument('--floor', default=None, help='text of rr/SCHED-V3-FLOOR to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker')
+    ap.add_argument('--caphead', default=None, help='text of rr/SCHED-V3-CAPHEAD to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker')
     ap.add_argument('--placer', action='store_true', help="every call is made as lane 6's release placers make it: SLOTPICK_ORDERED_FLAG=/nonexistent (outside the ordered list even when rr/PICKER-ORDERED exists), SLOTPICK_HOLD_OK=1, SLOTPICK_DB 0 or 1, a '<tag> #<PR>' hint")
     ap.add_argument('--via-handover', default=None, metavar='PATCHED_PICKER', help='the engine side is THIS bash picker with the hand-over lines and rr/SCHED-V3-ON set (the engine deciding through the real hand-over lines, as it would live), not the test shim. The engine being set aside in any scenario is a divergence.')
     ap.add_argument('--led-open', type=int, default=0, metavar='W', help="add W entries of the 'led-open' focus to the focus draw: a ledger whose last line has no final newline, so the first line the call says lands on the end of it")
@@ -664,6 +665,8 @@ def main():
                     w(os.path.join(d, 'SCHED-V3-HEAD'), a.head.replace('\\n', '\n') + '\n')
                 if a.floor is not None and (side == 'v3' or a.settings_both):
                     w(os.path.join(d, 'SCHED-V3-FLOOR'), a.floor.replace('\\n', '\n') + '\n')
+                if a.caphead is not None and (side == 'v3' or a.settings_both):
+                    w(os.path.join(d, 'SCHED-V3-CAPHEAD'), a.caphead.replace('\\n', '\n') + '\n')
                 if a.read is not None and (side == 'v3' or a.settings_both):
                     w(os.path.join(d, 'SCHED-V3-READ'), a.read.replace('\\n', '\n') + '\n')
                 out, err, rc = run(d, args, env, now, bindir, os.path.abspath(a.ref_engine) if (a.ref_engine and side == 'bash') else None)
@@ -694,6 +697,8 @@ def main():
                 v = (v[0], v[1], v[2], {k: val for k, val in v[3].items() if k != 'SCHED-V3-HEAD'})
             if a.floor is not None and not a.settings_both:          # the same for the floor's file
                 v = (v[0], v[1], v[2], {k: val for k, val in v[3].items() if k != 'SCHED-V3-FLOOR'})
+            if a.caphead is not None and not a.settings_both:        # and for the confined head's
+                v = (v[0], v[1], v[2], {k: val for k, val in v[3].items() if k != 'SCHED-V3-CAPHEAD'})
             if a.via_handover:               # normalisation 4: the two flag files exist on the engine side only; a trip stays visible
                 vout, vrc, verr, vsnap = v
                 fb = vsnap.get('sched-v3-fallback.log', b'')
@@ -771,6 +776,8 @@ def main():
         print('engine side ran with rr/SCHED-V3-HEAD = %r' % a.head)
     if a.floor is not None:
         print('engine side ran with rr/SCHED-V3-FLOOR = %r' % a.floor)
+    if a.caphead is not None:
+        print('engine side ran with rr/SCHED-V3-CAPHEAD = %r' % a.caphead)
     if a.read is not None:
         print('engine side ran with rr/SCHED-V3-READ = %r; scenarios whose reference pick line carried a per-slot count that was taken out of the comparison (normalisation 6): %d' % (a.read, read_counts))
     if a.settings_both:

@@ -461,7 +461,8 @@ Next, each at the XO's minute, one at a time: `head.sh observe`; one watchdog re
 
 | piece | state | since | written up in |
 |---|---|---|---|
-| the v3 engine decides row starts | on; engine revision-bed9f7bf0 (revision-ceb73ec4c until the second swap, revision-291d6e3dc until the first), picker revision-770b23885 | 06:32:13Z 7 Dec; swapped 08:48:39Z 7 Dec and 01:17:19Z 8 Dec | this file; `docs/HOST-READ.md` (the swap); `docs/FLOOR-RULE.md` (the second) |
+| the v3 engine decides row starts | on; engine revision-526638acb (revision-bed9f7bf0 until the third swap, revision-ceb73ec4c until the second, revision-291d6e3dc until the first), picker revision-770b23885 | 06:32:13Z 7 Dec; swapped 08:48:39Z 7 Dec and 01:17:19Z and 04:16:08Z 8 Dec | this file; `docs/HOST-READ.md` (the swap); `docs/FLOOR-RULE.md` (the second) |
+| the confined head, `rr/SCHED-V3-CAPHEAD` | built into the engine, file absent: off | engine in 04:16:08Z 8 Dec | `docs/CAPHEAD-RULE.md` |
 | the class floor, `rr/SCHED-V3-FLOOR` | ON, built defaults (one start in three to the oldest row over two hours); its watch runs | observe 01:33:00Z, on 01:59:30Z 8 Dec | `docs/FLOOR-RULE.md` |
 | the asking-head rule, `rr/SCHED-V3-HEAD` | on, `asking 119`; tripwire watched | observe 07:06:33Z, on 07:28:47Z | `docs/HEAD-RULE.md` (first night) |
 | the lean host read, `rr/SCHED-V3-READ` | on, `mode lean` | 09:05:00Z | `docs/HOST-READ.md` |
