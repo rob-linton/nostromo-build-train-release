@@ -18,7 +18,12 @@ a = m.check(now, seen)[0]; b = m.check(now + 100, seen)[0]
 print(a, '|', b); raise SystemExit(0 if a is None and b and b.startswith('B:') else 1)
 PY
 [ $rc = 0 ] && ok "pull B: a class 2 row seen under 60 minutes that then passes 60" || bad "pull B ($(cat $T/out | tail -n 1))"
-fresh; rm $T/SCHED-V3-ON; [ "$(run)" = 3 ] && [ "$(head -n 1 $T/SCHED-V3-FLOOR)" = "mode observe" ] && ok "pull C: the engine's flag is gone" || bad "pull C"
+fresh; rm $T/SCHED-V3-ON; [ "$(run)" = 0 ] && [ "$(head -n 1 $T/SCHED-V3-FLOOR)" = "mode on" ] && grep -q "flag is absent" $T/out && ok "the engine's flag absent on ONE look (an engine swap takes it away for seconds): no pull, the file stays on" || bad "one look"
+fresh; rm $T/SCHED-V3-ON; timeout 60 python3 -B $H/floor-watch.py --every 2 > $T/out 2>&1; rc=$?
+[ $rc = 3 ] && [ "$(head -n 1 $T/SCHED-V3-FLOOR)" = "mode observe" ] && grep -q "PULLED.*C: the engine's flag is gone or tripped (rr/SCHED-V3-ON absent for 2[0-9] s)" $T/out && ok "pull C: the engine's flag absent on looks 20 s apart" || bad "pull C ($rc; $(tail -n 1 $T/out))"
+fresh; rm $T/SCHED-V3-ON; ( sleep 5; touch $T/SCHED-V3-ON; sleep 9; bash $H/floor.sh observe t > /dev/null ) & timeout 60 python3 -B $H/floor-watch.py --every 2 > $T/out 2>&1; rc=$?; wait
+[ $rc = 0 ] && ! grep -q PULLED $T/out && grep -q "not on: nothing to watch" $T/out && ok "the flag absent for 5 s and back: no pull (the watch ran on until the file was put to observe by hand)" || bad "flag back ($rc; $(tail -n 2 $T/out | head -n 1))"
+fresh; touch $T/SCHED-V3-ON.tripped-x; [ "$(run)" = 3 ] && [ "$(head -n 1 $T/SCHED-V3-FLOOR)" = "mode observe" ] && ok "pull C: a tripped flag file, at once" || bad "tripped"
 fresh; bash $H/floor.sh observe t >/dev/null; [ "$(run)" = 0 ] && grep -q 'not on' $T/out && ok "the file in observe: the watch ends without touching it" || bad "observe ends"
 grep -c 'FLOOR' $T/CHANGES.md | sed 's/^/CHANGES lines written in the temp folder: /'
 [ $fail = 0 ] && echo "FLOOR-WATCH-TEST PASS" || { echo "FLOOR-WATCH-TEST FAIL"; exit 1; }

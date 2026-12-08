@@ -3,7 +3,9 @@
 # term for step A, 8 Dec 13:42 AEDT: the watch runs under a restarting wrapper BEFORE the minute; anything that kills it
 # must not leave a pacing file in with nothing watching). Start it before the file goes in: the watch arms and waits.
 # The watch's own ends that end this wrapper too: 0 (it took the file out, or its hours ended with no file), 4 (the file
-# went by another hand), 5 (the engine's flag went), 6 (it wanted the file out and could not rename it: said loudly).
+# went by another hand), 6 (it wanted the file out and could not rename it: said loudly). 5 (the engine's flag went) ends
+# it only when the flag stays gone a further minute: if the flag is back the watch is started again (8 Dec 2026: a
+# swap's three-second flag-off ended the watch and this wrapper, and the file was unwatched for 23 s).
 # Any other end (its hours up with the file in = 7, a crash, a kill) with the file in or not yet in: it is started again,
 # with a line "WATCH RESTARTED": a restart loses the open runs and the host-minutes counted for bar (b).
 # If the watch ends that way 3 times inside 5 minutes while the file is in, the wrapper cannot keep it up: the file comes
@@ -14,6 +16,15 @@ st() { date -u +%FT%TZ; }; t_arm=$(date +%s); ends=()
 echo "$(st) wrapper up: watch $W ($(sha256sum "$W" | cut -c1-12)); file ${F}: $([ -e $F ] && echo in || echo 'not in yet')"
 while :; do
   python3 -B "$W" 11; rc=$?
+  if [ $rc = 5 ] && [ -e $F ]; then
+    # the watch says the engine's flag went (it waits 20 s before saying so). With the file still in, the wrapper waits up
+    # to CHARGE_FLAG_WAIT_S (60) for the flag to come back and starts the watch again: only a flag that STAYS gone ends it.
+    w=0; while [ ! -e $RR/SCHED-V3-ON ] && [ $w -lt "${CHARGE_FLAG_WAIT_S:-60}" ]; do sleep 2; w=$((w + 2)); done
+    if [ -e $RR/SCHED-V3-ON ] && [ -z "$(ls $RR | grep -E '^SCHED-V3-ON\.tripped|^sched-v3-fallback')" ]; then
+      echo "$(st) WATCH RESTARTED after the engine's flag went and came back (the file is in; the flag was back after $w s more): its open runs and the host-minutes counted for bar (b) are lost"; continue
+    fi
+    echo "$(st) the engine's flag has stayed gone (or a tripped or fallback file is there) with the file STILL IN: the wrapper ends; nothing is watching the file: a person takes it out or brings the engine back"; exit 5
+  fi
   case $rc in
     0|4|5) echo "$(st) the watch ended with $rc (0 = it took the file out or no file; 4 = the file went by another hand; 5 = the engine's flag went): the wrapper ends; file now: $([ -e $F ] && echo STILL IN || echo not in)"; exit $rc;;
     6) echo "$(st) THE WATCH WANTED THE FILE OUT AND COULD NOT RENAME IT: file still in, nothing more is tried here: a person takes it out"; exit 6;;

@@ -22,6 +22,12 @@ check('an ordinary row at the head for an hour is not this watch\'s business', m
 check('a whole-crate head that stopped asking 151 s ago is not counted', m.judge([head(t) for t in range(NOW - 2400, NOW - 150, 34)] + [capstart(NOW - 300)], NOW)[0] is None)
 check('a head that has started is not waiting', m.judge(run(NOW - 1920)[:-1] + [capstart(NOW - 300), head(NOW - 10, rc=0)], NOW)[0] is None)
 check('five minutes of silence break the run', m.judge([head(t) for t in range(NOW - 2400, NOW - 900, 34)] + [head(t) for t in range(NOW - 500, NOW, 34)] + [capstart(NOW - 300)], NOW)[0] is None)
+check('the flag present: not gone, nothing remembered', m.flag_gone(None, True, [], 1000) == (False, None))
+check('first look with the flag absent: not gone yet, the time is remembered', m.flag_gone(None, False, [], 1000) == (False, 1000))
+check('still absent 19 s later: not yet', m.flag_gone(1000, False, [], 1019) == (False, 1000))
+check('still absent 20 s later: gone', m.flag_gone(1000, False, [], 1020) == (True, 1000))
+check('absent for 3 s and back (a swap): not gone, and the memory is cleared', m.flag_gone(1000, True, [], 1003) == (False, None))
+check('a tripped or fallback file is gone at once, flag present or not', m.flag_gone(None, True, ['SCHED-V3-ON.tripped-x'], 1000)[0] and m.flag_gone(None, False, ['sched-v3-fallback.log'], 1000)[0])
 check('the state line counts the rule\'s starts and names the longest head', 'starts by the rule in the last 10 min: 1; whole-crate rows at the head now: 1 (longest 32 min' in m.judge(run(NOW - 1920) + [capstart(NOW - 300)], NOW)[1])
 PY
 mk() { T=$(mktemp -d); mkdir -p $T/rr $T/st; touch $T/rr/SCHED-V3-ON; printf 'mode on\n' > $T/rr/SCHED-V3-HEAD; export CAPHEAD_RR=$T/rr CAPHEAD_STATE=$T/st CAPHEAD_ENGINE=$H/pick.py
@@ -37,7 +43,10 @@ run() { python3 -B $H/caphead-watch.py --once > $T/out 2>&1; echo $?; }
 mk; log 600 cap; [ "$(run)" = 0 ] && [ "$(head -n 1 $T/rr/SCHED-V3-CAPHEAD)" = "mode on" ] && ok "a whole-crate head ten minutes at the head: no pull, the file stays on" || bad "quiet ($(tail -n 1 $T/out))"
 mk; log 2000 cap; [ "$(run)" = 3 ] && [ "$(head -n 1 $T/rr/SCHED-V3-CAPHEAD)" = "mode observe" ] && grep -q 'PULLED.*A:' $T/out && grep -q 'CAPHEAD OBSERVE (confined-head watch pull A' $T/rr/CHANGES.md && ok "pull A: 33 minutes at the head while the rule starts rows: back to observe, one CHANGES line" || bad "pull A ($(tail -n 1 $T/out))"
 mk; log 2000 none; [ "$(run)" = 0 ] && [ "$(head -n 1 $T/rr/SCHED-V3-CAPHEAD)" = "mode on" ] && ok "the same wait with no start by the rule: no pull" || bad "no rule start"
-mk; log 600 cap; rm $T/rr/SCHED-V3-ON; [ "$(run)" = 3 ] && [ "$(head -n 1 $T/rr/SCHED-V3-CAPHEAD)" = "mode observe" ] && ok "pull C: the engine's flag is gone" || bad "pull C"
+mk; log 600 cap; rm $T/rr/SCHED-V3-ON; [ "$(run)" = 0 ] && [ "$(head -n 1 $T/rr/SCHED-V3-CAPHEAD)" = "mode on" ] && ok "the engine's flag absent on ONE look (a swap): no pull" || bad "one look ($(tail -n 1 $T/out))"
+mk; log 600 cap; rm $T/rr/SCHED-V3-ON; timeout 60 python3 -B $H/caphead-watch.py --every 2 > $T/out 2>&1; rc=$?
+[ $rc = 3 ] && [ "$(head -n 1 $T/rr/SCHED-V3-CAPHEAD)" = "mode observe" ] && grep -q "C: the engine's flag is gone or tripped (rr/SCHED-V3-ON absent for 2[0-9] s)" $T/out && ok "pull C: the engine's flag absent on looks 20 s apart" || bad "pull C ($rc)"
+mk; log 600 cap; touch $T/rr/SCHED-V3-ON.tripped-x; [ "$(run)" = 3 ] && [ "$(head -n 1 $T/rr/SCHED-V3-CAPHEAD)" = "mode observe" ] && ok "pull C: a tripped flag file, at once" || bad "tripped"
 mk; bash $H/caphead.sh observe t > /dev/null; log 2000 cap; [ "$(run)" = 0 ] && grep -q 'not on' $T/out && ok "the file in observe: the watch ends without touching it" || bad "observe ends"
 unset CAPHEAD_RR CAPHEAD_STATE CAPHEAD_ENGINE
 [ $fail = 0 ] && echo "CAPHEAD-WATCH-TEST PASS" || { echo "CAPHEAD-WATCH-TEST FAIL"; exit 1; }
