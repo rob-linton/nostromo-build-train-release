@@ -105,6 +105,7 @@ QUEUES = (("main", Q_MAIN, "HOLD-MAIN"), ("integration", Q_INT, "HOLD-INTEGRATIO
 HOLD_NAMES = ("HOLD-ALL", "HOLD-MAIN", "HOLD-INTEGRATION")
 # Hold files that stop NO queue: each defers one gate while it exists. Named by the same alert as the queue holds, kept
 # out of f["holds"] because rules over that ask "are merges held?". (name, what it keeps from happening)
+GATE_HOLD_WARN_S = _env("GATE_HOLD_WARN_S", 86400)   # the observer, 9 Dec: info while it is a dated, deliberate hold; warn when forgotten
 GATE_HOLDS = (("TL-HOLD-INT", "autocover from launching the whole-suite test gate (check-tests-lane) for changes not based on main"),)
 AMRUN_STOPPED = os.path.join(T.STAGE89, "AMRUN-STOPPED")
 LOOP2_OUT = os.path.join(LANE_SIX, "automerge-loop2.out")
@@ -1482,9 +1483,10 @@ def rule_hold_file(f):
         s = (f.get("gate_holds") or {}).get(name)
         if s:
             age = f["now"] - s["mtime"]
-            out.append(Alert(f"HOLD-FILE {name}", "warn" if age > HOLD_WARN_S else "info",
+            old = age > GATE_HOLD_WARN_S
+            out.append(Alert(f"HOLD-FILE {name}", "warn" if old else "info",
                              f"Hold file {name} has kept {what} for {dur(age)}. It stops no merge. Remove the file to end it. "
-                             f"It says: {s['head']}", {"file": os.path.join(T.RR, name), "head": s["head"], "age_s": age}))
+                             + ("It is over a day old: check it was not forgotten. " if old else "") + f"It says: {s['head']}", {"file": os.path.join(T.RR, name), "head": s["head"], "age_s": age}))
     return out
 
 

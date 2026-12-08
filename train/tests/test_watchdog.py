@@ -314,8 +314,13 @@ def e_gate_hold_file_is_named_like_the_other_hold_files():
     eq([(x.id, x.severity) for x in a], [("HOLD-FILE TL-HOLD-INT", "info")])
     assert "check-tests-lane" in a[0].message and "not based on main" in a[0].message and "until 39's cut, XO" in a[0].message, a[0].message
     assert "stops no merge" in a[0].message and "stopped merges" not in a[0].message, a[0].message
-    a = W.rule_hold_file(healthy(gate_holds={"TL-HOLD-INT": {"mtime": NOW - 3601, "head": "x"}}))
-    eq([(x.id, x.severity, x.evidence["age_s"]) for x in a], [("HOLD-FILE TL-HOLD-INT", "warn", 3601)])
+    # the observer, 9 Dec: a deliberate deferred gate with a dated end stays info; WARN only past a day (somebody forgot it)
+    for age, sev in ((3601, "info"), (86400, "info"), (86401, "warn")):
+        a = W.rule_hold_file(healthy(gate_holds={"TL-HOLD-INT": {"mtime": NOW - age, "head": "x"}}))
+        eq([(x.id, x.severity, x.evidence["age_s"]) for x in a], [("HOLD-FILE TL-HOLD-INT", sev, age)])
+    assert "over a day" in a[0].message, a[0].message
+    a = W.rule_hold_file(healthy(holds={"HOLD-MAIN": {"mtime": NOW - 3601, "head": "x"}}))
+    eq([(x.id, x.severity) for x in a], [("HOLD-FILE HOLD-MAIN", "warn")], "the queue holds keep their hour")
     both = W.rule_hold_file(healthy(holds={"HOLD-MAIN": {"mtime": NOW - 60, "head": "freeze"}}, gate_holds={"TL-HOLD-INT": {"mtime": NOW - 60, "head": "x"}}))
     eq(sorted(x.id for x in both), ["HOLD-FILE HOLD-MAIN", "HOLD-FILE TL-HOLD-INT"])
     eq(ids(W.rule_hold_file(healthy(gate_holds={}))), [])
