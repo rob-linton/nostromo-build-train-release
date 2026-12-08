@@ -288,6 +288,7 @@ class Locked(object):
         self.i3cap = None                # text of rr/SLOTPICK-I3-DBCAP
         self.place = None                # text of rr/SCHED-V3-PLACE when readable (v3 only: the load-aware host choice)
         self.head = None                 # text of rr/SCHED-V3-HEAD when readable (v3 only: the asking head)
+        self.floor = None                # text of rr/SCHED-V3-FLOOR when readable (v3 only: the class floor)
         self.upsert_now = None           # shadow only: the clock value of the bash picker's own list update (handed over)
         self.__dict__.update(kw)
 
@@ -979,12 +980,30 @@ def decide_steps(inp):
                           'passed': [[w[:120], why] for w, why in passed][:20], 'n_passed': len(passed),
                           'cap_full': cap_full, 'would_go_on': head_go,
                           'slots_left': len([x for x in L if x in N])}
-    if ORD and not ord_is_head() and not (head_go and HDC['mode'] == 'on'):               # bash:279
+    # v3 class floor (rr/SCHED-V3-FLOOR; ABSENT = today's order exactly). docs/FLOOR-RULE.md. Of every N starts one may
+    # go to the longest-waiting row of class 2 or lower priority that has waited over the set time, ahead of
+    # better-ranked waiters. Never while a class 0 or 1 row waits; never on missing data. This caller has already passed
+    # the pause, the load hold, its own cap check and the pace, exactly as a head does.
+    FLC = floor_params(lk.floor) if ORD else None
+    floor_go = False
+    if FLC is not None:
+        fl_due, fl_since = floor_due(led_view(), FLC['every'])
+        fl_cap = int(TLCAP) > 0 and all(h in TLC and int(TLC[h]) >= int(TLCAP) for h in HOSTS)
+        fl_row, fl_passed = floor_row(O['ranked'], O['byid'], now, FLC['over'], HDC['asking'] if HDC is not None else 105, fl_cap)
+        floor_go = fl_due and fl_row == OID and not ord_is_head() and not (head_go and HDC['mode'] == 'on')
+        d.info['floor'] = {'mode': FLC['mode'], 'every': FLC['every'], 'over': FLC['over'], 'due': fl_due,
+                           'since': fl_since, 'row': (fl_row or '')[:120],
+                           'passed': [[w[:120], why] for w, why in fl_passed][:10], 'would_go_on': floor_go}
+    floor_on = floor_go and FLC['mode'] == 'on'
+    if ORD and not ord_is_head() and not (head_go and HDC['mode'] == 'on') and not floor_on:   # bash:279
         ord_wait(lk)
         if hold_ok:
             d.out = 'HOLD'
         d.rc = 4
         return d
+    if floor_on:
+        d.say('FLOOR-TURN: %s (waiting %ss) takes the 1-in-%d start ahead of %s better-ranked waiter(s); head is %s'
+              % (OID[:80], now - int(O['byid'][OID][2]), FLC['every'], d.info.get('waiters_ahead'), O['HEAD'][:80]), now)
     if head_go and HDC['mode'] == 'on':
         d.say('HEAD: %s goes ahead of %d better-ranked waiter(s): %s' % (
             OID[:80], len(passed), '; '.join('%s (%s)' % (w[:40], why) for w, why in passed[:4])), now)
@@ -1131,6 +1150,8 @@ def decide_steps(inp):
     if CBKON:                                                                             # bash:327
         d.effects.append(('ledger', '# %d CHARGE %s %s' % (now, best, MYCHG)))
     d.effects.append(('ledger', '%s %d' % (best, now)))                                   # bash:328
+    if ORD and floor_on:             # after the start line, so that this start is not counted towards the next floor start
+        d.effects.append(('ledger', '# %d FLOOR %s' % (now, OID[:120])))
     if ORD:
         ord_drop()
     # bash:380-385 (lane 6, 7 Dec): the ledger is cut by AGE, not by line count: every line whose second field is an epoch
@@ -1210,6 +1231,74 @@ def head_effective(ranked, byid, me, now, asking, cap_full):
             continue
         return wid, passed
     return (ranked[0] if ranked else None), passed   # this caller is not in the list: nothing changes
+
+
+def floor_params(text):
+    """rr/SCHED-V3-FLOOR -> its settings, or None when the file is absent (then every answer is today's). Lines
+    "<name> <value>", # comments: mode observe|on (default observe: answer as today, record what the rule would do);
+    every N (of every N starts one is a floor start; 2 to 20, default 3); over S (a row counts once it has waited more
+    than S seconds; 1800 to 14400, default 7200). Out-of-range or unreadable values keep the default. The defaults are
+    the replay's (docs/FLOOR-RULE.md, 8 Dec 2026): one start in three, rows waiting over two hours."""
+    if text is None:
+        return None
+    p = {'mode': 'observe', 'every': 3, 'over': 7200}
+    for line in text.split('\n'):
+        f = line.split('#', 1)[0].split()
+        if len(f) < 2:
+            continue
+        if f[0] == 'mode' and f[1] in ('observe', 'on'):
+            p['mode'] = f[1]
+        elif f[0] == 'every' and is_digits(f[1]) and 2 <= int(f[1]) <= 20:
+            p['every'] = int(f[1])
+        elif f[0] == 'over' and is_digits(f[1]) and 1800 <= int(f[1]) <= 14400:
+            p['over'] = int(f[1])
+    return p
+
+
+def floor_due(led, every):
+    """Is a floor start due? `led` is the ledger's records in file order (lists of fields). A start is a line whose
+    first field is a slot and whose second is an epoch; a floor start also leaves the comment line "# <epoch> FLOOR
+    <id>" AFTER its start line. Due when at least every-1 starts have been recorded since the last FLOOR line (or since
+    the oldest line the ledger still holds, when it holds none). -> (due, starts counted). Pure."""
+    n = 0
+    for f in led:
+        if not f:
+            continue
+        if f[0] == '#':
+            if len(f) > 2 and f[2] == 'FLOOR':
+                n = 0
+        elif not f[0].startswith('#') and len(f) > 1 and is_digits(f[1]):
+            n += 1
+    return n >= every - 1, n
+
+
+def floor_row(ranked, byid, now, over, asking, cap_full):
+    """Which waiting row a floor start goes to -> (id or None, [(id passed over, why)]). The oldest waiter (by its
+    enqueue time) of class 2 or lower priority that has waited more than `over` seconds, is asking (seen within
+    `asking` seconds) and is not a full test-suite row while `cap_full`. NOBODY (None) when any class 0 or class 1 row
+    is waiting: a release row is never passed over by a floor start. NOBODY when any waiter's line cannot be read:
+    missing data never lets a row jump. Pure."""
+    cand = []
+    for wid in ranked:
+        f = byid.get(wid)
+        if not f or len(f) < 7 or not is_digits(f[1]) or not is_digits(f[2]) or not is_digits(f[3]):
+            return None, [(wid, 'its line could not be read: no floor start')]
+        if int(f[1]) < 2:
+            return None, [(wid, 'a release row (class %s) is waiting: no floor start' % f[1])]
+        if now - int(f[2]) > over:
+            cand.append((int(f[2]), wid))
+    passed = []
+    for enq, wid in sorted(cand):
+        f = byid[wid]
+        quiet = now - int(f[3])
+        if quiet > asking:
+            passed.append((wid, 'not asking: last seen %ds ago' % quiet))
+            continue
+        if TL_HINT.search(' ' + f[6] + ' ') and cap_full:
+            passed.append((wid, 'a full test-suite row and every host is at the cap'))
+            continue
+        return wid, passed
+    return None, passed
 
 
 def place_params(text):
@@ -1514,6 +1603,7 @@ def read_locked(base, env, led, lock_ok):
     lk.i3cap = _text(os.path.join(base, 'SLOTPICK-I3-DBCAP'))
     lk.place = _readable_text(os.path.join(base, 'SCHED-V3-PLACE'))
     lk.head = _readable_text(os.path.join(base, 'SCHED-V3-HEAD'))
+    lk.floor = _readable_text(os.path.join(base, 'SCHED-V3-FLOOR'))
     lk.now = clock()
     return lk
 
@@ -1780,7 +1870,7 @@ def run(argv, env):
         _append_json(path, {'t': int(time.time()), 'hint': env.get('SLOTPICK_TAGHINT', ''), 'kind': env.get('SLOTPICK_KIND', ''),
                             'class': i['class'], 'out': d.out or '', 'rc': d.rc, 'host': i['host'], 'slot': i['slot'],
                             'reason': i['reason'], 'loads': i['loads'], 'charged': i['charged'],
-                            'waiters_ahead': i['waiters_ahead'], 'waiters_behind': i.get('waiters_behind'), 'place': i.get('place'), 'head': i.get('head'),
+                            'waiters_ahead': i['waiters_ahead'], 'waiters_behind': i.get('waiters_behind'), 'place': i.get('place'), 'head': i.get('head'), 'floor': i.get('floor'),
                             'pace': i.get('pace'),
                             'ms': int((time.monotonic() - t0) * 1000),
                             # the lean read only (absent otherwise, so a full read's line is unchanged): logged, never acted on
@@ -1918,7 +2008,7 @@ def run_shadow(argv, env):
                                'ms': int((time.monotonic() - t0) * 1000)},
                         'same': (v_out == b_out and v_rc == b_rci),
                         'loads': {'bash': b_loads, 'v3': d.info['loads']},
-                        'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head'),
+                        'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head'), 'floor': d.info.get('floor'),
                         'waiters_ahead': d.info.get('waiters_ahead'), 'waiters_behind': d.info.get('waiters_behind'),
                         'args': list(argv)[:60], 'pace': d.info.get('pace'), 'ledger': led_info,
                         'enq_handed': bool(handed),

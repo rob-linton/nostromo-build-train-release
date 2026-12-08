@@ -461,7 +461,8 @@ Next, each at the XO's minute, one at a time: `head.sh observe`; one watchdog re
 
 | piece | state | since | written up in |
 |---|---|---|---|
-| the v3 engine decides row starts | on; engine revision-ceb73ec4c (revision-291d6e3dc until the swap), picker revision-770b23885 | 06:32:13Z; swapped 08:48:39Z | this file; `docs/HOST-READ.md` (the swap) |
+| the v3 engine decides row starts | on; engine revision-bed9f7bf0 (revision-ceb73ec4c until the second swap, revision-291d6e3dc until the first), picker revision-770b23885 | 06:32:13Z 7 Dec; swapped 08:48:39Z 7 Dec and 01:17:19Z 8 Dec | this file; `docs/HOST-READ.md` (the swap); `docs/FLOOR-RULE.md` (the second) |
+| the class floor, `rr/SCHED-V3-FLOOR` | built into the engine, file absent: off | engine in 01:17:19Z 8 Dec | `docs/FLOOR-RULE.md` |
 | the asking-head rule, `rr/SCHED-V3-HEAD` | on, `asking 119`; tripwire watched | observe 07:06:33Z, on 07:28:47Z | `docs/HEAD-RULE.md` (first night) |
 | the lean host read, `rr/SCHED-V3-READ` | on, `mode lean` | 09:05:00Z | `docs/HOST-READ.md` |
 | one whole-crate run per change at the ready commit, `rr/WHOLECRATE-WHEN-READY` | on for the cover loop and the placer; lane 6's gate-row guard recording (its file) | on 07:38:11Z | `docs/TEST-SCOPE-B.md` |
