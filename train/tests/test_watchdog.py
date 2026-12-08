@@ -1711,8 +1711,8 @@ def units_have_the_agreed_settings():
         if len(ex_end.split()) == 3:     # the wrapper's two arguments: the watch script must be beside it
             assert os.path.exists(os.path.join(REPO, "train", "sched", ex_end.split()[2])), f"{n}: its watch script is not in the repo"
     eq(sorted(os.listdir(UNITS)), ["train-caphead-watch.service", "train-charge-watch.service", "train-drift.service", "train-drift.timer", "train-evlog.service",
-                                   "train-floor-watch.service", "train-next-watch.service", "train-reaper.service", "train-sched-guard.service",
-                                   "train-watchdog.service"])
+                                   "train-floor-watch.service", "train-load-sampler.service", "train-next-watch.service", "train-reaper.service",
+                                   "train-sched-guard.service", "train-watchdog.service"])
 
 
 def run_install(args, dst, log, extra=None):
@@ -1732,8 +1732,8 @@ def installer_touches_only_v3_units():
     r = run_install([], dst, log)
     eq(r.returncode, 0, r.stderr)
     eq(sorted(os.listdir(dst)), ["train-caphead-watch.service", "train-charge-watch.service", "train-drift.service", "train-drift.timer", "train-evlog.service",
-                                 "train-floor-watch.service", "train-next-watch.service", "train-reaper.service", "train-sched-guard.service",
-                                 "train-signer.service", "train-watchdog.service"])
+                                 "train-floor-watch.service", "train-load-sampler.service", "train-next-watch.service", "train-reaper.service",
+                                 "train-sched-guard.service", "train-signer.service", "train-watchdog.service"])
     eq(open(os.path.join(dst, "train-signer.service")).read(), "lane 9's unit\n", "a unit that is not v3's was changed")
     eq(open(log).read().split("\n")[:-1], ["daemon-reload"], "a plain install starts nothing")
     write(log, "")
@@ -1745,6 +1745,9 @@ def installer_touches_only_v3_units():
     write(log, "")
     r = run_install(["--enable", "train-drift"], dst, log)
     eq([l for l in open(log).read().splitlines() if l.startswith("enable")], ["enable --now train-drift.timer"], "drift = its timer")
+    write(log, "")
+    r = run_install(["--enable", "train-load-sampler"], dst, log)
+    eq((r.returncode, [l for l in open(log).read().splitlines() if l.startswith("enable")]), (0, ["enable --now train-load-sampler.service"]), r.stderr)
     write(log, "")
     r = run_install(["--status"], dst, log)
     eq(r.returncode, 0, r.stderr)
