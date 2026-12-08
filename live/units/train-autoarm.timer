@@ -1,0 +1,10 @@
+[Unit]
+Description=Build train: auto-arm pass every 5 min (L6)
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=10s
+Persistent=false
+
+[Install]
+WantedBy=timers.target
