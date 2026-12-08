@@ -1915,6 +1915,48 @@ def the_two_daily_full_runs_on_github_are_on_the_page_and_alert():
     assert "not read yet" in W.render_status(healthy(full_runs=None), {}, [])
 
 
+# `v3ctl.py gate 24` as it printed on the fleet box at 06:47Z on 8 Dec 2026 (the INFO and OLD lines shortened)
+GATE_OUT = """one-host drain gate over the last 24.0 h: 1436 minutes sampled, 1934 rows started
+  FAIL  demand, rows arriving an hour: 77.1   want <= 40.5 (one host's hourly starts at the level in force); median of 46 host-hours with work on offer all hour; arrivals = 1936 started -85 waiting
+  FAIL  rows running on both hosts, mean: 22.6   want <= 18
+  PASS  row wait on a host before start, p90 s: 0.0   want < 600
+  PASS  full test-suite rows waiting on a host now: 0   want = 0
+  FAIL  launchers waiting before dispatch, mean: 46.5   want <= 10
+  INFO  the one-host rate is measured at the level in force; one host alone would not be starved by the other
+  OLD   combined load5 of both hosts, mean: 97.8   was: want <= 72 (75% of one host's cores); would fail
+  INFO  rows queued on hosts, mean 0.2
+GATE NOT MET: do not drain a host on these numbers
+"""
+
+
+@case
+def the_one_host_line_on_the_page_keeps_each_failing_figure_whole():
+    # 8 Dec: the page read "... want <= 40.5 (one host's hourly starts at the level in force); median of; rows running ...":
+    # the first 110 characters of v3ctl's line, cut inside its next clause. The wording had been changed twice to "fit"
+    # and nobody read it through the cut. So this reads the line the way the page writes it: the gate's own output,
+    # through the watchdog's own parsing and cut, to the page's own line (the observer's term).
+    g = W.gate_result(GATE_OUT, NOW - 30, 24)
+    eq((g["met"], g["passes"], len(g["fails"])), (False, 2, 3))
+    eq(W.one_host_line(g, NOW),
+       "- one-host test, last 24 h: NOT MET (3 of 5 lines fail; measured 30 s ago): demand, rows arriving an hour: 77.1   want <= 40.5 "
+       "(one host's hourly starts at the level in force); rows running on both hosts, mean: 22.6   want <= 18; launchers waiting before "
+       "dispatch, mean: 46.5   want <= 10. Both build hosts are needed.")
+    # the same through a whole page
+    page = W.render_status(healthy(one_host=g), {}, [])
+    assert "at the level in force); rows running on both hosts" in page and "median of" not in page, [l for l in page.splitlines() if "one-host" in l]
+    # a failing line with no ";" inside the limit keeps the plain cut; one with none at all is kept whole
+    eq(W.gate_fail_text("  FAIL  " + "x" * 150 + "; tail"), "x" * 110)
+    eq(W.gate_fail_text("FAIL rows running on both hosts, mean: 22.6   want <= 18"), "rows running on both hosts, mean: 22.6   want <= 18")
+    eq(W.gate_result("nothing here\n", NOW, 24), None)
+    eq(W.gate_result("GATE NOT MET: no data yet\n", NOW, 24), None)
+    # and v3ctl's own format string still puts its first ";" inside the limit for any plausible figures
+    import v3ctl as V
+    src = open(V.__file__).read()
+    fmt = [l for l in src.splitlines() if "one host's hourly starts at the level in force" in l]
+    eq(len(fmt), 1, "the demand line's format string")
+    assert fmt[0].index(";") < fmt[0].index("median of"), fmt[0]
+
+
 def main():
     fails = 0
     for fn in CASES:

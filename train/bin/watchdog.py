@@ -204,6 +204,31 @@ def rule_inert_hold_file(f):
                   "To hold one, put the hold label on it; then remove the file.", {"prs": nothing[:8]})]
 
 
+GATE_FAIL_MAX = 110       # characters of one failing line kept for the status page
+
+
+def gate_fail_text(line):
+    """Pure. One "FAIL ..." line of `v3ctl.py gate` -> what the status page keeps of it: the figure, its bar and what the
+    bar means, which is the text up to the line's first ";" when that falls inside GATE_FAIL_MAX characters (the detail
+    after it stays in `v3ctl.py gate`); otherwise the first GATE_FAIL_MAX characters. 8 Dec 2026: the page read
+    "... want <= 40.5 (one host's hourly starts at the level in force); median of; rows running ...", the plain cut
+    having landed inside the next clause."""
+    t = line.strip()[4:].strip()
+    i = t.find(";")
+    return t[:i].rstrip() if 0 < i <= GATE_FAIL_MAX else t[:GATE_FAIL_MAX]
+
+
+def gate_result(stdout, now, hours):
+    """Pure. The output of `v3ctl.py gate` -> {"t", "hours", "met", "verdict", "fails", "passes"}, or None when it carries
+    no verdict or no data yet."""
+    lines = [l.strip() for l in stdout.splitlines()]
+    verdict = [l for l in lines if l.startswith("GATE ")]
+    if not verdict or "no data yet" in verdict[-1]:
+        return None
+    return {"t": int(now), "hours": hours, "met": verdict[-1].startswith("GATE MET"), "verdict": verdict[-1][:120],
+            "fails": [gate_fail_text(l) for l in lines if l.startswith("FAIL")], "passes": sum(1 for l in lines if l.startswith("PASS"))}
+
+
 def one_host_test(c, now, hours=24, every_s=600):
     """The measured rule for stopping a build host (v3ctl.py gate), run at most every every_s seconds and kept in the
     store: could ONE host have carried the last `hours` hours? -> {"t", "met", "fails": [...], "passes": n} or None."""
@@ -218,12 +243,9 @@ def one_host_test(c, now, hours=24, every_s=600):
                            capture_output=True, text=True, timeout=90)
     except (OSError, subprocess.TimeoutExpired):
         return prev
-    lines = [l.strip() for l in r.stdout.splitlines()]
-    verdict = [l for l in lines if l.startswith("GATE ")]
-    if not verdict or "no data yet" in verdict[-1]:
+    res = gate_result(r.stdout, now, hours)
+    if res is None:
         return prev
-    res = {"t": int(now), "hours": hours, "met": verdict[-1].startswith("GATE MET"), "verdict": verdict[-1][:120],
-           "fails": [l[4:].strip()[:110] for l in lines if l.startswith("FAIL")], "passes": sum(1 for l in lines if l.startswith("PASS"))}
     try:
         T.kv_set(c, "watchdog.one_host_test", json.dumps(res))
         c.commit()
