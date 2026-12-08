@@ -8,13 +8,18 @@ set -u
 MODE=${MODE:-dry}; TS=$(date -u +%Y%m%dT%H%M%SZ)
 free() { df -BG --output=avail,pcent / | tail -n 1 | tr -s ' '; }
 echo "RECLAIM START $TS mode=$MODE free/pct:$(free)"
+# Observer direction 21:10:46 AEDT (via XO): never start a pass while the 1-min load is above 80, re-check before every
+# measurement and stop the pass if it crosses 80; every du runs alone under ionice -c3 nice -n19.
+LOADMAX=${LOADMAX:-80}
+load_ok() { awk -v m="$LOADMAX" '{exit !($1 <= m)}' /proc/loadavg; }
+load_ok || { echo "RECLAIM SKIP-LOAD load1=$(cut -d' ' -f1 /proc/loadavg) > $LOADMAX: no pass; free/pct:$(free)"; exit 0; }
 busy_lock() { grep -q '^\(HOLDER\|WAITING\)' "$1" 2>/dev/null; }
 MIN_G=${MIN_G:-40}
 if [ $# -eq 0 ]; then
   # Auto: every slot whose lock is idle now, largest target first, targets of at least MIN_G GB only.
   set -- $(for d in "$HOME"/review_lane-*/remote-target-l6; do [ -d "$d" ] || continue; s=${d%/remote-target-l6}; x=${s##*/review_lane-}
     X=$(echo "$x" | tr a-z A-Z); f=$HOME/locks/BUILD-VM-IN-USE-$X.lock; [ -f "$f" ] || continue; busy_lock "$f" && continue
-    g=$(timeout 120 du -sBG --apparent-size "$d" 2>/dev/null | cut -f1 | tr -d G); [ -n "$g" ] && [ "$g" -ge "$MIN_G" ] && echo "$g $x"
+    load_ok || { echo "STOP-LOAD" >&2; break; }; g=$(timeout 120 ionice -c3 nice -n19 du -sBG --apparent-size "$d" 2>/dev/null | cut -f1 | tr -d G); [ -n "$g" ] && [ "$g" -ge "$MIN_G" ] && echo "$g $x"
   done | sort -rn | awk '{print $2}')
   echo "auto: idle slots with >= ${MIN_G}G targets: ${*:-none}"
 fi
@@ -32,7 +37,8 @@ for x in "$@"; do
   done
   [ -n "$hit" ] && { echo "$x: SKIP in use by pid $hit"; continue; }
   busy_lock "$f" && { echo "$x: SKIP lock turned busy"; continue; }
-  sz=$(du -sBG --apparent-size "$d/remote-target-l6" 2>/dev/null | cut -f1)
+  load_ok || { echo "RECLAIM STOP-LOAD load1=$(cut -d' ' -f1 /proc/loadavg) > $LOADMAX before $x"; break; }
+  sz=$(timeout 120 ionice -c3 nice -n19 du -sBG --apparent-size "$d/remote-target-l6" 2>/dev/null | cut -f1)
   if [ "$MODE" = delete ]; then
     mv "$d/remote-target-l6" "$d/remote-target-l6.reclaim-$TS" && { moved+=("$d/remote-target-l6.reclaim-$TS"); echo "$x: MOVED aside ($sz)"; }
   else echo "$x: WOULD reclaim remote-target-l6 ($sz)"; fi
