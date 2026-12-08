@@ -1,7 +1,13 @@
 #!/bin/bash
 # L9 read-only CLEAN read of a main-based PR head. Usage: mainclean.sh <PR> <head40> <old-head-prefix>
 export GIT_OPTIONAL_LOCKS=0
-cd /home/reviewer/src/sample_project || exit 2
+cd "${L9_REPO:-/home/reviewer/src/sample_project}" || exit 2
+# mtc <A> <B>: merge-tree with ITS OWN rc (never through a pipe). Sets MT_OUT MT_RC MT_TREE MT_MARK MT_CLASS.
+# CLEAN only on rc 0 AND 0 conflict-marker files in the result tree; rc 1 = CONFLICT; any other rc = ERROR.
+mtc(){ MT_OUT=$(git merge-tree --write-tree --name-only "$1" "$2" 2>&1); MT_RC=$?; MT_TREE=$(sed -n 1p <<<"$MT_OUT"); MT_MARK=-
+  if [ "$MT_RC" -le 1 ] && git cat-file -e "$MT_TREE^{tree}" 2>/dev/null; then
+    MT_MARK=$(git grep -lE '^(<<<<<<<|>>>>>>>) ' "$MT_TREE" -- 2>/dev/null | wc -l); fi
+  case "$MT_RC" in 0) if [ "$MT_MARK" = 0 ]; then MT_CLASS=CLEAN; else MT_CLASS=CONFLICT-MARKERS; fi;; 1) MT_CLASS=CONFLICT;; *) MT_CLASS=ERROR;; esac; }
 P=$1
 H=$2
 O=$3
@@ -26,10 +32,12 @@ OF=$(git rev-parse --verify -q "$O^{commit}")
 if [ -z "$OF" ]; then git fetch -q origin "$O" 2>/dev/null; OF=$(git rev-parse --verify -q "$O^{commit}"); fi
 echo " old head $OF"
 if [ -n "$OF" ]; then
-  T=$(git merge-tree --write-tree "$M" "$OF" | head -n 1)
+  mtc "$M" "$OF"; T=$MT_TREE
   HT=$(git rev-parse "$H^{tree}")
-  if [ "$T" = "$HT" ]; then echo " merge-tree(main, old) $T == head tree: TREE-EQ"; else echo " merge-tree(main, old) $T != head tree $HT: TREE-DIFF"; fi
+  if [ "$MT_CLASS" != CLEAN ]; then echo " merge-tree(main, old) rc=$MT_RC $MT_CLASS markers=$MT_MARK: NOT-CLEAN"; sed -n '2,/^$/p' <<<"$MT_OUT" | grep -v '^$' | sed 's/^/   CONFLICT /'
+  elif [ "$T" = "$HT" ]; then echo " merge-tree(main, old) rc=0 CLEAN $T == head tree: TREE-EQ"; else echo " merge-tree(main, old) rc=0 CLEAN $T != head tree $HT: TREE-DIFF"; fi
 fi
 git log --format='  %h %an | %s' "$M..$H" | cut -c1-120 | head -n 14
+[ -n "$(git grep -lE '^(<<<<<<<|>>>>>>>) ' "$H" -- 2>/dev/null)" ] && echo " MARKERS IN HEAD TREE: NOT-CLEAN"
 echo " AI trailers: $(git log --format=%B "$M..$H" | grep -ciE 'co-authored-by: claude|generated with \[claude')"
 echo " diff vs main: $(git diff --shortstat "$M" "$H")"

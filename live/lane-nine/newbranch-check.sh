@@ -1,7 +1,13 @@
 #!/bin/bash
 # L9 read-only CLEAN read of a NEW integration-based branch (no PR yet). Usage: newbranch-check.sh <local-clone> <head40> <tag>
 export GIT_OPTIONAL_LOCKS=0
-cd /home/reviewer/src/sample_project || exit 2
+cd "${L9_REPO:-/home/reviewer/src/sample_project}" || exit 2
+# mtc <A> <B>: merge-tree with ITS OWN rc (never through a pipe). Sets MT_OUT MT_RC MT_TREE MT_MARK MT_CLASS.
+# CLEAN only on rc 0 AND 0 conflict-marker files in the result tree; rc 1 = CONFLICT; any other rc = ERROR.
+mtc(){ MT_OUT=$(git merge-tree --write-tree --name-only "$1" "$2" 2>&1); MT_RC=$?; MT_TREE=$(sed -n 1p <<<"$MT_OUT"); MT_MARK=-
+  if [ "$MT_RC" -le 1 ] && git cat-file -e "$MT_TREE^{tree}" 2>/dev/null; then
+    MT_MARK=$(git grep -lE '^(<<<<<<<|>>>>>>>) ' "$MT_TREE" -- 2>/dev/null | wc -l); fi
+  case "$MT_RC" in 0) if [ "$MT_MARK" = 0 ]; then MT_CLASS=CLEAN; else MT_CLASS=CONFLICT-MARKERS; fi;; 1) MT_CLASS=CONFLICT;; *) MT_CLASS=ERROR;; esac; }
 W=$1
 H=$2
 TAG=$3
@@ -23,13 +29,17 @@ echo " commits over integration tip: $(git rev-list --count "$IT..$H")  merges: 
 git log --format='  %h %p | %an | %s' "$IT..$H" | cut -c1-150
 for MC in $(git rev-list --merges "$IT..$H"); do
   P1=$(git rev-parse "$MC^1"); P2=$(git rev-parse "$MC^2")
-  AT=$(git merge-tree --write-tree --name-only "$P1" "$P2" | head -n 1); MRC=$?
-  echo " merge ${MC:0:8} = ${P1:0:8} + ${P2:0:8}; auto tree $AT; merge tree $(git rev-parse "$MC^{tree}")"
-  git merge-tree --write-tree --name-only "$P1" "$P2" | sed -n '2,/^$/p' | grep -v '^$' | sed 's/^/   CONFLICT /'
+  mtc "$P1" "$P2"; AT=$MT_TREE
+  echo " merge ${MC:0:8} = ${P1:0:8} + ${P2:0:8}; auto rc=$MT_RC $MT_CLASS markers=$MT_MARK tree $AT; merge tree $(git rev-parse "$MC^{tree}")"
+  sed -n '2,/^$/p' <<<"$MT_OUT" | grep -v '^$' | sed 's/^/   CONFLICT /'
+  [ -n "$(git grep -lE '^(<<<<<<<|>>>>>>>) ' "$MC" -- 2>/dev/null)" ] && echo "   MARKERS IN MERGE COMMIT ${MC:0:8}: NOT-CLEAN"
   echo "   merge vs auto: $(git diff --shortstat "$AT" "$MC")"
   git diff --name-only "$AT" "$MC" | sed 's/^/   differs: /' | head -n 10
 done
-T=$(git merge-tree --write-tree "$IT" "$H" | head -n 1)
-echo " merge-tree onto integration tip: $T vs head tree $(git rev-parse "$H^{tree}")"
+mtc "$IT" "$H"; T=$MT_TREE; HT=$(git rev-parse "$H^{tree}")
+echo " merge-tree onto integration tip: rc=$MT_RC $MT_CLASS markers=$MT_MARK tree $T vs head tree $HT"
+[ "$MT_CLASS" = CLEAN ] || sed -n '2,/^$/p' <<<"$MT_OUT" | grep -v '^$' | sed 's/^/   CONFLICT /'
+if [ "$MT_CLASS" != CLEAN ]; then echo " TIP-VERDICT: NOT-CLEAN ($MT_CLASS rc=$MT_RC markers=$MT_MARK)"
+elif [ "$T" = "$HT" ]; then echo " TIP-VERDICT: CLEAN TREE-EQ"; else echo " TIP-VERDICT: CLEAN TREE-DIFF"; fi
 echo " head vs integration tip: $(git diff --shortstat "$IT" "$H")"
 echo " AI trailers: $(git log --no-merges --format=%B "$IT..$H" | grep -ciE 'co-authored-by: claude|generated with \[claude')"
