@@ -50,6 +50,13 @@ M = {
     "ordinary-open-rows-are-not-in-the-warning": (WD, "    if pw or pold:\n", "    if False:\n"),
     "the-idle-change-is-not-named-first": (WD, "for o in sorted(pw, key=lambda o: (not o[\"idle\"], o[\"t\"])):", "for o in sorted(pw, key=lambda o: o[\"t\"]):"),
     "the-not-due-changes-are-not-named": (WD, "not-due {c.get('not-due', 0)}{nd}, ", "not-due {c.get('not-due', 0)}, "),
+    "a-relaunch-loop-is-not-seen": (PL, "for t, ts in again.items() if len(ts) >= REPEAT_WARN]", "for t, ts in again.items() if False]"),
+    "two-launches-warn": (PL, "REPEAT_WARN, REPEAT_PAGE = 3, 6", "REPEAT_WARN, REPEAT_PAGE = 2, 6"),
+    "a-loop-of-seven-only-warns": (PL, "REPEAT_WARN, REPEAT_PAGE = 3, 6", "REPEAT_WARN, REPEAT_PAGE = 3, 60"),
+    "three-launches-page": (PL, "REPEAT_WARN, REPEAT_PAGE = 3, 6", "REPEAT_WARN, REPEAT_PAGE = 3, 3"),
+    "launches-over-any-span-count-as-a-loop": (PL, "            if p['t'] >= now - REPEAT_S:\n                again", "            if True:\n                again"),
+    "another-commit-counts-as-the-same-row": (PL, "again.setdefault(p['tag'], []).append(p['t'])", "again.setdefault(p['tag'].rsplit('-', 1)[0], []).append(p['t'])"),
+    "the-loop-rule-is-not-in-the-list": (WD, '    (rule_row_launched_repeatedly, "ROW-LAUNCHED-REPEATEDLY ", False),\n', ''),
     "the-rules-are-not-in-the-list": (WD, '    (rule_row_not_launched, "ROW-NOT-LAUNCHED ", False),\n', ''),
 }
 

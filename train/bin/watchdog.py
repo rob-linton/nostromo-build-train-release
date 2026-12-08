@@ -684,6 +684,24 @@ def rule_row_not_launched(f):
     return out
 
 
+def rule_row_launched_repeatedly(f):
+    """The same row (name and commit) was LAUNCHED three or more times inside an hour (rr/placements.log): a launcher is
+    relaunching a row that did launch. A warning at three, a page at six. 8 Dec 2026: lane 9's union launcher read the new
+    placement line as a failed launch and launched one union 7 times in 25 minutes; 19 copies ran and took 16 of 18
+    starts from the release window's rows before anyone read the store. A re-run after a red is one or two launches."""
+    out = []
+    for o in (f.get("placements") or {}).get("repeats") or []:
+        sev = "page" if o["page"] else "warn"
+        out.append(Alert(f"ROW-LAUNCHED-REPEATEDLY {o['tag']}", sev,
+                         f"Row {o['tag']} was LAUNCHED {o['n']} times in the last hour (first {dur(f['now'] - o['first'])} ago, last "
+                         f"{dur(f['now'] - o['last'])} ago), by rr/placements.log. A re-run after a red is one or two launches; this "
+                         f"many means a launcher is launching again a row that did launch, and each copy takes a start and a slot. "
+                         f"Find what launches it (its launcher's own log), stop that, then stop the surplus copies. The watchdog "
+                         f"only reads. All lines: python3 train/bin/measure/placements.py",
+                         {"n": o["n"], "first": o["first"], "last": o["last"]}))
+    return out
+
+
 def rule_placements_unread(f):
     """rr/placements.log cannot be read, or nothing has written to it for a day while rows were being started: the
     row-not-launched rule is blind. A warning, never a page on a guess, and never silence."""
@@ -2398,6 +2416,7 @@ RULES = (
     (rule_rows_dropped_and_owed, "ROWS-DROPPED-AND-OWED", False),
     (rule_row_not_launched, "ROW-NOT-LAUNCHED ", False),
     (rule_placements_unread, "PLACEMENTS-UNREAD", False),
+    (rule_row_launched_repeatedly, "ROW-LAUNCHED-REPEATEDLY ", False),
     (rule_pacing_aside, "PACING-FILE-SET-ASIDE ", False),
     (rule_wholecrate_list, "WHOLECRATE-LIST-STALE", False),
     (rule_rows_waiting_beside_empty_slots, "ROWS-WAITING-BESIDE-EMPTY-SLOTS", True),

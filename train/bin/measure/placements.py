@@ -26,6 +26,9 @@ WINDOW_S = 7 * 86400      # an open line is a page for this long (the observer's
                           # row clear its own page, and not 24 h, which is the same fault a day later)
 OLD_S = 14 * 86400        # between 7 and 14 days an open line is no longer a page; it is counted in the dropped-rows warning
 COUNT_S = 2 * 3600        # the window of the counts line on the status page
+REPEAT_S = 3600           # the same row (name and commit) LAUNCHED this often inside this window is a relaunch loop:
+REPEAT_WARN, REPEAT_PAGE = 3, 6   # 8 Dec 2026: lane 9's union launcher misread a launch as a failure and launched one
+                          # union 7 times in 25 minutes; 19 copies ran and took 16 of 18 starts before anyone read the store
 OWED = ('no-pick', 'refused', 'error')                 # a launch that was owed did not happen
 QUIET = ('head-moved', 'not-due', 'duplicate', 'nothing-to-run')   # the train doing what it was told
 FIXED_OWED = ('head-moved', 'not-due')                 # ... except on a release row at a fixed commit (pr=-, release tag line)
@@ -144,6 +147,7 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
     a release row at a fixed commit only (pr=-, tag on a release tag line), head-moved or not-due; (2) its change is open at
     that head, or it is such a release row; (3) no LATER LAUNCHED line has the same tag and head; (4) the store shows no row
     of that tag and head placed or started since the line.
+    Also 'repeats': rows (tag = name and commit) with REPEAT_WARN or more LAUNCHED lines in the last REPEAT_S, a relaunch loop.
     -> {'bad', 'bad_first', 'counts' {LAUNCHED and each word: n in the last count_s}, 'notdue' [changes], 'open' [...],
         'old' [...] (open, older than window_s: counted, not paged)}; each open item is one row (tag and head) with its
         first line's time, word and text, the number of attempts, and 'page'/'cls' when the row is one that pages."""
@@ -158,9 +162,12 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
             continue
         recs.append(p)
     last_launch = {}                       # (tag, head) -> index of its last LAUNCHED line
+    again = collections.OrderedDict()      # tag -> times of its LAUNCHED lines in the last REPEAT_S
     for i, p in enumerate(recs):
         if p['kind'] == 'LAUNCHED':
             last_launch[(p['tag'], p['head'])] = i
+            if p['t'] >= now - REPEAT_S:
+                again.setdefault(p['tag'], []).append(p['t'])
     counts = collections.Counter()
     notdue, rows = set(), collections.OrderedDict()
     for i, p in enumerate(recs):
@@ -202,7 +209,8 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
                        'n': 0, 'cls': cls, 'page': bool(cls)}
         rows[k]['n'] += 1
     allrows = list(rows.values())
-    return {'bad': bad, 'bad_first': bad_first, 'counts': dict(counts), 'notdue': sorted(notdue),
+    repeats = [{'tag': t, 'n': len(ts), 'first': ts[0], 'last': ts[-1], 'page': len(ts) >= REPEAT_PAGE} for t, ts in again.items() if len(ts) >= REPEAT_WARN]
+    return {'bad': bad, 'bad_first': bad_first, 'counts': dict(counts), 'notdue': sorted(notdue), 'repeats': repeats,
             'open': [r for r in allrows if r['t'] >= now - window_s], 'old': [r for r in allrows if r['t'] < now - window_s]}
 
 
@@ -246,6 +254,8 @@ def main():
     c = r['counts']
     print('rr/placements.log: %d line(s) read, %d could not be read; last 2 h: %d launched; not launched: %s' % (
         r['lines'], r['bad'], c.get('LAUNCHED', 0), ', '.join('%s %d' % (w, c.get(w, 0)) for w in WORDS)))
+    for o in r.get('repeats') or []:
+        print('LAUNCHED %d TIMES in the last hour%s: %s (first %.0f min ago, last %.0f min ago)' % (o['n'], ' (PAGE)' if o['page'] else '', o['tag'], (now - o['first']) / 60.0, (now - o['last']) / 60.0))
     for name, rows in (('OPEN (asked for, not launched, still owed)', r['open']), ('OPEN and older than 7 days (counted, no longer a page)', r['old'])):
         print('%s: %d row(s)' % (name, len(rows)))
         for o in rows:

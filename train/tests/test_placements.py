@@ -64,11 +64,11 @@ def facts(lines, rows=(), held=(), drops=None, stacks=None, **kw):
 
 
 def alerts(f):
-    return sorted((a.id, a.severity) for r in (W.rule_row_not_launched, W.rule_placements_unread, W.rule_rows_dropped_and_owed) for a in r(f))
+    return sorted((a.id, a.severity) for r in (W.rule_row_not_launched, W.rule_placements_unread, W.rule_rows_dropped_and_owed, W.rule_row_launched_repeatedly) for a in r(f))
 
 
 def msg(f, aid):
-    for r in (W.rule_row_not_launched, W.rule_placements_unread, W.rule_rows_dropped_and_owed):
+    for r in (W.rule_row_not_launched, W.rule_placements_unread, W.rule_rows_dropped_and_owed, W.rule_row_launched_repeatedly):
         for a in r(f):
             if a.id == aid:
                 return a.message
@@ -295,10 +295,30 @@ def the_class_files_are_read_as_lane_6_writes_them():
 
 
 @case
+def a_row_launched_again_and_again_inside_an_hour_warns_at_three_and_pages_at_six():
+    # 8 Dec, the real lines: lane 9's union launcher took the placement line for a failed launch and launched again
+    u = lambda ago, slot: la(ago, "l9unionc86012-ac8bd296", "-", host="198.51.100.15", slot=slot)
+    eq(alerts(facts([u(1500, "1d"), u(1200, "q")])), [], "twice: a re-run, nothing")
+    f = facts([u(1500, "1d"), u(1200, "q"), u(900, "2b")])
+    eq(alerts(f), [("ROW-LAUNCHED-REPEATEDLY l9unionc86012-ac8bd296", "warn")])
+    m = msg(f, "ROW-LAUNCHED-REPEATEDLY l9unionc86012-ac8bd296")
+    assert "LAUNCHED 3 times in the last hour" in m and "first 25 min ago" in m and "last 15 min ago" in m, m
+    f = facts([u(1500, "1d"), u(1200, "q"), u(900, "2b"), u(700, "b"), u(500, "1c"), u(400, "c"), u(60, "y")])
+    eq(alerts(f), [("ROW-LAUNCHED-REPEATEDLY l9unionc86012-ac8bd296", "page")], "seven in 25 minutes, as on 8 Dec")
+    # launches spread over more than an hour are not a loop; another commit of the same row is another row
+    eq(alerts(facts([u(3 * H, "a"), u(2 * H, "b"), u(100, "c")])), [])
+    eq(alerts(facts([u(900, "a"), u(600, "b"), la(300, "l9unionc86012-76628495", "-")])), [])
+    # two rows looping are two alerts
+    f = facts([la(900 - 10 * i, t, "-") for t in ("l9unionc86012-ac8bd296", "l9unionc86013-76628495") for i in range(3)])
+    eq(alerts(f), [("ROW-LAUNCHED-REPEATEDLY l9unionc86012-ac8bd296", "warn"), ("ROW-LAUNCHED-REPEATEDLY l9unionc86013-76628495", "warn")])
+
+
+@case
 def the_status_page_and_the_rule_list_carry_the_new_rules():
     names = [r.__name__ for r, _, _ in W.RULES]
     assert "rule_row_not_launched" in names and "rule_placements_unread" in names, names
     eq([p for r, p, _ in W.RULES if r.__name__ == "rule_row_not_launched"], ["ROW-NOT-LAUNCHED "])
+    assert "rule_row_launched_repeatedly" in names, names
 
 
 def main():
