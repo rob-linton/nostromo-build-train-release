@@ -43,6 +43,12 @@ is today's (the differential against the bash picker is unchanged).
 - **Never.** No floor start while ANY class 0 or class 1 row is waiting, asking or not: a release row is never passed
   over. No floor start when any waiter's line cannot be read: missing data never lets a row jump.
 
+- **Two lines, two meanings** (the observer's read, 8 Dec). `FLOOR-TURN: <row> ... takes the 1-in-N start` is said
+  when the turn is OFFERED: after the pause, the load hold, the cap check and the pace have let this caller through,
+  and before a slot is chosen. If no slot can then be given the caller does not start and the turn stands. The
+  ledger's `# <epoch> FLOOR <row>` line is written only with a real start, straight after its start line. Count floor
+  starts from the ledger line (or from decision lines with `rc 0` and `floor.would_go_on`), never from FLOOR-TURN.
+
 Code: `floor_params`, `floor_due`, `floor_row` (pure) and twenty lines in `decide()`; each decision line carries
 `floor: {mode, every, over, due, since, row, passed, would_go_on}`.
 
