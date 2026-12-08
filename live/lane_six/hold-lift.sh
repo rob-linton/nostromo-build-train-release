@@ -1,0 +1,17 @@
+#!/bin/bash
+# hold-lift.sh (L6 8 Dec; XO 13:5xZ with L9's terms): lifts (stops) ONLY the named l6-autocover-hold-<PR> units. Every 60 s, per PR:
+#   signed ($OK/<head40> exists), head moved, PR closed or merged -> lift; for a PR with a tl tag also: its scoped tl ended red or NOT-RUN -> lift.
+# An unreadable head, state or host is never a reason to lift. Log: /tmp/lane_six/hold-lift.log
+OK=$1; C=/home/reviewer/src/sample_project6; P=/var/tmp/example-lane/rr/placements.log; LG=/tmp/lane_six/hold-lift.log
+SET="16054:daf75308:l4tls16054 16057:f200c1f8:l4tls16057 15442:86c2c675: 15384:e88a31af: 15948:73ffc2bc: 15816:cc2ef58c: 15967:cc03f435: 15962:e83d262f:"
+say() { echo "$(date -u +%FT%TZ) $*" >> $LG; }
+say "START ok-dir=$OK"
+while :; do n=0; for x in $SET; do IFS=: read -r p h t <<< "$x"; u=l6-autocover-hold-$p; systemctl --user -q is-active $u || continue; n=$((n+1)); why=
+  j=$(cd $C && timeout 30 gh pr view $p --json headRefOid,state -q '.headRefOid+" "+.state' 2>/dev/null); H=${j%% *}; s=${j##* }
+  if [ ${#H} = 40 ]; then
+    if [ "${H:0:8}" != "$h" ]; then why="head moved to ${H:0:8}"; elif [ "$s" != OPEN ]; then why="PR is $s"; elif [ -n "$t" ] && [ -e "$OK/$H" ]; then why="signed"; fi
+    if [ -z "$why" ] && [ -n "$t" ]; then L=$(grep -a "LAUNCHED $t-$h " $P | tail -n 1); if [ -n "$L" ]; then read -r _ _ _ ip sl _ <<< "$L"; [ "$ip" = 198.51.100.66 ] && o=worker_a || o=worker_b
+      r=$(timeout 60 bash /var/tmp/lane-fleet/bh.sh $o run "f=~/review_lane/detached/$t-$h-$sl.log; grep -a '^DETACHED-END' \$f | tail -n 1; grep -a '^== rc=.* T:check-tests-lane' \$f | sort -u; echo READ-OK" 2>/dev/null </dev/null)
+      if grep -q '^READ-OK' <<< "$r" && grep -q '^DETACHED-END' <<< "$r" && ! { [ "$(grep -c '^== rc=' <<< "$r")" = 1 ] && grep -q '^== rc=0 ' <<< "$r"; }; then why="scoped tl $t ended red or NOT-RUN ($(grep -m1 -E '^== rc=|^DETACHED' <<< "$r"))"; fi; fi; fi; fi
+  [ -n "$why" ] && { systemctl --user stop $u; say "LIFTED $u: $why; now $(systemctl --user is-active $u)"; }; done
+  [ $n = 0 ] && { say "END: no hold left"; exit 0; }; sleep 60; done
