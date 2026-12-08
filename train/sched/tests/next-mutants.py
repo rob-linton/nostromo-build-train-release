@@ -17,7 +17,7 @@ RET = "        return bool(pos) and not is_head and NXC['mode'] == 'on'\n"
 S1 = "                d.out = 'HOLD-FASTPOLL' if ((ofast or nfast) and E('SLOTPICK_FASTPOLL_OK', '0') == '1') else 'HOLD'\n"
 S2 = "            d.out = 'HOLD-FASTPOLL' if (nfast and E('SLOTPICK_FASTPOLL_OK', '0') == '1') else 'HOLD'\n"
 W2 = "        nfast = next_fast(False)\n"
-TXT = "            elif nfast:\n"
+TXT = "            elif nfast and E('SLOTPICK_FASTPOLL_OK', '0') == '1':\n"
 ASK = "        if now - int(f[3]) <= asking:\n"
 BAD = "        if not f or len(f) < 4 or not is_digits(f[3]):\n            return []\n"
 CAPN = "            if len(out) >= n:\n"
@@ -40,6 +40,7 @@ MUTANTS = {
     'pace-site-the-head-loses-its-hint': (S1, S1.replace('(ofast or nfast)', 'nfast')),
     'line-never-said': (TXT, "            elif False:\n"),
     'line-said-to-everyone': (TXT, "            elif True:\n"),
+    'line-said-to-a-caller-that-did-not-ask': (TXT, "            elif nfast:\n"),
     'asking-boundary': (ASK, "        if now - int(f[3]) < asking:\n"),
     'asking-ignored': (ASK, "        if True:\n"),
     'an-unreadable-line-is-skipped': (BAD, "        if not f or len(f) < 4 or not is_digits(f[3]):\n            continue\n"),

@@ -152,6 +152,15 @@ class AtAPacingHold(unittest.TestCase):
         self.assertEqual(call(5, nxt=ON, ledger=BOTH_PACED).out, 'HOLD')
         self.assertEqual(call(3, nxt=ON, ledger=BOTH_PACED, fast=None).out, 'HOLD')
 
+    def test_a_caller_that_does_not_ask_gets_the_same_lines_as_without_the_file(self):
+        for fast in (None, '0'):
+            a, b = call(3, nxt=ON, ledger=BOTH_PACED, fast=fast), call(3, ledger=BOTH_PACED, fast=fast)
+            self.assertEqual((a.out, a.rc, a.says(), ledger_lines(a), waiters(a)), (b.out, b.rc, b.says(), ledger_lines(b), waiters(b)), fast)
+            self.assertNotIn('NEXT-FASTPOLL', ' '.join(a.says()))
+            self.assertTrue(a.info['next']['would_fastpoll'])          # the record still says it is a next row
+            a, b = call(3, nxt=ON, fast=fast), call(3, fast=fast)      # and at a wait behind the head
+            self.assertEqual((a.out, a.rc, a.says(), ledger_lines(a), waiters(a)), (b.out, b.rc, b.says(), ledger_lines(b), waiters(b)), fast)
+
     def test_observe_changes_no_answer_and_no_line(self):
         a, b = call(3, nxt=OBS, ledger=BOTH_PACED), call(3, ledger=BOTH_PACED)
         self.assertEqual((a.out, a.rc, a.says(), ledger_lines(a)), (b.out, b.rc, b.says(), ledger_lines(b)))

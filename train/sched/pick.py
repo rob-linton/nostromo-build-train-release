@@ -973,7 +973,9 @@ def decide_steps(inp):
             text = 'HOLD: PACE:%s: no start anywhere (exit 4; retry next round)' % PACE
             if ofast:
                 text += '; HEAD-FASTPOLL: %s is the head (class %s), re-poll in 5 s' % (OID, O['MEC'])
-            elif nfast:
+            elif nfast and E('SLOTPICK_FASTPOLL_OK', '0') == '1':
+                # said only to a caller that asks for the word: a launcher that does not ask gets the same line as before,
+                # byte for byte (the differential with the rule on and no asking caller found the line otherwise differed)
                 text += '; NEXT-FASTPOLL: %s is asking row %d of the %d next to start, re-poll in 5 s' % (OID, d.info['next']['pos'], NXC['rows'])
             d.say(text, now)
             d.info['reason'] = text[:200]
