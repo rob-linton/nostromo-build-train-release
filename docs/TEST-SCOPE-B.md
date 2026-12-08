@@ -503,3 +503,16 @@ guard's own log `rr/gaterow-wcguard.log`:
   running across 10:27:00Z, 22%. Before: 30% for 07:38Z to 10:21Z, 37% in the 24 hours before option B.
 - Due questions since: 215 about 57 commits, 212 NOT-DUE and 3 DUE. Launch reports 2, both asked first; unasked
   launches none. READY changes without a whole-crate row: none (change-071804852 and change-revision-95d7424d2 each have one running).
+
+## Logged, not findings (8 Dec 2026)
+
+Three hypotheses read from code by lane 9 and passed on by the XO at 03:56Z; none has been seen live, and the observer
+ruled them "log, not a finding". No action.
+
+1. `rr/queue-X-gaterow.sh:112` can launch a twin of a running whole-crate row: placeholder adoption runs only after
+   the signer returns DUE, so three failed signer looks in a row reach WC-FALLBACK and launch anyway.
+2. `L6_MOVED=1` (`queue-X-gaterow.sh:78`) and `L6_TL_NOTDUE_OK=1` (`:81`) skip the whole-crate ask entirely.
+3. `rr/tl-dup.sh:11` fails open on an unreadable host log, so a duplicate whole-crate cover copy is not dropped then.
+
+The first can be counted from the hourly whole-crate samples (`train/bin/measure/wc_fallbacks.py`) if it is to become
+a finding.

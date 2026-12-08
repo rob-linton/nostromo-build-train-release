@@ -776,12 +776,17 @@ host-minutes; the 5-minute load at or over 85 for 3 minutes running; CPU pressur
 removal, once: two runs over 96 of 30 s or more inside an hour move the light lines from 4 to 6. Red rows are not a
 bar: a class 0 or 1 red while the file is in is read by a person the same hour.
 
-| | the hour before | 15 minutes in | 30 minutes in |
-|---|---|---|---|
-| starts an hour | 79 | 123 | 107 |
-| share of readings under 48, worker_a / worker_b | 21% / 63% | 100% / 36% | 90% / 26% |
-| runs over 96 | | none | none |
-| CPU pressure, highest | | 1.8% | 3.7% |
+| | the hour before | 15 minutes in | 30 minutes in | 60 minutes in |
+|---|---|---|---|---|
+| starts an hour | 79 | 123 | 107 | 133 |
+| share of readings under 48, worker_a / worker_b | 21% / 63% | 100% / 36% | 90% / 26% | 94% / 55% |
+| runs over 96 | | none | none | none |
+| CPU pressure, highest | | 1.8% | 3.7% | 3.7% |
+
+The hour splits at lane 6's launcher change (03:28:00Z, the fast poll): 109 starts an hour in the 32 minutes before
+it, 159 in the 28 after. Most of that rise is worker_b's load falling from a median 53 to 42, not the fast poll: in
+its first half hour the answer was given 4 times (each time the head asked again 9 or 10 s later; three of the four
+then started), because only launchers started after the change ask for it. Class 2 went from 17 waiting to 3.
 
 What then holds a start (`train/bin/measure/open_time.py`, every second in one state):
 
