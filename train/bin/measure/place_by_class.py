@@ -140,7 +140,16 @@ def table(pick, calls, target, runs=()):
         out.append('the %d starts the rule would have held: projected load of the host the picker started them on, median %.0f, 90%% %.0f (a start is allowed up to target minus the row\'s own 10)' % (len(held_pl), med(held_pl), p90(held_pl)))
     one = sum(1 for c in calls if c['real'] != 'HOLD' and c['nh'] == 1)
     out.append('starts that offered the rule ONE host: %d of %d (%d%%)' % (one, n, 100 * one / n))
-    out.append('a rule that only REDIRECTS (moves when the other host is better, otherwise does what the picker does; the 120 s gap kept): %d starts moved (%d%%), none held, none sooner' % (tot['moved'], 100 * tot['moved'] / n))
+    # 8 Dec: this line first carried tot['moved'], the count of the rule AS BUILT, which sends a start to a host still
+    # inside the picker's gap. A redirect that keeps the gap moves only where BOTH hosts were admissible to the picker
+    # (the record's parity_cand) and it took the busier by more than the margin. place_two_forms.py has the full table.
+    strict = 0
+    for c in calls:
+        hs = c['pl']['hosts']
+        if c['real'] in hs and len(hs) == 2 and all(v.get('parity_cand') for v in hs.values()):
+            o = next(h for h in hs if h != c['real'])
+            strict += hs[c['real']]['pl'] - hs[o]['pl'] > c['pl'].get('margin', 5.0)
+    out.append('a rule that only REDIRECTS and keeps the picker\'s start gap (both hosts admissible to the picker, it took the busier by more than the margin): %d starts moved (%d%%), none held, none sooner. The rule as built moves %d because it also starts on a host inside the gap (place_two_forms.py)' % (strict, round(100.0 * strict / n), tot['moved']))
     for host, a, b in runs:                                                # the starts on that host in the 10 minutes before a run over 96
         pre = [(c, x) for c, x in zip(calls, w) if c['real'] == host and a - 600 <= c['t'] <= b]
         out.append('run over 96 on %s %s to %s: %d starts on it in the 10 min before and during; the rule would have held %d and moved %d of them' % (
