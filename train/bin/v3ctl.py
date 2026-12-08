@@ -77,6 +77,43 @@ def reaper_list(c, hours):
               f"kind's median run {round(saved / 60)} (a full test-suite cover runs far longer than a median cover, so this is a floor)")
 
 
+GATE_BACKLOG = 10            # an hour counts as "a host was offered work all hour" when the waiter list never fell under this
+GATE_MIN_HOURS = 6           # host-hours with a backlog needed before one host's rate is called measured
+
+
+def one_host_demand(starts, backlog, t0, t1):
+    """Pure. Could one machine carry the work? (the observer, 8 Dec 2026: the two load lines measure the level the picker
+    holds, which it fills to whenever anything waits, so they cannot pass with a backlog whatever the demand.)
+    starts: [(t, host)] rows started; backlog: [(t, n)] the picker's waiter list as sampled; window t0..t1.
+    -> dict: demand = arrivals an hour over the window (rows started, plus the growth of the waiter list: a row that
+    arrived and still waits is demand too); capacity = what ONE host starts in an hour when it is offered work all hour:
+    the median, over host-hours whose every backlog sample is at or over GATE_BACKLOG, of that host's starts in the hour
+    (None with fewer than GATE_MIN_HOURS such host-hours: not measured); hours = how many host-hours that is."""
+    hours = max(1e-9, (t1 - t0) / 3600.0)
+    bl = sorted((t, n) for t, n in backlog if t0 <= t <= t1 and n is not None)
+    grow = (bl[-1][1] - bl[0][1]) if len(bl) >= 2 else 0
+    inwin = [(t, h) for t, h in starts if t0 <= t <= t1]
+    demand = (len(inwin) + grow) / hours
+    full = []
+    h0 = t0 - t0 % 3600 + (3600 if t0 % 3600 else 0)
+    while h0 + 3600 <= t1:
+        samples = [n for t, n in bl if h0 <= t < h0 + 3600]
+        if len(samples) >= 30 and min(samples) >= GATE_BACKLOG:
+            per = {}
+            for t, h in inwin:
+                if h0 <= t < h0 + 3600:
+                    per[h] = per.get(h, 0) + 1
+            full += [per.get(h, 0) for h in T.HOSTS]
+        h0 += 3600
+    cap = pct(full, 0.5) if len(full) >= GATE_MIN_HOURS else None
+    return {"demand": demand, "capacity": cap, "hours": len(full), "starts": len(inwin), "grow": grow,
+            "backlog_first": bl[0][1] if bl else None, "backlog_last": bl[-1][1] if bl else None}
+
+
+def adm_all(c, since):
+    return list(events(c, "admission.sample", since))
+
+
 def gate(c, hours):
     since = T.now() - int(hours * 3600)
     by_t = {}
@@ -95,9 +132,21 @@ def gate(c, hours):
     adm = list(events(c, "admission.sample", since))
     lw = [a["launchers_waiting"] for a in adm if a.get("launchers_waiting") is not None]
     mean = lambda v: sum(v) / len(v) if v else None   # noqa: E731
-    checks = [
+    dm = one_host_demand([(r["started_at"], r["host"]) for r in c.execute("SELECT started_at, host FROM rows WHERE started_at>=? AND host IS NOT NULL", (since,))],
+                         [(a_["t"], sum(((a_.get("ordered_picker") or {}).get("by_class") or {}).values()) if (a_.get("ordered_picker") or {}).get("by_class") else None) for a_ in adm_all(c, since)],
+                         since, T.now())
+    # until 15 Dec 2026 the two load lines are still printed, marked OLD and not counted (the observer, 8 Dec)
+    old = [
         ("combined load5 of both hosts, mean", mean(load), f"<= {GATE_LOAD:.0f} (75% of one host's cores)", mean(load) <= GATE_LOAD),
         ("combined load5, 90th percentile", pct(load, 0.9), f"<= {HOLD} (one host's load hold)", pct(load, 0.9) <= HOLD),
+    ]
+    checks = [
+        ("demand, rows arriving an hour", dm["demand"],
+         ("<= one host's starts an hour when offered work all hour: not measured yet (%d of %d host-hours with a backlog)" % (dm["hours"], GATE_MIN_HOURS)
+          if dm["capacity"] is None else
+          "<= %.1f, what one host starts an hour when offered work all hour (median of %d host-hours with a backlog; arrivals = %d started %+d waiting)"
+          % (dm["capacity"], dm["hours"], dm["starts"], dm["grow"])),
+         dm["capacity"] is not None and dm["demand"] <= dm["capacity"]),
         ("rows running on both hosts, mean", mean(run), f"<= {GATE_SLOTS}", mean(run) <= GATE_SLOTS),
         ("row wait on a host before start, p90 s", pct(waits, 0.9), f"< {GATE_WAIT_P90_S}", (pct(waits, 0.9) or 0) < GATE_WAIT_P90_S),
         ("full test-suite rows waiting on a host now", tl_wait, "= 0", tl_wait == 0),
@@ -109,6 +158,8 @@ def gate(c, hours):
     for name, val, want, good in checks:
         ok = ok and bool(good)
         print(f"  {'PASS' if good else 'FAIL'}  {name}: {val if val is None else round(val, 1)}   want {want}")
+    for name, val, want, good in old:
+        print(f"  OLD   {name}: {val if val is None else round(val, 1)}   was: want {want}; would {'pass' if good else 'fail'} (the level the picker holds, not the demand; printed until 15 Dec, not counted)")
     print(f"  INFO  rows queued on hosts, mean {round(mean(que), 1)}")
     print("GATE " + ("MET: one host would have carried this window" if ok else "NOT MET: do not drain a host on these numbers"))
     return 0 if ok else 1
