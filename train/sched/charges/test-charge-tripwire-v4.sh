@@ -34,6 +34,12 @@ e[0] = ('worker_a', now - 3700, now - 3660, 101.0); check('one of them over an h
 txt = '# c\n10 check-tests-lane\n4 check-consumer   # covers\n6 l9union\n4 [[:space:]]l[0-9](t|tg)[0-9]\n40 x\n'
 new, n = m.lighten(txt)
 check('lighten changes exactly the lines at 4, not 40 or a comment', n == 2 and new.count('\n6 ') == 3 and '\n40 x' in new and '10 check-tests-lane' in new)
+check('the flag present: not gone, nothing remembered', m.flag_gone(None, True, [], 1000) == (False, None))
+check('first look with the flag absent: not gone yet, the time is remembered', m.flag_gone(None, False, [], 1000) == (False, 1000))
+check('still absent 19 s later: not yet', m.flag_gone(1000, False, [], 1019) == (False, 1000))
+check('still absent 20 s later: gone', m.flag_gone(1000, False, [], 1020) == (True, 1000))
+check('absent for 3 s and back (a swap): not gone, and the memory is cleared', m.flag_gone(1000, True, [], 1003) == (False, None))
+check('a tripped or fallback file is gone at once, flag present or not', m.flag_gone(None, True, ['SCHED-V3-ON.tripped-x'], 1000)[0] and m.flag_gone(None, False, ['sched-v3-fallback.log'], 1000)[0])
 h = {'worker_a': [(now - 300 + i * 10, 11.0) for i in range(31)]}
 check('pressure over 10% on every reading across five minutes trips', m.judge_psi(h, now) is not None)
 h['worker_a'][15] = (h['worker_a'][15][0], 9.9); check('one reading at 9.9 inside them does not', m.judge_psi(h, now) is None)
@@ -77,6 +83,8 @@ for t in range(now - 900, now - 868, 2): d(t, 99.0)
 d(now - 866, 60.0)
 for t in range(now - 400, now - 368, 2): d(t, 101.0, host='worker_b')
 d(now - 366, 60.0, host='worker_b'); f.close(); time.sleep(5)" 7 '[ -e $T/rr/PICK-CHARGE-BY-KIND ] && [ "$(grep -c "^6 " $T/rr/PICK-CHARGE-BY-KIND)" = 2 ] && [ "$(grep -c "^4 " $T/rr/PICK-CHARGE-BY-KIND)" = 0 ] && grep -q "light lines 4 -> 6" $T/rr/CHANGES.md && ! grep -q WITHDRAWN $T/out'
-e2e "the engine flag going ends the watch without touching the file" "import sys, os, time; os.remove(sys.argv[1] + '/rr/SCHED-V3-ON'); time.sleep(3)" 5 '[ -e $T/rr/PICK-CHARGE-BY-KIND ]'
+e2e "the engine flag absent for 3 s and back (an engine swap): the watch goes on and says so" "import sys, os, time; f = sys.argv[1] + '/rr/SCHED-V3-ON'; os.remove(f); time.sleep(3); open(f, 'w').close(); time.sleep(4)" 7 '[ -e $T/rr/PICK-CHARGE-BY-KIND ] && grep -q "the engine flag is absent: watching on" $T/out && grep -q "the engine flag is back after" $T/out && ! grep -q "^.* EXIT" $T/out'
+e2e "the engine flag absent for over 20 s ends the watch without touching the file" "import sys, os, time; os.remove(sys.argv[1] + '/rr/SCHED-V3-ON'); time.sleep(23)" 5 '[ -e $T/rr/PICK-CHARGE-BY-KIND ] && grep -q "EXIT: the engine flag has gone while the file is in (rr/SCHED-V3-ON absent for 2[0-9] s)" $T/out'
+e2e "a tripped flag file ends the watch at once" "import sys, time; open(sys.argv[1] + '/rr/SCHED-V3-ON.tripped-20261208', 'w').close(); time.sleep(3)" 5 '[ -e $T/rr/PICK-CHARGE-BY-KIND ] && grep -q "EXIT: the engine flag has gone while the file is in (SCHED-V3-ON.tripped-20261208)" $T/out'
 e2e "the file going by another hand ends the watch" "import sys, os, time; os.remove(sys.argv[1] + '/rr/PICK-CHARGE-BY-KIND'); time.sleep(3)" 4 'true'
 [ $fail = 0 ] && echo "CHARGE-TRIPWIRE-V4-TEST PASS" || { echo "CHARGE-TRIPWIRE-V4-TEST FAIL"; exit 1; }
