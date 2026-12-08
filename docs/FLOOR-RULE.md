@@ -87,13 +87,31 @@ on the harder stretch. Leaving whole-crate rows out of the floor took the worst 
   bash picker (deciding, and in shadow), and the bash picker alone with a floor mark in its ledger.
 - The engine's other tests unchanged: decide, head, place, read pass; head 22 of 22, place 25 of 25, read 20 of 20
   planted faults (the head rule's fault script was updated for the one line both rules now share).
-- The differential against the live picker (`tests/diff-test.py --floor`): results below when the runs end.
+- The differential (`tests/diff-test.py`), seven runs on revision-bed9f7bf0, 23:56:33Z on 7 Dec to 00:45:59Z on 8 Dec, one at a
+  time at low priority, every one `diverging=0` (1,800 scenarios in all; outputs kept in `~/train-v3/evidence-floor/`):
+  against the live picker (revision-770b23885) with no rule file, seeds 41 (250) and 77 (300); with the floor file in observe
+  on the engine side (250); with the head, placement and floor files all in observe (250); with ledger-trim cases
+  weighted in and the floor at `every 2, over 1800` in observe (250); the engine deciding through the hand-over lines
+  of the patched picker with the floor in observe (250); and the candidate against the installed engine revision-ceb73ec4c
+  directly (250). The first is the one that licenses the swap: the engine goes in with no floor file.
+- The install tool: `--swap-equal` (the tool's own path for replacing an engine while it decides) now carries a live
+  `rr/SCHED-V3-READ` on both sides of its differential instead of refusing (commit on main revision-107d63e55; the observer read
+  the diff); `tests/swap-equal-test.py` 18 cases.
 
 ## Switch, undo, watch
 
-- Install: the engine's own sequence (`train/sched/install-engine.sh`, `docs/SCHEDULER.md`): parity evidence on the
-  new file, lane 6's inert install, two hours of shadow with zero differences, the swap at the XO's minute. Then
-  `mode observe` and its lines read by the observer; then `mode on` on the observer's word at the XO's minute.
+- Install (the observer's ruling of 11:12 AEDT 8 Dec, path A): `install-engine.sh --swap-equal` at the XO's minute.
+  My first text said [private quotation omitted]; that was the sequence of the FIRST switch-on, when
+  the bash picker decided. For an engine that is already deciding, shadow would mean two hours with the engine off, and
+  the picker file lane 6 owns does not change. The swap step checks, itself, before changing anything: the flag names
+  the engine being replaced; no fallback log, no tripped flag, the guard up; the candidate compiles and is committed;
+  and its own 300-scenario differential between the two engine files under the live rule files on both sides finds no
+  difference. Then flag off, install, flag on: the bash picker decides for about 8 seconds. After it, with NO floor
+  file: the flag's hash, no fallback or tripped line, ten minutes of decisions read. Then `mode observe` and its lines
+  read by the observer; then `mode on` on the observer's word at the XO's minute.
+- Undo of the swap: `--switch-off` (about 3 seconds; the bash picker decides, and the engine's other rules stop with
+  it); or, for a full return to revision-ceb73ec4c deciding, the same swap step run from a checkout of the old engine (its
+  300-scenario differential, about 5 minutes, then about 8 seconds).
 - The swap's read-back (a standing term of the observer and XO, 11:03 AEDT 8 Dec, for every whole-file swap into a live
   train path): the candidate is rebuilt on the file live AT the swap minute, and before the swap the diff of live
   against candidate is read back with its added and removed counts; any removed line is explained or the swap stops.
