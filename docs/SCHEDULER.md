@@ -466,8 +466,8 @@ Next, each at the XO's minute, one at a time: `head.sh observe`; one watchdog re
 | the asking-head rule, `rr/SCHED-V3-HEAD` | on, `asking 119`; tripwire watched | observe 07:06:33Z, on 07:28:47Z | `docs/HEAD-RULE.md` (first night) |
 | the lean host read, `rr/SCHED-V3-READ` | on, `mode lean` | 09:05:00Z | `docs/HOST-READ.md` |
 | one whole-crate run per change at the ready commit, `rr/WHOLECRATE-WHEN-READY` | on for the cover loop and the placer; lane 6's gate-row guard recording (its file) | on 07:38:11Z | `docs/TEST-SCOPE-B.md` |
-| the placement rule, `rr/SCHED-V3-PLACE` | OFF: the engine set the file aside in observe mode at 07:42:11Z (worker_b 5-minute load 92.01); not put back | 07:42:11Z | this file; the next version's notes in `docs/HOST-READ.md` |
-| the charge table, `rr/PICK-CHARGE-BY-KIND` | off (set itself aside 03:19:34Z); flat charge 10 | 03:19:34Z | this file |
+| the placement rule, `rr/SCHED-V3-PLACE` | observe, built target 80 (revision-53bbfe130); it set itself aside at 07:42:11Z on 7 Dec and at 00:39:29Z on 8 Dec (a host over 92) | back in observe 02:38:30Z 8 Dec | this file; `docs/HOST-READ.md` |
+| the charge table, `rr/PICK-CHARGE-BY-KIND` | IN (revision-cf35434db, charges by row kind); watched by `charges/charge-tripwire-v4.py` under `charges/charge-watch-run.sh`, bar on runs of readings | in 22:56:00Z to 23:31:28Z 7 Dec; in again 02:56:00Z 8 Dec | this file ("Step A, second time") |
 | watchdog rules PACING-FILE-SET-ASIDE and the give-up log reader | loaded | 07:00:00Z | `train/bin/watchdog.py` |
 
 What the evening found that the plan did not have: a capped full-suite row at the head of the queue stops every start
@@ -763,6 +763,46 @@ First half hour (22:56:00Z to 23:26Z; `train/bin/measure/stepa_report.py`):
 What it means: the charge was not what starves the lowest class. The gap's load level and strict class order are.
 Next, through the observer: the placement rule at its built target (step B) with a what-if on these minutes, and
 the ageing of long-waiting class 5 rows.
+
+### Step A, second time: the charge file back in with a bar on runs (written 03:30Z on 8 Dec)
+
+In at the XO's minute 02:56:00Z on 8 Dec, the same file (sha256 revision-cf35434db), on the observer's YES of 13:31 AEDT.
+Its single-reading bar of 110, which took the file out on 7 Dec, is withdrawn: one sample was the wrong instrument.
+
+The watch (`train/sched/charges/charge-tripwire-v4.py`, under the restarting wrapper `charge-watch-run.sh`; 25 and 5
+test cases) takes the file out on: the 1-minute load over 96 on one host for 5 minutes running (the longest run of the
+flat-charge night was 4 minutes; with the file in on 7 Dec, 118 s); a host over 96 in more than 12 of the last 240
+host-minutes; the 5-minute load at or over 85 for 3 minutes running; CPU pressure over 10% for five minutes. Short of
+removal, once: two runs over 96 of 30 s or more inside an hour move the light lines from 4 to 6. Red rows are not a
+bar: a class 0 or 1 red while the file is in is read by a person the same hour.
+
+| | the hour before | 15 minutes in | 30 minutes in |
+|---|---|---|---|
+| starts an hour | 79 | 123 | 107 |
+| share of readings under 48, worker_a / worker_b | 21% / 63% | 100% / 36% | 90% / 26% |
+| runs over 96 | | none | none |
+| CPU pressure, highest | | 1.8% | 3.7% |
+
+What then holds a start (`train/bin/measure/open_time.py`, every second in one state):
+
+| | 02:26Z to 02:56Z | 02:56Z to 03:11Z | 02:56Z to 03:26Z |
+|---|---|---|---|
+| pacing: no host would take a start | 58% | 25% | 36% |
+| a host open; the head last asked while pacing held it | 21% | 20% | 24% |
+| a host open; the head has not asked since it became the head | 13% | 52% | 37% |
+| a host open that the head, a whole-crate row, could not take | 6% | 0% | 0% |
+
+The charge did what it was for. The limit moved to the head's launcher, which sleeps 30 or 60 s between asks: the
+engine's HEAD-FASTPOLL answer exists and no live launcher asked for it (0 of the last 5,000 answers). Three changes
+follow from the table, in this order: lane 6's launchers read the answer (a proposal in
+`/var/tmp/train-v3-fastpoll-proposal-20261208/`); the same answer for the next asking rows (branch `sched-next`,
+`rr/SCHED-V3-NEXT`); the confined head (branch `sched-caphead`, `rr/SCHED-V3-CAPHEAD`: 22% of the time from 00:00Z to
+01:30Z, none since). Of the 55 starts in the half hour, 40 went to worker_a: 16 of the 17 made with both hosts open
+(the picker choosing the emptier host) and 22 made while worker_b was shut by its 120-second gap at a load of 53.
+
+The level itself (the long gap beginning at a built 48) is with the Captain as one question: a six-hour trial at 60.
+`train/bin/measure/level_whatif.py` and the figures sent to the observer at 02:58Z on 8 Dec are its evidence; a
+what-if cannot say what load the hosts would settle at.
 
 ### The trip, 23:31:28Z (written 23:55Z on 7 Dec)
 
