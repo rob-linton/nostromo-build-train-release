@@ -30,3 +30,25 @@ gate() { local p=$1 H=$2 TP=$3 db=$4 G=$5; okhead $p $H $TP || return; local s; 
   echo "#$p $TP-${H:0:8}-$s :: $(res "$(L6_SLOT=$s SLOTPICK_DB=$db L6_ENV_U=1 timeout 200 bash queue-X-gaterow.sh $H $TP "$G" 2>&1)")"; }
 rawgate() { local TP=$1 H=$2 db=$3 G=$4; local s; s=$(lp_kpick $TP int $db "$G"); [ -n "$s" ] || { echo "SKIP $TP: no pick"; return; }
   echo "int $TP-${H:0:8}-$s :: $(res "$(L6_SLOT=$s SLOTPICK_DB=$db L6_ENV_U=1 SLOTPICK_TAGHINT="$TP int $G" timeout 200 bash queue-X-gaterow.sh $H $TP "$G" 2>&1)")"; }
+# L6 8 Dec (XO 15:18 AEDT, observer; with -54; CANDIDATE): every placement ends in exactly ONE line in rr/placements.log (rr/placed.sh).
+# okhead and pick keep their bodies and gain a NOT-LAUNCHED line on their refusals (head-moved, no-pick); okhead also exports
+# L6_PLACE_PR/L6_PLACE_HEAD for layer 1 (detached-rr.py). res() is the backstop: when no line for <tag>-<h8> was written in the
+# last 300 s (layer 1 writes LAUNCHED or refused for every call that reaches it), it writes NOT-LAUNCHED with the why word and the
+# first refusing line of the output it was given; and with no DETACHED-LAUNCH line it prints the output WHOLE (one line).
+# Tag in res(): the caller's TP (gate/rowsr/rows/rq/chat), else gated<sfx> (gated()), by bash dynamic scope.
+. "${L6_PLACED_SH:-/var/tmp/example-lane/rr/placed.sh}"
+# Fix 1 (XO 16:06): wrap only when the saved body does not exist yet, so a second `. lp.sh` never makes a wrapper call itself.
+declare -F lp_okhead_body >/dev/null || eval "lp_okhead_body() $(declare -f okhead | tail -n +2)"
+okhead() { local o r; export L6_PLACE_PR="$1" L6_PLACE_HEAD="$2"; o=$(lp_okhead_body "$@"); r=$?; [ -n "$o" ] && echo "$o"
+  [ $r = 0 ] || [ "${3:-}" = arm ] || l6_placed NOT-LAUNCHED "${3:-row}-${2:0:8}" "$1" "$2" head-moved "$o" > /dev/null; return $r; }
+declare -F lp_pick_body >/dev/null || eval "lp_pick_body() $(declare -f pick | tail -n +2)"
+pick() { local s; s=$(lp_pick_body "$@"); if [ -z "$s" ] && ! l6_placed_recent "$1-${H:0:8}"; then
+    l6_placed NOT-LAUNCHED "$1-${H:0:8}" "$2" "${H:-}" no-pick "pick gave up: no slot after the 480 tries (about 4 h)" > /dev/null; fi; echo "$s"; }
+declare -F lp_res_body >/dev/null || eval "lp_res_body() $(declare -f res | tail -n +2)"
+res() { local o=$1 r tg; r=$(lp_res_body "$o"); tg="${TP:-gated${sfx:-}}-${H:0:8}"
+  grep -qa 'DETACHED-LAUNCH' <<< "$o" || r="$r WHOLE: $(tr '\n\t' '  ' <<< "$o" | cut -c1-3000)"
+  if ! l6_placed_recent "$tg"; then l6_placed NOT-LAUNCHED "$tg" "${p:-}" "${H:-}" "$(l6_why "$o")" "$(l6_first "$o")" > /dev/null; r="$r NOT-LAUNCHED($(l6_why "$o"))"; fi
+  echo "$r"; }
+# Optional (XO 16:06): rawgate places no PR row, so it clears L6_PLACE_PR to "-" (else a layer-1 line could carry the last okhead's PR).
+declare -F lp_rawgate_body >/dev/null || eval "lp_rawgate_body() $(declare -f rawgate | tail -n +2)"
+rawgate() { export L6_PLACE_PR=- L6_PLACE_HEAD="${2:-}"; lp_rawgate_body "$@"; }

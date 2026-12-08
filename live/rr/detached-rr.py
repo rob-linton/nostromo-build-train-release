@@ -42,6 +42,64 @@ if STDIN_DATA is None and "--" in argv and argv.index("--") == len(argv) - 2:
         STDIN_DATA = _c
         argv[-1] = f'bash "$HOME/review_lane/detached/{tag}.in"'
         sys.stderr.write(f"DETACHED-STDIN-AUTO tag={tag}: the {len(_c)}-byte row command goes in as the row input file\n")
+# L6 8 Dec (XO 15:18 AEDT, observer; with -54; CANDIDATE): layer 1 of the placement line. Every call that reaches this launcher
+# writes exactly ONE line to rr/placements.log (format in rr/placed.sh) at exit, from atexit and on SIGTERM (`timeout 200`):
+# LAUNCHED <tag> <host> <slot> after DETACHED-LAUNCH rc=0, else NOT-LAUNCHED why=refused (remote-run's refusal, or a host
+# rc != 0) or why=error, with the first refusing line printed through this process (stdout/stderr are teed for it).
+import atexit, signal, time, re as _l6re
+_L6P = {"done": False, "host": None, "first": None, "refused": False}
+_L6P_RX = _l6re.compile(r"remote-run:|DETACHED-LAUNCH-ERROR|DETACHED-LAUNCH rc=[1-9]|SLOT-TIER-LOAD-FAIL|ERROR|Error")
+class _L6Tee:
+    def __init__(self, s): self._s = s
+    def write(self, x):
+        if _L6P["first"] is None:
+            for ln in str(x).splitlines():
+                if _L6P_RX.search(ln):
+                    _L6P["first"] = ln.strip(); break
+        return self._s.write(x)
+    def __getattr__(self, a): return getattr(self._s, a)
+sys.stdout, sys.stderr = _L6Tee(sys.stdout), _L6Tee(sys.stderr)
+def _l6_place_exit():
+    if _L6P["done"]:
+        return
+    _L6P["done"] = True
+    try:
+        sha = argv[argv.index("--sha") + 1] if "--sha" in argv else ""
+        pr = os.environ.get("L6_PLACE_PR", "")
+        pr = pr if pr.isdigit() and pr.lstrip("0") else "-"
+        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        # <tag> is the SAME string in both forms for one row: <stem>-<h8>, never the slot (pin 1 with -54); the slot is its own field
+        rtag, slot = (tag.rsplit("-", 1) if tag.count("-") >= 2 else (tag, "?"))
+        if _L6P["host"]:
+            line = f"{ts} LAUNCHED {rtag} {_L6P['host']} {os.environ.get('L6_SLOT') or slot} pr={pr} head={sha[:8]}"
+        else:
+            first = _L6P["first"] or "detached-rr ended with no launch and no refusing line"
+            why = "refused" if (_L6P["refused"] or first.startswith("remote-run:") or "DETACHED-LAUNCH" in first) else "error"
+            first = " ".join(first.split())[:300]
+            line = f"{ts} NOT-LAUNCHED {rtag} pr={pr} head={sha[:8]} why={why} :: {first}"
+        # B (observer): ONE write(2) of the whole line on an O_APPEND descriptor (as the shell printf), so two launchers
+        # ending in the same second never interleave. A: any failure is one stderr line below; the launch is unaffected.
+        _fd = os.open(os.environ.get("L6_PLACEMENTS", "/var/tmp/example-lane/rr/placements.log"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o664)
+        try:
+            os.write(_fd, (line[:4000] + "\n").encode())
+        finally:
+            os.close(_fd)
+        sys.stderr._s.write("PLACEMENT " + line + "\n"); sys.stderr._s.flush()
+    except Exception as e:
+        sys.__stderr__.write(f"PLACEMENT-WRITE-FAIL tag={tag} {type(e).__name__}: {e} (launch unaffected)\n")
+def _l6_term(signum, frame):
+    # Fix 2 (XO 16:06): the handler never changes what a stop does. Write the one line, put back the default action, then send
+    # the same signal to this process again, so it dies by that signal exactly as it does with no handler (no SystemExit, no
+    # cleanup code run that did not run before).
+    if _L6P["first"] is None:
+        _L6P["first"] = "launcher killed by SIGTERM before any launch result"
+    _l6_place_exit()
+    signal.signal(signum, signal.SIG_DFL)
+    os.kill(os.getpid(), signum)
+atexit.register(_l6_place_exit)
+# Only when TERM has its default action: an inherited SIG_IGN stays ignored, as today.
+if signal.getsignal(signal.SIGTERM) == signal.SIG_DFL:
+    signal.signal(signal.SIGTERM, _l6_term)
 repo = "/home/reviewer/src/sample_project6"
 real_popen = subprocess.Popen
 
@@ -91,6 +149,10 @@ def popen(args, *a, **kw):
             return Launched(99)
         sys.stderr.write(r.stdout + r.stderr)
         sys.stderr.write(f"DETACHED-LAUNCH rc={r.returncode} tag={tag} log=~/review_lane/detached/{tag}.log\n")
+        if r.returncode == 0:   # L6 8 Dec (CANDIDATE): layer 1 records the host for the LAUNCHED line
+            _L6P["host"] = next((str(x).split("@", 1)[1] for x in args if "@" in str(x) and " " not in str(x)), "?")
+        else:
+            _L6P["refused"] = True
         if r.returncode == 0:
             try: save_launch_record()
             except Exception as e: sys.stderr.write(f"LAUNCH-RECORD-FAIL {e}\n")

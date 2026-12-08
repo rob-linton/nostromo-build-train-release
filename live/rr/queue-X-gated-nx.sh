@@ -23,9 +23,18 @@ NX="SAMPLECI_TEST_PG_HOST=${L6_NX_PG:-127.0.0.12} ../scripts/nextest-lanes.sh --
 X=(); for r in "${R[@]}"; do r=${r//\$APIF/$APIF}; lab=${r%%|*}; cmd=${r#*|}
  if [[ "$cmd" == *'$TL cargo test --locked '* ]] && ! { [ -n "${L6_NX_EXCLUDE:-}" ] && [[ "$lab" =~ $L6_NX_EXCLUDE ]]; }; then args=${cmd#*'$TL cargo test --locked '}; pre=${cmd%%'$TL cargo test --locked '*}; args=${args% -- --test-threads=1}
   r="$lab|${pre}$NX --locked $args"
-  [[ "$args" == *"--test "* ]] || X+=("${lab%]}-doc]|${pre}$TL cargo test --locked ${args/--no-fail-fast/} --doc")
+  # L6 8 Dec (XO 16:06 AEDT item 3): the -doc step only when the crate has a doctest, decided from the crate's source AT $H (a doc
+  # comment line opening a ``` fence, or a doc = include_str!). No fence = the step would run 0 doctests = NO DATA, so it is dropped
+  # with one DOC-DROPPED line. Also KEEP (XO 16:24, observer): a file with a block doc comment (/** or /*!) and a ``` fence, or a
+  # #[doc = "..."] / #![doc = "..."] attribute and a ``` fence (file-level match, so it over-keeps, never over-drops). Fail safe: a crate name not found exactly once in a Cargo.toml at $H keeps the step (DOC-KEPT-UNSURE).
+  if [[ "$args" != *"--test "* ]]; then dc=$(sed -nE 's/(^|.* )-p ([A-Za-z0-9_-]+).*/\2/p' <<< "$args"); dm=$(git -C $GR grep -l -E "^name *= *\"$dc\"" $H -- '*Cargo.toml' 2>/dev/null | sed "s/^$H://")
+   if [ -z "$dc" ] || [ "$(grep -c . <<< "$dm")" != 1 ]; then echo "DOC-KEPT-UNSURE ${lab} crate='${dc}' tomls=$(grep -c . <<< "$dm") at ${H:0:8}" >&2; X+=("${lab%]}-doc]|${pre}$TL cargo test --locked ${args/--no-fail-fast/} --doc")
+   elif git -C $GR grep -q -E '^[[:space:]]*(///|//!)[[:space:]]*```|doc *= *include_str' $H -- "${dm%/Cargo.toml}/src" \
+     || git -C $GR grep -q --all-match -E -e '/\*[*!]' -e '```' $H -- "${dm%/Cargo.toml}/src" \
+     || git -C $GR grep -q --all-match -E -e '#!?\[doc *= *"' -e '```' $H -- "${dm%/Cargo.toml}/src"; then X+=("${lab%]}-doc]|${pre}$TL cargo test --locked ${args/--no-fail-fast/} --doc")
+   else echo "DOC-DROPPED ${lab%]}-doc] crate=$dc has no doctest at ${H:0:8} (no doc-comment fence under ${dm%/Cargo.toml}/src)" >&2; fi; fi
  fi; r=${r//\$TL/$TL}; c0=${r#*|}; r="${r%%|*}|( l6t0=\$(date +%s); $c0; l6r=\$?; echo STEPSECS=\$(( \$(date +%s)-l6t0 )); exit \$l6r )"; case "$r" in *'$TL'*|*'$APIF'*) echo "ERROR unexpanded $r"; exit 9;; esac; X+=("$r"); done
 [ -n "${L6_GATED_SHOW:-}" ] && printf '%s\n' "${X[@]}" | cut -c1-160 >&2
 q ${L6_NX_TAGPFX:-gatednx}${L6_TAGSFX:-}-${H:0:8}-${L6_SLOT} $H "${X[@]}"
-) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error'
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|DOC-DROPPED|DOC-KEPT-UNSURE'
 )

@@ -7,6 +7,8 @@ B=subprocess.run(['git','-C',G,'rev-parse','origin/'+BB],capture_output=True,tex
 files=subprocess.run(['git','-C',G,'diff','--name-only',f'{B}...{H}'],capture_output=True,text=True).stdout.split()
 L=open('/tmp/lane_six/postcut-rows-1050.sh').read().split('\n'); hdr='\n'.join(L[:28])+'\n'
 ev=[x for x in L if x.startswith('eval "$(declare -f pick')]
+# L6 8 Dec 05:35Z: lp.sh d77a1f3501c0 wraps pick (the hint lives in lp_pick_body), so the hint edit targets lp_pick_body when it exists
+ev=[x.replace('declare -f pick |','declare -f $(declare -F lp_pick_body >/dev/null && echo lp_pick_body || echo pick) |',1) for x in ev]
 crates=sorted({m.group(1) for f in files for m in [re.match(r'backend/crates/([^/]+)/.*\.rs$',f)] if m})
 tests={}
 for f in files:
