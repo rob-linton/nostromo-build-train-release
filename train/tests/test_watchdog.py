@@ -1623,8 +1623,19 @@ def units_have_the_agreed_settings():
     assert not any(l.startswith("Restart=") for l in drift), "Restart= is refused by systemd on a oneshot"
     timer = open(os.path.join(UNITS, "train-drift.timer")).read().splitlines()
     assert "OnCalendar=*:0/10" in timer and "Unit=train-drift.service" in timer and "WantedBy=timers.target" in timer
-    eq(sorted(os.listdir(UNITS)), ["train-drift.service", "train-drift.timer", "train-evlog.service", "train-reaper.service",
-                                   "train-sched-guard.service", "train-watchdog.service"])
+    # the two rule watches (8 Dec 2026): a wrapper under bash, armed for ever, restarted like the rest
+    for n, ex_end, env in (("train-charge-watch", "train/sched/charges/charge-watch-run.sh", "CHARGE_ARM_S=315360000"),
+                           ("train-floor-watch", "train/sched/watch-run.sh SCHED-V3-FLOOR floor-watch.py", "WATCH_ARM_S=315360000")):
+        lines = open(os.path.join(UNITS, n + ".service")).read().splitlines()
+        for must in ("Restart=always", "RestartSec=30", "WantedBy=default.target", "WorkingDirectory=%h/src/build-train",
+                     "Environment=PYTHONUNBUFFERED=1", "Environment=HOME=%h", "Environment=" + env):
+            assert must in lines, f"{n}: missing {must}"
+        ex = [l for l in lines if l.startswith("ExecStart=")]
+        assert ex == ["ExecStart=/bin/bash %h/src/build-train/" + ex_end], f"{n}: {ex}"
+        assert os.path.exists(os.path.join(REPO, ex_end.split()[0])), f"{n}: its script is not in the repo"
+    eq(sorted(os.listdir(UNITS)), ["train-charge-watch.service", "train-drift.service", "train-drift.timer", "train-evlog.service",
+                                   "train-floor-watch.service", "train-reaper.service", "train-sched-guard.service",
+                                   "train-watchdog.service"])
 
 
 def run_install(args, dst, log, extra=None):
@@ -1643,8 +1654,9 @@ def installer_touches_only_v3_units():
     write(log, "")
     r = run_install([], dst, log)
     eq(r.returncode, 0, r.stderr)
-    eq(sorted(os.listdir(dst)), ["train-drift.service", "train-drift.timer", "train-evlog.service", "train-reaper.service",
-                                 "train-sched-guard.service", "train-signer.service", "train-watchdog.service"])
+    eq(sorted(os.listdir(dst)), ["train-charge-watch.service", "train-drift.service", "train-drift.timer", "train-evlog.service",
+                                 "train-floor-watch.service", "train-reaper.service", "train-sched-guard.service",
+                                 "train-signer.service", "train-watchdog.service"])
     eq(open(os.path.join(dst, "train-signer.service")).read(), "lane 9's unit\n", "a unit that is not v3's was changed")
     eq(open(log).read().split("\n")[:-1], ["daemon-reload"], "a plain install starts nothing")
     write(log, "")
