@@ -666,6 +666,13 @@ SELFTEST_STRICT = {
     # it cannot meet SELFTEST_FORM. Keyed "+--self-test": it grades ONLY a row whose one launcher line is exactly "<script> --self-test"
     # (selftest_run), never the live check (plain key, no entry here); fullmatch, so SELF-TEST FAILED or a cut line never credits.
     'scripts/check-issue-citations.py+--self-test': r'SELF-TEST PASSED \u2014 the predicate flags live residuals, ignores historical prose, scopes to present-tense surfaces, and the floor catches a dried-up scan',
+    # L9 8 Dec (after-tag text; the observer's 05:09/05:10 one-off for #85846 0f4b7082 is the bridge): verify-post-deploy-readiness'
+    # --self-test ends on a line with no counts ("\u2705 SELF-TEST GREEN ...", printed only with exit 0: :1513 at 0f4b7082; the
+    # failure line :1514 exits 2), so it cannot meet SELFTEST_FORM. Its passing case lines name FAILED / GAP (e.g. "ok   coverage:
+    # iceberg adv + leg1 FAILED -> no gap"), so the generic count reads bad=60 on a green run; its own failures print "  FAIL "
+    # (sbad). Keyed "+--self-test": it grades ONLY a row whose one launcher line is exactly "<script> --self-test" (selftest_run);
+    # the script's plain live-deploy run has no key here and grades exactly as before (:744). Not in STRICT_PINNED.
+    'scripts/verify-post-deploy-readiness.sh+--self-test': r'\u2705 SELF-TEST GREEN \u2014 verdict logic discriminates \(no false-green, no false-red\)\.',
 }
 # Review HIGH-1 (L9 6 Dec): the strict branch reads neither the step command nor the row header, and these four gates have their own
 # redirect hooks (nas-deb --builder :69, image NAS_CHECK_SCRIPT :22, bake NAS_BAKE_SCRIPT :31), so for them the step must be the bare
