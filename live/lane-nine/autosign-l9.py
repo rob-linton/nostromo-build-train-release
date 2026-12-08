@@ -425,6 +425,8 @@ GATE_SUCCESS_MAP_V2 = {
     'scripts/collate-doc-fragments.py': ('DOC-FRAGMENTS VERDICT=PASS docs=3 pending=[0-9]+', lambda m: 1),   # scripts/collate-doc-fragments.py:250
     'scripts/test-admin-manual-ExampleOrg-text.sh': ('ALL PASS', lambda m: 1),   # scripts/test-admin-manual-ExampleOrg-text.sh:67
     'scripts/test-portal-credential-secret.sh': ('ALL PASS', lambda m: 1),   # scripts/test-portal-credential-secret.sh:69
+    'scripts/check-preview-manual-hold.sh': ('PREVIEW-MANUAL-HOLD PASS', lambda m: 1),   # scripts/check-preview-manual-hold.sh:135 at 2f63ae9f (#85863; n<1 exits 2 NO DATA at :132; any bad page exits 1 FAIL at :134; reads no env)
+    'scripts/test-check-preview-manual-hold.sh': ('test-check-preview-manual-hold: (?P<n>1[6-9]|[2-9][0-9]|[1-9][0-9]{2,}) passed, 0 failed', _n),   # scripts/test-check-preview-manual-hold.sh:71 at 2f63ae9f (#85863; exit 0 only when fails=0 and pass>=16 (:72); reads no env)
 }
 for _g in GATE_OUT_V3: GATE_SUCCESS_MAP_V2.pop(_g)   # observer 12:07: OUT (reason in GATE_OUT_V3)
 
