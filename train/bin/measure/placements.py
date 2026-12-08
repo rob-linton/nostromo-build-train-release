@@ -9,8 +9,9 @@ asked for were NOT launched and are still owed.
 
 A RULED line withdraws the NOT-LAUNCHED lines written BEFORE it for the same tag and commit (a line written in error:
 8 Dec 2026, a launcher's backstop wrote "gated-b659833b why=error" for a row that had launched under another name).
-It is appended only on the XO's or the observer's word, never by a launcher (lane 6's condition), must say who and
-why, and is counted on the status page so a withdrawal is never invisible.
+It is appended only on the XO's or the observer's word, never by a launcher (lane 6's condition). Its reason must name
+who gave the word (the XO or the observer) and a clock time, or the line is counted as unreadable and withdraws nothing.
+For a day the status page shows each withdrawal with the text of the lines it withdrew.
 
 <tag> is the row's stem and head, "<stem>-<h8>", the same string in both forms; the slot is its own field. One line per
 ATTEMPT. The file is only ever appended to; a rotated part keeps the name rr/placements.log.1.
@@ -44,6 +45,11 @@ _T = r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)'
 _LA = re.compile('^' + _T + r' LAUNCHED (\S+) (\S+) (\S+) pr=(\d+|-) head=([0-9a-f]{6,40})\s*$')
 _NL = re.compile('^' + _T + r' NOT-LAUNCHED (\S+) pr=(\d+|-) head=([0-9a-f]{6,40}) why=(\S+) ::(?: (.*))?$')
 _RU = re.compile('^' + _T + r' RULED (\S+) pr=(\d+|-) head=([0-9a-f]{6,40}) :: (\S.*)$')      # the reason is required
+# ... and it names who gave the word and when, as the other one-off lines do (the observer, 8 Dec): the XO or the
+# observer, and a clock time. A RULED line without both is a line that could not be read, and withdraws nothing.
+_WHO = re.compile(r'\b(XO|observer)\b', re.I)
+_WHEN = re.compile(r'\b\d{1,2}:\d\d')
+RULED_SHOW_S = 86400      # a withdrawal is shown on the status page, with the text it withdrew, for this long
 
 
 def parse(line):
@@ -62,6 +68,8 @@ def parse(line):
             if not m:
                 return None
             t, tag, pr, head, text = m.groups()
+            if not (_WHO.search(text) and _WHEN.search(text)):
+                return None
             kind, host, slot, why = 'RULED', None, None, None
     try:
         t = calendar.timegm(time.strptime(t, '%Y-%m-%dT%H:%M:%SZ'))
@@ -226,8 +234,14 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
                        'n': 0, 'cls': cls, 'page': bool(cls)}
         rows[k]['n'] += 1
     allrows = list(rows.values())
+    # each withdrawal of the last day, with the text of the lines it withdrew: as easy to audit as the lines themselves
+    ruled = []
+    for i, p in enumerate(recs):
+        if p['kind'] == 'RULED' and p['t'] >= now - RULED_SHOW_S:
+            took = ['why=%s :: %s' % (q['why'], q['text'][:160]) for q in recs[:i] if q['kind'] == 'NOT-LAUNCHED' and (q['tag'], q['head']) == (p['tag'], p['head'])]
+            ruled.append({'t': p['t'], 'tag': p['tag'], 'pr': p['pr'], 'reason': p['text'][:200], 'withdrew': took})
     repeats = [{'tag': t, 'n': len(ts), 'first': ts[0], 'last': ts[-1], 'page': len(ts) >= REPEAT_PAGE} for t, ts in again.items() if len(ts) >= REPEAT_WARN]
-    return {'bad': bad, 'bad_first': bad_first, 'counts': dict(counts), 'notdue': sorted(notdue), 'repeats': repeats,
+    return {'bad': bad, 'bad_first': bad_first, 'counts': dict(counts), 'notdue': sorted(notdue), 'repeats': repeats, 'ruled': ruled,
             'open': [r for r in allrows if r['t'] >= now - window_s], 'old': [r for r in allrows if r['t'] < now - window_s]}
 
 
@@ -289,6 +303,8 @@ def main():
     print('rr/placements.log: %d line(s) read, %d could not be read; last 2 h: %d launched; not launched: %s' % (
         r['lines'], r['bad'], c.get('LAUNCHED', 0), ', '.join('%s %d' % (w, c.get(w, 0)) for w in WORDS))
         + ('; ruled (lines withdrawn on the XO\'s or the observer\'s word): %d' % c['RULED'] if c.get('RULED') else ''))
+    for o in r.get('ruled') or []:
+        print('RULED %.1f h ago: %s pr=%s (%s) withdrew %d line(s): %s' % ((now - o['t']) / 3600.0, o['tag'], o['pr'], o['reason'], len(o['withdrew']), ' | '.join(o['withdrew'])[:300] or 'none'))
     for o in r.get('repeats') or []:
         print('LAUNCHED %d TIMES in the last hour%s: %s (first %.0f min ago, last %.0f min ago)' % (o['n'], ' (PAGE)' if o['page'] else '', o['tag'], (now - o['first']) / 60.0, (now - o['last']) / 60.0))
     for name, rows in (('OPEN (asked for, not launched, still owed)', r['open']), ('OPEN and older than 7 days (counted, no longer a page)', r['old'])):

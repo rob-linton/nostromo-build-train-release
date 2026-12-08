@@ -638,7 +638,13 @@ def placements_line(f):
             f"not launched: no-pick {c.get('no-pick', 0)}, refused {c.get('refused', 0)}, error {c.get('error', 0)} (owed); "
             f"head-moved {c.get('head-moved', 0)}, not-due {c.get('not-due', 0)}{nd}, duplicate {c.get('duplicate', 0)}, "
             f"nothing-to-run {c.get('nothing-to-run', 0)}"
-            + (f"; {c['RULED']} line(s) withdrawn by a RULED line" if c.get("RULED") else ""))
+            )
+    for o in (p.get("ruled") or [])[-3:]:      # each withdrawal of the last day, with what it withdrew (the observer, 8 Dec)
+        took = " | ".join(o["withdrew"])[:260] or "no earlier line of that row and commit: it withdrew nothing"
+        line += (f"; WITHDRAWN {dur(f['now'] - o['t'])} ago by a RULED line ({o['reason'][:140]}): {o['tag']} pr={o['pr']}, "
+                 f"{len(o['withdrew'])} line(s): \"{took}\"")
+    if len(p.get("ruled") or []) > 3:
+        line += f"; and {len(p['ruled']) - 3} more withdrawal(s) in the last day (python3 train/bin/measure/placements.py)"
     n, old = len(p["open"]), len(p.get("old") or [])
     if n or old:
         pages = len(_placement_rows(p, True))
