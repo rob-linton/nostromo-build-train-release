@@ -29,7 +29,10 @@ CASES = [
     ('the flag names another engine than the pinned one', SAME, {'flag': 'f' * 64}, False),
     ('a fallback log exists', SAME, {'touch': 'sched-v3-fallback.log'}, False),
     ('a tripped flag exists', SAME, {'touch': 'SCHED-V3-ON.tripped-20261207T000000Z'}, False),
-    ('the new settings file rr/SCHED-V3-READ is already there', SAME, {'touch': 'SCHED-V3-READ'}, False),
+    ('the lean-read settings file is live (rr/SCHED-V3-READ, mode lean) and the two engines decide the same under it', SAME, {'head': HEAD, 'write': ('SCHED-V3-READ', 'mode lean\n# test copy\n')}, True),
+    ('the lean-read settings file is live and the new engine decides differently', DIFFERENT, {'write': ('SCHED-V3-READ', 'mode lean\n')}, False),
+    ('a floor file in observe is live and the two engines decide the same under it', SAME, {'write': ('SCHED-V3-FLOOR', 'mode observe\n')}, True),
+    ('a settings file changes while the differential runs', SAME, {'head': HEAD, 'write': ('SCHED-V3-READ', 'mode lean\n'), 'mutate_during': 'SCHED-V3-READ'}, 'moved'),
     ('the guard is not running', SAME, {'guard': 'inactive'}, False),
     ('the new engine does not compile', SAME + 'def broken(:\n', {}, False),
     ('the live picker carries the first hand-over lines', SAME, {'first_lines': True}, False),
@@ -72,13 +75,21 @@ def run(new, opt):
                 f.write(opt['head'])
         if opt.get('touch'):
             open(os.path.join(d, 'rr', opt['touch']), 'w').close()
+        if opt.get('write'):
+            with open(os.path.join(d, 'rr', opt['write'][0]), 'w') as f:
+                f.write(opt['write'][1])
         env = dict(os.environ, HOME=os.path.join(d, 'home'), SCHED_RR=os.path.join(d, 'rr'), PATH=os.path.join(d, 'stub') + ':' + os.environ['PATH'],
                    SWAP_EQUAL_TEST_N='10', SWAP_EQUAL_TEST_OFF_MIN_S='1')
         inj = None
         if opt.get('inject'):          # stands in for a picker call caught by the flag-off: it appends its line as soon as the flag is gone
             w = ('while [ -e "$1/SCHED-V3-ON" ]; do sleep 0.02; done; echo "$(date -u +%Y%m%dT%H%M%SZ) $2" >> "$1/sched-v3-fallback.log"')
             inj = subprocess.Popen(['bash', '-c', w, '_', os.path.join(d, 'rr'), opt['inject']])
+        mut = None
+        if opt.get('mutate_during'):   # someone edits a settings file while the tool's differential is running
+            mut = subprocess.Popen(['bash', '-c', 'sleep 3; echo "# edited meanwhile" >> "$1"', '_', os.path.join(d, 'rr', opt['mutate_during'])])
         r = subprocess.run(['bash', os.path.join(d, 'repo/sched/install-engine.sh'), '--swap-equal', 'trial reason'], capture_output=True, text=True, env=env, timeout=900)
+        if mut:
+            mut.wait()
         if inj:
             inj.kill()
         out = r.stdout + r.stderr
@@ -90,11 +101,16 @@ def run(new, opt):
                  'prev': sha(pinned + '.prev') if os.path.exists(pinned + '.prev') else None,
                  'head': open(os.path.join(d, 'rr/SCHED-V3-HEAD')).read() if os.path.exists(os.path.join(d, 'rr/SCHED-V3-HEAD')) else None,
                  'leftover': [x for x in os.listdir(os.path.join(d, 'rr')) if x.startswith('.SCHED-V3-ON')],
+                 'files': {x: open(os.path.join(d, 'rr', x)).read() for x in ('SCHED-V3-READ', 'SCHED-V3-FLOOR') if os.path.exists(os.path.join(d, 'rr', x))},
                  'fallback': os.path.exists(os.path.join(d, 'rr/sched-v3-fallback.log')),
                  'set_aside': [x for x in os.listdir(os.path.join(d, 'rr')) if x.startswith('sched-v3-fallback.log.flag-off-')]}
         return state
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def open_text(s, name):
+    return s['files'].get(name)
 
 
 def main():
@@ -106,7 +122,10 @@ def main():
             ok = (s['rc'] == 0 and s['flag'] == s['new'] == s['pinned'] and s['prev'] == s['old'] and s['old'][:12] in s['changes'] and s['new'][:12] in s['changes']
                   and 'DIFF-TEST seed=' in s['changes'] and 'diverging=0' in s['changes'] and s['head'] == opt.get('head') and not s['leftover']
                   and 'SWAPPED ' in s['out'] and 'not restarted by the swap' in s['out']
-                  and (('rr/SCHED-V3-HEAD is present and unchanged: mode on; asking 119' in s['out'] and 'HEAD[mode on; asking 119]' in s['out']) if opt.get('head') else 'v3 settings on both sides: none' in s['out']))
+                  and (('rr/SCHED-V3-HEAD is present and unchanged: mode on; asking 119' in s['out'] and 'HEAD[mode on; asking 119]' in s['out']) if opt.get('head')
+                       else ('v3 settings on both sides: none' in s['out']) == (not opt.get('write')))
+                  and (not opt.get('write') or ('%s[%s]' % (opt['write'][0].replace('SCHED-V3-', ''), opt['write'][1].split('\n')[0]) in s['out']
+                                               and open_text(s, opt['write'][0]) == opt['write'][1])))
             what = 'swapped: flag and pinned engine are the new hash, the old one kept, CHANGES names both, head file untouched'
         elif want == 'race':
             ok = (s['rc'] == 0 and s['flag'] == s['new'] == s['pinned'] and not s['fallback'] and len(s['set_aside']) == 1 and not s['leftover']
@@ -116,6 +135,10 @@ def main():
             ok = (s['rc'] == 3 and s['flag'] is None and s['pinned'] == s['new'] and s['fallback'] and not s['set_aside'] and not s['leftover']
                   and 'THE BASH PICKER DECIDES' in s['out'] and 'NOT the flag-off kind' in s['out'] and 'SWAPPED ' not in s['out'])
             what = 'stopped with the flag OFF and said so: the new engine is pinned, the fault line is left to be read'
+        elif want == 'moved':
+            ok = (s['rc'] != 0 and s['pinned'] == s['old'] and s['flag'] == s['old'] and s['prev'] is None and not s['changes'] and not s['leftover']
+                  and 'a v3 settings file' in s['out'] and 'changed while the differential ran' in s['out'] and 'diverging=0' in s['out'])
+            what = 'refused after a clean differential: a settings file had changed under it; flag, pinned engine and CHANGES untouched'
         elif want is False:
             unchanged = s['pinned'] == s['old'] and s['prev'] is None and not s['changes'] and not s['leftover'] and s['flag'] == (None if opt.get('noflag') else (opt.get('flag') or s['old']))
             ok = s['rc'] != 0 and unchanged and 'REFUSE' in s['out'] and s['head'] == opt.get('head')
