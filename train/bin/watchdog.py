@@ -1350,6 +1350,9 @@ def gather(c, now=None, inject=None, dry=False):
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["disk_rate"] = inject["disk_rate"] if "disk_rate" in inject else disk_rates(c, now)
+    f["refusals"] = inject["refusals"] if "refusals" in inject else refusal_facts(c, now)
+    f["union_launches"] = inject["union_launches"] if "union_launches" in inject else union_launches(c, now)
+    f["chain_pause"] = inject["chain_pause"] if "chain_pause" in inject else chain_pause_text()
     f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)
     f["merges_since"] = inject.get("merges_since", {})
     if "merges_since" not in inject and f["full_runs"]:
@@ -1875,6 +1878,113 @@ def rule_signed_not_merging(f):
     return out
 
 
+# A signed change the merge loop refuses for the same reason round after round. 8 Dec 2026: three signed fixes for main
+# were refused "union check pending" for 32 minutes with no union ever launched (a pause on the union chain held main's
+# too) and nothing said so: SIGNED-NOT-MERGING waits QUEUE_STUCK_S (two hours). From a week of the recorder's refusal
+# episodes: "union pending" on main lasts 18 minutes at the median, 63 at the 90% point, 136 at the 99%.
+UNION_UNLAUNCHED_WARN_S = _env("UNION_UNLAUNCHED_WARN_S", 600)     # refused "union pending" this long with no union launched
+UNION_UNLAUNCHED_PAGE_S = _env("UNION_UNLAUNCHED_PAGE_S", 1800)
+REFUSED_SAME_S = _env("REFUSED_SAME_S", 3600)                      # any other non-deliberate reason, main queue
+REFUSED_UNION_RUNNING_S = _env("REFUSED_UNION_RUNNING_S", 5400)    # "union pending" with its union launched
+REFUSAL_LIVE_S = 900          # the recorder closes an episode 10 minutes after its last line: older than this is over
+REFUSED_DELIBERATE = ("hold-file", "hold-label", "chain-order", "state", "draft", "head-moved")
+_QNAME = {"main": "main", "int": "integration"}
+
+
+def refusal_facts(c, now):
+    """The refusal episodes still open in the recorder's table. -> [{log, pr, head, reason, first_seen, last_seen, n,
+    sample}] or None when the table cannot be read (an older store)."""
+    try:
+        return [dict(r) for r in c.execute("SELECT log, pr, head, reason, first_seen, last_seen, n, sample FROM refusals "
+                                           "WHERE open=1 AND last_seen > ? ORDER BY first_seen", (now - 86400,))]
+    except sqlite3.Error:
+        return None
+
+
+def union_launches(c, now, back_s=12 * 3600):
+    """When a union check was placed or started for each change in the last back_s seconds. -> {change: [times]}"""
+    out = collections.defaultdict(list)
+    try:
+        for pr, t in c.execute("SELECT pr, COALESCE(launched_at, queued_at, started_at) FROM rows WHERE kind='union' AND pr IS NOT NULL "
+                               "AND COALESCE(launched_at, queued_at, started_at) > ?", (now - back_s,)):
+            out[int(pr)].append(t)
+    except (sqlite3.Error, TypeError, ValueError):
+        return {}
+    return dict(out)
+
+
+def chain_pause_text():
+    """The first line of lane 9's pause marker for the union chain (lane-nine/union/CHAIN-PAUSED*.txt), or None."""
+    try:
+        d = os.path.join(T.STAGE89, "union")
+        for n in sorted(os.listdir(d)):
+            if n.startswith("CHAIN-PAUSED") and n.endswith(".txt"):
+                return (open(os.path.join(d, n), errors="replace").readline().strip() or "(the marker file is empty)")[:200]
+    except OSError:
+        pass
+    return None
+
+
+def rule_refused_same_reason(f):
+    """A signed, queued change is refused by the merge loop for the same reason, round after round.
+      UNION-NOT-LAUNCHED <queue>: refused "union check pending" for over 10 minutes and no union check has been placed
+        for the change since the refusals began (a warning; a page at 30 minutes). Normally one is launched within a
+        round or two; when none is, the chain that launches them is paused or stuck, and every signed change waits.
+      REFUSED-SAME-REASON main <reason>: on the main queue, any reason that is not a deliberate hold, for an hour
+        ("union pending" with its union launched: 90 minutes, between the 90% and 99% points of a week of episodes).
+    Deliberate holds (a hold file or label, the chain order, a draft, a moved head) are other alerts' business."""
+    refs = f.get("refusals")
+    if not refs:
+        return []
+    now, launches = f["now"], f.get("union_launches") or {}
+    live = [r for r in refs if now - r["last_seen"] <= REFUSAL_LIVE_S and r["reason"] not in REFUSED_DELIBERATE]
+    age = lambda r: now - r["first_seen"]
+    name = lambda r: f"#{r['pr']} ({age(r) // 60} min, {r['n']} rounds)"
+    out = []
+    for log in ("main", "int"):
+        up = [r for r in live if r["log"] == log and r["reason"] == "union-pending"]
+        none = [r for r in up if age(r) > UNION_UNLAUNCHED_WARN_S
+                and not any(t >= r["first_seen"] - 120 for t in launches.get(int(r["pr"]), []))]
+        if none:
+            none.sort(key=lambda r: r["first_seen"])
+            sev = "page" if age(none[0]) > UNION_UNLAUNCHED_PAGE_S else "warn"
+            pause = f.get("chain_pause")
+            out.append(Alert(f"UNION-NOT-LAUNCHED {_QNAME[log]}", sev,
+                             f"{len(none)} signed change(s) in the {_QNAME[log]} merge queue are refused round after round with "
+                             f"\"{none[0]['sample'][:80]}\", and NO union check has been launched for them since the refusals "
+                             f"began: {', '.join(name(r) for r in none[:8])}{' and more' if len(none) > 8 else ''}. A union check is "
+                             f"normally launched within a round or two; when none is, the union chain that launches them is paused "
+                             f"or stuck, and every signed change behind it waits."
+                             + (f" Lane 9's pause marker for the chain says: \"{pause}\"." if pause else "")
+                             + " Lane 9 owns the chain (lane-nine/union): it resumes it, or launches these unions by hand.",
+                             {"queue": _QNAME[log], "changes": [r["pr"] for r in none], "oldest_s": age(none[0])}))
+        if log != "main":
+            continue
+        by = collections.OrderedDict()
+        for r in sorted((r for r in live if r["log"] == log), key=lambda r: r["first_seen"]):
+            bar = REFUSED_UNION_RUNNING_S if r["reason"] == "union-pending" else REFUSED_SAME_S
+            if age(r) > bar and r not in none:
+                by.setdefault(r["reason"], []).append(r)
+        for reason, rows in by.items():
+            out.append(Alert(f"REFUSED-SAME-REASON main {reason}", "warn",
+                             f"{len(rows)} signed change(s) in the main merge queue have been refused for the same reason for "
+                             f"{dur(age(rows[0]))}: \"{rows[0]['sample'][:120]}\". "
+                             f"{', '.join(name(r) for r in rows[:8])}{' and more' if len(rows) > 8 else ''}. "
+                             + ("Their union checks were launched and have not answered in that time: look at those rows. "
+                                if reason == "union-pending" else "It is not a hold anyone placed: someone has to clear the reason. ")
+                             + "Detail: the merge loop's log (rr/automerge.log), lines REFUSE #<number>.",
+                             {"queue": "main", "reason": reason, "changes": [r["pr"] for r in rows], "oldest_s": age(rows[0])}))
+    return out
+
+
+def rule_union_not_launched(f):
+    return [a for a in rule_refused_same_reason(f) if a.id.startswith("UNION-NOT-LAUNCHED ")]
+
+
+def rule_refused_same(f):
+    return [a for a in rule_refused_same_reason(f) if a.id.startswith("REFUSED-SAME-REASON ")]
+
+
 def _waiting(f, secs):
     return [r for r in f["rows"] if r["state"] == "queued"
             and f["now"] - (r.get("queued_at") or r.get("launched_at") or f["now"]) > secs]
@@ -2349,6 +2459,8 @@ RULES = (
     (rule_runner_stop_file, "RUNNER-STOP-FILE", False),
     (rule_hold_file, "HOLD-FILE ", False),
     (rule_signed_not_merging, "SIGNED-NOT-MERGING ", False),
+    (rule_union_not_launched, "UNION-NOT-LAUNCHED ", False),
+    (rule_refused_same, "REFUSED-SAME-REASON ", False),
     (rule_stale_hold, "STALE-HOLD ", False),
     (rule_head_rule_slow_decision, "HEAD-RULE-", False),
     (rule_rule_watch_dead, "RULE-WATCH-DEAD ", False),

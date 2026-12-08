@@ -1991,6 +1991,60 @@ def the_disk_alert_fires_before_the_row_guard_does_and_says_how_long_is_left():
     eq(W.disk_rate_of([(NOW - 100, 1000.0), (NOW - 90, 990.0)] * 6, NOW), None)
 
 
+@case
+def a_signed_change_refused_for_the_same_reason_round_after_round_is_said():
+    # 8 Dec 2026: three signed fixes for main (#85741, #86043, #86031) were refused "union check pending on the main chain"
+    # from 11:26Z, round after round, and no union check was ever launched for them: lane 9's pause on the union chain,
+    # meant for the window's members, held main's chain too. Nothing said so for 32 minutes; SIGNED-NOT-MERGING waits two
+    # hours. The recorder already keeps every refusal episode (table refusals); this reads it.
+    M = 60
+    def ref(pr, mins, n, reason="union-pending", log="main", last=30, text=None):
+        return {"log": log, "pr": pr, "head": "%040x" % pr, "reason": reason, "first_seen": NOW - mins * M, "last_seen": NOW - last, "n": n,
+                "sample": text or f"union check pending on the main chain (tree {pr:08x})"}
+    def al(refs, unions=None, pause=None):
+        f = healthy(refusals=refs, union_launches=unions or {}, chain_pause=pause)
+        return sorted((a.id, a.severity) for a in W.rule_refused_same_reason(f)), " ".join(a.message for a in W.rule_refused_same_reason(f))
+    three = [ref(85741, 32, 18), ref(86043, 29, 16), ref(86031, 16, 8)]
+    ids, m = al(three)
+    eq(ids, [("UNION-NOT-LAUNCHED main", "page")], "the oldest has waited over 30 minutes with no union launched")
+    assert "3 signed change(s)" in m and "#85741 (32 min, 18 rounds)" in m and "#86043 (29 min, 16 rounds)" in m and "#86031 (16 min, 8 rounds)" in m, m
+    assert "NO union check has been launched" in m and "union check pending on the main chain" in m, m
+    eq(al([ref(85741, 12, 5), ref(86043, 9, 4)])[0], [("UNION-NOT-LAUNCHED main", "warn")], "over 10 minutes: a warning; the 9-minute one rides with it")
+    assert "#86043" not in al([ref(85741, 12, 5), ref(86043, 9, 4)])[1], "only changes past the bar are named"
+    eq(al([ref(85741, 9, 4)])[0], [], "under 10 minutes: a union is normally launched within a round or two")
+    # a union launched for the change since the refusals began: the wait is the union running, not a fault
+    eq(al(three, unions={85741: [NOW - 31 * M], 86043: [NOW - 28 * M], 86031: [NOW - 15 * M]})[0], [])
+    ids, m = al(three, unions={85741: [NOW - 31 * M], 86043: [NOW - 28 * M]})
+    eq(ids, [("UNION-NOT-LAUNCHED main", "warn")], "one of three still has none, at 16 minutes")
+    assert "1 signed change(s)" in m and "#86031" in m and "#85741" not in m, m
+    eq(al(three, unions={85741: [NOW - 90 * M], 86043: [NOW - 90 * M], 86031: [NOW - 90 * M]})[0], [("UNION-NOT-LAUNCHED main", "page")],
+       "a union launched BEFORE the refusals began was for an older tree: it does not count")
+    # the pause marker lane 9 keeps is quoted when there is one
+    assert "PAUSED by L9 2026-12-08T06:57:34Z" in al(three, pause="PAUSED by L9 2026-12-08T06:57:34Z on XO GO (a): holder of union/.chain.lock")[1]
+    assert "pause marker" not in al(three)[1]
+    # the integration queue has its own alert id; a refusal the recorder has not seen for 15 minutes is over, not open
+    eq(al([ref(16027, 40, 20, log="int")])[0], [("UNION-NOT-LAUNCHED integration", "page")])
+    eq(al([ref(85741, 40, 20, last=16 * M)])[0], [], "last refused 16 minutes ago: the episode is ending")
+    # any other reason that is not a deliberate hold, on main, for an hour (union pending with its union running: 90 minutes)
+    eq(al([ref(15900, 61, 30, reason="no-receipt", text="no signer receipt for this head")])[0], [("REFUSED-SAME-REASON main no-receipt", "warn")])
+    m = al([ref(15900, 61, 30, reason="no-receipt", text="no signer receipt for this head")])[1]
+    assert "#85900" in m and "30 rounds" in m and "no signer receipt for this head" in m and "for 61 min" in m, m
+    eq(al([ref(15900, 59, 30, reason="no-receipt")])[0], [])
+    eq(al([ref(85741, 91, 40)], unions={85741: [NOW - 90 * M]})[0], [("REFUSED-SAME-REASON main union-pending", "warn")], "its union has run 90 minutes")
+    eq(al([ref(85741, 89, 40)], unions={85741: [NOW - 88 * M]})[0], [])
+    for reason in ("hold-file", "hold-label", "chain-order", "state", "draft", "head-moved"):
+        eq(al([ref(15900, 600, 300, reason=reason)])[0], [], reason + ": a deliberate hold or a state the change's owner sets; other alerts cover holds")
+    eq(al([ref(15900, 600, 300, reason="no-receipt", log="int")])[0], [], "the hour rule is for main; the chat branch's queue is held by design tonight")
+    eq(al([])[0], [])
+    f = healthy()                                   # the facts absent (an older store): silent, not an error
+    eq(W.rule_refused_same_reason(f), [])
+    names = [r.__name__ for r, _, _ in W.RULES]
+    assert "rule_union_not_launched" in names and "rule_refused_same" in names, names
+    f = healthy(refusals=three + [ref(15900, 61, 30, reason="no-receipt")], union_launches={}, chain_pause=None)
+    eq(sorted(a.id for a in W.evaluate(f)[0] if a.id.startswith(("UNION-", "REFUSED-"))), ["REFUSED-SAME-REASON main no-receipt", "UNION-NOT-LAUNCHED main"],
+       "through the rule list: each alert once")
+
+
 def main():
     fails = 0
     for fn in CASES:
