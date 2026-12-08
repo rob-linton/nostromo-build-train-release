@@ -2,6 +2,7 @@
 """Rule tests for the reaper's decide(): every keep/wait/unknown rule and each way a row is superseded.
 Run: python3 train/tests/test_reaper.py   (exit 1 on any FAIL)"""
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -30,8 +31,9 @@ def row(tag, state="running", sha=OLD, started=NOW - 600, pr=15000):
             "host": "worker_a", "started_at": started if state == "running" else None, "queued_at": started}
 
 
-def facts(state="OPEN", head=NEW, seen=(OLD, NEW), moved=NOW - 1000, twins=(), pinned=(), open_heads=None, protect=(), closed_seen=None):
-    return {"changes": {15000: {"pr": 15000, "head": head, "state": state, "closed_seen": closed_seen}},
+def facts(state="OPEN", head=NEW, seen=(OLD, NEW), moved=NOW - 1000, twins=(), pinned=(), open_heads=None, protect=(), closed_seen=None, same=False):
+    return {"same_tree": (lambda a, b: same),      # False: the row's commit and the head differ in content (the ordinary case)
+            "changes": {15000: {"pr": 15000, "head": head, "state": state, "closed_seen": closed_seen}},
             "heads_seen": {15000: set(seen)}, "moved_at": {(15000, head): moved},
             "open_heads": set(open_heads if open_heads is not None else ([head] if state == "OPEN" else [])),
             "pinned": set(pinned), "protect": set(protect), "rows_by_pr": {15000: list(twins)}, "p90": {}}
@@ -56,6 +58,27 @@ for t in ("l9unionc15000-aaaaaaaa-2", "l9uniontip15000-aaaaaaaa-2", "l9union1500
           "l1sl3-aaaaaaaa-q", "l6vbc-aaaaaaaa-q", "rc36-aaaaaaaa-c", "pre-15000-aaaaaaaa-c", "l4so15000-aaaaaaaa-q",
           "cut33pplinks-aaaaaaaa-q", "simc11-15000-console-aaaaaaaa-q", "intppchat-aaaaaaaa-q"):
     ok(f"never-list tag {t} -> keep", R.decide(row(t), facts(), NOW)[0] == "keep")
+# a re-parent with identical content (8 Dec 2026, #86004): the same tree is not superseded; an unread tree does nothing
+v = R.decide(r, facts(same=True), NOW)
+ok("replaced head whose commit has the SAME tree as the current head -> keep, and it says why", v[0] == "keep" and v[1] == R.SAME_TREE and v[2].get("same_tree") is True)
+v = R.decide(r, facts(same=None), NOW)
+ok("replaced head, a tree that could not be read -> unknown (nothing done this round)", v[0] == "unknown" and v[1] == R.TREE_UNREAD)
+ok("replaced head with a DIFFERENT tree -> end, exactly as before", R.decide(r, facts(same=False), NOW)[:2] == ("end", "replaced head"))
+ok("same tree, and the same gate already launched at the current head (twin) -> still keep", R.decide(r, facts(same=True, twins=[tw]), NOW)[0] == "keep")
+ok("same tree, lane row at a replaced head -> keep", R.decide(row("l3g92x15000-aaaaaaaa-q"), dict(facts(same=True), left_at={(15000, OLD): NOW - 900}), NOW)[0] in ("keep",))
+ok("a MERGED change's row is ended whatever its tree", R.decide(r, facts(state="MERGED", closed_seen=NOW - 1000, same=True), NOW)[0] == "end")
+ok("a CLOSED change's row is ended even when no tree can be read", R.decide(r, facts(state="CLOSED", closed_seen=NOW - 1000, same=None), NOW)[0] == "end")
+ok("the tree is not asked for a row at the current head", R.decide(row("cover15000g1a2b-bbbbbbbb-q", sha=NEW), dict(facts(), same_tree=lambda a, b: 1 / 0), NOW)[0] == "keep")
+ok("same tree with the head move still inside the grace -> keep, not wait (it would be kept after the grace too)", R.decide(r, facts(moved=NOW - 60, same=True), NOW)[0] == "keep")
+ok("facts without the tree reader (an old caller) -> unknown, never an end on a guess", R.decide(r, {k: v_ for k, v_ in facts().items() if k != "same_tree"}, NOW)[0] == "unknown")
+d = tempfile.mkdtemp()
+subprocess.run("cd %s && git init -q a && cd a && git config user.email t@t && git config user.name t && echo 1 > f && git add f && git commit -qm one && git commit -q --allow-empty -m two && echo 2 > f && git commit -qam three" % d, shell=True, check=True)
+shas = subprocess.run(["git", "-C", d + "/a", "log", "--format=%H", "--reverse"], capture_output=True, text=True).stdout.split()
+R.CLONES = [d + "/nowhere", d + "/a"]; R._tree_cache.clear()
+ok("real git: a commit and its empty child have the same tree", R.same_tree(shas[0], shas[1]) is True)
+ok("real git: a commit that changes a file has a different tree", R.same_tree(shas[1], shas[2]) is False)
+ok("real git: a commit that is not on this box cannot be told", R.same_tree(shas[0], "f" * 40) is None and R.same_tree("", shas[0]) is None)
+ok("real git: short ids work as the store keeps them", R.same_tree(shas[0][:8], shas[1]) is True)
 ok("no known change -> unknown", R.decide(row("cover15000g1a2b-aaaaaaaa-q", pr=None), facts(), NOW)[0] == "unknown")
 ok("unknown change number -> unknown", R.decide(row("cover84999g1a2b-aaaaaaaa-q", pr=84999), facts(), NOW)[0] == "unknown")
 ok("change MERGED -> end", R.decide(r, facts(state="MERGED", head=OTHER, closed_seen=NOW - 900), NOW)[0] == "end")
