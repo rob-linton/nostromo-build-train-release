@@ -52,7 +52,12 @@ def read(samples, starts, ended, a, b):
         else:
             lost += 1
     tot = sum(mins.values())
-    red = sum(1 for (rc,) in ended if rc not in (0, None))
+    def _red(steps):                 # red by STEP result: the launcher's exit code is 0 for most red rows (fixed here 8 Dec)
+        try:
+            return any(x and x[0] not in (0, '0') for x in json.loads(steps or '[]'))
+        except (ValueError, TypeError, IndexError):
+            return False
+    red = sum(1 for (steps,) in ended if _red(steps))
     return {'hours': (b - a) / 3600.0, 'host_minutes': tot, 'starts': sum(st.values()) + lost, 'starts_unplaced': lost,
             'starts_per_hour': (sum(st.values()) + lost) / max(1e-9, (b - a) / 3600.0),
             'over96_minutes': sum(o96.values()), 'over96_pct': 100.0 * sum(o96.values()) / tot if tot else 0.0, 'max_load5': top5,
@@ -67,7 +72,7 @@ def fetch(c, a, b):
         x = json.loads(d)
         samples.append((t, h, x.get('load1'), x.get('load5')))
     starts = c.execute("select host, started_at from rows where started_at >= ? and started_at < ? and host in ('worker_a','worker_b')", (a, b)).fetchall()
-    ended = c.execute("select rc from rows where ended_at >= ? and ended_at < ? and state='ended'", (a, b)).fetchall()
+    ended = c.execute("select steps from rows where ended_at >= ? and ended_at < ? and state='ended'", (a, b)).fetchall()
     return samples, starts, ended
 
 
