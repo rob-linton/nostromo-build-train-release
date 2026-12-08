@@ -1316,6 +1316,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["gaveup"] = inject["gaveup"] if "gaveup" in inject else gaveup_facts(T.RR, now)
     f["head_unsafe"] = inject["head_unsafe"] if "head_unsafe" in inject else head_unsafe_facts(now)
     f["head_rule"] = inject["head_rule"] if "head_rule" in inject else head_rule_mode(T.RR)
+    f["rule_watches"] = inject["rule_watches"] if "rule_watches" in inject else rule_watch_facts(T.RR, now)
     f["launcher_drops"] = inject["launcher_drops"] if "launcher_drops" in inject else launcher_drops(now)
     f["stacks"] = inject["stacks"] if "stacks" in inject else stack_bottoms(c, now)
     f["hold_file"] = inject["hold_file"] if "hold_file" in inject else hold_file_prs(T.RR)
@@ -1589,6 +1590,85 @@ def rule_head_rule_slow_decision(f):
                   f"'<who>' (or remove rr/SCHED-V3-HEAD). The watchdog does not do it: the build-train session does, at once and "
                   f"without asking, then tells the XO and the observer; the XO does when that session is down.",
                   {"decisions": len(bad), "newest_t": last["t"], "newest_ms": last["ms"]})]
+
+
+SCHED_DIR = os.path.dirname(HEAD_SH)
+CHARGE_BEAT = os.path.join(T.STATE, "charge-tripwire.beat")
+WATCH_BEAT_S = 120
+# (the rule's file in rr, the mode in which it acts or None when its presence is enough, its watch's script, a heartbeat
+#  file or None, what a person does when the watch is dead)
+RULE_WATCHES = (
+    ("PICK-CHARGE-BY-KIND", None, "charge-tripwire-v4.py", CHARGE_BEAT,
+     "take the file out (mv {rr}/PICK-CHARGE-BY-KIND {rr}/PICK-CHARGE-BY-KIND.withdrawn-<UTC>: the flat charge of 10 a start applies again), "
+     "or start the watch again (bash {sched}/charges/charge-watch-run.sh)"),
+    ("SCHED-V3-FLOOR", "on", "floor-watch.py", None,
+     "put the floor back to observe (bash {sched}/floor.sh observe '<why>'), or start the watch again (python3 {sched}/floor-watch.py)"),
+    ("SCHED-V3-NEXT", "on", "next-watch.py", None,
+     "put the rule back to observe (bash {sched}/next.sh observe '<why>'), or start the watch again (python3 {sched}/next-watch.py)"),
+)
+
+
+def all_cmdlines():
+    out = []
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                out.append([x.decode("utf-8", "replace") for x in open(f"/proc/{d}/cmdline", "rb").read().split(b"\0") if x])
+            except OSError:
+                pass
+    return out
+
+
+def rule_watch_facts(rr, now, cmdlines=None, watches=RULE_WATCHES):
+    """For each rule file that is ACTING (present, and in its acting mode when it has one): is its watch alive? A watch is
+    what takes its rule back when the rule's bar is passed; a rule left acting with no watch has no bar (the observer,
+    8 Dec 2026: "a pacing file in with nothing watching, tonight of all nights"). Alive: a python process whose
+    arguments name the watch's script, and, where the watch writes a heartbeat, that file no older than WATCH_BEAT_S.
+    -> [{"file", "watch", "running", "beat_age" (seconds, None = no heartbeat kept or unread), "dead", "step"}]. Read-only."""
+    out = []
+    for name, acting, script, beat, step in watches:
+        try:
+            text = open(os.path.join(rr, name), errors="replace").read()
+        except OSError:
+            continue
+        if acting is not None:
+            mode = "observe"
+            for line in text.split("\n"):
+                w = line.split("#", 1)[0].split()
+                if len(w) >= 2 and w[0] == "mode" and w[1] in ("observe", "on"):
+                    mode = w[1]
+            if mode != acting:
+                continue
+        if cmdlines is None:
+            cmdlines = all_cmdlines()
+        running = any(c and os.path.basename(c[0]).startswith("python") and any(os.path.basename(x) == script for x in c[1:3]) for c in cmdlines)
+        age, stale = None, False
+        if beat is not None:
+            try:
+                age = now - int(open(beat).read().split()[0])
+            except (OSError, ValueError, IndexError):
+                age = None
+            stale = age is None or age > WATCH_BEAT_S
+        out.append({"file": name, "watch": script, "running": running, "beat_age": age, "beat_kept": beat is not None,
+                    "dead": (not running) or stale, "step": step.format(rr=rr, sched=SCHED_DIR)})
+    return out
+
+
+def rule_rule_watch_dead(f):
+    """Page when a rule file is acting and its watch is dead. The watchdog never acts: the page gives the step. OWNER: the
+    build-train session, at once; the XO when that session is down."""
+    out = []
+    for w in f.get("rule_watches") or []:
+        if not w["dead"]:
+            continue
+        how = ("no process is running it" if not w["running"] else
+               "its heartbeat could not be read" if w["beat_age"] is None else f"its heartbeat is {dur(w['beat_age'])} old (it writes every few seconds)")
+        out.append(Alert(f"RULE-WATCH-DEAD {w['file']}", "page",
+                         f"rr/{w['file']} is acting and its watch ({w['watch']}) is dead: {how}. The watch is what takes this rule back "
+                         f"when its bar is passed; with the watch dead nothing does. Now: {w['step']}. The watchdog does not do it: the "
+                         f"build-train session does, at once, and tells the XO and the observer; the XO does when that session is down.",
+                         {"file": w["file"], "running": w["running"], "beat_age": w["beat_age"]}))
+    return out
 
 
 HOLD_ANSWERS = os.path.join(T.STATE, "stale-hold-answers.txt")
@@ -2179,6 +2259,7 @@ RULES = (
     (rule_signed_not_merging, "SIGNED-NOT-MERGING ", False),
     (rule_stale_hold, "STALE-HOLD ", False),
     (rule_head_rule_slow_decision, "HEAD-RULE-", False),
+    (rule_rule_watch_dead, "RULE-WATCH-DEAD ", False),
     (rule_rows_dropped_and_owed, "ROWS-DROPPED-AND-OWED", False),
     (rule_pacing_aside, "PACING-FILE-SET-ASIDE ", False),
     (rule_wholecrate_list, "WHOLECRATE-LIST-STALE", False),
