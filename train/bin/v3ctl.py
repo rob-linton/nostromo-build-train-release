@@ -144,7 +144,7 @@ def gate(c, hours):
         ("demand, rows arriving an hour", dm["demand"],
          ("<= one host's starts an hour when offered work all hour: not measured yet (%d of %d host-hours with a backlog)" % (dm["hours"], GATE_MIN_HOURS)
           if dm["capacity"] is None else
-          "<= %.1f, one host's starts an hour at the level in force with work on offer (median of %d host-hours with a backlog; arrivals = %d started %+d waiting)"
+          "<= %.1f (one host's hourly starts at the level in force); median of %d host-hours with work on offer all hour; arrivals = %d started %+d waiting"
           % (dm["capacity"], dm["hours"], dm["starts"], dm["grow"])),
          dm["capacity"] is not None and dm["demand"] <= dm["capacity"]),
         ("rows running on both hosts, mean", mean(run), f"<= {GATE_SLOTS}", mean(run) <= GATE_SLOTS),

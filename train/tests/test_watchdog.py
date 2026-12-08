@@ -17,6 +17,7 @@ TMP = tempfile.mkdtemp(prefix="wd-test-")
 RR, STAGE89, LANE_SIX, STATE = (os.path.join(TMP, d) for d in ("rr", "stage89", "lane_six", "state"))
 for d in (RR, os.path.join(STAGE89, "union"), LANE_SIX, STATE):
     os.makedirs(d)
+open(os.path.join(RR, "placements.log"), "w").close()   # lane 6's launchers write it; absent, PLACEMENTS-UNREAD warns (test_placements.py)
 # trainlib and the watchdog read their paths at import: point them at the temp folder first
 os.environ.update(TRAIN_V3_STATE=STATE, TRAIN_RR=RR, TRAIN_STAGE89=STAGE89, TRAIN_LANE_SIX=LANE_SIX)
 for k in [k for k in os.environ if k.startswith("TRAIN_WD_")]:
@@ -72,7 +73,8 @@ def healthy(without=(), units=None, agent=0, **kw):
          "amrun_stopped": None, "loop2_exit": None, "loop2_tail": "", "merges": [],
          "logs": {"signer": NOW - 60, "union-prune": NOW - 60, "merge-main": NOW - 60},
          "gh": {"t": NOW - 10, "ok": True, "core": 4000, "core_limit": 5000, "graphql": 4000, "graphql_limit": 5000},
-         "gh_fresh": False, "since": {}, "held": {}}
+         "gh_fresh": False, "since": {}, "held": {},
+         "placements": {"bad": 0, "bad_first": None, "counts": {}, "notdue": [], "open": [], "old": [], "last_write": NOW - 60, "store_rows_24h": 0}}
     f.update(kw)
     f["loops"] = W.match_loops(procs(without), units or {}, agent, kv, NOW)
     return f
@@ -1010,6 +1012,7 @@ def fresh_state():
         shutil.rmtree(d)
         os.makedirs(d)
     os.makedirs(os.path.join(STAGE89, "union"))
+    open(os.path.join(RR, "placements.log"), "w").close()
     c = T.db()
     for h in ("worker_a", "worker_b"):
         c.execute("INSERT INTO hosts (host, reachable, load5, running, queued, disk_free_gb, updated_at) VALUES (?,1,80,5,0,4000,?)", (h, NOW))
@@ -1135,6 +1138,36 @@ def e2e_store_rules_read_the_state_store():
 
 
 @case
+def e2e_a_row_asked_for_and_not_launched_pages_until_the_store_shows_it_started():
+    # the whole path on files: rr/placements.log and rr/class-release.txt in the temp folder, the change and the row in a
+    # temp store, one real pass each time (the cases on made-up facts are in test_placements.py)
+    c = fresh_state()
+    stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+    c.execute("INSERT INTO changes (pr, state, head, labels, author, base, first_seen) VALUES (86004, 'OPEN', ?, '[]', 'x', 'main', ?)", ("1" * 40, NOW - 9000))
+    c.commit()
+    open(os.path.join(RR, "class-release.txt"), "w").write("# class 1\n86004\n")
+    open(os.path.join(RR, "placements.log"), "w").write(
+        f"{stamp(NOW - 900)} LAUNCHED l1y86004-11111111 192.0.2.157 q pr=86004 head=11111111\n"
+        f"{stamp(NOW - 600)} NOT-LAUNCHED l1x86004-11111111 pr=86004 head=11111111 why=refused :: remote-run: the remote command is 162878 bytes\n")
+    f, open_now, raised, _ = tick(c, NOW)
+    eq(sorted(open_now), ["ROW-NOT-LAUNCHED #86004"])
+    eq(open_now["ROW-NOT-LAUNCHED #86004"]["severity"], "page")
+    assert "remote-run: the remote command is 162878 bytes" in open_now["ROW-NOT-LAUNCHED #86004"]["message"]
+    page = open(W.STATUS_FILE).read()
+    assert "1 launched; not launched: no-pick 0, refused 1, error 0 (owed)" in page and "1 row(s) not launched and still owed" in page, page[-1500:]
+    c.execute("INSERT INTO rows (tag, stem, sha, pr, host, kind, state, queued_at, started_at, log_mtime, steps) VALUES ('l1x86004-11111111-q','l1x86004',?,86004,'worker_a','lane','running',?,?,?,?)",
+              ("1" * 40, NOW - 300, NOW - 300, NOW + 290, '[[0, "T:one"]]'))
+    c.commit()
+    _, open_now, _, cleared = tick(c, NOW + 300)
+    eq(sorted(open_now), [], "the store shows the row started after the line: no longer owed, though no LAUNCHED line was written")
+    eq([x[0] for x in cleared], ["ROW-NOT-LAUNCHED #86004"])
+    os.remove(os.path.join(RR, "placements.log"))
+    _, open_now, _, _ = tick(c, NOW + 600)
+    eq({k: v["severity"] for k, v in open_now.items()}, {"PLACEMENTS-UNREAD": "warn"}, "the file gone: a warning that the rule is blind, never a page")
+    c.close()
+
+
+@case
 def e2e_dry_writes_nothing():
     c = fresh_state()
     T.kv_set(c, "evlog.heartbeat", NOW - 5)
@@ -1248,10 +1281,11 @@ def status_renders_plain_and_short_on_a_busy_day():
     assert len(open_now) > 14, f"fixture should overflow the alert list, got {len(open_now)}"
     text = W.render_status(f, open_now, [f"- 12:0{i} AEDT ALERT X (warn: y)" for i in range(10)])
     lines = text.splitlines()
-    assert len(lines) <= 80, f"{len(lines)} lines"
+    assert len(lines) <= 81, f"{len(lines)} lines"     # 80 until 8 Dec; the placements line (rr/placements.log) is one more
+    assert sum("rr/placements.log, one line for every row asked for" in x for x in lines) == 1, "the placements line is on the page"
     f["wholecrate"] = {"switch": "on", "list": {"age_s": 300, "ready": 2, "judged": 150, "complete": True}}
     more = W.render_status(f, open_now, [f"- 12:0{i} AEDT ALERT X (warn: y)" for i in range(10)]).splitlines()
-    assert len(more) == len(lines) + 1 <= 81 and any("one whole-crate test run per change" in x for x in more), "option B adds one line when in play"
+    assert len(more) == len(lines) + 1 <= 82 and any("one whole-crate test run per change" in x for x in more), "option B adds one line when in play"
     for want in ("# Build train: status", "AEDT", "UTC)", "## Open alerts: ", " page (needs a person now)", "## Loops", "## Build hosts",
                  "## Merge queues", "## Holds", "## Last 5 merges", "## GitHub quota", "## Last 10 alert and clear lines",
                  "signer timer", "DOWN for at least 5 min", "worker_a: reachable", "main: 9 waiting; first in line #85689",
@@ -1789,7 +1823,7 @@ def a_rule_file_acting_with_its_watch_dead_is_a_page():
     beat = os.path.join(d, "beat")
     watches = tuple((n, a, s_, (beat if b_ else None), st) for n, a, s_, b_, st in W.RULE_WATCHES)
     py = lambda script: ["/usr/bin/python3", "-B", "/x/train/sched/" + script, "11"]
-    facts = lambda cmds: W.rule_watch_facts(d, NOW, cmdlines=cmds, watches=watches)
+    facts = lambda cmds: W.rule_watch_facts(d, NOW, cmdlines=cmds, watches=watches, sched="/x/train/sched")
     eq(facts([]), [], "no rule file: nothing to watch")
     open(os.path.join(d, "SCHED-V3-FLOOR"), "w").write("mode observe\n# mode on in a comment\n")
     open(os.path.join(d, "SCHED-V3-NEXT"), "w").write("mode observe\nrows 4\n")
@@ -1801,7 +1835,10 @@ def a_rule_file_acting_with_its_watch_dead_is_a_page():
        [("SCHED-V3-FLOOR", True)], "a shell or an editor that merely names the script is not the watch")
     open(os.path.join(d, "PICK-CHARGE-BY-KIND"), "w").write("4 x\n")
     open(beat, "w").write("%d watching\n" % (NOW - 5))
-    both = [py("floor-watch.py"), ["python3", "-B", "/x/charges/charge-tripwire-v4.py", "11"]]
+    both = [py("floor-watch.py"), ["python3", "-B", "/x/train/sched/charges/charge-tripwire-v4.py", "11"]]
+    eq([(w["file"], w["dead"]) for w in facts([["python3", "-B", "/other/checkout/train/sched/floor-watch.py", "--every", "2"],
+                                                ["python3", "-B", "floor-watch.py"], both[1]])],
+       [("PICK-CHARGE-BY-KIND", False), ("SCHED-V3-FLOOR", True)], "a copy of the script run from another checkout (a test) is not the installed watch")
     eq([(w["file"], w["dead"]) for w in facts(both)], [("PICK-CHARGE-BY-KIND", False), ("SCHED-V3-FLOOR", False)], "both alive")
     open(beat, "w").write("%d watching\n" % (NOW - 120))
     eq(facts(both)[0]["dead"], False, "a heartbeat exactly at the limit is alive")
@@ -1811,6 +1848,10 @@ def a_rule_file_acting_with_its_watch_dead_is_a_page():
     eq((facts(both)[0]["dead"], facts(both)[0]["beat_age"]), (True, None), "no heartbeat file: dead")
     open(beat, "w").write("%d watching\n" % (NOW - 5))
     eq(facts([py("floor-watch.py")])[0]["dead"], True, "a fresh heartbeat with no process is dead too (the file outlives its writer)")
+    open(os.path.join(d, "SCHED-V3-CAPHEAD"), "w").write("mode on\n")
+    eq([(w["file"], w["dead"]) for w in facts(both) if w["file"] == "SCHED-V3-CAPHEAD"], [("SCHED-V3-CAPHEAD", True)], "the confined head on with no watch")
+    eq([w["dead"] for w in facts(both + [py("caphead-watch.py")]) if w["file"] == "SCHED-V3-CAPHEAD"], [False])
+    os.remove(os.path.join(d, "SCHED-V3-CAPHEAD"))
     eq(ids(W.rule_rule_watch_dead(healthy(rule_watches=facts(both)))), [])
     eq(ids(W.rule_rule_watch_dead(healthy())), [], "facts not gathered: no alarm on a guess")
     a = W.rule_rule_watch_dead(healthy(rule_watches=facts([])))

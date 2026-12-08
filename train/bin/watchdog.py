@@ -537,13 +537,13 @@ def rule_rows_dropped_and_owed(f):
         placed or waiting, so the dropped row is the only thing that could still move it.
     Nothing in the train puts such a row back: a lane does."""
     d = f.get("launcher_drops")
-    if not d:
+    if not d and not f.get("placements"):
         return []
     stacks = f.get("stacks")
     held = {str(h["pr"]) for h in f.get("held_changes") or []}
     in_file = f.get("hold_file")                 # None: the file could not be read
     late, left_out = [], []
-    for o in d["owed"]:
+    for o in (d or {}).get("owed") or []:
         if o.get("draft") or f["now"] - o["first_t"] <= DROPS_OWED_WARN_S:
             continue
         if in_file and str(o["pr"]) in in_file:
@@ -553,8 +553,35 @@ def rule_rows_dropped_and_owed(f):
         idle = o.get("base") in MAIN_TARGETS and not o.get("in_flight") and str(o["pr"]) not in held
         if on_top or idle:
             late.append(dict(o, on_top=on_top, idle=idle))
+    # rows asked for and not launched, from rr/placements.log, on changes that do not page (rule_row_not_launched pages the
+    # rest). A row the old reader above already counts (the same change, row name and head) is counted once, there.
+    p = f.get("placements") or {}
+    seen = {(str(o["pr"]), f"{t}-{o['head']}") for o in d["owed"] for t in o["tags"]} if d else set()
+    busy = {str(r.get("pr")) for r in f.get("rows") or [] if r.get("state") in ("running", "queued")}
+    pw = [dict(o, idle=o["pr"] not in busy and o["pr"] not in held) for o in _placement_rows(p, False) if (o["pr"], o["tag"]) not in seen]
+    pold = [o for o in p.get("old") or [] if (o["pr"], o["tag"]) not in seen]
+    ptxt = ""
+    if pw or pold:
+        byc = collections.OrderedDict()
+        for o in sorted(pw, key=lambda o: (not o["idle"], o["t"])):
+            byc.setdefault(o["pr"], []).append(o)
+        wc = collections.Counter(o["why"] for o in pw)
+        show = "; ".join(f"#{pr}" + (" (nothing else of it is running or waiting)" if rows_[0]["idle"] else "") + ": "
+                         + " ".join(f"{o['tag']} ({o['why']})" for o in rows_[:4]) + (" ..." if len(rows_) > 4 else "")
+                         for pr, rows_ in list(byc.items())[:8])
+        ptxt = ((f" From rr/placements.log, asked for and NOT launched in the last 7 days, still owed: {len(pw)} row(s) on "
+                 f"{len(byc)} open change(s) (no-pick {wc.get('no-pick', 0)}, refused {wc.get('refused', 0)}, error "
+                 f"{wc.get('error', 0)}): {show}{f'; and {len(byc) - 8} more change(s)' if len(byc) > 8 else ''}." if pw else "")
+                + (f" {len(pold)} owed row(s) older than 7 days are no longer paged and are counted here: "
+                   f"{' '.join(o['tag'] for o in pold[:6])}{' ...' if len(pold) > 6 else ''}." if pold else "")
+                + _bad_lines(p) + " All open lines: python3 train/bin/measure/placements.py")
     if not late:
-        return []
+        if not ptxt:
+            return []
+        return [Alert("ROWS-DROPPED-AND-OWED", "warn",
+                      "Test runs that were asked for did not launch and nobody has put them back." + ptxt + " The lane that owns "
+                      "each change relaunches its rows, or says they are not needed.",
+                      {"rows": len(pw) + len(pold), "changes": sorted({o["pr"] for o in pw}), "bottoms": {}})]
     late.sort(key=lambda o: (-o["on_top"], o["first_t"]))
     rows = sum(len(o["tags"]) for o in late)
     why = lambda o: (f"{o['on_top']} open change(s) sit on it" if o["on_top"] else "nothing else of it is running or waiting")
@@ -571,10 +598,108 @@ def rule_rows_dropped_and_owed(f):
                   f"{dur(f['now'] - min(o['first_t'] for o in late))} ago. Named here are only the changes that are the bottom of a "
                   f"stack or have nothing else running or waiting; the status line has the full count ({d['owed_rows']} row(s) on "
                   f"{len(d['owed'])} change(s)). Each is still open at the same commit, so the run its lane asked for has not "
-                  f"happened (whether the signer needs it is in the signer's reasons for that change): {show}{more}.{blind}{hf} The "
+                  f"happened (whether the signer needs it is in the signer's reasons for that change): {show}{more}.{blind}{hf}{ptxt} The "
                   f"lane that owns each change re-places its rows, or says they are not needed. "
                   f"Full list: python3 train/bin/measure/skip_census.py",
                   {"rows": rows, "changes": [o["pr"] for o in late], "bottoms": {o["pr"]: o["on_top"] for o in late if o["on_top"]}})]
+
+
+def placements_facts(now, stacks):
+    """rr/placements.log (the one line every placement ends in; lane 6's launcher half, 8 Dec 2026), read with
+    train/bin/measure/placements.py. -> its judge() result plus last_write and store_rows_24h, or {'unread': reason}.
+    Never raises: a reader that cannot run is reported as the rule being blind."""
+    try:
+        d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "measure")
+        if d not in sys.path:
+            sys.path.insert(0, d)
+        import placements as PL
+        return PL.facts(now, rr=T.RR, bottoms=stacks)
+    except Exception as e:   # noqa: BLE001
+        return {"unread": f"the reader failed ({type(e).__name__}: {e})"}
+
+
+def _placement_rows(p, page):
+    return [o for o in (p or {}).get("open") or [] if bool(o["page"]) == page]
+
+
+def _bad_lines(p):
+    return (f" {p['bad']} line(s) of rr/placements.log could not be read (the first: \"{(p.get('bad_first') or '')[:120]}\")."
+            if (p or {}).get("bad") else "")
+
+
+def placements_line(f):
+    p = f.get("placements")
+    if not p or "unread" in p:
+        return ("- placements (rr/placements.log, one line for every row asked for): **not read** "
+                f"({(p or {}).get('unread') or 'the reader did not run'}); the row-not-launched rule is blind")
+    c = p["counts"]
+    nd = f" ({', '.join('#' + x for x in p['notdue'][:8])}{' and more' if len(p['notdue']) > 8 else ''})" if p["notdue"] else ""
+    line = (f"- placements in the last 2 h (rr/placements.log, one line for every row asked for): {c.get('LAUNCHED', 0)} launched; "
+            f"not launched: no-pick {c.get('no-pick', 0)}, refused {c.get('refused', 0)}, error {c.get('error', 0)} (owed); "
+            f"head-moved {c.get('head-moved', 0)}, not-due {c.get('not-due', 0)}{nd}, duplicate {c.get('duplicate', 0)}, "
+            f"nothing-to-run {c.get('nothing-to-run', 0)}")
+    n, old = len(p["open"]), len(p.get("old") or [])
+    if n or old:
+        pages = len(_placement_rows(p, True))
+        line += (f"; **{n} row(s) not launched and still owed in the last 7 days** ({pages} of them a page)"
+                 + (f", {old} more older than 7 days" if old else ""))
+    else:
+        line += "; none still owed"
+    if p["bad"]:
+        line += f"; {p['bad']} line(s) of rr/placements.log could not be read"
+    return line
+
+
+def rule_row_not_launched(f):
+    """A row that was asked for was not launched and is still owed (rr/placements.log), on a change where that cannot
+    wait for a half-hourly read: the release class, the bottom of a stack, a change named on an EXEMPT line, or a release
+    row at a fixed commit. One page a change, listing its rows, with the launcher's first refusing line verbatim.
+    The observer's ruling, 8 Dec 2026: the line stays a page until the row is launched, the head moves or the change
+    closes, read back 7 days, its age shown (a 2-hour read would let an owed row clear its own page). For a release row at
+    a fixed commit, head-moved and not-due page as well: such a row has no head that can move and is never "not due"
+    (r38tools did not launch at 04:26:19Z on 8 Dec because its change word failed the head re-check).
+    The watchdog only reads and pages: it relaunches nothing."""
+    p = f.get("placements")
+    by = collections.OrderedDict()
+    for o in _placement_rows(p, True):
+        by.setdefault(o["pr"] if o["pr"] != "-" else o["tag"], []).append(o)
+    out = []
+    for key, rows in by.items():
+        first = min(rows, key=lambda o: o["t"])
+        name = f"#{key}" if key.isdigit() else key
+        what = "; ".join(f"{o['tag']} ({o['why']}" + (f", written as \"{o['said']}\", a word outside the seven, so treated as error" if o["said"] != o["why"] else "")
+                         + (f", {o['n']} attempts" if o["n"] > 1 else "") + f", first {dur(f['now'] - o['t'])} ago)" for o in rows)
+        fixed = first["pr"] == "-"
+        still = ("It is a release row at a fixed commit: no change closes it and its head cannot move, so it stays owed until it "
+                 "is launched." if fixed else f"The change is still open at commit {first['head']}.")
+        do = ("for \"refused\", read the line first: the command did not reach the host" if any(o["why"] == "refused" for o in rows)
+              else "read the line first")
+        out.append(Alert(f"ROW-NOT-LAUNCHED {name}", "page",
+                         f"{len(rows)} test run(s) asked for on {name} ({first['cls']}) did NOT launch and nobody has put them back: "
+                         f"{what}. The launcher said: \"{first['text'][:300]}\". {still} No later launch of the same row is in "
+                         f"rr/placements.log and the event store shows none placed or started since. Nothing in the train relaunches "
+                         f"it: the lane that owns {name} relaunches the row ({do}), or says it is not needed.{_bad_lines(p)} "
+                         f"All open lines: python3 train/bin/measure/placements.py",
+                         {"rows": [o["tag"] for o in rows], "words": sorted({o["why"] for o in rows}), "since": first["t"]}))
+    return out
+
+
+def rule_placements_unread(f):
+    """rr/placements.log cannot be read, or nothing has written to it for a day while rows were being started: the
+    row-not-launched rule is blind. A warning, never a page on a guess, and never silence."""
+    p = f.get("placements")
+    if p is None or "unread" in p:
+        why = (p or {}).get("unread") or "the reader did not run"
+        return [Alert("PLACEMENTS-UNREAD", "warn",
+                      f"rr/placements.log could not be read ({why}), so the watchdog is blind to rows that were asked for and not "
+                      f"launched: ROW-NOT-LAUNCHED cannot fire. Lane 6's launchers write the file; check it exists and is readable.", {})]
+    idle = f["now"] - (p.get("last_write") or f["now"])
+    if idle > 86400 and (p.get("store_rows_24h") or 0) > 0:
+        return [Alert("PLACEMENTS-UNREAD", "warn",
+                      f"Nothing has been written to rr/placements.log for {dur(idle)}, yet {p['store_rows_24h']} row(s) were placed or "
+                      f"started in the last 24 hours: the launchers are not writing their placement lines, so the watchdog is blind "
+                      f"to rows that were asked for and not launched. Lane 6 checks rr/placed.sh and detached-rr.py.", {"idle_s": int(idle)})]
+    return []
 
 
 def gaveup_line(f):
@@ -1320,6 +1445,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["launcher_drops"] = inject["launcher_drops"] if "launcher_drops" in inject else launcher_drops(now)
     f["stacks"] = inject["stacks"] if "stacks" in inject else stack_bottoms(c, now)
     f["hold_file"] = inject["hold_file"] if "hold_file" in inject else hold_file_prs(T.RR)
+    f["placements"] = inject["placements"] if "placements" in inject else placements_facts(now, f["stacks"])
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)
@@ -1593,16 +1719,21 @@ def rule_head_rule_slow_decision(f):
 
 
 SCHED_DIR = os.path.dirname(HEAD_SH)
+# where the watch units run from (train/units/*.service: %h/src/build-train), whatever checkout this file is read from:
+# the swap tool runs from a candidate's checkout and must still find the live watches
+INSTALLED_SCHED = os.environ.get("TRAIN_V3_INSTALLED_SCHED", os.path.expanduser("~/src/build-train/train/sched"))
 CHARGE_BEAT = os.path.join(T.STATE, "charge-tripwire.beat")
 WATCH_BEAT_S = 120
 # (the rule's file in rr, the mode in which it acts or None when its presence is enough, its watch's script, a heartbeat
 #  file or None, what a person does when the watch is dead)
 RULE_WATCHES = (
-    ("PICK-CHARGE-BY-KIND", None, "charge-tripwire-v4.py", CHARGE_BEAT,
+    ("PICK-CHARGE-BY-KIND", None, "charges/charge-tripwire-v4.py", CHARGE_BEAT,
      "take the file out (mv {rr}/PICK-CHARGE-BY-KIND {rr}/PICK-CHARGE-BY-KIND.withdrawn-<UTC>: the flat charge of 10 a start applies again), "
      "or start the watch again (bash {sched}/charges/charge-watch-run.sh)"),
     ("SCHED-V3-FLOOR", "on", "floor-watch.py", None,
      "put the floor back to observe (bash {sched}/floor.sh observe '<why>'), or start the watch again (python3 {sched}/floor-watch.py)"),
+    ("SCHED-V3-CAPHEAD", "on", "caphead-watch.py", None,
+     "put the rule back to observe (bash {sched}/caphead.sh observe '<why>'), or start the watch again (python3 {sched}/caphead-watch.py)"),
     ("SCHED-V3-NEXT", "on", "next-watch.py", None,
      "put the rule back to observe (bash {sched}/next.sh observe '<why>'), or start the watch again (python3 {sched}/next-watch.py)"),
 )
@@ -1619,11 +1750,11 @@ def all_cmdlines():
     return out
 
 
-def rule_watch_facts(rr, now, cmdlines=None, watches=RULE_WATCHES):
+def rule_watch_facts(rr, now, cmdlines=None, watches=RULE_WATCHES, sched=None):
     """For each rule file that is ACTING (present, and in its acting mode when it has one): is its watch alive? A watch is
     what takes its rule back when the rule's bar is passed; a rule left acting with no watch has no bar (the observer,
     8 Dec 2026: "a pacing file in with nothing watching, tonight of all nights"). Alive: a python process whose
-    arguments name the watch's script, and, where the watch writes a heartbeat, that file no older than WATCH_BEAT_S.
+    arguments name the watch's INSTALLED script by its full path (INSTALLED_SCHED, where the units run from), and, where the watch writes a heartbeat, that file no older than WATCH_BEAT_S.
     -> [{"file", "watch", "running", "beat_age" (seconds, None = no heartbeat kept or unread), "dead", "step"}]. Read-only."""
     out = []
     for name, acting, script, beat, step in watches:
@@ -1641,7 +1772,11 @@ def rule_watch_facts(rr, now, cmdlines=None, watches=RULE_WATCHES):
                 continue
         if cmdlines is None:
             cmdlines = all_cmdlines()
-        running = any(c and os.path.basename(c[0]).startswith("python") and any(os.path.basename(x) == script for x in c[1:3]) for c in cmdlines)
+        # the INSTALLED script by its full path (the observer, 8 Dec 2026: a test run of a copy elsewhere, with the same
+        # file name, read as the live watch for its minute)
+        full = os.path.join(sched or INSTALLED_SCHED, script)
+        running = any(c and os.path.basename(c[0]).startswith("python") and any(os.path.abspath(x) == full for x in c[1:3] if x.startswith("/"))
+                      for c in cmdlines)
         age, stale = None, False
         if beat is not None:
             try:
@@ -1649,8 +1784,8 @@ def rule_watch_facts(rr, now, cmdlines=None, watches=RULE_WATCHES):
             except (OSError, ValueError, IndexError):
                 age = None
             stale = age is None or age > WATCH_BEAT_S
-        out.append({"file": name, "watch": script, "running": running, "beat_age": age, "beat_kept": beat is not None,
-                    "dead": (not running) or stale, "step": step.format(rr=rr, sched=SCHED_DIR)})
+        out.append({"file": name, "watch": os.path.basename(script), "running": running, "beat_age": age, "beat_kept": beat is not None,
+                    "dead": (not running) or stale, "step": step.format(rr=rr, sched=sched or INSTALLED_SCHED)})
     return out
 
 
@@ -2261,6 +2396,8 @@ RULES = (
     (rule_head_rule_slow_decision, "HEAD-RULE-", False),
     (rule_rule_watch_dead, "RULE-WATCH-DEAD ", False),
     (rule_rows_dropped_and_owed, "ROWS-DROPPED-AND-OWED", False),
+    (rule_row_not_launched, "ROW-NOT-LAUNCHED ", False),
+    (rule_placements_unread, "PLACEMENTS-UNREAD", False),
     (rule_pacing_aside, "PACING-FILE-SET-ASIDE ", False),
     (rule_wholecrate_list, "WHOLECRATE-LIST-STALE", False),
     (rule_rows_waiting_beside_empty_slots, "ROWS-WAITING-BESIDE-EMPTY-SLOTS", True),
@@ -2480,6 +2617,8 @@ def render_status(f, open_now, recent, note=None):
         L.append(gaveup_line(f))
     if f.get("launcher_drops") is not None:
         L.append(drops_line(f))
+    if "placements" in f:
+        L.append(placements_line(f))
     if any((f.get("wholecrate") or {}).get(k) is not None for k in ("switch", "list")):   # shown once option B phase 1 is in play
         L.append(wholecrate_line(f))
     L.append(f"- rows already placed on a host (one row = one test run in a build slot) and waiting there: {sum(q.values())}"
