@@ -252,6 +252,183 @@ class On(unittest.TestCase):
         self.assertNotIn('worker_a', d.info['place']['hosts'])
 
 
+RED = 'mode redirect\n'
+BUSIER_FIRST = ['9', '4', 'e', 'f']      # the picker takes the first of equally good slots: here one on worker_b. All four are
+LIGHTER_FIRST = ['e', 'f', '9', '4']     # light slots (b and c of SLOTS are heavy: a light row leaves them while a light slot is empty)
+
+
+def both2(l5_1, l5_2, l1_1=None, l1_2=None, q1=(0, 0), q2=(0, 0)):
+    return (host({'e': q1[0], 'f': q1[1]}, load5=l5_1, load1=l1_1), host({'9': q2[0], '4': q2[1]}, load5=l5_2, load1=l1_2))
+
+
+def spike(l1_2='90.0', q1=(0, 0), q2=(0, 0)):
+    """The case the redirect is for. worker_b's 5-minute load is the LOWER (55 against 60), so the picker prefers it: its
+    score adds a minute to every slot of the host with the higher 5-minute load. But worker_b's 1-minute load has just
+    jumped (rows started on it a moment ago are compiling), so its projected load is the higher."""
+    return both2('60.0', '55.0', l1_1='55.0', l1_2=l1_2, q1=q1, q2=q2)
+
+
+def gor(place, i1, i2, ledger=None, env=None, args=BUSIER_FIRST, **kw):
+    lk = {'place': place}
+    lk.update(kw.pop('lk_kw', {}))
+    return run(args, i1, i2, env or {}, ledger=ledger, lk_kw=lk, **kw)
+
+
+RCASES = [(spike(), None), (spike(), 'e %d\n' % (NOW - 16)), (spike(), 'e %d\n9 %d\n' % (NOW - 16, NOW - 20)), (spike(), '9 %d\n' % (NOW - 16)),
+          (spike(q1=(1, 0)), None), (spike(q1=(2, 3)), None), (spike(q2=(1, 1)), None), (spike('64.0'), None), (spike('66.0'), None),
+          (both2('50.0', '67.5'), None), (both2('50.0', '67.5'), 'e %d\n' % (NOW - 16)), (both2('85.0', '67.5'), 'e %d\n' % (NOW - 200)),
+          (both2('91.0', '20.0'), None), (both2('67.5', '50.0'), None), (both2('30.0', '89.0'), None), (both2('89.0', '30.0'), None),
+          (both2('50.0', '67.5', l1_1='95.0'), None), (both2('67.5', '50.0', l1_2='95.0'), None), (both2('88.0', '50.0', l1_2='99.0'), 'e %d\n' % (NOW - 200))]
+
+
+class Redirect(unittest.TestCase):
+    """mode redirect (the observer, 8 Dec 2026): the picker decides as it always does; the start is moved to the other
+    host only when that host is open to this caller under every one of the picker's own rules, has a slot no worse than
+    the picker's, and is lighter by more than the margin. It never holds, never delays, never uses a host the picker
+    would have refused. (9.3 hours in observe: the rule as built would have HELD 27% of starts; this form holds none.)"""
+
+    def test_the_setting(self):
+        self.assertEqual(pick.place_params(RED)['mode'], 'redirect')
+
+    def test_the_picker_already_prefers_the_host_with_the_lower_five_minute_load(self):
+        # so with two equal slots and nothing else to tell the hosts apart, there is nothing to redirect
+        for args in (BUSIER_FIRST, LIGHTER_FIRST):
+            i1, i2 = both2('50.0', '67.5')
+            a, d = gor(None, i1, i2, args=args), gor(RED, i1, i2, args=args)
+            self.assertEqual(a.info['host'], 'worker_a')
+            self.assertTrue(same_answer(a, d))
+
+    def test_both_hosts_open_and_the_picker_took_the_busier_the_start_moves(self):
+        i1, i2 = spike()
+        a = gor(None, i1, i2)
+        self.assertEqual((a.out, a.rc, a.info['host']), ('9', 0, 'worker_b'))                  # the picker: the lower 5-minute load
+        d = gor(RED, i1, i2)
+        self.assertEqual((d.out, d.rc, d.info['host']), ('e', 0, 'worker_a'))
+        self.assertEqual(ledger_lines(d), ['e %d' % NOW])                                      # one start, charged to the host that got it
+        self.assertTrue(any(s.startswith('PLACE-REDIRECT: worker_a (projected 60.00) is more than 5 lighter than worker_b (90.00): '
+                                         'slot e takes the start the picker gave to 9') for s in d.says()), d.says())
+        self.assertEqual(d.info['place']['redirect'], {'from': '9', 'to': 'e', 'from_host': 'worker_b', 'to_host': 'worker_a', 'from_pl': 90.0, 'to_pl': 60.0})
+        self.assertEqual(d.info['place']['open'], ['worker_a', 'worker_b'])
+
+    def test_observe_records_the_redirect_and_answers_as_the_picker(self):
+        i1, i2 = spike()
+        a, o = gor(None, i1, i2), gor(OBS, i1, i2)
+        self.assertTrue(same_answer(a, o))
+        self.assertEqual((o.info['place']['redirect']['from'], o.info['place']['redirect']['to']), ('9', 'e'))
+        self.assertEqual(gor(RED, i1, i2).out, o.info['place']['redirect']['to'])              # observe says what redirect does
+
+    def test_within_the_margin_nothing_moves(self):
+        for l1 in ('50.0', '60.0', '64.9', '65.0'):                                            # worker_a is at 60 projected
+            i1, i2 = spike(l1)
+            a, d = gor(None, i1, i2), gor(RED, i1, i2)
+            self.assertEqual(a.out, '9', l1)
+            self.assertTrue(same_answer(a, d), l1)
+            self.assertIsNone(d.info['place']['redirect'], l1)
+        i1, i2 = spike('65.1')                                                                 # 5.1 lighter: it moves
+        self.assertEqual(gor(RED, i1, i2).out, 'e')
+
+    def test_the_picker_already_took_the_lighter_host_nothing_moves(self):
+        i1, i2 = both2('67.5', '50.0')
+        a, d = gor(None, i1, i2), gor(RED, i1, i2)
+        self.assertEqual(a.out, '9')
+        self.assertTrue(same_answer(a, d))
+
+    def test_a_lighter_host_inside_its_start_gap_is_not_used(self):
+        # the difference from mode on: 6 Dec's overload case stays exactly as the picker decides it
+        i1, i2 = spike()
+        led = 'e %d\n' % (NOW - 16)
+        a, d = gor(None, i1, i2, ledger=led), gor(RED, i1, i2, ledger=led)
+        self.assertEqual((a.rc, a.info['host']), (0, 'worker_b'))
+        self.assertTrue(same_answer(a, d), (a.effects, d.effects))
+        self.assertEqual(d.info['place']['open'], ['worker_b'])
+        self.assertEqual(gor(ON, i1, i2, ledger=led).info['host'], 'worker_a')                 # mode on would have crossed the gap
+
+    def test_it_never_holds_and_never_starts_what_the_picker_holds(self):
+        i1, i2 = both2('60.0', '60.0')
+        led = 'e %d\n9 %d\n' % (NOW - 30, NOW - 40)                                            # both inside the 120 s gap
+        env = {'SLOTPICK_HOLD_OK': '1'}
+        a, d = gor(None, i1, i2, ledger=led, env=env), gor(RED, i1, i2, ledger=led, env=env)
+        self.assertEqual((a.rc, a.out), (4, 'HOLD'))
+        self.assertTrue(same_answer(a, d))
+        self.assertEqual(gor(ON, i1, i2, ledger=led, env=env).rc, 0)                           # mode on would have started one
+        i1, i2 = both2('79.0', '79.0')                                                         # over the rule's target, under the hold: on HOLDS
+        self.assertEqual(gor(ON, i1, i2, env=env).rc, 4)
+        a, d = gor(None, i1, i2, env=env), gor(RED, i1, i2, env=env)
+        self.assertEqual(a.rc, 0)
+        self.assertTrue(same_answer(a, d))
+
+    def test_a_lighter_host_over_the_load_hold_is_not_used(self):
+        i1 = host({'e': 0, 'f': 0}, load5='85.0')                                              # 85 + a flat charge of 10 for its last pick = 95 over the hold of 90
+        i2 = host({'9': 0, '4': 0}, load5='88.0', load1='99.0')                                # the rule's projected load is far higher here
+        led = 'e %d\n' % (NOW - 200)
+        a, d = gor(None, i1, i2, ledger=led), gor(RED, i1, i2, ledger=led)
+        self.assertEqual(a.info['host'], 'worker_b')
+        self.assertTrue(same_answer(a, d))
+
+    def test_only_a_slot_no_worse_than_the_pickers_is_taken(self):
+        # the lighter host has only slots with a row waiting: the picker took an EMPTY slot on the busier host. Moving the
+        # start behind a waiting row would make it later than the picker's, so it stays.
+        i1, i2 = spike(q1=(1, 1))
+        a, d = gor(None, i1, i2), gor(RED, i1, i2)
+        self.assertEqual(a.out, '9')
+        self.assertTrue(same_answer(a, d))
+        self.assertIsNone(d.info['place']['redirect'])
+        i1, i2 = spike(q1=(1, 0))                                                              # one empty slot there: that one is taken
+        self.assertEqual(gor(RED, i1, i2).out, 'f')
+        i1, i2 = spike(q1=(1, 1), q2=(1, 1))                                                   # the picker's own slot has a row waiting too: equal, so it moves
+        self.assertEqual(gor(None, i1, i2).out, '9')
+        self.assertEqual(gor(RED, i1, i2).out, 'e')
+
+    def test_a_light_row_is_not_moved_onto_a_heavy_slot(self):
+        # found by this file's first fixture: the picker keeps a light row off the heavy slots while a light slot is empty
+        # anywhere. b and c are heavy slots on worker_a: the lighter host has nothing the picker's own choice would accept.
+        i1 = host({'b': 0, 'c': 0}, load5='60.0', load1='55.0')
+        i2 = host({'9': 0, '4': 0}, load5='55.0', load1='90.0')
+        a, d = gor(None, i1, i2, args=['9', '4', 'b', 'c']), gor(RED, i1, i2, args=['9', '4', 'b', 'c'])
+        self.assertEqual(a.out, '9')
+        self.assertTrue(same_answer(a, d))
+        self.assertIsNone(d.info['place']['redirect'])
+
+    def test_a_caller_with_slots_on_one_host_gets_the_pickers_answer(self):
+        i1, i2 = spike()
+        a, d = gor(None, i1, i2, args=['9', '4']), gor(RED, i1, i2, args=['9', '4'])
+        self.assertEqual(a.out, '9')
+        self.assertTrue(same_answer(a, d))
+
+    def test_a_host_that_was_not_read_changes_nothing(self):
+        i2 = host({'9': 0, '4': 0}, load5='67.5')
+        a, d = gor(None, 'UNREAD', i2), gor(RED, 'UNREAD', i2)
+        self.assertTrue(same_answer(a, d))
+
+    def test_never_worse_than_the_picker_over_the_fixture_cases(self):
+        env = {'SLOTPICK_HOLD_OK': '1'}
+        n_moved = 0
+        for args in (LIGHTER_FIRST, BUSIER_FIRST, SLOTS):
+            for (i1, i2), led in RCASES + (AbsentAndObserve.CASES if args is SLOTS else []):
+                a, o, d = (gor(pl, i1, i2, ledger=led, env=env, args=args) for pl in (None, OBS, RED))
+                self.assertEqual(d.rc, a.rc, (args, led))
+                if a.rc != 0:
+                    self.assertTrue(same_answer(a, d), (args, led))                            # a hold or a refusal: the picker's, byte for byte
+                    continue
+                if d.out == a.out:
+                    self.assertTrue(same_answer(a, d), (args, led))
+                    continue
+                n_moved += 1
+                pl = o.info['place']
+                frm, to = a.info['host'], d.info['host']
+                self.assertNotEqual(frm, to)
+                self.assertIn(to, pl['open'])                                                  # a host the picker itself had open
+                self.assertTrue(pl['hosts'][to]['parity_cand'])
+                self.assertGreater(pl['hosts'][frm]['pl'] - pl['hosts'][to]['pl'], pl['margin'])
+                self.assertEqual(ledger_lines(d), ['%s %d' % (d.out, NOW)])                    # one start, as the picker's
+        self.assertGreater(n_moved, 2)
+
+    def test_the_overload_bar_sets_the_file_aside_in_this_mode_too(self):
+        i1, i2 = both2('92.5', '40.0')
+        d = gor(RED, i1, i2)
+        self.assertTrue(any(e[0] == 'revert' and e[1] == 'SCHED-V3-PLACE' for e in d.effects), d.effects)
+
+
 class ObserveSaysWhatOnDoes(unittest.TestCase):
     """The observe hour is only worth something if "would" is what mode on really does. A grid of loads, start ages and
     slot states: for each, the observe line's "would" must be the host mode on picks (or HOLD when it holds)."""

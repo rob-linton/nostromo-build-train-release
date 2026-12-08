@@ -963,7 +963,7 @@ def decide_steps(inp):
     if PLC is not None:              # recorded for every answer, a hold included: what the rule saw on each host
         d.info['place'] = {'mode': PLC['mode'], 'target': PLC['target'], 'mingap': PLC['mingap'], 'margin': PLC['margin'],
                            'my': awk_num(MYCHG), 'hold': float(LH), 'hosts': PLH, 'prefer': None,
-                           'would': place_would(PLC, PLH)}
+                           'would': place_would(PLC, PLH), 'open': None, 'redirect': None}
     if PACE:                                                                              # bash:274-278
         if not PKEEP and fallback:
             d.say('PACE-FALLBACK:%s; SLOTPICK_HOLD_FALLBACK=1 -> picking anyway' % PACE, now)
@@ -1054,6 +1054,7 @@ def decide_steps(inp):
             OID[:80], len(passed), '; '.join('%s (%s)' % (w[:40], why) for w, why in passed[:4])), now)
     if PLC is not None:
         live = [h for h in HOSTS if h in PLH and any(place_slot_host(x) == h for x in L if x in N)]
+        d.info['place']['open'] = live       # the hosts still open to this caller after the pause, the hold, the caps and the pace
         if PLON and len(live) == 2:
             a, b = PLH[live[0]]['pl'], PLH[live[1]]['pl']
             busier = live[0] if a - b > PLC['margin'] else (live[1] if b - a > PLC['margin'] else None)
@@ -1171,19 +1172,26 @@ def decide_steps(inp):
             if q == 0:
                 lightempty = True
                 break
-    best, bestn = '', 0
-    for x in L:                                                                           # bash:318-324
-        if x not in N:
-            continue
-        if skipst(x):
-            continue
-        if lightempty and x in HEAVY:
-            continue
-        n, _ = score(x)
-        if not lightpick and x in HEAVY_OK:
-            n += 1
-        if not best or n < bestn:
-            best, bestn = x, n
+    def choose(only=None):
+        """The picker's choice of slot (bash:318-324), over every slot or over one host's."""
+        best, bestn = '', 0
+        for x in L:                                                                       # bash:318-324
+            if x not in N:
+                continue
+            if only is not None and place_slot_host(x) != only:
+                continue
+            if skipst(x):
+                continue
+            if lightempty and x in HEAVY:
+                continue
+            n, _ = score(x)
+            if not lightpick and x in HEAVY_OK:
+                n += 1
+            if not best or n < bestn:
+                best, bestn = x, n
+        return best, bestn
+
+    best, bestn = choose()
     if lightempty:
         d.say('light pick: a light slot is empty, so heavy slots (%s) were not candidates' % ' '.join(HEAVY), now)
     if not best:                                                                          # bash:326
@@ -1192,6 +1200,33 @@ def decide_steps(inp):
         d.rc = 3
         d.info['reason'] = 'no slot: no queue could be read'
         return d
+    # v3 placement, REDIRECT ONLY (rr/SCHED-V3-PLACE "mode redirect"; docs/SCHEDULER.md; the observer, 8 Dec 2026). The
+    # picker has chosen its slot by its own rules. When the OTHER host is lighter by more than the margin (the rule's
+    # projected load) and has a slot this same choice would accept (so it has passed the pause, the load hold, the caps,
+    # the start gap and every slot filter), the start goes there instead. Nothing else changes: a start happens exactly
+    # when the picker starts one, never later, and only on a host the picker itself had open, in a slot whose score is no
+    # worse than the one the picker chose. In observe the record says what redirect would do and the answer is the
+    # picker's.
+    if PLC is not None and PLC['mode'] in ('observe', 'redirect'):
+        frm = place_slot_host(best)
+        for oth in HOSTS:
+            if oth == frm or frm not in PLH or oth not in PLH or not PLH[frm]['pl'] - PLH[oth]['pl'] > PLC['margin']:
+                continue
+            alt, altn = choose(oth)
+            # Only a slot at least as good as the picker's own, by the picker's own score with its one load term taken
+            # out (it adds a minute to every slot of the host whose 5-MINUTE load is higher: that is the estimate this
+            # rule replaces with the projected load). So the start is never moved behind a waiting row, onto a slot with
+            # a recent pick, or onto a host whose database memory is tight, unless the picker's own slot was no better.
+            lt = lambda x: 1 if (LO and host_of(x) in L5 and float(L5[host_of(x)]) > float(L5[LO])) else 0
+            if alt and altn - lt(alt) <= bestn - lt(best):
+                d.info['place']['redirect'] = {'from': best, 'to': alt, 'from_host': frm, 'to_host': oth,
+                                               'from_pl': PLH[frm]['pl'], 'to_pl': PLH[oth]['pl']}
+                if PLC['mode'] == 'redirect':
+                    d.say('PLACE-REDIRECT: %s (projected %.2f) is more than %s lighter than %s (%.2f): slot %s takes the '
+                          'start the picker gave to %s' % (oth, PLH[oth]['pl'], awk_fmt(PLC['margin']), frm, PLH[frm]['pl'],
+                                                           alt, best), now)
+                    best, bestn = alt, altn
+            break
     if CBKON:                                                                             # bash:327
         d.effects.append(('ledger', '# %d CHARGE %s %s' % (now, best, MYCHG)))
     d.effects.append(('ledger', '%s %d' % (best, now)))                                   # bash:328
@@ -1398,7 +1433,10 @@ def floor_row(ranked, byid, now, over, asking, cap_full):
 
 def place_params(text):
     """rr/SCHED-V3-PLACE -> its settings, or None when the file is absent. Lines "<name> <value>", # comments:
-    mode observe|on (default observe: decide as the bash picker does, record what the rule would do), target (projected
+    mode observe|redirect|on (default observe: decide as the bash picker does, record what the rule would do; redirect:
+    decide as the bash picker does, then move the start to the other host only when that host is open to this caller
+    under every one of the picker's own rules and is lighter by more than the margin; on: the rule as first built, which
+    also holds starts and does not ask the start gap), target (projected
     load a host may reach with this pick, default 80), mingap (seconds since the host's last start, default 15), margin
     (points of projected load inside which the slot score decides, default 5), revert-over (5-minute load at which the
     engine sets this file aside, default 92). Out-of-range or unreadable values keep the default."""
@@ -1411,7 +1449,7 @@ def place_params(text):
         if len(f) < 2:
             continue
         k = 'revert' if f[0] == 'revert-over' else f[0]
-        if k == 'mode' and f[1] in ('observe', 'on'):
+        if k == 'mode' and f[1] in ('observe', 'on', 'redirect'):
             p['mode'] = f[1]
         elif k in lim and is_decimal(f[1]) and lim[k][0] <= float(f[1]) <= lim[k][1]:
             p[k] = float(f[1])
