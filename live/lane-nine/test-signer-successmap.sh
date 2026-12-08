@@ -132,7 +132,7 @@ for st in ['check-bin-target-tests', 'check-integration-targets-compile', 'check
 ok('#85194 check-tests-lane: PASS with 0 executed tests refuses', not G('check-tests-lane.sh', 'check-tests-lane: PASS', tests=0))
 ok('#85194 line FAIL refuses', not G('check-tests-lane.sh', 'check-tests-lane: FAIL', tests=7))
 NT = 'check-tests-lane: NOTHING-TO-RUN scope=crates:none'
-ok('XO: NOTHING-TO-RUN (rc 1) + no backend crate touched -> accepted', G('check-tests-lane.sh', NT, rc=1, backend_touched=False))
+ok('XO: NOTHING-TO-RUN (rc 1) + no backend crate touched -> accepted', G('check-tests-lane.sh', NT, rc=1, backend_touched=False, readers_block=None))
 ok('XO: NOTHING-TO-RUN + a backend crate touched -> refused (scope bug)', not G('check-tests-lane.sh', NT, rc=1, backend_touched=True))
 ok('NOTHING-TO-RUN + PR file list unreadable (None) -> refused', not G('check-tests-lane.sh', NT, rc=1))
 ok('NOTHING-TO-RUN + a FAIL line (bad=1) -> refused', not G('check-tests-lane.sh', NT, rc=1, bad=1, backend_touched=False))
@@ -145,7 +145,7 @@ ok('scope: backend Cargo.lock / migrations / any .sql -> touched', bt(['backend/
 ok('scope: backend Markdown only -> not touched', bt(['backend/README.md']) is False)
 K = 'scripts/check-tests-lane.sh'; ev0 = dict(script=K, rc=1, src='repo', checks=0, bad=0, last='', final=NT)
 LG = {'r1': {'gateev': {K: ev0}}}; NW = {'T:check-tests-lane': (1, 'r1', 1)}
-ok('cover: rc 1 NOTHING-TO-RUN row covers the NOT-RUN arm step when untouched', m.arm_notrun_covered(K, NW, LG, backend_touched=False))
+ok('cover: rc 1 NOTHING-TO-RUN row covers the NOT-RUN arm step when untouched (readers guard: no row)', m.arm_notrun_covered(K, NW, LG, backend_touched=False, readers_block=None))
 ok('cover: same row refuses when the PR touches backend scope', not m.arm_notrun_covered(K, NW, LG, backend_touched=True))
 ok('cover: a red (rc 1) row with any other final line still refuses', not m.arm_notrun_covered(K, NW, {'r1': {'gateev': {K: dict(ev0, final='check-tests-lane: FAIL')}}}, backend_touched=False))
 sys.exit(1 if bad else 0)
