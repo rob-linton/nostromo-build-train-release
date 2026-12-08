@@ -88,6 +88,11 @@ HUNG_ROW_PAGE_S = _env("HUNG_ROW_PAGE_S", 1800)
 HUNG_ROW_DROP_S = _env("HUNG_ROW_DROP_S", 1)
 HUNG_ROW_MAX = _env("HUNG_ROW_MAX", 10)
 DISK_MIN_GB = _env("DISK_MIN_GB", 300)
+# The row guard on a build host stops rows at 90% of the disk used: about 800 GB free on the 7,935 GB disks of worker_a and
+# worker_b (read by df on 8 Dec 2026). The alert has to come BEFORE that line, with the time left at the current rate.
+DISK_GUARD_GB = _env("DISK_GUARD_GB", 800)
+DISK_WARN_MIN, DISK_PAGE_MIN = _env("DISK_WARN_MIN", 180), _env("DISK_PAGE_MIN", 60)       # minutes to the guard's line
+DISK_WARN_ABOVE_GB, DISK_PAGE_ABOVE_GB = _env("DISK_WARN_ABOVE_GB", 400), _env("DISK_PAGE_ABOVE_GB", 100)   # by level alone
 HOLD_LABEL_S = _env("HOLD_LABEL_S", 7200)
 # Check arms: an arm's own run takes minutes (3 to 5 on 6 Dec), so 15 min with units active and no arm starting or ending
 # means they wait (on each other, or on a lock). On 6 Dec they waited 50 min (00:32Z to 01:23Z) and nothing said so.
@@ -208,6 +213,31 @@ def rule_inert_hold_file(f):
                   "To hold one, put the hold label on it; then remove the file.", {"prs": nothing[:8]})]
 
 
+GATE_FAIL_MAX = 110       # characters of one failing line kept for the status page
+
+
+def gate_fail_text(line):
+    """Pure. One "FAIL ..." line of `v3ctl.py gate` -> what the status page keeps of it: the figure, its bar and what the
+    bar means, which is the text up to the line's first ";" when that falls inside GATE_FAIL_MAX characters (the detail
+    after it stays in `v3ctl.py gate`); otherwise the first GATE_FAIL_MAX characters. 8 Dec 2026: the page read
+    "... want <= 40.5 (one host's hourly starts at the level in force); median of; rows running ...", the plain cut
+    having landed inside the next clause."""
+    t = line.strip()[4:].strip()
+    i = t.find(";")
+    return t[:i].rstrip() if 0 < i <= GATE_FAIL_MAX else t[:GATE_FAIL_MAX]
+
+
+def gate_result(stdout, now, hours):
+    """Pure. The output of `v3ctl.py gate` -> {"t", "hours", "met", "verdict", "fails", "passes"}, or None when it carries
+    no verdict or no data yet."""
+    lines = [l.strip() for l in stdout.splitlines()]
+    verdict = [l for l in lines if l.startswith("GATE ")]
+    if not verdict or "no data yet" in verdict[-1]:
+        return None
+    return {"t": int(now), "hours": hours, "met": verdict[-1].startswith("GATE MET"), "verdict": verdict[-1][:120],
+            "fails": [gate_fail_text(l) for l in lines if l.startswith("FAIL")], "passes": sum(1 for l in lines if l.startswith("PASS"))}
+
+
 def one_host_test(c, now, hours=24, every_s=600):
     """The measured rule for stopping a build host (v3ctl.py gate), run at most every every_s seconds and kept in the
     store: could ONE host have carried the last `hours` hours? -> {"t", "met", "fails": [...], "passes": n} or None."""
@@ -222,12 +252,9 @@ def one_host_test(c, now, hours=24, every_s=600):
                            capture_output=True, text=True, timeout=90)
     except (OSError, subprocess.TimeoutExpired):
         return prev
-    lines = [l.strip() for l in r.stdout.splitlines()]
-    verdict = [l for l in lines if l.startswith("GATE ")]
-    if not verdict or "no data yet" in verdict[-1]:
+    res = gate_result(r.stdout, now, hours)
+    if res is None:
         return prev
-    res = {"t": int(now), "hours": hours, "met": verdict[-1].startswith("GATE MET"), "verdict": verdict[-1][:120],
-           "fails": [l[4:].strip()[:110] for l in lines if l.startswith("FAIL")], "passes": sum(1 for l in lines if l.startswith("PASS"))}
     try:
         T.kv_set(c, "watchdog.one_host_test", json.dumps(res))
         c.commit()
@@ -1485,6 +1512,10 @@ def gather(c, now=None, inject=None, dry=False):
     f["placements"] = inject["placements"] if "placements" in inject else placements_facts(now, f["stacks"])
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
+    f["disk_rate"] = inject["disk_rate"] if "disk_rate" in inject else disk_rates(c, now)
+    f["refusals"] = inject["refusals"] if "refusals" in inject else refusal_facts(c, now)
+    f["union_launches"] = inject["union_launches"] if "union_launches" in inject else union_launches(c, now)
+    f["chain_pause"] = inject["chain_pause"] if "chain_pause" in inject else chain_pause_text()
     f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)
     f["merges_since"] = inject.get("merges_since", {})
     if "merges_since" not in inject and f["full_runs"]:
@@ -2018,6 +2049,113 @@ def rule_signed_not_merging(f):
     return out
 
 
+# A signed change the merge loop refuses for the same reason round after round. 8 Dec 2026: three signed fixes for main
+# were refused "union check pending" for 32 minutes with no union ever launched (a pause on the union chain held main's
+# too) and nothing said so: SIGNED-NOT-MERGING waits QUEUE_STUCK_S (two hours). From a week of the recorder's refusal
+# episodes: "union pending" on main lasts 18 minutes at the median, 63 at the 90% point, 136 at the 99%.
+UNION_UNLAUNCHED_WARN_S = _env("UNION_UNLAUNCHED_WARN_S", 600)     # refused "union pending" this long with no union launched
+UNION_UNLAUNCHED_PAGE_S = _env("UNION_UNLAUNCHED_PAGE_S", 1800)
+REFUSED_SAME_S = _env("REFUSED_SAME_S", 3600)                      # any other non-deliberate reason, main queue
+REFUSED_UNION_RUNNING_S = _env("REFUSED_UNION_RUNNING_S", 5400)    # "union pending" with its union launched
+REFUSAL_LIVE_S = 900          # the recorder closes an episode 10 minutes after its last line: older than this is over
+REFUSED_DELIBERATE = ("hold-file", "hold-label", "chain-order", "state", "draft", "head-moved")
+_QNAME = {"main": "main", "int": "integration"}
+
+
+def refusal_facts(c, now):
+    """The refusal episodes still open in the recorder's table. -> [{log, pr, head, reason, first_seen, last_seen, n,
+    sample}] or None when the table cannot be read (an older store)."""
+    try:
+        return [dict(r) for r in c.execute("SELECT log, pr, head, reason, first_seen, last_seen, n, sample FROM refusals "
+                                           "WHERE open=1 AND last_seen > ? ORDER BY first_seen", (now - 86400,))]
+    except sqlite3.Error:
+        return None
+
+
+def union_launches(c, now, back_s=12 * 3600):
+    """When a union check was placed or started for each change in the last back_s seconds. -> {change: [times]}"""
+    out = collections.defaultdict(list)
+    try:
+        for pr, t in c.execute("SELECT pr, COALESCE(launched_at, queued_at, started_at) FROM rows WHERE kind='union' AND pr IS NOT NULL "
+                               "AND COALESCE(launched_at, queued_at, started_at) > ?", (now - back_s,)):
+            out[int(pr)].append(t)
+    except (sqlite3.Error, TypeError, ValueError):
+        return {}
+    return dict(out)
+
+
+def chain_pause_text():
+    """The first line of lane 9's pause marker for the union chain (lane-nine/union/CHAIN-PAUSED*.txt), or None."""
+    try:
+        d = os.path.join(T.STAGE89, "union")
+        for n in sorted(os.listdir(d)):
+            if n.startswith("CHAIN-PAUSED") and n.endswith(".txt"):
+                return (open(os.path.join(d, n), errors="replace").readline().strip() or "(the marker file is empty)")[:200]
+    except OSError:
+        pass
+    return None
+
+
+def rule_refused_same_reason(f):
+    """A signed, queued change is refused by the merge loop for the same reason, round after round.
+      UNION-NOT-LAUNCHED <queue>: refused "union check pending" for over 10 minutes and no union check has been placed
+        for the change since the refusals began (a warning; a page at 30 minutes). Normally one is launched within a
+        round or two; when none is, the chain that launches them is paused or stuck, and every signed change waits.
+      REFUSED-SAME-REASON main <reason>: on the main queue, any reason that is not a deliberate hold, for an hour
+        ("union pending" with its union launched: 90 minutes, between the 90% and 99% points of a week of episodes).
+    Deliberate holds (a hold file or label, the chain order, a draft, a moved head) are other alerts' business."""
+    refs = f.get("refusals")
+    if not refs:
+        return []
+    now, launches = f["now"], f.get("union_launches") or {}
+    live = [r for r in refs if now - r["last_seen"] <= REFUSAL_LIVE_S and r["reason"] not in REFUSED_DELIBERATE]
+    age = lambda r: now - r["first_seen"]
+    name = lambda r: f"#{r['pr']} ({age(r) // 60} min, {r['n']} rounds)"
+    out = []
+    for log in ("main", "int"):
+        up = [r for r in live if r["log"] == log and r["reason"] == "union-pending"]
+        none = [r for r in up if age(r) > UNION_UNLAUNCHED_WARN_S
+                and not any(t >= r["first_seen"] - 120 for t in launches.get(int(r["pr"]), []))]
+        if none:
+            none.sort(key=lambda r: r["first_seen"])
+            sev = "page" if age(none[0]) > UNION_UNLAUNCHED_PAGE_S else "warn"
+            pause = f.get("chain_pause")
+            out.append(Alert(f"UNION-NOT-LAUNCHED {_QNAME[log]}", sev,
+                             f"{len(none)} signed change(s) in the {_QNAME[log]} merge queue are refused round after round with "
+                             f"\"{none[0]['sample'][:80]}\", and NO union check has been launched for them since the refusals "
+                             f"began: {', '.join(name(r) for r in none[:8])}{' and more' if len(none) > 8 else ''}. A union check is "
+                             f"normally launched within a round or two; when none is, the union chain that launches them is paused "
+                             f"or stuck, and every signed change behind it waits."
+                             + (f" Lane 9's pause marker for the chain says: \"{pause}\"." if pause else "")
+                             + " Lane 9 owns the chain (lane-nine/union): it resumes it, or launches these unions by hand.",
+                             {"queue": _QNAME[log], "changes": [r["pr"] for r in none], "oldest_s": age(none[0])}))
+        if log != "main":
+            continue
+        by = collections.OrderedDict()
+        for r in sorted((r for r in live if r["log"] == log), key=lambda r: r["first_seen"]):
+            bar = REFUSED_UNION_RUNNING_S if r["reason"] == "union-pending" else REFUSED_SAME_S
+            if age(r) > bar and r not in none:
+                by.setdefault(r["reason"], []).append(r)
+        for reason, rows in by.items():
+            out.append(Alert(f"REFUSED-SAME-REASON main {reason}", "warn",
+                             f"{len(rows)} signed change(s) in the main merge queue have been refused for the same reason for "
+                             f"{dur(age(rows[0]))}: \"{rows[0]['sample'][:120]}\". "
+                             f"{', '.join(name(r) for r in rows[:8])}{' and more' if len(rows) > 8 else ''}. "
+                             + ("Their union checks were launched and have not answered in that time: look at those rows. "
+                                if reason == "union-pending" else "It is not a hold anyone placed: someone has to clear the reason. ")
+                             + "Detail: the merge loop's log (rr/automerge.log), lines REFUSE #<number>.",
+                             {"queue": "main", "reason": reason, "changes": [r["pr"] for r in rows], "oldest_s": age(rows[0])}))
+    return out
+
+
+def rule_union_not_launched(f):
+    return [a for a in rule_refused_same_reason(f) if a.id.startswith("UNION-NOT-LAUNCHED ")]
+
+
+def rule_refused_same(f):
+    return [a for a in rule_refused_same_reason(f) if a.id.startswith("REFUSED-SAME-REASON ")]
+
+
 def _waiting(f, secs):
     return [r for r in f["rows"] if r["state"] == "queued"
             and f["now"] - (r.get("queued_at") or r.get("launched_at") or f["now"]) > secs]
@@ -2249,11 +2387,66 @@ def rule_hung_row(f):
     return out
 
 
+def disk_rate_of(samples, now, window_s=3600, min_n=10, min_span_s=1200):
+    """Pure. samples [(t, free GB)] -> GB an hour over the last window_s (negative = filling), or None when there are
+    fewer than min_n samples or they span less than min_span_s: too little to call a rate."""
+    w = [(t, g) for t, g in samples if t >= now - window_s]
+    if len(w) < min_n or w[-1][0] - w[0][0] < min_span_s:
+        return None
+    return (w[-1][1] - w[0][1]) / ((w[-1][0] - w[0][0]) / 3600.0)
+
+
+def disk_rates(c, now):
+    """Each build host's free-disk rate from the recorder's own samples of the last hour. -> {host: GB an hour}."""
+    by = collections.defaultdict(list)
+    try:
+        for t, subj, data in c.execute("SELECT t, subject, data FROM events WHERE kind='host.sample' AND t > ? ORDER BY t", (now - 3600,)):
+            try:
+                v = json.loads(data).get("disk_free_gb")
+            except ValueError:
+                continue
+            if isinstance(v, (int, float)):
+                by[subj].append((t, v))
+    except sqlite3.Error:
+        return {}
+    return {h: r for h, r in ((h, disk_rate_of(v, now)) for h, v in by.items()) if r is not None}
+
+
 def rule_disk(f):
-    return [Alert(f"DISK {h['host']}", "warn",
-                  f"Build host {h['host']} has {h['disk_free_gb']:.0f} GB of disk free (alert under {DISK_MIN_GB} GB): builds "
-                  f"fail when it fills.", {"disk_free_gb": h["disk_free_gb"]})
-            for h in f["hosts"] if h.get("disk_free_gb") is not None and h["disk_free_gb"] < DISK_MIN_GB]
+    """A build host's disk is near the row guard's line (90% used, DISK_GUARD_GB free), by its level or by the time left
+    at the last hour's rate. 8 Dec 2026: worker_a fell from 2,851 GB free to 1,281 in eight hours while this alert stood
+    at 300 GB, below the line at which the guard was about to stop rows; lane 6 caught it, not the page.
+    A warning under DISK_WARN_MIN minutes to the line or within DISK_WARN_ABOVE_GB of it; a page under DISK_PAGE_MIN
+    minutes, within DISK_PAGE_ABOVE_GB, or past it."""
+    out = []
+    rates = f.get("disk_rate") or {}
+    for h in f["hosts"]:
+        free = h.get("disk_free_gb")
+        if free is None:
+            continue
+        rate = rates.get(h["host"])
+        above = free - DISK_GUARD_GB
+        mins = above / (-rate) * 60 if (rate is not None and rate < -1 and above > 0) else None
+        if above <= 0 or above < DISK_PAGE_ABOVE_GB or (mins is not None and mins < DISK_PAGE_MIN):
+            sev = "page"
+        elif above < DISK_WARN_ABOVE_GB or (mins is not None and mins < DISK_WARN_MIN):
+            sev = "warn"
+        else:
+            continue
+        if rate is None:
+            trend = "its rate over the last hour is not known"
+        elif rate < -1:
+            trend = f"it is filling at {-rate:.0f} GB an hour over the last hour"
+        else:
+            trend = "it is not falling over the last hour"
+        left = (f"; at that rate it reaches the line in {dur(mins * 60)}" if mins is not None else "")
+        past = (f"It is already {-above:.0f} GB past the row guard's line: the guard is stopping rows. " if above <= 0 else "")
+        out.append(Alert(f"DISK {h['host']}", sev,
+                         f"Build host {h['host']} has {free:.0f} GB of disk free; {trend}{left}. {past}The row guard on the host "
+                         f"stops rows at 90% used, about {DISK_GUARD_GB} GB free, and builds fail when the disk fills. Lane 6 "
+                         f"reclaims idle slots; check the other host before sending rows to it (python3 train/bin/v3ctl.py status).",
+                         {"disk_free_gb": free, "rate_gb_h": rate, "minutes_to_guard": mins}))
+    return out
 
 
 def rule_arm_stall(f):
@@ -2437,6 +2630,8 @@ RULES = (
     (rule_runner_stop_file, "RUNNER-STOP-FILE", False),
     (rule_hold_file, "HOLD-FILE ", False),
     (rule_signed_not_merging, "SIGNED-NOT-MERGING ", False),
+    (rule_union_not_launched, "UNION-NOT-LAUNCHED ", False),
+    (rule_refused_same, "REFUSED-SAME-REASON ", False),
     (rule_stale_hold, "STALE-HOLD ", False),
     (rule_head_rule_slow_decision, "HEAD-RULE-", False),
     (rule_rule_watch_dead, "RULE-WATCH-DEAD ", False),

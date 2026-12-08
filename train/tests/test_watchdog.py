@@ -996,8 +996,8 @@ def m_frozen_row():
 @case
 def n_disk():
     a = W.rule_disk(healthy(hosts=[host("worker_a", disk_free_gb=299.0), host("worker_b")]))
-    eq([(x.id, x.severity) for x in a], [("DISK worker_a", "warn")])
-    eq(ids(W.rule_disk(healthy(hosts=[host("worker_a", disk_free_gb=300.0), host("worker_b", disk_free_gb=None)]))), [])
+    eq([(x.id, x.severity) for x in a], [("DISK worker_a", "page")], "until 8 Dec a warning at 300 GB; that is past the row guard's line")
+    eq(ids(W.rule_disk(healthy(hosts=[host("worker_a", disk_free_gb=1300.0), host("worker_b", disk_free_gb=None)]))), [])
 
 
 # ------------------------------------------------------------ evaluate and transition
@@ -1986,6 +1986,136 @@ def the_two_daily_full_runs_on_github_are_on_the_page_and_alert():
        [("FULL-RUN-MISSING integration/ExampleOrg-agents", "warn"), ("FULL-RUN-MISSING main", "warn")], "no run for 15 h, or none on record: a warning each")
     eq(W.evaluate(healthy(full_runs=None))[0], [], "GitHub not read: no alert, and the page says so")
     assert "not read yet" in W.render_status(healthy(full_runs=None), {}, [])
+
+
+# `v3ctl.py gate 24` as it printed on the fleet box at 06:47Z on 8 Dec 2026 (the INFO and OLD lines shortened)
+GATE_OUT = """one-host drain gate over the last 24.0 h: 1436 minutes sampled, 1934 rows started
+  FAIL  demand, rows arriving an hour: 77.1   want <= 40.5 (one host's hourly starts at the level in force); median of 46 host-hours with work on offer all hour; arrivals = 1936 started -85 waiting
+  FAIL  rows running on both hosts, mean: 22.6   want <= 18
+  PASS  row wait on a host before start, p90 s: 0.0   want < 600
+  PASS  full test-suite rows waiting on a host now: 0   want = 0
+  FAIL  launchers waiting before dispatch, mean: 46.5   want <= 10
+  INFO  the one-host rate is measured at the level in force; one host alone would not be starved by the other
+  OLD   combined load5 of both hosts, mean: 97.8   was: want <= 72 (75% of one host's cores); would fail
+  INFO  rows queued on hosts, mean 0.2
+GATE NOT MET: do not drain a host on these numbers
+"""
+
+
+@case
+def the_one_host_line_on_the_page_keeps_each_failing_figure_whole():
+    # 8 Dec: the page read "... want <= 40.5 (one host's hourly starts at the level in force); median of; rows running ...":
+    # the first 110 characters of v3ctl's line, cut inside its next clause. The wording had been changed twice to "fit"
+    # and nobody read it through the cut. So this reads the line the way the page writes it: the gate's own output,
+    # through the watchdog's own parsing and cut, to the page's own line (the observer's term).
+    g = W.gate_result(GATE_OUT, NOW - 30, 24)
+    eq((g["met"], g["passes"], len(g["fails"])), (False, 2, 3))
+    eq(W.one_host_line(g, NOW),
+       "- one-host test, last 24 h: NOT MET (3 of 5 lines fail; measured 30 s ago): demand, rows arriving an hour: 77.1   want <= 40.5 "
+       "(one host's hourly starts at the level in force); rows running on both hosts, mean: 22.6   want <= 18; launchers waiting before "
+       "dispatch, mean: 46.5   want <= 10. Both build hosts are needed.")
+    # the same through a whole page
+    page = W.render_status(healthy(one_host=g), {}, [])
+    assert "at the level in force); rows running on both hosts" in page and "median of" not in page, [l for l in page.splitlines() if "one-host" in l]
+    # a failing line with no ";" inside the limit keeps the plain cut; one with none at all is kept whole
+    eq(W.gate_fail_text("  FAIL  " + "x" * 150 + "; tail"), "x" * 110)
+    eq(W.gate_fail_text("FAIL rows running on both hosts, mean: 22.6   want <= 18"), "rows running on both hosts, mean: 22.6   want <= 18")
+    eq(W.gate_result("nothing here\n", NOW, 24), None)
+    eq(W.gate_result("GATE NOT MET: no data yet\n", NOW, 24), None)
+    # and v3ctl's own format string still puts its first ";" inside the limit for any plausible figures
+    import v3ctl as V
+    src = open(V.__file__).read()
+    fmt = [l for l in src.splitlines() if "one host's hourly starts at the level in force" in l]
+    eq(len(fmt), 1, "the demand line's format string")
+    assert fmt[0].index(";") < fmt[0].index("median of"), fmt[0]
+
+
+@case
+def the_disk_alert_fires_before_the_row_guard_does_and_says_how_long_is_left():
+    # 8 Dec 2026: worker_a fell from 2,851 GB free to 1,281 in eight hours (about 230 GB an hour). The row guard stops rows at
+    # 90% used, about 800 GB free on these 7,935 GB disks; this alert stood at 300 GB, so the page would have said nothing
+    # until after rows were being stopped. Lane 6 caught it, not the watchdog.
+    def al(free, rate=None, other=4000.0):
+        f = healthy(hosts=[host("worker_a", disk_free_gb=free), host("worker_b", disk_free_gb=other)], disk_rate={} if rate is None else {"worker_a": rate})
+        return [(a.id, a.severity) for a in W.rule_disk(f)], (W.rule_disk(f)[0].message if W.rule_disk(f) else "")
+    eq(al(4000.0, -230.0)[0], [], "13 hours to the line: nothing")
+    eq(al(1448.0, -230.0)[0], [("DISK worker_a", "warn")], "2 h 49 min to the line at this rate: a warning")
+    m = al(1448.0, -230.0)[1]
+    assert "1448 GB" in m and "230 GB an hour" in m and "2 h 49 min" in m and "800 GB" in m and "row guard" in m, m
+    eq(al(1010.0, -230.0)[0], [("DISK worker_a", "page")], "under an hour to the line: a page")
+    eq(al(1700.0, -230.0)[0], [], "3 h 54 min: not yet")
+    eq(al(1700.0, -330.0)[0], [("DISK worker_a", "warn")], "the same disk filling faster: 2 h 43 min")
+    # with no rate known, or the disk not falling, the level alone decides: a warning within 400 GB of the line, a page within 100
+    eq(al(1250.0)[0], [], "no rate, 450 GB above the line")
+    eq(al(1150.0)[0], [("DISK worker_a", "warn")])
+    eq(al(1150.0, 50.0)[0], [("DISK worker_a", "warn")], "rising, but close")
+    eq(al(880.0, 50.0)[0], [("DISK worker_a", "page")])
+    assert "not falling" in al(1150.0, 50.0)[1], al(1150.0, 50.0)[1]
+    eq(al(700.0)[0], [("DISK worker_a", "page")], "past the line: the row guard is already stopping rows")
+    assert "is already" in al(700.0)[1], al(700.0)[1]
+    # each host by itself; a host with no reading is skipped
+    f = healthy(hosts=[host("worker_a", disk_free_gb=890.0), host("worker_b", disk_free_gb=None)], disk_rate={"worker_a": -100.0})
+    eq([(a.id, a.severity) for a in W.rule_disk(f)], [("DISK worker_a", "page")])
+    eq(al(900.0, -100.0)[0], [("DISK worker_a", "warn")], "exactly 100 GB above and exactly 60 minutes: still a warning")
+    # the rate comes from the recorder's own samples of the last hour
+    samples = [(NOW - 3600 + 60 * i, 2000.0 - 4.0 * i) for i in range(61)]          # 240 GB an hour
+    eq(round(W.disk_rate_of(samples, NOW)), -240)
+    eq(W.disk_rate_of(samples[:5], NOW), None, "too few samples, or too short a span, is no rate")
+    eq(W.disk_rate_of([(NOW - 100, 1000.0), (NOW - 90, 990.0)] * 6, NOW), None)
+
+
+@case
+def a_signed_change_refused_for_the_same_reason_round_after_round_is_said():
+    # 8 Dec 2026: three signed fixes for main (#85741, #86043, #86031) were refused "union check pending on the main chain"
+    # from 11:26Z, round after round, and no union check was ever launched for them: lane 9's pause on the union chain,
+    # meant for the window's members, held main's chain too. Nothing said so for 32 minutes; SIGNED-NOT-MERGING waits two
+    # hours. The recorder already keeps every refusal episode (table refusals); this reads it.
+    M = 60
+    def ref(pr, mins, n, reason="union-pending", log="main", last=30, text=None):
+        return {"log": log, "pr": pr, "head": "%040x" % pr, "reason": reason, "first_seen": NOW - mins * M, "last_seen": NOW - last, "n": n,
+                "sample": text or f"union check pending on the main chain (tree {pr:08x})"}
+    def al(refs, unions=None, pause=None):
+        f = healthy(refusals=refs, union_launches=unions or {}, chain_pause=pause)
+        return sorted((a.id, a.severity) for a in W.rule_refused_same_reason(f)), " ".join(a.message for a in W.rule_refused_same_reason(f))
+    three = [ref(85741, 32, 18), ref(86043, 29, 16), ref(86031, 16, 8)]
+    ids, m = al(three)
+    eq(ids, [("UNION-NOT-LAUNCHED main", "page")], "the oldest has waited over 30 minutes with no union launched")
+    assert "3 signed change(s)" in m and "#85741 (32 min, 18 rounds)" in m and "#86043 (29 min, 16 rounds)" in m and "#86031 (16 min, 8 rounds)" in m, m
+    assert "NO union check has been launched" in m and "union check pending on the main chain" in m, m
+    eq(al([ref(85741, 12, 5), ref(86043, 9, 4)])[0], [("UNION-NOT-LAUNCHED main", "warn")], "over 10 minutes: a warning; the 9-minute one rides with it")
+    assert "#86043" not in al([ref(85741, 12, 5), ref(86043, 9, 4)])[1], "only changes past the bar are named"
+    eq(al([ref(85741, 9, 4)])[0], [], "under 10 minutes: a union is normally launched within a round or two")
+    # a union launched for the change since the refusals began: the wait is the union running, not a fault
+    eq(al(three, unions={85741: [NOW - 31 * M], 86043: [NOW - 28 * M], 86031: [NOW - 15 * M]})[0], [])
+    ids, m = al(three, unions={85741: [NOW - 31 * M], 86043: [NOW - 28 * M]})
+    eq(ids, [("UNION-NOT-LAUNCHED main", "warn")], "one of three still has none, at 16 minutes")
+    assert "1 signed change(s)" in m and "#86031" in m and "#85741" not in m, m
+    eq(al(three, unions={85741: [NOW - 90 * M], 86043: [NOW - 90 * M], 86031: [NOW - 90 * M]})[0], [("UNION-NOT-LAUNCHED main", "page")],
+       "a union launched BEFORE the refusals began was for an older tree: it does not count")
+    # the pause marker lane 9 keeps is quoted when there is one
+    assert "PAUSED by L9 2026-12-08T06:57:34Z" in al(three, pause="PAUSED by L9 2026-12-08T06:57:34Z on XO GO (a): holder of union/.chain.lock")[1]
+    assert "pause marker" not in al(three)[1]
+    # the integration queue has its own alert id; a refusal the recorder has not seen for 15 minutes is over, not open
+    eq(al([ref(16027, 40, 20, log="int")])[0], [("UNION-NOT-LAUNCHED integration", "page")])
+    eq(al([ref(85741, 40, 20, last=16 * M)])[0], [], "last refused 16 minutes ago: the episode is ending")
+    # any other reason that is not a deliberate hold, on main, for an hour (union pending with its union running: 90 minutes)
+    eq(al([ref(15900, 61, 30, reason="no-receipt", text="no signer receipt for this head")])[0], [("REFUSED-SAME-REASON main no-receipt", "warn")])
+    m = al([ref(15900, 61, 30, reason="no-receipt", text="no signer receipt for this head")])[1]
+    assert "#85900" in m and "30 rounds" in m and "no signer receipt for this head" in m and "for 61 min" in m, m
+    eq(al([ref(15900, 59, 30, reason="no-receipt")])[0], [])
+    eq(al([ref(85741, 91, 40)], unions={85741: [NOW - 90 * M]})[0], [("REFUSED-SAME-REASON main union-pending", "warn")], "its union has run 90 minutes")
+    eq(al([ref(85741, 89, 40)], unions={85741: [NOW - 88 * M]})[0], [])
+    for reason in ("hold-file", "hold-label", "chain-order", "state", "draft", "head-moved"):
+        eq(al([ref(15900, 600, 300, reason=reason)])[0], [], reason + ": a deliberate hold or a state the change's owner sets; other alerts cover holds")
+    eq(al([ref(15900, 600, 300, reason="no-receipt", log="int")])[0], [], "the hour rule is for main; the chat branch's queue is held by design tonight")
+    eq(al([])[0], [])
+    f = healthy()                                   # the facts absent (an older store): silent, not an error
+    eq(W.rule_refused_same_reason(f), [])
+    names = [r.__name__ for r, _, _ in W.RULES]
+    assert "rule_union_not_launched" in names and "rule_refused_same" in names, names
+    f = healthy(refusals=three + [ref(15900, 61, 30, reason="no-receipt")], union_launches={}, chain_pause=None)
+    eq(sorted(a.id for a in W.evaluate(f)[0] if a.id.startswith(("UNION-", "REFUSED-"))), ["REFUSED-SAME-REASON main no-receipt", "UNION-NOT-LAUNCHED main"],
+       "through the rule list: each alert once")
 
 
 def main():

@@ -94,10 +94,61 @@ def db(path=None, readonly=False):
         c = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
     else:
         c = sqlite3.connect(path, timeout=30)
-        c.execute("PRAGMA journal_mode=WAL")
-        c.executescript(SCHEMA)
+        _retry(lambda: c.execute("PRAGMA journal_mode=WAL"))
+        _retry(lambda: c.executescript(_TABLES))      # CREATE ... IF NOT EXISTS only: safe from any number of openers at once
+        _views(c)
     c.row_factory = sqlite3.Row
     return c
+
+
+# The schema's tables and indexes (everything before the first view), and its views as {name: "CREATE VIEW ..."}.
+_VIEW_RE = re.compile(r"DROP VIEW IF EXISTS (\w+);\s*(CREATE VIEW \1 AS\b.*?);", re.S)
+_TABLES = SCHEMA[:_VIEW_RE.search(SCHEMA).start()]
+VIEWS = {m.group(1): m.group(2) for m in _VIEW_RE.finditer(SCHEMA)}
+OPEN_WAIT_S = 60          # how long an opener keeps trying against another writer before it gives up, loudly
+
+
+def _retry(fn, wait_s=None):
+    """Run fn, trying again while SQLite says the store is locked or busy (another writer is opening it too), for up to
+    OPEN_WAIT_S. Any other error, and a lock that outlasts the wait, is raised: an opener never returns half-opened."""
+    end = time.time() + (OPEN_WAIT_S if wait_s is None else wait_s)
+    while True:
+        try:
+            return fn()
+        except sqlite3.OperationalError as e:
+            if not any(w in str(e) for w in ("locked", "busy")) or time.time() >= end:
+                raise
+            time.sleep(0.05)
+
+
+def _views_wrong(c):
+    """The views whose stored text is not the text in SCHEMA (missing, or written by an older release)."""
+    have = {r[0]: " ".join((r[1] or "").split()) for r in c.execute("SELECT name, sql FROM sqlite_master WHERE type = 'view'")}
+    return [n for n, sql in VIEWS.items() if have.get(n) != " ".join(sql.split())]
+
+
+def _views(c):
+    """Bring the store's views to the text in SCHEMA. An ordinary open finds them right and writes nothing. When one is
+    missing or out of date it is replaced under the write lock (BEGIN IMMEDIATE), re-checked once the lock is held, so
+    two openers at once cannot interleave their drop and create: the second waits, then finds the work done.
+    Before 8 Dec 2026 every open ran "DROP VIEW IF EXISTS x; CREATE VIEW x" unlocked, and two services started in the
+    same second met in the middle (06:41:00Z: "view row_results already exists" in the watchdog's first pass)."""
+    if not _retry(lambda: _views_wrong(c)):
+        return
+    old = c.isolation_level
+    c.isolation_level = None                    # explicit transaction: nothing is committed behind our back
+    try:
+        _retry(lambda: c.execute("BEGIN IMMEDIATE"))
+        try:
+            for n in _views_wrong(c):
+                c.execute("DROP VIEW IF EXISTS %s" % n)
+                c.execute(VIEWS[n])
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+    finally:
+        c.isolation_level = old
 
 
 def emit(c, kind, subject, t=None, **data):
