@@ -1,9 +1,9 @@
 # The class floor: a row that has waited two hours gets one start in three
 
-Design and evidence, 8 Dec 2026 (AEDT), for the observer's read. **State: the engine that carries the rule is
-INSTALLED and deciding since 01:17:19Z on 8 Dec (`train/sched/pick.py` sha256 revision-bed9f7bf0, swapped in from
-revision-ceb73ec4c by `install-engine.sh --swap-equal`); the rule itself is OFF: `rr/SCHED-V3-FLOOR` does not exist, so the
-start order is unchanged. Next: `mode observe` on the observer's word, then `mode on` on its word.** Ruled by the observer
+Design and evidence, 8 Dec 2026 (AEDT), for the observer's read. **State: ON since 01:59:30Z on 8 Dec
+(`rr/SCHED-V3-FLOOR` `mode on`, sha256 revision-902263df7, built defaults; engine `train/sched/pick.py` revision-bed9f7bf0, installed
+01:17:19Z; observe from 01:33:00Z). The watch `train/sched/floor-watch.py` runs beside it and takes it back to observe.
+Undo: `bash train/sched/floor.sh observe '<why>'`.** Ruled by the observer
 (delegated; 10:28 and 10:33 AEDT 8 Dec): the measure is a floor, not ageing; one start in three for rows waiting over
 120 minutes; install by the engine's own sequence with no shortcut; "on" is its own word after the observe lines.
 
@@ -147,3 +147,54 @@ flag, the guard not restarted, the head file unchanged. PINNED names commit revi
 
 No watchdog rule error in the ten minutes. The floor file was not written: with it absent the new engine's decisions
 carry no floor record, which is what the three reads show.
+
+## Observe, 01:33:00Z to 01:59:30Z on 8 Dec
+
+Written as `mode observe` at the XO's minute 01:33:00Z on the observer's word (file revision-b90a369e9). Read with
+`train/bin/measure/floor_observe.py 2026-12-08T01:33:00` over the decision log and a 15-second recording of the waiter
+file (`~/train-v3/floor-observe/waiters.jsonl`). The observer decided on the 20-minute read (to 01:53:03Z) and ran the
+tool itself:
+
+- 2,014 decisions; 804 reached the ordered stage, all carrying the floor record; 28 real starts (27 class 2, 1 class 0).
+- Would-start lines: 7, all the gate row running `check-integration-targets-compile.sh` for change-revision-f83d84afd (class 5), after
+  waits of 128 to 145 minutes; the engine really answered WAIT behind a class 2 head each time; a host was open on all.
+- Would-start while a class 0 or 1 row waited: 0 of 7. The clause was seen live: a class 0 union row waited 01:45:13Z to
+  01:46:35Z, and all 35 ordered decisions in that stretch name NOBODY ([private quotation omitted]).
+- Share by replay, of all starts (ceiling 33%): the engine's own lines 3% (observe names only the oldest row); with the
+  next-oldest rows taken from the waiter recording, an estimate, 24%.
+- Decision time median 3,891 ms, 99% inside 4,598 (the old engine's hour before the swap: 4,219 and 5,653).
+- The named row asked 19 times in twenty minutes; 11 ended at a pacing hold before the ordered stage. A gate row's
+  launcher (`rr/slotdefault.sh`) waits 60 s between asks, 64 s with the reply; a lane row's about 30 s, 34 s with the
+  reply. Give-up: 240 asks (about 4 h 16 min) against 480 (about 4 h 32 min).
+- In observe "due" is true on every line (only a floor start resets the count), so would-start lines are not floor
+  starts; hence the replay.
+
+## On, 01:59:30Z on 8 Dec
+
+The observer's ON at 12:53 AEDT; the XO's minute 01:59:30Z; through `train/sched/floor.sh on` (file revision-ebc92139f, read
+by the observer). First real floor start 02:00:20Z: change-revision-f83d84afd's compile-check row after 154 minutes, on worker_b (loads
+51.5 and 35.5), ahead of 23 better-ranked waiters; the class 2 head started six seconds later on the other host.
+
+| read | decisions | starts | floor starts | share | class 5 over two hours | class 2 oldest |
+|---|---|---|---|---|---|---|
+| 5 minutes (02:04:33Z) | 505 | 8 | 2 | 25% | | 21 min |
+| 10 minutes (02:09:31Z) | 1,061 | 15 | 4 | 27% | 8 (oldest 142 min) | 19 min |
+
+The four: change-revision-f83d84afd (154 min), change-revision-123b04c0d's consumer-workspaces compile check (152), l2sg92x15541 (141), l2g96x15060 (144).
+A floor turn is taken only when the next-oldest row itself asks while a host is open, so the third and fourth came one
+and three ordinary starts after they were due.
+
+## The watch (`train/sched/floor-watch.py`, the observer's three pulls)
+
+Runs only while the file says `mode on`, every 15 s, under a wrapper that restarts it for as long as the file says on
+(the observer's term: it must never end silently with the floor on). One pull is `floor.sh observe`, then it stops:
+
+- A: a class 0 or 1 row has waited over 10 minutes, is asking, and a floor start was made in the last 10 minutes.
+- B: a class 2 row's wait passes 60 minutes. Not counted: a row already over 60 minutes when the watch first sees it
+  in class 2. The XO's hand stopgap lifted two-hour-old class 5 rows into class 2 with their old wait; counted, they
+  would have pulled the floor in its first 15 seconds. Ruled by the observer, 12:47 AEDT 8 Dec. The stopgap adds no new
+  lines now that the floor is on.
+- C: the engine's flag is gone or a tripped or fallback file is there.
+
+If this session is down the XO's safe step is `floor.sh observe`. Test: `train/sched/tests/floor-watch-test.sh`, eight
+cases against a temporary folder.
