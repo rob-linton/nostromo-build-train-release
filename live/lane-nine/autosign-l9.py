@@ -795,12 +795,14 @@ def gate_evidence(ev):
             if ev['src'] != 'repo': return 0, 'not the repo script at this head (src=%s)' % ev['src']
             if ev['bad'] > 0: return 0, '%d FAIL/NO DATA/SKIP/HARNESS/COULD-NOT-LOOK line(s)' % ev['bad']
             bt = ev.get('backend_touched')
+            if bt is False and ev.get('readers_block', NTR_READERS_UNREAD) is not None: return 0, 'main "nothing to run", but the readers guard withholds: %s' % ev.get('readers_block', NTR_READERS_UNREAD)
             if bt is False: return 1, 'ok (main "nothing to run"; the PR head touches no backend code by an independent diff)'
             return 0, ('main "nothing to run" but the PR touches backend code: a scope bug' if bt else 'main "nothing to run" and the PR file list could not be read')
         if NOTHING_RE.fullmatch(fin):
             if ev['src'] != 'repo': return 0, 'not the repo script at this head (src=%s)' % ev['src']
             if ev['bad'] > 0: return 0, '%d FAIL/NO DATA/SKIP/HARNESS/COULD-NOT-LOOK line(s)' % ev['bad']
             bt = ev.get('backend_touched')
+            if bt is False and ev.get('readers_block', NTR_READERS_UNREAD) is not None: return 0, 'NOTHING-TO-RUN, but the readers guard withholds: %s' % ev.get('readers_block', NTR_READERS_UNREAD)
             if bt is False: return 1, 'ok (NOTHING-TO-RUN; the PR head touches no backend scope by an independent diff)'
             return 0, ('NOTHING-TO-RUN but the PR touches backend scope: a scope bug' if bt else 'NOTHING-TO-RUN and the PR file list could not be read')
     if ev['rc'] != 0: return 0, 'rc %d' % ev['rc']
@@ -1484,6 +1486,45 @@ def docs_tl_block(G_, base_ref, H, sh_fn=None):
     except Exception as e_:
         return f'docs-tl check raised {type(e_).__name__}: could not look'
 
+def readers_table_rows(G_, ref, side, sh_fn):
+    """(None, rows) or (reason, None). READERS_TSV at ref: each non-blank, non-# line is <glob>TAB<crate>TAB<binary|*>. A table
+    it cannot read, a malformed line or no rows is a reason ('could not look'). Shared by DOCS-TL and the nothing-to-run guard."""
+    rt_, tab = sh_fn(['git', '-C', G_, 'show', f'{ref}:{READERS_TSV}'])
+    if rt_ != 0: return f'{READERS_TSV} could not be read at the {side}: could not look', None
+    rows_ = []
+    for n_, ln in enumerate(tab.splitlines(), 1):
+        if not ln.strip() or ln.startswith('#'): continue
+        cols = ln.split('\t')
+        if len(cols) < 3 or not all(cols[:3]): return f'{READERS_TSV}:{n_} at the {side} is not <glob>TAB<crate>TAB<binary|*>: could not look', None
+        rows_.append(cols[:3])
+    if not rows_: return f'{READERS_TSV} has no rows at the {side}: could not look', None
+    return None, rows_
+
+# Observer 13:53 AEDT 8 Dec (delegated; not the Captain's words), via XO: a tests-lane "nothing to run" row (MAIN_NOTHING_FINAL or
+# NOTHING_RE) is credited only when the head touches no backend scope AND no changed path (vs the merge-base, --no-renames) matches
+# a READERS_TSV row at the head AND at the base: a row launched from a wrong base can end "nothing to run" on a head whose manual
+# page or contract file a test outside backend/ reads. Any row that matches (a '*' binary or a '*' glob included), a table or diff
+# it cannot read, or any exception withholds. gate_evidence reads ev['readers_block']; absent means not read and withholds.
+NTR_READERS_UNREAD = 'the readers table was not read for this head'
+
+def readers_ntr_block(G_, base_ref, mb_, H, sh_fn=None):
+    """None only when no path H changes vs mb_ (--no-renames) matches a READERS_TSV row at H and at base_ref; else the reason."""
+    try:
+        sh_fn = sh_fn or sh
+        if not re.fullmatch(r'[0-9a-f]{40}', mb_ or ''): return 'merge-base could not be read'
+        r2, fl = sh_fn(['git', '-C', G_, 'diff', '--name-only', '--no-renames', mb_, H]); fs = [x for x in fl.splitlines() if x.strip()]
+        if r2 != 0 or not fs: return 'changed paths could not be read'
+        for side, ref in (('head', H), ('base', base_ref)):
+            e_, rows_ = readers_table_rows(G_, ref, side, sh_fn)
+            if e_: return e_
+            hit_ = [(f, r) for f in fs for r in rows_ if readers_glob_match(r[0], f)]
+            if hit_:
+                rb = sorted({f'{r[1]}:{r[2]}' for _, r in hit_})
+                return f'{len(hit_)} {READERS_TSV} match(es) at the {side}, e.g. {hit_[0][0]} -> {hit_[0][1][0]}; reader tests outside the lane scope must run: {" ".join(rb[:6])}'
+        return None
+    except Exception as e_:
+        return f'readers guard raised {type(e_).__name__}: could not look'
+
 def _docs_tl_block(G_, base_ref, H, sh_fn):
     r1, mb_ = sh_fn(['git', '-C', G_, 'merge-base', base_ref, H]); mb_ = mb_.strip()
     if r1 != 0 or not re.fullmatch(r'[0-9a-f]{40}', mb_): return 'merge-base could not be read'
@@ -1491,15 +1532,8 @@ def _docs_tl_block(G_, base_ref, H, sh_fn):
     if r2 != 0 or not fs: return 'changed paths could not be read'
     pats = sorted({x for x in set(fs) | {os.path.basename(f) for f in fs} if x})
     for side, ref in (('head', H), ('base', base_ref)):
-        rt_, tab = sh_fn(['git', '-C', G_, 'show', f'{ref}:{READERS_TSV}'])
-        if rt_ != 0: return f'{READERS_TSV} could not be read at the {side}: could not look'
-        rows_ = []
-        for n_, ln in enumerate(tab.splitlines(), 1):
-            if not ln.strip() or ln.startswith('#'): continue
-            cols = ln.split('\t')
-            if len(cols) < 3 or not all(cols[:3]): return f'{READERS_TSV}:{n_} at the {side} is not <glob>TAB<crate>TAB<binary|*>: could not look'
-            rows_.append(cols[:3])
-        if not rows_: return f'{READERS_TSV} has no rows at the {side}: could not look'
+        e_, rows_ = readers_table_rows(G_, ref, side, sh_fn)
+        if e_: return e_
         hit_ = [(f, r) for f in fs for r in rows_ if readers_glob_match(r[0], f)]
         if hit_:
             rb = sorted({f'{r[1]}:{r[2]}' for _, r in hit_})
@@ -1548,7 +1582,7 @@ def gate_row_label(key):
     """The step label queue-X-gaterow gives a gate: T:$(basename <script> .sh) (a .py keeps its extension)."""
     b = os.path.basename(key.split()[0]); return b[:-3] if b.endswith('.sh') else b
 
-def arm_notrun_covered(key, newest, logs, backend_touched=None):
+def arm_notrun_covered(key, newest, logs, backend_touched=None, readers_block=NTR_READERS_UNREAD):
     """XO 2 Dec rule: an arm step that did NOT run (train2 skipped / rc 97) counts only when the same gate has a green
     gate row at THIS head: newest[T:<label>] rc 0 AND that log's GATEEV for the same script passes gate_evidence (the
     gate-row evidence rule). Anything else refuses. Pure (fixture: rr/test-arm-notrun.sh)."""
@@ -1558,7 +1592,7 @@ def arm_notrun_covered(key, newest, logs, backend_touched=None):
     sc = os.path.basename(key.split()[0])
     evs = [ev for s_, ev in (logs.get(n[1], {}).get('gateev', {}) or {}).items() if os.path.basename(s_) == sc]
     if not evs: return False
-    res = [gate_evidence(dict(ev, backend_touched=backend_touched)) for ev in evs]
+    res = [gate_evidence(dict(ev, backend_touched=backend_touched, readers_block=readers_block)) for ev in evs]
     if n[0] != 0:   # XO 3 Dec: a non-zero row covers ONLY as an accepted check-tests-lane NOTHING-TO-RUN (independent scope read)
         return all(c > 0 and r.startswith('ok (NOTHING-TO-RUN') for c, r in res)
     return all(c > 0 for c, _ in res)
@@ -2877,10 +2911,12 @@ def main():
         need = [l.strip() for l in gr.splitlines()[1:] if l.startswith(' ') and l.strip()]  # SKIP-NOT-MEMBER lines are not needed rows
         si_, wa_, ia_ = sync_gate(p, m, H, frc, logs=logs); why += wa_; ignored += ia_
         if si_: SYNC_INFO[p] = si_
+        rblock = NTR_READERS_UNREAD   # observer 13:53 (8 Dec): readers guard result; unread withholds the nothing-to-run credit
         btouch = None   # XO 3 Dec: independent backend-scope read for the NOTHING-TO-RUN rule (None = could not read = refuse)
         if frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb):
             drc, dfl2 = sh(['git', '-C', G, '-c', 'diff.ignoreSubmodules=none', 'diff', '--name-only', mb, H])   # follow-up m2
             if drc == 0: btouch = backend_scope_touched([x for x in dfl2.splitlines() if x.strip()])
+            if btouch is False: rblock = readers_ntr_block(G, f'refs/l9s/base-{p}', mb, H)   # observer 13:53: the nothing-to-run readers guard
             # XO ruling 2 Dec 07:2xZ: the own-tests T rule replaces "T: zero tests reported" and the scripts-only special case
             why = [w for w in why if w != SCRIPTS_ONLY_ZERO]
             if drc != 0: why.append('T: the PR file list could not be read (own-tests rule): refuse')
@@ -2938,7 +2974,7 @@ def main():
             for k, rc, cat in news:
                 if k == CWT_KEY and deferc and (rc == 'NOT-RUN' or cat == 'CB'):
                     continue   # route B: decided once below from the parked head row (deferred to the union, or refused)
-                if (rc == 'NOT-RUN' or cat == 'CB') and arm_notrun_covered(k, newest, logs, backend_touched=btouch):   # XO 2 Dec: a NOT-RUN or CB (cargo blocked, never ran) arm step counts only beside a green gate row
+                if (rc == 'NOT-RUN' or cat == 'CB') and arm_notrun_covered(k, newest, logs, backend_touched=btouch, readers_block=rblock):   # XO 2 Dec: a NOT-RUN or CB (cargo blocked, never ran) arm step counts only beside a green gate row
                     ignored.append(f'A-COVERED: {k} {"CB rc=" + rc if cat == "CB" else "NOT-RUN"} in the arm; green gate row T:{gate_row_label(k)} at this head'); continue
                 if cat == 'CB':
                     why.append(f'A: arm CB {k} rc={rc}: cargo blocked, the check never ran; needs a green gate row T:{gate_row_label(k)} at this head ({os.path.basename(arm)})'); continue
