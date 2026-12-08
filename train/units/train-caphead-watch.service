@@ -1,0 +1,21 @@
+# Build train v3: one of v3's own units. Edit in this repo, then train/bin/install-v3.sh.
+# The confined head's watch under the restarting wrapper (train/sched/watch-run.sh SCHED-V3-CAPHEAD caphead-watch.py). It runs
+# only while rr/SCHED-V3-CAPHEAD says "mode on"; otherwise the wrapper waits armed (WATCH_ARM_S: ten years). After a pull the
+# unit starts again and waits armed, so the watch is there the next time the rule is turned on. The observer, 8 Dec 2026:
+# a watch started from a session's shell dies with the session, with the rule still on.
+[Unit]
+Description=Build train v3: confined-head watch (watch-run.sh, caphead-watch.py); puts rr/SCHED-V3-CAPHEAD back to observe on its pulls, nothing else
+
+[Service]
+Type=simple
+WorkingDirectory=%h/src/build-train
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=WATCH_ARM_S=315360000
+ExecStart=/bin/bash %h/src/build-train/train/sched/watch-run.sh SCHED-V3-CAPHEAD caphead-watch.py
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

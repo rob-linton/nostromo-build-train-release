@@ -1625,7 +1625,8 @@ def units_have_the_agreed_settings():
     assert "OnCalendar=*:0/10" in timer and "Unit=train-drift.service" in timer and "WantedBy=timers.target" in timer
     # the two rule watches (8 Dec 2026): a wrapper under bash, armed for ever, restarted like the rest
     for n, ex_end, env in (("train-charge-watch", "train/sched/charges/charge-watch-run.sh", "CHARGE_ARM_S=315360000"),
-                           ("train-floor-watch", "train/sched/watch-run.sh SCHED-V3-FLOOR floor-watch.py", "WATCH_ARM_S=315360000")):
+                           ("train-floor-watch", "train/sched/watch-run.sh SCHED-V3-FLOOR floor-watch.py", "WATCH_ARM_S=315360000"),
+                           ("train-caphead-watch", "train/sched/watch-run.sh SCHED-V3-CAPHEAD caphead-watch.py", "WATCH_ARM_S=315360000")):
         lines = open(os.path.join(UNITS, n + ".service")).read().splitlines()
         for must in ("Restart=always", "RestartSec=30", "WantedBy=default.target", "WorkingDirectory=%h/src/build-train",
                      "Environment=PYTHONUNBUFFERED=1", "Environment=HOME=%h", "Environment=" + env):
@@ -1633,7 +1634,9 @@ def units_have_the_agreed_settings():
         ex = [l for l in lines if l.startswith("ExecStart=")]
         assert ex == ["ExecStart=/bin/bash %h/src/build-train/" + ex_end], f"{n}: {ex}"
         assert os.path.exists(os.path.join(REPO, ex_end.split()[0])), f"{n}: its script is not in the repo"
-    eq(sorted(os.listdir(UNITS)), ["train-charge-watch.service", "train-drift.service", "train-drift.timer", "train-evlog.service",
+        if len(ex_end.split()) == 3:     # the wrapper's two arguments: the watch script must be beside it
+            assert os.path.exists(os.path.join(REPO, "train", "sched", ex_end.split()[2])), f"{n}: its watch script is not in the repo"
+    eq(sorted(os.listdir(UNITS)), ["train-caphead-watch.service", "train-charge-watch.service", "train-drift.service", "train-drift.timer", "train-evlog.service",
                                    "train-floor-watch.service", "train-reaper.service", "train-sched-guard.service",
                                    "train-watchdog.service"])
 
@@ -1654,7 +1657,7 @@ def installer_touches_only_v3_units():
     write(log, "")
     r = run_install([], dst, log)
     eq(r.returncode, 0, r.stderr)
-    eq(sorted(os.listdir(dst)), ["train-charge-watch.service", "train-drift.service", "train-drift.timer", "train-evlog.service",
+    eq(sorted(os.listdir(dst)), ["train-caphead-watch.service", "train-charge-watch.service", "train-drift.service", "train-drift.timer", "train-evlog.service",
                                  "train-floor-watch.service", "train-reaper.service", "train-sched-guard.service",
                                  "train-signer.service", "train-watchdog.service"])
     eq(open(os.path.join(dst, "train-signer.service")).read(), "lane 9's unit\n", "a unit that is not v3's was changed")
