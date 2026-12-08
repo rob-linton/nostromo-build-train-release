@@ -179,10 +179,23 @@ by the observer). First real floor start 02:00:20Z: change-revision-f83d84afd's 
 |---|---|---|---|---|---|---|
 | 5 minutes (02:04:33Z) | 505 | 8 | 2 | 25% | | 21 min |
 | 10 minutes (02:09:31Z) | 1,061 | 15 | 4 | 27% | 8 (oldest 142 min) | 19 min |
+| 15 minutes (02:14:31Z) | 1,631 | 22 | 5 | 23% | 7 (oldest 145 min) | 19 min |
+| 30 minutes (02:29:33Z) | 3,422 | 43 | 11 | 26% | 3 (oldest 142 min) | 22 min |
 
 The four: change-revision-f83d84afd (154 min), change-revision-123b04c0d's consumer-workspaces compile check (152), l2sg92x15541 (141), l2g96x15060 (144).
 A floor turn is taken only when the next-oldest row itself asks while a host is open, so the third and fourth came one
 and three ordinary starts after they were due.
+
+The observer accepted the 30-minute read (13:31 AEDT 8 Dec) and the floor stays on: 11 floor starts of 43, every one a
+class 5 row that had waited 141 to 154 minutes; the rows over two hours went from 18 near the mark at 01:43Z to 3. No
+pull. Ordinary starts before each floor start: 1, 2, 3, 5, 5, 2, 3, 2, 3, 2, 3 (the rule's two, plus up to three while
+the named row waited to ask at an open moment: a gate row asks every 64 s). The hand stopgap lines came out of
+class-members at 03:11:50Z.
+
+Two facts the first hours showed. Class 3 is in practice served by the floor too: class 2 is a steady stream that
+never empties, so three classes behave as two (the observer, 14:27 AEDT: no hand line; revisit after the fast poll).
+And no class 0 or 1 row asked in the first ninety minutes with the rule on, so pull A and the release clause have been
+seen live only in observe (01:46Z).
 
 ## The watch (`train/sched/floor-watch.py`, the observer's three pulls)
 
