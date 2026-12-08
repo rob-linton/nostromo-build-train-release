@@ -8,8 +8,15 @@ O=${1:?out file}; LOADMAX=80
 load1() { cut -d' ' -f1 /proc/loadavg; }
 over() { awk -v m="$LOADMAX" '{exit !($1 > m)}' /proc/loadavg; }
 echo "CENSUS START $(date -u +%TZ) / avail=$(df -BG --output=avail / | tail -n 1 | tr -d ' ') GiB" >> "$O"
+# Resume: a folder already measured in any earlier ~/l6-census-*.txt today is skipped (its figure stands).
+done_list=$(cat "$HOME"/l6-census-*.txt 2>/dev/null | awk '$1 ~ /^[0-9]+G$/ {print $2}')
 for d in /home/builduser/*/ /home/builduser/.[!.]*/; do
   [ -d "$d" ] || continue
+  grep -qxF "$d" <<< "$done_list" && continue
+  # XO 21:2x AEDT: a folder that stopped the census 3 times on load is skipped and recorded once as unmeasured.
+  grep -qF "UNMEASURED-LOAD $d" "$HOME"/l6-census-*.txt 2>/dev/null && continue
+  if [ "$(cat "$HOME"/l6-census-*.txt 2>/dev/null | grep -cF "STOP-LOAD during $d ")" -ge 3 ]; then
+    echo "UNMEASURED-LOAD $d ($(basename "$d"): unmeasured (load), 3 load stops) $(date -u +%TZ)" >> "$O"; continue; fi
   over && { echo "STOP-LOAD before $d load1=$(load1) $(date -u +%TZ)" >> "$O"; break; }
   t=$(mktemp); ionice -c3 nice -n19 du -sxBG --exclude=remote-target-l6 "$d" > "$t" 2>/dev/null & c=$!
   stopped=0
