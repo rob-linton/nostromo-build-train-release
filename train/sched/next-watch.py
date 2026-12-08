@@ -4,7 +4,9 @@
 slows the decisions the rule steps down by itself: when the median decision time over the last ten minutes passes 5 s,
 or 99% of them are not inside 7 s, with the rule on and more than two rows, it is set to two rows, once, through
 `next.sh rows 2` (one CHANGES line), and the watch goes on. If ten minutes later the figures are still over at two
-rows, the watch takes the rule back itself, `next.sh observe` (one CHANGES line), and ends with 3. (Until 8 Dec it ended
+rows (ten minutes running: a reading back inside the bars stops the clock), the watch takes the rule back itself,
+`next.sh observe` (one CHANGES line), and ends with 3. A watch that starts and finds the rule already at two rows and
+over (it was restarted after its own step down, whose clock is only in memory) starts the ten minutes at that sight. (Until 8 Dec it ended
 with 3 and left the file "for a person"; as a unit nobody hears an exit code, so a rule that is still slowing the
 decisions would have stayed on with its watch restarting every ten minutes. Observe is today's behaviour and one word
 turns the rule on again.)
@@ -84,7 +86,12 @@ def main():
                 stamp(), rows, med, p99, n, (r.stdout + r.stderr).strip()[:160], r.returncode, settings()), flush=True)
             return 3
         elif over and rows <= 2 and stepped is None:
-            stepped = now                    # already at two rows or fewer when first seen over: give it the same ten minutes
+            # at two rows or fewer and over, with no clock running: a watch started again after its own step down (the clock is
+            # only in memory; the observer, 8 Dec), or a rule a person set to two rows. The ten minutes start at this first sight.
+            stepped = now
+            print('%s over at %d rows (median %d ms, 99%% point %d ms over %d decisions) with no step-down clock running: ten minutes from now, then the rule goes back to observe' % (stamp(), rows, med, p99, n), flush=True)
+        elif not over and rows <= 2 and stepped is not None:
+            stepped = None                   # back inside the bars at two rows: the clock stops; a later spell over gets its own ten minutes
         if now - last >= 300 or '--once' in a:
             print('%s on, rows %d; ten-minute decision time: median %d ms, 99%% point %d ms over %d decisions%s' % (stamp(), settings()[1] or 0, med, p99, n, '' if n >= MIN_N else ' (too few to judge)'), flush=True)
             last = now

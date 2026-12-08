@@ -40,5 +40,26 @@ sys.argv = ['next-watch.py', '--every', '1']
 raise SystemExit(m.main())
 PY
 [ $rc = 3 ] && grep -q 'STEPPED DOWN TO 2 ROWS' $T/out2 && grep -q 'STILL OVER AT 2 ROWS' $T/out2 && [ "$(sed -n 1,2p $T/rr/SCHED-V3-NEXT | tr '\n' ' ')" = "mode observe rows 2 " ] && grep -q 'PULLED BACK TO OBSERVE' $T/out2 && [ "$(grep -c 'NEXT OBSERVE (next watch pull: still over at 2 rows' $T/rr/CHANGES.md)" = 1 ] && ok "still over ten minutes after the step down: the watch takes the rule back to observe itself (one CHANGES line) and ends with 3" || bad "still over (rc $rc; $(tail -n 2 $T/out2 | cut -c1-200))"
+# a watch started again AFTER the step down (its ten-minute clock was only in memory): it finds the rule on at two rows and still slow
+sim() { python3 -B - "$H/next-watch.py" "$@" <<'PY'
+import importlib.util, sys, time
+s = importlib.util.spec_from_file_location('w', sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+seq = [int(x) for x in sys.argv[2].split(',')]            # the ten-minute median at each look, one look a (faked) minute
+t = [time.time()]; k = [0]; m.time.time = lambda: t[0]
+def fake_sleep(x): t[0] += 60; k[0] += 1
+m.time.sleep = fake_sleep
+m.window = lambda now: [seq[min(k[0], len(seq) - 1)]] * 400
+sys.argv = ['next-watch.py', '--every', '60', '--hours', str(float(sys.argv[3]) / 60)]
+rc = m.main(); print('LOOKS %d' % (k[0] + (0 if rc == 3 else 0))); raise SystemExit(rc)
+PY
+}
+mk 2; sim 5200 30 > $T/out3 2>&1; rc=$?
+[ $rc = 3 ] && grep -q 'with no step-down clock running' $T/out3 && grep -q 'PULLED BACK TO OBSERVE' $T/out3 && [ "$(sed -n 1,2p $T/rr/SCHED-V3-NEXT | tr '\n' ' ')" = "mode observe rows 2 " ] && [ "$(grep -c 'NEXT OBSERVE (next watch pull' $T/rr/CHANGES.md)" = 1 ] && ok "started with the rule already at two rows and slow: ten minutes from first sight, then back to observe (one CHANGES line)" || bad "restart at two rows (rc $rc; $(tail -n 2 $T/out3 | cut -c1-200))"
+mk 2; sim 5200 8 > $T/out3 2>&1; rc=$?
+[ $rc = 7 ] && ! grep -q 'PULLED' $T/out3 && [ "$(sed -n 1p $T/rr/SCHED-V3-NEXT)" = "mode on" ] && ok "... and not before the ten minutes are up" || bad "pulled early (rc $rc)"
+mk 2; sim 5200,5200,5200,5200,5200,4000,5200,5200,5200,5200,5200,5200,5200,5200,5200 13 > $T/out3 2>&1; rc=$?
+[ $rc = 7 ] && ! grep -q 'PULLED' $T/out3 && [ "$(sed -n 1p $T/rr/SCHED-V3-NEXT)" = "mode on" ] && ok "a reading back inside the bars stops the clock: a later spell over gets its own ten minutes" || bad "clock not reset (rc $rc; $(tail -n 2 $T/out3 | cut -c1-200))"
+mk 2; sim 5200,5200,5200,5200,5200,4000,5200 30 > $T/out3 2>&1; rc=$?
+[ $rc = 3 ] && grep -q 'PULLED BACK TO OBSERVE' $T/out3 && ok "... and when that spell lasts ten minutes the rule goes back to observe" || bad "second spell (rc $rc)"
 unset NEXT_RR NEXT_STATE NEXT_ENGINE
 [ $fail = 0 ] && echo "NEXT-WATCH-TEST PASS" || { echo "NEXT-WATCH-TEST FAIL"; exit 1; }
