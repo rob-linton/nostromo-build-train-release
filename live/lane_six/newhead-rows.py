@@ -18,7 +18,7 @@ for p in prs:
     B=g('merge-base',H,f'refs/l6tl/base-{p}'); files=g('diff','--name-only',B,H).split('\n')
     lane=next((t for t in ('l1','l2','l3','l4','l5','l7','l8','l9') if t in j['headRefName']),'l6')
     u=f'l6-arm-{p}{sfx}'
-    r=subprocess.run(['systemd-run','--user','-q','--unit',u,'-p','RuntimeMaxSec=infinity','/usr/bin/bash','-c',f'bash {X}/arm-first-seq-noc.sh {p}:{H} > {X}/arm-{p}{sfx}.out 2>&1'],stdin=subprocess.DEVNULL)
+    r=subprocess.CompletedProcess([],0) if os.environ.get('NOARM')=='1' else subprocess.run(['systemd-run','--user','-q','--unit',u,'-p','RuntimeMaxSec=infinity','/usr/bin/bash','-c',f'bash {X}/arm-first-seq-noc.sh {p}:{H} > {X}/arm-{p}{sfx}.out 2>&1'],stdin=subprocess.DEVNULL)
     lock='backend/Cargo.lock' in files
     print(p,H[:8],base[:30],'B',B[:8],'files',len(files),'arm',u,'rc',r.returncode,'NO-TL(Cargo.lock)' if lock else f'tl {lane}tls{p}')
     if lock or not B: continue
