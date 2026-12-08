@@ -35,7 +35,8 @@ def epoch(s):
 
 def stats(v):
     s = sorted(x[0] for x in v)
-    red = sum(1 for x in v if x[1] not in (0, None))
+    red = sum(1 for x in v if x[1])          # x[1] is True when any STEP of the row ended non-zero (8 Dec: this counted the
+                                               # launcher's exit code, which is 0 for most red rows; the other measures were fixed on 7 Dec)
     return {'rows': len(v), 'median_s': s[len(s) // 2], 'p90_s': s[min(len(s) - 1, int(len(s) * 0.9))], 'red': red,
             'red_per_100': round(100.0 * red / len(v), 1)}
 
@@ -47,7 +48,9 @@ def read(rows, trial):
         if secs is None:
             continue
         try:
-            lab = tuple(s[1] for s in json.loads(steps or '[]'))
+            st = json.loads(steps or '[]')
+            lab = tuple(s[1] for s in st)
+            rc = any(s[0] not in (0, '0') for s in st)      # red by STEP result, not by the launcher's exit code
         except (ValueError, IndexError, TypeError):
             continue
         grp = 'trial slots' if (host, slot) in trial else 'other slots'
