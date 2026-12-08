@@ -60,6 +60,11 @@ M = {
     "a-failed-write-is-not-seen": (WD, '    if wf and wf.get("recent"):\n', '    if False:\n'),
     "a-failed-write-warns-for-ever": (PL, "'recent': bool(lines) and now - t <= window_s,", "'recent': bool(lines),"),
     "an-empty-fail-file-warns": (PL, "'recent': bool(lines) and now - t <= window_s,", "'recent': now - t <= window_s,"),
+    "a-ruled-line-withdraws-nothing": (PL, "        if last_ruled.get((p['tag'], p['head']), -1) > i:\n            continue", "        pass"),
+    "a-ruled-line-withdraws-later-lines-too": (PL, "        if last_ruled.get((p['tag'], p['head']), -1) > i:", "        if last_ruled.get((p['tag'], p['head']), -1) >= 0:"),
+    "a-ruled-line-withdraws-every-commit-of-the-row": (PL, "            last_ruled[(p['tag'], p['head'])] = i\n", "            last_ruled[(p['tag'], p['head'])] = i\n            for q in recs: last_ruled[(q['tag'], q['head'])] = i if q['tag'].rsplit('-', 1)[0] == p['tag'].rsplit('-', 1)[0] else last_ruled.get((q['tag'], q['head']), -1)\n"),
+    "a-ruled-line-needs-no-reason": (PL, "head=([0-9a-f]{6,40}) :: (\\S.*)$')      # the reason is required", "head=([0-9a-f]{6,40}) ::(.*)$')"),
+    "a-withdrawal-is-not-shown-on-the-page": (WD, "            + (f\"; {c['RULED']} line(s) withdrawn by a RULED line\" if c.get(\"RULED\") else \"\"))", "            )"),
     "the-rules-are-not-in-the-list": (WD, '    (rule_row_not_launched, "ROW-NOT-LAUNCHED ", False),\n', ''),
 }
 

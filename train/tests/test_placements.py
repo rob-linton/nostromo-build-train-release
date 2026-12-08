@@ -337,6 +337,27 @@ def a_placement_line_that_could_not_be_written_is_a_warning_that_the_log_has_a_h
 
 
 @case
+def a_ruled_line_withdraws_the_lines_written_before_it_for_that_row_and_commit():
+    ru = lambda ago, tag, pr, why="XO 07:20Z: written in error by rows-1162 (the row ran as l2fir86036)": f"{ts(ago)} RULED {tag} pr={pr} head={tag.rsplit('-', 1)[1]} :: {why}"
+    bad = nl(600, "gated86004-11111111", "86004", "error", "launcher ended with no placement line")
+    eq(alerts(facts([bad])), [("ROW-NOT-LAUNCHED #86004", "page")], "a false line for a release-class change pages")
+    f = facts([bad, ru(300, "gated86004-11111111", "86004")])
+    eq(alerts(f), [], "withdrawn")
+    line = W.placements_line(f)
+    assert "error 1 (owed)" in line and "1 line(s) withdrawn by a RULED line" in line and "none still owed" in line, line
+    # it withdraws only what came BEFORE it: the same row refused again afterwards is owed again
+    eq(alerts(facts([bad, ru(300, "gated86004-11111111", "86004"), nl(100, "gated86004-11111111", "86004", "refused")])), [("ROW-NOT-LAUNCHED #86004", "page")])
+    # another row, or the same row at another commit, is not touched
+    eq(alerts(facts([bad, ru(300, "l1x86004-11111111", "86004")])), [("ROW-NOT-LAUNCHED #86004", "page")])
+    eq(alerts(facts([bad, ru(300, "gated86004-aaaaaaaa", "86004")])), [("ROW-NOT-LAUNCHED #86004", "page")])
+    # a RULED line must say who and why: without a reason it is a line that could not be read, and withdraws nothing
+    f = facts([bad, f"{ts(300)} RULED gated86004-11111111 pr=86004 head=11111111 ::", f"{ts(200)} RULED gated86004-11111111 pr=86004 head=11111111 :: "])
+    eq(alerts(f), [("ROW-NOT-LAUNCHED #86004", "page")])
+    eq(f["placements"]["bad"], 2)
+    eq(P.parse(ru(300, "gated86004-11111111", "86004"))["kind"], "RULED")
+
+
+@case
 def the_status_page_and_the_rule_list_carry_the_new_rules():
     names = [r.__name__ for r, _, _ in W.RULES]
     assert "rule_row_not_launched" in names and "rule_placements_unread" in names, names

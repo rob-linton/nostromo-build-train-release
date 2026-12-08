@@ -637,7 +637,8 @@ def placements_line(f):
     line = (f"- placements in the last 2 h (rr/placements.log, one line for every row asked for): {c.get('LAUNCHED', 0)} launched; "
             f"not launched: no-pick {c.get('no-pick', 0)}, refused {c.get('refused', 0)}, error {c.get('error', 0)} (owed); "
             f"head-moved {c.get('head-moved', 0)}, not-due {c.get('not-due', 0)}{nd}, duplicate {c.get('duplicate', 0)}, "
-            f"nothing-to-run {c.get('nothing-to-run', 0)}")
+            f"nothing-to-run {c.get('nothing-to-run', 0)}"
+            + (f"; {c['RULED']} line(s) withdrawn by a RULED line" if c.get("RULED") else ""))
     n, old = len(p["open"]), len(p.get("old") or [])
     if n or old:
         pages = len(_placement_rows(p, True))
