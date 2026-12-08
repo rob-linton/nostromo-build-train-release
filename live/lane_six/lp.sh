@@ -41,9 +41,17 @@ rawgate() { local TP=$1 H=$2 db=$3 G=$4; local s; s=$(lp_kpick $TP int $db "$G")
 declare -F lp_okhead_body >/dev/null || eval "lp_okhead_body() $(declare -f okhead | tail -n +2)"
 okhead() { local o r; export L6_PLACE_PR="$1" L6_PLACE_HEAD="$2"; o=$(lp_okhead_body "$@"); r=$?; [ -n "$o" ] && echo "$o"
   [ $r = 0 ] || [ "${3:-}" = arm ] || l6_placed NOT-LAUNCHED "${3:-row}-${2:0:8}" "$1" "$2" head-moved "$o" > /dev/null; return $r; }
-declare -F lp_pick_body >/dev/null || eval "lp_pick_body() $(declare -f pick | tail -n +2)"
-pick() { local s; s=$(lp_pick_body "$@"); if [ -z "$s" ] && ! l6_placed_recent "$1-${H:0:8}"; then
-    l6_placed NOT-LAUNCHED "$1-${H:0:8}" "$2" "${H:-}" no-pick "pick gave up: no slot after the 480 tries (about 4 h)" > /dev/null; fi; echo "$s"; }
+# pick is NOT wrapped (XO 8 Dec, observer 16:35 AEDT): it keeps its own body under its own name, so every launcher edit of the form
+# eval "$(declare -f pick | sed ...)" (tests-lane hint on/off, #0 class hint, l6-run2 yield, slot list, pick0 rename) still reaches the
+# SLOTPICK_TAGHINT and `bash slotpick.sh` text. The give-up path (480 tries ran out) gets ONE call to l6_pick_gaveup, injected just before
+# pick's last `echo ""`; an edited copy carries the call with it. Injected once per definition (a second `. lp.sh` re-defines pick, then
+# injects again); a pick() with no final `echo ""` is left as it is, with one LP-PICK-INJECT-FAIL line on stderr (loud, never silent).
+l6_pick_gaveup() { l6_placed_recent "$1-${H:0:8}" || l6_placed NOT-LAUNCHED "$1-${H:0:8}" "$2" "${H:-}" no-pick "pick gave up: no slot after the 480 tries (about 4 h)" > /dev/null; }
+if ! declare -f pick | grep -q l6_pick_gaveup; then
+  lp_pick_new=$(declare -f pick | awk '{L[NR]=$0} END {k=0; for (i=NR;i>0;i--) if (L[i] ~ /^    echo ""$/) {k=i; break}; for (i=1;i<=NR;i++) {if (i==k) print "    l6_pick_gaveup \"$@\";"; print L[i]}}')
+  if grep -q l6_pick_gaveup <<< "$lp_pick_new"; then eval "$lp_pick_new"; else echo "LP-PICK-INJECT-FAIL: pick() has no final echo \"\" line; this launcher writes no no-pick placement line" >&2; fi
+  unset lp_pick_new
+fi
 declare -F lp_res_body >/dev/null || eval "lp_res_body() $(declare -f res | tail -n +2)"
 res() { local o=$1 r tg; r=$(lp_res_body "$o"); tg="${TP:-gated${sfx:-}}-${H:0:8}"
   grep -qa 'DETACHED-LAUNCH' <<< "$o" || r="$r WHOLE: $(tr '\n\t' '  ' <<< "$o" | cut -c1-3000)"
