@@ -88,6 +88,14 @@ on the harder stretch. Leaving whole-crate rows out of the floor took the worst 
 - Install: the engine's own sequence (`train/sched/install-engine.sh`, `docs/SCHEDULER.md`): parity evidence on the
   new file, lane 6's inert install, two hours of shadow with zero differences, the swap at the XO's minute. Then
   `mode observe` and its lines read by the observer; then `mode on` on the observer's word at the XO's minute.
+- The swap's read-back (a standing term of the observer and XO, 11:03 AEDT 8 Dec, for every whole-file swap into a live
+  train path): the candidate is rebuilt on the file live AT the swap minute, and before the swap the diff of live
+  against candidate is read back with its added and removed counts; any removed line is explained or the swap stops.
+  First read, 00:02:50Z on 8 Dec: live `~/train-v3/sched/pick.py` is revision-ceb73ec4c (the hash `rr/SCHED-V3-ON` names);
+  candidate revision-bed9f7bf0; **93 lines added, 3 removed**, in eight places. The three removed lines are each replaced by
+  the same line with one addition: the wait test gains ` and not floor_on` (a floor row does not wait), and the two
+  log lines (decision log, shadow log) gain `'floor': ...` beside `'head': ...`. Nothing else of the live file is
+  changed or dropped. Repeated at the swap minute against whatever is live then.
 - Undo: `rm rr/SCHED-V3-FLOOR`. The next decision is today's order.
 - The watch that removes the file when it is on (to be written with the switch-on): a class 0 or 1 row waiting more
   than 10 minutes while floor starts are being made; class 2's oldest wait passing 60 minutes (the replay's worst
