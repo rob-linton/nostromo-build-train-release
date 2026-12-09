@@ -708,6 +708,21 @@ def placements_line(f):
     return line
 
 
+def waiting_stems(path=None):
+    """Read only. The first word of each hint waiting at the slot picker (rr/slotpick-waiters.tsv): a row's name stem, such
+    as l2ssoca. A row asked for again by its lane waits there, in no store table, until it is picked. -> a set, or None
+    when the list cannot be read (then nothing is taken as waiting)."""
+    try:
+        out = set()
+        for line in open(path or WAITERS_TSV, errors="replace"):
+            w = line.split("\t", 1)[0].split("|", 1)[0].split()
+            if w:
+                out.add(w[0])
+        return out
+    except OSError:
+        return None
+
+
 def rule_row_not_launched(f):
     """A row that was asked for was not launched and is still owed (rr/placements.log), on a change where that cannot
     wait for a half-hourly read: the release class, the bottom of a stack, a change named on an EXEMPT line, or a release
@@ -718,6 +733,7 @@ def rule_row_not_launched(f):
     (r38tools did not launch at 04:26:19Z on 8 Dec because its change word failed the head re-check).
     The watchdog only reads and pages: it relaunches nothing."""
     p = f.get("placements")
+    waiting = f.get("waiting_stems") or set()
     by = collections.OrderedDict()
     for o in _placement_rows(p, True):
         by.setdefault(o["pr"] if o["pr"] != "-" else o["tag"], []).append(o)
@@ -732,6 +748,19 @@ def rule_row_not_launched(f):
                  "is launched." if fixed else f"The change is still open at commit {first['head']}.")
         do = ("for \"refused\", read the line first: the command did not reach the host" if any(o["why"] == "refused" for o in rows)
               else "read the line first")
+        # The observer, 9 Dec 2026: five l2ssoc* pages at 09:13-09:18Z were lane 6 stopping its own launches to point them at
+        # lane 2's new commits; each row was already asked for again and waiting at the picker. A row whose name stem waits
+        # there has been put back: a warning that says so, not a page. A stem with nothing waiting stays a page.
+        back = [o for o in rows if o["tag"].rsplit("-", 1)[0] in waiting]
+        if back and len(back) == len(rows):
+            out.append(Alert(f"ROW-NOT-LAUNCHED {name}", "warn",
+                             f"{len(rows)} test run(s) on {name} ({first['cls']}) did not launch ({what}), and each has been asked "
+                             f"for again: its name ({', '.join(sorted({o['tag'].rsplit('-', 1)[0] for o in back}))}) is waiting at "
+                             f"the slot picker (rr/slotpick-waiters.tsv). Nothing to do unless it stops waiting without starting; "
+                             f"it clears when the row starts. The first launcher line was: \"{first['text'][:200]}\".",
+                             {"rows": [o["tag"] for o in rows], "words": sorted({o["why"] for o in rows}), "since": first["t"],
+                              "waiting": True}))
+            continue
         out.append(Alert(f"ROW-NOT-LAUNCHED {name}", "page",
                          f"{len(rows)} test run(s) asked for on {name} ({first['cls']}) did NOT launch and nobody has put them back: "
                          f"{what}. The launcher said: \"{first['text'][:300]}\". {still} No later launch of the same row is in "
@@ -1560,6 +1589,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["stacks"] = inject["stacks"] if "stacks" in inject else stack_bottoms(c, now)
     f["hold_file"] = inject["hold_file"] if "hold_file" in inject else hold_file_prs(T.RR)
     f["placements"] = inject["placements"] if "placements" in inject else placements_facts(now, f["stacks"])
+    f["waiting_stems"] = inject["waiting_stems"] if "waiting_stems" in inject else waiting_stems()
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["disk_rate"] = inject["disk_rate"] if "disk_rate" in inject else disk_rates(c, now)

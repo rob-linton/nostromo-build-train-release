@@ -2874,6 +2874,27 @@ def release_class_facts_unreadable_file_says_so():
         W.CLASS_RELEASE = keep
 
 
+# ------------------------------------------------------------ a not-launched row asked for again (the observer, 9 Dec)
+
+@case
+def row_not_launched_but_waiting_again_at_the_picker_is_a_warning_not_a_page():
+    o = lambda tag: {"tag": tag, "pr": "-", "head": tag[-8:], "cls": "a release row at a fixed commit", "why": "error",
+                     "said": "error", "n": 1, "t": NOW - 300, "text": "slotpick: WAIT: head is x", "page": True}
+    pl = {"bad": 0, "bad_first": None, "counts": {}, "notdue": [], "open": [o("l2ssoca-d5126bb3"), o("l2ssocr-3692f8fa")],
+          "old": [], "last_write": NOW - 60, "store_rows_24h": 0}
+    a = {x.id: x for x in W.rule_row_not_launched(healthy(placements=pl, waiting_stems={"l2ssoca", "l1tls86087"}))}
+    eq((a["ROW-NOT-LAUNCHED l2ssoca-d5126bb3"].severity, a["ROW-NOT-LAUNCHED l2ssocr-3692f8fa"].severity), ("warn", "page"),
+       "the stem waiting at the picker: a warning; the one with nothing waiting stays a page")
+    assert "waiting at the slot picker" in a["ROW-NOT-LAUNCHED l2ssoca-d5126bb3"].message
+    a = {x.id: x.severity for x in W.rule_row_not_launched(healthy(placements=pl, waiting_stems=None))}
+    eq(a, {"ROW-NOT-LAUNCHED l2ssoca-d5126bb3": "page", "ROW-NOT-LAUNCHED l2ssocr-3692f8fa": "page"}, "the list unread: pages, as before")
+    a = {x.id: x.severity for x in W.rule_row_not_launched(healthy(placements=pl, waiting_stems={"l2ssoc", "l2ssoca-d5126bb3"}))}
+    eq(set(a.values()), {"page"}, "a stem matches only whole: a shorter word or the full tag is not the stem")
+    p = os.path.join(TMP, "waiters-rnp.tsv")
+    open(p, "w").write("l2ssoca -|1023211\t1\t1\t1\t1\t0\tx\nqueue-X-gaterow.sh f6604c0b gst86099g1e28 s |853453\t5\t1\t1\t1\t0\tx\n\n")
+    eq(W.waiting_stems(p), {"l2ssoca", "queue-X-gaterow.sh"}); eq(W.waiting_stems(p + ".none"), None)
+
+
 def main():
     fails = 0
     only = set(sys.argv[1:])                 # case names: run only these (the planted-fault runners use it); none = every case
