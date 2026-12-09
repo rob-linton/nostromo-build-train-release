@@ -177,6 +177,9 @@ SAMPLER_WARN_S, SAMPLER_PAGE_S = _env("SAMPLER_WARN_S", 180), _env("SAMPLER_PAGE
 # unit, plain name, what it does, its period in seconds, who owns it
 TIMERS = (
     ("train-autoarm.timer", "auto-arm timer", "starts lane 6's arm pass, which launches the arms a change still needs", 300, "Lane 6"),
+    # L6 10 Dec 14:26Z (stay-in-line, XO order): one pass every 10 min re-places rows whose wall-clock wait expired
+    # (rr/wait-expired/*.call and *.qx) at the change's current head, logging REPLACED/DROPPED/KEPT to rr/wait-expired.log.
+    ("l6-wx-replace.timer", "wait-expired re-placer", "re-places the test rows whose wait for a slot expired", 600, "Lane 6"),
 )
 STOP_MEANING = {
     2: "exit 2: the merged tree differed from the tree that was checked (TREE-DIFF), or the script hit a STOP",
@@ -1167,8 +1170,9 @@ def scan_procs():
 def timer_states():
     """One read-only `systemctl --user show` for the timers in TIMERS. -> {unit: {load, active, last (epoch or None)}};
     {} when systemctl could not be read (the rule then says nothing)."""
-    rc, out, _ = T.run(["systemctl", "--user", "show", "--no-pager", "--timestamp=unix", "-p", "Id,LoadState,ActiveState,LastTriggerUSec"]
-                       + [t[0] for t in TIMERS], timeout=30)
+    rc, out, _ = T.run(["systemctl", "--user", "show", "--no-pager", "--timestamp=unix", "-p",
+                        "Id,LoadState,ActiveState,LastTriggerUSec,Result,ExecMainStatus"]
+                       + [t[0] for t in TIMERS] + [timer_service(t[0]) for t in TIMERS], timeout=30)
     res = {}
     if rc != 0:
         return res
@@ -1178,7 +1182,14 @@ def timer_states():
             continue
         m = re.match(r"^@(\d+)$", (d.get("LastTriggerUSec") or "").strip())
         res[d["Id"]] = {"load": d.get("LoadState"), "active": d.get("ActiveState"), "last": int(m.group(1)) if m else None}
+        if d["Id"].endswith(".service"):   # the unit the timer starts: how its last run ended
+            res[d["Id"]].update(result=d.get("Result"), status=d.get("ExecMainStatus"))
     return res
+
+
+def timer_service(unit):
+    """Pure. The service a timer starts (systemd's default: the same name, .service)."""
+    return unit[:-len(".timer")] + ".service" if unit.endswith(".timer") else unit
 
 
 def unit_states():
@@ -2511,6 +2522,13 @@ def rule_timers(f):
         elif now - last > 3 * period:
             why = f"is active and last fired {dur(now - last)} ago (it should fire every {dur(period)})"
         else:
+            sv = ts.get(timer_service(unit)) or {}
+            if sv.get("result") in (None, "", "success") or sv.get("load") == "not-found":
+                continue
+            out.append(Alert(f"TIMER-RUN-FAILED {unit}", "warn",
+                             f"The {label} ({unit}: {what}) fires, but its last run did not succeed (result {sv.get('result')}, "
+                             f"exit status {sv.get('status')}). {owner} owns it: journalctl --user -u {timer_service(unit)} -n 50.",
+                             {"unit": timer_service(unit), "result": sv.get("result"), "status": sv.get("status")}))
             continue
         out.append(Alert(f"TIMER-STOPPED {unit}", "warn",
                          f"The {label} ({unit}: {what}) {why}. {owner} owns it: systemctl --user status {unit}, and "
