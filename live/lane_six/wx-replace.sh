@@ -40,8 +40,14 @@ for f in "$D"/*.qx; do
   [ -e "$f" ] || continue; k=$(basename "$f" .qx); ts=$(date -u +%Y%m%dT%H%M%SZ)
   cwd=$(sed -n '1s/^cwd=//p' "$f"); line=$(sed -n '2p' "$f"); declare -a a=()
   eval "a=( $line )" 2>/dev/null && [ "${a[0]:-}" = env ] && [ -d "$cwd" ] || { echo "$(date -u +%FT%TZ) DROPPED $k unparsable record" >> "$L"; mv -f "$f" "$f.dropped-$ts"; continue; }
-  i=1; p=; while [ $i -lt ${#a[@]} ] && [ "${a[$i]}" != bash ]; do kv=${a[$i]}
-    case "$kv" in SLOTPICK_TAGHINT=*) [ -n "$p" ] || p=$(grep -oE '#[0-9]{4,6}' <<< "${kv#*=}" | head -n 1 | tr -d '#');; L6_PR=*) p=${kv#*=};; esac; i=$((i + 1)); done
+  i=1; p=; hw=; while [ $i -lt ${#a[@]} ] && [ "${a[$i]}" != bash ]; do kv=${a[$i]}
+    case "$kv" in SLOTPICK_TAGHINT=*) [ -n "$p" ] || p=$(grep -oE '#[0-9]{4,6}' <<< "${kv#*=}" | head -n 1 | tr -d '#');; L6_PR=*) p=${kv#*=};;
+      SLOTPICK_HOLD_WAIT_S=*) hw=${kv#*=};; esac; i=$((i + 1)); done
+  # L6 9 Dec 14:3xZ: a caller that chose a short wait (guest-intake.py:165 waits 120 s and retries on its own next pass, line 211;
+  # queue-T-l9.sh and queue-X-coversplit.sh do the same) owns its retry, so a re-place here would double its row. Only a wait of at
+  # least WX_QX_MIN_WAIT_S (default 300 s, observer 9 Dec: the 1800 s callers and the 4 h in-line ones) is re-placed.
+  if [[ "${hw:-}" =~ ^[0-9]+$ ]] && [ "$hw" -lt "${WX_QX_MIN_WAIT_S:-300}" ]; then
+    echo "$(date -u +%FT%TZ) DROPPED $k: short-wait caller (SLOTPICK_HOLD_WAIT_S=$hw < ${WX_QX_MIN_WAIT_S:-300}) retries on its own pass" >> "$L"; mv -f "$f" "$f.dropped-$ts"; continue; fi
   args=("${a[@]:$((i + 2))}"); H=; for x in "${args[@]}"; do [[ "$x" =~ ^[0-9a-f]{40}$ ]] && { H=$x; break; }; done
   if [[ "$p" =~ ^[0-9]{1,6}$ ]] && [ -n "$H" ]; then
     c=$(cur "$p"); read -r ch cs <<< "$c"
