@@ -40,11 +40,13 @@ It never writes to GitHub, never writes to the store, never touches a running ro
 usage: guest_launch.py [--dry | --launch] [--dry-log PATH] [--cache DIR] [--max-per-round N] [--pr N]
 """
 import argparse
+import concurrent.futures
 import fcntl
 import glob
 import hashlib
 import json
 import os
+import signal
 import re
 import sqlite3
 import subprocess
@@ -69,8 +71,10 @@ LANE_SIX = os.environ.get('GUEST_ROWS_LANE_SIX', '/tmp/lane_six')
 
 MAX_PER_ROUND = 2            # launcher calls in one round
 FAIL_MAX = 3                 # tries of a row at a commit that ended "failed"
-CALL_TIMEOUT_S = 300         # one call: the slot pick and the detached launch (lane 6's own ssh step allows 120 s)
-HOLD_WAIT_S = 0              # how long lane 6's command may wait for a slot inside one call: not at all; the next round asks again
+HOLD_WAIT_S = 14400          # how long lane 6's command waits for a slot inside one call: as its own launchers do (slotdefault.sh's 4 h)
+                             # 9 Dec 2026: at 0, each call left the picker's ORDERED line on its first HOLD and came back two minutes
+                             # later at its end, behind ~150 waiters: it could never start. The round lock keeps the next timer runs out.
+CALL_TIMEOUT_S = HOLD_WAIT_S + 300   # one call: the wait in the picker's line, the slot pick and the detached launch (its ssh step allows 120 s)
 PATH_MAX = G.PATH_MAX        # a path or a script word from a change is at most this long (the planner leaves a longer one out)
 OUT_MAX = 20000              # at most this much of a call's output is read
 WAITERS = os.environ.get('GUEST_ROWS_WAITERS')   # the picker's waiter list; None = rr/slotpick-waiters.tsv (tests point it at a file of their own)
@@ -336,22 +340,54 @@ def classify(rc, out, stem, since, rr=None):
     for mark in NOT_LAUNCHED:
         if mark in out:
             return 'failed', 'lane 6\'s command refused the row: ' + GU.safe_line(next(l for l in out.splitlines() if mark in l), 200), '', False
+    if STOPPED_MARK in out:
+        if 'picker chose' in out or 'L6_SLOT=' in out:
+            return 'unknown', 'the switch turned off after the call had its slot: whether the row was launched is not known', '', False
+        return 'not-yet', 'the switch turned off while the call waited in the picker\'s line: stopped there, nothing queued', '', False
     if rc in (124, 137):
         return 'unknown', 'the call ran out of time (%d s): whether a row was launched is not known' % CALL_TIMEOUT_S, '', False
     return 'unknown', 'the call ended %s with an answer that is none of the known ones: %s' % (rc, GU.safe_line(' / '.join(l for l in out.splitlines() if l.strip())[-300:], 300) or 'no output'), '', False
 
 
-def run_call(call):
+STOPPED_MARK = 'GUEST-LAUNCH-STOPPED'
+POLL_S = 30                  # while a call waits in the picker's line, the switch is read this often
+
+
+def run_call(call, stop=None):
     """THE launcher: runs one call. A list of words, an environment built word by word, no shell of ours.
-    -> (exit code, its output). Tests put a made-up command of the same names in a temp folder."""
+    -> (exit code, its output). Tests put a made-up command of the same names in a temp folder.
+    The call may wait in the picker's line for hours (HOLD_WAIT_S). Every POLL_S seconds `stop()` is asked (the round
+    passes "the switch no longer says mode on", the observer, 9 Dec); when it says yes, the call's process group is
+    stopped and STOPPED_MARK is added to its output, so classify() can tell a stop in the line from a stop after a slot."""
     try:
-        r = subprocess.run(call['argv'], env=call['env'], cwd=call['cwd'], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors='replace',
-                           timeout=int(call['argv'][1]) + 30)
-        return r.returncode, (r.stdout or '') + (r.stderr or '')
-    except subprocess.TimeoutExpired:
-        return 124, ''
+        proc = subprocess.Popen(call['argv'], env=call['env'], cwd=call['cwd'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, errors='replace', start_new_session=True)
     except OSError as e:
         return 127, 'ERROR: the call could not be started (%s)' % type(e).__name__
+    end, stopped = time.time() + int(call['argv'][1]) + 30, False
+    while True:
+        try:
+            out, _ = proc.communicate(timeout=POLL_S)
+            break
+        except subprocess.TimeoutExpired:
+            if time.time() > end or (stop is not None and stop()):
+                stopped = time.time() <= end
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                except OSError:
+                    pass
+                try:
+                    out, _ = proc.communicate(timeout=30)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    out, _ = proc.communicate()
+                if not stopped:
+                    return 124, out or ''
+                return proc.returncode, (out or '') + '\n' + STOPPED_MARK
+    return proc.returncode, out or ''
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -542,10 +578,13 @@ def round_(launch=False, log=None, cache=None, max_per_round=MAX_PER_ROUND, only
     launcher(call) -> (exit code, output): run_call by default. look: the planner's look(). append: the ledger writer.
     In dry mode nothing is written but the log (and the planner's cache, when one is named)."""
     log = log or Log()
-    launcher, look, append = launcher or run_call, look or G.look, append or (lambda line: append_ledger(line, ledger_path))
+    # the round's own launcher: each call, while it waits in the picker's line, stops if the switch no longer says "mode on"
+    launcher = launcher or (lambda c: run_call(c, stop=lambda: read_switch(switch_path) != 'on'))
+    look, append = look or G.look, append or (lambda line: append_ledger(line, ledger_path))
     mode = read_switch(switch_path) if launch else 'dry'
     rid = '%s-%d' % (time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()), os.getpid())
     n = {'mode': mode, 'would': 0, 'launched': 0, 'not_yet': 0, 'failed': 0, 'skipped': 0, 'unknown': 0, 'errors': 0, 'calls': 0, 'deferred': 0}
+    pending = []                                                               # the round's calls, made together after the plan
     log.say('ROUND-START %s %s mode=%s%s' % (utc(), rid, mode, ' (asked to launch; the switch %s does not say "mode on")' % os.path.basename(switch_path or SWITCH) if launch and mode != 'on' else ''))
     try:
         conn = G.open_store(store_path)
@@ -649,7 +688,7 @@ def round_(launch=False, log=None, cache=None, max_per_round=MAX_PER_ROUND, only
                 n['deferred'] += 1
                 log.say('DEFER %s: the round\'s %d launch(es) are used; next round' % (key, max_per_round))
                 continue
-            used = rows_flying + n['launched'] + n['would']
+            used = rows_flying + n['calls'] + n['would']             # the calls this round makes run after the plan, so count them as made
             if not caps or used >= caps['rows'] or (pr not in flying and len(flying) >= caps['inflight']):
                 n['deferred'] += 1
                 log.say('DEFER %s: the guest cap (%s; in flight now: %d rows in %d changes)' % (
@@ -668,9 +707,26 @@ def round_(launch=False, log=None, cache=None, max_per_round=MAX_PER_ROUND, only
             rec = {'pr': pr, 'head': head, 'row': name, 'kind': row['kind'], 'labels': labels, 'id': cid}
             entries.append(append(dict(rec, outcome='intent')))               # written and synced BEFORE the launcher is called
             log.say('LAUNCH %s (%s): %s' % (key, row['kind'], shown))
-            since = time.time()
             n['calls'] += 1
-            rc, out = launcher(call)
+            pending.append((rec, row, head, key, pr, call))                    # called with the round's others, side by side, below
+            flying.setdefault(pr, [])                                          # the change counts as in flight for the cap of changes
+    # The round's calls run side by side, each waiting in the picker's line (HOLD_WAIT_S), so a round's two rows queue
+    # together; each intent line is already written and synced. The outcomes are written as each call ends.
+    results = {}
+    if pending and read_switch(switch_path) != 'on':                          # read again, immediately before the calls
+        for rec, row, head, key, pr, call in pending:
+            entries.append(append(dict(rec, outcome='not-yet', why='the switch no longer said "mode on" when the calls were to be made: not called', rc=-1)))
+            n['not_yet'] += 1
+            log.say('STOP %s: the switch no longer says "mode on": not called, nothing launched' % key)
+        pending = []
+    if pending:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(pending)) as pool:
+            futs = {pool.submit(lambda c: (time.time(), launcher(c)), p[5]): i for i, p in enumerate(pending)}
+            for f in concurrent.futures.as_completed(futs):
+                results[futs[f]] = f.result()
+    for i, (rec, row, head, key, pr, call) in enumerate(pending):
+        since, (rc, out) = results[i]
+        for _ in (1,):                                                         # (kept at the indent of the loop it came from)
             outcome, why, tag, final = classify(rc, out, stem_of(row, head), since)
             line = dict(rec, outcome=outcome, why=why, rc=rc)
             if tag:

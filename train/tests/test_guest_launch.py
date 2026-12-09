@@ -221,7 +221,7 @@ check('a dry round writes nothing into the state folder: no ledger, no lock, no 
 check('it writes its log, the one file named for it, line for line what it printed', open(LOGF).read().splitlines() == lines and lines[0].startswith('ROUND-START ') and ' mode=dry' in lines[0])
 would = [l for l in lines if l.startswith('WOULD-LAUNCH ')]
 eq(len(would), 2, 'a dry round shows the two launches a real round would make (the pace of two a round), with the words of each call')
-check('each WOULD-LAUNCH line holds the call as a list of words and a map of environment words', all(' argv=["timeout", "300", "bash", "' in l and ' env={' in l for l in would))
+check('each WOULD-LAUNCH line holds the call as a list of words and a map of environment words', all(' argv=["timeout", "%d", "bash", "' % GL.CALL_TIMEOUT_S in l and ' env={' in l for l in would))
 check('the round ends with one line that counts it', re.match(r'^ROUND-END \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \S+ errors=0 would_launch=2 launched=0 ', lines[-1]) is not None)
 n, lines, made = rnd(launch=True)
 check('--launch with NO switch file is a dry round too, and says so', made == [] and n['mode'] == 'dry' and 'does not say "mode on"' in lines[0] and not os.path.exists(GL.LEDGER))
@@ -236,11 +236,11 @@ print('# launching, the pace, and once only')
 reset(); switch(); pin()
 n, lines, made = rnd()
 eq((n['mode'], n['calls'], n['launched'], len(made)), ('on', 2, 2, 2), 'with the switch on: a round makes two launcher calls, no more (the pace)')
-eq([e['outcome'] for e in ledger()], ['intent', 'launched', 'intent', 'launched'], 'the ledger: an intent line BEFORE each call, then its outcome')
+eq([e['outcome'] for e in ledger()], ['intent', 'intent', 'launched', 'launched'], 'the ledger: an intent line for each call, synced, BEFORE the round\'s calls (made side by side), then each outcome')
 L = ledger()
 check('a ledger line holds the time (UTC), the change, the commit in full, the row, its kind, its step labels, the call\'s id, the outcome and the row\'s name on the train',
-      re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', L[1]['t']) and L[1]['pr'] == 7001 and L[1]['head'] == H1 and L[1]['row'] == 'gfe7001' and L[1]['kind'] == 'fe-file' and L[1]['labels'] == []
-      and L[1]['id'] == 'gfe7001-%s-1' % H1[:8] and L[1]['tag'] == 'gfe7001-file-%s-j' % H1[:8] and L[0]['id'] == L[1]['id'] and 'DETACHED-LAUNCH rc=0' in L[1]['why'])
+      re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', L[2]['t']) and L[2]['pr'] == 7001 and L[2]['head'] == H1 and L[2]['row'] == 'gfe7001' and L[2]['kind'] == 'fe-file' and L[2]['labels'] == []
+      and L[2]['id'] == 'gfe7001-%s-1' % H1[:8] and L[2]['tag'] == 'gfe7001-file-%s-j' % H1[:8] and L[0]['id'] == L[2]['id'] and L[1]['row'] == 'gfa7001' and 'DETACHED-LAUNCH rc=0' in L[2]['why'])
 first = [e['row'] for e in ledger() if e['outcome'] == 'launched']
 for i in range(5):
     rnd()
@@ -278,7 +278,7 @@ check('a crash after the launcher\'s success and before the ledger write: the la
 n, lines, made = rnd(max_per_round=5)
 unk = [l for l in lines if l.startswith('WARN UNKNOWN ')]
 check('the next round does NOT launch that row again: an intent with no outcome is "unknown", and the round warns',
-      not any(c['env'].get('SLOTPICK_TAGHINT', '').startswith('gfa7001 ') for c in made[1:]) and len([c for c in calls() if c['env'].get('L6_FETAG') == 'gfe7001']) == 1
+      len([c for c in made if c['env'].get('SLOTPICK_TAGHINT', '').startswith('gfa7001 ')]) <= 1 and len([c for c in calls() if c['env'].get('L6_FETAG') == 'gfe7001']) == 1
       and len(unk) == 1 and 'gfe7001' in unk[0] and 'NOT launched again' in unk[0] and n['unknown'] == 1)
 for i in range(4):
     rnd(max_per_round=5)
@@ -373,11 +373,28 @@ def flips(call):
     return out
 
 
-n, lines, made = rnd(launcher=flips, max_per_round=5)
-check('a switch turned off in the middle of a round stops the round: one launch was made, no second, and the round stops at ONE row (it does not go on to look at the others)', len(made) == 1 and n['calls'] == 1
-      and len([l for l in lines if l.startswith('STOP ') and 'no longer says "mode on"' in l]) == 1 and not [l for l in lines[[i for i, l in enumerate(lines) if l.startswith('STOP ')][0] + 1:] if l.startswith(('CHANGE ', 'DEFER ', 'SKIP '))]
-      and outcomes() == ['intent', 'launched'])
-check('and the row it stopped before has NO intent line', len([e for e in ledger() if e['outcome'] == 'intent']) == 1)
+n, lines, made = rnd(launcher=flips, max_per_round=2)
+check('a switch turned off WHILE the round\'s calls run: both calls were already made side by side (9 Dec: they wait in the picker\'s line together), each with its intent first and its outcome after',
+      len(made) == 2 and n['calls'] == 2 and outcomes() == ['intent', 'intent', 'launched', 'launched'])
+n, lines, made = rnd(launch=True, max_per_round=2)
+check('and the NEXT round is dry: nothing more is launched', made == [] and n['mode'] == 'dry')
+
+# the switch is read once more just before the calls: turned off between the plan and the calls, nothing is called
+reset(); switch(); pin()
+_real_read, _reads = GL.read_switch, []
+def _late_off(path=None):
+    _reads.append(1)
+    return 'on' if len(_reads) < 4 else 'dry'                      # the round's start, one read per planned launch (2), then the read before the calls
+GL.read_switch = _late_off
+try:
+    n, lines, made = rnd(max_per_round=2)
+finally:
+    GL.read_switch = _real_read
+check('a switch turned off after the plan and before the calls: NO call is made, and each planned row\'s intent is closed "not-yet" (proof nothing was launched), so the row can be tried again',
+      made == [] and len(_reads) == 4 and outcomes() == ['intent', 'intent', 'not-yet', 'not-yet'] and n['not_yet'] == 2
+      and len([l for l in lines if l.startswith('STOP ') and 'not called, nothing launched' in l]) == 2)
+n, lines, made = rnd(max_per_round=2)
+check('and when it is on again, those rows are launched: a "not-yet" is not a launch', len(made) == 2 and n['launched'] == 2)
 
 print('# the pace and the guest cap')
 reset(); switch(); pin()
@@ -463,8 +480,8 @@ eq((by['gated7001']['script'], by['gated7001']['argv'], by['gated7001']['env']['
    ('queue-X-gated.sh', [H1, BASE], '^T:sample_project-api\\[embedded-frontend\\]$', '7001'), 'the gated row: queue-X-gated.sh <commit> <base>, the filter and the name in the environment')
 eq((by['gcb7001']['script'], by['gcb7001']['argv'], by['gcb7001']['env']['SLOTPICK_DB']), ('queue-X-gaterow.sh', [H1, 'gcb7001', 'scripts/governance-safety-battery.sh scripts/check-api-only-build.sh'], '1'),
    'the gate row: queue-X-gaterow.sh <commit> <name> <the scripts as ONE word>, with a database for the battery')
-check('every call: NO slot is given (lane 6\'s command picks it), the hint is "<row> #<change>", it does not wait for a slot, the commit is checked again at the slot, and the launch record gets the change and the commit',
-      all('L6_SLOT' not in c['env'] and c['env']['SLOTPICK_TAGHINT'].startswith('%s #%s' % (k, c['env']['L6_PLACE_PR'])) and c['env']['SLOTPICK_HOLD_WAIT_S'] == '0'
+check('every call: NO slot is given (lane 6\'s command picks it), the hint is "<row> #<change>", it WAITS in the picker\'s line up to 4 h as lane 6\'s launchers do (9 Dec), the commit is checked again at the slot, and the launch record gets the change and the commit',
+      all('L6_SLOT' not in c['env'] and c['env']['SLOTPICK_TAGHINT'].startswith('%s #%s' % (k, c['env']['L6_PLACE_PR'])) and c['env']['SLOTPICK_HOLD_WAIT_S'] == str(GL.HOLD_WAIT_S) == '14400'
           and c['env']['L6_HEADCHECK'] == '%s %s' % (c['env']['L6_PLACE_PR'], c['env']['L6_PLACE_HEAD']) and c['env']['L6_ENV_U'] == '1' for k, c in by.items()))
 check('a call inherits a short fixed list of the program\'s own environment and nothing else: an L6_ or SLOTPICK_ word that was in the program\'s environment is NOT passed on',
       all('L6_SNEAKED_IN' not in c['env'] and 'SLOTPICK_SNEAKED' not in c['env'] and 'TRAIN_GH' not in c['env'] for c in made) and os.environ.get('L6_SNEAKED_IN') == 'x')
@@ -476,13 +493,13 @@ LROWS, _ = G.plan(['tools/sampleci-ctl/Cargo.lock', 'backend/fuzz/Cargo.lock'], 
 ROW['glk7001'] = LROWS[0]
 DENY, META = 'T:l-deny-tools-x|cargo deny --manifest-path ../tools/x/Cargo.toml check advisories', 'T:l-meta-tools-x|cargo metadata --locked --format-version 1 --manifest-path ../tools/x/Cargo.toml > /dev/null && echo LOCKED-OK'
 call = GL.build_call(ROW['a7001r'], 7001, H1, BASE)
-check('build_call gives a list of words and a map, and no word of the call is a joined shell line', isinstance(call['argv'], list) and call['argv'][:3] == ['timeout', '300', 'bash'] and call['argv'][3] == os.path.join(FAKE, 'queue-X-l1-rows.sh')
+check('build_call gives a list of words and a map, and no word of the call is a joined shell line', isinstance(call['argv'], list) and call['argv'][:3] == ['timeout', str(GL.HOLD_WAIT_S + 300), 'bash'] and call['argv'][3] == os.path.join(FAKE, 'queue-X-l1-rows.sh')
       and isinstance(call['env'], dict) and call['cwd'] == FAKE)
 check('every word of every call is in the line the planner prints for a person (launcher_line): the same row, two forms',
       all(all((w in G.launcher_line(r) or w == H1 or w == BASE) for w in GL.build_call(r, 7001, H1, BASE)['argv'][4:]) for r in res['rows'] if r['kind'] != 'scoped-tl'))
 SRC = open(PROG).read()
-check('the program runs a command in ONE place, with a list, and never through a shell: no shell=True, no os.system, no Popen, no "bash -c", no systemd-run, no ssh',
-      SRC.count('subprocess.run(') == 1 and 'subprocess.run(call[\'argv\']' in SRC and not any(w in SRC for w in ('shell=True', 'os.system', 'Popen', "'-c'", 'systemd-run', "'ssh'", 'os.popen')))
+check('the program runs a command in ONE place, with a list, and never through a shell: one Popen (9 Dec: so a call waiting in the picker\'s line can be stopped), no subprocess.run, no shell=True, no os.system, no "bash -c", no systemd-run, no ssh',
+      SRC.count('Popen(') == 1 and 'subprocess.Popen(call[\'argv\']' in SRC and 'subprocess.run(' not in SRC and not any(w in SRC for w in ('shell=True', 'os.system', "'-c'", 'systemd-run', "'ssh'", 'os.popen')))
 check('it writes in three places only: the ledger, the log and the lock', sorted(set(re.findall(r"open\(([^,)]+), 'a'\)", SRC))) == ['LOCK', 'path or LEDGER', 'self.path'] and "'w'" not in SRC)
 check('it does not load the status page, and has no GitHub call of its own', 'live' not in sys.modules and "'gh'" not in SRC and 'import live' not in SRC)
 
@@ -732,6 +749,30 @@ check('by kind: gated for gated, gfe for a Flutter row, l<N>r<digits> for own te
       GL.same_work(R('gated', 'gated7'), 'gated7b #7|1') and GL.same_work(R('fe-file', 'gfe7'), 'gfe7-file-aaaaaaaa-3') and GL.same_work(R('l1-rows', 'a7r'), 'l3r7 #7|9')
       and GL.same_work(R('gate-cargo-blocked', 'gcb7'), 'queue-X-gaterow.sh x cover7g1 scripts/check-cargo-blocked.sh #7 |1') and GL.same_work(R('lock-deny', 'glk7'), 'glk7 #7|1')
       and not GL.same_work(R('lock-deny', 'glk7'), 'gated7 #7|1') and not GL.same_work(R('l1-rows', 'a7r'), 'l3rx7 #7|1'))
+
+
+# a call that waits in the picker's line (the observer, 9 Dec): it waits; the switch turned off stops it there; the round lock holds
+_wt = tempfile.mkdtemp(prefix='gl-wait-')
+_hold = os.path.join(_wt, 'hold.sh')
+open(_hold, 'w').write('#!/bin/bash\nfor i in 1 2 3 4 5 6; do echo "slotdefault: slotpick HOLD (every host over rr/LOAD-HOLD); nothing queued; waiting" >&2; sleep 1; done\n'
+                       'echo "slotdefault: L6_SLOT unset -> picker chose 3" >&2; echo "x-aaaaaaaa-3 DETACHED-LAUNCH rc=0 tag=x-aaaaaaaa-3"\n')
+_keep_poll = GL.POLL_S
+GL.POLL_S = 1
+try:
+    _c = {'argv': ['timeout', '60', 'bash', _hold], 'env': {'PATH': os.environ['PATH']}, 'cwd': _wt}
+    _t0 = time.time(); rc, out = GL.run_call(_c)
+    check('a HOLD now waits: the call stays in the line through its HOLD answers and launches when it gets a slot', rc == 0 and time.time() - _t0 >= 5 and 'DETACHED-LAUNCH rc=0' in out
+          and GL.classify(rc, out, 'x', _t0)[0] == 'launched')
+    _t0 = time.time(); rc, out = GL.run_call(_c, stop=lambda: time.time() - _t0 > 2)
+    check('the switch turned off while the call waits in the line: it is stopped there within a poll, and that is "not-yet" (nothing queued)',
+          time.time() - _t0 < 5 and GL.STOPPED_MARK in out and 'picker chose' not in out and GL.classify(rc, out, 'x', _t0)[0] == 'not-yet')
+    rc, out = 0, 'slotdefault: L6_SLOT unset -> picker chose 3\n' + GL.STOPPED_MARK
+    check('stopped AFTER the call had its slot: "unknown", never tried again until a person settles it', GL.classify(rc, out, 'zz-none', time.time())[0] == 'unknown')
+    rc, out = 6, 'HEAD-MOVED-NOT-LAUNCHED #7001 a1a1a1a1 -> b2b2b2b2 : the change left this head while the launch waited for a slot; nothing queued'
+    check('the change\'s commit moved while the call waited (lane 6\'s L6_HEADCHECK at the slot): nothing launched, and the row at the OLD commit is closed; the new commit gets its own plan',
+          GL.classify(rc, out, 'zz-none', time.time())[:2] == ('skipped', 'the change left this commit while the launch waited: nothing launched'))
+finally:
+    GL.POLL_S = _keep_poll
 
 print('%d failed' % bad if bad else 'all passed')
 sys.exit(1 if bad else 0)
