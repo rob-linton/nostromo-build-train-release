@@ -32,6 +32,22 @@ import envdeny as E    # noqa: E402
 import watchdog as W   # noqa: E402
 
 NOW = 1796520000
+
+# Every pass in this file runs on made-up facts. Two facts added on 9 Dec 2026 would otherwise be read from the box the
+# tests run on: the load sampler's log (absent in the temp state folder, which is itself an alert) and the state of lane
+# 6's timer (the LIVE one). A pass that does not inject them gets a sampler reading 30 s before the pass and no timers;
+# the cases that test those two facts inject their own, and two cases below read them through the real functions.
+_real_gather = W.gather
+
+
+def _gather(c, now=None, inject=None, dry=False):
+    inj = dict(inject or {})
+    inj.setdefault("sampler_m", (now if now is not None else NOW) - 30)
+    inj.setdefault("timers", {})
+    return _real_gather(c, now=now, inject=inj, dry=dry)
+
+
+W.gather = _gather
 # command lines as they run on the fleet box today (6 Dec), one per loop
 PROCS = {
     "merge-main": "bash automerge-loop2.sh",
@@ -2077,6 +2093,87 @@ def the_disk_alert_fires_before_the_row_guard_does_and_says_how_long_is_left():
     eq(round(W.disk_rate_of(samples, NOW)), -240)
     eq(W.disk_rate_of(samples[:5], NOW), None, "too few samples, or too short a span, is no rate")
     eq(W.disk_rate_of([(NOW - 100, 1000.0), (NOW - 90, 990.0)] * 6, NOW), None)
+
+
+@case
+def the_load_sampler_going_silent_is_said():
+    # 9 Dec 2026: the load sampler became a unit (train-load-sampler). The charge watch and the rule watches judge their
+    # bars from its log; until now nothing said when it stopped (8 Dec 12:51Z: a session's 12-hour sampler ran out and
+    # the charge watch was blind for 2 h 50 min).
+    ids = lambda **kw: sorted((a.id, a.severity) for a in W.rule_load_sampler(healthy(**kw)))
+    eq(ids(sampler_m=NOW - 40), [], "a reading 40 s ago: the sampler writes every 30 s")
+    eq(ids(sampler_m=NOW - 180), [], "exactly 3 minutes: not over")
+    eq(ids(sampler_m=NOW - 181), [("LOAD-SAMPLER-SILENT", "warn")], "over 3 minutes without a reading")
+    eq(ids(sampler_m=NOW - 600), [("LOAD-SAMPLER-SILENT", "warn")], "exactly 10 minutes is still the warning")
+    eq(ids(sampler_m=NOW - 601), [("LOAD-SAMPLER-SILENT", "page")], "over 10 minutes: a page")
+    eq(ids(sampler_m=None), [("LOAD-SAMPLER-SILENT", "warn")], "no log at all: said, as a warning")
+    m = W.rule_load_sampler(healthy(sampler_m=NOW - 700))[0].message
+    for want in ("11 min", "train-load-sampler", "load-spikes.log", "charge watch"):
+        assert want in m, (want, m)
+    f = healthy()                                   # the fact absent (an older caller): silent, not an error
+    eq(W.rule_load_sampler(f), [])
+    page = W.render_status(healthy(sampler_m=NOW - 40), {}, [])
+    assert "load sampler" in page and "last reading 40 s ago" in page, "the status page carries the sampler line"
+    assert "has written NOTHING" in W.render_status(healthy(sampler_m=None), {}, [])
+    assert "rule_load_sampler" in [r.__name__ for r, _, _ in W.RULES]
+
+
+@case
+def the_sampler_and_timer_facts_are_read_by_the_real_functions():
+    # the sampler fact is the mtime of load-spikes.log in the state folder
+    path = os.path.join(STATE, "load-spikes.log")
+    try:
+        assert W.SAMPLER_LOG == path, W.SAMPLER_LOG
+        c = T.db()
+        f = _real_gather(c, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "timers": {}})
+        eq(f["sampler_m"], None, "no log in the state folder")
+        open(path, "w").write("2026-12-04T00:00:00Z worker_a LOAD 1 2 3\n")
+        os.utime(path, (NOW - 45, NOW - 45))
+        f = _real_gather(c, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "timers": {}})
+        eq(f["sampler_m"], NOW - 45, "the log's time")
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
+    # the timer fact: systemctl's answer for one timer, parsed (a stub stands in for systemctl)
+    real = T.run
+    try:
+        T.run = lambda argv, timeout=30: (0, "Id=train-autoarm.timer\nLoadState=loaded\nActiveState=active\nLastTriggerUSec=@1796520000\n", "")
+        eq(W.timer_states(), {"train-autoarm.timer": {"load": "loaded", "active": "active", "last": 1796520000}})
+        T.run = lambda argv, timeout=30: (0, "Id=train-autoarm.timer\nLoadState=not-found\nActiveState=inactive\nLastTriggerUSec=\n", "")
+        eq(W.timer_states(), {"train-autoarm.timer": {"load": "not-found", "active": "inactive", "last": None}}, "a timer that is not on the box, never fired")
+        T.run = lambda argv, timeout=30: (1, "", "Failed to connect to bus")
+        eq(W.timer_states(), {}, "systemctl unreadable: no facts, and the rule says nothing")
+        asked = []
+        T.run = lambda argv, timeout=30: (asked.append(argv), (0, "", ""))[1]
+        W.timer_states()
+        assert "--timestamp=unix" in asked[0] and "train-autoarm.timer" in asked[0] and asked[0][:3] == ["systemctl", "--user", "show"], asked
+    finally:
+        T.run = real
+
+
+@case
+def lane_6s_auto_arm_timer_stopping_is_said():
+    # 8 Dec 2026 23:15Z: lane 6 put its arm pass on a timer (train-autoarm.timer, every 5 minutes). A timer is not a
+    # process the loop table can see: if it is stopped, or stops firing, changes wait for an arm and nothing said so.
+    T5 = lambda **kw: dict({"load": "loaded", "active": "active", "last": NOW - 120}, **kw)
+    ids = lambda t: sorted((a.id, a.severity) for a in W.rule_timers(healthy(timers={"train-autoarm.timer": t} if t is not None else {})))
+    eq(ids(T5()), [], "active, fired 2 minutes ago")
+    eq(ids(T5(last=NOW - 900)), [], "exactly 15 minutes (three periods): not over")
+    eq(ids(T5(last=NOW - 901)), [("TIMER-STOPPED train-autoarm.timer", "warn")], "active but has not fired for over three periods")
+    eq(ids(T5(active="inactive")), [("TIMER-STOPPED train-autoarm.timer", "warn")], "the timer is not active")
+    eq(ids(T5(active="failed", last=NOW - 60)), [("TIMER-STOPPED train-autoarm.timer", "warn")], "failed counts as not active")
+    eq(ids(T5(last=None)), [("TIMER-STOPPED train-autoarm.timer", "warn")], "active and has never fired")
+    eq(ids(T5(load="not-found", active="inactive", last=None)), [], "not on this box (a train without the timer): nothing to say")
+    eq(ids(None), [], "the timer's state could not be read: silent, not a false alarm")
+    m = W.rule_timers(healthy(timers={"train-autoarm.timer": T5(active="inactive")}))[0].message
+    for want in ("auto-arm", "Lane 6", "systemctl --user start train-autoarm.timer"):
+        assert want in m, (want, m)
+    m = W.rule_timers(healthy(timers={"train-autoarm.timer": T5(last=NOW - 1500)}))[0].message
+    assert "25 min" in m and "every 5 min" in m, m
+    eq(W.rule_timers(healthy()), [], "the fact absent: silent")
+    page = W.render_status(healthy(timers={"train-autoarm.timer": T5()}), {}, [])
+    assert "auto-arm timer" in page and "last fired 2 min ago" in page, "the status page carries the timer line"
+    assert "rule_timers" in [r.__name__ for r, _, _ in W.RULES]
 
 
 @case
