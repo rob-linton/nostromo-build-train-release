@@ -144,6 +144,16 @@ if [ -n "$ORD" ]; then
   OWF=${SLOTPICK_WAITERS:-$(dirname "$0")/slotpick-waiters.tsv}; OCD=${SLOTPICK_CLASS_DIR:-$(dirname "$0")}
   OC4=${SLOTPICK_CLASS4_JSON:-$(dirname "$0")/class-ready-prs.json}; OC4AGE=${SLOTPICK_CLASS4_MAX_AGE_S:-1800}
   OSTALE=${SLOTPICK_WAITER_STALE_S:-600}; OAGE=${SLOTPICK_AGE_UP_S:-10800}; OWLOG=${SLOTPICK_WAIT_LOG_S:-60}
+  # L6 9 Dec 21:3xZ (Captain's never-stop order; observer direction via XO: class 5 starved, 313 waiters, 163 over 2 h, #85364 on
+  # a third 4-hour wait): AGING. A waiter rises one class per SLOTPICK_AGE_STEP_S (3600) waited, never above class
+  # SLOTPICK_AGE_FLOOR (2), so class 0-2 rows are never moved and class-1 release rows are never passed. It replaces the old
+  # one-step rule (class 4-5 up one after SLOTPICK_AGE_UP_S). "Waited" counts from the row's FIRST ask, not this waiter line's
+  # enqueue: rr/slotpick-first-ask.tsv (SLOTPICK_FIRSTASK) keeps "<hint>\t<first>\t<last>" per row hint. A new waiter line takes
+  # <first> as its enq when a line for the same hint left the list (pruned: the re-placers wx-replace and old-giveup re-ask with
+  # the same hint) at most SLOTPICK_FIRSTASK_GAP_S (3600) ago; otherwise it starts fresh. A pick deletes the hint's entry, so a
+  # later row with the same hint starts at 0. Aging only reorders; it adds no starts.
+  OAGESTEP=${SLOTPICK_AGE_STEP_S:-3600}; OAGEFL=${SLOTPICK_AGE_FLOOR:-2}; OFAF=${SLOTPICK_FIRSTASK:-$(dirname "$0")/slotpick-first-ask.tsv}; OFAGAP=${SLOTPICK_FIRSTASK_GAP_S:-3600}
+  [[ "$OAGESTEP" =~ ^[0-9]+$ ]] && [ "$OAGESTEP" -gt 0 ] || OAGESTEP=3600; [[ "$OAGEFL" =~ ^[0-9]+$ ]] || OAGEFL=2; [[ "$OFAGAP" =~ ^[0-9]+$ ]] || OFAGAP=3600
   [[ "$OC4AGE" =~ ^[0-9]+$ ]] || OC4AGE=1800; [[ "$OSTALE" =~ ^[0-9]+$ ]] || OSTALE=600; [[ "$OAGE" =~ ^[0-9]+$ ]] || OAGE=10800; [[ "$OWLOG" =~ ^[0-9]+$ ]] || OWLOG=60
   OPR=$(grep -oE '#[0-9]+' <<< "${SLOTPICK_TAGHINT:-}" | head -n 1 | tr -d '#')
   [ -n "$OPR" ] || OPR=$(tr ' ' '\n' <<< "${SLOTPICK_TAGHINT:-}" | grep -m 1 -xE '[0-9]{4,6}')
@@ -192,16 +202,17 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
   ORDK=; ORDR1=; { read -r ORDK _ < "$(dirname "$0")/ORDERED-K"; } 2>/dev/null
   if [[ "${ORDK:-}" =~ ^[0-9]{1,6}$ ]] && [ $(( 10#$ORDK )) -ge 1 ]; then ORDK=$(( 10#$ORDK )); ORDR1=1; [ "$ORDK" -le 10 ] || ORDK=10; else ORDK=1; fi
   # prune (seen older than OSTALE s, or a pid that is gone), upsert this caller (enq kept, seen and pid refreshed), rank
-  ord_upsert() { local t id c e sn pd lw h out=() me=; t=$(date +%s); OUPT=$t
+  ord_upsert() { local t id c e sn pd lw h out=() me= gone=() fa; t=$(date +%s); OUPT=$t
     [ -n "${_v3sh:-}" ] && { _v3ut=$t; _v3wr=; _v3wa=(); [ -r "$OWF" ] && { _v3wr=1; mapfile _v3wa < "$OWF"; }; }   # v3 shadow, sampled calls only: the list before this update, kept in memory (a builtin: no process is started under the lock)
     if [ -r "$OWF" ]; then while IFS=$'\t' read -r id c e sn pd lw h; do [ -n "$id" ] || continue
-        [[ "$c$e$sn$pd" =~ ^[0-9]+$ ]] || continue; [ "$sn" -ge $(( t - OSTALE )) ] || continue; [ -d "/proc/$pd" ] || continue
+        [[ "$c$e$sn$pd" =~ ^[0-9]+$ ]] || continue; { [ "$sn" -ge $(( t - OSTALE )) ] && [ -d "/proc/$pd" ]; } || { [ "$id" != "$OID" ] && [ -n "$h" ] && gone+=("$h"); continue; }
         if [ "$id" = "$OID" ]; then me="$id"$'\t'"$OCLS"$'\t'"$e"$'\t'"$t"$'\t'"$OPID"$'\t'"${lw:-0}"$'\t'"$OHINT"; OLW=${lw:-0}; else out+=("$id"$'\t'"$c"$'\t'"$e"$'\t'"$sn"$'\t'"$pd"$'\t'"${lw:-0}"$'\t'"$h"); fi
       done < "$OWF"; fi
-    [ -n "$me" ] || me="$OID"$'\t'"$OCLS"$'\t'"$t"$'\t'"$t"$'\t'"$OPID"$'\t'0$'\t'"$OHINT"
+    fa=; [ -n "$me" ] || { fa=$(ord_fa_take "$t"); me="$OID"$'\t'"$OCLS"$'\t'"$fa"$'\t'"$t"$'\t'"$OPID"$'\t'0$'\t'"$OHINT"; }
+    [ ${#gone[@]} -gt 0 ] && ord_fa_left "$t" "${gone[@]}"
     out+=("$me"); printf '%s\n' "${out[@]}" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"
     [ -n "${_v3sh:-}" ] && _v3wb=("${out[@]}")   # v3 shadow: the list after this update, as just written (who survived the prune)
-    local r; r=$(awk -F'\t' -v t="$t" -v ag="$OAGE" '{c = $2; if (c > 3 && t - $3 >= ag) c = c - 1; print c "\t" $3 "\t" $1}' "$OWF" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 \
+    local r; r=$(awk -F'\t' -v t="$t" -v st="$OAGESTEP" -v fl="$OAGEFL" '{c = $2; if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; print c "\t" $3 "\t" $1}' "$OWF" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 \
       | _sp_me=$OID awk -F'\t' -v t="$t" 'BEGIN {me = ENVIRON["_sp_me"]} NR == 1 {hd = $3; hc = $1; hw = t - $2} $3 == me {rk = NR; mc = $1} END {print hc "\037" hw "\037" rk "\037" mc "\037" hd}')
     IFS=$'\037' read -r OHEADC OHEADW ORANK OMEC OHEAD <<< "$r"; }
   ord_is_head() { [ "$OHEAD" = "$OID" ]; }
@@ -215,11 +226,22 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
       if [ "$id" = "$OID" ]; then [ -n "$hc" ] || hc=$c; [ $(( n + 1 )) -le "$ORDK" ] && [ "$c" = "$hc" ]; return; fi
       ord_tlhint "$h" && continue
       n=$(( n + 1 )); [ -n "$hc" ] || hc=$c; [ "$n" -ge "$ORDK" ] && return 1
-    done < <(awk -F'\t' -v t="$OUPT" -v ag="$OAGE" '{c = $2; if (c > 3 && t - $3 >= ag) c = c - 1; print c "\037" $3 "\037" $1 "\037" $7}' "$OWF" | LC_ALL=C sort -t$'\037' -k1,1n -k2,2n -k3,3)
+    done < <(awk -F'\t' -v t="$OUPT" -v st="$OAGESTEP" -v fl="$OAGEFL" '{c = $2; if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; print c "\037" $3 "\037" $1 "\037" $7}' "$OWF" | LC_ALL=C sort -t$'\037' -k1,1n -k2,2n -k3,3)
     return 1; }
   ord_may_pick() { ord_is_head && return 0; [ -n "$ORDR1" ] && ord_tlfull && { ord_r1; return; }
     [ "$ORDK" -gt 1 ] && [[ "${ORANK:-}" =~ ^[0-9]+$ ]] && [ "$ORANK" -le "$ORDK" ] && [ -n "${OHEADC:-}" ] && [ "${OMEC:-}" = "$OHEADC" ]; }   # the pick-or-WAIT gate only
-  ord_drop() { [ -r "$OWF" ] || return 0; _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $1 != me' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"; }
+  ord_drop() { [ -r "$OWF" ] || return 0; _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $1 != me' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"
+    [ -n "$OHINT" ] && [ -r "$OFAF" ] && { _sp_k=$OHINT awk -F'\t' 'BEGIN {k = ENVIRON["_sp_k"]} $1 != k' "$OFAF" > "$OFAF.tmp.$$" && mv "$OFAF.tmp.$$" "$OFAF"; }; return 0; }
+  # AGING first-ask (above). ord_fa_take <now>: print the enq for a NEW waiter line (the hint's <first> if its line left the list at
+  # most OFAGAP ago, else <now>) and record "<hint> <first> <now>"; entries untouched for 24 h are dropped. ord_fa_left <now>
+  # <hint>...: stamp <last> = now on the entries of lines the prune removed. Under the ledger lock (ord_upsert's callers hold it).
+  ord_fa_take() { local t=$1 f; [ -n "$OHINT" ] || { echo "$t"; return; }
+    f=$( [ -r "$OFAF" ] && _sp_k=$OHINT awk -F'\t' -v t="$t" -v g="$OFAGAP" 'BEGIN {k = ENVIRON["_sp_k"]} $1 == k && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && t - $3 <= g && $2 <= t {print $2; exit}' "$OFAF")
+    [ -n "$f" ] || f=$t
+    { [ -r "$OFAF" ] && _sp_k=$OHINT awk -F'\t' -v t="$t" 'BEGIN {k = ENVIRON["_sp_k"]} $1 != k && $3 ~ /^[0-9]+$/ && t - $3 < 86400' "$OFAF"; printf '%s\t%s\t%s\n' "$OHINT" "$f" "$t"; } > "$OFAF.tmp.$$" && mv "$OFAF.tmp.$$" "$OFAF"
+    echo "$f"; }
+  ord_fa_left() { local t=$1; shift; [ -r "$OFAF" ] || return 0
+    printf '%s\n' "$@" | awk -F'\t' -v t="$t" -v OFS='\t' 'NR == FNR {g[$0] = 1; next} ($1 in g) {$3 = t} 1' - "$OFAF" > "$OFAF.tmp.$$" && mv "$OFAF.tmp.$$" "$OFAF"; }
   ord_wait() { local t; t=$(date +%s); [ $(( t - OLW )) -ge "$OWLOG" ] || return 0
     say "WAIT: head is $OHEAD (class $OHEADC, waiting ${OHEADW}s); you are $OID (class $OMEC), ${ORANK}th (ordered picker)"
     _sp_me=$OID awk -F'\t' -v OFS='\t' -v t="$t" 'BEGIN {me = ENVIRON["_sp_me"]} $1 == me {$6 = t} 1' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"; }
@@ -243,7 +265,7 @@ if [ -n "$ORD" ] && [ -r "$OWF" ]; then
   while IFS=$'\t' read -r id c e sn pd lw h; do [ -n "$id" ] || continue
     [[ "$c$e$sn$pd" =~ ^[0-9]+$ ]] || continue; [ "$sn" -ge $(( _ht - OSTALE )) ] || continue; [ -d "/proc/$pd" ] || continue
     [ "$id" = "$OID" ] && { _hmc=$c; _hms=$sn; }
-    cc=$c; [ "$c" -gt 3 ] && [ $(( _ht - e )) -ge "$OAGE" ] && cc=$(( c - 1 )); _hl+=("$cc"$'\t'"$e"$'\t'"$id")
+    cc=$c; if [ "$c" -gt "$OAGEFL" ]; then cc=$(( c - (_ht - e) / OAGESTEP )); [ "$cc" -ge "$OAGEFL" ] || cc=$OAGEFL; fi; _hl+=("$cc"$'\t'"$e"$'\t'"$id")
     [ -n "$_hx" ] && [ "$id" != "$OID" ] && ord_tlhint "$h" && _hl[-1]+=$'\tT'   # rr/ORDERED-K: a tests-lane waiter, left out of the herd rank below
   done < "$OWF"
   if [ -n "$_hmc" ] && [ "$_hmc" = "$OCLS" ] && [ $(( _ht - _hms )) -lt "$OHS" ]; then

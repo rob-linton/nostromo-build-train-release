@@ -129,10 +129,10 @@ call t15:fp15 "fp15 #85998" SLOTPICK_FASTPOLL_OK=1; f1=$out
 ( cd "$T"; okhead() { :; }; . "$LPF"; H=; LP_UNIT=t15 pick fp15 15998 1 > "$T/fp.out" 2>/dev/null ); tdone=$(date +%s)
 ok 15 "HEAD-FASTPOLL: the lone head is told '$f1', then picks $((tdone - topen)) s after PACE opens (<= 6)" '[ "$f1" = HOLD-FASTPOLL ] && [ -s "$T/fp.out" ] && [ $((tdone - topen)) -ge 0 ] && [ $((tdone - topen)) -le 6 ]'
 export SLOTPICK_HOST_GAP_S=0
-# 16 class-5 aging: a class-5 waiter over 3 h old moves up to class 4 (ahead of a younger class 4), never past class 3
+# 16 class aging (XO 9 Dec rule, staged slotpick.sh.aging.new): a waiter rises one class per 60 min waited, never above class 2, so a class-5 waiter 3 h old is class 2: it heads the young class 4 AND the class 3, and picks first
 reset; addw old5 5 10810 0 $ALIVE "o #555"; addw new3 3 10 0 $ALIVE "n #333"; printf '[{"number": 444, "isDraft": false, "updatedAt": "%s"}]' "$(date -u +%FT%TZ)" > "$T/c4.json"
 call y4 "y #444"; r1=$rc; w1=$(grep -o 'WAIT: head is [^ ]* (class [0-9]' "$T/err"); call old5 "o #555"; r2=$rc; call new3 "n #333"; r3=$rc; call y4 "y #444" SLOTPICK_WAIT_LOG_S=0; r4=$rc; w4=$(grep -o 'WAIT: head is [^ ]* (class [0-9]' "$T/err"); rm -f "$T/c4.json"
-ok 16 "aging: the young class 4 is held ($w1); the 3 h class 5 is held behind class 3 ($r2); class 3 picks ($r3); then the aged one heads the young class 4 ($w4)" '[ $r1 = 4 ] && [ "$w1" = "WAIT: head is new3 (class 3" ] && [ $r2 = 4 ] && [ $r3 = 0 ] && [ $r4 = 4 ] && [ "$w4" = "WAIT: head is old5 (class 4" ]'
+ok 16 "aging: the young class 4 is held ($w1); the 3 h class 5, now class 2, picks ahead of class 3 ($r2); class 3 picks ($r3); then the young class 4 picks ($r4)" '[ $r1 = 4 ] && [ "$w1" = "WAIT: head is old5 (class 2" ] && [ $r2 = 0 ] && [ $r3 = 0 ] && [ $r4 = 0 ]'
 # 17 a merge-gating union row is class 1 by its script name (pre-merge union of a signed change, and the post-merge union)
 reset; addw o3 3 300 0 $ALIVE "o #333"; call u17 "queue-X-l9union.sh 9d570c945c765a2b2c5a5339a0c9f88d151556b8  l9union15045"; r1=$rc; c1=$(awk -F'\t' '$1 == "u17" {print $2}' "$T/w.tsv")
 reset; addw o3 3 300 0 $ALIVE "o #333"; call u17c "queue-X-l9union.sh 9d570c945c765a2b2c5a5339a0c9f88d151556b8  l9unionc15772"; r2=$rc

@@ -21,14 +21,60 @@ l6_signed() { local f=${L6_SIGNS:-/var/tmp/lane-nine/live-signs.tsv} w; [ -r "$f
   awk -F'\t' -v p="$1" -v h="$2" 'NR > 1 && $1 == p && $2 == h {f = 1} END {exit !f}' "$f"; }
 l6_signed_skip() { echo "SIGNED-HEAD $1 #$2 ${3:0:8}: the head holds a live sign (live-signs.tsv); not started" >&2
   echo "$(date -u +%FT%TZ) SIGNED-HEAD $1-${3:0:8} pr=$2 head=${3:0:8}" >> "${L6_SIGNED_LOG:-/var/tmp/example-lane/rr/signed-head-skips.log}"; }
+# L6 10 Dec (XO order; staged, not installed): HEAD RECHECK AFTER THE PICK, WITH THE SLOT GIVEN BACK. lp_postpick <tag> <PR> <slot>
+# runs right after slotpick answered a slot (pick() below; the header's lpick() calls it too) and prints the slot (launch as today)
+# or nothing (the helper prints its SKIP "no pick" line). It compares the PR against the H in scope (the helper's local H, or the
+# H= given on the pick call itself: the RED-proof form "s=$(H=<prhead> pick ...)" checks the PR head it was keyed on).
+#  1. no H, or a non-PR row (rawgate's "int"): the slot, no check (as before).
+#  2. a FRESH head cache (rr/pr-heads.tsv, headcache-writer.sh: "# written <epoch>" then PR<TAB>head40 for OPEN PRs; fresh = at most
+#     L6_PP_CACHE_MAX_AGE_S, 180 s, old; 0 = never use it) that lists the PR at exactly H: the slot, no gh call. Any other cache
+#     answer (stale, missing, PR unlisted, another head) proves nothing (the cache may be older than H) and gh decides.
+#  3. gh (the launcher's cur): "H OPEN" -> the slot. No answer twice (L6_PP_RETRY_S, 5 s, apart) -> UNKNOWN: the slot, and one
+#     HEAD-UNKNOWN-AFTER-PICK line (fail toward launching; L6_PP_ON_UNKNOWN=skip restores the old skip). Any other answer ->
+#     okhead (today's SKIP line on stderr and NOT-LAUNCHED head-moved placement), and if it refuses: the slot is given back
+#     (lp_slot_release), one line "<iso> HEAD-MOVED-AFTER-PICK <tag> #<PR> want <h8> now <h8> state <STATE> slot <s> release=<r>"
+#     goes to L6_PP_LOG (rr/head-moved-after-pick.log), and nothing is printed.
+# lp_slot_release <slot> <tag> <PR>: slotpick keeps NO reservation except its ledger line "<slot> <epoch>" (and, with
+# rr/PICK-CHARGE-BY-KIND, a "# <epoch> CHARGE <slot> <c>" line just before it). That line is the whole cost of an unused pick: for
+# 90 s it counts as one more job queued on that slot, for the host's start gap (20/30/120 s) no other row starts on that host, and
+# for SLOTPICK_CHARGE_S (300 s) it adds its charge to the host's load against LOAD-HOLD; fill-read and the watchdog count it as a
+# start. Releasing = deleting exactly that line (and its CHARGE line) under the ledger's own lock ($LED.lock, fd 9, the picker's
+# flock). Our line is the LAST "<slot> <epoch>" line at or before the epoch of this row's answer in slotpick-answers.log (the
+# picker writes the ledger line and then the answer while it holds the lock, so no other pick of that slot can fall between);
+# with no answer line (the v3 engine writes none) the bound is now. Prints released@<epoch>, no-line, lock-busy or no-ledger.
+lp_pp_cached() { local f=${L6_PP_HEADCACHE:-/var/tmp/example-lane/rr/pr-heads.tsv} m=${L6_PP_CACHE_MAX_AGE_S:-180} w
+  [[ "$m" =~ ^[0-9]+$ ]] && [ "$m" -gt 0 ] && [ -r "$f" ] || return 1
+  w=$(head -n 1 "$f" | awk '$1=="#" && $2=="written" {print $3}'); [[ "$w" =~ ^[0-9]+$ ]] || return 1
+  [ $(( $(date +%s) - w )) -le "$m" ] || return 1
+  awk -F'\t' -v p="$1" -v h="$2" 'NR > 1 && $1 == p && $2 == h {f = 1} END {exit !f}' "$f"; }
+lp_slot_release() { local s=$1 led=${L6_PP_LEDGER:-${SLOTPICK_LEDGER:-/var/tmp/example-lane/rr/slotpick-recent.txt}} al hi
+  al=${L6_PP_ANSWERS:-${SLOTPICK_ANSWERS_LOG:-$(dirname "$led")/slotpick-answers.log}}; [ -f "$led" ] || { echo no-ledger; return 1; }
+  hi=$(tail -n "${L6_PP_ANSWERS_TAIL:-4000}" "$al" 2>/dev/null | awk -v s="$s" -v k=" $2 #$3 " '$NF == s && index(" " $0 " ", k) {t = $1} END {print t}')
+  [[ "$hi" =~ ^[0-9]+$ ]] || hi=$(date +%s)
+  ( exec 9>>"$led.lock"; flock -w "${L6_PP_LOCK_WAIT_S:-30}" 9 || { echo lock-busy; exit 1; }
+    read -r ln lt cl < <(awk -v s="$s" -v hi="$hi" -v lo=$((hi - ${L6_PP_RELEASE_WIN_S:-300})) '$1 == "#" && $3 == "CHARGE" && $4 == s {c[$2] = NR; next}
+      NF == 2 && $1 == s && $2 ~ /^[0-9]+$/ && $2 >= lo && $2 <= hi {n = NR; t = $2; k = c[$2] + 0} END {print n + 0, t + 0, k + 0}' "$led")
+    [ "${ln:-0}" -gt 0 ] || { echo no-line; exit 1; }
+    tf="$led.pprel.$BASHPID"; awk -v a="$ln" -v b="$cl" 'NR != a && NR != b' "$led" > "$tf" && mv -f "$tf" "$led" && echo "released@$lt" ); }   # tf set first: $BASHPID in a redirection is the child's
+lp_postpick() { local t=$1 p=$2 s=$3 c= o r n
+  if [ -z "${H:-}" ] || ! [[ "$p" =~ ^[0-9]+$ ]] || lp_pp_cached "$p" "$H"; then echo "$s"; return 0; fi
+  if declare -F cur >/dev/null; then c=$(cur "$p" 2>/dev/null); [ -n "$c" ] || { sleep "${L6_PP_RETRY_S:-5}"; c=$(cur "$p" 2>/dev/null); }
+    [ "${c%% *}" = "$H" ] && [ "${c##* }" = OPEN ] && { echo "$s"; return 0; }
+    if [ -z "$c" ] && [ "${L6_PP_ON_UNKNOWN:-launch}" != skip ]; then
+      echo "$(date -u +%FT%TZ) HEAD-UNKNOWN-AFTER-PICK $t #$p want ${H:0:8} slot $s: no head from gh twice; launched" >> "${L6_PP_LOG:-/var/tmp/example-lane/rr/head-moved-after-pick.log}" 2>/dev/null
+      echo "$s"; return 0; fi; fi
+  o=$(okhead "$p" "$H" "$t"); r=$?; [ -n "$o" ] && echo "$o" >&2; [ $r = 0 ] && { echo "$s"; return 0; }
+  n=$(sed -n "s/.*head now '\([^']*\)'.*/\1/p" <<< "$o" | head -n 1); [ -n "$n" ] || n=$c; [[ "$n" == *" "* ]] || n="${n:--} -"
+  r=$(lp_slot_release "$s" "$t" "$p" 2>/dev/null)
+  echo "$(date -u +%FT%TZ) HEAD-MOVED-AFTER-PICK $t #$p want ${H:0:8} now $(c=${n%% *}; echo "${c:0:8}") state ${n##* } slot $s release=${r:-failed}" >> "${L6_PP_LOG:-/var/tmp/example-lane/rr/head-moved-after-pick.log}" 2>/dev/null
+  echo ""; }
 pick() { local s i=0 f=0 t0; t0=$(date +%s); while [ $(( $(date +%s) - t0 )) -lt "${L6_PICK_WAIT_S:-14400}" ]; do
   if [ -n "$(find "${LP_WAITDIR:-/var/tmp/example-lane/rr/launch}" -maxdepth 1 -name '.autocover-wait-*' -mmin -20 2>/dev/null | head -n 1)" ]; then sleep "${LP_YIELD_S:-30}"; i=$((i + 1)); continue; fi
   if [ -n "${H:-}" ] && [[ "$2" =~ ^[0-9]+$ ]] && l6_signed "$2" "$H"; then l6_signed_skip "$1" "$2" "$H"; echo ""; return; fi
   s=$(SLOTPICK_FASTPOLL_OK=1 SLOTPICK_TAGHINT="$1 #$2" SLOTPICK_DB=$3 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null 2>/dev/null)
   if [ "$s" = HOLD-FASTPOLL ]; then f=$((f + 1)); [ $((f % 6)) = 0 ] && i=$((i + 1)); sleep "${LP_FAST_S:-5}"; continue; fi
   if [ -n "$s" ] && [ "$s" != HOLD ]; then
-    if [ -n "${H:-}" ] && [[ "$2" =~ ^[0-9]+$ ]] && ! okhead "$2" "$H" "$1" >&2; then echo ""; return; fi
-    echo "$s"; return; fi; i=$((i + 1)); sleep "${LP_SLEEP_S:-30}"; done; echo ""; }
+    lp_postpick "$1" "$2" "$s"; return; fi; i=$((i + 1)); sleep "${LP_SLEEP_S:-30}"; done; echo ""; }
 chat() { local p=$1 H=$2 TP=$3 s o; okhead $p $H $TP || return; s=$(pick $TP $p 0); [ -n "$s" ] || { echo "SKIP #$p $TP: no pick"; return; }
   o=$(L6_SLOT=$s L6_CHATTAG=$TP L6_ENV_U=1 timeout 600 bash queue-X-chatfull.sh $H 2>&1)
   echo "#$p $TP-${H:0:8}-$s :: $(res "$o")$(echo "$o" | grep -ac DETACHED-LAUNCH | sed 's/^0$/ NO-LAUNCH-LINE/;s/^[1-9].*$//')"; }
