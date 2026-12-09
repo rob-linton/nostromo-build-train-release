@@ -141,6 +141,10 @@ if [ -n "$ORD" ]; then
   [[ "$OC4AGE" =~ ^[0-9]+$ ]] || OC4AGE=1800; [[ "$OSTALE" =~ ^[0-9]+$ ]] || OSTALE=120; [[ "$OAGE" =~ ^[0-9]+$ ]] || OAGE=10800; [[ "$OWLOG" =~ ^[0-9]+$ ]] || OWLOG=60
   OPR=$(grep -oE '#[0-9]+' <<< "${SLOTPICK_TAGHINT:-}" | head -n 1 | tr -d '#')
   [ -n "$OPR" ] || OPR=$(tr ' ' '\n' <<< "${SLOTPICK_TAGHINT:-}" | grep -m 1 -xE '[0-9]{4,6}')
+  # L6 9 Dec 07:1xZ (observer order via XO; -54's replay: 11 release rows answered class 5 with the change number only in the row
+  # name, l3tls16100 for 115 min): with no "#N" and no bare number word, take the first 4-6 digit run of the FIRST hint word, cut at
+  # its first "-" (l3tls16100 -> 16100). A sha8 or slot after a "-" is never read; a run of 7+ digits (a date) is never taken.
+  [ -n "$OPR" ] || OPR=$(w=$(awk '{print $1; exit}' <<< "${SLOTPICK_TAGHINT:-}"); w=${w%%-*}; grep -oE '[0-9]+' <<< "$w" | awk 'length($0) >= 4 && length($0) <= 6 {print; exit}')
   oin() { awk -v p="$OPR" 'NF && $1 !~ /^#/ && $1 == p {f = 1} END {exit !f}' "$OCD/$1" 2>/dev/null; }
   OCLS=5   # fail closed: a missing or unreadable class file, or a stale class-4 cache, never raises a class
   # L6 5 Dec 21:4xZ (XO trial conditions 1 and 2): a merge-gating union row (queue-X-l9union.sh: the union check of a signed,
