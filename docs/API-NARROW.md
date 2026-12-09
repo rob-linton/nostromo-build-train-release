@@ -48,46 +48,52 @@ The rules, for a crate C at `backend/crates/C`:
      `include_str!("../src/routes/users.rs")`. Not as part of a longer name (`"xsample.pdf"`).
    - for a file in `tests/<dir>/` only: the folder, as `"<dir>/"` (`"fixtures/"`, `"/tests/fixtures/x.json"`: a test
      that builds the path from the folder). Not as part of a longer name (`"myfixtures/"`).
-4. A changed `.rs` file under `src/` that no program names: nothing (the crate's lib tests are another step: the
-   Captain's rule), and nothing is said. A changed `.rs` file in a tests folder that no program includes or names:
-   nothing, and it is said on stderr.
-5. A changed DATA file (not `.rs`) under `src/` or `tests/` that NO program names: `WHOLE`. The crate runs whole, so
-   that a data edit cannot go unseen. WHOLE wins over any selection for that crate.
+4. A changed file under `src/` (code or data) that no program names: nothing beyond the crate's `SRC_WALKERS` (the
+   lib tests are another step: the Captain's rule; the observer's ruling of 9 Dec: templates and catalogues are
+   compiled into the lib its tests load), and nothing is said. ANY `src/` change of a crate also selects that crate's
+   `SRC_WALKERS` that exist in the tree: the programs that walk `src/` and name no file. Today the list holds five
+   programs of sample_project-api and no other crate: `classification_label_write_invalidation_audit`,
+   `pr_1703_followup_parked_library_query_audit`, `pr_2026_07_12_cold_ratchet_tests`,
+   `pr_2026_07_27_node_fingerprint_single_implementation_tests`, `pr_2026_10_09_label_source_write_site_census_tests`.
+   A changed `.rs` file in a tests folder that no program includes or names: nothing, and it is said on stderr.
+5. A changed DATA file (not `.rs`) under `tests/` that NO program names: `WHOLE`. The crate runs whole, so that a test
+   data edit cannot go unseen. WHOLE wins over any selection for that crate. Except a `.md` file under `tests/` that
+   no program names: a note, it selects nothing, and it is said on stderr (the observer, 9 Dec).
 6. Anything else: nothing. The crate's own `Cargo.toml` and `build.rs`, a path outside `backend/crates/C`, another
    crate's files. Migrations are the tests-lane's own exception, not this script's.
 
 What the rules give on the real tree (product commit revision-c63d88732, every tracked file of the 45 crates that have a
 tests folder asked ONE at a time; 27 crates have no tests folder, and `--crate` on one of them is exit 2):
 
-| the changed file | answers |
-|---|---|
-| a `.rs` file under `src/` (1,276) | NONE 1,177; 1 to 5 programs 98; 6 to 20 programs 1 |
-| a data file under `src/` (21) | WHOLE 20; 1 program 1 (`src/testdata/ocr_scan_sample.pdf`) |
-| a data file under `tests/` (87) | 1 to 5 programs 32; 6 to 20 programs 7; over 20 programs 28; WHOLE 20 |
-| a `.rs` file in a tests helper folder (38) | over 20 programs 16; 6 to 20 programs 8; 1 to 5 programs 10; NONE 4 |
+| the changed file | sample_project-api | the other 44 crates |
+|---|---|---|
+| a `.rs` file under `src/` | 1 to 5 programs 301; 6 to 20 programs 27 (the walkers are in each) | NONE 898; 1 to 5 programs 49; 6 to 20 programs 1 |
+| a data file under `src/` | 1 to 5 programs 13; 6 to 20 programs 1 (the walkers) | NONE 7 |
+| a data file under `tests/` that is not `.md` | 1 to 5 programs 2 | 1 to 5 programs 27; 6 to 20 programs 7; over 20 programs 28; WHOLE 16 |
+| a `.md` file under `tests/` | NONE 1 | NONE 3; 1 to 5 programs 3 (a program names it) |
+| a `.rs` file in a tests helper folder | over 20 programs 12; 1 to 5 programs 1 | over 20 programs 4; 6 to 20 programs 8; 1 to 5 programs 9; NONE 4 |
 
 Known limits:
 
-- A program that WALKS a source folder and reads whatever it finds names no file, so a changed `.rs` file it would
-  read does not select it (rule 4). In sample_project-api today: `classification_label_write_invalidation_audit`,
-  `pr_1703_followup_parked_library_query_audit`, `pr_2026_07_12_cold_ratchet_tests`,
-  `pr_2026_10_09_label_source_write_site_census_tests`, `pr_2026_07_27_node_fingerprint_single_implementation_tests`
-  (found by `read_dir` beside `"src"`, `"crates"` or `"backend/crates"`). The pre-cut full run runs every program.
+- `SRC_WALKERS` is a list written by hand from a reading of sample_project-api's tests at product commit revision-c63d88732. A
+  new program that walks `src/` is not on it until someone adds it, and no other crate has a list.
 - A program of crate A that names a source file of crate B (`"sample_project-db/src/queries/folders.rs"` in an API test)
   is selected only by its file name, and only when A is one of the crates asked and the changed file is under A.
   A change to crate B's file does not select crate A's program: each crate is answered from its own files.
 - A file name that is also an everyday word in the tests selects the programs that use the word: a changed
-  `src/routes/mod.rs` selects 5 programs that hold `"mod.rs"`; a data file named `x.pdf` would select the two
+  `src/routes/mod.rs` selects 5 programs that hold `"mod.rs"`; a test data file named `x.pdf` would select the two
   programs that hold the string `"x.pdf"`, and so would NOT answer WHOLE.
-- Rule 5 treats every file that is not `.rs` as data: a changed `tests/README.md`, `tests/CATALOG.md` or the i18n
-  catalogue under `sample_project-api/src/i18n/` answers WHOLE for its crate.
+- Rule 5's exception is for a `.md` file that reaches rule 5. A `.md` file inside a helper folder that programs
+  include (a `tests/common/README.md`) is a changed file of that folder under rule 2 and selects every program that
+  includes it. No crate has such a file today.
+- A file name that only holds `.md` (`notes.md.bin`, `x.mdx`) is test data, not a note.
 - A change to `tests/common/` in sample_project-api selects 775 programs: most of the crate. Narrowing by the single
   helper FILE is possible for the `#[path = ...]` form only; it is not done.
 - String literals are found by a small scan of the Rust text (comments, raw strings, strings, char literals). A
   macro that builds a file name from pieces (`concat!("sam", "ple.pdf")`) is not seen; nested block comments are
   read as one comment up to the first `*/`.
 
-sha256 of the file: `732210f4bb3e922846deb7f11b12a87dc7a875379ffd7eacb2d0366de9d9bbb2`.
+sha256 of the file: `2c9e7fb0cc9c7f7d14295e43d28c5170ea063313b0b0a6ea04f2fd0e80b26c7d`.
 
 ## 2. The replay: `train/bin/measure/api_narrow_replay.py`
 

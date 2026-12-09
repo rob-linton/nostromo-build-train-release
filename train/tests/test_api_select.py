@@ -167,6 +167,49 @@ eq((S.select([C + 'src/ocr/other.pdf'], RR), S.select([C + 'src/routes/users.rs'
    'select(), as the replay calls it: names, why, ignored, and whether the crate runs WHOLE; a third argument names the crate')
 eq(S.names('golden/', 'src/golden/x.json'), False, 'names(): the folder form is for test data only: with no folder given, "golden/" names nothing')
 
+eq(S.select([T + 'unnamed.sql'], RR), ([], {}, [], True), 'select(): the fourth thing is True when the crate runs WHOLE (a test data file no program names)')
+RM = tree({T + 'toml_tests.rs': 'let m = read("Cargo.toml"); let b = "build.rs"; let w = "weird.pdf"; let k = "bench.rs";\n', T + 'pr_2026_07_12_cold_ratchet_tests.rs': 'fn walk() {}\n',
+           C + 'Cargo.toml': '', C + 'build.rs': '', C + 'src/weird.pdf': '', C + 'benches/bench.rs': ''})
+eq(run(RM, [C + 'Cargo.toml', C + 'build.rs', C + 'benches/bench.rs']), (0, 'NONE\n', ''),
+   'rule 6: the crate\'s own Cargo.toml, build.rs and benches are not files a program can name: a program holding "Cargo.toml" in a string is not selected, and no walker runs')
+eq(run(RM, [C + 'src/weird.pdf'])[1], 'SELECT pr_2026_07_12_cold_ratchet_tests toml_tests\n', 'while the plain path under src/ selects the program that names it, and the walker')
+eq(run(RM, [C + 'src/./weird.pdf', C + 'src//weird.pdf', C + 'src/../src/weird.pdf', C + 'src/x/../weird.pdf']), (0, 'NONE\n', ''),
+   'a src path with ., .. or an empty part is not placed: not the program that names the file, not the walkers, and nothing said')
+HT = [T + 'nodir/x\x1b[31m.bin', T + 'nodir/$(id).json', T + 'a\tb.dat']
+rc, out, err = run(RR, HT)
+check('hostile test data names that no program names: the word WHOLE alone, and each whole line on stderr is printable (the escape is written as its code)',
+      (rc, out) == (0, 'WHOLE\n') and err.count('\n') == 3 and all(l.startswith('whole: ') for l in err.splitlines()) and all(ch.isprintable() or ch == '\n' for ch in err) and '\\x1b' in err and '\\t' in err)
+
+print('# the observer\'s ruling, 9 Dec: src walkers, notes under tests/, src data')
+W5 = ('classification_label_write_invalidation_audit', 'pr_1703_followup_parked_library_query_audit', 'pr_2026_07_12_cold_ratchet_tests',
+      'pr_2026_07_27_node_fingerprint_single_implementation_tests', 'pr_2026_10_09_label_source_write_site_census_tests')
+eq(S.SRC_WALKERS, {'sample_project-api': W5}, 'SRC_WALKERS is the five sample_project-api programs of the ruling, and no other crate')
+OW = 'backend/crates/other/'
+RW = tree(dict({T + W5[0] + '.rs': '', T + W5[2] + '.rs': 'fn walk() {}\n', T + 'plain_tests.rs': 'let d = "golden/";\n', T + 'named_tests.rs': 'let f = "users.rs"; let n = include_str!("NAMED.md");\n',
+                T + 'golden/x.json': '', T + 'NAMED.md': '', T + 'NOTES.md': '', T + 'notes/README.md': '', C + 'src/lib.rs': '', C + 'src/tpl/mail.html': ''},
+               **{OW + 'tests/' + n + '.rs': '' for n in W5}, **{OW + 'tests/o_tests.rs': '', OW + 'src/lib.rs': ''}))
+WHY = 'walks src/ (a census or fingerprint guard): runs on any src/ change of its crate'
+eq(run(RW, [C + 'src/lib.rs']), (0, 'SELECT %s %s\n' % (W5[0], W5[2]), 'why %s: %s\nwhy %s: %s\n' % (W5[0], WHY, W5[2], WHY)),
+   'any src/ change of sample_project-api selects its SRC_WALKERS: exactly those that EXIST in the tree (two of the five here), each with its why')
+eq(run(RW, [C + 'src/tpl/mail.html'])[1], 'SELECT %s %s\n' % (W5[0], W5[2]), 'a DATA file under src/ that no program names: the walkers and nothing else (never WHOLE)')
+eq(run(RW, [C + 'src/routes/users.rs'])[1], 'SELECT %s named_tests %s\n' % (W5[0], W5[2]), 'a src file a program names: that program AND the walkers')
+eq(run(RW, [OW + 'src/lib.rs'], ['--root', RW, '--crate', 'other']), (0, 'NONE\n', ''),
+   'SRC_WALKERS are per crate: a src change of ANOTHER crate selects nothing there, though it has programs of the same five names')
+eq(run(RW, [OW + 'src/lib.rs', C + 'src/lib.rs'], ['--root', RW, '--crate', 'other', '--crate', 'sample_project-api'])[1], 'NONE other\nSELECT sample_project-api %s %s\n' % (W5[0], W5[2]), 'and asked together, only sample_project-api gets them')
+eq(run(RW, [OW + 'src/lib.rs'])[1], 'NONE\n', 'another crate\'s src change is no src change of sample_project-api: no walker')
+eq(run(RW, [T + 'plain_tests.rs'])[1:], ('SELECT plain_tests\n', 'why plain_tests: changed\n'), 'a tests-only change (a program) does not select the walkers')
+eq(run(RW, [T + 'golden/x.json'])[1], 'SELECT plain_tests\n', 'nor does a tests-only change of a data file some program names')
+eq(run(RW, [T + 'nodata/y.bin'])[:2], (0, 'WHOLE\n'), 'nor one that answers WHOLE')
+eq(run(RW, [C + 'Cargo.toml', C + 'build.rs', 'backend/Cargo.lock'])[1], 'NONE\n', 'nor the crate\'s manifest or build script')
+eq(run(RW, [T + W5[2] + '.rs', C + 'src/lib.rs'])[2], 'why %s: %s\nwhy %s: changed\n' % (W5[0], WHY, W5[2]), 'a walker that is itself changed keeps the why "changed"')
+NOTE = 'a note under tests/ (the observer, 9 Dec): selects nothing'
+eq(run(RW, [T + 'NOTES.md']), (0, 'NONE\n', 'ignored %sNOTES.md: %s\n' % (T, NOTE)), 'a .md directly under tests/ that no program names is a note: nothing selected, and it is said')
+eq(run(RW, [T + 'notes/README.md']), (0, 'NONE\n', 'ignored %snotes/README.md: %s\n' % (T, NOTE)), 'so is a .md in a tests folder that no program includes')
+eq(run(RW, [T + 'NAMED.md']), (0, 'SELECT named_tests\n', 'why named_tests: names changed file tests/NAMED.md in a string\n'), 'a .md that a program NAMES is a changed test input: that program, not a note')
+eq([run(RW, [T + f])[1] for f in ('notes.md.bin', 'x.mdx', 'notes/a.md.json')], ['WHOLE\n'] * 3, 'only a name that ENDS in .md is a note: "notes.md.bin", "x.mdx" and "a.md.json" are test data nobody names: WHOLE')
+eq(run(RW, [T + 'NOTES.md', T + 'nodata/y.bin'])[1], 'WHOLE\n', 'a note beside an unnamed data file does not undo the WHOLE')
+eq(run(RW, [C + 'src/README.md', C + 'src/doc/notes.md'])[1:], ('SELECT %s %s\n' % (W5[0], W5[2]), 'why %s: %s\nwhy %s: %s\n' % (W5[0], WHY, W5[2], WHY)), 'a .md under src/ is a src change like any other: the walkers, and it is not said as a note')
+
 print('# --crate (lane 6\'s spec): any crate, and several at once')
 RC = tree({T + 'a_tests.rs': 'mod common;\n', T + 'common/mod.rs': '', 'backend/crates/sample_project-db/tests/q_tests.rs': 'let s = include_str!("../src/queries/libs.rs");\n', 'backend/crates/sample_project-db/tests/r_tests.rs': '',
            'backend/crates/sample_project-db/src/queries/libs.rs': '', 'backend/crates/sampleci-mcp/tests/m_tests.rs': '', 'backend/crates/no-tests/src/lib.rs': '', C + 'src/x.rs': ''})
