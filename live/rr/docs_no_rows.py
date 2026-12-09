@@ -43,14 +43,16 @@ def no_rows_files(files):
 
 HEADING_MD = re.compile(r'^#{1,6}\s')
 HEADING_HTML = re.compile(r'<h[1-6][\s>]', re.I)
-ANCHOR_IDS = re.compile(r'\{#([^}\s]+)\}|\bid\s*=\s*["\']([^"\']+)["\']|<a\s+[^>]*\bname\s*=\s*["\']([^"\']+)["\']', re.I)
+ANCHOR_IDS = re.compile(r'\{#([^}\s]+)\}'
+                        r'|\bid\s*=\s*(?:["\']([^"\']+)["\']|([A-Za-z][\w:.-]*))'          # id="x" or id=x (L9 LOW)
+                        r'|<a\s+[^>]*\bname\s*=\s*(?:["\']([^"\']+)["\']|([A-Za-z][\w:.-]*))', re.I)  # <a name="x"> or <a name=x>
 
 
 def anchor_ids(t):
     return {next(x for x in m if x) for m in ANCHOR_IDS.findall(t)}
 
 
-def link_safe(mb, h, repo=None):
+def link_safe(mb, h, repo=None, base_ref=None):
     """Observer ruling 14:54 AEDT 9 Dec (L9's link-safety conditions): a docs-only change needs no rows ONLY if it removes
     nothing a product link can point at. Shared by the launcher and the signer (repo = the caller's clone). Returns (ok, why);
     any read failure returns (False, ...) so the change keeps today's rows (fail closed).
@@ -58,7 +60,10 @@ def link_safe(mb, h, repo=None):
       (b) no heading line is removed or changed (markdown '#' headings; html <h1>-<h6>);
       (c) no explicit anchor is removed ({#id}, id="...", <a name=...>);
       (d) no line is removed from a SUMMARY.md;
-      (e) no ADDED heading duplicates a heading already in that file (at the head)."""
+      (e) no ADDED heading duplicates a heading already in that file (at the head);
+      (f) no changed path is named, by full path or file name, by a file under backend/ or tools/ at the head or at the base
+          (base_ref, default mb): the signer's own reader grep, autosign-l9.py:1564-1568, moved here (observer 14:59 AEDT 9 Dec).
+          git grep rc 0 = named (not safe), rc 1 = none, any other rc = could not look (not safe)."""
     g = lambda *a: subprocess.run(['git', '-C', repo or C, *a], capture_output=True, text=True, timeout=120)
     r = g('diff', '--no-renames', '--name-status', mb, h)
     if r.returncode != 0:
@@ -103,7 +108,20 @@ def link_safe(mb, h, repo=None):
         for a in hs:
             if counts.get(norm(a), 0) > 1:
                 return False, f'(e) added heading duplicates one already in {f}: {a[:80]}'
-    return True, 'link-safe (a)-(e)'
+    r = g('diff', '--name-only', '--no-renames', mb, h)
+    fs = [x for x in r.stdout.splitlines() if x.strip()]
+    if r.returncode != 0 or not fs:
+        return False, '(f) changed paths could not be read'
+    pats = sorted({x for x in set(fs) | {os.path.basename(f) for f in fs} if x})
+    for side, ref in (('head', h), ('base', base_ref or mb)):
+        r3 = subprocess.run(['git', '-C', repo or C, 'grep', '-l', '-F', '-f', '/dev/stdin', ref, '--', 'backend/', 'tools/'],
+                            input='\n'.join(pats) + '\n', capture_output=True, text=True, timeout=120)
+        if r3.returncode == 0:
+            hl = [x.split(':', 1)[-1] for x in r3.stdout.splitlines() if x.strip()]
+            return False, f'(f) a changed doc is named by {len(hl)} backend/tools file(s) at the {side}, e.g. {hl[0] if hl else "?"}'
+        if r3.returncode != 1:
+            return False, f'(f) git grep could not look at the {side} (rc={r3.returncode})'
+    return True, 'link-safe (a)-(f)'
 
 
 def git(*a, timeout=60):
@@ -169,16 +187,16 @@ def verdict(h, pr=None, tags=''):
             continue
         rc, n = git('rev-list', '--count', f'{mb}..{h}')
         if rc == 0 and (best is None or int(n) < best[0]):
-            best = (int(n), b, mb)
+            best = (int(n), b, mb, t)
     if best is None:
         return False, 'no base'
-    n, b, mb = best
+    n, b, mb, t = best
     rc, out = git('diff', '--no-renames', '--name-only', mb, h)
     files = out.split('\n') if rc == 0 and out else []
     if not files:
         return False, f'empty diff against {b}'
     if no_rows_files(files):
-        ok, why = link_safe(mb, h)
+        ok, why = link_safe(mb, h, base_ref=t)
         if not ok:
             return False, f'base={b} docs-only but not link-safe: {why}'
         return True, f'base={b} commits={n} files={len(files)} all docs/ or Documentation/ (md/png/svg/jpg; html/css), {why}'

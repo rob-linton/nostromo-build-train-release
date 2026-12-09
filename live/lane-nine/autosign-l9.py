@@ -1572,6 +1572,65 @@ def docs_tl_drop(why):
     hit = [w for w in why if DOCS_TL_NOTRUN_RE.fullmatch(w)]
     return [w for w in why if w not in hit], [f'A-DOCS-NOT-NEEDED: {w[3:]} (docs-only head: no code file, check-tests-lane has nothing to run; XO 8 Dec)' for w in hit]
 
+# Captain order 9 Dec ~03:30Z ("nothing to test PR's should be found and merged straight away"); observer rulings 03:40Z and
+# 14:54 AEDT 9 Dec (delegated; not the Captain's words), via XO: a change whose every path is under docs/ or Documentation/
+# signs with no rows ONLY when it removes nothing a product link can point at. ONE definition for the launcher and the signer:
+# the pattern is rr/docs-at-once.ere and the link check is link_safe() in L6's rr/docs_no_rows.py, imported here, run on this
+# head's diff against its merge-base with the PR's base. The signer accepts the file only when it is EXACTLY the pinned
+# DOCS_AT_ONCE_PIN (a strict subset of DOCS_RE: docs_at_once_selftest), so a widened file signs nothing at once until the
+# signer is changed. Fails closed: a missing/other file, an import, merge-base or diff failure, a non-matching path, or a
+# link_safe "no" keeps today's path (the tests-lane reason stands and its rows launch). DOCLINKS (docs_path) stays the doc check.
+DOCS_AT_ONCE_ERE = os.environ.get('L9_DOCS_AT_ONCE_ERE', RR + '/docs-at-once.ere')
+DOCS_AT_ONCE_MOD = os.environ.get('L9_DOCS_NO_ROWS', RR + '/docs_no_rows.py')
+DOCS_AT_ONCE_PIN = r'^(docs/.+\.(md|png|svg|jpg)|Documentation/.+\.(md|html|png|svg|jpg|css))$'
+
+def docs_at_once_re():
+    """The pinned pattern when rr/docs-at-once.ere holds exactly it (one line, trailing newline optional); else None."""
+    try:
+        s = open(DOCS_AT_ONCE_ERE).read()
+    except Exception:
+        return None
+    return re.compile(DOCS_AT_ONCE_PIN) if s.rstrip('\n') == DOCS_AT_ONCE_PIN and '\n' not in s.rstrip('\n') else None
+
+def docs_at_once_selftest():
+    """Strict subset of DOCS_RE (observer 03:40Z): every probe the pin matches, DOCS_RE matches; and DOCS_RE matches some the pin
+    does not. Returns a list of failures (empty = pass)."""
+    pin = re.compile(DOCS_AT_ONCE_PIN); bad = []
+    yes = ['docs/a.md', 'docs/x/y/z.png', 'docs/a.svg', 'docs/a.jpg', 'Documentation/a.md', 'Documentation/v/x.html',
+           'Documentation/s.css', 'Documentation/i.png']
+    no_ = ['README.md', 'CLAUDE.md', '.claude/skills/a/SKILL.md', '.claude/rules/r.md', 'docs/a.sh', 'docs/a.md.bak', 'docs/.md',
+           'backend/docs/a.md', 'docs/a.html', 'docs/a.css', 'Documentation/a.py', 'xdocs/a.md', 'docs', 'Documentation/']
+    for f in yes:
+        if not pin.match(f): bad.append(f'pin misses {f}')
+        if not DOCS_RE.match(f): bad.append(f'not a subset: {f}')
+    for f in no_:
+        if pin.match(f): bad.append(f'pin matches {f}')
+    if not any(DOCS_RE.match(f) and not pin.match(f) for f in no_): bad.append('not strict: DOCS_RE matches no probe the pin refuses')
+    return bad
+
+def docs_at_once(G_, base_ref, H, sh_fn=None, link_safe_fn=None):
+    """(True, note) when this head signs with no rows; else (False, why). Never raises."""
+    try:
+        sh_fn = sh_fn or sh
+        if docs_at_once_selftest(): return False, 'docs-at-once self-test failed'
+        pin = docs_at_once_re()
+        if pin is None: return False, f'{DOCS_AT_ONCE_ERE} missing or not the pinned pattern'
+        r1, mb_ = sh_fn(['git', '-C', G_, 'merge-base', base_ref, H]); mb_ = mb_.strip()
+        if r1 != 0 or not re.fullmatch(r'[0-9a-f]{40}', mb_): return False, 'merge-base could not be read'
+        r2, fl = sh_fn(['git', '-C', G_, 'diff', '--name-only', '--no-renames', mb_, H]); fs = [x for x in fl.splitlines() if x.strip()]
+        if r2 != 0 or not fs: return False, 'changed paths could not be read'
+        other = next((f for f in fs if not pin.match(f)), None)
+        if other: return False, f'{other} is outside docs/ and Documentation/ (md/png/svg/jpg; html/css)'
+        if link_safe_fn is None:
+            import importlib.machinery as _ilm
+            ld_ = _ilm.SourceFileLoader('docs_no_rows', DOCS_AT_ONCE_MOD); mod_ = _ilu.module_from_spec(_ilu.spec_from_loader('docs_no_rows', ld_)); ld_.exec_module(mod_)
+            link_safe_fn = mod_.link_safe
+        ok_, lwhy = link_safe_fn(mb_, H, repo=G_, base_ref=base_ref)   # (f) greps the head AND the PR's base tip (MED-a, as _docs_tl_block)
+        if ok_ is not True: return False, f'not link-safe: {lwhy}'
+        return True, f'{len(fs)} file(s) under docs/ or Documentation/, {lwhy}'
+    except Exception as e_:
+        return False, f'docs-at-once check raised {type(e_).__name__}: could not look'
+
 def docs_path(G, base_ref, H, p, rows, doclinks_cmd=None, union_status_cmd=None, anchors_row=False):
     """Returns (is_docs_only, D-reasons, receipt note). The merge tree is git merge-tree <base_ref> <H> of THIS head, and the
     union status is read for THAT tree only (XO 2 Dec MAJOR: two PRs must never read one another's status). Commands are
@@ -3032,7 +3091,12 @@ def main():
                 if any(DOCS_TL_NOTRUN_RE.fullmatch(w) for w in why):   # XO 8 Dec: a docs-only head needs no check-tests-lane run
                     blk_ = docs_tl_block(G, f'refs/l9s/base-{p}', H)   # review HIGH-1: unless a backend/tools file names a changed doc
                     if blk_ is None: why, tln_ = docs_tl_drop(why); ignored += tln_
-                    else: ignored.append(f'A-DOCS-TL-KEPT: check-tests-lane NOT-RUN still needs its row: {blk_}')   # the reason stays in why
+                    else:
+                        dao_, daw_ = docs_at_once(G, f'refs/l9s/base-{p}', H)   # Captain 9 Dec; observer 14:54 AEDT: link-safe docs sign at once
+                        if dao_:
+                            why, tln_ = docs_tl_drop(why)
+                            ignored += [f'A-DOCS-AT-ONCE: {w[len("A-DOCS-NOT-NEEDED: "):]} -- {daw_}; DOCLINKS is the doc check (readers kept the reason: {blk_[:120]})' for w in tln_]
+                        else: ignored.append(f'A-DOCS-TL-KEPT: check-tests-lane NOT-RUN still needs its row: {blk_} (docs-at-once: {daw_})')   # the reason stays in why
         why, xg = xo_go_apply(p, H, why); ignored += xg
         if p in AT and AT[p] != CUR.get(p):   # a PAST head: its own check runs (GREEN = >=1, all completed, none failed); the current head uses ci-grade as live
             _, cr = sh(['gh', 'api', f'repos/{REPO}/commits/{H}/check-runs?per_page=100', '-q', '.check_runs[]|.status+" "+(.conclusion//"")'])

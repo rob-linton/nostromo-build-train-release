@@ -367,7 +367,55 @@ def todo_lines(reasons):
     return out
 
 
-def render(b, tails, age_s, first):
+# Captain 14:55 9 Dec ("guest access to the train needs to work correctly and smoothly without hand holding"); observer via XO:
+# when a guest change is green at its head, L9 gives it the pilot review and the result goes in THIS comment. L9 writes the
+# plain text to review/<PR>-<head40>.md; it shows only while that is the PR's head (a new head drops it until reviewed).
+REVIEW_DIR = E("CA2_REVIEW_DIR", f"{D}/review")
+REVIEW_MAX = 4000
+
+
+# The customer-books scrub (docs/tools/customer_scrub.py at main da143157, pinned beside this file) plus the fleet's own
+# words it does not cover: a bare lane name, the build hosts, internal paths, the customer. Any hit, or a scrub copy that
+# cannot be loaded, refuses the review (fail closed).
+SCRUB_COPY = E("CA2_SCRUB", f"{HERE}/customer_scrub.py.main-da143157")
+EXTRA_LEAKS = [("lane name", re.compile(r"\bL[0-9]{1,2}\b")), ("build host", re.compile(r"(?i)\binterim[0-9]\b|\bfsp[0-9]+\b")),
+               ("internal path", re.compile(r"/var/tmp/|/tmp/|~/|/home/")), ("customer", re.compile(r"(?i)sk[åa]ne")),
+               ("observer", re.compile(r"(?i)\bobserver\b|\bCaptain\b"))]
+
+
+def review_leaks(t):
+    """None when the text is safe for an outside author; else the first thing found."""
+    try:
+        import importlib.machinery as im
+        ld = im.SourceFileLoader("customer_scrub_ca2", SCRUB_COPY); cs = iu.module_from_spec(iu.spec_from_loader("customer_scrub_ca2", ld))
+        ld.exec_module(cs)
+        for name, pat in list(cs.FORBIDDEN) + EXTRA_LEAKS:
+            if pat.search(t):
+                return name
+        return None
+    except Exception as e:
+        return f"scrub could not run ({type(e).__name__})"
+
+
+def review_of(n, head):
+    """The review text for this exact head, made safe for the comment; None when there is none or it cannot be read."""
+    if not re.fullmatch(r"[0-9a-f]{40}", head or ""):
+        return None
+    try:
+        t = open(f"{REVIEW_DIR}/{int(n)}-{head}.md", encoding="utf-8").read().strip()
+    except Exception:
+        return None
+    if not t:
+        return None
+    if review_leaks(t):     # observer 15:07 AEDT (b): nothing internal reaches an outside author; flagged = shown nowhere
+        log(f"#{n} {head[:8]} REVIEW-SCRUB refused: {review_leaks(t)}")
+        return None
+    t = re.sub(r"(?<![`\w])@([A-Za-z0-9][A-Za-z0-9-]*)", r"`@\1`", t)   # observer (a): a review never notifies anyone
+    t = t.replace("<!--", "&lt;!--").replace("-->", "--&gt;")      # never opens or closes an HTML comment (the v1 marker)
+    return t if len(t) <= REVIEW_MAX else t[:REVIEW_MAX].rstrip() + "\n\n(cut at 4000 characters)"
+
+
+def render(b, tails, age_s, first, review=None):
     st = b["state"]
     head = f"## Build train: {st}" + (f" {b['progress']['done']} of {b['progress']['total']}" if st == "running" and b["progress"] else "")
     blk = dict(b)
@@ -393,6 +441,8 @@ def render(b, tails, age_s, first):
         s += "\n**What to change in this pull request**\n\n" + "".join(f"- {t}\n" for t in todo)
     if b["reasons"] and st not in ("merged", "closed"):
         s += "\n<details><summary>What the train still needs</summary>\n\n" + "".join(f"- {r}\n" for r in b["reasons"][:12]) + "\n</details>\n"
+    if review and st not in ("merged", "closed"):
+        s += f"\n**Review of this head**\n\n{review}\n"
     s += f"\n<sub>Updated {b['updated']} at head {b['head'][:8]}. This comment is edited in place by the train.</sub>\n"
     return s
 
@@ -504,8 +554,12 @@ def main():
                     f.write(f"{UTC} GUEST-WAIT-6H #{n} {head[:8]} queued {age // 3600} h at this head\n")
                 rec["alerted"] = True
             first = not rec.get("comment_id")
-            body = render(b, tails, age, first)
-            sig = json.dumps({k2: v for k2, v in b.items() if k2 != "updated"}, sort_keys=True)
+            rv = review_of(n, head)
+            body = render(b, tails, age, first, rv)
+            sigd = {k2: v for k2, v in b.items() if k2 != "updated"}
+            if rv:      # only a PR with a review gets the key, so installing this re-edits no comment
+                sigd["review"] = rv
+            sig = json.dumps(sigd, sort_keys=True)
             stat = status_of(b)
             open(f"{OUT}/{n}.md", "w").write(body)
             if not live:
@@ -520,7 +574,7 @@ def main():
                     rec["comment_id"] = cid
             if rec.get("comment_id"):
                 gh(["api", "-X", "PATCH", f"repos/{REPO}/issues/comments/{rec['comment_id']}", "--input", "-"],
-                   {"body": render(b, tails, age, False)})
+                   {"body": render(b, tails, age, False, rv)})
                 log(f"#{n} {head[:8]} EDIT {b['state']}")
             else:
                 if new_left <= 0 or NOW - state.get("last_new", 0) < gap:
