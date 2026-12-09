@@ -48,7 +48,7 @@ if [ "$T" = main ] && [ -e $RR/MAIN-CHAIN-ON ] && [ -e $RR/AM-PREGATE-ON ] && ! 
   pud=${UNION_DIR:-/var/tmp/lane-nine/union}
   pct=$(awk -v p="$P" -v h="$H" '$1 == p && $2 == h {print $3; exit}' "$pud/chain-main.txt" 2>/dev/null)
   if [[ "$pct" =~ ^[0-9a-f]{40}$ ]]; then
-    pus=$(UNION_FOR=$P bash ${AM_UNION_STATUS:-/var/tmp/lane-nine/union-status.sh} "$pct" 2>/dev/null </dev/null | tail -n 1)
+    pus=$(UNION_FOR=$P UNION_CARRY_HEAD=$H bash ${AM_UNION_STATUS:-/var/tmp/lane-nine/union-status.sh} "$pct" 2>/dev/null </dev/null | tail -n 1)
     case "$pus" in PENDING*)
       pt=$(stat -c %Y "$pud/$pct" 2>/dev/null || stat -c %Y "$pud/chain-main.txt" 2>/dev/null || echo 0)
       if [[ "$pt" =~ ^[0-9]+$ ]] && [ "$pt" -gt 0 ] && [ $(( $(date +%s) - pt )) -le ${AM_PREGATE_MAX_AGE:-1800} ]; then
@@ -120,7 +120,7 @@ DMD=0; dpin='^(docs/.+\.(md|png|svg|jpg)|Documentation/.+\.(md|html|png|svg|jpg|
 if [ $DMD = 1 ] && [ $CWTD = 0 ] && [ "$HT" != "$CT" ]; then
   turn; say "DOCS-MD-ONLY #$P every file docs-only ($dere), docs-path receipt: no union needed (nothing to compile; XO 3 Dec, Captain) merged tree ${CT:0:8}"
 elif [ "$HT" != "$CT" ] || [ $CWTD = 1 ]; then
-  us=$(UNION_FOR=$P bash /var/tmp/lane-nine/union-status.sh "$CT")   # L6 3 Dec (XO GO (b)): L9 union-status prints FOREIGN for a PASS tagged for another PR
+  us=$(UNION_FOR=$P UNION_CARRY_HEAD=$([ "$T" = main ] && echo "$H") bash /var/tmp/lane-nine/union-status.sh "$CT")   # L6 3 Dec (XO GO (b)): L9 union-status prints FOREIGN for a PASS tagged for another PR
   case "$us" in
     PASS*)
       # K0 MED-1 (XO 6 Dec, switch-on precondition): a main PASS-BATCH prefix lands only if every LATER member of its batch

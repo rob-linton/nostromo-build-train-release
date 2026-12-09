@@ -8,7 +8,11 @@ set -u; U=${UNION_DIR:-/var/tmp/lane-nine/union}; POLL=${UNION_POLL:-/var/tmp/ex
 # FAIL/HOLD/PENDING/NONE are printed as they are. Without UNION_FOR the output is unchanged.
 if [ -n "${UNION_FOR:-}" ]; then o=$(UNION_FOR= bash "$0" "$@"); case "$o" in PASS*)
     f=$(grep -oE ' for=#[0-9]+' <<< "$o" | head -n 1 | tr -dc 0-9); [ -n "$f" ] || f=$(awk 'NR == 1 {print $2}' <<< "$o" | sed -nE 's/^l9union(tip|c)?([0-9]+).*/\2/p')
-    [ "$f" = "$UNION_FOR" ] || { echo "FOREIGN for=#${f:-none} not #$UNION_FOR: $o"; exit 0; };; esac; echo "$o"; exit 0; fi
+    [ "$f" = "$UNION_FOR" ] || { echo "FOREIGN for=#${f:-none} not #$UNION_FOR: $o"; exit 0; };;
+  # L9 9 Dec (XO + observer, docs-only union carry): no PASS of its own on this tree (NONE, or a union still PENDING) and the
+  # caller names the PR's head (UNION_CARRY_HEAD, automerge main only) -> union-carry.sh may credit this PR's own PASS from an
+  # older merged tree when the trees differ only in paths union-check.sh drops. FAIL/HOLD/WAITING/FOREIGN never carry.
+  NONE*|PENDING*) if [[ "${UNION_CARRY_HEAD:-}" =~ ^[0-9a-f]{40}$ ]] && c=$(bash "$(dirname "$0")/union-carry.sh" "$UNION_FOR" "$1" "$UNION_CARRY_HEAD" 2>/dev/null </dev/null) && [[ "$c" == "PASS l9union"*" CARRY from "* ]]; then echo "$c"; exit 0; fi;; esac; echo "$o"; exit 0; fi
 st=$(cat "$U/$T" 2>/dev/null) || { echo NONE; exit 0; }
 case "$st" in
   PENDING*) tag=$(echo "$st" | awk '{print $2}'); o=$(bash "$POLL" "$tag" 6000 2>/dev/null </dev/null)
