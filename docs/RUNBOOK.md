@@ -1,7 +1,8 @@
 # Build train v3: runbook
 
-What runs, where to look, and how to switch each part off. Written 6 Dec 2026. The plan is `docs/PLAN.md`; the
-service cut-over is `docs/CUTOVER.md`.
+What runs, where to look, and how to switch each part off. Written 6 Dec 2026; the unit list, the scheduler section
+and the tests were brought up to date on 9 Dec 2026. The plan is `docs/PLAN.md`; the service cut-over is
+`docs/CUTOVER.md`.
 
 ## The one page to read
 
@@ -12,15 +13,22 @@ the last merges, GitHub quota. If its time is over 3 minutes old, the watchdog i
 Alerts also append to `~/train-v3/ALERTS.jsonl` and to the event log as `watchdog.alert` / `watchdog.clear`.
 The watchdog never acts.
 
-## What v3 runs (systemd user units, enabled, linger on)
+## What v3 runs (systemd user units, linger on)
 
-| Unit | What it does | Writes | Switch off |
-|---|---|---|---|
-| `train-evlog` | every minute: rows from both hosts, changes from GitHub, merge logs, signer rounds, queues, holds, unions, loops, admission | `~/train-v3/state.db`, `~/train-v3/events/YYYY-MM-DD.jsonl` | `systemctl --user disable --now train-evlog` |
-| `train-watchdog` | every minute: the rules in `train/bin/watchdog.py`; alerts only | `STATUS.md`, `ALERTS.jsonl` | same, `train-watchdog` |
-| `train-reaper` | every minute: finds rows at a replaced head or of a merged/closed change; ends them only in mode `queued` or `all` | events `reaper.*` | `touch ~/train-v3/REAPER-OFF`, or `echo dry > ~/train-v3/REAPER-MODE` |
-| `train-sched-guard` | every minute while `rr/SCHED-V3-ON` exists: sets the v3 engine aside if it stops starting rows or a host passes its cores | `rr/sched-v3-fallback.log`, event `sched.guard.tripped` | `touch ~/train-v3/SCHED-GUARD-OFF` |
-| `train-drift.timer` | every 10 minutes: copies the live scripts into `live/`, secret scan, commit, push | this repo | same, `train-drift.timer` |
+The list is the one in `train/bin/install-v3.sh` (`FILES` and `NAMES`): nine names, ten unit files. The last column
+is what `bash train/bin/install-v3.sh --status` printed on 9 Dec 2026.
+
+| Unit | What it does | Writes | Switch off | On 9 Dec 2026 |
+|---|---|---|---|---|
+| `train-evlog` | every minute: rows from both hosts, changes from GitHub, merge logs, signer rounds, queues, holds, unions, loops, admission | `~/train-v3/state.db`, `~/train-v3/events/YYYY-MM-DD.jsonl` | `systemctl --user disable --now train-evlog` | installed, enabled, active |
+| `train-watchdog` | every minute: the rules in `train/bin/watchdog.py`; alerts only | `STATUS.md`, `ALERTS.jsonl` | same, `train-watchdog` | installed, enabled, active |
+| `train-reaper` | every minute: finds rows at a replaced head or of a merged/closed change; ends them only in mode `queued` or `all` | events `reaper.*` | `touch ~/train-v3/REAPER-OFF`, or `echo dry > ~/train-v3/REAPER-MODE` | installed, enabled, active |
+| `train-sched-guard` | every minute while `rr/SCHED-V3-ON` exists: sets the v3 engine aside if it stops starting rows or a host passes its cores | `rr/sched-v3-fallback.log`, event `sched.guard.tripped` | `touch ~/train-v3/SCHED-GUARD-OFF` | installed, enabled, active; `~/train-v3/SCHED-GUARD-OFF` is in since 23:01:17Z 8 Dec, so it reports and does not trip (temporary) |
+| `train-drift.timer` (starts `train-drift.service`) | every 10 minutes: copies the live scripts into `live/`, secret scan, commit, push | this repo | same, `train-drift.timer` | both files installed; the timer enabled, active |
+| `train-charge-watch` | under `train/sched/charges/charge-watch-run.sh`: takes `rr/PICK-CHARGE-BY-KIND` out on its bar; waits armed while the file is absent | one CHANGES line on a pull; `~/train-v3/charge-tripwire.beat`, `charge-runs.jsonl` | same, `train-charge-watch` | installed, enabled, active |
+| `train-floor-watch` | under `train/sched/watch-run.sh`: puts `rr/SCHED-V3-FLOOR` back to observe on its pulls; waits armed while the rule is not on | one CHANGES line on a pull | same, `train-floor-watch` | installed, enabled, active |
+| `train-caphead-watch` | under `train/sched/watch-run.sh`: puts `rr/SCHED-V3-CAPHEAD` back to observe on its pulls | one CHANGES line on a pull | same, `train-caphead-watch` | in the repo, NOT installed (the rule file does not exist) |
+| `train-next-watch` | under `train/sched/watch-run.sh`: steps `rr/SCHED-V3-NEXT` down to two rows, then back to observe | one CHANGES line on a step or a pull | same, `train-next-watch` | in the repo, NOT installed (the rule file does not exist) |
 
 On each build host: `~/train-v3/rowscan.py` and its state file, run by the event log over ssh once a minute. It only
 reads `~/review_lane/detached/*.log`. Remove with `rm -r ~/train-v3` on the host.
@@ -59,19 +67,27 @@ If a change is force-pushed back to an old head, rows the reaper stopped at that
 
 Design and switch-on conditions: `docs/SCHEDULER.md`. The first lines of `STATUS.md` say which engine decides.
 
-- Today's picker is `rr/slotpick.sh` (bash, lane 6's file). The v3 engine is `train/sched/pick.py`; the copy the picker
-  would run is the pinned one, `~/train-v3/sched/pick.py` (`bash train/sched/install-engine.sh --check` shows its
+- **The v3 engine decides row starts, since 06:32:13Z on 7 Dec 2026** (`docs/SCHEDULER.md`, "The switch-on"). Every
+  launcher still calls `rr/slotpick.sh` (bash, lane 6's file); while `rr/SCHED-V3-ON` exists its hand-over lines pass
+  each call to the engine. The pinned engine on 9 Dec 2026 is revision-3df6e8065, swapped in at 06:20:30Z on 8 Dec
+  (`install-engine.sh --swap-equal`: the way to replace an engine while it decides; `docs/HOST-READ.md`).
+  (Until 7 Dec this line read "Today's picker is `rr/slotpick.sh`".) The v3 engine is `train/sched/pick.py`; the copy the picker
+  runs is the pinned one, `~/train-v3/sched/pick.py` (`bash train/sched/install-engine.sh --check` shows its
   sha256, commit and whether the flags are on; `--install '<reason>'` installs the committed version, keeps the one it
   replaces as `pick.py.prev`, writes a CHANGES line and refuses while the engine is deciding; `--rollback '<reason>'`
   puts the previous one back).
-- `rr/SCHED-V3-SHADOW` present: the bash picker decides; one call in N (the file's first line; 2 since 6 Dec 12:55Z,
+- `rr/SCHED-V3-SHADOW` present, and `rr/SCHED-V3-ON` absent (while the engine decides the shadow file is not read):
+  the bash picker decides; one call in N (the file's first line; 2 since 6 Dec 12:55Z,
   set with `bash train/sched/shadow.sh share <N> '<why>'`) is also decided by the engine without writing anything, and
   the pair is logged. After an engine swap the view prints the calls compared on the new file separately. `python3 train/bin/v3ctl.py shadow 3` prints the comparison and whether the
   switch-on condition is met. Remove the file to stop the shadow. The file's first line is the sample share N
   (one call in N; 1 = every call); `python3 train/bin/v3ctl.py shadowcost 10` prints what the shadow costs the fleet box.
-- **NOT TO BE SWITCHED ON with the picker file revision-171324feb** (live since 6 Dec 12:10Z): its hand-over lines accept the
+- **Closed on 7 Dec 2026:** the fixed hand-over lines (`train/sched/handover.diff`) went live with lane 6's picker
+  revision-770b23885 at 04:25:19Z on 7 Dec and the engine was switched on at 06:32:13Z (`docs/SCHEDULER.md`, "The one
+  install" and "The switch-on"). The warning as it stood on 6 Dec, kept for the record: NOT TO BE SWITCHED ON with the
+  picker file revision-171324feb (live since 6 Dec 12:10Z): its hand-over lines accept the
   engine's slot only from a call's arguments, and the launchers give none; the engine would be set aside at the first
-  pick. The fixed lines are `train/sched/handover.diff`; lane 6 installs them after the release 37 cut. Before any
+  pick. Still in force before any
   switch-on: `python3 train/bin/callers.py` and `bash train/sched/tests/callers-test.sh <the live picker file>` must
   show every form accepted.
 - `rr/SCHED-V3-ON` present (it holds the engine's sha256; created only by `bash train/sched/install-engine.sh --switch-on '<reason>'`): the engine decides. **To go back to the bash picker: `rm rr/SCHED-V3-ON`.** Nothing is
@@ -153,6 +169,29 @@ python3 train/tests/test_sched_guard.py   # 62 cases (who decides, stall, overlo
 python3 train/tests/test_wholecrate_due.py  # 12 cases (is a commit due its one whole-crate run; never due on a failed look)
 python3 train/sched/tests/test_place.py   # 38 cases: the load-aware host choice (rr/SCHED-V3-PLACE), observe says what on does
 bash train/sched/tests/place-e2e.sh       # 8 cases through the picker's hand-over lines with the rule file
+# the asking-head rule (rr/SCHED-V3-HEAD, docs/HEAD-RULE.md)
+python3 train/sched/tests/test_head.py    # 20 cases
+python3 train/sched/tests/head-mutants.py # 22 planted faults, each must be caught
+bash train/sched/tests/head-e2e.sh        # 10 cases through the real interface
+# the confined head (rr/SCHED-V3-CAPHEAD, docs/CAPHEAD-RULE.md)
+python3 train/sched/tests/test_caphead.py     # 21 cases
+python3 train/sched/tests/caphead-mutants.py  # 22 one-line mutants, each must be caught
+bash train/sched/tests/caphead-e2e.sh         # 9 cases on the stub fixture (engine, hand-over lines, shadow)
+bash train/sched/tests/caphead-watch-test.sh  # the confined-head watch's pulls and non-pulls
+# the rows next to start (rr/SCHED-V3-NEXT, docs/NEXT-RULE.md)
+python3 train/sched/tests/test_next.py        # 18 cases
+python3 train/sched/tests/next-mutants.py     # 24 one-line mutants, each must be caught
+bash train/sched/tests/next-e2e.sh            # 14 cases on the stub fixture
+bash train/sched/tests/next-watch-test.sh     # 13 cases: the next-rows watch's step down
+# the host read and its lean form (rr/SCHED-V3-READ, docs/HOST-READ.md)
+python3 train/sched/tests/test_read.py        # 11 tests
+python3 train/sched/tests/read-mutants.py     # 20 one-place faults, each must be caught
+# replacing the engine while it decides (install-engine.sh --swap-equal; docs/HOST-READ.md, docs/FLOOR-RULE.md)
+python3 train/sched/tests/swap-equal-test.py  # 18 cases: when it swaps and when it refuses, in a throwaway folder
+python3 train/sched/tests/swap-race-test.py [runs] [--no-window]   # callers keep asking through the real hand-over lines during a swap
+# the rule tools and the watch wrapper
+python3 train/sched/tests/rule-switch-test.py # place.sh and head.sh in a throwaway folder: what each writes, when each refuses
+bash train/sched/tests/watch-run-test.sh      # the rule-watch wrapper with fake watches
 python3 train/sched/tests/switch-on-test.py   # 10 cases: when install-engine.sh --switch-on creates the flag and when it refuses
 bash train/sched/tests/shadow-trim.sh      # the shadow against the picker's ledger cut (case A red until the picker hands over the cut lines; case C: the engine deciding)
 python3 train/sched/tests/place-mutants.py  # 25 planted faults in the placement rule, each must be caught
