@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 10 Dec 2026 17:02Z (04:02 AEDT), by a read of the clock. **Top train item: A52 rule 1 (a kind-capped head does not hold the line; measured 21 of 57 min 15:59-16:56Z) + ORDERED-K=3, building. A54 (a) map loops approved (observer YES), after A52. Head cache live 16:45Z (gain slow: 189 old coversplits). Every live change now waits for the XO's minute (XO, 16:5xZ).**
+Last updated: 10 Dec 2026 17:22Z (04:22 AEDT), by a read of the clock. **Starts fell 115 -> 51 in 16:15-17:15Z: a TL-CAP-held check-tests-lane head blocked the line in 33 of 60 min. Interim: TL-CAP 6 -> 8 at 17:18:01Z (L6, the XO's order; guard back to 6 at load5 80). Fix: A52 Rule 1 (ORDERED-K=1 = Rule 1 alone, can ship first), package to the observer ~17:45Z.**
 
 ## Outstanding, in the order proposed to the observer
 
@@ -124,6 +124,10 @@ Last updated: 10 Dec 2026 17:02Z (04:02 AEDT), by a read of the clock. **Top tra
 | 9 Dec 12:00:16 | Flat PACE charge 10 -> 6 for 300 s (slotpick.sh lines 275 and 280; revision-c6224c616 -> revision-9b86fb596; the observer's ruling (2), the XO's minute 12:00:00Z); LOAD-HOLD 90, start gap, TL-CAP 6 unchanged | 10 | guard hour ended 13:00Z with no reading of 80; starts 47 vs 75 the hour before, merges 5 vs 10: not the lever; kept at 6 (the XO) |
 | 9 Dec 12:58 / 13:07:12 | Lane 6: picker A (answer log) then B (herd cut: callers far from the head answered WAIT-UNLOCKED without the lock) | - | B's first 10 min against A's last 10: picks 1 -> 13, store starts 2 -> 12, lock-busy 642 -> 111, head turns 3 -> 9 (8 served). B stays |
 | 9 Dec 13:25:22 / 13:37:35 | Lane 6: picker C (HOLD-FASTPOLL for ranks 2-5; my proposal) then put back to B on the observer's ruling | B | C's first 10 min against B's last 10: picks 16 -> 6, lock-busy 0 -> 131, a new head's first ask 36 -> 52 s median, with free slots: made it worse |
+| 9 Dec 15:16:15 | Lane 6: lock-hold step 1 (slotpick revision-e405bd745; host map, one-pass PACE and scoring; observer YES, XO minute) | kept | 20 min each: picks 27 -> 47, store starts 78 -> 132 per hour, lock-busy 0, no traceback |
+| 9 Dec 16:00:04 / 16:10:22 / 16:13:00 | Lane 6: step 2 (revision-52e7ca47d, PRIO-PRS one awk), put back on fewer picks, re-tried | live | Both windows capacity-bound (load5 59-76, HOLD/PACE/TL-CAP every minute, 0 clean minutes); decisions provably unchanged (744 cases); 0 lockbusy |
+| 9 Dec 16:34:00 | Lane 6: rr/SCHED-V3-SHADOW moved aside (the engine has been aside since 10:48Z) | live | No measurable drop: box forks 3,026 -> 3,977/s with picker calls flat; it was under 1% |
+| 9 Dec 17:18:01 | Lane 6: TL-CAP 6 -> 8 per host (interim; the XO's order while Rule 1 is staged); l6-tlcap-guard writes 6 at load5 80 | live, interim | Before 17:08-17:18Z against after 17:18-17:28Z: measuring |
 
 ## Incidents on the build hosts that touched these changes
 
