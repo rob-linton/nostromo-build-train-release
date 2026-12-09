@@ -93,6 +93,7 @@ DISK_MIN_GB = _env("DISK_MIN_GB", 300)
 DISK_GUARD_GB = _env("DISK_GUARD_GB", 800)
 DISK_WARN_MIN, DISK_PAGE_MIN = _env("DISK_WARN_MIN", 180), _env("DISK_PAGE_MIN", 60)       # minutes to the guard's line
 DISK_WARN_ABOVE_GB, DISK_PAGE_ABOVE_GB = _env("DISK_WARN_ABOVE_GB", 400), _env("DISK_PAGE_ABOVE_GB", 100)   # by level alone
+DISK_FAST_WINDOW_S, DISK_FAST_FALL_GB = _env("DISK_FAST_WINDOW_S", 600), _env("DISK_FAST_FALL_GB", 150)    # a fast fall: this much lost in this long
 HOLD_LABEL_S = _env("HOLD_LABEL_S", 7200)
 # Check arms: an arm's own run takes minutes (3 to 5 on 6 Dec), so 15 min with units active and no arm starting or ending
 # means they wait (on each other, or on a lock). On 6 Dec they waited 50 min (00:32Z to 01:23Z) and nothing said so.
@@ -1550,6 +1551,8 @@ def gather(c, now=None, inject=None, dry=False):
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["disk_rate"] = inject["disk_rate"] if "disk_rate" in inject else disk_rates(c, now)
+    f["recorder_skipped"] = inject["recorder_skipped"] if "recorder_skipped" in inject else recorder_skipped()
+    f["disk_fall"] = inject["disk_fall"] if "disk_fall" in inject else ({} if "disk_rate" in inject else disk_falls(c, now))
     f["refusals"] = inject["refusals"] if "refusals" in inject else refusal_facts(c, now)
     f["union_launches"] = inject["union_launches"] if "union_launches" in inject else union_launches(c, now)
     f["chain_pause"] = inject["chain_pause"] if "chain_pause" in inject else chain_pause_text()
@@ -2390,6 +2393,85 @@ def rule_drift(f):
                   f"(it should run every 10 min: unit train-drift.timer).", {"last_run_t": t})]
 
 
+# the build-train checkout this program runs from (TRAIN_BT_REPO points it elsewhere, for tests)
+BT_REPO = os.environ.get("TRAIN_BT_REPO") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SKIP_KNOWN = "train/RECORDER-SKIP-KNOWN.tsv"      # path <tab> reason in one line <tab> who judged it and when
+
+
+def parse_skipped(text):
+    """Pure. live/SKIPPED.txt -> [(path, reason)] for the files the recorder left out for a SECRET match (its own pattern
+    check, 'SECRET-PATTERN', or the staged-secret scan, 'SECRET-SCAN'). Other reasons (unreadable, absent) are not these."""
+    out = []
+    for ln in text.split("\n"):
+        if ln.startswith("#") or "\t" not in ln:
+            continue
+        path, why = ln.split("\t", 1)
+        if "SECRET" in why:
+            out.append((path.strip(), why.strip()))
+    return out
+
+
+def parse_skip_known(text):
+    """Pure. train/RECORDER-SKIP-KNOWN.tsv -> {path: (reason, who and when)}. A line needs all three fields: an entry with
+    no reason or no judge is not an entry (the observer's rule, 9 Dec 2026: a path, the reason in one line, who judged it
+    and when; never added by the lane that owns the file)."""
+    out = {}
+    for ln in text.split("\n"):
+        if ln.startswith("#"):
+            continue
+        f3 = [x.strip() for x in ln.split("\t")]
+        if len(f3) >= 3 and all(f3[:3]):
+            out[f3[0]] = (f3[1], f3[2])
+    return out
+
+
+def recorder_skipped(repo=None):
+    """The files the recorder is leaving out for a secret match, each marked known or not. -> {"files": [{"path", "why",
+    "known": (reason, judge) or None}]}, or None when live/SKIPPED.txt cannot be read (the rule then says nothing)."""
+    repo = repo or BT_REPO
+    try:
+        with open(os.path.join(repo, "live", "SKIPPED.txt"), errors="replace") as fh:
+            skipped = parse_skipped(fh.read())
+    except OSError:
+        return None
+    try:
+        with open(os.path.join(repo, SKIP_KNOWN), errors="replace") as fh:
+            known = parse_skip_known(fh.read())
+    except OSError:
+        known = {}
+    # SKIPPED.txt names the staged-scan's files as live/<rel> and the pattern check's by their source path: both forms are keys
+    return {"files": [{"path": p, "why": w, "known": known.get(p)} for p, w in skipped]}
+
+
+def rule_recorder_skipped(f):
+    """A live train file is not being recorded because it matched a secret check. 9 Dec 2026: two scripts had been left
+    out on every pass for days, said nowhere but a file in the repo; and the recorder now also leaves out a file the
+    staged-secret scan flags. A false match is noise; a true one is a secret sitting in a live train script. So: ONE
+    WARNING naming every such file that is not on the known list, and one INFO line for those that are (each judged by
+    someone other than the file's owner, with the reason). Both clear when the file is recorded or gone."""
+    r = f.get("recorder_skipped")
+    if not r:
+        return []
+    new = [x for x in r["files"] if not x["known"]]
+    old = [x for x in r["files"] if x["known"]]
+    out = []
+    if new:
+        out.append(Alert("RECORDER-SKIPPED", "warn",
+                         f"{len(new)} live train file(s) are NOT being recorded because a secret check matched: "
+                         + "; ".join(f"{x['path']} ({x['why']})" for x in new[:6]) + (f" and {len(new) - 6} more" if len(new) > 6 else "")
+                         + ". Read the matched line with its text hidden (never print it). If it is a real secret: it is sitting in a "
+                           "live train script; tell the observer now. If it is a false match: the file's owner changes the line, or "
+                           f"someone OTHER than the owner adds the path to {SKIP_KNOWN} with the reason and their name and the date.",
+                         {"files": [{"path": x["path"], "why": x["why"]} for x in new]}))
+    if old:
+        out.append(Alert("RECORDER-SKIPPED-KNOWN", "info",
+                         f"{len(old)} live train file(s) are left out of the record by a secret check and are on the known list "
+                         f"({SKIP_KNOWN}): " + "; ".join(f"{x['path']}: {x['known'][0]} ({x['known'][1]})" for x in old[:6])
+                         + (f" and {len(old) - 6} more" if len(old) > 6 else "") + ". They have no history in the repo until their owners change them.",
+                         {"files": [{"path": x["path"], "why": x["why"], "reason": x["known"][0], "judged": x["known"][1]} for x in old]}))
+    return out
+
+
 def rule_github_quota(f):
     g = f.get("gh")
     if not g or not g.get("ok"):
@@ -2503,11 +2585,36 @@ def disk_rate_of(samples, now, window_s=3600, min_n=10, min_span_s=1200):
     return (w[-1][1] - w[0][1]) / ((w[-1][0] - w[0][0]) / 3600.0)
 
 
-def disk_rates(c, now):
-    """Each build host's free-disk rate from the recorder's own samples of the last hour. -> {host: GB an hour}."""
+def disk_fall_of(samples, now, window_s=None, min_n=6, min_span_frac=0.6, min_fall_gb=None):
+    """Pure. A FAST fall: samples [(t, free GB)] -> {"rate": GB an hour (negative), "fall_gb": GB lost over the window by the
+    fitted line, "window_s": seconds the samples span}, or None. The rate is the least-squares line through the last
+    window_s seconds (ten minutes), because one minute's reading moves by 9 GB at the median and by 80 at the 99th
+    percentile; it counts only when the fitted line has lost min_fall_gb or more. 9 Dec 2026: worker_b lost about 450 GB in
+    twelve minutes from 02:38Z; the hour's rate, which is all rule_disk had, said 259 GB an hour and two hours to the line
+    when the pace of those minutes said fifteen. Replayed on three days of samples from both hosts, ten minutes and
+    150 GB raise three episodes: that one, and two dips of a few minutes that came back by themselves."""
+    window_s = DISK_FAST_WINDOW_S if window_s is None else window_s
+    min_fall_gb = DISK_FAST_FALL_GB if min_fall_gb is None else min_fall_gb
+    w = [(t, g) for t, g in samples if now - window_s <= t <= now]
+    if len(w) < min_n or w[-1][0] - w[0][0] < window_s * min_span_frac:
+        return None
+    mt, mg = sum(t for t, _ in w) / len(w), sum(g for _, g in w) / len(w)
+    den = sum((t - mt) ** 2 for t, _ in w)
+    if not den:
+        return None
+    per_s = sum((t - mt) * (g - mg) for t, g in w) / den
+    span = w[-1][0] - w[0][0]
+    fall = -per_s * span
+    if fall < min_fall_gb:
+        return None
+    return {"rate": per_s * 3600.0, "fall_gb": fall, "window_s": span}
+
+
+def disk_samples(c, now, back_s=3600):
+    """Each build host's free-disk samples from the recorder, oldest first. -> {host: [(t, GB)]}; {} when the store cannot be read."""
     by = collections.defaultdict(list)
     try:
-        for t, subj, data in c.execute("SELECT t, subject, data FROM events WHERE kind='host.sample' AND t > ? ORDER BY t", (now - 3600,)):
+        for t, subj, data in c.execute("SELECT t, subject, data FROM events WHERE kind='host.sample' AND t > ? ORDER BY t", (now - back_s,)):
             try:
                 v = json.loads(data).get("disk_free_gb")
             except ValueError:
@@ -2516,12 +2623,22 @@ def disk_rates(c, now):
                 by[subj].append((t, v))
     except sqlite3.Error:
         return {}
-    return {h: r for h, r in ((h, disk_rate_of(v, now)) for h, v in by.items()) if r is not None}
+    return by
+
+
+def disk_rates(c, now):
+    """Each build host's free-disk rate from the recorder's own samples of the last hour. -> {host: GB an hour}."""
+    return {h: r for h, r in ((h, disk_rate_of(v, now)) for h, v in disk_samples(c, now).items()) if r is not None}
+
+
+def disk_falls(c, now):
+    """Each build host that is in a fast fall right now (disk_fall_of). -> {host: {"rate", "fall_gb", "window_s"}}."""
+    return {h: r for h, r in ((h, disk_fall_of(v, now)) for h, v in disk_samples(c, now, DISK_FAST_WINDOW_S + 60).items()) if r is not None}
 
 
 def rule_disk(f):
     """A build host's disk is near the row guard's line (90% used, DISK_GUARD_GB free), by its level or by the time left
-    at the last hour's rate. 8 Dec 2026: worker_a fell from 2,851 GB free to 1,281 in eight hours while this alert stood
+    at the last hour's rate, or by a fast fall over the last ten minutes (disk_fall_of). 8 Dec 2026: worker_a fell from 2,851 GB free to 1,281 in eight hours while this alert stood
     at 300 GB, below the line at which the guard was about to stop rows; lane 6 caught it, not the page.
     A warning under DISK_WARN_MIN minutes to the line or within DISK_WARN_ABOVE_GB of it; a page under DISK_PAGE_MIN
     minutes, within DISK_PAGE_ABOVE_GB, or past it."""
@@ -2534,9 +2651,13 @@ def rule_disk(f):
         rate = rates.get(h["host"])
         above = free - DISK_GUARD_GB
         mins = above / (-rate) * 60 if (rate is not None and rate < -1 and above > 0) else None
+        # a fast fall (the last ten minutes) raises a WARNING by itself, never a page: of three in three days two were dips
+        # that came back within minutes. The page stays with the hour's rate and the level.
+        fast = (f.get("disk_fall") or {}).get(h["host"])
+        fmins = above / (-fast["rate"]) * 60 if (fast and fast["rate"] < -1 and above > 0) else None
         if above <= 0 or above < DISK_PAGE_ABOVE_GB or (mins is not None and mins < DISK_PAGE_MIN):
             sev = "page"
-        elif above < DISK_WARN_ABOVE_GB or (mins is not None and mins < DISK_WARN_MIN):
+        elif above < DISK_WARN_ABOVE_GB or (mins is not None and mins < DISK_WARN_MIN) or (fmins is not None and fmins < DISK_WARN_MIN):
             sev = "warn"
         else:
             continue
@@ -2547,12 +2668,18 @@ def rule_disk(f):
         else:
             trend = "it is not falling over the last hour"
         left = (f"; at that rate it reaches the line in {dur(mins * 60)}" if mins is not None else "")
+        if fmins is not None:
+            left += (f". It is FALLING FAST: {fast['fall_gb']:.0f} GB lost in the last {fast['window_s'] / 60:.0f} minutes "
+                     f"({-fast['rate'] / 60:.0f} GB a minute); at that pace it reaches the line in {dur(fmins * 60)}. Find the row that "
+                     f"is writing (the rows started on that host just before the fall) before anything else")
         past = (f"It is already {-above:.0f} GB past the row guard's line: the guard is stopping rows. " if above <= 0 else "")
         out.append(Alert(f"DISK {h['host']}", sev,
                          f"Build host {h['host']} has {free:.0f} GB of disk free; {trend}{left}. {past}The row guard on the host "
                          f"stops rows at 90% used, about {DISK_GUARD_GB} GB free, and builds fail when the disk fills. Lane 6 "
                          f"reclaims idle slots; check the other host before sending rows to it (python3 train/bin/v3ctl.py status).",
-                         {"disk_free_gb": free, "rate_gb_h": rate, "minutes_to_guard": mins}))
+                         {"disk_free_gb": free, "rate_gb_h": rate, "minutes_to_guard": mins,
+                          "fast_rate_gb_h": fast["rate"] if fast else None, "fast_fall_gb": fast["fall_gb"] if fast else None,
+                          "fast_minutes_to_guard": fmins}))
     return out
 
 
@@ -2754,6 +2881,7 @@ RULES = (
     (rule_host_unreachable, "HOST-UNREACHABLE ", True),
     (rule_capacity, "CAPACITY", True),
     (rule_drift, "DRIFT", False),
+    (rule_recorder_skipped, "RECORDER-SKIPPED", False),
     (rule_load_sampler, "LOAD-SAMPLER-SILENT", False),
     (rule_timers, "TIMER-STOPPED ", False),
     (rule_github_quota, "GITHUB-QUOTA", False),
