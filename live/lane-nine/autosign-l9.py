@@ -1357,12 +1357,8 @@ def held(p, base, title):
         for l in open(hf):
             f = l.split(None, 1)
             if f and f[0] == str(p): return 'HELD: ' + (f[1].strip() if len(f) > 1 else 'listed in rr/hold-int.txt')
-    mm = re.search(r'\bS1([45])\.(\d+)', title or '')
-    # XO 2 Dec: rr/hold-exempt.txt ("<PR> <why>") lifts ONLY this title rule for a listed PR (e.g. #84954 S14.4 on the MCP
-    # contract chain). A PR in rr/hold-int.txt stays held (checked above); every other bar still applies.
-    ex = RR + '/hold-exempt.txt'
-    if mm and os.path.exists(ex) and any(l.split(None, 1)[:1] == [str(p)] for l in open(ex)): return None
-    if mm and not (mm.group(1) == '4' and 15 <= int(mm.group(2)) <= 22): return f'HELD: Stage 14/15 after G-S13 (title {mm.group(0)})'
+    # L9 9 Dec (observer CLEARED, delegated, via XO ~00:40Z; the Captain's 09:46 order: no class holds): the S14.x/S15.x title
+    # rule ("HELD: Stage 14/15 after G-S13") and its rr/hold-exempt.txt branch are deleted. Only by-name holds remain (above).
     return None
 
 # XO one-off GO (3 Dec, runner PRs #85202/#85203 under the Captain's 12:09 order): a line in XO_GO_FILE
