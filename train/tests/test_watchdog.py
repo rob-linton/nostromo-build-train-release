@@ -2872,18 +2872,30 @@ def picker_release_follows_the_picker_lookup():
 def release_miss_names_each_mechanical_case_and_nothing_else():
     n, s = W.release_lines(REL_TXT)
     eq(W.release_miss("l4x #86080", n, s, "39"), None, "matched by the picker: no miss")
-    assert "where the picker does not read it" in W.release_miss("l6tls16100 #0", n, s, "39")
-    assert "where the picker does not read it" in W.release_miss("x #85000 86080", n, s, "39")
-    assert "does not start with that stem" in (W.release_miss("l4tl86080x #0", n, s, "39") or "") or \
-        "where the picker does not read it" in (W.release_miss("l4tl86080x #0", n, s, "39") or ""), "the stem number"
+    assert "where the picker does not read it" in W.release_miss("x #85000 #86080", n, s, "39"), "a release #NNNN after the first"
+    eq(W.release_miss("x #86080 #85000", n, s, "39"), None, "the first #NNNN is the release change: the picker matches it")
+    eq(W.release_miss("l6tls16100 #0", n, s, "39"), None, "a release number inside a row name proves nothing (observer 10 Dec)")
+    eq(W.release_miss("x #85000 86080", n, s, "39"), None, "a bare number is not a #NNNN")
+    eq(W.release_miss("l4tl86080x #0", n, s, "39"), None, "a stem's number inside another row name: no longer a case")
     eq(W.release_miss("l4tl86081 #0", n, s, "39"), None, "a near number is not a match")
-    n2, s2 = W.release_lines("tag:l4tls86091\n")                       # a stem whose number is no number line
-    assert "does not start with that stem" in (W.release_miss("l4tl86091 #0", n2, s2, "39") or ""), "the stem number alone"
+    n2, s2 = W.release_lines("tag:l4tls86091\n")
+    eq(W.release_miss("l4tl86091 #0", n2, s2, "39"), None, "a stem's number alone: not a case")
     eq(W.release_miss("l4tls86091g #0", n2, s2, "39"), None, "starts with the stem: the picker matches it")
     assert "names release #39" in W.release_miss("l4abg #39", n, s, "39"), "today's l4abg"
     eq(W.release_miss("l4abg #39", n, s, None), None, "no release number known: that case is not judged")
     eq(W.release_miss("l4abg #40", n, s, "39"), None, "another number")
     eq(W.release_miss("l4ab #0", n, s, "39"), None, "a stem family alone (l4ab vs l4nm) is not matched: lane 6 says it cannot be")
+    # tonight's five warnings (02:13-02:55 AEDT 10 Dec), against the live list's numbers and stems that made them
+    n3, s3 = W.release_lines("86118\ntag:cover86118g1594\ntag:l5tls85546\n")
+    for h in ("queue-X-gaterow.sh 523469a701418f5caa9c58639cc9ef1edf8f521f cover84984g1594 scripts/governance-check.sh #84984",
+              "l5r85546 #85546",
+              "queue-X-gaterow.sh 84c2060f952b275ce579eeb7807d9104e9992602 cover85518g1594 scripts/governance-check.sh #85518",
+              "queue-X-gaterow.sh 0eea9a88c671f7ca034bae8c848915b4068e3346 cover85855g1594 scripts/governance-check.sh #85855",
+              "queue-X-gaterow.sh a54ae94194de1c5eefb926306ee725450a2800d7 cover85084g1594 scripts/governance-check.sh #85084"):
+        eq(W.release_miss(h, n3, s3, "39"), None, "tonight's false warning: " + h[:60])
+    # and the real ones are still release rows: the exact stem, and the change number as the first #NNNN
+    assert W.picker_release("queue-X-gaterow.sh abc cover86118g1594 scripts/x.sh #86118", n3, s3)
+    assert W.picker_release("l5tls85546 #85546", n3, s3) and W.picker_release("l9x #86118", n3, s3)
 
 
 @case
@@ -2894,9 +2906,10 @@ def release_class_facts_wait_alive_and_class_bounds():
          ("l4abg3 #39", 5, T0 - 3300, T0 - 301),          # stopped asking
          ("l4abg4 #39", 1, T0 - 3300, T0 - 10),           # already class 1
          ("u9 #39", 0, T0 - 3300, T0 - 10),               # union class
-         ("l6tls16100 #0", 2, T0 - 900, T0 - 5)]          # class 2, number in the name
+         ("l6tls16100 #0", 2, T0 - 900, T0 - 5),          # class 2, number in the name: not a case since 10 Dec
+         ("x #0 #86100", 2, T0 - 900, T0 - 5)]            # class 2, the release #NNNN after the first
     d = W.release_class_facts(T0, waiters=w, release_text=REL_TXT, release="39")
-    eq([h["hint"] for h in d["hits"]], ["l4abg #39", "l6tls16100 #0"], "hits, longest wait first")
+    eq([h["hint"] for h in d["hits"]], ["l4abg #39", "x #0 #86100"], "hits, longest wait first")
     eq((d["hits"][0]["cls"], d["hits"][0]["waited"]), (5, 3300), "class and wait")
     d2 = W.release_class_facts(T0, waiters=[w[0]], release_text=REL_TXT, release="39")
     eq(W.rule_release_wrong_class(healthy(release_class=d2))[0].id, "RELEASE-ROW-WRONG-CLASS", "the rule")
