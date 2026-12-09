@@ -22,7 +22,7 @@ them as lane 6 would write them, and launches nothing.
 | The ledger (one line for each change and commit launched) | NOT built. Described below |
 | The unit file `train-guest-rows` (every two minutes) | NOT built |
 | The watchdog rules GUEST-WAITING (a guest change two hours with nothing started) and GUEST-NOTHING-RUNNABLE (one that has nothing the train can run: an info line) | built and tested in `train/bin/watchdog.py`; live when the watchdog is next installed and restarted, which is not this change's to do |
-| The watchdog warning on the note "files this step has no row for" | NOT built |
+| The watchdog saying "the train has no row for K of its files" | built, as part of GUEST-WAITING (two hours after the standard checks, when no row has started) |
 
 ## The dry command
 
@@ -239,7 +239,7 @@ python3 train/tests/guests-mutants.py         # the same for the library and the
 2. **The ledger.** One line for each change and commit launched: time, change, commit, the row names, the launcher
    number. It is what makes condition 8 above true, so a commit is launched once.
 3. **The unit** `train-guest-rows`, every two minutes, dry until the observer says on.
-4. **The watchdog warning** on a change whose notes hold "files this step has no row for".
+4. **A warning from this unit itself**, at planning time, on a change whose notes hold [private quotation omitted]. (The watchdog already says it two hours after the standard checks when no row has started: below.)
 
 ## The watchdog rules GUEST-WAITING and GUEST-NOTHING-RUNNABLE (built)
 
@@ -267,16 +267,16 @@ ignored. So for case 2 the watchdog works out "runnable", with no GitHub call:
   zeros (so the rows that need a base still count as rows), no arm result, no gated read, no file tree, and lane 6's
   documentation rule when it can be loaded.
 
-| Runnable | What is said |
+| Answer | What is said |
 |---|---|
-| yes: the plan has at least one row | GUEST-WAITING case 2, as above |
-| no: the list is known and the plan has no row | NO warning. The change is counted in one info line, **GUEST-NOTHING-RUNNABLE**: "N guest change(s) have had their standard checks and have nothing more the train can run: change-revision-c1f990e7b (instruction, MCP-chrome-testing and end-to-end files only). Their standard checks are their whole evaluation; the signer decides." The reason is `why_nothing()` of the plan's own notes |
+| runnable: the plan has at least one row | GUEST-WAITING case 2, as above. When some of its files have no row all the same, the text adds "; K of its files have no row" |
+| nothing to run: the plan has no row and EVERY file is in a class the planner names as not run on the train (documentation by lane 6's rule, end-to-end, instruction files, lock and manifest files outside the build trees, bench, tests/embed, MCP-chrome-testing) | NO warning. The change is counted in one info line, **GUEST-NOTHING-RUNNABLE**: [private quotation omitted] The reason is `why_nothing()` of the plan's own notes |
+| no row: the plan has no row and at least one file is in NO such class | GUEST-WAITING case 2, worded "#N (standard checks done; the train has no row for K of its files, for example <up to three paths>: someone must say what tests them)". "The planner has no row for them" is not "nothing to run": it is "nobody has said what tests these", the hand-holding this rule exists to show. The paths are made safe to print and cut at 80 characters. The files are `no_row_files()` of the plan |
 | not known: no cache, a list cut short or older than the commit, the planner failed | GUEST-WAITING case 2, and its text for that change ends "(what it touches is not known here, so it may have nothing runnable)" |
 
 Case 1 is not touched by this: a change with no standard checks is owed them whatever it touches. Each line names at
-most six changes ("and N more"; the evidence keeps them all). A change whose files the planner's table does not know
-at all also has [private quotation omitted]: it is in the info line with the reason "N files the planner has no row for", which is the
-note the still unbuilt warning (4 above) is for.
+most six changes ("and N more"; the evidence keeps them all). The page's cache holds paths and no word on whether a
+file was added or deleted, so a deleted test file counts as a changed one here.
 
 The threshold is `TRAIN_WD_GUEST_WAITING_S` (default 7200). The rule reads the store twice and each guest change's small
 arm file; the cache and the planner are used only when some change has had its checks and has no row. Both lines are
@@ -297,5 +297,6 @@ skipped, and held, while the recorder is not writing.
 - A file outside `backend/` that a backend test reads (the product's `scripts/check-tests-lane-readers.tsv`). The
   tests-lane script knows these; a file list alone does not show them, so a change that touches only such a file
   gets no scoped tests-lane row here.
-- A change whose files the planner's table does not know at all is in the watchdog's info line, not in a warning,
-  until the warning on "files this step has no row for" is built.
+- Lock files inside the build trees (`backend/fuzz`, `backend/vendor/*`, `tools/*`: change-revision-1f93d2b34 on 9 Dec) have no row in the
+  table. The arm leaves the consumer-workspace checks as NOT-RUN and this step plans none of them; which unit covers
+  those files is not settled.

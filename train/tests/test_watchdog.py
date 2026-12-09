@@ -2568,10 +2568,54 @@ def a_guest_change_with_nothing_runnable_is_one_info_line_not_a_warning():
        "Their standard checks are their whole evaluation; the signer decides.")
     eq(a["GUEST-NOTHING-RUNNABLE"].evidence, {"changes": [{"pr": 7003, "head": sha(7003)[:8], "why": "instruction and end-to-end files only"}]})
     eq((g["changes"][0]["runnable"], g["changes"][0]["why"]), (False, "instruction and end-to-end files only"))
+    cache({7003: ["x/package.json", "bench/b/run.sh", "tests/embed/r.txt", "MCP-chrome-testing/T.md", ".claude/a.md", "e2e/tests/a.spec.ts", "e2e/README.md"]})
+    a, ids_, g = al([7003])
+    eq((ids_, g["changes"][0]["runnable"], g["changes"][0]["norow"]), ([("GUEST-NOTHING-RUNNABLE", "info")], False, []),
+       "EVERY file in a class the planner names as not run on the train (lock and manifest outside the build trees, bench, tests/embed, MCP-chrome-testing, instruction, end-to-end): the info line")
+    # 2b. NO row, and some file in no named class: "the planner has no row for them" is not "nothing to run": a WARNING
+    NOROW = "#7003 (standard checks done; the train has no row for %s: someone must say what tests them)"
     cache({7003: ["scripts/new-gate.sh", "README.md"]})
-    eq(al([7003])[0]["GUEST-NOTHING-RUNNABLE"].evidence["changes"][0]["why"], "2 files the planner has no row for", "files the planner's table does not know: the reason says exactly that")
+    a, ids_, g = al([7003])
+    eq(ids_, [("GUEST-WAITING", "warn")], "files the planner's table does not know: a warning, NEVER the quiet info line")
+    eq((g["changes"][0]["runnable"], g["changes"][0]["norow"]), ("no-row", ["scripts/new-gate.sh", "README.md"]))
+    m = a["GUEST-WAITING"].message
+    assert NOROW % "2 of its files, for example scripts/new-gate.sh, README.md" in m and UNK not in m and "own tests not started" not in m, m
+    assert "For files the train has no row for: the planner's table" in m and "say so on the change; otherwise" not in m, m
+    eq(a["GUEST-WAITING"].evidence, {"changes": [{"pr": 7003, "which": "ii", "secs": 3 * 3600 - 300, "head": sha(7003)[:8], "runnable": "no: no row for 2 of its files"}]})
+    cache({7003: E2E + ["scripts/x.sh"]})
+    a, ids_, g = al([7003])
+    assert ids_ == [("GUEST-WAITING", "warn")] and NOROW % "1 of its files, for example scripts/x.sh" in a["GUEST-WAITING"].message, "ONE file with no row among files nothing runs is enough: not the info line"
+    for what, files in (("a lock file INSIDE a build tree", ["backend/fuzz/Cargo.lock"]), ("a file under e2e/ the signer has no rule for", ["e2e/playwright.config.ts"]),
+                        ("a file name not safe to pass on", ["frontend/test/a b_test.dart"]), ("a Flutter test helper", ["frontend/test/a/helper.dart"]),
+                        ("a documentation file when lane 6's rule is NOT on hand (the planner has no definition of its own)", ["docs/a.md"])):
+        cache({7003: files})
+        a, ids_, g = al([7003])
+        eq((ids_, g["changes"][0]["runnable"], g["changes"][0]["norow"]), ([("GUEST-WAITING", "warn")], "no-row", files), "no row: %s" % what)
+    EVIL = "scripts/a\nINJECTED LINE\x1b[31m red\x07.sh"
+    LONG = "scripts/" + "y" * 200 + ".sh"
+    cache({7003: [EVIL, LONG, "scripts/c.sh", "scripts/d.sh", "scripts/e.sh"]})
+    a, ids_, g = al([7003])
+    m = a["GUEST-WAITING"].message
+    eg = m.split("the train has no row for 5 of its files, for example ", 1)[1].split(": someone must say", 1)[0]
+    eq(eg, "scripts/a\\nINJECTED LINE\\x1b[31m red\\x07.sh, scripts/" + "y" * 72 + ", scripts/c.sh",
+       "at most three paths are named, each made safe to print (a newline and an escape sequence are written as their codes) and cut at 80 characters")
+    assert "\n" not in m and "\x1b" not in m and "\x07" not in m and "scripts/d.sh" not in m and "\n" not in json.dumps(a["GUEST-WAITING"].evidence).replace("\\n", ""), repr(m)
+    eq(g["changes"][0]["norow"][0], EVIL, "the facts keep the name as it is; only what is printed is made safe")
+    # 2c. mixed: rows planned AND files with no row: raised as runnable, and the text adds how many have no row
+    cache({7003: RUN + ["scripts/x.sh", "chat/lib/y.ts", "docs/a.md"]})
+    a, ids_, g = al([7003])
+    eq((ids_, g["changes"][0]["runnable"], g["changes"][0]["norow"]), ([("GUEST-WAITING", "warn")], True, ["scripts/x.sh", "chat/lib/y.ts", "docs/a.md"]))
+    assert (II[:-1] + "; 3 of its files have no row)") in a["GUEST-WAITING"].message and UNK not in a["GUEST-WAITING"].message, a["GUEST-WAITING"].message
+    eq(a["GUEST-WAITING"].evidence["changes"][0]["runnable"], "yes: 3 of its files have no row")
+    assert "say so on the change; otherwise its own rows have not been started" in a["GUEST-WAITING"].message and "For files the train has no row for" not in a["GUEST-WAITING"].message
+    cache({7003: RUN + E2E})
+    a, ids_, g = al([7003])
+    assert II + ". For a change" in a["GUEST-WAITING"].message and "have no row" not in a["GUEST-WAITING"].message and g["changes"][0]["norow"] == [], "a runnable change whose other files are all in named classes: nothing is added"
+    cache({7003: ["backend/fuzz/Cargo.lock", "backend/vendor/parquet/Cargo.lock", "portal-auth/Cargo.lock", "tools/sampleci-ctl/Cargo.lock", "tools/sampleci-ner-sidecar/Cargo.lock"]})
+    a, ids_, g = al([7003])
+    eq((g["changes"][0]["runnable"], g["changes"][0]["norow"]), (True, ["backend/fuzz/Cargo.lock", "backend/vendor/parquet/Cargo.lock", "tools/sampleci-ctl/Cargo.lock", "tools/sampleci-ner-sidecar/Cargo.lock"]),
+       "the shape of #86108 (9 Dec): lock files under tools/ give a gated row for lane 6's command to decide, so it is runnable; four of the five have no row; the one outside the build trees is a named class")
     cache({7003: ["docs/a.md"]})
-    eq(al([7003])[2]["changes"][0]["why"], "1 file the planner has no row for", "lane 6's documentation rule is not on hand in this temp folder: the planner has no definition of its own")
     write(os.path.join(RR, "docs_no_rows.py"), 'def no_rows_files(files):\n    return bool(files) and all(f.startswith("docs/") for f in files)\n')
     try:
         eq(al([7003])[2]["changes"][0]["why"], "documentation files only", "with lane 6's rule on hand (a stand-in here), it is the one asked")
@@ -2658,6 +2702,11 @@ def a_guest_change_with_nothing_runnable_is_one_info_line_not_a_warning():
     eq([(x["pr"], x["which"], x.get("runnable", "-")[:9]) for x in a["GUEST-WAITING"].evidence["changes"]], [(7001, "i", "-"), (7010, "ii", "yes"), (7012, "ii", "not known")])
     eq([x["pr"] for x in a["GUEST-NOTHING-RUNNABLE"].evidence["changes"]], [7011])
     assert a["GUEST-WAITING"].message.startswith("3 guest change(s)") and "#7011" not in a["GUEST-WAITING"].message and a["GUEST-WAITING"].message.count(UNK) == 1
+    arm(7013)
+    cache({7010: RUN, 7011: E2E, 7001: E2E, 7013: ["scripts/x.sh"]})
+    a, ids_, g = al([7001, 7010, 7011, 7012, 7013])
+    eq([(x["pr"], x.get("runnable", "-")[:9]) for x in a["GUEST-WAITING"].evidence["changes"]], [(7001, "-"), (7010, "yes"), (7012, "not known"), (7013, "no: no ro")], "all four kinds of warning in one alert")
+    assert a["GUEST-WAITING"].message.count("For ") == 3 and [x["pr"] for x in a["GUEST-NOTHING-RUNNABLE"].evidence["changes"]] == [7011]
     # the info line's cap on names
     many = list(range(7100, 7109))
     for pr in many:

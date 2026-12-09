@@ -206,6 +206,25 @@ def why_nothing(notes):
     return '; '.join([x for x in [said] + extra if x]) or 'nothing the planner has a row for'
 
 
+# The note kinds whose files are in a class the planner NAMES as not run on the train: documentation by lane 6's rule,
+# and "nothing on the train runs these" (end-to-end, instruction files, lock and manifest files outside the build
+# trees, bench, tests/embed, MCP-chrome-testing).
+NAMED_NOT_RUN = ('not-run-on-train', 'docs', 'docs-not-asked', 'docs-only')
+# The note kinds that say outright that a file got no row.
+SAID_NO_ROW = ('no-row', 'e2e-other', 'unsafe-name')
+
+
+def no_row_files(files, rows, notes):
+    """Pure. The files of a change that NOBODY has said how to test: they have no row, and they are not in a class the
+    planner names as not run on the train. "The planner has no row for it" is not "nothing to run".
+    With a plan that has rows: the files its notes say got no row (files this step has no row for; under e2e/ with no
+    rule of the signer; a name left out as not safe to pass on). With a plan that has NO row: every file that is not in
+    a named class, whatever its note says (so also a test that was only deleted). In the order of `files`."""
+    named = {f for n in notes or [] if n.get('kind') in NAMED_NOT_RUN for f in n.get('files') or []}
+    said = {f for n in notes or [] if n.get('kind') in SAID_NO_ROW for f in n.get('files') or []}
+    return [f for f in dict.fromkeys(files or []) if (f in said if rows else f not in named)]
+
+
 def tl_step_ok(text):
     """Pure. Is this lane 6's published tests-lane step: one line, with the base written once as @B@."""
     return isinstance(text, str) and bool(text) and text.count('@B@') == 1 and '\n' not in text and '\r' not in text and len(text) <= STEP_MAX

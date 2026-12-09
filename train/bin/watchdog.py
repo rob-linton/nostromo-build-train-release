@@ -2481,6 +2481,7 @@ GUEST_WAITING_NAMES = 6                             # the alert names this many 
 PR_CHANGES = os.path.join(os.environ.get("TRAIN_V3_CACHE") or T.STATE, "pr-changes.json")
 PR_CHANGES_MAX = 4 * 1024 * 1024                    # a cache larger than this is not read: "not known"
 NO_BASE = "0" * 40                                  # a placeholder base for the planner: see guest_runnable()
+GUEST_PATH_NAMES, GUEST_PATH_MAX = 3, 80            # files with no row: this many are named, each cut at this many characters
 _PRC = {"key": None, "v": None}                     # the cache as last parsed: parsed again only when the file changes
 _PLANNER = [False]                                  # train/bin/guest_rows.py, loaded once (None = it could not be loaded)
 
@@ -2526,8 +2527,16 @@ def _planner():
 
 
 def guest_runnable(pr, head, since, meta, planner, is_doc=None):
-    """Has the train anything of its own to run for this guest change? -> (True, "") / (False, why in a few words) /
-    (None, why it is not known). From the page's cache `meta` (pr_changes()) and the planner's PURE plan(): no GitHub.
+    """Has the train anything of its own to run for this guest change? -> (answer, words, files with no row). The answer:
+      True      the planner's table has at least one row for it (the third value: those of its files that have NO row
+                all the same, maybe none);
+      False     nothing to run: the plan has no row and EVERY file is in a class the planner names as not run on the
+                train (documentation by lane 6's rule, end-to-end, instruction files, lock and manifest files outside
+                the build trees, bench, tests/embed, MCP-chrome-testing); the words say which;
+      "no-row"  the plan has no row and at least one file is in NO such class (the third value): "the planner has no row
+                for them" is not "nothing to run", it is "nobody has said what tests these";
+      None      not known; the words say why.
+    From the page's cache `meta` (pr_changes()) and the planner's PURE plan(): no GitHub.
     Known only when the change's file list is WHOLE (GitHub lists at most 100 paths: the list must be as long as the
     count beside it) and was read AFTER the change's present commit appeared (else it may be an older commit's list).
     plan() is given what the watchdog has: the files, the number, the commit; NO_BASE as the base, a placeholder, so
@@ -2535,21 +2544,26 @@ def guest_runnable(pr, head, since, meta, planner, is_doc=None):
     gated read, no file tree, no feature lists and no step text, none of which can turn a change with a runnable file
     into one with none. is_doc: lane 6's documentation rule when it could be loaded."""
     if planner is None:
-        return None, "the planner could not be loaded"
+        return None, "the planner could not be loaded", []
     e = ((meta or {}).get("p") or {}).get(str(pr))
     if not isinstance(e, dict):
-        return None, "the page's cache has no file list for it"
+        return None, "the page's cache has no file list for it", []
     files, n, seen = e.get("files"), e.get("nfiles"), e.get("seen")
     if not (isinstance(files, list) and isinstance(n, int) and not isinstance(n, bool) and n > 0 and len(files) == n
             and all(isinstance(x, str) and x for x in files)):
-        return None, "its file list in the page's cache is not whole"
+        return None, "its file list in the page's cache is not whole", []
     if not (isinstance(seen, (int, float)) and not isinstance(seen, bool) and since and seen > since):
-        return None, "its file list in the page's cache was read before this commit appeared"
+        return None, "its file list in the page's cache was read before this commit appeared", []
     try:
         rows, notes = planner.plan(files, pr, head, NO_BASE, arm=None, gated=None, test_tree=None, is_doc=is_doc)
-        return (True, "") if rows else (False, planner.why_nothing(notes))
+        norow = list(planner.no_row_files(files, rows, notes))
+        if rows:
+            return True, "", norow
+        if norow:
+            return "no-row", "", norow
+        return False, planner.why_nothing(notes), []
     except Exception as ex:   # noqa: BLE001  whatever the planner trips on, the answer is "not known", never "nothing"
-        return None, f"the planner failed ({type(ex).__name__})"
+        return None, f"the planner failed ({type(ex).__name__})", []
 
 
 def guest_waiting_facts(c, now, arm_worker=None, changes_path=None):
@@ -2557,9 +2571,9 @@ def guest_waiting_facts(c, now, arm_worker=None, changes_path=None):
     present commit appeared), "draft", "labels", "arm" (guests.arm_state(): do the guest arm's standard checks have a
     result for that commit), "arm_when" (when that result file was written), "own_rows" (the store's rows whose name
     carries the commit's first 8 hex, any state), "log" (the last line of the arm's own log, when the arm has no result
-    for the commit), and for a change whose standard checks are done with no row of its own: "runnable" (True, False
-    or None = not known) and "why" (guest_runnable())}]}, or None when the store cannot be read (the rule then says
-    nothing).
+    for the commit), and for a change whose standard checks are done with no row of its own: "runnable" (True, False,
+    "no-row" or None = not known), "why" and "norow" (its files that have no row), all three guest_runnable()'s}]}, or
+    None when the store cannot be read (the rule then says nothing).
     Cost: two store reads in all (the open changes; the rows at the guests' commits), for each guest change the arm's
     small result file through guests.read_arm(), which keeps what it has read, and, only when some change has had its
     checks and has no row, the page's cache of file lists (parsed again only when it changes) and the planner's pure
@@ -2598,7 +2612,7 @@ def guest_waiting_facts(c, now, arm_worker=None, changes_path=None):
         except Exception:   # noqa: BLE001
             is_doc = None
         for m in ask:
-            m["runnable"], m["why"] = guest_runnable(m["pr"], m["head"], m["since"], meta, planner, is_doc)
+            m["runnable"], m["why"], m["norow"] = guest_runnable(m["pr"], m["head"], m["since"], meta, planner, is_doc)
     return {"changes": mine}
 
 
@@ -2619,8 +2633,12 @@ def rule_guest_waiting(f):
     9 Dec) would be named all day, and a warning that names the same change all day is read once and ignored. So for
     kind (ii) the facts say whether the change is runnable (guest_runnable(): the page's cache of file lists and the
     planner's own table; no GitHub):
-      runnable        (ii) is raised as above;
-      nothing to run  no warning; the change is counted in ONE info line, GUEST-NOTHING-RUNNABLE, with why;
+      runnable        (ii) is raised as above; when some of its files have no row all the same, the text adds how many;
+      nothing to run  EVERY file is in a class the planner names as not run on the train: no warning; the change is
+                      counted in ONE info line, GUEST-NOTHING-RUNNABLE, with why;
+      no row          no row, and some file is in no such class: (ii) is raised, saying that the train has no row for
+                      those files and naming up to three of them (made safe to print): nobody has said what tests
+                      them, which is the hand-holding this rule exists to show;
       not known       (ii) is raised and its text says that what the change touches is not known here."""
     g = f.get("guest_waiting")
     if not g:
@@ -2637,14 +2655,21 @@ def rule_guest_waiting(f):
                          f"#{ch['pr']} (armed, no standard checks: {dur(now - ch['since'])} at commit {h8} and the guest arm has no result for it"
                          + (f"; the arm's log ends: \"{ch['log']}\"" if ch.get("log") else "; the arm has left no log") + ")"))
         elif ch["arm"] == "here" and not ch["own_rows"] and ch["arm_when"] and now - ch["arm_when"] > GUEST_WAITING_S:
-            if ch.get("runnable") is False:
+            run, norow = ch.get("runnable"), list(ch.get("norow") or [])
+            if run is False:
                 nothing.append((ch["pr"], h8, ch.get("why") or "nothing the planner has a row for"))
+                continue
+            if run == "no-row":
+                eg = ", ".join(GU.safe_line(x, GUEST_PATH_MAX) for x in norow[:GUEST_PATH_NAMES])
+                hits.append((ch["pr"], "ii", now - ch["arm_when"], h8,
+                             f"#{ch['pr']} (standard checks done; the train has no row for {len(norow)} of its files, for example {eg}: "
+                             "someone must say what tests them)", "no", f"no row for {len(norow)} of its files"))
                 continue
             hits.append((ch["pr"], "ii", now - ch["arm_when"], h8,
                          f"#{ch['pr']} (standard checks done, own tests not started: {dur(now - ch['arm_when'])} since the checks ended and no "
-                         f"test run of its own has started at commit {h8})"
-                         + ("" if ch.get("runnable") is True else " (what it touches is not known here, so it may have nothing runnable)"),
-                         ch.get("runnable"), "" if ch.get("runnable") is True else (ch.get("why") or "not looked at")))
+                         f"test run of its own has started at commit {h8}" + (f"; {len(norow)} of its files have no row" if run is True and norow else "") + ")"
+                         + ("" if run is True else " (what it touches is not known here, so it may have nothing runnable)"),
+                         "yes" if run is True else "not known", (f"{len(norow)} of its files have no row" if norow else "") if run is True else (ch.get("why") or "not looked at")))
     out = []
     if nothing:
         nothing.sort()
@@ -2662,13 +2687,16 @@ def rule_guest_waiting(f):
     if any(x[1] == "i" for x in hits):
         do.append("For a change with no standard checks: the guest arm has not run for its present commit; read the arm's log "
                   "line and have lane 6 relaunch the arm.")
-    if any(x[1] == "ii" for x in hits):
+    if any(x[1] == "ii" and x[5] != "no" for x in hits):
         do.append("For a change whose own tests have not started: if nothing of it is runnable (documentation, end-to-end or "
                   "instruction files only), say so on the change; otherwise its own rows have not been started.")
+    if any(x[1] == "ii" and x[5] == "no" for x in hits):
+        do.append("For files the train has no row for: the planner's table (train/bin/guest_rows.py, docs/GUEST-ROWS.md) has no "
+                  "rule for them; until it has, a person places their tests or says on the change that there are none.")
     return [Alert("GUEST-WAITING", "warn",
                   f"{len(hits)} guest change(s) have waited over {dur(GUEST_WAITING_S)} with nothing started for them: {said}. " + " ".join(do),
                   {"changes": [dict({"pr": x[0], "which": x[1], "secs": int(x[2]), "head": x[3]},
-                                    **({"runnable": "yes" if x[5] is True else "not known: " + x[6]} if x[1] == "ii" else {})) for x in hits]})] + out
+                                    **({"runnable": x[5] + (": " + x[6] if x[6] else "")} if x[1] == "ii" else {})) for x in hits]})] + out
 
 
 def rule_github_quota(f):

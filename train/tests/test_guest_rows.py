@@ -535,6 +535,17 @@ eq([W_(['e2e/standalone/x.spec.ts', '.claude/skills/a.md']), W_(['MCP-chrome-tes
     'documentation files; 1 file the planner has no row for', 'bench, lock and manifest and tests/embed files only', 'other e2e files only', '1 deleted test',
     '1 name left out as not safe to pass on', 'nothing the planner has a row for', 'nothing the planner has a row for'],
    'why_nothing: why a plan has no row, in a few words from its own notes (the watchdog prints it)')
+NR = lambda files, **kw: G.no_row_files(files, *plan(files, **kw))
+eq([NR(['e2e/standalone/x.spec.ts', '.claude/a.md', 'bench/b', 'tests/embed/c', 'MCP-chrome-testing/d', 'x/uv.lock', 'e2e/README.md', 'docs/a.md']), NR(['scripts/x.sh', '.claude/a.md', 'README.md']),
+    NR(['frontend/test/a_test.dart', 'scripts/x.sh', 'docs/a.md', 'e2e/run.sh', 'frontend/test/a b_test.dart', 'backend/Cargo.lock']), NR(['frontend/test/a_test.dart', '.claude/a.md']),
+    NR(['e2e/run.sh']), NR(['frontend/test/a b_test.dart']), NR(['frontend/test/gone_test.dart'], removed=['frontend/test/gone_test.dart']),
+    NR(['frontend/test/a_test.dart', 'frontend/test/gone_test.dart'], removed=['frontend/test/gone_test.dart']), NR(['docs/a.md'], is_doc=None), NR(['backend/fuzz/Cargo.lock', 'x/Cargo.lock'])],
+   [[], ['scripts/x.sh', 'README.md'], ['scripts/x.sh', 'e2e/run.sh', 'frontend/test/a b_test.dart', 'backend/Cargo.lock'], [], ['e2e/run.sh'], ['frontend/test/a b_test.dart'],
+    ['frontend/test/gone_test.dart'], [], ['docs/a.md'], ['backend/fuzz/Cargo.lock']],
+   'no_row_files: the files nobody has said how to test. None when every file is in a named class or has a row; with rows, the files the notes say got none; with NO row, every file outside a named class '
+   '(a test that was only deleted too; documentation only by lane 6\'s rule)')
+eq(G.no_row_files(['a', 'b', 'c'], [], [{'kind': 'not-run-on-train', 'files': ['a']}, {'kind': 'helper', 'files': ['c']}]), ['b', 'c'], 'no_row_files: with no row, a file NO note names, or one only another kind of note names, is not quietly forgotten')
+eq(G.NAMED_NOT_RUN, ('not-run-on-train', 'docs', 'docs-not-asked', 'docs-only'), 'the note kinds that name a class as not run on the train; "no-row" is never one of them')
 check('each "nothing on the train runs these" note carries its word for a program to read', all('word' in n for rs, ns_ in ALL for n in ns_ if n['kind'] == 'not-run-on-train'))
 rows, notes = plan(['scripts/new-gate.sh', 'frontend/test/a_test.dart', 'chat/lib/x.ts'])
 eq(text(notes, 'no-row'), 'files this step has no row for: scripts/new-gate.sh, chat/lib/x.ts', 'an unknown path: no row for it, and the note the watchdog will warn on names it')
