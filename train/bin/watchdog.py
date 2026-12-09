@@ -2476,18 +2476,97 @@ def rule_recorder_skipped(f):
 
 GUEST_WAITING_S = _env("GUEST_WAITING_S", 7200)    # a guest change this long with nothing started for it is said
 GUEST_WAITING_NAMES = 6                             # the alert names this many changes, then "and N more"
+# The status page's cache of what GitHub says of every open change, with each change's file list (train/bin/live.py's
+# pr_meta writes it every ten minutes). The watchdog only READS it: it never asks GitHub what a change touches.
+PR_CHANGES = os.path.join(os.environ.get("TRAIN_V3_CACHE") or T.STATE, "pr-changes.json")
+PR_CHANGES_MAX = 4 * 1024 * 1024                    # a cache larger than this is not read: "not known"
+NO_BASE = "0" * 40                                  # a placeholder base for the planner: see guest_runnable()
+_PRC = {"key": None, "v": None}                     # the cache as last parsed: parsed again only when the file changes
+_PLANNER = [False]                                  # train/bin/guest_rows.py, loaded once (None = it could not be loaded)
 
 
-def guest_waiting_facts(c, now, arm_worker=None):
+def pr_changes(path=None):
+    """The page's cache of the open changes -> its dict ({'at', 'ok', 'p': {'<number>': {'files', 'nfiles', 'seen', ...}}}),
+    or None when it is missing, unreadable, over PR_CHANGES_MAX or not that shape ("not known"). Read only; parsed again
+    only when the file's time or size changes."""
+    path = path or PR_CHANGES
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (path, st.st_mtime_ns, st.st_size)
+    if _PRC["key"] != key:
+        v = None
+        try:
+            if st.st_size <= PR_CHANGES_MAX:
+                with open(path, "rb") as fh:
+                    d = json.loads(fh.read(PR_CHANGES_MAX + 1).decode("utf-8", "replace"))
+                if isinstance(d, dict) and isinstance(d.get("p"), dict):
+                    v = d
+        except (OSError, ValueError):
+            v = None
+        _PRC.update(key=key, v=v)
+    return _PRC["v"]
+
+
+def _planner():
+    """The planner of a guest change's own rows (train/bin/guest_rows.py), as a module, or None when it cannot be loaded.
+    Only its pure functions are used here: plan() and why_nothing(), and load_is_doc() for lane 6's documentation rule.
+    It does not load the status page, and nothing here calls its GitHub read."""
+    if _PLANNER[0] is False:
+        try:
+            here = os.path.dirname(os.path.abspath(__file__))
+            if here not in sys.path:
+                sys.path.insert(0, here)
+            import guest_rows
+            _PLANNER[0] = guest_rows
+        except Exception:   # noqa: BLE001  a planner that cannot be loaded must not take the watchdog down
+            _PLANNER[0] = None
+    return _PLANNER[0]
+
+
+def guest_runnable(pr, head, since, meta, planner, is_doc=None):
+    """Has the train anything of its own to run for this guest change? -> (True, "") / (False, why in a few words) /
+    (None, why it is not known). From the page's cache `meta` (pr_changes()) and the planner's PURE plan(): no GitHub.
+    Known only when the change's file list is WHOLE (GitHub lists at most 100 paths: the list must be as long as the
+    count beside it) and was read AFTER the change's present commit appeared (else it may be an older commit's list).
+    plan() is given what the watchdog has: the files, the number, the commit; NO_BASE as the base, a placeholder, so
+    that the two rows that need a base (gated, scoped tests-lane) are still counted as rows; and no arm result, no
+    gated read, no file tree, no feature lists and no step text, none of which can turn a change with a runnable file
+    into one with none. is_doc: lane 6's documentation rule when it could be loaded."""
+    if planner is None:
+        return None, "the planner could not be loaded"
+    e = ((meta or {}).get("p") or {}).get(str(pr))
+    if not isinstance(e, dict):
+        return None, "the page's cache has no file list for it"
+    files, n, seen = e.get("files"), e.get("nfiles"), e.get("seen")
+    if not (isinstance(files, list) and isinstance(n, int) and not isinstance(n, bool) and n > 0 and len(files) == n
+            and all(isinstance(x, str) and x for x in files)):
+        return None, "its file list in the page's cache is not whole"
+    if not (isinstance(seen, (int, float)) and not isinstance(seen, bool) and since and seen > since):
+        return None, "its file list in the page's cache was read before this commit appeared"
+    try:
+        rows, notes = planner.plan(files, pr, head, NO_BASE, arm=None, gated=None, test_tree=None, is_doc=is_doc)
+        return (True, "") if rows else (False, planner.why_nothing(notes))
+    except Exception as ex:   # noqa: BLE001  whatever the planner trips on, the answer is "not known", never "nothing"
+        return None, f"the planner failed ({type(ex).__name__})"
+
+
+def guest_waiting_facts(c, now, arm_worker=None, changes_path=None):
     """Every OPEN change of a guest author, with what the rule needs -> {"changes": [{"pr", "head", "since" (when its
     present commit appeared), "draft", "labels", "arm" (guests.arm_state(): do the guest arm's standard checks have a
     result for that commit), "arm_when" (when that result file was written), "own_rows" (the store's rows whose name
     carries the commit's first 8 hex, any state), "log" (the last line of the arm's own log, when the arm has no result
-    for the commit)}]}, or None when the store cannot be read (the rule then says nothing).
-    Cost: two store reads in all (the open changes; the rows at the guests' commits), and for each guest change the
-    arm's small result file through guests.read_arm(), which keeps what it has read. No GitHub. Nothing is written.
+    for the commit), and for a change whose standard checks are done with no row of its own: "runnable" (True, False
+    or None = not known) and "why" (guest_runnable())}]}, or None when the store cannot be read (the rule then says
+    nothing).
+    Cost: two store reads in all (the open changes; the rows at the guests' commits), for each guest change the arm's
+    small result file through guests.read_arm(), which keeps what it has read, and, only when some change has had its
+    checks and has no row, the page's cache of file lists (parsed again only when it changes) and the planner's pure
+    plan() for each such change. No GitHub. Nothing is written.
     A launch still waiting at the picker is counted only when the store already holds its row.
-    arm_worker: the arm's folder; the watchdog's own ARM_WORKER when not given (beside rr, or $TRAIN_ARM_WORKER)."""
+    arm_worker: the arm's folder; the watchdog's own ARM_WORKER when not given (beside rr, or $TRAIN_ARM_WORKER).
+    changes_path: the page's cache; PR_CHANGES when not given."""
     arm_worker = arm_worker or ARM_WORKER
     try:
         opens = c.execute("SELECT pr, head, draft, labels, author, head_since FROM changes WHERE state = 'OPEN'").fetchall()
@@ -2511,6 +2590,15 @@ def guest_waiting_facts(c, now, arm_worker=None):
         m["arm_when"] = (res or {}).get("when")
         m["own_rows"] = started.get(m["head"][:8], 0) if len(m["head"]) >= 8 else 0
         m["log"] = GU.arm_log_tail(m["pr"], arm_worker) if m["arm"] in ("none", "earlier") else ""
+    ask = [m for m in mine if m["arm"] == "here" and not m["own_rows"]]
+    if ask:
+        meta, planner = pr_changes(changes_path), _planner()
+        try:
+            is_doc = planner.load_is_doc(T.RR) if planner is not None else None
+        except Exception:   # noqa: BLE001
+            is_doc = None
+        for m in ask:
+            m["runnable"], m["why"] = guest_runnable(m["pr"], m["head"], m["since"], meta, planner, is_doc)
     return {"changes": mine}
 
 
@@ -2525,14 +2613,20 @@ def rule_guest_waiting(f):
            that commit ("armed, no standard checks"); the last line of the arm's own log is shown when there is one; or
       (ii) its standard checks have a result for that commit, and for over GUEST_WAITING_S since that result no row of
            its own is in the store at that commit ("standard checks done, own tests not started").
-    Whether the arm's result counts for the commit is guests.arm_state(), the page's rule. The watchdog has no file
-    list and does not ask GitHub, so (ii) cannot know that nothing of the change is runnable: the message says what to
-    do then. A result that cannot be read, or a commit with no time on record, says nothing (not known is not none)."""
+    Whether the arm's result counts for the commit is guests.arm_state(), the page's rule. A result that cannot be read,
+    or a commit with no time on record, says nothing (not known is not none).
+    A change of kind (ii) with NOTHING the train can run (browser specs, instruction files, documentation: #86083 on
+    9 Dec) would be named all day, and a warning that names the same change all day is read once and ignored. So for
+    kind (ii) the facts say whether the change is runnable (guest_runnable(): the page's cache of file lists and the
+    planner's own table; no GitHub):
+      runnable        (ii) is raised as above;
+      nothing to run  no warning; the change is counted in ONE info line, GUEST-NOTHING-RUNNABLE, with why;
+      not known       (ii) is raised and its text says that what the change touches is not known here."""
     g = f.get("guest_waiting")
     if not g:
         return []
     now, held = f["now"], (f.get("hold_file") or set())
-    hits = []
+    hits, nothing = [], []
     for ch in g["changes"]:
         labs = ch["labels"]
         if ch["draft"] or not any(x in GU.TRAIN_LABELS for x in labs) or any(GU.HOLD_LABEL.search(x) for x in labs) or str(ch["pr"]) in held:
@@ -2543,12 +2637,26 @@ def rule_guest_waiting(f):
                          f"#{ch['pr']} (armed, no standard checks: {dur(now - ch['since'])} at commit {h8} and the guest arm has no result for it"
                          + (f"; the arm's log ends: \"{ch['log']}\"" if ch.get("log") else "; the arm has left no log") + ")"))
         elif ch["arm"] == "here" and not ch["own_rows"] and ch["arm_when"] and now - ch["arm_when"] > GUEST_WAITING_S:
+            if ch.get("runnable") is False:
+                nothing.append((ch["pr"], h8, ch.get("why") or "nothing the planner has a row for"))
+                continue
             hits.append((ch["pr"], "ii", now - ch["arm_when"], h8,
                          f"#{ch['pr']} (standard checks done, own tests not started: {dur(now - ch['arm_when'])} since the checks ended and no "
-                         f"test run of its own has started at commit {h8})"))
+                         f"test run of its own has started at commit {h8})"
+                         + ("" if ch.get("runnable") is True else " (what it touches is not known here, so it may have nothing runnable)"),
+                         ch.get("runnable"), "" if ch.get("runnable") is True else (ch.get("why") or "not looked at")))
+    out = []
+    if nothing:
+        nothing.sort()
+        out.append(Alert("GUEST-NOTHING-RUNNABLE", "info",
+                         f"{len(nothing)} guest change(s) have had their standard checks and have nothing more the train can run: "
+                         + "; ".join(f"#{n} ({why})" for n, _, why in nothing[:GUEST_WAITING_NAMES])
+                         + (f" and {len(nothing) - GUEST_WAITING_NAMES} more" if len(nothing) > GUEST_WAITING_NAMES else "")
+                         + ". Their standard checks are their whole evaluation; the signer decides.",
+                         {"changes": [{"pr": n, "head": h, "why": why} for n, h, why in nothing]}))
     if not hits:
-        return []
-    hits.sort()
+        return out
+    hits.sort(key=lambda x: x[0])
     said = "; ".join(x[4] for x in hits[:GUEST_WAITING_NAMES]) + (f" and {len(hits) - GUEST_WAITING_NAMES} more" if len(hits) > GUEST_WAITING_NAMES else "")
     do = []
     if any(x[1] == "i" for x in hits):
@@ -2559,7 +2667,8 @@ def rule_guest_waiting(f):
                   "instruction files only), say so on the change; otherwise its own rows have not been started.")
     return [Alert("GUEST-WAITING", "warn",
                   f"{len(hits)} guest change(s) have waited over {dur(GUEST_WAITING_S)} with nothing started for them: {said}. " + " ".join(do),
-                  {"changes": [{"pr": x[0], "which": x[1], "secs": int(x[2]), "head": x[3]} for x in hits]})]
+                  {"changes": [dict({"pr": x[0], "which": x[1], "secs": int(x[2]), "head": x[3]},
+                                    **({"runnable": "yes" if x[5] is True else "not known: " + x[6]} if x[1] == "ii" else {})) for x in hits]})] + out
 
 
 def rule_github_quota(f):
@@ -2972,7 +3081,7 @@ RULES = (
     (rule_capacity, "CAPACITY", True),
     (rule_drift, "DRIFT", False),
     (rule_recorder_skipped, "RECORDER-SKIPPED", False),
-    (rule_guest_waiting, "GUEST-WAITING", True),
+    (rule_guest_waiting, "GUEST-", True),              # GUEST-WAITING and GUEST-NOTHING-RUNNABLE
     (rule_load_sampler, "LOAD-SAMPLER-SILENT", False),
     (rule_timers, "TIMER-STOPPED ", False),
     (rule_github_quota, "GITHUB-QUOTA", False),

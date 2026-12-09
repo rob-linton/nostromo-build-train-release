@@ -21,7 +21,7 @@ them as lane 6 would write them, and launches nothing.
 | Launching the rows through lane 6's commands | NOT built. `--launch` refuses and ends 3 |
 | The ledger (one line for each change and commit launched) | NOT built. Described below |
 | The unit file `train-guest-rows` (every two minutes) | NOT built |
-| The watchdog rule GUEST-WAITING (a guest change two hours with nothing started) | built and tested in `train/bin/watchdog.py`; live when the watchdog is next installed and restarted, which is not this change's to do |
+| The watchdog rules GUEST-WAITING (a guest change two hours with nothing started) and GUEST-NOTHING-RUNNABLE (one that has nothing the train can run: an info line) | built and tested in `train/bin/watchdog.py`; live when the watchdog is next installed and restarted, which is not this change's to do |
 | The watchdog warning on the note "files this step has no row for" | NOT built |
 
 ## The dry command
@@ -241,23 +241,46 @@ python3 train/tests/guests-mutants.py         # the same for the library and the
 3. **The unit** `train-guest-rows`, every two minutes, dry until the observer says on.
 4. **The watchdog warning** on a change whose notes hold "files this step has no row for".
 
-## The watchdog rule GUEST-WAITING (built)
+## The watchdog rules GUEST-WAITING and GUEST-NOTHING-RUNNABLE (built)
 
-`train/bin/watchdog.py`, one warning naming every change it applies to: an OPEN change of a guest author with a train
-label, not a draft, with no hold label and no line in `rr/hold-int.txt`, when either
+`train/bin/watchdog.py`. They look at every OPEN change of a guest author with a train label, not a draft, with no hold
+label and no line in `rr/hold-int.txt`.
 
-1. it has been at its present commit for over two hours and the guest arm has no standard-check result for that commit
-   ("armed, no standard checks"; the last line of the arm's own log `run-<PR>-par.log` is shown, at most 160 characters,
-   made safe to print); or
+**GUEST-WAITING** (a warning, one for all the changes it names), when either
+
+1. the change has been at its present commit for over two hours and the guest arm has no standard-check result for
+   that commit ("armed, no standard checks"; the last line of the arm's own log `run-<PR>-par.log` is shown, at most 160
+   characters, made safe to print); or
 2. its standard checks have a result for that commit and, for over two hours since that result, the store holds no row
    at that commit ("standard checks done, own tests not started"). A row counts in any state, by the commit's first 8
    hex in its name; a launch still waiting at the picker counts only once the store holds its row.
 
-The watchdog has no file list and does not ask GitHub, so it cannot know that nothing of a change is runnable. Its
-message says: [private quotation omitted]. Until this planner launches and keeps its ledger, such a change
-stays in the warning: the ledger line "nothing runnable at this commit" is what will let the rule go quiet (open point).
+**Is anything of it runnable?** A change with nothing the train can run (browser specs, instruction files,
+documentation) would be named by case 2 all day, and a warning that names the same change all day is read once and
+ignored. So for case 2 the watchdog works out "runnable", with no GitHub call:
+
+- it READS the status page's cache `~/train-v3/pr-changes.json` (the page writes each open change's file list there
+  every ten minutes; at most 4 MB is read, and it is parsed again only when the file changes);
+- the file list is KNOWN only when it is whole (GitHub lists at most 100 paths: the list must be as long as the count
+  beside it) and was read after the change's present commit appeared;
+- it asks this planner's pure `plan()` with what it has: the files, the number, the commit, a placeholder base of 40
+  zeros (so the rows that need a base still count as rows), no arm result, no gated read, no file tree, and lane 6's
+  documentation rule when it can be loaded.
+
+| Runnable | What is said |
+|---|---|
+| yes: the plan has at least one row | GUEST-WAITING case 2, as above |
+| no: the list is known and the plan has no row | NO warning. The change is counted in one info line, **GUEST-NOTHING-RUNNABLE**: "N guest change(s) have had their standard checks and have nothing more the train can run: change-revision-c1f990e7b (instruction, MCP-chrome-testing and end-to-end files only). Their standard checks are their whole evaluation; the signer decides." The reason is `why_nothing()` of the plan's own notes |
+| not known: no cache, a list cut short or older than the commit, the planner failed | GUEST-WAITING case 2, and its text for that change ends "(what it touches is not known here, so it may have nothing runnable)" |
+
+Case 1 is not touched by this: a change with no standard checks is owed them whatever it touches. Each line names at
+most six changes ("and N more"; the evidence keeps them all). A change whose files the planner's table does not know
+at all also has [private quotation omitted]: it is in the info line with the reason "N files the planner has no row for", which is the
+note the still unbuilt warning (4 above) is for.
+
 The threshold is `TRAIN_WD_GUEST_WAITING_S` (default 7200). The rule reads the store twice and each guest change's small
-arm file; it is skipped, and its alert held, while the recorder is not writing.
+arm file; the cache and the planner are used only when some change has had its checks and has no row. Both lines are
+skipped, and held, while the recorder is not writing.
 
 ## Open points
 
@@ -274,5 +297,5 @@ arm file; it is skipped, and its alert held, while the recorder is not writing.
 - A file outside `backend/` that a backend test reads (the product's `scripts/check-tests-lane-readers.tsv`). The
   tests-lane script knows these; a file list alone does not show them, so a change that touches only such a file
   gets no scoped tests-lane row here.
-- The watchdog's GUEST-WAITING stays raised for a change with nothing runnable (change-revision-c1f990e7b on 9 Dec) until this unit's
-  ledger can say "nothing runnable at this commit".
+- A change whose files the planner's table does not know at all is in the watchdog's info line, not in a warning,
+  until the warning on "files this step has no row for" is built.

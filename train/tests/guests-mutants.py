@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 LIB, WD = "train/lib/guests.py", "train/bin/watchdog.py"
 LIB_TESTS = (["train/tests/test_guests.py"], ["train/tests/test_live.py"], ["train/tests/test_guest_rows.py"])
-WD_TESTS = (["train/tests/test_watchdog.py", "a_guest_change_waiting_with_nothing_started_is_said"],)
+WD_TESTS = (["train/tests/test_watchdog.py", "a_guest_change_waiting_with_nothing_started_is_said", "a_guest_change_with_nothing_runnable_is_one_info_line_not_a_warning"],)
 M = {
     "a-robot-with-the-bot-suffix-only": (LIB, "    if s.endswith('[bot]') or s.startswith('app/'):", "    if s.endswith('[bot]'):"),
     "no-login-is-a-guest": (LIB, "    if not s:\n        return NOT_KNOWN", "    if False:\n        return NOT_KNOWN"),
@@ -59,11 +59,34 @@ M = {
     "wd-every-name-is-printed": (WD, 'said = "; ".join(x[4] for x in hits[:GUEST_WAITING_NAMES])', 'said = "; ".join(x[4] for x in hits)'),
     "wd-the-alert-is-info": (WD, '    return [Alert("GUEST-WAITING", "warn",', '    return [Alert("GUEST-WAITING", "info",'),
     "wd-one-alert-for-each-change": (WD, '    return [Alert("GUEST-WAITING", "warn",\n                  f"{len(hits)} guest change(s)', '    return [Alert("GUEST-WAITING %d" % x[0], "warn", x[4], {}) for x in hits] or [Alert("GUEST-WAITING", "warn",\n                  f"{len(hits)} guest change(s)'),
-    "wd-the-rule-is-not-run": (WD, '    (rule_guest_waiting, "GUEST-WAITING", True),\n', ''),
-    "wd-it-runs-on-a-stale-store": (WD, '    (rule_guest_waiting, "GUEST-WAITING", True),', '    (rule_guest_waiting, "GUEST-WAITING", False),'),
+    "wd-the-rule-is-not-run": (WD, '    (rule_guest_waiting, "GUEST-", True),              # GUEST-WAITING and GUEST-NOTHING-RUNNABLE\n', ''),
+    "wd-it-runs-on-a-stale-store": (WD, '    (rule_guest_waiting, "GUEST-", True),', '    (rule_guest_waiting, "GUEST-", False),'),
     "wd-a-failed-store-read-is-no-guests": (WD, '    except (sqlite3.Error, TypeError, ValueError):\n        return None\n    for m in mine:', '    except (sqlite3.Error, TypeError, ValueError):\n        return {"changes": []}\n    for m in mine:'),
     "wd-the-what-to-do-words-are-dropped": (WD, 'if nothing of it is runnable (documentation, end-to-end or "', 'if it is quiet (documentation, end-to-end or "'),
     "wd-the-log-line-is-shown-for-the-second-kind-only": (WD, 'if m["arm"] in ("none", "earlier") else ""', 'if m["arm"] == "here" else ""'),
+    "wd-nothing-runnable-still-warns": (WD, '            if ch.get("runnable") is False:\n                nothing.append', '            if False:\n                nothing.append'),
+    "wd-not-known-is-taken-as-nothing-runnable": (WD, '            if ch.get("runnable") is False:\n                nothing.append', '            if ch.get("runnable") is not True:\n                nothing.append'),
+    "wd-the-not-known-words-are-dropped": (WD, '+ ("" if ch.get("runnable") is True else " (what it touches is not known here, so it may have nothing runnable)"),', '+ "",'),
+    "wd-a-runnable-change-is-said-as-not-known": (WD, '+ ("" if ch.get("runnable") is True else " (what it touches is not known here, so it may have nothing runnable)"),', '+ " (what it touches is not known here, so it may have nothing runnable)",'),
+    "wd-a-list-cut-short-is-taken-as-whole": (WD, 'and n > 0 and len(files) == n\n', 'and n > 0\n'),
+    "wd-an-empty-list-is-nothing-runnable": (WD, 'and n > 0 and len(files) == n\n', 'and len(files) == n\n'),
+    "wd-a-list-older-than-the-commit-is-used": (WD, 'and since and seen > since):', 'and since):'),
+    "wd-a-missing-cache-is-nothing-runnable": (WD, '    if not isinstance(e, dict):\n        return None, "the page\'s cache has no file list for it"', '    if not isinstance(e, dict):\n        return False, "no files"'),
+    "wd-a-failed-plan-is-nothing-runnable": (WD, '        return None, f"the planner failed ({type(ex).__name__})"', '        return False, "nothing"'),
+    "wd-a-planner-that-cannot-load-is-nothing-runnable": (WD, '    if planner is None:\n        return None, "the planner could not be loaded"', '    if planner is None:\n        return False, "nothing"'),
+    "wd-the-info-line-is-a-warning": (WD, 'out.append(Alert("GUEST-NOTHING-RUNNABLE", "info",', 'out.append(Alert("GUEST-NOTHING-RUNNABLE", "warn",'),
+    "wd-the-info-line-names-everyone": (WD, 'for n, _, why in nothing[:GUEST_WAITING_NAMES])', 'for n, _, why in nothing)'),
+    "wd-the-info-line-drops-the-reason": (WD, '"; ".join(f"#{n} ({why})" for n, _, why in nothing[:GUEST_WAITING_NAMES])', '"; ".join(f"#{n}" for n, _, why in nothing[:GUEST_WAITING_NAMES])'),
+    "wd-one-info-line-for-each-change": (WD, '    if nothing:\n        nothing.sort()\n        out.append(Alert("GUEST-NOTHING-RUNNABLE", "info",', '    for n_, h_, w_ in nothing:\n        out.append(Alert("GUEST-NOTHING-RUNNABLE %d" % n_, "info", w_, {}))\n    if False:\n        nothing.sort()\n        out.append(Alert("GUEST-NOTHING-RUNNABLE", "info",'),
+    "wd-the-first-kind-is-quiet-when-nothing-is-runnable": (WD, '    ask = [m for m in mine if m["arm"] == "here" and not m["own_rows"]]', '    ask = [m for m in mine if not m["own_rows"]]\n    mine = [m for m in mine if m not in ask or m["arm"] == "here" or not (pr_changes(changes_path) or {}).get("p", {}).get(str(m["pr"]))]'),
+    "wd-a-cache-over-the-limit-is-read": (WD, '            if st.st_size <= PR_CHANGES_MAX:\n                with open(path, "rb") as fh:\n                    d = json.loads(fh.read(PR_CHANGES_MAX + 1)', '            if True:\n                with open(path, "rb") as fh:\n                    d = json.loads(fh.read()'),
+    "wd-the-cache-is-parsed-every-time": (WD, '    if _PRC["key"] != key:\n        v = None', '    if True:\n        v = None'),
+    "wd-a-changed-cache-is-not-read-again": (WD, '    key = (path, st.st_mtime_ns, st.st_size)\n    if _PRC["key"] != key:', '    key = path\n    if _PRC["key"] != key:'),
+    "wd-the-base-given-to-the-planner-is-none": (WD, 'planner.plan(files, pr, head, NO_BASE, arm=None', 'planner.plan(files, pr, head, None, arm=None'),
+    "wd-lane-6s-documentation-rule-is-not-asked": (WD, '            is_doc = planner.load_is_doc(T.RR) if planner is not None else None', '            is_doc = None'),
+    "wd-the-info-prefix-is-not-held-with-a-stale-store": (WD, '    (rule_guest_waiting, "GUEST-", True),', '    (rule_guest_waiting, "GUEST-WAITING", True),'),
+    "wd-a-plan-with-a-row-is-nothing-runnable": (WD, '        return (True, "") if rows else (False, planner.why_nothing(notes))', '        return (False, planner.why_nothing(notes))'),
+    "wd-a-plan-with-no-row-is-runnable": (WD, '        return (True, "") if rows else (False, planner.why_nothing(notes))', '        return (True, "")'),
     "wd-the-threshold-is-not-from-the-environment": (WD, 'GUEST_WAITING_S = _env("GUEST_WAITING_S", 7200)', 'GUEST_WAITING_S = 7200'),
 }
 

@@ -5,6 +5,7 @@ state store and systemd are never touched (process list, unit states, the agent 
 """
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -32,6 +33,10 @@ import envdeny as E    # noqa: E402
 # the recorder's skip list is read from the checkout the watchdog runs from: the tests point it at an empty folder, so the
 # repo's own live/SKIPPED.txt never leaks into a test (the rule's own case passes its folders explicitly)
 os.environ["TRAIN_BT_REPO"] = tempfile.mkdtemp(prefix="wd-no-repo-")
+# the planner of guest rows (loaded by the watchdog for GUEST-WAITING) has a GitHub read of its own, which the watchdog
+# must never use: its command is pointed at a path that does not exist, so a call would fail here, loudly
+os.environ["TRAIN_GH"] = os.path.join(TMP, "no-github-in-a-test")
+os.environ.pop("TRAIN_V3_CACHE", None)
 import watchdog as W   # noqa: E402
 
 NOW = 1796520000
@@ -2434,8 +2439,10 @@ def a_guest_change_waiting_with_nothing_started_is_said():
     arm(7003, H3 + 300)
     a, g = al([{"pr": 7003}])
     eq((g["changes"][0]["arm"], g["changes"][0]["own_rows"]), ("here", 0))
-    eq(a[0].evidence, {"changes": [{"pr": 7003, "which": "ii", "secs": 3 * 3600 - 300, "head": sha(7003)[:8]}]})
-    assert "#7003 (standard checks done, own tests not started: 2 h 55 min since the checks ended and no test run of its own has started at commit %s)" % sha(7003)[:8] in a[0].message, a[0].message
+    II7003 = {"pr": 7003, "which": "ii", "secs": 3 * 3600 - 300, "head": sha(7003)[:8], "runnable": "not known: the page's cache has no file list for it"}
+    eq(a[0].evidence, {"changes": [II7003]}, "no cache of file lists in this case: what the change touches is not known (the next case has the three outcomes)")
+    assert ("#7003 (standard checks done, own tests not started: 2 h 55 min since the checks ended and no test run of its own has started at commit %s) "
+            "(what it touches is not known here, so it may have nothing runnable)" % sha(7003)[:8]) in a[0].message, a[0].message
     assert "if nothing of it is runnable (documentation, end-to-end or instruction files only), say so on the change; otherwise its own rows have not been started" in a[0].message
     assert "relaunch the arm" not in a[0].message and "TAIL-TEXT" not in a[0].message
     s8 = sha(7003)[:8]
@@ -2459,7 +2466,7 @@ def a_guest_change_waiting_with_nothing_started_is_said():
                      ("no author on record", {"author": None}), ("merged", {"state": "MERGED"}), ("closed", {"state": "CLOSED"}), ("no time on record for its commit", {"since": None})):
         for pr in (7001, 7003):                          # one that would be (i), one that would be (ii)
             eq(al([dict(ch, pr=pr)])[0], [], "%s: nothing said (#%d)" % (what, pr))
-    eq(al([{"pr": 7001}, {"pr": 7003}], hold_file={"7001"})[0][0].evidence["changes"], [{"pr": 7003, "which": "ii", "secs": 3 * 3600 - 300, "head": sha(7003)[:8]}],
+    eq(al([{"pr": 7001}, {"pr": 7003}], hold_file={"7001"})[0][0].evidence["changes"], [II7003],
        "a line in rr/hold-int.txt holds that change only")
     eq(len(al([{"pr": 7001, "labels": '["train2"]'}])[0]), 1, "train2 is a train label")
     eq(len(al([{"pr": 7001}], hold_file=None)[0]), 1, "a hold file that cannot be read holds nothing")
@@ -2480,12 +2487,12 @@ def a_guest_change_waiting_with_nothing_started_is_said():
     eq(W.rule_guest_waiting(healthy(guest_waiting=None)), []); eq(W.rule_guest_waiting(healthy()), []); eq(W.rule_guest_waiting(healthy(guest_waiting={"changes": []})), [])
     eq(W.guest_waiting_facts(store([{"pr": 7001, "author": "demo-maintainer"}]), NOW, ha), {"changes": []}, "no guest change open: nothing to look at, and no arm file is read")
     # the watchdog runs it, over the store's tables: skipped (and its alert held) while the recorder is not writing
-    assert [x for x in W.RULES if x[0] is W.rule_guest_waiting] == [(W.rule_guest_waiting, "GUEST-WAITING", True)]
+    assert [x for x in W.RULES if x[0] is W.rule_guest_waiting] == [(W.rule_guest_waiting, "GUEST-", True)]
     g = W.guest_waiting_facts(store([{"pr": 7001}]), NOW, ha)
     eq([x.id for x in W.evaluate(healthy(guest_waiting=g))[0] if x.id.startswith("GUEST")], ["GUEST-WAITING"])
     stale = healthy(guest_waiting=g); stale["store_stale"] = True
     al2, blind = W.evaluate(stale)
-    assert not [x for x in al2 if x.id.startswith("GUEST")] and "GUEST-WAITING" in blind
+    assert not [x for x in al2 if x.id.startswith("GUEST")] and "GUEST-" in blind and "GUEST-WAITING".startswith("GUEST-") and "GUEST-NOTHING-RUNNABLE".startswith("GUEST-")
     eq(W.GUEST_WAITING_S, 7200, "the default threshold is two hours")
     got = subprocess.run([sys.executable, "-B", "-c", "import watchdog; print(watchdog.GUEST_WAITING_S)"], capture_output=True, text=True,
                          cwd=os.path.join(REPO, "train", "bin"), env=dict(os.environ, TRAIN_WD_GUEST_WAITING_S="600"))
@@ -2498,6 +2505,202 @@ def a_guest_change_waiting_with_nothing_started_is_said():
         assert f["guest_waiting"] is not None and all(isinstance(x["pr"], int) for x in f["guest_waiting"]["changes"]), f["guest_waiting"]
     finally:
         c.close()
+
+
+@case
+def a_guest_change_with_nothing_runnable_is_one_info_line_not_a_warning():
+    # The controller, 9 Dec 2026: as first built, GUEST-WAITING named #86083 for ever (browser specs and instruction files
+    # only), and a warning that names the same change all day is read once and ignored. The watchdog now reads what a
+    # change touches from the status page's cache and asks the planner's own table whether anything of it is runnable.
+    import sqlite3 as sq
+    ha, cdir = tempfile.mkdtemp(prefix="wd-guest-arm-"), tempfile.mkdtemp(prefix="wd-guest-cache-")
+    cpath = os.path.join(cdir, "pr-changes.json")
+    H3 = NOW - 3 * 3600
+    sha = lambda pr: ("%08x" % (pr * 7919)) + "0" * 32
+    RUN, E2E = ["frontend/test/a_test.dart"], ["e2e/standalone/a.spec.ts", "e2e/helpers/api.ts", ".claude/skills/x/A.md"]
+
+    def store(prs, since=H3):
+        c = sq.connect(":memory:")
+        c.executescript(T._TABLES)
+        for pr in prs:
+            d = dict(pr=pr, draft=0, labels='["train"]') if isinstance(pr, int) else pr
+            c.execute("INSERT INTO changes (pr, head, base, draft, state, labels, author, head_since) VALUES (?,?,?,?,?,?,?,?)",
+                      (d["pr"], sha(d["pr"]), "main", d.get("draft", 0), "OPEN", d.get("labels", '["train"]'), "guest-contributor-SampleCompany", since))
+        return c
+
+    def arm(pr, when=H3 + 300):
+        path = os.path.join(ha, "l6-%d-res-worker_a-par.json" % pr)
+        with open(path, "w") as fh:
+            json.dump([{"key": "scripts/a.sh", "rc": 0, "cargo_blocked": 0, "tail": ""}], fh)
+        os.utime(path, (when, when))
+
+    def cache(p, raw=None, seen=NOW - 60):
+        """the page's cache: {number: files} (nfiles = how many are listed), or {number: a whole entry}, or raw text"""
+        ent = {str(n): (v if isinstance(v, dict) else {"t": "a title", "head": "PR/x", "files": v, "nfiles": len(v), "seen": seen}) for n, v in (p or {}).items()}
+        with open(cpath, "w") as fh:
+            fh.write(raw if raw is not None else json.dumps({"at": NOW - 60, "ok": NOW - 60, "p": ent}))
+        os.utime(cpath, (NOW - 60, NOW - 60 + len(os.listdir(cdir)) + cache.n))
+        cache.n += 1
+    cache.n = 0
+
+    def al(prs, now=NOW, path=cpath, hold_file=None, since=H3):
+        g = W.guest_waiting_facts(store(prs, since), now, ha, path)
+        f = healthy(guest_waiting=g, hold_file=hold_file)
+        f["now"] = now
+        a = W.rule_guest_waiting(f)
+        return {x.id: x for x in a}, [(x.id, x.severity) for x in a], g
+
+    arm(7003)
+    II = "#7003 (standard checks done, own tests not started: 2 h 55 min since the checks ended and no test run of its own has started at commit %s)" % sha(7003)[:8]
+    UNK = " (what it touches is not known here, so it may have nothing runnable)"
+    # 1. runnable: the warning, as before
+    cache({7003: RUN})
+    a, ids_, g = al([7003])
+    eq(ids_, [("GUEST-WAITING", "warn")], "its file list is whole and the planner's table has a row for it: (ii) is raised")
+    eq((g["changes"][0]["runnable"], g["changes"][0]["why"]), (True, ""))
+    assert II + ". For a change" in a["GUEST-WAITING"].message and UNK not in a["GUEST-WAITING"].message, a["GUEST-WAITING"].message
+    eq(a["GUEST-WAITING"].evidence, {"changes": [{"pr": 7003, "which": "ii", "secs": 3 * 3600 - 300, "head": sha(7003)[:8], "runnable": "yes"}]})
+    # 2. nothing runnable: no warning, one info line with why
+    cache({7003: E2E})
+    a, ids_, g = al([7003])
+    eq(ids_, [("GUEST-NOTHING-RUNNABLE", "info")], "browser specs and instruction files only: NO warning, one info line")
+    eq(a["GUEST-NOTHING-RUNNABLE"].message, "1 guest change(s) have had their standard checks and have nothing more the train can run: #7003 (instruction and end-to-end files only). "
+       "Their standard checks are their whole evaluation; the signer decides.")
+    eq(a["GUEST-NOTHING-RUNNABLE"].evidence, {"changes": [{"pr": 7003, "head": sha(7003)[:8], "why": "instruction and end-to-end files only"}]})
+    eq((g["changes"][0]["runnable"], g["changes"][0]["why"]), (False, "instruction and end-to-end files only"))
+    cache({7003: ["scripts/new-gate.sh", "README.md"]})
+    eq(al([7003])[0]["GUEST-NOTHING-RUNNABLE"].evidence["changes"][0]["why"], "2 files the planner has no row for", "files the planner's table does not know: the reason says exactly that")
+    cache({7003: ["docs/a.md"]})
+    eq(al([7003])[2]["changes"][0]["why"], "1 file the planner has no row for", "lane 6's documentation rule is not on hand in this temp folder: the planner has no definition of its own")
+    write(os.path.join(RR, "docs_no_rows.py"), 'def no_rows_files(files):\n    return bool(files) and all(f.startswith("docs/") for f in files)\n')
+    try:
+        eq(al([7003])[2]["changes"][0]["why"], "documentation files only", "with lane 6's rule on hand (a stand-in here), it is the one asked")
+        cache({7003: ["docs/a.md", "frontend/test/a_test.dart"]})
+        eq(al([7003])[1], [("GUEST-WAITING", "warn")], "one runnable file among documentation is runnable")
+    finally:
+        os.remove(os.path.join(RR, "docs_no_rows.py"))
+    assert not os.path.exists(os.path.join(RR, "__pycache__")), "loading lane 6's rule leaves nothing behind in its folder"
+    cache({7003: ["backend/crates/sample_project-db/src/pool.rs"]})
+    a, ids_, g = al([7003])
+    eq((ids_, g["changes"][0]["runnable"]), ([("GUEST-WAITING", "warn")], True), "a backend crate file: runnable")
+    # 3. not known: the warning, saying so
+    for what, setup, why in (
+            ("no cache file at all", lambda: os.remove(cpath), "the page's cache has no file list for it"),
+            ("a cache with no entry for the change", lambda: cache({7999: RUN}), "the page's cache has no file list for it"),
+            ("a list cut short (GitHub listed 100 of 150)", lambda: cache({7003: {"files": ["e2e/standalone/s%d.spec.ts" % i for i in range(100)], "nfiles": 150, "seen": NOW - 60}}), "its file list in the page's cache is not whole"),
+            ("a list never read (files is None)", lambda: cache({7003: {"files": None, "nfiles": 3, "seen": NOW - 60}}), "its file list in the page's cache is not whole"),
+            ("no count beside the list", lambda: cache({7003: {"files": E2E, "nfiles": None, "seen": NOW - 60}}), "its file list in the page's cache is not whole"),
+            ("an empty list", lambda: cache({7003: {"files": [], "nfiles": 0, "seen": NOW - 60}}), "its file list in the page's cache is not whole"),
+            ("a list with something that is not a path", lambda: cache({7003: {"files": E2E[:2] + [7], "nfiles": 3, "seen": NOW - 60}}), "its file list in the page's cache is not whole"),
+            ("a list read BEFORE this commit appeared", lambda: cache({7003: E2E}, seen=H3 - 5), "its file list in the page's cache was read before this commit appeared"),
+            ("a list with no time on it", lambda: cache({7003: {"files": E2E, "nfiles": 3}}), "its file list in the page's cache was read before this commit appeared"),
+            ("a cache that is not JSON", lambda: cache(None, raw='{"p": {"7003": '), "the page's cache has no file list for it"),
+            ("a cache of another shape", lambda: cache(None, raw=json.dumps({"p": [1, 2]})), "the page's cache has no file list for it"),
+            ("a cache over 4 MB", lambda: cache(None, raw=json.dumps({"p": {"7003": {"files": E2E, "nfiles": 3, "seen": NOW - 60}}, "pad": "x" * (W.PR_CHANGES_MAX + 10)})), "the page's cache has no file list for it")):
+        cache({7003: E2E})
+        setup()
+        a, ids_, g = al([7003])
+        eq(ids_, [("GUEST-WAITING", "warn")], "not known (%s): (ii) is raised, never the info line" % what)
+        assert (II + UNK) in a["GUEST-WAITING"].message, (what, a["GUEST-WAITING"].message)
+        eq((g["changes"][0]["runnable"], a["GUEST-WAITING"].evidence["changes"][0]["runnable"]), (None, "not known: " + why), what)
+    cache({7003: E2E})
+    eq(al([7003], path=os.path.join(cdir, "nowhere.json"))[1], [("GUEST-WAITING", "warn")], "a cache path that is not there: not known")
+    eq(al([{"pr": 7003}], since=None)[1], [], "no time on record for the commit: the arm's result is not claimed for it, nothing is said (as before)")
+
+    class Raises:
+        calls = []
+
+        def plan(self, files, pr, head, base, **kw):
+            Raises.calls.append((list(files), pr, head, base, kw))
+            raise RuntimeError("boom")
+
+        def why_nothing(self, notes):
+            return "x"
+
+        def load_is_doc(self, rr):
+            raise OSError("no")
+    real = W._PLANNER[0]
+    try:
+        W._PLANNER[0] = Raises()
+        a, ids_, g = al([7003])
+        eq((ids_, g["changes"][0]["runnable"], g["changes"][0]["why"]), ([("GUEST-WAITING", "warn")], None, "the planner failed (RuntimeError)"), "plan() raising: not known, the warning stands")
+        assert UNK in a["GUEST-WAITING"].message
+        files, pr, head, base, kw = Raises.calls[-1]
+        eq((files, pr, head, base, kw), (E2E, 7003, sha(7003), "0" * 40, {"arm": None, "gated": None, "test_tree": None, "is_doc": None}),
+           "plan() is given the files, the number, the commit, a base of 40 zeros (a placeholder, so the rows that need a base still count), and no arm result, gated read or file tree")
+        W._PLANNER[0] = None
+        a, ids_, g = al([7003])
+        eq((ids_, g["changes"][0]["why"]), ([("GUEST-WAITING", "warn")], "the planner could not be loaded"), "a planner that cannot be loaded: not known, and the watchdog goes on")
+    finally:
+        W._PLANNER[0] = real
+    # kind (i) is untouched: no arm result, whatever the cache says of its files
+    cache({7001: E2E, 7003: E2E})
+    a, ids_, g = al([7001])
+    eq(ids_, [("GUEST-WAITING", "warn")], "armed, no standard checks: (i) is raised although nothing of it is runnable (its standard checks are still owed)")
+    assert "runnable" not in [c for c in g["changes"] if c["pr"] == 7001][0] and "runnable" not in a["GUEST-WAITING"].evidence["changes"][0]
+    # the info line follows the same quiet conditions and the same two hours
+    for what, ch in (("a draft", {"pr": 7003, "draft": 1}), ("a hold label", {"pr": 7003, "labels": '["train", "hold"]'}), ("no train label", {"pr": 7003, "labels": "[]"})):
+        eq(al([ch])[1], [], "%s with nothing runnable: no info line either" % what)
+    eq(al([7003], hold_file={"7003"})[1], [], "held by rr/hold-int.txt: no info line")
+    arm(7004, NOW - 3600)
+    cache({7004: E2E})
+    eq(al([7004])[1], [], "one hour after its checks: nothing said yet, of either kind")
+    # a row of its own at the commit: neither line, and the cache is not even asked
+    c = store([7003]); c.execute("INSERT INTO rows (tag, pr, sha8, state) VALUES (?,?,?,?)", ("gfe7003-file-%s-j" % sha(7003)[:8], 7003, sha(7003)[:8], "ended"))
+    g = W.guest_waiting_facts(c, NOW, ha, cpath)
+    assert "runnable" not in g["changes"][0] and W.rule_guest_waiting(dict(healthy(guest_waiting=g), now=NOW)) == []
+    # all three outcomes and kind (i) together: one warning, one info line
+    for pr in (7010, 7011, 7012):
+        arm(pr)
+    cache({7010: RUN, 7011: E2E, 7001: E2E})
+    a, ids_, g = al([7001, 7010, 7011, 7012])
+    eq(ids_, [("GUEST-WAITING", "warn"), ("GUEST-NOTHING-RUNNABLE", "info")])
+    eq([(x["pr"], x["which"], x.get("runnable", "-")[:9]) for x in a["GUEST-WAITING"].evidence["changes"]], [(7001, "i", "-"), (7010, "ii", "yes"), (7012, "ii", "not known")])
+    eq([x["pr"] for x in a["GUEST-NOTHING-RUNNABLE"].evidence["changes"]], [7011])
+    assert a["GUEST-WAITING"].message.startswith("3 guest change(s)") and "#7011" not in a["GUEST-WAITING"].message and a["GUEST-WAITING"].message.count(UNK) == 1
+    # the info line's cap on names
+    many = list(range(7100, 7109))
+    for pr in many:
+        arm(pr)
+    cache({pr: E2E for pr in many})
+    a, ids_, g = al(many)
+    eq(ids_, [("GUEST-NOTHING-RUNNABLE", "info")])
+    m = a["GUEST-NOTHING-RUNNABLE"].message
+    assert m.startswith("9 guest change(s) have had their standard checks") and "#7105 (" in m and "#7106" not in m and " and 3 more. Their standard checks" in m, m
+    eq(len(a["GUEST-NOTHING-RUNNABLE"].evidence["changes"]), 9, "the evidence keeps them all")
+    # the cache is parsed again only when the file changes
+    first = W.pr_changes(cpath)
+    assert first is W.pr_changes(cpath) and sorted(first["p"]) == [str(x) for x in many]
+    cache({7003: RUN})
+    assert sorted(W.pr_changes(cpath)["p"]) == ["7003"], "a changed file is read again"
+    eq(W.pr_changes(os.path.join(cdir, "nowhere.json")), None)
+    eq(W.PR_CHANGES, os.path.join(STATE, "pr-changes.json"), "the default is the page's cache in the state folder (the temp one here)")
+    # no GitHub: the planner's own GitHub command does not exist here, and no command of any kind is run for this fact
+    GR = W._planner()
+    assert GR is not None and not os.path.exists(GR.GH) and GR.GH == os.environ["TRAIN_GH"]
+    ran = []
+    keep_w, keep_g = W.subprocess.run, GR.subprocess.run
+
+    def spy(*a_, **k):
+        ran.append(a_[0] if a_ else k)
+        raise AssertionError("a command was run")
+    W.subprocess.run = GR.subprocess.run = spy
+    try:
+        cache({7003: RUN, 7011: E2E})
+        eq(al([7003, 7011, 7012])[1], [("GUEST-WAITING", "warn"), ("GUEST-NOTHING-RUNNABLE", "info")])
+    finally:
+        W.subprocess.run, GR.subprocess.run = keep_w, keep_g
+    eq(ran, [], "the facts and the rule run no command: no GitHub, no git, nothing")
+    src = open(os.path.join(REPO, "train", "bin", "watchdog.py")).read()
+    body = src[src.index("def guest_runnable("):src.index("def rule_guest_waiting(")] + src[src.index("def pr_changes("):src.index("def _planner(")]
+    assert "subprocess" not in body and "file_list" not in body and "gh" not in re.findall(r"[a-z_]+", body), "no GitHub read in the code of this fact"
+    got = subprocess.run([sys.executable, "-B", "-c", "import sys, watchdog\np = watchdog._planner()\nprint(p is not None, 'live' in sys.modules, 'guests' in sys.modules)"],
+                         capture_output=True, text=True, cwd=os.path.join(REPO, "train", "bin"), env=dict(os.environ))
+    eq(got.stdout.strip(), "True False True", "the planner loads as a module from train/bin and does NOT load the status page")
+    # through the rule list: both ids, each once; both held while the recorder is not writing
+    cache({7003: RUN, 7011: E2E})
+    g = W.guest_waiting_facts(store([7003, 7011]), NOW, ha, cpath)
+    eq(sorted(x.id for x in W.evaluate(healthy(guest_waiting=g))[0] if x.id.startswith("GUEST")), ["GUEST-NOTHING-RUNNABLE", "GUEST-WAITING"])
 
 
 def main():

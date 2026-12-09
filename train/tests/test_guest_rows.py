@@ -527,6 +527,15 @@ for p, word in (('.claude/skills/a.md', '.claude'), ('bench/x/run.sh', 'bench'),
                 ('some/where/uv.lock', 'lock and manifest files'), ('x/package.json', 'lock and manifest files'), ('.flutter-pub-cache/a', 'lock and manifest files')):
     rows, notes = plan([p])
     check('named, no row: %s (%s)' % (p, word), rows == [] and ('(%s)' % word) in text(notes, 'not-run-on-train') and p in text(notes, 'not-run-on-train') and 'no-row' not in kinds(notes))
+W_ = lambda files, **kw: G.why_nothing(plan(files, **kw)[1])
+eq([W_(['e2e/standalone/x.spec.ts', '.claude/skills/a.md']), W_(['MCP-chrome-testing/a.md', 'e2e/helpers/api.ts', 'e2e/README.md', '.claude/x']), W_(['docs/a.md']), W_(['scripts/x.sh', 'README.md']),
+    W_(['docs/a.md', 'scripts/x.sh']), W_(['bench/a', 'tests/embed/b', 'x/uv.lock']), W_(['e2e/run.sh']), W_(['frontend/test/gone_test.dart'], removed=['frontend/test/gone_test.dart']),
+    W_(['frontend/test/a b_test.dart']), G.why_nothing([]), G.why_nothing(None)],
+   ['instruction and end-to-end files only', 'instruction, MCP-chrome-testing and end-to-end files only', 'documentation files only', '2 files the planner has no row for',
+    'documentation files; 1 file the planner has no row for', 'bench, lock and manifest and tests/embed files only', 'other e2e files only', '1 deleted test',
+    '1 name left out as not safe to pass on', 'nothing the planner has a row for', 'nothing the planner has a row for'],
+   'why_nothing: why a plan has no row, in a few words from its own notes (the watchdog prints it)')
+check('each "nothing on the train runs these" note carries its word for a program to read', all('word' in n for rs, ns_ in ALL for n in ns_ if n['kind'] == 'not-run-on-train'))
 rows, notes = plan(['scripts/new-gate.sh', 'frontend/test/a_test.dart', 'chat/lib/x.ts'])
 eq(text(notes, 'no-row'), 'files this step has no row for: scripts/new-gate.sh, chat/lib/x.ts', 'an unknown path: no row for it, and the note the watchdog will warn on names it')
 check('the row for the known file is still planned', [r['name'] for r in rows] == ['gfe7001'])

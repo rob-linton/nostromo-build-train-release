@@ -178,6 +178,34 @@ def tl_hint_expected(files):
     return 'tlscope=none'
 
 
+# Why a plan has no row, in a word for each kind of file (why_nothing()).
+NOTHING_WORDS = {'.claude': 'instruction', 'end-to-end browser specs and helpers: no build-host row, by ruling': 'end-to-end', 'notes under e2e/': 'end-to-end',
+                 'MCP-chrome-testing': 'MCP-chrome-testing', 'bench': 'bench', 'tests/embed': 'tests/embed', 'lock and manifest files': 'lock and manifest'}
+NOTHING_KINDS = {'docs': 'documentation', 'docs-not-asked': 'documentation', 'docs-only': 'documentation', 'e2e-other': 'other e2e'}
+
+
+def why_nothing(notes):
+    """Pure. Why a plan has NO row, in a few words, from the plan's own notes: 'end-to-end and instruction files only';
+    '3 files the planner has no row for'; 'documentation files; 2 files the planner has no row for'. For a reader of
+    the watchdog's line, not for a program."""
+    words, extra = [], []
+    for n in notes or []:
+        w = NOTHING_WORDS.get(n.get('word')) if n.get('kind') == 'not-run-on-train' else NOTHING_KINDS.get(n.get('kind'))
+        if w and w not in words:
+            words.append(w)
+        k = len(n.get('files') or [])
+        if n.get('kind') == 'no-row':
+            extra.append('%d file%s the planner has no row for' % (k, '' if k == 1 else 's'))
+        elif n.get('kind') == 'unsafe-name':
+            extra.append('%d name%s left out as not safe to pass on' % (k, '' if k == 1 else 's'))
+        elif n.get('kind') == 'removed':
+            extra.append('%d deleted test%s' % (k, '' if k == 1 else 's'))
+    said = ((', '.join(words[:-1]) + ' and ' + words[-1]) if len(words) > 1 else words[0]) + ' files' if words else ''
+    if said and not extra:
+        said += ' only'
+    return '; '.join([x for x in [said] + extra if x]) or 'nothing the planner has a row for'
+
+
 def tl_step_ok(text):
     """Pure. Is this lane 6's published tests-lane step: one line, with the base written once as @B@."""
     return isinstance(text, str) and bool(text) and text.count('@B@') == 1 and '\n' not in text and '\r' not in text and len(text) <= STEP_MAX
@@ -621,7 +649,7 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
     if docs:
         notes.append(note('docs', 'documentation files, no row (lane 6\'s shared definition of a documentation file): ' + names(docs, 4), docs))
     for word in sorted(norun):
-        notes.append(note('not-run-on-train', 'nothing on the train runs these (%s): %s' % (word, names(norun[word])), norun[word]))
+        notes.append(dict(note('not-run-on-train', 'nothing on the train runs these (%s): %s' % (word, names(norun[word])), norun[word]), word=word))
     if e2e_other:
         notes.append(note('e2e-other', 'under e2e/ but not a browser spec or helper: the signer has no rule for it, and this step has no row '
                           'for it: ' + names(e2e_other), e2e_other))
