@@ -1584,6 +1584,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["rowenv_policy"] = E.load_policy(ROWENV_POLICY)
     f["known_slow"] = inject["known_slow"] if "known_slow" in inject else known_slow()
     f["release_class"] = inject["release_class"] if "release_class" in inject else release_class_facts(now)
+    f["headcache"] = inject["headcache"] if "headcache" in inject else headcache_facts()
     f["signer_rounds"] = inject["signer_rounds"] if "signer_rounds" in inject else signer_rounds(tail_lines(SIGNER_LOG, 1 << 20))
     # which engine decides row starts (bash picker, v3 engine, or v3 in shadow), and whether the stall guard is up
     try:
@@ -2392,6 +2393,47 @@ def release_class_facts(now, waiters=None, release_text=None, release=None):
         if why:
             hits.append({"hint": hint, "cls": cls, "waited": int(now - enq), "why": why})
     return {"hits": sorted(hits, key=lambda h: -h["waited"]), "unread": None}
+
+
+# L6 10 Dec 16:45Z (XO order; the build-train session's fork measure: coversplit's per-row `git ls-remote` every 60 s was ~66
+# GitHub fetches a minute): unit l6-headcache writes every open PR's head to rr/pr-heads.tsv ("# written <epoch> ... n=<count>"
+# then "<PR>\t<head40>"), and coversplit's headnow() reads it. A stale cache falls back to ls-remote, so a dead writer costs
+# GitHub calls, not rows: a warning, never a page.
+HEADCACHE = os.path.join(T.RR, "pr-heads.tsv")
+HEADCACHE_STALE_S = 300
+
+
+def headcache_facts(path=None):
+    """Read only. -> {"written": epoch or None, "n": count or None, "state": "ok" | "absent" | "unreadable"}."""
+    try:
+        with open(path or HEADCACHE, errors="replace") as fh:
+            first = fh.readline()
+    except FileNotFoundError:
+        return {"written": None, "n": None, "state": "absent"}
+    except OSError:
+        return {"written": None, "n": None, "state": "unreadable"}
+    m = re.match(r"^# written (\d+)\b.*?(?:\bn=(\d+))?\s*$", first)
+    if not m:
+        return {"written": None, "n": None, "state": "unreadable"}
+    return {"written": int(m.group(1)), "n": int(m.group(2)) if m.group(2) else None, "state": "ok"}
+
+
+def rule_headcache_stale(f):
+    """The PR head cache is older than HEADCACHE_STALE_S, or its first line cannot be read. Absent = not deployed: silent."""
+    h = f.get("headcache")
+    if not h or h.get("state") == "absent":
+        return []
+    if h.get("state") == "unreadable":
+        why = "its first line is not \"# written <epoch> ...\""
+    elif f["now"] - h["written"] > HEADCACHE_STALE_S:
+        why = f"it was last written {dur(f['now'] - h['written'])} ago (it should be rewritten every minute)"
+    else:
+        return []
+    return [Alert("HEADCACHE-STALE", "warn",
+                  f"The PR head cache (rr/pr-heads.tsv, written by lane 6's l6-headcache) is not current: {why}. Cover launchers "
+                  f"fall back to one `git ls-remote` to GitHub per waiting row per minute meanwhile. Lane 6 owns it: "
+                  f"systemctl --user status l6-headcache and /tmp/lane_six/headcache-writer.log.",
+                  {"written_t": h.get("written"), "state": h.get("state")})]
 
 
 def rule_release_wrong_class(f):
@@ -3283,6 +3325,7 @@ RULES = (
     (rule_rows_waiting_beside_empty_slots, "ROWS-WAITING-BESIDE-EMPTY-SLOTS", True),
     (rule_launches_waiting_at_picker, "LAUNCHES-WAITING-AT-PICKER", True),
     (rule_release_wrong_class, "RELEASE-ROW-WRONG-CLASS", False),
+    (rule_headcache_stale, "HEADCACHE-STALE", False),
     (rule_host_empty, "HOST-EMPTY ", True),
     (rule_host_unreachable, "HOST-UNREACHABLE ", True),
     (rule_capacity, "CAPACITY", True),

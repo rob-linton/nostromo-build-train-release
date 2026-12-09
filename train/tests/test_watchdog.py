@@ -2899,6 +2899,34 @@ def release_miss_names_each_mechanical_case_and_nothing_else():
 
 
 @case
+def the_pr_head_cache_going_stale_is_a_warning():
+    # L6 10 Dec 16:45Z: l6-headcache writes rr/pr-heads.tsv every minute; coversplit reads it, and falls back to ls-remote.
+    ids = lambda h: [(a.id, a.severity) for a in W.rule_headcache_stale(healthy(headcache=h))]
+    eq(ids({"written": NOW - 60, "n": 351, "state": "ok"}), [], "written a minute ago")
+    eq(ids({"written": NOW - 300, "n": 351, "state": "ok"}), [], "exactly five minutes: not over")
+    eq(ids({"written": NOW - 301, "n": 351, "state": "ok"}), [("HEADCACHE-STALE", "warn")], "over five minutes: a warning")
+    eq(ids({"written": None, "n": None, "state": "unreadable"}), [("HEADCACHE-STALE", "warn")], "a first line it cannot read")
+    eq(ids({"written": None, "n": None, "state": "absent"}), [], "no cache file: not deployed, silent")
+    eq(ids(None), [], "facts absent: silent")
+    m = W.rule_headcache_stale(healthy(headcache={"written": NOW - 1500, "n": 351, "state": "ok"}))[0].message
+    for want in ("25 min", "l6-headcache", "ls-remote", "Lane 6"):
+        assert want in m, (want, m)
+    d = tempfile.mkdtemp(prefix="wd-hc-")
+    try:
+        pth = os.path.join(d, "pr-heads.tsv")
+        open(pth, "w").write("# written 1796834700 2026-12-09T16:45:00Z n=351\n86167\t" + "9" * 40 + "\n")
+        eq(W.headcache_facts(pth), {"written": 1796834700, "n": 351, "state": "ok"}, "the live header form")
+        open(pth, "w").write("# written 1796834700\n")
+        eq(W.headcache_facts(pth), {"written": 1796834700, "n": None, "state": "ok"}, "no count")
+        open(pth, "w").write("86167\tabc\n")
+        eq(W.headcache_facts(pth)["state"], "unreadable", "no header")
+        eq(W.headcache_facts(os.path.join(d, "none.tsv"))["state"], "absent", "no file")
+    finally:
+        shutil.rmtree(d)
+    assert "rule_headcache_stale" in [r.__name__ for r, _, _ in W.RULES]
+
+
+@case
 def release_class_facts_wait_alive_and_class_bounds():
     T0 = NOW
     w = [("l4abg #39", 5, T0 - 3300, T0 - 10),            # 55 min at class 5, asking: the 9 Dec case
