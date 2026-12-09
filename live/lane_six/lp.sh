@@ -11,8 +11,19 @@
 # still gives up after about the same time as before (480 x 34 s; now also 2,880 x 9 s at the most).
 # L6 10 Dec (XO 14:06Z; measured: rows were killed by the 4 h outer timeouts while still in line): the wait is WALL-CLOCK,
 # L6_PICK_WAIT_S (14400) from the first ask; the 30 s retry is LP_SLEEP_S. Its give-up writes the countable WAIT-EXPIRED line.
+# L6 9 Dec (XO 14:5xZ MAJOR, release 39: covers started at signed heads voided #86105 and #86149): l6_signed <PR> <head40> is true when the
+# signer's live-sign list (L9's writer, /var/tmp/lane-nine/live-signs.tsv: "# written <epoch> ..." then "PR<TAB>head40<TAB>base<TAB>epoch")
+# names that PR at exactly that head. A missing, unreadable or stale list (older than L6_SIGNS_MAX_AGE_S, 600 s) is UNKNOWN and reads
+# false, so a row still launches (XO: fail toward launching; a stale file never strands a row).
+l6_signed() { local f=${L6_SIGNS:-/var/tmp/lane-nine/live-signs.tsv} w; [ -r "$f" ] || return 1
+  w=$(head -n 1 "$f" | awk '$1=="#" && $2=="written" {print $3}'); [[ "$w" =~ ^[0-9]+$ ]] || return 1
+  [ $(( $(date +%s) - w )) -le "${L6_SIGNS_MAX_AGE_S:-600}" ] || return 1
+  awk -F'\t' -v p="$1" -v h="$2" 'NR > 1 && $1 == p && $2 == h {f = 1} END {exit !f}' "$f"; }
+l6_signed_skip() { echo "SIGNED-HEAD $1 #$2 ${3:0:8}: the head holds a live sign (live-signs.tsv); not started" >&2
+  echo "$(date -u +%FT%TZ) SIGNED-HEAD $1-${3:0:8} pr=$2 head=${3:0:8}" >> "${L6_SIGNED_LOG:-/var/tmp/example-lane/rr/signed-head-skips.log}"; }
 pick() { local s i=0 f=0 t0; t0=$(date +%s); while [ $(( $(date +%s) - t0 )) -lt "${L6_PICK_WAIT_S:-14400}" ]; do
   if [ -n "$(find "${LP_WAITDIR:-/var/tmp/example-lane/rr/launch}" -maxdepth 1 -name '.autocover-wait-*' -mmin -20 2>/dev/null | head -n 1)" ]; then sleep "${LP_YIELD_S:-30}"; i=$((i + 1)); continue; fi
+  if [ -n "${H:-}" ] && [[ "$2" =~ ^[0-9]+$ ]] && l6_signed "$2" "$H"; then l6_signed_skip "$1" "$2" "$H"; echo ""; return; fi
   s=$(SLOTPICK_FASTPOLL_OK=1 SLOTPICK_TAGHINT="$1 #$2" SLOTPICK_DB=$3 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null 2>/dev/null)
   if [ "$s" = HOLD-FASTPOLL ]; then f=$((f + 1)); [ $((f % 6)) = 0 ] && i=$((i + 1)); sleep "${LP_FAST_S:-5}"; continue; fi
   if [ -n "$s" ] && [ "$s" != HOLD ]; then

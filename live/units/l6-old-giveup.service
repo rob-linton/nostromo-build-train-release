@@ -1,0 +1,13 @@
+# L6 9 Dec (XO minute 15:35:17Z, observer YES): one pass of /tmp/lane_six/old-giveup.sh, started by l6-old-giveup.timer every 10 minutes.
+# Re-places a row from a launcher older than 1731 only after it gave up (pick PID and statement PPID gone, no launch since the census),
+# at the same head, open and unsigned; else drops it. Log rr/old-giveup.log. Retire when /tmp/lane_six/oldrows has no row without .done.
+[Unit]
+Description=L6 old-launcher give-up re-placer (one pass)
+
+[Service]
+Type=oneshot
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+UMask=0022
+ExecStart=/bin/bash /tmp/lane_six/old-giveup.sh
+TimeoutStartSec=900

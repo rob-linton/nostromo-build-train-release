@@ -30,7 +30,7 @@ chat() { local p=$1 H=$2 TP=$3 o; okhead $p $H $TP || return; o=$(SLOTPICK_TAGHI
 rq() { local p=$1 H=$2 TP=$3 db=$4 sc=$5 sfx=${6:-}; okhead $p $H $TP || return; local s; s=$(pick $TP $p $db); [ -n "$s" ] || { echo "SKIP #$p $TP: no pick"; return; }
   echo "#$p $TP-${H:0:8}-$s :: $(res "$(L6_SLOT=$s SLOTPICK_DB=$db L6_ENV_U=1 L6_TAGSFX=$sfx timeout 200 bash $( case "$sc" in /*) echo "$sc";; *) echo /var/tmp/example-lane/rr/$sc;; esac ) $H 2>&1)")"; }
 . /tmp/lane_six/tlgtest/tlg-step-v2.sh
-lpick() { local s t0; fask "$1" "$2"; t0=$(date +%s); while [ $(( $(date +%s) - t0 )) -lt "${L6_PICK_WAIT_S:-14400}" ]; do s=$(SLOTPICK_TAGHINT="$1 #$2 check-tests-lane" SLOTPICK_KIND=tests-lane SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null 2>/dev/null)
+lpick() { local s t0; fask "$1" "$2"; t0=$(date +%s); while [ $(( $(date +%s) - t0 )) -lt "${L6_PICK_WAIT_S:-14400}" ]; do if [ -n "${H:-}" ] && [[ "$2" =~ ^[0-9]+$ ]] && declare -F l6_signed >/dev/null && l6_signed "$2" "$H"; then l6_signed_skip "$1" "$2" "$H"; echo ""; return; fi; s=$(SLOTPICK_TAGHINT="$1 #$2 check-tests-lane" SLOTPICK_KIND=tests-lane SLOTPICK_DB=1 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null 2>/dev/null)
   [ -n "$s" ] && [ "$s" != HOLD ] && { echo "$s"; return; }; sleep "${LP_SLEEP_S:-30}"; done; l6_pick_gaveup "$@"; echo ""; }
 ltl() { local p=$1 H=$2 TP=$3 B=$4 ST; ST=$(tlg_step $B $TP ${H:0:8}) || { echo "SKIP #$p $TP: tlg_step refused"; return; }; okhead $p $H $TP || return; local s; s=$(lpick $TP $p); [ -n "$s" ] || { echo "SKIP #$p $TP: no pick"; return; }
   echo "#$p $TP-${H:0:8}-$s :: $(res "$(L6_SLOT=$s SLOTPICK_DB=1 L6_ENV_U=1 timeout 200 bash /tmp/lane_six/queue-X-l1-rows-run.sh $TP $H "$ST" 2>&1)")"; }

@@ -1,0 +1,11 @@
+# L6 9 Dec: every 10 minutes (offset 5 min from l6-wx-replace), one old-giveup pass. -54 adds it to the watchdog's timer list.
+[Unit]
+Description=L6 old-launcher give-up re-placer, every 10 minutes
+
+[Timer]
+OnCalendar=*:5/10
+AccuracySec=10s
+Unit=l6-old-giveup.service
+
+[Install]
+WantedBy=timers.target

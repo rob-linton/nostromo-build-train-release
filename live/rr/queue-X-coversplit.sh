@@ -12,11 +12,21 @@ P=${1:?PR}; H=${2:?head40}; GL=${3:?gates}; TP=${4:-cover${P#\#}}; [ ${#H} = 40 
 # child) is never stopped; the next gate's check catches it. An unreadable head (ls-remote fails) counts as not moved.
 headnow() { ${COVERSPLIT_HEAD_CMD:-git -C /home/reviewer/src/sample_project6 ls-remote origin refs/pull/$P/head} 2>/dev/null | cut -c1-40; }
 moved() { local h; h=$(headnow); [ ${#h} = 40 ] && [ "$h" != "$H" ] && { MOVEDTO=$h; return 0; }; return 1; }
+# L6 9 Dec (XO MAJOR 14:5xZ; release 39): a cover judged needed while the head was unsigned waited 1-3.4 h for a slot and started after
+# the sign (#86105, #86149: the start voided the sign). signed() reads the signer's live-sign list; a head it names gets no further gate
+# queued, and a row still in its slot wait is stopped (same rule as HEAD-MOVED below); exit 6 SIGNED-HEAD. A missing or stale list
+# (older than COVERSPLIT_SIGNS_MAX_AGE_S, 600 s) is unknown: the cover goes ahead (XO: fail toward launching).
+signed() { local f=${COVERSPLIT_SIGNS:-/var/tmp/lane-nine/live-signs.tsv} w; [ -r "$f" ] || return 1
+  w=$(head -n 1 "$f" | awk '$1=="#" && $2=="written" {print $3}'); [[ "$w" =~ ^[0-9]+$ ]] || return 1
+  [ $(( $(date +%s) - w )) -le "${COVERSPLIT_SIGNS_MAX_AGE_S:-600}" ] || return 1
+  awk -F'\t' -v p="${P#\#}" -v h="$H" 'NR > 1 && $1 == p && $2 == h {f = 1} END {exit !f}' "$f"; }
+sg_exit() { echo "COVERSPLIT #$P ${H:0:8} SIGNED-HEAD: $1; gates not queued:${2:- none}"; exit 6; }
 hm_exit() { echo "COVERSPLIT #$P ${H:0:8} HEAD-MOVED to ${MOVEDTO:0:8}: $1; gates not queued:${2:- none}"; exit 5; }
 left="$GL"
 for g in $GL; do
   left=${left#"$g"}; left=${left# }
   moved && hm_exit "before $g" " $g $left"
+  signed && sg_exit "before $g" " $g $left"
   k=$(printf '%s' "$g" | md5sum | cut -c1-4)
   case "$g" in *check-integration-targets-compile*|*check-consumer-workspaces-compile*|*check-bin-target-tests*) db=0;; *) db=1;; esac
   # L6 3 Dec (XO GO 22:2xZ): gaterow's TL-NOFIX refusal (head lacks the tests-lane fix; nothing launched) is passed through as
@@ -53,6 +63,9 @@ for g in $GL; do
     kill -0 $c 2>/dev/null || break; [ $n -ge "${COVERSPLIT_HEAD_POLL_S:-60}" ] || continue; n=0
     if moved && [ "$(ps --ppid $c -o comm= | tr '\n' ' ')" = "sleep " ]; then
       kill -TERM $c; wait $c 2>/dev/null; rm -f "$t"; hm_exit "stopped ${TP}g$k in its slot wait (never launched)" " $g $left"
+    fi
+    if signed && [ "$(ps --ppid $c -o comm= | tr '\n' ' ')" = "sleep " ]; then
+      kill -TERM $c; wait $c 2>/dev/null; rm -f "$t"; sg_exit "stopped ${TP}g$k in its slot wait (never launched)" " $g $left"
     fi
   done
   wait $c 2>/dev/null; a=$(cat "$t"); rm -f "$t"
