@@ -2,6 +2,14 @@
 # the slot through slotpick.sh (SLOTPICK_HEAVY=1 for heavy rows: cut pre-proofs and gated --all runs), never a fixed
 # letter. No pick (PAUSED, every host unreadable or avoided) means NO launch: it exits 3 with the reason on stderr.
 # A dryq.sh dry copy (/tmp/l6-dryq.*) never picks (a dry run must not count as a launch): it uses slot j's file, prints only.
+# L6 9 Dec (Captain order via XO; observer scope and review 14:44 AEDT): a row for a documentation-only change launches nothing.
+# The head is the first 40-hex argument of the queue-X script; the PR number, when the hint names one (#NNNN), gives the real
+# base. rr/docs_no_rows.py decides (it never skips a commit already on main or an integration branch, nor a cut row tag).
+. "$(dirname "${BASH_SOURCE[0]}")/docsonly.sh"
+for _do_a in "$@"; do if [[ "$_do_a" =~ ^[0-9a-f]{40}$ ]]; then
+  _do_p=$(grep -oE '#[0-9]{4,6}' <<< "${SLOTPICK_TAGHINT:-}" | head -n 1 | tr -d '#')
+  if l6_docsonly "$_do_a" "$_do_p" "$* ${SLOTPICK_TAGHINT:-} ${L6_FETAG:-} ${L6_CHATTAG:-} ${L6_TAGSFX:-}"; then
+    echo "DOCS-ONLY-NO-ROW ${_do_a:0:8} $(basename "$0"): ${L6_DOCSONLY_WHY:-} (Captain order 9 Dec); nothing launched"; exit 0; fi; break; fi; done
 if [ -z "${L6_SLOT:-}" ]; then
   case "$0" in
     */l6-dryq.*) L6_SLOT=j ;;

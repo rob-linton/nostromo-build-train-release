@@ -29,6 +29,9 @@ sys.path.insert(0, os.path.join(REPO, "train", "bin"))
 sys.path.insert(0, os.path.join(REPO, "train", "lib"))
 import trainlib as T   # noqa: E402
 import envdeny as E    # noqa: E402
+# the recorder's skip list is read from the checkout the watchdog runs from: the tests point it at an empty folder, so the
+# repo's own live/SKIPPED.txt never leaks into a test (the rule's own case passes its folders explicitly)
+os.environ["TRAIN_BT_REPO"] = tempfile.mkdtemp(prefix="wd-no-repo-")
 import watchdog as W   # noqa: E402
 
 NOW = 1796520000
@@ -2059,6 +2062,102 @@ def the_one_host_line_on_the_page_keeps_each_failing_figure_whole():
     fmt = [l for l in src.splitlines() if "one host's hourly starts at the level in force" in l]
     eq(len(fmt), 1, "the demand line's format string")
     assert fmt[0].index(";") < fmt[0].index("median of"), fmt[0]
+
+
+@case
+def a_file_the_recorder_leaves_out_for_a_secret_match_is_said():
+    # 9 Dec 2026: two live scripts had been left out of the record on every pass for days, said only in live/SKIPPED.txt.
+    SK = ("# files the snapshot saw and did not copy (path, reason); regenerated each pass\n"
+          "/tmp/lane_six/l7s3-deliver.sh\tSECRET-PATTERN: not copied\n"
+          "/var/tmp/lane-nine/ca2/test-train-verdict.sh\tSECRET-PATTERN: not copied\n"
+          "live/lane_six/postcut-rows-1477.sh\tSECRET-SCAN: flagged by the staged-secret scan; not recorded this pass\n"
+          "/var/tmp/x/gone\tsource folder absent\n"
+          "/var/tmp/y.sh\tunreadable: [Errno 13]\n"
+          "a line with no tab SECRET\n")
+    eq(W.parse_skipped(SK), [("/tmp/lane_six/l7s3-deliver.sh", "SECRET-PATTERN: not copied"), ("/var/tmp/lane-nine/ca2/test-train-verdict.sh", "SECRET-PATTERN: not copied"),
+                             ("live/lane_six/postcut-rows-1477.sh", "SECRET-SCAN: flagged by the staged-secret scan; not recorded this pass")],
+       "only the secret matches; absent and unreadable are other things")
+    KN = ("# comment\n/tmp/lane_six/l7s3-deliver.sh\ta placeholder, not a key\tthe build-train session, 9 Dec\n"
+          "/tmp/no-reason.sh\t\tsomeone\n/tmp/no-judge.sh\ta reason\n/tmp/two-fields.sh\ta reason\t\n")
+    eq(W.parse_skip_known(KN), {"/tmp/lane_six/l7s3-deliver.sh": ("a placeholder, not a key", "the build-train session, 9 Dec")},
+       "an entry needs a path, a reason AND who judged it")
+    d = tempfile.mkdtemp()
+    eq(W.recorder_skipped(d), None, "no SKIPPED.txt: not known, the rule says nothing")
+    os.makedirs(os.path.join(d, "live")); os.makedirs(os.path.join(d, "train"))
+    write(os.path.join(d, "live", "SKIPPED.txt"), SK)
+    r = W.recorder_skipped(d)
+    eq([(x["path"], bool(x["known"])) for x in r["files"]], [("/tmp/lane_six/l7s3-deliver.sh", False), ("/var/tmp/lane-nine/ca2/test-train-verdict.sh", False),
+                                                         ("live/lane_six/postcut-rows-1477.sh", False)], "with no known list every one is new")
+    write(os.path.join(d, "train", "RECORDER-SKIP-KNOWN.tsv"), KN)
+    r = W.recorder_skipped(d)
+    eq([bool(x["known"]) for x in r["files"]], [True, False, False])
+
+    def al(r):
+        a = W.rule_recorder_skipped(healthy(recorder_skipped=r))
+        return [(x.id, x.severity) for x in a], {x.id: x.message for x in a}
+    eq(al(None)[0], []); eq(al({"files": []})[0], [])
+    ids_, msg = al(r)
+    eq(ids_, [("RECORDER-SKIPPED", "warn"), ("RECORDER-SKIPPED-KNOWN", "info")], "one warning for the new, one info line for the known")
+    assert "2 live train file(s)" in msg["RECORDER-SKIPPED"] and "test-train-verdict.sh" in msg["RECORDER-SKIPPED"] and "postcut-rows-1477.sh" in msg["RECORDER-SKIPPED"], msg
+    assert "l7s3-deliver.sh" not in msg["RECORDER-SKIPPED"] and "OTHER than the owner" in msg["RECORDER-SKIPPED"] and "never print it" in msg["RECORDER-SKIPPED"]
+    assert "l7s3-deliver.sh: a placeholder, not a key (the build-train session, 9 Dec)" in msg["RECORDER-SKIPPED-KNOWN"], msg
+    eq(al({"files": [x for x in r["files"] if x["known"]]})[0], [("RECORDER-SKIPPED-KNOWN", "info")], "only known files: no warning")
+    eq(al({"files": [x for x in r["files"] if not x["known"]]})[0], [("RECORDER-SKIPPED", "warn")])
+    many = {"files": [{"path": "/tmp/f%d.sh" % i, "why": "SECRET-PATTERN: not copied", "known": None} for i in range(9)]}
+    assert "9 live train file(s)" in al(many)[1]["RECORDER-SKIPPED"] and "and 3 more" in al(many)[1]["RECORDER-SKIPPED"]
+    assert any(x[0] is W.rule_recorder_skipped for x in W.RULES), "the rule is in the list the watchdog runs"
+    # the repo's own list: every line complete, and the two files of 9 Dec on it
+    real = W.parse_skip_known(open(os.path.join(REPO, "train", "RECORDER-SKIP-KNOWN.tsv")).read())
+    eq(sorted(real), ["/tmp/lane_six/l7s3-deliver.sh", "/var/tmp/lane-nine/ca2/test-train-verdict.sh"])
+    n_lines = sum(1 for ln in open(os.path.join(REPO, "train", "RECORDER-SKIP-KNOWN.tsv")) if ln.strip() and not ln.startswith("#"))
+    eq(n_lines, len(real), "every line of the repo's known list is a complete entry")
+    shutil.rmtree(d)
+
+@case
+def a_fast_fall_of_the_disk_is_a_warning_within_minutes_not_an_hour_later():
+    # 9 Dec 2026, worker_b, the recorder's own per-minute samples (GB free). Flat near 1,783 until 02:31Z, then about 450 GB
+    # gone between 02:38Z and 02:50Z. The alert of the day judged by the hour's rate: raised at 02:48Z, "259 GB an hour ...
+    # reaches the line in 2 h 04 min", when the last ten minutes' pace put the line a quarter of an hour away.
+    real = [1783, 1786, 1786, 1771, 1834, 1767, 1730, 1746, 1794, 1768, 1771, 1758, 1783, 1785, 1783, 1783, 1752, 1744, 1753, 1750, 1735, 1735,
+            1719, 1688, 1647, 1625, 1579, 1539, 1498, 1472, 1432, 1401, 1364, 1339, 1338]      # 02:16Z ... 02:50Z, one a minute
+    T0 = 1_796_782_560
+    S = [(T0 + 60 * i, float(g)) for i, g in enumerate(real)]
+    at = lambda minute: T0 + 60 * minute + 5
+    eq(W.disk_fall_of(S, at(15)), None, "02:31Z: fifteen minutes of ordinary jitter (1,730 to 1,834) is not a fall")
+    eq(W.disk_fall_of(S, at(22)), None, "02:38Z: 50 GB down in ten minutes is under the bar")
+    first = next(i for i in range(len(real)) if W.disk_fall_of(S, at(i)))
+    eq(first, 26, "the fall that began at 02:38Z is called at 02:42Z, four minutes in (the old alert spoke at 02:48Z)")
+    fa = W.disk_fall_of(S, at(31))
+    assert fa and 300 < fa["fall_gb"] < 420 and -2500 < fa["rate"] < -1900 and 500 <= fa["window_s"] <= 600, fa
+    eq(W.disk_fall_of(S[:3], at(2)), None, "three samples are too few")
+    steep = [(T0, 2000.0), (T0 + 60, 1850.0), (T0 + 120, 1700.0)]
+    eq(W.disk_fall_of(steep, T0 + 125), None, "300 GB down across three samples and two minutes: too little to call (one bad reading would do it)")
+    six = [(T0 + 40 * i, 2000.0 - 60 * i) for i in range(6)]
+    eq(W.disk_fall_of(six, T0 + 205), None, "six samples spanning 200 s: under six of the ten minutes")
+    assert W.disk_fall_of([(T0 + 75 * i, 2000.0 - 60 * i) for i in range(6)], T0 + 380), "six samples across 375 s losing 300 GB is a fall"
+    eq(W.disk_fall_of([(t, g) for t, g in S if t > at(31) - 200], at(31)), None, "samples spanning under six of the ten minutes are too few")
+    eq(W.disk_fall_of([(t, 1700.0) for t, _ in S], at(31)), None, "a flat disk")
+    eq(W.disk_fall_of([(t, 1000.0 + 40 * i) for i, (t, _) in enumerate(S)], at(31)), None, "a RISING disk is never a fall")
+    # 8 Dec 22:40Z to 23:00Z on worker_a: 2,115, a dip, 2,128 again. A dip that has come back is no longer a fall.
+    dip = [(T0 + 60 * i, g) for i, g in enumerate([2115, 2100, 2060, 2010, 1960, 1930, 1950, 2000, 2050, 2100, 2128, 2128, 2128])]
+    eq(W.disk_fall_of(dip, T0 + 60 * 12 + 5), None, "the dip has come back")
+
+    def al(free, hour=None, fast=None):
+        f = healthy(hosts=[host("worker_a", disk_free_gb=4000.0), host("worker_b", disk_free_gb=free)], disk_rate={} if hour is None else {"worker_b": hour},
+                    disk_fall={} if fast is None else {"worker_b": fast})
+        a = W.rule_disk(f)
+        return [(x.id, x.severity) for x in a], (a[0].message if a else ""), (a[0].evidence if a else {})
+    eq(al(1401.0, -259.0)[0], [("DISK worker_b", "warn")], "the hour's rate alone, as it was: 2 h 19 min")
+    eq(al(1579.0, -150.0)[0], [], "02:42Z by the hour's rate alone: over five hours to the line, nothing said")
+    ids_, msg, data = al(1579.0, -150.0, W.disk_fall_of(S, at(26)))
+    eq(ids_, [("DISK worker_b", "warn")], "02:42Z with the fast fall: a warning, four minutes into it")
+    assert "FALLING FAST" in msg and "GB a minute" in msg and "Find the row that is writing" in msg and "reaches the line in" in msg, msg
+    assert data["fast_minutes_to_guard"] < 60 and data["fast_fall_gb"] >= 150, data
+    eq(al(1401.0, -259.0, fa)[0], [("DISK worker_b", "warn")], "a fast fall is a warning, never a page by itself: two of three in three days came back")
+    eq(al(850.0, -259.0, fa)[0], [("DISK worker_b", "page")], "the page stays with the level and the hour's rate")
+    assert "FALLING FAST" in al(850.0, -259.0, fa)[1]
+    eq(al(3900.0, -100.0, {"rate": -600.0, "fall_gb": 150.0, "window_s": 600})[0], [], "a fast fall with five hours of room is not said")
+    eq(al(700.0, None, fa)[0], [("DISK worker_b", "page")], "past the line the fast fall changes nothing")
 
 
 @case

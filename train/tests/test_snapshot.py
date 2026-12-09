@@ -74,5 +74,136 @@ try:
 finally:
     shutil.rmtree(T, ignore_errors=True)
 
+
+
+# 9 Dec 2026: one flagged file must not stop the whole record. A made-up repo, a made-up live folder and a made-up scan
+# script that fails when a STAGED added line contains the word FLAGME (as the real scan reads only staged lines).
+import subprocess  # noqa: E402
+
+
+def _run(args, cwd, env=None):
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=env)
+
+
+def _repo():
+    T = tempfile.mkdtemp(); R = os.path.join(T, "repo"); os.makedirs(os.path.join(R, "live", "rr"))
+    for a in (["git", "init", "-q", "-b", "main"], ["git", "config", "user.email", "t@example.invalid"], ["git", "config", "user.name", "t"], ["git", "config", "commit.gpgsign", "false"]):
+        _run(a, R)
+    open(os.path.join(R, "live", "rr", "a.sh"), "w").write("echo a v1\n"); open(os.path.join(R, "live", "rr", "b.sh"), "w").write("echo b v1\n")
+    _run(["git", "add", "-A"], R); _run(["git", "commit", "-q", "-m", "base"], R)
+    scan = os.path.join(T, "scan.sh")
+    open(scan, "w").write("#!/bin/bash\n! git diff --cached -U0 | grep -q '^+.*FLAGME'\n")
+    return T, R, scan
+
+
+def _pass(R, scan, edits):
+    """Apply edits to live/ as a snapshot pass would have copied them, then run the commit half of main() on them."""
+    added, changed = [], []
+    for rel, text in edits.items():
+        p = os.path.join(R, "live", rel); new = not os.path.exists(p)
+        open(p, "w").write(text); (added if new else changed).append(rel)
+    git = ["git", "-C", R]
+    _run(git + ["add", "-A", "live"], R)
+    scanned = lambda: subprocess.run(["bash", scan], cwd=R, capture_output=True, text=True)
+    if scanned().returncode == 0:
+        return "clean", []
+    _run(git + ["reset", "-q", "--", "live"], R)
+    fl = S.isolate_flagged(git, R, added, changed, [], scanned)
+    return "flagged", fl
+
+
+T, R, scan = _repo()
+kind, fl = _pass(R, scan, {"rr/a.sh": "echo a v2\n", "rr/b.sh": "echo b v2 key=FLAGME\n", "rr/c.sh": "echo c new\n"})
+check("a pass with one flagged file among three: the flagged one is found, by path only", (kind, fl) == ("flagged", ["rr/b.sh"]))
+check("isolating leaves nothing staged", _run(["git", "diff", "--cached", "--name-only"], R).stdout.strip() == "")
+S.put_back(["git", "-C", R], R, "rr/b.sh")
+check("the flagged file's copy is put back to the last recorded form", open(os.path.join(R, "live", "rr", "b.sh")).read() == "echo b v1\n")
+_run(["git", "add", "-A", "live"], R)
+check("with it out, the scan passes and the other two are staged", subprocess.run(["bash", scan], cwd=R).returncode == 0
+      and sorted(_run(["git", "diff", "--cached", "--name-only"], R).stdout.split()) == ["live/rr/a.sh", "live/rr/c.sh"])
+_run(["git", "commit", "-q", "-m", "pass"], R)
+check("the checkout is clean afterwards (an ordinary pull would work)", _run(["git", "status", "--short"], R).stdout.strip() == "")
+kind, fl = _pass(R, scan, {"rr/new.sh": "token FLAGME\n", "rr/a.sh": "echo a v3\n"})
+check("a flagged NEW file is found", (kind, fl) == ("flagged", ["rr/new.sh"]))
+S.put_back(["git", "-C", R], R, "rr/new.sh")
+check("a flagged file that was never recorded is removed from live/", not os.path.exists(os.path.join(R, "live", "rr", "new.sh")))
+_run(["git", "add", "-A", "live"], R); _run(["git", "commit", "-q", "-m", "pass2"], R)
+kind, fl = _pass(R, scan, {"rr/a.sh": "FLAGME one\n", "rr/b.sh": "FLAGME two\n"})
+check("two flagged files: both are named", (kind, sorted(fl or [])) == ("flagged", ["rr/a.sh", "rr/b.sh"]))
+for rel in fl:
+    S.put_back(["git", "-C", R], R, rel)
+check("with every changed file flagged the checkout is back to the record", _run(["git", "status", "--short"], R).stdout.strip() == "")
+old_max = S.ISOLATE_MAX; S.ISOLATE_MAX = 1
+kind, fl = _pass(R, scan, {"rr/a.sh": "FLAGME x\n", "rr/b.sh": "fine\n"})
+check("more files than the limit: it does not try, and says it cannot (the pass is blocked as before)", (kind, fl) == ("flagged", None))
+S.ISOLATE_MAX = old_max
+for rel in ("rr/a.sh", "rr/b.sh"):
+    S.put_back(["git", "-C", R], R, rel)
+open(scan, "w").write("#!/bin/bash\n[ $(git diff --cached --name-only | wc -l) -lt 2 ]\n")      # flags only when two or more files are staged together
+kind, fl = _pass(R, scan, {"rr/a.sh": "one\n", "rr/b.sh": "two\n"})
+check("flagged together but no single file flagged alone: it cannot say (blocked, never guessed)", (kind, fl) == ("flagged", None))
+shutil.rmtree(T)
+src = open(os.path.join(os.path.dirname(HERE), "bin", "snapshot.py")).read()
+check("the recorder never prints the scan's text for a skipped file, only its path", 'print("SNAPSHOT-SECRET-SCAN-SKIPPED", rel)' in src)
+check("it never uses stash, checkout or a hard reset", not any(w in src for w in ('"stash"', '"checkout"', '"--hard"')))
+check("no line of the recorder prints the scan's stdout or stderr", "r.stdout + r.stderr" not in src and "r2.stdout + r2.stderr" not in src)
+
+
+# the whole pass, end to end: main() with --commit on a made-up repo and a made-up live source
+import contextlib, io  # noqa: E402
+
+
+def _main(R, scan):
+    old_argv, old_src, old_env = sys.argv, S.SOURCES, os.environ.get("SNAPSHOT_SECRET_SCAN")
+    sys.argv = ["snapshot.py", "--commit", "--repo", R]; os.environ["SNAPSHOT_SECRET_SCAN"] = scan
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            rc = S.main()
+    finally:
+        sys.argv, S.SOURCES = old_argv, old_src
+        if old_env is None:
+            os.environ.pop("SNAPSHOT_SECRET_SCAN", None)
+        else:
+            os.environ["SNAPSHOT_SECRET_SCAN"] = old_env
+    return rc, buf.getvalue()
+
+
+T, R, scan = _repo()
+SRC = os.path.join(T, "src-rr"); os.makedirs(SRC)
+for n, text in (("a.sh", "echo a v2\n"), ("b.sh", "echo b v2 key=FLAGME\n"), ("c.sh", "echo c new\n")):
+    open(os.path.join(SRC, n), "w").write(text)
+S.SOURCES = [("rr", SRC, [])]
+rc, out = _main(R, scan)
+S.SOURCES = [("rr", SRC, [])]
+log = _run(["git", "log", "--oneline"], R).stdout.strip().split("\n")
+show = _run(["git", "show", "--stat", "--format=", "HEAD"], R).stdout
+check("end to end: one flagged file among three: the pass ends 0 and commits", rc == 0 and len(log) == 2 and "SNAPSHOT-COMMIT" in out)
+check("it says which file it left out, and never the flagged text", "SNAPSHOT-SECRET-SCAN-SKIPPED rr/b.sh" in out and "FLAGME" not in out
+      and "SNAPSHOT-SECRET-SCAN ok with 1 file(s) left out" in out)
+check("the commit holds the two clean files and the skip list, not the flagged file", "live/rr/a.sh" in show and "live/rr/c.sh" in show and "live/SKIPPED.txt" in show and "b.sh" not in show)
+check("the recorded copy of the flagged file is still the last recorded form", _run(["git", "show", "HEAD:live/rr/b.sh"], R).stdout == "echo b v1\n")
+check("the skip list names it with the reason", "live/rr/b.sh\tSECRET-SCAN" in open(os.path.join(R, "live", "SKIPPED.txt")).read())
+check("the checkout is clean after the pass", _run(["git", "status", "--short"], R).stdout.strip() == "")
+check("no FLAGME anywhere in the repo's history", "FLAGME" not in _run(["git", "log", "-p", "--all"], R).stdout)
+rc, out = _main(R, scan)
+S.SOURCES = [("rr", SRC, [])]
+check("the next pass, the file still flagged: ends 0, nothing new to record, the checkout still clean",
+      rc == 0 and _run(["git", "status", "--short"], R).stdout.strip() == "" and len(_run(["git", "log", "--oneline"], R).stdout.strip().split("\n")) <= 3)
+open(os.path.join(SRC, "b.sh"), "w").write("echo b v3  # allowed now\n")
+rc, out = _main(R, scan)
+S.SOURCES = [("rr", SRC, [])]
+check("once the file no longer trips the scan it is recorded", rc == 0 and _run(["git", "show", "HEAD:live/rr/b.sh"], R).stdout.startswith("echo b v3")
+      and "SECRET-SCAN" not in open(os.path.join(R, "live", "SKIPPED.txt")).read())
+open(scan, "w").write("#!/bin/bash\necho SCANNER-SAYS-SECRET-TEXT; echo SCANNER-SAYS-SECRET-TEXT >&2\nexit 1\n")    # fails whatever is staged, and talks
+open(os.path.join(SRC, "a.sh"), "w").write("echo a v9\n")
+rc, out = _main(R, scan)
+check("a blocked pass prints the code and the counts, never the scan's own output (it can carry the matched text)",
+      "SCANNER-SAYS-SECRET-TEXT" not in out and "never printed" in out)
+check("a scan that fails even with every file left out: blocked (rc 3), nothing committed, nothing left staged",
+      rc == 3 and "SNAPSHOT-SECRET-SCAN-BLOCKED" in out and _run(["git", "diff", "--cached", "--name-only"], R).stdout.strip() == ""
+      and _run(["git", "show", "HEAD:live/rr/a.sh"], R).stdout == "echo a v2\n")
+shutil.rmtree(T)
+
 print("%d failed" % len(fails) if fails else "SNAPSHOT-TEST: PASS")
 sys.exit(1 if fails else 0)
