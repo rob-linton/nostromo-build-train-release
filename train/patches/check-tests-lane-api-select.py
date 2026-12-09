@@ -31,8 +31,11 @@ The rules
      When tests/<dir>/main.rs exists, <dir> is a test program of its own (Cargo's rule) and is selected as changed.
   3. anything else  ->  nothing: a change under src/ alone selects no program (the crate's lib tests are another step);
      a path outside the crate's tests folder is not this script's to place and is not mentioned.
-A helper folder that NO program includes by those two forms (tests/fixtures/, read by a path in a string) selects
-nothing, and each such path is said on stderr."""
+  4. test DATA (the observer's ruling, 9 Dec 2026: "a changed test data file is a changed test"): a changed file under
+     tests/<dir>/ that NO program includes by the two forms above (tests/fixtures/ today) selects every program whose
+     source names "<dir>/" inside a string literal; a changed file directly in tests/ that is not a .rs program selects
+     every program whose source names its file name inside a string literal. If no program names it, that is said on
+     stderr and nothing is selected (the lib tests still run: another step)."""
 import os
 import re
 import sys
@@ -82,6 +85,20 @@ def includes(path, folder):
         or re.search(r'#[ \t]*\[[ \t]*path[ \t]*=[ \t]*"%s/' % d, text) is not None
 
 
+def names_in_string(path, needle):
+    """Does this program file name `needle` inside a string literal ("...", r"...", r#"..."#)? A file that cannot be
+    read is an error, as in includes()."""
+    try:
+        with open(path, 'rb') as fh:
+            raw = fh.read(READ_MAX + 1)
+    except OSError as e:
+        raise CouldNotLook('%s cannot be read (%s)' % (safe(path), type(e).__name__))
+    if len(raw) > READ_MAX:
+        raise CouldNotLook('%s is over %d bytes' % (safe(path), READ_MAX))
+    text = raw.decode('utf-8', 'replace')
+    return re.search(r'"(?:[^"\\\n]|\\.)*?%s' % re.escape(needle), text) is not None
+
+
 def select(paths, root):
     """The changed paths and the repo root -> (sorted program names, {name: why}, [(path, reason)] ignored).
     Raises CouldNotLook when the root or the tests folder cannot be read."""
@@ -90,7 +107,7 @@ def select(paths, root):
         raise CouldNotLook('the root %s is not a folder that can be read' % safe(root))
     if not os.path.isdir(tests):
         raise CouldNotLook('the tests folder %s is missing' % CRATE_TESTS)
-    why, ignored, helpers = {}, [], []
+    why, ignored, helpers, datafiles = {}, [], [], []
     known = None
     for raw in paths:
         p = raw.rstrip('\r\n')
@@ -105,7 +122,10 @@ def select(paths, root):
             continue
         if len(parts) == 1:
             if not rest.endswith('.rs'):
-                ignored.append((p, 'not a test program (no .rs file directly in the tests folder)'))
+                if NAME.fullmatch(rest.replace('.', '_')) and (rest, p) not in datafiles:
+                    datafiles.append((rest, p))            # test data directly in tests/: rule 4, by its file name
+                else:
+                    ignored.append((p, 'not a plain file name'))
             elif not NAME.fullmatch(rest[:-3]):
                 ignored.append((p, 'not a plain program name'))
             elif not os.path.isfile(os.path.join(tests, rest)):
@@ -125,9 +145,21 @@ def select(paths, root):
         users = [n for n in sorted(known) if includes(known[n], folder)]
         for n in users:
             why.setdefault(n, 'includes changed helper tests/%s' % folder)
+        if not users:                                      # test data in a folder: rule 4, by "<dir>/" in a string
+            users = [n for n in sorted(known) if names_in_string(known[n], folder + '/')]
+            for n in users:
+                why.setdefault(n, 'names changed test data tests/%s/ in a string' % folder)
         if not users:
-            ignored += [(p, 'no test program includes the helper folder tests/%s (by `mod %s;` or `#[path = "%s/`)' % (folder, folder, folder))
+            ignored += [(p, 'no test program includes the folder tests/%s (by `mod %s;` or `#[path = "%s/`) or names "%s/" in a string' % (folder, folder, folder, folder))
                         for d, p in helpers if d == folder]
+    for name, p in datafiles:
+        if known is None:
+            known = programs(tests)
+        users = [n for n in sorted(known) if names_in_string(known[n], name)]
+        for n in users:
+            why.setdefault(n, 'names changed test data tests/%s in a string' % name)
+        if not users:
+            ignored.append((p, 'no test program names "%s" in a string' % name))
     return sorted(why), why, ignored
 
 
@@ -188,8 +220,8 @@ def selftest():
     try:
         r1 = tree({T + 'a_tests.rs': 'mod common;\n#[test] fn a() {}\n', T + 'b_tests.rs': '    pub mod common;\n', T + 'c_tests.rs': '// mod common;\nfn x() { let s = "mod common;"; }\n',
                    T + 'd_tests.rs': '#[path = "support/share_email.rs"]\nmod share_email;\n', T + 'e_tests.rs': '#[path="support/fake_ocr.rs"] mod fake_ocr;\n',
-                   T + 'f_tests.rs': 'mod commonx;\nmod xcommon;\n#[path = "supportx/a.rs"] mod a;\n', T + 'common/mod.rs': '', T + 'common/harness.rs': '', T + 'support/share_email.rs': '',
-                   T + 'fixtures/x.json': '{}', T + 'whole/main.rs': '', T + 'whole/part.rs': '', T + 'NOTES.md': '', 'backend/crates/sample_project-api/src/lib.rs': '',
+                   T + 'f_tests.rs': 'mod commonx;\nmod xcommon;\n#[path = "supportx/a.rs"] mod a;\n', T + 'g_tests.rs': 'fn f() { let p = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/x.json"); }\n// fixtures/ in a comment\n', T + 'h_tests.rs': 'let r = r#"see seed.sql here"#;\n', T + 'common/mod.rs': '', T + 'common/harness.rs': '', T + 'support/share_email.rs': '',
+                   T + 'fixtures/x.json': '{}', T + 'unnamed_data/y.bin': '', T + 'seed.sql': '', T + 'whole/main.rs': '', T + 'whole/part.rs': '', T + 'NOTES.md': '', 'backend/crates/sample_project-api/src/lib.rs': '',
                    'backend/crates/other/tests/a_tests.rs': ''})
         check('a changed program that exists is selected, with why "changed"', run(r1, [T + 'a_tests.rs']) == (0, 'SELECT a_tests\n', 'why a_tests: changed\n'))
         check('two changed programs: one line, unique, sorted', run(r1, [T + 'd_tests.rs', T + 'a_tests.rs', T + 'a_tests.rs'])[:2] == (0, 'SELECT a_tests d_tests\n'))
@@ -202,11 +234,16 @@ def selftest():
         check('a program that changed AND includes a changed helper is said once, as changed',
               run(r1, [T + 'a_tests.rs', T + 'common/mod.rs'])[2] == 'why a_tests: changed\nwhy b_tests: includes changed helper tests/common\n')
         rc, out, err = run(r1, [T + 'fixtures/x.json'])
-        check('a helper folder no program includes selects nothing, and the path is said', (rc, out) == (0, 'NONE\n') and err.startswith('ignored %sfixtures/x.json: no test program includes the helper folder tests/fixtures' % T))
+        check('changed test data in tests/fixtures/: the program naming "fixtures/" in a string is selected (not one naming it in a comment)',
+              (rc, out) == (0, 'SELECT g_tests\n') and err == 'why g_tests: names changed test data tests/fixtures/ in a string\n')
+        rc, out, err = run(r1, [T + 'unnamed_data/y.bin'])
+        check('a data folder no program includes or names selects nothing, and the path is said', (rc, out) == (0, 'NONE\n') and err.startswith('ignored %sunnamed_data/y.bin: no test program includes the folder tests/unnamed_data' % T))
+        rc, out, err = run(r1, [T + 'seed.sql'])
+        check('a data file directly in tests/ is selected by its name in a string (a raw string counts)', (rc, out) == (0, 'SELECT h_tests\n'))
         check('a folder with its own main.rs is a test program: selected as changed', run(r1, [T + 'whole/part.rs']) == (0, 'SELECT whole\n', 'why whole: changed\n'))
         check('a change under src/ alone selects nothing and says nothing', run(r1, ['backend/crates/sample_project-api/src/lib.rs', 'backend/Cargo.lock', 'README.md']) == (0, 'NONE\n', ''))
         check('a test of ANOTHER crate is not this script\'s', run(r1, ['backend/crates/other/tests/a_tests.rs']) == (0, 'NONE\n', ''))
-        check('a file in the tests folder that is no program is ignored, and said', run(r1, [T + 'NOTES.md'])[1:] == ('NONE\n', 'ignored %sNOTES.md: not a test program (no .rs file directly in the tests folder)\n' % T))
+        check('a file directly in the tests folder that no program names is said, and selects nothing', run(r1, [T + 'NOTES.md'])[1:] == ('NONE\n', 'ignored %sNOTES.md: no test program names "NOTES.md" in a string\n' % T))
         hostile = [T + 'a b.rs', T + '$(id).rs', T + '-x.rs', T + 'a;b.rs', T + "it's.rs", T + '../../../etc/passwd.rs', T + 'x' * 200 + '.rs', T + '`id`/mod.rs', T + 'a|b/mod.rs', T + '..//x.rs', T + 'a\x1b[31m.rs']
         rc, out, err = run(r1, hostile + [T + 'a_tests.rs'])
         check('hostile names are never selected: each is ignored, and the plain one beside them is selected', (rc, out) == (0, 'SELECT a_tests\n') and err.count('\nignored ') + err.startswith('ignored ') == len(hostile))

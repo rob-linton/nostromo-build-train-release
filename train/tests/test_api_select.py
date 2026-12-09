@@ -64,7 +64,7 @@ eq(run(R, [T + 'alpha_tests.rs']), (0, 'SELECT alpha_tests\n', 'why alpha_tests:
 eq(run(R, [T + 'gamma_tests.rs', T + 'alpha_tests.rs', T + 'gamma_tests.rs'])[1], 'SELECT alpha_tests gamma_tests\n', 'several: unique and sorted')
 eq(run(R, [T + 'gone_tests.rs']), (0, 'NONE\n', 'ignored %sgone_tests.rs: no such file under the root: deleted, not selected\n' % T), 'a deleted program (the path is not under the root) is NOT selected, and it is said')
 eq(run(R, [T + 'gone_tests.rs', T + 'alpha_tests.rs'])[1], 'SELECT alpha_tests\n', 'a deleted program beside a changed one: only the one that exists')
-eq(run(R, [T + 'ENDPOINTS.md'])[1:], ('NONE\n', 'ignored %sENDPOINTS.md: not a test program (no .rs file directly in the tests folder)\n' % T), 'a file in the tests folder that is not a .rs file is no program')
+eq(run(R, [T + 'ENDPOINTS.md'])[1:], ('NONE\n', 'ignored %sENDPOINTS.md: no test program names "ENDPOINTS.md" in a string\n' % T), 'a file in the tests folder that is not a .rs file is no program')
 eq(run(R, [T + 'alpha_tests.rs.bak'])[1], 'NONE\n', 'a name that only begins like a program is no program')
 eq(run(R, ['backend/crates/sample_project-db/tests/alpha_tests.rs', 'backend/crates/sample_project-apix/tests/alpha_tests.rs', 'x/' + T + 'alpha_tests.rs']), (0, 'NONE\n', ''), 'a test of ANOTHER crate, or the same path under another folder, is not selected and not mentioned')
 
@@ -76,7 +76,16 @@ eq(run(R, [T + 'vector_support/mod.rs'])[1], 'SELECT beta_tests\n', 'one user')
 eq(run(R, [T + 'common/mod.rs', T + 'common/harness.rs', T + 'support/share_email.rs'])[1], 'SELECT alpha_tests beta_tests ocr_tests pubcrate_tests pubmod_tests share_tests tight_tests\n', 'two helper folders: the users of both, each once')
 eq(run(R, [T + 'alpha_tests.rs', T + 'common/mod.rs'])[2].splitlines()[0], 'why alpha_tests: changed', 'a program that changed and includes a changed helper is said once, as changed')
 rc, out, err = run(R, [T + 'fixtures/a.json'])
-check('a helper folder NO program includes by the two forms selects nothing, and the path is said', (rc, out) == (0, 'NONE\n') and err == 'ignored %sfixtures/a.json: no test program includes the helper folder tests/fixtures (by `mod fixtures;` or `#[path = "fixtures/`)\n' % T)
+check('a data folder NO program includes by the two forms or names in a string selects nothing, and the path is said', (rc, out) == (0, 'NONE\n') and err == 'ignored %sfixtures/a.json: no test program includes the folder tests/fixtures (by `mod fixtures;` or `#[path = "fixtures/`) or names "fixtures/" in a string\n' % T)
+# rule 4 (the observer's ruling, 9 Dec: a changed test data file is a changed test): a program naming the folder in a string
+import tempfile as _tf, shutil as _sh
+_R4 = _tf.mkdtemp(prefix='api-select-r4-')
+for _rel, _txt in ((T + 'data_tests.rs', 'fn p() -> &str { "tests/fixtures/x.json" }\n'), (T + 'other_tests.rs', '// fixtures/ only in a comment\nfn q() {}\n'),
+                   (T + 'fixtures/x.json', '{}'), (T + 'seed.sql', ''), (T + 'raw_tests.rs', 'const S: &str = r#"load seed.sql"#;\n')):
+    _p = os.path.join(_R4, _rel); os.makedirs(os.path.dirname(_p), exist_ok=True); open(_p, 'w').write(_txt)
+eq(run(_R4, [T + 'fixtures/x.json']), (0, 'SELECT data_tests\n', 'why data_tests: names changed test data tests/fixtures/ in a string\n'), 'rule 4: a changed file in tests/fixtures/ selects the program naming "fixtures/" in a string, not one naming it in a comment')
+eq(run(_R4, [T + 'seed.sql'])[:2], (0, 'SELECT raw_tests\n'), 'rule 4: a data file directly in tests/ is selected by its name in a raw string')
+_sh.rmtree(_R4, ignore_errors=True)
 eq(run(R, [T + 'nowhere/x.rs'])[1], 'NONE\n', 'a folder that is not there (deleted) selects nothing')
 eq(run(R, [T + 'own/part.rs']), (0, 'SELECT own\n', 'why own: changed\n'), 'a folder with its own main.rs is a test program by Cargo\'s rule: selected as changed')
 eq(run(R, [T + 'common/deep/er/x.rs'])[1], 'SELECT alpha_tests beta_tests pubcrate_tests pubmod_tests\n', 'a file deeper inside the helper folder counts for the folder')
@@ -136,7 +145,7 @@ for paths in ([T + 'alpha_tests.rs'], [T + 'common/mod.rs'], [], [T + 'gone.rs']
 src = open(SCRIPT).read()
 check('the file stands alone: standard library only, no import from this repo', [l.split()[1].split('.')[0] for l in src.splitlines() if l.startswith(('import ', 'from '))] == ['os', 're', 'sys']
       and sorted(set(l.split()[1] for l in src.splitlines() if l.startswith('    import '))) == ['shutil', 'subprocess', 'tempfile'])
-check('it writes nothing outside its self-test: it opens files to read only, and builds no regex or command from the input but with the name escaped', src.count("open(") == 2 and "open(path, 'rb')" in src and "open(p, 'w')" in src and 're.escape(folder)' in src and 'only_re' not in src)
+check('it writes nothing outside its self-test: it opens files to read only, and builds no regex or command from the input but with the name escaped', src.count("open(") == 3 and src.count("open(path, 'rb')") == 2 and "open(p, 'w')" in src and 're.escape(folder)' in src and 're.escape(needle)' in src and 'only_re' not in src)
 r = subprocess.run([sys.executable, '-I', SCRIPT, '--selftest'], capture_output=True, text=True)
 check('its own --selftest passes (exit 0, "all passed")', r.returncode == 0 and r.stdout.strip().endswith('all passed') and 'FAIL' not in r.stdout)
 
