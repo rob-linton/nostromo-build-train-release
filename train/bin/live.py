@@ -12,8 +12,10 @@ It adds NO read of the build hosts: everything comes from what the train already
 running and disk from the event store's `hosts` and `rows` tables (the event recorder refreshes them every few seconds);
 CPU and I/O pressure and the newest 5-minute load from the scheduler engine's last decision line; the launches waiting
 for a slot from the picker's waiter file; what a row is from its launch file under rr/launch; each open change's title,
-description and branches from ONE paginated GitHub read at most every ten minutes (kept in pr-meta.json in the state
-folder, or in $TRAIN_V3_CACHE when set). Each figure's age is shown, and a figure over 60 s old is marked stale.
+description, branches and the list of files it touches from ONE batched GitHub read (GraphQL, 40 changes a request) at
+most every ten minutes (kept in pr-changes.json in the state folder, or in $TRAIN_V3_CACHE when set; the running page
+makes that read beside the page, so the page is never kept waiting for GitHub). Each figure's age is shown, and a
+figure over 60 s old is marked stale.
 
 The page also says what each change is for: its title and description in plain words, the release it is headed for
 (from the branch its stack of changes ends on) and its kind (master plan, bug fix for the next release, build train or
@@ -31,6 +33,11 @@ files ($TRAIN_ARM_WORKER, default /var/tmp/example-lane/arm_worker; only each ch
 blocked, for the open guest changes), so a change that has had them is not said to be untested, and a check that only
 needs a build host is not said to have failed. A failed check named in <state>/ARM-RED-ON-MAIN.tsv (or the file
 $TRAIN_ARM_RED_ON_MAIN names; kept by hand, read only) is shown as "fails on main too", not charged to the change.
+
+What a change touches is worked out from that file list: "documentation only" when every path matches the ONE shared
+pattern in rr/docs-at-once.ere ($TRAIN_DOCS_ERE; never copied here), and "touches the backend" by the page's own
+reading (touches_backend()), used only to show an honest usual time on a whole-suite run's tile: such a run takes about
+ten minutes when it finds nothing to test and well over an hour when it tests the backend (two_typicals(), suite_time()).
 Read-only, except for the one page it writes and the GitHub cache."""
 import calendar
 import collections
@@ -48,7 +55,8 @@ STATE = os.environ.get('TRAIN_V3_STATE', os.path.expanduser('~/train-v3'))
 RR = os.environ.get('TRAIN_RR', '/var/tmp/example-lane/rr')
 ARM_WORKER = os.environ.get('TRAIN_ARM_WORKER', '/var/tmp/example-lane/arm_worker')   # the guest arm's own record of the standard checks (read only)
 RED_ON_MAIN = os.environ.get('TRAIN_ARM_RED_ON_MAIN', os.path.join(STATE, 'ARM-RED-ON-MAIN.tsv'))   # standard checks judged, by hand, to fail on main too
-CACHE = os.environ.get('TRAIN_V3_CACHE', STATE)      # where the GitHub cache (pr-meta.json) is kept; a trial points it at a scratch folder
+DOCS_ERE = os.environ.get('TRAIN_DOCS_ERE', os.path.join(RR, 'docs-at-once.ere'))    # THE pattern for a documentation file: one shared file, never copied here
+CACHE = os.environ.get('TRAIN_V3_CACHE', STATE)      # where the GitHub cache (pr-changes.json) is kept; a trial points it at a scratch folder
 CORES = 96
 SLOTS = {'worker_a': 'h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e'.split(),
          'worker_b': 'l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g'.split()}   # train/sched/pick.py I1, I2
@@ -264,13 +272,17 @@ def release_marks():
 # ---------------------------------------------------------------------------------------------------------------------
 # The changes themselves: what each one is for, which release it is headed for, what kind of work it is, and where the
 # open ones stand. Titles, descriptions and branch names come from ONE paginated GitHub read at most every ten minutes
-# (kept in <cache>/pr-meta.json); everything else from the event store. All of it is other people's text: it is data,
+# (kept in <cache>/pr-changes.json); everything else from the event store. All of it is other people's text: it is data,
 # and page() escapes every piece of it.
 MAIN = 'main'
 AGENTS = 'integration/ExampleOrg-agents'
-JQ = ('.[] | {n: .number, t: .title, b: ((.body // "") | .[0:6000]), base: .base.ref, head: .head.ref, draft: .draft, created: .created_at, '
-      'labels: [.labels[].name], user: .user.login, own: (.head.repo.full_name == .base.repo.full_name)}')
+META_FILE = 'pr-changes.json'                  # the GitHub cache; the page's earlier cache, pr-meta.json, had no file lists and is only ever read
+GQL = '''query($cursor: String) { repository(owner: "ExampleOrg", name: "sample_project") { pullRequests(states: OPEN, first: 40, after: $cursor) {
+  pageInfo { hasNextPage endCursor }
+  nodes { number title body isDraft mergeable baseRefName headRefName createdAt isCrossRepository changedFiles author { login __typename }
+          labels(first: 20) { nodes { name } } files(first: 100) { nodes { path } } } } } }'''
 _META = {'key': None, 'cur': None}       # the cache file as last parsed, so a 5 s page build does not parse it again
+_ASK = {'beside': False, 'thread': None, 'got': None}      # the listing takes most of a minute: the page's loop reads it beside the page (main() sets 'beside')
 
 
 def release_number(state=None, rr=None):
@@ -294,24 +306,61 @@ def rel_name(relno, word='release'):
     return '%s %s' % (word, relno) if relno else word
 
 
-def fetch_meta():
-    """ONE paginated read of the open pull requests -> [dict per change], or None when GitHub did not answer."""
+def parse_listing(text):
+    """Pure. One page of GitHub's GraphQL answer to GQL -> ([one dict for each change], the cursor of the next page or
+    None). The dicts are in the form pr_meta() keeps: 'n', 't', 'b' (the first 6000 characters of the description),
+    'base', 'head', 'draft', 'created' (GitHub's text), 'labels', 'user', 'own' (False = the branch is in a fork),
+    'mergeable' (GitHub's word), 'files' (the paths it listed, at most 100) and 'nfiles' (how many files it says the
+    change touches). A robot's login is written as REST writes it, 'dependabot[bot]' (GraphQL drops the '[bot]').
+    Raises ValueError when the answer is not a listing or carries an error."""
+    d = json.loads(text)
+    if not isinstance(d, dict) or d.get('errors'):
+        raise ValueError('GitHub answered with an error')
+    try:
+        prs = d['data']['repository']['pullRequests']
+        nodes, info = prs['nodes'], prs['pageInfo']
+    except (KeyError, TypeError):
+        raise ValueError('not a listing')
+    out = []
+    for n in nodes or []:
+        if not isinstance(n, dict) or not n.get('number'):
+            continue
+        who = n.get('author') or {}
+        login = who.get('login') or ''
+        files = [x.get('path') for x in ((n.get('files') or {}).get('nodes') or []) if isinstance(x, dict) and x.get('path')]
+        out.append({'n': n['number'], 't': n.get('title') or '', 'b': (n.get('body') or '')[:6000], 'base': n.get('baseRefName') or '', 'head': n.get('headRefName') or '',
+                    'draft': bool(n.get('isDraft')), 'created': n.get('createdAt') or '', 'labels': [x.get('name') for x in ((n.get('labels') or {}).get('nodes') or []) if isinstance(x, dict) and x.get('name')],
+                    'user': (login + '[bot]') if (login and who.get('__typename') == 'Bot' and not login.endswith('[bot]')) else login, 'own': not n.get('isCrossRepository'),
+                    'mergeable': n.get('mergeable') or '', 'files': files, 'nfiles': n.get('changedFiles') if isinstance(n.get('changedFiles'), int) else None})
+    return out, (info.get('endCursor') if (info or {}).get('hasNextPage') else None)
+
+
+def ask_github(cursor=None):
+    """One GraphQL request for one page of the open changes -> its text, or None when GitHub did not answer."""
     import subprocess
     try:
-        p = subprocess.run(['gh', 'api', 'repos/ExampleOrg/sample_project/pulls?state=open&per_page=100', '--paginate', '--jq', JQ], capture_output=True, text=True, timeout=60)
+        p = subprocess.run(['gh', 'api', 'graphql', '-f', 'query=' + GQL] + (['-f', 'cursor=' + cursor] if cursor else []), capture_output=True, text=True, timeout=60)
     except Exception:                                   # noqa: BLE001  (a view must not stop on a failed read)
         return None
-    if p.returncode != 0:
-        return None
-    out = []
-    for ln in p.stdout.split('\n'):
+    return p.stdout if p.returncode == 0 else None
+
+
+def fetch_meta(ask=None):
+    """ONE batched read of the open pull requests, 40 a page (about 11 requests for 413 changes) -> [dict per change]
+    (see parse_listing), or None when any page did not answer: a part of the listing is never used as the whole."""
+    out, cursor = [], None
+    for _ in range(100):                                # 4,000 open changes: a bound, not an expectation
+        text = (ask or ask_github)(cursor)
+        if not text:
+            return None
         try:
-            r = json.loads(ln)
+            rows, cursor = parse_listing(text)
         except ValueError:
-            continue
-        if isinstance(r, dict) and r.get('n'):
-            out.append(r)
-    return out or None
+            return None
+        out += rows
+        if not cursor:
+            return out or None
+    return None
 
 
 def keep_body(body, limit=600):
@@ -323,12 +372,15 @@ def keep_body(body, limit=600):
 
 
 def pr_meta(now, every=600):
-    """What GitHub says of the open changes, read at most every ten minutes and kept in <cache>/pr-meta.json between reads.
-    -> {'at': when last asked, 'ok': when GitHub last answered (0 = never), 'p': {number as text: {'t' title, 'b' the kept
-    part of the description, 'base', 'head' (its own branch), 'draft', 'created' (epoch), 'labels', 'user', 'own' (False =
-    the branch is in someone's fork), 'seen' (the read that last listed it)}}}. A change no longer listed is kept for a
-    week (its runs may still be on a slot). A failed read keeps what there is and asks again in two minutes."""
-    path = os.path.join(CACHE, 'pr-meta.json')
+    """What GitHub says of the open changes, read at most every ten minutes and kept in <cache>/pr-changes.json between
+    reads. -> {'at': when last asked, 'ok': when GitHub last answered (0 = never), 'p': {number as text: {'t' title, 'b'
+    the kept part of the description, 'base', 'head' (its own branch), 'draft', 'created' (epoch), 'labels', 'user', 'own'
+    (False = the branch is in someone's fork), 'm' (GitHub's word on whether it merges cleanly), 'files' (the paths the
+    change touches, as far as GitHub listed them; None = never read) and 'nfiles' (how many it touches), 'seen' (the
+    read that last listed it)}}}. A change no longer listed is kept for a week (its runs may still be on a slot). A
+    failed read keeps what there is and asks again in two minutes. With no cache of this name yet, the page's earlier
+    one (pr-meta.json, which has no file lists) is read once so titles are there while the first read is made."""
+    path = os.path.join(CACHE, META_FILE)
     try:
         key = os.stat(path).st_mtime_ns
     except OSError:
@@ -341,9 +393,32 @@ def pr_meta(now, every=600):
                 raise ValueError('not a cache')
         except (OSError, ValueError, AttributeError):
             cur = {'at': 0, 'ok': 0, 'p': {}}
+            if key is None:                             # no cache of the new name: the old one's titles, and a read at once
+                try:
+                    was = json.load(open(os.path.join(CACHE, 'pr-meta.json')))
+                    if isinstance(was.get('p'), dict):
+                        cur = {'at': 0, 'ok': was.get('ok') or 0, 'p': was['p']}
+                except (OSError, ValueError, AttributeError):
+                    pass
         _META.update(key=key, cur=cur)
     if now - cur.get('at', 0) > every:
-        got = fetch_meta()
+        if _ASK['beside']:                              # the page is not kept waiting: it is built from what there is until the answer is in
+            if _ASK['thread'] is None:
+                def ask():
+                    try:
+                        _ASK['got'] = fetch_meta() or False
+                    except Exception:                   # noqa: BLE001  (a failed read is "GitHub did not answer")
+                        _ASK['got'] = False
+                import threading
+                _ASK.update(got=None, thread=threading.Thread(target=ask, daemon=True))
+                _ASK['thread'].start()
+                return cur
+            if _ASK['got'] is None:
+                return cur
+            got = _ASK['got']
+            _ASK.update(thread=None, got=None)
+        else:
+            got = fetch_meta()
         if not got:
             cur['at'] = now - every + 120            # in memory only: the next round in this process waits two minutes
             return cur
@@ -354,7 +429,8 @@ def pr_meta(now, every=600):
             except ValueError:
                 created = None
             p[str(r['n'])] = {'t': r.get('t') or '', 'b': keep_body(r.get('b')), 'base': r.get('base') or '', 'head': r.get('head') or '', 'draft': bool(r.get('draft')),
-                              'created': created, 'labels': r.get('labels') or [], 'user': r.get('user') or '', 'own': r.get('own') is not False, 'seen': now}
+                              'created': created, 'labels': r.get('labels') or [], 'user': r.get('user') or '', 'own': r.get('own') is not False, 'seen': now,
+                              'm': r.get('mergeable') or '', 'files': r['files'] if isinstance(r.get('files'), list) else None, 'nfiles': r.get('nfiles')}
         cur = {'at': now, 'ok': now, 'p': p}
         try:
             with open(path + '.tmp', 'w') as fh:
@@ -375,7 +451,7 @@ def pr_meta(now, every=600):
 
 
 def old_titles():
-    """The titles the page kept before pr-meta.json (<state>/pr-titles.json), read only: a fallback while GitHub has not
+    """The titles the page kept before its GitHub cache (<state>/pr-titles.json), read only: a fallback while GitHub has not
     answered the new read yet."""
     try:
         return json.load(open(os.path.join(STATE, 'pr-titles.json'))).get('t') or {}
@@ -562,13 +638,154 @@ def describe(body, limit=240):
     return out
 
 
+# What a change touches, from the paths GitHub lists for it. Two questions, both answered True, False or None (not
+# known): is it documentation only, and does it touch the backend. A change whose files are not fully known (GitHub lists
+# at most 100, or never listed any) is not known for both, unless the part that IS listed settles it: one listed path
+# in the backend proves it touches the backend, and one listed path that is not documentation proves it is not
+# documentation only. A part of a list never proves "documentation only" or "does not touch the backend".
+#   Documentation: every path matches THE one shared pattern, read from rr/docs-at-once.ere (one line, an extended
+#   regular expression; the signer and the merge loop use the same file). It is never copied into this program: with no
+#   pattern to read, nothing on the page claims "documentation".
+#   Backend: this is the page's own reading, for a time estimate only. The tests-lane script decides for real what a run
+#   has to test.
+BACKEND = re.compile(r'^backend/(?:crates/[^/]+/.|migrations/.|Cargo\.(?:toml|lock)$)|\.sql$')
+DOCS_NOTE = 'Tests: documentation checks only. This change needs no run on a build machine; it is checked in seconds and merged when signed (the owner\'s rule of 9 Dec).'
+DOCS_RUN = 'started before the documentation rule, or by hand'
+
+
+def files_known(files, total):
+    """Pure. Are these ALL the paths the change touches? A list of at least one path, and GitHub's own count of the
+    change's files is no more than the list (it lists at most 100; a count that is missing proves nothing)."""
+    return isinstance(files, list) and bool(files) and isinstance(total, int) and not isinstance(total, bool) and total <= len(files)
+
+
+def docs_pattern(text):
+    """Pure. The shared file's text -> the compiled pattern, or None when there is none to use: an empty file, a
+    pattern that does not compile, or one written with a POSIX class ('[[:alpha:]]'), which this language would read
+    as something else. The first line that is not blank is the pattern."""
+    line = next((ln.strip() for ln in (text or '').split('\n') if ln.strip()), '')
+    if not line or '[:' in line:
+        return None
+    try:
+        return re.compile(line)
+    except re.error:
+        return None
+
+
+def docs_only(files, total, pattern):
+    """Pure. Is the change documentation only: is every path it touches matched by the shared pattern? -> True, False,
+    or None when the pattern is not known or the files are not fully known (a list cut short says False when a path in
+    it is not documentation, and otherwise proves nothing)."""
+    if pattern is None or not isinstance(files, list) or not files:
+        return None
+    if not all(pattern.search(str(x)) is not None for x in files):
+        return False
+    return True if files_known(files, total) else None
+
+
+def touches_backend(files, total):
+    """Pure. Does the change touch the backend: any path under backend/crates/<name>/ or backend/migrations/, any path
+    ending .sql, backend/Cargo.toml or backend/Cargo.lock? -> True, False, or None when its files are not fully known
+    (a list cut short says True when a path in it is in the backend, and otherwise proves nothing)."""
+    if not isinstance(files, list) or not files:
+        return None
+    if any(BACKEND.search(str(x)) is not None for x in files):
+        return True
+    return False if files_known(files, total) else None
+
+
+_ERE = {'key': None, 'v': None}          # the shared pattern as last compiled: read again only when the file changes
+_TOUCH = {'key': None, 'v': {}}          # each change's two answers, worked out again only when GitHub's listing or the pattern changes
+
+
+def read_docs_pattern(path=None):
+    """The shared documentation pattern (docs_pattern()) from rr/docs-at-once.ere, or the file $TRAIN_DOCS_ERE names
+    -> (the compiled pattern or None, a key that changes when the file does). At most 4 KB is read."""
+    path = path or DOCS_ERE
+    try:
+        st = os.stat(path)
+        key = (path, st.st_mtime_ns, st.st_size)
+        if _ERE['key'] != key:
+            with open(path, 'rb') as fh:
+                _ERE.update(key=key, v=docs_pattern(fh.read(4096).decode('utf-8', 'replace')))
+        return _ERE['v'], key
+    except OSError:
+        return None, None
+
+
+def touches(meta, pattern, key=None):
+    """What every change in the GitHub cache touches -> {number as text: (documentation only, touches the backend)}.
+    Kept between page builds: worked out again only when the cache holds a new listing or the pattern changed (`key`)."""
+    k = (id(meta.get('p')), meta.get('ok'), len(meta.get('p') or ()), key)
+    if _TOUCH['key'] != k:
+        _TOUCH.update(key=k, v={n: (docs_only(v.get('files'), v.get('nfiles'), pattern), touches_backend(v.get('files'), v.get('nfiles'))) for n, v in (meta.get('p') or {}).items()})
+    return _TOUCH['v']
+
+
+# The usual time of a whole-suite run ("Whole-crate tests for this change", one check: check-tests-lane). Such runs come
+# in two sorts: one that finds little or nothing to test ends in about ten minutes, one that tests the backend takes
+# well over an hour. One "usual time" for both misleads (on 9 Dec a tile said "of ~1 h 43 min" for a change to one
+# documentation file; its run ended in 11 minutes). So two figures are kept, split at SUITE_SPLIT, and a tile uses the
+# one for runs LIKE IT, by what its change touches.
+WHOLE = NAMES['check-tests-lane']
+SUITE_SPLIT = 1800
+NO_BACKEND = 'nothing in the backend changed, so this run finds little or nothing to test'
+
+
+def two_typicals(secs, split=SUITE_SPLIT, least=3):
+    """Pure. The run times (seconds) of ended whole-suite runs -> {'short': (median, nine in ten finish by) of those that
+    ended in under `split`, or None with fewer than `least` of them; 'long': the same for the rest}."""
+    out = {}
+    for name, part in (('short', sorted(x for x in secs if x < split)), ('long', sorted(x for x in secs if x >= split))):
+        out[name] = (part[len(part) // 2], part[int(len(part) * 0.9)]) if len(part) >= least else None
+    return out
+
+
+def suite_time(backend, two):
+    """Pure. The honest "usual time" of one whole-suite run -> {'typ': minutes or None, 'p90': minutes or None, 'both':
+    (short minutes, long minutes) when both are offered, 'est': the tile's extra line, 'note': the hover note's sentence}.
+    backend: does its change touch the backend (True, False, None = not known); two: two_typicals()'s answer."""
+    m = lambda t: (t[0] / 60.0, t[1] / 60.0) if t else (None, None)
+    (s50, s90), (l50, l90) = m((two or {}).get('short')), m((two or {}).get('long'))
+    if backend is False:
+        return {'typ': s50, 'p90': s90, 'both': None, 'est': NO_BACKEND,
+                'note': 'Usual time for a run like it: %s. Nothing in the backend changed, so this run finds little or nothing to test.' % (('about ' + dur(s50)) if s50 else 'not known')}
+    if backend is True:
+        return {'typ': l50, 'p90': l90, 'both': None, 'est': '',
+                'note': 'Usual time for a run like it: %s (this change touches the backend).' % (('about ' + dur(l50)) if l50 else 'not known')}
+    if s50 and l50:
+        return {'typ': None, 'p90': l90, 'both': (s50, l50), 'est': 'of ~%s or ~%s: what this change touches is not known' % (dur(s50), dur(l50)),
+                'note': 'Usual time for a run like it: about %s or about %s. What this change touches is not known.' % (dur(s50), dur(l50))}
+    return {'typ': None, 'p90': l90, 'both': None, 'est': 'what this change touches is not known', 'note': 'Usual time for a run like it: not known. What this change touches is not known.'}
+
+
+def honest_time(r, like):
+    """Pure. Fit one slot's run with the honest words about its time, in place -> r. r: a slot as enrich() builds it
+    ('what', 'mins', 'typ', 'p90', 'long', 'info'); like: two_typicals() for whole-suite runs like this one.
+    A whole-suite run gets the usual time of runs LIKE IT, by what its change touches (suite_time()); "long" stays
+    measured against a full run, whatever the change touches. Any run of a documentation-only change says why it is
+    there at all. Other runs are left as they are."""
+    r['est'], r['both'], r['note'] = '', None, ''
+    info = r.get('info') or {}
+    if r.get('what') == WHOLE:
+        e = suite_time(info.get('backend'), like)
+        r['typ'], r['p90'], r['both'], r['est'], r['note'] = e['typ'], e['p90'], e['both'], e['est'], e['note']
+        full = (like or {}).get('long')
+        r['long'] = bool(full and r.get('mins') is not None and r['mins'] > 1.5 * full[1] / 60.0)
+    if info.get('docs') is True:
+        r['est'] = (r['est'] + ' \u00b7 ' if r['est'] else '') + DOCS_RUN
+    return r
+
+
 def change_info(pr, known, heads, relno, in_release, title='', author=''):
     """Pure. What the page says of one change -> {'pr', 'title', 'plain', 'for', 'release', 'kind', 'chip', 'kindwords',
-    'author' (its author's login, '' when not known), 'who' (author_kind of that login)}.
-    known: see stack_bottom, plus 't' (title) and 'b' (description) where GitHub has been read. pr None = a run with no
-    change number on record."""
+    'author' (its author's login, '' when not known), 'who' (author_kind of that login), 'docs' (documentation only:
+    True, False, None = not known) and 'backend' (touches the backend, likewise)}.
+    known: see stack_bottom, plus 't' (title), 'b' (description), 'docs' and 'backend' (touches()) where GitHub has been
+    read. pr None = a run with no change number on record."""
     if not pr:
         return {'pr': None, 'title': '', 'plain': '', 'for': '', 'kind': '', 'chip': '', 'kindwords': 'not known: this run carries no change number', 'author': '', 'who': NOT_KNOWN,
+                'docs': None, 'backend': None,
                 'release': ('%s: this run is in the release being cut and goes to the front of the queue' % rel_name(relno)) if in_release else 'not known'}
     v = known.get(str(pr)) or {}
     title = v.get('t') or title or ''
@@ -577,7 +794,7 @@ def change_info(pr, known, heads, relno, in_release, title='', author=''):
     named = re.search(r'\brelease[ -]?(\d{2,3})\b', title, re.I)        # a title may name a release of its own: say so, do not guess which is right
     return {'pr': str(pr), 'title': title, 'plain': plain_title(title), 'for': describe(v.get('b')) if v.get('b') is not None else None,
             'release': release_words(bottom, why, via, in_release, relno) + (('. Its title names release %s' % named.group(1)) if named and named.group(1) != relno else ''),
-            'kind': kind, 'kindwords': words, 'author': author or '', 'who': author_kind(author),
+            'kind': kind, 'kindwords': words, 'author': author or '', 'who': author_kind(author), 'docs': v.get('docs'), 'backend': v.get('backend'),
             'chip': ('fix %s' % relno) if (kind == 'fix' and relno) else KIND_CHIP[kind], 'bottom': bottom if why == 'ok' else None}
 
 
@@ -675,11 +892,15 @@ def change_summary(now, opens, ended, known, heads, facts, relno, hour=hour_name
     for i in range(11, -1, -1):
         lo, hi = edge - (i + 1) * 3600, edge - i * 3600
         hours.append({'h': hour(lo), 'merged': sum(1 for t in merged if lo <= t < hi), 'opened': sum(1 for t in born if lo <= t < hi), 'now': i == 0})
-    groups, kinds, targets = collections.Counter(), collections.Counter(), collections.Counter()
+    groups, kinds, targets, touch = collections.Counter(), collections.Counter(), collections.Counter(), collections.Counter()
     oldest = None
     for o in opens:
         n = o['pr']
         v = known.get(str(n)) or {}
+        touch['docs'] += v.get('docs') is True
+        touch['docs_draft'] += v.get('docs') is True and bool(o.get('draft'))
+        touch['backend'] += v.get('backend') is True
+        touch['unknown'] += v.get('backend') is None
         groups[stands(o, known, facts)[0]] += 1
         bottom, _, why = stack_bottom(n, known, heads)
         bottom = bottom if why == 'ok' else None
@@ -690,7 +911,7 @@ def change_summary(now, opens, ended, known, heads, facts, relno, hour=hour_name
     return {'open': len(opens), 'merged_1h': within(merged, 3600), 'merged_24h': within(merged, 86400), 'merged_12h': within(merged, 12 * 3600),
             'opened_1h': within(born, 3600), 'opened_24h': within(born, 86400), 'closed_24h': within(closed, 86400),
             'net_24h': within(born, 86400) - within(merged, 86400) - within(closed, 86400), 'covers_24h': now - start >= 86400,
-            'hours': hours, 'groups': groups, 'kinds': kinds, 'targets': targets,
+            'hours': hours, 'groups': groups, 'kinds': kinds, 'targets': targets, 'touch': dict(touch),
             'signed_behind': len(set(facts.get('queued', ())) & set(facts.get('ordered', ()))),
             'oldest': {'pr': oldest[0], 'days': (now - oldest[1]) / 86400.0} if oldest else None}
 
@@ -731,7 +952,7 @@ def read_changes(c, now):
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Guests. A guest is an outside author: anyone other than the fleet's own account(s) or a robot. author_kind() is the
-# one rule. A change's author is the login GitHub lists for it while it is open (pr-meta.json 'user'), else the login the
+# one rule. A change's author is the login GitHub lists for it while it is open (the GitHub cache's 'user'), else the login the
 # store keeps (changes.author). The "Guest changes" card counts guests' changes and the test runs the train gave them;
 # a guest's change also carries a 'guest' chip wherever the page already shows it. Logins and labels are other people's
 # text, like titles: page() escapes every piece.
@@ -1396,14 +1617,17 @@ def enrich(d, now):
         gs = None
     authors = (gs or {}).get('authors') or {}
     who = lambda pr: authors.get(str(pr)) or (meta['p'].get(str(pr)) or {}).get('user') or ''
-    known = {n: dict(v, open=False) for n, v in meta['p'].items()}       # GitHub's facts, then the store's on top (it is the fresher)
+    pattern, pkey = read_docs_pattern()
+    d['docs_rule'] = pattern is not None                                  # with no shared pattern to read, nothing claims "documentation"
+    tch = touches(meta, pattern, pkey)
+    known = {n: dict(v, open=False, docs=tch[n][0], backend=tch[n][1]) for n, v in meta['p'].items()}       # GitHub's facts, then the store's on top (it is the fresher)
     for o in opens:
         n = str(o['pr'])
         known[n] = dict(known.get(n) or {}, base=o['base'] or (known.get(n) or {}).get('base') or '', draft=o['draft'], open=True)
     heads = heads_index(known)
     info = lambda pr, rel: change_info(pr if str(pr or '').isdigit() else None, known, heads, relno, rel, tt.get(str(pr), ''), who(pr))
     # typical run time per sort of row, from rows that ended green in the last 48 hours
-    typ = collections.defaultdict(list)
+    typ, suite = collections.defaultdict(list), collections.defaultdict(list)       # suite: whole-suite runs, by sort of row and ('') all together
     recent = {'green': 0, 'red': 0, 'stopped': 0, 'reds': []}
     for stem, secs, steps, rc, notrun, ended, pr, tag in c.execute(
             "select stem, secs, steps, rc, notrun, ended_at, pr, tag from rows where ended_at is not null and cast(ended_at as integer) > ?", (int(now) - 48 * 3600,)):
@@ -1414,6 +1638,9 @@ def enrich(d, now):
         bad = [x[1] for x in st if x[0] != 0]
         if not bad and not notrun and secs:
             typ[type_key(stem)].append(int(secs))
+            if len(st) == 1 and st[0][1] == 'T:check-tests-lane':      # a whole-suite run: its one check is the tests lane
+                suite[type_key(stem)].append(int(secs))
+                suite[''].append(int(secs))
         if int(ended) > now - 3600:
             if notrun:
                 recent['stopped'] += 1
@@ -1433,6 +1660,8 @@ def enrich(d, now):
         stems[tag], steps[tag], shas[tag] = stem, st, sha
     c.close()
     typical = {k: (sorted(v)[len(v) // 2], sorted(v)[int(len(v) * 0.9)]) for k, v in typ.items() if len(v) >= 3}
+    two = {k: two_typicals(v) for k, v in suite.items()}
+    d['suite'] = two.get('') or {'short': None, 'long': None}
     for h, v in d['hosts'].items():
         for s, r in v['slots'].items():
             args = ''
@@ -1455,6 +1684,8 @@ def enrich(d, now):
             r['release'] = (str(r['pr']) in rel_n) or any(r['tag'].startswith(x) for x in rel_t)
             r['long'] = bool(r['p90'] and r['mins'] is not None and r['mins'] > 1.5 * r['p90'])
             r['info'] = info(r['pr'], r['release'])
+            own = two.get(type_key(stem)) or {}
+            honest_time(r, {g: own.get(g) or d['suite'].get(g) for g in ('short', 'long')})      # its own sort of row; all whole-suite runs when that sort has too few
     # the queue, by change
     q = collections.defaultdict(lambda: {'n': 0, 'wait': 0.0, 'cls': 9, 'what': collections.Counter()})
     try:
@@ -1577,7 +1808,18 @@ def changes_words(d):
             'github': 'not known: GitHub has not answered yet' if d.get('meta_age') is None else 'read from GitHub %s ago' % dur(d['meta_age'] / 60.0),
             'kinds': [(k, ('fix for %s' % d['relno']) if (k == 'fix' and d.get('relno')) else {'fix': 'fix for the next release', 'tool': 'tooling'}.get(k, KIND_CHIP[k]), s['kinds'].get(k, 0))
                       for k in ('plan', 'fix', 'tool', 'other', 'unknown') if k != 'unknown' or s['kinds'].get(k)],
-            'targets': [(n, s['targets'].get(k, 0)) for k, n in (('main', 'main'), ('agents', 'the agents branch'), ('unknown', 'not known')) if k != 'unknown' or s['targets'].get(k)]}
+            'targets': [(n, s['targets'].get(k, 0)) for k, n in (('main', 'main'), ('agents', 'the agents branch'), ('unknown', 'not known')) if k != 'unknown' or s['targets'].get(k)],
+            'docs': docs_words(s.get('touch') or {}, d.get('docs_rule'))}
+
+
+def docs_words(t, rule):
+    """Pure. The "Documentation only" figure of the Changes card -> (the figure, a caveat or ''). t: change_summary()'s
+    'touch' counts; rule: was the shared pattern there to read."""
+    if not rule:
+        return 'not known', 'the shared pattern for a documentation file could not be read'
+    n, m, k = t.get('docs', 0), t.get('docs_draft', 0), t.get('unknown', 0)
+    return ('%d open (%s)' % (n, '1 draft' if m == 1 else '%d drafts' % m),
+            ('the files of %s are not fully known, so %s not counted' % (count_of(k, 'more change'), 'it is' if k == 1 else 'they are')) if k else '')
 
 
 def changes_text(d):
@@ -1590,7 +1832,9 @@ def changes_text(d):
             '  opened  ' + ' '.join('%3d' % x['opened'] for x in s['hours']),
             '  open, by where each stands: ' + '; '.join('%s %d' % (name, s['groups'].get(k, 0)) for k, name, _ in GROUPS),
             '  by kind: ' + ', '.join('%s %d' % (n, c) for _, n, c in w['kinds']) + '. By target: ' + ', '.join('%s %d' % x for x in w['targets'])
-            + '. Oldest ready change for main: %s. Titles and branches %s.' % (w['oldest'], w['github'])]
+            + '. Oldest ready change for main: %s. Titles and branches %s.' % (w['oldest'], w['github']),
+            '  documentation only: %s%s. Touching the backend: %d; not known: %d.' % (w['docs'][0], (' (%s)' % w['docs'][1]) if w['docs'][1] else '', (s.get('touch') or {}).get('backend', 0),
+                                                                                        (s.get('touch') or {}).get('unknown', 0))]
 
 
 def text(d):
@@ -1605,8 +1849,9 @@ def text(d):
             h.upper(), word, v['load1'], CORES, round(100 * v['load1'] / CORES), v['load5'], d['hold'], f(v['cpu60']), f(v['io10']), len(v['slots']), len(SLOTS.get(h, [])), v['age'], ' (STALE)' if v['age'] > 60 else ''))
         out.append('  next start: ' + (v.get('holding') or '-'))
         for s, r in sorted(v['slots'].items(), key=lambda kv: -(kv[1]['mins'] or 0)):
-            out.append('  %-3s #%-6s %-34s %-10s %5s cores %4s min%s%s%s  %s' % (s, r['pr'] or '-', r['what'][:34], r['lane'], f(r.get('cores')), f(r['mins'], '%.0f'), (' of ~%.0f' % r['typ']) if r['typ'] else '',
-                       '  LONG' if r['long'] else '', ('  ' + rel) if r['release'] else '', (r['title'] or '')[:60]))
+            out.append('  %-3s #%-6s %-34s %-10s %5s cores %4s min%s%s%s  %s%s' % (s, r['pr'] or '-', r['what'][:34], r['lane'], f(r.get('cores')), f(r['mins'], '%.0f'),
+                       (' of ~%.0f' % r['typ']) if r['typ'] else (' of ~%.0f or ~%.0f' % r['both']) if r.get('both') else '',
+                       '  LONG' if r['long'] else '', ('  ' + rel) if r['release'] else '', (r['title'] or '')[:60], ('  [%s]' % r['est']) if r.get('est') else ''))
         idle = [s for s in SLOTS.get(h, []) if s not in v['slots']]
         out.append('  idle slots (%d): %s' % (len(idle), ' '.join(idle) or 'none'))
         out.append('')
@@ -1682,7 +1927,8 @@ tr.k-plan>td:first-child{border-left-color:var(--kp)}tr.k-fix>td:first-child{bor
 .gst .tiles{grid-template-columns:repeat(7,minmax(0,1fr));gap:6px 16px;margin:0 0 8px}.gst .tile{padding:2px 0}.gst .tile .v{font-size:25px}.gst .tile .u{overflow-wrap:anywhere}
 @media (max-width:1150px){.gst .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .gst table{font-size:13.5px}.gst td{padding:5px 12px 5px 0}.gst td.t{width:19%}.gst td.st{min-width:150px}.gst td.rn{min-width:270px;overflow-wrap:anywhere}.gst td .tag{margin:0 4px 0 0}.gst .why{color:var(--mute)}
-.kc-guest{background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink)}.kc-warn{background:var(--warn)}.kc-note{background:var(--card);color:var(--warn);box-shadow:inset 0 0 0 1.5px var(--warn)}
+.kc-guest{background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink)}.kc-docs{background:var(--card);color:var(--mute);box-shadow:inset 0 0 0 1.5px var(--mute)}.slot .est{font-size:12px;line-height:1.3;margin-top:3px;white-space:normal;overflow-wrap:anywhere}
+.kc-warn{background:var(--warn)}.kc-note{background:var(--card);color:var(--warn);box-shadow:inset 0 0 0 1.5px var(--warn)}
 .grp li.z{color:var(--mute)}.by{font-size:13px;margin:3px 0 0}.by .chip{margin:0 3px 0 8px}.by .n{font-variant-numeric:tabular-nums;font-weight:650}
 """
 
@@ -1752,6 +1998,8 @@ def tip_html(i, run=''):
     out.append('<p><b>Release:</b> %s</p><p><b>Kind:</b> %s</p>' % (e(i.get('release') or 'not known'), e(i.get('kindwords') or 'not known')))
     if i.get('who') == 'guest':
         out.append('<p><b>Author:</b> %s, a guest (outside) author</p>' % e(str(i.get('author') or '')))
+    if i.get('docs') is True:
+        out.append('<p><b>Tests:</b> %s</p>' % e(DOCS_NOTE[len('Tests: '):]))
     if run:
         out.append('<p class="run">%s</p>' % e(run))
     return '<div class="tip" role="tooltip">%s</div>' % ''.join(out)
@@ -1765,6 +2013,11 @@ def chip_html(i):
 def guest_chip(i):
     """Pure. The word 'guest' beside the kind chip of a change written by an outside author; '' for everyone else."""
     return '<span class="chip kc-guest">guest</span>' if i.get('who') == 'guest' else ''
+
+
+def docs_chip(i):
+    """Pure. The words 'docs only' beside the kind chip of a change that touches documentation only; '' otherwise."""
+    return '<span class="chip kc-docs">docs only</span>' if i.get('docs') is True else ''
 
 
 def guests_card(d):
@@ -1798,7 +2051,7 @@ def guests_card(d):
                 x['open'], x['stands'], x['checks'][:1].upper() + x['checks'][1:], x['runs'], x['first'], (' ' + x['launcher']) if x['launcher'] else '')
             chip = ('<span class="chip kc-warn">&#9650; not yet tested</span> ' if r['untested'] else '<span class="chip kc-note">own tests not yet run</span> ' if r['own_pending'] else '')
             out.append('<tr class="chg%s" tabindex="0"><td class="num"><b>#%d</b>%s</td><td class="t">%s%s</td><td class="num">%s</td><td class="num">%s</td><td class="st" title="%s">%s</td><td class="rn"><div>%s</div><div>its own tests: %s</div></td><td>%s%s%s</td><td>%s</td></tr>' % (
-                (' k-%s' % i['kind']) if i.get('kind') else '', r['pr'], tip_html(i, run), chip_html(i), e(plain_title(r['title']) or 'no title on record'), e(r['author']), e(x['open']),
+                (' k-%s' % i['kind']) if i.get('kind') else '', r['pr'], tip_html(i, run), chip_html(i) + docs_chip(i), e(plain_title(r['title']) or 'no title on record'), e(r['author']), e(x['open']),
                 e(GROUP_WHY.get(r['group'], '')), e(x['stands']), e(x['checks']), e(x['runs']), chip, e(x['first']),
                 ('. <span class="why">%s</span>' % e(x['launcher'])) if x['launcher'] else '',
                 ''.join('<span class="tag">%s</span>' % e(str(l)) for l in r['labels']) or 'none'))
@@ -1833,8 +2086,9 @@ def changes_card(d):
     out.append('<div><h3>The %d open changes, by where each stands</h3><ul class="grp">%s</ul>' % (s['open'], ''.join(
         '<li%s title="%s"><b>%d</b>%s%s</li>' % ('' if s['groups'].get(k) else ' class="z"', e(why), s['groups'].get(k, 0), e(name), e(extra.get(k, ''))) for k, name, why in GROUPS)))
     out.append('<p class="by"><b>By kind:</b>%s</p>' % ''.join('<span class="chip kc-%s">%s</span><span class="n">%d</span>' % (k, e(n), c) for k, n, c in w['kinds']))
-    out.append('<p class="by"><b>By target:</b> %s <span style="color:var(--mute)">&middot; titles and branches %s</span></p></div>' % (
+    out.append('<p class="by"><b>By target:</b> %s <span style="color:var(--mute)">&middot; titles and branches %s</span></p>' % (
         ' &middot; '.join('%s <span class="n">%d</span>' % (e(n), c) for n, c in w['targets']), e(w['github'])))
+    out.append('<p class="by"><b>Documentation only:</b> <span class="n">%s</span>%s</p></div>' % (e(w['docs'][0]), (' <span style="color:var(--mute)">&middot; %s</span>' % e(w['docs'][1])) if w['docs'][1] else ''))
     out.append('</div></div>')
     return ''.join(out)
 
@@ -1867,6 +2121,11 @@ def page(d, every):
         ('Whole-crate tests for this change', 'one change\'s own big test run, done once when the change is otherwise ready to merge.'),
         ('automatic / lane 4', 'who started the run: the train itself, for a change that is close to merging, or the team (lane) working on that change.'),
         ('42 min of ~58 min, and the thin bar', 'time so far against the usual time for that kind of run. The bar fills towards the time nine in ten such runs finish by.'),
+        ('Whole-crate tests: the usual time', 'such a run takes about ten minutes when it finds little or nothing to test, and well over an hour when it tests the backend. The tile shows the usual time of runs like it: '
+                                              'the short one when nothing in the backend changed, the long one when the change touches the backend, and both when what the change touches is not known. '
+                                              '"Touches the backend" is this page\'s own reading of the change\'s file list (a crate, a migration, an .sql file, or the backend\'s Cargo files), for the time estimate only: the tests-lane script decides for real what a run tests.'),
+        ('<span class="chip kc-docs">docs only</span>', 'every file the change touches is documentation, by the one pattern the train\'s signer and merge loop share. Such a change needs no run on a build machine: it is checked in seconds and merged when signed (the owner\'s rule of 9 Dec). '
+                                                         'One on a slot was started before that rule, or by hand. The file lists come from GitHub with the titles, every ten minutes; a change of more than 100 files is "not known".'),
         ('<span class="tag">&#9650; long</span>', 'the run has taken more than one and a half times as long as nine in ten of its kind: worth a look.'),
         ('1/4 checks', 'the run was given four checks and has finished one.'),
         ('Tests waiting for a CPU', 'the share of the last minute in which at least one test had to wait for a free core. Near 0% means there is spare CPU.'),
@@ -1888,6 +2147,7 @@ def page(d, every):
          'The second: the standard checks ran, and no test run of its own has started.' % (GUEST_GAP // 3600)),
         ('Kind and release', 'both are worked out from the change\'s title and from the branch it targets (following a stack of changes down to its bottom), so a wrongly titled change can be wrongly coloured.'),
         ('Point at a slot or a waiting change', 'a note says what the change is for, its release and its kind. It stays until you move off, and the page stops updating while you read. The Tab key reaches each one too.'),
+        ('Documentation only (Changes card)', 'the open changes whose every file is documentation, by the same shared pattern, counted from the file lists GitHub gives; a change whose files are not fully known is not counted.'),
         ('Changes, hour by hour', 'changes merged and opened in each of the last 12 clock hours. A change counts as opened at the time GitHub says it was created; one that has since merged or closed, at the time the train first saw it.'),
         ('Open changes, by where each stands', 'each open change is counted once, in the first group that fits, in the order shown. The groups are explained at the foot of the page.'),
     ]
@@ -1921,14 +2181,15 @@ def page(d, every):
             cores = ('%.1f cores' % r['cores']) if r.get('cores') is not None else 'just started'
             steps = (' &middot; %d/%d checks' % (r['done'], r['given'])) if r['given'] and r['given'] > 1 else ''
             i = r['info']
-            run = 'This run: %s. %s%s, on slot %s for %s. %s processes; CPU figure %s s old.' % (
+            run = 'This run: %s. %s%s, on slot %s for %s. %s processes; CPU figure %s s old.%s%s' % (
                 r['tag'], r['what'], (' (%s)' % (r['lane'] or r['kind'])) if (r['lane'] or r['kind']) else '', s, dur(mins),
-                r.get('procs') if r.get('procs') is not None else '-', ('%.0f' % r['cpu_age']) if r.get('cpu_age') is not None else '-')
-            out.append('<div class="slot hh%d%s%s" tabindex="0"><div class="top"><span><span class="sl">%s</span><span class="pr">#%s</span>%s%s</span><span class="cores">%s</span></div><div class="what">%s</div><div class="ttl">%s<span class="tx">%s</span></div><div class="meta"><span>%s%s</span><span>%s%s</span></div>%s%s</div>' % (
+                r.get('procs') if r.get('procs') is not None else '-', ('%.0f' % r['cpu_age']) if r.get('cpu_age') is not None else '-',
+                (' ' + r['note']) if r.get('note') else '', (' It %s.' % DOCS_RUN) if i.get('docs') is True else '')
+            out.append('<div class="slot hh%d%s%s" tabindex="0"><div class="top"><span><span class="sl">%s</span><span class="pr">#%s</span>%s%s</span><span class="cores">%s</span></div><div class="what">%s</div><div class="ttl">%s<span class="tx">%s</span></div><div class="meta"><span>%s%s</span><span>%s%s</span></div>%s%s%s</div>' % (
                 heat(r.get('cores')), ' rel' if r['release'] else '', (' k-%s' % i['kind']) if i['kind'] else '',
                 e(s), e(str(r['pr'] or '-')), ('<span class="tag">%s</span>' % e(rel)) if r['release'] else '', '<span class="tag">&#9650; long</span>' if r['long'] else '', cores,
-                e(r['what']), chip_html(i) + guest_chip(i), e(r['title'] or '(no title on record)'), e(r['lane'] or r['kind']), steps, dur(mins), (' of ~%s' % dur(r['typ'])) if r['typ'] else '',
-                ('<div class="bar"><i style="width:%.0f%%"></i></div>' % w) if base else '', tip_html(i, run)))
+                e(r['what']), chip_html(i) + guest_chip(i) + docs_chip(i), e(r['title'] or '(no title on record)'), e(r['lane'] or r['kind']), steps, dur(mins), (' of ~%s' % dur(r['typ'])) if r['typ'] else '',
+                ('<div class="bar"><i style="width:%.0f%%"></i></div>' % w) if base else '', ('<div class="est">%s</div>' % e(r['est'])) if r.get('est') else '', tip_html(i, run)))
         out.append('</div><p class="foot">I/O pressure %s%% &middot; 15-minute load %.0f &middot; disk free %.0f GB &middot; placed on this server and waiting: %d &middot; server figures read <span class="%s">%.0f s ago%s</span>; each run\'s cores are measured once a minute</p></div>' % (
             f(v['io10']), v['load15'], v['disk_free_gb'], v['placed_waiting'], 'stale' if v['age'] > 60 else '', v['age'], ' (STALE)' if v['age'] > 60 else ''))
     out.append('</div><div class="two">')
@@ -1940,7 +2201,7 @@ def page(d, every):
         i = x['info']
         run = 'Waiting for a build slot: %d launch%s (%s), the longest for %s. Priority: %s (%d).' % (x['n'], '' if x['n'] == 1 else 'es', x['what'], dur(x['wait']), names.get(x['cls'], 'normal'), x['cls'])
         out.append('<tr class="chg%s" tabindex="0"><td class="num">%s (%d)%s</td><td class="t">%s<b>#%s</b> %s</td><td>%s%s</td><td class="num">%s</td></tr>' % (
-            (' k-%s' % i['kind']) if i['kind'] else '', e(names.get(x['cls'], 'normal')), x['cls'], tip_html(i, run), chip_html(i) + guest_chip(i), e(x['pr']),
+            (' k-%s' % i['kind']) if i['kind'] else '', e(names.get(x['cls'], 'normal')), x['cls'], tip_html(i, run), chip_html(i) + guest_chip(i) + docs_chip(i), e(x['pr']),
             e(x['title'] or ''), e(x['what']), (' &middot; %d launches' % x['n']) if x['n'] > 1 else '', dur(x['wait'])))
     if not d['queue']:
         out.append('<tr><td colspan="4">nothing is waiting</td></tr>')
@@ -1980,6 +2241,7 @@ def main():
     every = int(a[a.index('--every') + 1]) if '--every' in a else 5
     end = time.time() + float(a[a.index('--hours') + 1] if '--hours' in a else 12) * 3600
     rounds = int(a[a.index('--rounds') + 1]) if '--rounds' in a else None
+    _ASK['beside'] = rounds is None                      # the running page never waits for GitHub; a preview of a few rounds does, so it has its answer
     while time.time() < end:
         try:
             doc = page(gather(), every)
