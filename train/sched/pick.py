@@ -253,6 +253,7 @@ class Inputs(object):
         self.exclusive = None        # text of rr/SLOT-EXCLUSIVE
         self.ordered = False         # rr/PICKER-ORDERED exists
         self.class_files = {}        # class-release.txt / class-members.txt / class-onething.txt -> text or None
+        self.hintnum = None          # text of rr/SCHED-V3-HINTNUM when readable (v3 only: a change number from the first hint word)
         self.c4 = None               # (mtime, text) of class-ready-prs.json when readable
         self.now0 = 0                # date +%s at the class-4 age test
         self.real_now = 0.0          # time.time() for the class-4 "updated in the last 36 h" test
@@ -437,6 +438,18 @@ def decide_steps(inp):
             for tok in re.split(r'[ \n]', hint):
                 if re.match(r'[0-9]{4,6}\Z', tok):
                     OPR = tok
+                    break
+        HNC = hintnum_params(getattr(inp, 'hintnum', None))
+        if not OPR and HNC is not None and HNC['mode'] == 'on':
+            # rr/SCHED-V3-HINTNUM on (absent or observe: as the bash picker before the change). Lane 6's line in rr/slotpick.sh (9 Dec 07:1xZ, the observer's order via the XO; -54's replay: 11 release rows
+            # answered class 5 with the change number only in the row name, l3tls16100 for 115 min): with no "#N" and no
+            # bare number word, the first 4-6 digit run of the FIRST hint word, cut at its first "-" (l3tls16100 -> 16100).
+            # awk '{print $1; exit}': the first line's first field (blanks and tabs split it); ${w%%-*}; grep -oE '[0-9]+'
+            # then the first run of length 4 to 6 (a longer run, a date, is passed over, not taken).
+            first = re.split(r'[ \t]+', hint.split('\n', 1)[0].strip(' \t'))[0]
+            for run_ in re.findall(r'[0-9]+', first.split('-', 1)[0]):
+                if 4 <= len(run_) <= 6:
+                    OPR = run_
                     break
 
         def oin(name):                                                                    # bash:82
@@ -1342,6 +1355,20 @@ def tlname_params(text):
     return p
 
 
+def hintnum_params(text):
+    """rr/SCHED-V3-HINTNUM -> {'mode': 'observe'|'on'}, or None when the file is absent (then a hint with no "#N" and no
+    bare number word gives no change number, as the bash picker before lane 6's change of 9 Dec). Turned on the same
+    minute lane 6 installs that change in rr/slotpick.sh, so both pickers class rows alike."""
+    if text is None:
+        return None
+    p = {'mode': 'observe'}
+    for line in text.split('\n'):
+        f = line.split('#', 1)[0].split()
+        if len(f) >= 2 and f[0] == 'mode' and f[1] in ('observe', 'on'):
+            p['mode'] = f[1]
+    return p
+
+
 def load1_params(text):
     """rr/SCHED-V3-LOAD1 -> its settings, or None when the file is absent (then every answer is as without the rule).
     Lines "<name> <value>", # comments: mode observe|on (default observe: answer as without the rule, record what the
@@ -1740,6 +1767,7 @@ def gather(base, env, argv):
         ocd = env.get('SLOTPICK_CLASS_DIR') or base
         for name in ('class-release.txt', 'class-members.txt', 'class-onething.txt'):
             inp.class_files[name] = _text(os.path.join(ocd, name))
+        inp.hintnum = _readable_text(os.path.join(base, 'SCHED-V3-HINTNUM'))
         oc4 = env.get('SLOTPICK_CLASS4_JSON') or os.path.join(base, 'class-ready-prs.json')
         if os.access(oc4, os.R_OK):
             try:
