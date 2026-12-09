@@ -134,6 +134,26 @@ check('steps with a non-zero rc: red, though the rc column says 0', P.step_rc('[
 check('steps all 0: green, though the rc column says 1', P.step_rc('[[0, "T:a"], [0, "T:b"]]', 1) == 0)
 check('no steps on record (or unreadable): the rc column', P.step_rc(None, 3) == 3 and P.step_rc('', 0) == 0 and P.step_rc('not json', 2) == 2 and P.step_rc('[]', 5) == 5)
 
+print('# WAIT-PARENT: a change ruled to wait for its parent (XO ruling (a), 10 Dec)')
+check('a change with waits_on is WAIT-PARENT, not CONFLICT, and unflagged for days',
+      st(pr(mergeable='CONFLICTING'), facts(head_at=NOW - 3 * 86400, waits_on=84943))[0::2] == ('WAIT-PARENT', ''))
+check('after a week it is STUCK, like STACKED', st(pr(), facts(head_at=NOW - 8 * 86400, waits_on=84943))[2] == 'STUCK')
+check('draft and held still come first', st(pr(isDraft=True), facts(waits_on=84943))[0] == 'DRAFT' and st(pr(), facts(held=True, waits_on=84943))[0] == 'HELD')
+check('no waits_on: judged as before (CONFLICT)', st(pr(mergeable='CONFLICTING'), facts(head_at=NOW - 600))[0] == 'CONFLICT')
+_wf = os.path.join(tempfile.mkdtemp(prefix='prt-w-'), 'waits-on.tsv')
+open(_wf, 'w').write('# pr<TAB>parent<TAB>who\n84948\t84943\tXO ruling (a) 10 Dec, L4\n84949\t84943\n15000\tabc\tx\n')
+check('read_waits: full lines only', P.read_waits(_wf) == {84948: (84943, 'XO ruling (a) 10 Dec, L4')})
+check('read_waits: no file is no rulings', P.read_waits(_wf + '.none') == {})
+_c.execute("insert into events values (?, 'signer.verdict', '7001', ?)", (NOW - 600, _js.dumps({'verdict': 'REFUSE', 'head': H[:8], 'reasons': ['T: unit x: no green step']})))
+_c.commit()
+_par = pr(number=6999, headRefName='PR/parent')
+_w = P.gather(NOW, _c, [pr(mergeable='CONFLICTING'), _par], [], [], None, {7001: (6999, 'XO ruling (a)')})
+_r = [x for x in _w if x['pr'] == 7001][0]
+check('gather: parent open -> WAIT-PARENT with the ruling as the reason', _r['stage'] == 'WAIT-PARENT' and _r['why'].startswith('waits on #6999 to merge first: XO ruling (a)'))
+_r = P.gather(NOW, _c, [pr(mergeable='CONFLICTING')], [], [], None, {7001: (6999, 'XO ruling (a)')})[0]
+check('gather: parent no longer open -> the ruling no longer applies (CONFLICT)', _r['stage'] == 'CONFLICT')
+_c.execute('delete from events'); _c.commit()
+
 print('# files')
 d = tempfile.mkdtemp(prefix='prtrack-')
 recs = [{'pr': 1, 'stage': 'SIGNED', 'mins': 25, 'flag': 'FORGOTTEN', 'owner': 'L4'}, {'pr': 2, 'stage': 'DRAFT', 'mins': 5, 'flag': '', 'owner': 'L2'}]

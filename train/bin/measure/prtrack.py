@@ -28,9 +28,14 @@ SIGNER_LOG = os.environ.get('TRAIN_SIGNER_LOG', '/var/tmp/lane-nine/autosign-tim
 SIGNER_TAIL_BYTES = 8 << 20       # ~6 rounds an hour at ~0.15 MB each: about a day
 REPO = 'ExampleOrg/sample_project'
 LIMIT_MIN = {'NO-VERDICT': 60, 'REFUSED-IDLE': 30, 'SIGNED': 20, 'IN-QUEUE': 180, 'TESTING': 360, 'RED': 240,
-             'CONFLICT': 480, 'DRAFT': 4320, 'HELD': 1440, 'STACKED': 10080}
+             'CONFLICT': 480, 'DRAFT': 4320, 'HELD': 1440, 'STACKED': 10080, 'WAIT-PARENT': 10080}
 # STACKED waits on its base by design: flagged LOST at once when the base is no longer open, STUCK only after a week
-ORDER = ('REFUSED-IDLE', 'SIGNED', 'NO-VERDICT', 'RED', 'IN-QUEUE', 'TESTING', 'CONFLICT', 'HELD', 'STACKED', 'DRAFT')
+ORDER = ('REFUSED-IDLE', 'SIGNED', 'NO-VERDICT', 'RED', 'IN-QUEUE', 'TESTING', 'CONFLICT', 'HELD', 'STACKED', 'WAIT-PARENT', 'DRAFT')
+# WAIT-PARENT (XO ruling (a), 10 Dec, for L4's #84948 on #84943): a change ruled to wait for another change to merge first,
+# though GitHub does not show it as stacked (it carries an old copy of its parent and is restacked once the parent merges).
+# The ruling lives in WAITS (one line "<PR>\t<parent PR>\t<who ruled and when>", all three required); it applies only
+# while the parent is open: once the parent merges or closes, the change is judged as any other again.
+WAITS = os.path.join(STATE, 'pr-track', 'waits-on.tsv')
 KEEP_S = 7 * 86400
 FIELDS = 'number,createdAt,updatedAt,isDraft,labels,baseRefName,headRefName,headRefOid,mergeable,author,title'
 
@@ -72,6 +77,8 @@ def classify(p, f, now):
         st, since = 'HELD', last
     elif stacked:
         st, since = 'STACKED', last
+    elif f.get('waits_on'):
+        st, since = 'WAIT-PARENT', last
     elif p.get('mergeable') == 'CONFLICTING':
         st, since = 'CONFLICT', last
     elif f.get('queue'):
@@ -156,9 +163,24 @@ def read_signer_log(path=None, tail=None):
     return parse_signer_log(data)
 
 
-def gather(now, c, prs, procs, waiters, slog=None):
+def read_waits(path=None):
+    """Read only. WAITS -> {pr: (parent, note)}; a line without all three fields, or with a non-number, is not read."""
+    out = {}
+    try:
+        for ln in open(path or WAITS, errors='replace'):
+            w = ln.rstrip('\n').split('\t')
+            if ln.startswith('#') or len(w) < 3 or not w[0].strip().isdigit() or not w[1].strip().isdigit() or not w[2].strip():
+                continue
+            out[int(w[0])] = (int(w[1]), w[2].strip())
+    except OSError:
+        pass
+    return out
+
+
+def gather(now, c, prs, procs, waiters, slog=None, waits=None):
     """The facts for each PR from the store, the processes and the waiter list. -> [record]."""
     heads_open = {p['headRefName'] for p in prs}
+    open_nums = {p['number'] for p in prs}
     queue = {(pr, (h or '')[:8]): t for pr, h, t in c.execute('select pr, head, entered_at from queue')}
     out = []
     for p in prs:
@@ -189,14 +211,16 @@ def gather(now, c, prs, procs, waiters, slog=None):
         live = sum(1 for a in procs if (head and head in a) or tag.search(a)) + sum(1 for w in waiters if tag.search(w) or (h8 and h8 in w))
         labels = {x.get('name', '') for x in p.get('labels') or []}
         held = any('hold' in x.lower() for x in labels) or os.path.exists(os.path.join(RR, 'HOLD-%d.txt' % n))
+        wp = (waits or {}).get(n)
         f = {'head_at': head_at, 'rows': rows, 'live': live, 'signer': sl, 'reasons': reasons, 'held': held,
+             'waits_on': wp[0] if wp and wp[0] in open_nums else None,
              'queue': queue.get((n, h8)), 'base_open': p.get('baseRefName') in heads_open}
         st, since, flag = classify(p, f, now)
         out.append({'pr': n, 'stage': st, 'mins': round((now - since) / 60), 'flag': flag,
                     'owner': owner_of(p.get('headRefName'), (p.get('author') or {}).get('login')),
                     'base': p.get('baseRefName'), 'head': h8, 'title': (p.get('title') or '')[:90], 'rows_at_head': len(rows),
                     'running': sum(1 for r in rows if r[0] in ('running', 'queued')), 'live': live,
-                    'signer': sl[0] if sl and (sl[1] or '')[:8] == h8 else None, 'why': reasons[0][:160] if reasons else ''})
+                    'signer': sl[0] if sl and (sl[1] or '')[:8] == h8 else None, 'why': ('waits on #%d to merge first: %s' % (f['waits_on'], wp[1]))[:160] if st == 'WAIT-PARENT' else (reasons[0][:160] if reasons else '')})
     return out
 
 
@@ -258,7 +282,7 @@ def main(argv=None):
     except OSError:
         waiters = []
     c = sqlite3.connect('file:%s?mode=ro' % os.path.join(STATE, 'state.db'), uri=True, timeout=30)
-    recs = gather(now, c, prs, procs, waiters, read_signer_log())
+    recs = gather(now, c, prs, procs, waiters, read_signer_log(), read_waits())
     cnt, by = summary(recs)
     if '--dry' not in argv:
         print('wrote', write(recs, now))

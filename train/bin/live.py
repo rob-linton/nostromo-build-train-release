@@ -1892,7 +1892,8 @@ PRT_STAGES = [('REFUSED-IDLE', 'Refused, and nothing running or waiting for it')
               ('NO-VERDICT', 'Not yet judged by the signer at its latest commit'), ('RED', 'A test of its own failed: the lane fixes it'),
               ('IN-QUEUE', 'In the merge queue (waiting its turn or the merged-result check)'), ('TESTING', 'Tests running or waiting for a slot'),
               ('CONFLICT', 'Conflicts with its target: the lane rebases'), ('HELD', 'Held on purpose (hold label or file)'),
-              ('STACKED', 'Built on another open change: waits for it'), ('DRAFT', 'Draft: not offered to the train')]
+              ('STACKED', 'Built on another open change: waits for it'),
+              ('WAIT-PARENT', 'Ruled to wait for another change to merge first'), ('DRAFT', 'Draft: not offered to the train')]
 PRT_FLAGS = {'LOST': 'nothing in the train will act on it', 'STUCK': 'no progress at this step past its limit', 'FORGOTTEN': 'signed but not moving'}
 
 
