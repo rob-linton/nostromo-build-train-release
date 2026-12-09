@@ -73,6 +73,8 @@ CALL_TIMEOUT_S = 300         # one call: the slot pick and the detached launch (
 HOLD_WAIT_S = 0              # how long lane 6's command may wait for a slot inside one call: not at all; the next round asks again
 PATH_MAX = G.PATH_MAX        # a path or a script word from a change is at most this long (the planner leaves a longer one out)
 OUT_MAX = 20000              # at most this much of a call's output is read
+WAITERS = os.environ.get('GUEST_ROWS_WAITERS')   # the picker's waiter list; None = rr/slotpick-waiters.tsv (tests point it at a file of their own)
+LOG_MAX = 5 * 1024 * 1024    # the round log (--dry-log) moves to <log>.1 at this size: a round every two minutes must not fill the disk
 BASE_ENV = ('HOME', 'PATH', 'USER', 'LOGNAME', 'LANG', 'SSH_AUTH_SOCK', 'XDG_RUNTIME_DIR')     # what a call inherits; nothing else
 
 SHA40 = G.SHA40
@@ -466,6 +468,11 @@ class Log:
         self.lines.append(line)
         print(line, file=self.out)
         if self.path:
+            try:                                           # the log is capped: at LOG_MAX it moves to <log>.1 (one old copy kept)
+                if os.path.getsize(self.path) >= LOG_MAX:
+                    os.replace(self.path, self.path + '.1')
+            except OSError:
+                pass
             with open(self.path, 'a') as fh:
                 fh.write(line + '\n')
 
@@ -488,8 +495,26 @@ def store_facts(conn, only_pr=None):
     return changes, at, flying
 
 
+def waiting_for(pr, head, waiters_path=None):
+    """Read only. Lines of the slot picker's waiter list (rr/slotpick-waiters.tsv) that ask for this change: a hint that
+    carries "#<pr>" as a word, or the commit (its first 8 hex). A row waiting there is in no store table until it is
+    picked, so without this a row placed by another lane and still waiting would be placed twice (the XO, 9 Dec:
+    gst16099 beside l6gw16099). -> the hints (first 120 characters each), or None when the list cannot be read."""
+    try:
+        with open(waiters_path or WAITERS or os.path.join(G.RR, 'slotpick-waiters.tsv'), errors='replace') as fh:
+            text = fh.read(4 * 1024 * 1024)
+    except OSError:
+        return None
+    out = []
+    for ln in text.split('\n'):
+        h = ln.split('\t', 1)[0]
+        if re.search(r'(?:^|\s)#%d(?:\s|$)' % pr, h) or (len(head) >= 8 and head[:8] in h):
+            out.append(GU.safe_line(h, 120))
+    return out
+
+
 def round_(launch=False, log=None, cache=None, max_per_round=MAX_PER_ROUND, only_pr=None, launcher=None, look=None, ledger_path=None,
-           switch_path=None, pin_path=None, append=None, store_path=None):
+           switch_path=None, pin_path=None, append=None, store_path=None, waiters_path=None):
     """ONE round. -> {'mode', 'would', 'launched', 'not_yet', 'failed', 'skipped', 'unknown', 'errors', 'calls'}.
     launcher(call) -> (exit code, output): run_call by default. look: the planner's look(). append: the ledger writer.
     In dry mode nothing is written but the log (and the planner's cache, when one is named)."""
@@ -540,6 +565,15 @@ def round_(launch=False, log=None, cache=None, max_per_round=MAX_PER_ROUND, only
                 pr, head[:8], len(norow), ', '.join(GU.safe_line(x, 80) for x in norow[:3])))
         if not res['eligible']:
             continue
+        waits = waiting_for(pr, head, waiters_path)
+        if waits is None:
+            n['errors'] += 1
+            log.say('ERROR #%d %s: the picker\'s waiter list cannot be read: nothing launched for it this round' % (pr, head[:8]))
+            continue
+        # another lane's rows of the change waiting at the picker or running: this program's own rows (its fixed names for this
+        # change) do not count, so a change's rows are not made to run one at a time
+        own = tuple(v % pr for v in ROW_NAME.values()) + ('gcb%d' % pr,)
+        busy = [x for x in waits + list(flying.get(pr) or []) if not (x.split() or [''])[0].split('-')[0].startswith(own)][:3]
         base = res.get('base')
         step_text, step_why = None, ''
         if any(r['kind'] == 'scoped-tl' for r in res['rows']):
@@ -585,6 +619,11 @@ def round_(launch=False, log=None, cache=None, max_per_round=MAX_PER_ROUND, only
             if row['kind'] in ('fe-file', 'fe-analyze'):
                 log.say('WARN %s: lane 6\'s Flutter command names the row %s<slot>, which is NOT the form the guest verdict writer looks for '
                         '(<name>-<commit>-<slot>): its result will not show in the guest\'s verdict' % (key, stem_of(row, head)))
+            if busy:
+                n['deferred'] += 1
+                log.say('DEFER %s: rows for this change are already waiting at the picker or running (%s): nothing is placed twice; the plan is '
+                        'made again next round' % (key, '; '.join(busy)))
+                continue
             if n['calls'] + n['would'] >= max_per_round:
                 n['deferred'] += 1
                 log.say('DEFER %s: the round\'s %d launch(es) are used; next round' % (key, max_per_round))

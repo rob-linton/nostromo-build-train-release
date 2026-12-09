@@ -22,6 +22,8 @@ os.environ.pop('TRAIN_FLEET_AUTHORS', None)
 sys.path.insert(0, os.path.dirname(PROG))
 _in = open(os.path.join(T, 'stdin-of-the-test'), 'w+'); os.dup2(_in.fileno(), 0)          # the test's own input is a file, never /dev/null: a call that inherited it would show
 spec = importlib.util.spec_from_file_location('guest_launch', PROG); GL = importlib.util.module_from_spec(spec); spec.loader.exec_module(GL)
+_WT = tempfile.mkdtemp(prefix='gl-waiters-'); GL.WAITERS = os.path.join(_WT, 'slotpick-waiters.tsv'); open(GL.WAITERS, 'w').close()   # never the live list
+os.environ['GUEST_ROWS_WAITERS'] = GL.WAITERS   # nor in the program run as a command
 G, GU = GL.G, GL.GU
 bad = 0
 
@@ -387,7 +389,7 @@ n, lines, made = rnd(max_per_round=50)
 eq(len(made), 6, 'a large --max-per-round launches all that is left in one round')
 reset(); switch(); pin()
 open(os.path.join(RR, 'GUEST-CAPS'), 'w').write('inflight 8\nrows 3\n')
-store(rows=[('yk7002r-%s-j' % H2[:8], H2[:8], 'running', 7002), ('cover7002g1-%s-k' % H2[:8], H2[:8], 'queued', 7002), ('other-dddddddd-k', 'dddddddd', 'running', 9999), ('old7002-%s-k' % H2[:8], H2[:8], 'ended', 7002)])
+store(rows=[('a7002r-%s-j' % H2[:8], H2[:8], 'running', 7002), ('gated7002-%s-k' % H2[:8], H2[:8], 'queued', 7002), ('other-dddddddd-k', 'dddddddd', 'running', 9999), ('old7002-%s-k' % H2[:8], H2[:8], 'ended', 7002)])
 n, lines, made = rnd(max_per_round=9)
 check('never more guest rows in flight than rr/GUEST-CAPS allows: two guest rows queued or running in the store and a cap of three leave room for ONE launch; the others are deferred',
       len(made) == 1 and any(l.startswith('DEFER ') and 'the guest cap (rows 3' in l for l in lines) and 'guest rows in flight 2 in 1 change(s)' in '\n'.join(lines))
@@ -395,6 +397,19 @@ open(os.path.join(RR, 'GUEST-CAPS'), 'w').write('inflight 1\nrows 12\n')
 reset(); switch(); pin()
 n, lines, made = rnd(max_per_round=9)
 check('never more guest CHANGES in flight than the cap: with one change in flight and a cap of one, only that change\'s rows are launched', made and all(c['env']['L6_PLACE_PR'] == '7002' for c in made))
+# another lane's rows of a change waiting or running defer it: nothing is placed twice (the XO, 9 Dec); its own rows do not
+open(os.path.join(RR, 'GUEST-CAPS'), 'w').write('inflight 8\nrows 12\n')
+store(rows=[('cover7002g1-%s-k' % H2[:8], H2[:8], 'queued', 7002)])
+reset(); switch(); pin()
+n, lines, made = rnd(max_per_round=9)
+check('another lane\'s row of the change, queued: the change gets no launch this round, and it is said', not any(c['env']['L6_PLACE_PR'] == '7002' for c in made)
+      and any(l.startswith('DEFER ') and '7002' in l and 'already waiting at the picker or running' in l for l in lines))
+open(GL.WAITERS, 'w').write('queue-X-gaterow.sh x l6gw7002 scripts/y.py #7002  |1\t2\t1\t1\t1\t0\tx\n')
+store(rows=[])
+reset(); switch(); pin()
+n, lines, made = rnd(max_per_round=9)
+check('another lane\'s row of the change waiting at the picker (in no store table yet): the same', not any(c['env']['L6_PLACE_PR'] == '7002' for c in made))
+open(GL.WAITERS, 'w').close()
 os.remove(os.path.join(RR, 'GUEST-CAPS'))
 reset(); switch(); pin(); store()
 n, lines, made = rnd(max_per_round=9)
@@ -674,5 +689,31 @@ check('the installer does not know the two files, and they are not in the folder
       'train-guest-rows' not in open(os.path.join(BIN, 'install-v3.sh')).read() and not [f for f in os.listdir(os.path.join(HERE, '..', 'units')) if 'guest-rows' in f])
 
 shutil.rmtree(T, ignore_errors=True)
+
+# the round log is capped (the observer, 9 Dec): at LOG_MAX it moves to <log>.1, one old copy kept
+import tempfile as _tf
+_d = _tf.mkdtemp()
+_lp = os.path.join(_d, 'r.log')
+_keep = GL.LOG_MAX
+try:
+    GL.LOG_MAX = 100
+    _lg = GL.Log(_lp, out=open(os.devnull, 'w'))
+    for _i in range(30):
+        _lg.say('line %02d of the round log' % _i)
+    _sz = os.path.getsize(_lp)
+    check('the round log is capped: it never grows much past LOG_MAX and the old part is kept once as <log>.1',
+          _sz < 100 + 40 and os.path.exists(_lp + '.1') and not os.path.exists(_lp + '.2') and 'line 29' in open(_lp).read())
+finally:
+    GL.LOG_MAX = _keep
+
+
+# rows of the change already waiting at the picker or running: nothing placed twice (the XO, 9 Dec: gst86099 beside l6gw86099)
+open(GL.WAITERS, 'w').write('queue-X-gaterow.sh 82ba2a9ae35ab135d41f9d51dd2e83b54c4ddff9 l6gw86099 scripts/x.py #86099  |1\t2\t1\t1\t1\t0\tx\n'
+                            'other #860990 |2\t5\t1\t1\t2\t0\tx\n')
+check('waiting_for: a hint with "#86099" as a word or the commit is found; "#860990" is another change',
+      len(GL.waiting_for(86099, 'f6604c0b' + '0' * 32)) == 1 and GL.waiting_for(860990, 'a' * 40) == ['other #860990 |2'] and GL.waiting_for(1, 'b' * 40) == [])
+check('waiting_for: an unreadable list is None (the round then launches nothing for the change)', GL.waiting_for(1, 'b' * 40, os.path.join(_WT, 'none')) is None)
+open(GL.WAITERS, 'w').close()
+
 print('%d failed' % bad if bad else 'all passed')
 sys.exit(1 if bad else 0)
