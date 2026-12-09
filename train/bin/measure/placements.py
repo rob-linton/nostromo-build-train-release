@@ -165,8 +165,9 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
       release   release_class(); bottoms {change (int): open changes stacked on it} or None when unknown; exempt set of str
     A line is OPEN when (1) its word is owed: no-pick, refused, error, a word outside the seven (treated as error), or, for
     a release row at a fixed commit only (pr=-, tag on a release tag line), head-moved or not-due; (2) its change is open at
-    that head, or it is such a release row; (3) no LATER LAUNCHED line has the same tag and head; (4) the store shows no row
-    of that tag and head placed or started since the line.
+    that head, or it is such a release row; (3) no LAUNCHED line of the same second or later has the
+    same tag and head (the tag as written, or with the commit appended once more); (4) the store shows no row of that tag
+    (either form) and head placed or started at or after the line's second.
     Also 'repeats': rows (tag = name and commit) with REPEAT_WARN or more LAUNCHED lines in the last REPEAT_S, a relaunch loop.
     -> {'bad', 'bad_first', 'counts' {LAUNCHED and each word: n in the last count_s}, 'notdue' [changes], 'open' [...],
         'old' [...] (open, older than window_s: counted, not paged)}; each open item is one row (tag and head) with its
@@ -181,14 +182,14 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
             bad_first = bad_first or raw[:160]
             continue
         recs.append(p)
-    last_launch = {}                       # (tag, head) -> index of its last LAUNCHED line
+    last_launch_t = {}                     # (tag, head) -> time of its last LAUNCHED line
     again = collections.OrderedDict()      # tag -> times of its LAUNCHED lines in the last REPEAT_S
     last_ruled = {}                        # (tag, head) -> index of its last RULED line
     for i, p in enumerate(recs):
         if p['kind'] == 'RULED':
             last_ruled[(p['tag'], p['head'])] = i
         if p['kind'] == 'LAUNCHED':
-            last_launch[(p['tag'], p['head'])] = i
+            last_launch_t[(p['tag'], p['head'])] = max(p['t'], last_launch_t.get((p['tag'], p['head']), 0))
             if p['t'] >= now - REPEAT_S:
                 again.setdefault(p['tag'], []).append(p['t'])
     counts = collections.Counter()
@@ -213,7 +214,12 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
             st, head = changes.get(p['pr'], ('OPEN', None))      # a change the store has not seen yet is taken as open
             if st != 'OPEN' or (head is not None and not head.startswith(p['head'])):
                 continue
-        if last_launch.get((p['tag'], p['head']), -1) > i or launched.get(p['tag'], 0) >= p['t']:
+        # The row's launch closes the line when its LAUNCHED line carries the same second or a later one, whatever the order
+        # of the two lines in the file (a hold answered and the retry launched inside one second), under the line's own name or under that name
+        # with the commit appended once more (the launcher appends the commit to a name that already carries it). Found
+        # 9 Dec 2026 00:01:12Z: l4ch16080-c3cab0d1 not-launched, l4ch16080-c3cab0d1-c3cab0d1 launched one line earlier.
+        names = (p['tag'], '%s-%s' % (p['tag'], p['head'][:8]))
+        if any(last_launch_t.get((n, p['head']), 0) >= p['t'] or launched.get(n, 0) >= p['t'] for n in names):
             continue
         if last_ruled.get((p['tag'], p['head']), -1) > i:
             continue                       # withdrawn by a later RULED line for this row and commit
