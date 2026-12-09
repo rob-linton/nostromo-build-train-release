@@ -3,11 +3,14 @@
 # (MERGED / CLOSED / SIGNED = gated-ok receipt at its CURRENT head / UNSIGNED), then a verdict:
 #   PICKER-CALL-NOW  every non-shared-PC, non-optional 39 item is MERGED or SIGNED while one of #86147 #86148 #86149 #86151 is not
 #   WAITING          some other required 39 item is still unsigned (or not yet numbered: PENDING)
+# A SIGNED PR also shows QUEUED (it has a line in rr/automerge-queue.txt) or NOT-QUEUED (signed but the merge loop will not
+# take it: CONFLICTING, a chain, a hold...; XO 9 Dec, -54 sweep on #86118). The verdict still counts SIGNED (observer rule).
 # The 39 list = cut39-list.txt (the XO-ruled set, 9 Dec ~10:45Z; was derived from class-release.txt). Read-only.
 set -u
 RR=/var/tmp/example-lane/rr; GO=/var/tmp/example-lane/gated-ok; LF=/var/tmp/lane-nine/cut39-list.txt
 SHARED="16147 16148 16149 16151"
-other_open=0; shared_open=0; opt_open=0
+other_open=0; shared_open=0; opt_open=0; notq=0
+QL=$(grep -v '^[[:space:]]*#' $RR/automerge-queue.txt 2>/dev/null | awk 'NF{print $1}' | tr -d '#' | sort -u)
 while read -r a b rest; do
   case "$a" in ''|'#'*) continue;; esac
   if [ "$a" = PENDING ]; then echo "PENDING $b (no PR number yet) UNSIGNED"; other_open=$((other_open+1)); continue; fi
@@ -21,12 +24,14 @@ while read -r a b rest; do
     OPEN) if [ -e "$GO/$h" ]; then s=SIGNED; else s=UNSIGNED; fi;;
     *) s="UNKNOWN($st)";;
   esac
+  if [ "$s" = SIGNED ]; then if grep -qx "$p" <<<"$QL"; then s="SIGNED QUEUED"; else s="SIGNED NOT-QUEUED"; notq=$((notq+1)); fi; fi
   sh=""; case " $SHARED " in *" $p "*) sh=" [shared-PC]";; esac
   echo "#$p ${h:0:8} $s$sh$opt"
   if [ "$s" = UNSIGNED ] || [ "${s#UNKNOWN}" != "$s" ]; then
     if [ -n "$sh" ]; then shared_open=$((shared_open+1)); elif [ -n "$opt" ]; then opt_open=$((opt_open+1)); else other_open=$((other_open+1)); fi
   fi
 done < "$LF"
+echo "SIGNED-NOT-QUEUED: $notq"
 if [ $other_open -eq 0 ] && [ $shared_open -gt 0 ]; then echo "VERDICT PICKER-CALL-NOW (all other required 39 items merged/signed; $shared_open shared-PC PR(s) unsigned; $opt_open optional unsigned)"
 elif [ $other_open -eq 0 ]; then echo "VERDICT ALL-39-SIGNED (shared-PC included; $opt_open optional unsigned)"
 else echo "VERDICT WAITING ($other_open other required 39 item(s) unsigned, $shared_open shared-PC unsigned, $opt_open optional unsigned)"; fi
