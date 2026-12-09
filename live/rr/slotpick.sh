@@ -256,7 +256,13 @@ if [ "$TLCAP" -gt 0 ] && [ -n "$TLKIND" ]; then TLOVER=; TLKEEP=
     [ -n "$ORD" ] && { exec 9>>"$LED.lock"; flock -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && ord_upsert; }
     [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
   elif [ -n "$TLOVER" ]; then say "TL-CAP:$TLOVER: no more check-tests-lane rows there"; fi; fi
-exec 9>>"$LED.lock"; flock -w "${SLOTPICK_LOCK_WAIT:-90}" 9 || say "WARN: ledger lock busy ${SLOTPICK_LOCK_WAIT:-90} s; picking without it"
+# L6 9 Dec 11:5xZ (observer YES via XO, part (b) of the ledger-lock convoy fix): on a lock timeout never pick unlocked: HOLD,
+# exit 4, no pick, no ledger write. The reason (with the caller's hint, for -54's head-timeout count) goes to stderr and to the
+# side file $LED.lockbusy, not the ledger: nothing is written to the ledger without its lock.
+exec 9>>"$LED.lock"; flock -w "${SLOTPICK_LOCK_WAIT:-90}" 9 || { _lbh=${SLOTPICK_TAGHINT:-nohint}; _lbh=${_lbh//[$'\t\n']/ }
+  _lbm="HOLD: lock busy ${SLOTPICK_LOCK_WAIT:-90} s; no pick, no ledger write (exit 4; retry next round): $_lbh"
+  echo "slotpick: $_lbm" >&2; echo "# $(date +%s) $_lbm" >> "$LED.lockbusy" 2>/dev/null
+  [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; }
 [ -n "$ORD" ] && ord_upsert
 # L9 4 Dec (XO order; L6's measurement: worker_b admitted 4 rows in 58 s at 23:11Z and worker_a 10 in 65 s at 23:16Z, each
 # on a dip of the lagging 5-min load just under the hold, ledger rr/slotpick-recent.txt). PACE, read UNDER the ledger lock so
