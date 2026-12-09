@@ -1516,6 +1516,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["refusals"] = inject["refusals"] if "refusals" in inject else refusal_facts(c, now)
     f["union_launches"] = inject["union_launches"] if "union_launches" in inject else union_launches(c, now)
     f["chain_pause"] = inject["chain_pause"] if "chain_pause" in inject else chain_pause_text()
+    f["union_chain"] = inject["union_chain"] if "union_chain" in inject else union_chain_facts(c, now)
     f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)
     f["merges_since"] = inject.get("merges_since", {})
     if "merges_since" not in inject and f["full_runs"]:
@@ -2084,6 +2085,20 @@ def union_launches(c, now, back_s=12 * 3600):
     return dict(out)
 
 
+def union_chain_facts(c, now):
+    """What the union chain has done lately, to tell a stalled chain from a queue that moves. -> {'running': union rows
+    running now, 'last': the latest time a union row was placed, started or ended, or a union verdict (PASS, FAIL or
+    nothing-to-compile) was written} or None when the store cannot say."""
+    try:
+        running = c.execute("SELECT COUNT(*) FROM rows WHERE kind='union' AND state='running'").fetchone()[0]
+        a = c.execute("SELECT MAX(MAX(COALESCE(launched_at, 0)), MAX(COALESCE(started_at, 0)), MAX(COALESCE(ended_at, 0))) "
+                      "FROM rows WHERE kind='union'").fetchone()[0] or 0
+        b = c.execute("SELECT MAX(updated_at) FROM unions").fetchone()[0] or 0
+    except (sqlite3.Error, TypeError):
+        return None
+    return {"running": int(running or 0), "last": max(a, b)}
+
+
 def chain_pause_text():
     """The first line of lane 9's pause marker for the union chain (lane-nine/union/CHAIN-PAUSED*.txt), or None."""
     try:
@@ -2098,9 +2113,13 @@ def chain_pause_text():
 
 def rule_refused_same_reason(f):
     """A signed, queued change is refused by the merge loop for the same reason, round after round.
-      UNION-NOT-LAUNCHED <queue>: refused "union check pending" for over 10 minutes and no union check has been placed
-        for the change since the refusals began (a warning; a page at 30 minutes). Normally one is launched within a
-        round or two; when none is, the chain that launches them is paused or stuck, and every signed change waits.
+      UNION-NOT-LAUNCHED <queue>: refused "union check pending" for over 10 minutes, no union check has been placed
+        for the change since the refusals began and the refusal names no union row, AND the union chain is stalled:
+        lane 9's pause marker is in, or nothing has happened on the chain for 10 minutes (no union row running, none
+        placed, started or ended, no verdict written). A warning; a page when both the wait and the silence pass 30
+        minutes. A change waiting its turn behind a chain that moves, or one whose union is "nothing to compile" (no
+        row is ever launched for it), is a queue and is not said (9 Dec 2026: #86060 and #86074 were, falsely). When
+        the chain's state cannot be read the rule cannot tell the two apart and says so as an info line.
       REFUSED-SAME-REASON main <reason>: on the main queue, any reason that is not a deliberate hold, for an hour
         ("union pending" with its union launched: 90 minutes, between the 90% and 99% points of a week of episodes).
     Deliberate holds (a hold file or label, the chain order, a draft, a moved head) are other alerts' business."""
@@ -2115,20 +2134,31 @@ def rule_refused_same_reason(f):
     for log in ("main", "int"):
         up = [r for r in live if r["log"] == log and r["reason"] == "union-pending"]
         none = [r for r in up if age(r) > UNION_UNLAUNCHED_WARN_S
-                and not any(t >= r["first_seen"] - 120 for t in launches.get(int(r["pr"]), []))]
+                and not any(t >= r["first_seen"] - 120 for t in launches.get(int(r["pr"]), []))
+                and "(l9union" not in (r.get("sample") or "")]      # the refusal names the union row carrying its tree
+        pause, chain = f.get("chain_pause"), f.get("union_chain")
+        quiet = None if chain is None else (0 if chain.get("running") else max(0, now - (chain.get("last") or 0)))
+        if none and not pause and quiet is not None and quiet <= UNION_UNLAUNCHED_WARN_S:
+            none = []       # the chain is working: these wait their turn, or have nothing to compile and no row to launch
         if none:
             none.sort(key=lambda r: r["first_seen"])
-            sev = "page" if age(none[0]) > UNION_UNLAUNCHED_PAGE_S else "warn"
-            pause = f.get("chain_pause")
+            if pause:
+                sev, state = ("page" if age(none[0]) > UNION_UNLAUNCHED_PAGE_S else "warn"), ""
+            elif quiet is None:
+                sev, state = "info", (" The watchdog cannot read the union chain's state from the store, so it cannot tell a stalled "
+                                      "chain from a queue that moves: this is the age only.")
+            else:
+                sev = "page" if age(none[0]) > UNION_UNLAUNCHED_PAGE_S and quiet > UNION_UNLAUNCHED_PAGE_S else "warn"
+                state = (f" Nothing has happened on the union chain for {dur(quiet)}: no union row is running, none was placed, "
+                         f"started or ended, and no verdict was written.")
             out.append(Alert(f"UNION-NOT-LAUNCHED {_QNAME[log]}", sev,
                              f"{len(none)} signed change(s) in the {_QNAME[log]} merge queue are refused round after round with "
                              f"\"{none[0]['sample'][:80]}\", and NO union check has been launched for them since the refusals "
-                             f"began: {', '.join(name(r) for r in none[:8])}{' and more' if len(none) > 8 else ''}. A union check is "
-                             f"normally launched within a round or two; when none is, the union chain that launches them is paused "
-                             f"or stuck, and every signed change behind it waits."
+                             f"began: {', '.join(name(r) for r in none[:8])}{' and more' if len(none) > 8 else ''}.{state}"
                              + (f" Lane 9's pause marker for the chain says: \"{pause}\"." if pause else "")
-                             + " Lane 9 owns the chain (lane-nine/union): it resumes it, or launches these unions by hand.",
-                             {"queue": _QNAME[log], "changes": [r["pr"] for r in none], "oldest_s": age(none[0])}))
+                             + (" When the chain that launches union checks is paused or stuck, every signed change behind it waits."
+                                " Lane 9 owns the chain (lane-nine/union): it resumes it, or launches these unions by hand." if sev != "info" else ""),
+                             {"queue": _QNAME[log], "changes": [r["pr"] for r in none], "oldest_s": age(none[0]), "chain_quiet_s": quiet}))
         if log != "main":
             continue
         by = collections.OrderedDict()
