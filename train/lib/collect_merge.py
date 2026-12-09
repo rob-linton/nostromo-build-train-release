@@ -1,7 +1,11 @@
 """collect_merge: dated events from the two merge logs (WP2). Reads only.
 
-  rr/automerge.log      the main merge loop        lines 'HH:MM:SSZ <VERB> #<PR> ...' (UTC time of day, no date)
-  rr/automerge-l9.log   the integration merge loop
+  rr/automerge.log      the main merge loop        lines 'YYYY-MM-DDTHH:MM:SSZ <VERB> #<PR> ...' (full UTC stamp, from
+                                                   10 Dec) after older lines 'HH:MM:SSZ <VERB> #<PR> ...' (time of day only)
+  rr/automerge-l9.log   the integration merge loop (time of day only; the same reader takes either form)
+
+A dated line is stored at its own moment. A time-only line is dated by tailer.date_batch: from the dated line after it
+when there is one, else against the clock.
 
 Events
   merge.merged           subject PR; head8, target, sha (merge commit), tree (first 8 of the checked tree)
@@ -39,7 +43,7 @@ CREATE INDEX IF NOT EXISTS refusals_open ON refusals(open, pr);
 CREATE INDEX IF NOT EXISTS refusals_pr ON refusals(pr, reason);
 """
 
-LINE = re.compile(r"^\d\d:\d\d:\d\dZ (?P<verb>[A-Z][A-Z0-9-]*) #(?P<pr>\d+):? ?(?P<rest>.*)$")
+LINE = re.compile(r"^(?:\d{4}-\d\d-\d\dT)?\d\d:\d\d:\d\dZ (?P<verb>[A-Z][A-Z0-9-]*) #(?P<pr>\d+):? ?(?P<rest>.*)$")
 MERGED = re.compile(r"^(?P<head8>[0-9a-f]{7,40}) -> (?P<target>\S+) (?P<sha>[0-9a-f]{40})(?: \(tree = sim (?P<tree>[0-9a-f]+)\))?")
 UNION_OK = re.compile(r"^merged tree (?P<tree>[0-9a-f]+) \((?P<status>.*)\)\s*$")
 LAUNCHED = re.compile(r"union check launched on merged tree [0-9a-f]+: UNION-TREE (?P<tree>[0-9a-f]{40}) TAG (?P<tag>\S+)")
@@ -125,7 +129,7 @@ def collect(c, ctx):
         lines, backfill, _ = tailer.tail_lines(c, key, path, BACKFILL_LINES)
         if not lines:
             continue
-        times = tailer.date_batch([tailer.sec_of_day(l) for l in lines], now)
+        times = tailer.date_batch([tailer.line_stamp(l) for l in lines], now)
         bf = {"backfill": True} if backfill else {}
         for line, t in zip(lines, times):
             m = LINE.match(line)
