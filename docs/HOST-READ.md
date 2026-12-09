@@ -18,6 +18,12 @@ at 07:48Z:
 | `vmstat 1 2` (the iowait figure) | 1.01 s | 1.01 s |
 | counting full-suite rows (`find` + `grep`, 117 to 140 scripts) | 0.22 s | 0.28 s |
 
+*Note, 9 Dec 2026, on the two slot counts in the table's heading.* The picker's slot lists are 22 on worker_a and 24
+on worker_b (`train/sched/pick.py`, `I1` and `I2`), and they were the same when this was written (the file at commit
+revision-3f032c0e2, the last before 08:00Z on 7 Dec). So "24 slots" and "36 slots" are not the picker's lists. What they
+counted is not recorded here and has not been verified: the per-slot timings were taken on the hosts by hand. The
+figures in the table are left as written.
+
 That is the 9 to 12 s a decision takes (median 9.3 s in the engine's first ten minutes, 22 to 37 s when the hosts were
 busy). The directory listing is about 70% of it.
 

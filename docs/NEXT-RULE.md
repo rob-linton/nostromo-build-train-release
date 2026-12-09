@@ -1,5 +1,11 @@
 # The rows next to start are told to poll soon
 
+**State on 9 Dec 2026: the rule is in the engine on main and in the pinned engine, revision-3df6e8065, which has decided
+since 06:20:30Z on 8 Dec (`install-engine.sh --swap-equal`; `rr/CHANGES.md`). It is NOT switched on:
+`rr/SCHED-V3-NEXT` does not exist. Its watch's unit file, `train/units/train-next-watch.service`, is in the repo and
+not installed. It does nothing until lane 6's launchers ask for the fast-poll answer.** The state line below is as
+first written, when the rule was on a branch; it is kept for the record.
+
 Design and evidence, 8 Dec 2026 (AEDT), for the observer's read. **State: BUILT on branch `sched-next` (commit revision-a97231bff,
 engine `train/sched/pick.py` sha256 revision-e0f2c19e2), NOT installed. `rr/SCHED-V3-NEXT` does not exist.** Ordered by the
 observer (14:12 AEDT 8 Dec) from the table below.

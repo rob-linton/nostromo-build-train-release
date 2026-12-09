@@ -459,6 +459,18 @@ Next, each at the XO's minute, one at a time: `head.sh observe`; one watchdog re
 
 ### State of the scheduler at 09:23Z on 7 Dec 2026 (the first evening under the engine), and where each piece is written up
 
+**State on 9 Dec 2026, where it differs from the table below** (from `rr/CHANGES.md`; the table is kept as it stood):
+
+- The engine deciding is **revision-3df6e8065**, swapped in from revision-526638acb at 06:20:30Z on 8 Dec (the fourth swap). It
+  carries the next-rows rule (`docs/NEXT-RULE.md`).
+- `rr/SCHED-V3-NEXT` does not exist: the next-rows rule is not switched on, and its watch's unit is not installed.
+- `rr/SCHED-V3-CAPHEAD` does not exist: the confined head is still off, and its watch's unit is not installed.
+- The asking-head rule is on since 07:28:47Z on 7 Dec; the floor on since 01:59:30Z on 8 Dec; the lean read on; the
+  placement rule in observe. Those rows stand.
+- The charge table's values change and are not the revision-cf35434db file any more: the file itself and its CHANGES lines
+  are the source. The watch withdrew a lowered file at 23:19:04Z on 8 Dec; the file went back in at 23:24:15Z and
+  was changed at 23:38:07Z.
+
 | piece | state | since | written up in |
 |---|---|---|---|
 | the v3 engine decides row starts | on; engine revision-526638acb (revision-bed9f7bf0 until the third swap, revision-ceb73ec4c until the second, revision-291d6e3dc until the first), picker revision-770b23885 | 06:32:13Z 7 Dec; swapped 08:48:39Z 7 Dec and 01:17:19Z and 04:16:08Z 8 Dec | this file; `docs/HOST-READ.md` (the swap); `docs/FLOOR-RULE.md` (the second) |
