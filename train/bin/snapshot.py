@@ -113,6 +113,41 @@ def collect():
     return out, skipped
 
 
+ISOLATE_MAX = 80          # more added or changed files than this in one pass: too many to try one by one; the pass is blocked as before
+
+
+def isolate_flagged(git, repo, added, changed, removed, scanned):
+    """Which of this pass's added or changed files does the staged-secret scan flag when staged ALONE? -> their paths
+    relative to live/ (never the flagged text), or None when it cannot say: more than ISOLATE_MAX files, or no single
+    file is flagged. Leaves nothing staged. Removed files cannot carry a secret into the record and are not tried."""
+    cand = list(changed) + list(added)
+    if len(cand) > ISOLATE_MAX:
+        return None
+    flagged = []
+    for rel in cand:
+        subprocess.run(git + ["add", "--", os.path.join("live", rel)], check=True)
+        bad = scanned().returncode != 0
+        subprocess.run(git + ["reset", "-q", "--", os.path.join("live", rel)])
+        if bad:
+            flagged.append(rel)
+    return flagged or None
+
+
+def put_back(git, repo, rel):
+    """Leave a flagged file out of the record: its copy in live/ goes back to the last recorded form (or is deleted when
+    it was never recorded), so the checkout is clean and the flagged text is not kept in the repo's folder."""
+    path = os.path.join(repo, "live", rel)
+    r = subprocess.run(git + ["show", "HEAD:" + os.path.join("live", rel)], capture_output=True)
+    if r.returncode == 0:
+        with open(path, "wb") as f:
+            f.write(r.stdout)
+    else:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--commit", action="store_true")
@@ -160,16 +195,43 @@ def main():
     if subprocess.run(git + ["diff", "--cached", "--quiet", "--", "live"]).returncode == 0:
         print("SNAPSHOT-COMMIT nothing to commit")
         return 0
-    # the fleet's own staged-secret scan (product repo), when it is on this box: a finding unstages everything and nothing
-    # is committed or pushed. snapshot's own pattern check above already refused to copy a file that matched.
-    scan = os.path.expanduser("~/src/sample_project/scripts/secret-scan-staged.sh")
+    # the fleet's own staged-secret scan (product repo), when it is on this box. A finding no longer stops the whole
+    # record: the flagged file(s) are found by staging one file at a time, LEFT OUT (their copy put back to the last
+    # recorded form), named in live/SKIPPED.txt, and the rest is committed. 9 Dec 2026 03:40Z: one false match in one of
+    # lane 6's scripts (a row name ending in "key" beside a commit id) stopped every file's record for twenty minutes and
+    # left the checkout with uncommitted files, which stops an ordinary pull. Fail closed where it cannot isolate: if
+    # no single file is flagged yet the whole set is, or there are too many files to try, nothing is committed (rc 3).
+    scan = os.environ.get("SNAPSHOT_SECRET_SCAN") or os.path.expanduser("~/src/sample_project/scripts/secret-scan-staged.sh")
     if os.path.exists(scan):
-        r = subprocess.run(["bash", scan], cwd=a.repo, capture_output=True, text=True)
+        def scanned():
+            return subprocess.run(["bash", scan], cwd=a.repo, capture_output=True, text=True)
+        r = scanned()
         if r.returncode != 0:
             subprocess.run(git + ["reset", "-q", "--", "live"])
-            print("SNAPSHOT-SECRET-SCAN-BLOCKED rc", r.returncode, (r.stdout + r.stderr).strip()[-300:])
-            return 3
-        print("SNAPSHOT-SECRET-SCAN ok")
+            flagged = isolate_flagged(git, a.repo, added, changed, removed, scanned)
+            if flagged is None:
+                print("SNAPSHOT-SECRET-SCAN-BLOCKED rc", r.returncode, (r.stdout + r.stderr).strip()[-300:])
+                return 3
+            for rel in flagged:
+                put_back(git, a.repo, rel)
+                print("SNAPSHOT-SECRET-SCAN-SKIPPED", rel)
+            with open(os.path.join(live, "SKIPPED.txt"), "a") as f:
+                for rel in flagged:
+                    f.write(f"live/{rel}\tSECRET-SCAN: flagged by the staged-secret scan; not recorded this pass\n")
+            subprocess.run(git + ["add", "-A", "live"], check=True)
+            r2 = scanned()
+            if r2.returncode != 0:                       # still flagged with those files out: do not guess further
+                subprocess.run(git + ["reset", "-q", "--", "live"])
+                print("SNAPSHOT-SECRET-SCAN-BLOCKED rc", r2.returncode, "after leaving out", len(flagged), "file(s):", (r2.stdout + r2.stderr).strip()[-200:])
+                return 3
+            added = [x for x in added if x not in flagged]
+            changed = [x for x in changed if x not in flagged]
+            print("SNAPSHOT-SECRET-SCAN ok with", len(flagged), "file(s) left out")
+            if subprocess.run(git + ["diff", "--cached", "--quiet", "--", "live"]).returncode == 0:
+                print("SNAPSHOT-COMMIT nothing to commit")
+                return 0
+        else:
+            print("SNAPSHOT-SECRET-SCAN ok")
     n = len(added) + len(changed) + len(removed)
     names = ", ".join((changed + added + removed)[:6]) + (" ..." if n > 6 else "")
     body = "\n".join([f"changed {r} sha256={sha(os.path.join(live, r))[:12]}" for r in changed[:100]] +
