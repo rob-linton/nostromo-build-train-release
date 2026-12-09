@@ -18,7 +18,12 @@ M = {
     "docs-only-is-still-an-error": (PL, "        if word == 'error' and (p['text'] or '').startswith('DOCS-ONLY-NO-ROW'):", "        if False:"),
     "retry-the-picker-hold-is-still-an-error": (PL, "            word = 'retry'                 # the picker's", "            pass  # 'retry'                 # the picker's"),
     "retry-the-window-never-ends": (PL, "and p['t'] >= now - RETRY_S:", "and True:"),
-    "retry-the-four-hour-give-up-is-a-retry": (PL, "_RETRY_TEXT = re.compile(r'^slotpick: (?:HOLD(?:-FASTPOLL)?: |PACE: |LOAD-HOLD \\d|WAIT: head is |WAIT-UNLOCKED: )')   # WAIT-UNLOCKED: lane 6's herd cut (B), 9 Dec", "_RETRY_TEXT = re.compile(r'^(?:slotpick: (?:HOLD(?:-FASTPOLL)?: |PACE: |LOAD-HOLD \\d|WAIT: head is |WAIT-UNLOCKED: )|HELD-NOT-LAUNCHED)')   # WAIT-UNLOCKED: lane 6's herd cut (B), 9 Dec"),
+    # 10 Dec (observer ruling): the give-ups ARE retries now; the old mutant "the four-hour give-up is a retry" is the rule.
+    "giveup-is-still-owed-at-once": (PL, "            word = 'retry'                 # a give-up the re-placers", "            pass  # 'retry'                 # a give-up the re-placers"),
+    "giveup-window-never-ends": (PL, "_GIVEUP_TEXT.match(p['text'] or '') and now - p['t'] <= RETRY_S:", "_GIVEUP_TEXT.match(p['text'] or '') and True:"),
+    "giveup-any-no-pick-text-is-a-retry": (PL, "and _GIVEUP_TEXT.match(p['text'] or '') and", "and True and"),
+    "giveup-head-moved-becomes-a-retry": (PL, "        if word in ('error', 'no-pick') and _GIVEUP_TEXT", "        if word in ('error', 'no-pick', 'head-moved') and _GIVEUP_TEXT"),
+    "giveup-not-anchored": (PL, "_GIVEUP_TEXT.match(p['text'] or '')", "re.search(_GIVEUP_TEXT.pattern[1:], p['text'] or '')"),
     "retry-not-anchored-at-the-start": (PL, "_RETRY_TEXT.match(p['text'] or '')", "re.search(_RETRY_TEXT.pattern[1:], p['text'] or '')"),
     "a-launched-line-before-the-refusal-closes-it": (PL, "last_launch_t.get((n, p['head']), 0) >= p['t']", "last_launch_t.get((n, p['head']), 0) > 0"),
     "a-launch-in-the-same-second-does-not-close-it": (PL, "last_launch_t.get((n, p['head']), 0) >= p['t']", "last_launch_t.get((n, p['head']), 0) > p['t']"),
