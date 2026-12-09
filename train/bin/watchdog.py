@@ -2346,24 +2346,20 @@ def picker_release(hint, nums, stems):
 
 
 def release_miss(hint, nums, stems, release):
-    """Pure. A release row the picker's lookup misses -> why, in a few words, or None. Mechanical cases only (lane 6:
-    a stem family such as l4ab against l4nm cannot be matched; the placement log or the launcher's header is the link):
-      a release change number sitting in the hint where the picker does not read it (inside a row name, or after
-        another "#digits");
-      a stem's own number inside a row name that does not start with the stem (l4tl16080 against tag:l4tls16080);
-      a hint whose "#digits" is the release number itself (`l4abg #39`): a release row named by its release, not a change."""
+    """Pure. A release row the picker's lookup misses -> why, in a few words, or None. EXACT matches only (observer 10 Dec
+    02:55 AEDT: substring matches made five false warnings in 40 min: cover14984g1594 "carried" 1594, a gate-hash suffix,
+    and l5r15546 "carried" the number of the fronted stem l5tls15546). A row counts as release only by its change number
+    read from a "#NNNN" in its hint, or by an exact tag stem; a number inside a row name proves nothing. Cases said:
+      a release change's "#NNNN" in the hint after another "#digits" (the picker reads only the first);
+      a hint whose "#digits" is the release number itself (`l4abg #39`): a release row named by its release, not a change.
+    A stem match needs no case: the picker itself matches a hint word that starts with a stem."""
     if picker_release(hint, nums, stems):
         return None
-    runs = re.findall(r"(?<!\d)(\d{4,6})(?!\d)", hint)
-    for n in runs:
+    marks = re.findall(r"#(\d+)", hint)
+    for n in marks[1:]:
         if n in nums:
-            return f"release change #{n} is in the hint where the picker does not read it"
-    for s in stems:
-        for n in re.findall(r"\d{4,6}", s):
-            if n in runs:
-                return f"row name carries {n}, the number of release stem tag:{s}, but does not start with that stem"
-    m = re.search(r"#(\d+)", hint)
-    if release and m and m.group(1) == str(release):
+            return f"release change #{n} is in the hint after another \"#<number>\", where the picker does not read it"
+    if release and marks and marks[0] == str(release):
         return f"the hint names release #{release}, not a change: no line of rr/class-release.txt can match it"
     return None
 
