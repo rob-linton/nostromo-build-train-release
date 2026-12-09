@@ -610,6 +610,7 @@ def main():
     ap.add_argument('--head', default=None, help='text of rr/SCHED-V3-HEAD to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker\'s')
     ap.add_argument('--floor', default=None, help='text of rr/SCHED-V3-FLOOR to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker')
     ap.add_argument('--caphead', default=None, help='text of rr/SCHED-V3-CAPHEAD to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker')
+    ap.add_argument('--load1', default=None, help='text of rr/SCHED-V3-LOAD1 to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker')
     ap.add_argument('--next', dest='nxt', default=None, help='text of rr/SCHED-V3-NEXT to put on the ENGINE side only, e.g. "mode observe"; in observe mode, and in on mode for callers that do not set SLOTPICK_FASTPOLL_OK, every answer must still equal the bash picker')
     ap.add_argument('--no-fastpoll', action='store_true', help='no scenario sets SLOTPICK_FASTPOLL_OK (as every live launcher before 8 Dec 2026): with rr/SCHED-V3-NEXT in on mode every answer must then still equal the bash picker')
     ap.add_argument('--placer', action='store_true', help="every call is made as lane 6's release placers make it: SLOTPICK_ORDERED_FLAG=/nonexistent (outside the ordered list even when rr/PICKER-ORDERED exists), SLOTPICK_HOLD_OK=1, SLOTPICK_DB 0 or 1, a '<tag> #<PR>' hint")
@@ -671,6 +672,8 @@ def main():
                     w(os.path.join(d, 'SCHED-V3-FLOOR'), a.floor.replace('\\n', '\n') + '\n')
                 if a.caphead is not None and (side == 'v3' or a.settings_both):
                     w(os.path.join(d, 'SCHED-V3-CAPHEAD'), a.caphead.replace('\\n', '\n') + '\n')
+                if a.load1 is not None and (side == 'v3' or a.settings_both):
+                    w(os.path.join(d, 'SCHED-V3-LOAD1'), a.load1.replace('\\n', '\n') + '\n')
                 if a.nxt is not None and (side == 'v3' or a.settings_both):
                     w(os.path.join(d, 'SCHED-V3-NEXT'), a.nxt.replace('\\n', '\n') + '\n')
                 if a.read is not None and (side == 'v3' or a.settings_both):
@@ -705,6 +708,8 @@ def main():
                 v = (v[0], v[1], v[2], {k: val for k, val in v[3].items() if k != 'SCHED-V3-FLOOR'})
             if a.caphead is not None and not a.settings_both:        # and for the confined head's
                 v = (v[0], v[1], v[2], {k: val for k, val in v[3].items() if k != 'SCHED-V3-CAPHEAD'})
+            if a.load1 is not None and not a.settings_both:          # and for the 1-minute start's
+                v = (v[0], v[1], v[2], {k: val for k, val in v[3].items() if k != 'SCHED-V3-LOAD1'})
             if a.nxt is not None and not a.settings_both:            # and for the next rows' file
                 v = (v[0], v[1], v[2], {k: val for k, val in v[3].items() if k != 'SCHED-V3-NEXT'})
             if a.via_handover:               # normalisation 4: the two flag files exist on the engine side only; a trip stays visible
@@ -786,6 +791,8 @@ def main():
         print('engine side ran with rr/SCHED-V3-FLOOR = %r' % a.floor)
     if a.caphead is not None:
         print('engine side ran with rr/SCHED-V3-CAPHEAD = %r' % a.caphead)
+    if a.load1 is not None:
+        print('engine side ran with rr/SCHED-V3-LOAD1 = %r' % a.load1)
     if a.nxt is not None:
         print('engine side ran with rr/SCHED-V3-NEXT = %r' % a.nxt)
     if a.read is not None:

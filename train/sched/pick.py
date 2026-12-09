@@ -291,6 +291,7 @@ class Locked(object):
         self.floor = None                # text of rr/SCHED-V3-FLOOR when readable (v3 only: the class floor)
         self.caphead = None              # text of rr/SCHED-V3-CAPHEAD when readable (v3 only: the confined head)
         self.nxt = None                  # text of rr/SCHED-V3-NEXT when readable (v3 only: the fast poll for the rows next to start)
+        self.load1 = None                # text of rr/SCHED-V3-LOAD1 when readable (v3 only: the hold reads the 1-minute load)
         self.upsert_now = None           # shadow only: the clock value of the bash picker's own list update (handed over)
         self.__dict__.update(kw)
 
@@ -835,6 +836,24 @@ def decide_steps(inp):
                 PLC = None
                 break
     PLON = PLC is not None and PLC['mode'] == 'on'
+    # v3 1-minute start (rr/SCHED-V3-LOAD1; ABSENT = the hold below is exactly the bash picker's). docs/LOAD1-RULE.md.
+    # The bash picker asks 5-minute load + charges against the hold. The 5-minute load answers five minutes late both
+    # ways: it let hosts climb over their cores (8 Dec 23:13Z, 23:43Z, 23:48Z: starts at 1-minute loads of 77 to 97
+    # against 5-minute loads of 58 to 74) and it refused starts on a host gone quiet (23:56Z: 1-minute 46, 5-minute 67).
+    # With the rule on, a host takes a start when its 1-MINUTE load + the charges of its starts in the window is at or
+    # under the hold. The 5-minute load over the hold still shuts the host (LOAD-HOLD above), and the start gap stands.
+    S1C = load1_params(lk.load1)
+    if S1C is not None and S1C['mode'] == 'on':
+        for h in HOSTS:
+            if h in L5 and float(L5[h]) > S1C['revert']:
+                d.effects.append(('revert', 'SCHED-V3-LOAD1', 'LOAD1-REVERT: %s load5 %s is over revert-over %s: '
+                                  'rr/SCHED-V3-LOAD1 set aside; the hold reads the 5-minute load again'
+                                  % (h, L5[h], awk_fmt(S1C['revert'])), now))
+                S1C = None
+                break
+    S1ON = S1C is not None and S1C['mode'] == 'on'
+    S1W = None if S1C is None else (S1C['window'] if S1C['window'] is not None else arith(PCHS))
+    S1H, S1OK5, S1OK1 = {}, [], []    # host -> what the rule saw; hosts open under the 5-minute hold; under the rule
     PLH = {}                         # host -> {'pl': projected load, 'cand': bool, 'why': text, 'parity_cand': bool}
     # bash:259-273 PACE
     PACE, PKEEP = '', False
@@ -890,8 +909,31 @@ def decide_steps(inp):
                 cht = '%d pick(s) x %s' % (rc, PCHG)
                 d.info['charged'][h] = rc * float(PCHG)
             over_hold = float(eff) > float(LH)
-            if over_hold:
-                why = (why + '; ' if why else '') + 'load5 %s + %s = %s over hold %s' % (L5[h], cht, eff, LH)
+            hold_why = 'load5 %s + %s = %s over hold %s' % (L5[h], cht, eff, LH) if over_hold else ''
+            if S1C is not None:
+                # every start on this host inside the charge window, as (age in seconds, its charge), newest first
+                picks = []
+                for x, t, c in pace_rows:
+                    ti = test_int(t)
+                    if place_slot_host(x) == h and ti is not None and ti > now - arith(PCHS):
+                        picks.append([now - ti, awk_num(awk_v(c)) if CBKON else float(PCHG)])
+                picks.sort()
+                inw = [p_ for p_ in picks if p_[0] < S1W]
+                c1 = sum(p_[1] for p_ in inw)
+                base1, name1 = (float(L1[h]), 'load1 %s' % L1[h]) if h in L1 else (float(L5[h]), 'load5 %s' % L5[h])
+                eff1 = '%.2f' % (base1 + c1)
+                over1 = float(eff1) > float(LH)
+                S1H[h] = {'load1': float(L1[h]) if h in L1 else None, 'load5': float(L5[h]), 'eff5': float(eff),
+                          'eff1': float(eff1), 'gap': rg > 0, 'picks': picks}
+                if rg == 0 and not over_hold:
+                    S1OK5.append(h)
+                if rg == 0 and not over1:
+                    S1OK1.append(h)
+                if S1ON:             # the rule decides the hold on this host
+                    cht1 = ('%d pick(s) charged %.2f by kind' % (len(inw), c1)) if CBKON else ('%d pick(s) x %s' % (len(inw), PCHG))
+                    hold_why = '%s + %s in the last %ds = %s over hold %s' % (name1, cht1, S1W, eff1, LH) if over1 else ''
+            if hold_why:
+                why = (why + '; ' if why else '') + hold_why
             if PLC is not None:
                 # The rule charges a row only while it runs: the bash picker reserves every start for 300 s, so a host
                 # that ran many short rows looked full (6 Dec: worker_a at 50 carried 44 points for rows that had
@@ -960,6 +1002,8 @@ def decide_steps(inp):
         return bool(pos) and not is_head and NXC['mode'] == 'on'
 
     d.info['pace'] = PACE.strip()[:400]      # logged only: what held which host, in the picker's own wording
+    if S1C is not None:              # recorded for every answer that reaches the pace step, a hold included
+        d.info['load1'] = {'mode': S1C['mode'], 'window': S1W, 'hold': float(LH), 'hosts': S1H, 'ok5': S1OK5, 'ok1': S1OK1}
     if PLC is not None:              # recorded for every answer, a hold included: what the rule saw on each host
         d.info['place'] = {'mode': PLC['mode'], 'target': PLC['target'], 'mingap': PLC['mingap'], 'margin': PLC['margin'],
                            'my': awk_num(MYCHG), 'hold': float(LH), 'hosts': PLH, 'prefer': None,
@@ -1264,6 +1308,28 @@ def caphead_params(text):
         f = line.split('#', 1)[0].split()
         if len(f) >= 2 and f[0] == 'mode' and f[1] in ('observe', 'on'):
             p['mode'] = f[1]
+    return p
+
+
+def load1_params(text):
+    """rr/SCHED-V3-LOAD1 -> its settings, or None when the file is absent (then every answer is as without the rule).
+    Lines "<name> <value>", # comments: mode observe|on (default observe: answer as without the rule, record what the
+    rule would do on each host); window (seconds: the charges of a host's starts this recent are added to its 1-minute
+    load; 30 to 300; default the picker's charge window, 300); revert-over (5-minute load at which the engine sets this
+    file aside while the mode is on; 80 to 96, default 92). Out-of-range or unreadable values keep the default."""
+    if text is None:
+        return None
+    p = {'mode': 'observe', 'window': None, 'revert': 92.0}
+    for line in text.split('\n'):
+        f = line.split('#', 1)[0].split()
+        if len(f) < 2:
+            continue
+        if f[0] == 'mode' and f[1] in ('observe', 'on'):
+            p['mode'] = f[1]
+        elif f[0] == 'window' and is_digits(f[1]) and 30 <= int(f[1]) <= 300:
+            p['window'] = int(f[1])
+        elif f[0] == 'revert-over' and is_decimal(f[1]) and 80.0 <= float(f[1]) <= 96.0:
+            p['revert'] = float(f[1])
     return p
 
 
@@ -1701,6 +1767,7 @@ def read_locked(base, env, led, lock_ok):
     lk.floor = _readable_text(os.path.join(base, 'SCHED-V3-FLOOR'))
     lk.caphead = _readable_text(os.path.join(base, 'SCHED-V3-CAPHEAD'))
     lk.nxt = _readable_text(os.path.join(base, 'SCHED-V3-NEXT'))
+    lk.load1 = _readable_text(os.path.join(base, 'SCHED-V3-LOAD1'))
     lk.now = clock()
     return lk
 
@@ -1967,7 +2034,7 @@ def run(argv, env):
         _append_json(path, {'t': int(time.time()), 'hint': env.get('SLOTPICK_TAGHINT', ''), 'kind': env.get('SLOTPICK_KIND', ''),
                             'class': i['class'], 'out': d.out or '', 'rc': d.rc, 'host': i['host'], 'slot': i['slot'],
                             'reason': i['reason'], 'loads': i['loads'], 'charged': i['charged'],
-                            'waiters_ahead': i['waiters_ahead'], 'waiters_behind': i.get('waiters_behind'), 'place': i.get('place'), 'head': i.get('head'), 'floor': i.get('floor'), 'caphead': i.get('caphead'), 'next': i.get('next'),
+                            'waiters_ahead': i['waiters_ahead'], 'waiters_behind': i.get('waiters_behind'), 'place': i.get('place'), 'head': i.get('head'), 'floor': i.get('floor'), 'caphead': i.get('caphead'), 'load1': i.get('load1'), 'next': i.get('next'),
                             'pace': i.get('pace'),
                             'ms': int((time.monotonic() - t0) * 1000),
                             # the lean read only (absent otherwise, so a full read's line is unchanged): logged, never acted on
@@ -2105,7 +2172,7 @@ def run_shadow(argv, env):
                                'ms': int((time.monotonic() - t0) * 1000)},
                         'same': (v_out == b_out and v_rc == b_rci),
                         'loads': {'bash': b_loads, 'v3': d.info['loads']},
-                        'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head'), 'floor': d.info.get('floor'), 'caphead': d.info.get('caphead'), 'next': d.info.get('next'),
+                        'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head'), 'floor': d.info.get('floor'), 'caphead': d.info.get('caphead'), 'load1': d.info.get('load1'), 'next': d.info.get('next'),
                         'waiters_ahead': d.info.get('waiters_ahead'), 'waiters_behind': d.info.get('waiters_behind'),
                         'args': list(argv)[:60], 'pace': d.info.get('pace'), 'ledger': led_info,
                         'enq_handed': bool(handed),
