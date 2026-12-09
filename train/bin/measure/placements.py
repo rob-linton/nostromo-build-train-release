@@ -176,7 +176,7 @@ def word_form(tag, head):
     return re.compile('^' + re.escape(tag[:-len(h) - 1]) + '-[a-z][a-z0-9]{0,15}-' + re.escape(h) + '$')
 
 
-def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WINDOW_S, old_s=OLD_S, count_s=COUNT_S):
+def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WINDOW_S, old_s=OLD_S, count_s=COUNT_S, done=None):
     """Pure. Which NOT-LAUNCHED lines are still open, and the counts for the status page.
       lines     raw lines, oldest first (file order is the order of events)
       changes   {change number (str): (state, head)} from the event store
@@ -220,6 +220,8 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
                 counts[p['kind']] += 1
             continue
         word = p['why'] if p['why'] in WORDS else 'error'
+        if word == 'error' and (p['text'] or '').startswith('DOCS-ONLY-NO-ROW'):
+            word = 'nothing-to-run'        # lane 6's docs rule: a documentation-only change gets no host rows by design (9 Dec)
         if word == 'error' and _RETRY_TEXT.match(p['text'] or '') and p['t'] >= now - RETRY_S:
             word = 'retry'                 # the picker's "not yet": not owed for RETRY_S (see RETRY_TEXT above)
         if p['t'] >= now - count_s:
@@ -233,6 +235,8 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
                 continue                   # no change and not a release row: nothing could ever close it; counted only
         else:
             st, head = changes.get(p['pr'], ('OPEN', None))      # a change the store has not seen yet is taken as open
+            if (p['pr'], p['head'][:8]) in (done or ()):
+                continue                   # signed, or in the merge queue, at this head: whatever the row was for is done (9 Dec)
             if st != 'OPEN' or (head is not None and not head.startswith(p['head'])):
                 continue
         # The row's launch closes the line when its LAUNCHED line carries the same second or a later one, whatever the order
@@ -309,6 +313,25 @@ def store_facts(now, state=None):
     return changes, launched, day
 
 
+def done_heads(state=None):
+    """Read only. {(pr as str, head8)} of the changes signed at their current head (signer_last SIGN) or in the merge
+    queue at it: a NOT-LAUNCHED line of such a change at that head is no longer owed (the XO and the observer, 9 Dec)."""
+    out = set()
+    try:
+        c = sqlite3.connect('file:%s?mode=ro' % os.path.join(state or STATE, 'state.db'), uri=True, timeout=5)
+    except sqlite3.Error:
+        return out
+    try:
+        for q in ("select pr, head from signer_last where verdict='SIGN'", 'select pr, head from queue'):
+            try:
+                out |= {(str(pr), (h or '')[:8]) for pr, h in c.execute(q)}
+            except sqlite3.Error:
+                pass                       # a store without the table (older or a test's): nothing is taken as done, so lines stay owed
+        return out
+    finally:
+        c.close()
+
+
 def facts(now, rr=None, state=None, bottoms=None):
     """Everything the watchdog needs, or {'unread': reason} when the file cannot be read."""
     rr = rr or RR
@@ -317,7 +340,8 @@ def facts(now, rr=None, state=None, bottoms=None):
     if lines is None:
         return {'unread': why}
     changes, launched, day = store_facts(now, state)
-    res = judge(lines, now, changes, launched, release_class(os.path.join(rr, 'class-release.txt')), bottoms, exempt_prs(os.path.join(rr, 'HOLD-INTEGRATION')))
+    res = judge(lines, now, changes, launched, release_class(os.path.join(rr, 'class-release.txt')), bottoms, exempt_prs(os.path.join(rr, 'HOLD-INTEGRATION')),
+                done=done_heads(state))
     res['last_write'] = int(os.path.getmtime(path))
     res['write_fails'] = write_fails(path + '.fail', now)
     res['store_rows_24h'] = day

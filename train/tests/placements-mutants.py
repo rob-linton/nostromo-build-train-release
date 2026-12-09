@@ -13,6 +13,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 PL, WD = "train/bin/measure/placements.py", "train/bin/watchdog.py"
 M = {
+    "done-signed-head-is-ignored": (PL, "            if (p['pr'], p['head'][:8]) in (done or ()):", "            if False:"),
+    "done-any-head-counts": (PL, "            if (p['pr'], p['head'][:8]) in (done or ()):", "            if any(pr == p['pr'] for pr, _ in (done or ())):"),
+    "docs-only-is-still-an-error": (PL, "        if word == 'error' and (p['text'] or '').startswith('DOCS-ONLY-NO-ROW'):", "        if False:"),
     "retry-the-picker-hold-is-still-an-error": (PL, "            word = 'retry'                 # the picker's", "            pass  # 'retry'                 # the picker's"),
     "retry-the-window-never-ends": (PL, "and p['t'] >= now - RETRY_S:", "and True:"),
     "retry-the-four-hour-give-up-is-a-retry": (PL, "_RETRY_TEXT = re.compile(r'^slotpick: (?:HOLD(?:-FASTPOLL)?: |PACE: |LOAD-HOLD \\d|WAIT: head is |WAIT-UNLOCKED: )')   # WAIT-UNLOCKED: lane 6's herd cut (B), 9 Dec", "_RETRY_TEXT = re.compile(r'^(?:slotpick: (?:HOLD(?:-FASTPOLL)?: |PACE: |LOAD-HOLD \\d|WAIT: head is |WAIT-UNLOCKED: )|HELD-NOT-LAUNCHED)')   # WAIT-UNLOCKED: lane 6's herd cut (B), 9 Dec"),

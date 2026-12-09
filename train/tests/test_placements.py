@@ -479,6 +479,31 @@ def the_status_line_says_how_many_lines_are_a_retry():
     line = W.placements_line(f)
     assert "retry 2 (the picker's own hold or wait answer: not owed for 30 min)" in line and "error 0 (owed)" in line, line
 
+
+@case
+def a_change_signed_or_queued_at_that_head_owes_nothing_and_docs_only_is_not_an_error():
+    ln = nl(600, "l1x86004-11111111", "86004", "error", "remote-run: the remote command is 162878 bytes")
+    assert [o["tag"] for o in judge([ln])["open"]] == ["l1x86004-11111111"], "owed, as before"
+    assert judge([ln], done={("86004", "11111111")})["open"] == [], "signed or queued at that head: nothing owed"
+    assert [o["tag"] for o in judge([ln], done={("86004", "22222222")})["open"]] == ["l1x86004-11111111"], "signed at ANOTHER head: still owed"
+    d = nl(600, "l1dg86004-11111111", "86004", "error", "DOCS-ONLY-NO-ROW 11111111 queue-X-gaterow.sh: DOCS-ONLY 11111111 base=main")
+    r = judge([d])
+    assert r["open"] == [] and r["counts"].get("nothing-to-run") == 1 and not r["counts"].get("error"), r
+
+
+@case
+def done_heads_reads_signed_and_queued_and_a_store_without_the_tables_gives_none():
+    import sqlite3 as _sq
+    d = os.path.join(TMP, "done-state"); os.makedirs(d, exist_ok=True)
+    c = _sq.connect(os.path.join(d, "state.db"))
+    c.execute("create table signer_last (pr integer, head text, verdict text)"); c.execute("create table queue (queue text, pr integer, head text)")
+    c.execute("insert into signer_last values (86004, '3819fb0b4937', 'SIGN')"); c.execute("insert into signer_last values (16005, '95f297c40b56', 'REFUSE')")
+    c.execute("insert into queue values ('main', 16006, 'e4f4e5693cd8')"); c.commit(); c.close()
+    assert P.done_heads(d) == {("86004", "11111111"), ("16006", "33333333")}, P.done_heads(d)
+    e = os.path.join(TMP, "empty-state"); os.makedirs(e, exist_ok=True)
+    _sq.connect(os.path.join(e, "state.db")).close()
+    assert P.done_heads(e) == set(), "no tables: nothing is done, so lines stay owed"
+
 def main():
     fails = 0
     for fn in CASES:
