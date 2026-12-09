@@ -19,6 +19,14 @@ for t in tags:
         a = shlex.split(d['args']) if isinstance(d['args'], str) else list(d['args'])
         pr = ''.join(c for c in a[0] if c.isdigit())[-5:]
         call = ['rowsr', pr, a[1], a[0], env.get('SLOTPICK_DB', '0')] + a[2:]
+    elif d['script'].endswith('queue-X-gaterow.sh'):   # older gate records: <sha> <tag> <gate list>
+        a = shlex.split(d['args']) if isinstance(d['args'], str) else list(d['args'])
+        pr = ''.join(c for c in a[1] if c.isdigit())[-5:]
+        call = ['gate', pr, a[0], a[1], env.get('SLOTPICK_DB', '0'), ' '.join(a[2:])]
+    elif d['script'].endswith('queue-X-gated-nx.sh') and env.get('L6_GATED_ONLY'):   # older gated records: <sha> <B>
+        a = shlex.split(d['args']) if isinstance(d['args'], str) else list(d['args'])
+        pr = ''.join(c for c in t if c.isdigit())[-5:]
+        call = ['gated', pr, a[0], a[1], env['L6_GATED_ONLY'], t[len('gated'):]]
     else:
         print(f'# NO-CALL {t}', file=sys.stderr); sys.exit(2)
     fn = call[0]

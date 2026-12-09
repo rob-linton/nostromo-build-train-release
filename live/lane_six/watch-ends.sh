@@ -1,14 +1,19 @@
 #!/bin/bash
-# watch-ends.sh <tag-glob>...: every 60 s (cap 115 min) resolve each glob to its newest rr/launch record; exit at the FIRST
-# glob whose row has a DETACHED-END or NOT-RUN line that was not there at start, printing it. WATCH_TEST=1: one pass, report state.
-RR=/var/tmp/example-lane/rr; declare -A seen
-st() { local t; t=$(ls -t $RR/launch/ | grep -E "^$1\.json$" | head -n 1 | sed 's/\.json$//'); [ -n "$t" ] || { echo "NOREC"; return; }
-  local o; o=$(timeout 50 bash $RR/poll-detached.sh $t 6000 2>&1); local e; e=$(echo "$o" | grep -a -E '^(DETACHED-END|NOT-RUN)' | tail -n 1 | cut -c1-90)
-  echo "$t|${e:-RUNNING}|$(echo "$o" | grep -a '^== rc=' | cut -c1-60 | tr '\n' ';')"; }
-for g in "$@"; do seen[$g]=$(st "$g" | cut -d'|' -f1,2); done
-[ "${WATCH_TEST:-0}" = 1 ] && { for g in "$@"; do echo "TEST $g -> ${seen[$g]}"; done; exit 0; }
-end=$(( $(date +%s) + 6900 ))
-while [ $(date +%s) -lt $end ]; do sleep 60
-  for g in "$@"; do s=$(st "$g"); k=$(echo "$s" | cut -d'|' -f1,2)
-    case "$k" in *"|RUNNING"|NOREC) ;; *) [ "$k" != "${seen[$g]}" ] && { echo "$(date -u +%TZ) ENDED $s"; exit 0; };; esac; done; done
-echo "WATCH-CAP $(date -u +%TZ)"
+# watch-ends.sh <statedir> <tag-regex> <launcher-out>...: for every tag matching <tag-regex> that a launcher out shows as DETACHED-LAUNCH,
+# print LAUNCHED once, then END (DETACHED-END + rc/test lines) once; exit when every launched tag has ended and all launchers are DONE.
+S=$1; RX=$2; shift 2; mkdir -p "$S"
+while true; do
+  alldone=1
+  for o in "$@"; do grep -q ' DONE ' "$o" 2>/dev/null || alldone=0
+    for t in $(grep -aoE "($RX)-[0-9a-f]{8}-[a-z0-9]+ DETACHED-LAUNCH" "$o" 2>/dev/null | cut -d' ' -f1 | sort -u); do
+      [ -e "$S/L-$t" ] || { touch "$S/L-$t"; echo "$(date -u +%TZ) LAUNCHED $t"; }
+      [ -e "$S/E-$t" ] && continue; alldone=0
+      for h in worker_a worker_b; do
+        r=$(printf '%s\n' "L=\$HOME/review_lane/detached/$t.log; [ -f \$L ] && grep -q DETACHED-END \$L && echo \"END \$(grep -m1 DETACHED-END \$L | cut -c1-60) | \$(grep -aE 'revoking_one_key|^test result|closed after|panicked|\[floor\]|GATEEV-VERDICT|^== rc=' \$L | tr '\n' ' ' | cut -c1-700)\"" | timeout 60 bash /var/tmp/example-lane/rr/ssh-interim.sh $h 2>/dev/null | grep '^END ')
+        [ -n "$r" ] && { touch "$S/E-$t"; echo "$(date -u +%TZ) $h $t $r" | awk '{print substr($0,1,900); fflush()}'; }
+      done
+    done
+  done
+  [ $alldone = 1 ] && exit 0
+  sleep 45
+done
