@@ -1700,6 +1700,103 @@ def docs_tl_drop(why):
     hit = [w for w in why if DOCS_TL_NOTRUN_RE.fullmatch(w)]
     return [w for w in why if w not in hit], [f'A-DOCS-NOT-NEEDED: {w[3:]} (docs-only head: no code file, check-tests-lane has nothing to run; XO 8 Dec)' for w in hit]
 
+# L9 10 Dec (XO + observer YES, Captain's "why don't docs-only PRs merge"; staged): BY-BINARY credit for a docs-only head. When
+# every changed path matches rr/docs-at-once.ere (the pinned DOCS_AT_ONCE_PIN) and docs_tl_block() kept the tests-lane NOT-RUN
+# reason because a test reads a changed doc, the whole lane is replaced by EXACTLY the reader tests: each <crate> <binary> row of
+# check-tests-lane-readers.tsv (head and base) that matches a changed path, plus each tests/<t>.rs (or tests/<t>/main.rs) of a
+# backend crate that names a changed doc. Fails closed (the lane reason stays): a '*' reader row, a doc named in any other file
+# (src/, build.rs, tools/, a tests/ helper module) on a line that LOADS it (include_str!/include_bytes!/fs read), a table, diff or
+# grep it cannot read, a path outside the pin, or any exception. A plain mention elsewhere (a link or a path in text) is not a
+# reader: the in-product link readers cover it. Any non-Rust file (script, Dart, YAML, JSON...) naming a changed doc keeps the lane. Every other reason (the docs D: bar, every other arm entry: book build, customer
+# scrub, links, lint; CI) is untouched, so a red docs gate still refuses.
+DOC_LOAD_RE = re.compile(r'include_(?:str|bytes)!|read_to_string|fs::read|File::open|read_dir|tokio::fs')
+_READER_TEST_RE = re.compile(r'(?:backend|keyservice)/crates/([^/]+)/tests/(?:([^/]+)\.rs|([^/]+)/main\.rs)$')
+# the whole tree is searched (a keyservice test include_str!s docs/admin-manual/src/SUMMARY.md: main 3bc51625), except the docs
+# themselves, vendored pub caches, markdown, and CI workflows (CI is its own required reason)
+_COMMENT_LINE_RE = re.compile(r'\s*(?:#|//|/\*|\*|<!--|;|--\s)')   # a whole-line comment in a non-Rust file (shell, Python, YAML, Dart, JS, HTML, SQL)
+DOC_READER_SCOPE = ['.', ':(exclude)docs/', ':(exclude)Documentation/', ':(exclude).flutter-pub-cache/', ':(exclude)*.md', ':(exclude).github/']
+def docs_readers_needed(G_, base_ref, H, sh_fn=None):
+    """(None, {(crate, binary)}, note) when the readers of this docs-only head's changed paths are all named test binaries;
+    else (reason, None, ''). Read-only git; never raises."""
+    try:
+        sh_fn = sh_fn or sh
+        pin = docs_at_once_re()
+        if pin is None: return f'{DOCS_AT_ONCE_ERE} missing or not the pinned pattern', None, ''
+        r1, mb_ = sh_fn(['git', '-C', G_, 'merge-base', base_ref, H]); mb_ = mb_.strip()
+        if r1 != 0 or not re.fullmatch(r'[0-9a-f]{40}', mb_): return 'merge-base could not be read', None, ''
+        r2, fl = sh_fn(['git', '-C', G_, 'diff', '--name-only', '--no-renames', mb_, H]); fs = [x for x in fl.splitlines() if x.strip()]
+        if r2 != 0 or not fs: return 'changed paths could not be read', None, ''
+        other = next((f for f in fs if not pin.match(f)), None)
+        if other: return f'{other} is outside the docs-at-once pattern', None, ''
+        pats = sorted({x for x in set(fs) | {os.path.basename(f) for f in fs} if x})
+        need, mentions = set(), set()
+        for side, ref in (('head', H), ('base', base_ref)):
+            e_, rows_ = readers_table_rows(G_, ref, side, sh_fn)
+            if e_: return e_, None, ''
+            for f in fs:
+                for r in rows_:
+                    if readers_glob_match(r[0], f):
+                        if r[2] == '*': return f'{READERS_TSV} row {r[0]} -> {r[1]} * at the {side}: every test of the crate reads it', None, ''
+                        need.add((r[1], r[2]))
+            r3, hits = sh_fn(['git', '-C', G_, 'grep', '-n', '-F', '-f', '/dev/stdin', ref, '--'] + DOC_READER_SCOPE, inp='\n'.join(pats) + '\n')
+            if r3 not in (0, 1): return f'git grep could not look at the {side} (rc={r3})', None, ''
+            for h in (hits.splitlines() if r3 == 0 else []):
+                parts = h.split(':', 3)
+                if len(parts) < 4: return f'git grep line not understood at the {side}: could not look', None, ''
+                path, text = parts[1], parts[3]
+                m = _READER_TEST_RE.match(path)
+                if m: need.add((m.group(1), m.group(2) or m.group(3))); continue
+                if path == READERS_TSV: continue   # the table itself: its rows are read above
+                if not path.endswith('.rs') and _COMMENT_LINE_RE.match(text): mentions.add(path); continue   # a comment cannot read a file
+                if not path.endswith('.rs'): return f'{path} names a changed doc at the {side} ({text.strip()[:80]}): not Rust, so a read cannot be told from a mention', None, ''
+                if DOC_LOAD_RE.search(text): return f'{path} loads a changed doc at the {side} ({text.strip()[:80]}): its crate must build and test', None, ''
+                mentions.add(path)
+        return None, need, f'{len(need)} reader binary(ies); {len(mentions)} file(s) only mention a changed doc'
+    except Exception as e_:
+        return f'docs readers check raised {type(e_).__name__}: could not look', None, ''
+
+def docs_reader_credit(need, newest, logs, cmd_fn=None):
+    """Pure but for cmd_fn (default step_cmd). (missing, credited): each (crate, binary) needs a GREEN newest step at this head
+    whose command runs `cargo test`/nextest for that crate (-p/--package <crate>) naming --test <binary>, and that step's count
+    for tests/<binary>.rs (or tests/<binary>/main.rs) is >= 1; a step naming only that one target may use its total instead."""
+    import fnmatch
+    cmd_fn = cmd_fn or step_cmd
+    missing, credited = [], []
+    for crate, binary in sorted(need):
+        ok_ = None
+        for lab, (rc, f, _) in sorted(newest.items()):
+            if rc != 0: continue
+            try: cmd = cmd_fn(f, lab) or ''
+            except Exception: cmd = ''
+            if not re.search(rf'(?:^|\s)(?:-p|--package)(?:\s+|=){re.escape(crate)}(?:\s|$)', cmd): continue
+            _, _, targets = named_tests(cmd)
+            if binary not in targets: continue
+            tc = logs.get(f, {}).get('tc', {}).get(lab) or {}
+            keys = tc.get('keys') or {}
+            kn = [k for k in keys if fnmatch.fnmatch(k, f'tests/{binary}.rs') or fnmatch.fnmatch(k, f'tests/{binary}/main.rs')]
+            n = sum(keys[k] for k in kn) if kn else (tc.get('tot', 0) if targets == {binary} else 0)
+            if n >= 1: ok_ = f'{lab} in {os.path.basename(f)} ran {n}'; break
+        if ok_: credited.append(f'{crate} --test {binary}: {ok_}')
+        else: missing.append(f'{crate} --test {binary}')
+    return missing, credited
+
+
+def docs_readers_decide(why, blk_, daw_, G_, base_ref, H, newest, logs, needed_fn=None, credit_fn=None):
+    """main()'s docs branch once docs_tl_block() kept the lane reason and docs-at-once declined. Returns (why, ignored lines).
+    Only the exact tests-lane NOT-RUN reason is touched: dropped when every reader binary is green at this head (none mapped
+    = no reader row needed), REPLACED by an 'A: docs readers' refusal naming the missing binaries otherwise, and kept as it is
+    when docs_readers_needed() declines (a mixed head, a '*' row, a loader line, anything it cannot read)."""
+    rr_, need_, rnote_ = (needed_fn or docs_readers_needed)(G_, base_ref, H)
+    if rr_ is not None:
+        return why, [f'A-DOCS-TL-KEPT: check-tests-lane NOT-RUN still needs its row: {blk_} (docs-at-once: {daw_}; readers: {rr_})']
+    miss_, okn_ = (credit_fn or docs_reader_credit)(need_, newest, logs)
+    if not miss_:
+        why2, tln_ = docs_tl_drop(why)
+        return why2, [f'A-DOCS-READERS: {w[len("A-DOCS-NOT-NEEDED: "):]} -- replaced by its reader tests, green at this head: {"; ".join(okn_) or "none mapped"} ({rnote_}); every docs gate still applies' for w in tln_]
+    if not any(DOCS_TL_NOTRUN_RE.fullmatch(w) for w in why): return why, []
+    return ([w for w in why if not DOCS_TL_NOTRUN_RE.fullmatch(w)] + [f'A: docs readers: docs-only head, the tests lane is replaced by its reader tests; not green at this head: {", ".join(miss_)}'],
+            [f'A-DOCS-READERS-NEEDED: {"; ".join(miss_)} ({rnote_}; credited: {"; ".join(okn_) or "none"})'])
+
 # Captain order 9 Dec ~03:30Z ("nothing to test PR's should be found and merged straight away"); observer rulings 03:40Z and
 # 14:54 AEDT 9 Dec (delegated; not the Captain's words), via XO: a change whose every path is under docs/ or Documentation/
 # signs with no rows ONLY when it removes nothing a product link can point at. ONE definition for the launcher and the signer:
@@ -3295,7 +3392,8 @@ def main():
                         if dao_:
                             why, tln_ = docs_tl_drop(why)
                             ignored += [f'A-DOCS-AT-ONCE: {w[len("A-DOCS-NOT-NEEDED: "):]} -- {daw_}; DOCLINKS is the doc check (readers kept the reason: {blk_[:120]})' for w in tln_]
-                        else: ignored.append(f'A-DOCS-TL-KEPT: check-tests-lane NOT-RUN still needs its row: {blk_} (docs-at-once: {daw_})')   # the reason stays in why
+                        else:   # L9 10 Dec (XO design, observer read pending): the lane is replaced by exactly its reader tests
+                            why, dri_ = docs_readers_decide(why, blk_, daw_, G, f'refs/l9s/base-{p}', H, newest, logs); ignored += dri_
             elif any(w in DOCS_DROPS for w in why):   # XO 9 Dec ruling: an e2e-browser-only change has no row to log
                 efs_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H)
                 if efs_ is not None and e2e_browser_only(efs_):
