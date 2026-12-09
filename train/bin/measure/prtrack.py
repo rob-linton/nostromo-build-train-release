@@ -90,6 +90,22 @@ def classify(p, f, now):
     return st, since, flag
 
 
+def step_rc(steps, rc):
+    """Pure. A row's result: the store's rc column is the LAUNCHER's exit code, not the tests' (9 Dec: two l4tls rows with
+    "[[1, \"T:check-tests-lane\"]]" read as green). -> 1 when any recorded step has a non-zero rc, 0 when steps are recorded
+    and all are 0, else the rc column (no steps on record)."""
+    try:
+        st = json.loads(steps) if steps else None
+    except (ValueError, TypeError):
+        st = None
+    if isinstance(st, list) and st:
+        try:
+            return 1 if any(int(x[0]) != 0 for x in st if isinstance(x, (list, tuple)) and x) else 0
+        except (ValueError, TypeError):
+            return rc
+    return rc
+
+
 def gather(now, c, prs, procs, waiters):
     """The facts for each PR from the store, the processes and the waiter list. -> [record]."""
     heads_open = {p['headRefName'] for p in prs}
@@ -103,7 +119,8 @@ def gather(now, c, prs, procs, waiters):
         hm = c.execute('select max(seen_at) from head_moves where pr=? and substr(new_head,1,8)=?', (n, h8)).fetchone()[0]
         if hm:
             head_at = hm
-        rows = c.execute('select state, rc, started_at, ended_at from rows where sha8=? and (pr=? or tag like ?)', (h8, n, '%%%d%%' % n)).fetchall()
+        rows = [(st, step_rc(steps, rc), s0, e0) for st, rc, s0, e0, steps in
+                c.execute('select state, rc, started_at, ended_at, steps from rows where sha8=? and (pr=? or tag like ?)', (h8, n, '%%%d%%' % n))]
         ev = c.execute("select t, data from events where kind='signer.verdict' and subject=? order by t desc limit 1", (str(n),)).fetchone()
         j = json.loads(ev[1]) if ev else {}
         # the latest signer.verdict event is the signer's own record; signer_last can lag it (9 Dec: #85948 read as NO-VERDICT

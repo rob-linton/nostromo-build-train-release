@@ -73,7 +73,7 @@ import sqlite3 as _sq, json as _js
 _db = tempfile.mkdtemp(prefix='prt-db-')
 _c = _sq.connect(os.path.join(_db, 'state.db'))
 for ddl in ('create table changes (pr integer, head_since integer, first_seen integer)', 'create table head_moves (pr integer, new_head text, seen_at integer)',
-            'create table rows (sha8 text, pr integer, tag text, state text, rc integer, started_at integer, ended_at integer)',
+            'create table rows (sha8 text, pr integer, tag text, state text, rc integer, started_at integer, ended_at integer, steps text)',
             'create table signer_last (pr integer, verdict text, head text, changed_at integer)', 'create table events (t integer, kind text, subject text, data text)',
             'create table queue (pr integer, head text, entered_at integer)'):
     _c.execute(ddl)
@@ -85,6 +85,11 @@ _r = P.gather(NOW, _c, [pr()], [], [])[0]
 check('a verdict EVENT at the current head counts as judged, though signer_last still names an older head (#85948, 9 Dec)', _r['stage'] == 'REFUSED-IDLE' and _r['signer'] == 'REFUSE' and _r['why'].startswith('T: unit x'))
 _c.execute('delete from events'); _c.commit()
 check('with no event, signer_last is used (here at an old head: not judged)', P.gather(NOW, _c, [pr()], [], [])[0]['stage'] == 'NO-VERDICT')
+
+print('# a row is red by its steps, not by the launcher rc')
+check('steps with a non-zero rc: red, though the rc column says 0', P.step_rc('[[1, "T:check-tests-lane"]]', 0) == 1)
+check('steps all 0: green, though the rc column says 1', P.step_rc('[[0, "T:a"], [0, "T:b"]]', 1) == 0)
+check('no steps on record (or unreadable): the rc column', P.step_rc(None, 3) == 3 and P.step_rc('', 0) == 0 and P.step_rc('not json', 2) == 2 and P.step_rc('[]', 5) == 5)
 
 print('# files')
 d = tempfile.mkdtemp(prefix='prtrack-')
