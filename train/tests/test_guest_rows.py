@@ -5,7 +5,7 @@ No network, no live store, no live folder: every read goes to a temp folder made
 changes open on 9 Dec 2026 are kept below as GitHub returned them, and lane 6's hand-written launcher lines for four of
 them (launchers 1475, 1483 and 1490) are kept byte for byte: they are the oracle.
 GUEST_ROWS_UNDER_TEST names another copy of the program to test (the planted-fault runner uses it)."""
-import importlib.util, io, json, os, sqlite3, subprocess, sys, tempfile, contextlib
+import importlib.util, io, json, os, re, shlex, shutil, sqlite3, subprocess, sys, tempfile, contextlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROG = os.environ.get('GUEST_ROWS_UNDER_TEST') or os.path.join(HERE, '..', 'bin', 'guest_rows.py')
 sys.dont_write_bytecode = True
@@ -206,10 +206,20 @@ def is_doc(p):
 
 ALL = []                                             # every plan made below, for the checks that must hold for all of them
 H, B = 'a' * 40, 'b' * 40
+API_HAND = 's3,azure,test-license-injection,dev-mock-storage'             # lane 6's hand list in launcher 1483
+# The product's OWN feature lists, as its scripts/check-tests-lane.sh --print-features gave them on 9 Dec 2026. The test
+# passes them in, as the program's reads layer does; the program holds no table.
+FEATS = {'sample_project-api': API_HAND + ',test-harness', 'sample_project-db': '', 'sample_project-arrow-flight': 'engine', 'sample_project-iceberg': '', 'sample_project-policy': ''}
+# Lane 6's published tests-lane step (rr/nltl-step.txt): launcher 1483's step with the base written as @B@. Made HERE from
+# the launcher line; the program keeps no copy of this text and gets it as an input.
+NLTL = re.search(r"^nltl 86105 \$H a86105tls \$B '(.*)' &$", L1483_TL).group(1).replace(BASE[86105], '@B@')
+T_LIB = 'a-sample_project-api.pr_2026_12_09_transfer_personal_library_tests'  # the step label of #86105's new test: crate and program
 
 
 def plan(files, pr=7001, head=H, base=B, **kw):
     kw.setdefault('is_doc', is_doc)
+    kw.setdefault('features', FEATS)
+    kw.setdefault('tl_step', NLTL)
     rows, notes = G.plan(files, pr, head, base, **kw)
     ALL.append((rows, notes))
     return rows, notes
@@ -236,21 +246,26 @@ def steps(row):
     return row['argv'][6:]
 
 
+def labels(row):
+    return [s.split('|', 1)[0] for s in steps(row)]
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 print('# the four changes lane 6 placed by hand')
+check('the published step made here is one line with the base once as @B@, and holds no commit', G.tl_step_ok(NLTL) and BASE[86105] not in NLTL and len(NLTL) == 814)
 rows, notes = real(86075)
 eq([r['name'] for r in rows], ['gfe86075'], '#86075: one row, the Flutter file row gfe86075')
 eq(rows[0]['env'].get('L6_FETEST'), 'test/features/admin/sso_directory_sync_no_mappings_confirm_test.dart test/features/users/own_email_proof_dialog_test.dart',
    '#86075: exactly the two changed test files, relative to frontend/, as lane 6 wrote them')
 eq(rows[0]['argv'], ['timeout', '14400', 'bash', 'queue-X-fe.sh', 'file', HEAD[86075]], '#86075: the command is queue-X-fe.sh file <commit>, as a list')
-eq(G.launcher_line(rows[0]), '( TP=gfe86075; ' + L1475_86075 + ' ) &',
-   '#86075: the line is lane 6\'s launcher 1475 line byte for byte, inside "( TP=gfe86075; ... ) &" (a reasoned difference: 1475 set no TP, '
-   'and the oracle says a line without TP writes a false NOT-LAUNCHED line; 1483 has the TP form)')
+eq(G.launcher_line(rows[0]), '( H=%s; TP=gfe86075; ' % HEAD[86075] + L1475_86075 + ' ) &',
+   '#86075: the line is lane 6\'s launcher 1475 line byte for byte, inside "( H=<commit>; TP=gfe86075; ... ) &" (a reasoned difference, by lane 6\'s answer 1: '
+   'every Flutter line carries H and TP inside its parentheses; the bare 1475 form is retired, it wrote false NOT-LAUNCHED lines)')
 check('#86075: no note says a file has no row', 'no-row' not in kinds(notes))
 
 rows, notes = real(86078, arm=ARM[86078])
 eq([r['name'] for r in rows], ['gfe86078'], '#86078: one row, the Flutter file row gfe86078 (nothing for the lock and manifest files)')
-eq(G.launcher_line(rows[0]), '( TP=gfe86078; ' + L1475_86078 + ' ) &', '#86078: lane 6\'s launcher 1475 line byte for byte, inside the TP form')
+eq(G.launcher_line(rows[0]), '( H=%s; TP=gfe86078; ' % HEAD[86078] + L1475_86078 + ' ) &', '#86078: lane 6\'s launcher 1475 line byte for byte, inside the H and TP form')
 t = text(notes, 'not-run-on-train')
 check('#86078: bench/, tests/embed and the lock and manifest files are NAMED as not run on the train',
       'bench/clearance-leak/guardrails/uv.lock' in t and 'tests/embed/requirements.txt' in t and 'package.json' in t and '.flutter-pub-cache/.gitignore' in t)
@@ -262,44 +277,63 @@ rows, notes = real(86083)
 eq(rows, [], '#86083: no row (end-to-end, MCP-chrome-testing and .claude files only), as lane 6 placed none')
 check('#86083: it says "nothing more runnable"', 'nothing more runnable' in text(notes, 'nothing'))
 t = text(notes, 'not-run-on-train')
-check('#86083: the three kinds of file are named', '(end-to-end)' in t and '(MCP-chrome-testing)' in t and '(.claude)' in t and 'no-row' not in kinds(notes))
+check('#86083: the kinds of file are named: browser specs and helpers by the signer\'s own pattern, the note under e2e/, MCP-chrome-testing, .claude',
+      '(end-to-end browser specs and helpers: no build-host row, by ruling): e2e/helpers/api.ts, e2e/standalone/share-creator-acl.spec.ts, e2e/standalone/share-creator-clearance.spec.ts' in t
+      and '(notes under e2e/): e2e/standalone/CATALOG.md' in t and '(MCP-chrome-testing)' in t and '(.claude)' in t and 'no-row' not in kinds(notes) and 'e2e-other' not in kinds(notes))
 eq(sum(len(n['files']) for n in notes if n['kind'] == 'not-run-on-train'), 32, '#86083: all 32 files are kept in the notes, none dropped')
 
 rows, notes = real(86105)
 eq(sorted(r['name'] for r in rows), ['a86105r', 'a86105tls', 'gatedef', 'gfe86105'], '#86105: the four rows lane 6 placed: gatedef, a86105r, gfe86105, a86105tls')
-eq(G.launcher_line(by(rows, 'gfe86105')), L1483_FE, '#86105 gfe86105: lane 6\'s launcher 1483 line byte for byte (the folder test/core/i18n; the changed test in it is not named twice)')
-eq(G.launcher_line(by(rows, 'a86105r')), L1483_RUST, '#86105 a86105r: lane 6\'s launcher 1483 line byte for byte (the new test alone, clippy and fmt for api and db)')
+eq(G.launcher_line(by(rows, 'gfe86105')), '( H=%s; ' % HEAD[86105] + L1483_FE[len('( '):],
+   '#86105 gfe86105: lane 6\'s launcher 1483 line byte for byte, with H= put inside the parentheses (lane 6\'s answer 1)')
 eq(G.launcher_line(by(rows, 'gatedef')), L1483_GATED.replace('"$EF"', EF), '#86105 gatedef: lane 6\'s launcher 1483 line byte for byte, with its $EF written out')
-eq(G.launcher_line(by(rows, 'a86105tls')), L1483_TL, '#86105 a86105tls: lane 6\'s launcher 1483 nltl line byte for byte')
+eq(G.launcher_line(by(rows, 'a86105tls')), L1483_TL, '#86105 a86105tls: with lane 6\'s published step, the nltl line is launcher 1483\'s byte for byte')
+eq(G.launcher_line(by(rows, 'a86105r')), L1483_RUST.replace('T:a-transfer-personal-library|', 'T:%s|' % T_LIB).replace(API_HAND, API_HAND + ',test-harness'),
+   '#86105 a86105r: lane 6\'s launcher 1483 line with two reasoned differences and no other: the test step\'s label names the crate and the program '
+   '(lane 9: one label for each test), and the feature list is the product\'s own, test-harness included (lane 6\'s answer 3)')
+r2, _ = real(86105, features=dict(FEATS, **{'sample_project-api': API_HAND}))
+eq(G.launcher_line(by(r2, 'a86105r')), L1483_RUST.replace('T:a-transfer-personal-library|', 'T:%s|' % T_LIB), '#86105 a86105r: given lane 6\'s hand feature list, only the label differs from launcher 1483')
 eq(by(rows, 'gatedef')['env'], {'L6_GATED_ONLY': '^T:sample_project-api\\[embedded-frontend\\]$', 'L6_TAGSFX': 'ef', 'L6_SLOT': None, 'L6_ENV_U': '1'}, '#86105 gatedef: the environment words')
 eq(by(rows, 'a86105r')['pick'], {'tag': 'a86105r', 'pr': 86105, 'db': 1}, '#86105 a86105r: picked as "pick a86105r 86105 1"')
 check('#86105 a86105r: needs a database (SLOTPICK_DB=1)', by(rows, 'a86105r')['needs_db'] and by(rows, 'a86105r')['env'].get('SLOTPICK_DB') == '1')
-eq(by(rows, 'a86105tls')['argv'][:5], ['nltl', '86105', HEAD[86105], 'a86105tls', BASE[86105]], '#86105 a86105tls: nltl P H TAG B STEP')
+eq(by(rows, 'a86105tls')['argv'], ['nltl', '86105', HEAD[86105], 'a86105tls', BASE[86105], NLTL.replace('@B@', BASE[86105])], '#86105 a86105tls: nltl P H TAG B STEP, the step being the published text with the base put in')
 check('#86105 a86105tls: the hint is expected capped (crates changed) and nltl is named as the one that decides', by(rows, 'a86105tls')['hint_expected'] == 'capped' and 'nltl decides' in by(rows, 'a86105tls')['reason'])
 check('#86105: the documentation and .claude files get no row and are not called unknown', 'no-row' not in kinds(notes) and 'Documentation/' in text(notes, 'docs') and '(.claude)' in text(notes, 'not-run-on-train'))
 check('#86105: no analyze row (no file under frontend/lib changed), as lane 6 placed none', not by(rows, 'gfa86105'))
+check('#86105: no note about features: every list was read, and an empty list (sample_project-db) is default features with nothing to say', 'features' not in kinds(notes))
 rows, notes = real(86105, gated=None)
 g = by(rows, 'gated86105')
 check('#86105 without the gated read: a gated row that lets lane 6\'s command decide (no L6_GATED_ONLY), and it says so plainly',
       g is not None and 'L6_GATED_ONLY' not in g['env'] and g['argv'][3:] == ['queue-X-gated.sh', HEAD[86105], BASE[86105]]
       and 'gated rows: not known without the gated read; lane 6\'s command computes them at launch' in text(notes, 'gated'))
+rows, notes = real(86105, tl_step=None)
+tl = by(rows, 'a86105tls')
+check('#86105 when lane 6\'s step file is not published: the row is planned WITHOUT a step text and marked as not launchable, with a note',
+      tl is not None and tl['argv'] == ['nltl', '86105', HEAD[86105], 'a86105tls', BASE[86105]] and tl['cannot_launch'] == 'lane 6\'s step file rr/nltl-step.txt is not published'
+      and 'cannot be launched yet: lane 6\'s step file rr/nltl-step.txt is not published' in text(notes, 'tests-lane')
+      and G.launcher_line(tl) == '# a86105tls cannot be launched yet: lane 6\'s step file rr/nltl-step.txt is not published')
 
 print('# the two changes with no hand oracle for their own rows')
 rows, notes = real(86099, arm=ARM[86099])
 eq([r['name'] for r in rows], ['a86099r', 'gated86099', 'a86099tls', 'gcb86099'], '#86099: a Rust row, a gated row, the scoped tests-lane row and the cargo-blocked gate row')
 st = steps(by(rows, 'a86099r'))
-eq(len([s for s in st if ' --test ' in s]), 24, '#86099 a86099r: one step for each of the 24 changed test programs')
+eq(labels(by(rows, 'a86099r')), ['T:a-sample_project-arrow-flight-tests', 'T:a-sample_project-iceberg.pr_2026_10_28_lgs_s2_6_iceberg_stream_max_len_tests',
+                                'T:a-sample_project-policy.pr_2026_06_20_column_visibility_tests', 'T:a-sample_project-policy.pr_2026_06_20_row_policy_resolver_tests',
+                                'T:b-clippy-arrow-flight-db-iceberg-policy', 'T:b-fmt-arrow-flight-db-iceberg-policy'],
+   '#86099 a86099r: ONE step for sample_project-arrow-flight (21 changed test programs, over six: lane 6\'s answer 5), one step each for the three others, then clippy and fmt')
+check('#86099 a86099r: the one step names all 21 programs with --test, keeps --no-fail-fast and the crate\'s own feature list',
+      st[0].count(' --test ') == 21 and st[0].startswith('T:a-sample_project-arrow-flight-tests|../scripts/test-lane.sh cargo test --locked -p sample_project-arrow-flight --features engine --no-fail-fast --test mcp_a5_query_engine_both_halves --test ')
+      and st[0].endswith(' --test pr_2026_11_24_row_labels_mfa_tests -- --test-threads=1'))
+eq(sum(s.count(' --test ') for s in st), 24, '#86099 a86099r: all 24 changed test programs are in the row, each once')
 check('#86099 a86099r: the helper tests/issue_81627_fixture/mod.rs is no test program: no step, and a note', not any('issue_81627' in s for s in st) and 'issue_81627_fixture/mod.rs' in text(notes, 'helper'))
 check('#86099 a86099r: clippy and fmt over the four changed crates together',
       st[-2] == 'T:b-clippy-arrow-flight-db-iceberg-policy|cargo clippy --locked -p sample_project-arrow-flight -p sample_project-db -p sample_project-iceberg -p sample_project-policy --features engine --all-targets -- -D warnings'
       and st[-1] == 'T:b-fmt-arrow-flight-db-iceberg-policy|cargo fmt --check -p sample_project-arrow-flight -p sample_project-db -p sample_project-iceberg -p sample_project-policy && echo FMT-OK')
-check('#86099: the crates with no feature list on record are named', 'sample_project-db, sample_project-iceberg, sample_project-policy' in text(notes, 'features'))
 eq(text(notes, 'no-row'), 'files this step has no row for: scripts/check-test-migration-runner.py, scripts/local-gates.tsv', '#86099: the two scripts/ files are the ones with no row')
 eq(G.launcher_line(by(rows, 'gcb86099')),
-   'TP=gcb86099; s=$(pick gcb86099 86099 0); [ -n "$s" ] && echo "gcb86099 :: $(res "$(L6_SLOT=$s SLOTPICK_DB=0 L6_ENV_U=1 timeout 200 bash queue-X-gaterow.sh $H gcb86099 \'scripts/governance-safety-battery.sh scripts/check-api-only-build.sh\' 2>&1)")" &',
-   '#86099 gcb86099: ONE gate row of exactly the two scripts the arm could not run (a reasoned difference from lane 6\'s hand row 4a22be5 of launcher 1490, '
-   'which ran three cargo steps it picked out of those scripts by hand: a program cannot know which cargo calls a script makes)')
-check('#86099: lane 6\'s hand line is a queue-X-l1-rows.sh row named 4a22be5, so the two differ in kind, not only in words', 'queue-X-l1-rows.sh 4a22be5' in L1490_86099 and 'queue-X-gaterow.sh' not in L1490_86099)
+   'TP=gcb86099; s=$(pick gcb86099 86099 1); [ -n "$s" ] && echo "gcb86099 :: $(res "$(L6_SLOT=$s SLOTPICK_DB=1 L6_ENV_U=1 timeout 200 bash queue-X-gaterow.sh $H gcb86099 \'scripts/governance-safety-battery.sh scripts/check-api-only-build.sh\' 2>&1)")" &',
+   '#86099 gcb86099: ONE gate row of exactly the two scripts the arm could not run, whole (lane 6\'s answer 8), with a database because the battery runs cargo tests against PostgreSQL (answer 7)')
+check('#86099: lane 6\'s hand line 4a22be5 (launcher 1490) was a queue-X-l1-rows.sh row of three cargo steps: a hand shortcut, by lane 6\'s own word', 'queue-X-l1-rows.sh 4a22be5' in L1490_86099 and 'queue-X-gaterow.sh' not in L1490_86099)
 t = text(notes, 'arm-not-run')
 check('#86099: the NOT-RUN checks are listed and not planned, also the two with cargo blocked',
       all(k in t for k in ('check-bin-target-tests.sh', 'check-tests-lane.sh', 'check-vector-security-suites.sh', 'check-share-cap-guard.sh'))
@@ -315,14 +349,15 @@ eq(by(rows, 'gfe11839')['env']['L6_FETEST'].split(),
     'test/features/files/widgets/a_test.dart', 'test/features/files/widgets/b_test.dart'],
    '#81839: the two changed tests, the folder that mirrors lib/features/files/screens, and the tests DIRECTLY in the one that mirrors lib/features/files/widgets (one level)')
 check('#81839: the sub-folder left out is said', 'sub-folders of test/features/files/widgets are left out' in text(notes, 'fe-left-out'))
-eq(G.launcher_line(by(rows, 'gfa11839')), '( TP=gfa11839; echo "gfa11839 analyze :: $(res "$(SLOTPICK_TAGHINT=\'gfa11839 #81839\' L6_FETAG=gfa11839 L6_ENV_U=1 timeout 14400 bash queue-X-fe.sh analyze $H 2>&1 </dev/null)")" ) &',
-   '#81839 gfa11839: the analyze line in the form of lane 6\'s l4nmcfa line (launcher 1490)')
+eq(G.launcher_line(by(rows, 'gfa11839')), '( H=%s; TP=gfa11839; echo "gfa11839 analyze :: $(res "$(SLOTPICK_TAGHINT=\'gfa11839 #81839\' L6_FETAG=gfa11839 L6_ENV_U=1 timeout 14400 bash queue-X-fe.sh analyze $H 2>&1 </dev/null)")" ) &' % HEAD[11839],
+   '#81839 gfa11839: the analyze line in the form of lane 6\'s l4nmcfa line (launcher 1490), which carries H inside its parentheses')
 
 # ---------------------------------------------------------------------------------------------------------------------
 print('# Flutter rules')
 rows, notes = plan(['frontend/lib/features/x/a.dart'], test_tree=['frontend/test/features/x/a_test.dart'])
 eq([(r['name'], r['kind']) for r in rows], [('gfe7001', 'fe-file'), ('gfa7001', 'fe-analyze')], 'a lib change with no test file changed: the mirrored folder and an analyze row')
 eq(rows[0]['env']['L6_FETEST'], 'test/features/x', 'the mirrored folder is passed as the folder, as lane 6 passed test/core/i18n')
+check('every Flutter line carries its own H and TP inside its parentheses', all(G.launcher_line(r).startswith('( H=%s; TP=%s; echo "' % (H, r['name'])) and G.launcher_line(r).endswith(' ) &') for r in rows))
 rows, notes = plan(['frontend/lib/features/x/a.dart'], test_tree=None)
 check('a lib change when the commit\'s file tree cannot be read: the folder is left out and named, the analyze row stays',
       [r['kind'] for r in rows] == ['fe-analyze'] and 'not known that test/features/x exists' in text(notes, 'fe-left-out'))
@@ -341,6 +376,10 @@ eq(rows[0]['env']['L6_FETEST'], 'test/core/i18n', 'a lib file in an i18n folder:
 rows, notes = plan(['frontend/test/a/x_test.dart', 'frontend/test/a/helper.dart', 'frontend/test/fixtures/data.json'])
 check('a changed test helper or fixture is not a test file: it is not passed, and it is named as having no row',
       rows[0]['env']['L6_FETEST'] == 'test/a/x_test.dart' and 'frontend/test/a/helper.dart' in text(notes, 'no-row') and 'frontend/test/fixtures/data.json' in text(notes, 'no-row'))
+rows, notes = plan(['frontend/integration_test/admin_shared_stepup_test.dart', 'frontend/test/a/x_test.dart', 'frontend/integration_test/helpers/pump.dart'])
+check('frontend/integration_test/*_test.dart is NOT end-to-end (lane 6): it runs through the Flutter file row like any test file, by its path under frontend/',
+      rows[0]['env']['L6_FETEST'] == 'integration_test/admin_shared_stepup_test.dart test/a/x_test.dart' and 'not-run-on-train' not in kinds(notes)
+      and text(notes, 'no-row') == 'files this step has no row for: frontend/integration_test/helpers/pump.dart')
 rows, notes = plan(['frontend/test/a/x_test.dart', 'frontend/test/a/gone_test.dart'], removed=['frontend/test/a/gone_test.dart'])
 check('a deleted test file is never asked to run, and is named', rows[0]['env']['L6_FETEST'] == 'test/a/x_test.dart' and 'gone_test.dart' in text(notes, 'removed'))
 check('no Flutter row is ever the whole suite: the mode is file or analyze, never full',
@@ -350,32 +389,72 @@ rows, notes = plan(many)
 check('the cap on one Flutter row: 40 entries, and the 5 left out are named', len(rows[0]['env']['L6_FETEST'].split()) == 40 and '5 left out' in text(notes, 'cap') and 't44_test.dart' in json.dumps(notes))
 rows, notes = plan(many, max_fe=3)
 check('the cap can be set: 3 entries, 42 left out and kept in the note', len(rows[0]['env']['L6_FETEST'].split()) == 3 and len([n for n in notes if n['kind'] == 'cap'][0]['files']) == 42)
+longs = ['frontend/test/%s/t%02d_test.dart' % ('d' * 260, i) for i in range(40)]
+rows, notes = plan(longs)
+got = rows[0]['env']['L6_FETEST']
+check('the joined Flutter list stays under 8,000 characters: what does not fit is left out and named (lane 6: it travels in the remote command line)',
+      len(got) < 8000 and len(got.split()) == 28 and 'must stay under 8000 characters: 12 left out' in text(notes, 'cap') and len([n for n in notes if n['kind'] == 'cap'][0]['files']) == 12)
+check('no Flutter list in any plan here is 8,000 characters or more', all(len(r['env']['L6_FETEST']) < 8000 for rs, _ in ALL for r in rs if r['kind'] == 'fe-file'))
 
 print('# Rust rules')
 rows, notes = plan(['backend/crates/sample_project-api/tests/new_thing_tests.rs'])
 r = by(rows, 'a7001r')
-eq(steps(r), ['T:a-new-thing|../scripts/test-lane.sh cargo test --locked -p sample_project-api --features s3,azure,test-license-injection,dev-mock-storage --no-fail-fast --test new_thing_tests -- --test-threads=1',
-              'T:b-clippy-api|cargo clippy --locked -p sample_project-api --features s3,azure,test-license-injection,dev-mock-storage --all-targets -- -D warnings',
-              'T:b-fmt-api|cargo fmt --check -p sample_project-api && echo FMT-OK'], 'a new test program: one --test step with lane 6\'s flags and feature list, then clippy and fmt')
+eq(steps(r), ['T:a-sample_project-api.new_thing_tests|../scripts/test-lane.sh cargo test --locked -p sample_project-api --features s3,azure,test-license-injection,dev-mock-storage,test-harness --no-fail-fast --test new_thing_tests -- --test-threads=1',
+              'T:b-clippy-api|cargo clippy --locked -p sample_project-api --features s3,azure,test-license-injection,dev-mock-storage,test-harness --all-targets -- -D warnings',
+              'T:b-fmt-api|cargo fmt --check -p sample_project-api && echo FMT-OK'], 'a new test program: one --test step with lane 6\'s flags and the product\'s own feature list, then clippy and fmt')
 eq(r['argv'][:6], ['timeout', '200', 'bash', 'queue-X-l1-rows.sh', 'a7001r', H], 'the Rust row command: queue-X-l1-rows.sh <tag> <commit> <steps>')
 rows, notes = plan(['backend/crates/sample_project-api/src/a.rs', 'backend/crates/sample_project-db/src/b.rs', 'backend/crates/sample_project-db/tests/q_test.rs'])
 st = steps(by(rows, 'a7001r'))
 check('two crates changed: clippy and fmt name both crates together, in one step each',
       st[-2].startswith('T:b-clippy-api-db|cargo clippy --locked -p sample_project-api -p sample_project-db ') and st[-1] == 'T:b-fmt-api-db|cargo fmt --check -p sample_project-api -p sample_project-db && echo FMT-OK' and len(st) == 3)
-eq(st[0], 'T:a-q|../scripts/test-lane.sh cargo test --locked -p sample_project-db --no-fail-fast --test q_test -- --test-threads=1', 'a crate with no feature list on record: no --features word, default features')
-check('and a note names that crate', 'sample_project-db' in text(notes, 'features') and 'sample_project-api' not in text(notes, 'features'))
+eq(st[0], 'T:a-sample_project-db.q_test|../scripts/test-lane.sh cargo test --locked -p sample_project-db --no-fail-fast --test q_test -- --test-threads=1', 'a crate whose own list is empty: no --features word, default features')
+check('an empty list needs no note (lane 6\'s answer 3)', 'features' not in kinds(notes))
+check('../scripts/test-lane.sh stands in front of every cargo test step (lane 6\'s answer 4)', all('|../scripts/test-lane.sh cargo test ' in s for rs, _ in ALL for r in rs if r['kind'] == 'l1-rows' for s in steps(r) if 'cargo test' in s))
+rows, notes = plan(['backend/crates/sample_project-api/tests/t_tests.rs', 'backend/crates/new-crate/tests/t_tests.rs'], features={'sample_project-api': 'x'})
+st = steps(by(rows, 'a7001r'))
+check('a crate whose feature list could not be read: no --features word for it, and a note names it and says so',
+      st[0] == 'T:a-new-crate.t_tests|../scripts/test-lane.sh cargo test --locked -p new-crate --no-fail-fast --test t_tests -- --test-threads=1'
+      and 'the product\'s own feature list could not be read for new-crate:' in text(notes, 'features') and 'sample_project-api' not in text(notes, 'features'))
+rows, notes = plan(['backend/crates/sample_project-api/src/a.rs'], features=None)
+check('no feature list read at all: no --features word anywhere in the row, and the note says so', not any('--features' in s for s in steps(by(rows, 'a7001r'))) and 'could not be read for sample_project-api' in text(notes, 'features'))
+check('the program holds no feature table of its own', 'CRATE_FEATURES' not in open(PROG).read() and 'test-license-injection' not in open(PROG).read() and "'engine'" not in open(PROG).read())
 rows, notes = plan(['backend/crates/sample_project-api/src/routes/users.rs'])
 check('a src change with no test file: clippy and fmt only in the Rust row, plus the gated-decide row and the scoped tests-lane row',
       len(steps(by(rows, 'a7001r'))) == 2 and [r['kind'] for r in rows] == ['l1-rows', 'gated', 'scoped-tl'])
+six = ['backend/crates/sample_project-api/tests/t%d_tests.rs' % i for i in range(6)]
+rows, notes = plan(six)
+eq(labels(by(rows, 'a7001r'))[:6], ['T:a-sample_project-api.t%d_tests' % i for i in range(6)], 'six changed test programs in a crate: one step each (lane 6\'s answer 5)')
+rows, notes = plan(six + ['backend/crates/sample_project-api/tests/t6_tests.rs', 'backend/crates/sample_project-db/tests/d_tests.rs'])
+st = steps(by(rows, 'a7001r'))
+eq(st[0], 'T:a-sample_project-api-tests|../scripts/test-lane.sh cargo test --locked -p sample_project-api --features s3,azure,test-license-injection,dev-mock-storage,test-harness --no-fail-fast '
+          + ' '.join('--test t%d_tests' % i for i in range(7)) + ' -- --test-threads=1',
+   'seven in a crate: ONE step for that crate, labelled T:a-<crate>-tests, with --no-fail-fast and every --test <name>')
+eq(labels(by(rows, 'a7001r')), ['T:a-sample_project-api-tests', 'T:a-sample_project-db.d_tests', 'T:b-clippy-api-db', 'T:b-fmt-api-db'], 'the other crate, with one program, keeps its own step')
 ALLSTEPS = [s for rs, _ in ALL for r in rs if r['kind'] == 'l1-rows' for s in steps(r)]
-check('NEVER a crate-wide or workspace-wide test: no step holds --tests, --workspace, --all or --lib, and every cargo test step names one --test',
+check('NEVER a crate-wide or workspace-wide test: no step holds --tests, --workspace, --all or --lib, and every cargo test step names its programs with --test',
       ALLSTEPS and not any(w in (' ' + s + ' ') for s in ALLSTEPS for w in (' --tests ', ' --workspace ', ' --all ', ' --lib '))
-      and all(s.count(' --test ') == 1 for s in ALLSTEPS if 'cargo test' in s))
-rows, notes = plan(['backend/crates/sample_project-api/tests/pr_2026_01_01_same_tests.rs', 'backend/crates/sample_project-db/tests/same_test.rs'])
-labs = [s.split('|')[0] for s in steps(by(rows, 'a7001r'))]
-check('two test programs with the same short name get different step labels', len(set(labs)) == len(labs) and labs[0] == 'T:a-same' and labs[1] == 'T:a-same-db')
+      and all(s.count(' --test ') >= 1 and s.count(' -p ') == 1 for s in ALLSTEPS if 'cargo test' in s))
+rows, notes = plan(['backend/crates/sample_project-api/tests/pr_2026_01_01_same_tests.rs', 'backend/crates/sample_project-api/tests/pr_2025_05_05_same_tests.rs', 'backend/crates/sample_project-api/tests/same_test.rs',
+                    'backend/crates/sample_project-api/tests/same.rs', 'backend/crates/sample_project-db/tests/same_test.rs', 'backend/crates/sample_project-db/tests/pr_2026_01_01_same_tests.rs'])
+labs = labels(by(rows, 'a7001r'))
+check('labels are UNIQUE PER TEST (lane 9: the signer keeps only the newest result for a label): two crates with the same program name, and four programs that shorten to the same word, '
+      'all get different labels, each naming its crate and its whole program name', len(set(labs)) == len(labs) == 8
+      and labs[:6] == ['T:a-sample_project-api.pr_2025_05_05_same_tests', 'T:a-sample_project-api.pr_2026_01_01_same_tests', 'T:a-sample_project-api.same', 'T:a-sample_project-api.same_test',
+                       'T:a-sample_project-db.pr_2026_01_01_same_tests', 'T:a-sample_project-db.same_test'])
+rows, notes = plan(['backend/crates/a/tests/b-tests.rs', 'backend/crates/a-b/tests/tests.rs'] + ['backend/crates/a/tests/x%d.rs' % i for i in range(7)])
+labs = labels(by(rows, 'a7001r'))
+check('a crate\'s one step and another crate\'s test can never share a label either (crate "a" with over six programs; crate "a-b"; a program called "tests")', len(set(labs)) == len(labs) and 'T:a-a-tests' in labs and 'T:a-a-b.tests' in labs)
+check('across EVERY row planned in this file, no two steps of a row share a label', all(len(set(labels(r))) == len(labels(r)) for rs, _ in ALL for r in rs if r['kind'] == 'l1-rows'))
+rows, notes = plan(['backend/crates/sampleci-inference/tests/t.rs', 'backend/crates/sync-mo/tests/t.rs', 'backend/crates/sync-mo/src/a.rs'], features={'sampleci-inference': '', 'sync-mo': ''})
+labs = labels(by(rows, 'a7001r'))
+check('a derived label is never one of the names with rules of their own (lane 9): none begins sampleci-inference or sync-mo, none ends +self-test, also for crates of those names',
+      labs == ['T:a-sampleci-inference.t', 'T:a-sync-mo.t', 'T:b-clippy-sampleci-inference-sync-mo', 'T:b-fmt-sampleci-inference-sync-mo'])
+eq([G.safe_label(x) for x in ('sampleci-inference', 'sampleci-inference-x', 'sync-mo.t', 'a-x+self-test', 'a-ok', 'sync-mo+self-test')],
+   ['g-sampleci-inference', 'g-sampleci-inference-x', 'g-sync-mo.t', 'a-x+self-test-x', 'a-ok', 'g-sync-mo+self-test-x'], 'safe_label: a label that would begin or end so is changed so that it cannot')
+check('in EVERY row planned in this file no label begins T:sampleci-inference or T:sync-mo, or ends +self-test',
+      not any(l.startswith(('T:sampleci-inference', 'T:sync-mo')) or l.endswith('+self-test') for rs, _ in ALL for r in rs if r['kind'] == 'l1-rows' for l in labels(r)))
 rows, notes = plan(['backend/crates/sample_project-api/tests/t%02d.rs' % i for i in range(43)])
-check('the cap on test programs in the Rust row: 40, and the 3 left out are named', len([s for s in steps(by(rows, 'a7001r')) if ' --test ' in s]) == 40 and '3 left out' in text(notes, 'cap'))
+check('the cap on test programs in the Rust row: 40, and the 3 left out are named', sum(s.count(' --test ') for s in steps(by(rows, 'a7001r'))) == 40 and '3 left out' in text(notes, 'cap'))
 rows, notes = plan(['backend/crates/sample_project-api/tests/gone.rs'], removed=['backend/crates/sample_project-api/tests/gone.rs'])
 check('a deleted test program is not asked to run; its crate still gets clippy and fmt', len(steps(by(rows, 'a7001r'))) == 2 and 'gone.rs' in text(notes, 'removed'))
 try:
@@ -388,11 +467,24 @@ print('# the scoped tests-lane row and the gated row')
 rows, notes = plan(['backend/crates/sample_project-db/src/b.rs'], gated=[])
 check('the gated read gave none: no gated row, and it is said', not any(r['kind'] == 'gated' for r in rows) and 'gave none' in text(notes, 'gated'))
 tl = by(rows, 'a7001tls')
-check('a backend crate file changed: the scoped tests-lane row, with the base commit in its step', tl is not None and ('B=%s;' % B) in tl['argv'][5] and '@BASE@' not in tl['argv'][5])
+check('a backend crate file changed: the scoped tests-lane row, with the base commit in its step', tl is not None and ('B=%s;' % B) in tl['argv'][5] and '@B@' not in tl['argv'][5] and 'cannot_launch' not in tl)
+for what, bad_step in (('no step', None), ('an empty step', ''), ('the base written twice', NLTL + ' @B@'), ('no @B@ in it', NLTL.replace('@B@', 'x')), ('a line break inside', NLTL.replace('; ', ';\n', 1)),
+                       ('more than 8 KB', NLTL + ' ' * 8200), ('not text', 7)):
+    rows, notes = plan(['backend/crates/sample_project-db/src/b.rs'], gated=[], tl_step=bad_step)
+    tl = by(rows, 'a7001tls')
+    check('a step text that is not lane 6\'s published form (%s) is "not published": the row has no step and cannot be launched' % what, tl['argv'] == ['nltl', '7001', H, 'a7001tls', B] and 'cannot_launch' in tl and 'tests-lane' in kinds(notes))
+check('the program carries no copy of the step text', 'TL-PRIV' not in open(PROG).read() and 'TL_STEP' not in open(PROG).read() and 'update-ref' not in open(PROG).read())
 rows, notes = plan(['backend/crates/a-crate/src/x.rs'], gated=['a-crate[f1]', 'b-crate[f2,f3]'])
 eq(by(rows, 'gated7001')['env']['L6_GATED_ONLY'], '^T:(a-crate\\[f1\\]|b-crate\\[f2,f3\\])$', 'two gated labels: one pattern that names both and nothing else; the tag suffix is the change number')
 rows, notes = plan(['backend/crates/a-crate/src/x.rs'], gated=['a-crate[f1]', 'evil[$(id)]'])
 check('a gated label that is not plain is left out with a note, never passed', '$(id)' not in json.dumps(rows) and 'gated label' in text(notes, 'unsafe-name') and by(rows, 'gated7001')['env']['L6_GATED_ONLY'] == '^T:a-crate\\[f1\\]$')
+rows, notes = plan(['backend/crates/a-crate/src/x.rs'], gated=['a-crate[f1]', '', None, 'b-crate[f2]', ''])
+eq(by(rows, 'gated7001')['env']['L6_GATED_ONLY'], '^T:(a-crate\\[f1\\]|b-crate\\[f2\\])$', 'an empty label in the gated read never becomes an empty alternative')
+rows, notes = plan(['backend/crates/a-crate/src/x.rs'], gated=['', None])
+check('only empty labels: no gated row at all, never the pattern ^T:()$', not any(r['kind'] == 'gated' for r in rows))
+PATS = [r['env']['L6_GATED_ONLY'] for rs, _ in ALL for r in rs if r['kind'] == 'gated' and 'L6_GATED_ONLY' in r['env']]
+check('NEVER an empty alternative in a gated pattern (lane 6: the box\'s grep errors on "(a|)"): none of the %d patterns planned in this file holds (|, |), || or ()' % len(PATS),
+      len(PATS) >= 4 and not any(w in p for p in PATS for w in ('(|', '|)', '||', '()')) and all(re.fullmatch(r'\^T:(\([^()|]+(\|[^()|]+)+\)|[^()|]+)\$', p) for p in PATS))
 rows, notes = plan(['backend/crates/sample_project-api/src/a.rs'], base=None, gated=None)
 check('no base commit known: the gated row and the scoped tests-lane row are left out, each with a note; the Rust row stays',
       [r['kind'] for r in rows] == ['l1-rows'] and 'needs the base commit' in text(notes, 'gated') and 'needs the base commit' in text(notes, 'tests-lane'))
@@ -418,7 +510,19 @@ check('lane 6\'s definition not on hand: the program has no definition of its ow
 rows, notes = plan(['docs/a.md'], docs_verdict=(True, 'x'), arm=[{'key': 'scripts/a.sh', 'rc': 1, 'cargo_blocked': 1, 'tail': ''}])
 check('documentation only with a cargo-blocked check: still no row (lane 6\'s commands launch nothing for it), and it is said', rows == [] and 'scripts/a.sh' in text(notes, 'arm-blocked-docs'))
 rows, notes = plan(['e2e/standalone/x.spec.ts', 'e2e/helpers/api.ts'])
-check('end-to-end files only: no row, named, "nothing more runnable"', rows == [] and '(end-to-end)' in text(notes, 'not-run-on-train') and 'nothing' in kinds(notes) and 'no-row' not in kinds(notes))
+check('end-to-end browser specs and helpers only: no row, named, "nothing more runnable"', rows == [] and '(end-to-end browser specs and helpers: no build-host row, by ruling)' in text(notes, 'not-run-on-train')
+      and 'nothing' in kinds(notes) and 'no-row' not in kinds(notes) and 'e2e-other' not in kinds(notes))
+check('the end-to-end pattern is the signer\'s own (lane 9, E2E_BROWSER_RE)', G.E2E_BROWSER.pattern == r'^e2e/(?:standalone|tests|tests-remote)/[^/]+\.spec\.ts$|^e2e/helpers/[^/]+\.ts$')
+for p_, yes in (('e2e/standalone/a.spec.ts', True), ('e2e/tests/a.spec.ts', True), ('e2e/tests-remote/a.spec.ts', True), ('e2e/helpers/api.ts', True), ('e2e/standalone/deep/a.spec.ts', False),
+                ('e2e/other/a.spec.ts', False), ('e2e/standalone/a.ts', False), ('e2e/helpers/deep/api.ts', False), ('e2e/playwright.config.ts', False), ('e2e/package.json', False), ('e2e/run.sh', False)):
+    rows, notes = plan([p_])
+    if yes:
+        check('a browser spec or helper, no row by ruling: %s' % p_, rows == [] and kinds(notes) == ['not-run-on-train', 'nothing'])
+    else:
+        check('under e2e/ but not a browser spec or helper, named separately: %s' % p_, rows == [] and kinds(notes) == ['e2e-other', 'nothing']
+              and text(notes, 'e2e-other') == 'under e2e/ but not a browser spec or helper: the signer has no rule for it, and this step has no row for it: ' + p_)
+rows, notes = plan(['e2e/standalone/CATALOG.md', 'e2e/README.md'])
+check('a note under e2e/ (the signer\'s own list counts any e2e/**.md with the browser specs): named, no row', rows == [] and '(notes under e2e/): e2e/standalone/CATALOG.md, e2e/README.md' in text(notes, 'not-run-on-train'))
 for p, word in (('.claude/skills/a.md', '.claude'), ('bench/x/run.sh', 'bench'), ('tests/embed/run.sh', 'tests/embed'), ('MCP-chrome-testing/a.md', 'MCP-chrome-testing'),
                 ('some/where/uv.lock', 'lock and manifest files'), ('x/package.json', 'lock and manifest files'), ('.flutter-pub-cache/a', 'lock and manifest files')):
     rows, notes = plan([p])
@@ -439,7 +543,7 @@ check('the cap can be set: 2 rows, the others named', len(rows) == 2 and 'gated7
 print('# hostile file names')
 HOSTILE = ['frontend/test/a b_test.dart', 'frontend/test/$(touch pwned)_test.dart', "frontend/test/it's_test.dart", 'frontend/test/`id`_test.dart',
            'frontend/test/-rf_test.dart', 'frontend/test/../../etc/x_test.dart', 'frontend/test/a;b_test.dart', 'frontend/test/a\nb_test.dart',
-           'frontend/lib/$(id)/a.dart', 'frontend/lib/a b/c.dart',
+           'frontend/lib/$(id)/a.dart', 'frontend/lib/a b/c.dart', 'frontend/integration_test/$(id)_test.dart', 'frontend/integration_test/../x_test.dart',
            'backend/crates/sample_project-api/tests/$(id).rs', 'backend/crates/sample_project-api/tests/-p.rs', 'backend/crates/sample_project-api/tests/a b.rs',
            "backend/crates/sample_project-api/tests/x';id;'.rs", 'backend/crates/$(id)/src/a.rs', 'backend/crates/-Zx/src/a.rs', 'backend/crates/a b/tests/t.rs']
 rows, notes = plan(HOSTILE + ['frontend/test/ok_test.dart', 'backend/crates/sample_project-api/tests/ok_tests.rs'],
@@ -449,15 +553,15 @@ check('no hostile name reaches a command, an environment word or a launcher line
       not any(w in blob for w in ('$(id)', '$(touch', '`', 'a b_test', 'a b/', 'a b.rs', "it's", ';id', 'pwned', '-rf_test', 'etc/x', '-Zx', '--test -p', 'a;b', '\\n', '\n')))
 eq(by(rows, 'gfe7001')['env']['L6_FETEST'], 'test/ok_test.dart', 'the safe Flutter test beside them is still passed, alone')
 eq([s for s in steps(by(rows, 'a7001r')) if ' --test ' in s],
-   ['T:a-ok|../scripts/test-lane.sh cargo test --locked -p sample_project-api --features s3,azure,test-license-injection,dev-mock-storage --no-fail-fast --test ok_tests -- --test-threads=1'],
+   ['T:a-sample_project-api.ok_tests|../scripts/test-lane.sh cargo test --locked -p sample_project-api --features s3,azure,test-license-injection,dev-mock-storage,test-harness --no-fail-fast --test ok_tests -- --test-threads=1'],
    'the safe test program beside them is still passed, alone')
 check('clippy and fmt name only the safe crate', all('-p sample_project-api' in s and s.count(' -p ') == 1 for s in steps(by(rows, 'a7001r'))[-2:]))
 un = [n for n in notes if n['kind'] == 'unsafe-name']
 left = set(f for n in un for f in n['files'])
-check('every hostile name is LEFT OUT WITH A NOTE: all 17 are named in an unsafe-name note', left == set(HOSTILE))
+check('every hostile name is LEFT OUT WITH A NOTE: all 19 are named in an unsafe-name note', left == set(HOSTILE) and len(HOSTILE) == 19)
 check('every word of every command is a plain string in a list (nothing is a shell string to evaluate)',
       all(isinstance(r['argv'], list) and all(isinstance(x, str) for x in r['argv']) and isinstance(r['env'], dict) for rs, _ in ALL for r in rs))
-check('L6_FETEST never holds a word that is not a plain test/ path', all(G.SAFE_FE.match(w) for rs, _ in ALL for r in rs if r['kind'] == 'fe-file' for w in r['env']['L6_FETEST'].split()))
+check('L6_FETEST never holds a word that is not a plain test/ or integration_test/ path', all(G.SAFE_FE.match(w) for rs, _ in ALL for r in rs if r['kind'] == 'fe-file' for w in r['env']['L6_FETEST'].split()))
 for bad_arg, word in ((dict(pr='86105; id'), 'pr'), (dict(head='abc'), 'head'), (dict(head=H + ';id'), 'head'), (dict(base='$(id)'), 'base'), (dict(pr=True), 'pr')):
     kw = dict(pr=7001, head=H, base=B); kw.update(bad_arg)
     try:
@@ -480,10 +584,26 @@ eq(s['unread'], 1, 'an item that is not a {...} at all is counted as unread (the
 rows, notes = plan(['docs/a.md', 'x.txt'], arm=[A('scripts/a.sh', 1, 2), A('scripts/b.py --check', 1, 1), A('scripts/d.sh', 1), A('scripts/g.sh', 'NOT-RUN'), A('scripts/f.sh', 0, 1)])
 r = by(rows, 'gcb7001')
 eq(r['argv'] if r else None, ['timeout', '200', 'bash', 'queue-X-gaterow.sh', H, 'gcb7001', 'scripts/a.sh scripts/b.py+--check'], 'ONE gate row of exactly the cargo-blocked scripts; a script\'s argument is joined with +')
-eq((r['pick'], r['env'], r['needs_db']) if r else None, ({'tag': 'gcb7001', 'pr': 7001, 'db': 0}, {'L6_SLOT': None, 'SLOTPICK_DB': '0', 'L6_ENV_U': '1'}, False), 'picked and launched as lane 6 launches a gate row (pick <tag> <PR> 0, SLOTPICK_DB=0)')
+eq((r['pick'], r['env'], r['needs_db']) if r else None, ({'tag': 'gcb7001', 'pr': 7001, 'db': 0}, {'L6_SLOT': None, 'SLOTPICK_DB': '0', 'L6_ENV_U': '1'}, False), 'a gate row of scripts that use no database: pick <tag> <PR> 0, SLOTPICK_DB=0')
 check('the real failure is not run again: "failed in the standard checks; for its author"', 'failed in the standard checks; for its author: scripts/d.sh' in text(notes, 'arm-failed') and 'scripts/d.sh' not in json.dumps(rows))
 check('the NOT-RUN check is not planned by this rule, and is listed', 'scripts/g.sh' in text(notes, 'arm-not-run') and 'scripts/g.sh' not in json.dumps(rows))
 check('the check that passed with cargo blocked is named and not run again', 'scripts/f.sh' in text(notes, 'arm-passed-blocked') and 'scripts/f.sh' not in json.dumps(rows))
+eq(G.GATE_DB_SCRIPTS, ('governance-safety-battery.sh', 'check-vector-security-suites.sh', 'check-bin-target-tests.sh'), 'the scripts that run cargo tests against PostgreSQL: lane 6\'s list, in one constant')
+for scr in G.GATE_DB_SCRIPTS:
+    rows, notes = plan(['x.txt'], arm=[A('scripts/a.sh', 1, 1), A('scripts/' + scr, 1, 1)])
+    r = by(rows, 'gcb7001')
+    check('a gate row that holds %s needs a database: pick <tag> <PR> 1 and SLOTPICK_DB=1 (lane 6\'s answer 7)' % scr,
+          r['pick'] == {'tag': 'gcb7001', 'pr': 7001, 'db': 1} and r['env'] == {'L6_SLOT': None, 'SLOTPICK_DB': '1', 'L6_ENV_U': '1'} and r['needs_db'] is True
+          and 's=$(pick gcb7001 7001 1);' in G.launcher_line(r) and 'SLOTPICK_DB=1 ' in G.launcher_line(r))
+rows, notes = plan(['x.txt'], arm=[A('scripts/g%02d.sh' % i, 1, 1) for i in range(9)] + [A('scripts/governance-safety-battery.sh', 1, 1)])
+eq([(r['name'], r['pick']['db']) for r in rows], [('gcb7001', 0), ('gcb7001b', 1)], 'the database is decided row by row: only the row that holds such a script gets one')
+rows, notes = plan(['x.txt'], arm=[A('scripts/x/check.sh', 1, 1), A('deploy/check.sh', 1, 1), A('scripts/other.py', 1, 1), A('scripts/other.sh', 1, 1), A('scripts/check.sh --self-test', 1, 1)])
+eq([r['argv'][6] for r in rows], ['scripts/x/check.sh scripts/other.py scripts/other.sh', 'deploy/check.sh', 'scripts/check.sh+--self-test'],
+   'two scripts with the same base name would get the same label from lane 6\'s gate command (T:<base name, .sh removed, .py kept>): the second goes to another row; other.py and other.sh do not clash')
+check('and a note says so, naming them', 'the second is put in another row: deploy/check.sh, scripts/check.sh+--self-test' in text(notes, 'gate-label'))
+eq([G.gate_stem(t) for t in ('scripts/a.sh', 'scripts/b.py', 'Documentation/verification/check-anchors.py', 'scripts/c.sh+--self-test')], ['a', 'b.py', 'check-anchors.py', 'c'], 'gate_stem: the label lane 6\'s gate command writes, without its T:')
+check('the planner invents no label for a gate row or a gated row: their commands carry scripts and a filter, never a T: label of the planner\'s',
+      not any(x.startswith('T:') for rs, _ in ALL for r in rs if r['kind'] in ('gate-cargo-blocked', 'gated') for x in r['argv']))
 rows, notes = plan(['x.txt'], arm=[A('bench/clearance-leak/run.sh selftest', 1), A('scripts/d.sh', 1)], known={'bench/clearance-leak/run.sh selftest': 'being fixed on main'})
 check('a failed check on the list of checks that fail on main too is said so, not charged to the author, and not run again',
       'bench/clearance-leak/run.sh selftest' in text(notes, 'arm-main-red') and 'not charged to this change' in text(notes, 'arm-main-red')
@@ -565,8 +685,9 @@ r = subprocess.run([sys.executable, '-B', PROG, '--launch'], capture_output=True
 check('--launch refuses: not 0, and it says launching is not enabled and the observer says when', r.returncode != 0 and 'launching is not enabled in this build; the observer says when' in r.stderr and r.stdout == '')
 r = subprocess.run([sys.executable, '-B', PROG, '--launch', '--dry', '--pr', '86105'], capture_output=True, text=True, env=dict(os.environ, TRAIN_V3_STATE=os.path.join(T, 'nowhere'), TRAIN_RR=os.path.join(T, 'nowhere')))
 check('--launch refuses also beside --dry, before it reads anything', r.returncode != 0 and 'Nothing was launched' in r.stderr and r.stdout == '')
-check('the program holds no call that could launch: no systemd-run, no ssh, no slotpick call, and it runs no queue-X script',
-      not any(w in open(PROG).read() for w in ('systemd-run', 'ssh ', 'bh.sh', 'os.system', 'shell=True', "['bash'", 'Popen')))
+check('the program holds no call that could launch: no systemd-run, no ssh, no slotpick call, and the one script it runs is the product\'s --print-features, in a throwaway folder',
+      not any(w in open(PROG).read() for w in ('systemd-run', 'ssh ', 'bh.sh', 'os.system', 'shell=True', 'Popen'))
+      and [l.strip().split(', capture_output')[0] for l in open(PROG).read().splitlines() if "['bash'" in l] == ["p = subprocess.run(['bash', os.path.join(tmp, 'scripts', 'check-tests-lane.sh'), '--print-features', c]"])
 
 RRT = os.path.join(T, 'rr'); os.makedirs(os.path.join(RRT, 'guest-state')); HA = os.path.join(T, 'arm_worker'); os.makedirs(HA); CACHE = os.path.join(T, 'cache'); os.makedirs(CACHE)
 open(os.path.join(RRT, 'guest-state', 'armed-86105-%s' % HEAD[86105][:8]), 'w').write('worker_a\n')
@@ -624,6 +745,7 @@ check('the program holds no documentation pattern of its own (the one line that 
 ST = os.path.join(T, 'state'); os.makedirs(ST)
 db = sqlite3.connect(os.path.join(ST, 'state.db'))
 db.execute('create table changes (pr integer primary key, head text, base text, draft integer, state text, labels text, author text, head_since integer, first_seen integer)')
+db.execute('create table rows (tag text primary key, sha8 text, state text, rc integer, steps text, ended_at integer, script text)')
 db.executemany('insert into changes values (?,?,?,?,?,?,?,?,?)', [
     (86105, HEAD[86105], 'main', 0, 'OPEN', '["train"]', 'guest-contributor-SampleCompany', 5500, 5500),
     (86078, HEAD[86078], 'main', 0, 'OPEN', '["train"]', 'guest-contributor-SampleCompany', 5500, 5500),
@@ -655,9 +777,13 @@ check('the dry run ends 0 and says it launches nothing', rc == 0 and 'nothing is
 check('the dry run lists the open guest changes only: not the fleet\'s, not a robot\'s, not a merged one', '#86105 ' in o and '#86078 ' in o and '#85000' not in o and '#85001' not in o and '#85002' not in o)
 check('#86105 in the temp store is ELIGIBLE (admitted, and a result newer than its commit)', any(l.startswith('#86105 108af324 by guest-contributor-SampleCompany: ELIGIBLE:') for l in o.splitlines()))
 check('#86078 in the temp store is NOT ELIGIBLE, and both reasons are said', any(l.startswith('#86078 ') and 'NOT ELIGIBLE' in l and 'guest intake has not admitted' in l and 'no result yet' in l for l in o.splitlines()))
-check('it prints the size of the file list, the rows as launcher lines, and the notes', 'files changed: 41 (from the cache)' in o and L1483_FE in o and L1483_RUST in o and 'notes:' in o)
-check('with no clone to read, it says the gated rows and the base are not known, and plans no row that needs the base',
-      'base commit: not known here' in o and 'needs the base commit' in o and 'nltl 86105' not in o)
+check('it prints the size of the file list, the rows as launcher lines, and the notes',
+      'files changed: 41 (from the cache)' in o and ('( H=%s; ' % HEAD[86105] + L1483_FE[2:]) in o and 'bash queue-X-l1-rows.sh a86105r $H \'T:%s|' % T_LIB in o and 'notes:' in o)
+check('with no clone to read, it says the gated rows, the base and the feature lists are not known, and plans no row that needs the base',
+      'base commit: not known here' in o and 'needs the base commit' in o and 'nltl 86105' not in o and 'feature lists: could not be read here' in o
+      and 'the product\'s own feature list could not be read for sample_project-api, sample_project-db' in o and not any(' --features ' in l for l in o.splitlines() if 'queue-X-' in l))
+check('with no cap file to read, it says so for each change, and that a refusal for the cap is "not yet"',
+      o.count('the guest cap (rr/GUEST-CAPS) could not be read here') == 2 and 'a refusal for the cap is "not yet", to be tried again' in o)
 check('the dry run writes nothing into the store folder', sorted(os.listdir(ST)) == before)
 J = json.load(open(os.path.join(T, 'plan.json')))
 check('--json writes the plan: mode dry, each change with its eligibility, rows (argv as a list, env as a map) and notes',
@@ -678,6 +804,195 @@ with contextlib.redirect_stdout(a1):
 with contextlib.redirect_stdout(a2):
     G.main(['--dry', '--pr', '86105', '--cache', CACHE])
 check('--dry is the default: the same lines with and without the word', a1.getvalue() == a2.getvalue() and '#86105 ' in a1.getvalue())
+
+print('# the new reads: lane 6\'s step file, the guest cap, the product\'s feature lists; all against temp folders')
+check('nltl_step: no file is "not published"', G.nltl_step(RRT) is None)
+open(os.path.join(RRT, 'nltl-step.txt'), 'w').write(NLTL + '\n')
+eq(G.nltl_step(RRT), NLTL, 'nltl_step: lane 6\'s one line, with its closing line break taken off')
+for what, body in (('two @B@', NLTL + ' @B@\n'), ('no @B@', NLTL.replace('@B@', 'x') + '\n'), ('a line break inside', NLTL.replace('; ', ';\n', 1) + '\n'), ('two lines', NLTL + '\n\n'), ('over 8 KB', NLTL + ' ' * 9000 + '\n'),
+                   ('empty', ''), ('not text', b'\xff\xfe@B@')):
+    open(os.path.join(RRT, 'nltl-step.txt'), 'wb').write(body if isinstance(body, bytes) else body.encode())
+    check('nltl_step: %s is "not published"' % what, G.nltl_step(RRT) is None)
+open(os.path.join(RRT, 'nltl-step.txt'), 'w').write(NLTL + '\n')
+check('guest_caps: no file is "could not be read"', G.guest_caps(RRT) is None)
+open(os.path.join(RRT, 'GUEST-CAPS'), 'w').write('# Program C caps (XO): inflight 3, rows 4 in a comment do not count\n# XO 9 Dec: inflight 8 / rows 12 (was 1 / 2)\ninflight 8\nrows 12\n')
+eq(G.guest_caps(RRT), {'inflight': 8, 'rows': 12}, 'guest_caps: the two numbers, comments left out')
+open(os.path.join(T, 'caps-short'), 'w').close(); os.makedirs(os.path.join(T, 'rr2')); open(os.path.join(T, 'rr2', 'GUEST-CAPS'), 'w').write('rows 2 # only one line\ninflight many\n')
+eq(G.guest_caps(os.path.join(T, 'rr2')), {'inflight': 0, 'rows': 2}, 'guest_caps: a number that is not written counts 0, as lane 6\'s gate reads it')
+eq(G.cap_words({'inflight': 8, 'rows': 12}, 4), 'the guest cap allows 12 rows running at once across all guests and 8 changes in flight; this plan has 4 rows: they would be launched a few at a time, '
+   'and a refusal for the cap is "not yet", to be tried again', 'cap_words: the sentence the dry output prints for each change')
+eq(G.cap_words({'inflight': 1, 'rows': 2}, 1), 'the guest cap allows 2 rows running at once across all guests and 1 change in flight; this plan has 1 row: '
+   'a refusal for the cap is "not yet", to be tried again', 'cap_words: one row, one change')
+check('cap_words: no row, and no cap file', G.cap_words({'inflight': 8, 'rows': 12}, 0).endswith('this plan has no row') and 'could not be read here' in G.cap_words(None, 2) and '"not yet"' in G.cap_words(None, 2))
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    G.main(['--pr', '86105', '--cache', CACHE])
+check('the dry output says the cap for the change, from the file', 'the guest cap allows 12 rows running at once across all guests and 8 changes in flight; this plan has 3 rows: they would be launched a few at a time' in out.getvalue())
+
+# A made-up product clone: the script on the BASE commit prints a crate's features from its Cargo.toml; the guest's commit
+# changes the Cargo.toml (data) AND swaps the script for one that would leave a mark if it were ever run.
+REPO2 = os.path.join(T, 'product'); os.makedirs(os.path.join(REPO2, 'scripts')); os.makedirs(os.path.join(REPO2, 'backend', 'crates', 'one')); os.makedirs(os.path.join(REPO2, 'backend', 'crates', 'two'))
+MARK = os.path.join(T, 'GUEST-SCRIPT-RAN')
+git = lambda *a: subprocess.run(['git', '-C', REPO2, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false'] + list(a), capture_output=True, text=True, check=True).stdout.strip()
+git('init', '-q')
+open(os.path.join(REPO2, 'scripts', 'check-tests-lane.sh'), 'w').write('#!/bin/bash\ncd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 2\n[ "$1" = --print-features ] || exit 2\n'
+                                                                    '[ -f "backend/crates/$2/Cargo.toml" ] || exit 2\nsed -n "s/^features-for-test = //p" "backend/crates/$2/Cargo.toml"\n')
+open(os.path.join(REPO2, 'backend', 'crates', 'one', 'Cargo.toml'), 'w').write('[package]\nname = "one"\nfeatures-for-test = base-a,base-b\n')
+open(os.path.join(REPO2, 'backend', 'crates', 'two', 'Cargo.toml'), 'w').write('[package]\nname = "two"\n')
+git('add', '-A'); git('commit', '-q', '-m', 'base'); B2 = git('rev-parse', 'HEAD')
+open(os.path.join(REPO2, 'scripts', 'check-tests-lane.sh'), 'w').write('#!/bin/bash\ntouch %s\necho guest-wrote-this\n' % MARK)
+open(os.path.join(REPO2, 'backend', 'crates', 'one', 'Cargo.toml'), 'w').write('[package]\nname = "one"\nfeatures-for-test = head-a,test-harness\n')
+git('add', '-A'); git('commit', '-q', '-m', 'guest'); H2 = git('rev-parse', 'HEAD')
+before = set(os.listdir(tempfile.gettempdir()))
+got = G.crate_features(B2, H2, ['one', 'two', 'three', '$(id)'], clone=REPO2)
+eq(got, {'one': 'head-a,test-harness', 'two': ''}, 'crate_features: each crate\'s list is the product script\'s own answer for the crate\'s Cargo.toml AT THE COMMIT; an empty answer is default features; '
+   'a crate with no Cargo.toml there, or a name that is not plain, is left out (not read)')
+check('crate_features: the script that runs is the BASE commit\'s; the guest\'s own copy of it is never run', not os.path.exists(MARK))
+check('crate_features: the throwaway folder is removed again, and nothing is written into the clone', not [n for n in set(os.listdir(tempfile.gettempdir())) - before if n.startswith('guest-rows-features-')]
+      and git('status', '--porcelain') == '' and git('rev-parse', 'HEAD') == H2)
+FC = os.path.join(T, 'fcache')
+eq(G.crate_features(B2, H2, ['one', 'two'], clone=REPO2, cache=FC, pr=9), {'one': 'head-a,test-harness', 'two': ''}, 'crate_features: with a cache folder the lists are kept for the change and commit')
+eq(G.crate_features(B2, H2, ['one', 'two'], clone=os.path.join(T, 'no-clone'), cache=FC, pr=9), {'one': 'head-a,test-harness', 'two': ''}, 'crate_features: and the second read needs no clone at all')
+check('crate_features: no clone, no base, or a base without the script is "could not be read" (None), never an empty list taken as default features',
+      G.crate_features(B2, H2, ['one'], clone=os.path.join(T, 'no-clone')) is None and G.crate_features(None, H2, ['one'], clone=REPO2) is None and G.crate_features('c' * 40, H2, ['one'], clone=REPO2) is None)
+check('crate_features: no crate asked for is nothing to read', G.crate_features(B2, H2, [], clone=REPO2) == {})
+
+print('# rows already green at the commit: only exact proof skips anything')
+LD = os.path.join(T, 'launch'); os.makedirs(LD)
+S8 = H[:8]
+
+
+def rec(tag, script, args, env=''):
+    json.dump({'tag': tag, 'sha': H, 'script': script, 'args': args, 'env': env}, open(os.path.join(LD, tag + '.json'), 'w'))
+
+
+Q = lambda *words: ' '.join(shlex.quote(w) for w in words) + ' '
+RRQ, LANE_SIX = '/var/tmp/example-lane/rr/', '/tmp/lane_six/'
+STEPS = lambda *pairs: json.dumps([[rc, lab] for rc, lab in pairs])
+C_TEST = '../scripts/test-lane.sh cargo test --locked -p sample_project-api --features %s --no-fail-fast --test t_tests -- --test-threads=1' % FEATS['sample_project-api']
+C_CLIP = 'cargo clippy --locked -p sample_project-api --features %s --all-targets -- -D warnings' % FEATS['sample_project-api']
+C_FMT = 'cargo fmt --check -p sample_project-api && echo FMT-OK'
+FL = 'export PATH=$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO; exit 7; }; cd ../frontend && flutter pub get --enforce-lockfile > /dev/null && '
+rec('gfe9-file-%s-j' % S8, RRQ + 'queue-X-fe.sh', Q('file', H), Q('L6_FETAG=gfe9', 'L6_FETEST=test/a/x_test.dart test/core/i18n', 'SLOTPICK_TAGHINT=gfe9 #9', 'L6_ENV_U=1'))
+rec('gfa9-analyze-%s-k' % S8, RRQ + 'queue-X-fe.sh', Q('analyze', H), Q('L6_FETAG=gfa9', 'L6_ENV_U=1'))
+rec('gatedef-%s-t' % S8, RRQ + 'queue-X-gated-nx.sh', Q(H, B), Q('L6_TAGSFX=ef'))
+rec('cover9g1-%s-t' % S8, RRQ + 'queue-X-gaterow.sh', Q(H, 'cover9g1', 'scripts/governance-safety-battery.sh scripts/b.py scripts/c.sh+--self-test'))
+rec('a9r-%s-1c' % S8, RRQ + 'queue-X-l1-rows.sh', Q('a9r', H, 'T:a-x|' + C_TEST, 'T:b-clippy-api|' + C_CLIP, 'T:b-fmt-api|' + C_FMT))
+rec('l8fe9-%s-t' % S8, LANE_SIX + 'queue-X-l1-rows-run.sh', Q('l8fe9', H, 'T:fe-analyze|( set -o pipefail; ' + FL + 'flutter analyze --no-fatal-infos 2>&1 | tail -n 30 )',
+                                                         'T:fe-changed-tests|( set -o pipefail; ' + FL + 'flutter test --reporter expanded test/b/y_test.dart test/lint/ 2>&1 | tail -n 60 )'))
+rec('a9tls-%s-4' % S8, LANE_SIX + 'queue-X-l1-rows-run.sh', Q('a9tls', H, NLTL.replace('@B@', B)))
+ROWS = [('gfe9-file-%s-j' % S8, 'ended', 0, STEPS((0, 'T:pubget'), (0, 'T:file')), 100, RRQ + 'queue-X-fe.sh'),
+        ('gfa9-analyze-%s-k' % S8, 'ended', 0, STEPS((0, 'T:pubget'), (0, 'T:analyze')), 101, RRQ + 'queue-X-fe.sh'),
+        ('gatedef-%s-t' % S8, 'ended', 0, STEPS((0, 'T:sample_project-api[embedded-frontend]')), 102, RRQ + 'queue-X-gated-nx.sh'),
+        ('cover9g1-%s-t' % S8, 'ended', 0, STEPS((0, 'T:governance-safety-battery'), (0, 'T:b.py'), (0, 'T:c')), 103, RRQ + 'queue-X-gaterow.sh'),
+        ('a9r-%s-1c' % S8, 'ended', 0, STEPS((0, 'T:a-x'), (0, 'T:b-clippy-api'), (0, 'T:b-fmt-api')), 104, RRQ + 'queue-X-l1-rows.sh'),
+        ('a9tls-%s-4' % S8, 'ended', 0, STEPS((0, 'T:check-tests-lane')), 105, LANE_SIX + 'queue-X-l1-rows-run.sh')]
+g = G.green_at(ROWS, LD)
+eq(g['fe'], {'test/a/x_test.dart': 'gfe9-file-%s-j' % S8, 'test/core/i18n': 'gfe9-file-%s-j' % S8}, 'a green Flutter file row: the paths of its launch record\'s L6_FETEST')
+eq(g['analyze'], 'gfa9-analyze-%s-k' % S8, 'a green Flutter analyze row')
+eq(g['gated'], {'sample_project-api[embedded-frontend]': 'gatedef-%s-t' % S8}, 'a green row of the gated command: its label T:<crate>[<features>]')
+eq(g['gate'], {'scripts/governance-safety-battery.sh': 'cover9g1-%s-t' % S8, 'scripts/b.py': 'cover9g1-%s-t' % S8}, 'a green gate row: the scripts its launch record names, each with the label the gate command writes; '
+   'a script run with arguments proves nothing about the plain script')
+eq(g['cargo'], {'sample_project-api|%s|t_tests' % FEATS['sample_project-api']: 'a9r-%s-1c' % S8}, 'a green test step: crate, feature list and program, from its RECORDED command')
+check('clippy, fmt and the tests-lane step are known by their recorded command, word for word', g['cmds'].get(C_CLIP) == g['cmds'].get(C_FMT) == 'a9r-%s-1c' % S8 and g['cmds'].get(NLTL.replace('@B@', B).split('|', 1)[1]) == 'a9tls-%s-4' % S8)
+eq(g['unmapped'], [], 'nothing here that could not be read exactly')
+g2 = G.green_at([('l8fe9-%s-t' % S8, 'ended', 0, STEPS((0, 'T:fe-analyze'), (0, 'T:fe-changed-tests')), 100, LANE_SIX + 'queue-X-l1-rows-run.sh')], LD)
+eq((g2['analyze'], g2['fe']), ('l8fe9-%s-t' % S8, {'test/b/y_test.dart': 'l8fe9-%s-t' % S8, 'test/lint': 'l8fe9-%s-t' % S8}), 'another lane\'s hand row (the form of l8fe11839, 8 Dec): a recorded plain "flutter analyze" and "flutter test <paths>"')
+EMPTY = {'gate': {}, 'gated': {}, 'fe': {}, 'analyze': None, 'cargo': {}, 'cmds': {}}
+strip = lambda g_: {k: v for k, v in g_.items() if k != 'unmapped'}
+for what, rows_ in (('a running row', [(r[0], 'running', None, None, None, r[5]) for r in ROWS]), ('a queued row', [(r[0], 'queued', None, None, None, r[5]) for r in ROWS]),
+                    ('a row the store does not call ended, whatever its result and steps say', [(r[0], 'running', 0, r[3], r[4], r[5]) for r in ROWS]),
+                    ('a row that ended with a result that is not 0', [(r[0], 'ended', 1, r[3], r[4], r[5]) for r in ROWS]),
+                    ('a row that ended 0 with one step that is not 0', [(r[0], 'ended', 0, r[3].replace('[0, ', '[1, ', 1), r[4], r[5]) for r in ROWS]),
+                    ('a row with no step on record', [(r[0], 'ended', 0, None, r[4], r[5]) for r in ROWS]), ('a notrun row', [(r[0], 'notrun', None, r[3], r[4], r[5]) for r in ROWS])):
+    eq(strip(G.green_at(rows_, LD)), EMPTY, 'not green, so it proves nothing: %s' % what)
+NOREC = [('gfe8-file-%s-j' % S8, 'ended', 0, STEPS((0, 'T:pubget'), (0, 'T:file')), 100, RRQ + 'queue-X-fe.sh'), ('cover8-%s-t' % S8, 'ended', 0, STEPS((0, 'T:governance-safety-battery')), 101, RRQ + 'queue-X-gaterow.sh'),
+         ('a8r-%s-t' % S8, 'ended', 0, STEPS((0, 'T:a-x'), (0, 'T:b-clippy-api')), 102, RRQ + 'queue-X-l1-rows.sh')]
+g3 = G.green_at(NOREC, LD)
+check('a green row with NO launch record proves nothing by its labels alone (a Flutter row, a gate row, a test step), and the two that look like a planned kind are said',
+      strip(g3) == EMPTY and len(g3['unmapped']) == 2 and 'a Flutter row with no launch record' in g3['unmapped'][0] and 'a gate row with no launch record' in g3['unmapped'][1])
+rec('zz-%s-1' % S8, RRQ + 'queue-X-l1-rows.sh', Q('zz', H, 'T:file|echo hello', 'T:governance-safety-battery|echo fake', 'T:sample_project-api[embedded-frontend]|true', 'T:check-tests-lane|true', 'T:analyze|true'))
+g4 = G.green_at([('zz-%s-1' % S8, 'ended', 0, STEPS((0, 'T:file'), (0, 'T:governance-safety-battery'), (0, 'T:sample_project-api[embedded-frontend]'), (0, 'T:check-tests-lane'), (0, 'T:analyze')), 100, RRQ + 'queue-X-l1-rows.sh')], LD)
+check('a label that only LOOKS like a gate script, a gated build, a Flutter row or the tests-lane, on a row of another command, proves none of them', g4['gate'] == {} and g4['gated'] == {} and g4['fe'] == {} and g4['analyze'] is None)
+rec('odd-%s-1' % S8, RRQ + 'queue-X-l1-rows.sh', Q('odd', H, 'T:lib|cargo test --locked -p sample_project-api --lib foo', 'T:two|cargo test -p a -p b --test t', 'T:flt|cd ../frontend && flutter test --reporter expanded', 'T:part|flutter analyze lib/x'))
+g5 = G.green_at([('odd-%s-1' % S8, 'ended', 0, STEPS((0, 'T:lib'), (0, 'T:two'), (0, 'T:flt'), (0, 'T:part')), 100, RRQ + 'queue-X-l1-rows.sh')], LD)
+check('a recorded command that is not whole test programs of one crate, a flutter test with no path list, or an analyze of part of the tree: not mapped, said, nothing proved',
+      g5['cargo'] == {} and g5['fe'] == {} and g5['analyze'] is None and len(g5['unmapped']) == 3)
+rec('one-%s-1' % S8, RRQ + 'queue-X-l1-rows.sh', Q('one', H, 'T:f|../scripts/test-lane.sh cargo test --locked -p sample_project-api --test t_tests -- --test-threads=1 only_this_test_function',
+                                                 'T:e|cargo test --locked -p sample_project-api --test t_tests -- --exact one::name', 'T:n|cargo test --locked -p sample_project-api --test t_tests --no-run'))
+g5b = G.green_at([('one-%s-1' % S8, 'ended', 0, STEPS((0, 'T:f'), (0, 'T:e'), (0, 'T:n')), 100, RRQ + 'queue-X-l1-rows.sh')], LD)
+check('a green step that ran only ONE test function of a program (a name filter, --exact), or only built it (--no-run), does NOT prove the program green (lane 6\'s hand rows of earlier days have this form)',
+      g5b['cargo'] == {} and len(g5b['unmapped']) == 1 and 'not whole test programs' in g5b['unmapped'][0])
+LATER_RED = ROWS + [('gfe9b-file-%s-j' % S8, 'ended', 1, STEPS((0, 'T:pubget'), (1, 'T:file')), 200, RRQ + 'queue-X-fe.sh'), ('cover9g2-%s-t' % S8, 'ended', 1, STEPS((1, 'T:governance-safety-battery')), 201, RRQ + 'queue-X-gaterow.sh'),
+                    ('a9rb-%s-1c' % S8, 'ended', 1, STEPS((1, 'T:a-x'), (0, 'T:b-clippy-api'), (0, 'T:b-fmt-api')), 202, RRQ + 'queue-X-l1-rows.sh'), ('gatedef2-%s-t' % S8, 'ended', 1, STEPS((1, 'T:sample_project-api[embedded-frontend]')), 203, RRQ + 'queue-X-gated-nx.sh')]
+rec('gfe9b-file-%s-j' % S8, RRQ + 'queue-X-fe.sh', Q('file', H), Q('L6_FETEST=test/core/i18n'))
+rec('cover9g2-%s-t' % S8, RRQ + 'queue-X-gaterow.sh', Q(H, 'cover9g2', 'scripts/governance-safety-battery.sh'))
+rec('a9rb-%s-1c' % S8, RRQ + 'queue-X-l1-rows.sh', Q('a9rb', H, 'T:a-x|' + C_TEST, 'T:b-clippy-api|' + C_CLIP, 'T:b-fmt-api|' + C_FMT))
+rec('gatedef2-%s-t' % S8, RRQ + 'queue-X-gated-nx.sh', Q(H, B), Q('L6_TAGSFX=ef'))
+g6 = G.green_at(LATER_RED, LD)
+check('a LATER row that ran the same thing red takes the green away again (the signer goes by the newest result): the i18n tests, the battery, the test program, the gated build; what it did not run red stays green',
+      g6['fe'] == {'test/a/x_test.dart': 'gfe9-file-%s-j' % S8} and 'scripts/governance-safety-battery.sh' not in g6['gate'] and 'scripts/b.py' in g6['gate'] and g6['cargo'] == {} and g6['gated'] == {}
+      and g6['cmds'].get(C_CLIP) == 'a9r-%s-1c' % S8)
+g7 = G.green_at(list(reversed(LATER_RED)), LD)
+check('the order the store hands the rows over in does not matter: they are taken by when they ended', strip(g7) == strip(g6))
+g8 = G.green_at(ROWS + [('mystery-%s-1' % S8, 'ended', 1, STEPS((1, 'T:something')), 300, RRQ + 'queue-X-l1-rows.sh')], LD)
+check('a later row that did not end green and has NO launch record: nobody knows what it ran, so nothing proved by a command stays green (labels of the gate and gated commands, which say what ran, do)',
+      g8['fe'] == {} and g8['analyze'] is None and g8['cargo'] == {} and g8['cmds'] == {} and g8['gate'] == g['gate'] and g8['gated'] == g['gated'] and 'mystery-' in g8['unmapped'][0])
+check('a row name that is not plain is never used to open a file', strip(G.green_at([('../../etc/passwd', 'ended', 0, STEPS((0, 'T:file')), 1, RRQ + 'queue-X-fe.sh')], LD)) == EMPTY)
+
+FILES9 = ['frontend/test/a/x_test.dart', 'frontend/assets/i18n/en.json', 'frontend/lib/q/a.dart', 'backend/crates/sample_project-api/tests/t_tests.rs']
+ARM9 = [A('scripts/governance-safety-battery.sh', 1, 1), A('scripts/b.py', 1, 1), A('scripts/c.sh --self-test', 1, 1), A('scripts/d.sh', 1, 1)]
+rows0, notes0 = plan(FILES9, pr=9, gated=['sample_project-api[embedded-frontend]'], arm=ARM9, test_tree=['frontend/test/q/z_test.dart', 'frontend/test/core/i18n/a_test.dart'])
+eq([r['name'] for r in rows0], ['gfe9', 'gfa9', 'a9r', 'gatedef', 'a9tls', 'gcb9'], 'with nothing green yet: six rows')
+rows, notes = plan(FILES9, pr=9, gated=['sample_project-api[embedded-frontend]'], arm=ARM9, test_tree=['frontend/test/q/z_test.dart', 'frontend/test/core/i18n/a_test.dart'], green=g)
+eq([(r['name'], r['kind']) for r in rows], [('gfe9', 'fe-file'), ('gcb9', 'gate-cargo-blocked')], 'with those rows green at the commit: only what no green row covers is planned (lane 6: "or it pays twice")')
+eq(by(rows, 'gfe9')['env']['L6_FETEST'], 'test/q', 'the Flutter row keeps only the folder no green row ran')
+eq(by(rows, 'gcb9')['argv'][6], 'scripts/c.sh+--self-test scripts/d.sh', 'the gate row keeps only the scripts no green gate row ran (the self-test form was not proved by the plain script\'s neighbour)')
+t = text(notes, 'already-green')
+check('every skipped piece is named in a note with the row that covers it',
+      all(w in t for w in ('the Flutter tests test/a/x_test.dart, test/core/i18n (row gfe9-file-%s-j)' % S8, 'Flutter analyze (row gfa9-analyze-%s-k)' % S8, 'the test program t_tests of sample_project-api (row a9r-%s-1c)' % S8,
+                           'clippy for sample_project-api (row a9r-%s-1c)' % S8, 'fmt for sample_project-api (row a9r-%s-1c)' % S8, 'the gated tests sample_project-api[embedded-frontend] (row gatedef-%s-t)' % S8,
+                           'the scoped tests-lane step, word for word (row a9tls-%s-4)' % S8, 'scripts/governance-safety-battery.sh (row cover9g1-%s-t)' % S8, 'scripts/b.py (row cover9g1-%s-t)' % S8))
+      and len([n for n in notes if n['kind'] == 'already-green']) == 9)
+rows, notes = plan(FILES9, pr=9, gated=['sample_project-api[embedded-frontend]'], arm=ARM9, test_tree=['frontend/test/q/z_test.dart', 'frontend/test/core/i18n/a_test.dart'], green=g, features=dict(FEATS, **{'sample_project-api': API_HAND}))
+st = steps(by(rows, 'a9r'))
+check('NOT certain, so NOT skipped: the green row ran the test program and clippy with ANOTHER feature list; the step is planned and a note says why (fmt, the same command, is still skipped)',
+      len(st) == 2 and ' --test t_tests ' in st[0] and 'cargo clippy' in st[1] and 'not skipped: row a9r-%s-1c ran the test program t_tests of sample_project-api green, but with another feature list' % S8 in text(notes, 'not-mapped'))
+rows, notes = plan(['backend/crates/sample_project-api/src/a.rs'], pr=9, gated=[], green=dict(EMPTY, unmapped=[], gate={'scripts/check-tests-lane.sh': 'cover9gX-%s-t' % S8}))
+check('NOT certain, so NOT skipped: a gate row ran scripts/check-tests-lane.sh green; whether that stands for the scoped tests-lane row is lane 6\'s to say, and the note says so',
+      by(rows, 'a9tls') is not None and 'not skipped: row cover9gX-%s-t ran scripts/check-tests-lane.sh green' % S8 in text(notes, 'not-mapped'))
+rows, notes = plan(['frontend/test/a/x_test.dart'], pr=9, green=g3)
+check('what could not be mapped is said in the plan, and skips nothing', by(rows, 'gfe9') is not None and 'a Flutter row with no launch record' in text(notes, 'not-mapped'))
+rows, notes = plan(['frontend/test/a/x_test.dart', 'frontend/assets/i18n/en.json'], pr=9, green=g)
+check('when every piece is already green: no row, and it says so (not "nothing runnable")', rows == [] and 'every row this step would plan is already green at this commit' in text(notes, 'nothing'))
+rows, notes = plan(['frontend/test/core/i18n/deep/a_test.dart'], pr=9, green=g)
+check('a test file inside a folder a green row ran is covered by it', rows == [] and 'already-green' in kinds(notes))
+rows, notes = plan(['frontend/test/core/i18nx/a_test.dart'], pr=9, green=g)
+check('a folder whose name only begins the same is not', by(rows, 'gfe9') is not None)
+eq([G.step_facts(c)[0][1:] for c in (C_TEST, FL + 'flutter analyze --no-fatal-infos 2>&1 | tail -n 3', 'cd frontend && flutter test --reporter expanded test/a_test.dart integration_test/b_test.dart')],
+   [[('cargo', 'sample_project-api', FEATS['sample_project-api'], 't_tests')], [('analyze',)], [('fe', 'test/a_test.dart'), ('fe', 'integration_test/b_test.dart')]], 'step_facts: what a recorded command proves')
+check('step_facts: a command that cannot be parsed, or holds a hostile path, proves nothing', G.step_facts('cargo test "unclosed')[0] == [('cmd', 'cargo test "unclosed')] and G.step_facts('flutter test test/$(id)_test.dart')[0][1:] == [])
+
+# the store read, and the whole dry run with rows in the store
+db = sqlite3.connect(os.path.join(ST, 'state.db'))
+db.execute("insert into rows values (?,?,?,?,?,?,?)", ('gfe86105-file-%s-b' % HEAD[86105][:8], HEAD[86105][:8], 'ended', 0, STEPS((0, 'T:pubget'), (0, 'T:file')), 500, RRQ + 'queue-X-fe.sh'))
+db.execute("insert into rows values (?,?,?,?,?,?,?)", ('other-aaaaaaaa-b', 'aaaaaaaa', 'ended', 0, STEPS((0, 'T:file')), 500, RRQ + 'queue-X-fe.sh'))
+db.commit(); db.close()
+os.makedirs(os.path.join(RRT, 'launch'))
+json.dump({'script': RRQ + 'queue-X-fe.sh', 'args': Q('file', HEAD[86105]), 'env': Q('L6_FETAG=gfe86105', 'L6_FETEST=test/core/i18n', 'L6_ENV_U=1')}, open(os.path.join(RRT, 'launch', 'gfe86105-file-%s-b.json' % HEAD[86105][:8]), 'w'))
+c_ = G.open_store(os.path.join(ST, 'state.db'))
+eq([r[0] for r in G.store_rows_at(c_, HEAD[86105])], ['gfe86105-file-%s-b' % HEAD[86105][:8]], 'store_rows_at: the rows at the commit, by its first 8 hex, and no other')
+c_.close()
+o1, o2 = io.StringIO(), io.StringIO()
+with contextlib.redirect_stdout(o1):
+    G.main(['--pr', '86105', '--cache', CACHE])
+with contextlib.redirect_stdout(o2):
+    G.main(['--pr', '86105', '--cache', CACHE, '--ignore-green'])
+check('the dry run reads the store\'s rows at the commit: the Flutter row that is already green there is not planned again, and the note names the row',
+      'TP=gfe86105;' not in o1.getvalue() and 'already green at this commit, so not run again: the Flutter tests test/core/i18n (row gfe86105-file-%s-b)' % HEAD[86105][:8] in o1.getvalue()
+      and 'rows already green at this commit: 1 row in the store at this commit' in o1.getvalue())
+check('--ignore-green plans as if nothing were green yet (to compare with a hand launcher)', 'TP=gfe86105;' in o2.getvalue() and 'so not run again' not in o2.getvalue() and 'rows already green at this commit: not read' in o2.getvalue())
+
 
 print('%d failed' % bad if bad else 'all passed')
 sys.exit(1 if bad else 0)
