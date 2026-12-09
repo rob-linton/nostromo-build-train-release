@@ -379,7 +379,7 @@ REVIEW_MAX = 4000
 # cannot be loaded, refuses the review (fail closed).
 SCRUB_COPY = E("CA2_SCRUB", f"{HERE}/customer_scrub.py.main-da143157")
 EXTRA_LEAKS = [("lane name", re.compile(r"\bL[0-9]{1,2}\b")), ("build host", re.compile(r"(?i)\binterim[0-9]\b|\bfsp[0-9]+\b")),
-               ("internal path", re.compile(r"/var/tmp/|/tmp/|~/|/home/")), ("customer", re.compile(r"(?i)sk[åa]ne")),
+               ("internal path", re.compile(r"/var/tmp/|/tmp/|~/|/home/|(?<![\w.-])rr/|\bgated-ok\b")), ("customer", re.compile(r"(?i)sk[åa]ne")),
                ("observer", re.compile(r"(?i)\bobserver\b|\bCaptain\b"))]
 
 
@@ -395,6 +395,35 @@ def review_leaks(t):
         return None
     except Exception as e:
         return f"scrub could not run ({type(e).__name__})"
+
+
+# Observer via XO 15:1x AEDT 9 Dec (step 1): the author-facing "still needs" list and refusal details go through the SAME
+# scrub as reviews. A line that flags is REPLACED by a plain fallback (never dropped silently); repeats of it collapse to one.
+# The raw reasons stay in our own logs (autosign-timer.log); only the comment and its v1 block carry the plain list.
+PLAIN_FALLBACK = "a check has not finished yet"
+
+
+def plain_lines(lines):
+    out = []
+    for x in lines:
+        y = PLAIN_FALLBACK if review_leaks(x) else x
+        if y == PLAIN_FALLBACK and PLAIN_FALLBACK in out:
+            continue
+        out.append(y)
+    return out
+
+
+def plain_block(b):
+    """b with reasons and refusal details scrubbed (a copy; never raises: a failure gives the fallback everywhere)."""
+    b = dict(b)
+    try:
+        b["reasons"] = plain_lines(b.get("reasons") or [])
+        b["refuse"] = [dict(r, detail=PLAIN_FALLBACK if review_leaks(str(r.get("detail", ""))) else r.get("detail"))
+                       for r in (b.get("refuse") or [])]
+    except Exception:
+        b["reasons"] = [PLAIN_FALLBACK] if b.get("reasons") else []
+        b["refuse"] = [dict(r, detail=PLAIN_FALLBACK) for r in (b.get("refuse") or [])]
+    return b
 
 
 def review_of(n, head):
@@ -415,7 +444,7 @@ def review_of(n, head):
     return t if len(t) <= REVIEW_MAX else t[:REVIEW_MAX].rstrip() + "\n\n(cut at 4000 characters)"
 
 
-def render(b, tails, age_s, first, review=None):
+def render(b, tails, age_s, first, review=None, todo=None):
     st = b["state"]
     head = f"## Build train: {st}" + (f" {b['progress']['done']} of {b['progress']['total']}" if st == "running" and b["progress"] else "")
     blk = dict(b)
@@ -436,7 +465,7 @@ def render(b, tails, age_s, first, review=None):
         s += "The train will not take this head yet:\n\n" + "".join(f"- `{r['code']}`: {r['detail']}\n" for r in b["refuse"])
     for tr, (lab, lines) in tails.items():
         s += f"\n**{lab}**\n<!-- {tr} -->\n```text\n" + "\n".join(lines or ["(no error lines captured)"]) + "\n```\n"
-    todo = todo_lines(b["reasons"]) if st not in ("merged", "closed") else []
+    todo = (todo if todo is not None else todo_lines(b["reasons"])) if st not in ("merged", "closed") else []
     if todo:   # XO 5 Dec: say plainly what the author must change, outside the collapsed list
         s += "\n**What to change in this pull request**\n\n" + "".join(f"- {t}\n" for t in todo)
     if b["reasons"] and st not in ("merged", "closed"):
@@ -546,6 +575,8 @@ def main():
                 intake = {"pr": n, "head": head, "state": "refused", "reason": gref[n]}
             mpos, mref = merge_state(n, head, qtext, read_from(MERGELOG, rec.get("mlog_off", msize)))
             b, tails = decide(p, intake, rows.get((n, head[:8]), []), arm_result(n, head[:8]), signer_block(n, head[:8], stext), mpos, mref)
+            todo = plain_lines(todo_lines(b["reasons"]))   # the author's own action, from the RAW reasons, then scrubbed
+            b = plain_block(b)      # observer step 1: nothing internal reaches the author (raw reasons stay in the signer log)
             if not collect_ok and b["state"] in ("running", "queued"):
                 continue      # L3 re-check N1: rows unread -> only the row-derived states are frozen; the signer's verdict still goes out
             age = int(NOW - rec["head_seen"])
@@ -555,10 +586,12 @@ def main():
                 rec["alerted"] = True
             first = not rec.get("comment_id")
             rv = review_of(n, head)
-            body = render(b, tails, age, first, rv)
+            body = render(b, tails, age, first, rv, todo)
             sigd = {k2: v for k2, v in b.items() if k2 != "updated"}
             if rv:      # only a PR with a review gets the key, so installing this re-edits no comment
                 sigd["review"] = rv
+            if todo:    # the author's action line is part of what they see
+                sigd["todo"] = todo
             sig = json.dumps(sigd, sort_keys=True)
             stat = status_of(b)
             open(f"{OUT}/{n}.md", "w").write(body)
@@ -574,7 +607,7 @@ def main():
                     rec["comment_id"] = cid
             if rec.get("comment_id"):
                 gh(["api", "-X", "PATCH", f"repos/{REPO}/issues/comments/{rec['comment_id']}", "--input", "-"],
-                   {"body": render(b, tails, age, False, rv)})
+                   {"body": render(b, tails, age, False, rv, todo)})
                 log(f"#{n} {head[:8]} EDIT {b['state']}")
             else:
                 if new_left <= 0 or NOW - state.get("last_new", 0) < gap:
