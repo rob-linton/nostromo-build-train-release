@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 10 Dec 2026 14:42Z (01:42 AEDT), by a read of the clock. **A50 step 1 (lock-hold rewrite) is proven and with L6 to stage: 412 replay cases, 0 mismatches; a pick holds 4.58 -> 1.87 s median. Step 2 (PRIO-PRS single pass) is building on the observer's YES and installs only after step 1's after-window. Live picker still B revision-08549f45f.**
+Last updated: 10 Dec 2026 15:02Z (02:02 AEDT), by a read of the clock. **A50 step 1 is with L6 to stage (handed 14:39Z; not staged at 15:02Z; live still B revision-08549f45f). Step 2's replay is running. change-revision-e93a4ba23 re-placed as l6tl15927 (LAUNCHED 14:47:36Z); its old row needs L6's RULED line to clear the page.**
 
 ## Outstanding, in the order proposed to the observer
 
