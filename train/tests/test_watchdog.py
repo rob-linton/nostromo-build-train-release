@@ -2444,6 +2444,110 @@ def release_class_facts_unreadable_file_says_so():
         W.CLASS_RELEASE = keep
 
 
+@case
+def a_per_change_row_that_ran_the_whole_backend_is_said():
+    # The Captain, 9 Dec 2026: "narrow the API crate runs to the tests that changed". A change that touches backend/Cargo.toml
+    # or backend/Cargo.lock makes the product's tests-lane script run EVERY crate. A made-up store in memory and a temp cache.
+    import sqlite3 as sq
+    cdir = tempfile.mkdtemp(prefix="wd-whole-cache-")
+    cpath = os.path.join(cdir, "pr-changes.json")
+    TL = '[[0, "T:check-tests-lane"]]'
+
+    def store(rows):
+        c = sq.connect(":memory:")
+        c.executescript(T._TABLES)
+        for r in rows:
+            d = dict(stem=None, kind="lane", pr=7001, secs=6500, ended=NOW - 600, steps=TL, state="ended")
+            d.update(r)
+            c.execute("INSERT INTO rows (tag, stem, kind, pr, secs, ended_at, steps, state) VALUES (?,?,?,?,?,?,?,?)",
+                      (d["tag"], d["stem"] or d["tag"].rsplit("-", 2)[0], d["kind"], d["pr"], d["secs"], d["ended"], d["steps"], d["state"]))
+        return c
+
+    def cache(p, raw=None):
+        ent = {str(n): (v if isinstance(v, dict) else {"files": v, "nfiles": len(v), "seen": NOW - 60}) for n, v in (p or {}).items()}
+        with open(cpath, "w") as fh:
+            fh.write(raw if raw is not None else json.dumps({"at": NOW - 60, "ok": NOW - 60, "p": ent}))
+        cache.n += 1
+        os.utime(cpath, (NOW - 60, NOW - 60 + cache.n))
+    cache.n = 0
+
+    def al(rows, now=NOW):
+        w = W.whole_backend_facts(store(rows), now, cpath)
+        f = healthy(whole_backend=w)
+        f["now"] = now
+        return W.rule_row_whole_backend(f), w
+    LOCK, TOML, SRC = ["backend/Cargo.lock", "backend/crates/sample_project-api/src/a.rs"], ["backend/Cargo.toml"], ["backend/crates/sample_project-api/src/a.rs"]
+    cache({7001: LOCK, 7002: SRC, 7003: TOML})
+    a, w = al([{"tag": "l4tls7001-aaaaaaaa-z"}])
+    eq([(x.id, x.severity) for x in a], [("ROW-WHOLE-BACKEND", "warn")], "a per-change tests-lane row of a change that touches backend/Cargo.lock: ONE warning")
+    eq(a[0].evidence, {"rows": [{"tag": "l4tls7001-aaaaaaaa-z", "pr": 7001, "secs": 6500, "files": ["backend/Cargo.lock"]}], "not_judged": 0})
+    m = a[0].message
+    assert m.startswith("1 per-change row(s) ran the WHOLE backend's tests in the last 60 min, as far as the store and the file lists show: "
+                        "l4tls7001-aaaaaaaa-z (#7001, 1 h 48 min; its change touches backend/Cargo.lock). This is inferred, not read:"), m
+    assert "This is inferred, not read:" in m and "The one place that says so for certain is the row's log on the build host (\"check-tests-lane: WHOLE-backend lib + integration\"), which the watchdog cannot read." in m and "not judged" not in m, m
+    eq(al([{"tag": "l4tls7002-aaaaaaaa-z", "pr": 7002}])[0], [], "a change that touches only the crate's source: nothing said")
+    eq(len(al([{"tag": "cover7003gf384-aaaaaaaa-o", "pr": 7003, "kind": "cover"}])[0]), 1, "backend/Cargo.toml counts too, and so does the cover loop's gate row")
+    # only the two workspace files: not a crate's own manifest, not a tool's lock, not a file of that name elsewhere
+    cache({7001: ["backend/crates/sample_project-api/Cargo.toml", "tools/sampleci-ctl/Cargo.lock", "Cargo.lock", "backend/fuzz/Cargo.lock", "xbackend/Cargo.lock", "backend/Cargo.lock.bak"]})
+    eq(al([{"tag": "l4tls7001-aaaaaaaa-z"}])[0], [], "a crate's own manifest, a tool's lock file, a lock at the top or with a longer name are NOT the workspace files")
+    cache({7001: LOCK, 7002: SRC, 7003: TOML})
+    # each condition that makes it quiet, alone
+    for what, r in (("a row that did not run the tests-lane", {"steps": '[[0, "T:a-x"], [0, "T:b-clippy-api"]]'}), ("a label that only begins the same", {"steps": '[[0, "T:check-tests-lane+--self-test"]]'}),
+                    ("a row that ended over an hour ago", {"ended": NOW - 3601}), ("a row still running", {"state": "running", "ended": None}), ("a queued row", {"state": "queued", "ended": None}),
+                    ("a row with no change number", {"pr": None}), ("a row of kind release", {"kind": "release"})):
+        eq(al([dict({"tag": "l4tls7001-aaaaaaaa-z"}, **r)])[0], [], "%s: nothing said" % what)
+    for stem in ("crall", "crcon", "cr3bin", "crfe-full", "cut39-clippy-prod", "precut", "l9precut", "l9precut39"):
+        eq(al([{"tag": stem + "-aaaaaaaa-z", "stem": stem, "pr": 7001}])[0], [], "a release's pre-cut row (%s) is not a per-change row, even were it given a change number" % stem)
+        assert W.per_change_row(stem, "other", 7001) is False
+    for stem in ("l4tls7001", "cover7001gf384", "a7001tls", "crate7001x"[:0] + "l6tl7001", "current7001"[:0] + "yk7001tl2"):
+        assert W.per_change_row(stem, "lane", 7001) is True, stem
+    eq(len(al([{"tag": "l4tls7001-aaaaaaaa-z", "ended": NOW - 3599}])[0]), 1, "one second inside the hour is said")
+    eq(al([{"tag": "l4tls7001-aaaaaaaa-z", "ended": NOW + 5}])[0], [], "a row that ended AFTER the moment asked about is not in that hour (a replay of a past hour sees only that hour)")
+    eq(len(al([{"tag": "l4tls7001-aaaaaaaa-z", "steps": '[[1, "T:check-tests-lane"]]'}])[0]), 1, "a red tests-lane row cost its slot time too: said")
+    eq(len(al([{"tag": "l4tls7001-aaaaaaaa-z", "secs": None}])[0]), 1, "a row with no time on record is still said")
+    assert "time not on record" in al([{"tag": "l4tls7001-aaaaaaaa-z", "secs": None}])[0][0].message
+    # not known is not "no": rows that could not be judged are counted in the alert, and alone they say nothing
+    a, w = al([{"tag": "l4tls7001-aaaaaaaa-z"}, {"tag": "l4tls7009-bbbbbbbb-z", "pr": 7009}])
+    eq((a[0].evidence["not_judged"], w["unread"]), (1, 1), "a row whose change has no file list in the cache is counted as not judged")
+    assert " 1 more tests-lane row(s) of the hour were not judged: their change has no file list in the page's cache, or one cut short." in a[0].message, a[0].message
+    eq(al([{"tag": "l4tls7009-bbbbbbbb-z", "pr": 7009}])[0], [], "only rows that could not be judged: nothing said (no warning on a guess)")
+    cache({7001: LOCK, 7004: {"files": ["a/%d" % i for i in range(100)], "nfiles": 150, "seen": NOW}, 7005: {"files": ["backend/Cargo.lock"] + ["a/%d" % i for i in range(99)], "nfiles": 150, "seen": NOW},
+           7006: {"files": None, "nfiles": 3, "seen": NOW}})
+    a, w = al([{"tag": "l4tls7001-aaaaaaaa-z"}, {"tag": "l4tls7004-cccccccc-z", "pr": 7004}, {"tag": "l4tls7005-dddddddd-z", "pr": 7005}, {"tag": "l4tls7006-eeeeeeee-z", "pr": 7006}])
+    eq(([r["pr"] for r in a[0].evidence["rows"]], a[0].evidence["not_judged"]), ([7001, 7005], 2),
+       "a list cut short that DOES show the file is judged; one cut short without it, and one never read, are not")
+    os.remove(cpath)
+    a, w = al([{"tag": "l4tls7001-aaaaaaaa-z"}])
+    eq((a, w), ([], {"rows": [], "unread": 1}), "no cache at all: nothing is judged, nothing said")
+    cache(None, raw="{not json")
+    eq(al([{"tag": "l4tls7001-aaaaaaaa-z"}])[0], [], "a cache that cannot be read: nothing said")
+    # one alert for all, a cap on the names
+    cache({7100 + i: LOCK for i in range(9)})
+    a, w = al([{"tag": "l4tls%d-aaaaaaaa-z" % (7100 + i), "pr": 7100 + i} for i in range(9)])
+    eq(len(a), 1); assert a[0].message.startswith("9 per-change row(s)") and " and 3 more." in a[0].message and "l4tls7105-" in a[0].message and "l4tls7106-" not in a[0].message, a[0].message
+    eq(len(a[0].evidence["rows"]), 9, "the evidence keeps them all")
+    # a store that cannot be read says nothing
+    eq(W.whole_backend_facts(sq.connect(":memory:"), NOW, cpath), None, "no rows table: not known")
+    eq(W.rule_row_whole_backend(healthy(whole_backend=None)), []); eq(W.rule_row_whole_backend(healthy()), []); eq(W.rule_row_whole_backend(healthy(whole_backend={"rows": [], "unread": 0})), [])
+    # the watchdog runs it over the store's tables: skipped while the recorder is not writing
+    assert [x for x in W.RULES if x[0] is W.rule_row_whole_backend] == [(W.rule_row_whole_backend, "ROW-WHOLE-BACKEND", True)]
+    cache({7001: LOCK})
+    w = W.whole_backend_facts(store([{"tag": "l4tls7001-aaaaaaaa-z"}]), NOW, cpath)
+    eq([x.id for x in W.evaluate(healthy(whole_backend=w))[0] if x.id.startswith("ROW-WHOLE")], ["ROW-WHOLE-BACKEND"])
+    stale = healthy(whole_backend=w); stale["store_stale"] = True
+    al2, blind = W.evaluate(stale)
+    assert not [x for x in al2 if x.id.startswith("ROW-WHOLE")] and "ROW-WHOLE-BACKEND" in blind
+    eq(W.WHOLE_BACKEND_S, 3600, "the window is one hour")
+    eq(W.PR_CHANGES, os.path.join(STATE, "pr-changes.json"), "the page's cache in the state folder (the temp one here)")
+    # a real pass reads the fact itself from the temp store and the temp cache: never the live ones
+    c = T.db()
+    try:
+        f = _real_gather(c, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "timers": {}})
+        assert f["whole_backend"] == {"rows": [], "unread": 0}, f["whole_backend"]
+    finally:
+        c.close()
+
+
 def main():
     fails = 0
     for fn in CASES:

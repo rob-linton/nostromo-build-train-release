@@ -1563,6 +1563,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["disk_rate"] = inject["disk_rate"] if "disk_rate" in inject else disk_rates(c, now)
     f["recorder_skipped"] = inject["recorder_skipped"] if "recorder_skipped" in inject else recorder_skipped()
+    f["whole_backend"] = inject["whole_backend"] if "whole_backend" in inject else whole_backend_facts(c, now)
     f["disk_fall"] = inject["disk_fall"] if "disk_fall" in inject else ({} if "disk_rate" in inject else disk_falls(c, now))
     f["refusals"] = inject["refusals"] if "refusals" in inject else refusal_facts(c, now)
     f["union_launches"] = inject["union_launches"] if "union_launches" in inject else union_launches(c, now)
@@ -2574,6 +2575,108 @@ def rule_recorder_skipped(f):
     return out
 
 
+# The status page's cache of what GitHub says of every open change, with each change's file list (train/bin/live.py's
+# pr_meta writes it every ten minutes). The watchdog only READS it: it never asks GitHub what a change touches.
+PR_CHANGES = os.path.join(os.environ.get("TRAIN_V3_CACHE") or T.STATE, "pr-changes.json")
+PR_CHANGES_MAX = 4 * 1024 * 1024                    # a cache larger than this is not read: "not known"
+_PRC = {"key": None, "v": None}                     # the cache as last parsed: parsed again only when the file changes
+
+
+def pr_changes(path=None):
+    """The page's cache of the open changes -> its dict ({'at', 'ok', 'p': {'<number>': {'files', 'nfiles', 'seen', ...}}}),
+    or None when it is missing, unreadable, over PR_CHANGES_MAX or not that shape ("not known"). Read only; parsed again
+    only when the file's time or size changes."""
+    path = path or PR_CHANGES
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (path, st.st_mtime_ns, st.st_size)
+    if _PRC["key"] != key:
+        v = None
+        try:
+            if st.st_size <= PR_CHANGES_MAX:
+                with open(path, "rb") as fh:
+                    d = json.loads(fh.read(PR_CHANGES_MAX + 1).decode("utf-8", "replace"))
+                if isinstance(d, dict) and isinstance(d.get("p"), dict):
+                    v = d
+        except (OSError, ValueError):
+            v = None
+        _PRC.update(key=key, v=v)
+    return _PRC["v"]
+
+
+WHOLE_BACKEND_S = _env("WHOLE_BACKEND_S", 3600)     # a row that ended within this long is said
+WHOLE_BACKEND_FILES = ("backend/Cargo.toml", "backend/Cargo.lock")   # the product's scripts/check-tests-lane.sh sets MODE=all for these
+WHOLE_BACKEND_NAMES = 6
+# A release's pre-cut rows are named for the cut and carry no change number in the store (9 Dec 2026: crall, crcon,
+# cr3bin, crctl, crks, crscr, crimg, crlkh, crtools, crfe-full; cut39-clippy-prod with the kind 'release'). The whole
+# backend is what a pre-cut row is FOR. A per-change row is one the store gives a change number.
+CUT_STEM = re.compile(r"^(cr[a-z0-9-]+|cut\d+[a-z0-9-]*|precut[a-z0-9-]*|l\d+precut[a-z0-9-]*)$")
+
+
+def per_change_row(stem, kind, pr):
+    """Pure. Is this a row of ONE change, as apart from a release's pre-cut row? See CUT_STEM."""
+    return pr is not None and kind != "release" and not CUT_STEM.match(stem or "")
+
+
+def whole_backend_facts(c, now, changes_path=None, window=None):
+    """Per-change rows that ended in the last hour having run the tests-lane, with what the page's cache says their
+    change touches -> {"rows": [{"tag", "pr", "secs", "ended", "whole": [the workspace files it touches], "cut_short"}],
+    "unread": rows whose change has no file list in the cache}, or None when the store cannot be read.
+    One store read and the page's cache (parsed again only when it changes). No GitHub; nothing is written. A row that
+    is still RUNNING is not seen: the store names a step only once it has ended."""
+    window = WHOLE_BACKEND_S if window is None else window
+    try:
+        got = c.execute("SELECT tag, stem, kind, pr, secs, ended_at, steps FROM rows WHERE state = 'ended' AND ended_at > ? AND ended_at <= ? AND steps LIKE ?",
+                        (now - window, now, '%"T:check-tests-lane"%')).fetchall()
+    except (sqlite3.Error, TypeError):
+        return None
+    meta = (pr_changes(changes_path) or {}).get("p") or {}
+    rows, unread = [], 0
+    for tag, stem, kind, pr, secs, ended, steps in got:
+        if not per_change_row(stem, kind, pr):
+            continue
+        e = meta.get(str(pr))
+        files = e.get("files") if isinstance(e, dict) else None
+        if not isinstance(files, list):
+            unread += 1
+            continue
+        rows.append({"tag": str(tag), "pr": int(pr), "secs": secs, "ended": ended, "whole": [x for x in WHOLE_BACKEND_FILES if x in files],
+                     "cut_short": e.get("nfiles") != len(files)})
+    return {"rows": rows, "unread": unread}
+
+
+def rule_row_whole_backend(f):
+    """A per-change row ran the WHOLE backend's tests. The Captain's order of 9 Dec 2026: "narrow the API crate runs to the
+    tests that changed"; and of 6 Dec: "the only full run on the train should be the pre-release cut". The product's
+    scripts/check-tests-lane.sh runs every crate (MODE=all) when a change touches backend/Cargo.toml or
+    backend/Cargo.lock: about two hours of a slot for one change. ONE warning naming each per-change row (not a
+    release's pre-cut row: per_change_row()) that ended in the last hour having run T:check-tests-lane for a change
+    whose files, by the status page's cache, hold one of those two.
+    THE LIMIT, said in the alert: the only place that says a row ran the whole backend is the row's own log on the build
+    host ("check-tests-lane: WHOLE-backend lib + integration"), which the watchdog cannot read. This is inferred from
+    the store and the file list. A row whose change has no file list in the cache, or a list cut short with neither
+    file in it, is not judged; how many is said."""
+    w = f.get("whole_backend")
+    if not w:
+        return []
+    hits = sorted((r for r in w["rows"] if r["whole"]), key=lambda r: (r["pr"], r["tag"]))
+    if not hits:
+        return []
+    dark = w.get("unread", 0) + sum(1 for r in w["rows"] if r["cut_short"] and not r["whole"])
+    said = "; ".join(f"{r['tag']} (#{r['pr']}, {dur(r['secs']) if r['secs'] else 'time not on record'}; its change touches {' and '.join(r['whole'])})"
+                     for r in hits[:WHOLE_BACKEND_NAMES]) + (f" and {len(hits) - WHOLE_BACKEND_NAMES} more" if len(hits) > WHOLE_BACKEND_NAMES else "")
+    return [Alert("ROW-WHOLE-BACKEND", "warn",
+                  f"{len(hits)} per-change row(s) ran the WHOLE backend's tests in the last {dur(WHOLE_BACKEND_S)}, as far as the store and the "
+                  f"file lists show: {said}. This is inferred, not read: the product's tests-lane script runs every crate when a change "
+                  "touches backend/Cargo.toml or backend/Cargo.lock, and each of these rows ran T:check-tests-lane for such a change. The "
+                  "one place that says so for certain is the row's log on the build host (\"check-tests-lane: WHOLE-backend lib + "
+                  "integration\"), which the watchdog cannot read."
+                  + (f" {dark} more tests-lane row(s) of the hour were not judged: their change has no file list in the page's cache, or one cut short." if dark else ""),
+                  {"rows": [{"tag": r["tag"], "pr": r["pr"], "secs": r["secs"], "files": r["whole"]} for r in hits], "not_judged": dark})]
+
+
 def rule_github_quota(f):
     g = f.get("gh")
     if not g or not g.get("ok"):
@@ -2985,6 +3088,7 @@ RULES = (
     (rule_capacity, "CAPACITY", True),
     (rule_drift, "DRIFT", False),
     (rule_recorder_skipped, "RECORDER-SKIPPED", False),
+    (rule_row_whole_backend, "ROW-WHOLE-BACKEND", True),
     (rule_load_sampler, "LOAD-SAMPLER-SILENT", False),
     (rule_timers, "TIMER-STOPPED ", False),
     (rule_github_quota, "GITHUB-QUOTA", False),
