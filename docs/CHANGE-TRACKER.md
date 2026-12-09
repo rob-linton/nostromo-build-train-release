@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 9 Dec 2026 02:29Z (13:29 AEDT), by a read of the clock (the stamp before this one, "02:33Z", was written without one and ran ahead).
+Last updated: 9 Dec 2026 02:40Z (13:40 AEDT), by a read of the clock.
 
 ## Outstanding, in the order proposed to the observer
 
@@ -30,6 +30,7 @@ Last updated: 9 Dec 2026 02:29Z (13:29 AEDT), by a read of the clock (the stamp 
 | A10 | README, CLAUDE.md, four agent skills, from-scratch setup guide, stale docs corrected | **on main** 9 Dec 00:55Z (revision-b5dfb8e8e), docs only | main | Two writing passes and a correction pass against the state of 00:55Z; no file other than `.md` differs | Done; kept current with each change |
 | A11 | Re-count of the first white paper's 50 findings against today's state | planned | `docs/WHITEPAPER-CONS-MAP.md` | Last counted 6 Dec: 6 live, 17 partly, 3 built not live, 24 not addressed | After A10 |
 | A12 | `charge-at-v4.sh` pins an old engine hash | planned | `train/sched/charges/charge-at-v4.sh` | Found by the docs review | Build with A7 |
+| A13 | Status page (`train/bin/live.py`), the operator's ask of 9 Dec: [private quotation omitted] on the label; a note on each tile and queue row that stays while the pointer is on it, saying what the change is for, its release and its kind; tiles coloured and labelled by kind (plan, fix for 39, tooling, other); a Changes card at the top (merged and opened by hour and day, open changes by where each stands) | **live** 9 Dec 02:39:20Z (main revision-10e58a5fa; the page's updater restarted alone) | main | 120 checks; looked at in a browser on the live page: the note held 13 s with updates paused, the page updated again after moving off, no note cut off. Display only | Done. The release number is the one line in `~/train-v3/NEXT-RELEASE` (39): change it at each cut. Kind and release are worked out from the title and the target branch |
 
 ## Pacing changes made on 8 to 9 Dec (UTC), with their results
 
