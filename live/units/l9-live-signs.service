@@ -1,0 +1,14 @@
+# L9 (XO order 9 Dec, observer YES delegated): one write of /var/tmp/lane-nine/live-signs.tsv (every open PR whose CURRENT
+# head has a gated-ok receipt), started by l9-live-signs.timer every two minutes. Read-only on GitHub and gated-ok;
+# writes only live-signs.tsv (tmp + mv). The script exits 2 without writing when gh lists fewer than 50 open PRs.
+# A one-shot started by a timer: no Restart= and no [Install] section (enable the timer, not this).
+# -54's watchdog warns when the file is over 600 s old or this timer stops or a run fails.
+[Unit]
+Description=L9: write live-signs.tsv once (live signs at each open PR's current head)
+
+[Service]
+Type=oneshot
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash /var/tmp/lane-nine/live-signs.sh
+TimeoutStartSec=300

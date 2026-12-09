@@ -1,0 +1,11 @@
+# L9 (XO order 9 Dec): every two minutes, one write of live-signs.tsv (starts l9-live-signs.service).
+[Unit]
+Description=L9: live-signs.tsv, every two minutes (starts l9-live-signs.service)
+
+[Timer]
+OnCalendar=*:0/2
+AccuracySec=10s
+Unit=l9-live-signs.service
+
+[Install]
+WantedBy=timers.target
