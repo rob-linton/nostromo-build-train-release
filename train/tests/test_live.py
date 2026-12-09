@@ -18,8 +18,9 @@ TMP = tempfile.mkdtemp(prefix="test-live-")
 os.environ["TRAIN_V3_STATE"] = os.path.join(TMP, "state")       # set before the import: live.py reads them once
 os.environ["TRAIN_RR"] = os.path.join(TMP, "rr")
 os.environ["TRAIN_V3_CACHE"] = os.path.join(TMP, "cache")
+os.environ["TRAIN_ARM_WORKER"] = os.path.join(TMP, "arm_worker")       # the guest arm's results: a temp folder, never the real one
 os.environ.pop("TRAIN_FLEET_AUTHORS", None)                     # the tests below expect the default fleet login
-for d_ in ("state", "rr", "cache"):
+for d_ in ("state", "rr", "cache", "arm_worker"):
     os.makedirs(os.path.join(TMP, d_))
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "bin"))
@@ -466,8 +467,8 @@ w1 = L.guest_row_words(r1, g1)
 check("guests: one guest with no runs is one open change, all zeros, marked not yet tested after five hours", (g1["total"], g1["open"], g1["by"], g1["untested"]) == (1, 1, [("ann", 1)], 1) and
       (r1["pr"], r1["finished"], r1["red"], r1["running"], r1["waiting"], r1["first_run"], r1["to_first"], r1["untested"]) == (201, 0, 0, 0, 0, None, None, True) and g1["runs"]["secs"] == 0)
 check("guests: its row in words", w1 == {"open": "5 h 00 min", "stands": "nothing running and nothing asked for", "first": "no test run yet, 5 h 00 min after it was opened", "launcher": "",
-                                         "runs": "0 finished, 0 red, 0 running, 0 waiting"})
-check("guests: one guest, one change: the lead is singular", L.guests_words(g1)["lead"] == "1 guest change is open, by ann. It has been open for more than 2 hours with no test run started.")
+                                         "checks": "standard checks: none on record", "runs": "0 finished, 0 red, 0 running, 0 waiting"})
+check("guests: one guest, one change: the lead is singular", L.guests_words(g1)["lead"] == "1 guest change is open, by ann. It has been open for more than 2 hours and is not yet tested: no standard checks and no test run on its present commit.")
 
 mixed = others + [
     ch(201, "ann"),                                                                 # no run at all: not yet tested
@@ -531,7 +532,7 @@ check("guests: opened in the last day and the last week, from GitHub's date or a
 old_store = L.guest_summary(NOW, mixed, mixed_runs, {}, {}, (36000.0, 50), NOW - 30 * 86400, NOW - 30 * 86400, looks, cap=99)
 check("guests: once the store is over a week old the week's figure needs no caveat", not old_store["part_7d"] and L.guests_words(old_store)["opened"] == "%d in the last 7 days" % old_store["opened_7d"])
 wg = L.guests_words(gm)
-check("guests: the words: who, the gap, the hours and the share", wg["lead"] == "15 guest changes are open: ann 10, cat 3, bob 2. 5 of them have been open for more than 2 hours with no test run started." and
+check("guests: the words: who, the gap, the hours and the share", wg["lead"] == "15 guest changes are open: ann 10, cat 3, bob 2. 5 of them have been open for more than 2 hours and are not yet tested: no standard checks and no test run on their present commit." and
       wg["hours"] == "1.0" and wg["share"].startswith("10.0% of the train's 10.0 slot-hours since ") and wg["now"] == "1 on a slot now, 2 waiting for a slot" and
       wg["runs"] == "3 in the last 24 hours; 3 ended red; 1 more stopped early when a newer commit replaced them" and wg["log"] == "" and "#3, #9" in wg["mismatch"])
 calm = L.guest_summary(NOW, [ch(202, "ann", created=NOW - 10 * HR), ch(205, "ann", draft=True)], mixed_runs, {}, {}, None, S0, R0, None)
@@ -600,9 +601,10 @@ check("guest page: the card is directly under the Changes card and above 'How to
       0 <= doc.find('class="card chgs"') < doc.find('<div class="card gst">') < doc.find('id="howto"') and
       cut(doc, 'class="card chgs"', '<div class="card gst">').count('class="card') == 1)
 check("guest page: the headline figures and the gap are in words, and the badge says the gap with a mark, not by colour alone",
-      "18 guest changes are open: ann 17, " in card and "have been open for more than 2 hours with no test run started." in card and
+      "18 guest changes are open: ann 17, " in card and "16 of them have been open for more than 2 hours and are not yet tested: no standard checks and no test run on their present commit." in card and
       '<span class="badge warn">18 open &middot; &#9650; 16 not yet tested</span>' in card and all(x in card for x in (
-          ">Open now<", ">Opened, last 24 hours<", ">Merged<", ">Closed without merging<", ">Test runs finished<", ">Build-slot hours used<", "1 on a slot now, 2 waiting for a slot")))
+          ">Open now<", ">Opened, last 24 hours<", ">Merged<", ">Closed without merging<", ">Standard checks run<", ">Own test runs finished<", ">Build-slot hours used<",
+          "1 on a slot now, 2 waiting for a slot")))
 rows_ = [t for t in sh.tags if t[0] == "tr" and (t[1].get("class") or "").startswith("chg")]
 check("guest page: one row for each open guest change up to twelve, then 'and N more'; each row takes focus and carries the page's own note",
       card.count('<tr class="chg') == 12 and "and 6 more open guest changes. " in card and len(rows_) == 12 + 2 and all(t[1].get("tabindex") == "0" for t in rows_) and
@@ -611,7 +613,7 @@ check("guest page: 'not yet tested' is a word in a chip on each such row shown, 
       sum(1 for r_ in gp["rows"] if r_["untested"]) == 10 and [r_["pr"] for r_ in gp["rows"]][:4] == [86091, 86093, 86096, 600])
 row96 = cut(card, "<b>#86096</b>", "</tr>")
 check("guest page: a row says the author, how long open, where it stands, its runs, its first run and its labels; the launcher only when it looked",
-      all(x in row96 for x in ('<td class="num">ann</td>', '<td class="num">5 h 00 min</td>', ">nothing running and nothing asked for</td>", '<td class="num">0 finished, 0 red, 0 running, 0 waiting</td>',
+      all(x in row96 for x in ('<td class="num">ann</td>', '<td class="num">5 h 00 min</td>', ">nothing running and nothing asked for</td>", '<td class="rn"><div>standard checks: none on record</div><div>its own tests: 0 finished, 0 red, 0 running, 0 waiting</div></td>',
                                "no test run yet, 5 h 00 min after it was opened", '<span class="why">The automatic launcher looked at it 3 times in the last 4 h 30 min and started nothing (last at ',
                                '<span class="tag">train2</span>', "Bug fix in nas: a hidden item stays NOT_FOUND after a rename")) and card.count("The automatic launcher looked") == 2)
 row91 = cut(card, "<b>#86091</b>", "</tr>")
@@ -654,6 +656,197 @@ doc0 = L.page(gone_only, 5)
 card0 = cut(doc0, '<div class="card gst">', '<details class="card key"')
 check("guest page: none open but some on record: the figures, no table, no warning", "No guest change is open now." in card0 and "<table" not in card0 and ">Closed without merging<" in card0 and
       "badge warn" not in card0 and "could not be read" not in card0)
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 10. the standard checks: the guest arm's own record (a temp folder stands in for it), and the two marks
+check("standard checks: the tests read a temp folder, never the real one", L.ARM_WORKER == os.path.join(TMP, "arm_worker") and os.listdir(L.ARM_WORKER) == [])
+check("standard checks: a key is shortened to its script's file name, keeping its arguments and a plain name's folder",
+      [L.short_key(x) for x in ("scripts/check-as-built-refs.sh", "Documentation/verification/check-anchors.py", "bench/clearance-leak/run.sh selftest", "scripts/train2.py --selftest",
+                                "L9:check-migration-order.sh", "run.sh", "", None, "a/b/test.py x y")] ==
+      ["check-as-built-refs.sh", "check-anchors.py", "clearance-leak/run.sh selftest", "train2.py --selftest", "check-migration-order.sh", "run.sh", "", "", "b/test.py x y"] and
+      len(L.short_key("scripts/" + "x" * 300 + ".sh")) == 60)
+TAIL = "TAIL-TEXT <script>alert('tail')</script> " + "y" * 500
+item = lambda key, rc=0, **kw: dict({"key": key, "rc": rc, "secs": 1.5, "cargo_blocked": 0, "tail": TAIL}, **kw)
+SIX = [item("scripts/check-local-gate-parity.py"), item("scripts/check-lint-gate-parity.py"), item("scripts/check-gate-nonvacuity-floors.sh"), item("scripts/check-rcc-m8-retired-symbols.sh"),
+       item("scripts/check-as-built-refs.sh"), item("Documentation/verification/check-anchors.py")]
+ONE_BAD = SIX[:4] + [item("bench/clearance-leak/run.sh selftest", 1, log_file="x.log", log_excerpt="boom")] + SIX[4:]
+LEFT = SIX + [item("scripts/check-tests-lane.sh", "NOT-RUN", secs=0), item("scripts/check-share-cap-guard.sh", "NOT-RUN", rc_raw=2), item("scripts/x.sh", "N/A"), item("scripts/slow.sh", "TIMEOUT"),
+              item("scripts/governance-safety-battery.sh", 1), item("scripts/check-api-only-build.sh", 2), item("scripts/fourth.sh", 3), item("scripts/fifth.sh", -9)]
+check("standard checks: six that passed", L.arm_result(SIX, 77) == {"run": 6, "passed": 6, "failed": [], "skipped": 0, "when": 77})
+check("standard checks: one failed is named by its short key", L.arm_result(ONE_BAD, 5) == {"run": 7, "passed": 6, "failed": ["clearance-leak/run.sh selftest"], "skipped": 0, "when": 5})
+check("standard checks: a check the arm left alone is neither passed nor failed; a timeout is a failure",
+      L.arm_result(LEFT) == {"run": 11, "passed": 6, "failed": ["slow.sh", "governance-safety-battery.sh", "check-api-only-build.sh", "fourth.sh", "fifth.sh"], "skipped": 3, "when": None})
+check("standard checks: zero checks, things that are not checks, and a file that is not a list",
+      L.arm_result([]) == {"run": 0, "passed": 0, "failed": [], "skipped": 0, "when": None} and L.arm_result(["x", 3, None, item("scripts/a.sh"), {"rc": True}, {"key": "k"}])["run"] == 1 and
+      L.arm_result(["x", 3, None, item("scripts/a.sh"), {"rc": True}, {"key": "k"}])["skipped"] == 2 and L.arm_result({"key": "x", "rc": 0}) is None and L.arm_result(None) is None and
+      L.arm_result([{"rc": 1}])["failed"] == ["a check with no name"])
+check("standard checks: nothing of a check's output is kept", "tail" not in json.dumps(L.arm_result(ONE_BAD)) and "TAIL-TEXT" not in json.dumps(L.arm_result(LEFT)))
+
+C0 = NOW - 4 * HR                                     # when the made-up change's present commit appeared
+res = lambda items, when, head="": dict(L.arm_result(items, when), ok=True, head=head)
+check("standard checks: no result file is 'none'; one that cannot be read is 'unknown'", L.arm_at_head(None, C0, "abc")["state"] == "none" and L.arm_at_head({"ok": False, "when": 5}, C0)["state"] == "unknown")
+check("standard checks: a result later than the present commit counts for it", L.arm_at_head(res(SIX, C0 + 1), C0, "cd4e888448")["state"] == "here" and L.arm_at_head(res(SIX, C0 + 1), C0)["run"] == 6)
+check("standard checks: a result older than the present commit is an earlier commit's", L.arm_at_head(res(SIX, C0 - 1), C0)["state"] == "earlier" and L.arm_at_head(res(SIX, C0), C0)["state"] == "earlier")
+check("standard checks: the arm's own log naming another commit wins over the file's time, and naming this one settles it",
+      L.arm_at_head(res(SIX, C0 + 500, "deadbeef"), C0, "9b1437b852bd0114")["state"] == "earlier" and L.arm_at_head(res(SIX, C0 - 500, "06358337"), C0, "ABCDEF0123456789")["state"] == "here" and
+      L.arm_at_head(res(SIX, C0 + 500, "06358337"), None, "cd4e888448")["state"] == "here")
+check("standard checks: when nothing says when the present commit appeared, the result is not claimed for it", L.arm_at_head(res(SIX, C0), None, "abc")["state"] == "undated" and
+      L.arm_at_head(res(SIX, C0), 0)["state"] == "undated")
+cw = lambda items, when=C0 + 1, since=C0: L.checks_words(L.arm_at_head(res(items, when) if items is not None else None, since))
+check("standard checks: the line of words", [cw(None), cw(SIX), cw(ONE_BAD), cw(SIX, C0 - 9), cw([]), cw(SIX, C0, None), L.checks_words(L.arm_at_head({"ok": False}, C0))] == [
+    "standard checks: none on record", "standard checks: 6 run, all passed", "standard checks: 7 run, 6 passed, 1 failed (clearance-leak/run.sh selftest)",
+    "standard checks ran on an earlier commit", "standard checks: none run", "standard checks ran; for which commit is not known", "standard checks: not known (their record could not be read)"])
+check("standard checks: many failures name three and count the rest; checks left alone are counted",
+      cw(LEFT) == "standard checks: 11 run, 6 passed, 5 failed (slow.sh, governance-safety-battery.sh, check-api-only-build.sh and 2 more); 3 not run" and
+      cw(SIX + [item("scripts/a.sh", "NOT-RUN")]) == "standard checks: 6 run, all passed; 1 not run" and cw([item("scripts/a.sh", "NOT-RUN")]) == "standard checks: none run; 1 not run")
+
+
+def arm_file(pr, host, items, when, raw=None, name=None):
+    path = os.path.join(L.ARM_WORKER, name or "l6-%d-res-%s-par.json" % (pr, host))
+    with open(path, "w") as fh:
+        fh.write(raw if raw is not None else json.dumps(items))
+    os.utime(path, (when, when))
+    return path
+
+
+def arm_log(pr, text, when):
+    path = os.path.join(L.ARM_WORKER, "run-%d-par.log" % pr)
+    with open(path, "w") as fh:
+        fh.write(text)
+    os.utime(path, (when, when))
+
+
+check("arm files: a change with no result file has none on record", L.read_arm(701) is None)
+arm_file(701, "worker_a", ONE_BAD, C0 + 100)
+arm_file(701, "worker_b", SIX, C0 + 900)
+arm_file(701, "worker_a", LEFT, C0 + 5000, name="l6-701-res-worker_a-par.json.old-1")           # a set-aside copy is not a result file
+arm_file(7010, "worker_a", LEFT, C0 + 6000)                                                       # another change whose number begins the same
+a701 = L.read_arm(701)
+check("arm files: with a file for each of two hosts the newest wins; set-aside copies and other changes' files are not read",
+      a701 == {"run": 6, "passed": 6, "failed": [], "skipped": 0, "when": C0 + 900, "ok": True, "head": ""} and L.read_arm(7010)["run"] == 11)
+arm_file(701, "worker_a", ONE_BAD, C0 + 1000)
+check("arm files: the other host's file, once it is the newer, is the one used", L.read_arm(701)["failed"] == ["clearance-leak/run.sh selftest"] and L.read_arm(701)["when"] == C0 + 1000)
+arm_file(702, "worker_a", None, C0 + 100, raw="[{ not json")
+arm_file(703, "worker_a", None, C0 + 100, raw=json.dumps({"key": "x", "rc": 0}))
+arm_file(704, "worker_a", None, C0 + 100, raw=json.dumps(SIX + [item("pad", 0, tail="z" * (L.ARM_MAX + 10))]))
+arm_file(705, "worker_a", [], C0 + 100)
+check("arm files: a file that is not JSON, one that is not a list and one over the size limit are 'not known', not an error",
+      L.read_arm(702) == {"ok": False, "when": C0 + 100} and L.read_arm(703)["ok"] is False and L.read_arm(704)["ok"] is False and
+      L.checks_words(L.arm_at_head(L.read_arm(702), C0)) == "standard checks: not known (their record could not be read)")
+check("arm files: a result with zero checks is read as zero checks", L.read_arm(705)["ok"] and L.read_arm(705)["run"] == 0)
+arm_file(706, "worker_a", SIX, C0 + 100)
+arm_log(706, "706 ARM 706 head=06358337 base=af0e9a79 host=worker-1 23:10:32Z\n706 SELECTED 6 of 6\n706 SUMMARY ran=6 rc0=6 nonzero=0 wall=56s\n", C0 + 100)
+arm_file(707, "worker_a", SIX, C0 + 100)
+arm_log(707, "707 ARM-REFUSED guest head 93015052: a guest arm runs only through arm-guest.sh (guest host lock)\n", C0 + 100)
+arm_file(708, "worker_a", SIX, C0 + 100)
+arm_log(708, "708 ARM 708 head=deadbeef base=af0e9a79 host=h 23:10:32Z\n", C0 + 4000)            # the log of a LATER attempt: it says nothing of this result
+check("arm files: the commit comes from the arm's log only when the log starts with an ARM line and was written with the result",
+      L.read_arm(706)["head"] == "06358337" and L.read_arm(707)["head"] == "" and L.read_arm(708)["head"] == "" and L.read_arm(701)["head"] == "")
+check("arm files: a folder that is not there is 'not known'", L.read_arm(701, os.path.join(TMP, "no-such-folder")) == {"ok": False, "when": None})
+check("arm files: nothing of a check's output is read into the answer", "TAIL-TEXT" not in json.dumps([L.read_arm(n) for n in (701, 706, 7010)]))
+
+# the two marks, from made-up changes, runs and arm results
+HEAD = "a80b5a76c32aa44499a56c8c2931bc7305fd7b25"
+armed = others + [
+    ch(801, "ann", head=HEAD, head_since=C0),                                       # checks passed on this commit, no test of its own: own tests not yet run
+    ch(802, "ann", head=HEAD, head_since=C0),                                       # checks with one failure, no test of its own
+    ch(803, "ann", head=HEAD, head_since=C0),                                       # checks only on an earlier commit: not yet tested
+    ch(804, "ann", head=HEAD, head_since=C0),                                       # no checks, no run: not yet tested
+    ch(805, "ann", head=HEAD, head_since=C0),                                       # checks, and a run of its own after the commit: no mark
+    ch(806, "ann", created=NOW - 9 * HR, head=HEAD, head_since=C0),                 # checks on this commit; its only own run was on an earlier commit
+    ch(807, "ann", created=NOW - 9 * HR, head=HEAD, head_since=C0),                 # no checks; its only own run was on an earlier commit: not yet tested
+    ch(808, "ann", head=HEAD, head_since=C0),                                       # a run of its own carrying this commit, started before the store saw the commit
+    ch(809, "ann", head=HEAD, head_since=C0),                                       # the record of its checks cannot be read: no mark either way
+    ch(810, "ann", head=HEAD, head_since=C0),                                       # a result with zero checks proves nothing: not yet tested
+    ch(811, "ann", head=HEAD, head_since=C0, draft=True),                           # checks, a draft: no mark
+    ch(812, "ann", head=HEAD, head_since=C0, labels=["train-hold"]),                # checks, held: no mark
+    ch(813, "ann", created=NOW - HR, head=HEAD, head_since=NOW - HR),               # checks, under two hours old: no mark
+    ch(814, "ann", head=HEAD, head_since=C0),                                       # every check failed
+    ch(815, "ann", head=HEAD, head_since=C0),                                       # checks on this commit, launches waiting, none started
+    ch(816, "ann", head=HEAD, head_since=C0),                                       # the arm's log names another commit, though the file is newer
+    ch(901, "demo-maintainer", head=HEAD, head_since=C0)]                                # the fleet's: its arm result is nobody's business here
+arms = {801: res(SIX, C0 + 60), 802: res(ONE_BAD, C0 + 60), 803: res(SIX, C0 - 60), 805: res(SIX, C0 + 60), 806: res(SIX, C0 + 60), 808: res(SIX, C0 + 60), 809: {"ok": False, "when": C0 + 60},
+        810: res([], C0 + 60), 811: res(SIX, C0 + 60), 812: res(SIX, C0 + 60), 813: res(SIX, NOW - 600), 814: res([item("scripts/a.sh", 1), item("scripts/b.sh", 2)], C0 + 60),
+        815: res(LEFT, C0 + 60), 816: res(SIX, C0 + 60, "deadbeef"), 901: res(ONE_BAD, C0 + 60)}
+armed_runs = [(805, "ended", C0 + 600, C0 + 900, GREEN, 0, None, "06358337"), (806, "ended", C0 - 3 * HR, C0 - 3 * HR + 300, GREEN, 0, None, "11111111"),
+              (807, "ended", C0 - 3 * HR, C0 - 3 * HR + 300, RED, 0, None, "11111111"), (808, "ended", C0 - 90, C0 + 200, GREEN, 0, None, "ABCDEF01"),
+              (901, "ended", C0 + 600, C0 + 900, RED, 0, None, "06358337")]
+ga = L.guest_summary(NOW, armed, armed_runs, {}, {815: 2}, (36000.0, 50), S0, R0, {"hours": 4.5, "looks": {801: (1, NOW - HR), 806: (2, NOW - HR), 805: (9, NOW - HR), 815: (1, NOW - HR)}}, cap=99, arms=arms)
+ra = {r["pr"]: r for r in ga["rows"]}
+wa = {n: L.guest_row_words(r, ga) for n, r in ra.items()}
+check("marks: 'not yet tested' is neither standard checks nor a test run on the present commit", sorted(n for n in ra if ra[n]["untested"]) == [803, 804, 807, 810, 816] and ga["untested"] == 5)
+check("marks: 'own tests not yet run' is standard checks on the present commit and no test run of its own on it", sorted(n for n in ra if ra[n]["own_pending"]) == [801, 802, 806, 814, 815] and
+      ga["own_pending"] == 5 and not any(r["untested"] and r["own_pending"] for r in ga["rows"]))
+check("marks: a run of its own on the present commit clears both, by its start time or by the commit it carries", ra[805]["own"] and ra[808]["own"] and not ra[806]["own"] and not ra[807]["own"] and
+      not any(ra[n]["untested"] or ra[n]["own_pending"] for n in (805, 808)))
+check("marks: a draft, a held change and one under two hours old get neither mark; checks that cannot be read get neither",
+      not any(ra[n]["untested"] or ra[n]["own_pending"] for n in (811, 812, 813, 809)) and ra[811]["checked"] and ra[809]["checks"]["state"] == "unknown")
+check("marks: the words when the standard checks passed, passed except some, or all failed",
+      wa[801]["first"] == "standard checks passed; its own tests not yet run, 5 h 00 min after it was opened" and
+      wa[802]["first"] == "standard checks passed except 1, being read; its own tests not yet run, 5 h 00 min after it was opened" and
+      wa[814]["first"] == "standard checks failed (all 2), being read; its own tests not yet run, 5 h 00 min after it was opened" and
+      wa[815]["first"] == "standard checks passed except 5, being read; its own tests not yet run, 5 h 00 min after it was opened")
+check("marks: the words when nothing or only an earlier commit was checked, and when the record cannot be read",
+      wa[804]["first"] == "no test run yet, 5 h 00 min after it was opened" and wa[803]["first"] == "standard checks ran on an earlier commit; no test run yet, 5 h 00 min after it was opened" and
+      wa[816]["first"] == wa[803]["first"] and wa[810]["first"] == wa[804]["first"] and wa[809]["first"] == "standard checks not known; no test run yet, 5 h 00 min after it was opened")
+check("marks: a change whose own runs were all on an earlier commit says so", wa[806]["first"] == "standard checks passed; its own tests not yet run on its present commit" and
+      wa[807]["first"] == "no test run yet on its present commit" and wa[806]["runs"] == "1 finished, 0 red, 0 running, 0 waiting" and wa[805]["first"] == "started 1 h 10 min after it was opened")
+check("marks: each row's line for the standard checks", [wa[n]["checks"] for n in (801, 802, 803, 804, 809, 810)] == [
+    "standard checks: 6 run, all passed", "standard checks: 7 run, 6 passed, 1 failed (clearance-leak/run.sh selftest)", "standard checks ran on an earlier commit", "standard checks: none on record",
+    "standard checks: not known (their record could not be read)", "standard checks: none run"])
+check("marks: the launcher's looks are told for a change with no own run on its present commit and nothing waiting", ra[801]["looks"] == (1, NOW - HR) and ra[806]["looks"] == (2, NOW - HR) and
+      ra[805]["looks"] is None and ra[815]["looks"] is None)
+check("marks: the card's totals for the standard checks count open guest changes checked on their present commit, never the fleet's",
+      ga["checks"] == {"changes": 10, "run": 7 * 6 + 7 + 2 + 11, "failed": 1 + 2 + 5, "skipped": 3, "earlier": 2, "unknown": 1})
+wga = L.guests_words(ga)
+check("marks: the headline counts the two cases apart, in their own words",
+      wga["lead"] == "16 guest changes are open, all by ann. 5 of them have been open for more than 2 hours and are not yet tested: no standard checks and no test run on their present commit. "
+                     "5 of them have had their standard checks, with their own tests not yet run." and wga["marks"] == ["5 not yet tested", "5 with their own tests not yet run"] and
+      wga["checked"] == "10 of 16" and wga["checks"] == "open changes have had them at their present commit; 62 checks run in all, 8 failed; 3 not run; 2 only on an earlier commit; 1 not known")
+gone_ = L.guest_summary(NOW, [ch(801, "ann", head=HEAD, head_since=C0)], [], arms=arms)
+check("marks: one change with its own tests not yet run: singular, and no 'not yet tested'", L.guests_words(gone_)["lead"] == "1 guest change is open, by ann. It has had its standard checks, with its own tests not yet run." and
+      L.guests_words(gone_)["marks"] == ["1 with its own tests not yet run"] and gone_["untested"] == 0 and L.guests_words(gone_)["checked"] == "1 of 1")
+check("marks: with no arm results handed over, every change has none on record (the figures of before)", L.guest_summary(NOW, armed, armed_runs)["checks"]["changes"] == 0 and
+      L.guest_summary(NOW, armed, armed_runs)["own_pending"] == 0)
+
+# the page with standard checks on it
+EVIL_KEY = "scripts/<img src=x onerror=alert('key')>.sh <b>arg</b>"
+d = picture("39")
+pa = dict(arms)
+pa[802] = res(SIX + [item(EVIL_KEY, 1)], C0 + 60)
+gq = L.guest_summary(NOW, armed, armed_runs, {}, {815: 2}, (36000.0, 50), S0, R0, {"hours": 4.5, "looks": {}}, arms=pa)
+d["guests"] = gq
+doc = L.page(d, 5)
+sh = Shape()
+sh.feed(doc)
+sh.close()
+card = cut(doc, '<div class="card gst">', '<details class="card key"')
+rowp = lambda n: cut(card, "<b>#%d</b>" % n, "</tr>")
+check("checks page: every tag closes, one script", sh.stack == [] and sh.bad == [] and sh.scripts == 1)
+check("checks page: the badge and the headline say the two cases apart; the mark sign is on 'not yet tested' only",
+      '<span class="badge warn">16 open &middot; &#9650; 5 not yet tested &middot; 5 with their own tests not yet run</span>' in card and
+      "5 of them have had their standard checks, with their own tests not yet run." in card and "not yet tested: no standard checks and no test run on their present commit." in card)
+check("checks page: the headline figure for the standard checks stands beside the own test runs", 0 < card.find(">Standard checks run<") < card.find(">Own test runs finished<") and
+      '<div class="v">10 of 16</div><div class="u">open changes have had them at their present commit; 62 checks run in all, 8 failed' in card)
+check("checks page: the cell's first line is the standard checks, its second the change's own tests",
+      '<td class="rn"><div>standard checks: 6 run, all passed</div><div>its own tests: 0 finished, 0 red, 0 running, 0 waiting</div></td>' in rowp(801) and
+      "<div>standard checks: none on record</div><div>its own tests: " in rowp(804) and "<div>standard checks ran on an earlier commit</div>" in rowp(803) and
+      "<div>its own tests: 1 finished, 0 red, 0 running, 0 waiting</div>" in rowp(805))
+check("checks page: the two chips, each a word, each on its own rows only",
+      '<span class="chip kc-note">own tests not yet run</span> standard checks passed; its own tests not yet run, 5 h 00 min after it was opened' in rowp(801) and
+      '<span class="chip kc-warn">&#9650; not yet tested</span> no test run yet, 5 h 00 min after it was opened' in rowp(804) and "kc-warn" not in rowp(801) and "kc-note" not in rowp(804) and
+      "chip kc-" not in rowp(805).split('<td class="rn">')[1] and card.count('<span class="chip kc-note">own tests not yet run</span>') == sum(1 for r_ in gq["rows"] if r_["own_pending"]) and
+      card.count('<span class="chip kc-warn">&#9650; not yet tested</span>') == sum(1 for r_ in gq["rows"] if r_["untested"]))
+check("checks page: a hostile check name comes out as text, in the cell and in the note", "<img" not in doc and "alert('key')" not in doc and "<b>arg</b>" not in doc and
+      rowp(802).count("&lt;img src=x onerror=alert(&#x27;key&#x27;)&gt;.sh &lt;b&gt;arg&lt;/b&gt;") == 2 and "standard checks passed except 1, being read; its own tests not yet run" in rowp(802))
+check("checks page: nothing of a check's output is on the page", "TAIL-TEXT" not in doc and "alert('tail')" not in doc and "yyyyyyyy" not in doc)
+check("checks page: the legend and the card's foot say what the standard checks are and what the two marks mean",
+      "<dt>Standard checks:</dt>" in doc and doc.count("a set of quick checks the train runs for an outside author's change before any of the change's own tests") == 2 and
+      'own tests not yet run</span>:</dt>' in doc and "neither the standard checks nor a test run of its own on its present commit" in doc and "the standard checks ran, and no test run of its own has started" in doc)
+txt = L.text(d)
+check("checks text view: the standard checks have a line of their own and each row says both",
+      "  standard checks: 10 of 16 open changes have had them at their present commit; " in txt and "; standard checks: 6 run, all passed; its own tests: 0 finished, 0 red, 0 running, 0 waiting; "
+      "OWN TESTS NOT YET RUN: standard checks passed; its own tests not yet run, 5 h 00 min after it was opened" in txt and "NOT YET TESTED: no test run yet, 5 h 00 min after it was opened" in txt)
 
 # ---------------------------------------------------------------------------------------------------------------------
 # 8. the whole path on a made-up store: gather() reads it, a missing table or a silent GitHub never stops the page
@@ -758,6 +951,28 @@ L._LOOKS.update(key=None, v=None)
 d = L.gather(t3 + 1)
 check("gather: a missing launcher log is said in the card, and nothing else changes", not d["guests"]["launcher"] and d["guests"]["untested"] == 1 and
       "The automatic launcher&#x27;s log could not be read" in L.page(d, 5) and "The automatic launcher looked" not in L.page(d, 5))
+# the standard checks on the made-up store: #86097's present commit appeared at now - 9000; #86093's at now - 500000
+check("gather: with no arm result on record the ready, untested guest change is 'not yet tested', and says so", d["guests"]["rows"][-1]["pr"] == 86097 and d["guests"]["rows"][-1]["untested"] and
+      d["guests"]["rows"][-1]["checks"]["state"] == "none" and "<div>standard checks: none on record</div>" in L.page(d, 5))
+arm_file(86097, "worker_a", ONE_BAD, now - 8000)
+arm_file(86093, "worker_a", SIX, now - 600000)
+d = L.gather(t3 + 1)
+doc = L.page(d, 5)
+r4 = {r_["pr"]: r_ for r_ in d["guests"]["rows"]}
+check("gather: the arm's result after the present commit turns 'not yet tested' into 'own tests not yet run'; one from before the commit does not count",
+      r4[86097]["own_pending"] and not r4[86097]["untested"] and r4[86097]["checks"]["failed"] == ["clearance-leak/run.sh selftest"] and r4[86093]["checks"]["state"] == "earlier" and
+      d["guests"]["untested"] == 0 and d["guests"]["own_pending"] == 1 and d["guests"]["checks"]["changes"] == 1 and
+      '<span class="badge" style="color:var(--mute)">3 open &middot; 1 with its own tests not yet run</span>' in doc and
+      "<div>standard checks: 7 run, 6 passed, 1 failed (clearance-leak/run.sh selftest)</div><div>its own tests: 0 finished, 0 red, 0 running, 0 waiting</div>" in doc and
+      '<span class="chip kc-note">own tests not yet run</span> standard checks passed except 1, being read; its own tests not yet run, 3 h 00 min after it was opened' in doc and
+      "<div>standard checks ran on an earlier commit</div>" in doc and "TAIL-TEXT" not in doc)
+real_arm = L.ARM_WORKER
+L.ARM_WORKER = os.path.join(TMP, "no-such-arm_worker")
+d = L.gather(t3 + 1)
+L.ARM_WORKER = real_arm
+check("gather: an arm folder that cannot be read says not known for the checks, marks nothing on a guess, and the page is built",
+      d["guests"]["rows"][-1]["checks"]["state"] == "unknown" and d["guests"]["untested"] == 0 and d["guests"]["own_pending"] == 0 and
+      "<div>standard checks: not known (their record could not be read)</div>" in L.page(d, 5) and "standard checks not known; no test run yet, 3 h 00 min after it was opened" in L.page(d, 5))
 keep = L.read_guests
 
 

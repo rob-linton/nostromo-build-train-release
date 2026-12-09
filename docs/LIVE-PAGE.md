@@ -11,7 +11,7 @@ still `~/train-v3/STATUS.md` (the watchdog's).
 
 | Unit | Program | What it does |
 |---|---|---|
-| `train-live-page` | `train/bin/live.py --html ~/train-v3/live.html --every 5 --hours 24` | Rewrites the page every 5 s. Reads the store (`~/train-v3/state.db`, read-only), the picker's files in `rr/` (waiter list, decision log, `class-release.txt`, pacing files), the last 400 KB of the automatic launcher's log (`rr/autocover.log`) and ONE paginated GitHub listing of the open changes every ten minutes (`gh api`; cached in `~/train-v3/pr-meta.json`). The unit restarts it when its 24 hours end. |
+| `train-live-page` | `train/bin/live.py --html ~/train-v3/live.html --every 5 --hours 24` | Rewrites the page every 5 s. Reads the store (`~/train-v3/state.db`, read-only), the picker's files in `rr/` (waiter list, decision log, `class-release.txt`, pacing files), the last 400 KB of the automatic launcher's log (`rr/autocover.log`), the guest arm's result files for the open guest changes (`arm_worker/l6-<change>-res-<host>-par.json`, read only) and ONE paginated GitHub listing of the open changes every ten minutes (`gh api`; cached in `~/train-v3/pr-meta.json`). The unit restarts it when its 24 hours end. |
 | `train-live-serve` | `train/bin/live_serve.py --bind 192.0.2.169 --port 8480 --file ~/train-v3/live.html` | Serves that ONE file at `/` and `/live.html`, GET and HEAD only. Every other path is 404 and every other method 405: no folder listing, no other file of the state folder. It is bound to the fleet box's office-network address, not to every interface. |
 
 Install and start, one at a time (`train/bin/install-v3.sh`):
@@ -79,7 +79,8 @@ A **guest** is an outside author: anyone other than the fleet's own account or a
 | guest | anyone else |
 | not known | no login on record: never counted as a guest |
 
-**Setting.** `TRAIN_FLEET_AUTHORS=demo-maintainer,second-login` in the environment of `train-live-page` (an `Environment=`
+**Settings.** `TRAIN_ARM_WORKER=<folder>` is where the guest arm's result files are read from (tests point it at a temp
+folder). `TRAIN_FLEET_AUTHORS=demo-maintainer,second-login` in the environment of `train-live-page` (an `Environment=`
 line in the unit) names more than one fleet account. Unset or empty means `demo-maintainer`. Case does not matter.
 
 **The author** of an open change is the login GitHub lists (`user` in `pr-meta.json`, from the same one read every ten
@@ -96,20 +97,48 @@ name someone and the names differ, GitHub's is used and the card says how many d
 - **Merged** and **closed without merging:** all the store has seen, and those in the last 24 hours. A change counts at
   the moment the store first saw it merged or closed, so one closed long before the store began is counted on the day
   the store caught up with it.
-- **Test runs finished,** in all and in the last 24 hours, and how many ended red (the same rule as the rest of the page:
+- **Standard checks run:** how many open guest changes have had the standard checks on their present commit, how many
+  checks ran in all and how many failed. See "The standard checks" below.
+- **Own test runs finished,** in all and in the last 24 hours, and how many ended red (the same rule as the rest of the page:
   `ended_red`; a run stopped on purpose because a newer commit replaced it is neither, and is counted apart). How many
   runs are on a slot now and how many launches wait for one. **Build-slot hours used:** the time those runs spent on a
   slot, and that as a share of every run on the store's record (added up at most once a minute).
 - **One row for each open guest change,** oldest first, at most 12 ("and N more" after that): number, title in plain
-  words, author, how long open, where it stands (the same group as the Changes card: `stands`), its runs (finished,
-  red, running, waiting), the time from opening to its first test run starting, and its labels.
-- **"not yet tested"** marks a row whose change has been open for more than 2 hours, is not a draft, is not held (a hold
-  label or the signer's hold) and has had no test run started. A launch still waiting for a slot does not clear it: no
-  run has started. The badge at the top of the card counts them.
-- **The automatic launcher.** For a row with no run started and nothing waiting, the last 400 KB of `rr/autocover.log`
+  words, author, how long open, where it stands (the same group as the Changes card: `stands`), its standard checks
+  and under them its own tests (finished, red, running, waiting), the time from opening to its first test run
+  starting, and its labels.
+- **The two marks** are for a change that is ready (not a draft, not held by a label or by the signer) and has been
+  open for more than 2 hours. The badge and the first sentence of the card count each apart.
+  - **"not yet tested":** neither the standard checks nor a test run of its own on its present commit.
+  - **"own tests not yet run":** the standard checks ran on its present commit, and no test run of its own has started
+    on it. The row says "standard checks passed; its own tests not yet run", or "passed except N, being read" when
+    some failed. A launch still waiting for a slot does not clear it: no run has started.
+  A test run of its own counts for the present commit when it is on a slot now, carries that commit, or started after
+  the commit appeared. A change whose checks cannot be read gets neither mark: the page does not guess.
+- **The automatic launcher.** For a row with no run of its own on its present commit and nothing waiting, the last 400 KB of `rr/autocover.log`
   is searched for `NONE #<number>` lines (the launcher looked at the change that round and found nothing to launch).
   If there are any the row says how many times and when it last looked; otherwise it says nothing. The log carries
   clock times with no date and a few lines written late, so `launcher_looks` works the dates out from the file's time.
+
+**The standard checks** are a set of quick checks the train runs for an outside author's change before any of the
+change's own tests. The guest arm records them itself, NOT in the train's row store, so the page reads the arm's own
+record: `l6-<change>-res-<host>-par.json` in the arm_worker folder (`TRAIN_ARM_WORKER`, default
+`/var/tmp/example-lane/arm_worker`), a JSON list with one item for each check. Only `key` and `rc` are read; the checks'
+output (`tail`) never reaches the page. With a file from each of two hosts the newer is used. A file over 200 KB, or
+one that is not a JSON list, reads as "not known".
+
+| In the file | Counted as |
+|---|---|
+| `rc` 0 | run, passed |
+| `rc` another number, or `TIMEOUT` | run, failed: its key is named, shortened to the script's file name (`short_key`) |
+| `rc` any other word (`NOT-RUN`, `N/A`) | not run: the arm left it alone (the train's own rows build it, or it could not look) |
+
+A result counts for the change's PRESENT commit only when the file is later than the time that commit appeared (the
+store's `head_since`, else GitHub's `created_at`); an older one reads "standard checks ran on an earlier commit". Where
+the arm's log (`run-<change>-par.log`) begins with an `ARM ... head=<commit>` line and was written with the result
+file, the commit it names settles the question either way; a later refused attempt overwrites that log, and then only
+the file's time is used. The rules are `arm_result`, `read_arm` and `arm_at_head`. Build-slot hours count a change's
+own test runs only: the standard checks are not on a train slot.
 
 What the card cannot know it says: a run's time "from opening" is "not known" for a change opened before the store's
 record of runs began; a log or a store read that fails gives "not known" in that spot and the rest of the page is built.

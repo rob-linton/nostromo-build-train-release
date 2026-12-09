@@ -25,7 +25,10 @@ A "Guest changes" card under it counts the changes written by outside authors an
 with one row for each open one; a guest's change carries a "guest" chip on its slot and in the waiting list. A guest is
 any author other than the fleet's own logins ($TRAIN_FLEET_AUTHORS, comma-separated, default demo-maintainer) or a robot
 (author_kind() is the one rule). Authors come from the same GitHub read and from the store; the card adds four small
-store reads and the last 400 KB of the automatic launcher's log (rr/autocover.log), never the whole file.
+store reads and the last 400 KB of the automatic launcher's log (rr/autocover.log), never the whole file. The quick
+"standard checks" the guest arm runs for such a change are not in the store: they are read from the arm's own result
+files ($TRAIN_ARM_WORKER, default /var/tmp/example-lane/arm_worker; only each check's key and exit code, for the open guest
+changes), so a change that has had them is not said to be untested.
 Read-only, except for the one page it writes and the GitHub cache."""
 import calendar
 import collections
@@ -41,6 +44,7 @@ import time
 
 STATE = os.environ.get('TRAIN_V3_STATE', os.path.expanduser('~/train-v3'))
 RR = os.environ.get('TRAIN_RR', '/var/tmp/example-lane/rr')
+ARM_WORKER = os.environ.get('TRAIN_ARM_WORKER', '/var/tmp/example-lane/arm_worker')   # the guest arm's own record of the standard checks (read only)
 CACHE = os.environ.get('TRAIN_V3_CACHE', STATE)      # where the GitHub cache (pr-meta.json) is kept; a trial points it at a scratch folder
 CORES = 96
 SLOTS = {'worker_a': 'h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e'.split(),
@@ -697,12 +701,12 @@ def read_changes(c, now):
         except sqlite3.OperationalError:
             return []
     opens, by_head = [], {}
-    for pr, head, base, draft, labels, first, author in c.execute("select pr, head, base, draft, labels, first_seen, author from changes where state='OPEN'"):
+    for pr, head, base, draft, labels, first, author, since in c.execute("select pr, head, base, draft, labels, first_seen, author, head_since from changes where state='OPEN'"):
         try:
             lab = json.loads(labels or '[]')
         except ValueError:
             lab = []
-        opens.append({'pr': pr, 'head': head or '', 'base': base or '', 'draft': str(draft) == '1', 'labels': lab, 'first_seen': first, 'author': author or ''})
+        opens.append({'pr': pr, 'head': head or '', 'base': base or '', 'draft': str(draft) == '1', 'labels': lab, 'first_seen': first, 'author': author or '', 'head_since': since})
         if head:
             by_head.setdefault(head, pr)
     ended = read("select state, first_seen, closed_seen from changes where state != 'OPEN' and (closed_seen > ? or first_seen > ?)", (int(now) - 90000, int(now) - 90000))
@@ -729,7 +733,7 @@ def read_changes(c, now):
 # a guest's change also carries a 'guest' chip wherever the page already shows it. Logins and labels are other people's
 # text, like titles: page() escapes every piece.
 NOT_KNOWN = 'not known'
-GUEST_GAP = 2 * 3600         # a ready guest change open longer than this with no test run started is marked "not yet tested"
+GUEST_GAP = 2 * 3600         # a ready guest change open longer than this gets a mark: "not yet tested" or "own tests not yet run"
 GUEST_ROWS = 12              # the table shows this many open guest changes, oldest first
 LOG_TAIL = 400000            # how much of the end of the automatic launcher's log is read, in bytes
 
@@ -870,28 +874,188 @@ def read_looks(prs, now, path=None, back=LOG_TAIL):
     return _LOOKS['v']
 
 
-def guest_summary(now, changes, runs, running=None, waiting=None, total=None, start=None, runs_start=None, looks=None, fleet=None, cap=GUEST_ROWS, mismatch=()):
+# The standard checks. Before any of a guest change's own tests, the train's guest arm runs a set of quick checks on it
+# (script gates, mostly). The arm does NOT write rows into the store: its record is one JSON file for each change and
+# host in the arm_worker folder, l6-<change>-res-<host>-par.json, a list with one item for each check: {'key': the check,
+# 'rc': 0 or its exit code, or a word such as 'NOT-RUN' for a check the arm left alone, 'secs', 'tail', ...}. The file's
+# time is when the arm finished. Only key and rc are read; 'tail' (the checks' own output) never reaches the page.
+ARM_MAX = 200000             # a result file larger than this is not read: its checks are "not known"
+ARM_FILE = re.compile(r'^l6-(\d+)-res-[A-Za-z0-9_.-]+-par\.json$')
+PLAIN_NAMES = {'run', 'test', 'tests', 'check', 'main', 'selftest', 'build'}      # file names that say nothing without their folder
+
+
+def short_key(key, limit=60):
+    """Pure. A check's key as its script's file name, keeping its arguments: 'scripts/check-as-built-refs.sh' ->
+    'check-as-built-refs.sh'; 'Documentation/verification/check-anchors.py' -> 'check-anchors.py';
+    'bench/clearance-leak/run.sh selftest' -> 'clearance-leak/run.sh selftest' (a file called run, test or the like keeps
+    its folder); 'L9:check-migration-order.sh' -> 'check-migration-order.sh'. Still someone else's text: page() escapes it."""
+    words = str(key or '').split()
+    if not words:
+        return ''
+    parts = [x for x in re.sub(r'^[A-Za-z]\d+:', '', words[0]).split('/') if x] or [words[0]]
+    name = parts[-1]
+    if len(parts) > 1 and name.rsplit('.', 1)[0].lower() in PLAIN_NAMES:
+        name = parts[-2] + '/' + name
+    return ' '.join([name] + words[1:])[:limit]
+
+
+def arm_result(items, when=None):
+    """Pure. The guest arm's result list -> {'run': checks that ran, 'passed': how many of them ended 0, 'failed': [the
+    short keys of those that did not], 'skipped': checks listed but not run by the arm, 'when': the file's time}; None
+    when `items` is not a list. A check ran when its rc is a number (or the word TIMEOUT, which is a failure); any other
+    word (NOT-RUN, N/A) is a check the arm left alone, neither passed nor failed."""
+    if not isinstance(items, list):
+        return None
+    out = {'run': 0, 'passed': 0, 'failed': [], 'skipped': 0, 'when': when}
+    for x in items:
+        if not isinstance(x, dict):
+            continue
+        rc = x.get('rc')
+        if isinstance(rc, int) and not isinstance(rc, bool):
+            out['run'] += 1
+            if rc == 0:
+                out['passed'] += 1
+            else:
+                out['failed'].append(short_key(x.get('key')) or 'a check with no name')
+        elif str(rc).strip().upper() == 'TIMEOUT':
+            out['run'] += 1
+            out['failed'].append(short_key(x.get('key')) or 'a check with no name')
+        else:
+            out['skipped'] += 1
+    return out
+
+
+def arm_at_head(res, since, head=''):
+    """Pure. One change's standard checks as the card uses them -> {'state', 'run', 'passed', 'failed', 'skipped', 'when'}.
+    res: read_arm()'s answer (None = no result file; {'ok': False} = one that could not be read; else arm_result()'s
+    figures plus 'head', the commit the arm's own log names, or '').
+    since: when the change's PRESENT commit appeared (the store's head_since, else GitHub's created_at); head: that commit.
+    state: 'none' (no record); 'unknown' (not readable); 'here' (the checks ran on the present commit: the result file is
+    later than the commit, or the arm's log names this commit); 'earlier' (the file is older than the commit, or the log
+    names another commit); 'undated' (nothing says when the present commit appeared)."""
+    if res is None:
+        return {'state': 'none', 'run': 0, 'passed': 0, 'failed': [], 'skipped': 0, 'when': None}
+    if not res.get('ok'):
+        return {'state': 'unknown', 'run': 0, 'passed': 0, 'failed': [], 'skipped': 0, 'when': res.get('when')}
+    named, head = (res.get('head') or '').lower(), (head or '').lower()
+    if named and head:
+        state = 'here' if head.startswith(named) else 'earlier'
+    elif since:
+        state = 'here' if (res.get('when') or 0) > since else 'earlier'
+    else:
+        state = 'undated'
+    return {'state': state, 'run': res['run'], 'passed': res['passed'], 'failed': list(res['failed']), 'skipped': res['skipped'], 'when': res.get('when')}
+
+
+def checks_words(a):
+    """Pure. One change's standard checks as a line of words (not escaped: a check's key is other people's text)."""
+    if a['state'] == 'none':
+        return 'standard checks: none on record'
+    if a['state'] == 'unknown':
+        return 'standard checks: not known (their record could not be read)'
+    if a['state'] == 'earlier':
+        return 'standard checks ran on an earlier commit'
+    if a['state'] == 'undated':
+        return 'standard checks ran; for which commit is not known'
+    left = ('; %d not run' % a['skipped']) if a['skipped'] else ''
+    if not a['run']:
+        return 'standard checks: none run' + left
+    if not a['failed']:
+        return 'standard checks: %d run, all passed%s' % (a['run'], left)
+    names = ', '.join(a['failed'][:3]) + ((' and %d more' % (len(a['failed']) - 3)) if len(a['failed']) > 3 else '')
+    return 'standard checks: %d run, %d passed, %d failed (%s)%s' % (a['run'], a['passed'], len(a['failed']), names, left)
+
+
+_ARM = {'dir': None, 'names': {}, 'files': {}}       # the folder's listing (kept while the folder is unchanged) and each file as last parsed
+
+
+def read_arm(pr, folder=None):
+    """The guest arm's newest result for one change -> None when there is no result file for it; {'ok': False, 'when'}
+    when the newest cannot be used (over ARM_MAX bytes, not JSON, not a list) or the folder cannot be read; else
+    arm_result()'s figures with 'ok': True and 'head': the commit named by the arm's log (run-<change>-par.log, when it
+    begins with an ARM line and was written with the result file; a later refused attempt overwrites the log, and then
+    it says nothing). With a file for each of two hosts the newer is the one used. Nothing is written."""
+    folder = folder or ARM_WORKER
+    try:
+        at = os.stat(folder)
+        key = (folder, at.st_mtime_ns)
+        if _ARM['dir'] != key or time.time() - at.st_mtime < 2:      # list the folder again only when a file was added or removed (or may be, this second)
+            names = collections.defaultdict(list)
+            for n in os.listdir(folder):
+                m = ARM_FILE.match(n)
+                if m:
+                    names[int(m.group(1))].append(n)
+            _ARM.update(dir=key, names=names, files={})
+    except OSError:
+        return {'ok': False, 'when': None}
+    best = None
+    for n in _ARM['names'].get(int(pr), ()):
+        try:
+            st = os.stat(os.path.join(folder, n))
+        except OSError:
+            continue
+        if best is None or st.st_mtime > best[1].st_mtime:
+            best = (n, st)
+    if best is None:
+        return None
+    path, st = os.path.join(folder, best[0]), best[1]
+    key = (st.st_mtime_ns, st.st_size)
+    if (_ARM['files'].get(path) or (None,))[0] == key:
+        return _ARM['files'][path][1]
+    out = {'ok': False, 'when': st.st_mtime}
+    try:
+        if st.st_size <= ARM_MAX:
+            with open(path, 'rb') as fh:
+                got = arm_result(json.loads(fh.read(ARM_MAX + 1).decode('utf-8', 'replace')), st.st_mtime)
+            if got is not None:
+                out = dict(got, ok=True, head='')
+                log = os.path.join(folder, 'run-%d-par.log' % int(pr))
+                if abs(os.stat(log).st_mtime - st.st_mtime) <= 120:      # the log of this same arm, not of a later attempt
+                    with open(log, 'rb') as fh:
+                        m = re.match(r'%d ARM %d head=([0-9a-f]{8})\b' % (int(pr), int(pr)), fh.read(400).decode('utf-8', 'replace'))
+                    out['head'] = m.group(1) if m else ''
+    except (OSError, ValueError):
+        pass
+    if time.time() - st.st_mtime >= 2:                   # a file written this second may still be being written: read it again next round
+        _ARM['files'][path] = (key, out)
+    return out
+
+
+def guest_summary(now, changes, runs, running=None, waiting=None, total=None, start=None, runs_start=None, looks=None, fleet=None, cap=GUEST_ROWS, mismatch=(), arms=None):
     """Pure. The figures of the "Guest changes" card. Only changes whose author is a guest (author_kind) are counted.
     changes: [{'pr': int, 'author': login, 'state': 'OPEN' | 'MERGED' | 'CLOSED', 'title', 'draft': bool, 'labels': [..],
                'created': GitHub's created_at as an epoch or None, 'first_seen', 'closed_seen': the store's epochs,
-               'group': where an open one stands (stands()), 'held': bool}], any authors.
-    runs: [(change, state, started_at, ended_at, steps JSON, rc, notrun)], the store's test runs for those changes.
+               'group': where an open one stands (stands()), 'held': bool, 'head': its present commit,
+               'head_since': when the store first saw that commit}], any authors.
+    runs: [(change, state, started_at, ended_at, steps JSON, rc, notrun[, the first 8 of its commit])], the store's test
+          runs for those changes: the change's OWN tests.
+    arms: {change: read_arm()'s answer}, the guest arm's standard checks; a change not in it has none on record.
     running: {change: [start epochs of its runs on a slot now]}; waiting: {change: launches waiting for a slot now}.
     total: (seconds every run of the train has spent on a slot, how many runs) or None when not read.
     start: when the store's record of changes began; runs_start: when its record of runs began.
     looks: launcher_looks()'s answer, or None when the launcher's log could not be read.
+    The two marks, for a change that is ready (not a draft, not held) and has been open over GUEST_GAP:
+      'untested'     neither the standard checks nor a test run of its own at its present commit ("not yet tested");
+      'own_pending'  the standard checks ran on its present commit, and no test run of its own has started on it.
+    A run of its own counts for the present commit when it is on a slot now, carries that commit, or started after the
+    commit appeared (head_since, else GitHub's created_at); when nothing says when the commit appeared, any run counts.
     An open change's opening time is GitHub's created_at; without it, the store's first sight when that is later than
     the store's own beginning (a change that was there when the store began has no opening date on record)."""
     running, waiting = running or {}, waiting or {}
     mine = [c for c in changes if author_kind(c.get('author'), fleet) == 'guest']
     prs = {c['pr'] for c in mine}
-    per = collections.defaultdict(lambda: {'finished': 0, 'red': 0, 'stopped': 0, 'first': None})
+    per = collections.defaultdict(lambda: {'finished': 0, 'red': 0, 'stopped': 0, 'first': None, 'here': False})
     tot = {'finished': 0, 'finished_24h': 0, 'red': 0, 'red_24h': 0, 'stopped': 0, 'secs': 0.0}
-    for pr, state, started, ended, steps, rc, notrun in runs:
+    commit = {c['pr']: ((c.get('head') or '').lower(), c.get('head_since') or c.get('created')) for c in mine}
+    for run in runs:
+        pr, state, started, ended, steps, rc, notrun = run[:7]
         if pr not in prs or not started:                 # a launch cancelled before it reached a slot is not a test run
             continue
         p = per[pr]
         p['first'] = min(p['first'] or started, started)
+        head, since = commit[pr]
+        sha8 = (run[7] or '').lower() if len(run) > 7 else ''
+        p['here'] = p['here'] or not since or started >= since or bool(sha8 and head.startswith(sha8))
         if state == 'running':
             tot['secs'] += max(0, now - started)
         if state != 'ended' or not ended:
@@ -923,19 +1087,24 @@ def guest_summary(now, changes, runs, running=None, waiting=None, total=None, st
         if c.get('state') != 'OPEN':
             continue
         n = c['pr']
-        p = per.get(n) or {'finished': 0, 'red': 0, 'stopped': 0, 'first': None}
+        p = per.get(n) or {'finished': 0, 'red': 0, 'stopped': 0, 'first': None, 'here': False}
         starts = ([p['first']] if p['first'] else []) + [t for t in running.get(n, ()) if t]
         first_run = min(starts) if starts else None
         since, floor = opened(c), c.get('created') or c.get('first_seen')       # floor: it has been open at least since then
         held = bool(c.get('held')) or c.get('group') == 'held' or any(HOLD_LABEL.search(str(x)) for x in (c.get('labels') or []))
         late = bool(since and runs_start and since < runs_start)             # opened before the record of runs began
-        look = ((looks or {}).get('looks') or {}).get(n) if (first_run is None and not waiting.get(n)) else None
+        own = p['here'] or bool(running.get(n))                               # a test run of its own on its present commit
+        a = arm_at_head((arms or {}).get(n), c.get('head_since') or c.get('created'), c.get('head'))
+        checked = a['state'] == 'here' and a['run'] > 0                       # the standard checks ran on its present commit
+        ready = not c.get('draft') and not held and bool(floor) and now - floor > GUEST_GAP
+        look = ((looks or {}).get('looks') or {}).get(n) if (not own and not waiting.get(n)) else None
         rows.append({'pr': n, 'author': c.get('author') or '', 'title': c.get('title') or '', 'labels': list(c.get('labels') or []), 'draft': bool(c.get('draft')), 'held': held,
                      'group': c.get('group') or 'idle', 'opened': since, 'floor': floor, 'exact': bool(c.get('created')),
                      'finished': p['finished'], 'red': p['red'], 'stopped': p['stopped'], 'running': len(running.get(n, ())), 'waiting': int(waiting.get(n, 0)),
                      'first_run': first_run, 'to_first': max(0, first_run - since) if (first_run and since and not late) else None, 'late': late,
-                     'untested': first_run is None and not running.get(n) and not c.get('draft') and not held and bool(floor) and now - floor > GUEST_GAP,
-                     'looks': look})
+                     'own': own, 'checks': a, 'checked': checked, 'looks': look,
+                     'untested': ready and not own and not checked and a['state'] in ('none', 'earlier', 'here'),      # checks that cannot be read prove nothing either way
+                     'own_pending': ready and not own and checked})
     rows.sort(key=lambda r: (r['floor'] is None, r['floor'] or 0, r['pr']))
     by = collections.Counter(r['author'] for r in rows)
     all_secs = (total or (None, None))[0]
@@ -945,7 +1114,11 @@ def guest_summary(now, changes, runs, running=None, waiting=None, total=None, st
             'merged': len(merged), 'merged_24h': within(merged, 86400), 'closed': len(closed), 'closed_24h': within(closed, 86400),
             'runs': tot, 'on_slot': sum(r['running'] for r in rows), 'waiting': sum(r['waiting'] for r in rows),
             'share': (tot['secs'] / all_secs) if all_secs else None, 'all_secs': all_secs, 'all_runs': (total or (None, None))[1],
-            'untested': sum(1 for r in rows if r['untested']), 'rows': rows[:max(0, cap)], 'more': max(0, len(rows) - max(0, cap)),
+            'untested': sum(1 for r in rows if r['untested']), 'own_pending': sum(1 for r in rows if r['own_pending']),
+            'checks': {'changes': sum(1 for r in rows if r['checked']), 'run': sum(r['checks']['run'] for r in rows if r['checked']),
+                       'failed': sum(len(r['checks']['failed']) for r in rows if r['checked']), 'skipped': sum(r['checks']['skipped'] for r in rows if r['checked']),
+                       'earlier': sum(1 for r in rows if r['checks']['state'] == 'earlier'), 'unknown': sum(1 for r in rows if r['checks']['state'] in ('unknown', 'undated'))},
+            'rows': rows[:max(0, cap)], 'more': max(0, len(rows) - max(0, cap)),
             'start': start, 'runs_start': runs_start, 'launcher': looks is not None, 'log_hours': (looks or {}).get('hours'), 'mismatch': sorted(mismatch)}
 
 
@@ -968,7 +1141,8 @@ def share_words(x):
 
 
 def guest_row_words(r, g):
-    """Pure. One open guest change's row as words (not escaped) -> {'open', 'stands', 'runs', 'first', 'launcher'}."""
+    """Pure. One open guest change's row as words (not escaped) -> {'open', 'stands', 'checks' (the standard checks),
+    'runs' (its own tests), 'first', 'launcher'}."""
     now = g['now']
     began = (' on ' + day_name(g['runs_start'])) if g.get('runs_start') else ''
     if not r['floor']:
@@ -977,22 +1151,32 @@ def guest_row_words(r, g):
         age = span(now - r['floor'])
     else:                                                # no date from GitHub: the store's first sight is the latest it can have opened
         age = ('about ' if r['opened'] else 'over ') + span(now - r['floor'])
-    if r['first_run'] and r['to_first'] is not None:
+    a = r['checks']
+    if r['checked']:                                     # the standard checks ran on its present commit: say so before anything about its own tests
+        said = ('standard checks passed' if not a['failed'] else ('standard checks passed except %d, being read' % len(a['failed'])) if a['passed'] else
+                'standard checks failed (all %d), being read' % len(a['failed'])) + '; '
+        yet, none = 'its own tests not yet run', 'its own tests not run'
+    else:
+        said = {'earlier': 'standard checks ran on an earlier commit; ', 'unknown': 'standard checks not known; ', 'undated': 'standard checks ran, for which commit is not known; '}.get(a['state'], '')
+        yet, none = 'no test run yet', 'no test run'
+    if r['first_run'] and not r['own']:                  # it has had runs, but none on the commit it is at now
+        first = said + yet + ' on its present commit'
+    elif r['first_run'] and r['to_first'] is not None:
         first = 'started %s%s after it was opened' % ('' if r['exact'] else 'about ', span(r['to_first']))
     elif r['first_run']:
         first = ('not known: it was opened before the train\'s record of test runs began%s' % began) if r['late'] else 'not known: its opening date is not on record'
     elif r['late'] or (r['floor'] and not r['opened']):      # the record cannot say what ran before it began
-        first = 'no test run since the train\'s record of test runs began%s' % began
+        first = said + none + ' since the train\'s record of test runs began%s' % began
     elif r['floor']:
-        first = 'no test run yet, %s%s after it was opened' % ('' if r['exact'] else 'about ', span(now - r['floor']))
+        first = said + yet + ', %s%s after it was opened' % ('' if r['exact'] else 'about ', span(now - r['floor']))
     else:
-        first = 'no test run yet'
+        first = said + yet
     launcher = ''
     if r.get('looks'):
         n, last = r['looks']
         launcher = 'The automatic launcher looked at it %s in the last %s and started nothing (last at %s).' % (
             'once' if n == 1 else '%d times' % n, span((g.get('log_hours') or 0) * 3600), stamp(last, '%H:%M') + ((' on ' + day_name(last)) if now - last > 20 * 3600 else ''))
-    return {'open': age, 'stands': GROUP_NAME.get(r['group'], NOT_KNOWN), 'first': first, 'launcher': launcher,
+    return {'open': age, 'stands': GROUP_NAME.get(r['group'], NOT_KNOWN), 'first': first, 'launcher': launcher, 'checks': checks_words(a),
             'runs': '%d finished, %d red, %d running, %d waiting' % (r['finished'], r['red'], r['running'], r['waiting'])}
 
 
@@ -1007,18 +1191,29 @@ def guests_words(g):
     else:
         who = (', all by %s' % g['by'][0][0]) if (len(g['by']) == 1 and g['open'] > 1) else (', by %s' % g['by'][0][0]) if len(g['by']) == 1 else (': ' + names)
         lead = '%s %s open%s.' % (count_of(g['open'], 'guest change'), 'is' if g['open'] == 1 else 'are', who)
+        one = g['open'] == 1
         if g['untested']:
-            lead += ' %s been open for more than %d hours with no test run started.' % (
-                'It has' if g['open'] == 1 else '%s of them %s' % ('{:,}'.format(g['untested']), 'has' if g['untested'] == 1 else 'have'), GUEST_GAP // 3600)
-        elif g['open'] == 1:
-            lead += ' It is not waiting untested: it has had a test run started, or is a draft, held, or under %d hours old.' % (GUEST_GAP // 3600)
-        else:
-            lead += ' None is waiting untested: each has had a test run started, or is a draft, held, or under %d hours old.' % (GUEST_GAP // 3600)
+            lead += ' %s been open for more than %d hours and %s not yet tested: no standard checks and no test run on %s present commit.' % (
+                'It has' if one else '%s of them %s' % ('{:,}'.format(g['untested']), 'has' if g['untested'] == 1 else 'have'), GUEST_GAP // 3600,
+                'is' if g['untested'] == 1 else 'are', 'its' if g['untested'] == 1 else 'their')
+        if g['own_pending']:
+            lead += ' %s had %s standard checks, with %s own tests not yet run.' % (
+                'It has' if one else '%s of them %s' % ('{:,}'.format(g['own_pending']), 'has' if g['own_pending'] == 1 else 'have'),
+                'its' if g['own_pending'] == 1 else 'their', 'its' if g['own_pending'] == 1 else 'their')
+        if not g['untested'] and not g['own_pending']:
+            lead += (' It is not waiting untested: it has had a test run started, or is a draft, held, or under %d hours old.' if one else
+                     ' None is waiting untested: each has had a test run started, or is a draft, held, or under %d hours old.') % (GUEST_GAP // 3600)
     old = (' (%s already open when the train\'s record began%s %s not counted: %s opening date is not on record)' % (
         '{:,}'.format(g['undated']), (' on ' + began) if began else '', 'is' if g['undated'] == 1 else 'are', 'its' if g['undated'] == 1 else 'their')) if g['part_7d'] else ''
-    t = g['runs']
+    t, k = g['runs'], g['checks']
     runs_since = day_name(g.get('runs_start'))
-    return {'lead': lead, 'names': names or 'none', 'since': since, 'began': began,
+    marks = ([('%d not yet tested' % g['untested'])] if g['untested'] else []) + (
+        [('1 with its own tests not yet run' if g['own_pending'] == 1 else '%d with their own tests not yet run' % g['own_pending'])] if g['own_pending'] else [])
+    return {'lead': lead, 'names': names or 'none', 'since': since, 'began': began, 'marks': marks,
+            'checked': '%d of %d' % (k['changes'], g['open']),
+            'checks': '%s at %s present commit; %s run in all, %d failed%s%s%s' % (
+                'open change has had them' if g['open'] == 1 else 'open changes have had them', 'its' if g['open'] == 1 else 'their', count_of(k['run'], 'check'), k['failed'],
+                ('; %d not run' % k['skipped']) if k['skipped'] else '', ('; %d only on an earlier commit' % k['earlier']) if k['earlier'] else '', ('; %d not known' % k['unknown']) if k['unknown'] else ''),
             'opened': '%d in the last 7 days%s' % (g['opened_7d'], old),
             'runs': '%d in the last 24 hours; %d ended red%s' % (t['finished_24h'], t['red'], ('; %d more stopped early when a newer commit replaced them' % t['stopped']) if t['stopped'] else ''),
             'now': '%d on a slot now, %d waiting for a slot' % (g['on_slot'], g['waiting']),
@@ -1027,7 +1222,7 @@ def guests_words(g):
                 share_words(g['share']), hours_words(g['all_secs']), (' since ' + runs_since) if runs_since else '')),
             'mismatch': ('GitHub and the train\'s record name different authors for %s (%s): GitHub\'s is used.' % (
                 count_of(len(g['mismatch']), 'open change'), ', '.join('#%d' % n for n in g['mismatch'][:5]) + (' ...' if len(g['mismatch']) > 5 else ''))) if g.get('mismatch') else '',
-            'log': '' if (g['launcher'] or not any(r['first_run'] is None and not r['waiting'] for r in g['rows'])) else       # said only where a row would have used it
+            'log': '' if (g['launcher'] or not any(not r['own'] and not r['waiting'] for r in g['rows'])) else                 # said only where a row would have used it
                    'The automatic launcher\'s log could not be read: what it did for the changes with no test run is not known.'}
 
 
@@ -1041,11 +1236,13 @@ def guests_text(d):
     w = guests_words(g)
     out = ['GUEST CHANGES: %s Opened: %d in the last 24 hours, %s. Seen %s: %d merged (%d in the last 24 hours), %d closed without merging (%d in the last 24 hours).' % (
                w['lead'], g['opened_24h'], w['opened'], w['since'], g['merged'], g['merged_24h'], g['closed'], g['closed_24h']),
+           '  standard checks: %s %s.' % (w['checked'], w['checks']),
            '  test runs for guest changes: %d finished, %s; %s; %s slot-hours used, %s.' % (g['runs']['finished'], w['runs'], w['now'], w['hours'], w['share'])]
     for r in g['rows']:
         x = guest_row_words(r, g)
-        out.append('  #%-6s %s; open %s; %s; test runs: %s; %s%s%s; labels: %s; %s' % (
-            r['pr'], r['author'], x['open'], x['stands'], x['runs'], 'NOT YET TESTED: ' if r['untested'] else '', x['first'], ('. ' + x['launcher'].rstrip('.')) if x['launcher'] else '',
+        out.append('  #%-6s %s; open %s; %s; %s; its own tests: %s; %s%s%s; labels: %s; %s' % (
+            r['pr'], r['author'], x['open'], x['stands'], x['checks'], x['runs'], 'NOT YET TESTED: ' if r['untested'] else 'OWN TESTS NOT YET RUN: ' if r['own_pending'] else '', x['first'],
+            ('. ' + x['launcher'].rstrip('.')) if x['launcher'] else '',
             ', '.join(str(l) for l in r['labels']) or 'none', plain_title(r['title'])[:70] or 'no title on record'))
     if g['more']:
         out.append('  and %d more' % g['more'])
@@ -1074,7 +1271,7 @@ def read_guests(c, now, opens, metap, fleet=None):
             mismatch.append(o['pr'])
         if author_kind(login, fleet) == 'guest':
             changes.append({'pr': o['pr'], 'author': login, 'state': 'OPEN', 'title': v.get('t') or '', 'base': o.get('base') or '', 'draft': o.get('draft'), 'labels': o.get('labels') or [],
-                            'created': v.get('created'), 'first_seen': o.get('first_seen'), 'closed_seen': None})
+                            'created': v.get('created'), 'first_seen': o.get('first_seen'), 'closed_seen': None, 'head': o.get('head') or '', 'head_since': o.get('head_since')})
     for pr, state, author, first, closed in c.execute(
             "select pr, state, author, first_seen, closed_seen from changes where state != 'OPEN' and author is not null and author != '' and lower(author) not in (%s)" % ', '.join('?' * len(fleet)), tuple(fleet)):
         if author_kind(author, fleet) == 'guest':
@@ -1084,7 +1281,7 @@ def read_guests(c, now, opens, metap, fleet=None):
     prs, runs = [x['pr'] for x in changes], []
     for i in range(0, len(prs), 400):
         part = prs[i:i + 400]
-        runs += c.execute('select pr, state, started_at, ended_at, steps, rc, notrun from rows where pr in (%s)' % ', '.join('?' * len(part)), part).fetchall()
+        runs += c.execute('select pr, state, started_at, ended_at, steps, rc, notrun, sha8 from rows where pr in (%s)' % ', '.join('?' * len(part)), part).fetchall()
     start = c.execute('select min(first_seen) from changes').fetchone()[0]
     key = int(now) // 60
     if _TOTAL['key'] != key:
@@ -1213,7 +1410,7 @@ def enrich(d, now):
                 ch['group'], ch['held'] = stands(ch, known, facts)
         ask = [ch['pr'] for ch in gs['changes'] if ch['state'] == 'OPEN']        # the launcher's log is read only while a guest change is open
         g = d['guests'] = guest_summary(now, gs['changes'], gs['runs'], on_slot, {int(x['pr']): x['n'] for x in d['queue'] if x['pr'].isdigit()}, gs['total'], gs['start'], gs['runs_start'],
-                                        read_looks(ask, now) if ask else {'hours': 0.0, 'looks': {}}, mismatch=gs['mismatch'])
+                                        read_looks(ask, now) if ask else {'hours': 0.0, 'looks': {}}, mismatch=gs['mismatch'], arms={n: read_arm(n) for n in ask})
         for r in g['rows']:
             r['info'] = info(r['pr'], str(r['pr']) in rel_n)
     busy = sum(len(v['slots']) for v in d['hosts'].values())
@@ -1390,10 +1587,10 @@ tr.k-plan>td:first-child{border-left-color:var(--kp)}tr.k-fix>td:first-child{bor
 .strip .hr{font-size:11.5px;color:var(--mute);text-align:center;border-top:1px solid var(--line);padding-top:1px}.strip .hr.cur{color:var(--ink);font-weight:650}
 .grp{list-style:none;margin:0 0 6px;padding:0;columns:2;column-gap:22px;font-size:13.5px}.grp li{break-inside:avoid;padding:1px 0;display:flex}.grp li b{flex:0 0 30px;text-align:right;margin-right:7px;font-variant-numeric:tabular-nums}
 .gst{margin-bottom:16px}.gst h2{margin-bottom:6px}.gst .lead{margin:0 0 8px;font-size:14.5px;max-width:1200px}
-.gst .tiles{grid-template-columns:repeat(6,minmax(0,1fr));gap:6px 18px;margin:0 0 8px}.gst .tile{padding:2px 0}.gst .tile .v{font-size:25px}.gst .tile .u{overflow-wrap:anywhere}
+.gst .tiles{grid-template-columns:repeat(7,minmax(0,1fr));gap:6px 16px;margin:0 0 8px}.gst .tile{padding:2px 0}.gst .tile .v{font-size:25px}.gst .tile .u{overflow-wrap:anywhere}
 @media (max-width:1150px){.gst .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.gst table{font-size:13.5px}.gst td{padding:5px 12px 5px 0}.gst td.t{width:22%}.gst td.st{min-width:150px}.gst td .tag{margin:0 4px 0 0}.gst .why{color:var(--mute)}
-.kc-guest{background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink)}.kc-warn{background:var(--warn)}
+.gst table{font-size:13.5px}.gst td{padding:5px 12px 5px 0}.gst td.t{width:19%}.gst td.st{min-width:150px}.gst td.rn{min-width:270px;overflow-wrap:anywhere}.gst td .tag{margin:0 4px 0 0}.gst .why{color:var(--mute)}
+.kc-guest{background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink)}.kc-warn{background:var(--warn)}.kc-note{background:var(--card);color:var(--warn);box-shadow:inset 0 0 0 1.5px var(--warn)}
 .grp li.z{color:var(--mute)}.by{font-size:13px;margin:3px 0 0}.by .chip{margin:0 3px 0 8px}.by .n{font-variant-numeric:tabular-nums;font-weight:650}
 """
 
@@ -1489,29 +1686,35 @@ def guests_card(d):
     if not g['total']:
         return head % ('', ' style="color:var(--mute)"', 'none') + '<p class="foot">No change by a guest (outside) author is open, and the train\'s record holds none.</p></div>'
     w = guests_words(g)
-    out = [head % ((' warn', '', '%d open &middot; &#9650; %d not yet tested' % (g['open'], g['untested'])) if g['untested'] else ('', ' style="color:var(--mute)"', '%d open' % g['open']))]
+    mark = ''.join(' &middot; %s%s' % ('&#9650; ' if (g['untested'] and n == 0) else '', e(m)) for n, m in enumerate(w['marks']))       # the mark is for "not yet tested" only
+    out = [head % ((' warn', '', '%d open%s' % (g['open'], mark)) if g['untested'] else ('', ' style="color:var(--mute)"', '%d open%s' % (g['open'], mark)))]
     out.append('<p class="lead">%s</p>' % e(w['lead']))
     out.append('<div class="tiles">' + ''.join('<div class="tile"><div class="k">%s</div><div class="v">%s</div><div class="u">%s</div></div>' % tuple(e(x) for x in t) for t in (
         ('Open now', '%d' % g['open'], w['names']),
         ('Opened, last 24 hours', '%d' % g['opened_24h'], w['opened']),
         ('Merged', '%d' % g['merged'], '%s; %d in the last 24 hours' % (w['since'], g['merged_24h'])),
         ('Closed without merging', '%d' % g['closed'], '%s; %d in the last 24 hours' % (w['since'], g['closed_24h'])),
-        ('Test runs finished', '%d' % g['runs']['finished'], '%s; %s' % (w['runs'], w['now'])),
-        ('Build-slot hours used', w['hours'], w['share']))) + '</div>')
+        ('Standard checks run', w['checked'], w['checks']),
+        ('Own test runs finished', '%d' % g['runs']['finished'], '%s; %s' % (w['runs'], w['now'])),
+        ('Build-slot hours used', w['hours'], w['share'] + ' (own test runs only)'))) + '</div>')
     if g['rows']:
-        out.append('<table><tr><th>Change</th><th>What it is</th><th>Author</th><th>Open for</th><th>Where it stands</th><th>Test runs so far</th><th>From opening to its first test run</th><th>Labels</th></tr>')
+        out.append('<table><tr><th>Change</th><th>What it is</th><th>Author</th><th>Open for</th><th>Where it stands</th><th>Checks and test runs so far</th><th>From opening to its first test run</th><th>Labels</th></tr>')
         for r in g['rows']:
             x = guest_row_words(r, g)
             i = r.get('info') or {'pr': str(r['pr']), 'plain': plain_title(r['title']), 'for': None, 'kind': '', 'chip': '', 'author': r['author'], 'who': 'guest'}
-            run = 'Open for %s. Where it stands: %s. Test runs on the train\'s record: %s. First test run: %s.%s' % (x['open'], x['stands'], x['runs'], x['first'], (' ' + x['launcher']) if x['launcher'] else '')
-            out.append('<tr class="chg%s" tabindex="0"><td class="num"><b>#%d</b>%s</td><td class="t">%s%s</td><td class="num">%s</td><td class="num">%s</td><td class="st" title="%s">%s</td><td class="num">%s</td><td>%s%s%s</td><td>%s</td></tr>' % (
+            run = 'Open for %s. Where it stands: %s. %s. Its own tests on the train\'s record: %s. First test run: %s.%s' % (
+                x['open'], x['stands'], x['checks'][:1].upper() + x['checks'][1:], x['runs'], x['first'], (' ' + x['launcher']) if x['launcher'] else '')
+            chip = ('<span class="chip kc-warn">&#9650; not yet tested</span> ' if r['untested'] else '<span class="chip kc-note">own tests not yet run</span> ' if r['own_pending'] else '')
+            out.append('<tr class="chg%s" tabindex="0"><td class="num"><b>#%d</b>%s</td><td class="t">%s%s</td><td class="num">%s</td><td class="num">%s</td><td class="st" title="%s">%s</td><td class="rn"><div>%s</div><div>its own tests: %s</div></td><td>%s%s%s</td><td>%s</td></tr>' % (
                 (' k-%s' % i['kind']) if i.get('kind') else '', r['pr'], tip_html(i, run), chip_html(i), e(plain_title(r['title']) or 'no title on record'), e(r['author']), e(x['open']),
-                e(GROUP_WHY.get(r['group'], '')), e(x['stands']), e(x['runs']), '<span class="chip kc-warn">&#9650; not yet tested</span> ' if r['untested'] else '', e(x['first']),
+                e(GROUP_WHY.get(r['group'], '')), e(x['stands']), e(x['checks']), e(x['runs']), chip, e(x['first']),
                 ('. <span class="why">%s</span>' % e(x['launcher'])) if x['launcher'] else '',
                 ''.join('<span class="tag">%s</span>' % e(str(l)) for l in r['labels']) or 'none'))
         out.append('</table>')
-    out.append('<p class="foot">%s%s%sOldest first. "Not yet tested" marks a change that is ready (not a draft, not held), has been open for more than %d hours and has had no test run started. '
-               'Test runs, merges and closes are counted from the train\'s own record%s.</p></div>' % (
+    out.append('<p class="foot">%s%s%sOldest first. The standard checks are a set of quick checks the train runs for an outside author\'s change before any of the change\'s own tests. '
+               'Both marks are for a change that is ready (not a draft, not held) and has been open for more than %d hours: "not yet tested" means neither the standard checks nor a test run '
+               'of its own on its present commit; "own tests not yet run" means the standard checks ran and no test run of its own has started. '
+               'Own test runs, merges and closes are counted from the train\'s own record%s; the standard checks from the guest arm\'s.</p></div>' % (
                    ('and %d more open guest %s. ' % (g['more'], 'change' if g['more'] == 1 else 'changes')) if g['more'] else '',
                    (e(w['mismatch']) + ' ') if w['mismatch'] else '', (e(w['log']) + ' ') if w['log'] else '', GUEST_GAP // 3600,
                    (', which began on %s' % e(w['began'])) if w['began'] else ''))
@@ -1582,7 +1785,12 @@ def page(d, every):
         (ch('other', 'other'), 'anything else, such as documentation, a dependency update or a new feature with no plan step in its title.'),
         ('<span class="chip kc-guest">guest</span>', 'the change was written by a guest: an outside author, not the fleet\'s own account. Its note names the author. Changes by the fleet carry no such mark.'),
         ('Guest changes', 'a guest is any author other than the fleet\'s own (%s) or a robot such as dependabot. Authors come from GitHub\'s list of open changes and from the train\'s record; test runs, merges and closes are counted from the train\'s record. '
-                          'A change counts as merged or closed when the record first saw it so. Slot-hours are the time test runs spent on a build slot. Dates and times are local.' % e(', '.join(FLEET))),
+                          'A change counts as merged or closed when the record first saw it so. Slot-hours are the time its own test runs spent on a build slot. Dates and times are local.' % e(', '.join(FLEET))),
+        ('Standard checks', 'a set of quick checks the train runs for an outside author\'s change before any of the change\'s own tests. The guest arm records them itself, not in the train\'s store of test runs, so they are shown apart from the change\'s own tests. '
+                            'They count for a change only when they ran on its present commit.'),
+        ('<span class="chip kc-warn">&#9650; not yet tested</span>and<span class="chip kc-note" style="margin-left:5px">own tests not yet run</span>',
+         'both are for a guest change that is ready (not a draft, not held) and has been open for more than %d hours. The first: neither the standard checks nor a test run of its own on its present commit. '
+         'The second: the standard checks ran, and no test run of its own has started.' % (GUEST_GAP // 3600)),
         ('Kind and release', 'both are worked out from the change\'s title and from the branch it targets (following a stack of changes down to its bottom), so a wrongly titled change can be wrongly coloured.'),
         ('Point at a slot or a waiting change', 'a note says what the change is for, its release and its kind. It stays until you move off, and the page stops updating while you read. The Tab key reaches each one too.'),
         ('Changes, hour by hour', 'changes merged and opened in each of the last 12 clock hours. A change counts as opened at the time GitHub says it was created; one that has since merged or closed, at the time the train first saw it.'),
