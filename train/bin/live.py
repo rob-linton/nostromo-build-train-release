@@ -166,6 +166,7 @@ def gather(now=None):
         pass
     d['waiting'] = {k: (len(v), max(v)) for k, v in sorted(w.items())}
     d['engine'] = (open(os.path.join(RR, 'SCHED-V3-ON')).read()[:12] if os.path.exists(os.path.join(RR, 'SCHED-V3-ON')) else None)
+    d['prtrack'] = read_prtrack(now)
     enrich(d, now)
     return d
 
@@ -1887,6 +1888,71 @@ def changes_card(d):
     return ''.join(out)
 
 
+PRT_STAGES = [('REFUSED-IDLE', 'Refused, and nothing running or waiting for it'), ('SIGNED', 'Signed, not yet in the merge queue'),
+              ('NO-VERDICT', 'Not yet judged by the signer at its latest commit'), ('RED', 'A test of its own failed: the lane fixes it'),
+              ('IN-QUEUE', 'In the merge queue (waiting its turn or the merged-result check)'), ('TESTING', 'Tests running or waiting for a slot'),
+              ('CONFLICT', 'Conflicts with its target: the lane rebases'), ('HELD', 'Held on purpose (hold label or file)'),
+              ('STACKED', 'Built on another open change: waits for it'), ('DRAFT', 'Draft: not offered to the train')]
+PRT_FLAGS = {'LOST': 'nothing in the train will act on it', 'STUCK': 'no progress at this step past its limit', 'FORGOTTEN': 'signed but not moving'}
+
+
+def read_prtrack(now, path=None):
+    """Every open PR's stage from the tracker's file (train/bin/measure/prtrack.py writes <state>/pr-track/latest.jsonl
+    every 10 minutes). -> {'t', 'age', 'recs'} or {'unread': why}. Read only."""
+    path = path or os.path.join(STATE, 'pr-track', 'latest.jsonl')
+    try:
+        with open(path) as fh:
+            lines = fh.read(8 << 20).splitlines()
+        t = json.loads(lines[0]).get('t')
+        recs = [json.loads(x) for x in lines[1:] if x.strip()]
+        return {'t': t, 'age': now - t if t else None, 'recs': recs}
+    except (OSError, ValueError, IndexError, AttributeError) as e:
+        return {'unread': type(e).__name__}
+
+
+def prtrack_card(d):
+    """Pure. The "Every open PR" card: how many are at each step, the ones flagged lost, stuck or forgotten by owner with
+    the reason, and (folded) every open PR with its step, time there and owner."""
+    e = html.escape
+    t = d.get('prtrack') or {'unread': 'not gathered'}
+    if 'unread' in t:
+        return ('<div class="card"><h2><span>Every open PR: where it is and why</span><span class="badge" style="color:var(--crit)">not read</span></h2>'
+                '<p class="foot">The tracker\'s file could not be read (%s). It is written by train/bin/measure/prtrack.py every 10 minutes.</p></div>' % e(t['unread']))
+    recs = t['recs']
+    cnt = collections.Counter(r.get('stage') for r in recs)
+    flagged = [r for r in recs if r.get('flag') and r.get('stage') != 'DRAFT']
+    fc = collections.Counter(r['flag'] for r in flagged)
+    hm = lambda m: ('%dd %dh' % (m // 1440, (m % 1440) // 60)) if m >= 1440 else (('%dh %dm' % (m // 60, m % 60)) if m >= 60 else '%dm' % m)
+    link = lambda n: '<a href="https://git.example.invalid/ExampleOrg/sample_project/pull/%d" target="_blank" rel="noopener">#%d</a>' % (n, n)
+    age = t.get('age')
+    old = age is not None and age > 1800
+    out = ['<div class="card"><h2><span>Every open PR: where it is and why</span><span class="badge" style="color:var(--%s)">%d open &middot; %d flagged '
+           '(%d lost, %d stuck, %d forgotten) &middot; %s</span></h2>' % ('crit' if flagged else 'mute', len(recs), len(flagged), fc['LOST'], fc['STUCK'], fc['FORGOTTEN'],
+                                                                      ('<span class="stale">read %s ago</span>' % hm(int(age // 60))) if old else ('read %s ago' % hm(int((age or 0) // 60))))]
+    out.append('<ul class="grp">%s</ul>' % ''.join('<li%s title="%s"><b>%d</b>%s</li>' % ('' if cnt.get(k) else ' class="z"', e(k), cnt.get(k, 0), e(w)) for k, w in PRT_STAGES))
+    if flagged:
+        by = collections.defaultdict(list)
+        for r in flagged:
+            by[r.get('owner') or '?'].append(r)
+        out.append('<h3>Needs someone: %d, by owner</h3><table><tr><th>Owner</th><th>Change</th><th>Flag</th><th>Step</th><th class="num">There for</th><th>Why (the signer\'s first reason) or title</th></tr>' % len(flagged))
+        for o in sorted(by, key=lambda o: (-len(by[o]), o)):
+            for r in sorted(by[o], key=lambda r: -r.get('mins', 0)):
+                out.append('<tr><td>%s</td><td>%s</td><td title="%s">%s</td><td>%s</td><td class="num">%s</td><td class="t" title="%s">%s</td></tr>' % (
+                    e(o), link(r['pr']), e(PRT_FLAGS.get(r['flag'], '')), e(r['flag']), e(r.get('stage', '')), hm(int(r.get('mins', 0))),
+                    e(r.get('why') or r.get('title') or ''), e(r.get('why') or r.get('title') or '')))
+        out.append('</table>')
+    out.append('<details class="key"><summary><h3>All %d open PRs <span class="fold"></span></h3></summary><table><tr><th>Change</th><th>Owner</th><th>Step</th><th class="num">There for</th>'
+               '<th>Flag</th><th class="num">Rows at head</th><th>Title</th></tr>' % len(recs))
+    rank = {k: i for i, (k, _) in enumerate(PRT_STAGES)}
+    for r in sorted(recs, key=lambda r: (rank.get(r.get('stage'), 99), -r.get('mins', 0))):
+        out.append('<tr><td>%s</td><td>%s</td><td>%s</td><td class="num">%s</td><td>%s</td><td class="num">%d</td><td class="t" title="%s">%s</td></tr>' % (
+            link(r['pr']), e(r.get('owner') or ''), e(r.get('stage') or ''), hm(int(r.get('mins', 0))), e(r.get('flag') or ''), r.get('rows_at_head', 0),
+            e(r.get('title') or ''), e(r.get('title') or '')))
+    out.append('</table></details><p class="foot">Flags: LOST, %s; STUCK, %s; FORGOTTEN, %s. Time at a step counts from the change\'s last progress. '
+               'Written every 10 minutes by train/bin/measure/prtrack.py.</p></div>' % (e(PRT_FLAGS['LOST']), e(PRT_FLAGS['STUCK']), e(PRT_FLAGS['FORGOTTEN'])))
+    return ''.join(out)
+
+
 def page(d, every):
     e = html.escape
     f = lambda v, s='%.1f': (s % v) if v is not None else '-'
@@ -1901,6 +1967,7 @@ def page(d, every):
         e(local(d['now'])), time.strftime('%H:%M:%S', time.gmtime(d['now'])), every, ('new v3 engine' if d['engine'] else 'old picker (engine off)'), e(d['headline'])))
     out.append(changes_card(d))
     out.append(guests_card(d))
+    out.append(prtrack_card(d))
     sw = lambda c: '<i class="sw %s"></i>' % c
     ch = lambda k, t: '<span class="chip kc-%s">%s</span>' % (k, t)
     key = [

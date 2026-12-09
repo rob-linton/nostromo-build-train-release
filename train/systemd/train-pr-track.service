@@ -1,0 +1,17 @@
+# Build train v3: one run of the per-PR tracker, started by train-pr-track.timer. Read only apart from its own output:
+# ~/train-v3/pr-track/latest.jsonl (the live page's "Every open PR" card reads it) and the hour's snapshot (kept 7 days).
+# One gh call (the open PRs), reads of the event store, ps and the picker's waiter list. Nothing is launched or changed.
+# A one-shot started by a timer: no Restart= and no [Install] section (enable the timer, not this). Kept in
+# train/systemd/ and installed by hand, as the guest units are.
+[Unit]
+Description=Build train v3: per-PR tracker (prtrack.py: every open PR's step, time there, owner and flags)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/src/build-train
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Nice=10
+ExecStart=/usr/bin/python3 -B %h/src/build-train/train/bin/measure/prtrack.py
+TimeoutStartSec=600

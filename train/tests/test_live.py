@@ -592,7 +592,7 @@ doc = L.page(d, 5)
 sh = Shape()
 sh.feed(doc)
 sh.close()
-card = cut(doc, '<div class="card gst">', '<details class="card key"')
+card = cut(doc, '<div class="card gst">', '<div class="card"><h2><span>Every open PR')
 
 
 def tile(pr):
@@ -645,7 +645,7 @@ check("guest text view: the same facts in a few lines, under the Changes lines",
 
 d = picture("39")
 doc0 = L.page(d, 5)
-card0 = cut(doc0, '<div class="card gst">', '<details class="card key"')
+card0 = cut(doc0, '<div class="card gst">', '<div class="card"><h2><span>Every open PR')
 check("guest page: with no guest anywhere the card is one line and has no table", "No change by a guest (outside) author is open, and the train's record holds none." in card0 and
       "<table" not in card0 and 'class="tiles"' not in card0 and len(card0) < 400 and "GUEST CHANGES: none." in L.text(d) and doc0.count('class="chip kc-guest"') == 1 and "<b>Author:</b>" not in doc0)
 d["guests"] = None
@@ -657,7 +657,7 @@ check("guest page: a picture with no guest figures at all is the same", "not kno
 gone_only = picture("39")
 gone_only["guests"] = L.guest_summary(NOW, [ch(403, "bob", "CLOSED", closed_seen=NOW - 100)], [], {}, {}, (36000.0, 50), S0, R0, None)
 doc0 = L.page(gone_only, 5)
-card0 = cut(doc0, '<div class="card gst">', '<details class="card key"')
+card0 = cut(doc0, '<div class="card gst">', '<div class="card"><h2><span>Every open PR')
 check("guest page: none open but some on record: the figures, no table, no warning", "No guest change is open now." in card0 and "<table" not in card0 and ">Closed without merging<" in card0 and
       "badge warn" not in card0 and "could not be read" not in card0)
 
@@ -824,7 +824,7 @@ doc = L.page(d, 5)
 sh = Shape()
 sh.feed(doc)
 sh.close()
-card = cut(doc, '<div class="card gst">', '<details class="card key"')
+card = cut(doc, '<div class="card gst">', '<div class="card"><h2><span>Every open PR')
 rowp = lambda n: cut(card, "<b>#%d</b>" % n, "</tr>")
 check("checks page: every tag closes, one script", sh.stack == [] and sh.bad == [] and sh.scripts == 1)
 check("checks page: the badge and the headline say the two cases apart; the mark sign is on 'not yet tested' only",
@@ -920,7 +920,7 @@ doc = L.page(d, 5)
 sh = Shape()
 sh.feed(doc)
 sh.close()
-card = cut(doc, '<div class="card gst">', '<details class="card key"')
+card = cut(doc, '<div class="card gst">', '<div class="card"><h2><span>Every open PR')
 check("build host page: the cell says 'need a build host' and not 'failed'; the real failure still says failed", sh.stack == [] and sh.bad == [] and sh.scripts == 1 and
       "<div>standard checks: 8 run, 6 passed, 2 need a build host (governance-safety-battery.sh, check-api-only-build.sh); 2 not run</div>" in rowp(851) and len(rowp(851).split('<td class="rn">')) == 2 and "failed" not in rowp(851).split('<td class="rn">')[-1] and "failed" not in cut(rowp(851), '<p class="run">', "</p>") and
       "1 failed (clearance-leak/run.sh selftest), 2 need a build host (a.sh, b.sh)</div>" in rowp(852) and
@@ -1036,7 +1036,7 @@ doc = L.page(d, 5)
 sh = Shape()
 sh.feed(doc)
 sh.close()
-card = cut(doc, '<div class="card gst">', '<details class="card key"')
+card = cut(doc, '<div class="card gst">', '<div class="card"><h2><span>Every open PR')
 check("main list page: the cell says 'fails on main too' with the note, and the mark's sentence does not say 'except'", sh.stack == [] and sh.bad == [] and sh.scripts == 1 and
       "2 fail on main too (clearance-leak/run.sh selftest: being fixed on main; on-list-slow.sh: being fixed on main), 3 need a build host" in rowp(862) and
       '<span class="chip kc-note">own tests not yet run</span> standard checks passed (1 fails on main too); its own tests not yet run' in rowp(861) and
@@ -1300,7 +1300,7 @@ DOCS_LINE = "<p><b>Tests:</b> documentation checks only. This change needs no ru
 check("docs only: the hover note says how such a change is tested", DOCS_LINE in tile("86201") and DOCS_LINE in tile("86205") and "<b>Tests:</b>" not in tile("86202") and "<b>Tests:</b>" not in tile("86203") and
       "<b>Tests:</b>" not in tile("86204"))
 q5 = cut(doc, "<span>Waiting for a slot</span>", "</table>")
-g5 = cut(doc, '<div class="card gst">', '<details class="card key"')
+g5 = cut(doc, '<div class="card gst">', '<div class="card"><h2><span>Every open PR')
 check("docs only: the chip is on its queue row and its row of the guest table, and on no other change's",
       cut(q5, "<b>#86205</b>", "</tr>") != "" and q5.count('<span class="chip kc-docs">docs only</span>') == 1 and 0 <= q5.find("kc-docs") < q5.find("<b>#86205</b>") < q5.find("<b>#86202</b>") and
       g5.count('<span class="chip kc-docs">docs only</span>') == 1 and DOCS_LINE in g5 and doc.count('class="chip kc-docs"') == 2 + 1 + 1 + 1 and "kc-docs" not in tile("86202") and
@@ -1469,7 +1469,7 @@ check("gather: a failed standard check named in the list file is 'fails on main 
 os.remove(L.RED_ON_MAIN)
 d = L.gather(t3 + 1)
 check("gather: with the line taken out of the list (the file gone) it is a failure again", d["guests"]["rows"][-1]["checks"]["failed"] == ["clearance-leak/run.sh selftest"] and
-      d["guests"]["rows"][-1]["checks"]["main_red"] == [] and "passed except 1, being read" in L.page(d, 5) and "on main too" not in cut(L.page(d, 5), '<div class="card gst">', '<details class="card key"'))
+      d["guests"]["rows"][-1]["checks"]["main_red"] == [] and "passed except 1, being read" in L.page(d, 5) and "on main too" not in cut(L.page(d, 5), '<div class="card gst">', '<div class="card"><h2><span>Every open PR'))
 # what a change touches, on the made-up store: #86091 has a whole-suite run on slot h; six such runs have ended, three short and three long
 db = sqlite3.connect(os.path.join(L.STATE, "state.db"))
 db.executemany("insert into rows (tag, host, slot, sha8, sha, stem, kind, pr, started_at, ended_at, state, rc, notrun, steps, secs) values (?, 'worker_a', 'z', 'x', 'x', ?, 'lane', ?, ?, ?, 'ended', 0, null, ?, ?)",
@@ -1538,6 +1538,28 @@ check("gather: when the guests' side of the store cannot be read the card says n
 check("gather: still nothing written outside the cache folder", os.listdir(L.STATE) == ["state.db"] and sorted(os.listdir(L.CACHE)) == ["pr-changes.json", "pr-titles.json"])
 
 shutil.rmtree(TMP, ignore_errors=True)
+# the "Every open PR" card (the Captain, 9 Dec: every PR's status and why, without chasing)
+import tempfile as _tf, json as _js
+_pd = _tf.mkdtemp(prefix='prt-')
+_pf = os.path.join(_pd, 'latest.jsonl')
+_recs = [{'pr': 16145, 'stage': 'REFUSED-IDLE', 'mins': 54, 'flag': 'LOST', 'owner': 'L7', 'why': 'T: unit frontend: no green step <b>', 'title': 'x', 'rows_at_head': 1},
+         {'pr': 16150, 'stage': 'SIGNED', 'mins': 25, 'flag': 'FORGOTTEN', 'owner': 'L8', 'why': '', 'title': 'docs: thing', 'rows_at_head': 0},
+         {'pr': 85999, 'stage': 'DRAFT', 'mins': 9000, 'flag': 'STUCK', 'owner': 'L2', 'why': '', 'title': 'draft', 'rows_at_head': 0},
+         {'pr': 16001, 'stage': 'TESTING', 'mins': 12, 'flag': '', 'owner': 'L4', 'why': '', 'title': 'fine', 'rows_at_head': 3}]
+open(_pf, 'w').write(_js.dumps({'t': 1796820000}) + '\n' + ''.join(_js.dumps(r) + '\n' for r in _recs))
+_t = L.read_prtrack(1796820600, _pf)
+check("every-PR card: the tracker file is read with its age", _t['age'] == 600 and len(_t['recs']) == 4)
+_c = L.prtrack_card({'prtrack': _t})
+check("every-PR card: the badge counts open and flagged (drafts left out of the flagged count)", '4 open &middot; 2 flagged (1 lost, 0 stuck, 1 forgotten)' in _c)
+_need = _c.split('Needs someone')[1].split('</table>')[0]
+check("every-PR card: a flagged change is listed by owner with its step, time there and the signer's reason, escaped",
+      '<td>L7</td><td><a href="https://git.example.invalid/ExampleOrg/sample_project/pull/86145"' in _need and '<td class="num">54m</td>' in _need
+      and 'no green step &lt;b&gt;' in _need and 'pull/85999' not in _need and 'pull/86001' not in _need)
+check("every-PR card: every open PR is in the folded table, and the stage counts are shown", _c.count('pull/86001') == 1 and '<b>1</b>Draft' in _c and '<b>1</b>Signed' in _c)
+check("every-PR card: a file older than 30 minutes is marked stale", 'class="stale"' in L.prtrack_card({'prtrack': L.read_prtrack(1796820000 + 3600, _pf)}))
+check("every-PR card: no file: the card says not read, and the page is still built", 'not read' in L.prtrack_card({'prtrack': L.read_prtrack(0, os.path.join(_pd, 'none'))}))
+check("every-PR card: on the page, after the guest card", 0 < doc0.find('<div class="card gst">') < L.page(dict(picture("39"), prtrack=_t), 5).find('Every open PR'))
+
 print("\n%d checks, %d failed" % (len(ran), len(fails)))
 if fails:
     print("FAILED: " + "; ".join(fails))

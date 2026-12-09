@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""test_prtrack.py: the per-PR tracker (train/bin/measure/prtrack.py): stage, time in stage, owner and flags for each
+open PR, and its two output files. No GitHub, no store: classify() and owner_of() are pure; write()/read() use a temp folder."""
+import os, sys, tempfile, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', 'bin', 'measure'))
+import prtrack as P  # noqa: E402
+
+bad = 0
+
+
+def check(name, cond):
+    global bad
+    print(('PASS ' if cond else 'FAIL ') + name)
+    bad += 0 if cond else 1
+
+
+NOW = 1796820000
+H = 'a' * 40
+
+
+def pr(**k):
+    p = {'number': 7001, 'createdAt': '2026-12-09T00:00:00Z', 'updatedAt': '2026-12-09T00:00:00Z', 'isDraft': False, 'labels': [],
+         'baseRefName': 'main', 'headRefName': 'PR/agents-l4-thing', 'headRefOid': H, 'mergeable': 'MERGEABLE', 'author': {'login': 'demo-maintainer'}, 'title': 't'}
+    p.update(k)
+    return p
+
+
+def facts(**k):
+    f = {'head_at': NOW - 600, 'rows': [], 'live': 0, 'signer': None, 'reasons': [], 'held': False, 'queue': None, 'base_open': True}
+    f.update(k)
+    return f
+
+
+st = lambda p, f: P.classify(p, f, NOW)
+
+print('# owner')
+check('a lane in the branch name: PR/agents-l4-..., l8/..., ...-l2-...', [P.owner_of(b, 'demo-maintainer') for b in ('PR/agents-l4-x', 'l8/soft-bundle', 'fix-l2-y')] == ['L4', 'L8', 'L2'])
+check('no lane and the fleet account: unowned; an outside author: guest:<login>', P.owner_of('PR/share-x', 'demo-maintainer') == 'unowned' and P.owner_of('feature/x', 'guest') == 'guest:guest')
+check('a number that only looks like a lane is not one ("l10n-fixes", "pr-l15")', P.owner_of('l10n-fixes', 'demo-maintainer') == 'unowned')
+
+print('# stages, in order')
+check('draft first, whatever else is true', st(pr(isDraft=True), facts(held=True))[0] == 'DRAFT')
+check('a hold label or a HOLD file: HELD', st(pr(), facts(held=True))[0] == 'HELD')
+check('base is another PR: STACKED; base main or integration/...: not stacked', st(pr(baseRefName='PR/agents-l4-base'), facts())[0] == 'STACKED'
+      and st(pr(baseRefName='integration/ExampleOrg-agents'), facts())[0] != 'STACKED')
+check('a conflict: CONFLICT', st(pr(mergeable='CONFLICTING'), facts())[0] == 'CONFLICT')
+check('in the merge queue: IN-QUEUE, timed from its queue entry', st(pr(), facts(queue=NOW - 120))[:2] == ('IN-QUEUE', NOW - 120))
+check('signed at THIS head, not queued: SIGNED', st(pr(), facts(signer=('SIGN', H[:8], NOW - 300)))[0] == 'SIGNED')
+check('signed at an OLD head is not signed', st(pr(), facts(signer=('SIGN', 'b' * 8, NOW - 300)))[0] == 'NO-VERDICT')
+check('a row running or queued at the head: TESTING', st(pr(), facts(rows=[('running', None, NOW - 100, None)], signer=('REFUSE', H[:8], NOW - 50)))[0] == 'TESTING')
+check('no row in the store but a launcher or waiter alive for it: TESTING (a row waiting at the picker is not lost)',
+      st(pr(), facts(live=2, signer=('REFUSE', H[:8], NOW - 50)))[0] == 'TESTING')
+check('nothing running and the signer has not judged this head: NO-VERDICT', st(pr(), facts())[0] == 'NO-VERDICT')
+check('refused with a red row of its own and an R reason: RED', st(pr(), facts(rows=[('ended', 1, NOW - 900, NOW - 800)], signer=('REFUSE', H[:8], NOW - 700),
+                                                                            reasons=['R: T:x newest rc=1']))[0] == 'RED')
+check('refused, nothing running, nothing waiting, no red of its own: REFUSED-IDLE', st(pr(), facts(signer=('REFUSE', H[:8], NOW - 700), reasons=['T: no green step']))[0] == 'REFUSED-IDLE')
+
+print('# flags and time in stage')
+check('REFUSED-IDLE past 30 min: LOST; under it: no flag',
+      st(pr(), facts(head_at=NOW - 40 * 60, signer=('REFUSE', H[:8], NOW - 39 * 60)))[2] == 'LOST' and st(pr(), facts(head_at=NOW - 10 * 60, signer=('REFUSE', H[:8], NOW - 9 * 60)))[2] == '')
+check('SIGNED past 20 min: FORGOTTEN', st(pr(), facts(head_at=NOW - 3600, signer=('SIGN', H[:8], NOW - 25 * 60)))[2] == 'FORGOTTEN')
+check('STACKED on a base that is no longer open: LOST at once', st(pr(baseRefName='PR/gone'), facts(base_open=False))[2] == 'LOST')
+check('TESTING is timed from its LAST progress: a row that ended 10 min ago keeps a 2-day-old change unflagged',
+      st(pr(), facts(head_at=NOW - 2 * 86400, rows=[('running', None, NOW - 3600, None), ('ended', 0, NOW - 4000, NOW - 600)], signer=('REFUSE', H[:8], NOW - 700)))[1:] == (NOW - 600, ''))
+check('TESTING with no progress for over 6 h: STUCK', st(pr(), facts(head_at=NOW - 8 * 3600, live=1, signer=('REFUSE', H[:8], NOW - 8 * 3600)))[2] == 'STUCK')
+check('STACKED for 3 days on an open base is not flagged (it waits on its base); after a week it is STUCK', st(pr(baseRefName='PR/b'), facts(head_at=NOW - 3 * 86400))[2] == '' and st(pr(baseRefName='PR/b'), facts(head_at=NOW - 8 * 86400))[2] == 'STUCK')
+check('every stage has a limit', set(P.LIMIT_MIN) == set(P.ORDER))
+
+print('# files')
+d = tempfile.mkdtemp(prefix='prtrack-')
+recs = [{'pr': 1, 'stage': 'SIGNED', 'mins': 25, 'flag': 'FORGOTTEN', 'owner': 'L4'}, {'pr': 2, 'stage': 'DRAFT', 'mins': 5, 'flag': '', 'owner': 'L2'}]
+snap = P.write(recs, NOW, d)
+t, back = P.read(os.path.join(d, 'latest.jsonl'))
+check('latest.jsonl holds the time and every record, read back whole', t == NOW and back == recs)
+check('the hour snapshot is named by the hour and holds the same', os.path.basename(snap) == time.strftime('%Y%m%dT%HZ.jsonl', time.gmtime(NOW)) and P.read(snap)[1] == recs)
+old = os.path.join(d, '20200101T00Z.jsonl')
+open(old, 'w').write('{"t": 1}\n')
+os.utime(old, (NOW - P.KEEP_S - 10, NOW - P.KEEP_S - 10))
+P.write(recs, NOW, d)
+check('snapshots older than 7 days are removed; latest is kept', not os.path.exists(old) and os.path.exists(os.path.join(d, 'latest.jsonl')))
+check('an unreadable file reads as (None, [])', P.read(os.path.join(d, 'none.jsonl')) == (None, []))
+cnt, by = P.summary(recs + [{'pr': 3, 'stage': 'DRAFT', 'mins': 9000, 'flag': 'STUCK', 'owner': 'L2'}])
+check('summary: counts by stage; flagged by owner, drafts left out of the flagged list', cnt['DRAFT'] == 2 and list(by) == ['L4'])
+
+print('# units')
+_u = os.path.join(HERE, '..', 'systemd')
+svc, tmr = open(os.path.join(_u, 'train-pr-track.service')).read(), open(os.path.join(_u, 'train-pr-track.timer')).read()
+check('the service is a one-shot running prtrack.py with no --dry, no [Install], and a timeout', 'Type=oneshot' in svc and 'ExecStart=/usr/bin/python3 -B %h/src/build-train/train/bin/measure/prtrack.py\n' in svc
+      and not any(l.strip() == '[Install]' for l in svc.splitlines()) and 'TimeoutStartSec=' in svc)
+check('the timer starts it every 10 minutes', 'OnCalendar=*:0/10' in tmr and 'Unit=train-pr-track.service' in tmr)
+
+print('%d failed' % bad if bad else 'all passed')
+sys.exit(1 if bad else 0)

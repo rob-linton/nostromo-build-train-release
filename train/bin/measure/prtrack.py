@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""prtrack.py: every open PR's place on the way to merge, so its status, the reason and the owner can be answered at
+once (the Captain, 9 Dec 2026: "you should be able to answer straight away what the status of EVERY PR is, why it is
+where it is and the current status ... That's why we lose and forget PR's and why they get stuck").
+
+Read only, apart from its own output. Sources: GitHub (one `gh pr list` of the open PRs), the event store (rows at the
+current head, the signer's last verdict, the merge queue, head moves), the live launcher processes and the picker's
+waiter list. Writes:
+  <state>/pr-track/latest.jsonl            one line per open PR, replaced whole each run (the page reads this)
+  <state>/pr-track/<YYYYmmddTHH>Z.jsonl    the last run in each hour, kept 7 days (the hourly check compares these)
+Stages, in the order they are tested (the first that applies is the stage):
+  DRAFT, HELD (a hold label or rr/HOLD-<n>.txt), STACKED (its base is another PR), CONFLICT, IN-QUEUE (merge queue),
+  SIGNED (signed at this head, not yet queued), TESTING (rows of it running, or launchers or waiters for it alive),
+  NO-VERDICT (the signer has not judged this head), RED (a row of its own ended red at this head and the signer says R),
+  REFUSED-IDLE (refused, and nothing is running or waiting for it).
+Flags: LOST (REFUSED-IDLE past its limit: nothing will act on it; or STACKED on a base that is no longer open),
+FORGOTTEN (SIGNED past its limit), STUCK (any other stage past its limit with no progress). Time in a stage counts from
+the change's last progress (its head, a row starting or ending at the head, its signature, its queue entry).
+Usage: prtrack.py [--dry]   (--dry prints and writes nothing)"""
+import calendar, collections, glob, json, os, re, sqlite3, subprocess, sys, time
+
+STATE = os.environ.get('TRAIN_V3_STATE', os.path.expanduser('~/train-v3'))
+RR = os.environ.get('TRAIN_RR', '/var/tmp/example-lane/rr')
+REPO = 'ExampleOrg/sample_project'
+LIMIT_MIN = {'NO-VERDICT': 60, 'REFUSED-IDLE': 30, 'SIGNED': 20, 'IN-QUEUE': 180, 'TESTING': 360, 'RED': 240,
+             'CONFLICT': 480, 'DRAFT': 4320, 'HELD': 1440, 'STACKED': 10080}
+# STACKED waits on its base by design: flagged LOST at once when the base is no longer open, STUCK only after a week
+ORDER = ('REFUSED-IDLE', 'SIGNED', 'NO-VERDICT', 'RED', 'IN-QUEUE', 'TESTING', 'CONFLICT', 'HELD', 'STACKED', 'DRAFT')
+KEEP_S = 7 * 86400
+FIELDS = 'number,createdAt,updatedAt,isDraft,labels,baseRefName,headRefName,headRefOid,mergeable,author,title'
+
+
+def gts(s):
+    return calendar.timegm(time.strptime(s, '%Y-%m-%dT%H:%M:%SZ'))
+
+
+def owner_of(head_ref, author):
+    """Pure. The lane from the branch name (l<N>/..., PR/agents-l<N>-..., ...-l<N>-...), else 'guest:<login>' for an
+    outside author, else 'unowned' (a fleet branch with no lane in its name)."""
+    m = re.search(r'(?:^|[/-])l(\d)(?:[/-]|$)', head_ref or '') or re.search(r'agents-l(\d)', head_ref or '')
+    if m:
+        return 'L' + m.group(1)
+    return 'unowned' if (author or '') in ('', 'demo-maintainer') else 'guest:' + author
+
+
+def classify(p, f, now):
+    """Pure. p: the PR as GitHub lists it; f: its facts (head_at, rows [(state, rc, started, ended)], live (count of
+    launcher processes and waiters for it), signer (verdict, head8, changed_at) or None, reasons [str], held (bool),
+    queue (entered_at) or None, base_open (bool)). -> (stage, since, flag)."""
+    h8 = (p.get('headRefOid') or '')[:8]
+    base = p.get('baseRefName') or ''
+    stacked = not (base == 'main' or base.startswith('integration/'))
+    rows = f.get('rows') or []
+    sig = f.get('signer')
+    here = bool(sig and (sig[1] or '')[:8] == h8)
+    prog = [f.get('head_at') or 0] + [x for r in rows for x in (r[2], r[3]) if x]
+    if here and sig[0] == 'SIGN' and sig[2]:
+        prog.append(sig[2])
+    if f.get('queue'):
+        prog.append(f['queue'])
+    last = max(prog)
+    running = [r for r in rows if r[0] in ('running', 'queued')]
+    reds = [r for r in rows if r[0] == 'ended' and r[1] not in (0, None)]
+    if p.get('isDraft'):
+        st, since = 'DRAFT', gts(p['updatedAt']) if p.get('updatedAt') else last
+    elif f.get('held'):
+        st, since = 'HELD', last
+    elif stacked:
+        st, since = 'STACKED', last
+    elif p.get('mergeable') == 'CONFLICTING':
+        st, since = 'CONFLICT', last
+    elif f.get('queue'):
+        st, since = 'IN-QUEUE', f['queue']
+    elif here and sig[0] == 'SIGN':
+        st, since = 'SIGNED', sig[2] or last
+    elif running or f.get('live'):
+        st, since = 'TESTING', last
+    elif not here:
+        st, since = 'NO-VERDICT', last
+    elif reds and any(x.startswith('R:') for x in f.get('reasons') or []):
+        st, since = 'RED', last
+    else:
+        st, since = 'REFUSED-IDLE', last
+    mins = (now - since) / 60.0
+    flag = ''
+    if st == 'STACKED' and not f.get('base_open', True):
+        flag = 'LOST'
+    elif mins > LIMIT_MIN[st]:
+        flag = {'REFUSED-IDLE': 'LOST', 'SIGNED': 'FORGOTTEN'}.get(st, 'STUCK')
+    return st, since, flag
+
+
+def gather(now, c, prs, procs, waiters):
+    """The facts for each PR from the store, the processes and the waiter list. -> [record]."""
+    heads_open = {p['headRefName'] for p in prs}
+    queue = {(pr, (h or '')[:8]): t for pr, h, t in c.execute('select pr, head, entered_at from queue')}
+    out = []
+    for p in prs:
+        n, head = p['number'], p.get('headRefOid') or ''
+        h8 = head[:8]
+        row = c.execute('select head_since, first_seen from changes where pr=?', (n,)).fetchone()
+        head_at = (row[0] or row[1]) if row else gts(p['createdAt'])
+        hm = c.execute('select max(seen_at) from head_moves where pr=? and substr(new_head,1,8)=?', (n, h8)).fetchone()[0]
+        if hm:
+            head_at = hm
+        rows = c.execute('select state, rc, started_at, ended_at from rows where sha8=? and (pr=? or tag like ?)', (h8, n, '%%%d%%' % n)).fetchall()
+        sl = c.execute('select verdict, head, changed_at from signer_last where pr=?', (n,)).fetchone()
+        ev = c.execute("select data from events where kind='signer.verdict' and subject=? order by t desc limit 1", (str(n),)).fetchone()
+        j = json.loads(ev[0]) if ev else {}
+        reasons = [x for x in (j.get('reasons') or []) if re.match(r'^[A-Z]: ', x)] if (j.get('head') or '')[:8] == h8 else []
+        tag = re.compile(r'#%d\b' % n)
+        live = sum(1 for a in procs if (head and head in a) or tag.search(a)) + sum(1 for w in waiters if tag.search(w) or (h8 and h8 in w))
+        labels = {x.get('name', '') for x in p.get('labels') or []}
+        held = any('hold' in x.lower() for x in labels) or os.path.exists(os.path.join(RR, 'HOLD-%d.txt' % n))
+        f = {'head_at': head_at, 'rows': rows, 'live': live, 'signer': sl, 'reasons': reasons, 'held': held,
+             'queue': queue.get((n, h8)), 'base_open': p.get('baseRefName') in heads_open}
+        st, since, flag = classify(p, f, now)
+        out.append({'pr': n, 'stage': st, 'mins': round((now - since) / 60), 'flag': flag,
+                    'owner': owner_of(p.get('headRefName'), (p.get('author') or {}).get('login')),
+                    'base': p.get('baseRefName'), 'head': h8, 'title': (p.get('title') or '')[:90], 'rows_at_head': len(rows),
+                    'running': sum(1 for r in rows if r[0] in ('running', 'queued')), 'live': live,
+                    'signer': sl[0] if sl and (sl[1] or '')[:8] == h8 else None, 'why': reasons[0][:160] if reasons else ''})
+    return out
+
+
+def write(recs, now, out_dir=None):
+    """latest.jsonl replaced whole; the hour's snapshot replaced by each run in that hour; snapshots older than KEEP_S
+    removed. -> the snapshot path."""
+    d = out_dir or os.path.join(STATE, 'pr-track')
+    os.makedirs(d, exist_ok=True)
+    body = ''.join(json.dumps(r, sort_keys=True) + '\n' for r in recs)
+    head = json.dumps({'t': int(now)}) + '\n'
+    for name in ('latest.jsonl', time.strftime('%Y%m%dT%HZ.jsonl', time.gmtime(now))):
+        tmp = os.path.join(d, '.%s.tmp' % name)
+        with open(tmp, 'w') as fh:
+            fh.write(head + body)
+        os.replace(tmp, os.path.join(d, name))
+    for old in glob.glob(os.path.join(d, '20*Z.jsonl')):
+        try:
+            if os.path.getmtime(old) < now - KEEP_S:
+                os.remove(old)
+        except OSError:
+            pass
+    return os.path.join(d, time.strftime('%Y%m%dT%HZ.jsonl', time.gmtime(now)))
+
+
+def read(path):
+    """-> (t, [record]) from a written file, or (None, []) when it cannot be read."""
+    try:
+        with open(path) as fh:
+            lines = fh.read().splitlines()
+        return json.loads(lines[0]).get('t'), [json.loads(x) for x in lines[1:] if x.strip()]
+    except (OSError, ValueError, IndexError):
+        return None, []
+
+
+def summary(recs):
+    """Pure. -> (counts by stage, flagged records by owner)."""
+    cnt = collections.Counter(r['stage'] for r in recs)
+    by = collections.defaultdict(list)
+    for r in recs:
+        if r['flag'] and r['stage'] not in ('DRAFT',):
+            by[r['owner']].append(r)
+    for o in by:
+        by[o].sort(key=lambda r: -r['mins'])
+    return cnt, by
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    now = time.time()
+    r = subprocess.run(['gh', 'pr', 'list', '-R', REPO, '--state', 'open', '--limit', '1000', '--json', FIELDS], capture_output=True, text=True, timeout=300)
+    if r.returncode != 0:
+        print('prtrack: GitHub did not answer (%s); nothing written' % (r.stderr or '').strip()[:200], file=sys.stderr)
+        return 1
+    prs = json.loads(r.stdout)
+    procs = [a for a in subprocess.run(['ps', '-eo', 'args='], capture_output=True, text=True).stdout.splitlines()
+             if ('queue-X' in a or 'postcut-rows' in a or 's54-rows' in a or 'slotpick' in a) and 'autosign' not in a]
+    try:
+        waiters = [ln.split('\t', 1)[0].rsplit('|', 1)[0] for ln in open(os.path.join(RR, 'slotpick-waiters.tsv'), errors='replace')]
+    except OSError:
+        waiters = []
+    c = sqlite3.connect('file:%s?mode=ro' % os.path.join(STATE, 'state.db'), uri=True, timeout=30)
+    recs = gather(now, c, prs, procs, waiters)
+    cnt, by = summary(recs)
+    if '--dry' not in argv:
+        print('wrote', write(recs, now))
+    print('%s: %d open PRs: %s' % (time.strftime('%H:%M:%SZ', time.gmtime(now)), len(recs), ', '.join('%s %d' % (s, cnt[s]) for s in ORDER if cnt[s])))
+    for o in sorted(by, key=lambda o: -len(by[o])):
+        print('  %s: %s' % (o, '; '.join('#%d %s %s %dm' % (x['pr'], x['flag'], x['stage'], x['mins']) for x in by[o][:8])))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
