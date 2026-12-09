@@ -158,7 +158,7 @@ if [ -n "$ORD" ]; then
   # keeps it. A class-file line "tag:<stem>" classes a row whose hint has a word starting with <stem>: release rows carry no PR
   # number (rows-306's hint is "gatedr36 #int"). Keep stems long enough to name one row family.
   OHINT0=${SLOTPICK_TAGHINT:-}; OHINT0=${OHINT0//[$'\t\n']/ }
-  otag() { awk -v h=" $OHINT0 " 'NF && $1 ~ /^tag:./ {if (index(h, " " substr($1, 5)) > 0) f = 1} END {exit !f}' "$OCD/$1" 2>/dev/null; }
+  otag() { _sp_h=" $OHINT0 " awk 'BEGIN {h = ENVIRON["_sp_h"]} NF && $1 ~ /^tag:./ {if (index(h, " " substr($1, 5)) > 0) f = 1} END {exit !f}' "$OCD/$1" 2>/dev/null; }
   # L6 6 Dec 05:2xZ (XO ruling on -54's v3ctl batches 12: chat unions ran ~100 s but waited 18-58 min behind class-1 release
   # rows): a union launch is CLASS 0, ahead of class 1 (it still pays PACE, the start gap and its load points under the hold).
   if [ "${OHINT0%% *}" = queue-X-l9union.sh ]; then OCLS=0
@@ -187,14 +187,14 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
     [ -n "$me" ] || me="$OID"$'\t'"$OCLS"$'\t'"$t"$'\t'"$t"$'\t'"$OPID"$'\t'0$'\t'"$OHINT"
     out+=("$me"); printf '%s\n' "${out[@]}" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"
     [ -n "${_v3sh:-}" ] && _v3wb=("${out[@]}")   # v3 shadow: the list after this update, as just written (who survived the prune)
-    local r; r=$(awk -F'\t' -v t="$t" -v ag="$OAGE" -v me="$OID" '{c = $2; if (c > 3 && t - $3 >= ag) c = c - 1; print c "\t" $3 "\t" $1}' "$OWF" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 \
-      | awk -F'\t' -v me="$OID" -v t="$t" 'NR == 1 {hd = $3; hc = $1; hw = t - $2} $3 == me {rk = NR; mc = $1} END {print hc "\t" hw "\t" rk "\t" mc "\t" hd}')
-    IFS=$'\t' read -r OHEADC OHEADW ORANK OMEC OHEAD <<< "$r"; }
+    local r; r=$(awk -F'\t' -v t="$t" -v ag="$OAGE" '{c = $2; if (c > 3 && t - $3 >= ag) c = c - 1; print c "\t" $3 "\t" $1}' "$OWF" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 \
+      | _sp_me=$OID awk -F'\t' -v t="$t" 'BEGIN {me = ENVIRON["_sp_me"]} NR == 1 {hd = $3; hc = $1; hw = t - $2} $3 == me {rk = NR; mc = $1} END {print hc "\037" hw "\037" rk "\037" mc "\037" hd}')
+    IFS=$'\037' read -r OHEADC OHEADW ORANK OMEC OHEAD <<< "$r"; }
   ord_is_head() { [ "$OHEAD" = "$OID" ]; }
-  ord_drop() { [ -r "$OWF" ] || return 0; awk -F'\t' -v me="$OID" '$1 != me' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"; }
+  ord_drop() { [ -r "$OWF" ] || return 0; _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $1 != me' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"; }
   ord_wait() { local t; t=$(date +%s); [ $(( t - OLW )) -ge "$OWLOG" ] || return 0
     say "WAIT: head is $OHEAD (class $OHEADC, waiting ${OHEADW}s); you are $OID (class $OMEC), ${ORANK}th (ordered picker)"
-    awk -F'\t' -v OFS='\t' -v me="$OID" -v t="$t" '$1 == me {$6 = t} 1' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"; }
+    _sp_me=$OID awk -F'\t' -v OFS='\t' -v t="$t" 'BEGIN {me = ENVIRON["_sp_me"]} $1 == me {$6 = t} 1' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"; }
 fi
 # L6 9 Dec 12:4xZ (observer ruling via XO, step B, the herd cut; -54 12:20-12:30Z: about 1,250 WAIT answers and 7 picks in 10 min,
 # the heads got no answers of their own behind the flock herd): a caller already listed in the waiters at rank SLOTPICK_HERD_RANK
@@ -212,7 +212,7 @@ if [ -n "$ORD" ] && [ -r "$OWF" ]; then
     cc=$c; [ "$c" -gt 3 ] && [ $(( _ht - e )) -ge "$OAGE" ] && cc=$(( c - 1 )); _hl+=("$cc"$'\t'"$e"$'\t'"$id")
   done < "$OWF"
   if [ -n "$_hmc" ] && [ "$_hmc" = "$OCLS" ] && [ $(( _ht - _hms )) -lt "$OHS" ]; then
-    _hrk=$(printf '%s\n' "${_hl[@]}" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 | awk -F'\t' -v me="$OID" '$3 == me {print NR; exit}')
+    _hrk=$(printf '%s\n' "${_hl[@]}" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 | _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $3 == me {print NR; exit}')
     if [ "${_hrk:-0}" -ge "$OHR" ]; then
       echo "slotpick: WAIT-UNLOCKED: you are $OID (class $OCLS), ${_hrk}th, seen $(( _ht - _hms ))s ago: no lock, no pick, no write (herd cut; retry next round)" >&2
       alog WAIT-UNLOCKED:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi; fi
