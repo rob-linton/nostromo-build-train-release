@@ -68,6 +68,24 @@ check('TESTING with no progress for over 6 h: STUCK', st(pr(), facts(head_at=NOW
 check('STACKED for 3 days on an open base is not flagged (it waits on its base); after a week it is STUCK', st(pr(baseRefName='PR/b'), facts(head_at=NOW - 3 * 86400))[2] == '' and st(pr(baseRefName='PR/b'), facts(head_at=NOW - 8 * 86400))[2] == 'STUCK')
 check('every stage has a limit', set(P.LIMIT_MIN) == set(P.ORDER))
 
+print('# gather: the signer latest event wins over signer_last')
+import sqlite3 as _sq, json as _js
+_db = tempfile.mkdtemp(prefix='prt-db-')
+_c = _sq.connect(os.path.join(_db, 'state.db'))
+for ddl in ('create table changes (pr integer, head_since integer, first_seen integer)', 'create table head_moves (pr integer, new_head text, seen_at integer)',
+            'create table rows (sha8 text, pr integer, tag text, state text, rc integer, started_at integer, ended_at integer)',
+            'create table signer_last (pr integer, verdict text, head text, changed_at integer)', 'create table events (t integer, kind text, subject text, data text)',
+            'create table queue (pr integer, head text, entered_at integer)'):
+    _c.execute(ddl)
+_c.execute('insert into changes values (7001, ?, ?)', (NOW - 3600, NOW - 3600))
+_c.execute("insert into signer_last values (7001, 'REFUSE', 'bbbbbbbb', ?)", (NOW - 3000,))                         # lags: an old head
+_c.execute("insert into events values (?, 'signer.verdict', '7001', ?)", (NOW - 600, _js.dumps({'verdict': 'REFUSE', 'head': H[:8], 'reasons': ['T: unit x: no green step']})))
+_c.commit()
+_r = P.gather(NOW, _c, [pr()], [], [])[0]
+check('a verdict EVENT at the current head counts as judged, though signer_last still names an older head (#85948, 9 Dec)', _r['stage'] == 'REFUSED-IDLE' and _r['signer'] == 'REFUSE' and _r['why'].startswith('T: unit x'))
+_c.execute('delete from events'); _c.commit()
+check('with no event, signer_last is used (here at an old head: not judged)', P.gather(NOW, _c, [pr()], [], [])[0]['stage'] == 'NO-VERDICT')
+
 print('# files')
 d = tempfile.mkdtemp(prefix='prtrack-')
 recs = [{'pr': 1, 'stage': 'SIGNED', 'mins': 25, 'flag': 'FORGOTTEN', 'owner': 'L4'}, {'pr': 2, 'stage': 'DRAFT', 'mins': 5, 'flag': '', 'owner': 'L2'}]

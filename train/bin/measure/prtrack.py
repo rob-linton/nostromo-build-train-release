@@ -104,9 +104,14 @@ def gather(now, c, prs, procs, waiters):
         if hm:
             head_at = hm
         rows = c.execute('select state, rc, started_at, ended_at from rows where sha8=? and (pr=? or tag like ?)', (h8, n, '%%%d%%' % n)).fetchall()
-        sl = c.execute('select verdict, head, changed_at from signer_last where pr=?', (n,)).fetchone()
-        ev = c.execute("select data from events where kind='signer.verdict' and subject=? order by t desc limit 1", (str(n),)).fetchone()
-        j = json.loads(ev[0]) if ev else {}
+        ev = c.execute("select t, data from events where kind='signer.verdict' and subject=? order by t desc limit 1", (str(n),)).fetchone()
+        j = json.loads(ev[1]) if ev else {}
+        # the latest signer.verdict event is the signer's own record; signer_last can lag it (9 Dec: #85948 read as NO-VERDICT
+        # while its latest verdict, at its current head, refused it). signer_last is used only when there is no event.
+        if ev and j.get('verdict') and j.get('head'):
+            sl = (j['verdict'], j['head'], int(ev[0]))
+        else:
+            sl = c.execute('select verdict, head, changed_at from signer_last where pr=?', (n,)).fetchone()
         reasons = [x for x in (j.get('reasons') or []) if re.match(r'^[A-Z]: ', x)] if (j.get('head') or '')[:8] == h8 else []
         tag = re.compile(r'#%d\b' % n)
         live = sum(1 for a in procs if (head and head in a) or tag.search(a)) + sum(1 for w in waiters if tag.search(w) or (h8 and h8 in w))
