@@ -464,8 +464,27 @@ def a_picker_hold_written_as_error_is_a_retry_for_half_an_hour_then_owed():
         assert r["open"] == [] and r["counts"].get("retry") == 1, (text[:40], r["open"], r["counts"])
     r = judge([nl(P.RETRY_S + 60, "l1x86004-11111111", "86004", "error", hold)])
     assert [o["tag"] for o in r["open"]] == ["l1x86004-11111111"] and r["open"][0]["why"] == "error", "past RETRY_S with no launch: owed again, as an error"
-    r = judge([nl(600, "l1x86004-11111111", "86004", "error", "HELD-NOT-LAUNCHED queue-X-l1-rows.sh x : every host stayed over rr/LOAD-HOLD for 14400 s")])
-    assert [o["tag"] for o in r["open"]] == ["l1x86004-11111111"], "the picker's own four-hour give-up is an error at once"
+    # 10 Dec (the observer's ruling): the four-hour give-ups are re-placed by lane 6's re-placers: a retry for RETRY_S too
+    giveups = (("no-pick", "pick gave up: no slot after the 480 tries (about 4 h)"),
+               ("no-pick", "WAIT-EXPIRED l5x86004 11111111: pick waited 14400 s (wall clock) for a slot; re-placed at the current head by the re-placer"),
+               ("error", "HELD-NOT-LAUNCHED queue-X-l1-rows.sh x : every host stayed over rr/LOAD-HOLD for 14400 s; nothing queued; relaunch it"),
+               ("error", "NO LAUNCH LINE (HELD-NOT-LAUNCHED: PACE: worker_a(1 start(s) in the last 30s))"))
+    for why, text in giveups:
+        r = judge([nl(600, "l1x86004-11111111", "86004", why, text)])
+        assert r["open"] == [] and r["counts"].get("retry") == 1, ("a give-up inside RETRY_S is a retry", why, text[:40], r["open"], r["counts"])
+        r = judge([nl(P.RETRY_S + 60, "l1x86004-11111111", "86004", why, text)])
+        assert [o["tag"] for o in r["open"]] == ["l1x86004-11111111"], ("not re-placed by RETRY_S: owed, it pages as before", text[:40])
+    # re-placed in time: the row LAUNCHED again under the same name closes it, before or after RETRY_S
+    for why, text in giveups:
+        r = judge([nl(P.RETRY_S + 60, "l1x86004-11111111", "86004", why, text), la(P.RETRY_S - 60, "l1x86004-11111111", "86004")])
+        assert r["open"] == [], ("re-placed and launched in time: quiet", text[:40], r["open"])
+    # other no-pick texts are owed at once as before; a give-up text in another word (head-moved) keeps that word
+    r = judge([nl(600, "l1x86004-11111111", "86004", "error", "remote-run failed; earlier: pick gave up: no slot after the 480 tries")])
+    assert [o["tag"] for o in r["open"]] == ["l1x86004-11111111"], "a give-up text inside another error is not the give-up: owed at once"
+    r = judge([nl(600, "l1x86004-11111111", "86004", "no-pick", "no slot: SLOTPICK-AVOID names every host")])
+    assert [o["tag"] for o in r["open"]] == ["l1x86004-11111111"], "another no-pick text is owed at once"
+    r = judge([nl(600, "l1x86004-11111111", "86004", "head-moved", "pick gave up: no slot after the 480 tries (about 4 h)")])
+    assert r["open"] == [] and r["counts"].get("head-moved") == 1, "the head moved: quiet, as before, not a retry"
     r = judge([nl(600, "l1x86004-11111111", "86004", "error", "remote-run: the remote command is 162878 bytes")])
     assert [o["tag"] for o in r["open"]] == ["l1x86004-11111111"], "any other error text is owed at once, as before"
     r = judge([nl(600, "l1x86004-11111111", "86004", "error", "xslotpick: HOLD: PACE: y")])

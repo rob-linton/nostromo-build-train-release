@@ -47,6 +47,12 @@ WORDS = OWED + QUIET
 # give-up after its four-hour wait (HELD-NOT-LAUNCHED) is not matched and stays an error.
 RETRY_S = 1800
 _RETRY_TEXT = re.compile(r'^slotpick: (?:HOLD(?:-FASTPOLL)?: |PACE: |LOAD-HOLD \d|WAIT: head is |WAIT-UNLOCKED: )')   # WAIT-UNLOCKED: lane 6's herd cut (B), 9 Dec
+# 10 Dec 2026 (the observer's ruling, replacing "the four-hour give-up stays an error at once", set before the re-placers
+# existed): a launcher's give-up after its wait for a slot is re-placed by lane 6's l6-old-giveup (old 480-try picks) and
+# l6-wx-replace (WAIT-EXPIRED records, slotdefault's HELD-NOT-LAUNCHED), each every 10 min and both watched by the watchdog
+# (TIMER-STOPPED / TIMER-RUN-FAILED). Such a line (why no-pick or error) is a RETRY for RETRY_S like the picker-hold texts;
+# a row not launched or waiting again by then is owed and pages as before: the worst case is a page 30 min later, never none.
+_GIVEUP_TEXT = re.compile(r'^(?:pick gave up: no slot after the |WAIT-EXPIRED |(?:NO LAUNCH LINE \()?HELD-NOT-LAUNCHED)')
 
 _T = r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)'
 _LA = re.compile('^' + _T + r' LAUNCHED (\S+) (\S+) (\S+) pr=(\d+|-) head=([0-9a-f]{6,40})\s*$')
@@ -224,6 +230,8 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
             word = 'nothing-to-run'        # lane 6's docs rule: a documentation-only change gets no host rows by design (9 Dec)
         if word == 'error' and _RETRY_TEXT.match(p['text'] or '') and p['t'] >= now - RETRY_S:
             word = 'retry'                 # the picker's "not yet": not owed for RETRY_S (see RETRY_TEXT above)
+        if word in ('error', 'no-pick') and _GIVEUP_TEXT.match(p['text'] or '') and now - p['t'] <= RETRY_S:
+            word = 'retry'                 # a give-up the re-placers put back within minutes (see GIVEUP_TEXT above)
         if p['t'] >= now - count_s:
             counts[word] += 1
             if word == 'not-due' and p['pr'] != '-':
