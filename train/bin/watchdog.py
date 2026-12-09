@@ -2488,6 +2488,31 @@ def rule_live_signs_stale(f):
 PRTRACK_LATEST = os.path.join(T.STATE, "pr-track", "latest.jsonl")
 
 
+def release_kinds(text):
+    """Pure. rr/class-release.txt -> {pr: "content" | "front"}. A number line names its PR; a tag: stem names the PR of its
+    first 4-6 digit run (l4nb16124, gated86139b, cover16118g1594 -> 16118; a stem with no such run names none). A line whose
+    comment says "L<n> front" is a FRONT (lane 6 fronting a chain head, a docs PR or a branch-wide red tonight), not 39
+    content (observer ruling 10 Dec). A PR named by any content line is content."""
+    out = {}
+    for line in (text or "").split("\n"):
+        body, _, note = line.partition("#")
+        w = body.split()
+        if not w:
+            continue
+        pr = None
+        if re.fullmatch(r"\d{1,9}", w[0]):
+            pr = int(w[0])
+        elif w[0].startswith("tag:") and len(w[0]) > 4:
+            m = re.search(r"(?<!\d)(\d{4,6})(?!\d)", w[0][4:])
+            pr = int(m.group(1)) if m else None
+        if pr is None:
+            continue
+        k = "front" if re.search(r"\bL\d+ front\b", note) else "content"
+        if out.get(pr) != "content":
+            out[pr] = k
+    return out
+
+
 def release_conflict_facts(now, path=None, release_text=None):
     """Read only. -> {"hits": [{"pr", "head", "owner", "base", "stage"}], "age": seconds or None, "unread": reason or None}."""
     try:
@@ -2496,8 +2521,7 @@ def release_conflict_facts(now, path=None, release_text=None):
         lines = open(path or PRTRACK_LATEST, errors="replace").read().splitlines()
     except OSError as e:
         return {"hits": [], "age": None, "unread": f"{type(e).__name__}: {e}"}
-    nums, stems = release_lines(release_text)
-    rel = {int(n) for n in nums} | {int(m.group(1)) for st in stems for m in [re.search(r"(?<!\d)(\d{4,6})(?!\d)", st)] if m}   # the first 4-6 digit run: l4nb16124, gated86139b, cover16118g1594 -> 16118
+    kinds = release_kinds(release_text)
     try:
         age = now - json.loads(lines[0]).get("t", now) if lines else None
     except ValueError:
@@ -2508,8 +2532,8 @@ def release_conflict_facts(now, path=None, release_text=None):
             r = json.loads(ln)
         except ValueError:
             continue
-        if r.get("pr") in rel and (r.get("mergeable") == "CONFLICTING" or (not r.get("mergeable") and r.get("stage") == "CONFLICT")):
-            hits.append({k: r.get(k) for k in ("pr", "head", "owner", "base", "stage")})
+        if r.get("pr") in kinds and (r.get("mergeable") == "CONFLICTING" or (not r.get("mergeable") and r.get("stage") == "CONFLICT")):
+            hits.append(dict({k: r.get(k) for k in ("pr", "head", "owner", "base", "stage")}, kind=kinds[r["pr"]]))
     return {"hits": sorted(hits, key=lambda h: h["pr"]), "age": age, "unread": None}
 
 
@@ -2539,8 +2563,10 @@ def rule_release_pr_conflict(f):
         held = f["held"].get(f"release-conflict:{h['pr']}", 0)
         first = f["now"] - held
         mv = f.get("main_moved_by", {}).get(h["pr"]) if f.get("main_moved_by") else main_merges_before(first)
-        out.append(Alert(f"RELEASE-PR-CONFLICT #{h['pr']}", "page",
-                         f"Release change #{h['pr']} (owner {h.get('owner') or 'unknown'}, head {h.get('head')}, base {h.get('base')}) "
+        front = h.get("kind") == "front"
+        out.append(Alert(f"RELEASE-PR-CONFLICT #{h['pr']}", "warn" if front else "page",
+                         ("A FRONTED change (lane 6 fronts it in rr/class-release.txt: not 39 content, so a warning; its rows cannot "
+                          "lead to a merge while it conflicts). " if front else "") + f"Release change #{h['pr']} (owner {h.get('owner') or 'unknown'}, head {h.get('head')}, base {h.get('base')}) "
                          f"is CONFLICTING with its base, first seen {dur(held)} ago (pr-track reads GitHub every 10 min). It cannot "
                          f"merge until its owner rebases it; the signer's NOT-QUEUED for it means this, not a wait for a union. "
                          f"The last merge into main before it was seen: {mv or 'none in the merge log'}. "
