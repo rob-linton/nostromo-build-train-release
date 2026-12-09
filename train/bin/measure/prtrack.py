@@ -21,6 +21,11 @@ import calendar, collections, glob, json, os, re, sqlite3, subprocess, sys, time
 
 STATE = os.environ.get('TRAIN_V3_STATE', os.path.expanduser('~/train-v3'))
 RR = os.environ.get('TRAIN_RR', '/var/tmp/example-lane/rr')
+# The signer's own log (lane 9: "the timer log is the source"). The store keeps a signer.verdict only when the verdict, its
+# flags or its reason CLASSES change (train/lib/collect_signer.py), so a new reason of the same class never reaches it (9 Dec:
+# #85816 read "R: still running" for a day while the signer said "R: T:check-tests-lane newest rc=1"). The tail is read.
+SIGNER_LOG = os.environ.get('TRAIN_SIGNER_LOG', '/var/tmp/lane-nine/autosign-timer.log')
+SIGNER_TAIL_BYTES = 8 << 20       # ~6 rounds an hour at ~0.15 MB each: about a day
 REPO = 'ExampleOrg/sample_project'
 LIMIT_MIN = {'NO-VERDICT': 60, 'REFUSED-IDLE': 30, 'SIGNED': 20, 'IN-QUEUE': 180, 'TESTING': 360, 'RED': 240,
              'CONFLICT': 480, 'DRAFT': 4320, 'HELD': 1440, 'STACKED': 10080}
@@ -106,7 +111,52 @@ def step_rc(steps, rc):
     return rc
 
 
-def gather(now, c, prs, procs, waiters):
+_RND = re.compile(r'^== (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) round \d+ ')
+_BLK = re.compile(r'^#(\d+) ([0-9a-f]{8}) base=\S+ (SIGN|REFUSE)\b(.*)$')
+
+
+def parse_signer_log(text):
+    """Pure. The tail of autosign-timer.log -> {pr: (round start epoch, verdict, head8, [reason lines])}, the LATEST block
+    per PR. A block is "#<pr> <head8> base=<b> SIGN|REFUSE [flags]" and its indented lines; the reasons are the indented
+    lines of the form "<LETTER>: ..." (a SKIPPED-UNCHANGED block's own "S: unchanged since ..." note is left out; the
+    reasons it repeats are kept). A block before the first round header in the text has no time and is not used."""
+    out, t, cur = {}, None, None
+    for ln in text.split('\n'):
+        m = _RND.match(ln)
+        if m:
+            t, cur = calendar.timegm(time.strptime(m.group(1), '%Y-%m-%dT%H:%M:%SZ')), None
+            continue
+        m = _BLK.match(ln)
+        if m:
+            cur = None
+            if t is not None:
+                cur = [t, m.group(3), m.group(2), [], 'SKIPPED-UNCHANGED' in m.group(4)]
+                out[int(m.group(1))] = cur
+            continue
+        if cur is not None and ln.startswith('   '):
+            x = ln.strip()
+            if re.match(r'^[A-Z]: ', x) and not (cur[4] and not cur[3] and x.startswith('S: unchanged')):
+                cur[3].append(x)
+        elif ln.strip():
+            cur = None
+    return {k: (v[0], v[1], v[2], v[3]) for k, v in out.items()}
+
+
+def read_signer_log(path=None, tail=None):
+    """The tail of the signer's log, parsed. {} when it cannot be read (the store is used alone)."""
+    path, tail = path or SIGNER_LOG, tail or SIGNER_TAIL_BYTES
+    try:
+        with open(path, 'rb') as fh:
+            fh.seek(0, 2); size = fh.tell(); fh.seek(max(0, size - tail))
+            data = fh.read().decode('utf-8', 'replace')
+    except OSError:
+        return {}
+    if size > tail:
+        data = data.split('\n', 1)[1] if '\n' in data else ''
+    return parse_signer_log(data)
+
+
+def gather(now, c, prs, procs, waiters, slog=None):
     """The facts for each PR from the store, the processes and the waiter list. -> [record]."""
     heads_open = {p['headRefName'] for p in prs}
     queue = {(pr, (h or '')[:8]): t for pr, h, t in c.execute('select pr, head, entered_at from queue')}
@@ -130,6 +180,11 @@ def gather(now, c, prs, procs, waiters):
         else:
             sl = c.execute('select verdict, head, changed_at from signer_last where pr=?', (n,)).fetchone()
         reasons = [x for x in (j.get('reasons') or []) if re.match(r'^[A-Z]: ', x)] if (j.get('head') or '')[:8] == h8 else []
+        lg = (slog or {}).get(n)
+        if lg and lg[2] == h8:      # the signer's own latest word at this head wins over the store's (class-change-only) record
+            if not (sl and sl[0] == lg[1] and (sl[1] or '')[:8] == h8):
+                sl = (lg[1], lg[2], lg[0])
+            reasons = lg[3]
         tag = re.compile(r'#%d\b' % n)
         live = sum(1 for a in procs if (head and head in a) or tag.search(a)) + sum(1 for w in waiters if tag.search(w) or (h8 and h8 in w))
         labels = {x.get('name', '') for x in p.get('labels') or []}
@@ -203,7 +258,7 @@ def main(argv=None):
     except OSError:
         waiters = []
     c = sqlite3.connect('file:%s?mode=ro' % os.path.join(STATE, 'state.db'), uri=True, timeout=30)
-    recs = gather(now, c, prs, procs, waiters)
+    recs = gather(now, c, prs, procs, waiters, read_signer_log())
     cnt, by = summary(recs)
     if '--dry' not in argv:
         print('wrote', write(recs, now))

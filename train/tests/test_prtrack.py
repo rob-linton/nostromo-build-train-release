@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """test_prtrack.py: the per-PR tracker (train/bin/measure/prtrack.py): stage, time in stage, owner and flags for each
 open PR, and its two output files. No GitHub, no store: classify() and owner_of() are pure; write()/read() use a temp folder."""
+import calendar
 import os, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -85,6 +86,48 @@ _r = P.gather(NOW, _c, [pr()], [], [])[0]
 check('a verdict EVENT at the current head counts as judged, though signer_last still names an older head (#85948, 9 Dec)', _r['stage'] == 'REFUSED-IDLE' and _r['signer'] == 'REFUSE' and _r['why'].startswith('T: unit x'))
 _c.execute('delete from events'); _c.commit()
 check('with no event, signer_last is used (here at an old head: not judged)', P.gather(NOW, _c, [pr()], [], [])[0]['stage'] == 'NO-VERDICT')
+
+print('# the signer log is the source for reasons (the store keeps a verdict only on a class change)')
+LOG = """old junk before any header
+#7001 aaaaaaaa base=main REFUSE
+   R: never used: no round header above it
+== 2026-12-09T14:26:26Z round 26 ready: 7001 7002
+#7001 %s base=integration/x REFUSE
+   R: still running/queued: l4tls7001-x.log
+   T: unit a: no green step
+#7002 cccccccc base=main SIGN SIGNED QUEUED
+== 2026-12-09T14:59:56Z round 28 ready: 7001
+#7001 %s base=integration/x REFUSE SKIPPED-UNCHANGED
+   S: unchanged since its refusal at 13:47:07Z (no new head ...): its reasons then:
+   R: T:check-tests-lane newest rc=1 (l4tls7001-x.log)
+   OWN-T: backend tested: some.log
+   T: unit b: no green step
+not indented: ends the block
+   T: stray line after the block
+""" % (H[:8], H[:8])
+_g = P.parse_signer_log(LOG)
+_t28 = calendar.timegm(time.strptime('2026-12-09T14:59:56Z', '%Y-%m-%dT%H:%M:%SZ'))
+check('the latest block per PR wins, timed by its round header', _g[7001][:3] == (_t28, 'REFUSE', H[:8]))
+check('reasons: LETTER lines only, the SKIPPED-UNCHANGED note left out, nothing after the block ends',
+      _g[7001][3] == ['R: T:check-tests-lane newest rc=1 (l4tls7001-x.log)', 'T: unit b: no green step'])
+check('a block before any round header is not used; a SIGN block with no reasons is kept', 7002 in _g and _g[7002][1] == 'SIGN' and _g[7002][3] == [])
+check('an S: line that is not the skipped note is a reason', P.parse_signer_log('== 2026-12-09T15:00:00Z round 1 ready: 1\n#1 cc61c6f5 base=main REFUSE\n   S: a real S reason\n')[1][3] == ['S: a real S reason'])
+_c.execute("insert into events values (?, 'signer.verdict', '7001', ?)", (NOW - 86400, _js.dumps({'verdict': 'REFUSE', 'head': H[:8], 'reasons': ['R: still running/queued: l4tls7001-x.log']})))
+_c.commit()
+_a = P.gather(NOW, _c, [pr()], [], [])[0]
+_b = P.gather(NOW, _c, [pr()], [], [], {7001: (NOW - 300, 'REFUSE', H[:8], ['R: T:check-tests-lane newest rc=1 (l4tls7001-x.log)'])})[0]
+check('without the log: the store reason (stale, #85816 9 Dec)', _a['why'].startswith('R: still running'))
+check('with the log at the current head: its reason, and the verdict time stays the store one when the verdict is the same',
+      _b['why'].startswith('R: T:check-tests-lane newest rc=1') and _b['signer'] == 'REFUSE' and _b['mins'] == _a['mins'])
+_o = P.gather(NOW, _c, [pr()], [], [], {7001: (NOW - 300, 'SIGN', 'dddddddd', [])})[0]
+check('a log block at another head is ignored', _o['why'] == _a['why'] and _o['signer'] == 'REFUSE')
+_s = P.gather(NOW, _c, [pr()], [], [], {7001: (NOW - 300, 'SIGN', H[:8], [])})[0]
+check('the log verdict differs from the store: the log wins, with its own time', _s['signer'] == 'SIGN' and _s['stage'] == 'SIGNED')
+_c.execute('delete from events'); _c.commit()
+_lf = os.path.join(_db, 'autosign-timer.log')
+open(_lf, 'w').write('x' * 500 + '\n' + LOG)
+check('read_signer_log: a tail cut mid-file drops the partial first line and still parses', P.read_signer_log(_lf, len(LOG) + 10)[7001][2] == H[:8])
+check('read_signer_log: a missing file gives {} (the store alone)', P.read_signer_log(os.path.join(_db, 'nope.log')) == {})
 
 print('# a row is red by its steps, not by the launcher rc')
 check('steps with a non-zero rc: red, though the rc column says 0', P.step_rc('[[1, "T:check-tests-lane"]]', 0) == 1)
