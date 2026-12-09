@@ -15,4 +15,4 @@ cp $S $RR/.slotpick.sh.p2.tmp && chmod --reference=$L $RR/.slotpick.sh.p2.tmp &&
 SW=$(date -u +%H:%M:%S.%3NZ)
 R=$(sha256sum < $L | cut -d' ' -f1); bash -n $L && N=ok || N=FAIL
 echo "SWAPPED $SW readback=${R:0:8} bash-n=$N backup=slotpick.sh.bak-l6-prio2-$TS"
-echo "$(date -u +%FT%TZ) L6 slotpick.sh step 2 PRIO-PRS swap 202c374f -> ${R:0:8} at $SW (XO minute 16:00:00Z, observer YES); backup slotpick.sh.bak-l6-prio2-$TS; put back on traceback or picks/10min below before-window" >> $RR/CHANGES
+echo "$(date -u +%FT%TZ) L6 slotpick.sh step 2 PRIO-PRS swap 202c374f -> ${R:0:8} at $SW (RE-SWAP, XO minute 16:13:00Z, observer: 16:00-16:10 window confounded); backup slotpick.sh.bak-l6-prio2-$TS; put back ONLY on traceback or lock-busy per 10 min above 0" >> $RR/CHANGES
