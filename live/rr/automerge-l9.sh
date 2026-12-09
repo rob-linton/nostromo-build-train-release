@@ -96,13 +96,19 @@ fi
 # receipt vanished or cannot be read at merge time) REFUSES: never TREE-EQ on a receipt nobody could read.
 grep -qE '^ *SYNC: parents [0-9a-f]{8} ' /var/tmp/example-lane/gated-ok/$H; grc=$?
 case $grc in 0) SYN=1;; 1) SYN=0;; *) say "REFUSE #$P grading receipt gated-ok/${H:0:12} unreadable at merge time (grep rc=$grc): no merge"; exit 1;; esac
-if [ "$HT" != "$CT" ] || [ $SYN = 1 ]; then
+# L9 9 Dec (observer ruling P=A, delegated, via XO ~00:26Z): a receipt with any "DEFERRED-TO-UNION: <check>" line takes the union
+# path even when TREE-EQ, never lands from a batch credit, and merges only when union-defer-gate.sh reads "== rc=0 T:<check>" for
+# every deferred check in this PR's own union log. Fail closed: grep rc > 1 (unreadable receipt) refuses.
+grep -q '^ *DEFERRED-TO-UNION: ' /var/tmp/example-lane/gated-ok/$H; dgr=$?
+case $dgr in 0) DEF=1;; 1) DEF=0;; *) say "REFUSE #$P grading receipt gated-ok/${H:0:12} unreadable at merge time (grep rc=$dgr): no merge"; exit 1;; esac
+if [ "$HT" != "$CT" ] || [ $SYN = 1 ] || [ $DEF = 1 ]; then
   us=$(UNION_FOR=$P bash /var/tmp/lane-nine/union-status.sh "$CT")   # L9 4 Dec (XO GO, #85378): a PASS another PR's row wrote is FOREIGN here
   case "$us" in
     # XO 3 Dec batched train (review HIGH 1/2): a PASS-BATCH prefix lands only as part of its whole batch. Before the batch's
     # first member merges, every later member must pass the item checks now (batch-preflight.sh), else the batch's credits are
     # dropped and nothing lands; a stalled batch is held by union-chain.sh (batch-inflight-<tail12>, 45 min without progress).
-    PASS-BATCH*) tt=$(awk '{for (i = 1; i < NF; i++) if ($i == "of") {print $(i + 1); exit}}' <<< "$us"); IF=/var/tmp/lane-nine/union/batch-inflight-$tt
+    PASS-BATCH*) [ $DEF = 1 ] && { say "REFUSE #$P deferred checks (P=A) credited from a batch: it needs its own single union"; exit 1; }
+      tt=$(awk '{for (i = 1; i < NF; i++) if ($i == "of") {print $(i + 1); exit}}' <<< "$us"); IF=/var/tmp/lane-nine/union/batch-inflight-$tt
       [[ "$tt" =~ ^[0-9a-f]{12}$ ]] || { say "REFUSE #$P PASS-BATCH line without a tail tree: $us"; exit 1; }
       if [ ! -e "$IF" ]; then pf=$(bash /var/tmp/lane-nine/batch-preflight.sh "$P" "$tt" 2>&1 | tail -n 1)
         case "$pf" in BATCH-OK*) echo "$tt $(date +%s) first=#$P $pf" > "$IF";;
@@ -110,6 +116,7 @@ if [ "$HT" != "$CT" ] || [ $SYN = 1 ]; then
              say "REFUSE #$P batch preflight: $pf: batch $tt credits dropped, no prefix lands (the chain re-batches)"; exit 1;; esac; fi
       BATCH_PREFIX=$IF; say "UNION-OK #$P merged tree ${CT:0:8} ($us)";;
     PASS*) say "UNION-OK #$P merged tree ${CT:0:8} ($us)"
+      if [ $DEF = 1 ]; then dg=$(bash ${AM_DEFER_GATE:-/var/tmp/lane-nine/union-defer-gate.sh} "$P" "$H" --tree "$CT" 2>&1 | tail -n 1); case "$dg" in DEFER-OK*) say "$dg";; *) say "REFUSE #$P deferred checks: $dg"; exit 1;; esac; fi
       for f in /var/tmp/lane-nine/union/batch-inflight-*; do [ -e "$f" ] || continue; case "$CT" in "${f##*-}"*) BATCH_TAIL=$f;; esac; done;;
     PENDING*) say "REFUSE #$P union check pending on merged tree ${CT:0:8} (${us#PENDING })"; exit 1;;
     FAIL*) say "REFUSE #$P union check RED on merged tree ${CT:0:8} (${us#FAIL }); owner rebases"; exit 1;;

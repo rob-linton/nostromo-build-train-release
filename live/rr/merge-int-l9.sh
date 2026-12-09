@@ -19,6 +19,10 @@ for e in "$@"; do p=${e%%:*}; h=${e#*:}
   gr=$(python3 /var/tmp/example-lane/rr/gated-rows.py /home/reviewer/src/sample_project $EXP $h | wc -l)
   if [ "$gr" -gt 0 ] && [ ! -s /var/tmp/example-lane/gated-ok/$h ] && [ "${L6_GATED_WAIVE:-}" != "$h" ]; then echo "STOP #$p: $gr feature-gated row(s) apply and no GREEN receipt in gated-ok/${h:0:12} (python3 rr/gated-rows.py <clone> $EXP $h --labels)" | tee -a $LOG; exit 10; fi
   [ "$gr" -gt 0 ] && echo "  gated rows=$gr receipt: $(head -n1 /var/tmp/example-lane/gated-ok/$h 2>/dev/null || echo WAIVED-by-XO)" | tee -a $LOG
+  # L9 9 Dec (observer ruling P=A, via XO): a head whose receipt deferred checks to the union merges only when its own union of
+  # the merged tree (merge-tree EXP h) printed "== rc=0 T:<check>" for each (union-defer-gate.sh; DEFER-NONE = nothing deferred).
+  dg=$(bash ${MI_DEFER_GATE:-/var/tmp/lane-nine/union-defer-gate.sh} "$p" "$h" --base "$EXP" 2>&1 | tail -n 1)
+  case "$dg" in DEFER-OK*|DEFER-NONE*) echo "  $dg" | tee -a $LOG;; *) echo "STOP #$p: $dg" | tee -a $LOG; exit 10;; esac
   echo "$(date -u +%TZ) MERGE #$p head ${h:0:12} integration ${EXP:0:12} checks=$4" | tee -a $LOG
   # XO 2 Dec: a sync FROM main lands as a MERGE COMMIT (so the merge-base moves; the next sync carries only new commits);
   # feature PRs stay squash. A sync = title "merge: main <sha> into integration/ExampleOrg-agents" AND that sha is in the head's

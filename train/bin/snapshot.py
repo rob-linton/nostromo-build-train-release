@@ -17,7 +17,8 @@ import sys
 import time
 
 HOME = os.path.expanduser("~")
-# (name in live/, source dir, recursive subdirs to include besides the top level)
+# (name in live/, source dir, recursive subdirs to include besides the top level[, ONLY: a pattern the file's name must
+# match in full; without it the allow-list below decides])
 SOURCES = [
     ("rr", "/var/tmp/example-lane/rr", []),
     ("arm_worker", "/var/tmp/example-lane/arm_worker", []),
@@ -26,16 +27,27 @@ SOURCES = [
     ("lane_six", "/tmp/lane_six", []),
     ("units", os.path.join(HOME, ".config/systemd/user"), []),
     ("build-train-gen1", "/var/tmp/build-train", []),
+    # v3's own state folder holds logs, the store and the status page (rewritten every minute): only its control files, by
+    # exact name. 9 Dec 2026: the reaper's never-list and mode, the guard's off switch and the engine's pin had no history.
+    ("train-v3", os.path.join(HOME, "train-v3"), ["sched"], r"REAPER-NEVER|REAPER-MODE|SCHED-GUARD-OFF|HUNG-ROW-KNOWN-SLOW|PINNED"),
 ]
 # what counts as a script or a control file
 EXT_OK = (".sh", ".py", ".md", ".service", ".timer", ".awk", ".tsv")
 CONTROL_NAMES = re.compile(
     r"^(LOAD-HOLD|TL-CAP|SLOTPICK-[A-Z-]+|SLOT-EXCLUSIVE|PRIO-PRS\.txt|chain-order\.txt|hold-int\.txt|GUESTS|GUEST-CAPS|"
     r"MAIN-CHAIN-ON|MAIN-BATCH-ON|PICKER-ORDERED|VACUOUS-ON|ETXTBSY-PAIR-ON|pp-protect\.txt|arm-gates\.txt|"
-    r"xo-go-oneoff\.txt|void-rows\.txt|build-vm-pool\.tsv)$")
+    r"xo-go-oneoff\.txt|void-rows\.txt|build-vm-pool\.tsv|"
+    # 9 Dec 2026: the scheduler's rule and pacing files, the class files and the signer's other inputs were not copied, so a
+    # change to them had no history here and a rebuilt train could not be given the values it ran on. Exact names only: a
+    # copy set aside (.reverted-<time>, .withdrawn-<time>, .tripped-<time>, .off-<time>, .bak-<who>-<time>) is not a match.
+    r"SCHED-V3-(ON|SHADOW|READ|HEAD|FLOOR|PLACE|NEXT|CAPHEAD|LOAD1)|PICK-CHARGE-BY-KIND|PICK-GAP|PICK-LOAD-WEIGHT|"
+    r"WHOLECRATE-WHEN-READY|WHOLECRATE-GATEROW|BACKLOG-CAP|TL-HOLD-INT|HOLD-INTEGRATION|HOLD-MAIN|"
+    r"class-(release|members|onething)\.txt|hold-exempt\.txt|required-rows\.txt|automerge-stopped(\.int)?\.txt)$")
 SKIP_NAME = re.compile(
     r"(\.bak|\.pre-|\.prev|\.orig|\.new\d*$|\.tmp$|\.swp$|~$|\.log$|\.out$|\.json$|\.rc$|\.status$|\.lock|\.pid$|"
-    r"^credentials|key|\.pem$|known_hosts|^seen-|^tags-|^waiting-|\.launch\.|^b[0-9a-z]*\.bundle$)", re.I)
+    r"^credentials|key|\.pem$|known_hosts|^seen-|^tags-|^waiting-|\.launch\.|^b[0-9a-z]*\.bundle$|"
+    # the picker's waiter list is state, rewritten on every ask: it made every recorded change carry about a hundred lines
+    r"^slotpick-waiters)", re.I)
 UNIT_OK = re.compile(r"^(train-|l6-|l9-|l8-).*\.(service|timer)$")
 MAX_BYTES = 1_000_000
 SECRET = re.compile(
@@ -43,9 +55,11 @@ SECRET = re.compile(
     rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[A-Za-z0-9-]{10,}|aws_secret_access_key\s*=\s*\S{20,})")
 
 
-def wanted(name, live_name):
+def wanted(name, live_name, only=None):
     if SKIP_NAME.search(name):
         return False
+    if only is not None:
+        return bool(re.match(r"^(?:%s)$" % only, name))
     if live_name == "units":
         return bool(UNIT_OK.match(name))
     return name.endswith(EXT_OK) or bool(CONTROL_NAMES.match(name))
@@ -62,7 +76,9 @@ def sha(path):
 def collect():
     """-> {relative path in live/: source path}, [skipped (path, why)]"""
     out, skipped = {}, []
-    for live_name, src, subs in SOURCES:
+    for entry in SOURCES:
+        live_name, src, subs = entry[:3]
+        only = entry[3] if len(entry) > 3 else None
         if not os.path.isdir(src):
             skipped.append((src, "source folder absent"))
             continue
@@ -75,7 +91,7 @@ def collect():
                 continue
             for n in names:
                 p = os.path.join(d, n)
-                if os.path.islink(p) or not os.path.isfile(p) or not wanted(n, live_name):
+                if os.path.islink(p) or not os.path.isfile(p) or not wanted(n, live_name, only):
                     continue
                 try:
                     st = os.stat(p)
