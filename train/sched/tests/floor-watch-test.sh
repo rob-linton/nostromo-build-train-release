@@ -18,6 +18,22 @@ a = m.check(now, seen)[0]; b = m.check(now + 100, seen)[0]
 print(a, '|', b); raise SystemExit(0 if a is None and b and b.startswith('B:') else 1)
 PY
 [ $rc = 0 ] && ok "pull B: a class 2 row seen under 60 minutes that then passes 60" || bad "pull B ($(cat $T/out | tail -n 1))"
+# 9 Dec 2026 01:24Z: a row that had waited 20 minutes as an ordinary row was put in the release class; the watch pulled at
+# once on its old wait. A row seen in a lower class and then in class 0 or 1 counts its ten minutes from that look.
+fresh; echo "# $((now - 100)) FLOOR rowb" >> $T/slotpick-recent.txt; echo "# $((now + 500)) FLOOR rowc" >> $T/slotpick-recent.txt; python3 -B - <<PY > $T/out 2>&1; rc=$?
+import importlib.util, os, time
+s = importlib.util.spec_from_file_location('fw', '$H/floor-watch.py'); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+T = '$T'; now = int(time.time()); seen = {}
+def wfile(cls, enq, seen_at): open(os.path.join(T, 'slotpick-waiters.tsv'), 'w').write('promo |1\t%d\t%d\t%d\t1\t%d\tpromo  \n' % (cls, enq, seen_at, seen_at))
+wfile(5, now - 1200, now); a = m.check(now, seen)[0]                       # an ordinary row, 20 minutes old
+wfile(1, now - 1200, now + 15); b = m.check(now + 15, seen)[0]             # promoted: no pull on its old wait
+wfile(1, now - 1200, now + 615); c = m.check(now + 615, seen)[0]           # exactly ten minutes after the promotion: not over
+wfile(1, now - 1200, now + 616); d = m.check(now + 616, seen)[0]           # over ten minutes as a release row, floor start 116 s ago
+seen2 = {}; wfile(1, now - 700, now); e = m.check(now, seen2)[0]           # FIRST seen as class 1 with 700 s: its wait counts in full
+print(a, '|', b, '|', c, '|', d, '|', e)
+raise SystemExit(0 if a is None and b is None and c is None and d and d.startswith('A:') and '10 min' in d and e and e.startswith('A:') and '11 min' in e else 1)
+PY
+[ $rc = 0 ] && grep -q "was class 5 and is now class 1" $T/out && ok "a row promoted while it waited counts its ten minutes from the promotion; a row first seen in class 1 counts in full" || bad "promoted row ($(tail -n 2 $T/out | tr '\n' ' ' | cut -c1-300))"
 fresh; rm $T/SCHED-V3-ON; [ "$(run)" = 0 ] && [ "$(head -n 1 $T/SCHED-V3-FLOOR)" = "mode on" ] && grep -q "flag is absent" $T/out && ok "the engine's flag absent on ONE look (an engine swap takes it away for seconds): no pull, the file stays on" || bad "one look"
 fresh; rm $T/SCHED-V3-ON; timeout 60 python3 -B $H/floor-watch.py --every 2 > $T/out 2>&1; rc=$?
 [ $rc = 3 ] && [ "$(head -n 1 $T/SCHED-V3-FLOOR)" = "mode observe" ] && grep -q "PULLED.*C: the engine's flag is gone or tripped (rr/SCHED-V3-ON absent for 2[0-9] s)" $T/out && ok "pull C: the engine's flag absent on looks 20 s apart" || bad "pull C ($rc; $(tail -n 1 $T/out))"

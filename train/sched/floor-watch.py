@@ -2,7 +2,10 @@
 """floor-watch.py [--hours N] [--every S] [--once]: the watch that takes the class floor back to observe (docs/FLOOR-RULE.md;
 the observer's three pulls, 8 Dec 2026). It runs only while rr/SCHED-V3-FLOOR says `mode on`, and ends when it does not.
 A pull is `floor.sh observe '<why>'` (the observer's undo), once, then exit 3. Pulls:
-  A. a class 0 or class 1 row has waited over 10 minutes, is asking, and a floor start was made in the last 10 minutes;
+  A. a class 0 or class 1 row has waited over 10 minutes, is asking, and a floor start was made in the last 10 minutes.
+     A row this watch saw in a lower class and then in class 0 or 1 (promoted by hand while it waited) counts its ten
+     minutes from the look that first saw it promoted: its earlier wait was as an ordinary row and floor starts made
+     then broke no rule (9 Dec 2026 01:24Z: a row promoted after 20 minutes pulled the floor at once);
   B. a class 2 row's wait passes 60 minutes. Not counted: a row already over 60 minutes when this watch first saw it in
      class 2 (lifted there by hand from a lower class with its old wait, or waiting before the floor went on): its wait
      is not the floor's doing. They are listed once;
@@ -89,7 +92,18 @@ def check(now, seen):
         return None, 'the engine\'s flag is absent (first seen %d s ago): it counts as gone only if still absent at the next look %d s on' % (now - since, FLAG_GONE_S)
     ws = waiters()
     mk = marks(now)
-    rel = [(now - e, lab) for lab, c, e, s in ws if c < 2 and now - e > REL_WAIT and now - s <= ASKING]
+    # each row's class at the last look, and when it was first seen promoted into class 0 or 1 from a lower class
+    for lab, c, e, s in ws:
+        was = seen.get(('class', lab))
+        if was is not None and was[0] >= 2 and c < 2:
+            seen[('class', lab)] = (c, now)
+            print('%s %s was class %d and is now class %d: its wait for pull A counts from this look' % (stamp(), name(lab), was[0], c), flush=True)
+        else:
+            seen[('class', lab)] = (c, was[1] if was is not None and c < 2 else None)
+    def rel_wait(lab, e):
+        p = (seen.get(('class', lab)) or (0, None))[1]
+        return now - max(e, p) if p is not None else now - e
+    rel = [(rel_wait(lab, e), lab) for lab, c, e, s in ws if c < 2 and rel_wait(lab, e) > REL_WAIT and now - s <= ASKING]
     if rel and mk:
         w, lab = max(rel)
         return 'A: class 0/1 row %s has waited %d min while %d floor start(s) were made in the last 10 minutes' % (name(lab), w // 60, len(mk)), ''
@@ -107,7 +121,7 @@ def check(now, seen):
         if now - e > C2_WAIT:
             return 'B: class 2 row %s has waited %d min (over 60)' % (name(lab), (now - e) // 60), ''
     return None, 'floor starts in the last 10 min: %d; class 0/1 rows waiting: %d (over 10 min and asking: %d); class 2 oldest counted wait: %d min (%s); class 2 rows not counted: %d' % (
-        len(mk), sum(1 for w in ws if w[1] < 2), len(rel), worst[0] // 60, name(worst[1]) or 'none', sum(1 for k, v in seen.items() if k and v))
+        len(mk), sum(1 for w in ws if w[1] < 2), len(rel), worst[0] // 60, name(worst[1]) or 'none', sum(1 for k, v in seen.items() if isinstance(k, str) and k and v))
 
 
 def main():
