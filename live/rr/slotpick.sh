@@ -241,6 +241,9 @@ if [ -n "$OVER" ]; then
 TLCAP=$(awk 'NF && $1 !~ /^#/ {print $1; exit}' "$(dirname "$0")/TL-CAP" 2>/dev/null); [[ "${TLCAP:-}" =~ ^[0-9]+$ ]] || TLCAP=0
 TLKIND=; [ "${SLOTPICK_KIND:-}" = tests-lane ] && TLKIND=1
 [[ " ${SLOTPICK_TAGHINT:-} " =~ check-tests-lane|[[:space:]]l[0-9]tl[0-9]{4,6}[a-z]?[[:space:]] ]] && TLKIND=1
+# L6 9 Dec 06:3xZ (observer order via XO): a tests-lane row whose scope plan runs no crate (nltl npick hint "<tag> tlscope=none #PR",
+# /tmp/lane_six/nltl.inc) is not a whole-suite row: it is not capped. An explicit SLOTPICK_KIND=tests-lane still is.
+[[ " ${SLOTPICK_TAGHINT:-} " =~ [[:space:]]tlscope=none[[:space:]] ]] && [ "${SLOTPICK_KIND:-}" != tests-lane ] && TLKIND=
 if [ "$TLCAP" -gt 0 ] && [ -n "$TLKIND" ]; then TLOVER=; TLKEEP=
   for h in worker_a worker_b; do hs=0; for x in "${L[@]}"; do [ -n "${N[$x]:-}" ] && [ "$(host_of "$x")" = "$h" ] && { hs=1; break; }; done; [ $hs = 1 ] || continue
     if [ -z "${TLC[$h]:-}" ] || [ "${TLC[$h]}" -ge "$TLCAP" ]; then TLOVER="$TLOVER $h(${TLC[$h]:-unread}/$TLCAP)"
