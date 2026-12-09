@@ -118,9 +118,10 @@ def facts(rr, now, ledger=None, shadow_log=None):
             "shadow_sample": sample, "load_hold": hold}
 
 
-def stalled(s, hosts, launchers_waiting, now, stall_s=600, room=20.0, min_waiting=5, fresh_s=180):
+def stalled(s, hosts, waiting, now, stall_s=600, room=20.0, min_waiting=5, fresh_s=180):
     """Why the v3 engine counts as stalled, or None. Stalled = it is the one deciding, it has been for stall_s, no row has
-    started for stall_s, at least min_waiting launches are waiting, and a build host that was read in the last fresh_s has
+    started for stall_s, at least min_waiting rows are waiting AT THE PICKER (`waiting`: the picker's own waiter list, not
+    launcher units, which include arm units that never ask it), and a build host that was read in the last fresh_s has
     clear room (5-minute load at least `room` under the load hold): a state in which the bash picker starts rows.
     Any missing or stale fact means NOT stalled: the guard acts only on what it can see."""
     if s.get("mode") != "v3" or not s.get("on_since"):
@@ -130,15 +131,15 @@ def stalled(s, hosts, launchers_waiting, now, stall_s=600, room=20.0, min_waitin
     since = max(s["on_since"], s.get("last_pick") or 0)
     if now - since < stall_s:
         return None
-    if launchers_waiting is None or launchers_waiting < min_waiting:
+    if waiting is None or waiting < min_waiting:
         return None
     free = [h for h in hosts if h.get("reachable") and h.get("load5") is not None and h.get("updated_at") is not None
             and now - h["updated_at"] <= fresh_s and h["load5"] <= s["load_hold"] - room]
     if not free:
         return None
     h = min(free, key=lambda x: x["load5"])
-    return (f"no row has started for {int((now - since) // 60)} min with the v3 engine deciding, {launchers_waiting} launches "
-            f"waiting and {h['host']} at load {h['load5']:.0f} (hold {s['load_hold']:.0f})")
+    return (f"no row has started for {int((now - since) // 60)} min with the v3 engine deciding, {waiting} rows waiting "
+            f"at the picker and {h['host']} at load {h['load5']:.0f} (hold {s['load_hold']:.0f})")
 
 
 def overloaded(s, hosts, now, cores=96.0, fresh_s=180):

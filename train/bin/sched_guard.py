@@ -32,9 +32,10 @@ OFF = os.path.join(T.STATE, "SCHED-GUARD-OFF")
 def read(c, now):
     hosts = [dict(host=r["host"], load5=r["load5"], updated_at=r["updated_at"], reachable=r["reachable"])
              for r in c.execute("SELECT host, load5, updated_at, reachable FROM hosts")]
-    lw = T.kv_get(c, "admission.launchers_waiting", "")
+    # rows waiting at the picker (its own waiter list), not launcher units: see collect_admission.py
+    pw = T.kv_get(c, "admission.picker_waiting", "")
     lt = int(float(T.kv_get(c, "admission.last_t", "0") or 0))
-    waiting = int(lw) if str(lw).isdigit() and now - lt <= 180 else None
+    waiting = int(pw) if str(pw).isdigit() and now - lt <= 180 else None
     return hosts, waiting
 
 

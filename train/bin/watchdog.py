@@ -870,6 +870,15 @@ def launchers_waiting(kv, now, fresh_s=300):
     return int(lw)
 
 
+def picker_waiting(kv, now, fresh_s=300):
+    """Rows waiting at the picker (its own waiter list, each seen in the last 3 minutes), from the event recorder's last
+    admission sample: the count the SCHED-V3-STALL rule uses. None when not known or over fresh_s old."""
+    pw, lt = kv.get("admission.picker_waiting"), kv.get("admission.last_t")
+    if not isinstance(pw, (int, float)) or not isinstance(lt, (int, float)) or now - lt > fresh_s:
+        return None
+    return int(pw)
+
+
 WC_SWITCH = os.environ.get("TRAIN_WHOLECRATE_SWITCH", os.path.join(T.RR, "WHOLECRATE-WHEN-READY"))
 WC_READY = os.environ.get("WHOLECRATE_READY", "/var/tmp/lane-nine/wholecrate-ready.json")
 WC_READY_MAX_S = _env("WHOLECRATE_READY_MAX_S", 3600)      # the same limit rr/wholecrate-due.py uses
@@ -1361,7 +1370,7 @@ def read_store(c, now, dry=False, inject=None):
     f = {}
     f["kv"] = {}
     # admission.launchers_waiting feeds the SCHED-V3-STALL rule: without it here that rule could never fire (found 6 Dec)
-    for k in ("evlog.heartbeat", "reaper.heartbeat", "drift.last_commit_t", "drift.push_rc", "admission.launchers_waiting", "admission.last_t"):
+    for k in ("evlog.heartbeat", "reaper.heartbeat", "drift.last_commit_t", "drift.push_rc", "admission.launchers_waiting", "admission.picker_waiting", "admission.last_t"):
         v = T.kv_get(c, k)
         try:
             f["kv"][k] = None if v is None else int(float(v))
@@ -1500,6 +1509,7 @@ def gather(c, now=None, inject=None, dry=False):
         f["errors"].append(f"scheduler state unreadable: {e}")
     f["sched_guard_up"] = inject["sched_guard_up"] if "sched_guard_up" in inject else ((units["train-sched-guard"].get("active") == "active") if isinstance(units, dict) and "train-sched-guard" in units else None)
     f["launchers_waiting"] = launchers_waiting(f["kv"], now)
+    f["picker_waiting"] = picker_waiting(f["kv"], now)
     f["pacing"] = inject["pacing"] if "pacing" in inject else pacing_facts(T.RR, now)
     f["pacing_aside"] = inject["pacing_aside"] if "pacing_aside" in inject else pacing_aside(T.RR, now)
     f["gaveup"] = inject["gaveup"] if "gaveup" in inject else gaveup_facts(T.RR, now)
@@ -2588,7 +2598,7 @@ def rule_sched(f):
     """The v3 scheduling engine: stalled, switched itself off, running without its guard, or differing in shadow."""
     s, now, out = f.get("sched") or {}, f["now"], []
     if s.get("mode") == "v3":
-        why = SS.stalled(s, f["hosts"], f.get("launchers_waiting"), now, stall_s=SCHED_STALL_WARN_S)
+        why = SS.stalled(s, f["hosts"], f.get("picker_waiting"), now, stall_s=SCHED_STALL_WARN_S)
         if why:
             out.append(Alert("SCHED-V3-STALL", "page",
                              f"The new scheduler has stopped starting rows: {why}. The guard sets it aside by itself after "
