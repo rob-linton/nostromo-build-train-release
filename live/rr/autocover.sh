@@ -48,7 +48,10 @@ cover_launch() {
   local p=$1 H=$2 h8=$3 k k2 g kk o nl ng hm="$RR/launch/.autocover-held-$1-$3"
   # L6 9 Dec (Captain order via XO; observer scope and review 14:44 AEDT): no covers for a documentation-only change, judged
   # by rr/docs_no_rows.py against the PR's own base.
-  . $RR/docsonly.sh; if l6_docsonly "$H" "$p" "cover$p"; then echo "$now DOCS-ONLY #$p $h8 (${L6_DOCSONLY_WHY:-}: no covers, Captain order 9 Dec)" >> "$LOG"; rm -f "$hm"; return; fi
+  # L6 10 Dec (XO + observer: the DOCS-ONLY re-ask): the answer may predate the signer's first grade of this head, so a marker
+  # (.autocover-docsonly-<PR>-<h8> = the epoch of this answer) lets the docs-only loop below re-ask once the signer grades it later.
+  . $RR/docsonly.sh; if l6_docsonly "$H" "$p" "cover$p"; then echo "$now DOCS-ONLY #$p $h8 (${L6_DOCSONLY_WHY:-}: no covers, Captain order 9 Dec)" >> "$LOG"; rm -f "$hm"; date +%s > "$RR/launch/.autocover-docsonly-$p-$h8"; return; fi
+  rm -f "$RR/launch/.autocover-docsonly-$p-$h8"
   k=$(python3 $RR/armcover-list.py $p $H 2>&1 | tail -n 1)
   case "$k" in scripts/*|Documentation/*) ;; *) echo "$now NONE #$p $h8 ($k)" >> "$LOG"; rm -f "$hm"; return;; esac
   k=$(tlhold_filter "$p" "$k" "$H"); [ -n "$k" ] || { echo "$now NONE #$p $h8 (TL-HOLD-INT left no gate)" >> "$LOG"; rm -f "$hm"; return; }
@@ -115,6 +118,29 @@ for hm in $(ls -tr "$RR"/launch/.autocover-held-* 2>/dev/null); do   # held PRs:
   [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
   if [ "$OPEN" = "  " ]; then unset OPEN; else case "$OPEN" in *" $p "*) ;; *) echo "$now HELD-CLOSED #$p $h8: PR is not open; marker dropped" >> "$LOG"; rm -f "$hm"; continue;; esac; fi
   exec 8>"$RR/launch/.autocover-$p.lock"; flock -n 8 || continue
+  cover_launch "$p" "$H" "$h8"
+done
+# L6 10 Dec (XO + observer: the DOCS-ONLY re-ask). A DOCS-ONLY answer asked before the signer graded the head would never be
+# asked again (no new arm, no held marker). Each .autocover-docsonly-<PR>-<h8> marker is re-asked through cover_launch once the
+# signer's skip cache holds a grade of THAT head (H starts with h8) newer than the marker; a still-DOCS-ONLY answer rewrites the
+# marker, so one signer grade gives at most one re-ask. Dropped at a moved head, a closed PR, or after DOCSONLY_MAX_AGE_S (24 h).
+for dm in $(ls -tr "$RR"/launch/.autocover-docsonly-* 2>/dev/null); do
+  [ -e "$dm" ] || continue; b=${dm##*/.autocover-docsonly-}; p=${b%-*}; h8=${b##*-}
+  read -r dfirst _ 2>/dev/null < "$dm"; [[ "${dfirst:-}" =~ ^[0-9]+$ ]] || { rm -f "$dm"; continue; }
+  if [ $(( $(date +%s) - dfirst )) -ge "${DOCSONLY_MAX_AGE_S:-86400}" ]; then
+    echo "$now DOCS-ONLY-EXPIRED #$p $h8: no newer signer grade in $(( $(date +%s) - dfirst ))s; marker dropped" >> "$LOG"; rm -f "$dm"; continue; fi
+  ct=$(timeout 30 python3 -I -c 'import json,sys
+e=json.load(open(sys.argv[1])).get(sys.argv[2])
+print(int(float(e["t"]))) if isinstance(e, dict) and str(e.get("H") or "").startswith(sys.argv[3]) else None' \
+       "${AUTOCOVER_SKIP_CACHE:-/var/tmp/lane-nine/skip-cache.json}" "$p" "$h8" 2>/dev/null | grep -xE '[0-9]+')
+  [ -n "$ct" ] && [ "$ct" -gt "$dfirst" ] || continue
+  H=${AUTOCOVER_HEAD:-$(git -C $G ls-remote origin refs/pull/$p/head 2>/dev/null | cut -f1)}
+  [ -n "$H" ] || continue
+  [ "${H:0:8}" = "$h8" ] || { echo "$now DOCS-ONLY-STALE #$p $h8: head is now ${H:0:8}; marker dropped" >> "$LOG"; rm -f "$dm"; continue; }
+  [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
+  if [ "$OPEN" = "  " ]; then unset OPEN; continue; else case "$OPEN" in *" $p "*) ;; *) echo "$now DOCS-ONLY-CLOSED #$p $h8: PR is not open; marker dropped" >> "$LOG"; rm -f "$dm"; continue;; esac; fi
+  exec 8>"$RR/launch/.autocover-$p.lock"; flock -n 8 || continue
+  echo "$now DOCS-ONLY-REASK #$p $h8: the signer graded this head at $ct, after the DOCS-ONLY answer at $dfirst" >> "$LOG"
   cover_launch "$p" "$H" "$h8"
 done
 # L6 7 Dec (option B phase 1, XO; TEST-SCOPE-B section 4): whole-crate held markers (tlhold-int.sh wc_filter). record/on: every
