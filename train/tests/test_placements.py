@@ -458,7 +458,8 @@ def the_status_page_and_the_rule_list_carry_the_new_rules():
 def a_picker_hold_written_as_error_is_a_retry_for_half_an_hour_then_owed():
     hold = "slotpick: HOLD: PACE: worker_a(load5 62.64 + 3 pick(s) x 10 = 92.64 over hold 90) worker_b(1 start(s) in the last 20s)"
     waitl = "slotpick: WAIT: head is l1tls86087 #86087 check-tests-lane|2927133 (class 1, waiting 3428s); you are l2ssoca -|1 (class 1), 35th"
-    for text in (hold, waitl, "slotpick: LOAD-HOLD 90: load5 worker_a=93 worker_b=40; over: worker_a", "slotpick: PACE: worker_b(1 start(s) in the last 20s)"):
+    for text in (hold, waitl, "slotpick: LOAD-HOLD 90: load5 worker_a=93 worker_b=40; over: worker_a", "slotpick: PACE: worker_b(1 start(s) in the last 20s)",
+                 "slotpick: WAIT-UNLOCKED: not near the head (rank 41); asked again in 60 s"):
         r = judge([nl(600, "l1x86004-11111111", "86004", "error", text)])
         assert r["open"] == [] and r["counts"].get("retry") == 1, (text[:40], r["open"], r["counts"])
     r = judge([nl(P.RETRY_S + 60, "l1x86004-11111111", "86004", "error", hold)])

@@ -46,7 +46,7 @@ WORDS = OWED + QUIET
 # RETRY_S: not owed, counted apart; past RETRY_S with no launch of the row it is owed again as "error". The picker's own
 # give-up after its four-hour wait (HELD-NOT-LAUNCHED) is not matched and stays an error.
 RETRY_S = 1800
-_RETRY_TEXT = re.compile(r'^slotpick: (?:HOLD(?:-FASTPOLL)?: |PACE: |LOAD-HOLD \d|WAIT: head is )')
+_RETRY_TEXT = re.compile(r'^slotpick: (?:HOLD(?:-FASTPOLL)?: |PACE: |LOAD-HOLD \d|WAIT: head is |WAIT-UNLOCKED: )')   # WAIT-UNLOCKED: lane 6's herd cut (B), 9 Dec
 
 _T = r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)'
 _LA = re.compile('^' + _T + r' LAUNCHED (\S+) (\S+) (\S+) pr=(\d+|-) head=([0-9a-f]{6,40})\s*$')
