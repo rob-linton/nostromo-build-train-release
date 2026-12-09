@@ -783,5 +783,12 @@ check('waiting_for reads the real line form: "<hint>|<pid>" with no space before
 check('and same_work then finds lane 6\'s waiting gated86099 for the planned gated86099', GL.same_work({'kind': 'gated', 'name': 'gated86099'}, GL.waiting_for(86099, 'f' * 40)[0]))
 open(GL.WAITERS, 'w').close()
 
+
+# the unit lets a round's calls wait their full time in the picker's line (9 Dec: TimeoutStartSec=900 killed a waiting round at 15 min)
+_svc = open(os.path.join(os.path.dirname(BIN), 'systemd', 'train-guest-rows.service')).read()
+_m = re.search(r'^TimeoutStartSec=(\d+)$', _svc, re.M)
+check('the unit\'s TimeoutStartSec covers a call\'s whole wait (CALL_TIMEOUT_S) and the planning: systemd never kills a round that is waiting in line',
+      _m is not None and int(_m.group(1)) >= GL.CALL_TIMEOUT_S + 600)
+
 print('%d failed' % bad if bad else 'all passed')
 sys.exit(1 if bad else 0)

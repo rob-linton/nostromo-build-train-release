@@ -18,5 +18,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=HOME=%h
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/python3 -B %h/src/build-train/train/bin/guest_launch.py --launch --dry-log %h/train-v3/guest-rows.log --cache %h/train-v3/guest-rows-cache
-# two launches a round, each at most 300 s, and the planning before them
-TimeoutStartSec=900
+# a round's calls wait in the picker's line up to HOLD_WAIT_S (14400 s) + 300 s each, side by side, after the planning.
+# 9 Dec 2026: at 900 systemd killed the 20:58 AEDT round and its waiting calls at 15 min, leaving them "unknown".
+# While a round runs, the timer's next start finds the unit active and does nothing.
+TimeoutStartSec=15600
