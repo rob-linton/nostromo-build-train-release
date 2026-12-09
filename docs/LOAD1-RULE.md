@@ -1,7 +1,32 @@
 # The 1-minute start (rr/SCHED-V3-LOAD1)
 
-Design and evidence, 9 Dec 2026 (AEDT), for the observer's read. **State: BUILT on branch `start-load1`; not in the
-pinned engine; the rule file does not exist.** Change A8 of `docs/CHANGE-TRACKER.md`.
+**State on 9 Dec 2026 (01:13Z): the rule is in the pinned engine, `revision-cb3038738`, which decides since 01:12:21Z
+(`install-engine.sh --swap-equal`, 300 of 300 equal). `rr/SCHED-V3-LOAD1` is in OBSERVE since 01:12:39Z. It will NOT be
+switched on as built: see "The replay that said no" below. It stays in observe because its record (each host's starts
+in the charge window, with their ages and charges) is the evidence a charge window needs.** Change A8 of
+`docs/CHANGE-TRACKER.md`. The text from "The fault" down is as written before the replay, and is kept for the record.
+
+## The replay that said no (9 Dec 2026, 01:10Z)
+
+The rule was built on a reading of three overloads and one idle host. Before it went on, it was replayed on the raw
+record (`/var/tmp/train-v3-tools/load1-raw-whatif.py`: the engine's decisions, the charge file, the sampler's 1-minute
+readings; its charge figures equal the record's own in 95% and 98% of host readings).
+
+- **The overload hour, 8 Dec 23:00Z to 23:58Z.** Five stretches over 96. Starts made on that host in the five minutes
+  before each, or during it: 6, 4, 4, 3, 2. The rule would have refused, at a window of 60 s: 1, 1, 1, 0, 0; at 120 s:
+  1, 1, 1, 1, 0; at 300 s: 4, 3, 2, 2, 1. No window refuses them all. At 120 s it would also have turned 75 held asks
+  by the head of the queue into starts, in 24 of the 58 minutes, at 1-minute loads up to 89. A row's load keeps
+  climbing for minutes after it starts, so the 1-minute load at the start says little about where the host will be;
+  the 300 s charge is the reserve for that climb.
+- **The idle stretch, 9 Dec 00:46Z to 01:06Z** (54 rows waiting, both hosts under half used). Every window frees the
+  same little: 11 or 12 held asks in 20 minutes. The hold was not what limited starts. Of 40 gaps between starts, the
+  row with a clear path started on its first ask in 29; 78% of the time between starts was no eligible row having
+  asked yet (a waiting row asks every 64 s, one row starts at a time). `/var/tmp/train-v3-tools/poll-latency.py`.
+
+So the lever for idle machines is the next-rows rule (`docs/NEXT-RULE.md`), and a setting of this rule is judged
+later from its observe record. The lesson is in the README's rules: count what the head of the queue was answered
+before naming pacing as the cause, and replay a rule on the hour of the failure it is meant to prevent before
+building it.
 
 ## The fault
 
