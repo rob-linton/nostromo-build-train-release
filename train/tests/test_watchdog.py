@@ -2939,6 +2939,18 @@ def a_release_change_conflicting_with_its_base_pages_at_once():
     t = calendar.timegm(time.strptime("2026-12-09T19:00:00Z", "%Y-%m-%dT%H:%M:%SZ"))
     eq(W.main_merges_before(t, log), "#86073 merged into main as af0e9a79 at 18:57:40Z", "the last main merge at or before the first sight")
     eq(W.main_merges_before(t, "18:00:00Z AUTOMERGED #1 a -> integration/x 33333333\n"), None, "integration merges do not count")
+    # observer ruling 10 Dec: 39 content pages; an L6 front warns
+    txt = ("86124  # 39 IN\ntag:l4nb86124  # L4 NAS drive MFA\ntag:l2gp  # L2 Entra group picker (...) frontend\n"
+           "tag:l6tl85927  # L6 front (XO minute 14:21:30Z, chain head #85927)\ntag:l5tls85546  # L6 front (chain head)\n"
+           "85546  # 39 IN as content too\ntag:cover86118g1594\n")
+    eq(W.release_kinds(txt), {86124: "content", 85927: "front", 85546: "content", 86118: "content"},
+       "numbers and stems; 'L6 front' marks a front, 'frontend' does not; content wins over front; a stem without digits names no PR")
+    fr = {"hits": [{"pr": 85927, "head": "93d73839", "owner": "unowned", "base": "main", "stage": "CONFLICT", "kind": "front"}], "age": 60, "unread": None}
+    a = W.rule_release_pr_conflict(healthy(release_conflict=fr, held={"release-conflict:85927": 600}, main_moved_by={85927: "x"}))
+    eq([(x.id, x.severity) for x in a], [("RELEASE-PR-CONFLICT #85927", "warn")], "a conflicting FRONT warns, never pages")
+    assert "FRONTED" in a[0].message, a[0].message
+    ct = {"hits": [dict(fr["hits"][0], pr=86124, kind="content")], "age": 60, "unread": None}
+    eq([x.severity for x in W.rule_release_pr_conflict(healthy(release_conflict=ct, held={}, main_moved_by={86124: "x"}))], ["page"], "39 content pages")
     assert "rule_release_pr_conflict" in [r.__name__ for r, _, _ in W.RULES]
 
 
