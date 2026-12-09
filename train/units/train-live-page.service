@@ -1,0 +1,20 @@
+# Build train v3: one of v3's own units. Edit in this repo, then train/bin/install-v3.sh.
+# The build servers' page (train/bin/live.py): every 5 s it rewrites ~/train-v3/live.html from the store, the picker's
+# files and one GitHub listing every ten minutes. Read-only on the train. It was a 12-hour task of one session until
+# 9 Dec 2026; the operator reads the page from his own machine, so it must outlive a session.
+[Unit]
+Description=Build train v3: the build servers' page (live.py rewrites ~/train-v3/live.html every 5 s); reads only
+
+[Service]
+Type=simple
+WorkingDirectory=%h/src/build-train
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Nice=10
+ExecStart=/usr/bin/python3 -B %h/src/build-train/train/bin/live.py --html %h/train-v3/live.html --every 5 --hours 24
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

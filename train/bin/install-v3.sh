@@ -7,6 +7,7 @@
 #                                  train-charge-watch train-floor-watch train-caphead-watch train-next-watch (the rule watches, 8 Dec 2026)
 #                                  train-drift (train-drift enables its timer, which runs the service every 10 min)
 #                                  train-load-sampler (the load sampler the charge watch reads, 9 Dec 2026)
+#                                  train-live-page, train-live-serve (the build servers' page and its one-file web server, 9 Dec 2026)
 #   install-v3.sh --status         is-active / is-enabled for each, and whether the installed file matches the repo
 #
 # Undo one: systemctl --user disable --now <unit>. Tests: TRAIN_V3_UNIT_DIR and TRAIN_V3_SYSTEMCTL replace the target
@@ -18,9 +19,9 @@ DST=${TRAIN_V3_UNIT_DIR:-$HOME/.config/systemd/user}
 read -r -a SC <<< "${TRAIN_V3_SYSTEMCTL:-systemctl --user}"
 FILES=(train-evlog.service train-watchdog.service train-reaper.service train-drift.service train-drift.timer train-sched-guard.service
        train-charge-watch.service train-floor-watch.service train-caphead-watch.service train-next-watch.service
-       train-load-sampler.service)
+       train-load-sampler.service train-live-page.service train-live-serve.service)
 NAMES=(train-evlog train-watchdog train-reaper train-drift train-sched-guard train-charge-watch train-floor-watch train-caphead-watch train-next-watch
-       train-load-sampler)
+       train-load-sampler train-live-page train-live-serve)
 
 unit_of() {   # the unit that is enabled for a name: the drift recorder is driven by its timer
   case $1 in train-drift) echo train-drift.timer;; *) echo "$1.service";; esac

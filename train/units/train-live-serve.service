@@ -1,0 +1,22 @@
+# Build train v3: one of v3's own units. Edit in this repo, then train/bin/install-v3.sh.
+# The build servers' page over HTTP for a browser on the VPN (train/bin/live_serve.py): ONE file, ~/train-v3/live.html,
+# at http://192.0.2.169:8480/ ; GET and HEAD only; no other path and no other file. The address is this box's own on the
+# office network, which the VPN reaches; it is not bound to every interface. Operator's ask, 9 Dec 2026.
+[Unit]
+Description=Build train v3: serves the build servers' page (one file, read-only) at http://192.0.2.169:8480/
+
+[Service]
+Type=simple
+WorkingDirectory=%h/src/build-train
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+ExecStart=/usr/bin/python3 -B -I %h/src/build-train/train/bin/live_serve.py --bind 192.0.2.169 --port 8480 --file %h/train-v3/live.html
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target
