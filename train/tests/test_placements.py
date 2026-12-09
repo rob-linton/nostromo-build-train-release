@@ -369,6 +369,35 @@ def a_ruled_line_withdraws_the_lines_written_before_it_for_that_row_and_commit()
 
 
 @case
+def a_row_launched_under_its_name_with_the_commit_twice_or_in_the_same_second_closes_the_line():
+    # 9 Dec 2026 00:01:12Z, a false page one minute after this reader went live. Lane 4 named a row with its commit already in
+    # the name; the launcher appends the commit, so the LAUNCHED line read l4ch86080-c3cab0d1-c3cab0d1 while the NOT-LAUNCHED
+    # line for the same ask (a pace hold, then the retry launched) read l4ch86080-c3cab0d1, written in the SAME second and one
+    # line AFTER the LAUNCHED line. The two lines below are the live ones, with the times moved.
+    ch = {"86080": ("OPEN", "c3cab0d1" + "0" * 32)}
+    rel = {"prs": set(), "tags": ["l4ch86080"]}
+    L = f"{ts(300)} LAUNCHED l4ch86080-c3cab0d1-c3cab0d1 198.51.100.66 b pr=86080 head=c3cab0d1"
+    N = (f"{ts(300)} NOT-LAUNCHED l4ch86080-c3cab0d1 pr=86080 head=c3cab0d1 why=error :: slotpick: HOLD: PACE: worker_a(load5 68.83 + 3 pick(s) "
+         "charged 30.00 by kind = 98.83 over hold 90): no start anywhere (exit 4; retry next round)")
+    eq(alerts(facts([N], changes=ch, release=rel)), [("ROW-NOT-LAUNCHED #86080", "page")], "the line alone is owed and pages")
+    eq(alerts(facts([L, N], changes=ch, release=rel)), [], "the live order: launched line first, same second, commit twice in its name")
+    eq(alerts(facts([N, L], changes=ch, release=rel)), [], "the other order")
+    # the store alone, with no LAUNCHED line: the row's name there also carries the commit twice
+    eq(alerts(facts([N], changes=ch, release=rel, launched={"l4ch86080-c3cab0d1-c3cab0d1": NOW - 300})), [], "the store shows it started that second")
+    eq(alerts(facts([N], changes=ch, release=rel, launched={"l4ch86080-c3cab0d1-c3cab0d1": NOW - 301})), [("ROW-NOT-LAUNCHED #86080", "page")],
+       "the store shows a start BEFORE the line: still owed")
+    # what must still page: a launch a second BEFORE the line, under either name; the doubled name at ANOTHER commit; another row
+    Lb = f"{ts(301)} LAUNCHED l4ch86080-c3cab0d1-c3cab0d1 198.51.100.66 b pr=86080 head=c3cab0d1"
+    eq(alerts(facts([Lb, N], changes=ch, release=rel)), [("ROW-NOT-LAUNCHED #86080", "page")], "launched a second before the refusal: the refusal is a new one")
+    Lo = f"{ts(200)} LAUNCHED l4ch86080-c3cab0d1-aaaaaaaa 198.51.100.66 b pr=86080 head=aaaaaaaa"
+    eq(alerts(facts([N, Lo], changes=ch, release=rel)), [("ROW-NOT-LAUNCHED #86080", "page")], "the longer name at another commit is another row")
+    Lx = f"{ts(200)} LAUNCHED l4chx86080-c3cab0d1-c3cab0d1 198.51.100.66 b pr=86080 head=c3cab0d1"
+    eq(alerts(facts([N, Lx], changes=ch, release=rel)), [("ROW-NOT-LAUNCHED #86080", "page")], "another row's name")
+    # the plain form in the same second, launched line first (the same race without the doubled name)
+    eq(alerts(facts([la(600, "l1x86004-11111111", "86004"), nl(600, "l1x86004-11111111", "86004", "error")])), [], "same second, plain name")
+
+
+@case
 def the_status_page_and_the_rule_list_carry_the_new_rules():
     names = [r.__name__ for r, _, _ in W.RULES]
     assert "rule_row_not_launched" in names and "rule_placements_unread" in names, names

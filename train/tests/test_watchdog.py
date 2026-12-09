@@ -2089,8 +2089,9 @@ def a_signed_change_refused_for_the_same_reason_round_after_round_is_said():
     def ref(pr, mins, n, reason="union-pending", log="main", last=30, text=None):
         return {"log": log, "pr": pr, "head": "%040x" % pr, "reason": reason, "first_seen": NOW - mins * M, "last_seen": NOW - last, "n": n,
                 "sample": text or f"union check pending on the main chain (tree {pr:08x})"}
-    def al(refs, unions=None, pause=None):
-        f = healthy(refusals=refs, union_launches=unions or {}, chain_pause=pause)
+    QUIET = {"running": 0, "last": NOW - 2 * 3600}      # nothing has happened on the union chain for two hours
+    def al(refs, unions=None, pause=None, chain=QUIET):
+        f = healthy(refusals=refs, union_launches=unions or {}, chain_pause=pause, union_chain=chain)
         return sorted((a.id, a.severity) for a in W.rule_refused_same_reason(f)), " ".join(a.message for a in W.rule_refused_same_reason(f))
     three = [ref(85741, 32, 18), ref(86043, 29, 16), ref(86031, 16, 8)]
     ids, m = al(three)
@@ -2126,6 +2127,47 @@ def a_signed_change_refused_for_the_same_reason_round_after_round_is_said():
     eq(al([])[0], [])
     f = healthy()                                   # the facts absent (an older store): silent, not an error
     eq(W.rule_refused_same_reason(f), [])
+    # 9 Dec 2026, two false readings in this rule's first ten minutes live. The lines below are the recorder's own.
+    # (1) #86060, docs only: its union is "nothing to compile" by design, so no union ROW is ever launched for it. It was
+    # refused "pending on the main chain" from 23:41:53Z while the chain worked through the trees ahead of it, got its
+    # verdict at 00:02:33Z and merged at 00:06:38Z. At 00:06:08Z the rule called that a chain that launches nothing.
+    at = 1796774768                                 # 00:06:08Z 9 Dec 2026, the minute of the false warning
+    r60 = {"log": "main", "pr": 86060, "head": "f" * 40, "reason": "union-pending", "first_seen": at - 1455, "last_seen": at - 585, "n": 3,
+           "sample": "union check pending on the main chain (tree 945ae918)"}
+    def at_(refs, chain, unions=None, pause=None, now=at):
+        f = healthy(refusals=refs, union_launches=unions or {}, chain_pause=pause, union_chain=chain)
+        f["now"] = now
+        a = W.rule_refused_same_reason(f)
+        return sorted((x.id, x.severity) for x in a), " ".join(x.message for x in a)
+    eq(at_([r60], {"running": 0, "last": at - 55})[0], [], "a verdict was written on the chain 55 s ago: the change is in a queue that moves")
+    eq(at_([r60], {"running": 1, "last": at - 3000})[0], [], "a union row is running: the chain is busy with the tree ahead")
+    eq(at_([r60], {"running": 0, "last": at - 9 * 60})[0], [], "9 minutes without anything on the chain is under the bar")
+    ids, m = at_([r60], {"running": 0, "last": at - 11 * 60})
+    eq(ids, [("UNION-NOT-LAUNCHED main", "warn")], "refused 24 minutes AND nothing on the chain for 11: a stall")
+    assert "Nothing has happened on the union chain for 11 min" in m and "#86060 (24 min, 3 rounds)" in m, m
+    old = dict(r60, first_seen=at - 40 * 60)
+    eq(at_([old], {"running": 0, "last": at - 31 * 60})[0], [("UNION-NOT-LAUNCHED main", "page")], "refused 40 minutes and the chain silent for 31: a page")
+    eq(at_([old], {"running": 0, "last": at - 12 * 60})[0], [("UNION-NOT-LAUNCHED main", "warn")], "refused 40 minutes, the chain silent for 12: a warning, not yet a page")
+    # lane 9's pause marker is a stall by its own word, whatever else moves (8 Dec: the pause meant for one set held main's too)
+    ids, m = at_([r60], {"running": 1, "last": at - 30}, pause="PAUSED by L9 2026-12-08T06:57:34Z on XO GO (a)")
+    eq(ids, [("UNION-NOT-LAUNCHED main", "warn")], "the chain is marked paused")
+    assert "pause marker" in m and "Nothing has happened" not in m, m
+    # the chain's state unknown (an older store): the rule cannot tell a stall from a queue, so it informs and does not warn
+    ids, m = at_([old], None)
+    eq(ids, [("UNION-NOT-LAUNCHED main", "info")], "unknown chain state: info with the age")
+    assert "cannot tell" in m and "40 min" in m, m
+    # (2) #86074 at 00:00:20Z: refused from 23:37:14Z with the line NAMING the union row that carries its tree, a row
+    # launched at 23:10:16Z, before the refusals began (one union row for the batch). A union named on the line is launched.
+    at2 = 1796774420
+    r74 = {"log": "main", "pr": 86074, "head": "a" * 40, "reason": "union-pending", "first_seen": at2 - 1386, "last_seen": at2 - 489, "n": 3,
+           "sample": "union check pending on merged tree d6871fa9 (l9unionc86074-13d984ae-1d bc9c1ec0ed9bbf55bcaad8eb14dac278e6ef44a5 branch=main crates=[__ALL__] gated=[se"}
+    eq(at_([r74], QUIET, unions={86074: [at2 - 3004]}, now=at2)[0], [], "the refusal names its union row: launched, whatever the chain shows")
+    eq(at_([dict(r74, sample="union check pending on the main chain (tree d6871fa9)")], QUIET, unions={86074: [at2 - 3004]}, now=at2)[0],
+       [("UNION-NOT-LAUNCHED main", "warn")], "the same refusal with no row named and a silent chain is still said")
+    # "the chain's row" form: by design no launch for the change itself; judged by the chain like the others
+    rc = dict(r60, sample="union of this change is the chain's row (chained tree 945ae918, real d6871fa9): no per-change launch, waiting")
+    eq(at_([rc], {"running": 1, "last": at - 3000})[0], [])
+    eq(at_([rc], {"running": 0, "last": at - 11 * 60})[0], [("UNION-NOT-LAUNCHED main", "warn")])
     names = [r.__name__ for r, _, _ in W.RULES]
     assert "rule_union_not_launched" in names and "rule_refused_same" in names, names
     f = healthy(refusals=three + [ref(15900, 61, 30, reason="no-receipt")], union_launches={}, chain_pause=None)

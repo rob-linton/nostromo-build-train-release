@@ -13,10 +13,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 PL, WD = "train/bin/measure/placements.py", "train/bin/watchdog.py"
 M = {
-    "a-launched-line-before-the-refusal-closes-it": (PL, "last_launch.get((p['tag'], p['head']), -1) > i", "last_launch.get((p['tag'], p['head']), -1) >= 0"),
-    "a-launched-line-for-any-head-closes-it": (PL, "last_launch[(p['tag'], p['head'])] = i", "last_launch[(p['tag'], '')] = i\n            last_launch[(p['tag'], p['head'])] = i if False else last_launch.get((p['tag'], p['head']), -1)"),
-    "the-store-is-not-asked": (PL, " or launched.get(p['tag'], 0) >= p['t']:", " or False:"),
-    "a-row-that-started-before-the-line-closes-it": (PL, "launched.get(p['tag'], 0) >= p['t']", "launched.get(p['tag'], 0) > 0"),
+    "a-launched-line-before-the-refusal-closes-it": (PL, "last_launch_t.get((n, p['head']), 0) >= p['t']", "last_launch_t.get((n, p['head']), 0) > 0"),
+    "a-launch-in-the-same-second-does-not-close-it": (PL, "last_launch_t.get((n, p['head']), 0) >= p['t']", "last_launch_t.get((n, p['head']), 0) > p['t']"),
+    "the-name-with-the-commit-twice-is-not-tried": (PL, "names = (p['tag'], '%s-%s' % (p['tag'], p['head'][:8]))", "names = (p['tag'],)"),
+    "the-store-is-not-asked": (PL, " or launched.get(n, 0) >= p['t'] for n in names", " or False for n in names"),
+    "a-row-that-started-before-the-line-closes-it": (PL, "launched.get(n, 0) >= p['t']", "launched.get(n, 0) > 0"),
+    "a-row-the-store-shows-started-in-the-same-second-does-not-close-it": (PL, "launched.get(n, 0) >= p['t']", "launched.get(n, 0) > p['t']"),
     "a-merged-change-stays-open": (PL, "if st != 'OPEN' or (head is not None", "if (head is not None"),
     "a-moved-head-stays-open": (PL, "or (head is not None and not head.startswith(p['head'])):", "or False:"),
     "the-quiet-words-are-owed": (PL, "if not (word in OWED or (fixed and word in FIXED_OWED)):\n            continue", "pass"),
