@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 9 Dec 2026 10:42Z (21:42 AEDT), by a read of the clock. **18 merged in the hour to 10:42Z. Unattended 2 (62 at 07:39Z), both in hand (change-revision-871a54db0 after 39, change-revision-60c893295 lane 6). Guest round 10:22Z ran past 15 min with its calls in line: the unit fix holds.**
+Last updated: 9 Dec 2026 11:03Z (22:03 AEDT), by a read of the clock. **v3 engine tripped 10:48:33Z (third trip tonight: whole-suite heavy-phase burst on worker_a, no start after 10:42Z); aside for the rest of tonight on the observer's word; the bash picker decides. Release 39: 30 required items unsigned at 10:5xZ.**
 
 ## Outstanding, in the order proposed to the observer
 
@@ -58,6 +58,7 @@ Last updated: 9 Dec 2026 10:42Z (21:42 AEDT), by a read of the clock. **18 merge
 | A38 | Guest launch path (the Captain: guest access without hand holding): plans and launches a guest change's own rows; ledger, once-only, two a round side by side, same-work duplicate check (waiter hint cut at "|"), waits in the picker's line (4 h) and stops on switch-off, unit timeout 15600 s, 5 MB log cap | **live ON** 10:21:38Z | main revision-1a56193e7; launcher revision-8def7354b; fixes cleared by the observer: same_work revision-e60cce713, wait revision-71ecab3a0, waiter "|" revision-c7a9934b6, unit timeout revision-a5ea0751e; 09:58Z round killed at 15 min by the old unit timeout (nothing launched; a16099r settled) | First launches (round 10:22Z past 15 min with a16099tls and gfe16078 in line, read back 10:42Z) |
 | A39 | Watchdog ROW-NOT-LAUNCHED: a not-launched row already asked for again (its stem waiting at the picker) is a warning, not a page | **live** 09:24Z | main revision-5419846e0; watchdog restarted alone; the five l2ssoc pages read back as warnings | - |
 | A40 | Pacing from measured load (the observer, 9 Dec, for TOMORROW, one diff): (1) a start charge set from tonight's measure (a start adds ~4 to load1 over 300 s, ~1.7 to load5; today's charge 10); (2) a per-host brake on rows in their heavy phase (whole-suite and union rows past minute ~15) or a predicted load from running rows' ages and kinds. Gate: the replay must reproduce BOTH the 18:35 AEDT H95 overload and the afternoon's real starts | **to build tomorrow** | measure: scratchpad per-start-load.py, rowcpu-vs-load.py (09:31Z) | Replay that predicts the overload first |
+| A41 | Picker: a busy ledger lock answers HOLD instead of picking unlocked (slotpick.sh:259 and pick.py:742); keep slotpick-recent.txt WARN/pick lines a day. Today's count: 25 unlocked picks, all 10:53-10:56Z after the trip, none proven to cause an overload | **for tomorrow** (lane 6's file) | count read 11:00Z (the ledger starts 10:26:47Z) | Lane 6, with the observer |
 | P1 | PARKED on the Captain's restart (they do not move merges): the engine switches HINTNUM, PICK-CHARGE-WINDOW (cleared as a piece), TLSCOPE; the combined engine swap; the guest launch path | parked 9 Dec ~07:23Z | branches hintnum-switch, charge-window, tl-scope-only, guest-launch | Resume only if a merge measurement shows they matter |
 
 ## Pacing changes made on 8 to 9 Dec (UTC), with their results
@@ -103,6 +104,7 @@ Last updated: 9 Dec 2026 10:42Z (21:42 AEDT), by a read of the clock. **18 merge
 | 9 Dec 08:54:31 | FLOOR back on (the observer's word; its watch had pulled it at 08:23:49Z); NEXT to observe 08:42:56Z (decisions ~5 s, 99% 16 s) | - | - |
 | 9 Dec 09:02:03 / 09:07:26 | Engine swapped to revision-4e6771e05 (HINTNUM; --swap-equal 300/300), rr/SCHED-V3-HINTNUM on | observe | Release rows named by number in the first hint word class 1 |
 | 9 Dec 09:1xZ | Charge window (W180) NOT put in: the observer keeps hold 90 and the flat charge tonight (H95 overloaded both hosts in 10 min; the replay understates load) | - | waits for tomorrow's load model |
+| 9 Dec 10:48:33 | v3 engine GUARD-TRIP (worker_a load5 98 > 96 cores; load1 55 -> 160 at 10:44-10:46Z from six whole-suite rows' heavy phase, no start after 10:42Z); third trip tonight: stays aside | engine on | bash picker: worker_a under LOAD-HOLD until ~10:50Z, worker_b ~1 pick a minute under the flat charge (6 picks 10:48:52-10:55:30Z) |
 
 ## Incidents on the build hosts that touched these changes
 
