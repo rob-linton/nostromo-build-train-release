@@ -123,15 +123,22 @@ name someone and the names differ, GitHub's is used and the card says how many d
 **The standard checks** are a set of quick checks the train runs for an outside author's change before any of the
 change's own tests. The guest arm records them itself, NOT in the train's row store, so the page reads the arm's own
 record: `l6-<change>-res-<host>-par.json` in the arm_worker folder (`TRAIN_ARM_WORKER`, default
-`/var/tmp/example-lane/arm_worker`), a JSON list with one item for each check. Only `key` and `rc` are read; the checks'
-output (`tail`) never reaches the page. With a file from each of two hosts the newer is used. A file over 200 KB, or
+`/var/tmp/example-lane/arm_worker`), a JSON list with one item for each check. Only `key`, `rc` and `cargo_blocked` are read; the
+checks' output (`tail`) is searched for one literal marker and never reaches the page. With a file from each of two hosts the newer is used. A file over 200 KB, or
 one that is not a JSON list, reads as "not known".
 
 | In the file | Counted as |
 |---|---|
 | `rc` 0 | run, passed |
-| `rc` another number, or `TIMEOUT` | run, failed: its key is named, shortened to the script's file name (`short_key`) |
+| `rc` another number, and `cargo_blocked` 1 or more or the marker `L6-CARGO-BLOCKED` in its `tail` | run, **needs a build host**: not a failure; its key is named |
+| `rc` another number with neither of those, or `TIMEOUT` | run, failed: its key is named, shortened to the script's file name (`short_key`) |
 | `rc` any other word (`NOT-RUN`, `N/A`) | not run: the arm left it alone (the train's own rows build it, or it could not look) |
+
+A standard check that needs cargo cannot run where the guest arm runs (cargo is blocked there on purpose): it is shown
+as "needs a build host" and is settled by one of the change's own rows on a build host. "Failed" is said only of a real
+failure: "standard checks: 32 run, 30 passed, 2 need a build host (...); 7 not run", and in the mark's sentence
+"standard checks passed (2 need a build host); its own tests not yet run". A change whose checks ALL need a build host
+has not been checked by the arm at all, and can be "not yet tested".
 
 A result counts for the change's PRESENT commit only when the file is later than the time that commit appeared (the
 store's `head_since`, else GitHub's `created_at`); an older one reads "standard checks ran on an earlier commit". Where

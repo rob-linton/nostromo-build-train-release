@@ -672,12 +672,12 @@ SIX = [item("scripts/check-local-gate-parity.py"), item("scripts/check-lint-gate
 ONE_BAD = SIX[:4] + [item("bench/clearance-leak/run.sh selftest", 1, log_file="x.log", log_excerpt="boom")] + SIX[4:]
 LEFT = SIX + [item("scripts/check-tests-lane.sh", "NOT-RUN", secs=0), item("scripts/check-share-cap-guard.sh", "NOT-RUN", rc_raw=2), item("scripts/x.sh", "N/A"), item("scripts/slow.sh", "TIMEOUT"),
               item("scripts/governance-safety-battery.sh", 1), item("scripts/check-api-only-build.sh", 2), item("scripts/fourth.sh", 3), item("scripts/fifth.sh", -9)]
-check("standard checks: six that passed", L.arm_result(SIX, 77) == {"run": 6, "passed": 6, "failed": [], "skipped": 0, "when": 77})
-check("standard checks: one failed is named by its short key", L.arm_result(ONE_BAD, 5) == {"run": 7, "passed": 6, "failed": ["clearance-leak/run.sh selftest"], "skipped": 0, "when": 5})
+check("standard checks: six that passed", L.arm_result(SIX, 77) == {"run": 6, "passed": 6, "failed": [], "blocked": [], "skipped": 0, "when": 77})
+check("standard checks: one failed is named by its short key", L.arm_result(ONE_BAD, 5) == {"run": 7, "passed": 6, "failed": ["clearance-leak/run.sh selftest"], "blocked": [], "skipped": 0, "when": 5})
 check("standard checks: a check the arm left alone is neither passed nor failed; a timeout is a failure",
-      L.arm_result(LEFT) == {"run": 11, "passed": 6, "failed": ["slow.sh", "governance-safety-battery.sh", "check-api-only-build.sh", "fourth.sh", "fifth.sh"], "skipped": 3, "when": None})
+      L.arm_result(LEFT) == {"run": 11, "passed": 6, "failed": ["slow.sh", "governance-safety-battery.sh", "check-api-only-build.sh", "fourth.sh", "fifth.sh"], "blocked": [], "skipped": 3, "when": None})
 check("standard checks: zero checks, things that are not checks, and a file that is not a list",
-      L.arm_result([]) == {"run": 0, "passed": 0, "failed": [], "skipped": 0, "when": None} and L.arm_result(["x", 3, None, item("scripts/a.sh"), {"rc": True}, {"key": "k"}])["run"] == 1 and
+      L.arm_result([]) == {"run": 0, "passed": 0, "failed": [], "blocked": [], "skipped": 0, "when": None} and L.arm_result(["x", 3, None, item("scripts/a.sh"), {"rc": True}, {"key": "k"}])["run"] == 1 and
       L.arm_result(["x", 3, None, item("scripts/a.sh"), {"rc": True}, {"key": "k"}])["skipped"] == 2 and L.arm_result({"key": "x", "rc": 0}) is None and L.arm_result(None) is None and
       L.arm_result([{"rc": 1}])["failed"] == ["a check with no name"])
 check("standard checks: nothing of a check's output is kept", "tail" not in json.dumps(L.arm_result(ONE_BAD)) and "TAIL-TEXT" not in json.dumps(L.arm_result(LEFT)))
@@ -723,7 +723,7 @@ arm_file(701, "worker_a", LEFT, C0 + 5000, name="l6-701-res-worker_a-par.json.ol
 arm_file(7010, "worker_a", LEFT, C0 + 6000)                                                       # another change whose number begins the same
 a701 = L.read_arm(701)
 check("arm files: with a file for each of two hosts the newest wins; set-aside copies and other changes' files are not read",
-      a701 == {"run": 6, "passed": 6, "failed": [], "skipped": 0, "when": C0 + 900, "ok": True, "head": ""} and L.read_arm(7010)["run"] == 11)
+      a701 == {"run": 6, "passed": 6, "failed": [], "blocked": [], "skipped": 0, "when": C0 + 900, "ok": True, "head": ""} and L.read_arm(7010)["run"] == 11)
 arm_file(701, "worker_a", ONE_BAD, C0 + 1000)
 check("arm files: the other host's file, once it is the newer, is the one used", L.read_arm(701)["failed"] == ["clearance-leak/run.sh selftest"] and L.read_arm(701)["when"] == C0 + 1000)
 arm_file(702, "worker_a", None, C0 + 100, raw="[{ not json")
@@ -797,12 +797,12 @@ check("marks: each row's line for the standard checks", [wa[n]["checks"] for n i
 check("marks: the launcher's looks are told for a change with no own run on its present commit and nothing waiting", ra[801]["looks"] == (1, NOW - HR) and ra[806]["looks"] == (2, NOW - HR) and
       ra[805]["looks"] is None and ra[815]["looks"] is None)
 check("marks: the card's totals for the standard checks count open guest changes checked on their present commit, never the fleet's",
-      ga["checks"] == {"changes": 10, "run": 7 * 6 + 7 + 2 + 11, "failed": 1 + 2 + 5, "skipped": 3, "earlier": 2, "unknown": 1})
+      ga["checks"] == {"changes": 10, "run": 7 * 6 + 7 + 2 + 11, "failed": 1 + 2 + 5, "blocked": 0, "skipped": 3, "earlier": 2, "unknown": 1})
 wga = L.guests_words(ga)
 check("marks: the headline counts the two cases apart, in their own words",
       wga["lead"] == "16 guest changes are open, all by ann. 5 of them have been open for more than 2 hours and are not yet tested: no standard checks and no test run on their present commit. "
                      "5 of them have had their standard checks, with their own tests not yet run." and wga["marks"] == ["5 not yet tested", "5 with their own tests not yet run"] and
-      wga["checked"] == "10 of 16" and wga["checks"] == "open changes have had them at their present commit; 62 checks run in all, 8 failed; 3 not run; 2 only on an earlier commit; 1 not known")
+      wga["checked"] == "10 of 16" and wga["checks"] == "open changes have had them at their present commit; 62 checks run in all, 8 failed, 0 need a build host; 3 not run; 2 only on an earlier commit; 1 not known")
 gone_ = L.guest_summary(NOW, [ch(801, "ann", head=HEAD, head_since=C0)], [], arms=arms)
 check("marks: one change with its own tests not yet run: singular, and no 'not yet tested'", L.guests_words(gone_)["lead"] == "1 guest change is open, by ann. It has had its standard checks, with its own tests not yet run." and
       L.guests_words(gone_)["marks"] == ["1 with its own tests not yet run"] and gone_["untested"] == 0 and L.guests_words(gone_)["checked"] == "1 of 1")
@@ -847,6 +847,89 @@ txt = L.text(d)
 check("checks text view: the standard checks have a line of their own and each row says both",
       "  standard checks: 10 of 16 open changes have had them at their present commit; " in txt and "; standard checks: 6 run, all passed; its own tests: 0 finished, 0 red, 0 running, 0 waiting; "
       "OWN TESTS NOT YET RUN: standard checks passed; its own tests not yet run, 5 h 00 min after it was opened" in txt and "NOT YET TESTED: no test run yet, 5 h 00 min after it was opened" in txt)
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 11. standard checks that need a build host: cargo is blocked where the guest arm runs, and that is not a failure
+MARK = "L6-CARGO-BLOCKED"
+TAIL2 = "api-only build gate\n" + MARK + ": check --manifest-path /x <script>alert('cargo')</script> <b>tailbold</b> CARGO-TAIL-TEXT"
+cb = lambda key, rc, n=None, tail="plain output", **kw: dict({"key": "scripts/" + key, "rc": rc, "secs": 0.1, "tail": tail}, **({} if n is None else {"cargo_blocked": n}), **kw)
+grp = lambda x: {k: v for k, v in L.arm_result([x]).items() if k in ("run", "passed", "failed", "blocked", "skipped")}
+RAN_OK, FAILED, BLOCKED, NOT_RUN = ({"run": 1, "passed": 1, "failed": [], "blocked": [], "skipped": 0}, {"run": 1, "passed": 0, "failed": ["k.sh"], "blocked": [], "skipped": 0},
+                                    {"run": 1, "passed": 0, "failed": [], "blocked": ["k.sh"], "skipped": 0}, {"run": 0, "passed": 0, "failed": [], "blocked": [], "skipped": 1})
+check("build host: the marker is the literal one the arm writes", L.CARGO_MARK == MARK)
+check("build host: a non-zero rc with no blocked cargo and no marker is a real failure", grp(cb("k.sh", 1, 0)) == FAILED and grp(cb("k.sh", 2, 0, "FAILED: an assertion")) == FAILED)
+check("build host: a non-zero rc with cargo blocked once or more needs a build host, marker or not", grp(cb("k.sh", 1, 1)) == BLOCKED and grp(cb("k.sh", 1, 2)) == BLOCKED and grp(cb("k.sh", 101, 18, TAIL2)) == BLOCKED)
+check("build host: a non-zero rc with the marker in its output needs a build host, whatever the count says", grp(cb("k.sh", 1, 0, TAIL2)) == BLOCKED and grp(cb("k.sh", 1, None, TAIL2)) == BLOCKED)
+check("build host: with no cargo_blocked field and no marker it is a failure", grp(cb("k.sh", 1)) == FAILED and "cargo_blocked" not in cb("k.sh", 1))
+check("build host: a check that ended 0 passed, even if cargo was blocked on the way", grp(cb("k.sh", 0, 3, TAIL2)) == RAN_OK)
+check("build host: NOT-RUN stays not run, and any other word for rc too, whatever the count and the marker say",
+      grp(cb("k.sh", "NOT-RUN", 1, TAIL2, rc_raw=2)) == NOT_RUN and grp(cb("k.sh", "N/A", 2)) == NOT_RUN and grp(cb("k.sh", "1", 2, TAIL2)) == NOT_RUN and grp(cb("k.sh", None, 2, TAIL2)) == NOT_RUN and
+      grp(cb("k.sh", True, 2, TAIL2)) == NOT_RUN)
+check("build host: TIMEOUT stays a failure, with cargo blocked or not", grp(cb("k.sh", "TIMEOUT", 2, TAIL2)) == FAILED and grp(cb("k.sh", "timeout", 0)) == FAILED)
+check("build host: a count that is not a number of 1 or more does not make it so",
+      [grp(cb("k.sh", 1, n)) == FAILED for n in (0, 0.0, -1, 0.5, "x", "", True, False, [], {"n": 2})] == [True] * 10 and grp(cb("k.sh", 1, "2")) == BLOCKED and grp(cb("k.sh", 1, 1.0)) == BLOCKED)
+check("build host: only the literal marker counts, and an output that is not text is no error",
+      grp(cb("k.sh", 1, 0, "l6-cargo-blocked: lower case")) == FAILED and grp(cb("k.sh", 1, 0, "CARGO BLOCKED")) == FAILED and grp(cb("k.sh", 1, 0, None)) == FAILED and
+      grp(cb("k.sh", 1, 0, ["a", MARK])) == BLOCKED and grp(cb("k.sh", 1, 0, 7)) == FAILED and grp({"rc": 1, "cargo_blocked": 1}) == dict(BLOCKED, blocked=["a check with no name"]))
+B99 = SIX + [cb("governance-safety-battery.sh", 1, 2, TAIL2), cb("check-api-only-build.sh", 1, 1, TAIL2), cb("check-tests-lane.sh", "NOT-RUN", 0), cb("check-share-cap-guard.sh", "NOT-RUN", 1, TAIL2, rc_raw=2)]
+check("build host: a made-up result like #86099's: the two cargo checks are apart from passed, failed and not run",
+      L.arm_result(B99) == {"run": 8, "passed": 6, "failed": [], "blocked": ["governance-safety-battery.sh", "check-api-only-build.sh"], "skipped": 2, "when": None})
+check("build host: nothing of a check's output is kept, only whether the marker was there", "tailbold" not in json.dumps(L.arm_result(B99)) and "CARGO" not in json.dumps(L.arm_result(B99)) and
+      "alert" not in json.dumps(L.arm_result(B99)))
+BOTH = ONE_BAD + [cb("a.sh", 1, 1), cb("b.sh", 2, 0, TAIL2)]
+check("build host: the line of words, with and without real failures",
+      [cw(B99), cw(SIX + [cb("check-api-only-build.sh", 1, 1)]), cw(BOTH), cw([cb("a.sh", 1, 1), cb("b.sh", 1, 3)]), cw(SIX + [cb("%s.sh" % c_, 1, 1) for c_ in "abcd"])] == [
+          "standard checks: 8 run, 6 passed, 2 need a build host (governance-safety-battery.sh, check-api-only-build.sh); 2 not run",
+          "standard checks: 7 run, 6 passed, 1 needs a build host (check-api-only-build.sh)",
+          "standard checks: 9 run, 6 passed, 1 failed (clearance-leak/run.sh selftest), 2 need a build host (a.sh, b.sh)",
+          "standard checks: none could run here, 2 need a build host (a.sh, b.sh)",
+          "standard checks: 10 run, 6 passed, 4 need a build host (a.sh, b.sh, c.sh and 1 more)"])
+check("build host: 'failed' is a word for real failures only", "failed" not in cw(B99) and "failed" not in cw([cb("a.sh", 1, 1)]) and "1 failed (" in cw(BOTH))
+hosts = others + [ch(851, "ann", head=HEAD, head_since=C0),                         # checks passed, two need a build host, no real failure
+                  ch(852, "ann", head=HEAD, head_since=C0),                         # one real failure and two that need a build host
+                  ch(853, "ann", head=HEAD, head_since=C0),                         # one needs a build host
+                  ch(854, "ann", head=HEAD, head_since=C0),                         # every check tried needs a build host: nothing was checked here
+                  ch(855, "ann", head=HEAD, head_since=C0)]                         # checks passed and a run of its own: no mark
+harms = {851: res(B99, C0 + 60), 852: res(BOTH, C0 + 60), 853: res(SIX + [cb("check-api-only-build.sh", 1, 1, TAIL2)], C0 + 60), 854: res([cb("a.sh", 1, 1, TAIL2), cb("b.sh", 1, 3)], C0 + 60),
+         855: res(B99, C0 + 60)}
+gh = L.guest_summary(NOW, hosts, [(855, "ended", C0 + 600, C0 + 900, GREEN, 0, None, "06358337")], {}, {}, (36000.0, 50), S0, R0, {"hours": 4.5, "looks": {}}, arms=harms)
+rh = {r["pr"]: r for r in gh["rows"]}
+wh = {n: L.guest_row_words(r, gh) for n, r in rh.items()}
+check("build host: the mark's sentence says 'passed' when nothing really failed, and 'passed except N, being read' only for real failures",
+      wh[851]["first"] == "standard checks passed (2 need a build host); its own tests not yet run, 5 h 00 min after it was opened" and
+      wh[853]["first"] == "standard checks passed (1 needs a build host); its own tests not yet run, 5 h 00 min after it was opened" and
+      wh[852]["first"] == "standard checks passed except 1, being read (2 need a build host); its own tests not yet run, 5 h 00 min after it was opened" and
+      "being read" not in wh[851]["first"] and "except" not in wh[853]["first"])
+check("build host: a change whose checks all need a build host has not been checked here: it is 'not yet tested', and its line says why",
+      not rh[854]["checked"] and rh[854]["untested"] and not rh[854]["own_pending"] and wh[854]["first"] == "no test run yet, 5 h 00 min after it was opened" and
+      wh[854]["checks"] == "standard checks: none could run here, 2 need a build host (a.sh, b.sh)" and rh[851]["own_pending"] and rh[852]["own_pending"] and not rh[855]["own_pending"])
+check("build host: the card's totals count the three groups apart", gh["checks"] == {"changes": 4, "run": 8 + 9 + 7 + 8, "failed": 1, "blocked": 2 + 2 + 1 + 2, "skipped": 4, "earlier": 0, "unknown": 0} and
+      L.guests_words(gh)["checks"] == "open changes have had them at their present commit; 32 checks run in all, 1 failed, 7 need a build host; 4 not run" and L.guests_words(gh)["checked"] == "4 of 5")
+one_host = L.guest_summary(NOW, [ch(853, "ann", head=HEAD, head_since=C0)], [], arms=harms)
+check("build host: one check that needs a build host, in the headline figure", L.guests_words(one_host)["checks"] == "open change has had them at its present commit; 7 checks run in all, 0 failed, 1 needs a build host")
+EVIL_CB = "scripts/<img src=x onerror=alert('cbkey')>.sh"
+d = picture("39")
+ph = dict(harms)
+ph[853] = res(SIX + [dict(cb("x.sh", 1, 1, TAIL2), key=EVIL_CB)], C0 + 60)
+d["guests"] = L.guest_summary(NOW, hosts, [], {}, {}, (36000.0, 50), S0, R0, {"hours": 4.5, "looks": {}}, arms=ph)
+doc = L.page(d, 5)
+sh = Shape()
+sh.feed(doc)
+sh.close()
+card = cut(doc, '<div class="card gst">', '<details class="card key"')
+check("build host page: the cell says 'need a build host' and not 'failed'; the real failure still says failed", sh.stack == [] and sh.bad == [] and sh.scripts == 1 and
+      "<div>standard checks: 8 run, 6 passed, 2 need a build host (governance-safety-battery.sh, check-api-only-build.sh); 2 not run</div>" in rowp(851) and len(rowp(851).split('<td class="rn">')) == 2 and "failed" not in rowp(851).split('<td class="rn">')[-1] and "failed" not in cut(rowp(851), '<p class="run">', "</p>") and
+      "1 failed (clearance-leak/run.sh selftest), 2 need a build host (a.sh, b.sh)</div>" in rowp(852) and
+      '<span class="chip kc-note">own tests not yet run</span> standard checks passed (2 need a build host); its own tests not yet run' in rowp(851))
+check("build host page: the headline figure counts the three groups apart", "checks run in all, 1 failed, 7 need a build host; 4 not run" in card)
+check("build host page: no text of a check's output reaches the page, and a hostile name of such a check is escaped",
+      "CARGO-TAIL-TEXT" not in doc and "tailbold" not in doc and "alert('cargo')" not in doc and MARK not in doc and "api-only build gate" not in doc and "<img" not in doc and
+      "alert('cbkey')" not in doc and rowp(853).count("1 needs a build host (&lt;img src=x onerror=alert(&#x27;cbkey&#x27;)&gt;.sh)") == 2)
+check("build host page: the legend says what 'needs a build host' means", "A standard check that needs cargo cannot run where the guest arm runs" in doc and
+      "settled by one of the change's own rows on a build host" in doc)
+arm_file(720, "worker_a", B99, C0 + 100)
+check("build host: read from a result file like any other", L.read_arm(720)["blocked"] == ["governance-safety-battery.sh", "check-api-only-build.sh"] and L.read_arm(720)["failed"] == [] and
+      "CARGO" not in json.dumps(L.read_arm(720)))
 
 # ---------------------------------------------------------------------------------------------------------------------
 # 8. the whole path on a made-up store: gather() reads it, a missing table or a silent GitHub never stops the page
