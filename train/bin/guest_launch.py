@@ -495,6 +495,29 @@ def store_facts(conn, only_pr=None):
     return changes, at, flying
 
 
+def same_work(row, item):
+    """Is `item` (a hint waiting at the picker, or a running row's tag) another lane's row doing the work of this planned
+    `row`? The same name; or, by kind: a whole-suite tests-lane row for scoped-tl (a hint naming check-tests-lane, or a
+    lane row named l<N>..tl..<digits>), a gated row for gated, a Flutter row for fe-file/fe-analyze, a lane's own-tests row
+    (l<N>r<digits>) for l1-rows, a gate row running scripts/check-cargo-blocked for gate-cargo-blocked. Anything else is not
+    the same work: the XO, 9 Dec: "your guest path's a16099r and gated86099 go on as normal, with no duplicates"."""
+    w = ((item.split() or [''])[0].split('-')[0]).split('|')[0]
+    k = row['kind']
+    if w == row['name']:
+        return True
+    if k == 'scoped-tl':
+        return 'check-tests-lane' in item or re.fullmatch(r'l[0-9][a-z0-9]*tl[a-z]?[0-9]*', w) is not None
+    if k == 'gated':
+        return w.startswith('gated')
+    if k in ('fe-file', 'fe-analyze'):
+        return w.startswith(('gfe', 'gfa'))
+    if k == 'l1-rows':
+        return re.fullmatch(r'l[0-9]+r[0-9]+[a-z]?', w) is not None
+    if k == 'gate-cargo-blocked':
+        return 'check-cargo-blocked' in item
+    return False
+
+
 def waiting_for(pr, head, waiters_path=None):
     """Read only. Lines of the slot picker's waiter list (rr/slotpick-waiters.tsv) that ask for this change: a hint that
     carries "#<pr>" as a word, or the commit (its first 8 hex). A row waiting there is in no store table until it is
@@ -570,10 +593,7 @@ def round_(launch=False, log=None, cache=None, max_per_round=MAX_PER_ROUND, only
             n['errors'] += 1
             log.say('ERROR #%d %s: the picker\'s waiter list cannot be read: nothing launched for it this round' % (pr, head[:8]))
             continue
-        # another lane's rows of the change waiting at the picker or running: this program's own rows (its fixed names for this
-        # change) do not count, so a change's rows are not made to run one at a time
-        own = tuple(v % pr for v in ROW_NAME.values()) + ('gcb%d' % pr,)
-        busy = [x for x in waits + list(flying.get(pr) or []) if not (x.split() or [''])[0].split('-')[0].startswith(own)][:3]
+        others = waits + [str(x) for x in (flying.get(pr) or [])]    # the change's rows waiting at the picker or running
         base = res.get('base')
         step_text, step_why = None, ''
         if any(r['kind'] == 'scoped-tl' for r in res['rows']):
@@ -619,10 +639,11 @@ def round_(launch=False, log=None, cache=None, max_per_round=MAX_PER_ROUND, only
             if row['kind'] in ('fe-file', 'fe-analyze'):
                 log.say('WARN %s: lane 6\'s Flutter command names the row %s<slot>, which is NOT the form the guest verdict writer looks for '
                         '(<name>-<commit>-<slot>): its result will not show in the guest\'s verdict' % (key, stem_of(row, head)))
+            busy = [x for x in others if same_work(row, x)][:3]
             if busy:
                 n['deferred'] += 1
-                log.say('DEFER %s: rows for this change are already waiting at the picker or running (%s): nothing is placed twice; the plan is '
-                        'made again next round' % (key, '; '.join(busy)))
+                log.say('DEFER %s: a row doing the same work for this change is already waiting at the picker or running (%s): nothing is '
+                        'placed twice; the plan is made again next round' % (key, '; '.join(busy)))
                 continue
             if n['calls'] + n['would'] >= max_per_round:
                 n['deferred'] += 1

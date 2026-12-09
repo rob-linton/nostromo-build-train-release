@@ -399,12 +399,17 @@ n, lines, made = rnd(max_per_round=9)
 check('never more guest CHANGES in flight than the cap: with one change in flight and a cap of one, only that change\'s rows are launched', made and all(c['env']['L6_PLACE_PR'] == '7002' for c in made))
 # another lane's rows of a change waiting or running defer it: nothing is placed twice (the XO, 9 Dec); its own rows do not
 open(os.path.join(RR, 'GUEST-CAPS'), 'w').write('inflight 8\nrows 12\n')
+_ALL = ['a7002r', 'gated7002', 'a7002tls', 'gfe7002', 'gfa7002', 'glk7002', 'l3r7002', 'l4tlv7002', 'gcb7002']
+store(rows=[('%s-%s-k' % (x, H2[:8]), H2[:8], 'queued', 7002) for x in _ALL])
+reset(); switch(); pin()
+n, lines, made = rnd(max_per_round=9)
+check('other lanes\' rows doing each planned row\'s work, queued: the change gets no launch this round, and it is said', not any(c['env']['L6_PLACE_PR'] == '7002' for c in made)
+      and any(l.startswith('DEFER ') and '7002' in l and 'already waiting at the picker or running' in l for l in lines))
 store(rows=[('cover7002g1-%s-k' % H2[:8], H2[:8], 'queued', 7002)])
 reset(); switch(); pin()
 n, lines, made = rnd(max_per_round=9)
-check('another lane\'s row of the change, queued: the change gets no launch this round, and it is said', not any(c['env']['L6_PLACE_PR'] == '7002' for c in made)
-      and any(l.startswith('DEFER ') and '7002' in l and 'already waiting at the picker or running' in l for l in lines))
-open(GL.WAITERS, 'w').write('queue-X-gaterow.sh x l6gw7002 scripts/y.py #7002  |1\t2\t1\t1\t1\t0\tx\n')
+check('another lane\'s unrelated gate row of the change, queued: the change\'s own rows still go (the XO, 9 Dec)', any(c['env']['L6_PLACE_PR'] == '7002' for c in made))
+open(GL.WAITERS, 'w').write(''.join('%s #7002  |1\t2\t1\t1\t1\t0\tx\n' % x for x in _ALL))
 store(rows=[])
 reset(); switch(); pin()
 n, lines, made = rnd(max_per_round=9)
@@ -714,6 +719,19 @@ check('waiting_for: a hint with "#86099" as a word or the commit is found; "#860
       len(GL.waiting_for(86099, 'f6604c0b' + '0' * 32)) == 1 and GL.waiting_for(860990, 'a' * 40) == ['other #860990 |2'] and GL.waiting_for(1, 'b' * 40) == [])
 check('waiting_for: an unreadable list is None (the round then launches nothing for the change)', GL.waiting_for(1, 'b' * 40, os.path.join(_WT, 'none')) is None)
 open(GL.WAITERS, 'w').close()
+
+
+# same_work: only a row doing the same work defers a planned row (the XO, 9 Dec: a86099r and gated86099 go on beside lane 6's gate row)
+R = lambda k, n: {'kind': k, 'name': n}
+gst = 'queue-X-gaterow.sh 82ba2a9ae35ab135d41f9d51dd2e83b54c4ddff9 gst86099g1e28 scripts/check-test-migration-runner.py   |2006'
+check('lane 6\'s gate row for #86099 is not the work of a86099r, gated86099 or a86099tls', not any(GL.same_work(r, gst) for r in (R('l1-rows', 'a86099r'), R('gated', 'gated86099'), R('scoped-tl', 'a86099tls'))))
+check('a whole-suite tests-lane row (l4tlv86105, or a hint naming check-tests-lane) is the work of a86105tls, and of nothing else',
+      GL.same_work(R('scoped-tl', 'a86105tls'), 'l4tlv86105 #86105 check-tests-lane|1320521') and GL.same_work(R('scoped-tl', 'a86105tls'), 'l4tlv86105-9d7ee174-x')
+      and not GL.same_work(R('gated', 'gated86105'), 'l4tlv86105 #86105 check-tests-lane|1320521') and not GL.same_work(R('l1-rows', 'a86105r'), 'l4tlv86105 #86105 check-tests-lane|1'))
+check('by kind: gated for gated, gfe for a Flutter row, l<N>r<digits> for own tests, the cargo-blocked gate for gcb; the same name always',
+      GL.same_work(R('gated', 'gated7'), 'gated7b #7|1') and GL.same_work(R('fe-file', 'gfe7'), 'gfe7-file-aaaaaaaa-3') and GL.same_work(R('l1-rows', 'a7r'), 'l3r7 #7|9')
+      and GL.same_work(R('gate-cargo-blocked', 'gcb7'), 'queue-X-gaterow.sh x cover7g1 scripts/check-cargo-blocked.sh #7 |1') and GL.same_work(R('lock-deny', 'glk7'), 'glk7 #7|1')
+      and not GL.same_work(R('lock-deny', 'glk7'), 'gated7 #7|1') and not GL.same_work(R('l1-rows', 'a7r'), 'l3rx7 #7|1'))
 
 print('%d failed' % bad if bad else 'all passed')
 sys.exit(1 if bad else 0)
