@@ -91,6 +91,8 @@ def fixture(psi=True, oom=True):
     write(os.path.join(cg, s1.lstrip("/"), "memory.peak"), str(46179048 * 1024) + "\n")
     write(os.path.join(cg, s1.lstrip("/"), "memory.stat"),
           f"anon {7000000 * 1024}\nfile {29000000 * 1024}\nkernel 1\nshmem {4000000 * 1024}\nanon_thp 0\n")
+    write(os.path.join(cg, s1.lstrip("/"), "cpu.stat"),
+          "usage_usec 912345678\nuser_usec 800000000\nsystem_usec 112345678\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\n")
     write(os.path.join(cg, s2.lstrip("/"), "memory.current"), "1048576\n")
     return proc, cg, det
 
@@ -129,7 +131,16 @@ def a_row_in_its_own_cgroup_reports_the_cgroup_and_no_pss():
     r = {x["tag"]: x for x in rows}[OWN]
     eq(r, {"tag": OWN, "run": 1, "procs": 3, "cg": "session-1.scope", "cg_rows": 1, "cg_cur_kb": 36132456,
            "cg_peak_kb": 46179048, "cg_anon_kb": 7000000, "cg_file_kb": 29000000, "cg_shmem_kb": 4000000,
+           "cg_cpu_usec": 912345678, "cg_cpu_user_usec": 800000000, "cg_cpu_system_usec": 112345678,
            "memwait": 2, "memwait_s": 1830}, "the row's own cgroup; the postgres outside its tree is not counted")
+
+
+@case
+def a_cgroup_without_cpu_stat_leaves_the_cpu_fields_out():
+    _, rows = run_scan()
+    r = {x["tag"]: x for x in rows}[SHA]
+    eq([k for k in r if k.startswith("cg_cpu")], [], "session-2.scope has no cpu.stat: absent, not an error")
+    eq(M.cg_cpu("/nonexistent", "/x"), {}, "unreadable: nothing")
 
 
 @case
