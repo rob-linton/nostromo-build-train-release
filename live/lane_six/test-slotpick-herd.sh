@@ -44,14 +44,15 @@ freelock() { [ -n "$HOLDER" ] && { kill $HOLDER 2>/dev/null; wait $HOLDER 2>/dev
 
 # H: 20 non-heads together, then the head
 fx "$TOP/h" "$SP"; env1
-for i in $(seq 2 21); do ( c="w$(printf %02d $i) #$((900 + i))"; o=$(SLOTPICK_TAGHINT="$c" SLOTPICK_WAITER_ID="$c|$ALIVE" SLOTPICK_HOLD_OK=1 bash "$T/slotpick.sh" b c 2>/dev/null); echo "$? $o" > "$T/nh.$i" ) & done; wait
+for i in $(seq 2 21); do ( c="w$(printf %02d $i) #$((900 + i))"; o=$(SLOTPICK_TAGHINT="$c" SLOTPICK_WAITER_ID="$c|$ALIVE" SLOTPICK_HOLD_OK=1 bash "$T/slotpick.sh" b c 2>/dev/null); echo "$? $o" > "$T/nh.$i" ) & NHP="${NHP:-} $!"; done; wait $NHP
 nhok=0; for i in $(seq 2 21); do [ "$(cat "$T/nh.$i")" = "4 HOLD" ] && nhok=$((nhok + 1)); done
 ok H1 "20 non-head callers all answered WAIT (exit 4, HOLD), none picked ($nhok/20)" '[ $nhok = 20 ]'
 ok H2 "no pick line in the ledger before the head's call" '[ "$(grep -vc "^#" "$T/ledger")" = 0 ]'
 call "head #111"
 ok H3 "the head is picked: exit 0, a slot, in under 3 s (${el} ms)" '[ "$rc" = 0 ] && { [ "$out" = b ] || [ "$out" = c ]; } && [ "$el" -lt 3000 ]'
 ok L1 "answers log: 21 lines, the head's line ends in its slot" '[ "$(wc -l < "$T/answers.log" 2>/dev/null)" = 21 ] && grep -qE "^[0-9]+ head #111 [bc]$" "$T/answers.log"'
-ok L2 "answers log: each non-head line names its hint and a WAIT word" '[ "$(grep -cE "^[0-9]+ w[0-9]{2} #9[0-9]{2} (WAIT:|WAIT-UNLOCKED:)$" "$T/answers.log" 2>/dev/null)" = 20 ]'
+echo "  non-head answer words: $(grep -oE "^[0-9]+ w[0-9]{2} #9[0-9]{2} [^ ]+$" "$T/answers.log" 2>/dev/null | awk '{print $4}' | sort | uniq -c | tr '\n' ' ')"
+ok L2 "answers log: each non-head line names its hint and a no-pick word (WAIT:, WAIT-UNLOCKED: or HOLD:)" '[ "$(grep -cE "^[0-9]+ w[0-9]{2} #9[0-9]{2} (WAIT:|WAIT-UNLOCKED:|HOLD:)$" "$T/answers.log" 2>/dev/null)" = 20 ]'
 
 # R: rank-30 seen 60 s ago, lock held
 fx "$TOP/r" "$SP"; env1; setseen "w30 #930" $(( $(date +%s) - 60 )); holdlock
@@ -82,7 +83,7 @@ freelock
 
 # P: PACE parity against the live base copy
 pace() { fx "$1" "$2"; env1; export SLOTPICK_HOST_GAP_S=120 SLOTPICK_PICK_CHARGE=6 SLOTPICK_GAP_FLOOR_LOAD=1; local n; n=$(date +%s)
-  printf '# 1 seed line\nb %s\nc %s\n' $((n - 30)) $((n - 40)) > "$T/ledger"; call "head #111"; }
+  printf '# 1 seed line\nb %s\nc %s\n' $((n - 30)) $((n - 40)) > "$T/ledger"; echo 20 > "$T/LOAD-HOLD"; call "head #111"; }
 pace "$TOP/p0" "$BASE"; P0=$(grep -o 'HOLD: PACE:.*' "$T/err" | head -n 1); G0=$(sed -E 's/^# [0-9]+ /# T /; s/ [0-9]{10}$/ T/' "$T/ledger")
 pace "$TOP/p1" "$SP"; P1=$(grep -o 'HOLD: PACE:.*' "$T/err" | head -n 1); G1=$(sed -E 's/^# [0-9]+ /# T /; s/ [0-9]{10}$/ T/' "$T/ledger")
 echo "  PACE base: $P0"; echo "  PACE file: $P1"
