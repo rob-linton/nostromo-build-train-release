@@ -481,6 +481,21 @@ def backend_touched_read(G_, mb_, H, sh_fn=None):
 # merge loop (rr/automerge.sh + rr/union-cwt-check.sh) then refuses unless that PR's union log shows
 # "== rc=0 T:check-consumer-workspaces-test". Any other rc or text stays a head failure. Never for other gates.
 CWT_KEY = 'scripts/check-consumer-workspaces-test.sh'
+# L9 9 Dec (observer ruling P=A, delegated, via XO ~00:26Z): the three checks are no longer required per head. Every change
+# that is not docs-only gets them exactly once, in a union on its landing tree: the receipt carries one "DEFERRED-TO-UNION:
+# <check>" line each (the shared predicate three-checks-need.py, which union-check.sh also reads), and the merge step on BOTH
+# branches (union-defer-gate.sh) needs "== rc=0 T:<check>" in that PR's own union log. An arm step of theirs that did not run
+# (NOT-RUN / CB / no number) is no refusal; a per-head result that really ran red still refuses (it is evidence).
+THREE_KEYS = ('scripts/check-integration-targets-compile.sh', 'scripts/check-consumer-workspaces-compile.sh', CWT_KEY)
+THREE_PRED = '/var/tmp/lane-nine/three-checks-need.py'
+def three_defer_lines(pred_line):
+    """Pure. The receipt notes for one change from the predicate's one line: three DEFERRED-TO-UNION lines unless the line is
+    exactly a THREE-NONE verdict (anything else, unreadable included, defers: fail closed)."""
+    pl = (pred_line or '').strip()
+    if pl.startswith('THREE-NONE'):
+        return [f'THREE-CHECKS: none deferred ({pl}): docs-only, no union check of the three (observer P=A)']
+    return [f'DEFERRED-TO-UNION: {os.path.basename(k)[:-3]} (observer P=A, 9 Dec; {pl or "predicate printed nothing"}): '
+            f'the merge step needs "== rc=0 T:{os.path.basename(k)[:-3]}" in this PR\'s own union log' for k in THREE_KEYS]
 CWT_FIX_PR = 15195
 # XO ruling 2 Dec 06:0xZ: #85212 carries the same fix as its own commit (a squash will not carry that SHA), so the fix is in
 # base when EITHER PR is MERGED and its merge commit is an ancestor of the base. Fixture rr/test-route-b.sh cases 5-7.
@@ -1632,7 +1647,7 @@ NO_UNION = {}
 def no_union_change(G_, base_ref, H, receipt_text):
     """True = the merge loop would merge H with no union (automerge.sh DOCS-MD-ONLY or TREE-EQ, CWT not deferred); False =
     it needs its own union; None = could not look. Mirrors rr/automerge.sh at the head and base the signer just fetched."""
-    if re.search(r'(?m)^ *DEFERRED-TO-UNION: check-consumer-workspaces-test', receipt_text or ''): return False
+    if re.search(r'(?m)^ *DEFERRED-TO-UNION: ', receipt_text or ''): return False   # route B / observer P=A: a deferred check forces its own union
     mr, mb_ = sh(['git', '-C', G_, 'merge-base', base_ref, H]); mb_ = mb_.strip()
     if mr != 0 or not re.fullmatch(r'[0-9a-f]{40}', mb_): return None
     dr, dfl = sh(['git', '-C', G_, 'diff', '--name-only', mb_, H]); fl = [x for x in dfl.splitlines() if x.strip()]
@@ -2966,6 +2981,9 @@ def main():
                 for gs in nout.split():
                     if not re.search(r'^\s*GATEROW-GREEN ' + re.escape(gs) + r' ', rec, re.M):
                         why.append(f'N: NOT-ARM gate {gs} needs a green row (rr/queue-X-gaterow.sh) and a "GATEROW-GREEN {gs} <tag>" line in {'gated-ok' if os.path.exists(os.path.join(OK, H)) else 'rr/receipt-notes'}/<head40> (the main loop refuses without it)')
+        # observer P=A (9 Dec, see THREE_KEYS): which changes defer the three checks to their union (one shared predicate)
+        t3 = sh(['python3', THREE_PRED, G, mb, H], t=180)[1].strip().splitlines()[:1] if frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb) else ['THREE-NEED could-not-read (base or merge-base unreadable)']
+        ignored += three_defer_lines(t3[0] if t3 else '')
         # arm at this head
         arm = find_arm(p, h8, why)
         rows = load_arm(arm) if arm and arm != 'BOUND-FAIL' else None
@@ -2980,6 +2998,8 @@ def main():
             if not mb or int(mb.group(1)) != len(news):   # fail closed: an arm verdict we cannot fully read is a refuse
                 why.append(f'A: cannot read grade-arm output for {os.path.basename(arm)} (bad={mb.group(1) if mb else "?"}, parsed {len(news)})')
             for k, rc, cat in news:
+                if k in THREE_KEYS and (rc == 'NOT-RUN' or cat == 'CB' or not rc.lstrip('-').isdigit()):
+                    ignored.append(f'A-UNION: {k} {"CB rc=" + rc if cat == "CB" else "rc=" + rc} in the arm: not required per head (observer P=A, 9 Dec); the union runs it on the landing tree'); continue
                 if k == CWT_KEY and deferc and (rc == 'NOT-RUN' or cat == 'CB'):
                     continue   # route B: decided once below from the parked head row (deferred to the union, or refused)
                 if (rc == 'NOT-RUN' or cat == 'CB') and arm_notrun_covered(k, newest, logs, backend_touched=btouch, readers_block=rblock):   # XO 2 Dec: a NOT-RUN or CB (cargo blocked, never ran) arm step counts only beside a green gate row

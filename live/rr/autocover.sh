@@ -49,6 +49,11 @@ cover_launch() {
   k=$(python3 $RR/armcover-list.py $p $H 2>&1 | tail -n 1)
   case "$k" in scripts/*|Documentation/*) ;; *) echo "$now NONE #$p $h8 ($k)" >> "$LOG"; rm -f "$hm"; return;; esac
   k=$(tlhold_filter "$p" "$k" "$H"); [ -n "$k" ] || { echo "$now NONE #$p $h8 (TL-HOLD-INT left no gate)" >> "$LOG"; rm -f "$hm"; return; }
+  # L6 9 Dec (observer P = A, via XO; live only in the SAME minute as L9's signer change): the three workspace-compile checks no
+  # longer run per head; the union runs them on the landing tree. They are dropped from the cover list and logged, never launched.
+  k2=; for g in $k; do case "$g" in scripts/check-integration-targets-compile.sh|scripts/check-consumer-workspaces-compile.sh|scripts/check-consumer-workspaces-test.sh)
+    echo "$now UNION-ONLY #$p $h8 $g (runs in the union, not per head)" >> "$LOG";; *) k2="$k2 $g";; esac; done; k=${k2# }
+  [ -n "$k" ] || { echo "$now NONE #$p $h8 (only union-only gates were listed)" >> "$LOG"; rm -f "$hm"; return; }
   # L6 6 Dec (XO; L9 finding 12:16Z): EVERY cover_launch, held or new-arm, launches only the gates with no launch record at this
   # sha (a hand row's or an earlier cover's). Before, only a held PR was filtered: the new-arm pass launched cover15926gf384 six
   # minutes after l1tl15926 ran the same gate at the same head, and it held the ordered head at TL-CAP for 11+ minutes.

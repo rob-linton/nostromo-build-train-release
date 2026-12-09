@@ -1,0 +1,22 @@
+# Build train v3: one of v3's own units. Edit in this repo, then train/bin/install-v3.sh.
+# The load sampler (train/bin/measure/load-sampler.sh forever): every 30 s it reads each build host's load and CPU pressure
+# into ~/train-v3/load-spikes.log and changes nothing on the hosts. The charge watch reads those lines for its bars, so
+# the sampler must outlive a session (9 Dec 2026: it had been a 12-hour task of one session, and its timer ran out on
+# 8 Dec 12:51Z). A second sampler exits 75 on the lock; the unit then tries again every minute and takes over when the
+# other one ends.
+[Unit]
+Description=Build train v3: load sampler (load-sampler.sh forever); reads the build hosts, changes nothing on them
+
+[Service]
+Type=simple
+WorkingDirectory=%h/src/build-train
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# the sampler reaches the build hosts through lane 9's bh.sh, which uses the shared build agent
+Environment=SSH_AUTH_SOCK=%t/nostromo-build.agent
+ExecStart=/bin/bash %h/src/build-train/train/bin/measure/load-sampler.sh forever
+Restart=always
+RestartSec=60
+
+[Install]
+WantedBy=default.target
