@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 10 Dec 2026 17:22Z (04:22 AEDT), by a read of the clock. **Starts fell 115 -> 51 in 16:15-17:15Z: a TL-CAP-held check-tests-lane head blocked the line in 33 of 60 min. Interim: TL-CAP 6 -> 8 at 17:18:01Z (L6, the XO's order; guard back to 6 at load5 80). Fix: A52 Rule 1 (ORDERED-K=1 = Rule 1 alone, can ship first), package to the observer ~17:45Z.**
+Last updated: 10 Dec 2026 17:43Z (04:43 AEDT), by a read of the clock. **TL-CAP 6 -> 8 (17:18Z) cleared the head-of-line stall in its window (7 -> 0 min). A56 give-ups as 30-min retries live 17:42:04Z (XO minute). A52 Rule 1: K=1 parity 3,763 cases 0 diffs; the intended-difference runs still going; package to the observer when done.**
 
 ## Outstanding, in the order proposed to the observer
 
@@ -73,6 +73,7 @@ Last updated: 10 Dec 2026 17:22Z (04:22 AEDT), by a read of the clock. **Starts 
 | A53 | RELEASE-ROW-WRONG-CLASS on exact matches only | **live** 16:21:00.771Z (XO minute, observer YES; main revision-269589ff1, installed sha revision-914ab23f2; merged 16:16:49Z, 4 min early, disclosed: the running watchdog loads its file only on restart) | The warning cleared after 67 min; tonight's five false rows now silent | Done |
 | A54 | Process churn on node_c: 4,137 forks/s; the picker ~70% (383 forks per call); coversplit's per-row ls-remote; the v3 shadow | (c) shadow **off** 16:34Z: no measurable drop (3,026 -> 3,977 forks/s, picker calls flat; it was under 1%). (b) head cache **live** 16:45Z (L6): forks 4,179 -> 4,039 (-3%), GitHub head reads not yet down (189 of 191 coversplits started before it); autocover's own ls-remotes to the cache at 17:07Z (L6). (a) map loops **approved** (observer YES): forks per call 165 -> 24 (WAIT-UNLOCKED), ~320 -> ~80 (locked); 1,391 cases + 978 locale re-runs, 0 mismatches | forkrate.log, ghcount.py, forkcount.sh | (b) re-read 17:45Z; (a) after A52, rebased and re-replayed, the XO's minute |
 | A55 | Watchdog: l6-old-giveup.timer watched; HEADCACHE-STALE warning | **live** (old-giveup 15:45:38Z; head cache 16:56:25Z, which went in without the XO's minute inside the gaterow window: XO logged MINOR, no undo) | main revision-f990b0798, revision-e189038ba; installed sha revision-3d9ffd868 | Done |
+| A56 | Give-ups that the re-placers put back page at once (the earlier ruling predates the re-placers): change-revision-7c8cb3fc3 paged 72 min with its rows waiting again | **live** 17:42:04.132Z (observer ruling replacing its earlier one; XO minute 17:42:00Z) | placements-giveup-retry revision-126509eac, installed placements.py revision-f5f2cf6ba; tests both ways per text, mutants 70/70; 37 give-up lines 17:14-17:41Z now retries; change-revision-5ca9ed32b's page cleared as one | Watch: a row not waiting or launched 30 min after its give-up pages as before |
 | P1 | PARKED on the Captain's restart (they do not move merges): the engine switches HINTNUM, PICK-CHARGE-WINDOW (cleared as a piece), TLSCOPE; the combined engine swap; the guest launch path | parked 9 Dec ~07:23Z | branches hintnum-switch, charge-window, tl-scope-only, guest-launch | Resume only if a merge measurement shows they matter |
 
 ## Pacing changes made on 8 to 9 Dec (UTC), with their results
@@ -127,7 +128,7 @@ Last updated: 10 Dec 2026 17:22Z (04:22 AEDT), by a read of the clock. **Starts 
 | 9 Dec 15:16:15 | Lane 6: lock-hold step 1 (slotpick revision-e405bd745; host map, one-pass PACE and scoring; observer YES, XO minute) | kept | 20 min each: picks 27 -> 47, store starts 78 -> 132 per hour, lock-busy 0, no traceback |
 | 9 Dec 16:00:04 / 16:10:22 / 16:13:00 | Lane 6: step 2 (revision-52e7ca47d, PRIO-PRS one awk), put back on fewer picks, re-tried | live | Both windows capacity-bound (load5 59-76, HOLD/PACE/TL-CAP every minute, 0 clean minutes); decisions provably unchanged (744 cases); 0 lockbusy |
 | 9 Dec 16:34:00 | Lane 6: rr/SCHED-V3-SHADOW moved aside (the engine has been aside since 10:48Z) | live | No measurable drop: box forks 3,026 -> 3,977/s with picker calls flat; it was under 1% |
-| 9 Dec 17:18:01 | Lane 6: TL-CAP 6 -> 8 per host (interim; the XO's order while Rule 1 is staged); l6-tlcap-guard writes 6 at load5 80 | live, interim | Before 17:08-17:18Z against after 17:18-17:28Z: measuring |
+| 9 Dec 17:18:01 | Lane 6: TL-CAP 6 -> 8 per host (interim; the XO's order while Rule 1 is staged); l6-tlcap-guard writes 6 at load5 80 | live, interim (kept, XO) | 17:08-17:18Z against 17:18-17:28Z: TL-CAP-held-head minutes 7 -> 0, picks 9 -> 11, store starts 10 -> 11, rows running 16.8 -> 20.5 of 46, peak load5 69.5; the next limits are the PACE start gap and charge, and the head's 30 s re-ask |
 
 ## Incidents on the build hosts that touched these changes
 
