@@ -142,19 +142,44 @@ def stalled(s, hosts, waiting, now, stall_s=600, room=20.0, min_waiting=5, fresh
             f"at the picker and {h['host']} at load {h['load5']:.0f} (hold {s['load_hold']:.0f})")
 
 
-def overloaded(s, hosts, now, cores=96.0, fresh_s=180):
-    """Why the v3 engine counts as overloading a host, or None: it is the one deciding and a build host read in the last
-    fresh_s has a 5-minute load above its cores. A machine above its cores fails timed tests. The engine itself gives up
-    earlier (it exits to the bash picker the moment a pacing file's revert-over is passed); this is the independent check
-    that does not rely on the engine's own reading."""
+OWN_S, OWN_MIN = 600, 3      # the engine "was adding to a host": it started this many rows there in this many seconds
+
+
+def overloaded(s, hosts, now, cores=96.0, fresh_s=180, starts=None, own_min=OWN_MIN, own_s=OWN_S):
+    """Why the v3 engine counts as overloading a host, or None: it is the one deciding, a build host read in the last
+    fresh_s has a 5-minute load above its cores, AND the engine was adding to that host: it started own_min or more rows
+    there in the last own_s seconds (`starts`: {host: that count}, from the engine's own decision log). A machine above
+    its cores fails timed tests; setting the engine aside helps only when the engine is what loads it.
+    9 Dec 2026 01:46Z: worker_a went over its cores on the rows it already ran (seven full test-suite rows in their heavy
+    phases); the engine had started two rows there in ten minutes and eleven on the other host; the guard set the engine
+    aside, which took the head rule, the floor and the next-rows rule away and changed nothing on worker_a.
+    `starts` None = not known (the decision log could not be read, or is stale): then the load alone decides, as before
+    that day, because a guard that cannot see must not be a guard that never acts."""
     if s.get("mode") != "v3" or not s.get("on_since"):
         return None
     over = [h for h in hosts if h.get("reachable") and h.get("load5") is not None and h.get("updated_at") is not None
             and now - h["updated_at"] <= fresh_s and h["load5"] > cores]
+    if starts is not None:
+        over = [h for h in over if starts.get(h["host"], 0) >= own_min]
     if not over:
         return None
     h = max(over, key=lambda x: x["load5"])
-    return f"{h['host']} is at 5-minute load {h['load5']:.0f}, above its {cores:.0f} cores, with the v3 engine deciding"
+    own = "" if starts is None else f" and {starts.get(h['host'], 0)} rows started there by it in the last {own_s // 60} min"
+    return f"{h['host']} is at 5-minute load {h['load5']:.0f}, above its {cores:.0f} cores, with the v3 engine deciding{own}"
+
+
+def over_not_own(s, hosts, now, starts, cores=96.0, fresh_s=180, own_min=OWN_MIN, own_s=OWN_S):
+    """A host is above its cores with the engine deciding and the engine was NOT adding to it (see overloaded): the text
+    the guard logs once for it, or None. Nothing acts on this; the charge watch and the host alerts cover the load itself."""
+    if s.get("mode") != "v3" or not s.get("on_since") or starts is None:
+        return None
+    over = [h for h in hosts if h.get("reachable") and h.get("load5") is not None and h.get("updated_at") is not None
+            and now - h["updated_at"] <= fresh_s and h["load5"] > cores and starts.get(h["host"], 0) < own_min]
+    if not over:
+        return None
+    h = max(over, key=lambda x: x["load5"])
+    return (f"{h['host']} is at 5-minute load {h['load5']:.0f}, above its {cores:.0f} cores, and the engine started "
+            f"{starts.get(h['host'], 0)} row(s) there in the last {own_s // 60} min (under {own_min}): not the engine's doing, no trip")
 
 
 def trip(rr, why, now=None):

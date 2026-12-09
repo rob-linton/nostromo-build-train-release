@@ -179,4 +179,48 @@ ok("sweep, dry: counts 2 old and 1 young, removes nothing", G.sweep_copies(sw, n
 ok("sweep: the two copies older than 10 minutes are removed, the younger one is left", G.sweep_copies(sw, now) == (2, 1) and not os.path.exists(old1) and not os.path.exists(old2) and os.path.exists(young))
 ok("sweep: the waiter list itself, its temp file, the ledger, a class file and near-miss names are never touched", all(os.path.exists(p) for p in others))
 ok("sweep: a second round finds nothing old; a folder that does not exist is no error", G.sweep_copies(sw, now) == (0, 1) and G.sweep_copies(os.path.join(sw, "nope"), now) == (0, 0))
+# 9 Dec 2026 01:46Z: worker_a went over its cores on the rows it already ran; the engine had started 2 rows there in ten
+# minutes (01:39:00Z, 01:42:55Z) and 11 on worker_b; the guard set the engine aside. The overload clause now asks whether
+# the engine was ADDING to the host: three or more starts there in the last ten minutes, from its own decision log.
+import json as _json
+s = f(mk(now, flag_age=3600, picks=(5,)))
+ok("own starts: a host over its cores with 3 engine starts there in ten minutes is an overload", "worker_a" in (S.overloaded(s, H(99, 50), now, starts={"worker_a": 3}) or ""))
+ok("own starts: the reason names the count", "3 rows started there by it in the last 10 min" in S.overloaded(s, H(99, 50), now, starts={"worker_a": 3}))
+ok("own starts: 2 starts there is not the engine's doing (the 01:46Z trip)", S.overloaded(s, H(99, 50), now, starts={"worker_a": 2, "worker_b": 11}) is None)
+ok("own starts: starts on the OTHER host do not count for this one", S.overloaded(s, H(99, 50), now, starts={"worker_b": 9}) is None)
+ok("own starts: no starts recorded at all: not the engine's doing", S.overloaded(s, H(99, 50), now, starts={}) is None)
+ok("own starts: NOT KNOWN (None): the load alone decides, as before", "worker_a" in (S.overloaded(s, H(99, 50), now, starts=None) or ""))
+ok("own starts: two hosts over, only the one the engine fed is named", "worker_b" in S.overloaded(s, H(120, 99), now, starts={"worker_a": 1, "worker_b": 4}) and "worker_a is at" not in S.overloaded(s, H(120, 99), now, starts={"worker_a": 1, "worker_b": 4}))
+ok("own starts: a host at 96 exactly is not over, whatever the engine started", S.overloaded(s, H(96.0, 50), now, starts={"worker_a": 9}) is None)
+t = S.over_not_own(s, H(99, 50), now, {"worker_a": 2})
+ok("not-own line: names the host, the load, the count and 'no trip'", t and "worker_a is at 5-minute load 99" in t and "started 2 row(s) there in the last 10 min (under 3)" in t and "no trip" in t)
+ok("not-own line: none when the engine fed the host, when no host is over, when starts are not known, or when bash decides",
+   S.over_not_own(s, H(99, 50), now, {"worker_a": 3}) is None and S.over_not_own(s, H(90, 50), now, {}) is None and S.over_not_own(s, H(99, 50), now, None) is None
+   and S.over_not_own(f(mk(now, picks=(700,))), H(99, 50), now, {}) is None)
+# the guard's own reading of the decision log, and its round
+dl = os.path.join(st, "sched-decisions.jsonl"); G.DECISIONS = dl
+def dlog(rows, age=5):
+    with open(dl, "w") as fh:
+        for ago, host, out, rc in rows: fh.write(_json.dumps({"t": now - ago, "host": host, "out": out, "rc": rc, "slot": out if rc == 0 else None}) + "\n")
+        fh.write("not json\n")
+    os.utime(dl, (now - age, now - age))
+dlog([(30, "worker_a", "b", 0), (400, "worker_a", "c", 0), (599, "worker_a", "d", 0), (601, "worker_a", "e", 0), (20, "worker_b", "9", 0), (10, None, "HOLD", 4), (15, "worker_a", "HOLD-FASTPOLL", 4), (12, "worker_a", "", 0)])
+ok("own_starts: starts inside ten minutes by host; a start 601 s old, a HOLD, a HOLD-FASTPOLL and an empty answer are not starts", G.own_starts(now) == {"worker_a": 3, "worker_b": 1})
+dlog([(30, "worker_a", "b", 0)], age=301); ok("own_starts: a log not written for over 5 minutes is not evidence (None)", G.own_starts(now) is None)
+os.remove(dl); ok("own_starts: no log (None)", G.own_starts(now) is None)
+d = mk(now, flag_age=3600, picks=(5,)); T.RR = d; G.T.RR = d
+c.execute("UPDATE hosts SET load5=99.0, updated_at=? WHERE host='worker_a'", (now - 20,)); c.execute("UPDATE hosts SET load5=50.0, updated_at=? WHERE host='worker_b'", (now - 20,))
+T.kv_set(c, "admission.picker_waiting", 0); c.commit()
+dlog([(410, "worker_a", "b", 0), (165, "worker_a", "c", 0)] + [(40 * i, "worker_b", "9", 0) for i in range(1, 12)])       # the 01:46Z shape: 2 there, 11 on the other host
+state = {}; r1 = G.round_(c, state, now=now); r2 = G.round_(c, state, now=now + 60); r3 = G.round_(c, state, now=now + 120)
+ok("guard round, the 01:46Z shape (host over its cores, 2 engine starts there in ten minutes): said once as not the engine's doing, never tripped",
+   r1 and r1[0] == "not-own" and "no trip" in r1[1] and r2 is None and r3 is None and os.path.exists(os.path.join(d, S.FLAG)))
+dlog([(410, "worker_a", "b", 0), (165, "worker_a", "c", 0), (90, "worker_a", "d", 0)])
+state = {}; r1 = G.round_(c, state, now=now); dlog([(410, "worker_a", "b", 0), (165, "worker_a", "c", 0), (90, "worker_a", "d", 0)]); r2 = G.round_(c, state, now=now + 60)
+ok("guard round, 3 engine starts there in ten minutes: seen once, then the engine is set aside, and the reason carries the count",
+   r1 and r1[0] == "seen-once" and r2 and r2[0] == "tripped" and "rows started there by it" in r2[1] and not os.path.exists(os.path.join(d, S.FLAG)))
+d = mk(now, flag_age=3600, picks=(5,)); T.RR = d; G.T.RR = d
+if os.path.exists(dl): os.remove(dl)
+state = {}; r1 = G.round_(c, state, now=now); r2 = G.round_(c, state, now=now + 60)
+ok("guard round, no decision log: the load alone decides (seen once, then set aside), as before the change", r1 and r1[0] == "seen-once" and r2 and r2[0] == "tripped")
 print(f"{ok_n} passed, {bad_n} failed"); sys.exit(1 if bad_n else 0)
