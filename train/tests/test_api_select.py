@@ -64,8 +64,8 @@ eq(run(R, [T + 'alpha_tests.rs']), (0, 'SELECT alpha_tests\n', 'why alpha_tests:
 eq(run(R, [T + 'gamma_tests.rs', T + 'alpha_tests.rs', T + 'gamma_tests.rs'])[1], 'SELECT alpha_tests gamma_tests\n', 'several: unique and sorted')
 eq(run(R, [T + 'gone_tests.rs']), (0, 'NONE\n', 'ignored %sgone_tests.rs: no such file under the root: deleted, not selected\n' % T), 'a deleted program (the path is not under the root) is NOT selected, and it is said')
 eq(run(R, [T + 'gone_tests.rs', T + 'alpha_tests.rs'])[1], 'SELECT alpha_tests\n', 'a deleted program beside a changed one: only the one that exists')
-eq(run(R, [T + 'ENDPOINTS.md'])[1:], ('NONE\n', 'ignored %sENDPOINTS.md: no test program names "ENDPOINTS.md" in a string\n' % T), 'a file in the tests folder that is not a .rs file is no program')
-eq(run(R, [T + 'alpha_tests.rs.bak'])[1], 'NONE\n', 'a name that only begins like a program is no program')
+eq(run(R, [T + 'ENDPOINTS.md'])[:2], (0, 'WHOLE\n'), 'a data file directly in the tests folder that no program names: WHOLE (rule 5)')
+eq(run(R, [T + 'alpha_tests.rs.bak'])[1], 'WHOLE\n', 'a name that only begins like a program is no program: it is a data file nobody names, so WHOLE')
 eq(run(R, ['backend/crates/sample_project-db/tests/alpha_tests.rs', 'backend/crates/sample_project-apix/tests/alpha_tests.rs', 'x/' + T + 'alpha_tests.rs']), (0, 'NONE\n', ''), 'a test of ANOTHER crate, or the same path under another folder, is not selected and not mentioned')
 
 print('# rule 2: a changed helper folder')
@@ -76,22 +76,23 @@ eq(run(R, [T + 'vector_support/mod.rs'])[1], 'SELECT beta_tests\n', 'one user')
 eq(run(R, [T + 'common/mod.rs', T + 'common/harness.rs', T + 'support/share_email.rs'])[1], 'SELECT alpha_tests beta_tests ocr_tests pubcrate_tests pubmod_tests share_tests tight_tests\n', 'two helper folders: the users of both, each once')
 eq(run(R, [T + 'alpha_tests.rs', T + 'common/mod.rs'])[2].splitlines()[0], 'why alpha_tests: changed', 'a program that changed and includes a changed helper is said once, as changed')
 rc, out, err = run(R, [T + 'fixtures/a.json'])
-check('a data folder NO program includes by the two forms or names in a string selects nothing, and the path is said', (rc, out) == (0, 'NONE\n') and err == 'ignored %sfixtures/a.json: no test program includes the folder tests/fixtures (by `mod fixtures;` or `#[path = "fixtures/`) or names "fixtures/" in a string\n' % T)
-# rule 4 (the observer's ruling, 9 Dec: a changed test data file is a changed test): a program naming the folder in a string
+check('a DATA file in a folder NO program includes or names: WHOLE, and stderr says which file and why', (rc, out) == (0, 'WHOLE\n')
+      and err == 'whole: %sfixtures/a.json: a changed data file that no test program names: the crate runs whole, so that the change cannot go unseen\n' % T)
+# rule 3 (the observer's ruling, 9 Dec: a changed test data file is a changed test): a program naming the folder in a string
 import tempfile as _tf, shutil as _sh
 _R4 = _tf.mkdtemp(prefix='api-select-r4-')
 for _rel, _txt in ((T + 'data_tests.rs', 'fn p() -> &str { "tests/fixtures/x.json" }\n'), (T + 'other_tests.rs', '// fixtures/ only in a comment\nfn q() {}\n'),
                    (T + 'fixtures/x.json', '{}'), (T + 'seed.sql', ''), (T + 'raw_tests.rs', 'const S: &str = r#"load seed.sql"#;\n')):
     _p = os.path.join(_R4, _rel); os.makedirs(os.path.dirname(_p), exist_ok=True); open(_p, 'w').write(_txt)
-eq(run(_R4, [T + 'fixtures/x.json']), (0, 'SELECT data_tests\n', 'why data_tests: names changed test data tests/fixtures/ in a string\n'), 'rule 4: a changed file in tests/fixtures/ selects the program naming "fixtures/" in a string, not one naming it in a comment')
-eq(run(_R4, [T + 'seed.sql'])[:2], (0, 'SELECT raw_tests\n'), 'rule 4: a data file directly in tests/ is selected by its name in a raw string')
+eq(run(_R4, [T + 'fixtures/x.json']), (0, 'SELECT data_tests\n', 'why data_tests: names changed file tests/fixtures/x.json in a string\n'), 'rule 3: a changed file in tests/fixtures/ selects the program naming "fixtures/" in a string, not one naming it in a comment')
+eq(run(_R4, [T + 'seed.sql'])[:2], (0, 'SELECT raw_tests\n'), 'rule 3: a data file directly in tests/ is selected by its name in a raw string')
 _sh.rmtree(_R4, ignore_errors=True)
 eq(run(R, [T + 'nowhere/x.rs'])[1], 'NONE\n', 'a folder that is not there (deleted) selects nothing')
 eq(run(R, [T + 'own/part.rs']), (0, 'SELECT own\n', 'why own: changed\n'), 'a folder with its own main.rs is a test program by Cargo\'s rule: selected as changed')
 eq(run(R, [T + 'common/deep/er/x.rs'])[1], 'SELECT alpha_tests beta_tests pubcrate_tests pubmod_tests\n', 'a file deeper inside the helper folder counts for the folder')
 
 print('# rule 3: anything else selects nothing')
-eq(run(R, ['backend/crates/sample_project-api/src/routes/users.rs']), (0, 'NONE\n', ''), 'a change under src/ alone: NONE (the lib tests are another step), and nothing on stderr')
+eq(run(R, ['backend/crates/sample_project-api/src/routes/users.rs']), (0, 'NONE\n', ''), 'a changed .rs file under src/ that no program names: NONE (the lib tests are another step: the Captain\'s rule), and nothing on stderr')
 eq(run(R, ['backend/Cargo.lock', 'backend/Cargo.toml', 'backend/crates/sample_project-api/Cargo.toml', 'README.md', 'backend/migrations/1_x.sql']), (0, 'NONE\n', ''), 'the workspace lock and manifest, the crate\'s manifest, a migration: not this script\'s to place')
 eq(run(R, []), (0, 'NONE\n', ''), 'empty input: NONE, exit 0')
 eq(run(R, ['', '  ', '\t']), (0, 'NONE\n', ''), 'blank lines are no paths')
@@ -114,9 +115,76 @@ eq((rc, out), (0, 'SELECT alpha_tests\n'), '%d hostile names (a space, $(), back
 eq(len([l for l in err.splitlines() if l.startswith('ignored ')]), len(HOSTILE), 'each hostile path is ignored, and said')
 check('nothing that is not printable reaches stdout or stderr, and no line is over 500 characters', all(ch.isprintable() or ch == '\n' for ch in out + err) and all(len(l) < 500 for l in err.splitlines()))
 check('every selected name, in every case above, is plain', all(S.NAME.fullmatch(n) for n in out.split()[1:]))
-names, why, ignored = S.select([T + 'alpha_tests.rs', T + 'common/mod.rs', T + 'a b.rs'], R)
-eq((names, why['alpha_tests'], why['beta_tests'], [p for p, _ in ignored]), (['alpha_tests', 'beta_tests', 'pubcrate_tests', 'pubmod_tests'], 'changed', 'includes changed helper tests/common', [T + 'a b.rs']),
+names, why, ignored, whole = S.select([T + 'alpha_tests.rs', T + 'common/mod.rs', T + 'a b.rs'], R)
+eq((names, why['alpha_tests'], why['beta_tests'], [p for p, _ in ignored], whole), (['alpha_tests', 'beta_tests', 'pubcrate_tests', 'pubmod_tests'], 'changed', 'includes changed helper tests/common', [T + 'a b.rs'], False),
    'select(): the same answer as a function (the replay imports it by path)')
+
+print('# readers (rule 3), WHOLE (rule 5), and what selects nothing (rule 4)')
+C = 'backend/crates/sample_project-api/'
+RR = tree({T + 'inc_tests.rs': 'const A: &str = include_str!("../src/routes/users.rs");\n', T + 'pin_tests.rs': 'let p = manifest.join("src/middleware/auth.rs");\n', T + 'full_tests.rs': 'let p = "backend/crates/sample_project-api/src/tasks/sweep.rs";\n',
+           T + 'fmt_tests.rs': 'let p = format!("{}/src/tasks/sweep.rs", root);\n', T + 'walk_tests.rs': 'let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("src"); let e = read_dir("../src/ocr/");\n',
+           T + 'name_tests.rs': 'let f = dir.join("sample.pdf");\n', T + 'raw_tests.rs': 'let f = r#"see "auth.rs" here"#;\n',
+           T + 'comment_tests.rs': '// "only_comment.rs" and "data_in_comment.bin"\n/* "in_block.bin" */\nfn t() {}\n', T + 'longer_tests.rs': 'let a = "xsample.pdf"; let b = "sample.pdfx"; let c = "sample_pdf"; let d = "my-sample.pdf"; let e = "a.sample.pdf";\n',
+           T + 'data_tests.rs': 'let j = load("/tests/golden/expect.json");\n', T + 'dir_tests.rs': 'let d = "golden2/";\n', T + 'top_tests.rs': 'let s = include_str!("seed.sql");\n',
+           T + 'sentence_tests.rs': 'let m = "uses single-node golden3"; let n = "mygolden3/"; let o = "golden3x/y";\n',
+           T + 'golden/expect.json': '', T + 'golden2/other.bin': '', T + 'golden3/x.bin': '', T + 'golden3/helper.rs': '', T + 'seed.sql': '', T + 'unnamed.sql': '',
+           C + 'src/routes/users.rs': '', C + 'src/ocr/sample.pdf': '', C + 'Cargo.toml': '', C + 'build.rs': '', 'backend/crates/sample_project-db/tests/q_tests.rs': ''})
+DBX = 'backend/crates/sample_project-db/'
+sel = lambda paths, **kw: run(RR, paths, **kw)[1].strip()
+eq(run(RR, [C + 'src/routes/users.rs']), (0, 'SELECT inc_tests\n', 'why inc_tests: names changed file src/routes/users.rs in a string\n'),
+   'a changed src file: the program that includes it as text (include_str!("../src/routes/users.rs")), with its why')
+eq(sel([C + 'src/middleware/auth.rs']), 'SELECT pin_tests raw_tests', 'a source-pin guard that names the path ("src/middleware/auth.rs"), and a program that names the file inside a raw string')
+eq(sel([C + 'src/tasks/sweep.rs']), 'SELECT fmt_tests full_tests', 'the file name at the end of a longer path ("backend/crates/sample_project-api/src/...") or after a "{}" of a format string')
+eq(sel([C + 'src/ocr/sample.pdf']), 'SELECT name_tests', 'a data file under src/: by its file name in a string; "xsample.pdf", "sample.pdfx", "sample_pdf", "my-sample.pdf" and "a.sample.pdf" are other names')
+eq(run(RR, [C + 'src/routes/only_comment.rs', C + 'src/lib.rs', C + 'src/ocr/walked.rs']), (0, 'NONE\n', ''),
+   'rule 4: a changed .rs file under src/ that NO program names (a name in a comment does not count; nor does a program that only names the folder "src" or "../src/ocr/") selects nothing and says nothing')
+eq(run(RR, [C + 'src/ocr/other.pdf'])[:2], (0, 'WHOLE\n'), 'rule 5: a changed DATA file under src/ that no program names answers WHOLE (a program naming only its folder does not name it)')
+eq(run(RR, [C + 'src/ocr/data_in_comment.bin'])[2], 'whole: %ssrc/ocr/data_in_comment.bin: a changed data file that no test program names: the crate runs whole, so that the change cannot go unseen\n' % C, 'a name in a comment does not count: WHOLE, with its why on stderr')
+eq(sel([C + 'src/in_block.bin']), 'WHOLE', 'nor does a name in a block comment')
+eq(sel([T + 'golden/expect.json']), 'SELECT data_tests', 'test data in tests/<dir>/ that no program includes: the program naming "/tests/golden/..." in a string')
+eq(sel([T + 'golden2/new.bin']), 'SELECT dir_tests', 'test data: the program naming the folder "golden2/" in a string, for any file of it')
+eq(sel([T + 'golden3/x.bin']), 'WHOLE', 'a data folder named only as a word ("uses single-node golden3") or as part of a longer name ("mygolden3/", "golden3x/y") is not named: WHOLE')
+eq(run(RR, [T + 'golden3/helper.rs'])[1:], ('NONE\n', 'ignored %sgolden3/helper.rs: no test program includes or names it\n' % T), 'a .rs file in a tests folder that no program includes or names: nothing, and it is said (not WHOLE: it is no data)')
+eq((sel([T + 'seed.sql']), sel([T + 'unnamed.sql'])), ('SELECT top_tests', 'WHOLE'), 'a data file directly in tests/: by its name in a string; one nobody names: WHOLE')
+eq(run(RR, [T + 'inc_tests.rs', C + 'src/routes/users.rs'])[1:], ('SELECT inc_tests\n', 'why inc_tests: changed\n'), 'a program that is itself changed AND names a changed file: its why stays "changed"')
+eq(sel([C + 'src/routes/users.rs', T + 'unnamed.sql']), 'WHOLE', 'WHOLE wins over a selection: the word alone on the line')
+eq(run(RR, [C + 'src/routes/users.rs', T + 'unnamed.sql'])[2].count('\n'), 1, 'and then stderr says why it is WHOLE, not a why line for each program')
+eq(sel([C + 'Cargo.toml', C + 'build.rs', C + 'benches/b.rs', C + 'README.md', 'backend/Cargo.lock', 'backend/migrations/1.sql']), 'NONE', 'rule 6: the crate\'s own manifest and build script, a bench, the workspace lock, a migration: nothing here (never WHOLE)')
+eq(sel([C + 'src/../tests/top_tests.rs', C + 'src/./x.pdf', C + 'src//x.pdf']), 'NONE', 'a src path with .., . or an empty part is not placed (and is not a data file that forces WHOLE)')
+HS = [C + 'src/$(id).pdf', C + 'src/a b.bin', C + "src/it's.json", C + 'src/-rf.dat', C + 'src/a;b.sql', C + 'src/x\x1b[31m.bin']
+rc, out, err = run(RR, HS)
+check('hostile data file names under src/ can only ever give the word WHOLE: never a name on stdout, nothing unprintable on stderr', (rc, out) == (0, 'WHOLE\n') and err.count('\n') == 6 and all(ch.isprintable() or ch == '\n' for ch in err))
+RH = tree({T + 'h_tests.rs': 'let a = "$(id).pdf"; let b = "x.*"; let c = "a b.bin";\n'})
+eq((run(RH, [C + 'src/$(id).pdf', C + 'src/a b.bin'])[1], run(RH, [C + 'src/xyz'])[1]), ('SELECT h_tests\n', 'WHOLE\n'), 'a file name is looked for as plain text: "$(id).pdf" names that file, and "x.*" is no pattern that names xyz')
+eq([S.names(l, 'src/ocr/sample.pdf') for l in ('sample.pdf', 'src/ocr/sample.pdf', '../src/ocr/sample.pdf', '/src/ocr/sample.pdf', '{}/src/ocr/sample.pdf', 'a/b/sample.pdf', 'see sample.pdf here', 'xsample.pdf then sample.pdf', 'sample.pdf.bak')],
+   [True] * 9, 'names(): the file name, alone or at the end of a path, also later in a string after a longer name')
+eq([S.names(l, 'src/ocr/sample.pdf') for l in ('xsample.pdf', 'sample.pdfx', 'sample_pdf', 'sample.pdf_x', 'my-sample.pdf', 'a.sample.pdf', 'src/ocr/sample', 'src/ocr/', 'src', 'ocr/', 'src/routes/users.rs', 'src/ocr/other.pdf', '')],
+   [False] * 13, 'names(): not part of a longer name, not the folder alone, not another file of the folder')
+eq([S.names(l, 'tests/golden/x.json', 'golden') for l in ('golden/', '/tests/golden/y.json', 'x.json', 'a/golden/', 'tests/golden', 'golden', 'uses golden', 'mygolden/', 'my-golden/', 'goldenx/', 'golden.d/')],
+   [True, True, True, True, False, False, False, False, False, False, False], 'names(): test data: "<dir>/" in the string, or the file name; not the folder with no slash, a word in a sentence, or a longer name')
+eq((S.select([C + 'src/ocr/other.pdf'], RR), S.select([C + 'src/routes/users.rs'], RR), S.select([DBX + 'tests/q_tests.rs'], RR, 'sample_project-db')[0]),
+   (([], {}, [], True), (['inc_tests'], {'inc_tests': 'names changed file src/routes/users.rs in a string'}, [], False), ['q_tests']),
+   'select(), as the replay calls it: names, why, ignored, and whether the crate runs WHOLE; a third argument names the crate')
+eq(S.names('golden/', 'src/golden/x.json'), False, 'names(): the folder form is for test data only: with no folder given, "golden/" names nothing')
+
+print('# --crate (lane 6\'s spec): any crate, and several at once')
+RC = tree({T + 'a_tests.rs': 'mod common;\n', T + 'common/mod.rs': '', 'backend/crates/sample_project-db/tests/q_tests.rs': 'let s = include_str!("../src/queries/libs.rs");\n', 'backend/crates/sample_project-db/tests/r_tests.rs': '',
+           'backend/crates/sample_project-db/src/queries/libs.rs': '', 'backend/crates/sampleci-mcp/tests/m_tests.rs': '', 'backend/crates/no-tests/src/lib.rs': '', C + 'src/x.rs': ''})
+DB = 'backend/crates/sample_project-db/'
+CH = [T + 'a_tests.rs', DB + 'tests/r_tests.rs', DB + 'src/queries/libs.rs', DB + 'src/data/seed.bin']
+eq(run(RC, CH), (0, 'SELECT a_tests\n', 'why a_tests: changed\n'), 'no --crate: sample_project-api, the old one-line form, and another crate\'s files are not mentioned')
+eq(run(RC, CH, ['--root', RC, '--crate', 'sample_project-api']), (0, 'SELECT a_tests\n', 'why a_tests: changed\n'), 'a single --crate sample_project-api: the same line, no crate word')
+eq(run(RC, CH[:3], ['--root', RC, '--crate', 'sample_project-db']), (0, 'SELECT q_tests r_tests\n', 'why q_tests: names changed file src/queries/libs.rs in a string\nwhy r_tests: changed\n'), 'a single --crate of another crate: ITS tests folder is read, the old one-line form')
+eq(run(RC, CH, ['--root', RC, '--crate', 'sample_project-db'])[:2], (0, 'WHOLE\n'), 'and its unnamed data file answers WHOLE for it')
+rc, out, err = run(RC, CH, ['--crate', 'sample_project-db', '--root', RC, '--crate', 'sample_project-api', '--crate', 'sampleci-mcp'])
+eq((rc, out), (0, 'WHOLE sample_project-db\nSELECT sample_project-api a_tests\nNONE sampleci-mcp\n'), 'several --crate: one line for each, in the order given, the crate as the second word: WHOLE <crate>, SELECT <crate> <names>, NONE <crate>')
+eq(err, 'whole sample_project-db: %ssrc/data/seed.bin: a changed data file that no test program names: the crate runs whole, so that the change cannot go unseen\nwhy sample_project-api a_tests: changed\n' % DB, 'and stderr carries the crate too')
+eq(run(RC, CH[:3], ['--root', RC, '--crate', 'sample_project-api', '--crate', 'sample_project-db'])[1], 'SELECT sample_project-api a_tests\nSELECT sample_project-db q_tests r_tests\n', 'two crates: each its own programs, nothing mixed')
+for what, args in (('a crate with no tests folder', ['--crate', 'no-tests']), ('a crate that is not there', ['--crate', 'nosuch']), ('a crate name with a slash', ['--crate', '../sample_project-api']), ('a capital letter', ['--crate', 'sample_project-api']),
+                   ('a name with a slash that still points at a real folder', ['--crate', 'sample_project-api/../sample_project-api']), ('an empty name', ['--crate', '']), ('a name with a space', ['--crate', 'a b']), ('$(id)', ['--crate', '$(id)']), ('a crate named twice', ['--crate', 'sample_project-api', '--crate', 'sample_project-api']),
+                   ('one good crate and one with no tests folder', ['--crate', 'sample_project-api', '--crate', 'no-tests']), ('--crate with no name', ['--crate'])):
+    eq(run(RC, CH, ['--root', RC] + args)[:2], (2, ''), '--crate: %s: exit 2, and NOT ONE line on stdout (no answer for the good crate either)' % what)
+check('a crate name is checked before it is ever joined to a path', all(not S.CRATE.fullmatch(x) for x in ('../x', 'a/b', 'A', '', '-x', 'a b', 'x' * 65)) and S.CRATE.fullmatch('sample_project-arrow-flight') and S.CRATE.fullmatch('sampleci_x'))
 
 print('# could not look: exit 2, never 0')
 eq(run(os.path.join(TMP, 'no-such-root'), [T + 'alpha_tests.rs'])[:2], (2, ''), 'a root that is not there: exit 2, nothing on stdout')
@@ -139,13 +207,19 @@ eq(run(None, [], ['--root'])[0], 2, '--root with no folder: exit 2')
 eq(run(None, [T + 'alpha_tests.rs'], [], cwd=R)[:2], (0, 'SELECT alpha_tests\n'), 'with no --root the current folder is the root')
 
 print('# the contract of the output, and the file itself')
-for paths in ([T + 'alpha_tests.rs'], [T + 'common/mod.rs'], [], [T + 'gone.rs'], HOSTILE):
+for paths in ([T + 'alpha_tests.rs'], [T + 'common/mod.rs'], [], [T + 'gone.rs'], HOSTILE, [T + 'ENDPOINTS.md']):
     rc, out, err = run(R, paths)
-    check('stdout is exactly ONE line, SELECT <names> or NONE (%d paths in)' % len(paths), out.count('\n') == 1 and (out == 'NONE\n' or out.startswith('SELECT ')) and all(l.startswith(('why ', 'ignored ')) for l in err.splitlines()))
+    check('stdout is exactly ONE line, SELECT <names>, NONE or WHOLE (%d paths in)' % len(paths), out.count('\n') == 1 and (out in ('NONE\n', 'WHOLE\n') or out.startswith('SELECT ')) and all(l.startswith(('why ', 'ignored ', 'whole: ')) for l in err.splitlines()))
 src = open(SCRIPT).read()
 check('the file stands alone: standard library only, no import from this repo', [l.split()[1].split('.')[0] for l in src.splitlines() if l.startswith(('import ', 'from '))] == ['os', 're', 'sys']
       and sorted(set(l.split()[1] for l in src.splitlines() if l.startswith('    import '))) == ['shutil', 'subprocess', 'tempfile'])
-check('it writes nothing outside its self-test: it opens files to read only, and builds no regex or command from the input but with the name escaped', src.count("open(") == 3 and src.count("open(path, 'rb')") == 2 and "open(p, 'w')" in src and 're.escape(folder)' in src and 're.escape(needle)' in src and 'only_re' not in src)
+lit = lambda text: (open(os.path.join(TMP, 'lit.rs'), 'w').write(text), S.read_program(os.path.join(TMP, 'lit.rs'), {})[1])[1]
+eq(lit('// "c.txt"\n/* "b.txt"\n "b2.txt" */\nlet q = \'"\'; let a = "plain.txt"; let r = r#"raw "q" f.txt"#; let rr = r"r2.txt"; let by = b"bytes.bin";\nlet m = "two\nlines.txt"; let e = "es\\"c.txt"; fn f<\'a>(x: &\'a str) { "life.txt" }\n'),
+   ['plain.txt', 'raw "q" f.txt', 'r2.txt', 'bytes.bin', 'two\nlines.txt', 'es\\"c.txt', 'life.txt'],
+   'the string literals of a program: not a comment, a block comment or a char literal; a raw string, a byte string, a string over two lines, an escaped quote, and a lifetime does not open one')
+check('it writes nothing outside its self-test, reads a program file in ONE place, and searches for a name from the input as plain text (or escaped), never as a pattern of its own',
+      src.count('open(') == 3 and src.count("open(path, 'rb')") == 1 and src.count('def read_program(') == 1 and src.count("open(p, 'w')") == 2 and 'only_re' not in src
+      and src.count('re.compile(') == 5 and src.count('re.search(') == 2 and src.count('re.escape(') == 1 and 'd = re.escape(folder)' in src and 're.match(' not in src and 're.sub(' not in src)
 r = subprocess.run([sys.executable, '-I', SCRIPT, '--selftest'], capture_output=True, text=True)
 check('its own --selftest passes (exit 0, "all passed")', r.returncode == 0 and r.stdout.strip().endswith('all passed') and 'FAIL' not in r.stdout)
 
@@ -167,10 +241,12 @@ eq([A.estimate(M, k, 1400, 6000)[0] for k in (0, 1, 2, 3, 4, 5, 6, 20)], [700, 7
 eq(A.estimate(M, 700, 1400, 6000), (700 + 5300 * 0.5, 600 + 5400 * 0.5, 800 + 5200 * 0.5), 'estimate: over 20 selected (a shared helper): the fixed part and a share of the rest by programs selected over programs ran')
 eq((A.estimate(M, 1, 1400, 50), A.estimate(M, 1400, 1400, 6000)[0]), ((50, 50, 50), 6000), 'estimate: never more than the row\'s measured seconds (a row that failed in 50 s stays 50; every program selected saves nothing)')
 eq((A.estimate(M, 1, 1400, 6000, whole=True), A.estimate({}, 1, 1400, 6000)), ((6000, 6000, 6000), (6000, 6000, 6000)), 'estimate: a WHOLE-backend row is left as it is; with no measured rows there is no estimate, so no saving is claimed')
+eq((A.answer_of((['a'], {'a': 'changed'}, [], True)), A.answer_of((['a'], {}, [('p', 'r')], False))[3], A.answer_of((['a'], {}, []))), ((['a'], {'a': 'changed'}, [], True), False, (['a'], {}, [], False)),
+   'the replay reads the WHOLE answer as the fourth thing, and takes the first form of the file (three things, no WHOLE) too')
 sel, path = A.load_select(os.path.join(TMP, 'no-product'))
 check('the replay holds no copy of the rule: it imports the ONE file by path (train/patches when the product checkout has none)', os.path.samefile(path, os.path.join(HERE, '..', 'patches', 'check-tests-lane-api-select.py'))
       and 'mod[ \\t]+' not in open(REPLAY).read() and '#[path' not in open(REPLAY).read().split('"""', 2)[2])
-P = tree({'scripts/check-tests-lane-api-select.py': open(os.path.join(HERE, '..', 'patches', 'check-tests-lane-api-select.py')).read().replace("CRATE_TESTS = 'backend", "MARK = 1\nCRATE_TESTS = 'backend")})
+P = tree({'scripts/check-tests-lane-api-select.py': open(os.path.join(HERE, '..', 'patches', 'check-tests-lane-api-select.py')).read().replace("DEFAULT_CRATE = 'sample_project-api'", "MARK = 1\nDEFAULT_CRATE = 'sample_project-api'")})
 check('when the product checkout has its own copy, that is the one imported', getattr(A.load_select(P)[0], 'MARK', 0) == 1)
 check('the replay opens the store read-only and writes only where --out says', "?mode=ro" in open(REPLAY).read() and open(REPLAY).read().count("'w')") == 2)
 

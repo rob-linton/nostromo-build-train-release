@@ -11,50 +11,89 @@ Three things are in this repo. The change to the product script is lane 6's; the
 ## 1. The selection: `train/patches/check-tests-lane-api-select.py`
 
 ONE standalone file (Python 3, standard library only, no import from this repo). Lane 6 ships it byte for byte as the
-product's `scripts/check-tests-lane-api-select.py`.
+product's `scripts/check-tests-lane-api-select.py`. It reads files under the root and writes nothing.
 
 ```
-git diff --name-only <base> <head> | check-tests-lane-api-select.py [--root <repo>]
+git diff --name-only <base> <head> | check-tests-lane-api-select.py [--root <repo>] [--crate <name>]...
 check-tests-lane-api-select.py --selftest
 ```
 
 | | |
 |---|---|
 | input | changed paths on standard input, one a line, relative to the repo root; `--root` (default: the current folder) |
-| stdout | exactly ONE line: `SELECT <name> <name> ...` (unique, sorted, each `[A-Za-z0-9_][A-Za-z0-9_-]{0,127}`) or `NONE` |
-| stderr | `why <name>: changed`, `why <name>: includes changed helper tests/<dir>`, `ignored <path>: <reason>` |
-| exit | 0 answered; 2 could not look (the root or the tests folder cannot be read, a read error). Never 0 on a failed read |
+| `--crate` | the crate whose `backend/crates/<name>/tests/` is read. Default `sample_project-api`. The name must match `[a-z0-9][a-z0-9_-]{0,63}` and the crate must have a tests folder. May be given several times |
+| stdout, one crate (or none named) | exactly ONE line: `SELECT <name> <name> ...` (unique, sorted, each `[A-Za-z0-9_][A-Za-z0-9_-]{0,127}`), `NONE`, or `WHOLE` |
+| stdout, several `--crate` | one line for each crate, in the order given, the crate as the second word: `SELECT <crate> <name> ...`, `NONE <crate>`, `WHOLE <crate>` |
+| stderr | `why <name>: <reason>` for each selected program; `whole: <path>: <reason>` when the answer is WHOLE; `ignored <path>: <reason>` for a path in a tests folder it cannot place. With several crates: `why <crate> <name>: ...`, `whole <crate>: ...` |
+| exit | 0 answered; 2 could not look (the root or a crate's tests folder cannot be read, a crate name that is not plain, a crate named twice, a read error). Never 0 on a failed read, and then not one line on stdout, for any crate |
 
-The rules:
+The rules, for a crate C at `backend/crates/C`:
 
-1. `backend/crates/sample_project-api/tests/<name>.rs` changed and the file EXISTS under the root: `<name>`. A path that is
-   not there was deleted: not selected.
-2. A file under `backend/crates/sample_project-api/tests/<dir>/` changed: every program `tests/*.rs` that includes that
-   helper folder by one of the two forms the tree uses:
-   - `mod <dir>;` at the start of a line (spaces, `pub` or `pub(crate)` before it allowed). In the tree:
+1. `tests/<name>.rs` changed and the file EXISTS under the root: `<name>`. A path that is not there was deleted: not
+   selected.
+2. A file under `tests/<dir>/` changed: every program `tests/*.rs` that includes that helper folder by one of the two
+   forms the tree uses:
+   - `mod <dir>;` at the start of a line (spaces, `pub` or `pub(crate)` before it allowed). In sample_project-api:
      `mod common;` in 774 programs, `mod vector_support;` 65, `mod mcp_harness;` 42, `mod retrieval_eval_common;` 2.
-   - `#[path = "<dir>/...` anywhere in a line. In the tree: `#[path = "support/share_email.rs"]` 30,
+   - `#[path = "<dir>/...` anywhere in a line. In sample_project-api: `#[path = "support/share_email.rs"]` 30,
      `#[path = "support/fake_ocr.rs"]` 4, `#[path = "common/mod.rs"]` 2, `#[path = "common/license_signing.rs"]` 1,
      `#[path = "common/license.rs"]` 1.
    A comment, a string, `mod commons;` or `use crate::common` does not count. When `tests/<dir>/main.rs` exists, `<dir>`
-   is a test program of its own (Cargo's rule) and is selected as changed (the tree has none today).
-3. Anything else: nothing. A change under `src/` alone selects no program (the lib tests are another step).
+   is a test program of its own (Cargo's rule) and is selected as changed (no crate has one today).
+3. READERS (the observer's ruling, 9 Dec 2026: [private quotation omitted]; lane 6's spec). A changed
+   file under `src/` (any file), a changed file under `tests/<dir>/` that no program includes by rule 2, or a changed
+   file directly in `tests/` that is not a `.rs` program: every program whose source NAMES it inside a string literal
+   (`"..."`, `r"..."`, `r#"..."#`, `b"..."`; a comment does not count):
+   - its file name, alone or at the end of a path: `"sample.pdf"`, `"src/ocr/sample.pdf"`,
+     `include_str!("../src/routes/users.rs")`. Not as part of a longer name (`"xsample.pdf"`).
+   - for a file in `tests/<dir>/` only: the folder, as `"<dir>/"` (`"fixtures/"`, `"/tests/fixtures/x.json"`: a test
+     that builds the path from the folder). Not as part of a longer name (`"myfixtures/"`).
+4. A changed `.rs` file under `src/` that no program names: nothing (the crate's lib tests are another step: the
+   Captain's rule), and nothing is said. A changed `.rs` file in a tests folder that no program includes or names:
+   nothing, and it is said on stderr.
+5. A changed DATA file (not `.rs`) under `src/` or `tests/` that NO program names: `WHOLE`. The crate runs whole, so
+   that a data edit cannot go unseen. WHOLE wins over any selection for that crate.
+6. Anything else: nothing. The crate's own `Cargo.toml` and `build.rs`, a path outside `backend/crates/C`, another
+   crate's files. Migrations are the tests-lane's own exception, not this script's.
 
-Known limits, each said on stderr when it happens:
+What the rules give on the real tree (product commit revision-c63d88732, every tracked file of the 45 crates that have a
+tests folder asked ONE at a time; 27 crates have no tests folder, and `--crate` on one of them is exit 2):
 
-- `tests/fixtures/` is read by ONE program through a path in a string, not by either form: a change there selects
-  nothing ([private quotation omitted]).
-- A change to `tests/common/` selects 775 programs: most of the crate. Narrowing by the single helper FILE is possible
-  for the `#[path = ...]` form only; it is not done.
-- A program that reads a source file as text (`include_str!("../src/...")`: 15 programs) is not selected by a change to
-  that source file.
+| the changed file | answers |
+|---|---|
+| a `.rs` file under `src/` (1,276) | NONE 1,177; 1 to 5 programs 98; 6 to 20 programs 1 |
+| a data file under `src/` (21) | WHOLE 20; 1 program 1 (`src/testdata/ocr_scan_sample.pdf`) |
+| a data file under `tests/` (87) | 1 to 5 programs 32; 6 to 20 programs 7; over 20 programs 28; WHOLE 20 |
+| a `.rs` file in a tests helper folder (38) | over 20 programs 16; 6 to 20 programs 8; 1 to 5 programs 10; NONE 4 |
 
-sha256 of the file: `d47926df1b504fb98fa4cdc63c878b08a873a83cb8ac177595bb6d16f200f67f`.
+Known limits:
+
+- A program that WALKS a source folder and reads whatever it finds names no file, so a changed `.rs` file it would
+  read does not select it (rule 4). In sample_project-api today: `classification_label_write_invalidation_audit`,
+  `pr_1703_followup_parked_library_query_audit`, `pr_2026_07_12_cold_ratchet_tests`,
+  `pr_2026_10_09_label_source_write_site_census_tests`, `pr_2026_07_27_node_fingerprint_single_implementation_tests`
+  (found by `read_dir` beside `"src"`, `"crates"` or `"backend/crates"`). The pre-cut full run runs every program.
+- A program of crate A that names a source file of crate B (`"sample_project-db/src/queries/folders.rs"` in an API test)
+  is selected only by its file name, and only when A is one of the crates asked and the changed file is under A.
+  A change to crate B's file does not select crate A's program: each crate is answered from its own files.
+- A file name that is also an everyday word in the tests selects the programs that use the word: a changed
+  `src/routes/mod.rs` selects 5 programs that hold `"mod.rs"`; a data file named `x.pdf` would select the two
+  programs that hold the string `"x.pdf"`, and so would NOT answer WHOLE.
+- Rule 5 treats every file that is not `.rs` as data: a changed `tests/README.md`, `tests/CATALOG.md` or the i18n
+  catalogue under `sample_project-api/src/i18n/` answers WHOLE for its crate.
+- A change to `tests/common/` in sample_project-api selects 775 programs: most of the crate. Narrowing by the single
+  helper FILE is possible for the `#[path = ...]` form only; it is not done.
+- String literals are found by a small scan of the Rust text (comments, raw strings, strings, char literals). A
+  macro that builds a file name from pieces (`concat!("sam", "ple.pdf")`) is not seen; nested block comments are
+  read as one comment up to the first `*/`.
+
+sha256 of the file: `732210f4bb3e922846deb7f11b12a87dc7a875379ffd7eacb2d0366de9d9bbb2`.
 
 ## 2. The replay: `train/bin/measure/api_narrow_replay.py`
 
 Read-only. It imports the selection file by path (the product checkout's copy when it has one, else `train/patches`)
-and holds no second copy of the rule. Over the store's ended rows of the last 24 hours with `T:check-tests-lane`:
+and holds no second copy of the rule. It asks for `sample_project-api` only (the time model is measured for that crate
+alone). A row whose selection answers WHOLE is left at its measured seconds: nothing saved. Over the store's ended rows of the last 24 hours with `T:check-tests-lane`:
 the change's files (the status page's cache; git in a clone when the cache has none), the programs that ran against
 the programs selected at THAT commit, the measured seconds, and an estimate of the narrowed seconds.
 

@@ -53,6 +53,12 @@ def load_select(product=PRODUCT):
     raise SystemExit('the selection script is in neither place')
 
 
+def answer_of(got):
+    """Pure. What the file's select() gave -> (names, why, ignored, does the crate run WHOLE). The first form of the file
+    gave three things and had no WHOLE answer."""
+    return got[0], got[1], got[2], bool(got[3]) if len(got) > 3 else False
+
+
 def per_change(stem, kind, pr):
     """Pure. Is this a row of ONE change, as apart from a pre-cut row of a release? The store gives a per-change row its
     change number; a release's pre-cut rows have none and are named for the cut (crall, crcon, cr3bin, crfe-full, ...:
@@ -206,14 +212,15 @@ def main():
                 n['the row\'s commit is not in the clone'] += 1
                 continue
             try:
-                names, why, ignored = sel.select(files, root)
+                got = sel.select(files, root)
             except sel.CouldNotLook as ex:
                 n['the selection could not look (%s)' % ex] += 1
                 continue
-            est, lo, hi = estimate(model, len(names), ran, secs, whole=k['whole'])
-            helper = sum(1 for v in why.values() if v != 'changed')
-            out.append({'tag': tag, 'pr': pr, 'sha8': (sha or '')[:8], 'form': form, 'wide': wide, 'secs': secs, 'ran': ran, 'selected': len(names), 'by_helper': helper,
-                        'ignored': len(ignored), 'whole': k['whole'], 'other': k['other'], 'cut': cut, 'src': src, 'est': est, 'lo': lo, 'hi': hi,
+            names, why, ignored, crate_whole = answer_of(got)
+            est, lo, hi = estimate(model, len(names), ran, secs, whole=k['whole'] or crate_whole)
+            out.append({'tag': tag, 'pr': pr, 'sha8': (sha or '')[:8], 'form': form, 'wide': wide, 'secs': secs, 'ran': ran, 'selected': len(names),
+                        'by_helper': sum(1 for v in why.values() if v.startswith('includes ')), 'by_name': sum(1 for v in why.values() if v.startswith('names ')),
+                        'ignored': len(ignored), 'whole': k['whole'], 'crate_whole': crate_whole, 'other': k['other'], 'cut': cut, 'src': src, 'est': est, 'lo': lo, 'hi': hi,
                         'green': all(x[0] == 0 for x in json.loads(steps))})
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -232,10 +239,10 @@ def main():
         L.append('%s: %d' % (title, len(g)))
         if not g:
             continue
-        L.append('   programs ran %d in all (median %d a row); selected %d in all (median %d a row; rows with 0: %d, 1 to 5: %d, 6 to 20: %d, over 20: %d); selected through a changed helper: %d' % (
+        L.append('   programs ran %d in all (median %d a row); selected %d in all (median %d a row; rows with 0: %d, 1 to 5: %d, 6 to 20: %d, over 20: %d); selected through a changed helper: %d; selected because the program names a changed file in a string: %d; rows where the selection answers WHOLE (a changed data file that no program names: the crate runs whole, nothing saved): %d' % (
             sum(r['ran'] for r in g), statistics.median(r['ran'] for r in g), sum(r['selected'] for r in g), statistics.median(r['selected'] for r in g),
             sum(1 for r in g if r['selected'] == 0), sum(1 for r in g if 1 <= r['selected'] <= 5), sum(1 for r in g if 6 <= r['selected'] <= 20), sum(1 for r in g if r['selected'] > 20),
-            sum(r['by_helper'] for r in g)))
+            sum(r['by_helper'] for r in g), sum(r['by_name'] for r in g), sum(1 for r in g if r['crate_whole'])))
         L.append('   seconds now: %d in all = %.1f place-hours (median %d s a row); estimated narrowed: %.1f place-hours (range %.1f to %.1f); saved: %.1f place-hours (range %.1f to %.1f)' % (
             sum(r['secs'] for r in g), h(sum(r['secs'] for r in g)), statistics.median(r['secs'] for r in g), h(sum(r['est'] for r in g)), h(sum(r['lo'] for r in g)), h(sum(r['hi'] for r in g)),
             h(sum(r['secs'] - r['est'] for r in g)), h(sum(r['secs'] - r['hi'] for r in g)), h(sum(r['secs'] - r['lo'] for r in g))))
@@ -249,7 +256,7 @@ def main():
         with open(os.path.join(a.out, 'summary.txt'), 'w') as fh:
             fh.write('\n'.join(L) + '\n')
         with open(os.path.join(a.out, 'rows.tsv'), 'w') as fh:
-            cols = ('tag', 'pr', 'sha8', 'form', 'wide', 'green', 'secs', 'ran', 'selected', 'by_helper', 'ignored', 'whole', 'other', 'cut', 'src', 'est', 'lo', 'hi')
+            cols = ('tag', 'pr', 'sha8', 'form', 'wide', 'green', 'secs', 'ran', 'selected', 'by_helper', 'by_name', 'ignored', 'whole', 'crate_whole', 'other', 'cut', 'src', 'est', 'lo', 'hi')
             fh.write('\t'.join(cols) + '\n')
             for r in out:
                 fh.write('\t'.join(','.join(r[c]) if isinstance(r[c], list) else str(int(r[c]) if isinstance(r[c], float) else r[c]) for c in cols) + '\n')
