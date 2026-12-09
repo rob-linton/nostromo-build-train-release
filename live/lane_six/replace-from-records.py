@@ -13,7 +13,14 @@ for t in tags:
     d = json.load(open(os.path.join(L, f[0])))
     e = d['env']
     env = dict(x.split('=', 1) for x in shlex.split(e)) if isinstance(e, str) else e
-    call = shlex.split(env['L6_CALL'])
+    if 'L6_CALL' in env:
+        call = shlex.split(env['L6_CALL'])
+    elif d['script'].endswith('queue-X-l1-rows-run.sh'):   # older records: rebuild the rowsr call from args + SLOTPICK_DB
+        a = shlex.split(d['args']) if isinstance(d['args'], str) else list(d['args'])
+        pr = ''.join(c for c in a[0] if c.isdigit())[-5:]
+        call = ['rowsr', pr, a[1], a[0], env.get('SLOTPICK_DB', '0')] + a[2:]
+    else:
+        print(f'# NO-CALL {t}', file=sys.stderr); sys.exit(2)
     fn = call[0]
     out = []
     for i, a in enumerate(call):
