@@ -29,7 +29,8 @@ store reads and the last 400 KB of the automatic launcher's log (rr/autocover.lo
 "standard checks" the guest arm runs for such a change are not in the store: they are read from the arm's own result
 files ($TRAIN_ARM_WORKER, default /var/tmp/example-lane/arm_worker; only each check's key, exit code and whether cargo was
 blocked, for the open guest changes), so a change that has had them is not said to be untested, and a check that only
-needs a build host is not said to have failed.
+needs a build host is not said to have failed. A failed check named in <state>/ARM-RED-ON-MAIN.tsv (or the file
+$TRAIN_ARM_RED_ON_MAIN names; kept by hand, read only) is shown as "fails on main too", not charged to the change.
 Read-only, except for the one page it writes and the GitHub cache."""
 import calendar
 import collections
@@ -46,6 +47,7 @@ import time
 STATE = os.environ.get('TRAIN_V3_STATE', os.path.expanduser('~/train-v3'))
 RR = os.environ.get('TRAIN_RR', '/var/tmp/example-lane/rr')
 ARM_WORKER = os.environ.get('TRAIN_ARM_WORKER', '/var/tmp/example-lane/arm_worker')   # the guest arm's own record of the standard checks (read only)
+RED_ON_MAIN = os.environ.get('TRAIN_ARM_RED_ON_MAIN', os.path.join(STATE, 'ARM-RED-ON-MAIN.tsv'))   # standard checks judged, by hand, to fail on main too
 CACHE = os.environ.get('TRAIN_V3_CACHE', STATE)      # where the GitHub cache (pr-meta.json) is kept; a trial points it at a scratch folder
 CORES = 96
 SLOTS = {'worker_a': 'h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e'.split(),
@@ -916,41 +918,87 @@ def cargo_blocked(x):
     return counted or CARGO_MARK in str(x.get('tail') or '')
 
 
-def arm_result(items, when=None):
+def arm_result(items, when=None, known=None):
     """Pure. The guest arm's result list -> {'run': checks the arm ran, 'passed': how many of them ended 0, 'failed': [the
-    short keys of those that really failed], 'blocked': [the short keys of those that need a build host], 'skipped':
-    checks listed but left alone by the arm, 'when': the file's time}; None when `items` is not a list. In order:
-      rc 0                                  passed
-      rc another number, cargo blocked      needs a build host (cargo_blocked(): not a failure)
-      rc another number, or the word TIMEOUT   failed
+    short keys of those that really failed], 'main_red': [(short key, note) of those that fail on main too], 'blocked':
+    [the short keys of those that need a build host], 'skipped': checks listed but left alone by the arm, 'when': the
+    file's time}; None when `items` is not a list.
+    known: {a check's key exactly as the arm records it: a short note}, the checks someone has shown to fail on main
+    itself (known_red(): a list kept by hand). In order:
+      rc 0                                  passed (on the list or not)
+      rc another number, cargo blocked      needs a build host (cargo_blocked(): not a failure, on the list or not)
+      rc another number, or the word TIMEOUT   fails on main too when its key is on the list; otherwise failed
       rc any other word (NOT-RUN, N/A)      not run: neither passed nor failed
-    run = passed + failed + those that need a build host."""
+    run = passed + failed + those that fail on main too + those that need a build host."""
     if not isinstance(items, list):
         return None
-    out = {'run': 0, 'passed': 0, 'failed': [], 'blocked': [], 'skipped': 0, 'when': when}
+    known = known or {}
+    out = {'run': 0, 'passed': 0, 'failed': [], 'main_red': [], 'blocked': [], 'skipped': 0, 'when': when}
     for x in items:
         if not isinstance(x, dict):
             continue
         rc = x.get('rc')
         name = short_key(x.get('key')) or 'a check with no name'
-        if isinstance(rc, int) and not isinstance(rc, bool):
-            out['run'] += 1
-            if rc == 0:
-                out['passed'] += 1
-            elif cargo_blocked(x):
-                out['blocked'].append(name)
-            else:
-                out['failed'].append(name)
-        elif str(rc).strip().upper() == 'TIMEOUT':
-            out['run'] += 1
-            out['failed'].append(name)
-        else:
+        number = isinstance(rc, int) and not isinstance(rc, bool)
+        if not number and str(rc).strip().upper() != 'TIMEOUT':
             out['skipped'] += 1
+            continue
+        out['run'] += 1
+        if number and rc == 0:
+            out['passed'] += 1
+        elif number and cargo_blocked(x):
+            out['blocked'].append(name)
+        elif str(x.get('key') or '').strip() in known:
+            out['main_red'].append((name, known[str(x.get('key') or '').strip()] or MAIN_NOTE))
+        else:
+            out['failed'].append(name)
     return out
 
 
+MAIN_NOTE = 'being fixed on main'                    # said of a check on the list whose entry has an empty note
+NOTE_MAX = 80                                        # a note is cut at this many characters on the page
+RED_MAX = 65536                                      # at most this much of the list file is read
+
+
+def known_red(text):
+    """Pure. The hand-kept list of standard checks that fail on main too -> {key: note}. One entry a line, three fields
+    separated by tabs: the check's key exactly as the guest arm records it; a short note in plain words (may be empty);
+    who judged it and when, with the evidence. A line starting with '#' is a comment. A line without all three fields,
+    or with no key or no third field, is ignored. The note is other people's text: page() escapes it."""
+    out = {}
+    for ln in (text or '').split('\n'):
+        if not ln.strip() or ln.lstrip().startswith('#'):
+            continue
+        f = [x.strip() for x in ln.rstrip('\r').split('\t')]
+        if len(f) >= 3 and f[0] and f[2]:
+            out[f[0]] = f[1]
+    return out
+
+
+_RED = {'key': None, 'v': {}}            # the list as last parsed: read again only when the file changes
+
+
+def read_known(path=None):
+    """The list of standard checks that fail on main too (known_red()), from <state>/ARM-RED-ON-MAIN.tsv or the file
+    $TRAIN_ARM_RED_ON_MAIN names. A missing or unreadable file is no entries. At most RED_MAX bytes are read (a line cut
+    by that limit is dropped), and the file is parsed again only when its time or size changes. Nothing is written."""
+    path = path or RED_ON_MAIN
+    try:
+        st = os.stat(path)
+        key = (path, st.st_mtime_ns, st.st_size)
+        if _RED['key'] != key:
+            with open(path, 'rb') as fh:
+                text = fh.read(RED_MAX + 1).decode('utf-8', 'replace')
+            if len(text.encode('utf-8', 'replace')) > RED_MAX:
+                text = text[:RED_MAX].rsplit('\n', 1)[0]
+            _RED.update(key=key, v=known_red(text))
+        return _RED['v']
+    except OSError:
+        return {}
+
+
 def arm_at_head(res, since, head=''):
-    """Pure. One change's standard checks as the card uses them -> {'state', 'run', 'passed', 'failed', 'blocked', 'skipped', 'when'}.
+    """Pure. One change's standard checks as the card uses them -> {'state', 'run', 'passed', 'failed', 'main_red', 'blocked', 'skipped', 'when'}.
     res: read_arm()'s answer (None = no result file; {'ok': False} = one that could not be read; else arm_result()'s
     figures plus 'head', the commit the arm's own log names, or '').
     since: when the change's PRESENT commit appeared (the store's head_since, else GitHub's created_at); head: that commit.
@@ -958,9 +1006,9 @@ def arm_at_head(res, since, head=''):
     later than the commit, or the arm's log names this commit); 'earlier' (the file is older than the commit, or the log
     names another commit); 'undated' (nothing says when the present commit appeared)."""
     if res is None:
-        return {'state': 'none', 'run': 0, 'passed': 0, 'failed': [], 'blocked': [], 'skipped': 0, 'when': None}
+        return {'state': 'none', 'run': 0, 'passed': 0, 'failed': [], 'main_red': [], 'blocked': [], 'skipped': 0, 'when': None}
     if not res.get('ok'):
-        return {'state': 'unknown', 'run': 0, 'passed': 0, 'failed': [], 'blocked': [], 'skipped': 0, 'when': res.get('when')}
+        return {'state': 'unknown', 'run': 0, 'passed': 0, 'failed': [], 'main_red': [], 'blocked': [], 'skipped': 0, 'when': res.get('when')}
     named, head = (res.get('head') or '').lower(), (head or '').lower()
     if named and head:
         state = 'here' if head.startswith(named) else 'earlier'
@@ -968,8 +1016,8 @@ def arm_at_head(res, since, head=''):
         state = 'here' if (res.get('when') or 0) > since else 'earlier'
     else:
         state = 'undated'
-    return {'state': state, 'run': res['run'], 'passed': res['passed'], 'failed': list(res['failed']), 'blocked': list(res.get('blocked') or []), 'skipped': res['skipped'],
-            'when': res.get('when')}
+    return {'state': state, 'run': res['run'], 'passed': res['passed'], 'failed': list(res['failed']), 'main_red': [tuple(x) for x in (res.get('main_red') or [])],
+            'blocked': list(res.get('blocked') or []), 'skipped': res['skipped'], 'when': res.get('when')}
 
 
 def checks_words(a):
@@ -983,16 +1031,22 @@ def checks_words(a):
     if a['state'] == 'undated':
         return 'standard checks ran; for which commit is not known'
     left = ('; %d not run' % a['skipped']) if a['skipped'] else ''
-    names = lambda xs: ', '.join(xs[:3]) + ((' and %d more' % (len(xs) - 3)) if len(xs) > 3 else '')
+    names = lambda xs, sep=', ': sep.join(xs[:3]) + ((' and %d more' % (len(xs) - 3)) if len(xs) > 3 else '')
     host = ('%s (%s)' % (build_host_words(len(a['blocked'])), names(a['blocked']))) if a['blocked'] else ''
+    main = ('%s (%s)' % (on_main_words(len(a['main_red'])), names(['%s: %s' % (k, (note or MAIN_NOTE)[:NOTE_MAX]) for k, note in a['main_red']], '; '))) if a['main_red'] else ''
     if not a['run']:
         return 'standard checks: none run' + left
-    if not a['failed'] and not a['blocked']:
+    if not a['failed'] and not a['blocked'] and not a['main_red']:
         return 'standard checks: %d run, all passed%s' % (a['run'], left)
-    if not a['failed'] and not a['passed']:              # every check that was tried needs cargo: nothing was checked here
+    if not a['failed'] and not a['passed'] and not a['main_red']:      # every check that was tried needs cargo: nothing was checked here
         return 'standard checks: none could run here, %s%s' % (host, left)
-    return 'standard checks: %d run, %d passed%s%s%s' % (a['run'], a['passed'], (', %d failed (%s)' % (len(a['failed']), names(a['failed']))) if a['failed'] else '',
-                                                        (', ' + host) if host else '', left)
+    return 'standard checks: %d run, %d passed%s%s%s%s' % (a['run'], a['passed'], (', %d failed (%s)' % (len(a['failed']), names(a['failed']))) if a['failed'] else '',
+                                                          (', ' + main) if main else '', (', ' + host) if host else '', left)
+
+
+def on_main_words(n):
+    """Pure. '1 fails on main too', '2 fail on main too'."""
+    return '%d %s on main too' % (n, 'fails' if n == 1 else 'fail')
 
 
 def build_host_words(n):
@@ -1003,12 +1057,12 @@ def build_host_words(n):
 _ARM = {'dir': None, 'names': {}, 'files': {}}       # the folder's listing (kept while the folder is unchanged) and each file as last parsed
 
 
-def read_arm(pr, folder=None):
+def read_arm(pr, folder=None, known=None):
     """The guest arm's newest result for one change -> None when there is no result file for it; {'ok': False, 'when'}
     when the newest cannot be used (over ARM_MAX bytes, not JSON, not a list) or the folder cannot be read; else
     arm_result()'s figures with 'ok': True and 'head': the commit named by the arm's log (run-<change>-par.log, when it
     begins with an ARM line and was written with the result file; a later refused attempt overwrites the log, and then
-    it says nothing). With a file for each of two hosts the newer is the one used. Nothing is written."""
+    it says nothing). With a file for each of two hosts the newer is the one used. known: see arm_result. Nothing is written."""
     folder = folder or ARM_WORKER
     try:
         at = os.stat(folder)
@@ -1033,14 +1087,14 @@ def read_arm(pr, folder=None):
     if best is None:
         return None
     path, st = os.path.join(folder, best[0]), best[1]
-    key = (st.st_mtime_ns, st.st_size)
+    key = (st.st_mtime_ns, st.st_size, tuple(sorted((known or {}).items())))     # a change to the list is a change to the answer
     if (_ARM['files'].get(path) or (None,))[0] == key:
         return _ARM['files'][path][1]
     out = {'ok': False, 'when': st.st_mtime}
     try:
         if st.st_size <= ARM_MAX:
             with open(path, 'rb') as fh:
-                got = arm_result(json.loads(fh.read(ARM_MAX + 1).decode('utf-8', 'replace')), st.st_mtime)
+                got = arm_result(json.loads(fh.read(ARM_MAX + 1).decode('utf-8', 'replace')), st.st_mtime, known)
             if got is not None:
                 out = dict(got, ok=True, head='')
                 log = os.path.join(folder, 'run-%d-par.log' % int(pr))
@@ -1150,7 +1204,7 @@ def guest_summary(now, changes, runs, running=None, waiting=None, total=None, st
             'share': (tot['secs'] / all_secs) if all_secs else None, 'all_secs': all_secs, 'all_runs': (total or (None, None))[1],
             'untested': sum(1 for r in rows if r['untested']), 'own_pending': sum(1 for r in rows if r['own_pending']),
             'checks': {'changes': sum(1 for r in rows if r['checked']), 'run': sum(r['checks']['run'] for r in rows if r['checked']),
-                       'failed': sum(len(r['checks']['failed']) for r in rows if r['checked']), 'blocked': sum(len(r['checks']['blocked']) for r in rows if r['checked']),
+                       'failed': sum(len(r['checks']['failed']) for r in rows if r['checked']), 'main_red': sum(len(r['checks']['main_red']) for r in rows if r['checked']), 'blocked': sum(len(r['checks']['blocked']) for r in rows if r['checked']),
                        'skipped': sum(r['checks']['skipped'] for r in rows if r['checked']),
                        'earlier': sum(1 for r in rows if r['checks']['state'] == 'earlier'), 'unknown': sum(1 for r in rows if r['checks']['state'] in ('unknown', 'undated'))},
             'rows': rows[:max(0, cap)], 'more': max(0, len(rows) - max(0, cap)),
@@ -1188,8 +1242,10 @@ def guest_row_words(r, g):
         age = ('about ' if r['opened'] else 'over ') + span(now - r['floor'])
     a = r['checks']
     if r['checked']:                                     # the standard checks ran on its present commit: say so before anything about its own tests
-        said = ('standard checks passed' if not a['failed'] else ('standard checks passed except %d, being read' % len(a['failed'])) if (a['passed'] or a['blocked']) else
-                'standard checks failed (all %d), being read' % len(a['failed'])) + ((' (%s)' % build_host_words(len(a['blocked']))) if a['blocked'] else '') + '; '
+        aside = ([on_main_words(len(a['main_red']))] if a['main_red'] else []) + ([build_host_words(len(a['blocked']))] if a['blocked'] else [])
+        said = (('standard checks passed' if a['passed'] else 'no standard check passed') if not a['failed'] else       # a check that fails on main too is not charged to this change
+                ('standard checks passed except %d, being read' % len(a['failed'])) if (a['passed'] or aside) else
+                'standard checks failed (all %d), being read' % len(a['failed'])) + ((' (%s)' % ', '.join(aside)) if aside else '') + '; '
         yet, none = 'its own tests not yet run', 'its own tests not run'
     else:
         said = {'earlier': 'standard checks ran on an earlier commit; ', 'unknown': 'standard checks not known; ', 'undated': 'standard checks ran, for which commit is not known; '}.get(a['state'], '')
@@ -1248,7 +1304,7 @@ def guests_words(g):
             'checked': '%d of %d' % (k['changes'], g['open']),
             'checks': '%s at %s present commit; %s run in all, %d failed, %s%s%s%s' % (
                 'open change has had them' if g['open'] == 1 else 'open changes have had them', 'its' if g['open'] == 1 else 'their', count_of(k['run'], 'check'), k['failed'],
-                build_host_words(k['blocked']), ('; %d not run' % k['skipped']) if k['skipped'] else '', ('; %d only on an earlier commit' % k['earlier']) if k['earlier'] else '', ('; %d not known' % k['unknown']) if k['unknown'] else ''),
+((on_main_words(k['main_red']) + ', ') if k['main_red'] else '') + build_host_words(k['blocked']), ('; %d not run' % k['skipped']) if k['skipped'] else '', ('; %d only on an earlier commit' % k['earlier']) if k['earlier'] else '', ('; %d not known' % k['unknown']) if k['unknown'] else ''),
             'opened': '%d in the last 7 days%s' % (g['opened_7d'], old),
             'runs': '%d in the last 24 hours; %d ended red%s' % (t['finished_24h'], t['red'], ('; %d more stopped early when a newer commit replaced them' % t['stopped']) if t['stopped'] else ''),
             'now': '%d on a slot now, %d waiting for a slot' % (g['on_slot'], g['waiting']),
@@ -1443,9 +1499,10 @@ def enrich(d, now):
         for ch in gs['changes']:
             if ch['state'] == 'OPEN':
                 ch['group'], ch['held'] = stands(ch, known, facts)
+        red = read_known()
         ask = [ch['pr'] for ch in gs['changes'] if ch['state'] == 'OPEN']        # the launcher's log is read only while a guest change is open
         g = d['guests'] = guest_summary(now, gs['changes'], gs['runs'], on_slot, {int(x['pr']): x['n'] for x in d['queue'] if x['pr'].isdigit()}, gs['total'], gs['start'], gs['runs_start'],
-                                        read_looks(ask, now) if ask else {'hours': 0.0, 'looks': {}}, mismatch=gs['mismatch'], arms={n: read_arm(n) for n in ask})
+                                        read_looks(ask, now) if ask else {'hours': 0.0, 'looks': {}}, mismatch=gs['mismatch'], arms={n: read_arm(n, known=red) for n in ask})
         for r in g['rows']:
             r['info'] = info(r['pr'], str(r['pr']) in rel_n)
     busy = sum(len(v['slots']) for v in d['hosts'].values())
@@ -1823,7 +1880,9 @@ def page(d, every):
                           'A change counts as merged or closed when the record first saw it so. Slot-hours are the time its own test runs spent on a build slot. Dates and times are local.' % e(', '.join(FLEET))),
         ('Standard checks', 'a set of quick checks the train runs for an outside author\'s change before any of the change\'s own tests. The guest arm records them itself, not in the train\'s store of test runs, so they are shown apart from the change\'s own tests. '
                             'They count for a change only when they ran on its present commit. A standard check that needs cargo cannot run where the guest arm runs: '
-                            'it is shown as "needs a build host", not as failed, and is settled by one of the change\'s own rows on a build host.'),
+                            'it is shown as "needs a build host", not as failed, and is settled by one of the change\'s own rows on a build host. '
+                            'A failed check that someone has shown to fail the same way on main itself is shown as "fails on main too" and is not charged to the change: those checks are on a short list kept by hand '
+                            '(ARM-RED-ON-MAIN.tsv), each line naming who showed it and how, and a line comes off when main is fixed.'),
         ('<span class="chip kc-warn">&#9650; not yet tested</span>and<span class="chip kc-note" style="margin-left:5px">own tests not yet run</span>',
          'both are for a guest change that is ready (not a draft, not held) and has been open for more than %d hours. The first: neither the standard checks nor a test run of its own on its present commit. '
          'The second: the standard checks ran, and no test run of its own has started.' % (GUEST_GAP // 3600)),

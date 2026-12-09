@@ -18,6 +18,7 @@ TMP = tempfile.mkdtemp(prefix="test-live-")
 os.environ["TRAIN_V3_STATE"] = os.path.join(TMP, "state")       # set before the import: live.py reads them once
 os.environ["TRAIN_RR"] = os.path.join(TMP, "rr")
 os.environ["TRAIN_V3_CACHE"] = os.path.join(TMP, "cache")
+os.environ["TRAIN_ARM_RED_ON_MAIN"] = os.path.join(TMP, "arm-red-on-main.tsv")      # the hand-kept list: a temp file, absent until a test writes it
 os.environ["TRAIN_ARM_WORKER"] = os.path.join(TMP, "arm_worker")       # the guest arm's results: a temp folder, never the real one
 os.environ.pop("TRAIN_FLEET_AUTHORS", None)                     # the tests below expect the default fleet login
 for d_ in ("state", "rr", "cache", "arm_worker"):
@@ -672,12 +673,12 @@ SIX = [item("scripts/check-local-gate-parity.py"), item("scripts/check-lint-gate
 ONE_BAD = SIX[:4] + [item("bench/clearance-leak/run.sh selftest", 1, log_file="x.log", log_excerpt="boom")] + SIX[4:]
 LEFT = SIX + [item("scripts/check-tests-lane.sh", "NOT-RUN", secs=0), item("scripts/check-share-cap-guard.sh", "NOT-RUN", rc_raw=2), item("scripts/x.sh", "N/A"), item("scripts/slow.sh", "TIMEOUT"),
               item("scripts/governance-safety-battery.sh", 1), item("scripts/check-api-only-build.sh", 2), item("scripts/fourth.sh", 3), item("scripts/fifth.sh", -9)]
-check("standard checks: six that passed", L.arm_result(SIX, 77) == {"run": 6, "passed": 6, "failed": [], "blocked": [], "skipped": 0, "when": 77})
-check("standard checks: one failed is named by its short key", L.arm_result(ONE_BAD, 5) == {"run": 7, "passed": 6, "failed": ["clearance-leak/run.sh selftest"], "blocked": [], "skipped": 0, "when": 5})
+check("standard checks: six that passed", L.arm_result(SIX, 77) == {"run": 6, "passed": 6, "failed": [], "main_red": [], "blocked": [], "skipped": 0, "when": 77})
+check("standard checks: one failed is named by its short key", L.arm_result(ONE_BAD, 5) == {"run": 7, "passed": 6, "failed": ["clearance-leak/run.sh selftest"], "main_red": [], "blocked": [], "skipped": 0, "when": 5})
 check("standard checks: a check the arm left alone is neither passed nor failed; a timeout is a failure",
-      L.arm_result(LEFT) == {"run": 11, "passed": 6, "failed": ["slow.sh", "governance-safety-battery.sh", "check-api-only-build.sh", "fourth.sh", "fifth.sh"], "blocked": [], "skipped": 3, "when": None})
+      L.arm_result(LEFT) == {"run": 11, "passed": 6, "failed": ["slow.sh", "governance-safety-battery.sh", "check-api-only-build.sh", "fourth.sh", "fifth.sh"], "main_red": [], "blocked": [], "skipped": 3, "when": None})
 check("standard checks: zero checks, things that are not checks, and a file that is not a list",
-      L.arm_result([]) == {"run": 0, "passed": 0, "failed": [], "blocked": [], "skipped": 0, "when": None} and L.arm_result(["x", 3, None, item("scripts/a.sh"), {"rc": True}, {"key": "k"}])["run"] == 1 and
+      L.arm_result([]) == {"run": 0, "passed": 0, "failed": [], "main_red": [], "blocked": [], "skipped": 0, "when": None} and L.arm_result(["x", 3, None, item("scripts/a.sh"), {"rc": True}, {"key": "k"}])["run"] == 1 and
       L.arm_result(["x", 3, None, item("scripts/a.sh"), {"rc": True}, {"key": "k"}])["skipped"] == 2 and L.arm_result({"key": "x", "rc": 0}) is None and L.arm_result(None) is None and
       L.arm_result([{"rc": 1}])["failed"] == ["a check with no name"])
 check("standard checks: nothing of a check's output is kept", "tail" not in json.dumps(L.arm_result(ONE_BAD)) and "TAIL-TEXT" not in json.dumps(L.arm_result(LEFT)))
@@ -723,7 +724,7 @@ arm_file(701, "worker_a", LEFT, C0 + 5000, name="l6-701-res-worker_a-par.json.ol
 arm_file(7010, "worker_a", LEFT, C0 + 6000)                                                       # another change whose number begins the same
 a701 = L.read_arm(701)
 check("arm files: with a file for each of two hosts the newest wins; set-aside copies and other changes' files are not read",
-      a701 == {"run": 6, "passed": 6, "failed": [], "blocked": [], "skipped": 0, "when": C0 + 900, "ok": True, "head": ""} and L.read_arm(7010)["run"] == 11)
+      a701 == {"run": 6, "passed": 6, "failed": [], "main_red": [], "blocked": [], "skipped": 0, "when": C0 + 900, "ok": True, "head": ""} and L.read_arm(7010)["run"] == 11)
 arm_file(701, "worker_a", ONE_BAD, C0 + 1000)
 check("arm files: the other host's file, once it is the newer, is the one used", L.read_arm(701)["failed"] == ["clearance-leak/run.sh selftest"] and L.read_arm(701)["when"] == C0 + 1000)
 arm_file(702, "worker_a", None, C0 + 100, raw="[{ not json")
@@ -797,7 +798,7 @@ check("marks: each row's line for the standard checks", [wa[n]["checks"] for n i
 check("marks: the launcher's looks are told for a change with no own run on its present commit and nothing waiting", ra[801]["looks"] == (1, NOW - HR) and ra[806]["looks"] == (2, NOW - HR) and
       ra[805]["looks"] is None and ra[815]["looks"] is None)
 check("marks: the card's totals for the standard checks count open guest changes checked on their present commit, never the fleet's",
-      ga["checks"] == {"changes": 10, "run": 7 * 6 + 7 + 2 + 11, "failed": 1 + 2 + 5, "blocked": 0, "skipped": 3, "earlier": 2, "unknown": 1})
+      ga["checks"] == {"changes": 10, "run": 7 * 6 + 7 + 2 + 11, "failed": 1 + 2 + 5, "main_red": 0, "blocked": 0, "skipped": 3, "earlier": 2, "unknown": 1})
 wga = L.guests_words(ga)
 check("marks: the headline counts the two cases apart, in their own words",
       wga["lead"] == "16 guest changes are open, all by ann. 5 of them have been open for more than 2 hours and are not yet tested: no standard checks and no test run on their present commit. "
@@ -873,7 +874,7 @@ check("build host: only the literal marker counts, and an output that is not tex
       grp(cb("k.sh", 1, 0, ["a", MARK])) == BLOCKED and grp(cb("k.sh", 1, 0, 7)) == FAILED and grp({"rc": 1, "cargo_blocked": 1}) == dict(BLOCKED, blocked=["a check with no name"]))
 B99 = SIX + [cb("governance-safety-battery.sh", 1, 2, TAIL2), cb("check-api-only-build.sh", 1, 1, TAIL2), cb("check-tests-lane.sh", "NOT-RUN", 0), cb("check-share-cap-guard.sh", "NOT-RUN", 1, TAIL2, rc_raw=2)]
 check("build host: a made-up result like #86099's: the two cargo checks are apart from passed, failed and not run",
-      L.arm_result(B99) == {"run": 8, "passed": 6, "failed": [], "blocked": ["governance-safety-battery.sh", "check-api-only-build.sh"], "skipped": 2, "when": None})
+      L.arm_result(B99) == {"run": 8, "passed": 6, "failed": [], "main_red": [], "blocked": ["governance-safety-battery.sh", "check-api-only-build.sh"], "skipped": 2, "when": None})
 check("build host: nothing of a check's output is kept, only whether the marker was there", "tailbold" not in json.dumps(L.arm_result(B99)) and "CARGO" not in json.dumps(L.arm_result(B99)) and
       "alert" not in json.dumps(L.arm_result(B99)))
 BOTH = ONE_BAD + [cb("a.sh", 1, 1), cb("b.sh", 2, 0, TAIL2)]
@@ -903,7 +904,7 @@ check("build host: the mark's sentence says 'passed' when nothing really failed,
 check("build host: a change whose checks all need a build host has not been checked here: it is 'not yet tested', and its line says why",
       not rh[854]["checked"] and rh[854]["untested"] and not rh[854]["own_pending"] and wh[854]["first"] == "no test run yet, 5 h 00 min after it was opened" and
       wh[854]["checks"] == "standard checks: none could run here, 2 need a build host (a.sh, b.sh)" and rh[851]["own_pending"] and rh[852]["own_pending"] and not rh[855]["own_pending"])
-check("build host: the card's totals count the three groups apart", gh["checks"] == {"changes": 4, "run": 8 + 9 + 7 + 8, "failed": 1, "blocked": 2 + 2 + 1 + 2, "skipped": 4, "earlier": 0, "unknown": 0} and
+check("build host: the card's totals count the three groups apart", gh["checks"] == {"changes": 4, "run": 8 + 9 + 7 + 8, "failed": 1, "main_red": 0, "blocked": 2 + 2 + 1 + 2, "skipped": 4, "earlier": 0, "unknown": 0} and
       L.guests_words(gh)["checks"] == "open changes have had them at their present commit; 32 checks run in all, 1 failed, 7 need a build host; 4 not run" and L.guests_words(gh)["checked"] == "4 of 5")
 one_host = L.guest_summary(NOW, [ch(853, "ann", head=HEAD, head_since=C0)], [], arms=harms)
 check("build host: one check that needs a build host, in the headline figure", L.guests_words(one_host)["checks"] == "open change has had them at its present commit; 7 checks run in all, 0 failed, 1 needs a build host")
@@ -930,6 +931,118 @@ check("build host page: the legend says what 'needs a build host' means", "A sta
 arm_file(720, "worker_a", B99, C0 + 100)
 check("build host: read from a result file like any other", L.read_arm(720)["blocked"] == ["governance-safety-battery.sh", "check-api-only-build.sh"] and L.read_arm(720)["failed"] == [] and
       "CARGO" not in json.dumps(L.read_arm(720)))
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 12. standard checks that fail on main too: a short list kept by hand, read from a file (here a temp one)
+CLK = "bench/clearance-leak/run.sh selftest"
+WHO = "lane 3, 9 Dec 2026: main da143157 and the change both give 2 failed, 681 passed"
+check("main list: the tests read a temp file, and none is there yet", L.RED_ON_MAIN == os.path.join(TMP, "arm-red-on-main.tsv") and not os.path.exists(L.RED_ON_MAIN) and L.read_known() == {})
+check("main list: a complete line is an entry: key, note, who judged it", L.known_red("%s\tbeing fixed on main\t%s\n" % (CLK, WHO)) == {CLK: "being fixed on main"})
+check("main list: comments and blank lines are skipped; Windows line ends and spaces round a field do no harm; fields after the third are ignored",
+      L.known_red("# key<TAB>note<TAB>who\n\n   \n  # another comment\n#scripts/commented.sh\tnote\twho\n  # scripts/c2.sh\tn\tw\n %s \t fails on main too \t %s \t extra\r\nscripts/b.sh\tnote b\twho b\r\n" % (CLK, WHO)) ==
+      {CLK: "fails on main too", "scripts/b.sh": "note b"})
+check("main list: a line without all three fields is ignored, and so is one with no key or nobody named",
+      L.known_red("scripts/a.sh\tnote only\nscripts/b.sh\n\tnote\twho\nscripts/c.sh\tnote\t\nscripts/d.sh\tnote\t   \nscripts/e.sh note who (spaces, not tabs)\nscripts/ok.sh\tn\tw\n") == {"scripts/ok.sh": "n"})
+check("main list: an entry with an empty note is kept (the page then says 'being fixed on main')", L.known_red("scripts/a.sh\t\twho\n") == {"scripts/a.sh": ""} and L.MAIN_NOTE == "being fixed on main")
+check("main list: nothing at all is no entries", L.known_red("") == {} and L.known_red(None) == {} and L.known_red("# only a comment\n") == {})
+EVIL_NOTE = "see <script>alert('note')</script> <b>bold</b>"
+LONG_NOTE = "it fails on main in just the same way and the fix is on its way " * 4
+check("main list: a note is kept as written (the page escapes it and cuts it)", L.known_red("k\t%s\tw\n" % EVIL_NOTE) == {"k": EVIL_NOTE} and len(L.known_red("k\t%s\tw\n" % LONG_NOTE)["k"]) > 200)
+with open(L.RED_ON_MAIN, "w") as fh:
+    fh.write("# checks shown to fail on main itself\n%s\tbeing fixed on main\t%s\n" % (CLK, WHO))
+check("main list: read from the file", L.read_known() == {CLK: "being fixed on main"})
+with open(L.RED_ON_MAIN, "w") as fh:
+    fh.write("scripts/first.sh\tnote one\twho\n" + "# padding\n" * 7000 + "scripts/too-far.sh\tnote\twho\n")
+check("main list: at most 64 KB of the file is read", os.path.getsize(L.RED_ON_MAIN) > L.RED_MAX == 65536 and L.read_known() == {"scripts/first.sh": "note one"})
+pad = "scripts/first.sh\tnote one\twho\n" + "# padding\n" * 6548
+with open(L.RED_ON_MAIN, "w") as fh:
+    fh.write(pad + "scripts/cut.sh\tnote\t" + "w" * 400 + "\n")
+check("main list: a line cut short by the 64 KB limit is dropped, not taken as an entry", len(pad) < L.RED_MAX < len(pad) + 300 and L.read_known() == {"scripts/first.sh": "note one"})
+with open(L.RED_ON_MAIN, "w") as fh:
+    fh.write("%s\t\t%s\n" % (CLK, WHO))
+check("main list: a changed file is read again; an unchanged one is not parsed again", L.read_known() == {CLK: ""} and L.read_known() is L.read_known())
+os.remove(L.RED_ON_MAIN)
+check("main list: a file that has gone is no entries, and one that cannot be read is no error", L.read_known() == {} and L.read_known(os.path.join(TMP, "no", "such.tsv")) == {} and L.read_known(TMP) == {})
+
+KN = {CLK: "being fixed on main", "scripts/on-list-passes.sh": "n", "scripts/on-list-cargo.sh": "n", "scripts/on-list-notrun.sh": "n", "scripts/on-list-slow.sh": ""}
+ELEVEN = SIX + [item("scripts/p%d.sh" % i_) for i_ in range(4)] + [item(CLK, 1, log_file="x.log")]
+check("fails on main too: a result of #86078's shape: its one failure is on the list",
+      L.arm_result(ELEVEN, 9, KN) == {"run": 11, "passed": 10, "failed": [], "main_red": [("clearance-leak/run.sh selftest", "being fixed on main")], "blocked": [], "skipped": 0, "when": 9} and
+      L.arm_result(ELEVEN, 9)["failed"] == ["clearance-leak/run.sh selftest"] and L.arm_result(ELEVEN, 9)["main_red"] == [] and L.arm_result(ELEVEN, 9, {})["main_red"] == [])
+FOUR = SIX + [item("scripts/real.sh", 1), item(CLK, 2), cb("a.sh", 1, 1), cb("b.sh", 1, 0, TAIL2), item("scripts/left.sh", "NOT-RUN"),
+              item("scripts/on-list-passes.sh", 0), cb("on-list-cargo.sh", 1, 2), item("scripts/on-list-notrun.sh", "NOT-RUN"), item("scripts/on-list-slow.sh", "TIMEOUT")]
+r4g = L.arm_result(FOUR, None, KN)
+check("fails on main too: the four groups together, and those not run", (r4g["run"], r4g["passed"], r4g["failed"], r4g["skipped"]) == (13, 7, ["real.sh"], 2) and
+      r4g["main_red"] == [("clearance-leak/run.sh selftest", "being fixed on main"), ("on-list-slow.sh", "being fixed on main")] and r4g["blocked"] == ["a.sh", "b.sh", "on-list-cargo.sh"] and
+      r4g["run"] == r4g["passed"] + len(r4g["failed"]) + len(r4g["main_red"]) + len(r4g["blocked"]))
+check("fails on main too: a check on the list that PASSED stays passed", L.arm_result([item("scripts/on-list-passes.sh", 0)], None, KN)["passed"] == 1 and L.arm_result([item(CLK, 0)], None, KN)["main_red"] == [])
+check("fails on main too: a check on the list that is cargo-blocked stays 'needs a build host'; one not run stays not run",
+      grp(cb("on-list-cargo.sh", 1, 2)) == dict(BLOCKED, blocked=["on-list-cargo.sh"]) and L.arm_result([cb("on-list-cargo.sh", 1, 2), cb("on-list-cargo.sh", 1, 0, TAIL2)], None, KN)["blocked"] ==
+      ["on-list-cargo.sh"] * 2 and L.arm_result([cb("on-list-cargo.sh", 1, 2)], None, KN)["main_red"] == [] and L.arm_result([item("scripts/on-list-notrun.sh", "NOT-RUN")], None, KN)["skipped"] == 1)
+check("fails on main too: the key must be the arm's own, exactly: another argument, another folder or another case is a real failure",
+      [L.arm_result([item(k_, 1)], None, KN)["failed"] for k_ in ("bench/clearance-leak/run.sh", "bench/clearance-leak/run.sh selftest2", "other/clearance-leak/run.sh selftest",
+                                                               "Bench/clearance-leak/run.sh selftest", "clearance-leak/run.sh selftest")] ==
+      [["clearance-leak/run.sh"], ["clearance-leak/run.sh selftest2"], ["clearance-leak/run.sh selftest"], ["clearance-leak/run.sh selftest"], ["clearance-leak/run.sh selftest"]] and
+      L.arm_result([item("  " + CLK + " ", 1)], None, KN)["failed"] == [])
+kw = lambda items, known=KN: L.checks_words(L.arm_at_head(dict(L.arm_result(items, C0 + 1, known), ok=True, head=""), C0))
+check("fails on main too: the line of words for #86078's shape", kw(ELEVEN) == "standard checks: 11 run, 10 passed, 1 fails on main too (clearance-leak/run.sh selftest: being fixed on main)" and
+      kw(ELEVEN, {}) == "standard checks: 11 run, 10 passed, 1 failed (clearance-leak/run.sh selftest)")
+check("fails on main too: the line of words with every group in it, in the order failed, fails on main too, needs a build host, not run",
+      kw(FOUR) == "standard checks: 13 run, 7 passed, 1 failed (real.sh), 2 fail on main too (clearance-leak/run.sh selftest: being fixed on main; on-list-slow.sh: being fixed on main), "
+                  "3 need a build host (a.sh, b.sh, on-list-cargo.sh); 2 not run")
+check("fails on main too: an empty note reads 'being fixed on main'; a long one is cut at 80 characters",
+      kw(ELEVEN, {CLK: ""}) == kw(ELEVEN) and kw(ELEVEN, {CLK: LONG_NOTE}) == "standard checks: 11 run, 10 passed, 1 fails on main too (clearance-leak/run.sh selftest: %s)" % LONG_NOTE[:80] and
+      len(LONG_NOTE[:80]) == 80 == L.NOTE_MAX)
+check("fails on main too: a change whose only standard check fails on main too is not said to have passed any", kw([item(CLK, 1)]) == "standard checks: 1 run, 0 passed, 1 fails on main too (clearance-leak/run.sh selftest: being fixed on main)")
+mres = lambda items, known=KN: dict(L.arm_result(items, C0 + 60, known), ok=True, head="")
+mains = others + [ch(861, "ann", head=HEAD, head_since=C0),                         # #86078's shape: the only failure fails on main too
+                  ch(862, "ann", head=HEAD, head_since=C0),                         # every group at once, a real failure among them
+                  ch(863, "ann", head=HEAD, head_since=C0),                         # fails on main too, and two need a build host
+                  ch(864, "ann", head=HEAD, head_since=C0)]                         # the same result with nothing on the list: a real failure
+marms = {861: mres(ELEVEN), 862: mres(FOUR), 863: mres(ELEVEN + [cb("a.sh", 1, 1), cb("b.sh", 1, 1)]), 864: mres(ELEVEN, {})}
+gmn = L.guest_summary(NOW, mains, [], {}, {}, (36000.0, 50), S0, R0, {"hours": 4.5, "looks": {}}, arms=marms)
+rmn = {r["pr"]: r for r in gmn["rows"]}
+wmn = {n: L.guest_row_words(r, gmn) for n, r in rmn.items()}
+check("fails on main too: the mark's sentence does not charge it to the change: 'passed (1 fails on main too)', not 'passed except 1, being read'",
+      wmn[861]["first"] == "standard checks passed (1 fails on main too); its own tests not yet run, 5 h 00 min after it was opened" and "except" not in wmn[861]["first"] and
+      wmn[864]["first"] == "standard checks passed except 1, being read; its own tests not yet run, 5 h 00 min after it was opened")
+check("fails on main too: with a real failure as well, only the real one is 'being read'; the others are said in brackets",
+      wmn[862]["first"] == "standard checks passed except 1, being read (2 fail on main too, 3 need a build host); its own tests not yet run, 5 h 00 min after it was opened" and
+      wmn[863]["first"] == "standard checks passed (1 fails on main too, 2 need a build host); its own tests not yet run, 5 h 00 min after it was opened")
+check("fails on main too: the card's totals count the group apart, and the headline names it only when there is one",
+      gmn["checks"] == {"changes": 4, "run": 11 + 13 + 13 + 11, "failed": 1 + 1, "main_red": 1 + 2 + 1, "blocked": 3 + 2, "skipped": 2, "earlier": 0, "unknown": 0} and
+      L.guests_words(gmn)["checks"] == "open changes have had them at their present commit; 48 checks run in all, 2 failed, 4 fail on main too, 5 need a build host; 2 not run" and
+      "on main too" not in L.guests_words(gh)["checks"] and L.guests_words(gh)["checks"].endswith("32 checks run in all, 1 failed, 7 need a build host; 4 not run"))
+one_main = L.guest_summary(NOW, [ch(861, "ann", head=HEAD, head_since=C0)], [], arms=marms)
+check("fails on main too: today's shape in the headline figure: nothing failed, one fails on main too",
+      L.guests_words(one_main)["checks"] == "open change has had them at its present commit; 11 checks run in all, 0 failed, 1 fails on main too, 0 need a build host" and
+      one_main["own_pending"] == 1 and one_main["rows"][0]["checked"])
+arm_file(730, "worker_a", ELEVEN, C0 + 100)
+os.utime(L.ARM_WORKER, (C0, C0))                         # an arm folder nothing has touched for a while: results are kept between rounds
+first730 = L.read_arm(730)
+check("fails on main too: read from a result file with the list handed in, and read again when the list changes",
+      first730["failed"] == ["clearance-leak/run.sh selftest"] and L.read_arm(730, known=KN)["failed"] == [] and
+      L.read_arm(730, known=KN)["main_red"] == [("clearance-leak/run.sh selftest", "being fixed on main")] and L.read_arm(730, known={CLK: "another note"})["main_red"][0][1] == "another note" and
+      L.read_arm(730)["failed"] == ["clearance-leak/run.sh selftest"] and L.read_arm(730, known=KN) is L.read_arm(730, known=KN))
+d = picture("39")
+pm = dict(marms)
+pm[861] = mres(ELEVEN, {CLK: EVIL_NOTE})
+pm[863] = mres(ELEVEN, {CLK: LONG_NOTE})
+d["guests"] = L.guest_summary(NOW, mains, [], {}, {}, (36000.0, 50), S0, R0, {"hours": 4.5, "looks": {}}, arms=pm)
+doc = L.page(d, 5)
+sh = Shape()
+sh.feed(doc)
+sh.close()
+card = cut(doc, '<div class="card gst">', '<details class="card key"')
+check("main list page: the cell says 'fails on main too' with the note, and the mark's sentence does not say 'except'", sh.stack == [] and sh.bad == [] and sh.scripts == 1 and
+      "2 fail on main too (clearance-leak/run.sh selftest: being fixed on main; on-list-slow.sh: being fixed on main), 3 need a build host" in rowp(862) and
+      '<span class="chip kc-note">own tests not yet run</span> standard checks passed (1 fails on main too); its own tests not yet run' in rowp(861) and
+      "1 failed (clearance-leak/run.sh selftest)</div>" in rowp(864))
+check("main list page: a hostile note comes out as text, in the cell and in the row's note", "<script>alert('note')" not in doc and "alert('note')" not in doc and "<b>bold</b>" not in doc and
+      rowp(861).count("1 fails on main too (clearance-leak/run.sh selftest: see &lt;script&gt;alert(&#x27;note&#x27;)&lt;/script&gt; &lt;b&gt;bold&lt;/b&gt;)") == 2)
+check("main list page: an over-long note is cut at 80 characters", rowp(863).count("(clearance-leak/run.sh selftest: %s)" % LONG_NOTE[:80]) == 2 and LONG_NOTE[:81] not in doc)
+check("main list page: the headline figure and the legend", "46 checks run in all, 2 failed, 4 fail on main too, 3 need a build host; 2 not run" in card and
+      'shown as "fails on main too" and is not charged to the change' in doc and "ARM-RED-ON-MAIN.tsv" in doc and "a line comes off when main is fixed" in doc)
 
 # ---------------------------------------------------------------------------------------------------------------------
 # 8. the whole path on a made-up store: gather() reads it, a missing table or a silent GitHub never stops the page
@@ -1056,6 +1169,21 @@ L.ARM_WORKER = real_arm
 check("gather: an arm folder that cannot be read says not known for the checks, marks nothing on a guess, and the page is built",
       d["guests"]["rows"][-1]["checks"]["state"] == "unknown" and d["guests"]["untested"] == 0 and d["guests"]["own_pending"] == 0 and
       "<div>standard checks: not known (their record could not be read)</div>" in L.page(d, 5) and "standard checks not known; no test run yet, 3 h 00 min after it was opened" in L.page(d, 5))
+# the hand-kept list on the made-up store: #86097's one failed standard check is said to fail on main too
+with open(L.RED_ON_MAIN, "w") as fh:
+    fh.write("# kept by hand\n%s\tbeing fixed on main\t%s\n" % (CLK, WHO))
+d = L.gather(t3 + 1)
+doc = L.page(d, 5)
+r5 = {r_["pr"]: r_ for r_ in d["guests"]["rows"]}
+check("gather: a failed standard check named in the list file is 'fails on main too', and is not charged to the change",
+      r5[86097]["checks"]["failed"] == [] and r5[86097]["checks"]["main_red"] == [("clearance-leak/run.sh selftest", "being fixed on main")] and r5[86097]["own_pending"] and
+      "<div>standard checks: 7 run, 6 passed, 1 fails on main too (clearance-leak/run.sh selftest: being fixed on main)</div>" in doc and
+      "standard checks passed (1 fails on main too); its own tests not yet run, 3 h 00 min after it was opened" in doc and "being read" not in doc and
+      "7 checks run in all, 0 failed, 1 fails on main too, 0 need a build host" in doc and WHO not in doc)
+os.remove(L.RED_ON_MAIN)
+d = L.gather(t3 + 1)
+check("gather: with the line taken out of the list (the file gone) it is a failure again", d["guests"]["rows"][-1]["checks"]["failed"] == ["clearance-leak/run.sh selftest"] and
+      d["guests"]["rows"][-1]["checks"]["main_red"] == [] and "passed except 1, being read" in L.page(d, 5) and "on main too" not in cut(L.page(d, 5), '<div class="card gst">', '<details class="card key"'))
 keep = L.read_guests
 
 

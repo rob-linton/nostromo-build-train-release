@@ -80,7 +80,8 @@ A **guest** is an outside author: anyone other than the fleet's own account or a
 | not known | no login on record: never counted as a guest |
 
 **Settings.** `TRAIN_ARM_WORKER=<folder>` is where the guest arm's result files are read from (tests point it at a temp
-folder). `TRAIN_FLEET_AUTHORS=demo-maintainer,second-login` in the environment of `train-live-page` (an `Environment=`
+folder). `TRAIN_ARM_RED_ON_MAIN=<file>` is the hand-kept list of standard checks that fail on main too (default
+`~/train-v3/ARM-RED-ON-MAIN.tsv`). `TRAIN_FLEET_AUTHORS=demo-maintainer,second-login` in the environment of `train-live-page` (an `Environment=`
 line in the unit) names more than one fleet account. Unset or empty means `demo-maintainer`. Case does not matter.
 
 **The author** of an open change is the login GitHub lists (`user` in `pr-meta.json`, from the same one read every ten
@@ -131,6 +132,7 @@ one that is not a JSON list, reads as "not known".
 |---|---|
 | `rc` 0 | run, passed |
 | `rc` another number, and `cargo_blocked` 1 or more or the marker `L6-CARGO-BLOCKED` in its `tail` | run, **needs a build host**: not a failure; its key is named |
+| `rc` another number with neither of those, or `TIMEOUT`, and its key is on the hand-kept list (below) | run, **fails on main too**: not charged to the change; its key and the list's note are shown |
 | `rc` another number with neither of those, or `TIMEOUT` | run, failed: its key is named, shortened to the script's file name (`short_key`) |
 | `rc` any other word (`NOT-RUN`, `N/A`) | not run: the arm left it alone (the train's own rows build it, or it could not look) |
 
@@ -139,6 +141,26 @@ as "needs a build host" and is settled by one of the change's own rows on a buil
 failure: "standard checks: 32 run, 30 passed, 2 need a build host (...); 7 not run", and in the mark's sentence
 "standard checks passed (2 need a build host); its own tests not yet run". A change whose checks ALL need a build host
 has not been checked by the arm at all, and can be "not yet tested".
+
+**Checks that fail on main too.** The page cannot tell by itself that a failed standard check fails the same way on
+main, so it reads a short list kept by hand: `~/train-v3/ARM-RED-ON-MAIN.tsv` (`TRAIN_ARM_RED_ON_MAIN` names another
+file). A failed check whose key is on it is shown as "fails on main too" and is not charged to the change:
+"standard checks: 11 run, 10 passed, 1 fails on main too (clearance-leak/run.sh selftest: being fixed on main)", and
+in the mark's sentence "standard checks passed (1 fails on main too); its own tests not yet run". One entry a line,
+three fields separated by TABS:
+
+```
+<the check's key exactly as the guest arm records it><TAB><a short note in plain words><TAB><who judged it and when, with the evidence>
+bench/clearance-leak/run.sh selftest	being fixed on main	lane 3, 9 Dec 2026: main revision-d95c6d8fa and the change both give 2 failed, 681 passed
+```
+
+A line starting with `#` is a comment. A line without all three fields, or with no key or an empty third field, is
+ignored; an empty note reads "being fixed on main"; the note is cut at 80 characters on the page. A missing file is no
+entries. At most 64 KB is read, and the file is parsed again only when it changes, so a new line shows within one
+5-second round with no restart. **Who may add a line:** someone who has shown that the same check fails on main at a
+named commit of main, with that evidence in the third field. **Take the line out when main is fixed.** The list moves
+real failures only: a check on it that passed stays passed, and one that needs a build host stays so (`known_red`,
+`read_known`, `arm_result`).
 
 A result counts for the change's PRESENT commit only when the file is later than the time that commit appeared (the
 store's `head_since`, else GitHub's `created_at`); an older one reads "standard checks ran on an earlier commit". Where
