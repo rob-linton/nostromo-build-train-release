@@ -38,7 +38,10 @@ if [ "${1:-}" = --switch-on ]; then
   # The interim pacing file of 7 Dec (rr/PICK-GAP: gap 60 between load5 48 and 60) must be gone before the engine decides:
   # with the engine deciding, a pacing file passing its own revert bar sets the ENGINE aside (pick.py: "SCHED-V3 overload").
   # The observer and the XO put this on the switch-on's run sheet; here it is a refusal, so it cannot be forgotten.
-  [ -e "$RR/PICK-GAP" ] && { echo "REFUSE: rr/PICK-GAP exists (the interim pacing file): remove it first, with its CHANGES line; under the engine its revert bar would set the engine aside"; exit 1; }
+  # 9 Dec 2026: the check asks for the LINE, not the file. Only a "revert-over" line in rr/PICK-GAP can set the engine aside
+  # (pick.py: a host's 5-minute load over it is a fault); the file in use since 8 Dec has none, on purpose, and only shortens
+  # the start gap. Refusing on the file's mere presence would have cost a host its 30 s gap for nothing.
+  grep -q -E '^[[:space:]]*revert-over[[:space:]]+[0-9]' "$RR/PICK-GAP" 2>/dev/null && { echo "REFUSE: rr/PICK-GAP carries a revert-over line: under the engine that bar would set the ENGINE aside on an overload. Remove the line first (or the file), with its CHANGES line"; exit 1; }
   [ -e "$RR/SCHED-V3-ON" ] && { echo "REFUSE: already on"; exit 1; }
   # The shadow part must say MET. One exception, by the XO's standing ruling (6 Dec): the item "a hold at the load hold
   # compared" may be missing when it is the ONLY missing item (the hosts rarely pass the hold; the differential's LOAD-HOLD
