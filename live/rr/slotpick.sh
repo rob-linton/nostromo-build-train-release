@@ -137,8 +137,8 @@ ORDF=${SLOTPICK_ORDERED_FLAG:-$(dirname "$0")/PICKER-ORDERED}; ORD=; [ -e "$ORDF
 if [ -n "$ORD" ]; then
   OWF=${SLOTPICK_WAITERS:-$(dirname "$0")/slotpick-waiters.tsv}; OCD=${SLOTPICK_CLASS_DIR:-$(dirname "$0")}
   OC4=${SLOTPICK_CLASS4_JSON:-$(dirname "$0")/class-ready-prs.json}; OC4AGE=${SLOTPICK_CLASS4_MAX_AGE_S:-1800}
-  OSTALE=${SLOTPICK_WAITER_STALE_S:-120}; OAGE=${SLOTPICK_AGE_UP_S:-10800}; OWLOG=${SLOTPICK_WAIT_LOG_S:-60}
-  [[ "$OC4AGE" =~ ^[0-9]+$ ]] || OC4AGE=1800; [[ "$OSTALE" =~ ^[0-9]+$ ]] || OSTALE=120; [[ "$OAGE" =~ ^[0-9]+$ ]] || OAGE=10800; [[ "$OWLOG" =~ ^[0-9]+$ ]] || OWLOG=60
+  OSTALE=${SLOTPICK_WAITER_STALE_S:-600}; OAGE=${SLOTPICK_AGE_UP_S:-10800}; OWLOG=${SLOTPICK_WAIT_LOG_S:-60}
+  [[ "$OC4AGE" =~ ^[0-9]+$ ]] || OC4AGE=1800; [[ "$OSTALE" =~ ^[0-9]+$ ]] || OSTALE=600; [[ "$OAGE" =~ ^[0-9]+$ ]] || OAGE=10800; [[ "$OWLOG" =~ ^[0-9]+$ ]] || OWLOG=60
   OPR=$(grep -oE '#[0-9]+' <<< "${SLOTPICK_TAGHINT:-}" | head -n 1 | tr -d '#')
   [ -n "$OPR" ] || OPR=$(tr ' ' '\n' <<< "${SLOTPICK_TAGHINT:-}" | grep -m 1 -xE '[0-9]{4,6}')
   # L6 9 Dec 07:1xZ (observer order via XO; -54's replay: 11 release rows answered class 5 with the change number only in the row
