@@ -43,11 +43,13 @@ The rules, for a crate C at backend/crates/C
          for tests/<dir>/ only  the folder, as "<dir>/" ("fixtures/", "/tests/fixtures/x.json": a test that builds
                                 the path from the folder); not as part of a longer name ("myfixtures/")
      This covers include_str!("../src/..."), the source-pin guards and test data read by a path.
-  4. a changed .rs file under src/ that no program names  ->  nothing (the crate's lib tests are another step: the
-     Captain's rule). So a program that walks src/ and reads whatever it finds, naming no file, is NOT selected.
+  4. a changed file under src/ (code or data) that no program names  ->  nothing beyond the programs of SRC_WALKERS
+     (the crate's lib tests are another step: the Captain's rule; the observer's ruling of 9 Dec: templates and
+     catalogues are compiled into the lib its tests load). Any src/ change also selects the crate's SRC_WALKERS, the
+     programs that walk src/ and name no file (census and fingerprint guards).
      A changed .rs file in a tests folder that no program includes or names: nothing, and it is said.
-  5. a changed DATA file (not .rs) under src/ or tests/ that NO program names  ->  WHOLE: run the crate whole, so
-     that a data edit cannot go unseen.
+  5. a changed DATA file (not .rs) under tests/ that NO program names  ->  WHOLE: run the crate whole, so that a test
+     data edit cannot go unseen. Except .md files under tests/: notes, they select nothing (the observer, 9 Dec).
   6. anything else  ->  nothing: the crate's own Cargo.toml and build.rs, a path outside backend/crates/C, another
      crate's files. Migrations are the tests-lane's own exception, not this script's."""
 import os
@@ -70,6 +72,20 @@ class CouldNotLook(Exception):
 def safe(text):
     """Other people's text for one printed line: every character that is not printable is written as its code."""
     return ''.join(ch if ch.isprintable() else ch.encode('unicode_escape').decode('ascii') for ch in str(text))[:300]
+
+
+# Programs that read src/ by WALKING it (census and fingerprint guards: they list the source files and check every one),
+# so they name no file a change could match. The observer's ruling, 9 Dec 2026: they run on ANY src/ change of their
+# crate. Found by reading sample_project-api's tests at product commit 1557a6819e.
+SRC_WALKERS = {
+    'sample_project-api': (
+        'classification_label_write_invalidation_audit',
+        'pr_1703_followup_parked_library_query_audit',
+        'pr_2026_07_12_cold_ratchet_tests',
+        'pr_2026_07_27_node_fingerprint_single_implementation_tests',
+        'pr_2026_10_09_label_source_write_site_census_tests',
+    ),
+}
 
 
 def crate_dir(crate):
@@ -203,10 +219,18 @@ def answer(paths, root, crate=DEFAULT_CRATE, cache=None):
             why.setdefault(n, 'names changed file %s in a string' % safe(rel)[:120])
         if users:
             continue
-        if not rel.endswith('.rs'):
-            whole.append((p, 'a changed data file that no test program names: the crate runs whole, so that the change cannot go unseen'))
+        if rel.startswith('tests/') and rel.endswith('.md'):
+            ignored.append((p, 'a note under tests/ (the observer, 9 Dec): selects nothing'))
+        elif rel.startswith('tests/') and not rel.endswith('.rs'):
+            whole.append((p, 'a changed test data file that no test program names: the crate runs whole, so that the change cannot go unseen'))
         elif rel.startswith('tests/'):
             ignored.append((p, 'no test program includes or names it'))
+        # a src/ file (code or data: templates and catalogues are compiled into the lib) that no program names: nothing
+        # beyond the lib tests, which are another step (the observer's ruling, 9 Dec)
+    if any(r.startswith('src/') for _, r, _ in readers):
+        for n in SRC_WALKERS.get(crate, ()):
+            if n in progs():
+                why.setdefault(n, 'walks src/ (a census or fingerprint guard): runs on any src/ change of its crate')
     return {'whole': whole, 'names': sorted(why), 'why': why, 'ignored': ignored}
 
 
@@ -324,7 +348,7 @@ def selftest():
         check('changed test data in tests/fixtures/: the program naming "fixtures/" in a string is selected (not one naming it in a comment)',
               (rc, out) == (0, 'SELECT g_tests\n') and err == 'why g_tests: names changed file tests/fixtures/x.json in a string\n')
         rc, out, err = run(r1, [T + 'unnamed_data/y.bin'])
-        check('a DATA file that no program includes or names: WHOLE, so that a data edit cannot go unseen', (rc, out) == (0, 'WHOLE\n') and err.startswith('whole: %sunnamed_data/y.bin: a changed data file that no test program names' % T))
+        check('a DATA file that no program includes or names: WHOLE, so that a data edit cannot go unseen', (rc, out) == (0, 'WHOLE\n') and err.startswith('whole: %sunnamed_data/y.bin: a changed test data file that no test program names' % T))
         rc, out, err = run(r1, [T + 'unnamed_data/z.rs'])
         check('a .rs file in a tests folder that no program includes or names: nothing, and it is said', (rc, out) == (0, 'NONE\n') and err == 'ignored %sunnamed_data/z.rs: no test program includes or names it\n' % T)
         rc, out, err = run(r1, [T + 'seed.sql'])
@@ -332,20 +356,26 @@ def selftest():
         check('a folder with its own main.rs is a test program: selected as changed', run(r1, [T + 'whole/part.rs']) == (0, 'SELECT whole\n', 'why whole: changed\n'))
         check('a change under src/ alone selects nothing and says nothing', run(r1, ['backend/crates/sample_project-api/src/lib.rs', 'backend/Cargo.lock', 'README.md']) == (0, 'NONE\n', ''))
         check('a test of ANOTHER crate is not this script\'s', run(r1, ['backend/crates/other/tests/a_tests.rs']) == (0, 'NONE\n', ''))
-        check('a data file directly in the tests folder that no program names: WHOLE', run(r1, [T + 'NOTES.md'])[:2] == (0, 'WHOLE\n'))
+        check('a .md note under tests/ that no program names selects nothing (the observer: notes)', run(r1, [T + 'NOTES.md'])[:2] == (0, 'NONE\n'))
         C = 'backend/crates/sample_project-api/'
         check('a changed .rs file under src/ that a program names by its path is a changed test input: that program', run(r1, [C + 'src/routes/users.rs']) == (0, 'SELECT pin_tests\n', 'why pin_tests: names changed file src/routes/users.rs in a string\n'))
         check('a changed .rs file under src/ that NO program names selects nothing (lib tests only) and says nothing', run(r1, [C + 'src/lib.rs']) == (0, 'NONE\n', ''))
-        check('a program that names only a FOLDER under src/ ("src/walked") names no file in it: a .rs file there selects nothing, a data file there answers WHOLE',
-              run(r1, [C + 'src/walked/deep/zeta.rs'])[:2] == (0, 'NONE\n') and run(r1, [C + 'src/walked/deep/zeta.json'])[:2] == (0, 'WHOLE\n'))
+        check('a program that names only a FOLDER under src/ ("src/walked") names no file in it: a .rs or data file there selects nothing (lib tests)',
+              run(r1, [C + 'src/walked/deep/zeta.rs'])[:2] == (0, 'NONE\n') and run(r1, [C + 'src/walked/deep/zeta.json'])[:2] == (0, 'NONE\n'))
         check('a data file under src/ is selected by its file name in a string', run(r1, [C + 'src/testdata/scan.pdf'])[:2] == (0, 'SELECT ocr_tests\n'))
-        check('a data file under src/ that no program names: WHOLE', run(r1, [C + 'src/templates/mail.html'])[:2] == (0, 'WHOLE\n'))
-        check('WHOLE wins over a selection: one line, the word alone', run(r1, [T + 'a_tests.rs', C + 'src/templates/mail.html'])[1] == 'WHOLE\n')
-        check('part of a longer file name does not count ("scan.pdf" does not name can.pdf)', run(r1, [C + 'src/testdata/can.pdf'])[:2] == (0, 'WHOLE\n'))
+        check('a data file under src/ that no program names selects nothing (lib tests: the observer, templates are compiled into the lib)', run(r1, [C + 'src/templates/mail.html'])[:2] == (0, 'NONE\n'))
+        check('WHOLE wins over a selection: one line, the word alone', run(r1, [T + 'a_tests.rs', T + 'unnamed_data/y.bin'])[1] == 'WHOLE\n')
+        check('part of a longer file name does not count ("scan.pdf" does not name can.pdf)', run(r1, [C + 'src/testdata/can.pdf'])[:2] == (0, 'NONE\n'))
+        r5 = tree({T + 'pr_2026_07_12_cold_ratchet_tests.rs': 'fn walk() {}\n', T + 'classification_label_write_invalidation_audit.rs': '', T + 'other_tests.rs': '',
+                   'backend/crates/sample_project-api/src/lib.rs': '', 'backend/crates/other/tests/pr_2026_07_12_cold_ratchet_tests.rs': ''})
+        check('a lone src/*.rs change selects exactly the crate\'s SRC_WALKERS that exist (the observer, 9 Dec)',
+              run(r5, [C + 'src/lib.rs'])[:2] == (0, 'SELECT classification_label_write_invalidation_audit pr_2026_07_12_cold_ratchet_tests\n'))
+        check('SRC_WALKERS are per crate: another crate\'s src change does not select a program of the same name there', run(r5, ['backend/crates/other/src/x.rs'], ['--crate', 'other'])[:2] == (0, 'NONE\n'))
+        check('a tests/ change alone does not select the SRC_WALKERS', run(r5, [T + 'other_tests.rs'])[:2] == (0, 'SELECT other_tests\n'))
         O = 'backend/crates/other/'
         check('--crate names the crate to read: its own program', run(r1, [O + 'tests/a_tests.rs', T + 'a_tests.rs'], ['--crate', 'other']) == (0, 'SELECT a_tests\n', 'why a_tests: changed\n'))
         check('with no --crate the crate is sample_project-api, as before', run(r1, [O + 'tests/a_tests.rs', T + 'd_tests.rs'])[:2] == (0, 'SELECT d_tests\n'))
-        rc, out, err = run(r1, [O + 'tests/a_tests.rs', T + 'd_tests.rs', C + 'src/templates/mail.html'], ['--crate', 'other', '--crate', 'sample_project-api', '--crate', 'third'])
+        rc, out, err = run(r1, [O + 'tests/a_tests.rs', T + 'd_tests.rs', T + 'unnamed_data/y.bin'], ['--crate', 'other', '--crate', 'sample_project-api', '--crate', 'third'])
         check('several --crate: one line for each crate in the order given, the crate as the second word: SELECT, WHOLE and NONE',
               (rc, out) == (0, 'SELECT other a_tests\nWHOLE sample_project-api\nNONE third\n') and 'why other a_tests: changed\n' in err and 'whole sample_project-api: ' in err)
         check('a crate name that is not plain, a crate with no tests folder, a crate named twice: exit 2, nothing on stdout',
