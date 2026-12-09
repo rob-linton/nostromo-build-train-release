@@ -152,6 +152,77 @@ def merge_date_rollover_at_midnight_utc():
     eq(T.iso(b.events("merge.merged")[-1]["t"]), "2026-12-06T23:59:58Z", "live line before midnight")
 
 
+def merge_line_stamp_both_forms():
+    """The observer, 10 Dec: rr/automerge.sh writes 'YYYY-MM-DDTHH:MM:SSZ ...' from then on; the older lines carry the time only."""
+    eq(tailer.line_stamp("21:00:05Z AUTOMERGED #1 x"), 21 * 3600 + 5, "time only: seconds of day")
+    st = tailer.line_stamp("2026-12-09T21:00:05Z AUTOMERGED #1 x")
+    eq((type(st).__name__, int(st)), ("Epoch", ts("2026-12-09T21:00:05Z")), "full stamp: the line's own moment")
+    for bad in ("2026-12-09 21:00:05Z x", "2026-13-01T21:00:05Z x", "2026-02-30T21:00:05Z x", "24:00:00Z x", "21:00:05 x",
+                "x 21:00:05Z", "2026-12-09T21:00:05Zx"):
+        eq(tailer.line_stamp(bad), None, bad)
+    # date_batch: an Epoch is taken as it is, and the time-only lines before it are dated going back from it (not the clock)
+    now = ts("2026-12-10T05:00:00Z")
+    got = tailer.date_batch([tailer.line_stamp(l) for l in ("20:00:00Z a", "23:59:00Z b", "no stamp", "2026-12-10T00:01:00Z c",
+                                                            "00:02:00Z d")], now)
+    eq([T.iso(t) for t in got], ["2026-12-09T20:00:00Z", "2026-12-09T23:59:00Z", "2026-12-09T23:59:00Z", "2026-12-10T00:01:00Z",
+                                 "2026-12-10T00:02:00Z"], "mixed batch")
+
+
+def merge_old_and_new_line_same_merge_same_epoch():
+    """The same merge written the old way and the new way is stored with the same fields and the same epoch. The dated line
+    keeps its date when it is read a day late; the time-only line cannot (shown last: the defect the full stamp removes)."""
+    line = f"AUTOMERGED #86052 860e28e1 -> main {SHA} (tree = sim 9dcb431d)\n"
+    fields = lambda b: [(e["subject"], e["head8"], e["target"], e["sha"], e["tree"], e["t"]) for e in b.events("merge.merged")]
+    want = [("86052", "860e28e1", "main", SHA, "9dcb431d", ts("2026-12-09T21:00:05Z"))]
+    old = merge_box("merge-old-form")            # one box at a time: merge_box points the collector's paths at its folder
+    old.write("automerge.log", "21:00:05Z " + line)
+    old.run(CM, ts("2026-12-09T21:00:30Z"))
+    eq(fields(old), want, "old line, read at once")
+    new = merge_box("merge-new-form")
+    new.write("automerge.log", "2026-12-09T21:00:05Z " + line)
+    new.run(CM, ts("2026-12-10T08:00:00Z"))
+    eq(fields(new), want, "new line, read 11 hours later")
+    late = merge_box("merge-old-form-late")
+    late.write("automerge.log", "21:00:05Z " + line)
+    late.run(CM, ts("2026-12-10T21:30:00Z"))
+    eq(T.iso(late.events("merge.merged")[0]["t"]), "2026-12-10T21:00:05Z", "a time-only line read a day late is dated a day late")
+
+
+def merge_dated_yesterday_not_in_today():
+    b = merge_box("merge-yesterday")
+    b.write("automerge.log", f"2026-12-09T21:00:05Z AUTOMERGED #1 11111111 -> main {SHA} (tree = sim 9dcb431d)\n"
+                             f"2026-12-10T20:59:00Z AUTOMERGED #2 22222222 -> main {SHA[:-1]}0 (tree = sim 9dcb431d)\n"
+                             f"2026-12-10T21:00:10Z REFUSE #3 hold label train-hold\n")
+    now = ts("2026-12-10T21:30:00Z")
+    b.run(CM, now)
+    day0 = now - now % 86400
+    today = [e["subject"] for e in b.events("merge.merged") if day0 <= e["t"] <= now]
+    eq(today, ["2"], "merges today (UTC)")
+    eq([T.iso(e["t"]) for e in b.events("merge.merged")], ["2026-12-09T21:00:05Z", "2026-12-10T20:59:00Z"], "stored moments")
+    eq([e["t"] for e in b.events("merge.refusal_started")], [ts("2026-12-10T21:00:10Z")], "refusal")
+
+
+def merge_mixed_file_old_lines_then_new():
+    """The live file after the change: time-only lines, then dated ones, read as a backfill and then live."""
+    b = merge_box("merge-mixed")
+    b.write("q-main.txt", f"85689 {H1} main\n")
+    b.write("automerge.log", f"22:00:00Z AUTOMERGED #10 aaaaaaaa -> main {SHA} (tree = sim 9dcb431d)\n"
+                             "23:58:00Z REFUSE #85689 hold label train-hold\n"
+                             f"2026-12-10T00:03:00Z AUTOMERGED #11 bbbbbbbb -> main {SHA[:-1]}0 (tree = sim 9dcb431d)\n"
+                             "2026-12-10T00:04:00Z UNION-OK #11 merged tree 9dcb431d (PASS tag)\n")
+    b.run(CM, ts("2026-12-10T06:00:00Z"))        # six hours on: the time-only lines date from the first dated line, not the clock
+    eq({e["subject"]: T.iso(e["t"]) for e in b.events("merge.merged")},
+       {"10": "2026-12-09T22:00:00Z", "11": "2026-12-10T00:03:00Z"}, "backfill of a mixed file")
+    eq(T.iso(b.events("merge.refusal_started")[0]["t"]), "2026-12-09T23:58:00Z", "time-only refusal before the dated lines")
+    eq(b.events("merge.union_ok")[0]["tree"], "9dcb431d", "a dated UNION-OK line")
+    b.write("automerge.log", f"2026-12-10T06:01:00Z AUTOMERGED #12 cccccccc -> integration/ExampleOrg-agents {SHA[:-1]}1 (tree = sim 12345678)\n",
+            mode="a")
+    b.run(CM, ts("2026-12-10T06:02:00Z"))
+    m = b.events("merge.merged")
+    eq([(x["subject"], T.iso(x["t"]), x["target"], x.get("backfill")) for x in m[2:]],
+       [("12", "2026-12-10T06:01:00Z", "integration/ExampleOrg-agents", None)], "a dated line appended later, live")
+
+
 def merge_500_hold_refusals_one_started():
     b = merge_box("merge-refusals")
     b.write("q-main.txt", f"# main queue\n\n85689 {H1} main\n")
@@ -512,7 +583,9 @@ def report_counts_from_a_seeded_store():
 
 def main():
     try:
-        for fn in (merge_line_once_across_two_passes, merge_date_rollover_at_midnight_utc, merge_500_hold_refusals_one_started,
+        for fn in (merge_line_once_across_two_passes, merge_date_rollover_at_midnight_utc, merge_line_stamp_both_forms,
+                   merge_old_and_new_line_same_merge_same_epoch, merge_dated_yesterday_not_in_today, merge_mixed_file_old_lines_then_new,
+                   merge_500_hold_refusals_one_started,
                    merge_refusal_classes, union_pending_pass_pending_three_events, union_launch_and_chain_lines,
                    queue_line_enters_and_leaves, hold_file_present_and_gone, signer_verdict_change_emits_once,
                    loop_state_only_on_change, collectors_survive_missing_files, evlog_loads_every_plugin,

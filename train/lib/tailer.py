@@ -5,13 +5,17 @@ Reads only. Nothing here raises on a missing, truncated or half-written file: th
   tail_lines(c, key, path)      the complete lines appended since the last pass (byte offset kept in kv)
   date_batch(secs_of_day, now)  epoch seconds for a batch of lines that carry a UTC time of day and no date
   date_hms(sec_of_day, now)     the same rule for one line
+  line_stamp(line)              a line's stamp: 'HH:MM:SSZ ...' -> seconds of day; 'YYYY-MM-DDTHH:MM:SSZ ...' -> Epoch
 """
+import calendar
 import os
 import re
+import time
 
 import trainlib as T
 
 HMS = re.compile(r"^(\d\d):(\d\d):(\d\d)Z ")
+STAMP = re.compile(r"^(?:(\d{4}-\d\d-\d\d)T)?(\d\d):(\d\d):(\d\d)Z ")
 FUTURE_SLACK = 600      # a line may read up to 10 minutes "ahead" of the clock before it is taken to be yesterday's
 BACKFILL_LINES = 2000
 MAX_BATCH = 24 << 20    # never take more than this many bytes in one pass; a larger gap restarts at the tail
@@ -28,6 +32,31 @@ def sec_of_day(line):
     return h * 3600 + mi * 60 + s
 
 
+class Epoch(int):
+    """A line's own moment (UTC epoch seconds), read from a stamp that carries its date. date_batch takes it as it is."""
+
+
+def line_stamp(line):
+    """A merge-log line's stamp, either form (the observer, 10 Dec: rr/automerge.sh writes the full UTC stamp from then on;
+    the lines before carry the time only, and both stay in the file):
+      'HH:MM:SSZ text'             -> seconds since midnight UTC (int), dated later by date_batch / date_hms
+      'YYYY-MM-DDTHH:MM:SSZ text'  -> Epoch, the line's own moment
+      anything else (or an impossible date or time) -> None"""
+    m = STAMP.match(line)
+    if not m:
+        return None
+    h, mi, s = int(m.group(2)), int(m.group(3)), int(m.group(4))
+    if h > 23 or mi > 59 or s > 60:
+        return None
+    if m.group(1) is None:
+        return h * 3600 + mi * 60 + s
+    try:
+        d = time.strptime(m.group(1), "%Y-%m-%d")
+    except ValueError:
+        return None
+    return Epoch(calendar.timegm((d.tm_year, d.tm_mon, d.tm_mday, h, mi, s, 0, 0, 0)))
+
+
 def date_hms(sod, now):
     """Today's UTC date, or yesterday's when today would put the line more than 10 minutes in the future."""
     t = now - now % 86400 + sod
@@ -37,9 +66,11 @@ def date_hms(sod, now):
 
 
 def date_batch(sods, now):
-    """sods: seconds of day in file order (None for an undated line). -> epoch seconds per line.
+    """sods: seconds of day in file order (None for an undated line; an Epoch for a line whose stamp carries its date, see
+    line_stamp). -> epoch seconds per line.
 
-    The newest dated line is dated against the clock (date_hms). Going back, a line whose time of day is more than 10
+    An Epoch is the line's own moment, and the time-only lines before it are dated going back from it. With no Epoch after
+    it, the newest time-only line is dated against the clock (date_hms). Going back, a line whose time of day is more than 10
     minutes later than the line after it was written the day before. A line without a time takes the time of the dated
     line before it (or after it, at the start of the batch). A silence of over 24 hours cannot be seen: the lines before
     it are dated one day late for each day missed."""
@@ -49,7 +80,9 @@ def date_batch(sods, now):
         s = sods[i]
         if s is None:
             continue
-        if nxt is None:
+        if isinstance(s, Epoch):
+            t = int(s)
+        elif nxt is None:
             t = date_hms(s, now)
         else:
             t = nxt - nxt % 86400 + s

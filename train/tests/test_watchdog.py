@@ -1149,6 +1149,24 @@ def e2e_seeded_stop_raises_within_two_polls_then_one_clear():
 
 
 @case
+def merge_line_time_only_and_full_stamp():
+    """The observer, 10 Dec: rr/automerge.sh writes 'YYYY-MM-DDTHH:MM:SSZ ...' from then on; both forms give the same line."""
+    tail = "AUTOMERGED #85717 21920d61 -> main dd0ad9a7fb5e7397 (tree = sim 5d44e453)"
+    want = "10:52 AEDT (23:52Z) change #85717 (commit 21920d61) merged into main as 81ce8afd"
+    eq(W.merge_line("23:52:14Z " + tail), want, "time only")
+    eq(W.merge_line("2026-12-09T23:52:14Z " + tail), want, "full stamp")
+    eq(W.merge_line("2026-12-10T00:01:02Z AUTOMERGED #1 aaaaaaaa -> integration/ExampleOrg-agents 0123456789"),
+       "11:01 AEDT (00:01Z) change #1 (commit aaaaaaaa) merged into integration/ExampleOrg-agents as 01234567", "full stamp, other target")
+    # the page's last five merges from a file of old lines then new ones
+    write(os.path.join(RR, "automerge.log"), "22:00:00Z AUTOMERGED #1 aaaaaaaa -> main 1111111111 (tree = sim x)\n00:01:00Z REFUSE #2 x\n"
+          "2026-12-10T00:03:00Z AUTOMERGED #3 bbbbbbbb -> main 3333333333 (tree = sim y)\n2026-12-10T00:04:00Z REFUSE #4 y\n")
+    got = [W.merge_line(l) for l in W.tail_lines(W.MERGE_LOG, 2 << 20) if " AUTOMERGED #" in l][-5:]
+    eq(got, ["09:00 AEDT (22:00Z) change #1 (commit aaaaaaaa) merged into main as 11111111",
+             "11:03 AEDT (00:03Z) change #3 (commit bbbbbbbb) merged into main as 33333333"], "mixed file")
+    os.remove(os.path.join(RR, "automerge.log"))
+
+
+@case
 def e2e_files_holds_queues_and_escalation():
     c = fresh_state()
     write(os.path.join(RR, "automerge-queue.txt"), "# main queue\n\n85689 " + "a" * 40 + " main\n85703 " + "b" * 40 + " main\n")
