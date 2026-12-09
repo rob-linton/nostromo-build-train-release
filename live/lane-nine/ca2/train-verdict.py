@@ -500,7 +500,7 @@ def review_of(n, head):
 
 def render(b, tails, age_s, first, review=None, todo=None, waiting=None):
     st = b["state"]
-    head = f"## Build train: {st}" + (f" {b['progress']['done']} of {b['progress']['total']}" if st == "running" and b["progress"] else "")
+    head = f"## Test and merge queue: {st}" + (f" {b['progress']['done']} of {b['progress']['total']}" if st == "running" and b["progress"] else "")
     blk = dict(b)
     if blk.get("queue") is not None:
         blk["queue"] = dict(blk["queue"], age_s=age_s)
@@ -529,7 +529,7 @@ def render(b, tails, age_s, first, review=None, todo=None, waiting=None):
             s += "\n<details><summary>What the train still needs</summary>\n\n" + "".join(f"- {r}\n" for r in b["reasons"][:12]) + "\n</details>\n"
     if review and st not in ("merged", "closed"):
         s += f"\n**Review of this head**\n\n{review}\n"
-    s += f"\n<sub>Updated {b['updated']} at head {b['head'][:8]}. This comment is edited in place by the train.</sub>\n"
+    s += f"\n<sub>Updated {b['updated']} at head {b['head'][:8]}. This comment is edited in place by the queue.</sub>\n"
     return s
 
 

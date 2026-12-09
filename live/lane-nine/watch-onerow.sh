@@ -1,6 +1,6 @@
 #!/bin/bash
 # watch-onerow.sh: print each row of the listed PRs that ENDS GREEN after start; exits after the first batch of new greens
-PRS="16110 16129 11839 15799 15963 15755 15838 15849 15934 15976 15988 15045 16112 15927 16083 15031 16092 15921 15002 16080"
+PRS="15838 13881 14497 15560 15745 15949 16098 15884 15921 15002 16105 16139 16146 16140 16000 15442 15736 16078 16114 16113"
 T0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 while :; do
   hits=""
