@@ -162,6 +162,7 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
         p=index(t, P0); if (k > 0 && p > 0 && index(substr(t, k + 1), "case T:lk-build in") == 0 && substr(t, p, length(C)) == C && (substr(t, p + length(C), 1) == q || substr(t, p + length(C), 1) == ";")) { h=substr(t, 1, p - 1); n1=sub(/cd backend; /, "", h); gsub(q, " ", h)
           ok=(n1 == 1 && index(t, "case T:") == p + index(C, "case T:") - 1 && h !~ /(^|[^A-Za-z0-9_.\/-])(cd|pushd|popd|alias|unalias|function|enable|source|exec|eval|trap|shopt|set|hash|builtin|command)([ \t";(]|$)/ && h !~ /[A-Za-z0-9_.:-]+ *\( *\)/ && h !~ /(^|[ ;(])\. /) } }
       if ($3 == "T:lk-build") print "@@LK " F " " ok " " sp+0 " " sn+0 " " substr($2, 4) " " rd+0 " " ch+0; sp=0; sn=0; rd=0; ch=0 }' "$f"   # r37 item 4 (XO 6 Dec): the lk-build step's pinned command + its dist PASS line
+  awk -v F="$f" '/^DENY-OK [A-Za-z0-9_.\/-]+$/ { k[++n]=$0 } /^== rc=[0-9]+ / { for (i=1; i<=n; i++) print "@@DL " F " " $3 " " k[i]; n=0 }' "$f"   # XO 9 Dec lockfile proof (#86108)
 done; done; exit 0'''
 
 COLLECT_FAIL = []   # review HIGH: a host whose job logs could not be read (rc != 0 / timeout) makes EVERY head refuse
@@ -475,6 +476,19 @@ def backend_touched_read(G_, mb_, H, sh_fn=None):
     except Exception:
         return None
 
+# L9 9 Dec (XO, #86108): a change whose changed files are ALL Cargo.lock, none of them backend/Cargo.lock (the workspace lock
+# the tests lane builds), gets the check-tests-lane NOTHING-TO-RUN credit although backend_scope_touched() counts every
+# Cargo.lock: a nested lock (backend/fuzz is its own workspace; backend/vendor/* are excluded members) feeds no lane build.
+# The readers guard applies NARROWED (only rows whose glob names Cargo.lock count: readers_ntr_block(lock_only=True)), and
+# every lock still needs its unit credit (lockfile rule or a backend test). None = refuse.
+def lock_only_read(G_, mb_, H, sh_fn=None):
+    try:
+        r_, fl = (sh_fn or sh)(['git', '-C', G_, '-c', 'diff.ignoreSubmodules=none', 'diff', '--name-only', '--no-renames', mb_, H])
+        fs = [x for x in fl.splitlines() if x.strip()]
+        return (bool(fs) and all(f.rsplit('/', 1)[-1] == 'Cargo.lock' for f in fs) and 'backend/Cargo.lock' not in fs) if r_ == 0 else None
+    except Exception:
+        return None
+
 # XO / observer ruling 3 Dec (the Captain's, 11:28), route B, for check-consumer-workspaces-test ONLY: a head row whose rc 2 is
 # EXACTLY the euid-0 CANNOT-TELL of render_dir_group_writable_chmods_dir_0770 (sampleci-ctl self-skips as non-root) is deferred to
 # the union ("DEFERRED-TO-UNION: check-consumer-workspaces-test") when #85195 (the fix) is an ancestor of the PR's base. The
@@ -706,13 +720,44 @@ SELFTEST_STRICT = {
     # and "... FAIL signal=TERM ..." name the bad word (bad=18 on the real green at 43377e0e), so the generic count can never be 0; its real
     # failures print "  FAIL " (sbad) and its last line is exactly this (:164). Also needs SELFTEST_STRICT_MIN checks (below).
     'scripts/test-gate-verdict-lines.sh': r'TEST-GATE-VERDICT-LINES: PASS',
+    # XO GO (a) 9 Dec (L3 ports #85953 / #85951; observer first). Their PASSING arm names carry the bad words ("PASS  SKIP-peer",
+    # "PASS  JN-SKIP-MIGRATIONS", "PASS  BAKE-NFS-RPCBIND-MASK-FAIL", "PASS  BAKE-HOOK-FAIL"), so the generic count can never be 0.
+    # Each prints its PASS line only when its fail counter is 0 AND its counted arms reach its literal floor, else VERDICT=FAIL exit 1
+    # (NO-DATA exits 2). Their failed arms print "FAIL  <arm>" (no leading spaces, so sbad cannot see them; the postinst one prints
+    # "  FAIL "): here rc 0 plus this exact line is the guard. The floor value is pinned (a PR that lowers it no longer matches); the
+    # arm count is held by SELFTEST_STRICT_MIN below; the overrides that redirect what each one tests are in STRICT_PINNED.
+    # :95-98 (blob 9b4fbb30 at b77fceaf): FLOOR=12 :25, 13 straight-line arms.
+    'scripts/test-node-provision.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=12',
+    # :102-105 (blob c06bc8c2 at b77fceaf): FLOOR=17 :26, 19 arms. The bringup and join gates are 5-line wrappers that exec this file.
+    'scripts/test-cluster-mode-local-host-bind.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=17',
+    'scripts/test-cluster-mode-local-bringup.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=17',
+    'scripts/test-cluster-mode-local-join.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=17',
+    # :472-474 (blob eab3a3ee at 3081e667): FLOOR=60 :38, 64 arms. test-bake-provision is a 5-line wrapper that execs this file.
+    'scripts/test-appliance-image-vmware.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=60',
+    'scripts/test-bake-provision.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=60',
+    # :121-123 (blob 3a7fdfcf at 3081e667): "VERDICT=PASS arms=$n" only when fail = 0 AND n >= 14 (the floor is literal in the test
+    # and not printed); else "VERDICT=FAIL arms=$n" exit 1; its NO DATA (:24) exits 2. Its failures print "  FAIL " (:29, sbad).
+    'scripts/test-postinst-rpcbind-mask.sh': r'VERDICT=PASS arms=[1-9][0-9]*',
+    # L9 9 Dec (#85953 at ae4d6606, observer first): two more of its gates, green on l3s15953b and still refused.
+    # :184-186 (blob f64fda38 at ae4d6606): FLOOR=40 :39, 44 arms; same shape as the ports above ("FAIL  <arm>", no sbad).
+    'scripts/test-rest-bind-single-node.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=40',
+    # :1002 (blob e2293dae at ae4d6606): this line only when fail = 0; its failures print "  FAIL " (:61, sbad). Its PASSING arms
+    # name SAMPLECI_SKIP_PG ("ok   B9 SAMPLECI_SKIP_PG=1: ..."), which the generic count reads as SKIP (bad=2 on the green row).
+    'scripts/test-provision-config-preserve.sh': r'test-provision-config-preserve: PASS',
 }
 # Observer YES 13:36 AEDT 8 Dec (delegated; not the Captain's words), via XO: a per-gate MINIMUM of counted check lines (GATEEV checks =
 # the step's "  ok "/"  PASS " lines), applied in the strict path after the final-line match, for a gate whose final line carries no
 # count. Every other strict entry keeps today's rule (no minimum). test-gate-verdict-lines: 26 = its arm calls at 43377e0e (#85194):
 # 23 top-level arm/sigarm calls + 2 mutant arms + the --list-workspaces check, each printing one "  PASS  " line (real green: checks=26).
 # Recount them (grep -cE '^ *(arm|sigarm) "' + the list check) whenever that script's arms change.
-SELFTEST_STRICT_MIN = {'scripts/test-gate-verdict-lines.sh': 26}
+SELFTEST_STRICT_MIN = {'scripts/test-gate-verdict-lines.sh': 26,
+                       # XO GO (a) 9 Dec: each one's arm count at its PR head (checks = its counted PASS lines on the green rows)
+                       'scripts/test-node-provision.sh': 13, 'scripts/test-cluster-mode-local-host-bind.sh': 19,
+                       'scripts/test-cluster-mode-local-bringup.sh': 19, 'scripts/test-cluster-mode-local-join.sh': 19,
+                       'scripts/test-appliance-image-vmware.sh': 64, 'scripts/test-bake-provision.sh': 64,
+                       'scripts/test-postinst-rpcbind-mask.sh': 14,
+                       # L9 9 Dec (#85953 ae4d6606, green l3s15953b): checks=44 and checks=95
+                       'scripts/test-rest-bind-single-node.sh': 44, 'scripts/test-provision-config-preserve.sh': 95}
 assert set(SELFTEST_STRICT_MIN) <= set(SELFTEST_STRICT), 'SELFTEST_STRICT_MIN names a gate outside the strict map'
 
 def strict_min_why(ev, g_):
@@ -738,6 +783,18 @@ STRICT_PINNED = {
     # census of the script at 28139001 (L9 6 Dec): the enroll stub's default RCC_STUB_RC (and the RCC_STUB_ARGV it writes), and the words read
     # only in its quoted probe code or grep text (ALB_SG_ID, CURRENT_PHASE_LABEL, PHASE_TIMINGS); the rest are bash built-ins or loop vars
     'deploy/test-sampleci-cluster-deploy.sh': ['RCC_STUB_RC', 'RCC_STUB_ARGV', 'ALB_SG_ID', 'CURRENT_PHASE_LABEL', 'PHASE_TIMINGS'],
+    # XO GO (a) 9 Dec (L3 ports): each script's env words that swap the file under test or a stub's verdict (census of the blobs above)
+    'scripts/test-node-provision.sh': ['NP_FILE'],
+    'scripts/test-cluster-mode-local-host-bind.sh': ['BRINGUP_FILE', 'JOIN_FILE'],
+    'scripts/test-cluster-mode-local-bringup.sh': ['BRINGUP_FILE', 'JOIN_FILE'],
+    'scripts/test-cluster-mode-local-join.sh': ['BRINGUP_FILE', 'JOIN_FILE'],
+    'scripts/test-appliance-image-vmware.sh': ['APPLIANCE_TEST_ROOT', 'MASK_FAIL', 'MASK_NOOP', 'KMETA', 'DPKG_STATUS', 'HAVE_VERB', 'HOOK_OK', 'SAMPLECI_BAKE_ONLY'],
+    'scripts/test-bake-provision.sh': ['APPLIANCE_TEST_ROOT', 'MASK_FAIL', 'MASK_NOOP', 'KMETA', 'DPKG_STATUS', 'HAVE_VERB', 'HOOK_OK', 'SAMPLECI_BAKE_ONLY'],
+    'scripts/test-postinst-rpcbind-mask.sh': ['SAMPLECI_POSTINST_PATH'],
+    # L9 9 Dec: rest-bind reads RB_TEST_ROOT (:29, the tree under test); provision-config-preserve reads its stubs' T_* switches
+    # (:219-597, e.g. T_STOP_AFTER_INSTALL ends the stub early), TMPDIR (:57) and the I_PORT / H_PORT probes (:739, :867)
+    'scripts/test-rest-bind-single-node.sh': ['RB_TEST_ROOT'],
+    'scripts/test-provision-config-preserve.sh': ['T_*', 'TMPDIR', 'I_PORT', 'H_PORT'],
 }
 assert set(STRICT_PINNED) <= set(SELFTEST_STRICT), 'STRICT_PINNED names a gate outside the strict map'
 
@@ -831,6 +888,9 @@ def gate_evidence(ev):
             bt = ev.get('backend_touched')
             if bt is False and ev.get('readers_block', NTR_READERS_UNREAD) is not None: return 0, 'NOTHING-TO-RUN, but the readers guard withholds: %s' % ev.get('readers_block', NTR_READERS_UNREAD)
             if bt is False: return 1, 'ok (NOTHING-TO-RUN; the PR head touches no backend scope by an independent diff)'
+            if bt and ev.get('lock_only') is True:   # L9 9 Dec (XO, #86108): lock_only_read() above
+                rb = ev.get('readers_block', NTR_READERS_UNREAD)
+                return (1, 'ok (NOTHING-TO-RUN; a lockfile-only change, backend/Cargo.lock untouched)') if rb is None else (0, 'NOTHING-TO-RUN (lockfile-only), but the readers guard withholds: %s' % rb)
             return 0, ('NOTHING-TO-RUN but the PR touches backend scope: a scope bug' if bt else 'NOTHING-TO-RUN and the PR file list could not be read')
     if ev['rc'] != 0: return 0, 'rc %d' % ev['rc']
     if ev['src'] != 'repo': return 0, 'not the repo script at this head (src=%s)' % ev['src']
@@ -992,6 +1052,8 @@ def collect(h8s):
             elif p[0] == '@@CL' and p[1] in logs and len(p) >= 7:   # XO 5 Dec clippy rule: "@@CL <log> <label> <n calls> <cd 0|1> <wired 0|1> <cmd>"
                 try: logs[p[1]].setdefault('cl', {})[p[2]] = (int(p[3]), p[4] == '1', p[5] == '1', ' '.join(p[6:]))
                 except ValueError: pass
+            elif p[0] == '@@DL' and p[1] in logs and len(p) == 5:   # XO 9 Dec lockfile proof: "@@DL <log> <label> DENY-OK <dir>"
+                logs[p[1]].setdefault('dl', {}).setdefault(p[2], set()).add((p[3], p[4]))
             elif p[0] == '@@T' and p[1] in logs:
                 logs[p[1]]['passed'] = int(p[2])
     # XO 2 Dec 08:1x (worker_a RAM PG ENOSPC 21:00-21:19Z + OOM 21:20Z): a row named in rr/void-rows.txt ("<tag> <reason>")
@@ -1427,6 +1489,35 @@ REGEN_KEY = 'Documentation/verification/site/regenerate.sh --check'
 E2E_BROWSER_RE = re.compile(r'^e2e/(?:standalone|tests|tests-remote)/[^/]+\.spec\.ts$|^e2e/helpers/[^/]+\.ts$')
 E2E_RULING = 'XO 9 Dec: e2e browser specs need a browser, so no build-host row'
 
+# XO 9 Dec + observer ruling 06:10Z (delegated; not the Captain's words), #86108 MAJOR supply-chain red: a unit whose only change
+# is <dir>/Cargo.lock has no code of its own to test. It is credited by TWO green steps at THIS head, each the newest step of its
+# label at rc 0 and run by exactly its pinned command (read from the launch record, step_cmd): (1) cargo-deny advisories over
+# <dir>, printing "DENY-OK <dir>" (L6's row, launcher 1525); (2) a build of that workspace against the lock: `cargo check|build|test
+# --locked --manifest-path <dir>/Cargo.toml` (deny alone proves the lock is clean, not that the crate builds). Anything else (another
+# command, a dir not in the deny list, a count that is not the list's length) credits nothing: the unit keeps its "no tests" refusal.
+_LF_DIRS = r'(?P<dirs>[A-Za-z0-9_./-]+(?: [A-Za-z0-9_./-]+)*)'
+LOCKFILE_DENY_PIN = re.compile(r'\( cd \.\. && f=0; for d in ' + _LF_DIRS + r'; do cargo deny --manifest-path \$d/Cargo\.toml check advisories > '
+                               r'(?P<t>/tmp/[A-Za-z0-9_.]+\.\$\$) 2>&1; r=\$\?; if \[ \$r -eq 0 \]; then echo "DENY-OK \$d"; else echo "DENY-FAIL \$d rc=\$r"; '
+                               r'grep -E "\^error" -A4 (?P=t) \| head -n 20; f=\$\(\(f\+1\)\); fi; done; rm -f (?P=t); '
+                               r'echo "DENY-FAIL-COUNT \$f/(?P<n>[0-9]+)"; \[ \$f -eq 0 \] \)')
+LOCKFILE_BUILD_PIN = re.compile(r'\( cd \.\. && cargo (?:check|build|test) --locked (?:--all-targets )?--manifest-path (?P<d>[A-Za-z0-9_./-]+)/Cargo\.toml \)')
+
+def lockfile_t(unit, newest, logs, cmd_of=None):
+    """Pure but for cmd_of (default step_cmd). ([], [note]) when both proofs hold for <dir>/Cargo.lock, else ([refusal], [])."""
+    cmd_of = cmd_of or step_cmd; d = os.path.dirname(unit); deny = build = None
+    for lab, n in (newest.items() if isinstance(newest, dict) else []):
+        if not n or n[0] != 0: continue                               # only a label's newest step, and only at rc 0
+        f = n[1]
+        if not deny and ('DENY-OK', d) in ((logs.get(f) or {}).get('dl') or {}).get(lab, set()):
+            m = LOCKFILE_DENY_PIN.fullmatch(cmd_of(f, lab) or '')
+            if m and d in m.group('dirs').split() and int(m.group('n')) == len(m.group('dirs').split()): deny = f'{lab} ({f})'
+        if not build and lab.startswith('T:'):
+            m = LOCKFILE_BUILD_PIN.fullmatch(cmd_of(f, lab) or '')
+            if m and m.group('d') == d: build = f'{lab} ({f})'
+    if deny and build: return [], [f'LOCKFILE-PROOF: {unit} (only Cargo.lock changed): {deny} DENY-OK, {build} cargo --locked build green']
+    miss = ' and '.join(x for x, v in (('a pinned cargo-deny DENY-OK step', deny), ('a pinned cargo check|build|test --locked step', build)) if not v)
+    return [f'T: unit {unit} has no tests (no rule maps it to a test row; a lockfile-only unit needs {miss} for {d} at this head)'], []
+
 def e2e_browser_only(files):
     """Observer 15:27 AEDT 9 Dec (positive list): True only when the change has an e2e browser file and EVERY changed path is
     (a) an e2e browser spec or helper (E2E_BROWSER_RE), (b) a .md under e2e/, (c) a docs path (DOCS_RE), or (d) a path under
@@ -1564,7 +1655,7 @@ def readers_table_rows(G_, ref, side, sh_fn):
 # it cannot read, or any exception withholds. gate_evidence reads ev['readers_block']; absent means not read and withholds.
 NTR_READERS_UNREAD = 'the readers table was not read for this head'
 
-def readers_ntr_block(G_, base_ref, mb_, H, sh_fn=None):
+def readers_ntr_block(G_, base_ref, mb_, H, sh_fn=None, lock_only=False):
     """None only when no path H changes vs mb_ (--no-renames) matches a READERS_TSV row at H and at base_ref; else the reason."""
     try:
         sh_fn = sh_fn or sh
@@ -1574,6 +1665,9 @@ def readers_ntr_block(G_, base_ref, mb_, H, sh_fn=None):
         for side, ref in (('head', H), ('base', base_ref)):
             e_, rows_ = readers_table_rows(G_, ref, side, sh_fn)
             if e_: return e_
+            # L9 9 Dec (XO, #86108): for a lockfile-only change (lock_only_read) only rows whose glob names Cargo.lock itself count;
+            # a directory-wide row (tools/**, deploy/**) is a source or doc reader, and a lockfile reader needs its own row
+            if lock_only: rows_ = [r for r in rows_ if r[0].rsplit('/', 1)[-1] == 'Cargo.lock']
             hit_ = [(f, r) for f in fs for r in rows_ if readers_glob_match(r[0], f)]
             if hit_:
                 rb = sorted({f'{r[1]}:{r[2]}' for _, r in hit_})
@@ -1698,7 +1792,7 @@ def gate_row_label(key):
     """The step label queue-X-gaterow gives a gate: T:$(basename <script> .sh) (a .py keeps its extension)."""
     b = os.path.basename(key.split()[0]); return b[:-3] if b.endswith('.sh') else b
 
-def arm_notrun_covered(key, newest, logs, backend_touched=None, readers_block=NTR_READERS_UNREAD):
+def arm_notrun_covered(key, newest, logs, backend_touched=None, readers_block=NTR_READERS_UNREAD, lock_only=None):
     """XO 2 Dec rule: an arm step that did NOT run (train2 skipped / rc 97) counts only when the same gate has a green
     gate row at THIS head: newest[T:<label>] rc 0 AND that log's GATEEV for the same script passes gate_evidence (the
     gate-row evidence rule). Anything else refuses. Pure (fixture: rr/test-arm-notrun.sh)."""
@@ -1708,7 +1802,7 @@ def arm_notrun_covered(key, newest, logs, backend_touched=None, readers_block=NT
     sc = os.path.basename(key.split()[0])
     evs = [ev for s_, ev in (logs.get(n[1], {}).get('gateev', {}) or {}).items() if os.path.basename(s_) == sc]
     if not evs: return False
-    res = [gate_evidence(dict(ev, backend_touched=backend_touched, readers_block=readers_block)) for ev in evs]
+    res = [gate_evidence(dict(ev, backend_touched=backend_touched, readers_block=readers_block, lock_only=lock_only)) for ev in evs]
     if n[0] != 0:   # XO 3 Dec: a non-zero row covers ONLY as an accepted check-tests-lane NOTHING-TO-RUN (independent scope read)
         return all(c > 0 and r.startswith('ok (NOTHING-TO-RUN') for c, r in res)
     return all(c > 0 for c, _ in res)
@@ -2335,6 +2429,8 @@ def t_own(files, logs, newest, b2u, p2u, has_dir, paths, grep_hit, head_has, ser
             else: need.append(f'T: unit {unit}: no green gate row T:{gate_row_label(tgt)} at this head (its own test)')
             continue
         if kind == 'other' and E2E_BROWSER_RE.match(unit): notes.append(f'E2E-BROWSER: {unit} is an e2e browser spec or helper: no row by ruling ({E2E_RULING})'); continue
+        if kind == 'other' and os.path.basename(unit) == 'Cargo.lock':   # XO 9 Dec + observer 06:10Z lockfile proof (#86108)
+            ln, lo = lockfile_t(unit, newest, logs); need += ln; notes += lo; continue
         if kind == 'other': need.append(f'T: unit {unit} has no tests (no rule maps it to a test row)'); continue
         if not t_unit_has_tests(unit, kind, paths, has_dir, grep_hit): need.append(f'T: unit {unit} has no tests'); continue
         if feat is not None: feat['files'] = files   # XO 6 Dec MUST-RUN: the change's file list
@@ -3030,10 +3126,12 @@ def main():
         if si_: SYNC_INFO[p] = si_
         rblock = NTR_READERS_UNREAD   # observer 13:53 (8 Dec): readers guard result; unread withholds the nothing-to-run credit
         btouch = None   # XO 3 Dec: independent backend-scope read for the NOTHING-TO-RUN rule (None = could not read = refuse)
+        lockonly = None   # L9 9 Dec (XO, #86108): lock_only_read(); None = not read = no credit
         if frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb):
             drc, dfl2 = sh(['git', '-C', G, '-c', 'diff.ignoreSubmodules=none', 'diff', '--name-only', mb, H])   # follow-up m2
             if drc == 0: btouch = backend_touched_read(G, mb, H)   # observer/XO 14:01 (8 Dec): renames read as both paths
-            if btouch is False: rblock = readers_ntr_block(G, f'refs/l9s/base-{p}', mb, H)   # observer 13:53: the nothing-to-run readers guard
+            if btouch: lockonly = lock_only_read(G, mb, H)   # L9 9 Dec (XO, #86108)
+            if btouch is False or lockonly is True: rblock = readers_ntr_block(G, f'refs/l9s/base-{p}', mb, H, lock_only=bool(btouch and lockonly is True))   # observer 13:53: the nothing-to-run readers guard (L9 9 Dec: Cargo.lock rows only for a lock-only change)
             # XO ruling 2 Dec 07:2xZ: the own-tests T rule replaces "T: zero tests reported" and the scripts-only special case
             why = [w for w in why if w != SCRIPTS_ONLY_ZERO]
             if drc != 0: why.append('T: the PR file list could not be read (own-tests rule): refuse')
@@ -3096,7 +3194,7 @@ def main():
                     ignored.append(f'A-UNION: {k} {"CB rc=" + rc if cat == "CB" else "rc=" + rc} in the arm: not required per head (observer P=A, 9 Dec); the union runs it on the landing tree'); continue
                 if k == CWT_KEY and deferc and (rc == 'NOT-RUN' or cat == 'CB'):
                     continue   # route B: decided once below from the parked head row (deferred to the union, or refused)
-                if (rc == 'NOT-RUN' or cat == 'CB') and arm_notrun_covered(k, newest, logs, backend_touched=btouch, readers_block=rblock):   # XO 2 Dec: a NOT-RUN or CB (cargo blocked, never ran) arm step counts only beside a green gate row
+                if (rc == 'NOT-RUN' or cat == 'CB') and arm_notrun_covered(k, newest, logs, backend_touched=btouch, readers_block=rblock, lock_only=lockonly):   # XO 2 Dec: a NOT-RUN or CB (cargo blocked, never ran) arm step counts only beside a green gate row
                     ignored.append(f'A-COVERED: {k} {"CB rc=" + rc if cat == "CB" else "NOT-RUN"} in the arm; green gate row T:{gate_row_label(k)} at this head'); continue
                 if cat == 'CB':
                     why.append(f'A: arm CB {k} rc={rc}: cargo blocked, the check never ran; needs a green gate row T:{gate_row_label(k)} at this head ({os.path.basename(arm)})'); continue

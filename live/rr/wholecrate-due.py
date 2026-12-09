@@ -82,6 +82,21 @@ try:
 except ValueError:
     READY_MAX_S = 3600
 TTL_RUNNING, TTL_OTHER, TTL_LAUNCHED = 300, 600, 900
+# L6 9 Dec (observer order via XO; L9 agrees no signer change): a CLASS-1 change (release 39: its PR number is the first
+# token of a line in rr/class-release.txt, the picker's own class file) is due at "early" (arm green, nothing red at this
+# head, a whole-crate run missing, not held; rows may still run). Every other class stays at "ready". The early answer
+# still rests on the ONE confirming whole_crate_view call (L9: the round's early list has no mergeable and no signer
+# hold), never on the file alone; a DISAGREE, a failed look, held, conflicting or red stays not due.
+CLASS1 = os.environ.get('WHOLECRATE_CLASS1', '/var/tmp/example-lane/rr/class-release.txt')
+
+
+def class1(pr):
+    """True when the change's number is the first token of a line in the class-1 file. An unreadable file is False."""
+    try:
+        with open(CLASS1) as fh:
+            return any(ln.split()[:1] == [str(pr)] for ln in fh)
+    except OSError:
+        return False
 WHOLECRATE_CLASS = 'W: waiting only for the whole-crate run'      # lane 9's stable class; pinned here: a signer that names another text is a failed look
 KEYS = {'looked': bool, 'head_is_current': bool, 'held': bool, 'needs_whole_crate': list, 'other_refusals': list,
         'running': list, 'red': list, 'arm': str, 'key': str}
@@ -407,6 +422,10 @@ def main(argv):
     asked = False
     if what == 'nolook':
         v, err = None, det
+    elif what == 'unlisted' and det[2] is True and class1(pr):
+        # class 1 and on the round's early list: ask the signer to confirm (never launch from the file alone)
+        v, err = ask(pr, head)
+        asked = True
     elif what == 'unlisted':
         # no call: the signer's own last round did not put this commit in the whole-crate class
         v, err = {'key': None, '_unlisted': True}, None
@@ -423,6 +442,8 @@ def main(argv):
         due, early, why = False, det[2], 'already launched for this key at %s' % time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(v['_launched']))
     else:
         due, early, why = judge(v)
+        if due is False and early is True and not str(why).startswith('DISAGREE') and class1(pr):
+            due, why = True, 'class 1, due at early (observer 9 Dec): ' + str(why)
     key = v.get('key') if isinstance(v, dict) and isinstance(v.get('key'), str) and v.get('key') else None
     cls = v.get('class') if isinstance(v, dict) and isinstance(v.get('class'), str) and v.get('class') else '-'
     if isinstance(v, dict) and (v.get('_unlisted') or v.get('_launched')):

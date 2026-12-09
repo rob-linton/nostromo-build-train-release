@@ -21,6 +21,9 @@ d=$(grep -oE '^ *DEFERRED-TO-UNION: [A-Za-z0-9_.-]+' "$OK/$H"); grc=$?
 [ $grc -le 1 ] || { echo "DEFER-REFUSE receipt gated-ok/${H:0:12} could not be read (grep rc=$grc)"; exit 1; }
 checks=$(sed -E 's/^ *DEFERRED-TO-UNION: //' <<< "$d" | sed '/^$/d' | sort -u | tr '\n' ' ')
 [ -n "${checks// }" ] || { echo "DEFER-NONE #$P ${H:0:12}"; exit 0; }
+# L9 9 Dec (the Captain's order via XO: drop the three per change): while $U/THREE-OFF exists no union runs them, so a receipt
+# signed before the switch is not held for them. Only the three are ever deferred (P=A), so this clears exactly those.
+[ -e "$U/THREE-OFF" ] && { echo "DEFER-OK #$P ${H:0:12} three-off: [${checks% }] not required ($U/THREE-OFF)"; exit 0; }
 case "$MODE" in
   --tree) T=$X;;
   --base) [[ "$X" =~ ^[0-9a-f]{40}$ ]] || { echo "DEFER-REFUSE --base is not 40-hex"; exit 1; }

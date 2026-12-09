@@ -21,7 +21,33 @@ for g in $GL; do
   case "$g" in *check-integration-targets-compile*|*check-consumer-workspaces-compile*|*check-bin-target-tests*) db=0;; *) db=1;; esac
   # L6 3 Dec (XO GO 22:2xZ): gaterow's TL-NOFIX refusal (head lacks the tests-lane fix; nothing launched) is passed through as
   # its own token, so autocover does not read it as a slotpick HOLD and retry it for ever (#85063/#85347/#85353, ~570 passes each).
+  # L6 9 Dec (XO order 08:0xZ, Captain "narrow to the tests that changed"; observer standing form for tlg-step-v2.sh): a
+  # tests-lane cover at an integration head runs SCOPED with the gate-row evidence (tlg-step-v2.sh, B = merge-base(head,
+  # integration)) instead of the gate-row form, which on these heads diffs from main and so runs the whole integration delta's
+  # crates. Same gate label (T:check-tests-lane), same tag, same GATEEV lines last; main heads are unchanged (scoped already).
+  # The API crate inside the lane narrows by itself once a head carries the narrowed check-tests-lane.sh (its own script runs).
+  tlg=0
+  if [ "$g" = scripts/check-tests-lane.sh ] && [ "${COVERSPLIT_TLG_OFF:-0}" != 1 ]; then
+    cb=$(${COVERSPLIT_BASE_CMD:-gh pr view "$P" -R ExampleOrg/sample_project --json baseRefName -q .baseRefName} 2>/dev/null)
+    # integration-based = the PR's base is integration itself, or a branch stacked on it (merge-base with integration is
+    # newer than with main); a main or main-stacked head keeps the gate-row form (scoped already).
+    if [ -n "$cb" ] && [ "$cb" != main ]; then
+      CG=${COVERSPLIT_GIT:-/home/reviewer/src/sample_project6}; IB=integration/ExampleOrg-agents
+      timeout 120 git -C "$CG" fetch -q origin "+refs/heads/$IB:refs/remotes/origin/$IB" "+refs/heads/main:refs/remotes/origin/main" 2>/dev/null
+      git -C "$CG" cat-file -e "$H^{commit}" 2>/dev/null || timeout 120 git -C "$CG" fetch -q origin "$H" 2>/dev/null
+      cbm=$(git -C "$CG" merge-base "$H" "origin/$IB" 2>/dev/null); cmm=$(git -C "$CG" merge-base "$H" origin/main 2>/dev/null)
+      . "${COVERSPLIT_TLG:-/var/tmp/example-lane/rr/tlg-step-v2.sh}"
+      if [[ "$cbm" =~ ^[0-9a-f]{40}$ ]] && [[ "$cmm" =~ ^[0-9a-f]{40}$ ]] && [ "$cbm" != "$H" ] && [ "$cbm" != "$cmm" ] \
+         && git -C "$CG" merge-base --is-ancestor "$cmm" "$cbm" 2>/dev/null && tst=$(tlg_step "$cbm" "${TP}g$k" "${H:0:8}"); then tlg=1
+        echo "COVERSPLIT #$P ${H:0:8} $g: scoped tlg-v2 cover at an integration-based head (base $cb, B=${cbm:0:10})"
+      else echo "COVERSPLIT #$P ${H:0:8} $g: tlg-v2 not built (base=$cb int-mb='${cbm:0:10}' main-mb='${cmm:0:10}'): gate-row form as before"; fi
+    fi
+  fi
+  if [ $tlg = 1 ]; then
+    t=$(mktemp); ( unset L6_SLOT; SLOTPICK_DB=1 SLOTPICK_KIND=tests-lane exec bash "${COVERSPLIT_TLROWS:-/var/tmp/example-lane/rr/queue-X-l1-rows-run.sh}" "${TP}g$k" "$H" "$tst" ) > "$t" 2>&1 & c=$!
+  else
   t=$(mktemp); ( unset L6_SLOT; SLOTPICK_DB=$db exec bash queue-X-gaterow.sh "$H" "${TP}g$k" "$g" ) > "$t" 2>&1 & c=$!
+  fi
   n=0; while kill -0 $c 2>/dev/null; do
     sleep "${COVERSPLIT_TICK_S:-5}" & wait $!; n=$((n + ${COVERSPLIT_TICK_S:-5}))
     kill -0 $c 2>/dev/null || break; [ $n -ge "${COVERSPLIT_HEAD_POLL_S:-60}" ] || continue; n=0

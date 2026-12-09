@@ -163,6 +163,16 @@ HEARTBEATS = (   # v3's own services: judged by the heartbeat they write, so a h
 # The load sampler (unit train-load-sampler since 9 Dec 2026) writes a line a host every 30 s; the charge watch and the rule
 # watches judge their bars from it. Timers the train depends on: a timer is not a process, so the loop table cannot see it.
 SAMPLER_LOG = os.path.join(T.STATE, "load-spikes.log")
+# The release class (XO order via the observer, 9 Dec 2026). rr/class-release.txt lists the release's changes (class 1 in
+# the slot picker): "<number>" lines and "tag:<stem>" lines. The picker reads the number only from the FIRST "#digits" in
+# a row's hint (else the first word of exactly 4-6 digits), and a stem only where a hint word STARTS with it (rr/slotpick.sh
+# lines 142-161, lane 6's detail of 06:58Z). A release row whose hint does neither waits at class 5: 9 Dec, L4's MFA switch
+# gate `l4abg #39` sat 55 minutes at class 5 and, re-placed as class 1, launched in 90 s.
+CLASS_RELEASE = os.path.join(T.RR, "class-release.txt")
+WAITERS_TSV = os.path.join(T.RR, "slotpick-waiters.tsv")
+NEXT_RELEASE = os.path.join(T.STATE, "NEXT-RELEASE")
+RELEASE_WAIT_S = 600          # a release row waiting this long at a class other than 0 or 1 is warned
+RELEASE_ALIVE_S = 300         # ... while its waiter still asks (last poll this recent)
 SAMPLER_WARN_S, SAMPLER_PAGE_S = _env("SAMPLER_WARN_S", 180), _env("SAMPLER_PAGE_S", 600)
 # unit, plain name, what it does, its period in seconds, who owns it
 TIMERS = (
@@ -1529,6 +1539,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["arms"] = arm_facts(inject["arm_units"] if "arm_units" in inject else arm_units(), ARM_WORKER)
     f["rowenv_policy"] = E.load_policy(ROWENV_POLICY)
     f["known_slow"] = inject["known_slow"] if "known_slow" in inject else known_slow()
+    f["release_class"] = inject["release_class"] if "release_class" in inject else release_class_facts(now)
     f["signer_rounds"] = inject["signer_rounds"] if "signer_rounds" in inject else signer_rounds(tail_lines(SIGNER_LOG, 1 << 20))
     # which engine decides row starts (bash picker, v3 engine, or v3 in shadow), and whether the stall guard is up
     try:
@@ -2264,6 +2275,97 @@ def picker_wait_cause(pw):
                 f"rr/slotpick-recent.txt and tell the build-train session.")
     return ("The picker logged no refusal in that minute, so the cause is not the known pacing limit: look for launchers that "
             "have stopped asking (the picker's waiter list, rr/slotpick-waiters.tsv) and tell the build-train session.")
+
+
+def release_lines(text):
+    """Pure. rr/class-release.txt -> (numbers, stems): the first token of each line, # comments cut, as the picker reads."""
+    nums, stems = set(), []
+    for line in (text or "").split("\n"):
+        w = line.split("#", 1)[0].split()
+        if not w:
+            continue
+        if re.fullmatch(r"\d{1,9}", w[0]):
+            nums.add(w[0])
+        elif w[0].startswith("tag:") and len(w[0]) > 4:
+            stems.append(w[0][4:])
+    return nums, stems
+
+
+def picker_release(hint, nums, stems):
+    """Pure. Does the slot picker's own lookup put this hint in the release class? (rr/slotpick.sh 142-161)"""
+    m = re.search(r"#(\d+)", hint)
+    opr = m.group(1) if m else next((w for w in hint.split() if re.fullmatch(r"\d{4,6}", w)), None)
+    if opr is not None and opr in nums:
+        return True
+    return any((" " + s) in (" " + hint) for s in stems)
+
+
+def release_miss(hint, nums, stems, release):
+    """Pure. A release row the picker's lookup misses -> why, in a few words, or None. Mechanical cases only (lane 6:
+    a stem family such as l4ab against l4nm cannot be matched; the placement log or the launcher's header is the link):
+      a release change number sitting in the hint where the picker does not read it (inside a row name, or after
+        another "#digits");
+      a stem's own number inside a row name that does not start with the stem (l4tl16080 against tag:l4tls16080);
+      a hint whose "#digits" is the release number itself (`l4abg #39`): a release row named by its release, not a change."""
+    if picker_release(hint, nums, stems):
+        return None
+    runs = re.findall(r"(?<!\d)(\d{4,6})(?!\d)", hint)
+    for n in runs:
+        if n in nums:
+            return f"release change #{n} is in the hint where the picker does not read it"
+    for s in stems:
+        for n in re.findall(r"\d{4,6}", s):
+            if n in runs:
+                return f"row name carries {n}, the number of release stem tag:{s}, but does not start with that stem"
+    m = re.search(r"#(\d+)", hint)
+    if release and m and m.group(1) == str(release):
+        return f"the hint names release #{release}, not a change: no line of rr/class-release.txt can match it"
+    return None
+
+
+def release_class_facts(now, waiters=None, release_text=None, release=None):
+    """The waiters the picker answers at a class other than 0 or 1 although they belong to the release by a mechanical
+    reading. -> {"hits": [{"hint", "cls", "waited", "why"}], "unread": reason or None}. Read only."""
+    try:
+        if release_text is None:
+            release_text = open(CLASS_RELEASE, errors="replace").read()
+        if waiters is None:
+            waiters = []
+            for line in open(WAITERS_TSV, errors="replace"):
+                c = line.rstrip("\n").split("\t")
+                if len(c) >= 4 and c[1].isdigit() and c[2].isdigit() and c[3].isdigit():
+                    waiters.append((c[0].rsplit("|", 1)[0].strip(), int(c[1]), int(c[2]), int(c[3])))
+        if release is None:
+            try:
+                release = open(NEXT_RELEASE).read().split()[0]
+            except (OSError, IndexError):
+                release = None
+    except OSError as e:
+        return {"hits": [], "unread": f"{type(e).__name__}: {e}"}
+    nums, stems = release_lines(release_text)
+    hits = []
+    for hint, cls, enq, last in waiters:
+        if cls in (0, 1) or now - enq < RELEASE_WAIT_S or now - last > RELEASE_ALIVE_S:
+            continue
+        why = release_miss(hint, nums, stems, release)
+        if why:
+            hits.append({"hint": hint, "cls": cls, "waited": int(now - enq), "why": why})
+    return {"hits": sorted(hits, key=lambda h: -h["waited"]), "unread": None}
+
+
+def rule_release_wrong_class(f):
+    rc = f.get("release_class") or {}
+    hits = rc.get("hits") or []
+    if not hits:
+        return []
+    show = "; ".join(f"{one_line(h['hint'], 70)} at class {h['cls']} for {dur(h['waited'])} ({h['why']})" for h in hits[:4])
+    more = f" and {len(hits) - 4} more" if len(hits) > 4 else ""
+    return [Alert("RELEASE-ROW-WRONG-CLASS", "warn",
+                  f"{len(hits)} release row(s) waiting at the picker at a class other than 1 for over "
+                  f"{RELEASE_WAIT_S // 60} min: {show}{more}. The picker reads a release change only from the first "
+                  f"\"#<number>\" in the hint, or a row name that starts with a tag: stem of rr/class-release.txt. Re-place the "
+                  f"row with \"#<change number>\" in its hint (lane 6), or add its stem to rr/class-release.txt (XO).",
+                  {"rows": hits})]
 
 
 def rule_launches_waiting_at_picker(f):
@@ -3132,6 +3234,7 @@ RULES = (
     (rule_wholecrate_list, "WHOLECRATE-LIST-STALE", False),
     (rule_rows_waiting_beside_empty_slots, "ROWS-WAITING-BESIDE-EMPTY-SLOTS", True),
     (rule_launches_waiting_at_picker, "LAUNCHES-WAITING-AT-PICKER", True),
+    (rule_release_wrong_class, "RELEASE-ROW-WRONG-CLASS", False),
     (rule_host_empty, "HOST-EMPTY ", True),
     (rule_host_unreachable, "HOST-UNREACHABLE ", True),
     (rule_capacity, "CAPACITY", True),

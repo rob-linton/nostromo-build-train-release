@@ -390,6 +390,48 @@ class Ordered(unittest.TestCase):
             d = self.call('w', hint, None)
             self.assertEqual(d.info['class'], cls, hint)
 
+    def test_lane6_hint_number_cases(self):
+        # lane 6's 15 cases (/tmp/lane_six/hinttest/run.sh, 9 Dec 07:07Z; release 86100 and tag:l3xl, members 85833, no class-4
+        # cache), each with the class its new slotpick.sh answers: the engine must answer the same.
+        files = {'class-release.txt': '86100  # test\ntag:l3xl  # test\n', 'class-members.txt': '85833\n', 'class-onething.txt': ''}
+        for hint, cls in (('l3tls86100 check-tests-lane', 1), ('l6tls85833 check-tests-lane', 2),
+                          ('l3tls86100 #86100 check-tests-lane', 1), ('l3tls86100 #85833', 2),
+                          ('l3tls86100 85833 check-tests-lane', 2), ('l3xlr #39', 1), ('l4tls86069 check-tests-lane', 5),
+                          ('l2c85694-099ea814-r check', 5), ('zz-9ffe241 check', 5), ('crall20261209 check', 5),
+                          ('gatedr36 #int', 5), ('l1nsr #r40', 5),
+                          ('queue-X-gaterow.sh 79ee5ecc12148f12356c697688773dbdb45fe335 cover86082g517c scripts/x.sh #86082', 5),
+                          ('yk86100tl2 check-tests-lane', 1), ('queue-X-l9union.sh abc 86100', 0)):
+            d = self.call('w', hint, None, class_files=files, hintnum='mode on\n')
+            self.assertEqual(d.info['class'], cls, hint)
+
+    def test_lane6_live_cases_with_the_switch_absent_or_observe(self):
+        # the same 15 hints, as lane 6's LIVE slotpick.sh answers them (/tmp/lane_six/hinttest/live.txt): with
+        # rr/SCHED-V3-HINTNUM absent or in observe the engine answers exactly that.
+        files = {'class-release.txt': '86100  # test\ntag:l3xl  # test\n', 'class-members.txt': '85833\n', 'class-onething.txt': ''}
+        live = (('l3tls86100 check-tests-lane', 5), ('l6tls85833 check-tests-lane', 5), ('l3tls86100 #86100 check-tests-lane', 1),
+                ('l3tls86100 #85833', 2), ('l3tls86100 85833 check-tests-lane', 2), ('l3xlr #39', 1), ('l4tls86069 check-tests-lane', 5),
+                ('l2c85694-099ea814-r check', 5), ('zz-9ffe241 check', 5), ('crall20261209 check', 5), ('gatedr36 #int', 5),
+                ('l1nsr #r40', 5), ('queue-X-gaterow.sh 79ee5ecc12148f12356c697688773dbdb45fe335 cover86082g517c scripts/x.sh #86082', 5),
+                ('yk86100tl2 check-tests-lane', 5), ('queue-X-l9union.sh abc 86100', 0))
+        for sw in (None, 'mode observe\n', 'junk\n'):
+            for hint, cls in live:
+                d = self.call('w', hint, None, class_files=files, hintnum=sw)
+                self.assertEqual(d.info['class'], cls, (sw, hint))
+
+    def test_hintnum_params(self):
+        self.assertIsNone(pick.hintnum_params(None))
+        self.assertEqual(pick.hintnum_params(''), {'mode': 'observe'})
+        self.assertEqual(pick.hintnum_params('mode on\n'), {'mode': 'on'})
+        self.assertEqual(pick.hintnum_params('# mode on\nmode sideways\n'), {'mode': 'observe'})
+        self.assertEqual(pick.hintnum_params('mode on#x\n'), {'mode': 'on'})
+
+    def test_hint_number_edges(self):
+        files = {'class-release.txt': '86100\n', 'class-members.txt': '', 'class-onething.txt': ''}
+        for hint, cls in (('\tl3tls86100 x', 1), ('l3tls86100\nmore', 1), ('x1234567y86100 z', 1), ('86100-ab z', 1),
+                          ('ab-86100 z', 5), ('l3tls861001 z', 5), (' ', 5), ('l3tls86100', 1), ('l3tls86100x #abc', 1)):
+            d = self.call('w', hint, None, class_files=files, hintnum='mode on\n')
+            self.assertEqual(d.info['class'], cls, repr(hint))
+
     def test_class_4_needs_a_fresh_cache_and_a_recent_ready_pr(self):
         import time
         upd = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(NOW - 3600))

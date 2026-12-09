@@ -36,6 +36,27 @@ if [ -f $RR/chain-order.txt ]; then
   done
 fi
 [ -s /var/tmp/example-lane/gated-ok/$H ] || { say "REFUSE #$P no grading receipt gated-ok/${H:0:12}"; exit 1; }
+# L9 9 Dec (observer + XO: a main pass took ~10 min, so #86100 waited 6.5 min from union GREEN to merge): PRE-GATE before the
+# costly recheck (<=300 s) and premerge-sim. A main-chain member whose chained union (union/chain-main.txt "<pr> <head40>
+# <tree> <sim>", this exact head) is still PENDING cannot merge this pass: refuse with the union arm's own wording, so
+# automerge-loop2 times it the same way. Refuse-only: on anything but PENDING (PASS, FAIL, NONE, unreadable) the full path
+# below runs unchanged and recomputes the real merged tree. Revert = rm rr/AM-PREGATE-ON.
+# Observer conditions (09:0xZ, L6's review): (1) never for a "DOCS-ONLY path" receipt (the DOCS-MD-ONLY short-circuit below
+# lands those with no union); (2) a PENDING older than 30 min on that chained tree (its union/<tree> file time, else the chain
+# file's time; unreadable = old) falls through to the full path, so a stale chain line can never hold a change.
+if [ "$T" = main ] && [ -e $RR/MAIN-CHAIN-ON ] && [ -e $RR/AM-PREGATE-ON ] && ! grep -q 'DOCS-ONLY path' /var/tmp/example-lane/gated-ok/$H; then
+  pud=${UNION_DIR:-/var/tmp/lane-nine/union}
+  pct=$(awk -v p="$P" -v h="$H" '$1 == p && $2 == h {print $3; exit}' "$pud/chain-main.txt" 2>/dev/null)
+  if [[ "$pct" =~ ^[0-9a-f]{40}$ ]]; then
+    pus=$(UNION_FOR=$P bash ${AM_UNION_STATUS:-/var/tmp/lane-nine/union-status.sh} "$pct" 2>/dev/null </dev/null | tail -n 1)
+    case "$pus" in PENDING*)
+      pt=$(stat -c %Y "$pud/$pct" 2>/dev/null || stat -c %Y "$pud/chain-main.txt" 2>/dev/null || echo 0)
+      if [[ "$pt" =~ ^[0-9]+$ ]] && [ "$pt" -gt 0 ] && [ $(( $(date +%s) - pt )) -le ${AM_PREGATE_MAX_AGE:-1800} ]; then
+        say "REFUSE #$P union check pending on merged tree ${pct:0:8} (${pus#PENDING }) [pre-gate: chained tree, before recheck]"; exit 1
+      fi;;
+    esac
+  fi
+fi
 # XO 2 Dec 08:04 (#85063: hand receipt 18:41Z, its full-surface row FAILED 18:44Z, the signer REFUSEd every round, still queued):
 # a receipt never outranks the signer's latest grade. Ask it at this head just before merging: RECHECK-REFUSE (rc 1) withdraws
 # the line (qedit, the one queue writer); any other non-zero rc = could not look = refuse this round, line kept.

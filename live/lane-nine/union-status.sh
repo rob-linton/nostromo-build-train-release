@@ -18,7 +18,8 @@ case "$st" in
     # review HIGH 1: a row that died partway is not a PASS. PASS needs DETACHED-END rc=0 AND every planned step (from the
     # PENDING line's crates=/tools=/chat=/fe= plan) to have printed; an incomplete row with no red step is cleared (re-launch).
     erc=$(echo "$o" | grep -m1 -oE '^DETACHED-END rc=[0-9]+' | cut -d= -f2); want=$(echo "$st" | awk '
-      { for (i=1;i<=NF;i++) { if ($i ~ /^crates=\[/) { cr=$i; j=i; while (cr !~ /\]$/ && j<NF) { j++; cr=cr" "$j } if (cr ~ /\[.+\]/) n+=2 ; plan=1 }
+      { for (i=1;i<=NF;i++) { if ($i ~ /^crates=\[/) { cr=$i; j=i; while (cr !~ /\]$/ && j<NF) { j++; cr=cr" "$j } if (cr ~ /\[.+\]/ && !rs) n+=2 ; plan=1 }
+          if ($i ~ /^rsteps=[0-9]+$/) { r=substr($i,8)+0; if (cr ~ /\[.+\]/) n-=2; n+=r; rs=1 }
           if ($i ~ /^tools=\[/) { tl=$i; j=i; while (tl !~ /\]$/ && j<NF) { j++; tl=tl" "$j } gsub(/^tools=\[|\]$/,"",tl); n+=split(tl,a," ") }
           if ($i ~ /^gated=\[/) { gg=$i; j=i; while (gg !~ /\]$/ && j<NF) { j++; gg=gg" "$j } gsub(/^gated=\[|\]$/,"",gg); if (gg != "") n+=split(gg,b,";") }
           if ($i ~ /^chat=1/) n++; if ($i ~ /^fe=1/) n++; if ($i ~ /^cg=[0-9]+$/) n+=substr($i,4); if ($i ~ /^cwt=1$/) n++ } }

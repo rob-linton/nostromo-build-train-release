@@ -26,12 +26,35 @@ X=()
 # command turned into a compile-only check (cargo test -> cargo check --tests; test args and --no-fail-fast dropped; env
 # prefixes and --test filters kept).
 APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
-[ -n "${U_CRATES:-}" ] && [ "${U_WS:-1}" = 1 ] && X+=("T:union-cargo-check-workspace|cargo check --locked --tests --workspace" "T:union-cargo-check-api-apif|cargo check --locked --tests -p sample_project-api --features $APIF")
+# L9 9 Dec (CRATES NARROW, union-check.sh): U_NARROW=1 -> each package in U_CRATES alone, never the workspace: lib + bins in
+# the test profile, then its changed test targets (U_PKG_TESTS "pkg:stem ...") or every test target (U_PKG_ALLTESTS "pkg ...");
+# sample_project-api again with CI's feature set ($APIF), the same way; U_VENDOR "name@ver ..." -> one lib check of those [patch]
+# crates; U_LOCK=1 -> cargo metadata --locked. The count is union-check.sh's rsteps (one per package, +1 API set, +1 vendor,
+# +1 lock). A gated row's command is narrowed the same way when it names exactly one -p and no --test of its own.
+NARROW=0; [ "${U_NARROW:-0}" = 1 ] && [ "${U_CRATES:-}" != __ALL__ ] && NARROW=1
+nm() { [[ "$1" =~ ^[A-Za-z0-9_.@+-]+$ ]] || { echo "ERROR union: name [$1] of unknown form; not launched" >&2; return 1; }; }
+pcmd() {  # <pkg> [features]: the narrowed compile of one package
+  local p=$1 f=${2:+ --features $2} c s=; c="cargo check --locked --profile test -p $p$f"
+  case " ${U_PKG_ALLTESTS:-} " in *" $p "*) echo "$c && cargo check --locked --tests -p $p$f"; return;; esac
+  for x in ${U_PKG_TESTS:-}; do [ "${x%%:*}" = "$p" ] && s="$s --test ${x#*:}"; done
+  echo "$c${s:+ && $c$s}"; }
+if [ $NARROW = 1 ]; then
+  for x in ${U_CRATES:-} ${U_VENDOR:-} ${U_PKG_ALLTESTS:-}; do nm "$x" || exit 2; done
+  for x in ${U_PKG_TESTS:-}; do nm "${x%%:*}" && nm "${x#*:}" || exit 2; done
+  for p in ${U_CRATES:-}; do X+=("T:union-pkg-$p|$(pcmd $p)"); done
+  case " ${U_CRATES:-} " in *" sample_project-api "*) X+=("T:union-cargo-check-api-apif|$(pcmd sample_project-api "$APIF")");; esac
+  uv=${U_VENDOR:-}; [ -n "${uv// }" ] && { v=; for x in $uv; do v="$v -p $x"; done; X+=("T:union-vendor|cargo check --locked$v"); }
+  [ "${U_LOCK:-0}" = 1 ] && X+=("T:union-cargo-metadata-locked|cargo metadata --locked --format-version 1 > /dev/null")
+  [ "${U_WSLOCK:-0}" = 1 ] && X+=("T:union-cargo-check-workspace-lock|cargo check --locked --workspace")   # observer 9 Dec: backend/Cargo.lock
+fi
+[ $NARROW = 0 ] && [ -n "${U_CRATES:-}" ] && [ "${U_WS:-1}" = 1 ] && X+=("T:union-cargo-check-workspace|cargo check --locked --tests --workspace" "T:union-cargo-check-api-apif|cargo check --locked --tests -p sample_project-api --features $APIF")
 IFS=';' read -r -a GL <<< "${U_GATED:-}"
 for g in "${GL[@]}"; do [ -n "$g" ] || continue
   c=$(awk -F'\t' -v L="$g" '!/^#/ && $2 == L {print $3; exit}' /var/tmp/example-lane/rr/gated-rows.tsv)
   [ -n "$c" ] || { echo "ERROR union: gated label $g not in gated-rows.tsv"; exit 2; }
   c=${c//\$TL /}; c=${c//\$APIF/$APIF}; c=${c/cargo test/cargo check --tests}; c=${c// --no-fail-fast/}; c=${c%% -- *}
+  if [ $NARROW = 1 ] && [[ "$c" != *" --test "* ]] && [ "$(grep -oE '(^| )-p [A-Za-z0-9_-]+' <<< "$c" | wc -l)" = 1 ] && [[ "$c" =~ ^(.*)cargo\ check\ --tests\ --locked\ -p\ ([A-Za-z0-9_-]+)(\ --features\ ([A-Za-z0-9_,-]+))?$ ]]; then
+    c="${BASH_REMATCH[1]}$(pcmd "${BASH_REMATCH[2]}" "${BASH_REMATCH[4]}")"; fi
   X+=("T:union-feat-${g}|$c"); done
 # XO 2 Dec 23:4xZ: the two train2-skipped compile gates, by name, as the real scripts (logged "== rc=N T:<script>"); U_CG=2 from union-check.
 [ "${U_CG:-0}" = 2 ] && X+=("T:check-integration-targets-compile|bash ../scripts/check-integration-targets-compile.sh" "T:check-consumer-workspaces-compile|bash ../scripts/check-consumer-workspaces-compile.sh")
