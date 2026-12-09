@@ -25,6 +25,7 @@ MEMR  tag                                      the row as the store names it (it
                                                peak = the highest since the cgroup was made. They count page cache and
                                                tmpfs pages the row wrote, not only its processes' own memory
       cg_anon_kb cg_file_kb cg_shmem_kb        memory.stat anon / file / shmem now (shmem is part of file)
+      cg_cpu_usec cg_cpu_user_usec cg_cpu_system_usec   cpu.stat: the cgroup's CPU time so far (a rate = difference / pass)
       pss_kb [pss_unread]                      ONLY when the row has no cgroup of its own with memory files (cg_rows
                                                over 1, or no memory.current): the sum of Pss from
                                                /proc/<pid>/smaps_rollup over the tree (unread: processes it could not read)
@@ -180,6 +181,22 @@ def cg_stat(root, path):
     return out
 
 
+def cg_cpu(root, path):
+    """cpu.stat usage / user / system in microseconds, cumulative since the cgroup began -> {'cg_cpu_usec': ...}; {} when
+    not readable. A row's CPU over a pass is the difference between two passes (observer 10 Dec: the store's per-row CPU
+    misses part of each row's process tree; the row's own cgroup counts all of it)."""
+    out = {}
+    try:
+        with open(os.path.join(root, path.lstrip("/"), "cpu.stat")) as f:
+            for line in f:
+                w = line.split()
+                if len(w) == 2 and w[0] in ("usage_usec", "user_usec", "system_usec") and w[1].isdigit():
+                    out["cg_cpu_" + w[0][:-5] + "_usec" if w[0] != "usage_usec" else "cg_cpu_usec"] = int(w[1])
+    except OSError:
+        pass
+    return out
+
+
 def log_memwait(path, budget):
     """-> (MEM-WAIT lines, their seconds, run started, bytes read); stops at `budget` bytes"""
     n = secs = used = 0
@@ -262,6 +279,7 @@ def scan(proc="/proc", cgroot="/sys/fs/cgroup", shm="/dev/shm", detached=None, n
                 if v is not None:
                     r[k] = v
             r.update(cg_stat(cgroot, c))
+            r.update(cg_cpu(cgroot, c))
             own_cg = share[c] == 1 and "cg_cur_kb" in r
         if not own_cg:
             if now() <= pss_deadline:
