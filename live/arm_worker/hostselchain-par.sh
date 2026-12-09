@@ -34,5 +34,19 @@ for a in "$@"; do n=${a%%:*}; h=${a#*:}
   case "$vr" in "") ;; *-${h:0:8}-l) ;; *) echo "$n VECROW-IGNORED $vr (not slot l at ${h:0:8}): vec suite stays in the arm" | emit $n; vr=;; esac
   timeout 7200 $S "bash -s -- $n $mb $vr" < /var/tmp/example-lane/arm_worker/remote-arm-par.sh | sed "s/^/$n /" | emit $n
   $S "cat /tmp/l6-$n-res-par.json" > /var/tmp/example-lane/arm_worker/l6-$n-res-$HOSTN-par.json 2>/dev/null
+  # L6 9 Dec (XO + observer 23:40Z): migration ORDER beside the migration uniqueness/safety/immutable gates. L9's read-only
+  # check-migration-order.sh runs here on the dev box against the PR's base tip (main -> origin/main, anything else ->
+  # origin/integration/ExampleOrg-agents, the script's own default) and is appended to the res json as one more gate:
+  # rc 0 = OK or NONE, 1 = BAD (a new version not above the tip's max), 2 = could not look (never a pass).
+  mo_b=$(gh pr view "$n" --json baseRefName -q .baseRefName 2>/dev/null); case "$mo_b" in main) mo_t=origin/main;; *) mo_t=origin/integration/ExampleOrg-agents;; esac
+  git -C $GR fetch -q origin "+refs/heads/${mo_t#origin/}:refs/remotes/$mo_t" 2>/dev/null
+  mo_o=$(bash /var/tmp/lane-nine/check-migration-order.sh "$hf" "$mo_t" 2>&1); mo_rc=$?; mo_o=$(tail -n 1 <<< "$mo_o")
+  echo "$n GATE rc=$mo_rc L9:check-migration-order.sh $mo_o" | emit $n
+  python3 - /var/tmp/example-lane/arm_worker/l6-$n-res-$HOSTN-par.json "$mo_rc" "$mo_o" <<'PY' 2>/dev/null || echo "$n MIGRATION-ORDER-NOT-RECORDED (res json unreadable)" | emit $n
+import json,sys
+p,rc,t=sys.argv[1],int(sys.argv[2]),sys.argv[3]
+d=json.load(open(p)); d=[g for g in d if g.get('key')!='L9:check-migration-order.sh']
+d.append({'key':'L9:check-migration-order.sh','rc':rc,'tail':t,'cargo_blocked':0}); json.dump(d,open(p,'w'))
+PY
 done
 echo "HOST-CHAIN-DONE $(date -u +%H:%MZ)"
