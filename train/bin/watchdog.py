@@ -1550,6 +1550,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["disk_rate"] = inject["disk_rate"] if "disk_rate" in inject else disk_rates(c, now)
+    f["recorder_skipped"] = inject["recorder_skipped"] if "recorder_skipped" in inject else recorder_skipped()
     f["refusals"] = inject["refusals"] if "refusals" in inject else refusal_facts(c, now)
     f["union_launches"] = inject["union_launches"] if "union_launches" in inject else union_launches(c, now)
     f["chain_pause"] = inject["chain_pause"] if "chain_pause" in inject else chain_pause_text()
@@ -2390,6 +2391,85 @@ def rule_drift(f):
                   f"(it should run every 10 min: unit train-drift.timer).", {"last_run_t": t})]
 
 
+# the build-train checkout this program runs from (TRAIN_BT_REPO points it elsewhere, for tests)
+BT_REPO = os.environ.get("TRAIN_BT_REPO") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SKIP_KNOWN = "train/RECORDER-SKIP-KNOWN.tsv"      # path <tab> reason in one line <tab> who judged it and when
+
+
+def parse_skipped(text):
+    """Pure. live/SKIPPED.txt -> [(path, reason)] for the files the recorder left out for a SECRET match (its own pattern
+    check, 'SECRET-PATTERN', or the staged-secret scan, 'SECRET-SCAN'). Other reasons (unreadable, absent) are not these."""
+    out = []
+    for ln in text.split("\n"):
+        if ln.startswith("#") or "\t" not in ln:
+            continue
+        path, why = ln.split("\t", 1)
+        if "SECRET" in why:
+            out.append((path.strip(), why.strip()))
+    return out
+
+
+def parse_skip_known(text):
+    """Pure. train/RECORDER-SKIP-KNOWN.tsv -> {path: (reason, who and when)}. A line needs all three fields: an entry with
+    no reason or no judge is not an entry (the observer's rule, 9 Dec 2026: a path, the reason in one line, who judged it
+    and when; never added by the lane that owns the file)."""
+    out = {}
+    for ln in text.split("\n"):
+        if ln.startswith("#"):
+            continue
+        f3 = [x.strip() for x in ln.split("\t")]
+        if len(f3) >= 3 and all(f3[:3]):
+            out[f3[0]] = (f3[1], f3[2])
+    return out
+
+
+def recorder_skipped(repo=None):
+    """The files the recorder is leaving out for a secret match, each marked known or not. -> {"files": [{"path", "why",
+    "known": (reason, judge) or None}]}, or None when live/SKIPPED.txt cannot be read (the rule then says nothing)."""
+    repo = repo or BT_REPO
+    try:
+        with open(os.path.join(repo, "live", "SKIPPED.txt"), errors="replace") as fh:
+            skipped = parse_skipped(fh.read())
+    except OSError:
+        return None
+    try:
+        with open(os.path.join(repo, SKIP_KNOWN), errors="replace") as fh:
+            known = parse_skip_known(fh.read())
+    except OSError:
+        known = {}
+    # SKIPPED.txt names the staged-scan's files as live/<rel> and the pattern check's by their source path: both forms are keys
+    return {"files": [{"path": p, "why": w, "known": known.get(p)} for p, w in skipped]}
+
+
+def rule_recorder_skipped(f):
+    """A live train file is not being recorded because it matched a secret check. 9 Dec 2026: two scripts had been left
+    out on every pass for days, said nowhere but a file in the repo; and the recorder now also leaves out a file the
+    staged-secret scan flags. A false match is noise; a true one is a secret sitting in a live train script. So: ONE
+    WARNING naming every such file that is not on the known list, and one INFO line for those that are (each judged by
+    someone other than the file's owner, with the reason). Both clear when the file is recorded or gone."""
+    r = f.get("recorder_skipped")
+    if not r:
+        return []
+    new = [x for x in r["files"] if not x["known"]]
+    old = [x for x in r["files"] if x["known"]]
+    out = []
+    if new:
+        out.append(Alert("RECORDER-SKIPPED", "warn",
+                         f"{len(new)} live train file(s) are NOT being recorded because a secret check matched: "
+                         + "; ".join(f"{x['path']} ({x['why']})" for x in new[:6]) + (f" and {len(new) - 6} more" if len(new) > 6 else "")
+                         + ". Read the matched line with its text hidden (never print it). If it is a real secret: it is sitting in a "
+                           "live train script; tell the observer now. If it is a false match: the file's owner changes the line, or "
+                           f"someone OTHER than the owner adds the path to {SKIP_KNOWN} with the reason and their name and the date.",
+                         {"files": [{"path": x["path"], "why": x["why"]} for x in new]}))
+    if old:
+        out.append(Alert("RECORDER-SKIPPED-KNOWN", "info",
+                         f"{len(old)} live train file(s) are left out of the record by a secret check and are on the known list "
+                         f"({SKIP_KNOWN}): " + "; ".join(f"{x['path']}: {x['known'][0]} ({x['known'][1]})" for x in old[:6])
+                         + (f" and {len(old) - 6} more" if len(old) > 6 else "") + ". They have no history in the repo until their owners change them.",
+                         {"files": [{"path": x["path"], "why": x["why"], "reason": x["known"][0], "judged": x["known"][1]} for x in old]}))
+    return out
+
+
 def rule_github_quota(f):
     g = f.get("gh")
     if not g or not g.get("ok"):
@@ -2754,6 +2834,7 @@ RULES = (
     (rule_host_unreachable, "HOST-UNREACHABLE ", True),
     (rule_capacity, "CAPACITY", True),
     (rule_drift, "DRIFT", False),
+    (rule_recorder_skipped, "RECORDER-SKIPPED", False),
     (rule_load_sampler, "LOAD-SAMPLER-SILENT", False),
     (rule_timers, "TIMER-STOPPED ", False),
     (rule_github_quota, "GITHUB-QUOTA", False),

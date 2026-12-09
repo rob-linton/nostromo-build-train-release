@@ -29,6 +29,9 @@ sys.path.insert(0, os.path.join(REPO, "train", "bin"))
 sys.path.insert(0, os.path.join(REPO, "train", "lib"))
 import trainlib as T   # noqa: E402
 import envdeny as E    # noqa: E402
+# the recorder's skip list is read from the checkout the watchdog runs from: the tests point it at an empty folder, so the
+# repo's own live/SKIPPED.txt never leaks into a test (the rule's own case passes its folders explicitly)
+os.environ["TRAIN_BT_REPO"] = tempfile.mkdtemp(prefix="wd-no-repo-")
 import watchdog as W   # noqa: E402
 
 NOW = 1796520000
@@ -2059,6 +2062,56 @@ def the_one_host_line_on_the_page_keeps_each_failing_figure_whole():
     fmt = [l for l in src.splitlines() if "one host's hourly starts at the level in force" in l]
     eq(len(fmt), 1, "the demand line's format string")
     assert fmt[0].index(";") < fmt[0].index("median of"), fmt[0]
+
+
+@case
+def a_file_the_recorder_leaves_out_for_a_secret_match_is_said():
+    # 9 Dec 2026: two live scripts had been left out of the record on every pass for days, said only in live/SKIPPED.txt.
+    SK = ("# files the snapshot saw and did not copy (path, reason); regenerated each pass\n"
+          "/tmp/lane_six/l7s3-deliver.sh\tSECRET-PATTERN: not copied\n"
+          "/var/tmp/lane-nine/ca2/test-train-verdict.sh\tSECRET-PATTERN: not copied\n"
+          "live/lane_six/postcut-rows-1477.sh\tSECRET-SCAN: flagged by the staged-secret scan; not recorded this pass\n"
+          "/var/tmp/x/gone\tsource folder absent\n"
+          "/var/tmp/y.sh\tunreadable: [Errno 13]\n"
+          "a line with no tab SECRET\n")
+    eq(W.parse_skipped(SK), [("/tmp/lane_six/l7s3-deliver.sh", "SECRET-PATTERN: not copied"), ("/var/tmp/lane-nine/ca2/test-train-verdict.sh", "SECRET-PATTERN: not copied"),
+                             ("live/lane_six/postcut-rows-1477.sh", "SECRET-SCAN: flagged by the staged-secret scan; not recorded this pass")],
+       "only the secret matches; absent and unreadable are other things")
+    KN = ("# comment\n/tmp/lane_six/l7s3-deliver.sh\ta placeholder, not a key\tthe build-train session, 9 Dec\n"
+          "/tmp/no-reason.sh\t\tsomeone\n/tmp/no-judge.sh\ta reason\n/tmp/two-fields.sh\ta reason\t\n")
+    eq(W.parse_skip_known(KN), {"/tmp/lane_six/l7s3-deliver.sh": ("a placeholder, not a key", "the build-train session, 9 Dec")},
+       "an entry needs a path, a reason AND who judged it")
+    d = tempfile.mkdtemp()
+    eq(W.recorder_skipped(d), None, "no SKIPPED.txt: not known, the rule says nothing")
+    os.makedirs(os.path.join(d, "live")); os.makedirs(os.path.join(d, "train"))
+    write(os.path.join(d, "live", "SKIPPED.txt"), SK)
+    r = W.recorder_skipped(d)
+    eq([(x["path"], bool(x["known"])) for x in r["files"]], [("/tmp/lane_six/l7s3-deliver.sh", False), ("/var/tmp/lane-nine/ca2/test-train-verdict.sh", False),
+                                                         ("live/lane_six/postcut-rows-1477.sh", False)], "with no known list every one is new")
+    write(os.path.join(d, "train", "RECORDER-SKIP-KNOWN.tsv"), KN)
+    r = W.recorder_skipped(d)
+    eq([bool(x["known"]) for x in r["files"]], [True, False, False])
+
+    def al(r):
+        a = W.rule_recorder_skipped(healthy(recorder_skipped=r))
+        return [(x.id, x.severity) for x in a], {x.id: x.message for x in a}
+    eq(al(None)[0], []); eq(al({"files": []})[0], [])
+    ids_, msg = al(r)
+    eq(ids_, [("RECORDER-SKIPPED", "warn"), ("RECORDER-SKIPPED-KNOWN", "info")], "one warning for the new, one info line for the known")
+    assert "2 live train file(s)" in msg["RECORDER-SKIPPED"] and "test-train-verdict.sh" in msg["RECORDER-SKIPPED"] and "postcut-rows-1477.sh" in msg["RECORDER-SKIPPED"], msg
+    assert "l7s3-deliver.sh" not in msg["RECORDER-SKIPPED"] and "OTHER than the owner" in msg["RECORDER-SKIPPED"] and "never print it" in msg["RECORDER-SKIPPED"]
+    assert "l7s3-deliver.sh: a placeholder, not a key (the build-train session, 9 Dec)" in msg["RECORDER-SKIPPED-KNOWN"], msg
+    eq(al({"files": [x for x in r["files"] if x["known"]]})[0], [("RECORDER-SKIPPED-KNOWN", "info")], "only known files: no warning")
+    eq(al({"files": [x for x in r["files"] if not x["known"]]})[0], [("RECORDER-SKIPPED", "warn")])
+    many = {"files": [{"path": "/tmp/f%d.sh" % i, "why": "SECRET-PATTERN: not copied", "known": None} for i in range(9)]}
+    assert "9 live train file(s)" in al(many)[1]["RECORDER-SKIPPED"] and "and 3 more" in al(many)[1]["RECORDER-SKIPPED"]
+    assert any(x[0] is W.rule_recorder_skipped for x in W.RULES), "the rule is in the list the watchdog runs"
+    # the repo's own list: every line complete, and the two files of 9 Dec on it
+    real = W.parse_skip_known(open(os.path.join(REPO, "train", "RECORDER-SKIP-KNOWN.tsv")).read())
+    eq(sorted(real), ["/tmp/lane_six/l7s3-deliver.sh", "/var/tmp/lane-nine/ca2/test-train-verdict.sh"])
+    n_lines = sum(1 for ln in open(os.path.join(REPO, "train", "RECORDER-SKIP-KNOWN.tsv")) if ln.strip() and not ln.startswith("#"))
+    eq(n_lines, len(real), "every line of the repo's known list is a complete entry")
+    shutil.rmtree(d)
 
 
 @case
