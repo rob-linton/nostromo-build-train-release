@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 9 Dec 2026 08:11Z (19:11 AEDT), by a read of the clock. **Merged since 07:25Z: 8 (change-revision-fbf1bdb7a, change-revision-b87673a77, change-revision-68a8eb34a, change-revision-d8ab7464e, change-revision-7078823c3, change-revision-d646e427b, change-revision-1f93d2b34, change-revision-774010056). The Captain's bar: 10 by 08:25Z.**
+Last updated: 9 Dec 2026 08:22Z (19:22 AEDT), by a read of the clock. **Merged since 07:25Z: 9 (change-revision-fbf1bdb7a, change-revision-b87673a77, change-revision-68a8eb34a, change-revision-d8ab7464e, change-revision-7078823c3, change-revision-d646e427b, change-revision-1f93d2b34, change-revision-774010056, change-revision-214816070). change-revision-5a567dbb9 green (host log), awaiting its signature; change-revision-993f20a52 signed behind it.**
 
 ## Outstanding, in the order proposed to the observer
 
