@@ -210,7 +210,8 @@ def main():
             subprocess.run(git + ["reset", "-q", "--", "live"])
             flagged = isolate_flagged(git, a.repo, added, changed, removed, scanned)
             if flagged is None:
-                print("SNAPSHOT-SECRET-SCAN-BLOCKED rc", r.returncode, (r.stdout + r.stderr).strip()[-300:])
+                print("SNAPSHOT-SECRET-SCAN-BLOCKED rc", r.returncode, "files in this pass:", len(added) + len(changed),
+                      "(no single file could be named; the scan's own text is never printed here: run it by hand to read it)")
                 return 3
             for rel in flagged:
                 put_back(git, a.repo, rel)
@@ -222,7 +223,8 @@ def main():
             r2 = scanned()
             if r2.returncode != 0:                       # still flagged with those files out: do not guess further
                 subprocess.run(git + ["reset", "-q", "--", "live"])
-                print("SNAPSHOT-SECRET-SCAN-BLOCKED rc", r2.returncode, "after leaving out", len(flagged), "file(s):", (r2.stdout + r2.stderr).strip()[-200:])
+                print("SNAPSHOT-SECRET-SCAN-BLOCKED rc", r2.returncode, "after leaving out", len(flagged), "file(s)",
+                      "(the scan's own text is never printed here)")
                 return 3
             added = [x for x in added if x not in flagged]
             changed = [x for x in changed if x not in flagged]

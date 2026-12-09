@@ -146,6 +146,7 @@ shutil.rmtree(T)
 src = open(os.path.join(os.path.dirname(HERE), "bin", "snapshot.py")).read()
 check("the recorder never prints the scan's text for a skipped file, only its path", 'print("SNAPSHOT-SECRET-SCAN-SKIPPED", rel)' in src)
 check("it never uses stash, checkout or a hard reset", not any(w in src for w in ('"stash"', '"checkout"', '"--hard"')))
+check("no line of the recorder prints the scan's stdout or stderr", "r.stdout + r.stderr" not in src and "r2.stdout + r2.stderr" not in src)
 
 
 # the whole pass, end to end: main() with --commit on a made-up repo and a made-up live source
@@ -194,9 +195,11 @@ rc, out = _main(R, scan)
 S.SOURCES = [("rr", SRC, [])]
 check("once the file no longer trips the scan it is recorded", rc == 0 and _run(["git", "show", "HEAD:live/rr/b.sh"], R).stdout.startswith("echo b v3")
       and "SECRET-SCAN" not in open(os.path.join(R, "live", "SKIPPED.txt")).read())
-open(scan, "w").write("#!/bin/bash\nexit 1\n")                                   # a scan that fails whatever is staged
+open(scan, "w").write("#!/bin/bash\necho SCANNER-SAYS-SECRET-TEXT; echo SCANNER-SAYS-SECRET-TEXT >&2\nexit 1\n")    # fails whatever is staged, and talks
 open(os.path.join(SRC, "a.sh"), "w").write("echo a v9\n")
 rc, out = _main(R, scan)
+check("a blocked pass prints the code and the counts, never the scan's own output (it can carry the matched text)",
+      "SCANNER-SAYS-SECRET-TEXT" not in out and "never printed" in out)
 check("a scan that fails even with every file left out: blocked (rc 3), nothing committed, nothing left staged",
       rc == 3 and "SNAPSHOT-SECRET-SCAN-BLOCKED" in out and _run(["git", "diff", "--cached", "--name-only"], R).stdout.strip() == ""
       and _run(["git", "show", "HEAD:live/rr/a.sh"], R).stdout == "echo a v2\n")
