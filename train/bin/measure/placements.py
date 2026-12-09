@@ -40,6 +40,13 @@ OWED = ('no-pick', 'refused', 'error')                 # a launch that was owed 
 QUIET = ('head-moved', 'not-due', 'duplicate', 'nothing-to-run')   # the train doing what it was told
 FIXED_OWED = ('head-moved', 'not-due')                 # ... except on a release row at a fixed commit (pr=-, release tag line)
 WORDS = OWED + QUIET
+# 9 Dec 2026 (the observer, via the XO): a launcher that wrote "error" with the picker's own HOLD / PACE / LOAD-HOLD /
+# WAIT answer as its text was told "not yet", not refused: 85 of the day's error lines were that, and lane 6 ruled most of
+# them false (the row launched later under its longer name, or its launcher went on waiting). Such a line is a RETRY for
+# RETRY_S: not owed, counted apart; past RETRY_S with no launch of the row it is owed again as "error". The picker's own
+# give-up after its four-hour wait (HELD-NOT-LAUNCHED) is not matched and stays an error.
+RETRY_S = 1800
+_RETRY_TEXT = re.compile(r'^slotpick: (?:HOLD(?:-FASTPOLL)?: |PACE: |LOAD-HOLD \d|WAIT: head is )')
 
 _T = r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)'
 _LA = re.compile('^' + _T + r' LAUNCHED (\S+) (\S+) (\S+) pr=(\d+|-) head=([0-9a-f]{6,40})\s*$')
@@ -213,6 +220,8 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
                 counts[p['kind']] += 1
             continue
         word = p['why'] if p['why'] in WORDS else 'error'
+        if word == 'error' and _RETRY_TEXT.match(p['text'] or '') and p['t'] >= now - RETRY_S:
+            word = 'retry'                 # the picker's "not yet": not owed for RETRY_S (see RETRY_TEXT above)
         if p['t'] >= now - count_s:
             counts[word] += 1
             if word == 'not-due' and p['pr'] != '-':

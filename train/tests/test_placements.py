@@ -370,6 +370,14 @@ def a_ruled_line_withdraws_the_lines_written_before_it_for_that_row_and_commit()
 
 @case
 def a_row_launched_with_one_word_before_its_commit_closes_the_line():
+    _keep, P.RETRY_S = P.RETRY_S, 0     # this case is about the launch that closes the line, not the picker-hold retry window
+    try:
+        _a_row_launched_with_one_word_before_its_commit_closes_the_line()
+    finally:
+        P.RETRY_S = _keep
+
+
+def _a_row_launched_with_one_word_before_its_commit_closes_the_line():
     # 9 Dec 2026 03:53Z: three false PAGES on release rows. The front-end test launcher wrote, a second apart (the live lines,
     # times moved):  LAUNCHED l4mfgt-file-6bbee7f2 ... head=6bbee7f2   then   NOT-LAUNCHED l4mfgt-6bbee7f2 ... why=error ::
     # slotpick: PACE: ...  The row was running (store: l4mfgt-file-6bbee7f2-4). Seen before at 02:19Z as l3s2fe-analyze-de1a2985.
@@ -402,6 +410,14 @@ def a_row_launched_with_one_word_before_its_commit_closes_the_line():
 
 @case
 def a_row_launched_under_its_name_with_the_commit_twice_or_in_the_same_second_closes_the_line():
+    _keep, P.RETRY_S = P.RETRY_S, 0     # this case is about the launch that closes the line, not the picker-hold retry window
+    try:
+        _a_row_launched_under_its_name_with_the_commit_twice_or_in_the_same_second_closes_the_line()
+    finally:
+        P.RETRY_S = _keep
+
+
+def _a_row_launched_under_its_name_with_the_commit_twice_or_in_the_same_second_closes_the_line():
     # 9 Dec 2026 00:01:12Z, a false page one minute after this reader went live. Lane 4 named a row with its commit already in
     # the name; the launcher appends the commit, so the LAUNCHED line read l4ch86080-c3cab0d1-c3cab0d1 while the NOT-LAUNCHED
     # line for the same ask (a pace hold, then the retry launched) read l4ch86080-c3cab0d1, written in the SAME second and one
@@ -436,6 +452,23 @@ def the_status_page_and_the_rule_list_carry_the_new_rules():
     eq([p for r, p, _ in W.RULES if r.__name__ == "rule_row_not_launched"], ["ROW-NOT-LAUNCHED "])
     assert "rule_row_launched_repeatedly" in names, names
 
+
+
+@case
+def a_picker_hold_written_as_error_is_a_retry_for_half_an_hour_then_owed():
+    hold = "slotpick: HOLD: PACE: worker_a(load5 62.64 + 3 pick(s) x 10 = 92.64 over hold 90) worker_b(1 start(s) in the last 20s)"
+    waitl = "slotpick: WAIT: head is l1tls86087 #86087 check-tests-lane|2927133 (class 1, waiting 3428s); you are l2ssoca -|1 (class 1), 35th"
+    for text in (hold, waitl, "slotpick: LOAD-HOLD 90: load5 worker_a=93 worker_b=40; over: worker_a", "slotpick: PACE: worker_b(1 start(s) in the last 20s)"):
+        r = judge([nl(600, "l1x86004-11111111", "86004", "error", text)])
+        assert r["open"] == [] and r["counts"].get("retry") == 1, (text[:40], r["open"], r["counts"])
+    r = judge([nl(P.RETRY_S + 60, "l1x86004-11111111", "86004", "error", hold)])
+    assert [o["tag"] for o in r["open"]] == ["l1x86004-11111111"] and r["open"][0]["why"] == "error", "past RETRY_S with no launch: owed again, as an error"
+    r = judge([nl(600, "l1x86004-11111111", "86004", "error", "HELD-NOT-LAUNCHED queue-X-l1-rows.sh x : every host stayed over rr/LOAD-HOLD for 14400 s")])
+    assert [o["tag"] for o in r["open"]] == ["l1x86004-11111111"], "the picker's own four-hour give-up is an error at once"
+    r = judge([nl(600, "l1x86004-11111111", "86004", "error", "remote-run: the remote command is 162878 bytes")])
+    assert [o["tag"] for o in r["open"]] == ["l1x86004-11111111"], "any other error text is owed at once, as before"
+    r = judge([nl(600, "l1x86004-11111111", "86004", "error", "xslotpick: HOLD: PACE: y")])
+    assert r["open"] != [], "only a text that STARTS with the picker's answer is a retry"
 
 def main():
     fails = 0

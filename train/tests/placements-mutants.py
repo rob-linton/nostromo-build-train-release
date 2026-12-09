@@ -13,6 +13,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 PL, WD = "train/bin/measure/placements.py", "train/bin/watchdog.py"
 M = {
+    "retry-the-picker-hold-is-still-an-error": (PL, "            word = 'retry'                 # the picker's", "            pass  # 'retry'                 # the picker's"),
+    "retry-the-window-never-ends": (PL, "and p['t'] >= now - RETRY_S:", "and True:"),
+    "retry-the-four-hour-give-up-is-a-retry": (PL, "_RETRY_TEXT = re.compile(r'^slotpick: (?:HOLD(?:-FASTPOLL)?: |PACE: |LOAD-HOLD \\d|WAIT: head is )')", "_RETRY_TEXT = re.compile(r'^(?:slotpick: (?:HOLD(?:-FASTPOLL)?: |PACE: |LOAD-HOLD \\d|WAIT: head is )|HELD-NOT-LAUNCHED)')"),
+    "retry-not-anchored-at-the-start": (PL, "_RETRY_TEXT.match(p['text'] or '')", "re.search(_RETRY_TEXT.pattern[1:], p['text'] or '')"),
     "a-launched-line-before-the-refusal-closes-it": (PL, "last_launch_t.get((n, p['head']), 0) >= p['t']", "last_launch_t.get((n, p['head']), 0) > 0"),
     "a-launch-in-the-same-second-does-not-close-it": (PL, "last_launch_t.get((n, p['head']), 0) >= p['t']", "last_launch_t.get((n, p['head']), 0) > p['t']"),
     "the-name-with-the-commit-twice-is-not-tried": (PL, "names = (p['tag'], '%s-%s' % (p['tag'], p['head'][:8]))", "names = (p['tag'],)"),
