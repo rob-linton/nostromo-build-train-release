@@ -389,9 +389,9 @@ them. `train/bin/guest-rows.sh on | dry | status` is the switch.
 
 | Answer | Where it is printed | What this step makes of it |
 |---|---|---|
-| `<tag> DETACHED-LAUNCH rc=0 tag=<tag> log=...`, cut at 40 characters after the tag | lane 6's `q()` in `rr/slot<slot>-q.sh` (line 6 of `slotj-q.sh`): `echo "$tag $(tail -n 1 $tag.launch.out | cut -c1-40)"`; the queue-X command lets it through its `grep -E 'DETACHED-LAUNCH|ERROR|Error'` | launched |
+| `<tag> DETACHED-LAUNCH rc=0 tag=<tag> log=...`, cut at 40 characters after the tag | lane 6's `q()` in `rr/slot<slot>-q.sh` (line 5 of `slotj-q.sh`): `echo "$tag $(tail -n 1 $tag.launch.out | cut -c1-40)"`; the queue-X command lets it through its `grep -E 'DETACHED-LAUNCH|ERROR|Error'` | launched |
 | `DETACHED-LAUNCH rc={returncode} tag={tag} log=~/review_lane/detached/{tag}.log` | `rr/detached-rr.py` line 157, to its error output, which `q()` sends to `rr/<tag>.launch.out` | the source of the line above |
-| `GUEST-CAP tag={tag} (...): not launched` then `DETACHED-LAUNCH rc=3 tag={tag} guest-cap`, exit 3 | `rr/slot_tier.py` lines 93-94 (the gate's answer comes from `rr/guest_gate.py` `row_gate`, line 347: [private quotation omitted]) | not-yet. The line `q()` prints is cut at 40 characters, BEFORE the word `guest-cap`, so the word is read from `rr/<tag>.launch.out` |
+| `GUEST-CAP tag={tag} (...): not launched` then `DETACHED-LAUNCH rc=3 tag={tag} guest-cap`, exit 3 | `rr/slot_tier.py` line 93, then `raise SystemExit(3)` (the gate's answer comes from `rr/guest_gate.py` `row_gate`, line 347: [private quotation omitted]) | not-yet. The line `q()` prints is cut at 40 characters, BEFORE the word `guest-cap`, so the word is read from `rr/<tag>.launch.out` |
 | `... guest-unknown` (the gate could not decide) | the same lines | not-yet |
 | `... guest-deny` | the same lines | failed |
 | `DETACHED-LAUNCH rc=3 tag={tag} slot-tier-load-fail` | `rr/detached-rr.py` line 196 | failed |
@@ -399,7 +399,7 @@ them. `train/bin/guest-rows.sh on | dry | status` is the switch.
 | `ERROR: slotpick gave no slot (...); not launching`, exit 3 | `rr/slotdefault.sh` line 41, to its error output | not-yet |
 | `HEAD-MOVED-NOT-LAUNCHED #<PR> <sha8> -> ...`, exit 6 | `rr/slotdefault.sh` lines 56-57 | skipped, final |
 | `DOCS-ONLY-NO-ROW <sha8> <script>: ...; nothing launched`, exit 0 | `rr/slotdefault.sh` line 12 | skipped, final |
-| `GATED-NONE <sha8>`, exit 0 | `rr/queue-X-gated-nx.sh` | skipped, final |
+| `GATED-NONE <sha8>`, exit 0 | `rr/queue-X-gated-nx.sh` line 18 | skipped, final |
 | `ERROR gate key refused: ...`, exit 2 | `rr/queue-X-gaterow.sh` lines 5-8 | failed |
 
 ### Things not verified without the real launcher
