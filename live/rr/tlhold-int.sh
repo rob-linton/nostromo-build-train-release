@@ -51,6 +51,9 @@ wc_ask() { local p=$1 H=$2 o rc t0 v sp; t0=$(date +%s); sp="$RR/launch/.wholecr
   if [ "$rc" = 0 ] && [ "$v" = DUE ] && [ $same = 1 ]; then WC_RC=0
   elif [ "$rc" = 1 ] && [ "$v" = NOT-DUE ] && [ $same = 1 ]; then WC_RC=1
   else WC_RC=2; WC_WHY="rc=$rc verdict='${v}' ${WC_WHY:-}"; fi; }
+# L6 9 Dec 18:5xZ (XO MAJOR, cover-path WCG drop; 48 h: 31 LOOKFAIL drops on 6 PRs, all docs-only, "a writer was needed"): a WC-FALLBACK
+# here also writes launch/.wholecrate-force-<PR>-<h8>, so the gaterow guard downstream honours this decision once (EXEMPT-FORCE,
+# queue-X-gaterow.sh, which consumes it) instead of asking again and dropping the step on its own first LOOKFAIL (#86119: 71 min NOT-RUN).
 wc_filter() {
   local p=$1 k=$2 H=$3 m h8 hm first fails okey now_s sp
   m=$(wc_mode); if [ "$m" = off ] || [ -z "$H" ] || [ "${WC_TODAY:-0}" = 1 ]; then echo "$k"; return; fi   # WC_TODAY=1: autocover's expiry fallback
@@ -74,8 +77,8 @@ wc_filter() {
     if [ -e "$kf" ] && [ -n "${WC_KEY:-}" ] && [[ "$(cat "$kf")" != *:\? ]] && [ "$(cat "$kf")" != "$WC_KEY" ]; then : > "$RR/launch/.wholecrate-force-$p-$h8"; wc_log "WC-RETARGET #$p $h8 key $(cat "$kf") -> $WC_KEY: one more launch"; fi
     printf '%s\n' "${WC_KEY:-}" > "$RR/launch/.wholecrate-ready-$p-$h8"; echo "$k"; return; fi   # L6 7 Dec (XO + observer 19:32): the file holds this DUE's key (autocover carries it to the guard)
   if [ "$WC_RC" = 2 ] && [ "$fails" -ge "${WC_LOOKFAIL_N:-3}" ]; then
-    rm -f "$hm"; wc_log "WC-FALLBACK #$p $h8 n=$fails failed looks: launches as today"; echo "$k"; return; fi
+    rm -f "$hm"; : > "$RR/launch/.wholecrate-force-$p-$h8"; wc_log "WC-FALLBACK #$p $h8 n=$fails failed looks: launches as today (force file for the guard)"; echo "$k"; return; fi
   if [ $((now_s - first)) -ge "${WC_MAX_AGE_S:-86400}" ]; then
-    rm -f "$hm"; wc_log "WC-FALLBACK #$p $h8 held $((now_s - first))s: launches as today"; echo "$k"; return; fi
+    rm -f "$hm"; : > "$RR/launch/.wholecrate-force-$p-$h8"; wc_log "WC-FALLBACK #$p $h8 held $((now_s - first))s: launches as today (force file for the guard)"; echo "$k"; return; fi
   echo "$first $fails ${WC_KEY:-$okey}" > "$hm"; wc_log "WC-HELD #$p $h8 (whole-crate gate waits for DUE)"; wc_drop "$k"
 }
