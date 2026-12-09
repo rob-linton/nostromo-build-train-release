@@ -160,6 +160,7 @@ python3 train/sched/tests/test_floor.py     # 21 cases: the class floor (rr/SCHE
 bash train/sched/tests/floor-watch-test.sh  # 8 cases: the floor watch's three pulls, against a temporary folder
 bash train/sched/charges/test-charge-tripwire-v4.sh   # 25 cases: the charge watch's bar on runs of readings
 bash train/sched/charges/test-charge-watch-run.sh     # 5 cases: the charge watch's restarting wrapper
+bash train/tests/test-load-sampler.sh                 # 8 cases: the load sampler as a service (fake host helper)
 python3 train/tests/test_reaper.py        # 64 rule cases
 python3 train/tests/test_watchdog.py      # 65 cases
 python3 train/tests/test_hungrow.py       # 6 cases (a row's CPU time from the host; the hung-row rule)

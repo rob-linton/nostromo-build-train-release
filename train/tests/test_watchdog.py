@@ -17,6 +17,7 @@ TMP = tempfile.mkdtemp(prefix="wd-test-")
 RR, STAGE89, LANE_SIX, STATE = (os.path.join(TMP, d) for d in ("rr", "stage89", "lane_six", "state"))
 for d in (RR, os.path.join(STAGE89, "union"), LANE_SIX, STATE):
     os.makedirs(d)
+open(os.path.join(RR, "placements.log"), "w").close()   # lane 6's launchers write it; absent, PLACEMENTS-UNREAD warns (test_placements.py)
 # trainlib and the watchdog read their paths at import: point them at the temp folder first
 os.environ.update(TRAIN_V3_STATE=STATE, TRAIN_RR=RR, TRAIN_STAGE89=STAGE89, TRAIN_LANE_SIX=LANE_SIX)
 for k in [k for k in os.environ if k.startswith("TRAIN_WD_")]:
@@ -72,7 +73,8 @@ def healthy(without=(), units=None, agent=0, **kw):
          "amrun_stopped": None, "loop2_exit": None, "loop2_tail": "", "merges": [],
          "logs": {"signer": NOW - 60, "union-prune": NOW - 60, "merge-main": NOW - 60},
          "gh": {"t": NOW - 10, "ok": True, "core": 4000, "core_limit": 5000, "graphql": 4000, "graphql_limit": 5000},
-         "gh_fresh": False, "since": {}, "held": {}}
+         "gh_fresh": False, "since": {}, "held": {},
+         "placements": {"bad": 0, "bad_first": None, "counts": {}, "notdue": [], "open": [], "old": [], "last_write": NOW - 60, "store_rows_24h": 0}}
     f.update(kw)
     f["loops"] = W.match_loops(procs(without), units or {}, agent, kv, NOW)
     return f
@@ -304,6 +306,45 @@ def e_hold_file_info_then_warn():
     eq([(x.id, x.severity) for x in a], [("HOLD-FILE HOLD-ALL", "warn")])
     assert "freeze" in a[0].message and a[0].evidence["age_s"] == 3601
     eq(ids(W.rule_hold_file(healthy())), [])
+
+
+@case
+def e_gate_hold_file_is_named_like_the_other_hold_files():
+    """rr/TL-HOLD-INT (9 Dec 2026, the observer's condition): autocover drops the tests-lane gate for changes not based
+    on main while it exists. It stops no merge, so it is not one of the queue holds, and it is named the same way."""
+    a = W.rule_hold_file(healthy(gate_holds={"TL-HOLD-INT": {"mtime": NOW - 600, "head": "until 39's cut, XO"}}))
+    eq([(x.id, x.severity) for x in a], [("HOLD-FILE TL-HOLD-INT", "info")])
+    assert "check-tests-lane" in a[0].message and "not based on main" in a[0].message and "until 39's cut, XO" in a[0].message, a[0].message
+    assert "stops no merge" in a[0].message and "stopped merges" not in a[0].message, a[0].message
+    # the observer, 9 Dec: a deliberate deferred gate with a dated end stays info; WARN only past a day (somebody forgot it)
+    for age, sev in ((3601, "info"), (86400, "info"), (86401, "warn")):
+        a = W.rule_hold_file(healthy(gate_holds={"TL-HOLD-INT": {"mtime": NOW - age, "head": "x"}}))
+        eq([(x.id, x.severity, x.evidence["age_s"]) for x in a], [("HOLD-FILE TL-HOLD-INT", sev, age)])
+    assert "over a day" in a[0].message, a[0].message
+    a = W.rule_hold_file(healthy(holds={"HOLD-MAIN": {"mtime": NOW - 3601, "head": "x"}}))
+    eq([(x.id, x.severity) for x in a], [("HOLD-FILE HOLD-MAIN", "warn")], "the queue holds keep their hour")
+    both = W.rule_hold_file(healthy(holds={"HOLD-MAIN": {"mtime": NOW - 60, "head": "freeze"}}, gate_holds={"TL-HOLD-INT": {"mtime": NOW - 60, "head": "x"}}))
+    eq(sorted(x.id for x in both), ["HOLD-FILE HOLD-MAIN", "HOLD-FILE TL-HOLD-INT"])
+    eq(ids(W.rule_hold_file(healthy(gate_holds={}))), [])
+    eq(set(n for n, _ in W.GATE_HOLDS) & set(W.HOLD_NAMES), set(), "a gate hold must never read as a queue hold")
+
+
+@case
+def e2e_gate_hold_file_is_read_shown_and_holds_no_queue():
+    c = fresh_state()
+    write(os.path.join(RR, "TL-HOLD-INT"), "TL-HOLD-INT: tests-lane deferred for non-main PRs until 39's cut (XO, observer ruling)\nline two", age=600)
+    write(os.path.join(RR, "TL-HOLD-INT.removed-20261209"), "old")
+    f, open_now, raised, _ = tick(c, NOW)
+    eq((sorted(f["gate_holds"]), f["holds"]), (["TL-HOLD-INT"], {}), "read as a gate hold, never as a queue hold")
+    eq([(a.id, a.severity) for a, _ in raised if a.id.startswith("HOLD-FILE")], [("HOLD-FILE TL-HOLD-INT", "info")])
+    text = W.render_status(f, open_now, [])
+    line = [l for l in text.splitlines() if l.startswith("- hold file TL-HOLD-INT")]
+    assert len(line) == 1 and "stops no queue" in line[0] and "until 39's cut" in line[0], line
+    assert "each stops a whole queue): none" in text, "the queue holds still read none"
+    os.remove(os.path.join(RR, "TL-HOLD-INT"))
+    f, open_now, raised, cleared = tick(c, NOW + 60)
+    eq((f["gate_holds"], [x[0] for x in cleared]), ({}, ["HOLD-FILE TL-HOLD-INT"]), "removed: the alert clears")
+    assert "hold file TL-HOLD-INT" not in W.render_status(f, open_now, [])
 
 
 @case
@@ -955,8 +996,8 @@ def m_frozen_row():
 @case
 def n_disk():
     a = W.rule_disk(healthy(hosts=[host("worker_a", disk_free_gb=299.0), host("worker_b")]))
-    eq([(x.id, x.severity) for x in a], [("DISK worker_a", "warn")])
-    eq(ids(W.rule_disk(healthy(hosts=[host("worker_a", disk_free_gb=300.0), host("worker_b", disk_free_gb=None)]))), [])
+    eq([(x.id, x.severity) for x in a], [("DISK worker_a", "page")], "until 8 Dec a warning at 300 GB; that is past the row guard's line")
+    eq(ids(W.rule_disk(healthy(hosts=[host("worker_a", disk_free_gb=1300.0), host("worker_b", disk_free_gb=None)]))), [])
 
 
 # ------------------------------------------------------------ evaluate and transition
@@ -1010,6 +1051,7 @@ def fresh_state():
         shutil.rmtree(d)
         os.makedirs(d)
     os.makedirs(os.path.join(STAGE89, "union"))
+    open(os.path.join(RR, "placements.log"), "w").close()
     c = T.db()
     for h in ("worker_a", "worker_b"):
         c.execute("INSERT INTO hosts (host, reachable, load5, running, queued, disk_free_gb, updated_at) VALUES (?,1,80,5,0,4000,?)", (h, NOW))
@@ -1135,6 +1177,36 @@ def e2e_store_rules_read_the_state_store():
 
 
 @case
+def e2e_a_row_asked_for_and_not_launched_pages_until_the_store_shows_it_started():
+    # the whole path on files: rr/placements.log and rr/class-release.txt in the temp folder, the change and the row in a
+    # temp store, one real pass each time (the cases on made-up facts are in test_placements.py)
+    c = fresh_state()
+    stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+    c.execute("INSERT INTO changes (pr, state, head, labels, author, base, first_seen) VALUES (86004, 'OPEN', ?, '[]', 'x', 'main', ?)", ("1" * 40, NOW - 9000))
+    c.commit()
+    open(os.path.join(RR, "class-release.txt"), "w").write("# class 1\n86004\n")
+    open(os.path.join(RR, "placements.log"), "w").write(
+        f"{stamp(NOW - 900)} LAUNCHED l1y86004-11111111 192.0.2.157 q pr=86004 head=11111111\n"
+        f"{stamp(NOW - 600)} NOT-LAUNCHED l1x86004-11111111 pr=86004 head=11111111 why=refused :: remote-run: the remote command is 162878 bytes\n")
+    f, open_now, raised, _ = tick(c, NOW)
+    eq(sorted(open_now), ["ROW-NOT-LAUNCHED #86004"])
+    eq(open_now["ROW-NOT-LAUNCHED #86004"]["severity"], "page")
+    assert "remote-run: the remote command is 162878 bytes" in open_now["ROW-NOT-LAUNCHED #86004"]["message"]
+    page = open(W.STATUS_FILE).read()
+    assert "1 launched; not launched: no-pick 0, refused 1, error 0 (owed)" in page and "1 row(s) not launched and still owed" in page, page[-1500:]
+    c.execute("INSERT INTO rows (tag, stem, sha, pr, host, kind, state, queued_at, started_at, log_mtime, steps) VALUES ('l1x86004-11111111-q','l1x86004',?,86004,'worker_a','lane','running',?,?,?,?)",
+              ("1" * 40, NOW - 300, NOW - 300, NOW + 290, '[[0, "T:one"]]'))
+    c.commit()
+    _, open_now, _, cleared = tick(c, NOW + 300)
+    eq(sorted(open_now), [], "the store shows the row started after the line: no longer owed, though no LAUNCHED line was written")
+    eq([x[0] for x in cleared], ["ROW-NOT-LAUNCHED #86004"])
+    os.remove(os.path.join(RR, "placements.log"))
+    _, open_now, _, _ = tick(c, NOW + 600)
+    eq({k: v["severity"] for k, v in open_now.items()}, {"PLACEMENTS-UNREAD": "warn"}, "the file gone: a warning that the rule is blind, never a page")
+    c.close()
+
+
+@case
 def e2e_dry_writes_nothing():
     c = fresh_state()
     T.kv_set(c, "evlog.heartbeat", NOW - 5)
@@ -1248,10 +1320,11 @@ def status_renders_plain_and_short_on_a_busy_day():
     assert len(open_now) > 14, f"fixture should overflow the alert list, got {len(open_now)}"
     text = W.render_status(f, open_now, [f"- 12:0{i} AEDT ALERT X (warn: y)" for i in range(10)])
     lines = text.splitlines()
-    assert len(lines) <= 80, f"{len(lines)} lines"
+    assert len(lines) <= 81, f"{len(lines)} lines"     # 80 until 8 Dec; the placements line (rr/placements.log) is one more
+    assert sum("rr/placements.log, one line for every row asked for" in x for x in lines) == 1, "the placements line is on the page"
     f["wholecrate"] = {"switch": "on", "list": {"age_s": 300, "ready": 2, "judged": 150, "complete": True}}
     more = W.render_status(f, open_now, [f"- 12:0{i} AEDT ALERT X (warn: y)" for i in range(10)]).splitlines()
-    assert len(more) == len(lines) + 1 <= 81 and any("one whole-crate test run per change" in x for x in more), "option B adds one line when in play"
+    assert len(more) == len(lines) + 1 <= 82 and any("one whole-crate test run per change" in x for x in more), "option B adds one line when in play"
     for want in ("# Build train: status", "AEDT", "UTC)", "## Open alerts: ", " page (needs a person now)", "## Loops", "## Build hosts",
                  "## Merge queues", "## Holds", "## Last 5 merges", "## GitHub quota", "## Last 10 alert and clear lines",
                  "signer timer", "DOWN for at least 5 min", "worker_a: reachable", "main: 9 waiting; first in line #85689",
@@ -1638,8 +1711,8 @@ def units_have_the_agreed_settings():
         if len(ex_end.split()) == 3:     # the wrapper's two arguments: the watch script must be beside it
             assert os.path.exists(os.path.join(REPO, "train", "sched", ex_end.split()[2])), f"{n}: its watch script is not in the repo"
     eq(sorted(os.listdir(UNITS)), ["train-caphead-watch.service", "train-charge-watch.service", "train-drift.service", "train-drift.timer", "train-evlog.service",
-                                   "train-floor-watch.service", "train-next-watch.service", "train-reaper.service", "train-sched-guard.service",
-                                   "train-watchdog.service"])
+                                   "train-floor-watch.service", "train-load-sampler.service", "train-next-watch.service", "train-reaper.service",
+                                   "train-sched-guard.service", "train-watchdog.service"])
 
 
 def run_install(args, dst, log, extra=None):
@@ -1659,8 +1732,8 @@ def installer_touches_only_v3_units():
     r = run_install([], dst, log)
     eq(r.returncode, 0, r.stderr)
     eq(sorted(os.listdir(dst)), ["train-caphead-watch.service", "train-charge-watch.service", "train-drift.service", "train-drift.timer", "train-evlog.service",
-                                 "train-floor-watch.service", "train-next-watch.service", "train-reaper.service", "train-sched-guard.service",
-                                 "train-signer.service", "train-watchdog.service"])
+                                 "train-floor-watch.service", "train-load-sampler.service", "train-next-watch.service", "train-reaper.service",
+                                 "train-sched-guard.service", "train-signer.service", "train-watchdog.service"])
     eq(open(os.path.join(dst, "train-signer.service")).read(), "lane 9's unit\n", "a unit that is not v3's was changed")
     eq(open(log).read().split("\n")[:-1], ["daemon-reload"], "a plain install starts nothing")
     write(log, "")
@@ -1672,6 +1745,9 @@ def installer_touches_only_v3_units():
     write(log, "")
     r = run_install(["--enable", "train-drift"], dst, log)
     eq([l for l in open(log).read().splitlines() if l.startswith("enable")], ["enable --now train-drift.timer"], "drift = its timer")
+    write(log, "")
+    r = run_install(["--enable", "train-load-sampler"], dst, log)
+    eq((r.returncode, [l for l in open(log).read().splitlines() if l.startswith("enable")]), (0, ["enable --now train-load-sampler.service"]), r.stderr)
     write(log, "")
     r = run_install(["--status"], dst, log)
     eq(r.returncode, 0, r.stderr)
@@ -1754,6 +1830,18 @@ def launcher_count_reaches_the_stall_rule_from_the_real_store():
     T.kv_set(c, "admission.last_t", T.now())
     c.commit()
     eq(W.launchers_waiting(W.read_store(c, T.now())["kv"], T.now()), None, "an empty count (systemctl failed) is not known")
+    # 9 Dec: the stall rule reads the picker's own waiter count; it too must reach the rule from the real store
+    eq(W.picker_waiting(W.read_store(c, T.now())["kv"], T.now()), None, "no picker count recorded yet: not known")
+    T.kv_set(c, "admission.picker_waiting", 37)
+    c.commit()
+    eq(W.picker_waiting(W.read_store(c, T.now())["kv"], T.now()), 37, "fresh picker count from the store")
+    T.kv_set(c, "admission.picker_waiting", "")
+    c.commit()
+    eq(W.picker_waiting(W.read_store(c, T.now())["kv"], T.now()), None, "an empty picker count (no fresh waiter list) is not known")
+    T.kv_set(c, "admission.picker_waiting", 37)
+    T.kv_set(c, "admission.last_t", T.now() - 900)
+    c.commit()
+    eq(W.picker_waiting(W.read_store(c, T.now())["kv"], T.now()), None, "a 15-minute-old picker count is not used")
     c.execute("DELETE FROM kv WHERE key LIKE 'admission.%'")
     c.commit()
     c.close()
@@ -1913,6 +2001,178 @@ def the_two_daily_full_runs_on_github_are_on_the_page_and_alert():
        [("FULL-RUN-MISSING integration/ExampleOrg-agents", "warn"), ("FULL-RUN-MISSING main", "warn")], "no run for 15 h, or none on record: a warning each")
     eq(W.evaluate(healthy(full_runs=None))[0], [], "GitHub not read: no alert, and the page says so")
     assert "not read yet" in W.render_status(healthy(full_runs=None), {}, [])
+
+
+# `v3ctl.py gate 24` as it printed on the fleet box at 06:47Z on 8 Dec 2026 (the INFO and OLD lines shortened)
+GATE_OUT = """one-host drain gate over the last 24.0 h: 1436 minutes sampled, 1934 rows started
+  FAIL  demand, rows arriving an hour: 77.1   want <= 40.5 (one host's hourly starts at the level in force); median of 46 host-hours with work on offer all hour; arrivals = 1936 started -85 waiting
+  FAIL  rows running on both hosts, mean: 22.6   want <= 18
+  PASS  row wait on a host before start, p90 s: 0.0   want < 600
+  PASS  full test-suite rows waiting on a host now: 0   want = 0
+  FAIL  launchers waiting before dispatch, mean: 46.5   want <= 10
+  INFO  the one-host rate is measured at the level in force; one host alone would not be starved by the other
+  OLD   combined load5 of both hosts, mean: 97.8   was: want <= 72 (75% of one host's cores); would fail
+  INFO  rows queued on hosts, mean 0.2
+GATE NOT MET: do not drain a host on these numbers
+"""
+
+
+@case
+def the_one_host_line_on_the_page_keeps_each_failing_figure_whole():
+    # 8 Dec: the page read "... want <= 40.5 (one host's hourly starts at the level in force); median of; rows running ...":
+    # the first 110 characters of v3ctl's line, cut inside its next clause. The wording had been changed twice to "fit"
+    # and nobody read it through the cut. So this reads the line the way the page writes it: the gate's own output,
+    # through the watchdog's own parsing and cut, to the page's own line (the observer's term).
+    g = W.gate_result(GATE_OUT, NOW - 30, 24)
+    eq((g["met"], g["passes"], len(g["fails"])), (False, 2, 3))
+    eq(W.one_host_line(g, NOW),
+       "- one-host test, last 24 h: NOT MET (3 of 5 lines fail; measured 30 s ago): demand, rows arriving an hour: 77.1   want <= 40.5 "
+       "(one host's hourly starts at the level in force); rows running on both hosts, mean: 22.6   want <= 18; launchers waiting before "
+       "dispatch, mean: 46.5   want <= 10. Both build hosts are needed.")
+    # the same through a whole page
+    page = W.render_status(healthy(one_host=g), {}, [])
+    assert "at the level in force); rows running on both hosts" in page and "median of" not in page, [l for l in page.splitlines() if "one-host" in l]
+    # a failing line with no ";" inside the limit keeps the plain cut; one with none at all is kept whole
+    eq(W.gate_fail_text("  FAIL  " + "x" * 150 + "; tail"), "x" * 110)
+    eq(W.gate_fail_text("FAIL rows running on both hosts, mean: 22.6   want <= 18"), "rows running on both hosts, mean: 22.6   want <= 18")
+    eq(W.gate_result("nothing here\n", NOW, 24), None)
+    eq(W.gate_result("GATE NOT MET: no data yet\n", NOW, 24), None)
+    # and v3ctl's own format string still puts its first ";" inside the limit for any plausible figures
+    import v3ctl as V
+    src = open(V.__file__).read()
+    fmt = [l for l in src.splitlines() if "one host's hourly starts at the level in force" in l]
+    eq(len(fmt), 1, "the demand line's format string")
+    assert fmt[0].index(";") < fmt[0].index("median of"), fmt[0]
+
+
+@case
+def the_disk_alert_fires_before_the_row_guard_does_and_says_how_long_is_left():
+    # 8 Dec 2026: worker_a fell from 2,851 GB free to 1,281 in eight hours (about 230 GB an hour). The row guard stops rows at
+    # 90% used, about 800 GB free on these 7,935 GB disks; this alert stood at 300 GB, so the page would have said nothing
+    # until after rows were being stopped. Lane 6 caught it, not the watchdog.
+    def al(free, rate=None, other=4000.0):
+        f = healthy(hosts=[host("worker_a", disk_free_gb=free), host("worker_b", disk_free_gb=other)], disk_rate={} if rate is None else {"worker_a": rate})
+        return [(a.id, a.severity) for a in W.rule_disk(f)], (W.rule_disk(f)[0].message if W.rule_disk(f) else "")
+    eq(al(4000.0, -230.0)[0], [], "13 hours to the line: nothing")
+    eq(al(1448.0, -230.0)[0], [("DISK worker_a", "warn")], "2 h 49 min to the line at this rate: a warning")
+    m = al(1448.0, -230.0)[1]
+    assert "1448 GB" in m and "230 GB an hour" in m and "2 h 49 min" in m and "800 GB" in m and "row guard" in m, m
+    eq(al(1010.0, -230.0)[0], [("DISK worker_a", "page")], "under an hour to the line: a page")
+    eq(al(1700.0, -230.0)[0], [], "3 h 54 min: not yet")
+    eq(al(1700.0, -330.0)[0], [("DISK worker_a", "warn")], "the same disk filling faster: 2 h 43 min")
+    # with no rate known, or the disk not falling, the level alone decides: a warning within 400 GB of the line, a page within 100
+    eq(al(1250.0)[0], [], "no rate, 450 GB above the line")
+    eq(al(1150.0)[0], [("DISK worker_a", "warn")])
+    eq(al(1150.0, 50.0)[0], [("DISK worker_a", "warn")], "rising, but close")
+    eq(al(880.0, 50.0)[0], [("DISK worker_a", "page")])
+    assert "not falling" in al(1150.0, 50.0)[1], al(1150.0, 50.0)[1]
+    eq(al(700.0)[0], [("DISK worker_a", "page")], "past the line: the row guard is already stopping rows")
+    assert "is already" in al(700.0)[1], al(700.0)[1]
+    # each host by itself; a host with no reading is skipped
+    f = healthy(hosts=[host("worker_a", disk_free_gb=890.0), host("worker_b", disk_free_gb=None)], disk_rate={"worker_a": -100.0})
+    eq([(a.id, a.severity) for a in W.rule_disk(f)], [("DISK worker_a", "page")])
+    eq(al(900.0, -100.0)[0], [("DISK worker_a", "warn")], "exactly 100 GB above and exactly 60 minutes: still a warning")
+    # the rate comes from the recorder's own samples of the last hour
+    samples = [(NOW - 3600 + 60 * i, 2000.0 - 4.0 * i) for i in range(61)]          # 240 GB an hour
+    eq(round(W.disk_rate_of(samples, NOW)), -240)
+    eq(W.disk_rate_of(samples[:5], NOW), None, "too few samples, or too short a span, is no rate")
+    eq(W.disk_rate_of([(NOW - 100, 1000.0), (NOW - 90, 990.0)] * 6, NOW), None)
+
+
+@case
+def a_signed_change_refused_for_the_same_reason_round_after_round_is_said():
+    # 8 Dec 2026: three signed fixes for main (#85741, #86043, #86031) were refused "union check pending on the main chain"
+    # from 11:26Z, round after round, and no union check was ever launched for them: lane 9's pause on the union chain,
+    # meant for the window's members, held main's chain too. Nothing said so for 32 minutes; SIGNED-NOT-MERGING waits two
+    # hours. The recorder already keeps every refusal episode (table refusals); this reads it.
+    M = 60
+    def ref(pr, mins, n, reason="union-pending", log="main", last=30, text=None):
+        return {"log": log, "pr": pr, "head": "%040x" % pr, "reason": reason, "first_seen": NOW - mins * M, "last_seen": NOW - last, "n": n,
+                "sample": text or f"union check pending on the main chain (tree {pr:08x})"}
+    QUIET = {"running": 0, "last": NOW - 2 * 3600}      # nothing has happened on the union chain for two hours
+    def al(refs, unions=None, pause=None, chain=QUIET):
+        f = healthy(refusals=refs, union_launches=unions or {}, chain_pause=pause, union_chain=chain)
+        return sorted((a.id, a.severity) for a in W.rule_refused_same_reason(f)), " ".join(a.message for a in W.rule_refused_same_reason(f))
+    three = [ref(85741, 32, 18), ref(86043, 29, 16), ref(86031, 16, 8)]
+    ids, m = al(three)
+    eq(ids, [("UNION-NOT-LAUNCHED main", "page")], "the oldest has waited over 30 minutes with no union launched")
+    assert "3 signed change(s)" in m and "#85741 (32 min, 18 rounds)" in m and "#86043 (29 min, 16 rounds)" in m and "#86031 (16 min, 8 rounds)" in m, m
+    assert "NO union check has been launched" in m and "union check pending on the main chain" in m, m
+    eq(al([ref(85741, 12, 5), ref(86043, 9, 4)])[0], [("UNION-NOT-LAUNCHED main", "warn")], "over 10 minutes: a warning; the 9-minute one rides with it")
+    assert "#86043" not in al([ref(85741, 12, 5), ref(86043, 9, 4)])[1], "only changes past the bar are named"
+    eq(al([ref(85741, 9, 4)])[0], [], "under 10 minutes: a union is normally launched within a round or two")
+    # a union launched for the change since the refusals began: the wait is the union running, not a fault
+    eq(al(three, unions={85741: [NOW - 31 * M], 86043: [NOW - 28 * M], 86031: [NOW - 15 * M]})[0], [])
+    ids, m = al(three, unions={85741: [NOW - 31 * M], 86043: [NOW - 28 * M]})
+    eq(ids, [("UNION-NOT-LAUNCHED main", "warn")], "one of three still has none, at 16 minutes")
+    assert "1 signed change(s)" in m and "#86031" in m and "#85741" not in m, m
+    eq(al(three, unions={85741: [NOW - 90 * M], 86043: [NOW - 90 * M], 86031: [NOW - 90 * M]})[0], [("UNION-NOT-LAUNCHED main", "page")],
+       "a union launched BEFORE the refusals began was for an older tree: it does not count")
+    # the pause marker lane 9 keeps is quoted when there is one
+    assert "PAUSED by L9 2026-12-08T06:57:34Z" in al(three, pause="PAUSED by L9 2026-12-08T06:57:34Z on XO GO (a): holder of union/.chain.lock")[1]
+    assert "pause marker" not in al(three)[1]
+    # the integration queue has its own alert id; a refusal the recorder has not seen for 15 minutes is over, not open
+    eq(al([ref(16027, 40, 20, log="int")])[0], [("UNION-NOT-LAUNCHED integration", "page")])
+    eq(al([ref(85741, 40, 20, last=16 * M)])[0], [], "last refused 16 minutes ago: the episode is ending")
+    # any other reason that is not a deliberate hold, on main, for an hour (union pending with its union running: 90 minutes)
+    eq(al([ref(15900, 61, 30, reason="no-receipt", text="no signer receipt for this head")])[0], [("REFUSED-SAME-REASON main no-receipt", "warn")])
+    m = al([ref(15900, 61, 30, reason="no-receipt", text="no signer receipt for this head")])[1]
+    assert "#85900" in m and "30 rounds" in m and "no signer receipt for this head" in m and "for 61 min" in m, m
+    eq(al([ref(15900, 59, 30, reason="no-receipt")])[0], [])
+    eq(al([ref(85741, 91, 40)], unions={85741: [NOW - 90 * M]})[0], [("REFUSED-SAME-REASON main union-pending", "warn")], "its union has run 90 minutes")
+    eq(al([ref(85741, 89, 40)], unions={85741: [NOW - 88 * M]})[0], [])
+    for reason in ("hold-file", "hold-label", "chain-order", "state", "draft", "head-moved"):
+        eq(al([ref(15900, 600, 300, reason=reason)])[0], [], reason + ": a deliberate hold or a state the change's owner sets; other alerts cover holds")
+    eq(al([ref(15900, 600, 300, reason="no-receipt", log="int")])[0], [], "the hour rule is for main; the chat branch's queue is held by design tonight")
+    eq(al([])[0], [])
+    f = healthy()                                   # the facts absent (an older store): silent, not an error
+    eq(W.rule_refused_same_reason(f), [])
+    # 9 Dec 2026, two false readings in this rule's first ten minutes live. The lines below are the recorder's own.
+    # (1) #86060, docs only: its union is "nothing to compile" by design, so no union ROW is ever launched for it. It was
+    # refused "pending on the main chain" from 23:41:53Z while the chain worked through the trees ahead of it, got its
+    # verdict at 00:02:33Z and merged at 00:06:38Z. At 00:06:08Z the rule called that a chain that launches nothing.
+    at = 1796774768                                 # 00:06:08Z 9 Dec 2026, the minute of the false warning
+    r60 = {"log": "main", "pr": 86060, "head": "f" * 40, "reason": "union-pending", "first_seen": at - 1455, "last_seen": at - 585, "n": 3,
+           "sample": "union check pending on the main chain (tree 945ae918)"}
+    def at_(refs, chain, unions=None, pause=None, now=at):
+        f = healthy(refusals=refs, union_launches=unions or {}, chain_pause=pause, union_chain=chain)
+        f["now"] = now
+        a = W.rule_refused_same_reason(f)
+        return sorted((x.id, x.severity) for x in a), " ".join(x.message for x in a)
+    eq(at_([r60], {"running": 0, "last": at - 55})[0], [], "a verdict was written on the chain 55 s ago: the change is in a queue that moves")
+    eq(at_([r60], {"running": 1, "last": at - 3000})[0], [], "a union row is running: the chain is busy with the tree ahead")
+    eq(at_([r60], {"running": 0, "last": at - 9 * 60})[0], [], "9 minutes without anything on the chain is under the bar")
+    ids, m = at_([r60], {"running": 0, "last": at - 11 * 60})
+    eq(ids, [("UNION-NOT-LAUNCHED main", "warn")], "refused 24 minutes AND nothing on the chain for 11: a stall")
+    assert "Nothing has happened on the union chain for 11 min" in m and "#86060 (24 min, 3 rounds)" in m, m
+    old = dict(r60, first_seen=at - 40 * 60)
+    eq(at_([old], {"running": 0, "last": at - 31 * 60})[0], [("UNION-NOT-LAUNCHED main", "page")], "refused 40 minutes and the chain silent for 31: a page")
+    eq(at_([old], {"running": 0, "last": at - 12 * 60})[0], [("UNION-NOT-LAUNCHED main", "warn")], "refused 40 minutes, the chain silent for 12: a warning, not yet a page")
+    # lane 9's pause marker is a stall by its own word, whatever else moves (8 Dec: the pause meant for one set held main's too)
+    ids, m = at_([r60], {"running": 1, "last": at - 30}, pause="PAUSED by L9 2026-12-08T06:57:34Z on XO GO (a)")
+    eq(ids, [("UNION-NOT-LAUNCHED main", "warn")], "the chain is marked paused")
+    assert "pause marker" in m and "Nothing has happened" not in m, m
+    # the chain's state unknown (an older store): the rule cannot tell a stall from a queue, so it informs and does not warn
+    ids, m = at_([old], None)
+    eq(ids, [("UNION-NOT-LAUNCHED main", "info")], "unknown chain state: info with the age")
+    assert "cannot tell" in m and "40 min" in m, m
+    # (2) #86074 at 00:00:20Z: refused from 23:37:14Z with the line NAMING the union row that carries its tree, a row
+    # launched at 23:10:16Z, before the refusals began (one union row for the batch). A union named on the line is launched.
+    at2 = 1796774420
+    r74 = {"log": "main", "pr": 86074, "head": "a" * 40, "reason": "union-pending", "first_seen": at2 - 1386, "last_seen": at2 - 489, "n": 3,
+           "sample": "union check pending on merged tree d6871fa9 (l9unionc86074-13d984ae-1d bc9c1ec0ed9bbf55bcaad8eb14dac278e6ef44a5 branch=main crates=[__ALL__] gated=[se"}
+    eq(at_([r74], QUIET, unions={86074: [at2 - 3004]}, now=at2)[0], [], "the refusal names its union row: launched, whatever the chain shows")
+    eq(at_([dict(r74, sample="union check pending on the main chain (tree d6871fa9)")], QUIET, unions={86074: [at2 - 3004]}, now=at2)[0],
+       [("UNION-NOT-LAUNCHED main", "warn")], "the same refusal with no row named and a silent chain is still said")
+    # "the chain's row" form: by design no launch for the change itself; judged by the chain like the others
+    rc = dict(r60, sample="union of this change is the chain's row (chained tree 945ae918, real d6871fa9): no per-change launch, waiting")
+    eq(at_([rc], {"running": 1, "last": at - 3000})[0], [])
+    eq(at_([rc], {"running": 0, "last": at - 11 * 60})[0], [("UNION-NOT-LAUNCHED main", "warn")])
+    names = [r.__name__ for r, _, _ in W.RULES]
+    assert "rule_union_not_launched" in names and "rule_refused_same" in names, names
+    f = healthy(refusals=three + [ref(15900, 61, 30, reason="no-receipt")], union_launches={}, chain_pause=None)
+    eq(sorted(a.id for a in W.evaluate(f)[0] if a.id.startswith(("UNION-", "REFUSED-"))), ["REFUSED-SAME-REASON main no-receipt", "UNION-NOT-LAUNCHED main"],
+       "through the rule list: each alert once")
 
 
 def main():

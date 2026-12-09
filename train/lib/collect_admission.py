@@ -155,5 +155,10 @@ def collect(c, ctx):
     T.kv_set(c, "admission.last_ts", newest)
     T.kv_set(c, "admission.last_t", T.now())
     T.kv_set(c, "admission.launchers_waiting", waiting if waiting is not None else "")
+    # Rows waiting AT THE PICKER: its own waiter list, each waiter seen in the last 3 minutes. The stall rule counts THESE
+    # since 9 Dec 2026: the launcher-unit count above includes lane 6's arm units waiting at the arm lock, which never
+    # ask the picker (8 Dec 22:57Z: 21 such units and no row at the picker raised a false SCHED-V3-STALL page). Empty =
+    # not known (no waiter list, or it has not been written for 5 minutes): the stall rule then does not fire.
+    T.kv_set(c, "admission.picker_waiting", ordered["waiters"] if ordered is not None else "")
     T.kv_set(c, "admission.last_holds", sum(holds.values()))
     T.kv_set(c, "admission.last_picks", picks)

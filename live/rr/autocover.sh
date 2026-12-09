@@ -81,7 +81,7 @@ for j in $(find "$HA" -maxdepth 1 -name 'l6-*-res-*-par.json' -newer "$ST" 2>/de
   H=${AUTOCOVER_HEAD:-$(git -C $G ls-remote origin refs/pull/$p/head 2>/dev/null | cut -f1)}
   [ "${H:0:8}" = "$h8" ] || { echo "$now SKIP #$p arm $h8 is not the origin head ${H:0:8}" >> "$LOG"; continue; }
   # a closed/merged PR keeps refs/pull/N/head: only OPEN PRs get covers (one gh call per pass, on the first candidate)
-  [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 400 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
+  [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
   [ "$OPEN" != "  " ] || { echo "$now SKIP #$p cannot read the open PR list" >> "$LOG"; unset OPEN; continue; }
   case "$OPEN" in *" $p "*) ;; *) echo "$now SKIP #$p not open" >> "$LOG"; continue;; esac
   case " ${DONE_PH:-} " in *" $p-$h8 "*) continue;; esac; DONE_PH="${DONE_PH:-} $p-$h8"   # one PR, two host results: once per pass
@@ -104,7 +104,7 @@ for hm in $(ls -tr "$RR"/launch/.autocover-held-* 2>/dev/null); do   # held PRs:
   [ -n "$H" ] || continue
   [ "${H:0:8}" = "$h8" ] || { echo "$now HELD-STALE #$p $h8: head is now ${H:0:8}; marker dropped (the new head's arm gets its own covers)" >> "$LOG"; rm -f "$hm"; continue; }
   # L6 3 Dec (XO GO): a held PR that is no longer OPEN gets no more retries (could not read the list = keep the marker, retry as before)
-  [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 400 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
+  [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
   if [ "$OPEN" = "  " ]; then unset OPEN; else case "$OPEN" in *" $p "*) ;; *) echo "$now HELD-CLOSED #$p $h8: PR is not open; marker dropped" >> "$LOG"; rm -f "$hm"; continue;; esac; fi
   exec 8>"$RR/launch/.autocover-$p.lock"; flock -n 8 || continue
   cover_launch "$p" "$H" "$h8"
@@ -122,7 +122,7 @@ for wm in $(ls -tr "$RR"/launch/.wholecrate-held-* 2>/dev/null); do
   H=${AUTOCOVER_HEAD:-$(git -C $G ls-remote origin refs/pull/$p/head 2>/dev/null | cut -f1)}
   [ -n "$H" ] || continue
   [ "${H:0:8}" = "$h8" ] || { echo "$now WC-STALE #$p $h8: head is now ${H:0:8}; marker dropped" >> "$LOG"; rm -f "$wm"; continue; }
-  [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 400 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
+  [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
   if [ "$OPEN" = "  " ]; then unset OPEN; else case "$OPEN" in *" $p "*) ;; *) echo "$now WC-CLOSED #$p $h8: PR is not open; marker dropped" >> "$LOG"; rm -f "$wm"; continue;; esac; fi
   read -r wfirst _ 2>/dev/null < "$wm"; [[ "${wfirst:-}" =~ ^[0-9]+$ ]] || wfirst=$(date +%s)
   exec 8>"$RR/launch/.autocover-$p.lock"; flock -n 8 || continue

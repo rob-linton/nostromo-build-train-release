@@ -88,6 +88,11 @@ HUNG_ROW_PAGE_S = _env("HUNG_ROW_PAGE_S", 1800)
 HUNG_ROW_DROP_S = _env("HUNG_ROW_DROP_S", 1)
 HUNG_ROW_MAX = _env("HUNG_ROW_MAX", 10)
 DISK_MIN_GB = _env("DISK_MIN_GB", 300)
+# The row guard on a build host stops rows at 90% of the disk used: about 800 GB free on the 7,935 GB disks of worker_a and
+# worker_b (read by df on 8 Dec 2026). The alert has to come BEFORE that line, with the time left at the current rate.
+DISK_GUARD_GB = _env("DISK_GUARD_GB", 800)
+DISK_WARN_MIN, DISK_PAGE_MIN = _env("DISK_WARN_MIN", 180), _env("DISK_PAGE_MIN", 60)       # minutes to the guard's line
+DISK_WARN_ABOVE_GB, DISK_PAGE_ABOVE_GB = _env("DISK_WARN_ABOVE_GB", 400), _env("DISK_PAGE_ABOVE_GB", 100)   # by level alone
 HOLD_LABEL_S = _env("HOLD_LABEL_S", 7200)
 # Check arms: an arm's own run takes minutes (3 to 5 on 6 Dec), so 15 min with units active and no arm starting or ending
 # means they wait (on each other, or on a lock). On 6 Dec they waited 50 min (00:32Z to 01:23Z) and nothing said so.
@@ -103,6 +108,10 @@ Q_MAIN = os.path.join(T.RR, "automerge-queue.txt")
 Q_INT = os.path.join(T.RR, "automerge-queue-int.txt")
 QUEUES = (("main", Q_MAIN, "HOLD-MAIN"), ("integration", Q_INT, "HOLD-INTEGRATION"))
 HOLD_NAMES = ("HOLD-ALL", "HOLD-MAIN", "HOLD-INTEGRATION")
+# Hold files that stop NO queue: each defers one gate while it exists. Named by the same alert as the queue holds, kept
+# out of f["holds"] because rules over that ask "are merges held?". (name, what it keeps from happening)
+GATE_HOLD_WARN_S = _env("GATE_HOLD_WARN_S", 86400)   # the observer, 9 Dec: info while it is a dated, deliberate hold; warn when forgotten
+GATE_HOLDS = (("TL-HOLD-INT", "autocover from launching the whole-suite test gate (check-tests-lane) for changes not based on main"),)
 AMRUN_STOPPED = os.path.join(T.STAGE89, "AMRUN-STOPPED")
 LOOP2_OUT = os.path.join(LANE_SIX, "automerge-loop2.out")
 MERGE_LOG = os.path.join(T.RR, "automerge.log")
@@ -204,6 +213,31 @@ def rule_inert_hold_file(f):
                   "To hold one, put the hold label on it; then remove the file.", {"prs": nothing[:8]})]
 
 
+GATE_FAIL_MAX = 110       # characters of one failing line kept for the status page
+
+
+def gate_fail_text(line):
+    """Pure. One "FAIL ..." line of `v3ctl.py gate` -> what the status page keeps of it: the figure, its bar and what the
+    bar means, which is the text up to the line's first ";" when that falls inside GATE_FAIL_MAX characters (the detail
+    after it stays in `v3ctl.py gate`); otherwise the first GATE_FAIL_MAX characters. 8 Dec 2026: the page read
+    "... want <= 40.5 (one host's hourly starts at the level in force); median of; rows running ...", the plain cut
+    having landed inside the next clause."""
+    t = line.strip()[4:].strip()
+    i = t.find(";")
+    return t[:i].rstrip() if 0 < i <= GATE_FAIL_MAX else t[:GATE_FAIL_MAX]
+
+
+def gate_result(stdout, now, hours):
+    """Pure. The output of `v3ctl.py gate` -> {"t", "hours", "met", "verdict", "fails", "passes"}, or None when it carries
+    no verdict or no data yet."""
+    lines = [l.strip() for l in stdout.splitlines()]
+    verdict = [l for l in lines if l.startswith("GATE ")]
+    if not verdict or "no data yet" in verdict[-1]:
+        return None
+    return {"t": int(now), "hours": hours, "met": verdict[-1].startswith("GATE MET"), "verdict": verdict[-1][:120],
+            "fails": [gate_fail_text(l) for l in lines if l.startswith("FAIL")], "passes": sum(1 for l in lines if l.startswith("PASS"))}
+
+
 def one_host_test(c, now, hours=24, every_s=600):
     """The measured rule for stopping a build host (v3ctl.py gate), run at most every every_s seconds and kept in the
     store: could ONE host have carried the last `hours` hours? -> {"t", "met", "fails": [...], "passes": n} or None."""
@@ -218,12 +252,9 @@ def one_host_test(c, now, hours=24, every_s=600):
                            capture_output=True, text=True, timeout=90)
     except (OSError, subprocess.TimeoutExpired):
         return prev
-    lines = [l.strip() for l in r.stdout.splitlines()]
-    verdict = [l for l in lines if l.startswith("GATE ")]
-    if not verdict or "no data yet" in verdict[-1]:
+    res = gate_result(r.stdout, now, hours)
+    if res is None:
         return prev
-    res = {"t": int(now), "hours": hours, "met": verdict[-1].startswith("GATE MET"), "verdict": verdict[-1][:120],
-           "fails": [l[4:].strip()[:110] for l in lines if l.startswith("FAIL")], "passes": sum(1 for l in lines if l.startswith("PASS"))}
     try:
         T.kv_set(c, "watchdog.one_host_test", json.dumps(res))
         c.commit()
@@ -537,13 +568,13 @@ def rule_rows_dropped_and_owed(f):
         placed or waiting, so the dropped row is the only thing that could still move it.
     Nothing in the train puts such a row back: a lane does."""
     d = f.get("launcher_drops")
-    if not d:
+    if not d and not f.get("placements"):
         return []
     stacks = f.get("stacks")
     held = {str(h["pr"]) for h in f.get("held_changes") or []}
     in_file = f.get("hold_file")                 # None: the file could not be read
     late, left_out = [], []
-    for o in d["owed"]:
+    for o in (d or {}).get("owed") or []:
         if o.get("draft") or f["now"] - o["first_t"] <= DROPS_OWED_WARN_S:
             continue
         if in_file and str(o["pr"]) in in_file:
@@ -553,8 +584,35 @@ def rule_rows_dropped_and_owed(f):
         idle = o.get("base") in MAIN_TARGETS and not o.get("in_flight") and str(o["pr"]) not in held
         if on_top or idle:
             late.append(dict(o, on_top=on_top, idle=idle))
+    # rows asked for and not launched, from rr/placements.log, on changes that do not page (rule_row_not_launched pages the
+    # rest). A row the old reader above already counts (the same change, row name and head) is counted once, there.
+    p = f.get("placements") or {}
+    seen = {(str(o["pr"]), f"{t}-{o['head']}") for o in d["owed"] for t in o["tags"]} if d else set()
+    busy = {str(r.get("pr")) for r in f.get("rows") or [] if r.get("state") in ("running", "queued")}
+    pw = [dict(o, idle=o["pr"] not in busy and o["pr"] not in held) for o in _placement_rows(p, False) if (o["pr"], o["tag"]) not in seen]
+    pold = [o for o in p.get("old") or [] if (o["pr"], o["tag"]) not in seen]
+    ptxt = ""
+    if pw or pold:
+        byc = collections.OrderedDict()
+        for o in sorted(pw, key=lambda o: (not o["idle"], o["t"])):
+            byc.setdefault(o["pr"], []).append(o)
+        wc = collections.Counter(o["why"] for o in pw)
+        show = "; ".join(f"#{pr}" + (" (nothing else of it is running or waiting)" if rows_[0]["idle"] else "") + ": "
+                         + " ".join(f"{o['tag']} ({o['why']})" for o in rows_[:4]) + (" ..." if len(rows_) > 4 else "")
+                         for pr, rows_ in list(byc.items())[:8])
+        ptxt = ((f" From rr/placements.log, asked for and NOT launched in the last 7 days, still owed: {len(pw)} row(s) on "
+                 f"{len(byc)} open change(s) (no-pick {wc.get('no-pick', 0)}, refused {wc.get('refused', 0)}, error "
+                 f"{wc.get('error', 0)}): {show}{f'; and {len(byc) - 8} more change(s)' if len(byc) > 8 else ''}." if pw else "")
+                + (f" {len(pold)} owed row(s) older than 7 days are no longer paged and are counted here: "
+                   f"{' '.join(o['tag'] for o in pold[:6])}{' ...' if len(pold) > 6 else ''}." if pold else "")
+                + _bad_lines(p) + " All open lines: python3 train/bin/measure/placements.py")
     if not late:
-        return []
+        if not ptxt:
+            return []
+        return [Alert("ROWS-DROPPED-AND-OWED", "warn",
+                      "Test runs that were asked for did not launch and nobody has put them back." + ptxt + " The lane that owns "
+                      "each change relaunches its rows, or says they are not needed.",
+                      {"rows": len(pw) + len(pold), "changes": sorted({o["pr"] for o in pw}), "bottoms": {}})]
     late.sort(key=lambda o: (-o["on_top"], o["first_t"]))
     rows = sum(len(o["tags"]) for o in late)
     why = lambda o: (f"{o['on_top']} open change(s) sit on it" if o["on_top"] else "nothing else of it is running or waiting")
@@ -571,10 +629,140 @@ def rule_rows_dropped_and_owed(f):
                   f"{dur(f['now'] - min(o['first_t'] for o in late))} ago. Named here are only the changes that are the bottom of a "
                   f"stack or have nothing else running or waiting; the status line has the full count ({d['owed_rows']} row(s) on "
                   f"{len(d['owed'])} change(s)). Each is still open at the same commit, so the run its lane asked for has not "
-                  f"happened (whether the signer needs it is in the signer's reasons for that change): {show}{more}.{blind}{hf} The "
+                  f"happened (whether the signer needs it is in the signer's reasons for that change): {show}{more}.{blind}{hf}{ptxt} The "
                   f"lane that owns each change re-places its rows, or says they are not needed. "
                   f"Full list: python3 train/bin/measure/skip_census.py",
                   {"rows": rows, "changes": [o["pr"] for o in late], "bottoms": {o["pr"]: o["on_top"] for o in late if o["on_top"]}})]
+
+
+def placements_facts(now, stacks):
+    """rr/placements.log (the one line every placement ends in; lane 6's launcher half, 8 Dec 2026), read with
+    train/bin/measure/placements.py. -> its judge() result plus last_write and store_rows_24h, or {'unread': reason}.
+    Never raises: a reader that cannot run is reported as the rule being blind."""
+    try:
+        d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "measure")
+        if d not in sys.path:
+            sys.path.insert(0, d)
+        import placements as PL
+        return PL.facts(now, rr=T.RR, bottoms=stacks)
+    except Exception as e:   # noqa: BLE001
+        return {"unread": f"the reader failed ({type(e).__name__}: {e})"}
+
+
+def _placement_rows(p, page):
+    return [o for o in (p or {}).get("open") or [] if bool(o["page"]) == page]
+
+
+def _bad_lines(p):
+    return (f" {p['bad']} line(s) of rr/placements.log could not be read (the first: \"{(p.get('bad_first') or '')[:120]}\")."
+            if (p or {}).get("bad") else "")
+
+
+def placements_line(f):
+    p = f.get("placements")
+    if not p or "unread" in p:
+        return ("- placements (rr/placements.log, one line for every row asked for): **not read** "
+                f"({(p or {}).get('unread') or 'the reader did not run'}); the row-not-launched rule is blind")
+    c = p["counts"]
+    nd = f" ({', '.join('#' + x for x in p['notdue'][:8])}{' and more' if len(p['notdue']) > 8 else ''})" if p["notdue"] else ""
+    line = (f"- placements in the last 2 h (rr/placements.log, one line for every row asked for): {c.get('LAUNCHED', 0)} launched; "
+            f"not launched: no-pick {c.get('no-pick', 0)}, refused {c.get('refused', 0)}, error {c.get('error', 0)} (owed); "
+            f"head-moved {c.get('head-moved', 0)}, not-due {c.get('not-due', 0)}{nd}, duplicate {c.get('duplicate', 0)}, "
+            f"nothing-to-run {c.get('nothing-to-run', 0)}"
+            )
+    for o in (p.get("ruled") or [])[-3:]:      # each withdrawal of the last day, with what it withdrew (the observer, 8 Dec)
+        took = " | ".join(o["withdrew"])[:260] or "no earlier line of that row and commit: it withdrew nothing"
+        line += (f"; WITHDRAWN {dur(f['now'] - o['t'])} ago by a RULED line ({o['reason'][:140]}): {o['tag']} pr={o['pr']}, "
+                 f"{len(o['withdrew'])} line(s): \"{took}\"")
+    if len(p.get("ruled") or []) > 3:
+        line += f"; and {len(p['ruled']) - 3} more withdrawal(s) in the last day (python3 train/bin/measure/placements.py)"
+    n, old = len(p["open"]), len(p.get("old") or [])
+    if n or old:
+        pages = len(_placement_rows(p, True))
+        line += (f"; **{n} row(s) not launched and still owed in the last 7 days** ({pages} of them a page)"
+                 + (f", {old} more older than 7 days" if old else ""))
+    else:
+        line += "; none still owed"
+    if p["bad"]:
+        line += f"; {p['bad']} line(s) of rr/placements.log could not be read"
+    return line
+
+
+def rule_row_not_launched(f):
+    """A row that was asked for was not launched and is still owed (rr/placements.log), on a change where that cannot
+    wait for a half-hourly read: the release class, the bottom of a stack, a change named on an EXEMPT line, or a release
+    row at a fixed commit. One page a change, listing its rows, with the launcher's first refusing line verbatim.
+    The observer's ruling, 8 Dec 2026: the line stays a page until the row is launched, the head moves or the change
+    closes, read back 7 days, its age shown (a 2-hour read would let an owed row clear its own page). For a release row at
+    a fixed commit, head-moved and not-due page as well: such a row has no head that can move and is never "not due"
+    (r38tools did not launch at 04:26:19Z on 8 Dec because its change word failed the head re-check).
+    The watchdog only reads and pages: it relaunches nothing."""
+    p = f.get("placements")
+    by = collections.OrderedDict()
+    for o in _placement_rows(p, True):
+        by.setdefault(o["pr"] if o["pr"] != "-" else o["tag"], []).append(o)
+    out = []
+    for key, rows in by.items():
+        first = min(rows, key=lambda o: o["t"])
+        name = f"#{key}" if key.isdigit() else key
+        what = "; ".join(f"{o['tag']} ({o['why']}" + (f", written as \"{o['said']}\", a word outside the seven, so treated as error" if o["said"] != o["why"] else "")
+                         + (f", {o['n']} attempts" if o["n"] > 1 else "") + f", first {dur(f['now'] - o['t'])} ago)" for o in rows)
+        fixed = first["pr"] == "-"
+        still = ("It is a release row at a fixed commit: no change closes it and its head cannot move, so it stays owed until it "
+                 "is launched." if fixed else f"The change is still open at commit {first['head']}.")
+        do = ("for \"refused\", read the line first: the command did not reach the host" if any(o["why"] == "refused" for o in rows)
+              else "read the line first")
+        out.append(Alert(f"ROW-NOT-LAUNCHED {name}", "page",
+                         f"{len(rows)} test run(s) asked for on {name} ({first['cls']}) did NOT launch and nobody has put them back: "
+                         f"{what}. The launcher said: \"{first['text'][:300]}\". {still} No later launch of the same row is in "
+                         f"rr/placements.log and the event store shows none placed or started since. Nothing in the train relaunches "
+                         f"it: the lane that owns {name} relaunches the row ({do}), or says it is not needed.{_bad_lines(p)} "
+                         f"All open lines: python3 train/bin/measure/placements.py",
+                         {"rows": [o["tag"] for o in rows], "words": sorted({o["why"] for o in rows}), "since": first["t"]}))
+    return out
+
+
+def rule_row_launched_repeatedly(f):
+    """The same row (name and commit) was LAUNCHED three or more times inside an hour (rr/placements.log): a launcher is
+    relaunching a row that did launch. A warning at three, a page at six. 8 Dec 2026: lane 9's union launcher read the new
+    placement line as a failed launch and launched one union 7 times in 25 minutes; 19 copies ran and took 16 of 18
+    starts from the release window's rows before anyone read the store. A re-run after a red is one or two launches."""
+    out = []
+    for o in (f.get("placements") or {}).get("repeats") or []:
+        sev = "page" if o["page"] else "warn"
+        out.append(Alert(f"ROW-LAUNCHED-REPEATEDLY {o['tag']}", sev,
+                         f"Row {o['tag']} was LAUNCHED {o['n']} times in the last hour (first {dur(f['now'] - o['first'])} ago, last "
+                         f"{dur(f['now'] - o['last'])} ago), by rr/placements.log. A re-run after a red is one or two launches; this "
+                         f"many means a launcher is launching again a row that did launch, and each copy takes a start and a slot. "
+                         f"Find what launches it (its launcher's own log), stop that, then stop the surplus copies. The watchdog "
+                         f"only reads. All lines: python3 train/bin/measure/placements.py",
+                         {"n": o["n"], "first": o["first"], "last": o["last"]}))
+    return out
+
+
+def rule_placements_unread(f):
+    """rr/placements.log cannot be read, or nothing has written to it for a day while rows were being started: the
+    row-not-launched rule is blind. A warning, never a page on a guess, and never silence."""
+    p = f.get("placements")
+    if p is None or "unread" in p:
+        why = (p or {}).get("unread") or "the reader did not run"
+        return [Alert("PLACEMENTS-UNREAD", "warn",
+                      f"rr/placements.log could not be read ({why}), so the watchdog is blind to rows that were asked for and not "
+                      f"launched: ROW-NOT-LAUNCHED cannot fire. Lane 6's launchers write the file; check it exists and is readable.", {})]
+    wf = p.get("write_fails")
+    if wf and wf.get("recent"):
+        return [Alert("PLACEMENTS-UNREAD", "warn",
+                      f"{wf['n']} placement line(s) could not be written to rr/placements.log (rr/placements.log.fail, last written "
+                      f"{dur(f['now'] - wf['last_t'])} ago; the last: \"{wf['last'][:160]}\"). The launches went on, but the log does "
+                      f"not hold them, so a row among them that was not launched is invisible to ROW-NOT-LAUNCHED. Lane 6 reads the "
+                      f".fail file and the disk; the warning stands for a day after the file's last write.", {"n": wf["n"]})]
+    idle = f["now"] - (p.get("last_write") or f["now"])
+    if idle > 86400 and (p.get("store_rows_24h") or 0) > 0:
+        return [Alert("PLACEMENTS-UNREAD", "warn",
+                      f"Nothing has been written to rr/placements.log for {dur(idle)}, yet {p['store_rows_24h']} row(s) were placed or "
+                      f"started in the last 24 hours: the launchers are not writing their placement lines, so the watchdog is blind "
+                      f"to rows that were asked for and not launched. Lane 6 checks rr/placed.sh and detached-rr.py.", {"idle_s": int(idle)})]
+    return []
 
 
 def gaveup_line(f):
@@ -680,6 +868,15 @@ def launchers_waiting(kv, now, fresh_s=300):
     if not isinstance(lw, (int, float)) or not isinstance(lt, (int, float)) or now - lt > fresh_s:
         return None
     return int(lw)
+
+
+def picker_waiting(kv, now, fresh_s=300):
+    """Rows waiting at the picker (its own waiter list, each seen in the last 3 minutes), from the event recorder's last
+    admission sample: the count the SCHED-V3-STALL rule uses. None when not known or over fresh_s old."""
+    pw, lt = kv.get("admission.picker_waiting"), kv.get("admission.last_t")
+    if not isinstance(pw, (int, float)) or not isinstance(lt, (int, float)) or now - lt > fresh_s:
+        return None
+    return int(pw)
 
 
 WC_SWITCH = os.environ.get("TRAIN_WHOLECRATE_SWITCH", os.path.join(T.RR, "WHOLECRATE-WHEN-READY"))
@@ -1173,7 +1370,7 @@ def read_store(c, now, dry=False, inject=None):
     f = {}
     f["kv"] = {}
     # admission.launchers_waiting feeds the SCHED-V3-STALL rule: without it here that rule could never fire (found 6 Dec)
-    for k in ("evlog.heartbeat", "reaper.heartbeat", "drift.last_commit_t", "drift.push_rc", "admission.launchers_waiting", "admission.last_t"):
+    for k in ("evlog.heartbeat", "reaper.heartbeat", "drift.last_commit_t", "drift.push_rc", "admission.launchers_waiting", "admission.picker_waiting", "admission.last_t"):
         v = T.kv_get(c, k)
         try:
             f["kv"][k] = None if v is None else int(float(v))
@@ -1265,6 +1462,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["store_stale"] = hb is None or now - hb > HEARTBEAT_STALE_S
     f["queues"] = {q: read_queue(path) for q, path, _ in QUEUES}
     f["holds"] = {n: i for n in HOLD_NAMES for i in [file_info(os.path.join(T.RR, n), 120)] if i}
+    f["gate_holds"] = {n: i for n, _ in GATE_HOLDS for i in [file_info(os.path.join(T.RR, n), 120)] if i}
     try:   # per-change hold files: HOLD-<number>.txt exactly (released ones carry a suffix)
         f["pr_holds"] = sorted(int(m.group(1)) for m in (re.match(r"^HOLD-(\d+)\.txt$", n) for n in os.listdir(T.RR)) if m)
     except OSError:
@@ -1311,6 +1509,7 @@ def gather(c, now=None, inject=None, dry=False):
         f["errors"].append(f"scheduler state unreadable: {e}")
     f["sched_guard_up"] = inject["sched_guard_up"] if "sched_guard_up" in inject else ((units["train-sched-guard"].get("active") == "active") if isinstance(units, dict) and "train-sched-guard" in units else None)
     f["launchers_waiting"] = launchers_waiting(f["kv"], now)
+    f["picker_waiting"] = picker_waiting(f["kv"], now)
     f["pacing"] = inject["pacing"] if "pacing" in inject else pacing_facts(T.RR, now)
     f["pacing_aside"] = inject["pacing_aside"] if "pacing_aside" in inject else pacing_aside(T.RR, now)
     f["gaveup"] = inject["gaveup"] if "gaveup" in inject else gaveup_facts(T.RR, now)
@@ -1320,8 +1519,14 @@ def gather(c, now=None, inject=None, dry=False):
     f["launcher_drops"] = inject["launcher_drops"] if "launcher_drops" in inject else launcher_drops(now)
     f["stacks"] = inject["stacks"] if "stacks" in inject else stack_bottoms(c, now)
     f["hold_file"] = inject["hold_file"] if "hold_file" in inject else hold_file_prs(T.RR)
+    f["placements"] = inject["placements"] if "placements" in inject else placements_facts(now, f["stacks"])
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
+    f["disk_rate"] = inject["disk_rate"] if "disk_rate" in inject else disk_rates(c, now)
+    f["refusals"] = inject["refusals"] if "refusals" in inject else refusal_facts(c, now)
+    f["union_launches"] = inject["union_launches"] if "union_launches" in inject else union_launches(c, now)
+    f["chain_pause"] = inject["chain_pause"] if "chain_pause" in inject else chain_pause_text()
+    f["union_chain"] = inject["union_chain"] if "union_chain" in inject else union_chain_facts(c, now)
     f["full_runs"] = inject["full_runs"] if "full_runs" in inject else full_runs(c, now)
     f["merges_since"] = inject.get("merges_since", {})
     if "merges_since" not in inject and f["full_runs"]:
@@ -1474,6 +1679,14 @@ def rule_hold_file(f):
         out.append(Alert(f"HOLD-FILE {name}", "warn" if age > HOLD_WARN_S else "info",
                          f"Hold file {name} has stopped merges into {scope} for {dur(age)}. It says: {s['head']}",
                          {"file": os.path.join(T.RR, name), "head": s["head"], "age_s": age}))
+    for name, what in GATE_HOLDS:
+        s = (f.get("gate_holds") or {}).get(name)
+        if s:
+            age = f["now"] - s["mtime"]
+            old = age > GATE_HOLD_WARN_S
+            out.append(Alert(f"HOLD-FILE {name}", "warn" if old else "info",
+                             f"Hold file {name} has kept {what} for {dur(age)}. It stops no merge. Remove the file to end it. "
+                             + ("It is over a day old: check it was not forgotten. " if old else "") + f"It says: {s['head']}", {"file": os.path.join(T.RR, name), "head": s["head"], "age_s": age}))
     return out
 
 
@@ -1847,6 +2060,142 @@ def rule_signed_not_merging(f):
     return out
 
 
+# A signed change the merge loop refuses for the same reason round after round. 8 Dec 2026: three signed fixes for main
+# were refused "union check pending" for 32 minutes with no union ever launched (a pause on the union chain held main's
+# too) and nothing said so: SIGNED-NOT-MERGING waits QUEUE_STUCK_S (two hours). From a week of the recorder's refusal
+# episodes: "union pending" on main lasts 18 minutes at the median, 63 at the 90% point, 136 at the 99%.
+UNION_UNLAUNCHED_WARN_S = _env("UNION_UNLAUNCHED_WARN_S", 600)     # refused "union pending" this long with no union launched
+UNION_UNLAUNCHED_PAGE_S = _env("UNION_UNLAUNCHED_PAGE_S", 1800)
+REFUSED_SAME_S = _env("REFUSED_SAME_S", 3600)                      # any other non-deliberate reason, main queue
+REFUSED_UNION_RUNNING_S = _env("REFUSED_UNION_RUNNING_S", 5400)    # "union pending" with its union launched
+REFUSAL_LIVE_S = 900          # the recorder closes an episode 10 minutes after its last line: older than this is over
+REFUSED_DELIBERATE = ("hold-file", "hold-label", "chain-order", "state", "draft", "head-moved")
+_QNAME = {"main": "main", "int": "integration"}
+
+
+def refusal_facts(c, now):
+    """The refusal episodes still open in the recorder's table. -> [{log, pr, head, reason, first_seen, last_seen, n,
+    sample}] or None when the table cannot be read (an older store)."""
+    try:
+        return [dict(r) for r in c.execute("SELECT log, pr, head, reason, first_seen, last_seen, n, sample FROM refusals "
+                                           "WHERE open=1 AND last_seen > ? ORDER BY first_seen", (now - 86400,))]
+    except sqlite3.Error:
+        return None
+
+
+def union_launches(c, now, back_s=12 * 3600):
+    """When a union check was placed or started for each change in the last back_s seconds. -> {change: [times]}"""
+    out = collections.defaultdict(list)
+    try:
+        for pr, t in c.execute("SELECT pr, COALESCE(launched_at, queued_at, started_at) FROM rows WHERE kind='union' AND pr IS NOT NULL "
+                               "AND COALESCE(launched_at, queued_at, started_at) > ?", (now - back_s,)):
+            out[int(pr)].append(t)
+    except (sqlite3.Error, TypeError, ValueError):
+        return {}
+    return dict(out)
+
+
+def union_chain_facts(c, now):
+    """What the union chain has done lately, to tell a stalled chain from a queue that moves. -> {'running': union rows
+    running now, 'last': the latest time a union row was placed, started or ended, or a union verdict (PASS, FAIL or
+    nothing-to-compile) was written} or None when the store cannot say."""
+    try:
+        running = c.execute("SELECT COUNT(*) FROM rows WHERE kind='union' AND state='running'").fetchone()[0]
+        a = c.execute("SELECT MAX(MAX(COALESCE(launched_at, 0)), MAX(COALESCE(started_at, 0)), MAX(COALESCE(ended_at, 0))) "
+                      "FROM rows WHERE kind='union'").fetchone()[0] or 0
+        b = c.execute("SELECT MAX(updated_at) FROM unions").fetchone()[0] or 0
+    except (sqlite3.Error, TypeError):
+        return None
+    return {"running": int(running or 0), "last": max(a, b)}
+
+
+def chain_pause_text():
+    """The first line of lane 9's pause marker for the union chain (lane-nine/union/CHAIN-PAUSED*.txt), or None."""
+    try:
+        d = os.path.join(T.STAGE89, "union")
+        for n in sorted(os.listdir(d)):
+            if n.startswith("CHAIN-PAUSED") and n.endswith(".txt"):
+                return (open(os.path.join(d, n), errors="replace").readline().strip() or "(the marker file is empty)")[:200]
+    except OSError:
+        pass
+    return None
+
+
+def rule_refused_same_reason(f):
+    """A signed, queued change is refused by the merge loop for the same reason, round after round.
+      UNION-NOT-LAUNCHED <queue>: refused "union check pending" for over 10 minutes, no union check has been placed
+        for the change since the refusals began and the refusal names no union row, AND the union chain is stalled:
+        lane 9's pause marker is in, or nothing has happened on the chain for 10 minutes (no union row running, none
+        placed, started or ended, no verdict written). A warning; a page when both the wait and the silence pass 30
+        minutes. A change waiting its turn behind a chain that moves, or one whose union is "nothing to compile" (no
+        row is ever launched for it), is a queue and is not said (9 Dec 2026: #86060 and #86074 were, falsely). When
+        the chain's state cannot be read the rule cannot tell the two apart and says so as an info line.
+      REFUSED-SAME-REASON main <reason>: on the main queue, any reason that is not a deliberate hold, for an hour
+        ("union pending" with its union launched: 90 minutes, between the 90% and 99% points of a week of episodes).
+    Deliberate holds (a hold file or label, the chain order, a draft, a moved head) are other alerts' business."""
+    refs = f.get("refusals")
+    if not refs:
+        return []
+    now, launches = f["now"], f.get("union_launches") or {}
+    live = [r for r in refs if now - r["last_seen"] <= REFUSAL_LIVE_S and r["reason"] not in REFUSED_DELIBERATE]
+    age = lambda r: now - r["first_seen"]
+    name = lambda r: f"#{r['pr']} ({age(r) // 60} min, {r['n']} rounds)"
+    out = []
+    for log in ("main", "int"):
+        up = [r for r in live if r["log"] == log and r["reason"] == "union-pending"]
+        none = [r for r in up if age(r) > UNION_UNLAUNCHED_WARN_S
+                and not any(t >= r["first_seen"] - 120 for t in launches.get(int(r["pr"]), []))
+                and "(l9union" not in (r.get("sample") or "")]      # the refusal names the union row carrying its tree
+        pause, chain = f.get("chain_pause"), f.get("union_chain")
+        quiet = None if chain is None else (0 if chain.get("running") else max(0, now - (chain.get("last") or 0)))
+        if none and not pause and quiet is not None and quiet <= UNION_UNLAUNCHED_WARN_S:
+            none = []       # the chain is working: these wait their turn, or have nothing to compile and no row to launch
+        if none:
+            none.sort(key=lambda r: r["first_seen"])
+            if pause:
+                sev, state = ("page" if age(none[0]) > UNION_UNLAUNCHED_PAGE_S else "warn"), ""
+            elif quiet is None:
+                sev, state = "info", (" The watchdog cannot read the union chain's state from the store, so it cannot tell a stalled "
+                                      "chain from a queue that moves: this is the age only.")
+            else:
+                sev = "page" if age(none[0]) > UNION_UNLAUNCHED_PAGE_S and quiet > UNION_UNLAUNCHED_PAGE_S else "warn"
+                state = (f" Nothing has happened on the union chain for {dur(quiet)}: no union row is running, none was placed, "
+                         f"started or ended, and no verdict was written.")
+            out.append(Alert(f"UNION-NOT-LAUNCHED {_QNAME[log]}", sev,
+                             f"{len(none)} signed change(s) in the {_QNAME[log]} merge queue are refused round after round with "
+                             f"\"{none[0]['sample'][:80]}\", and NO union check has been launched for them since the refusals "
+                             f"began: {', '.join(name(r) for r in none[:8])}{' and more' if len(none) > 8 else ''}.{state}"
+                             + (f" Lane 9's pause marker for the chain says: \"{pause}\"." if pause else "")
+                             + (" When the chain that launches union checks is paused or stuck, every signed change behind it waits."
+                                " Lane 9 owns the chain (lane-nine/union): it resumes it, or launches these unions by hand." if sev != "info" else ""),
+                             {"queue": _QNAME[log], "changes": [r["pr"] for r in none], "oldest_s": age(none[0]), "chain_quiet_s": quiet}))
+        if log != "main":
+            continue
+        by = collections.OrderedDict()
+        for r in sorted((r for r in live if r["log"] == log), key=lambda r: r["first_seen"]):
+            bar = REFUSED_UNION_RUNNING_S if r["reason"] == "union-pending" else REFUSED_SAME_S
+            if age(r) > bar and r not in none:
+                by.setdefault(r["reason"], []).append(r)
+        for reason, rows in by.items():
+            out.append(Alert(f"REFUSED-SAME-REASON main {reason}", "warn",
+                             f"{len(rows)} signed change(s) in the main merge queue have been refused for the same reason for "
+                             f"{dur(age(rows[0]))}: \"{rows[0]['sample'][:120]}\". "
+                             f"{', '.join(name(r) for r in rows[:8])}{' and more' if len(rows) > 8 else ''}. "
+                             + ("Their union checks were launched and have not answered in that time: look at those rows. "
+                                if reason == "union-pending" else "It is not a hold anyone placed: someone has to clear the reason. ")
+                             + "Detail: the merge loop's log (rr/automerge.log), lines REFUSE #<number>.",
+                             {"queue": "main", "reason": reason, "changes": [r["pr"] for r in rows], "oldest_s": age(rows[0])}))
+    return out
+
+
+def rule_union_not_launched(f):
+    return [a for a in rule_refused_same_reason(f) if a.id.startswith("UNION-NOT-LAUNCHED ")]
+
+
+def rule_refused_same(f):
+    return [a for a in rule_refused_same_reason(f) if a.id.startswith("REFUSED-SAME-REASON ")]
+
+
 def _waiting(f, secs):
     return [r for r in f["rows"] if r["state"] == "queued"
             and f["now"] - (r.get("queued_at") or r.get("launched_at") or f["now"]) > secs]
@@ -2078,11 +2427,66 @@ def rule_hung_row(f):
     return out
 
 
+def disk_rate_of(samples, now, window_s=3600, min_n=10, min_span_s=1200):
+    """Pure. samples [(t, free GB)] -> GB an hour over the last window_s (negative = filling), or None when there are
+    fewer than min_n samples or they span less than min_span_s: too little to call a rate."""
+    w = [(t, g) for t, g in samples if t >= now - window_s]
+    if len(w) < min_n or w[-1][0] - w[0][0] < min_span_s:
+        return None
+    return (w[-1][1] - w[0][1]) / ((w[-1][0] - w[0][0]) / 3600.0)
+
+
+def disk_rates(c, now):
+    """Each build host's free-disk rate from the recorder's own samples of the last hour. -> {host: GB an hour}."""
+    by = collections.defaultdict(list)
+    try:
+        for t, subj, data in c.execute("SELECT t, subject, data FROM events WHERE kind='host.sample' AND t > ? ORDER BY t", (now - 3600,)):
+            try:
+                v = json.loads(data).get("disk_free_gb")
+            except ValueError:
+                continue
+            if isinstance(v, (int, float)):
+                by[subj].append((t, v))
+    except sqlite3.Error:
+        return {}
+    return {h: r for h, r in ((h, disk_rate_of(v, now)) for h, v in by.items()) if r is not None}
+
+
 def rule_disk(f):
-    return [Alert(f"DISK {h['host']}", "warn",
-                  f"Build host {h['host']} has {h['disk_free_gb']:.0f} GB of disk free (alert under {DISK_MIN_GB} GB): builds "
-                  f"fail when it fills.", {"disk_free_gb": h["disk_free_gb"]})
-            for h in f["hosts"] if h.get("disk_free_gb") is not None and h["disk_free_gb"] < DISK_MIN_GB]
+    """A build host's disk is near the row guard's line (90% used, DISK_GUARD_GB free), by its level or by the time left
+    at the last hour's rate. 8 Dec 2026: worker_a fell from 2,851 GB free to 1,281 in eight hours while this alert stood
+    at 300 GB, below the line at which the guard was about to stop rows; lane 6 caught it, not the page.
+    A warning under DISK_WARN_MIN minutes to the line or within DISK_WARN_ABOVE_GB of it; a page under DISK_PAGE_MIN
+    minutes, within DISK_PAGE_ABOVE_GB, or past it."""
+    out = []
+    rates = f.get("disk_rate") or {}
+    for h in f["hosts"]:
+        free = h.get("disk_free_gb")
+        if free is None:
+            continue
+        rate = rates.get(h["host"])
+        above = free - DISK_GUARD_GB
+        mins = above / (-rate) * 60 if (rate is not None and rate < -1 and above > 0) else None
+        if above <= 0 or above < DISK_PAGE_ABOVE_GB or (mins is not None and mins < DISK_PAGE_MIN):
+            sev = "page"
+        elif above < DISK_WARN_ABOVE_GB or (mins is not None and mins < DISK_WARN_MIN):
+            sev = "warn"
+        else:
+            continue
+        if rate is None:
+            trend = "its rate over the last hour is not known"
+        elif rate < -1:
+            trend = f"it is filling at {-rate:.0f} GB an hour over the last hour"
+        else:
+            trend = "it is not falling over the last hour"
+        left = (f"; at that rate it reaches the line in {dur(mins * 60)}" if mins is not None else "")
+        past = (f"It is already {-above:.0f} GB past the row guard's line: the guard is stopping rows. " if above <= 0 else "")
+        out.append(Alert(f"DISK {h['host']}", sev,
+                         f"Build host {h['host']} has {free:.0f} GB of disk free; {trend}{left}. {past}The row guard on the host "
+                         f"stops rows at 90% used, about {DISK_GUARD_GB} GB free, and builds fail when the disk fills. Lane 6 "
+                         f"reclaims idle slots; check the other host before sending rows to it (python3 train/bin/v3ctl.py status).",
+                         {"disk_free_gb": free, "rate_gb_h": rate, "minutes_to_guard": mins}))
+    return out
 
 
 def rule_arm_stall(f):
@@ -2224,7 +2628,7 @@ def rule_sched(f):
     """The v3 scheduling engine: stalled, switched itself off, running without its guard, or differing in shadow."""
     s, now, out = f.get("sched") or {}, f["now"], []
     if s.get("mode") == "v3":
-        why = SS.stalled(s, f["hosts"], f.get("launchers_waiting"), now, stall_s=SCHED_STALL_WARN_S)
+        why = SS.stalled(s, f["hosts"], f.get("picker_waiting"), now, stall_s=SCHED_STALL_WARN_S)
         if why:
             out.append(Alert("SCHED-V3-STALL", "page",
                              f"The new scheduler has stopped starting rows: {why}. The guard sets it aside by itself after "
@@ -2266,10 +2670,15 @@ RULES = (
     (rule_runner_stop_file, "RUNNER-STOP-FILE", False),
     (rule_hold_file, "HOLD-FILE ", False),
     (rule_signed_not_merging, "SIGNED-NOT-MERGING ", False),
+    (rule_union_not_launched, "UNION-NOT-LAUNCHED ", False),
+    (rule_refused_same, "REFUSED-SAME-REASON ", False),
     (rule_stale_hold, "STALE-HOLD ", False),
     (rule_head_rule_slow_decision, "HEAD-RULE-", False),
     (rule_rule_watch_dead, "RULE-WATCH-DEAD ", False),
     (rule_rows_dropped_and_owed, "ROWS-DROPPED-AND-OWED", False),
+    (rule_row_not_launched, "ROW-NOT-LAUNCHED ", False),
+    (rule_placements_unread, "PLACEMENTS-UNREAD", False),
+    (rule_row_launched_repeatedly, "ROW-LAUNCHED-REPEATEDLY ", False),
     (rule_pacing_aside, "PACING-FILE-SET-ASIDE ", False),
     (rule_wholecrate_list, "WHOLECRATE-LIST-STALE", False),
     (rule_rows_waiting_beside_empty_slots, "ROWS-WAITING-BESIDE-EMPTY-SLOTS", True),
@@ -2489,6 +2898,8 @@ def render_status(f, open_now, recent, note=None):
         L.append(gaveup_line(f))
     if f.get("launcher_drops") is not None:
         L.append(drops_line(f))
+    if "placements" in f:
+        L.append(placements_line(f))
     if any((f.get("wholecrate") or {}).get(k) is not None for k in ("switch", "list")):   # shown once option B phase 1 is in play
         L.append(wholecrate_line(f))
     L.append(f"- rows already placed on a host (one row = one test run in a build slot) and waiting there: {sum(q.values())}"
@@ -2519,6 +2930,10 @@ def render_status(f, open_now, recent, note=None):
             L.append(f"- hold file {n} (stops a whole queue) for {dur(now - s['mtime'])}: {s['head']}")
     else:
         L.append("- hold files (HOLD-ALL, HOLD-MAIN, HOLD-INTEGRATION: each stops a whole queue): none")
+    for n, what in GATE_HOLDS:
+        s = (f.get("gate_holds") or {}).get(n)
+        if s:
+            L.append(f"- hold file {n} (stops no queue: it keeps {what}) for {dur(now - s['mtime'])}: {s['head']}")
     if f.get("amrun_stopped"):
         L.append(f"- AMRUN-STOPPED (blocks integration merges until a person removes it): {f['amrun_stopped']['head']}")
     if f.get("pr_holds"):

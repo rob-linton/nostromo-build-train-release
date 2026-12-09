@@ -1,0 +1,11 @@
+# train-autoarm (L6 9 Dec, XO + observer 23:14:58Z): one auto-arm pass. Off switch: rr/autoarm/AUTOARM-OFF. Owner L6.
+# Installed copy of the transient l6-autoarm; the repo copy goes into scripts/buildtrain/services/ in a PR.
+[Unit]
+Description=Build train: auto-arm pass (arm every open non-draft head with no arm record; L6)
+Documentation=file:/var/tmp/example-lane/rr/autoarm/autoarm.sh
+
+[Service]
+Type=oneshot
+WorkingDirectory=/var/tmp/example-lane/rr/autoarm
+ExecStart=/usr/bin/env -i HOME=/home/reviewer USER=developer LOGNAME=developer LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/1000 SSH_AUTH_SOCK=/nonexistent/review/disabled-agent PATH=/home/reviewer/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin /bin/bash /var/tmp/example-lane/rr/autoarm/autoarm.sh
+TimeoutStartSec=600

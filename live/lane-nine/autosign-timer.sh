@@ -7,7 +7,7 @@ set -u; D=/var/tmp/lane-nine; LOG=$D/autosign-timer.log; N=${1:-1000000}
 exec 7>/tmp/l9-autosign-timer.lock; flock -n 7 || { echo "autosign-timer already running"; exit 0; }
 for ((i = 0; i < N; i++)); do
   t0=$(date +%s)
-  prs=$(for b in integration/ExampleOrg-agents main; do gh pr list -R ExampleOrg/sample_project --state open --base "$b" --limit 200 --json number,isDraft -q '.[]|select(.isDraft|not)|.number'; done | sort -u | tr '\n' ' ')
+  prs=$(for b in integration/ExampleOrg-agents main; do gh pr list -R ExampleOrg/sample_project --state open --base "$b" --limit 1000 --json number,isDraft -q '.[]|select(.isDraft|not)|.number'; done | sort -u | tr '\n' ' ')
   { echo "== $(date -u +%FT%TZ) round $i ready: $prs"
     [ -n "$prs" ] && timeout 1500 python3 $D/autosign-l9.py --sign --queue $prs 2>&1
     echo "== round $i done in $(( $(date +%s) - t0 )) s"; } >> $LOG

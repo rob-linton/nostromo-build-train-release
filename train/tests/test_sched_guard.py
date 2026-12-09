@@ -91,9 +91,17 @@ import sched_guard as G, trainlib as T, sqlite3
 d = mk(now, flag_age=3600, picks=(700,)); T.RR = d; G.T.RR = d
 st = tempfile.mkdtemp(); c = T.db(os.path.join(st, "s.db")); G.OFF = os.path.join(st, "OFF")
 c.executemany("INSERT INTO hosts (host, load5, updated_at, reachable) VALUES (?,?,?,?)", [("worker_a", 50, now - 30, 1), ("worker_b", 85, now - 30, 1)])
-T.kv_set(c, "admission.launchers_waiting", 40); T.kv_set(c, "admission.last_t", now - 30); c.commit()
+# the guard counts rows AT THE PICKER (admission.picker_waiting), never launcher units (8 Dec 22:57Z: 21 arm units waiting at
+# the arm lock, no row at the picker, a false stall page)
+T.kv_set(c, "admission.launchers_waiting", 40); T.kv_set(c, "admission.picker_waiting", 0); T.kv_set(c, "admission.last_t", now - 30); c.commit()
+ok("guard: 40 launcher units and NO row at the picker is not a stall", G.round_(c, {}, now=now) is None)
+T.kv_set(c, "admission.picker_waiting", ""); c.commit()
+ok("guard: an unknown picker count is not a stall, whatever the unit count", G.round_(c, {}, now=now) is None)
+c.execute("DELETE FROM kv WHERE key='admission.picker_waiting'"); c.commit()
+ok("guard: no picker count recorded yet (an older recorder still running) is not a stall", G.round_(c, {}, now=now) is None)
+T.kv_set(c, "admission.launchers_waiting", 1); T.kv_set(c, "admission.picker_waiting", 15); c.commit()
 state = {}
-r1 = G.round_(c, state, now=now); ok("guard round 1: seen once, no action", r1 and r1[0] == "seen-once" and os.path.exists(os.path.join(d, S.FLAG)))
+r1 = G.round_(c, state, now=now); ok("guard round 1 (1 launcher unit, 15 rows at the picker): seen once, no action", r1 and r1[0] == "seen-once" and "15 rows waiting at the picker" in r1[1] and os.path.exists(os.path.join(d, S.FLAG)))
 r2 = G.round_(c, state, dry=True, now=now + 60); ok("guard round 2 in dry mode: would act, flag kept", r2 and r2[0] == "dry" and os.path.exists(os.path.join(d, S.FLAG)))
 open(G.OFF, "w").close(); state = {"seen": 1}
 r = G.round_(c, state, now=now + 60); ok("guard with the OFF file: reports, never acts", r and r[0] == "would-trip" and os.path.exists(os.path.join(d, S.FLAG)))
@@ -102,14 +110,18 @@ r = G.round_(c, state, now=now + 60); ok("guard round 2: flag set aside", r and 
 ok("guard: event recorded", c.execute("select count(*) from events where kind='sched.guard.tripped'").fetchone()[0] == 1)
 ok("guard after the trip: nothing to do", G.round_(c, {}, now=now + 120) is None)
 d = mk(now, flag_age=3600, picks=(700,)); T.RR = d; G.T.RR = d; state = {}
-G.round_(c, state, now=now); T.kv_set(c, "admission.launchers_waiting", 2); c.commit()
+G.round_(c, state, now=now); T.kv_set(c, "admission.picker_waiting", 2); c.commit()
 r = G.round_(c, state, now=now + 60); ok("guard: a healthy reading between two sightings resets the count", r is None and state["seen"] == 0 and os.path.exists(os.path.join(d, S.FLAG)))
 # the watchdog's rule over the same facts
 import watchdog as W
-base = dict(now=now, hosts=H(50, 85), launchers_waiting=40, sched_guard_up=True)
+base = dict(now=now, hosts=H(50, 85), launchers_waiting=1, picker_waiting=40, sched_guard_up=True)
 v3 = dict(mode="v3", on_since=now - 3600, last_pick=now - 400, load_hold=90.0, tripped=None, shadow_n=0, shadow_diff=0)
 ids = lambda f: sorted(a.id for a in W.rule_sched(f))
 ok("watchdog: v3 deciding, no start for 400 s, room on a host -> SCHED-V3-STALL (page)", ids(dict(base, sched=v3)) == ["SCHED-V3-STALL"] and W.rule_sched(dict(base, sched=v3))[0].severity == "page")
+ok("watchdog: the stall page counts rows at the picker and says so", "40 rows waiting at the picker" in W.rule_sched(dict(base, sched=v3))[0].message)
+ok("watchdog: 21 launcher units waiting and no row at the picker -> no stall page (the false page of 8 Dec 22:57Z)", ids(dict(base, launchers_waiting=21, picker_waiting=0, sched=v3)) == [])
+ok("watchdog: picker count not known -> no stall page, whatever the unit count", ids(dict(base, launchers_waiting=140, picker_waiting=None, sched=v3)) == [])
+ok("watchdog: 4 rows at the picker is under the rule's five", ids(dict(base, picker_waiting=4, sched=v3)) == [])
 ok("watchdog: the stall message carries the by-hand command", "mv " in W.rule_sched(dict(base, sched=v3))[0].message)
 ok("watchdog: v3 deciding and a start 2 min ago -> nothing", ids(dict(base, sched=dict(v3, last_pick=now - 120))) == [])
 ok("watchdog: v3 deciding without its guard -> SCHED-GUARD-DOWN", ids(dict(base, sched_guard_up=False, sched=dict(v3, last_pick=now - 120))) == ["SCHED-GUARD-DOWN"])
@@ -151,7 +163,7 @@ ok("an unfinished round is not judged", W.signer_rounds(["== 2026-12-06T07:16:04
 ok("the log tail starting mid-round: that fragment is ignored", [r["n"] for r in W.signer_rounds(["#9 x base=main SIGN", "== round 158 done in 5 s"] + L)] == [159, 160])
 ok("no rounds read -> nothing", W.rule_signer_round({"signer_rounds": []}) == [])
 d = mk(now, flag_age=120, picks=(5,)); T.RR = d; G.T.RR = d
-c.execute("UPDATE hosts SET load5=98.2, updated_at=? WHERE host='worker_b'", (now - 20,)); T.kv_set(c, "admission.launchers_waiting", 0); c.commit(); state = {}
+c.execute("UPDATE hosts SET load5=98.2, updated_at=? WHERE host='worker_b'", (now - 20,)); T.kv_set(c, "admission.picker_waiting", 0); c.commit(); state = {}
 r1 = G.round_(c, state, now=now); r2 = G.round_(c, state, now=now + 60)
 ok("guard: a host above its cores on two rounds sets the engine aside, rows starting or not", r1[0] == "seen-once" and r2[0] == "tripped" and "above its 96 cores" in r2[1] and not os.path.exists(os.path.join(d, S.FLAG)))
 ok("every event these tests emitted went under the temp state dir, not ~/train-v3", T.STATE == _STATE and any("sched.guard.tripped" in open(os.path.join(_STATE, "events", f)).read() for f in os.listdir(os.path.join(_STATE, "events"))))
