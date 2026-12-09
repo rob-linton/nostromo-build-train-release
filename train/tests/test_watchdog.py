@@ -2268,6 +2268,11 @@ def lane_6s_wait_expired_re_placer_is_watched():
     S = lambda **kw: dict({"load": "loaded", "active": "inactive", "last": None, "result": "success", "status": "0"}, **kw)
     ids = lambda f: sorted((a.id, a.severity) for a in W.rule_timers(healthy(timers=f)))
     eq(ids({"l6-wx-replace.timer": T10(), "l6-wx-replace.service": S()}), [], "fired 2 min ago, last pass succeeded")
+    assert "l6-old-giveup.timer" in units, units   # L6 15:37Z: the old give-up re-placer, also every 10 min
+    eq([t[3] for t in W.TIMERS if t[0] == "l6-old-giveup.timer"], [600], "the old give-up re-placer: 10 minutes")
+    eq(ids({"l6-old-giveup.timer": T10(), "l6-old-giveup.service": S(result="exit-code", status="2")}),
+       [("TIMER-RUN-FAILED l6-old-giveup.timer", "warn")], "its pass failing is said too")
+    eq(ids({"l6-old-giveup.timer": T10(last=NOW - 1801)}), [("TIMER-STOPPED l6-old-giveup.timer", "warn")], "and its stopping")
     eq(ids({"l6-wx-replace.timer": T10(last=NOW - 1801)}), [("TIMER-STOPPED l6-wx-replace.timer", "warn")], "not fired for over 30 min")
     eq(ids({"l6-wx-replace.timer": T10(last=NOW - 1800)}), [], "exactly three periods: not over")
     eq(ids({"l6-wx-replace.timer": T10(), "l6-wx-replace.service": S(result="exit-code", status="1")}),

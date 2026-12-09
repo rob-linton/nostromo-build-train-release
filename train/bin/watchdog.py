@@ -180,6 +180,9 @@ TIMERS = (
     # L6 10 Dec 14:26Z (stay-in-line, XO order): one pass every 10 min re-places rows whose wall-clock wait expired
     # (rr/wait-expired/*.call and *.qx) at the change's current head, logging REPLACED/DROPPED/KEPT to rr/wait-expired.log.
     ("l6-wx-replace.timer", "wait-expired re-placer", "re-places the test rows whose wait for a slot expired", 600, "Lane 6"),
+    # L6 10 Dec 15:37Z (XO minute): one pass every 10 min at :05 of /tmp/lane_six/old-giveup.sh, for rows that launchers started
+    # BEFORE the stay-in-line change gave up on (the old 480-try pick and the outer 4 h timeout write no WAIT-EXPIRED record).
+    ("l6-old-giveup.timer", "old give-up re-placer", "re-places the rows that pre-15:00Z launchers gave up on", 600, "Lane 6"),
 )
 STOP_MEANING = {
     2: "exit 2: the merged tree differed from the tree that was checked (TREE-DIFF), or the script hit a STOP",
