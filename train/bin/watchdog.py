@@ -34,6 +34,7 @@ import trainlib as T   # noqa: E402
 import envdeny as E    # noqa: E402
 import schedstate as SS  # noqa: E402
 import guests as GU     # noqa: E402   who is a guest; the guest arm's standard checks (one definition, shared with the page and the planner)
+import tailer           # noqa: E402   line_stamp: a merge-log line's stamp, time-only or full UTC
 
 
 def _env(name, default):
@@ -1107,15 +1108,18 @@ def read_queue(path):
 
 
 def merge_line(line):
-    """`00:28:23Z AUTOMERGED #85794 cbb9dfac -> main 0cc316bb... (tree = sim ...)` as a short plain line."""
+    """`00:28:23Z AUTOMERGED #85794 cbb9dfac -> main 0cc316bb... (tree = sim ...)` as a short plain line. The full-stamp form
+    `2026-12-10T00:28:23Z AUTOMERGED ...` (rr/automerge.sh from 10 Dec) gives the same line."""
     m = re.search(r"(\S+) AUTOMERGED #(\d+) (\w+) -> (\S+) ([0-9a-f]{8})", line)
     if not m:
         return one_line(line, 110)
-    # the log's time is UTC with no date; the operator reads local time, so print both (the fleet box runs on AEDT, UTC+11)
+    # the log's time is UTC; the operator reads local time, so print both (the fleet box runs on AEDT, UTC+11)
     when = m.group(1)
-    hm = re.match(r"(\d\d):(\d\d):(\d\d)Z$", when)
-    if hm:
-        when = f"{(int(hm.group(1)) + 11) % 24:02d}:{hm.group(2)} AEDT ({hm.group(1)}:{hm.group(2)}Z)"
+    st = tailer.line_stamp(when + " ")
+    if st is not None:
+        sod = int(st) % 86400
+        h, mi = sod // 3600, sod % 3600 // 60
+        when = f"{(h + 11) % 24:02d}:{mi:02d} AEDT ({h:02d}:{mi:02d}Z)"
     return f"{when} change #{m.group(2)} (commit {m.group(3)[:8]}) merged into {m.group(4)} as {m.group(5)}"
 
 
