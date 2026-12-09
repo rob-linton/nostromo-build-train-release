@@ -2371,6 +2371,79 @@ def a_signed_change_refused_for_the_same_reason_round_after_round_is_said():
        "through the rule list: each alert once")
 
 
+
+# ------------------------------------------------------------ release rows at the wrong class (XO order, 9 Dec)
+
+REL_TXT = "# class-release.txt (lane 6's rr file, 9 Dec): numbers and tag: stems; # comments cut\n86080  # #86080\ntag:l4tls86080  # #86080 scoped tl\ntag:l4nm  # L4 NAS MFA switch\n16100\n"
+
+
+@case
+def release_lines_read_numbers_and_stems_as_the_picker():
+    eq(W.release_lines(REL_TXT), ({"86080", "16100"}, ["l4tls86080", "l4nm"]), "release lines")
+    eq(W.release_lines("# 86080\n   \ntag:\nx 1\n"), (set(), []), "comments, blanks, an empty stem, a word")
+
+
+@case
+def picker_release_follows_the_picker_lookup():
+    n, s = W.release_lines(REL_TXT)
+    for hint, want in (("l4x #86080", True), ("l4x 16100 more", True), ("l4tls86080-a #0", True), ("cover l4nmg #39", True),
+                       ("l4tl86080 #0", False), ("l4abg #39", False), ("x #85000 86080", False), ("xl4nm #1", False)):
+        eq(W.picker_release(hint, n, s), want, hint)
+
+
+@case
+def release_miss_names_each_mechanical_case_and_nothing_else():
+    n, s = W.release_lines(REL_TXT)
+    eq(W.release_miss("l4x #86080", n, s, "39"), None, "matched by the picker: no miss")
+    assert "where the picker does not read it" in W.release_miss("l6tls16100 #0", n, s, "39")
+    assert "where the picker does not read it" in W.release_miss("x #85000 86080", n, s, "39")
+    assert "does not start with that stem" in (W.release_miss("l4tl86080x #0", n, s, "39") or "") or \
+        "where the picker does not read it" in (W.release_miss("l4tl86080x #0", n, s, "39") or ""), "the stem number"
+    eq(W.release_miss("l4tl86081 #0", n, s, "39"), None, "a near number is not a match")
+    n2, s2 = W.release_lines("tag:l4tls86091\n")                       # a stem whose number is no number line
+    assert "does not start with that stem" in (W.release_miss("l4tl86091 #0", n2, s2, "39") or ""), "the stem number alone"
+    eq(W.release_miss("l4tls86091g #0", n2, s2, "39"), None, "starts with the stem: the picker matches it")
+    assert "names release #39" in W.release_miss("l4abg #39", n, s, "39"), "today's l4abg"
+    eq(W.release_miss("l4abg #39", n, s, None), None, "no release number known: that case is not judged")
+    eq(W.release_miss("l4abg #40", n, s, "39"), None, "another number")
+    eq(W.release_miss("l4ab #0", n, s, "39"), None, "a stem family alone (l4ab vs l4nm) is not matched: lane 6 says it cannot be")
+
+
+@case
+def release_class_facts_wait_alive_and_class_bounds():
+    T0 = NOW
+    w = [("l4abg #39", 5, T0 - 3300, T0 - 10),            # 55 min at class 5, asking: the 9 Dec case
+         ("l4abg2 #39", 5, T0 - 599, T0 - 10),            # under ten minutes
+         ("l4abg3 #39", 5, T0 - 3300, T0 - 301),          # stopped asking
+         ("l4abg4 #39", 1, T0 - 3300, T0 - 10),           # already class 1
+         ("u9 #39", 0, T0 - 3300, T0 - 10),               # union class
+         ("l6tls16100 #0", 2, T0 - 900, T0 - 5)]          # class 2, number in the name
+    d = W.release_class_facts(T0, waiters=w, release_text=REL_TXT, release="39")
+    eq([h["hint"] for h in d["hits"]], ["l4abg #39", "l6tls16100 #0"], "hits, longest wait first")
+    eq((d["hits"][0]["cls"], d["hits"][0]["waited"]), (5, 3300), "class and wait")
+    d2 = W.release_class_facts(T0, waiters=[w[0]], release_text=REL_TXT, release="39")
+    eq(W.rule_release_wrong_class(healthy(release_class=d2))[0].id, "RELEASE-ROW-WRONG-CLASS", "the rule")
+    eq(W.rule_release_wrong_class(healthy(release_class=d2))[0].severity, "warn", "a warning, never a page")
+    eq(W.rule_release_wrong_class(healthy(release_class={"hits": [], "unread": None})), [], "nothing to say")
+    eq(W.rule_release_wrong_class(healthy()), [], "facts absent: nothing")
+    a = W.rule_release_wrong_class(healthy(release_class=W.release_class_facts(T0, waiters=w * 2, release_text=REL_TXT, release="39")))[0]
+    assert "and 0 more" not in a.message and "4 release row" in a.message, a.message
+    names = [r.__name__ for r, _, _ in W.RULES]
+    assert "rule_release_wrong_class" in names, names
+
+
+@case
+def release_class_facts_unreadable_file_says_so():
+    import os as _os
+    keep = W.CLASS_RELEASE
+    try:
+        W.CLASS_RELEASE = _os.path.join(TMP, "no-such-class-release.txt")
+        d = W.release_class_facts(NOW, waiters=[])
+        eq((d["hits"], d["unread"] is not None), ([], True), "unread")
+    finally:
+        W.CLASS_RELEASE = keep
+
+
 def main():
     fails = 0
     for fn in CASES:
