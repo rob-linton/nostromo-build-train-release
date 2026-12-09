@@ -60,14 +60,42 @@ MAX_FE = 40              # test files and folders in one Flutter file row
 MAX_FE_CHARS = 8000      # and the joined list stays under this: it travels in the remote command line (lane 6: "about 8 KB")
 MAX_TESTS = 40           # test programs in one Rust row
 STEP_EACH_MAX = 6        # lane 6: one step for each test program up to six in a crate; above that ONE step for the crate
+PATH_MAX = 300           # a path from a change that goes into a row is at most this long; a longer one is left out and named
 MAX_GATES = 9            # gate scripts in one gate row (lane 6's launcher header: the remote argument limit)
 STEP_MAX = 8192          # at most this much of lane 6's published tests-lane step is read
 
 # Lane 6's launch interface, as its launchers 1475, 1483 and 1490 of 9 Dec 2026 use it and its answers of that day say.
 L6_RR = '/var/tmp/example-lane/rr'          # every queue-X command runs from here
 T_FE, T_ROWS, T_GATED, T_GATE = 14400, 200, 300, 200     # the `timeout N` in front of each launch command, in seconds
-EF_LABEL = 'sample_project-api[embedded-frontend]'
 I18N_TESTS = 'test/core/i18n'
+# Lane 9, 9 Dec 2026 (the signer at sha 3a54f186eaac): a step label holds no space (it is the third space-separated
+# field of the log's "== rc=N <label>" line) and is at most 120 characters (the guest writer cuts labels there).
+LABEL_MAX = 120
+# Lane 6, 9 Dec 2026: its launchers wrap each step in '...', so a step never holds a single quote; lane 9: nor a double
+# quote in its command (the signer finds a step's command up to the first double quote). Lane 6 knows of no length
+# limit (its longest steps are about 1.5 KB); a step over this many bytes is refused all the same.
+STEP_BYTES_MAX = 4000
+# The lock file of a Rust workspace other than the backend's own. Two sources, which agree:
+#   - the product's own .github/workflows/security.yml (read 9 Dec 2026 at 1557a6819e, lines 305-358) checks EVERY
+#     directory that holds a Cargo.lock (not under target/ or node_modules/) with
+#         cargo deny --manifest-path "<dir>/Cargo.toml" check advisories     (backend itself: check advisories licenses bans)
+#   - lane 6's hand row for #86108 of 9 Dec 2026 (its launch record rr/launch/yk16108g-1a39d35d-q.json; the row ended
+#     green on a build host) ran, from the repo root, with no database, for each of the ten changed workspaces
+#         cargo deny --manifest-path $d/Cargo.toml check advisories
+#     and for the eight that do not ship
+#         cargo metadata --locked --format-version 1 --manifest-path $d/Cargo.toml > /dev/null
+# Lane 6's answer of 9 Dec 2026, not verified here: "no database" for these; and that the two tools below are the ones
+# that ship.
+LOCK_DIR = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}(?:/[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}){0,5}$')
+LOCK_ANY = re.compile(r'^(.+)/Cargo\.lock$')
+LOCK_NOT = ('target', 'node_modules')     # the workflow leaves these out: build output and fetched packages, not source
+MAX_LOCKS = 20           # workspaces in one lock row
+# Lane 6's answer of 9 Dec 2026, NOT verified here and with no exact command on record, so nothing is planned for it:
+# for the shipping tools it also builds, runs clippy --all-targets and the tests (no database for --lib --bins).
+SHIPPING_TOOLS = ('tools/sampleci-ctl', 'tools/sampleci-console')
+# The observer's ruling (relayed 9 Dec 2026): these standard checks run only on the merged result (the union check), so
+# NOT-RUN in the guest arm is expected for them and is not a gap.
+UNION_ONLY = ('scripts/check-consumer-workspaces-compile.sh', 'scripts/check-consumer-workspaces-test.sh', 'scripts/check-integration-targets-compile.sh')
 # Lane 6, 9 Dec 2026: "Gate rows: pick <tag> <PR> 1 and SLOTPICK_DB=1 whenever the list holds a script that runs cargo
 # tests against PostgreSQL: governance-safety-battery.sh, check-vector-security-suites.sh, check-bin-target-tests.sh.
 # DB 0 only for static or no-database scripts (route parity, anchors, fips wording, config-key registry)."
@@ -211,7 +239,7 @@ def why_nothing(notes):
 # trees, bench, tests/embed, MCP-chrome-testing).
 NAMED_NOT_RUN = ('not-run-on-train', 'docs', 'docs-not-asked', 'docs-only')
 # The note kinds that say outright that a file got no row.
-SAID_NO_ROW = ('no-row', 'e2e-other', 'unsafe-name')
+SAID_NO_ROW = ('no-row', 'e2e-other', 'unsafe-name', 'too-long')
 
 
 def no_row_files(files, rows, notes):
@@ -275,7 +303,7 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
                   names the row that covers it. Only exact matches skip anything.
 
     A row: {'name', 'kind', 'pick', 'env', 'argv', 'cwd', 'stdin', 'needs_db', 'timeout', 'reason', 'files'}.
-      kind      fe-file | fe-analyze | l1-rows | gated | scoped-tl | gate-cargo-blocked
+      kind      fe-file | fe-analyze | l1-rows | gated | scoped-tl | gate-cargo-blocked | lock-deny
       pick      None (the command picks its own slot) or {'tag', 'pr', 'db'}: the launcher's `pick` call that comes first
       env       environment words, in lane 6's order. A value of None is the slot the pick gave (L6_SLOT).
       argv      the command as a list. No word of it is ever put through a shell by this program.
@@ -312,14 +340,14 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
 
     fe_tests, fe_bad, lib_files, i18n_hit = [], [], [], []
     tests_by_crate, crates, crate_bad, helpers = {}, {}, [], []
-    docs, norun, unknown, gone_tests, whole, e2e_other = [], {}, [], [], [], []
+    docs, norun, unknown, gone_tests, whole, e2e_other, lock_dirs, too_long = [], {}, [], [], [], [], [], []
     for f in files:
         m = re.match(r'^backend/crates/([^/]+)/(.+)$', f)
         if (f.startswith('frontend/test/') or f.startswith('frontend/integration_test/')) and f.endswith('_test.dart'):
             rel = f[len('frontend/'):]
             if f in removed:
                 gone_tests.append(f)
-            elif SAFE_FE.match(rel) and '..' not in rel:
+            elif SAFE_FE.match(rel) and '..' not in rel and len(rel) <= PATH_MAX:
                 fe_tests.append(rel)
             else:
                 fe_bad.append(f)
@@ -346,6 +374,14 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
                 helpers.append(f)
         elif f in WHOLE_BACKEND:
             whole.append(f)
+        elif LOCK_ANY.match(f) and not any(x in LOCK_NOT for x in f.split('/')) and not f.startswith(tuple(p_ for p_, _ in NO_RUN_DIRS if p_ != 'bench/')):
+            d = f[:-len('/Cargo.lock')]
+            if f in removed:
+                gone_tests.append(f)
+            elif LOCK_DIR.match(d) and '..' not in d and len(d) <= PATH_MAX:
+                lock_dirs.append(d)
+            else:
+                crate_bad.append(f)
         elif is_doc is not None and is_doc(f):
             docs.append(f)
         elif E2E_BROWSER.match(f):
@@ -384,7 +420,7 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
                               'whole suite, which is never run): ' + names(src), src))
             continue
         folder = 'test/' + d
-        if not (SAFE_FE.match(folder) and '..' not in folder):
+        if not (SAFE_FE.match(folder) and '..' not in folder and len(folder) <= PATH_MAX):
             fe_bad.extend(src)
             continue
         if test_tree is None:
@@ -400,8 +436,8 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
             fe_list.append(folder)
             fe_why.append('lib/%s changed, so the folder that mirrors it, %s' % (d, folder))
         elif direct:
-            ok = [p for p in direct if SAFE_FE.match(p)]
-            fe_bad.extend('frontend/' + p for p in direct if not SAFE_FE.match(p))
+            ok = [p for p in direct if SAFE_FE.match(p) and len(p) <= PATH_MAX]
+            fe_bad.extend('frontend/' + p for p in direct if p not in ok)
             fe_list.extend(ok)
             fe_why.append('lib/%s changed, so the %d test files directly in %s' % (d, len(ok), folder))
             notes.append(note('fe-left-out', 'one level only: the tests in the sub-folders of %s are left out' % folder, src))
@@ -463,6 +499,9 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
             notes.append(note('cap', 'the Rust row takes at most %d test programs: %d left out: %s' % (max_tests, len(cut), names(cut)), cut))
         kept = []
         for c, n, f in progs:
+            if len(step_label(c, n)) > LABEL_MAX:
+                too_long.append(f)
+                continue
             fe = feats.get(c) or ''
             tag = g_cargo.get('%s|%s|%s' % (c, fe, n))
             if tag:
@@ -526,7 +565,7 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
         notes.append(note('helper', 'a test helper, not a test program, so it gets no step of its own (the scoped tests-lane row runs the '
                           'tests that use it): ' + names(helpers), helpers))
     if gone_tests:
-        notes.append(note('removed', 'a deleted test is not asked to run: ' + names(gone_tests), gone_tests))
+        notes.append(note('removed', 'a deleted test or lock file is not asked to run: ' + names(gone_tests), gone_tests))
 
     # --- The feature-gated row. Lane 6's command writes its labels, T:<crate>[<features>]; the planner only filters.
     gated_paths = [f for f in files if re.match(r'^(backend/crates|tools)/[^/]+/.', f) or f == 'backend/Cargo.lock' or f.startswith('backend/migrations/')]
@@ -555,7 +594,7 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
         if good and base is None:
             notes.append(note('gated', 'the gated row is left out: it needs the base commit, which is not known here', gated_paths))
         elif good:
-            sfx = 'ef' if good == [EF_LABEL] else str(pr)
+            sfx = str(pr)        # always the change number: the guest verdict writer finds a row only by a name that holds it
             only = '^T:%s$' % ere_escape(good[0]) if len(good) == 1 else '^T:(%s)$' % '|'.join(ere_escape(g) for g in good)
             rows.append({'name': 'gated' + sfx, 'kind': 'gated', 'pick': {'tag': 'gated' + sfx, 'pr': pr, 'db': 1},
                          'env': {'L6_GATED_ONLY': only, 'L6_TAGSFX': sfx, 'L6_SLOT': None, 'L6_ENV_U': '1'},
@@ -579,7 +618,8 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
     elif cl:
         if g_gate.get('scripts/check-tests-lane.sh'):
             notes.append(note('not-mapped', 'not skipped: row %s ran scripts/check-tests-lane.sh green at this commit through the gate command; '
-                              'whether that stands for the scoped tests-lane row is lane 6\'s to say' % g_gate['scripts/check-tests-lane.sh'], []))
+                              'lane 6 cannot confirm that it stands for the scoped tests-lane row (the gate form runs a wider scope)'
+                              % g_gate['scripts/check-tests-lane.sh'], []))
         tag = 'a%dtls' % pr
         row = {'name': tag, 'kind': 'scoped-tl', 'pick': {'fn': 'nltl', 'pr': pr, 'db': 1}, 'env': {},
                'argv': ['nltl', str(pr), head, tag, base], 'cwd': L6_RR, 'stdin': None,
@@ -602,7 +642,7 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
     toks, bad_keys = [], []
     for k in a['blocked']:
         t = gate_token(k)
-        if t is None:
+        if t is None or len(t) > PATH_MAX:
             bad_keys.append(k)
         elif t not in toks:
             toks.append(t)
@@ -634,12 +674,53 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
                      'reason': 'standard checks that were not run where the arm runs, because cargo is blocked there: they need a build '
                                'host: ' + names(part, 9),
                      'files': []})
+    # --- Lock files of Rust workspaces: one row; an advisories check for each workspace, and a locked-resolve check for
+    # each that does not ship.
+    lock_dirs = list(dict.fromkeys(lock_dirs))
+    if len(lock_dirs) > MAX_LOCKS:
+        cut = [d + '/Cargo.lock' for d in lock_dirs[MAX_LOCKS:]]
+        lock_dirs = lock_dirs[:MAX_LOCKS]
+        notes.append(note('cap', 'the lock row takes at most %d workspaces: %d left out: %s' % (MAX_LOCKS, len(cut), names(cut)), cut))
+    lsteps = []
+    for what, lab, form, dirs in (('the advisories check', 'l-deny-', 'cargo deny --manifest-path ../%s/Cargo.toml check advisories', lock_dirs),
+                                  ('the locked-resolve check', 'l-meta-', 'cargo metadata --locked --format-version 1 --manifest-path ../%s/Cargo.toml > /dev/null && echo LOCKED-OK',
+                                   [d for d in lock_dirs if d not in SHIPPING_TOOLS])):
+        for d in dirs:
+            cmd = form % d
+            if g_cmds.get(cmd):
+                skipped.append(note('already-green', 'already green at this commit, so not run again: %s of %s (row %s)' % (what, d, g_cmds[cmd]), [d + '/Cargo.lock']))
+            elif len(lab + d.replace('/', '-')) > LABEL_MAX:
+                too_long.append(d + '/Cargo.lock')
+            else:
+                lsteps.append('T:%s|%s' % (safe_label(lab + d.replace('/', '-')), cmd))
+    if lsteps:
+        tag = 'glk%d' % pr
+        rows.append({'name': tag, 'kind': 'lock-deny', 'pick': {'tag': tag, 'pr': pr, 'db': 0},
+                     'env': {'L6_SLOT': None, 'SLOTPICK_DB': '0', 'L6_ENV_U': '1'},
+                     'argv': ['timeout', str(T_ROWS), 'bash', 'queue-X-l1-rows.sh', tag, head] + lsteps, 'cwd': L6_RR, 'stdin': None,
+                     'needs_db': False, 'timeout': T_ROWS,
+                     'reason': "lock files of Rust workspaces changed: the advisories check the product's own security workflow runs for each (cargo deny), and "
+                               "the locked-resolve check lane 6 runs for those that do not ship (cargo metadata --locked): " + names(lock_dirs, 10),
+                     'files': [d + '/Cargo.lock' for d in lock_dirs]})
+    ship = [d for d in lock_dirs if d in SHIPPING_TOOLS]
+    if ship:
+        notes.append(note('lock-not-planned', "for the shipping tools lane 6 also runs by hand a build, clippy --all-targets and the tests (--lib --bins, no "
+                          "database), by its answer of 9 Dec 2026: not verified here, and no exact command is on record, so NOT planned: " + ', '.join(ship),
+                          [d + '/Cargo.lock' for d in ship]))
+    if too_long:
+        notes.append(note('too-long', "left out: its step label (a test program's crate and name, or a workspace's folder) would be over %d characters, the "
+                          "longest the signer's readers keep: %s" % (LABEL_MAX, names(too_long)), too_long))
     if bad_keys:
         notes.append(note('unsafe-name', 'left out, never passed on: a standard check that needs a build host but whose key is not a plain '
                           'script path that lane 6\'s gate command takes: ' + names(bad_keys), bad_keys))
-    if a['not_run']:
+    union_only = [k for k in a['not_run'] if k in UNION_ONLY]
+    not_run = [k for k in a['not_run'] if k not in UNION_ONLY]
+    if not_run:
         notes.append(note('arm-not-run', 'the arm left these standard checks for the ordinary rows (NOT-RUN); this rule does not plan '
-                          'them: ' + names(a['not_run'], 12), a['not_run']))
+                          'them: ' + names(not_run, 12), not_run))
+    if union_only:
+        notes.append(note('arm-union-only', 'NOT-RUN in the arm as expected, not a gap: these checks run only on the merged result (the union check), by '
+                          'the observer\'s ruling: ' + names(union_only, 12), union_only))
     if a['failed']:
         notes.append(note('arm-failed', 'failed in the standard checks; for its author: ' + names(a['failed'], 12), a['failed']))
     if a['main_red']:
@@ -764,7 +845,7 @@ def launcher_line(row):
         return '( H=%s; TP=%s; echo "%s %s :: $(res "$(%s %s %s $H 2>&1 </dev/null)")" ) &' % (argv[5], name, name, argv[4], env, cmd, argv[4])
     if kind == 'gated':
         cmd += ' $H $B'
-    elif kind == 'l1-rows':
+    elif kind in ('l1-rows', 'lock-deny'):
         cmd += ' %s $H %s' % (argv[4], ' '.join(_q(x, True) for x in argv[6:]))
     else:
         cmd += ' $H %s %s' % (argv[5], _q(argv[6]))

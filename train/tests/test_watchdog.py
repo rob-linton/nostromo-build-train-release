@@ -2585,7 +2585,7 @@ def a_guest_change_with_nothing_runnable_is_one_info_line_not_a_warning():
     cache({7003: E2E + ["scripts/x.sh"]})
     a, ids_, g = al([7003])
     assert ids_ == [("GUEST-WAITING", "warn")] and NOROW % "1 of its files, for example scripts/x.sh" in a["GUEST-WAITING"].message, "ONE file with no row among files nothing runs is enough: not the info line"
-    for what, files in (("a lock file INSIDE a build tree", ["backend/fuzz/Cargo.lock"]), ("a file under e2e/ the signer has no rule for", ["e2e/playwright.config.ts"]),
+    for what, files in (("a lock file the table has no row for", ["frontend/pubspec.lock"]), ("a file under e2e/ the signer has no rule for", ["e2e/playwright.config.ts"]),
                         ("a file name not safe to pass on", ["frontend/test/a b_test.dart"]), ("a Flutter test helper", ["frontend/test/a/helper.dart"]),
                         ("a documentation file when lane 6's rule is NOT on hand (the planner has no definition of its own)", ["docs/a.md"])):
         cache({7003: files})
@@ -2613,8 +2613,8 @@ def a_guest_change_with_nothing_runnable_is_one_info_line_not_a_warning():
     assert II + ". For a change" in a["GUEST-WAITING"].message and "have no row" not in a["GUEST-WAITING"].message and g["changes"][0]["norow"] == [], "a runnable change whose other files are all in named classes: nothing is added"
     cache({7003: ["backend/fuzz/Cargo.lock", "backend/vendor/parquet/Cargo.lock", "portal-auth/Cargo.lock", "tools/sampleci-ctl/Cargo.lock", "tools/sampleci-ner-sidecar/Cargo.lock"]})
     a, ids_, g = al([7003])
-    eq((g["changes"][0]["runnable"], g["changes"][0]["norow"]), (True, ["backend/fuzz/Cargo.lock", "backend/vendor/parquet/Cargo.lock", "tools/sampleci-ctl/Cargo.lock", "tools/sampleci-ner-sidecar/Cargo.lock"]),
-       "the shape of #86108 (9 Dec): lock files under tools/ give a gated row for lane 6's command to decide, so it is runnable; four of the five have no row; the one outside the build trees is a named class")
+    eq((g["changes"][0]["runnable"], g["changes"][0]["norow"]), (True, []),
+       "the shape of #86108 (9 Dec): lock files of workspaces inside the build trees have the lock row (an advisories check for each), so the change is runnable and none of its files is without a row; the one outside the build trees is a named class")
     cache({7003: ["docs/a.md"]})
     write(os.path.join(RR, "docs_no_rows.py"), 'def no_rows_files(files):\n    return bool(files) and all(f.startswith("docs/") for f in files)\n')
     try:
@@ -2750,6 +2750,56 @@ def a_guest_change_with_nothing_runnable_is_one_info_line_not_a_warning():
     cache({7003: RUN, 7011: E2E})
     g = W.guest_waiting_facts(store([7003, 7011]), NOW, ha, cpath)
     eq(sorted(x.id for x in W.evaluate(healthy(guest_waiting=g))[0] if x.id.startswith("GUEST")), ["GUEST-NOTHING-RUNNABLE", "GUEST-WAITING"])
+
+
+@case
+def a_guest_row_under_a_name_the_verdict_writer_cannot_find_is_said():
+    # 9 Dec 2026, 05:52Z: lane 6 placed #86108's rows by hand as l5yk86108r/g/c. Lane 9's guest verdict writer finds a
+    # guest's runs only by name; those rows would never have been shown to the guest. The controller caught it by eye.
+    import sqlite3 as sq
+    ha = tempfile.mkdtemp(prefix="wd-guest-arm-")
+    HEADS = {86108: "1a39d35d" + "1" * 32, 86105: "108af324" + "2" * 32, 15000: "aaaaaaaa" + "3" * 32, 16110: "dddddddd" + "4" * 32}
+
+    def facts(rows, changes=((86108, "guest-contributor-SampleCompany", "OPEN"), (86105, "guest-contributor-SampleCompany", "OPEN"), (15000, "demo-maintainer", "OPEN"))):
+        c = sq.connect(":memory:")
+        c.executescript(T._TABLES)
+        for pr, author, state in changes:
+            c.execute("INSERT INTO changes (pr, head, base, draft, state, labels, author, head_since) VALUES (?,?,?,?,?,?,?,?)", (pr, HEADS[pr], "main", 0, state, '["train"]', author, NOW - 600))
+        for tag, pr in rows:
+            sha8 = tag.rsplit("-", 2)[-2]
+            c.execute("INSERT INTO rows (tag, pr, sha8, state) VALUES (?,?,?,?)", (tag, pr, sha8, "running"))
+        return W.guest_waiting_facts(c, NOW, ha, os.path.join(ha, "no-cache.json"))
+
+    def al(rows, **kw):
+        g = facts(rows, **kw)
+        a = W.rule_guest_row_unseen(dict(healthy(guest_waiting=g), now=NOW))
+        return a, {ch["pr"]: ch["unseen"] for ch in g["changes"]}
+    a, un = al([("l5yk86108r-1a39d35d-j", 86108)])
+    eq([(x.id, x.severity) for x in a], [("GUEST-ROW-UNSEEN", "warn")], "l5yk86108r: a digit before the change number puts it outside the pattern: ONE warning")
+    eq(a[0].evidence, {"changes": [{"pr": 86108, "head": "1a39d35d", "tags": ["l5yk86108r-1a39d35d-j"]}]})
+    eq(a[0].message, "1 guest change(s) have test runs under a name the guest's verdict does not show: #86108 at 1a39d35d: l5yk86108r-1a39d35d-j. These runs will not appear in the guest's verdict: "
+       "the verdict writer finds a guest's runs by name (letters, the change number, an optional letter-led suffix, the commit). Re-place them under a name of that form.")
+    for tag, pr in (("yk86108g-1a39d35d-j", 86108), ("gated86108-1a39d35d-t", 86108), ("gcb86108-1a39d35d-1c", 86108), ("gcb86108b-1a39d35d-k", 86108), ("glk86108-1a39d35d-k", 86108),
+                    ("cover86108g1594-1a39d35d-f", 86108), ("a86105tls-108af324-4", 86105), ("a86105r-108af324-1c", 86105)):
+        eq(al([(tag, pr)])[0], [], "%s for #%d is a name the writer finds: nothing said" % (tag, pr))
+    for tag, pr, why in (("l5yk86108g-1a39d35d-j", 86108, "a digit among the letters"), ("gatedef-1a39d35d-t", None, "no change number at all, and none on record in the store"),
+                         ("gfe86108-file-1a39d35d-b", 86108, "lane 6's Flutter command puts its mode before the commit"), ("yk86105r-1a39d35d-j", 86108, "another change's number"),
+                         ("YK86108r-1a39d35d-j", 86108, "capital letters"), ("yk86108-r-1a39d35d-j", 86108, "a dash before the suffix"), ("yk861080r-1a39d35d-j", 86108, "a longer number")):
+        eq(al([(tag, pr)])[1][86108], [tag], "a name the writer does NOT find (%s): %s" % (why, tag))
+    eq(al([("l5yk86108r-da143157-j", 86108), ("l9unionc86108-f31adb87-2b", 86108)])[0], [], "a row of the change at ANOTHER commit (a base, a merged result) is not counted")
+    eq(al([("l5x15000r-aaaaaaaa-j", 15000)])[0], [], "a change of the fleet's own is not looked at")
+    a, un = al([("gatedef-108af324-t", None), ("l5yk86108r-108af324-j", 86108)])
+    eq((un[86105], un[86108]), (["gatedef-108af324-t"], []), "a row at ANOTHER guest's present commit: one the store gives to no change is that guest's alone; one of this change there is at another commit, not counted")
+    eq(al([("l5yk86108r-1a39d35d-j", 86108)], changes=((86108, "guest-contributor-SampleCompany", "MERGED"),))[0], [], "a guest change that is no longer open is not looked at")
+    eq(al([("l5yk86108r-1a39d35d-j", 15000)])[0], [], "a row at the guest's commit that the store gives to ANOTHER change is not charged to the guest")
+    a, un = al([("l5yk86108%s-1a39d35d-j" % x, 86108) for x in "abcdefghi"] + [("l5yk86105r-108af324-j", 86105)])
+    eq(len(a), 1, "two changes: one alert")
+    assert a[0].message.startswith("2 guest change(s)") and "#86105 at 108af324: l5yk86105r-108af324-j; #86108 at 1a39d35d: " in a[0].message and " and 3 more" in a[0].message and "l5yk86108g-" not in a[0].message, a[0].message
+    eq(len(a[0].evidence["changes"][1]["tags"]), 9, "at most six names for a change are printed; the evidence keeps them all")
+    eq(W.rule_guest_row_unseen(healthy(guest_waiting=None)), []); eq(W.rule_guest_row_unseen(healthy()), [])
+    assert [x for x in W.RULES if x[0] is W.rule_guest_row_unseen] == [(W.rule_guest_row_unseen, "GUEST-ROW-UNSEEN", True)], "the rule is in the list the watchdog runs, over the store's tables"
+    src = open(os.path.join(REPO, "train", "bin", "watchdog.py")).read()
+    assert src.count("GU.row_seen(") == 1 and "[a-z]+%d" not in src, "the pattern is the library's one copy, not written again here"
 
 
 def main():

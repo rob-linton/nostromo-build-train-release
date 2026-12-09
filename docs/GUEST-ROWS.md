@@ -18,11 +18,13 @@ them as lane 6 would write them, and launches nothing.
 | `plan()`: files changed -> rows and notes | built, tested |
 | `eligible()`: may the step act on this change at this commit | built, tested |
 | The dry command | built |
-| Launching the rows through lane 6's commands | NOT built. `--launch` refuses and ends 3 |
-| The ledger (one line for each change and commit launched) | NOT built. Described below |
-| The unit file `train-guest-rows` (every two minutes) | NOT built |
+| Launching the rows through lane 6's commands (`train/bin/guest_launch.py`) | built and tested against a made-up launcher; DRY BY DEFAULT. It launches only with `--launch` AND the switch file at `mode on`. Never run against lane 6's real commands: see "things not verified" in the launch section |
+| The ledger `<state>/guest-rows-ledger.jsonl` | built |
+| The unit files `train/systemd/train-guest-rows.service` and `.timer` (every two minutes) | in the repo only; not installed, not started |
+| The switch tool `train/bin/guest-rows.sh on | dry | status` | built |
 | The watchdog rules GUEST-WAITING (a guest change two hours with nothing started) and GUEST-NOTHING-RUNNABLE (one that has nothing the train can run: an info line) | built and tested in `train/bin/watchdog.py`; live when the watchdog is next installed and restarted, which is not this change's to do |
-| The watchdog saying "the train has no row for K of its files" | built, as part of GUEST-WAITING (two hours after the standard checks, when no row has started) |
+| The watchdog saying "the train has no row for K of its files" | built, as part of GUEST-WAITING (two hours after the standard checks, when no row has started); the launch path says the same in its log at planning time |
+| The watchdog rule GUEST-ROW-UNSEEN (a guest's row under a name the guest verdict writer cannot find) | built and tested; live when the watchdog is next installed and restarted |
 
 ## The dry command
 
@@ -87,7 +89,8 @@ Row names follow lane 6's for guest rows. `<PR>` is the change number.
 | `backend/crates/<c>/tests/<name>.rs`, changed or new | `a<PR>r`: that test program alone (one step each up to six in a crate; above six, one step for the crate naming each) | `queue-X-l1-rows.sh` |
 | any file of `backend/crates/<c>/` | `a<PR>r`: clippy and fmt for the changed crates together | `queue-X-l1-rows.sh` |
 | any file of `backend/crates/<c>/` | `a<PR>tls`: the scoped tests-lane row | `nltl` of `/tmp/lane_six/nltl.inc` |
-| a crate that a feature-gated row covers | `gatedef` (or `gated<PR>`): that gated row only | `queue-X-gated.sh <commit> <base>`, `L6_GATED_ONLY` |
+| a crate that a feature-gated row covers | `gated<PR>`: that gated row only | `queue-X-gated.sh <commit> <base>`, `L6_GATED_ONLY` |
+| the `Cargo.lock` of a Rust workspace other than the backend's own (`tools/*`, `backend/fuzz`, `backend/vendor/*`, `portal-auth`, ...) | `glk<PR>`: for each such workspace an advisories check, and for each that does not ship a locked-resolve check | `queue-X-l1-rows.sh`, no database |
 | a standard check the arm could not run because cargo is blocked there | `gcb<PR>`: one gate row of exactly those scripts | `queue-X-gaterow.sh <commit> <tag> '<scripts>'` |
 | documentation only, by lane 6's `rr/docs_no_rows.py` | none. Note: "documentation checks only" | |
 | end-to-end browser specs and helpers (the signer's own pattern, below), notes under `e2e/`, `.claude/`, lock and manifest files, `bench/`, `tests/embed/`, `MCP-chrome-testing/` | none. NAMED in a note: "nothing on the train runs these" | |
@@ -106,6 +109,20 @@ The rules behind the rows:
   folder is planned and a note names it. A file that sits inside a folder already in the list is not named twice. An
   analyze row is planned only when a file under `frontend/lib` changed. Every Flutter launcher line has the form
   `( H=<commit>; TP=<tag>; echo "<tag> <mode> :: $(res "$(...)")" ) &`, with H INSIDE the parentheses (lane 6).
+- **Lock files.** The `Cargo.lock` of a Rust workspace other than the backend's own gets the row `glk<PR>`, through
+  lane 6's row command with no database. For each such workspace:
+  `cargo deny --manifest-path ../<folder>/Cargo.toml check advisories`. That is the product's own
+  `.github/workflows/security.yml` (read at revision-c63d88732, lines 305 to 358): it finds EVERY folder that holds a
+  `Cargo.lock` (not under `target/` or `node_modules/`) and runs `cargo deny --manifest-path "$MANIFEST" check
+  advisories` for it (for `backend` itself `check advisories licenses bans`). It is also what lane 6's hand row for
+  change-revision-1f93d2b34 ran on 9 Dec (its launch record `rr/launch/yk16108g-revision-d6f5ba9cc-q.json`), from the repo root; a step of lane
+  6's row command runs from `backend/`, hence `../`. For each workspace that does not ship, also
+  `cargo metadata --locked --format-version 1 --manifest-path ../<folder>/Cargo.toml > /dev/null && echo LOCKED-OK`,
+  lane 6's recorded command for the resolver check. Lane 6's answers of 9 Dec, NOT verified here: [private quotation omitted] for
+  these; that `tools/sampleci-ctl` and `tools/sampleci-console` are the tools that ship; and that for those two it also runs a
+  build, `clippy --all-targets` and the tests by hand: no exact command is on record, so NOTHING is planned for that
+  part, and a note says so. The backend's own `backend/Cargo.lock` is not in this row (the workflow's form for it is
+  the whole backend's licence and bans check): it stays "files this step has no row for".
 - **Rust.** A changed test program runs alone:
   `../scripts/test-lane.sh cargo test --locked -p <crate> [--features ...] --no-fail-fast --test <name> -- --test-threads=1`,
   with `../scripts/test-lane.sh` in front of every `cargo test`. Up to six changed programs in a crate get one step
@@ -135,12 +152,14 @@ The rules behind the rows:
   not one line with exactly one `@B@`, the row is planned WITHOUT a step and marked "cannot be launched yet: lane 6's
   step file rr/nltl-step.txt is not published". `nltl` decides the pick hint itself at launch, from the product
   script's own plan output (`tlscope=none` when it says "crates=none" or "crates=0", else the capped hint); the planner
-  only says which it expects. The row is LEFT OUT, with a note, when `backend/Cargo.toml` or `backend/Cargo.lock`
+  only says which it expects. A green gate row of `scripts/check-tests-lane.sh` at the commit does NOT stand in for
+  this row (lane 6, 9 Dec: it cannot confirm it; the gate form runs a wider scope): the planner does not skip on it
+  and says so. The row is LEFT OUT, with a note, when `backend/Cargo.toml` or `backend/Cargo.lock`
   changed: the tests-lane script would then run the whole backend. The base is the merge base of the commit and its
   target branch (lane 6: right for this row and for the gated row).
 - **The gated row.** The dry run asks lane 6's own calculator which gated rows the change needs. One or more: one gated
-  row limited to exactly those labels with `L6_GATED_ONLY` (for the embedded front-end alone the tag is lane 6's
-  `gatedef`). None: no row, and a note. When the read cannot be done (a commit is not in the clone, the calculator is
+  row limited to exactly those labels with `L6_GATED_ONLY`, always under the name `gated<PR>` (lane 6's hand name
+  `gatedef` holds no change number, so the guest verdict writer would never find the row). None: no row, and a note. When the read cannot be done (a commit is not in the clone, the calculator is
   not there), the planner says "gated rows: not known without the gated read; lane 6's command computes them at
   launch" and plans a gated row with no filter, so `queue-X-gated.sh` decides (it prints GATED-NONE when none
   applies). It is left out, with a note, when `backend/Cargo.toml` changed: every gated row would run. The pattern
@@ -189,7 +208,7 @@ The rules behind the rows:
 
 ## What a planned row holds
 
-`name`, `kind` (`fe-file`, `fe-analyze`, `l1-rows`, `gated`, `scoped-tl`, `gate-cargo-blocked`), `cannot_launch` (only on
+`name`, `kind` (`fe-file`, `fe-analyze`, `l1-rows`, `gated`, `scoped-tl`, `gate-cargo-blocked`, `lock-deny`), `cannot_launch` (only on
 a row that cannot be launched yet: why), `pick` (the launcher's
 slot pick that comes first, or none when the command picks its own slot), `env` (lane 6's environment words in its
 order; `L6_SLOT` is empty until a slot is picked), `argv` (the command as a list), `cwd`, `needs_db`, `timeout` (the
@@ -197,8 +216,8 @@ order; `L6_SLOT` is empty until a slot is picked), `argv` (the command as a list
 
 ## What it never does
 
-- It never launches in this build. `--launch` prints "launching is not enabled in this build; the observer says when"
-  and ends 3.
+- The planner (`guest_rows.py`) never launches: its `--launch` prints "launching is not enabled in this build; the
+  observer says when" and ends 3. Launching is `guest_launch.py`, dry unless its switch says on (below).
 - It never writes to GitHub: no comment, no label, no status. The results reach the author through lane 9's existing
   guest verdict comment (unit `l9-ca2-verdict`), one comment kept up to date. For that writer to read them, the rows
   this step launches must be ordinary rows in the train's store, launched through lane 6's commands like anyone's.
@@ -225,23 +244,191 @@ first form, before the answers, is kept beside it as `...-dry-20261209-v1.md`).
 python3 train/tests/test_guest_rows.py        # the planner's cases: no network, no live store, no live folder
 python3 train/tests/test_guests.py            # train/lib/guests.py: who is a guest, the arm's standard checks
 python3 train/tests/guest-rows-mutants.py     # plants one fault at a time in the planner; the tests must go red for each
-python3 train/tests/guests-mutants.py         # the same for the library and the watchdog's GUEST-WAITING rule
+python3 train/tests/guests-mutants.py         # the same for the library and the watchdog's guest rules
+python3 train/tests/test_guest_launch.py      # the launch path, against a made-up launcher in a temp folder
+python3 train/tests/guest-launch-mutants.py   # planted faults in the launch path and the switch tool
 ```
+
+## The launch path (`train/bin/guest_launch.py`): built, dry by default
+
+One round, for each eligible guest change (the planner's `eligible()`, unchanged): plan again just before acting, then
+for each planned row that is not already launched for that change AND commit, not marked `cannot_launch`, and whose
+every word passes its pattern: build ONE call of lane 6's own command and hand it to the launcher.
+
+```
+python3 train/bin/guest_launch.py --dry --cache DIR [--dry-log FILE]      # the default: print what it would launch
+python3 train/bin/guest_launch.py --launch --cache DIR --dry-log FILE     # launch ONLY while the switch says "mode on"
+bash train/bin/guest-rows.sh status | on '<who gave the word>' | dry '<why>'
+```
+
+### The conditions for a launch
+
+1. `--launch` was given AND the switch file `<state>/GUEST-ROWS-MODE` reads `mode on` on its first line that is not a
+   comment. Absent, unreadable or anything else is dry. The switch is read at the start of each round and again
+   IMMEDIATELY before each launch: turned off in the middle of a round, it stops the round.
+2. `guest-rows.sh on` writes the switch, and REFUSES unless the last 30 minutes of the step's log hold one full DRY
+   round with no error (`ROUND-START ... mode=dry` and its `ROUND-END ... errors=0`), and unless the sha256 of lane
+   6's tests-lane step is pinned (5 below). `guest-rows.sh dry` turns it off.
+3. The change is eligible, and the row is in the plan made in this round (so a row that went green meanwhile is not
+   started).
+4. The ledger does not hold the row as launched, unknown, skipped for good, or failed three times, for this change
+   and commit.
+5. A row that needs lane 6's tests-lane step: `rr/nltl-step.txt` is read NOW, and its sha256 must equal the value a
+   person put in `<state>/GUEST-ROWS-NLTL-SHA` after reading the file. No pin, a missing file or another sha256: the
+   row is "skipped: step text changed" (or [private quotation omitted]), and the other rows go on. The text is never kept here.
+6. The pace: at most 2 launches a round (`--max-per-round`). The cap: never more guest rows in flight than
+   `rr/GUEST-CAPS` allows (`rows`), nor more guest changes in flight (`inflight`); "in flight" is counted from the
+   store, read-only: rows queued or running that belong to an open guest change or sit at its commit. A cap file that
+   cannot be read is taken as 0, as lane 6's gate reads it.
+7. Two rounds never launch side by side (a lock file, `<state>/guest-rows.lock`).
+
+A dry round writes nothing but its log (`--dry-log`) and the planner's cache of file lists (`--cache`). The step
+writes nothing to the store and nothing to GitHub in either mode.
+
+### The call
+
+`build_call()` gives a list of words and a map of environment words: `timeout 300 bash <lane 6's command> <words>`.
+It is never joined into a string for a shell. It inherits a short fixed list of the program's own environment (HOME,
+PATH, USER, LOGNAME, LANG, SSH_AUTH_SOCK, XDG_RUNTIME_DIR) and nothing else. The words are those the planner's
+`launcher_line()` prints for a person, with three differences, because this is a program on a two-minute timer and not
+a launcher that waits:
+
+- no slot is picked first: `L6_SLOT` is left unset, so lane 6's command picks the slot itself (its `slotdefault.sh`),
+  with the hint its launchers give the picker (`SLOTPICK_TAGHINT='<row> #<change>'`; for the tests-lane row the capped
+  hint, which also names `check-tests-lane`) and the same `SLOTPICK_DB`;
+- it does not wait for a slot inside the call (`SLOTPICK_HOLD_WAIT_S=0`): no slot now is "not yet";
+- the commit is checked again at the slot (`L6_HEADCHECK='<change> <commit>'`), and lane 6's launch record gets the
+  change and the commit (`L6_PLACE_PR`, `L6_PLACE_HEAD`).
+
+The scoped tests-lane row goes to `/tmp/lane_six/queue-X-l1-rows-run.sh <name> <commit> <step>` directly (what lane 6's
+`nltl` runs after its pick); `nltl` itself is a shell function and is not called. So the hint is always the capped
+one: the `tlscope=none` form, which `nltl` chooses from the product script's plan, is not used.
+
+### Once only, and the ledger
+
+`<state>/guest-rows-ledger.jsonl`, append-only, one JSON line for each row and outcome; each line is written and
+synced before anything else happens, and its time is read from the clock at the write:
+
+```
+{"t": "2026-12-09T06:10:52Z", "pr": 16108, "head": "<40 hex>", "row": "glk16108", "kind": "lock-deny",
+ "labels": ["l-deny-backend-fuzz", ...], "id": "glk16108-revision-d6f5ba9cc-1", "outcome": "launched",
+ "tag": "glk16108-revision-d6f5ba9cc-q", "why": "...", "rc": 0}
+```
+
+| Outcome | When | Next round |
+|---|---|---|
+| `intent` | written BEFORE the launcher is called | |
+| `launched` | lane 6's own success line was seen (`<tag> DETACHED-LAUNCH rc=0 ...`), or its launch record `rr/launch/<tag>.json` was written since the call | never launched again for this change and commit |
+| `not-yet` | the guest gate refused it for now (`DETACHED-LAUNCH rc=3 tag=<tag> guest-cap` or `guest-unknown`, read from lane 6's `rr/<tag>.launch.out`), or the picker gave no slot (`HELD-NOT-LAUNCHED`, `slotpick gave no slot`) | tried again, with no limit; never counted as launched and never as a result |
+| `failed` | proof that nothing was launched, for any other reason (`DETACHED-LAUNCH rc=N` with N not 0, a refusal of lane 6's command); the text is made safe | tried at most 3 times for a row and commit, then left, with a warning every round |
+| `skipped` | with the reason; `"final": true` when the reason cannot change for this commit (lane 6's command says documentation only, the commit moved, no gated row, a word failed its pattern) | final: never again; not final (the step text): looked at again |
+| `unknown` | the call ran out of time, or its answer is none of the known ones | NOT launched again; warned every round |
+| `settled` | a line a PERSON adds, with the `id` of the unknown call, after looking for the row on the train | the row may be tried again |
+
+A row is launched at most ONCE for a change and commit. The proof under a crash: an `intent` with no outcome (the
+machine went down between the launcher's success and the ledger write, or between the intent and the call: the two
+cannot be told apart) is "unknown": the row is NOT launched again, and every round warns. When the store shows a row
+of that name at the commit, the unknown is settled as launched without a call. Only PROOF that nothing was launched
+(`not-yet`, `failed`) allows another try. Neither lane 9's signer nor its guest verdict writer opens the ledger (lane
+9, 9 Dec): it carries no field for them.
+
+### Names and labels: lane 9's conditions (9 Dec 2026), each a hard check before a launch
+
+- **The row's name.** The guest verdict writer finds a guest's runs ONLY by the name of their job log on the hosts:
+  `^[a-z]+<PR>([a-z][a-z0-9]*)?-<sha8>-[a-z0-9]+\.log$`. The pattern has ONE copy, `row_stem_ok()` / `row_seen()` in
+  `train/lib/guests.py`, used by the launch path and by the watchdog rule GUEST-ROW-UNSEEN. Every name the planner
+  makes passes it (`gfe<PR>`, `gfa<PR>`, `a<PR>r`, `gated<PR>`, `a<PR>tls`, `gcb<PR>`, `glk<PR>`); lane 6's hand name
+  `gatedef` does not, so the gated row is always `gated<PR>`.
+- **A known gap:** lane 6's Flutter command names its row `<name>-file-<sha8>-<slot>` (or `-analyze-`): the mode
+  stands before the commit, so a Flutter row is NOT found by the writer whatever name it is given. The launch path
+  launches it and warns in its log; lane 6 or lane 9 must close this (open point).
+- **A step label** holds no space and at most 120 characters, is unique in its row, and no two words of one launch
+  begin with the same `T:<label>|` (the signer finds a step's command by its one launch argument).
+  `T:a-<crate>.<program>` and `T:a-<crate>-tests` are accepted by the signer as they are (lane 9). Its red exception
+  for the prefix `T:sampleci-inference` does not apply to a label `T:a-sampleci-inference...`: stricter, not looser.
+- **A step's text** holds no single quote (lane 6's launchers wrap a step in single quotes) and, when this program
+  builds it, no double quote (the signer reads a step's command up to the first double quote); it is at most 4,000
+  bytes (lane 6 knows of no limit; its longest steps are about 1.5 KB). Lane 6's own published tests-lane step holds
+  double quotes; it is the pinned text, and it is the one step of its launch.
+
+### Injection: every string that comes from the change
+
+A guest controls file paths, crate names, test-program names, script keys in the arm's result, and its branch name.
+The planner leaves out a name that fails its pattern; the launch path checks every word again by itself
+(`check_row()`), rejects the row and never repairs or escapes.
+
+| String from the change | Pattern it must match, whole | Where it is used |
+|---|---|---|
+| the change number | a whole number from the store, 1 to 9,999,999 | the row's name, `SLOTPICK_TAGHINT`, `L6_HEADCHECK`, `L6_PLACE_PR`, `L6_TAGSFX` |
+| the commit; the base commit | `[0-9a-f]{40}` | words of the call, `L6_HEADCHECK`, `L6_PLACE_HEAD`; the base also inside lane 6's tests-lane step, at `@B@` |
+| a Flutter test path or folder | `(test|integration_test)(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+`, no `..`, at most 300 characters; at most 40 of them, under 8,000 characters joined | `L6_FETEST` (lane 6's command puts it into a host shell line) |
+| a crate folder name | `[a-z0-9][a-z0-9_-]{0,63}` | `-p <crate>` and the label of a step |
+| a test-program name | `[A-Za-z0-9_][A-Za-z0-9_-]{0,127}` | `--test <name>` and the label of a step |
+| a workspace folder (of a changed Cargo.lock) | `[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}` up to six deep, no `..`, not `target` or `node_modules` | `--manifest-path ../<folder>/Cargo.toml` and the label of a lock step |
+| a standard check's key from the arm's result | `(scripts|Documentation|deploy|docs|.claude|keyservice)/[A-Za-z0-9._/-]+.(sh|py)` with `+args` of `[A-Za-z0-9._=:,/-]`, no `..`, at most 300 characters, at most 9 a row | the one word of the gate list (lane 6's gate command checks the same allow-list itself) |
+| a gated label (from lane 6's own gated read) | `crate[features]`, plain | `L6_GATED_ONLY`, as `^T:label$` or `^T:(a|b)$`, never an empty alternative |
+| a feature list (from the product's own script at the base commit) | `[A-Za-z0-9_][A-Za-z0-9_,/-]{0,400}` | `--features <list>` in a step |
+| the branch name, the title, the author's login, the labels | NOT USED in any command, file name or ledger key | only printed, through `safe_line` |
+| lane 6's and the arm's output | never a command; at most 300 characters kept, through `safe_line` | the `why` of a ledger line, the log |
+
+A step handed to lane 6's row command is `T:label|command`, and a shell on the build host runs the command. So a
+step is accepted only when it is, WHOLE, one of the fixed forms (`STEP_FORMS`, `LOCK_FORMS` in `guest_launch.py`): a
+fixed template in which each value above stands, having passed its own pattern. A fixed form with one more word is
+rejected. File names this program writes (the ledger, the log, the lock, the switch) hold nothing from a change; the
+one file it opens by a name from outside is lane 6's `rr/<tag>.launch.out`, and only for a tag of `[A-Za-z0-9_.-]`
+that lane 6's command printed.
+
+### The unit files and the switch tool
+
+`train/systemd/train-guest-rows.service` and `.timer` (every two minutes) run
+`guest_launch.py --launch --dry-log ~/train-v3/guest-rows.log --cache ~/train-v3/guest-rows-cache`, which is dry until
+the switch says on. They are in the repo only: `train/bin/install-v3.sh` copies from `train/units` and does not know
+them. `train/bin/guest-rows.sh on | dry | status` is the switch.
+
+### What lane 6's commands answer, as read on 9 Dec 2026 (none of it tried: nothing was launched)
+
+| Answer | Where it is printed | What this step makes of it |
+|---|---|---|
+| `<tag> DETACHED-LAUNCH rc=0 tag=<tag> log=...`, cut at 40 characters after the tag | lane 6's `q()` in `rr/slot<slot>-q.sh` (line 6 of `slotj-q.sh`): `echo "$tag $(tail -n 1 $tag.launch.out | cut -c1-40)"`; the queue-X command lets it through its `grep -E 'DETACHED-LAUNCH|ERROR|Error'` | launched |
+| `DETACHED-LAUNCH rc={returncode} tag={tag} log=~/review_lane/detached/{tag}.log` | `rr/detached-rr.py` line 157, to its error output, which `q()` sends to `rr/<tag>.launch.out` | the source of the line above |
+| `GUEST-CAP tag={tag} (...): not launched` then `DETACHED-LAUNCH rc=3 tag={tag} guest-cap`, exit 3 | `rr/slot_tier.py` lines 93-94 (the gate's answer comes from `rr/guest_gate.py` `row_gate`, line 347: [private quotation omitted]) | not-yet. The line `q()` prints is cut at 40 characters, BEFORE the word `guest-cap`, so the word is read from `rr/<tag>.launch.out` |
+| `... guest-unknown` (the gate could not decide) | the same lines | not-yet |
+| `... guest-deny` | the same lines | failed |
+| `DETACHED-LAUNCH rc=3 tag={tag} slot-tier-load-fail` | `rr/detached-rr.py` line 196 | failed |
+| `HELD-NOT-LAUNCHED <script> <args> : every host stayed over rr/LOAD-HOLD ...`, exit 4 | `rr/slotdefault.sh` line 40, to its error output | not-yet |
+| `ERROR: slotpick gave no slot (...); not launching`, exit 3 | `rr/slotdefault.sh` line 41, to its error output | not-yet |
+| `HEAD-MOVED-NOT-LAUNCHED #<PR> <sha8> -> ...`, exit 6 | `rr/slotdefault.sh` lines 56-57 | skipped, final |
+| `DOCS-ONLY-NO-ROW <sha8> <script>: ...; nothing launched`, exit 0 | `rr/slotdefault.sh` line 12 | skipped, final |
+| `GATED-NONE <sha8>`, exit 0 | `rr/queue-X-gated-nx.sh` | skipped, final |
+| `ERROR gate key refused: ...`, exit 2 | `rr/queue-X-gaterow.sh` lines 5-8 | failed |
+
+### Things not verified without the real launcher
+
+Nothing here was ever run against lane 6's commands. The table above is from reading its scripts. Not verified:
+
+- that the success line reaches this program as `<tag> DETACHED-LAUNCH rc=0 ...` (it passes two filters on its way);
+- that a guest-cap refusal leaves `DETACHED-LAUNCH rc=3 tag=<tag> guest-cap` as a line of `rr/<tag>.launch.out`, and
+  that the file is there when the command returns;
+- the exit code of each queue-X command in each case (each ends in a pipe into `grep`, so its code is grep's);
+- that leaving `L6_SLOT` unset makes each of the five commands pick its own slot with the hint given, and that
+  `SLOTPICK_HOLD_WAIT_S=0` makes `slotdefault.sh` give up at once (read: its loop tests the wait before it sleeps);
+- that `L6_HEADCHECK`, `L6_PLACE_PR` and `L6_PLACE_HEAD` are taken as read;
+- that `/tmp/lane_six/queue-X-l1-rows-run.sh`, called directly, launches the tests-lane row as lane 6's `nltl` does;
+- that 300 seconds is enough for one call, and what a call killed at that limit leaves behind;
+- that the build hosts have `cargo-deny` and can reach the advisory database for the lock row (lane 6's hand row of
+  9 Dec ran both commands green there);
+- the step text of the lock row as a host shell runs it (`> /dev/null && echo LOCKED-OK`).
 
 ## Not built yet
 
-1. **Launching.** One launcher for each change in lane 6's form (`/tmp/lane_six/postcut-rows-N.sh`, run by `systemd-run`),
-   each row behind the slot picker as an ordinary row, lane 6's `res()` writing the line in `rr/placements.log`.
-   REQUIREMENTS of the launch path: (a) a guest-cap refusal (`DETACHED-LAUNCH rc=3 guest-cap`) is "not yet": it is
-   retried, never recorded as a result and never written to the ledger as launched; (b) rows go out a few at a time,
-   under the cap; (c) a row marked `cannot_launch` is not launched; (d) the plan is made again just before launching,
-   so a row that went green meanwhile is not started twice.
-2. **The ledger.** One line for each change and commit launched: time, change, commit, the row names, the launcher
-   number. It is what makes condition 8 above true, so a commit is launched once.
-3. **The unit** `train-guest-rows`, every two minutes, dry until the observer says on.
-4. **A warning from this unit itself**, at planning time, on a change whose notes hold [private quotation omitted]. (The watchdog already says it two hours after the standard checks when no row has started: below.)
+1. A first round against lane 6's real commands, watched by lane 6, with `--max-per-round 1`.
+2. The `tlscope=none` pick hint for a tests-lane row whose plan names no crate (`nltl` decides it from the product
+   script's plan; this step always uses the capped hint).
+3. Skipping a guest commit whose TREE is already under test or green under another commit (open point below).
+4. A build, clippy and the tests for the shipping tools on a lock-file change (lane 6 runs them by hand; no exact
+   command is on record).
 
-## The watchdog rules GUEST-WAITING and GUEST-NOTHING-RUNNABLE (built)
+## The watchdog rules GUEST-WAITING, GUEST-NOTHING-RUNNABLE and GUEST-ROW-UNSEEN (built)
 
 `train/bin/watchdog.py`. They look at every OPEN change of a guest author with a train label, not a draft, with no hold
 label and no line in `rr/hold-int.txt`.
@@ -278,25 +465,41 @@ Case 1 is not touched by this: a change with no standard checks is owed them wha
 most six changes ("and N more"; the evidence keeps them all). The page's cache holds paths and no word on whether a
 file was added or deleted, so a deleted test file counts as a changed one here.
 
+**GUEST-ROW-UNSEEN** (a warning): an OPEN guest change has a row at its PRESENT commit (a row the store gives to that
+change, or to no change) whose name does not begin `<letters><PR><optional letter-led suffix>-<sha8>-`. Lane 9's guest
+verdict writer finds a guest's runs only by that name, so such a run is never shown to the guest. 9 Dec 2026: lane 6
+placed change-revision-1f93d2b34's rows by hand as `l5yk16108r/g/c`; the controller caught it by eye. One alert, naming each change and up
+to six such rows. Rows at other commits are not counted.
+
 The threshold is `TRAIN_WD_GUEST_WAITING_S` (default 7200). The rule reads the store twice and each guest change's small
 arm file; the cache and the planner are used only when some change has had its checks and has no row. Both lines are
 skipped, and held, while the recorder is not writing.
 
 ## Open points
 
-- The field lane 9's verdict writer needs from this unit's ledger, if any.
-- Lane 9: does the signer accept the derived step labels `T:a-<crate>.<program>` and `T:a-<crate>-tests`? Lane 6's
-  readers do not parse the text after `T:`; lane 9 said own-test credit reads the step's RECORDED COMMAND, so the
-  labels should be free, but it has not seen these exact forms.
-- Lane 6: does a green gate row of `scripts/check-tests-lane.sh` at the commit (the cover loop runs one) stand for the
-  scoped tests-lane row? The planner does not skip on it today and says so in a note.
+- CLOSED (lane 9, 9 Dec): the signer accepts the labels `T:a-<crate>.<program>` and `T:a-<crate>-tests` as they are,
+  under the conditions in "Names and labels" above. CLOSED (lane 9, 9 Dec): the ledger needs no field for lane 9.
+- Lane 6 or lane 9: a Flutter row's name on the train is `<name>-file-<sha8>-<slot>`, which the guest verdict writer
+  does not find. Either lane 6's Flutter command names it `<name>-<sha8>-<slot>`, or the writer's pattern allows the
+  mode. Until then a guest's Flutter results do not show in its verdict (three such rows in the store on 9 Dec:
+  gfe16075, gfe16078, gfe16105).
+- Lane 9: does a green gate row of `scripts/check-tests-lane.sh` at the commit earn the credit the scoped tests-lane
+  row would? Lane 6 cannot confirm that it stands in; the planner does not skip on it.
+- The XO and lane 9: a guest commit whose TREE is identical to a commit already under test or green (9 Dec: change-revision-1f93d2b34
+  `revision-d6f5ba9cc` and lane 5's `revision-1b09329a9` have the same tree, and rows `l5ykc-revision-1b09329a9` and `l5ykg-revision-1b09329a9` ended green)
+  should not be launched a second time; whether rows credit by tree is theirs to rule. The store records no tree id
+  for a row or a change (only the `unions` table has a `tree` column), so this step cannot know it from the store;
+  nothing is built for it.
+- The lock row runs each workspace's check as its own step, and lane 6's hand row ran them as one loop in one step.
+  The planner matches a green step word for word, so after lane 6's hand row it would run the same checks again
+  ("pays twice"). Lane 6: is the planner's step form the one you want recorded?
 - Which unit starts the standard checks the arm marked NOT-RUN for a guest. On 9 Dec the cover loop was seen starting
-  them (`cover<PR>g...` rows); this step lists them and plans none.
+  them (`cover<PR>g...` rows); this step lists them and plans none. The three that run only on the merged result
+  (check-consumer-workspaces-compile, -test, check-integration-targets-compile) are NOT-RUN in the arm as expected, by
+  the observer's ruling, and the planner says so.
 - A check that PASSED in the arm although cargo was blocked there (check-gate-nonvacuity-floors, in every guest
   result of 9 Dec). This step names it and does not run it again.
 - A file outside `backend/` that a backend test reads (the product's `scripts/check-tests-lane-readers.tsv`). The
   tests-lane script knows these; a file list alone does not show them, so a change that touches only such a file
   gets no scoped tests-lane row here.
-- Lock files inside the build trees (`backend/fuzz`, `backend/vendor/*`, `tools/*`: change-revision-1f93d2b34 on 9 Dec) have no row in the
-  table. The arm leaves the consumer-workspace checks as NOT-RUN and this step plans none of them; which unit covers
-  those files is not settled.
+- A build, clippy and the tests for the shipping tools on a lock-file change: lane 6's exact commands.

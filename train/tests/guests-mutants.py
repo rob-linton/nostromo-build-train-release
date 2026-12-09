@@ -12,8 +12,9 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 LIB, WD = "train/lib/guests.py", "train/bin/watchdog.py"
-LIB_TESTS = (["train/tests/test_guests.py"], ["train/tests/test_live.py"], ["train/tests/test_guest_rows.py"])
-WD_TESTS = (["train/tests/test_watchdog.py", "a_guest_change_waiting_with_nothing_started_is_said", "a_guest_change_with_nothing_runnable_is_one_info_line_not_a_warning"],)
+LIB_TESTS = (["train/tests/test_guests.py"], ["train/tests/test_live.py"], ["train/tests/test_guest_rows.py"], ["train/tests/test_watchdog.py", "a_guest_row_under_a_name_the_verdict_writer_cannot_find_is_said"])
+WD_TESTS = (["train/tests/test_watchdog.py", "a_guest_change_waiting_with_nothing_started_is_said", "a_guest_change_with_nothing_runnable_is_one_info_line_not_a_warning",
+             "a_guest_row_under_a_name_the_verdict_writer_cannot_find_is_said"],)
 M = {
     "a-robot-with-the-bot-suffix-only": (LIB, "    if s.endswith('[bot]') or s.startswith('app/'):", "    if s.endswith('[bot]'):"),
     "no-login-is-a-guest": (LIB, "    if not s:\n        return NOT_KNOWN", "    if False:\n        return NOT_KNOWN"),
@@ -95,6 +96,19 @@ M = {
     "wd-a-path-with-no-row-is-not-cut": (WD, 'GUEST_PATH_NAMES, GUEST_PATH_MAX = 3, 80', 'GUEST_PATH_NAMES, GUEST_PATH_MAX = 3, 8000'),
     "wd-the-no-row-warning-says-not-known": (WD, '"someone must say what tests them)", "no", f"no row for {len(norow)} of its files"))', '"someone must say what tests them)", "not known", f"no row for {len(norow)} of its files"))'),
     "wd-the-no-row-files-are-not-kept-in-the-facts": (WD, 'm["runnable"], m["why"], m["norow"] = guest_runnable(', 'm["runnable"], m["why"], _ = guest_runnable('),
+    "the-row-name-may-begin-with-a-digit-among-letters": (LIB, "    return r'[a-z]+%d(?:[a-z][a-z0-9]*)?' % int(pr)", "    return r'[a-z0-9]+%d(?:[a-z][a-z0-9]*)?' % int(pr)"),
+    "the-row-name-need-not-hold-the-change-number": (LIB, "    return r'[a-z]+%d(?:[a-z][a-z0-9]*)?' % int(pr)", "    return r'[a-z]+(?:%d)?(?:[a-z][a-z0-9]*)?' % int(pr)"),
+    "the-row-name-suffix-may-be-anything": (LIB, "    return r'[a-z]+%d(?:[a-z][a-z0-9]*)?' % int(pr)", "    return r'[a-z]+%d(?:[a-z0-9_.-]*)?' % int(pr)"),
+    "a-row-name-is-matched-at-its-start-only": (LIB, "    return isinstance(stem, str) and re.fullmatch(guest_row_stem(pr), stem) is not None", "    return isinstance(stem, str) and re.match(guest_row_stem(pr), stem) is not None"),
+    "a-row-at-any-commit-is-seen": (LIB, "re.match(r'%s-%s-' % (guest_row_stem(pr), re.escape(h8)), tag) is not None", "re.match(r'%s-[0-9a-f]{8}-' % guest_row_stem(pr), tag) is not None"),
+    "wd-a-row-at-another-commit-is-charged": (WD, 'if len(m["head"]) >= 8 and sha8 == m["head"][:8] and pr in (None, m["pr"])', 'if pr in (None, m["pr"])'),
+    "wd-a-row-of-another-change-is-charged": (WD, 'if len(m["head"]) >= 8 and sha8 == m["head"][:8] and pr in (None, m["pr"])', 'if len(m["head"]) >= 8 and sha8 == m["head"][:8]'),
+    "wd-a-row-with-no-change-on-record-is-not-looked-at": (WD, 'and pr in (None, m["pr"])', 'and pr == m["pr"]'),
+    "wd-the-unseen-rule-is-not-run": (WD, '    (rule_guest_row_unseen, "GUEST-ROW-UNSEEN", True),\n', ''),
+    "wd-the-unseen-alert-is-info": (WD, '    return [Alert("GUEST-ROW-UNSEEN", "warn",', '    return [Alert("GUEST-ROW-UNSEEN", "info",'),
+    "wd-every-unseen-row-is-named": (WD, '", ".join(GU.safe_line(t, 80) for t in tags[:GUEST_WAITING_NAMES])', '", ".join(GU.safe_line(t, 80) for t in tags)'),
+    "wd-one-unseen-alert-for-each-change": (WD, '    return [Alert("GUEST-ROW-UNSEEN", "warn",\n                  f"{len(hits)} guest change(s) have test runs', '    return [Alert("GUEST-ROW-UNSEEN #%d" % n_, "warn", "x", {}) for n_, _, _ in hits] or [Alert("GUEST-ROW-UNSEEN", "warn",\n                  f"{len(hits)} guest change(s) have test runs'),
+    "wd-a-seen-row-is-called-unseen": (WD, '                             and not GU.row_seen(str(tag), m["pr"], m["head"]))', '                             )'),
     "wd-the-threshold-is-not-from-the-environment": (WD, 'GUEST_WAITING_S = _env("GUEST_WAITING_S", 7200)', 'GUEST_WAITING_S = 7200'),
 }
 

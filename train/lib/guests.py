@@ -64,6 +64,32 @@ def author_kind(login, fleet=None):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# The name of a guest's row. Lane 9's guest verdict writer finds a guest's runs ONLY by the name of their job log on the
+# build hosts: its hostread.sh lists files named ^[a-z]+<PR>([a-z][a-z0-9]*)?-<sha8>-[a-z0-9]+\.log$ (letters, the change
+# number, an optional letter-led suffix, the commit's first 8 hex, the slot). A row under any other name runs and is
+# never shown to the guest (9 Dec 2026: lane 6 placed #86108's rows as l5yk16108r/g/c, the '5' put them outside the
+# pattern, and the controller caught it by eye). ONE copy of the pattern, for the watchdog's GUEST-ROW-UNSEEN and for the
+# launch path's check of every tag before it is used.
+
+def guest_row_stem(pr):
+    """Pure. The pattern text of a guest row's name BEFORE the commit and the slot are added: letters, the change number,
+    an optional letter-led suffix."""
+    return r'[a-z]+%d(?:[a-z][a-z0-9]*)?' % int(pr)
+
+
+def row_stem_ok(stem, pr):
+    """Pure. Is this the name a launcher may be given for a guest row of change `pr` (before -<commit>-<slot>)?"""
+    return isinstance(stem, str) and re.fullmatch(guest_row_stem(pr), stem) is not None
+
+
+def row_seen(tag, pr, head):
+    """Pure. Will the guest verdict writer find the row named `tag` (as the store holds it: <stem>-<sha8>-<slot>) for
+    change `pr` at commit `head`? It must BEGIN <stem>-<first 8 of the commit>- ."""
+    h8 = str(head or '')[:8]
+    return isinstance(tag, str) and len(h8) == 8 and re.match(r'%s-%s-' % (guest_row_stem(pr), re.escape(h8)), tag) is not None
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # The standard checks.
 ARM_MAX = 200000             # a result file larger than this is not read: its checks are "not known"
 ARM_FILE = re.compile(r'^l6-(\d+)-res-[A-Za-z0-9_.-]+-par\.json$')

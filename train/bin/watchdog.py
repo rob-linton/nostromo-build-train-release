@@ -2570,7 +2570,8 @@ def guest_waiting_facts(c, now, arm_worker=None, changes_path=None):
     """Every OPEN change of a guest author, with what the rule needs -> {"changes": [{"pr", "head", "since" (when its
     present commit appeared), "draft", "labels", "arm" (guests.arm_state(): do the guest arm's standard checks have a
     result for that commit), "arm_when" (when that result file was written), "own_rows" (the store's rows whose name
-    carries the commit's first 8 hex, any state), "log" (the last line of the arm's own log, when the arm has no result
+    carries the commit's first 8 hex, any state), "unseen" (those of them, for this change or for no change on record,
+    whose name the guest verdict writer does not look for: guests.row_seen()), "log" (the last line of the arm's own log, when the arm has no result
     for the commit), and for a change whose standard checks are done with no row of its own: "runnable" (True, False,
     "no-row" or None = not known), "why" and "norow" (its files that have no row), all three guest_runnable()'s}]}, or
     None when the store cannot be read (the rule then says nothing).
@@ -2595,7 +2596,8 @@ def guest_waiting_facts(c, now, arm_worker=None, changes_path=None):
             mine.append({"pr": int(pr), "head": str(head or ""), "since": since if isinstance(since, (int, float)) else None, "draft": bool(draft),
                          "labels": [str(x) for x in labs] if isinstance(labs, list) else []})
         heads = sorted({m["head"][:8] for m in mine if len(m["head"]) >= 8})
-        started = dict(c.execute("SELECT sha8, count(*) FROM rows WHERE sha8 IN (%s) GROUP BY sha8" % ",".join("?" * len(heads)), heads).fetchall()) if heads else {}
+        at = c.execute("SELECT sha8, tag, pr FROM rows WHERE sha8 IN (%s)" % ",".join("?" * len(heads)), heads).fetchall() if heads else []
+        started = collections.Counter(r[0] for r in at)
     except (sqlite3.Error, TypeError, ValueError):
         return None
     for m in mine:
@@ -2604,6 +2606,10 @@ def guest_waiting_facts(c, now, arm_worker=None, changes_path=None):
         m["arm_when"] = (res or {}).get("when")
         m["own_rows"] = started.get(m["head"][:8], 0) if len(m["head"]) >= 8 else 0
         m["log"] = GU.arm_log_tail(m["pr"], arm_worker) if m["arm"] in ("none", "earlier") else ""
+        # its rows at its present commit (the store's own change number for the row, or none on record) under a name
+        # the guest verdict writer does not look for
+        m["unseen"] = sorted(str(tag) for sha8, tag, pr in at if len(m["head"]) >= 8 and sha8 == m["head"][:8] and pr in (None, m["pr"])
+                             and not GU.row_seen(str(tag), m["pr"], m["head"]))
     ask = [m for m in mine if m["arm"] == "here" and not m["own_rows"]]
     if ask:
         meta, planner = pr_changes(changes_path), _planner()
@@ -2697,6 +2703,28 @@ def rule_guest_waiting(f):
                   f"{len(hits)} guest change(s) have waited over {dur(GUEST_WAITING_S)} with nothing started for them: {said}. " + " ".join(do),
                   {"changes": [dict({"pr": x[0], "which": x[1], "secs": int(x[2]), "head": x[3]},
                                     **({"runnable": x[5] + (": " + x[6] if x[6] else "")} if x[1] == "ii" else {})) for x in hits]})] + out
+
+
+def rule_guest_row_unseen(f):
+    """A guest's row runs under a name the guest verdict writer cannot find. Lane 9's writer finds a guest's runs ONLY by
+    name (guests.row_seen(): letters, the change number, an optional letter-led suffix, the commit). 9 Dec 2026: lane 6
+    placed #86108's rows by hand as l5yk16108r/g/c; they would never have been shown to the guest; the controller caught
+    it by eye. ONE warning naming every OPEN guest change that has a row at its PRESENT commit under another name, with
+    up to six such names for each. Rows at other commits (a base, main, a merged result) are not counted."""
+    g = f.get("guest_waiting")
+    if not g:
+        return []
+    hits = sorted((ch["pr"], ch["head"][:8], list(ch.get("unseen") or [])) for ch in g["changes"] if ch.get("unseen"))
+    if not hits:
+        return []
+    said = "; ".join(f"#{n} at {h8}: " + ", ".join(GU.safe_line(t, 80) for t in tags[:GUEST_WAITING_NAMES])
+                     + (f" and {len(tags) - GUEST_WAITING_NAMES} more" if len(tags) > GUEST_WAITING_NAMES else "") for n, h8, tags in hits[:GUEST_WAITING_NAMES])
+    return [Alert("GUEST-ROW-UNSEEN", "warn",
+                  f"{len(hits)} guest change(s) have test runs under a name the guest's verdict does not show: {said}"
+                  + (f" and {len(hits) - GUEST_WAITING_NAMES} more changes" if len(hits) > GUEST_WAITING_NAMES else "")
+                  + ". These runs will not appear in the guest's verdict: the verdict writer finds a guest's runs by name (letters, the "
+                    "change number, an optional letter-led suffix, the commit). Re-place them under a name of that form.",
+                  {"changes": [{"pr": n, "head": h8, "tags": tags} for n, h8, tags in hits]})]
 
 
 def rule_github_quota(f):
@@ -3110,6 +3138,7 @@ RULES = (
     (rule_drift, "DRIFT", False),
     (rule_recorder_skipped, "RECORDER-SKIPPED", False),
     (rule_guest_waiting, "GUEST-", True),              # GUEST-WAITING and GUEST-NOTHING-RUNNABLE
+    (rule_guest_row_unseen, "GUEST-ROW-UNSEEN", True),
     (rule_load_sampler, "LOAD-SAMPLER-SILENT", False),
     (rule_timers, "TIMER-STOPPED ", False),
     (rule_github_quota, "GITHUB-QUOTA", False),

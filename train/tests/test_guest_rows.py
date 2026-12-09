@@ -283,17 +283,19 @@ check('#86083: the kinds of file are named: browser specs and helpers by the sig
 eq(sum(len(n['files']) for n in notes if n['kind'] == 'not-run-on-train'), 32, '#86083: all 32 files are kept in the notes, none dropped')
 
 rows, notes = real(86105)
-eq(sorted(r['name'] for r in rows), ['a86105r', 'a86105tls', 'gatedef', 'gfe86105'], '#86105: the four rows lane 6 placed: gatedef, a86105r, gfe86105, a86105tls')
+eq(sorted(r['name'] for r in rows), ['a86105r', 'a86105tls', 'gated86105', 'gfe86105'], '#86105: the four rows lane 6 placed (gatedef, a86105r, gfe86105, a86105tls), the gated one under the name gated86105')
 eq(G.launcher_line(by(rows, 'gfe86105')), '( H=%s; ' % HEAD[86105] + L1483_FE[len('( '):],
    '#86105 gfe86105: lane 6\'s launcher 1483 line byte for byte, with H= put inside the parentheses (lane 6\'s answer 1)')
-eq(G.launcher_line(by(rows, 'gatedef')), L1483_GATED.replace('"$EF"', EF), '#86105 gatedef: lane 6\'s launcher 1483 line byte for byte, with its $EF written out')
+eq(G.launcher_line(by(rows, 'gated86105')), L1483_GATED.replace('"$EF"', EF).replace('gatedef', 'gated86105').replace('L6_TAGSFX=ef', 'L6_TAGSFX=86105'),
+   '#86105 gated86105: lane 6\'s launcher 1483 line with ONE reasoned difference: the name gated86105 (L6_TAGSFX=86105), not gatedef. Lane 9: the guest verdict writer finds a row '
+   'only by a name that holds the change number; "gatedef-<commit>-<slot>" holds none and would never be shown to the guest')
 eq(G.launcher_line(by(rows, 'a86105tls')), L1483_TL, '#86105 a86105tls: with lane 6\'s published step, the nltl line is launcher 1483\'s byte for byte')
 eq(G.launcher_line(by(rows, 'a86105r')), L1483_RUST.replace('T:a-transfer-personal-library|', 'T:%s|' % T_LIB).replace(API_HAND, API_HAND + ',test-harness'),
    '#86105 a86105r: lane 6\'s launcher 1483 line with two reasoned differences and no other: the test step\'s label names the crate and the program '
    '(lane 9: one label for each test), and the feature list is the product\'s own, test-harness included (lane 6\'s answer 3)')
 r2, _ = real(86105, features=dict(FEATS, **{'sample_project-api': API_HAND}))
 eq(G.launcher_line(by(r2, 'a86105r')), L1483_RUST.replace('T:a-transfer-personal-library|', 'T:%s|' % T_LIB), '#86105 a86105r: given lane 6\'s hand feature list, only the label differs from launcher 1483')
-eq(by(rows, 'gatedef')['env'], {'L6_GATED_ONLY': '^T:sample_project-api\\[embedded-frontend\\]$', 'L6_TAGSFX': 'ef', 'L6_SLOT': None, 'L6_ENV_U': '1'}, '#86105 gatedef: the environment words')
+eq(by(rows, 'gated86105')['env'], {'L6_GATED_ONLY': '^T:sample_project-api\\[embedded-frontend\\]$', 'L6_TAGSFX': '86105', 'L6_SLOT': None, 'L6_ENV_U': '1'}, '#86105 gated86105: the environment words')
 eq(by(rows, 'a86105r')['pick'], {'tag': 'a86105r', 'pr': 86105, 'db': 1}, '#86105 a86105r: picked as "pick a86105r 86105 1"')
 check('#86105 a86105r: needs a database (SLOTPICK_DB=1)', by(rows, 'a86105r')['needs_db'] and by(rows, 'a86105r')['env'].get('SLOTPICK_DB') == '1')
 eq(by(rows, 'a86105tls')['argv'], ['nltl', '86105', HEAD[86105], 'a86105tls', BASE[86105], NLTL.replace('@B@', BASE[86105])], '#86105 a86105tls: nltl P H TAG B STEP, the step being the published text with the base put in')
@@ -389,6 +391,8 @@ rows, notes = plan(many)
 check('the cap on one Flutter row: 40 entries, and the 5 left out are named', len(rows[0]['env']['L6_FETEST'].split()) == 40 and '5 left out' in text(notes, 'cap') and 't44_test.dart' in json.dumps(notes))
 rows, notes = plan(many, max_fe=3)
 check('the cap can be set: 3 entries, 42 left out and kept in the note', len(rows[0]['env']['L6_FETEST'].split()) == 3 and len([n for n in notes if n['kind'] == 'cap'][0]['files']) == 42)
+rows, notes = plan(['frontend/test/%s_test.dart' % ('x' * 5000), 'frontend/test/%s/a_test.dart' % ('y' * 290), 'frontend/test/ok_test.dart'])
+check('a path over 300 characters is left out and named (a 5,000-character name; one of 303), never passed', rows[0]['env']['L6_FETEST'] == 'test/ok_test.dart' and len([n for n in notes if n['kind'] == 'unsafe-name'][0]['files']) == 2)
 longs = ['frontend/test/%s/t%02d_test.dart' % ('d' * 260, i) for i in range(40)]
 rows, notes = plan(longs)
 got = rows[0]['env']['L6_FETEST']
@@ -498,6 +502,71 @@ eq(G.tl_hint_expected(['backend/crates/x/src/a.rs']), 'capped', 'the hint expect
 rows, notes = plan(['frontend/test/a_test.dart'])
 check('no backend crate file: no scoped tests-lane row, no gated row, no Rust row', [r['kind'] for r in rows] == ['fe-file'])
 
+print('# lock files of workspaces inside the build trees, the names lane 9\'s readers can find, and the limits on a step')
+L8 = ['backend/fuzz/Cargo.lock', 'backend/vendor/arrow-ipc/Cargo.lock', 'backend/vendor/datafusion-execution/Cargo.lock', 'backend/vendor/parquet/Cargo.lock', 'portal-auth/Cargo.lock',
+      'SampleCompany/ExampleOrg-support-gateway-diag-verify/Cargo.lock', 'tools/sampleci-console/Cargo.lock', 'tools/sampleci-ctl/Cargo.lock', 'tools/sampleci-ner-sidecar/Cargo.lock', 'tools/sampleci-vendor-key-delegate/Cargo.lock']
+rows, notes = plan(L8, pr=86108, gated=['sampleci-ner-sidecar[provenance,gliner-onnx]'])
+eq([(r['name'], r['kind']) for r in rows], [('gated86108', 'gated'), ('glk86108', 'lock-deny')], 'the ten lock files of #86108 (9 Dec): the gated row lane 6\'s read gives, and ONE lock row')
+lk = by(rows, 'glk86108')
+D10 = [f[:-len('/Cargo.lock')] for f in L8]
+eq(steps(lk), ['T:l-deny-%s|cargo deny --manifest-path ../%s/Cargo.toml check advisories' % (d.replace('/', '-'), d) for d in D10]
+   + ['T:l-meta-%s|cargo metadata --locked --format-version 1 --manifest-path ../%s/Cargo.toml > /dev/null && echo LOCKED-OK' % (d.replace('/', '-'), d) for d in D10 if d not in ('tools/sampleci-console', 'tools/sampleci-ctl')],
+   'one advisories step for each of the TEN workspaces (the product security workflow\'s own form, security.yml line 358, which checks every folder that holds a Cargo.lock; and what lane 6\'s hand row '
+   'yk86108g ran), and one locked-resolve step for each of the EIGHT that do not ship (lane 6\'s recorded command); the manifest is named from backend/, where lane 6\'s row command runs a step')
+eq((lk['argv'][:6], lk['pick'], lk['env'], lk['needs_db']), (['timeout', '200', 'bash', 'queue-X-l1-rows.sh', 'glk86108', H], {'tag': 'glk86108', 'pr': 86108, 'db': 0}, {'L6_SLOT': None, 'SLOTPICK_DB': '0', 'L6_ENV_U': '1'}, False),
+   'the lock row goes through lane 6\'s row command with NO database (lane 6\'s answer, 9 Dec, and its own hand row ran with SLOTPICK_DB=0)')
+check('the launcher line of the lock row has the form of a row line', G.launcher_line(lk).startswith("TP=glk86108; s=$(pick glk86108 86108 0); [ -n \"$s\" ] && echo \"glk86108 :: $(res \"$(L6_SLOT=$s SLOTPICK_DB=0 L6_ENV_U=1 timeout 200 bash queue-X-l1-rows.sh glk86108 $H 'T:l-deny-backend-fuzz|"))
+check('none of the ten is a file "this step has no row for", and none is called "nothing on the train runs these" any more', 'no-row' not in kinds(notes) and 'not-run-on-train' not in kinds(notes) and G.no_row_files(L8, rows, notes) == [])
+t = text(notes, 'lock-not-planned')
+check('what lane 6 ALSO runs by hand for the shipping tools is said as its answer, not verified here, with no exact command on record: NOT planned (a build, clippy and the tests)',
+      'its answer of 9 Dec 2026: not verified here' in t and 'NOT planned' in t and t.endswith('tools/sampleci-console, tools/sampleci-ctl')
+      and not any(w in ' '.join(steps(lk)) for w in ('clippy', 'cargo build', 'cargo test')))
+eq(G.SHIPPING_TOOLS, ('tools/sampleci-ctl', 'tools/sampleci-console'), 'the shipping tools: lane 6\'s two, in one constant')
+rows, notes = plan(['backend/fuzz/Cargo.lock'])
+check('a workspace that does not ship: both steps, and no note about shipping tools', 'lock-not-planned' not in kinds(notes) and labels(by(rows, 'glk7001')) == ['T:l-deny-backend-fuzz', 'T:l-meta-backend-fuzz'])
+rows, notes = plan(['tools/sampleci-ctl/Cargo.lock'], gated=[])
+check('a shipping tool: the advisories step only, and the note', labels(by(rows, 'glk7001')) == ['T:l-deny-tools-sampleci-ctl'] and 'lock-not-planned' in kinds(notes))
+rows, notes = plan(['tools/a b/Cargo.lock', 'tools/$(id)/Cargo.lock', 'backend/vendor/-x/Cargo.lock', 'tools/ok/Cargo.lock', 'backend/vendor/../../etc/Cargo.lock', 'tools/x;y/Cargo.lock', 'a/b/c/d/e/f/g/Cargo.lock'], gated=[])
+check('a workspace folder whose name is not plain (or lies over six folders deep) is left out with a note, never put into a step', labels(by(rows, 'glk7001')) == ['T:l-deny-tools-ok', 'T:l-meta-tools-ok']
+      and len([n for n in notes if n['kind'] == 'unsafe-name'][0]['files']) == 6)
+rows, notes = plan(['x/target/debug/Cargo.lock', 'a/node_modules/b/Cargo.lock', '.claude/x/Cargo.lock', 'tests/embed/y/Cargo.lock', 'backend/Cargo.lock', 'Cargo.lock'], gated=[])
+check('not a workspace to check: build output and fetched packages (the workflow leaves them out), folders nothing on the train runs, the backend\'s own lock (a row of its own kind would be the whole backend), a lock at the top',
+      not any(r['kind'] == 'lock-deny' for r in rows))
+rows, notes = plan(['tools/gone/Cargo.lock'], removed=['tools/gone/Cargo.lock'], gated=[])
+check('a deleted lock file is not asked to be checked', rows == [] and 'tools/gone/Cargo.lock' in text(notes, 'removed'))
+rows, notes = plan(['tools/t%02d/Cargo.lock' % i for i in range(23)], gated=[])
+check('the cap on one lock row: 20 workspaces (two steps each), and the 3 left out are named', len(steps(by(rows, 'glk7001'))) == 40 and '3 left out' in text(notes, 'cap'))
+rows, notes = plan(['backend/Cargo.lock', 'tools/sampleci-ctl/src/main.rs', 'backend/vendor/parquet/src/lib.rs', 'backend/fuzz/Cargo.toml'], gated=[])
+check('only a Cargo.lock makes the lock row: the backend\'s own lock, a source file of a tool or of a vendored crate, a manifest: none here', not any(r['kind'] == 'lock-deny' for r in rows))
+rows, notes = plan(['tools/sampleci-ctl/Cargo.lock'], green={'cmds': {'cargo deny --manifest-path ../tools/sampleci-ctl/Cargo.toml check advisories': 'glk7-aaaaaaaa-j'}}, gated=[])
+check('an advisories check that is already green at the commit, word for word, is not run again', rows == [] and 'the advisories check of tools/sampleci-ctl (row glk7-aaaaaaaa-j)' in text(notes, 'already-green'))
+
+# every row name the table can make must be one lane 9's readers can find (guests.row_stem_ok): letters, the change number, an optional letter-led suffix
+EVERY = ['frontend/test/a_test.dart', 'frontend/lib/x/a.dart', 'backend/crates/sample_project-api/tests/t_tests.rs', 'tools/sampleci-ctl/Cargo.lock']
+rows, notes = plan(EVERY, pr=86108, gated=['sample_project-api[embedded-frontend]'], test_tree=['frontend/test/x/a_test.dart'], arm=[{'key': 'scripts/g%02d.sh' % i, 'rc': 1, 'cargo_blocked': 1} for i in range(12)], max_rows=20)
+eq(sorted((r['kind'], r['name']) for r in rows), [('fe-analyze', 'gfa86108'), ('fe-file', 'gfe86108'), ('gate-cargo-blocked', 'gcb86108'), ('gate-cargo-blocked', 'gcb86108b'), ('gated', 'gated86108'),
+                                                   ('l1-rows', 'a86108r'), ('lock-deny', 'glk86108'), ('scoped-tl', 'a86108tls')], 'one plan with every row kind the table can produce')
+check('EVERY row name the table makes passes the pattern of lane 9\'s readers for its change: letters, the change number, an optional letter-led suffix',
+      all(G.GU.row_stem_ok(r['name'], 86108) and G.GU.row_seen('%s-%s-j' % (r['name'], H[:8]), 86108, H) for r in rows))
+check('and so does every row name in every plan made in this file', all(G.GU.row_stem_ok(r['name'], int(re.search(r'\d+', r['name']).group(0))) for rs, _ in ALL for r in rs))
+check('the name lane 6 used by hand for the embedded front-end, gatedef, does NOT pass (no change number): the planner never makes it', not G.GU.row_stem_ok('gatedef', 86105) and not any(r['name'] == 'gatedef' for rs, _ in ALL for r in rs))
+ALLLAB = [l for rs, _ in ALL for r in rs if r['kind'] in ('l1-rows', 'lock-deny') for l in labels(r)]
+check('no step label in any plan here holds a space or is over 120 characters after its T: (lane 9: the label is one field of the log line, and the guest writer cuts labels at 120)',
+      ALLLAB and all(' ' not in l and len(l[2:]) <= 120 for l in ALLLAB))
+LONGP = 'p' * 110
+rows, notes = plan(['backend/crates/sample_project-api/tests/%s.rs' % LONGP, 'backend/crates/sample_project-api/tests/ok_tests.rs'], gated=[])
+check('a test program whose label (crate and name) would be over 120 characters is left out with a note, and counts as a file with no row',
+      [l for l in labels(by(rows, 'a7001r')) if l.startswith('T:a-')] == ['T:a-sample_project-api.ok_tests'] and LONGP in text(notes, 'too-long')
+      and G.no_row_files(['backend/crates/sample_project-api/tests/%s.rs' % LONGP], rows, notes) == ['backend/crates/sample_project-api/tests/%s.rs' % LONGP])
+ALLST = [s_ for rs, _ in ALL for r in rs if r['kind'] in ('l1-rows', 'lock-deny') for s_ in steps(r)]
+check('no step the planner BUILDS holds a single quote or a double quote (lane 6 wraps a step in single quotes; lane 9\'s signer reads a command up to the first double quote)', not any("'" in s_ or '"' in s_ for s_ in ALLST))
+check('lane 6\'s published tests-lane step holds no single quote either', "'" not in NLTL)
+rows, notes = plan(['x.txt'], arm=[{'key': k, 'rc': 'NOT-RUN', 'cargo_blocked': 0} for k in ('scripts/check-consumer-workspaces-compile.sh', 'scripts/check-consumer-workspaces-test.sh',
+                                                                                         'scripts/check-integration-targets-compile.sh', 'scripts/check-tests-lane.sh', 'scripts/check-bin-target-tests.sh')])
+check('the three checks that run only on the merged result (the observer\'s ruling) are said to be NOT-RUN as expected, not listed as a gap; the others stay listed',
+      text(notes, 'arm-not-run').endswith('scripts/check-tests-lane.sh, scripts/check-bin-target-tests.sh') and 'check-consumer' not in text(notes, 'arm-not-run')
+      and 'as expected, not a gap' in text(notes, 'arm-union-only') and all(k in text(notes, 'arm-union-only') for k in G.UNION_ONLY))
+
 print('# what gets no row')
 rows, notes = plan(['docs/a.md', 'Documentation/b.html'], docs_verdict=(True, 'DOCS-ONLY aaaaaaaa base=main'))
 check('documentation only by lane 6\'s verdict: no row, and "documentation checks only"', rows == [] and 'documentation checks only' in text(notes, 'docs-only') and kinds(notes) == ['docs-only'])
@@ -539,9 +608,9 @@ NR = lambda files, **kw: G.no_row_files(files, *plan(files, **kw))
 eq([NR(['e2e/standalone/x.spec.ts', '.claude/a.md', 'bench/b', 'tests/embed/c', 'MCP-chrome-testing/d', 'x/uv.lock', 'e2e/README.md', 'docs/a.md']), NR(['scripts/x.sh', '.claude/a.md', 'README.md']),
     NR(['frontend/test/a_test.dart', 'scripts/x.sh', 'docs/a.md', 'e2e/run.sh', 'frontend/test/a b_test.dart', 'backend/Cargo.lock']), NR(['frontend/test/a_test.dart', '.claude/a.md']),
     NR(['e2e/run.sh']), NR(['frontend/test/a b_test.dart']), NR(['frontend/test/gone_test.dart'], removed=['frontend/test/gone_test.dart']),
-    NR(['frontend/test/a_test.dart', 'frontend/test/gone_test.dart'], removed=['frontend/test/gone_test.dart']), NR(['docs/a.md'], is_doc=None), NR(['backend/fuzz/Cargo.lock', 'x/Cargo.lock'])],
+    NR(['frontend/test/a_test.dart', 'frontend/test/gone_test.dart'], removed=['frontend/test/gone_test.dart']), NR(['docs/a.md'], is_doc=None), NR(['backend/fuzz/Cargo.lock', 'x/Cargo.lock']), NR(['backend/Cargo.lock', 'x/uv.lock'], gated=[])],
    [[], ['scripts/x.sh', 'README.md'], ['scripts/x.sh', 'e2e/run.sh', 'frontend/test/a b_test.dart', 'backend/Cargo.lock'], [], ['e2e/run.sh'], ['frontend/test/a b_test.dart'],
-    ['frontend/test/gone_test.dart'], [], ['docs/a.md'], ['backend/fuzz/Cargo.lock']],
+    ['frontend/test/gone_test.dart'], [], ['docs/a.md'], [], ['backend/Cargo.lock']],
    'no_row_files: the files nobody has said how to test. None when every file is in a named class or has a row; with rows, the files the notes say got none; with NO row, every file outside a named class '
    '(a test that was only deleted too; documentation only by lane 6\'s rule)')
 eq(G.no_row_files(['a', 'b', 'c'], [], [{'kind': 'not-run-on-train', 'files': ['a']}, {'kind': 'helper', 'files': ['c']}]), ['b', 'c'], 'no_row_files: with no row, a file NO note names, or one only another kind of note names, is not quietly forgotten')
@@ -963,7 +1032,7 @@ check('a row name that is not plain is never used to open a file', strip(G.green
 FILES9 = ['frontend/test/a/x_test.dart', 'frontend/assets/i18n/en.json', 'frontend/lib/q/a.dart', 'backend/crates/sample_project-api/tests/t_tests.rs']
 ARM9 = [A('scripts/governance-safety-battery.sh', 1, 1), A('scripts/b.py', 1, 1), A('scripts/c.sh --self-test', 1, 1), A('scripts/d.sh', 1, 1)]
 rows0, notes0 = plan(FILES9, pr=9, gated=['sample_project-api[embedded-frontend]'], arm=ARM9, test_tree=['frontend/test/q/z_test.dart', 'frontend/test/core/i18n/a_test.dart'])
-eq([r['name'] for r in rows0], ['gfe9', 'gfa9', 'a9r', 'gatedef', 'a9tls', 'gcb9'], 'with nothing green yet: six rows')
+eq([r['name'] for r in rows0], ['gfe9', 'gfa9', 'a9r', 'gated9', 'a9tls', 'gcb9'], 'with nothing green yet: six rows')
 rows, notes = plan(FILES9, pr=9, gated=['sample_project-api[embedded-frontend]'], arm=ARM9, test_tree=['frontend/test/q/z_test.dart', 'frontend/test/core/i18n/a_test.dart'], green=g)
 eq([(r['name'], r['kind']) for r in rows], [('gfe9', 'fe-file'), ('gcb9', 'gate-cargo-blocked')], 'with those rows green at the commit: only what no green row covers is planned (lane 6: "or it pays twice")')
 eq(by(rows, 'gfe9')['env']['L6_FETEST'], 'test/q', 'the Flutter row keeps only the folder no green row ran')
@@ -979,7 +1048,7 @@ st = steps(by(rows, 'a9r'))
 check('NOT certain, so NOT skipped: the green row ran the test program and clippy with ANOTHER feature list; the step is planned and a note says why (fmt, the same command, is still skipped)',
       len(st) == 2 and ' --test t_tests ' in st[0] and 'cargo clippy' in st[1] and 'not skipped: row a9r-%s-1c ran the test program t_tests of sample_project-api green, but with another feature list' % S8 in text(notes, 'not-mapped'))
 rows, notes = plan(['backend/crates/sample_project-api/src/a.rs'], pr=9, gated=[], green=dict(EMPTY, unmapped=[], gate={'scripts/check-tests-lane.sh': 'cover9gX-%s-t' % S8}))
-check('NOT certain, so NOT skipped: a gate row ran scripts/check-tests-lane.sh green; whether that stands for the scoped tests-lane row is lane 6\'s to say, and the note says so',
+check('NOT certain, so NOT skipped: a gate row ran scripts/check-tests-lane.sh green; lane 6 cannot confirm that it stands for the scoped tests-lane row (lane 6, 9 Dec), and the note says so',
       by(rows, 'a9tls') is not None and 'not skipped: row cover9gX-%s-t ran scripts/check-tests-lane.sh green' % S8 in text(notes, 'not-mapped'))
 rows, notes = plan(['frontend/test/a/x_test.dart'], pr=9, green=g3)
 check('what could not be mapped is said in the plan, and skips nothing', by(rows, 'gfe9') is not None and 'a Flutter row with no launch record' in text(notes, 'not-mapped'))

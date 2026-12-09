@@ -45,6 +45,18 @@ eq([bool(GU.HOLD_LABEL.search(x)) for x in ('hold', 'HOLD', 'train-hold', 'hold-
    'the hold-label pattern: the word hold at an end of the label, not inside another word')
 eq(GU.TRAIN_LABELS, ('train', 'train2'), 'the train labels')
 
+print('# the name of a guest\'s row: the one pattern, for the watchdog and for the launch path')
+eq([GU.row_stem_ok(s, 86108) for s in ('yk86108r', 'gated86108', 'gcb86108', 'gcb86108b', 'glk86108', 'a86108tls', 'gfe86108', 'cover86108g1594', 'x86108')], [True] * 9,
+   'row_stem_ok: letters, the change number, an optional letter-led suffix')
+eq([GU.row_stem_ok(s, 86108) for s in ('l5yk86108r', 'gatedef', '86108r', 'yk86105r', 'yk861080', 'yk86108-r', 'YK86108r', 'yk86108_r', 'yk86108r ', 'yk86108r\n', '', None, 'yk86108' + 'r' * 5 + ';id', 'yk86108.r', 'yk86108r-1a39d35d')],
+   [False] * 15, 'row_stem_ok: a digit among the leading letters, no change number, another number, a dash, capitals, a space or line break, or anything else is not such a name')
+H = '1a39d35d' + '0' * 32
+eq([GU.row_seen(t, 86108, H) for t in ('yk86108r-1a39d35d-j', 'gated86108-1a39d35d-1c', 'cover86108g1594-1a39d35d-f', 'yk86108-1a39d35d-2b')], [True] * 4, 'row_seen: <stem>-<the commit\'s first 8>-<slot>')
+eq([GU.row_seen(t, 86108, H) for t in ('l5yk86108r-1a39d35d-j', 'gatedef-1a39d35d-t', 'gfe86108-file-1a39d35d-b', 'yk86108r-da143157-j', 'yk86108r-000af21', 'xyk86108r-1a39d35d-j'[1:5], None)], [False] * 7,
+   'row_seen: lane 6\'s hand names of 9 Dec (l5yk86108r, gatedef), a Flutter row (its mode stands before the commit), another commit: not seen')
+check('row_seen needs the commit: no commit on record sees nothing', GU.row_seen('yk86108r-1a39d35d-j', 86108, '') is False and GU.row_seen('yk86108r-1a39d35d-j', 86108, None) is False)
+check('the change number is taken as a number, never as text in the pattern', GU.guest_row_stem('86108') == GU.guest_row_stem(86108) and GU.row_stem_ok('yk86108r', '86108'))
+
 print('# the one classifier of the arm\'s result list')
 A = lambda key, rc, cb=0, tail='': {'key': key, 'rc': rc, 'secs': 1, 'cargo_blocked': cb, 'tail': tail}
 MARK = 'L6-CARGO-BLOCKED'

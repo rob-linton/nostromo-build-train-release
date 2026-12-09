@@ -1,0 +1,12 @@
+# Build train v3 (docs/GUEST-ROWS.md): every two minutes, one round of the guest rows step.
+[Unit]
+Description=Build train v3: guest rows, every two minutes (starts train-guest-rows.service)
+
+[Timer]
+OnCalendar=*:0/2
+AccuracySec=10s
+Unit=train-guest-rows.service
+
+[Install]
+# a timer is started through timers.target (the user manager's default.target pulls that in)
+WantedBy=timers.target
