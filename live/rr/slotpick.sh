@@ -191,13 +191,6 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
       | awk -F'\t' -v me="$OID" -v t="$t" 'NR == 1 {hd = $3; hc = $1; hw = t - $2} $3 == me {rk = NR; mc = $1} END {print hc "\t" hw "\t" rk "\t" mc "\t" hd}')
     IFS=$'\t' read -r OHEADC OHEADW ORANK OMEC OHEAD <<< "$r"; }
   ord_is_head() { [ "$OHEAD" = "$OID" ]; }
-  # L6 9 Dec 13:2xZ (XO, -54's measure after the herd cut: a named head first asks a median 36 s later because launchers sleep
-  # SLOTPICK_HOLD_SLEEP_S 60 s between asks and only rank 1 got HEAD-FASTPOLL): ranks 2..SLOTPICK_FASTPOLL_RANK (5) in the
-  # ordered line also get HOLD-FASTPOLL on stdout (only for a caller that sets SLOTPICK_FASTPOLL_OK=1), so the next heads are
-  # already polling every 5 s when the head starts. Stdout only: no pick, ledger line or waiters write changes, and the PACE
-  # line's HEAD-FASTPOLL text stays the head's. Rank 6+ answers exactly as before. Undo: SLOTPICK_FASTPOLL_RANK=1.
-  OFR=${SLOTPICK_FASTPOLL_RANK:-5}; [[ "$OFR" =~ ^[0-9]+$ ]] || OFR=5
-  ord_near() { [ "${ORANK:-0}" -ge 2 ] && [ "${ORANK:-0}" -le "$OFR" ]; }
   ord_drop() { [ -r "$OWF" ] || return 0; awk -F'\t' -v me="$OID" '$1 != me' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"; }
   ord_wait() { local t; t=$(date +%s); [ $(( t - OLW )) -ge "$OWLOG" ] || return 0
     say "WAIT: head is $OHEAD (class $OHEADC, waiting ${OHEADW}s); you are $OID (class $OMEC), ${ORANK}th (ordered picker)"
@@ -386,9 +379,9 @@ done
 if [ -n "$PACE" ]; then
   if [ -z "$PKEEP" ] && [ "${SLOTPICK_HOLD_FALLBACK:-0}" = 1 ]; then say "PACE-FALLBACK:$PACE; SLOTPICK_HOLD_FALLBACK=1 -> picking anyway"
   elif [ -z "$PKEEP" ]; then OFAST=; [ -n "$ORD" ] && ord_is_head && OFAST=1
-    say "HOLD: PACE:$PACE: no start anywhere (exit 4; retry next round)$([ -n "$OFAST" ] && echo "; HEAD-FASTPOLL: $OID is the head (class $OMEC), re-poll in 5 s")"; alog HOLD:; [ -n "$ORD" ] && ord_near && OFAST=1; ord_holdout; exit 4
+    say "HOLD: PACE:$PACE: no start anywhere (exit 4; retry next round)$([ -n "$OFAST" ] && echo "; HEAD-FASTPOLL: $OID is the head (class $OMEC), re-poll in 5 s")"; alog HOLD:; ord_holdout; exit 4
   else for x in "${L[@]}"; do hx=$(host_of "$x"); [[ "$PACE" == *" $hx("* ]] && unset "N[$x]"; done; say "PACE:$PACE"; fi; fi
-if [ -n "$ORD" ] && ! ord_is_head; then ord_wait; alog WAIT:; if ord_near; then OFAST=1; ord_holdout; else [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; fi; exit 4; fi
+if [ -n "$ORD" ] && ! ord_is_head; then ord_wait; alog WAIT:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi
 # v3 6 Dec (observer 13:30 and 14:19; XO): the score below is queue minutes; load only breaks ties, so a host at load5 68 won
 # a class-1 lab build over one at 54 and both lab builds shared a host (98 of 96). rr/PICK-LOAD-WEIGHT (ABSENT = off, exactly
 # as before) holds one number, <points>. For a HEAVY pick (SLOTPICK_HEAVY=1) or a full test-suite row (TLKIND), when BOTH hosts
