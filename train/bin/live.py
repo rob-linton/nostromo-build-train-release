@@ -20,6 +20,12 @@ The page also says what each change is for: its title and description in plain w
 test tooling, other: kind_of() is the one rule). A "Changes" card at the top counts changes merged and opened by the
 hour and the open ones by where they stand (GROUPS and status_of()). The release number is the first number in
 <state>/NEXT-RELEASE, else the number most often after "rides " in rr/class-release.txt (release_number()).
+
+A "Guest changes" card under it counts the changes written by outside authors and the test runs the train gave them,
+with one row for each open one; a guest's change carries a "guest" chip on its slot and in the waiting list. A guest is
+any author other than the fleet's own logins ($TRAIN_FLEET_AUTHORS, comma-separated, default demo-maintainer) or a robot
+(author_kind() is the one rule). Authors come from the same GitHub read and from the store; the card adds four small
+store reads and the last 400 KB of the automatic launcher's log (rr/autocover.log), never the whole file.
 Read-only, except for the one page it writes and the GitHub cache."""
 import calendar
 import collections
@@ -549,12 +555,13 @@ def describe(body, limit=240):
     return out
 
 
-def change_info(pr, known, heads, relno, in_release, title=''):
-    """Pure. What the page says of one change -> {'pr', 'title', 'plain', 'for', 'release', 'kind', 'chip', 'kindwords'}.
+def change_info(pr, known, heads, relno, in_release, title='', author=''):
+    """Pure. What the page says of one change -> {'pr', 'title', 'plain', 'for', 'release', 'kind', 'chip', 'kindwords',
+    'author' (its author's login, '' when not known), 'who' (author_kind of that login)}.
     known: see stack_bottom, plus 't' (title) and 'b' (description) where GitHub has been read. pr None = a run with no
     change number on record."""
     if not pr:
-        return {'pr': None, 'title': '', 'plain': '', 'for': '', 'kind': '', 'chip': '', 'kindwords': 'not known: this run carries no change number',
+        return {'pr': None, 'title': '', 'plain': '', 'for': '', 'kind': '', 'chip': '', 'kindwords': 'not known: this run carries no change number', 'author': '', 'who': NOT_KNOWN,
                 'release': ('%s: this run is in the release being cut and goes to the front of the queue' % rel_name(relno)) if in_release else 'not known'}
     v = known.get(str(pr)) or {}
     title = v.get('t') or title or ''
@@ -563,7 +570,7 @@ def change_info(pr, known, heads, relno, in_release, title=''):
     named = re.search(r'\brelease[ -]?(\d{2,3})\b', title, re.I)        # a title may name a release of its own: say so, do not guess which is right
     return {'pr': str(pr), 'title': title, 'plain': plain_title(title), 'for': describe(v.get('b')) if v.get('b') is not None else None,
             'release': release_words(bottom, why, via, in_release, relno) + (('. Its title names release %s' % named.group(1)) if named and named.group(1) != relno else ''),
-            'kind': kind, 'kindwords': words,
+            'kind': kind, 'kindwords': words, 'author': author or '', 'who': author_kind(author),
             'chip': ('fix %s' % relno) if (kind == 'fix' and relno) else KIND_CHIP[kind], 'bottom': bottom if why == 'ok' else None}
 
 
@@ -590,6 +597,18 @@ def status_of(f):
         if f.get(flag):
             return key
     return 'idle'
+
+
+def stands(o, known, facts):
+    """Pure. Where ONE open change stands -> (group key, is it held on purpose). The "Changes" card counts with this and
+    the "Guest changes" table words each row with it, so the two can never disagree.
+    o: {'pr': int, 'base', 'draft': bool, 'labels': [..]}; known and facts: see change_summary."""
+    n = o['pr']
+    base = o.get('base') or (known.get(str(n)) or {}).get('base') or ''
+    held = n in facts.get('held', ()) or any(HOLD_LABEL.search(str(x)) for x in (o.get('labels') or []))
+    return status_of({'held': held, 'queued': n in facts.get('queued', ()), 'running': n in facts.get('running', ()), 'waiting': n in facts.get('waiting', ()),
+                      'draft': bool(o.get('draft')), 'red': n in facts.get('red', ()), 'conflict': n in facts.get('conflict', ()),
+                      'behind': (bool(base) and base not in (MAIN, AGENTS)) or n in facts.get('ordered', ())}), held
 
 
 @functools.lru_cache(maxsize=32768)
@@ -654,12 +673,7 @@ def change_summary(now, opens, ended, known, heads, facts, relno, hour=hour_name
     for o in opens:
         n = o['pr']
         v = known.get(str(n)) or {}
-        base = o.get('base') or v.get('base') or ''
-        held = n in facts.get('held', ()) or any(HOLD_LABEL.search(str(x)) for x in (o.get('labels') or []))
-        g = status_of({'held': held, 'queued': n in facts.get('queued', ()), 'running': n in facts.get('running', ()), 'waiting': n in facts.get('waiting', ()),
-                       'draft': bool(o.get('draft')), 'red': n in facts.get('red', ()), 'conflict': n in facts.get('conflict', ()),
-                       'behind': (bool(base) and base not in (MAIN, AGENTS)) or n in facts.get('ordered', ())})
-        groups[g] += 1
+        groups[stands(o, known, facts)[0]] += 1
         bottom, _, why = stack_bottom(n, known, heads)
         bottom = bottom if why == 'ok' else None
         kinds[kind_of(v.get('t') or '', bottom, relno)[0]] += 1
@@ -683,12 +697,12 @@ def read_changes(c, now):
         except sqlite3.OperationalError:
             return []
     opens, by_head = [], {}
-    for pr, head, base, draft, labels, first in c.execute("select pr, head, base, draft, labels, first_seen from changes where state='OPEN'"):
+    for pr, head, base, draft, labels, first, author in c.execute("select pr, head, base, draft, labels, first_seen, author from changes where state='OPEN'"):
         try:
             lab = json.loads(labels or '[]')
         except ValueError:
             lab = []
-        opens.append({'pr': pr, 'head': head or '', 'base': base or '', 'draft': str(draft) == '1', 'labels': lab, 'first_seen': first})
+        opens.append({'pr': pr, 'head': head or '', 'base': base or '', 'draft': str(draft) == '1', 'labels': lab, 'first_seen': first, 'author': author or ''})
         if head:
             by_head.setdefault(head, pr)
     ended = read("select state, first_seen, closed_seen from changes where state != 'OPEN' and (closed_seen > ? or first_seen > ?)", (int(now) - 90000, int(now) - 90000))
@@ -708,6 +722,378 @@ def read_changes(c, now):
     return opens, ended, facts, by_head
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Guests. A guest is an outside author: anyone other than the fleet's own account(s) or a robot. author_kind() is the
+# one rule. A change's author is the login GitHub lists for it while it is open (pr-meta.json 'user'), else the login the
+# store keeps (changes.author). The "Guest changes" card counts guests' changes and the test runs the train gave them;
+# a guest's change also carries a 'guest' chip wherever the page already shows it. Logins and labels are other people's
+# text, like titles: page() escapes every piece.
+NOT_KNOWN = 'not known'
+GUEST_GAP = 2 * 3600         # a ready guest change open longer than this with no test run started is marked "not yet tested"
+GUEST_ROWS = 12              # the table shows this many open guest changes, oldest first
+LOG_TAIL = 400000            # how much of the end of the automatic launcher's log is read, in bytes
+
+
+def fleet_authors(text=None):
+    """Pure. The fleet's own logins from the TRAIN_FLEET_AUTHORS setting (comma-separated) -> a tuple, lower case.
+    Unset or empty means the default, demo-maintainer."""
+    return tuple(x.strip().lower() for x in (text or '').split(',') if x.strip()) or ('demo-maintainer',)
+
+
+FLEET = fleet_authors(os.environ.get('TRAIN_FLEET_AUTHORS'))
+
+
+def author_kind(login, fleet=None):
+    """Pure. THE rule for who wrote a change, from its author's GitHub login -> 'fleet' (the login is one of the fleet's
+    own), 'bot' (it ends in '[bot]', as GitHub writes a robot, or starts with 'app/', as the store does), 'guest' (anyone
+    else: an outside author) or 'not known' (no login on record: never a guest)."""
+    s = str(login or '').strip().lower()
+    if not s:
+        return NOT_KNOWN
+    if s in (FLEET if fleet is None else fleet):
+        return 'fleet'
+    if s.endswith('[bot]') or s.startswith('app/'):
+        return 'bot'
+    return 'guest'
+
+
+def author_key(login):
+    """Pure. A login in the form the two sources can be compared in -> (name in lower case, is it a robot). The store
+    writes a robot as 'app/dependabot' and GitHub as 'dependabot[bot]': both are ('dependabot', True)."""
+    s = str(login or '').strip().lower()
+    bot = s.startswith('app/') or s.endswith('[bot]')
+    s = s[4:] if s.startswith('app/') else s
+    return (s[:-5] if s.endswith('[bot]') else s), bot
+
+
+def author_of(github, store):
+    """Pure. One change's author from its two sources -> (login, do the sources agree). GitHub's word is used when it
+    has one (it lists the open changes), else the store's; they disagree only when both name someone and the names differ."""
+    a, b = str(github or '').strip(), str(store or '').strip()
+    return (a or b), (not a or not b or author_key(a) == author_key(b))
+
+
+def stamp(t, fmt):
+    """A moment in local time, in the given strftime form."""
+    try:
+        from zoneinfo import ZoneInfo
+        import datetime
+        return datetime.datetime.fromtimestamp(t, ZoneInfo('Australia/Sydney')).strftime(fmt)
+    except Exception:   # noqa: BLE001
+        return time.strftime(fmt, time.gmtime(t))
+
+
+def day_name(t):
+    """The local date a moment falls on, as '6 Dec'; '' when there is no moment."""
+    return stamp(t, '%d %b').lstrip('0') if t else ''
+
+
+def span(secs):
+    """Pure. A length of time in plain words: '40 min', '1 h 59 min', '14 h', '3 days'."""
+    m = max(0.0, float(secs or 0)) / 60.0
+    if m < 60:
+        return '%d min' % m
+    if m < 600:
+        return '%d h %02d min' % (m // 60, m % 60)
+    if m < 48 * 60:
+        return '%d h' % round(m / 60.0)
+    return '%d days' % round(m / 1440.0)
+
+
+def count_of(n, one, many=None):
+    """Pure. A count with its noun: '1 change', '3 changes', '0 changes', '1,204 changes'."""
+    return '%s %s' % ('{:,}'.format(n), one if n == 1 else (many or one + 's'))
+
+
+LOG_LINE = re.compile(r'^(\d\d):(\d\d):(\d\d)Z (\S+)(?: #(\d+)\b)?', re.M)
+
+
+def launcher_looks(text, prs, now, end=None):
+    """Pure. What the end of the automatic launcher's log says of the changes in `prs`.
+    text: the log's tail; each line starts 'HH:MM:SSZ VERB #change ...' with a UTC clock time and no date, and
+    'NONE #86075 e7cad22d ()' means the launcher looked at that change in that round and found nothing to launch.
+    end: when the log was last written (its file time); `now` when not given.
+    -> {'hours': how far back the tail reaches, 'looks': {change: (times it found nothing, when it last did)}}.
+    Dates are worked out from the clock times, oldest line first. The log's own clock moves forward; a line may be
+    written late with an earlier time (a launch that waited hours for a slot), so a time that falls back by under
+    twelve hours is a late line and one that falls back by more is midnight passing. The last line's date comes from
+    `end`. A silence of over twelve hours inside the tail would be misread; the tail is a few hours long."""
+    want = {int(p) for p in prs}
+    day, clock, first, seen = 0, None, None, []
+    for hh, mm, ss, verb, pr in LOG_LINE.findall(text or ''):
+        x = int(hh) * 3600 + int(mm) * 60 + int(ss)
+        if clock is None or 0 <= x - clock <= 43200:
+            clock = x                                    # the log's clock moves on
+            rel = day * 86400 + x
+        elif x - clock < -43200:
+            day, clock = day + 1, x                      # midnight
+            rel = day * 86400 + x
+        else:                                            # written late: an earlier time today, or one from before midnight
+            rel = (day - (1 if x > clock else 0)) * 86400 + x
+        first = rel if first is None else first
+        if verb == 'NONE' and pr and int(pr) in want:
+            seen.append((int(pr), rel))
+    if clock is None:
+        return {'hours': 0.0, 'looks': {}}
+    end = now if end is None else end
+    last = int(end) // 86400 * 86400 + clock             # the newest time on the log's clock, as a moment: at or just before `end`
+    while last > end + 300:
+        last -= 86400
+    shift = last - (day * 86400 + clock)
+    looks = {}
+    for pr, rel in seen:
+        n, t = looks.get(pr, (0, 0))
+        looks[pr] = (n + 1, max(t, rel + shift))
+    return {'hours': max(0.0, now - (first + shift)) / 3600.0, 'looks': looks}
+
+
+_LOOKS = {'key': None, 'v': None}        # the log's tail as last read, so an unchanged log is not parsed again
+
+
+def read_looks(prs, now, path=None, back=LOG_TAIL):
+    """The launcher's looks at these changes, from the last `back` bytes of its log (never the whole file) -> see
+    launcher_looks, or None when the log cannot be read. Parsed again only when the log, the changes or the hour changed."""
+    path = path or os.path.join(RR, 'autocover.log')
+    try:
+        st = os.stat(path)
+        key = (path, st.st_size, st.st_mtime_ns, tuple(sorted(prs)), int(now) // 3600)
+        if _LOOKS['key'] == key:
+            return _LOOKS['v']
+        with open(path, 'rb') as fh:
+            fh.seek(max(0, st.st_size - back))
+            text = fh.read(back).decode('utf-8', 'replace')
+    except OSError:
+        return None
+    if st.st_size > back:
+        text = text.split('\n', 1)[-1]                  # the read began part way through a line
+    _LOOKS.update(key=key, v=launcher_looks(text, prs, now, st.st_mtime))
+    return _LOOKS['v']
+
+
+def guest_summary(now, changes, runs, running=None, waiting=None, total=None, start=None, runs_start=None, looks=None, fleet=None, cap=GUEST_ROWS, mismatch=()):
+    """Pure. The figures of the "Guest changes" card. Only changes whose author is a guest (author_kind) are counted.
+    changes: [{'pr': int, 'author': login, 'state': 'OPEN' | 'MERGED' | 'CLOSED', 'title', 'draft': bool, 'labels': [..],
+               'created': GitHub's created_at as an epoch or None, 'first_seen', 'closed_seen': the store's epochs,
+               'group': where an open one stands (stands()), 'held': bool}], any authors.
+    runs: [(change, state, started_at, ended_at, steps JSON, rc, notrun)], the store's test runs for those changes.
+    running: {change: [start epochs of its runs on a slot now]}; waiting: {change: launches waiting for a slot now}.
+    total: (seconds every run of the train has spent on a slot, how many runs) or None when not read.
+    start: when the store's record of changes began; runs_start: when its record of runs began.
+    looks: launcher_looks()'s answer, or None when the launcher's log could not be read.
+    An open change's opening time is GitHub's created_at; without it, the store's first sight when that is later than
+    the store's own beginning (a change that was there when the store began has no opening date on record)."""
+    running, waiting = running or {}, waiting or {}
+    mine = [c for c in changes if author_kind(c.get('author'), fleet) == 'guest']
+    prs = {c['pr'] for c in mine}
+    per = collections.defaultdict(lambda: {'finished': 0, 'red': 0, 'stopped': 0, 'first': None})
+    tot = {'finished': 0, 'finished_24h': 0, 'red': 0, 'red_24h': 0, 'stopped': 0, 'secs': 0.0}
+    for pr, state, started, ended, steps, rc, notrun in runs:
+        if pr not in prs or not started:                 # a launch cancelled before it reached a slot is not a test run
+            continue
+        p = per[pr]
+        p['first'] = min(p['first'] or started, started)
+        if state == 'running':
+            tot['secs'] += max(0, now - started)
+        if state != 'ended' or not ended:
+            continue
+        tot['secs'] += max(0, ended - started)
+        if notrun:                                       # stopped on purpose (a newer commit replaced it): neither green nor red
+            p['stopped'] += 1
+            tot['stopped'] += 1
+            continue
+        red, day = ended_red(steps, rc), now - 86400 < ended <= now
+        p['finished'] += 1
+        p['red'] += red
+        tot['finished'] += 1
+        tot['red'] += red
+        tot['finished_24h'] += day
+        tot['red_24h'] += day and red
+
+    def opened(c):
+        first = c.get('first_seen')
+        return c.get('created') or (first if (first and start is not None and first > start) else None)
+
+    born = [opened(c) for c in mine]
+    undated = sum(1 for t in born if not t)
+    within = lambda ts, secs: sum(1 for t in ts if t and now - secs < t <= now)
+    merged = [c.get('closed_seen') for c in mine if c.get('state') == 'MERGED']
+    closed = [c.get('closed_seen') for c in mine if c.get('state') not in ('OPEN', 'MERGED')]
+    rows = []
+    for c in mine:
+        if c.get('state') != 'OPEN':
+            continue
+        n = c['pr']
+        p = per.get(n) or {'finished': 0, 'red': 0, 'stopped': 0, 'first': None}
+        starts = ([p['first']] if p['first'] else []) + [t for t in running.get(n, ()) if t]
+        first_run = min(starts) if starts else None
+        since, floor = opened(c), c.get('created') or c.get('first_seen')       # floor: it has been open at least since then
+        held = bool(c.get('held')) or c.get('group') == 'held' or any(HOLD_LABEL.search(str(x)) for x in (c.get('labels') or []))
+        late = bool(since and runs_start and since < runs_start)             # opened before the record of runs began
+        look = ((looks or {}).get('looks') or {}).get(n) if (first_run is None and not waiting.get(n)) else None
+        rows.append({'pr': n, 'author': c.get('author') or '', 'title': c.get('title') or '', 'labels': list(c.get('labels') or []), 'draft': bool(c.get('draft')), 'held': held,
+                     'group': c.get('group') or 'idle', 'opened': since, 'floor': floor, 'exact': bool(c.get('created')),
+                     'finished': p['finished'], 'red': p['red'], 'stopped': p['stopped'], 'running': len(running.get(n, ())), 'waiting': int(waiting.get(n, 0)),
+                     'first_run': first_run, 'to_first': max(0, first_run - since) if (first_run and since and not late) else None, 'late': late,
+                     'untested': first_run is None and not running.get(n) and not c.get('draft') and not held and bool(floor) and now - floor > GUEST_GAP,
+                     'looks': look})
+    rows.sort(key=lambda r: (r['floor'] is None, r['floor'] or 0, r['pr']))
+    by = collections.Counter(r['author'] for r in rows)
+    all_secs = (total or (None, None))[0]
+    return {'now': now, 'total': len(mine), 'open': len(rows), 'by': sorted(by.items(), key=lambda kv: (-kv[1], kv[0].lower())),
+            'opened_24h': within(born, 86400), 'opened_7d': within(born, 7 * 86400), 'undated': undated,
+            'part_24h': bool(undated and start is not None and now - 86400 < start), 'part_7d': bool(undated and start is not None and now - 7 * 86400 < start),
+            'merged': len(merged), 'merged_24h': within(merged, 86400), 'closed': len(closed), 'closed_24h': within(closed, 86400),
+            'runs': tot, 'on_slot': sum(r['running'] for r in rows), 'waiting': sum(r['waiting'] for r in rows),
+            'share': (tot['secs'] / all_secs) if all_secs else None, 'all_secs': all_secs, 'all_runs': (total or (None, None))[1],
+            'untested': sum(1 for r in rows if r['untested']), 'rows': rows[:max(0, cap)], 'more': max(0, len(rows) - max(0, cap)),
+            'start': start, 'runs_start': runs_start, 'launcher': looks is not None, 'log_hours': (looks or {}).get('hours'), 'mismatch': sorted(mismatch)}
+
+
+GROUP_NAME = {k: name for k, name, _ in GROUPS}
+GROUP_WHY = {k: why for k, _, why in GROUPS}
+
+
+def hours_words(secs):
+    """Pure. Seconds on a build slot as hours, for a figure that may be tiny: '0', 'under 0.1', '0.8', '1,204'."""
+    h = max(0.0, float(secs or 0)) / 3600.0
+    return '0' if h == 0 else 'under 0.1' if h < 0.05 else ('%.1f' % h) if h < 100 else '{:,.0f}'.format(h)
+
+
+def share_words(x):
+    """Pure. A share as a percentage that still reads when it is tiny: '0%', 'under 0.01%', '0.03%', '4.2%'."""
+    if x is None:
+        return NOT_KNOWN
+    p = 100.0 * x
+    return '0%' if p == 0 else 'under 0.01%' if p < 0.005 else ('%.2f%%' % p) if p < 1 else ('%.1f%%' % p)
+
+
+def guest_row_words(r, g):
+    """Pure. One open guest change's row as words (not escaped) -> {'open', 'stands', 'runs', 'first', 'launcher'}."""
+    now = g['now']
+    began = (' on ' + day_name(g['runs_start'])) if g.get('runs_start') else ''
+    if not r['floor']:
+        age = NOT_KNOWN
+    elif r['exact']:
+        age = span(now - r['floor'])
+    else:                                                # no date from GitHub: the store's first sight is the latest it can have opened
+        age = ('about ' if r['opened'] else 'over ') + span(now - r['floor'])
+    if r['first_run'] and r['to_first'] is not None:
+        first = 'started %s%s after it was opened' % ('' if r['exact'] else 'about ', span(r['to_first']))
+    elif r['first_run']:
+        first = ('not known: it was opened before the train\'s record of test runs began%s' % began) if r['late'] else 'not known: its opening date is not on record'
+    elif r['late'] or (r['floor'] and not r['opened']):      # the record cannot say what ran before it began
+        first = 'no test run since the train\'s record of test runs began%s' % began
+    elif r['floor']:
+        first = 'no test run yet, %s%s after it was opened' % ('' if r['exact'] else 'about ', span(now - r['floor']))
+    else:
+        first = 'no test run yet'
+    launcher = ''
+    if r.get('looks'):
+        n, last = r['looks']
+        launcher = 'The automatic launcher looked at it %s in the last %s and started nothing (last at %s).' % (
+            'once' if n == 1 else '%d times' % n, span((g.get('log_hours') or 0) * 3600), stamp(last, '%H:%M') + ((' on ' + day_name(last)) if now - last > 20 * 3600 else ''))
+    return {'open': age, 'stands': GROUP_NAME.get(r['group'], NOT_KNOWN), 'first': first, 'launcher': launcher,
+            'runs': '%d finished, %d red, %d running, %d waiting' % (r['finished'], r['red'], r['running'], r['waiting'])}
+
+
+def guests_words(g):
+    """Pure. The "Guest changes" figures as words, shared by the page and the text view. Nothing here is escaped: logins
+    are other people's text, and the page escapes each string as it writes it."""
+    began = day_name(g.get('start'))
+    since = ('since the train\'s record began on %s' % began) if began else 'on the train\'s record'
+    names = ', '.join('%s %d' % kv for kv in g['by'][:3]) + ((' and %s' % count_of(len(g['by']) - 3, 'more author')) if len(g['by']) > 3 else '')
+    if not g['open']:
+        lead = 'No guest change is open now.'
+    else:
+        who = (', all by %s' % g['by'][0][0]) if (len(g['by']) == 1 and g['open'] > 1) else (', by %s' % g['by'][0][0]) if len(g['by']) == 1 else (': ' + names)
+        lead = '%s %s open%s.' % (count_of(g['open'], 'guest change'), 'is' if g['open'] == 1 else 'are', who)
+        if g['untested']:
+            lead += ' %s been open for more than %d hours with no test run started.' % (
+                'It has' if g['open'] == 1 else '%s of them %s' % ('{:,}'.format(g['untested']), 'has' if g['untested'] == 1 else 'have'), GUEST_GAP // 3600)
+        elif g['open'] == 1:
+            lead += ' It is not waiting untested: it has had a test run started, or is a draft, held, or under %d hours old.' % (GUEST_GAP // 3600)
+        else:
+            lead += ' None is waiting untested: each has had a test run started, or is a draft, held, or under %d hours old.' % (GUEST_GAP // 3600)
+    old = (' (%s already open when the train\'s record began%s %s not counted: %s opening date is not on record)' % (
+        '{:,}'.format(g['undated']), (' on ' + began) if began else '', 'is' if g['undated'] == 1 else 'are', 'its' if g['undated'] == 1 else 'their')) if g['part_7d'] else ''
+    t = g['runs']
+    runs_since = day_name(g.get('runs_start'))
+    return {'lead': lead, 'names': names or 'none', 'since': since, 'began': began,
+            'opened': '%d in the last 7 days%s' % (g['opened_7d'], old),
+            'runs': '%d in the last 24 hours; %d ended red%s' % (t['finished_24h'], t['red'], ('; %d more stopped early when a newer commit replaced them' % t['stopped']) if t['stopped'] else ''),
+            'now': '%d on a slot now, %d waiting for a slot' % (g['on_slot'], g['waiting']),
+            'hours': hours_words(t['secs']),
+            'share': ('share of the train\'s slot-hours not known' if g['share'] is None else '%s of the train\'s %s slot-hours%s' % (
+                share_words(g['share']), hours_words(g['all_secs']), (' since ' + runs_since) if runs_since else '')),
+            'mismatch': ('GitHub and the train\'s record name different authors for %s (%s): GitHub\'s is used.' % (
+                count_of(len(g['mismatch']), 'open change'), ', '.join('#%d' % n for n in g['mismatch'][:5]) + (' ...' if len(g['mismatch']) > 5 else ''))) if g.get('mismatch') else '',
+            'log': '' if (g['launcher'] or not any(r['first_run'] is None and not r['waiting'] for r in g['rows'])) else       # said only where a row would have used it
+                   'The automatic launcher\'s log could not be read: what it did for the changes with no test run is not known.'}
+
+
+def guests_text(d):
+    """Pure. The "Guest changes" card as a few lines of text."""
+    g = d.get('guests')
+    if g is None:
+        return ['GUEST CHANGES: not known (the train\'s record of changes could not be read this round)']
+    if not g['total']:
+        return ['GUEST CHANGES: none. No change by a guest (outside) author is open, and the train\'s record holds none.']
+    w = guests_words(g)
+    out = ['GUEST CHANGES: %s Opened: %d in the last 24 hours, %s. Seen %s: %d merged (%d in the last 24 hours), %d closed without merging (%d in the last 24 hours).' % (
+               w['lead'], g['opened_24h'], w['opened'], w['since'], g['merged'], g['merged_24h'], g['closed'], g['closed_24h']),
+           '  test runs for guest changes: %d finished, %s; %s; %s slot-hours used, %s.' % (g['runs']['finished'], w['runs'], w['now'], w['hours'], w['share'])]
+    for r in g['rows']:
+        x = guest_row_words(r, g)
+        out.append('  #%-6s %s; open %s; %s; test runs: %s; %s%s%s; labels: %s; %s' % (
+            r['pr'], r['author'], x['open'], x['stands'], x['runs'], 'NOT YET TESTED: ' if r['untested'] else '', x['first'], ('. ' + x['launcher'].rstrip('.')) if x['launcher'] else '',
+            ', '.join(str(l) for l in r['labels']) or 'none', plain_title(r['title'])[:70] or 'no title on record'))
+    if g['more']:
+        out.append('  and %d more' % g['more'])
+    for k in ('mismatch', 'log'):
+        if w[k]:
+            out.append('  ' + w[k])
+    return out
+
+
+_TOTAL = {'key': None, 'v': None}        # every run's time on a slot, added up at most once a minute (it is one pass over the runs)
+
+
+def read_guests(c, now, opens, metap, fleet=None):
+    """The store's side of the "Guest changes" card, in four small reads: the changes that are no longer open by authors
+    outside the fleet (asked for by author), the test runs of the guests' changes (asked for by change number, which
+    the store indexes), the first day of the store, and (at most once a minute) the time every run has spent on a slot.
+    -> {'authors': {number as text: login}, 'changes': [..], 'runs': [..], 'total', 'start', 'runs_start', 'mismatch'}:
+    see guest_summary. opens: read_changes()'s open changes; metap: the GitHub cache's changes."""
+    fleet = FLEET if fleet is None else fleet
+    authors, changes, mismatch = {}, [], []
+    for o in opens:
+        v = metap.get(str(o['pr'])) or {}
+        login, agree = author_of(v.get('user'), o.get('author'))
+        authors[str(o['pr'])] = login
+        if not agree:
+            mismatch.append(o['pr'])
+        if author_kind(login, fleet) == 'guest':
+            changes.append({'pr': o['pr'], 'author': login, 'state': 'OPEN', 'title': v.get('t') or '', 'base': o.get('base') or '', 'draft': o.get('draft'), 'labels': o.get('labels') or [],
+                            'created': v.get('created'), 'first_seen': o.get('first_seen'), 'closed_seen': None})
+    for pr, state, author, first, closed in c.execute(
+            "select pr, state, author, first_seen, closed_seen from changes where state != 'OPEN' and author is not null and author != '' and lower(author) not in (%s)" % ', '.join('?' * len(fleet)), tuple(fleet)):
+        if author_kind(author, fleet) == 'guest':
+            authors[str(pr)] = author
+            v = metap.get(str(pr)) or {}
+            changes.append({'pr': pr, 'author': author, 'state': state, 'title': v.get('t') or '', 'created': v.get('created'), 'first_seen': first, 'closed_seen': closed})
+    prs, runs = [x['pr'] for x in changes], []
+    for i in range(0, len(prs), 400):
+        part = prs[i:i + 400]
+        runs += c.execute('select pr, state, started_at, ended_at, steps, rc, notrun from rows where pr in (%s)' % ', '.join('?' * len(part)), part).fetchall()
+    start = c.execute('select min(first_seen) from changes').fetchone()[0]
+    key = int(now) // 60
+    if _TOTAL['key'] != key:
+        secs, n, first = c.execute("select sum(case when started_at is null then 0 when state = 'running' then ? - started_at when ended_at is not null then ended_at - started_at else 0 end), "
+                                   "count(started_at), min(started_at) from rows", (int(now),)).fetchone()
+        _TOTAL.update(key=key, v=((secs or 0, n or 0), first))
+    return {'authors': authors, 'changes': changes, 'runs': runs, 'total': _TOTAL['v'][0], 'start': start, 'runs_start': _TOTAL['v'][1], 'mismatch': mismatch}
+
+
 def enrich(d, now):
     meta = pr_meta(now)
     tt = {n: v.get('t') or '' for n, v in meta['p'].items()} or old_titles()
@@ -716,12 +1102,18 @@ def enrich(d, now):
     d['meta_age'] = (now - meta['ok']) if meta.get('ok') else None
     c = sqlite3.connect('file:%s?mode=ro' % os.path.join(STATE, 'state.db'), uri=True, timeout=5)
     opens, gone, facts, by_head = read_changes(c, now)
+    try:
+        gs = read_guests(c, now, opens, meta['p'])
+    except (sqlite3.Error, ValueError, TypeError):      # the card says "not known"; the rest of the page is still built
+        gs = None
+    authors = (gs or {}).get('authors') or {}
+    who = lambda pr: authors.get(str(pr)) or (meta['p'].get(str(pr)) or {}).get('user') or ''
     known = {n: dict(v, open=False) for n, v in meta['p'].items()}       # GitHub's facts, then the store's on top (it is the fresher)
     for o in opens:
         n = str(o['pr'])
         known[n] = dict(known.get(n) or {}, base=o['base'] or (known.get(n) or {}).get('base') or '', draft=o['draft'], open=True)
     heads = heads_index(known)
-    info = lambda pr, rel: change_info(pr if str(pr or '').isdigit() else None, known, heads, relno, rel, tt.get(str(pr), ''))
+    info = lambda pr, rel: change_info(pr if str(pr or '').isdigit() else None, known, heads, relno, rel, tt.get(str(pr), ''), who(pr))
     # typical run time per sort of row, from rows that ended green in the last 48 hours
     typ = collections.defaultdict(list)
     recent = {'green': 0, 'red': 0, 'stopped': 0, 'reds': []}
@@ -809,6 +1201,21 @@ def enrich(d, now):
     facts['running'] = num(r['pr'] for v in d['hosts'].values() for r in v['slots'].values())
     facts['waiting'] = num(x['pr'] for x in d['queue'])
     d['changes'] = change_summary(now, opens, gone, known, heads, facts, relno)
+    d['guests'] = None
+    if gs is not None:
+        on_slot = collections.defaultdict(list)
+        for v in d['hosts'].values():
+            for r in v['slots'].values():
+                if str(r['pr'] or '').isdigit():
+                    on_slot[int(r['pr'])].append((now - r['mins'] * 60.0) if r['mins'] is not None else now)
+        for ch in gs['changes']:
+            if ch['state'] == 'OPEN':
+                ch['group'], ch['held'] = stands(ch, known, facts)
+        ask = [ch['pr'] for ch in gs['changes'] if ch['state'] == 'OPEN']        # the launcher's log is read only while a guest change is open
+        g = d['guests'] = guest_summary(now, gs['changes'], gs['runs'], on_slot, {int(x['pr']): x['n'] for x in d['queue'] if x['pr'].isdigit()}, gs['total'], gs['start'], gs['runs_start'],
+                                        read_looks(ask, now) if ask else {'hours': 0.0, 'looks': {}}, mismatch=gs['mismatch'])
+        for r in g['rows']:
+            r['info'] = info(r['pr'], str(r['pr']) in rel_n)
     busy = sum(len(v['slots']) for v in d['hosts'].values())
     waiting = sum(x['n'] for x in d['queue'])
     for h, v in d['hosts'].items():
@@ -900,7 +1307,7 @@ def changes_text(d):
 def text(d):
     f = lambda v, s='%.1f': (s % v) if v is not None else '-'
     out = ['BUILD SERVERS  %s (%s UTC)' % (local(d['now']), time.strftime('%H:%M:%S', time.gmtime(d['now']))), d['headline'], '']
-    out += changes_text(d) + ['']
+    out += changes_text(d) + guests_text(d) + ['']
     rel = rel_name(d.get('relno'), 'RELEASE')
     for h in sorted(d['hosts']):
         v = d['hosts'][h]
@@ -982,6 +1389,11 @@ tr.k-plan>td:first-child{border-left-color:var(--kp)}tr.k-fix>td:first-child{bor
 .strip .hb i{display:block;width:100%;max-width:20px;min-height:1px;background:var(--fill);border-radius:3px 3px 0 0}.strip .hb b{font-weight:600}.strip .hb.z b{color:var(--mute);font-weight:400}
 .strip .hr{font-size:11.5px;color:var(--mute);text-align:center;border-top:1px solid var(--line);padding-top:1px}.strip .hr.cur{color:var(--ink);font-weight:650}
 .grp{list-style:none;margin:0 0 6px;padding:0;columns:2;column-gap:22px;font-size:13.5px}.grp li{break-inside:avoid;padding:1px 0;display:flex}.grp li b{flex:0 0 30px;text-align:right;margin-right:7px;font-variant-numeric:tabular-nums}
+.gst{margin-bottom:16px}.gst h2{margin-bottom:6px}.gst .lead{margin:0 0 8px;font-size:14.5px;max-width:1200px}
+.gst .tiles{grid-template-columns:repeat(6,minmax(0,1fr));gap:6px 18px;margin:0 0 8px}.gst .tile{padding:2px 0}.gst .tile .v{font-size:25px}.gst .tile .u{overflow-wrap:anywhere}
+@media (max-width:1150px){.gst .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.gst table{font-size:13.5px}.gst td{padding:5px 12px 5px 0}.gst td.t{width:22%}.gst td.st{min-width:150px}.gst td .tag{margin:0 4px 0 0}.gst .why{color:var(--mute)}
+.kc-guest{background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink)}.kc-warn{background:var(--warn)}
 .grp li.z{color:var(--mute)}.by{font-size:13px;margin:3px 0 0}.by .chip{margin:0 3px 0 8px}.by .n{font-variant-numeric:tabular-nums;font-weight:650}
 """
 
@@ -1049,6 +1461,8 @@ def tip_html(i, run=''):
     else:
         out.append('<p><b>No change number is on record for this run.</b></p>')
     out.append('<p><b>Release:</b> %s</p><p><b>Kind:</b> %s</p>' % (e(i.get('release') or 'not known'), e(i.get('kindwords') or 'not known')))
+    if i.get('who') == 'guest':
+        out.append('<p><b>Author:</b> %s, a guest (outside) author</p>' % e(str(i.get('author') or '')))
     if run:
         out.append('<p class="run">%s</p>' % e(run))
     return '<div class="tip" role="tooltip">%s</div>' % ''.join(out)
@@ -1057,6 +1471,51 @@ def tip_html(i, run=''):
 def chip_html(i):
     """Pure. The kind of a change as a short word on its colour ('' for a run with no change number)."""
     return ('<span class="chip kc-%s">%s</span>' % (i['kind'], html.escape(i['chip']))) if i.get('kind') else ''
+
+
+def guest_chip(i):
+    """Pure. The word 'guest' beside the kind chip of a change written by an outside author; '' for everyone else."""
+    return '<span class="chip kc-guest">guest</span>' if i.get('who') == 'guest' else ''
+
+
+def guests_card(d):
+    """Pure. The "Guest changes" card: how many changes outside authors have open, what became of the others, the test
+    runs the train gave them, and one row for each open one. Logins, titles and labels are escaped here."""
+    e = html.escape
+    g = d.get('guests')
+    head = '<div class="card gst"><h2><span>Guest changes</span><span class="badge%s"%s>%s</span></h2>'
+    if g is None:
+        return head % ('', ' style="color:var(--mute)"', 'not known') + '<p class="foot">Not known this round: the train\'s record of changes could not be read.</p></div>'
+    if not g['total']:
+        return head % ('', ' style="color:var(--mute)"', 'none') + '<p class="foot">No change by a guest (outside) author is open, and the train\'s record holds none.</p></div>'
+    w = guests_words(g)
+    out = [head % ((' warn', '', '%d open &middot; &#9650; %d not yet tested' % (g['open'], g['untested'])) if g['untested'] else ('', ' style="color:var(--mute)"', '%d open' % g['open']))]
+    out.append('<p class="lead">%s</p>' % e(w['lead']))
+    out.append('<div class="tiles">' + ''.join('<div class="tile"><div class="k">%s</div><div class="v">%s</div><div class="u">%s</div></div>' % tuple(e(x) for x in t) for t in (
+        ('Open now', '%d' % g['open'], w['names']),
+        ('Opened, last 24 hours', '%d' % g['opened_24h'], w['opened']),
+        ('Merged', '%d' % g['merged'], '%s; %d in the last 24 hours' % (w['since'], g['merged_24h'])),
+        ('Closed without merging', '%d' % g['closed'], '%s; %d in the last 24 hours' % (w['since'], g['closed_24h'])),
+        ('Test runs finished', '%d' % g['runs']['finished'], '%s; %s' % (w['runs'], w['now'])),
+        ('Build-slot hours used', w['hours'], w['share']))) + '</div>')
+    if g['rows']:
+        out.append('<table><tr><th>Change</th><th>What it is</th><th>Author</th><th>Open for</th><th>Where it stands</th><th>Test runs so far</th><th>From opening to its first test run</th><th>Labels</th></tr>')
+        for r in g['rows']:
+            x = guest_row_words(r, g)
+            i = r.get('info') or {'pr': str(r['pr']), 'plain': plain_title(r['title']), 'for': None, 'kind': '', 'chip': '', 'author': r['author'], 'who': 'guest'}
+            run = 'Open for %s. Where it stands: %s. Test runs on the train\'s record: %s. First test run: %s.%s' % (x['open'], x['stands'], x['runs'], x['first'], (' ' + x['launcher']) if x['launcher'] else '')
+            out.append('<tr class="chg%s" tabindex="0"><td class="num"><b>#%d</b>%s</td><td class="t">%s%s</td><td class="num">%s</td><td class="num">%s</td><td class="st" title="%s">%s</td><td class="num">%s</td><td>%s%s%s</td><td>%s</td></tr>' % (
+                (' k-%s' % i['kind']) if i.get('kind') else '', r['pr'], tip_html(i, run), chip_html(i), e(plain_title(r['title']) or 'no title on record'), e(r['author']), e(x['open']),
+                e(GROUP_WHY.get(r['group'], '')), e(x['stands']), e(x['runs']), '<span class="chip kc-warn">&#9650; not yet tested</span> ' if r['untested'] else '', e(x['first']),
+                ('. <span class="why">%s</span>' % e(x['launcher'])) if x['launcher'] else '',
+                ''.join('<span class="tag">%s</span>' % e(str(l)) for l in r['labels']) or 'none'))
+        out.append('</table>')
+    out.append('<p class="foot">%s%s%sOldest first. "Not yet tested" marks a change that is ready (not a draft, not held), has been open for more than %d hours and has had no test run started. '
+               'Test runs, merges and closes are counted from the train\'s own record%s.</p></div>' % (
+                   ('and %d more open guest %s. ' % (g['more'], 'change' if g['more'] == 1 else 'changes')) if g['more'] else '',
+                   (e(w['mismatch']) + ' ') if w['mismatch'] else '', (e(w['log']) + ' ') if w['log'] else '', GUEST_GAP // 3600,
+                   (', which began on %s' % e(w['began'])) if w['began'] else ''))
+    return ''.join(out)
 
 
 def changes_card(d):
@@ -1098,6 +1557,7 @@ def page(d, every):
     out.append('<h1>Build servers, live</h1><p class="when">%s (%s UTC) &middot; updates every %d s &middot; scheduler: %s</p><p class="head">%s</p>' % (
         e(local(d['now'])), time.strftime('%H:%M:%S', time.gmtime(d['now'])), every, ('new v3 engine' if d['engine'] else 'old picker (engine off)'), e(d['headline'])))
     out.append(changes_card(d))
+    out.append(guests_card(d))
     sw = lambda c: '<i class="sw %s"></i>' % c
     ch = lambda k, t: '<span class="chip kc-%s">%s</span>' % (k, t)
     key = [
@@ -1120,6 +1580,9 @@ def page(d, every):
         (ch('fix', e(rel_name(relno, 'fix'))), 'a bug fix for the next release: the title starts with "fix" and the change targets main.'),
         (ch('tool', 'tooling'), 'work on the build train or the test tooling: neither the plan nor a product fix.'),
         (ch('other', 'other'), 'anything else, such as documentation, a dependency update or a new feature with no plan step in its title.'),
+        ('<span class="chip kc-guest">guest</span>', 'the change was written by a guest: an outside author, not the fleet\'s own account. Its note names the author. Changes by the fleet carry no such mark.'),
+        ('Guest changes', 'a guest is any author other than the fleet\'s own (%s) or a robot such as dependabot. Authors come from GitHub\'s list of open changes and from the train\'s record; test runs, merges and closes are counted from the train\'s record. '
+                          'A change counts as merged or closed when the record first saw it so. Slot-hours are the time test runs spent on a build slot. Dates and times are local.' % e(', '.join(FLEET))),
         ('Kind and release', 'both are worked out from the change\'s title and from the branch it targets (following a stack of changes down to its bottom), so a wrongly titled change can be wrongly coloured.'),
         ('Point at a slot or a waiting change', 'a note says what the change is for, its release and its kind. It stays until you move off, and the page stops updating while you read. The Tab key reaches each one too.'),
         ('Changes, hour by hour', 'changes merged and opened in each of the last 12 clock hours. A change counts as opened at the time GitHub says it was created; one that has since merged or closed, at the time the train first saw it.'),
@@ -1161,7 +1624,7 @@ def page(d, every):
             out.append('<div class="slot hh%d%s%s" tabindex="0"><div class="top"><span><span class="sl">%s</span><span class="pr">#%s</span>%s%s</span><span class="cores">%s</span></div><div class="what">%s</div><div class="ttl">%s<span class="tx">%s</span></div><div class="meta"><span>%s%s</span><span>%s%s</span></div>%s%s</div>' % (
                 heat(r.get('cores')), ' rel' if r['release'] else '', (' k-%s' % i['kind']) if i['kind'] else '',
                 e(s), e(str(r['pr'] or '-')), ('<span class="tag">%s</span>' % e(rel)) if r['release'] else '', '<span class="tag">&#9650; long</span>' if r['long'] else '', cores,
-                e(r['what']), chip_html(i), e(r['title'] or '(no title on record)'), e(r['lane'] or r['kind']), steps, dur(mins), (' of ~%s' % dur(r['typ'])) if r['typ'] else '',
+                e(r['what']), chip_html(i) + guest_chip(i), e(r['title'] or '(no title on record)'), e(r['lane'] or r['kind']), steps, dur(mins), (' of ~%s' % dur(r['typ'])) if r['typ'] else '',
                 ('<div class="bar"><i style="width:%.0f%%"></i></div>' % w) if base else '', tip_html(i, run)))
         out.append('</div><p class="foot">I/O pressure %s%% &middot; 15-minute load %.0f &middot; disk free %.0f GB &middot; placed on this server and waiting: %d &middot; server figures read <span class="%s">%.0f s ago%s</span>; each run\'s cores are measured once a minute</p></div>' % (
             f(v['io10']), v['load15'], v['disk_free_gb'], v['placed_waiting'], 'stale' if v['age'] > 60 else '', v['age'], ' (STALE)' if v['age'] > 60 else ''))
@@ -1174,7 +1637,7 @@ def page(d, every):
         i = x['info']
         run = 'Waiting for a build slot: %d launch%s (%s), the longest for %s. Priority: %s (%d).' % (x['n'], '' if x['n'] == 1 else 'es', x['what'], dur(x['wait']), names.get(x['cls'], 'normal'), x['cls'])
         out.append('<tr class="chg%s" tabindex="0"><td class="num">%s (%d)%s</td><td class="t">%s<b>#%s</b> %s</td><td>%s%s</td><td class="num">%s</td></tr>' % (
-            (' k-%s' % i['kind']) if i['kind'] else '', e(names.get(x['cls'], 'normal')), x['cls'], tip_html(i, run), chip_html(i), e(x['pr']),
+            (' k-%s' % i['kind']) if i['kind'] else '', e(names.get(x['cls'], 'normal')), x['cls'], tip_html(i, run), chip_html(i) + guest_chip(i), e(x['pr']),
             e(x['title'] or ''), e(x['what']), (' &middot; %d launches' % x['n']) if x['n'] > 1 else '', dur(x['wait'])))
     if not d['queue']:
         out.append('<tr><td colspan="4">nothing is waiting</td></tr>')

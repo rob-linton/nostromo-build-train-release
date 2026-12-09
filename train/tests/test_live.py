@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Tests for the live page (train/bin/live.py): the release number, the walk down a stack of changes, the kind rules, the
-description cleaner, the grouping of open changes, the GitHub cache, and the page itself. Everything is made-up dicts
-and a temp folder: no network, no live store, nothing under ~/train-v3. Run: python3 train/tests/test_live.py"""
+description cleaner, the grouping of open changes, the GitHub cache, the page itself, and the guests (who is one, the
+"Guest changes" figures, the launcher's log, the chip and the card). Everything is made-up dicts and a temp folder: no
+network, no live store, nothing under ~/train-v3. Run: python3 train/tests/test_live.py"""
 import json
 import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 from html.parser import HTMLParser
@@ -16,6 +18,7 @@ TMP = tempfile.mkdtemp(prefix="test-live-")
 os.environ["TRAIN_V3_STATE"] = os.path.join(TMP, "state")       # set before the import: live.py reads them once
 os.environ["TRAIN_RR"] = os.path.join(TMP, "rr")
 os.environ["TRAIN_V3_CACHE"] = os.path.join(TMP, "cache")
+os.environ.pop("TRAIN_FLEET_AUTHORS", None)                     # the tests below expect the default fleet login
 for d_ in ("state", "rr", "cache"):
     os.makedirs(os.path.join(TMP, d_))
 sys.dont_write_bytecode = True
@@ -31,6 +34,13 @@ def check(name, cond):
     ran.append(name)
     if not cond:
         fails.append(name)
+
+
+def cut(text, a, b):
+    """The part of `text` from marker a up to marker b; '' when either is missing, so a check on it fails and does not crash."""
+    i = text.find(a)
+    j = text.find(b, i + 1) if i >= 0 else -1
+    return text[i:j] if j >= 0 else ""
 
 
 def no_network():
@@ -328,7 +338,8 @@ def picture(relno):
                    {"pr": "?", "title": "", "n": 1, "wait": 3.0, "cls": 5, "release": False, "what": "Automatic check", "info": L.change_info(None, kn, hd, relno, False)}],
          "recent": {"green": 5, "red": 1, "stopped": 0, "reds": [{"pr": 86091, "tag": "t", "what": "Tests", "mins_ago": 4.0, "title": EVIL}]},
          "started_1h": 9, "merge": {"main": [{"pr": "86091", "title": EVIL}], "integration": []},
-         "changes": L.change_summary(NOW, opens, ended, known, L.heads_index(known), facts, relno, hour=H)}
+         "changes": L.change_summary(NOW, opens, ended, known, L.heads_index(known), facts, relno, hour=H),
+         "guests": L.guest_summary(NOW, [], [])}                       # no guest anywhere: the card is one line (section 9 fills it)
     return d
 
 
@@ -412,6 +423,239 @@ check("page: with no release number the label stays 'release', and nothing break
       and 'class="chip kc-fix">fix<' in doc and "not known: GitHub has not answered yet" in doc)
 
 # ---------------------------------------------------------------------------------------------------------------------
+# 9. guests: who is one, the figures of the "Guest changes" card, the launcher's log, the chip and the card on the page
+check("author: the fleet's own login is fleet, whatever its case", L.author_kind("demo-maintainer") == "fleet" and L.author_kind(" demo-maintainer ") == "fleet")
+check("author: an outside login is a guest", L.author_kind("guest-contributor-SampleCompany") == "guest")
+check("author: both spellings of a robot are a bot, not a guest", L.author_kind("dependabot[bot]") == "bot" and L.author_kind("app/dependabot") == "bot" and L.author_kind("App/Renovate") == "bot")
+check("author: an empty or missing login is 'not known', never a guest", L.author_kind("") == "not known" and L.author_kind(None) == "not known" and L.author_kind("   ") == "not known")
+two = L.fleet_authors("demo-maintainer, Second-Fleet ,")
+check("author: the setting with two logins makes both the fleet's, and only those", two == ("demo-maintainer", "second-fleet") and L.author_kind("second-fleet", two) == "fleet" and
+      L.author_kind("SECOND-Fleet", two) == "fleet" and L.author_kind("demo-maintainer", two) == "fleet" and L.author_kind("third", two) == "guest" and L.author_kind("second-fleet") == "guest")
+check("author: the setting unset or empty means the default login", L.fleet_authors(None) == ("demo-maintainer",) == L.fleet_authors("") == L.fleet_authors(" , ") and L.FLEET == ("demo-maintainer",))
+got = subprocess.run([sys.executable, "-B", "-c", "import live; print(live.FLEET, live.author_kind('beta'), live.author_kind('demo-maintainer'), live.author_kind('app/x'))"],
+                     capture_output=True, text=True, cwd=os.path.join(os.path.dirname(HERE), "bin"), env=dict(os.environ, TRAIN_FLEET_AUTHORS="alpha,beta"))
+check("author: TRAIN_FLEET_AUTHORS is read from the environment", got.stdout.strip() == "('alpha', 'beta') fleet guest bot")
+check("author: GitHub's login is used when it has one, else the store's; two different names disagree",
+      L.author_of("gh", "store") == ("gh", False) and L.author_of("", "store") == ("store", True) and L.author_of("gh", None) == ("gh", True) and L.author_of(None, "") == ("", True))
+check("author: the two spellings of one robot agree, and so does a change of case; a person named like a robot does not",
+      L.author_of("dependabot[bot]", "app/dependabot") == ("dependabot[bot]", True) and L.author_of("demo-maintainer", "demo-maintainer")[1] and not L.author_of("dependabot", "app/dependabot")[1])
+
+S0, R0 = NOW - 3 * 86400, NOW - 5 * 86400            # the made-up store's record of changes began three days ago, of runs five
+GREEN, RED = '[[0, "T:a"]]', '[[0, "T:a"], [101, "T:b"]]'
+HR = 3600
+
+
+def ch(pr, author, state="OPEN", **kw):
+    c_ = {"pr": pr, "author": author, "state": state, "title": "feat(x): thing %d" % pr, "draft": False, "labels": [], "created": NOW - 5 * HR, "first_seen": NOW - 5 * HR + 60,
+          "closed_seen": None, "group": "idle", "held": False}
+    c_.update(kw)
+    return c_
+
+
+others = [ch(1, "demo-maintainer"), ch(2, "app/dependabot"), ch(3, "dependabot[bot]"), ch(4, ""), ch(5, None), ch(6, "demo-maintainer", "MERGED", closed_seen=NOW - 60), ch(7, "app/dependabot", "CLOSED", closed_seen=NOW - 60)]
+other_runs = [(1, "ended", NOW - 900, NOW - 600, RED, 1, None), (2, "ended", NOW - 900, NOW - 600, GREEN, 0, None), (4, "running", NOW - 900, None, "[]", None, None)]
+g0 = L.guest_summary(NOW, others, other_runs, {1: [NOW - 60], 4: [NOW - 900]}, {2: 3}, (36000.0, 10), S0, R0, {"hours": 4.0, "looks": {1: (2, NOW - 60)}})
+check("guests: none. The fleet, both robots and a change with no author are not guests, and neither are their runs", g0["total"] == 0 and g0["open"] == 0 and g0["rows"] == [] and g0["by"] == [] and
+      g0["runs"] == {"finished": 0, "finished_24h": 0, "red": 0, "red_24h": 0, "stopped": 0, "secs": 0.0} and g0["on_slot"] == 0 and g0["waiting"] == 0 and
+      (g0["merged"], g0["closed"], g0["opened_24h"], g0["untested"], g0["more"]) == (0, 0, 0, 0, 0) and g0["share"] == 0.0)
+check("guests: an empty store gives zeros and a share that is not known, not an error", L.guest_summary(NOW, [], [])["total"] == 0 and L.guest_summary(NOW, [], [])["share"] is None)
+
+g1 = L.guest_summary(NOW, others + [ch(201, "ann")], other_runs, {}, {}, (36000.0, 10), S0, R0, {"hours": 4.0, "looks": {}})
+r1 = g1["rows"][0]
+w1 = L.guest_row_words(r1, g1)
+check("guests: one guest with no runs is one open change, all zeros, marked not yet tested after five hours", (g1["total"], g1["open"], g1["by"], g1["untested"]) == (1, 1, [("ann", 1)], 1) and
+      (r1["pr"], r1["finished"], r1["red"], r1["running"], r1["waiting"], r1["first_run"], r1["to_first"], r1["untested"]) == (201, 0, 0, 0, 0, None, None, True) and g1["runs"]["secs"] == 0)
+check("guests: its row in words", w1 == {"open": "5 h 00 min", "stands": "nothing running and nothing asked for", "first": "no test run yet, 5 h 00 min after it was opened", "launcher": "",
+                                         "runs": "0 finished, 0 red, 0 running, 0 waiting"})
+check("guests: one guest, one change: the lead is singular", L.guests_words(g1)["lead"] == "1 guest change is open, by ann. It has been open for more than 2 hours with no test run started.")
+
+mixed = others + [
+    ch(201, "ann"),                                                                 # no run at all: not yet tested
+    ch(202, "ann", created=NOW - 10 * HR, group="red"),                             # a green run and a red one
+    ch(203, "bob", created=NOW - 3 * HR, group="testing"),                          # a run on a slot now
+    ch(204, "bob", created=NOW - 4 * HR, group="slot"),                             # two launches waiting for a slot, none started
+    ch(205, "ann", draft=True, group="draft"),                                      # a draft
+    ch(206, "ann", labels=["train-hold"], group="held"),                            # held by its label
+    ch(207, "ann", held=True),                                                      # held by the signer
+    ch(208, "ann", created=NOW - 1 * HR),                                           # under two hours old
+    ch(209, "ann"),                                                                 # its one run was stopped on purpose: a run did start
+    ch(210, "ann"),                                                                 # a launch cancelled before it reached a slot: no run started
+    ch(211, "cat", created=None, first_seen=S0),                                    # there when the store began: no opening date
+    ch(212, "cat", created=R0 - 86400),                                             # opened before the record of runs began
+    ch(213, "cat", created=None, first_seen=NOW - 6 * HR),                          # GitHub silent: the store's first sight is used
+    ch(214, "ann", created=NOW - 2 * HR + 100), ch(215, "ann", created=NOW - 2 * HR - 100),      # either side of two hours
+    ch(401, "ann", "MERGED", created=None, first_seen=S0, closed_seen=NOW - HR),
+    ch(402, "ann", "MERGED", created=None, first_seen=S0 + 100, closed_seen=NOW - 2 * 86400),
+    ch(403, "bob", "CLOSED", created=NOW - 2 * 86400, closed_seen=NOW - 100),
+    ch(404, "bob", "CLOSED", created=None, first_seen=S0, closed_seen=None)]
+mixed_runs = other_runs + [
+    (202, "ended", NOW - 9 * HR, NOW - 9 * HR + 600, GREEN, 0, None), (202, "ended", NOW - 8 * HR, NOW - 8 * HR + 1200, RED, 0, None),
+    (203, "running", NOW - 600, None, "[]", None, None),
+    (209, "ended", NOW - 7000, NOW - 6900, "[]", 143, "stopped-superseded reason=superseded"),
+    (210, "notrun", None, NOW - 6000, None, None, "cancelled-while-queued reason=stale-pr-head"),
+    (211, "ended", NOW - 30 * HR, NOW - 30 * HR + 300, GREEN, 0, None), (212, "ended", NOW - 2 * HR, NOW - 2 * HR + 300, RED, 0, None),
+    (401, "ended", NOW - 50 * HR, NOW - 50 * HR + 500, RED, 0, None)]
+looks = {"hours": 4.5, "looks": {201: (2, NOW - HR), 204: (1, NOW - 100), 202: (5, NOW - 50), 210: (1, NOW - 2 * HR)}}
+gm = L.guest_summary(NOW, mixed, mixed_runs, {203: [NOW - 600], 1: [NOW - 60]}, {204: 2, 2: 3}, (36000.0, 50), S0, R0, looks, cap=99, mismatch=[9, 3])
+rm = {r["pr"]: r for r in gm["rows"]}
+wm = {n: L.guest_row_words(r, gm) for n, r in rm.items()}
+check("guests: counted once each, open ones by author, the busiest author first", (gm["total"], gm["open"]) == (19, 15) and gm["by"] == [("ann", 10), ("cat", 3), ("bob", 2)] and gm["more"] == 0)
+check("guests: a finished green run and a red one", (rm[202]["finished"], rm[202]["red"], rm[202]["running"], rm[202]["waiting"], rm[202]["stopped"]) == (2, 1, 0, 0, 0) and
+      wm[202]["runs"] == "2 finished, 1 red, 0 running, 0 waiting" and wm[202]["stands"] == "tests failed: waiting for its author")
+check("guests: a run on a slot now, and launches waiting for a slot", (rm[203]["finished"], rm[203]["running"], rm[203]["waiting"]) == (0, 1, 0) and (rm[204]["running"], rm[204]["waiting"]) == (0, 2) and
+      wm[203]["runs"] == "0 finished, 0 red, 1 running, 0 waiting" and wm[204]["runs"] == "0 finished, 0 red, 0 running, 2 waiting" and (gm["on_slot"], gm["waiting"]) == (1, 2))
+check("guests: the time from opening to the first test run starting", rm[202]["first_run"] == NOW - 9 * HR and rm[202]["to_first"] == HR and wm[202]["first"] == "started 1 h 00 min after it was opened" and
+      rm[203]["to_first"] == 3 * HR - 600 and wm[203]["first"] == "started 2 h 50 min after it was opened" and rm[213]["to_first"] is None and wm[213]["open"] == "about 6 h 00 min")
+check("guests: the runs add up: 5 finished (3 in the last day), 3 red (2 in the last day), 1 stopped on purpose, none of the fleet's",
+      gm["runs"] == {"finished": 5, "finished_24h": 3, "red": 3, "red_24h": 2, "stopped": 1, "secs": 600.0 + 1200 + 600 + 100 + 300 + 300 + 500} and abs(gm["share"] - 0.1) < 1e-9)
+check("guests: not yet tested = ready, over two hours old and no run started", [n for n in sorted(rm) if rm[n]["untested"]] == [201, 204, 210, 213, 215] and gm["untested"] == 5)
+check("guests: a draft is not marked", not rm[205]["untested"] and rm[205]["first_run"] is None)
+check("guests: a held change is not marked, by its label or by the signer", not rm[206]["untested"] and rm[206]["held"] and not rm[207]["untested"] and rm[207]["held"] and not rm[201]["held"])
+check("guests: a change under two hours old is not marked, and two hours is the line", not rm[208]["untested"] and not rm[214]["untested"] and rm[215]["untested"])
+check("guests: a run that started is enough, even one stopped on purpose or one still going; a launch cancelled before a slot is not a run",
+      not rm[202]["untested"] and not rm[203]["untested"] and not rm[209]["untested"] and rm[209]["stopped"] == 1 and rm[209]["finished"] == 0 and rm[210]["untested"] and rm[210]["first_run"] is None)
+check("guests: a change with launches waiting but none started is still marked, and says where it stands", rm[204]["untested"] and wm[204]["stands"] == "waiting for a build slot")
+check("guests: the launcher's looks are told only for a change with no run started and nothing waiting", rm[201]["looks"] == (2, NOW - HR) and rm[210]["looks"] == (1, NOW - 2 * HR) and
+      rm[204]["looks"] is None and rm[202]["looks"] is None and rm[208]["looks"] is None and
+      wm[201]["launcher"].startswith("The automatic launcher looked at it 2 times in the last 4 h 30 min and started nothing (last at ") and
+      wm[210]["launcher"].startswith("The automatic launcher looked at it once in the last 4 h 30 min") and wm[204]["launcher"] == "" and wm[202]["launcher"] == "")
+check("guests: a change that was there when the store began has no opening date: 'over', and its time to a first run is not known",
+      rm[211]["opened"] is None and rm[211]["to_first"] is None and wm[211]["open"] == "over 3 days" and wm[211]["first"] == "not known: its opening date is not on record")
+check("guests: a change opened before the record of runs began does not get a made-up time to its first run",
+      rm[212]["late"] and rm[212]["to_first"] is None and wm[212]["first"].startswith("not known: it was opened before the train's record of test runs began on "))
+check("guests: oldest first, a change with no opening date by the store's first sight", [r["pr"] for r in gm["rows"]][:3] == [212, 211, 202] and gm["rows"][-1]["pr"] == 208)
+check("guests: merged and closed without merging, in the last day and in all", (gm["merged"], gm["merged_24h"], gm["closed"], gm["closed_24h"]) == (2, 1, 2, 1))
+check("guests: opened in the last day and the last week, from GitHub's date or a first sight later than the store's start; the rest are said to be undated",
+      (gm["opened_24h"], gm["opened_7d"], gm["undated"], gm["part_24h"], gm["part_7d"]) == (13, 16, 3, False, True) and
+      "(3 already open when the train's record began on " in L.guests_words(gm)["opened"] and L.guests_words(gm)["opened"].startswith("16 in the last 7 days ("))
+old_store = L.guest_summary(NOW, mixed, mixed_runs, {}, {}, (36000.0, 50), NOW - 30 * 86400, NOW - 30 * 86400, looks, cap=99)
+check("guests: once the store is over a week old the week's figure needs no caveat", not old_store["part_7d"] and L.guests_words(old_store)["opened"] == "%d in the last 7 days" % old_store["opened_7d"])
+wg = L.guests_words(gm)
+check("guests: the words: who, the gap, the hours and the share", wg["lead"] == "15 guest changes are open: ann 10, cat 3, bob 2. 5 of them have been open for more than 2 hours with no test run started." and
+      wg["hours"] == "1.0" and wg["share"].startswith("10.0% of the train's 10.0 slot-hours since ") and wg["now"] == "1 on a slot now, 2 waiting for a slot" and
+      wg["runs"] == "3 in the last 24 hours; 3 ended red; 1 more stopped early when a newer commit replaced them" and wg["log"] == "" and "#3, #9" in wg["mismatch"])
+calm = L.guest_summary(NOW, [ch(202, "ann", created=NOW - 10 * HR), ch(205, "ann", draft=True)], mixed_runs, {}, {}, None, S0, R0, None)
+check("guests: nothing untested says so; a share and a launcher's log that could not be read say not known", calm["untested"] == 0 and "None is waiting untested" in L.guests_words(calm)["lead"] and
+      L.guests_words(calm)["share"] == "share of the train's slot-hours not known" and "could not be read" in L.guests_words(calm)["log"] and not calm["launcher"])
+check("guests: tiny and zero figures still read", [L.hours_words(x) for x in (0, 100, 2765, 3600 * 2778.4)] == ["0", "under 0.1", "0.8", "2,778"] and
+      [L.share_words(x) for x in (None, 0, 0.00001, 0.000288, 0.042)] == ["not known", "0%", "under 0.01%", "0.03%", "4.2%"] and
+      [L.span(x) for x in (0, 59, 2400, 7140, 14 * HR, 3 * 86400)] == ["0 min", "0 min", "40 min", "1 h 59 min", "14 h", "3 days"])
+many = [ch(500 + i, "ann", created=NOW - (30 - i) * HR) for i in range(15)]
+gc = L.guest_summary(NOW, many, [], {}, {}, (36000.0, 50), S0, R0, looks)
+check("guests: the table stops at twelve rows, oldest first, and counts the rest", len(gc["rows"]) == 12 == L.GUEST_ROWS and gc["more"] == 3 and gc["open"] == 15 and
+      [r["pr"] for r in gc["rows"]] == list(range(500, 512)) and gc["untested"] == 15)
+check("guests: thirteen rows is one more than the table shows", L.guest_summary(NOW, many[:13], [])["more"] == 1 and L.guest_summary(NOW, many[:12], [])["more"] == 0)
+
+# the launcher's log: clock times with no date; a late line must not move the others' dates
+END = 1796786431                                       # 03:20:31 UTC on 9 Dec 2026, the moment the made-up log was last written
+LOG = "\n".join([
+    "23:50:00Z NONE #201 aaaaaaaa ()", "23:55:10Z NONE #202 bbbbbbbb (TL-HOLD-INT left no gate)", "23:58:00Z WC-HELD #201 aaaaaaaa (whole-crate gate waits for DUE)",
+    "00:04:00Z NONE #201 aaaaaaaa ()", "00:04:00Z NEW-DONE #203 cccccccc every gate has a launch record (no cover launched)",
+    "03:17:33Z NONE #204 dddddddd ()", "22:14:32Z LAUNCH #999 eeeeeeee gates: scripts/x.sh -> cover999  (ended 03:19:58Z)", "03:14:00Z LAUNCH #998 ffffffff gates: scripts/y.sh",
+    "03:20:31Z NONE #204 dddddddd ()", "03:20:31Z SKIP #205 not open", "not a log line", ""])
+lk = L.launcher_looks(LOG, [201, 202, 204, 205, 777], END + 20, END)
+day = END // 86400 * 86400
+check("launcher log: a NONE line is a look that started nothing, counted for each change asked about", {n: v[0] for n, v in lk["looks"].items()} == {201: 2, 202: 1, 204: 2})
+check("launcher log: the last look's moment, across midnight and past lines written late with an earlier time",
+      lk["looks"][201][1] == day + 4 * 60 and lk["looks"][202][1] == day - 86400 + 23 * 3600 + 55 * 60 + 10 and lk["looks"][204][1] == END and abs(lk["hours"] - (3.5 + 51 / 3600.0)) < 0.01)
+check("launcher log: a change it never looked at, or one not asked about, is not in the answer", 205 not in lk["looks"] and 777 not in lk["looks"] and 203 not in lk["looks"] and 999 not in lk["looks"])
+check("launcher log: an empty log is no looks", L.launcher_looks("", [201], END) == {"hours": 0.0, "looks": {}} and L.launcher_looks("junk\n", [201], END)["looks"] == {})
+check("launcher log: a missing file reads as None (the card says not known)", L.read_looks([201], NOW, os.path.join(TMP, "no-such.log")) is None)
+with open(os.path.join(TMP, "autocover.log"), "w") as fh:
+    fh.write("x" * 5000 + "\n" + LOG)
+os.utime(os.path.join(TMP, "autocover.log"), (END, END))
+lt = L.read_looks([201, 204], END + 20, os.path.join(TMP, "autocover.log"), back=len(LOG) - 40)
+check("launcher log: only the tail is read, from the first whole line in it", lt["looks"] == {201: (1, day + 4 * 60), 204: (2, END)})
+
+# the page with guests on it
+EVIL_LOGIN = "mallory<script>alert('login')</script>"
+EVIL_LABEL = "<img src=x onerror=alert('label')>"
+d = picture("39")
+sl = d["hosts"]["worker_a"]["slots"]
+sl["h"]["info"] = L.change_info("86091", kn, hd, "39", True, author=EVIL_LOGIN)                # a guest's change on a slot
+sl["i"]["info"] = L.change_info("86092", kn, hd, "39", False, author="demo-maintainer")             # the fleet's
+sl["k"]["info"] = L.change_info("86094", kn, hd, "39", False, author="dependabot[bot]")        # a robot's
+d["queue"][0]["info"] = L.change_info("86093", kn, hd, "39", False, author="ann")              # a guest's change waiting for a slot
+young = [ch(600 + i, "ann", created=NOW - 4 * HR + i * 60) for i in range(15)]             # fifteen more, all newer than the three named ones
+gp = L.guest_summary(NOW, others + [ch(86091, EVIL_LOGIN, title=EVIL, labels=[EVIL_LABEL, "train"], group="testing"), ch(86093, "ann", title="feat(chat): stacked", draft=True, group="draft"),
+                                    ch(86096, "ann", title=T_FIX, labels=["train2"])] + young + [ch(403, "bob", "CLOSED", closed_seen=NOW - 100)],
+                     [(86091, "ended", NOW - 4 * HR, NOW - 4 * HR + 600, RED, 0, None)], {86091: [NOW - 720]}, {86093: 2}, (36000.0, 50), S0, R0, {"hours": 4.5, "looks": {86096: (3, NOW - HR)}})
+for r_ in gp["rows"]:
+    r_["info"] = L.change_info(str(r_["pr"]), kn, hd, "39", False, r_["title"], r_["author"])
+d["guests"] = gp
+doc = L.page(d, 5)
+sh = Shape()
+sh.feed(doc)
+sh.close()
+card = cut(doc, '<div class="card gst">', '<details class="card key"')
+
+
+def tile(pr):
+    """One slot tile's markup, from its change number to the next slot."""
+    return cut(doc, '<span class="pr">#%s</span>' % pr, '<div class="slot')
+
+
+check("guest page: every tag that opens closes, and the page still has one script", sh.stack == [] and sh.bad == [] and sh.scripts == 1 and doc.count("<script") == 1)
+check("guest page: the card is directly under the Changes card and above 'How to read this page'", doc.count('<div class="card gst">') == 1 and "<span>Guest changes</span>" in card and
+      0 <= doc.find('class="card chgs"') < doc.find('<div class="card gst">') < doc.find('id="howto"') and
+      cut(doc, 'class="card chgs"', '<div class="card gst">').count('class="card') == 1)
+check("guest page: the headline figures and the gap are in words, and the badge says the gap with a mark, not by colour alone",
+      "18 guest changes are open: ann 17, " in card and "have been open for more than 2 hours with no test run started." in card and
+      '<span class="badge warn">18 open &middot; &#9650; 16 not yet tested</span>' in card and all(x in card for x in (
+          ">Open now<", ">Opened, last 24 hours<", ">Merged<", ">Closed without merging<", ">Test runs finished<", ">Build-slot hours used<", "1 on a slot now, 2 waiting for a slot")))
+rows_ = [t for t in sh.tags if t[0] == "tr" and (t[1].get("class") or "").startswith("chg")]
+check("guest page: one row for each open guest change up to twelve, then 'and N more'; each row takes focus and carries the page's own note",
+      card.count('<tr class="chg') == 12 and "and 6 more open guest changes. " in card and len(rows_) == 12 + 2 and all(t[1].get("tabindex") == "0" for t in rows_) and
+      card.count('<div class="tip" role="tooltip">') == 12 and doc.count("function place(") == 1)
+check("guest page: 'not yet tested' is a word in a chip on each such row shown, and on no other", card.count('<span class="chip kc-warn">&#9650; not yet tested</span>') == 10 and
+      sum(1 for r_ in gp["rows"] if r_["untested"]) == 10 and [r_["pr"] for r_ in gp["rows"]][:4] == [86091, 86093, 86096, 600])
+row96 = cut(card, "<b>#86096</b>", "</tr>")
+check("guest page: a row says the author, how long open, where it stands, its runs, its first run and its labels; the launcher only when it looked",
+      all(x in row96 for x in ('<td class="num">ann</td>', '<td class="num">5 h 00 min</td>', ">nothing running and nothing asked for</td>", '<td class="num">0 finished, 0 red, 0 running, 0 waiting</td>',
+                               "no test run yet, 5 h 00 min after it was opened", '<span class="why">The automatic launcher looked at it 3 times in the last 4 h 30 min and started nothing (last at ',
+                               '<span class="tag">train2</span>', "Bug fix in nas: a hidden item stays NOT_FOUND after a rename")) and card.count("The automatic launcher looked") == 2)
+row91 = cut(card, "<b>#86091</b>", "</tr>")
+check("guest page: a change with a red run and one on a slot says so, with the page's own words for where it stands",
+      ">being tested now</td>" in row91 and "1 finished, 1 red, 1 running, 0 waiting" in row91 and "started 1 h 00 min after it was opened" in row91 and "not yet tested" not in row91)
+check("guest page: the 'guest' chip is on the guest's slot tile, and not on the fleet's, the robot's or the run with no change",
+      '<span class="chip kc-guest">guest</span>' in tile("86091") and "kc-guest" not in tile("86092") and "kc-guest" not in tile("86094") and "kc-guest" not in tile("-"))
+q93 = cut(doc, "<span>Waiting for a slot</span>", "</table>")
+check("guest page: the chip is on the guest's waiting change too, and in the legend; nowhere else",
+      q93.count('<span class="chip kc-guest">guest</span>') == 1 and 0 <= q93.find("kc-guest") < q93.find("<b>#86093</b>") and doc.count('class="chip kc-guest"') == 3 and
+      '<dt><span class="chip kc-guest">guest</span>:</dt>' in doc and "<dt>Guest changes:</dt>" in doc and "the fleet's own (demo-maintainer) or a robot" in doc)
+check("guest page: the author line is in a guest's note only", "<b>Author:</b> ann, a guest (outside) author" in q93 and "<b>Author:</b>" in tile("86091") and
+      "<b>Author:</b>" not in tile("86092") and "<b>Author:</b>" not in tile("86094") and "<b>Author:</b>" not in tile("-") and doc.count("<b>Author:</b>") == 1 + 1 + 12 and
+      0 <= tile("86091").find("<b>Kind:</b>") < tile("86091").find("<b>Author:</b>") < tile("86091").find("This run:"))
+check("guest page: a hostile login comes out as text, in the card, the tile's note and the row's note", "<script>alert('login')" not in doc and "alert('login')" not in doc and
+      doc.count("mallory&lt;script&gt;alert(&#x27;login&#x27;)&lt;/script&gt;") >= 4 and '<td class="num">mallory&lt;script&gt;' in row91)
+check("guest page: a hostile label comes out as text", "<img" not in doc and "onerror=alert('label')" not in doc and '<span class="tag">&lt;img src=x onerror=alert(&#x27;label&#x27;)&gt;</span>' in row91)
+check("guest page: a hostile title in the card is escaped as it is everywhere else", "<script>alert('title')" not in card and "&lt;script&gt;alert(&#x27;title&#x27;)&lt;/script&gt;" in row91)
+txt = L.text(d)
+gl = [ln for ln in txt.split("\n") if ln.startswith("GUEST CHANGES:") or ln.startswith("  #") or ln.startswith("  test runs for guest") or ln.startswith("  and ")]
+check("guest text view: the same facts in a few lines, under the Changes lines", 0 <= txt.find("CHANGES: 12 open") < txt.find("GUEST CHANGES: 18 guest changes are open") < txt.find("WORKER_A") and
+      "  test runs for guest changes: 1 finished, 1 in the last 24 hours; 1 ended red; 1 on a slot now, 2 waiting for a slot; 0.2 slot-hours used, 1.7% of the train's 10.0 slot-hours since " in txt and
+      "  and 6 more" in txt and sum(1 for ln in gl if ln.startswith("  #")) == 12 and "NOT YET TESTED: no test run yet, 5 h 00 min after it was opened. The automatic launcher looked at it 3 times" in txt
+      and "; labels: train2; Bug fix in nas" in txt)
+
+d = picture("39")
+doc0 = L.page(d, 5)
+card0 = cut(doc0, '<div class="card gst">', '<details class="card key"')
+check("guest page: with no guest anywhere the card is one line and has no table", "No change by a guest (outside) author is open, and the train's record holds none." in card0 and
+      "<table" not in card0 and 'class="tiles"' not in card0 and len(card0) < 400 and "GUEST CHANGES: none." in L.text(d) and doc0.count('class="chip kc-guest"') == 1 and "<b>Author:</b>" not in doc0)
+d["guests"] = None
+doc0 = L.page(d, 5)
+check("guest page: figures that could not be read say not known, and the page is still built", '<span>Guest changes</span><span class="badge" style="color:var(--mute)">not known</span>' in doc0 and
+      "<span>worker_a</span>" in doc0 and "GUEST CHANGES: not known" in L.text(d))
+del d["guests"]
+check("guest page: a picture with no guest figures at all is the same", "not known</span></h2>" in L.page(d, 5) and "GUEST CHANGES: not known" in L.text(d))
+gone_only = picture("39")
+gone_only["guests"] = L.guest_summary(NOW, [ch(403, "bob", "CLOSED", closed_seen=NOW - 100)], [], {}, {}, (36000.0, 50), S0, R0, None)
+doc0 = L.page(gone_only, 5)
+card0 = cut(doc0, '<div class="card gst">', '<details class="card key"')
+check("guest page: none open but some on record: the figures, no table, no warning", "No guest change is open now." in card0 and "<table" not in card0 and ">Closed without merging<" in card0 and
+      "badge warn" not in card0 and "could not be read" not in card0)
+
+# ---------------------------------------------------------------------------------------------------------------------
 # 8. the whole path on a made-up store: gather() reads it, a missing table or a silent GitHub never stops the page
 db = sqlite3.connect(os.path.join(L.STATE, "state.db"))
 db.executescript("""
@@ -430,7 +674,7 @@ db.executemany("insert into changes values (?, ?, ?, ?, ?, ?, 'a', ?, ?, ?, null
     (86091, sha("a"), MAIN, 0, "OPEN", "[]", now - 500000, now - 500000, None, now),
     (86092, sha("b"), AGENTS, 0, "OPEN", '["train-hold"]', now - 500000, now - 500000, None, now),
     (86093, sha("c"), "PR/agents-a", 1, "OPEN", "[]", now - 500000, now - 500000, None, now),
-    (16095, sha("d"), MAIN, 0, "OPEN", "[]", now - 500000, now - 500000, None, now),
+    (86095, sha("d"), MAIN, 0, "OPEN", "[]", now - 500000, now - 500000, None, now),
     (16050, sha("e"), MAIN, 0, "MERGED", "[]", now - 500000, now - 500000, now - 1200, now)])
 db.executemany("insert into rows (tag, host, slot, sha8, sha, stem, kind, pr, started_at, ended_at, state, rc, notrun, steps, secs) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
     ("l4tl86091-aaaaaaaa-h", "worker_a", "h", "aaaaaaaa", sha("a"), "l4tl86091", "lane", 86091, now - 600, None, "running", None, None, "[]", None),
@@ -450,7 +694,7 @@ check("gather: a silent GitHub and a store with no signer, queue or refusal tabl
 check("gather: the groups add up on the made-up store", sum(c1["groups"].values()) == 4 and dict(c1["groups"]) == {"testing": 2, "held": 1, "draft": 1})
 check("gather: with no titles read, kind and description say not known; the branch still gives the release", "not known: GitHub has not been read for this change yet" in doc and
       "release 39: it is in the release being cut" in doc and c1["kinds"]["plan"] == 1 and c1["kinds"]["unknown"] == 3)
-check("gather: a run with no change number is matched to the open change whose newest commit it runs on", d["hosts"]["worker_a"]["slots"]["i"]["pr"] == 16095)
+check("gather: a run with no change number is matched to the open change whose newest commit it runs on", d["hosts"]["worker_a"]["slots"]["i"]["pr"] == 86095)
 check("gather: merged in the last hour comes from the store", c1["merged_1h"] == 1 and d["relno"] == "39")
 L.fetch_meta = lambda: [{"n": 86091, "t": T_FIX, "b": "In plain English: a renamed hidden item stays hidden.", "base": MAIN, "head": "PR/nas", "draft": False, "created": "2026-12-01T00:00:00Z", "labels": [], "user": "u", "own": True},
                         {"n": 86092, "t": "feat(chat): the base (S14.15 slice 2)", "b": "", "base": AGENTS, "head": "PR/agents-a", "draft": False, "created": "2026-12-01T00:00:00Z", "labels": [], "user": "u", "own": True},
@@ -463,6 +707,72 @@ check("gather: once GitHub answers, the note has the title in words, the descrip
       "<b>#86091:</b> Bug fix in nas: a hidden item stays NOT_FOUND after a rename" in doc and "<b>What it is for:</b> a renamed hidden item stays hidden." in doc and
       "<b>Kind:</b> Bug fix for the next release (39)" in doc and c2["kinds"]["fix"] == 1 and c2["kinds"]["plan"] == 2 and c2["targets"]["agents"] == 2)
 check("gather: the cache went to the cache folder, and the state folder holds only the made-up store", sorted(os.listdir(L.CACHE)) == ["pr-meta.json", "pr-titles.json"] and os.listdir(L.STATE) == ["state.db"])
+
+# the guests on the made-up store. Above, the store names 'a' as every change's author and GitHub named 'u' for three.
+g2 = d["guests"]
+check("gather: GitHub's author is used for a change it lists, the store's for the rest, and a difference between them is said",
+      g2["by"] == [("u", 3), ("a", 1)] and g2["mismatch"] == [86091, 86092, 86093] and (g2["open"], g2["merged"], g2["total"]) == (4, 1, 5) and
+      "GitHub and the train&#x27;s record name different authors for 3 open changes (#86091, #86092, #86093): GitHub&#x27;s is used." in doc)
+db = sqlite3.connect(os.path.join(L.STATE, "state.db"))
+db.execute("update changes set author = 'demo-maintainer' where pr = 86091")
+db.execute("update changes set author = 'app/dependabot' where pr = 86092")
+db.executemany("insert into changes values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, ?)", [
+    (86097, sha("f"), MAIN, 0, "OPEN", '["train"]', "guest-g", now - 9000, now - 9000, None, now),            # a guest's change, ready, 3 hours old, never tested
+    (16040, sha("9"), MAIN, 0, "CLOSED", "[]", "a", now - 500000, now - 500000, now - 300, now),
+    (16041, sha("8"), MAIN, 0, "CLOSED", "[]", "demo-maintainer", now - 500000, now - 500000, now - 300, now)])
+db.execute("insert into rows (tag, host, slot, sha8, sha, stem, kind, pr, started_at, ended_at, state, rc, notrun, steps, secs) values "
+           "('l1t86091-99999999-a', 'worker_a', 'a', '99999999', ?, 'l1t86091', 'lane', 86091, ?, ?, 'ended', 0, null, '[[0, \"T:unit\"]]', 50)", (sha("9"), now - 400000, now - 399950))
+db.commit()                                              # an old run of the fleet's: the record of runs reaches back before the guests' changes
+db.close()
+t3 = now + 2000
+iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+with open(os.path.join(L.RR, "autocover.log"), "w") as fh:
+    fh.write("%s NONE #86097 ffffffff ()\n%s NONE #86091 aaaaaaaa ()\n" % (time.strftime("%H:%M:%SZ", time.gmtime(t3 - 1200)), time.strftime("%H:%M:%SZ", time.gmtime(t3 - 600))))
+os.utime(os.path.join(L.RR, "autocover.log"), (t3 - 600, t3 - 600))
+row = lambda n, t, base, user, born, draft=False: {"n": n, "t": t, "b": "", "base": base, "head": "PR/h%d" % n, "draft": draft, "created": iso(born), "labels": [], "user": user, "own": True}
+L.fetch_meta = lambda: [row(86091, T_FIX, MAIN, "demo-maintainer", now - 86400), row(86092, "feat(chat): the base (S14.15 slice 2)", AGENTS, "dependabot[bot]", now - 86400),
+                        row(86093, "feat(chat): stacked on it", "PR/h86092", "a", now - 86400, True), row(86097, "docs(admin): a guest's note", MAIN, "guest-g", t3 - 3 * 3600)]
+L._META.update(key=None, cur=None)
+os.remove(os.path.join(L.CACHE, "pr-meta.json"))
+d = L.gather(t3)
+doc = L.page(d, 5)
+g3 = d["guests"]
+r3 = {r_["pr"]: r_ for r_ in g3["rows"]}
+check("gather: the guests are the changes by neither the fleet nor a robot, open or not, by the store's author where GitHub lists none",
+      (g3["total"], g3["open"], g3["merged"], g3["closed"]) == (5, 3, 1, 1) and g3["by"] == [("a", 2), ("guest-g", 1)] and sorted(r3) == [86093, 86095, 86097] and g3["mismatch"] == [])
+check("gather: the guests' runs come from the store by change number: one finished red, one on a slot (found by its commit), none of the fleet's",
+      (g3["runs"]["finished"], g3["runs"]["red"], g3["on_slot"]) == (1, 1, 1) and (r3[86093]["finished"], r3[86093]["red"]) == (1, 1) and r3[86095]["running"] == 1 and
+      r3[86095]["first_run"] == now - 300 and g3["runs"]["secs"] == 100 and abs(g3["share"] - 100.0 / (100 + 2600 + 2300 + 50)) < 1e-9 and g3["runs_start"] == now - 400000)
+check("gather: the ready guest change with no run is marked, its row is in the store's words, and the launcher's look comes from the log's tail",
+      r3[86097]["untested"] and not r3[86093]["untested"] and not r3[86095]["untested"] and g3["untested"] == 1 and r3[86097]["looks"] == (1, t3 - 1200) and r3[86097]["labels"] == ["train"] and
+      "no test run yet, 3 h 00 min after it was opened" in doc and "The automatic launcher looked at it once in the last 20 min and started nothing (last at " in doc and
+      '<span class="badge warn">3 open &middot; &#9650; 1 not yet tested</span>' in doc)
+check("gather: on the page, the guest's slot carries the chip and the author line, the fleet's does not",
+      doc.count('class="chip kc-guest"') == 2 and "kc-guest" in cut(doc, '<span class="pr">#86095</span>', "</div><p class=\"foot\">I/O pressure") and
+      "<b>Author:</b> a, a guest" in cut(doc, '<span class="pr">#86095</span>', "</div><p class=\"foot\">I/O pressure") and
+      "This run:" in cut(doc, '<span class="pr">#86091</span>', '<span class="pr">#86095</span>') and "kc-guest" not in cut(doc, '<span class="pr">#86091</span>', '<span class="pr">#86095</span>') and
+      "<b>Author:</b>" not in cut(doc, '<span class="pr">#86091</span>', '<span class="pr">#86095</span>') and "<b>Author:</b> a, a guest (outside) author" in doc and
+      d["hosts"]["worker_a"]["slots"]["h"]["info"]["who"] == "fleet" and d["hosts"]["worker_a"]["slots"]["i"]["info"]["who"] == "guest")
+os.remove(os.path.join(L.RR, "autocover.log"))
+L._LOOKS.update(key=None, v=None)
+d = L.gather(t3 + 1)
+check("gather: a missing launcher log is said in the card, and nothing else changes", not d["guests"]["launcher"] and d["guests"]["untested"] == 1 and
+      "The automatic launcher&#x27;s log could not be read" in L.page(d, 5) and "The automatic launcher looked" not in L.page(d, 5))
+keep = L.read_guests
+
+
+def broken(*a, **k):
+    raise sqlite3.OperationalError("no such column: author")
+
+
+L.read_guests = broken
+d = L.gather(t3 + 2)
+doc = L.page(d, 5)
+L.read_guests = keep
+check("gather: when the guests' side of the store cannot be read the card says not known and the rest of the page is built",
+      d["guests"] is None and "<span>Guest changes</span><span class=\"badge\" style=\"color:var(--mute)\">not known</span>" in doc and d["changes"]["open"] == 5 and "<span>worker_a</span>" in doc and
+      "kc-guest" not in cut(doc, "<span>worker_a</span>", "<span>Waiting for a slot</span>") and "This run:" in cut(doc, "<span>worker_a</span>", "<span>Waiting for a slot</span>"))
+check("gather: still nothing written outside the cache folder", os.listdir(L.STATE) == ["state.db"] and sorted(os.listdir(L.CACHE)) == ["pr-meta.json", "pr-titles.json"])
 
 shutil.rmtree(TMP, ignore_errors=True)
 print("\n%d checks, %d failed" % (len(ran), len(fails)))

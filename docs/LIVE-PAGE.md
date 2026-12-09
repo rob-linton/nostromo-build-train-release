@@ -11,7 +11,7 @@ still `~/train-v3/STATUS.md` (the watchdog's).
 
 | Unit | Program | What it does |
 |---|---|---|
-| `train-live-page` | `train/bin/live.py --html ~/train-v3/live.html --every 5 --hours 24` | Rewrites the page every 5 s. Reads the store (`~/train-v3/state.db`, read-only), the picker's files in `rr/` (waiter list, decision log, `class-release.txt`, pacing files) and ONE paginated GitHub listing of the open changes every ten minutes (`gh api`; cached in `~/train-v3/pr-meta.json`). The unit restarts it when its 24 hours end. |
+| `train-live-page` | `train/bin/live.py --html ~/train-v3/live.html --every 5 --hours 24` | Rewrites the page every 5 s. Reads the store (`~/train-v3/state.db`, read-only), the picker's files in `rr/` (waiter list, decision log, `class-release.txt`, pacing files), the last 400 KB of the automatic launcher's log (`rr/autocover.log`) and ONE paginated GitHub listing of the open changes every ten minutes (`gh api`; cached in `~/train-v3/pr-meta.json`). The unit restarts it when its 24 hours end. |
 | `train-live-serve` | `train/bin/live_serve.py --bind 192.0.2.169 --port 8480 --file ~/train-v3/live.html` | Serves that ONE file at `/` and `/live.html`, GET and HEAD only. Every other path is 404 and every other method 405: no folder listing, no other file of the state folder. It is bound to the fleet box's office-network address, not to every interface. |
 
 Install and start, one at a time (`train/bin/install-v3.sh`):
@@ -33,15 +33,18 @@ titles and descriptions and has no login: bind it only to an address that the pe
    12 hours; an hour-by-hour strip of merged against opened for 12 hours (local time); how many changes are open and
    the difference from a day ago; the oldest open change that targets main and is not a draft. Then every open change
    counted ONCE by where it stands, and the same total split by kind and by target branch.
-2. **How to read this page.** Folds away (click its title); the choice is kept in the browser.
-3. **One card for each build host:** load now and over five minutes, cores in use, slots in use, what is holding the
+2. **Guest changes** (directly under it). The changes written by outside authors: how many are open and from whom,
+   what became of the others, the test runs the train gave them, and one row for each open one. See "Guest changes"
+   below.
+3. **How to read this page.** Folds away (click its title); the choice is kept in the browser.
+4. **One card for each build host:** load now and over five minutes, cores in use, slots in use, what is holding the
    next start, and a tile for each slot with the change it is testing.
-4. **Waiting for a slot,** by priority and wait. **Last hour.** **Open changes: what each group means.**
+5. **Waiting for a slot,** by priority and wait. **Last hour.** **Open changes: what each group means.**
 
-Pointing at a slot tile or a waiting change shows a note that stays until the pointer leaves, and the page does not
-update underneath it ("updates paused while you read"). The note says: the change in plain words; what it is for
-(the "In plain English" paragraph of its description when it has one, otherwise its first sentences); the release it
-is aimed at; its kind; and the run on that slot.
+Pointing at a slot tile, a waiting change or a row of the guest table shows a note that stays until the pointer leaves,
+and the page does not update underneath it ("updates paused while you read"). The note says: the change in plain
+words; what it is for (the "In plain English" paragraph of its description when it has one, otherwise its first
+sentences); the release it is aimed at; its kind; for a guest's change, its author; and the run on that slot.
 
 ## How a change's kind and release are worked out
 
@@ -63,6 +66,56 @@ reaches a release when that branch merges to main. A stack that ends on a branch
 **The release number NN** is the first number in `~/train-v3/NEXT-RELEASE` (one line; write the next number there at
 each cut). Without that file: the number most often following "rides " in `rr/class-release.txt`; without that, the
 label is plain "release".
+
+## Guest changes
+
+A **guest** is an outside author: anyone other than the fleet's own account or a robot. The rule is one function,
+`author_kind` in `train/bin/live.py`:
+
+| Answer | When |
+|---|---|
+| fleet | the login is in the fleet's own list: `TRAIN_FLEET_AUTHORS`, comma-separated, default `demo-maintainer` |
+| bot | the login ends in `[bot]` (as GitHub writes a robot) or starts with `app/` (as the store does), so `dependabot[bot]` and `app/dependabot` are one robot |
+| guest | anyone else |
+| not known | no login on record: never counted as a guest |
+
+**Setting.** `TRAIN_FLEET_AUTHORS=demo-maintainer,second-login` in the environment of `train-live-page` (an `Environment=`
+line in the unit) names more than one fleet account. Unset or empty means `demo-maintainer`. Case does not matter.
+
+**The author** of an open change is the login GitHub lists (`user` in `pr-meta.json`, from the same one read every ten
+minutes: there is no read per change); of any other change, the login the store keeps (`changes.author`). When both
+name someone and the names differ, GitHub's is used and the card says how many differ.
+
+**The card** (`guest_summary`, `guests_card`):
+
+- **Open now,** with each guest login and its count. **Opened** in the last 24 hours and the last 7 days: an open
+  change's opening time is GitHub's; a merged or closed one's is GitHub's while the cache still holds it (a week),
+  else the store's first sight of it when that is later than the store's own first day. A change that was already
+  there when the store began has no opening date on record; while the week reaches back past that day the card says
+  how many such changes are left out.
+- **Merged** and **closed without merging:** all the store has seen, and those in the last 24 hours. A change counts at
+  the moment the store first saw it merged or closed, so one closed long before the store began is counted on the day
+  the store caught up with it.
+- **Test runs finished,** in all and in the last 24 hours, and how many ended red (the same rule as the rest of the page:
+  `ended_red`; a run stopped on purpose because a newer commit replaced it is neither, and is counted apart). How many
+  runs are on a slot now and how many launches wait for one. **Build-slot hours used:** the time those runs spent on a
+  slot, and that as a share of every run on the store's record (added up at most once a minute).
+- **One row for each open guest change,** oldest first, at most 12 ("and N more" after that): number, title in plain
+  words, author, how long open, where it stands (the same group as the Changes card: `stands`), its runs (finished,
+  red, running, waiting), the time from opening to its first test run starting, and its labels.
+- **"not yet tested"** marks a row whose change has been open for more than 2 hours, is not a draft, is not held (a hold
+  label or the signer's hold) and has had no test run started. A launch still waiting for a slot does not clear it: no
+  run has started. The badge at the top of the card counts them.
+- **The automatic launcher.** For a row with no run started and nothing waiting, the last 400 KB of `rr/autocover.log`
+  is searched for `NONE #<number>` lines (the launcher looked at the change that round and found nothing to launch).
+  If there are any the row says how many times and when it last looked; otherwise it says nothing. The log carries
+  clock times with no date and a few lines written late, so `launcher_looks` works the dates out from the file's time.
+
+What the card cannot know it says: a run's time "from opening" is "not known" for a change opened before the store's
+record of runs began; a log or a store read that fails gives "not known" in that spot and the rest of the page is built.
+
+A guest's change also carries a `guest` chip beside its kind chip on a slot tile and in "Waiting for a slot", and its
+note gains "Author: <login>, a guest (outside) author". The fleet's own changes show nothing new.
 
 ## Where each open change stands
 
@@ -91,6 +144,6 @@ It is display only, so it does not wait for a minute from the observer; tell the
 4. Merge to main, `git pull --rebase` in the installed checkout, then `systemctl --user restart train-live-page`
    (and `train-live-serve` only if `live_serve.py` or its unit changed). Read the page back.
 
-Text from GitHub (titles, descriptions, branch names) is other people's: every piece is escaped before it reaches
-the page, the page has one script of its own, and the server sends a content policy that lets the browser load
-nothing from elsewhere. The tests hold a hostile title and description to prove it.
+Text from GitHub and the store (titles, descriptions, branch names, logins, labels) is other people's: every piece is
+escaped before it reaches the page, the page has one script of its own, and the server sends a content policy that
+lets the browser load nothing from elsewhere. The tests hold a hostile title, description, login and label to prove it.
