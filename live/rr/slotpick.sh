@@ -362,8 +362,10 @@ fi
 # slotdefault.sh) names a PR in rr/PRIO-PRS.txt (first field, digits not part of a longer number; 40-hex shas ignored) skips
 # the start gap and the pick charge. LOAD-HOLD above still applies. The pick is still written to the ledger (others see it).
 PPRIO=; if [ -n "${SLOTPICK_TAGHINT:-}" ]; then phint=" $(tr ' ' '\n' <<< "$SLOTPICK_TAGHINT" | grep -vE '^[0-9a-f]{40}$' | tr '\n' ' ') "
-  for pp in $(awk 'NF && $1 !~ /^#/ && $1 ~ /^[0-9]+$/ {print $1}' "${SLOTPICK_PRIO_FILE:-$(dirname "$0")/PRIO-PRS.txt}" 2>/dev/null); do
-    grep -qE "[^0-9]$pp([^0-9]|$)" <<< "$phint" && { PPRIO=$pp; break; }; done; fi
+  # one awk, one read of the file: the FIRST entry in file order found in $phint between non-digits (was one grep per entry)
+  # Locale (observer ruling 10 Dec): equal to the old grep loop in C.UTF-8 and C, the train's locale (every caller runs LANG=C.UTF-8);
+  # under en_US.UTF-8 a non-ASCII digit-like character beside a PR number (e.g. U+0660) can differ. Hints are ASCII. No LC_ALL pin.
+  PPRIO=$(_sp_phint=$phint awk 'BEGIN {h = ENVIRON["_sp_phint"]} NF && $1 !~ /^#/ && $1 ~ /^[0-9]+$/ && h ~ ("[^0-9]" $1 "([^0-9]|$)") {print $1; exit}' "${SLOTPICK_PRIO_FILE:-$(dirname "$0")/PRIO-PRS.txt}" 2>/dev/null); fi
 # L6 5 Dec 20:4xZ (XO GO; picker design: in 7.4 min PRIO took 17 of 17 picks and its ledger lines pushed both hosts' charge over the
 # hold, 853 HOLDs for everyone else): the bypass is REMOVED. A PRIO-PRS launch pays the start gap and the pick charge like every pick;
 # PRIO-PRS stays for train2 merge order and becomes class 1 in the ordered picker. The match is kept only to log it.
