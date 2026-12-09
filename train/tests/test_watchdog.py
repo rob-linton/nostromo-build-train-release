@@ -2256,6 +2256,48 @@ def the_sampler_and_timer_facts_are_read_by_the_real_functions():
 
 
 @case
+def lane_6s_wait_expired_re_placer_is_watched():
+    # L6 10 Dec 14:26Z: rows whose wall-clock wait expired are re-placed by l6-wx-replace.service, a oneshot started by
+    # l6-wx-replace.timer every 10 minutes. The watchdog says when the timer stops or the pass itself fails.
+    units = [t[0] for t in W.TIMERS]
+    assert "l6-wx-replace.timer" in units and "train-autoarm.timer" in units, units
+    eq([t[3] for t in W.TIMERS if t[0] == "l6-wx-replace.timer"], [600], "its period: 10 minutes")
+    eq(W.timer_service("l6-wx-replace.timer"), "l6-wx-replace.service")
+    eq(W.timer_service("train-autoarm.timer"), "train-autoarm.service")
+    T10 = lambda **kw: dict({"load": "loaded", "active": "active", "last": NOW - 120}, **kw)
+    S = lambda **kw: dict({"load": "loaded", "active": "inactive", "last": None, "result": "success", "status": "0"}, **kw)
+    ids = lambda f: sorted((a.id, a.severity) for a in W.rule_timers(healthy(timers=f)))
+    eq(ids({"l6-wx-replace.timer": T10(), "l6-wx-replace.service": S()}), [], "fired 2 min ago, last pass succeeded")
+    eq(ids({"l6-wx-replace.timer": T10(last=NOW - 1801)}), [("TIMER-STOPPED l6-wx-replace.timer", "warn")], "not fired for over 30 min")
+    eq(ids({"l6-wx-replace.timer": T10(last=NOW - 1800)}), [], "exactly three periods: not over")
+    eq(ids({"l6-wx-replace.timer": T10(), "l6-wx-replace.service": S(result="exit-code", status="1")}),
+       [("TIMER-RUN-FAILED l6-wx-replace.timer", "warn")], "fires, but its last pass exited 1")
+    eq(ids({"l6-wx-replace.timer": T10(), "l6-wx-replace.service": S(result="timeout", status="0")}),
+       [("TIMER-RUN-FAILED l6-wx-replace.timer", "warn")], "its last pass hit TimeoutStartSec")
+    eq(ids({"l6-wx-replace.timer": T10(active="inactive"), "l6-wx-replace.service": S(result="exit-code", status="1")}),
+       [("TIMER-STOPPED l6-wx-replace.timer", "warn")], "a stopped timer is said once, as stopped")
+    eq(ids({"l6-wx-replace.timer": T10()}), [], "the service's state unread: silent")
+    eq(ids({"l6-wx-replace.timer": T10(), "l6-wx-replace.service": S(result="")}), [], "never run yet: no result, silent")
+    eq(ids({"l6-wx-replace.timer": T10(), "l6-wx-replace.service": S(load="not-found", result="exit-code")}), [], "no such service: silent")
+    eq(ids({"train-autoarm.timer": T10(last=NOW - 60), "train-autoarm.service": S(result="exit-code", status="2")}),
+       [("TIMER-RUN-FAILED train-autoarm.timer", "warn")], "the same for the auto-arm pass")
+    a = W.rule_timers(healthy(timers={"l6-wx-replace.timer": T10(), "l6-wx-replace.service": S(result="exit-code", status="1")}))[0]
+    for want in ("wait-expired re-placer", "Lane 6", "journalctl --user -u l6-wx-replace.service", "exit-code", "status 1"):
+        assert want in a.message, (want, a.message)
+    # the read: one systemctl call names each timer AND the service it starts, and asks for the service's result
+    real, asked = T.run, []
+    try:
+        T.run = lambda argv, timeout=30: (asked.append(argv), (0, "Id=l6-wx-replace.timer\nLoadState=loaded\nActiveState=active\nLastTriggerUSec=@1796520000\n\n"
+                                          "Id=l6-wx-replace.service\nLoadState=loaded\nActiveState=inactive\nLastTriggerUSec=\nResult=exit-code\nExecMainStatus=1\n", ""))[1]
+        got = W.timer_states()
+        eq(got["l6-wx-replace.service"]["result"], "exit-code"); eq(got["l6-wx-replace.service"]["status"], "1")
+        eq(got["l6-wx-replace.timer"], {"load": "loaded", "active": "active", "last": 1796520000}, "a timer's facts are unchanged")
+        assert "l6-wx-replace.service" in asked[0] and "train-autoarm.service" in asked[0] and any("Result" in a for a in asked[0]), asked
+    finally:
+        T.run = real
+
+
+@case
 def lane_6s_auto_arm_timer_stopping_is_said():
     # 8 Dec 2026 23:15Z: lane 6 put its arm pass on a timer (train-autoarm.timer, every 5 minutes). A timer is not a
     # process the loop table can see: if it is stopped, or stops firing, changes wait for an arm and nothing said so.
