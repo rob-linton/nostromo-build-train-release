@@ -81,7 +81,12 @@ turn() { [ "$T" = main ] || return 0; local a cm=${AUTOMERGE_CHAIN_MAIN:-${UNION
   [ -z "$a" ] || { say "REFUSE #$P not its turn: #$a is ahead in the main queue and in the chain (a no-union merge would void the chained unions ahead)"; exit 1; }; }
 # route B (observer ruling 3 Dec): a receipt that DEFERRED check-consumer-workspaces-test to the union takes the union path
 # even when TREE-EQ, and merges only if that union printed "== rc=0 T:check-consumer-workspaces-test" (union-cwt-check.sh).
-CWTD=0; grep -q '^ *DEFERRED-TO-UNION: check-consumer-workspaces-test' /var/tmp/example-lane/gated-ok/$H && CWTD=1
+# L9 9 Dec (observer ruling P=A, delegated, via XO ~00:26Z): generalised. ANY "DEFERRED-TO-UNION: <check>" receipt line (the signer
+# now defers check-integration-targets-compile, check-consumer-workspaces-compile and check-consumer-workspaces-test for every
+# non-docs change) takes the union path even when TREE-EQ, never lands from a batch credit, and merges only when union-defer-gate.sh
+# reads "== rc=0 T:<check>" for every deferred check in this PR's own union log. Fail closed: an unreadable receipt refuses.
+grep -q '^ *DEFERRED-TO-UNION: ' /var/tmp/example-lane/gated-ok/$H; dgr=$?
+case $dgr in 0) CWTD=1;; 1) CWTD=0;; *) say "REFUSE #$P grading receipt gated-ok/${H:0:12} unreadable at merge time (grep rc=$dgr): no merge"; exit 1;; esac
 # XO 3 Dec 02:5xZ (Captain: "get main merging again"): every file docs/**.md and the signer's docs-path note in the receipt
 # (doc-links ok, check-anchors 0, CI green) = nothing to compile, so no union (it can only say UNION-NOTHING). Step 7's anchors
 # and regen on the merge result still ran above. Mirrors docs_md_only() in autosign-l9.py. Fixture rr/test-docs-md-only.sh.
@@ -98,7 +103,7 @@ elif [ "$HT" != "$CT" ] || [ $CWTD = 1 ]; then
       # Broken: drop the batch's credits, revoke the batch (union/batch-revoked-main.txt, so the chain cannot re-credit it and
       # splits to singles instead), refuse. K0 MED-3: a route-B member never lands from a batch credit.
       if [ "$T" = main ] && [[ "$us" == PASS-BATCH* ]]; then UD=${UNION_DIR:-/var/tmp/lane-nine/union}
-        [ $CWTD = 1 ] && { say "REFUSE #$P route B (deferred check-consumer-workspaces-test) credited from a batch: it needs its own single union"; exit 1; }
+        [ $CWTD = 1 ] && { say "REFUSE #$P deferred checks (route B / P=A) credited from a batch: it needs its own single union"; exit 1; }
         tt=$(awk '{for (i = 1; i < NF; i++) if ($i == "of") {print $(i + 1); exit}}' <<< "$us")
         [[ "$tt" =~ ^[0-9a-f]{12}$ ]] || { say "REFUSE #$P PASS-BATCH line without a tail tree: $us"; exit 1; }
         if [ ! -e "$UD/batch-preflight-main-$tt" ]; then pf=$(BATCH_BRANCH=main UNION_DIR=$UD bash ${AM_PREFLIGHT:-/var/tmp/lane-nine/batch-preflight.sh} "$P" "$tt" 2>&1 </dev/null | tail -n 1)
@@ -106,7 +111,7 @@ elif [ "$HT" != "$CT" ] || [ $CWTD = 1 ]; then
             *) grep -l "^PASS-BATCH .* of $tt " "$UD"/[0-9a-f]* 2>/dev/null | xargs -r rm -f; echo "$tt $(date +%s) #$P ${pf:-preflight printed nothing}" >> "$UD/batch-revoked-main.txt"
                say "REFUSE #$P batch preflight: ${pf:-printed nothing}: batch $tt credits dropped and revoked, no prefix lands (the chain splits to singles)"; exit 1;; esac; fi; fi
       say "UNION-OK #$P merged tree ${CT:0:8} ($us)"
-      if [ $CWTD = 1 ]; then cw=$(bash $RR/union-cwt-check.sh "$CT" 2>&1 | tail -n 1); case "$cw" in CWT-OK*) say "CWT-OK #$P $cw";; *) say "REFUSE #$P deferred check-consumer-workspaces-test: $cw"; exit 1;; esac; fi;;
+      if [ $CWTD = 1 ]; then cw=$(bash ${AM_DEFER_GATE:-/var/tmp/lane-nine/union-defer-gate.sh} "$P" "$H" --tree "$CT" 2>&1 | tail -n 1); case "$cw" in DEFER-OK*) say "$cw";; *) say "REFUSE #$P deferred checks: $cw"; exit 1;; esac; fi;;
     FOREIGN*) say "REFUSE #$P union PASS on merged tree ${CT:0:8} is for another PR (${us#FOREIGN }): no credit; this PR needs its own union"; exit 1;;
     PENDING*) say "REFUSE #$P union check pending on merged tree ${CT:0:8} (${us#PENDING })"; exit 1;;
     FAIL*) say "REFUSE #$P union check RED on merged tree ${CT:0:8} (${us#FAIL }); owner rebases"; exit 1;;

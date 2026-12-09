@@ -1,5 +1,10 @@
 # The confined head: a host at its whole-crate cap is not shut to ordinary rows
 
+**State on 9 Dec 2026: the rule is OFF. `rr/SCHED-V3-CAPHEAD` does not exist. The pinned engine is revision-3df6e8065, since
+06:20:30Z on 8 Dec; it carries this rule as revision-526638acb did. The watch's unit file,
+`train/units/train-caphead-watch.service`, is in the repo and not installed.** The state line below is as first
+written, two hours before that swap; it is kept for the record.
+
 Design and evidence, 8 Dec 2026 (AEDT), for the observer's read. **State: the engine that carries the rule is INSTALLED
 and deciding since 04:16:08Z on 8 Dec (`train/sched/pick.py` sha256 revision-526638acb, swapped in from revision-bed9f7bf0 by
 `install-engine.sh --swap-equal`; the tool's differential 300 of 300 equal); the rule itself is OFF:

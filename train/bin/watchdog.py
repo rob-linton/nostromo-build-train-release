@@ -158,6 +158,14 @@ HEARTBEATS = (   # v3's own services: judged by the heartbeat they write, so a h
     ("train-evlog", "event recorder (evlog)", "records rows, changes and hosts into the state store", "evlog.heartbeat", True),
     ("train-reaper", "reaper", "stops rows whose commit was replaced", "reaper.heartbeat", False),   # optional until deployed
 )
+# The load sampler (unit train-load-sampler since 9 Dec 2026) writes a line a host every 30 s; the charge watch and the rule
+# watches judge their bars from it. Timers the train depends on: a timer is not a process, so the loop table cannot see it.
+SAMPLER_LOG = os.path.join(T.STATE, "load-spikes.log")
+SAMPLER_WARN_S, SAMPLER_PAGE_S = _env("SAMPLER_WARN_S", 180), _env("SAMPLER_PAGE_S", 600)
+# unit, plain name, what it does, its period in seconds, who owns it
+TIMERS = (
+    ("train-autoarm.timer", "auto-arm timer", "starts lane 6's arm pass, which launches the arms a change still needs", 300, "Lane 6"),
+)
 STOP_MEANING = {
     2: "exit 2: the merged tree differed from the tree that was checked (TREE-DIFF), or the script hit a STOP",
     6: "exit 6: the script stopped itself on a condition it will not retry",
@@ -1114,6 +1122,23 @@ def scan_procs():
     return out
 
 
+def timer_states():
+    """One read-only `systemctl --user show` for the timers in TIMERS. -> {unit: {load, active, last (epoch or None)}};
+    {} when systemctl could not be read (the rule then says nothing)."""
+    rc, out, _ = T.run(["systemctl", "--user", "show", "--no-pager", "--timestamp=unix", "-p", "Id,LoadState,ActiveState,LastTriggerUSec"]
+                       + [t[0] for t in TIMERS], timeout=30)
+    res = {}
+    if rc != 0:
+        return res
+    for block in out.split("\n\n"):
+        d = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        if "Id" not in d:
+            continue
+        m = re.match(r"^@(\d+)$", (d.get("LastTriggerUSec") or "").strip())
+        res[d["Id"]] = {"load": d.get("LoadState"), "active": d.get("ActiveState"), "last": int(m.group(1)) if m else None}
+    return res
+
+
 def unit_states():
     """One read-only `systemctl --user show` for every unit a loop may run under. -> {unit: {...}}"""
     names = [u for l in LOOPS for u in l[4]] + [h[0] for h in HEARTBEATS] + ["train-watchdog", "train-drift.timer", "train-sched-guard"]
@@ -1492,6 +1517,8 @@ def gather(c, now=None, inject=None, dry=False):
     f["prune_marker_m"] = mtime(PRUNE_MARKER)
     f["queue_m"] = max([m for m in (mtime(Q_MAIN), mtime(Q_INT)) if m is not None], default=None)
     f["prune_idle"] = prune_marker_matches(PRUNE_MARKER, Q_INT, Q_MAIN)
+    f["sampler_m"] = inject["sampler_m"] if "sampler_m" in inject else mtime(SAMPLER_LOG)
+    f["timers"] = inject["timers"] if "timers" in inject else timer_states()
     f["merges"] = [merge_line(l) for l in tail_lines(MERGE_LOG, 2 << 20) if " AUTOMERGED #" in l][-5:]
     procs = inject["procs"] if "procs" in inject else scan_procs()
     units = inject["units"] if "units" in inject else unit_states()
@@ -2313,6 +2340,46 @@ def rule_capacity(f):
                    "samples": len(f["waits"])})]
 
 
+def rule_load_sampler(f):
+    """The load sampler has stopped writing: no reading for over SAMPLER_WARN_S (a warning), over SAMPLER_PAGE_S (a page:
+    the charge watch and the rule watches cannot judge their bars without it), or no log at all (a warning)."""
+    if "sampler_m" not in f:
+        return []
+    m, now = f["sampler_m"], f["now"]
+    if m is not None and now - m <= SAMPLER_WARN_S:
+        return []
+    said = "has written no log at all" if m is None else f"has not written a reading for {dur(now - m)}"
+    sev = "page" if m is not None and now - m > SAMPLER_PAGE_S else "warn"
+    return [Alert("LOAD-SAMPLER-SILENT", sev,
+                  f"The load sampler {said} ({SAMPLER_LOG}; it writes a line for each build host every 30 s). The charge watch "
+                  f"and the rule watches judge their bars from those lines and are blind without them. It is the unit "
+                  f"train-load-sampler: systemctl --user status train-load-sampler, then restart it; if it cannot reach the "
+                  f"build hosts, the build ssh agent is the place to look.", {"last_reading_t": m})]
+
+
+def rule_timers(f):
+    """A timer the train depends on is not active, or has not fired for over three of its periods. A timer that is not on
+    this box (not-found), or whose state could not be read, says nothing."""
+    out, now, ts = [], f["now"], f.get("timers") or {}
+    for unit, label, what, period, owner in TIMERS:
+        t = ts.get(unit)
+        if not t or t.get("load") == "not-found":
+            continue
+        last = t.get("last")
+        if t.get("active") != "active":
+            why = f"is {t.get('active') or 'in an unknown state'}, not active"
+        elif last is None:
+            why = "is active and has never fired"
+        elif now - last > 3 * period:
+            why = f"is active and last fired {dur(now - last)} ago (it should fire every {dur(period)})"
+        else:
+            continue
+        out.append(Alert(f"TIMER-STOPPED {unit}", "warn",
+                         f"The {label} ({unit}: {what}) {why}. {owner} owns it: systemctl --user status {unit}, and "
+                         f"systemctl --user start {unit} if it was stopped by mistake.", {"unit": unit, "last_t": last, "active": t.get("active")}))
+    return out
+
+
 def rule_drift(f):
     t = f["kv"].get("drift.last_commit_t")
     if t is not None and f["now"] - t <= DRIFT_STALE_S:
@@ -2687,6 +2754,8 @@ RULES = (
     (rule_host_unreachable, "HOST-UNREACHABLE ", True),
     (rule_capacity, "CAPACITY", True),
     (rule_drift, "DRIFT", False),
+    (rule_load_sampler, "LOAD-SAMPLER-SILENT", False),
+    (rule_timers, "TIMER-STOPPED ", False),
     (rule_github_quota, "GITHUB-QUOTA", False),
     (rule_frozen_row, "FROZEN-ROW ", True),
     (rule_disk, "DISK ", True),
@@ -2878,6 +2947,15 @@ def render_status(f, open_now, recent, note=None):
     L.append("- drift recorder (copies live script edits into git every 10 min): "
              + ("has never run" if t is None else f"last ran {dur(now - t)} ago")
              + (f"; its last push to GitHub FAILED (rc {push})" if push else ""))
+    if "sampler_m" in f:
+        sm = f["sampler_m"]
+        L.append("- load sampler (reads each build host's load every 30 s; the charge watch and the rule watches read it): "
+                 + ("has written NOTHING" if sm is None else f"last reading {dur(now - sm)} ago"))
+    for unit, label, what, period, owner in TIMERS:
+        t = (f.get("timers") or {}).get(unit)
+        if t and t.get("load") != "not-found":
+            L.append(f"- {label} ({what}; {owner}'s): {t.get('active')}"
+                     + (f", last fired {dur(now - t['last'])} ago" if t.get("last") else ", has never fired"))
     L.append(arms_line(f))
 
     L += ["", "## Build hosts" + (" (old figures: see the note at the top)" if f["store_stale"] else "")]

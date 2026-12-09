@@ -67,14 +67,21 @@ while read -r f; do [ -z "$f" ] && continue
 done <<< "$files"
 cr=$(echo $cr | tr ' ' '\n' | sort -u | tr '\n' ' '); case "$cr" in *__ALL__*) cr=__ALL__;; esac
 tools=$(echo $tools | tr ' ' '\n' | sort -u | tr '\n' ' ')
-[ -z "${cr// }${tools// }" ] && [ $chat = 0 ] && [ $fe = 0 ] && { [ "${UNION_DRY:-0}" = 1 ] || echo "PASS nothing-to-compile $(date -u +%TZ)$(lp=$(sed -nE 's/^(tip|c)?([0-9]+).*/\2/p' <<< "$LAB"); [ -n "$lp" ] && echo " for=#$lp")" > $U/$T; echo "UNION-NOTHING tree $T"; exit 0; }
+# L9 9 Dec (observer ruling P=A, delegated, via XO ~00:26Z): every change that is not docs-only gets the three checks
+# (check-integration-targets-compile, check-consumer-workspaces-compile, check-consumer-workspaces-test) exactly once, HERE, on
+# its landing tree; the signer no longer requires them per head. ONE predicate (three-checks-need.py, also read by the signer)
+# on A..M (what this merge adds); fail closed (unreadable = NEED). NEED plans cg=2 + cwt=1 below and never writes
+# nothing-to-compile, so a Dart-only or scripts-only change gets a union with the three. UNION_THREE_NEED (tests) overrides.
+tnl=${UNION_THREE_NEED:-$(python3 ${UNION_THREE_PRED:-/var/tmp/lane-nine/three-checks-need.py} "$G" "$(git rev-parse "$A" 2>/dev/null)" "$(git rev-parse "$M" 2>/dev/null)" 2>/dev/null | head -n 1)}
+case "$tnl" in THREE-NONE*) TNEED=0;; *) TNEED=1;; esac
+[ $TNEED = 0 ] && [ -z "${cr// }${tools// }" ] && [ $chat = 0 ] && [ $fe = 0 ] && { [ "${UNION_DRY:-0}" = 1 ] || echo "PASS nothing-to-compile $(date -u +%TZ)$(lp=$(sed -nE 's/^(tip|c)?([0-9]+).*/\2/p' <<< "$LAB"); [ -n "$lp" ] && echo " for=#$lp")" > $U/$T; echo "UNION-NOTHING tree $T"; exit 0; }
 # XO 2 Dec 05:2x: the feature-gated sets this merged change needs, by the same selector the gated rows use (merge-base..merged).
 gl=; if [ -n "${cr// }" ]; then for m_ in $MBS; do go=$(python3 ${UNION_GATED_ROWS:-/var/tmp/example-lane/rr/gated-rows.py} "$G" "$m_" "$M" --labels 2>&1) || { echo "UNION-ERROR gated-rows: $(echo "$go" | tail -n 1)"; exit 2; }
   echo "$go" | head -n 1 | grep -q '^GATED ' || { echo "UNION-ERROR gated-rows: no GATED header"; exit 2; }
   gl="$gl${gl:+;}$(echo "$go" | sed -n 's/^   //p' | paste -sd';')"; done
   # K0: one merge-base (no pairs) keeps the old string exactly; several = the union of their sets, first-seen order
   [ "$MBS" = "$mb" ] || gl=$(tr ';' '\n' <<< "$gl" | sed '/^$/d' | awk '!s[$0]++' | paste -sd';'); fi
-[ "${UNION_DRY:-0}" = 1 ] && { echo "UNION-DRY tree=$T crates=[${cr% }] gated=[$gl] tools=[${tools% }] chat=$chat:${ct# } fe=$fe:${ft# }"; exit 0; }
+[ "${UNION_DRY:-0}" = 1 ] && { echo "UNION-DRY tree=$T crates=[${cr% }] gated=[$gl] tools=[${tools% }] chat=$chat:${ct# } fe=$fe:${ft# } three=$TNEED ($tnl)"; exit 0; }
 [ -n "${UNION_QUEUE:-}" ] || { git update-ref "refs/l9union/$M" "$M" && git -C $R6 fetch -q "$G" "+refs/l9union/$M:refs/l9union/$M" || { echo "UNION-ERROR cannot place $M in $R6"; exit 2; }; }
 hv=0; [ "$cr" = __ALL__ ] && hv=1
 # XO 2 Dec ~20:0xZ: spread union launches by host LOAD. XO/Captain 07:50 (review: 5 unions queued 20-31 min behind running
@@ -110,6 +117,7 @@ hv=0   # union rows pick as light rows (above); the queue's slotdefault/mover se
 # (the other three of the five execute tests and stay per-head gate rows). cg = their count, written to the PENDING plan.
 # OFF until the control run on the integration tip is green (a red never-run gate would HOLD every Rust union): ON = $U/CG-ON exists.
 cg=0; [ -e "$U/CG-ON" ] && { [ -n "${cr// }" ] || [ -n "${tools// }" ]; } && cg=2
+[ $TNEED = 1 ] && cg=2   # P=A (above): the predicate plans both compile checks, independent of CG-ON
 # XO 2 Dec 11:28 local (route B, cut-33): check-consumer-workspaces-test runs on the merged tree of a MAIN-target union where Rust
 # moved, once #85195 (the sampleci-ctl 0770 test port) has merged; independent of CG-ON. Self-activating: the first main union after
 # the merge writes $U/CWT-ON-main (the gh read is skipped once it exists). cwt goes into the PENDING plan, so union-status counts it.
@@ -137,6 +145,7 @@ cwt=0; if { [ -n "${cr// }" ] || [ -n "${tools// }" ]; }; then
         *) echo "$(date -u +%TZ) CWT-STATE-UNKNOWN #$pr (gh timeout/error, ${UNION_GH_TIMEOUT:-20}s): cwt=0 for ${T:0:12}, re-read next union" | tee -a "$U/cwt.log" >&2;;
       esac; done; fi
   [ -e "$CWTF" ] && cwt=1; fi
+[ $TNEED = 1 ] && cwt=1   # P=A: and check-consumer-workspaces-test (the CWT fix is in both branches; the merge name-checks it)
 # L6 6 Dec (observer 11:25 AEDT, XO): UNION WAITER, INTEGRATION ONLY, on while $U/UNION-WAIT-ON exists (rm it = exactly as before).
 # A held integration launch is not dropped: its tree is marked "WAITING <id> ..." in $U/<tree> (union-status prints it as it is;
 # union-chain.sh keeps the member in its place and launches nothing beside it), and ONE detached child, its own user unit

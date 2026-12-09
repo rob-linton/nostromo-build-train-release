@@ -1,5 +1,10 @@
 # The asking head: a waiter that cannot start does not stop the waiters behind it
 
+**State on 9 Dec 2026: ON. `rr/SCHED-V3-HEAD` is `mode on`, `asking 119`, since 07:28:47Z on 7 Dec 2026 (observe from
+07:06:33Z that day; `rr/CHANGES.md`). The pinned engine that reads it is revision-3df6e8065, since 06:20:30Z on 8 Dec. Undo:
+`bash train/sched/head.sh off '<why>'`. What happened on the first night is in "First night live" below.** The
+paragraph that follows is the state as first written, before the rule went on; it is kept for the record.
+
 Design for the observer's read, 6 Dec 2026. **State on 7 Dec 2026: BUILT and in the engine installed at 04:25:03Z
 (revision-291d6e3dc), OFF: `rr/SCHED-V3-HEAD` does not exist, and has never existed.** (`train/sched/pick.py` `head_params`,
 `head_effective`; `train/sched/head.sh observe|on|off|status`; tests `test_head.py` 20, `head-mutants.py` 22 of 22 planted
