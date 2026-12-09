@@ -125,7 +125,9 @@ tnl=${UNION_THREE_NEED:-$(THREE_OFF_FILE=$U/THREE-OFF python3 ${UNION_THREE_PRED
 case "$tnl" in THREE-NONE*) TNEED=0;; *) TNEED=1;; esac
 [ $TNEED = 0 ] && [ -z "${cr// }${tools// }${vend// }" ] && [ "$lock" = 0 ] && [ "$wsl" = 0 ] && [ $chat = 0 ] && [ $fe = 0 ] && { [ "${UNION_DRY:-0}" = 1 ] || echo "PASS nothing-to-compile $(date -u +%TZ)$(lp=$(sed -nE 's/^(tip|c)?([0-9]+).*/\2/p' <<< "$LAB"); [ -n "$lp" ] && echo " for=#$lp")" > $U/$T; echo "UNION-NOTHING tree $T"; exit 0; }
 # XO 2 Dec 05:2x: the feature-gated sets this merged change needs, by the same selector the gated rows use (merge-base..merged).
-gl=; if [ -n "${cr// }" ]; then for m_ in $MBS; do go=$(python3 ${UNION_GATED_ROWS:-/var/tmp/example-lane/rr/gated-rows.py} "$G" "$m_" "$M" --labels 2>&1) || { echo "UNION-ERROR gated-rows: $(echo "$go" | tail -n 1)"; exit 2; }
+# L9 9 Dec (XO + observer, #86108): under CRATES NARROW the selector is also asked when only a tool workspace moved; gated-rows.py
+# selects by changed files, so only that tool's own feature rows are planned (an unchanged tool gets none).
+gl=; if [ -n "${cr// }" ] || { [ "$NC" = 1 ] && [ -n "${tools// }" ]; }; then for m_ in $MBS; do go=$(python3 ${UNION_GATED_ROWS:-/var/tmp/example-lane/rr/gated-rows.py} "$G" "$m_" "$M" --labels 2>&1) || { echo "UNION-ERROR gated-rows: $(echo "$go" | tail -n 1)"; exit 2; }
   echo "$go" | head -n 1 | grep -q '^GATED ' || { echo "UNION-ERROR gated-rows: no GATED header"; exit 2; }
   gl="$gl${gl:+;}$(echo "$go" | sed -n 's/^   //p' | paste -sd';')"; done
   # K0: one merge-base (no pairs) keeps the old string exactly; several = the union of their sets, first-seen order
