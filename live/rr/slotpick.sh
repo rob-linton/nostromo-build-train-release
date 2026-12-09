@@ -196,6 +196,27 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
     say "WAIT: head is $OHEAD (class $OHEADC, waiting ${OHEADW}s); you are $OID (class $OMEC), ${ORANK}th (ordered picker)"
     awk -F'\t' -v OFS='\t' -v me="$OID" -v t="$t" '$1 == me {$6 = t} 1' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"; }
 fi
+# L6 9 Dec 12:4xZ (observer ruling via XO, step B, the herd cut; -54 12:20-12:30Z: about 1,250 WAIT answers and 7 picks in 10 min,
+# the heads got no answers of their own behind the flock herd): a caller already listed in the waiters at rank SLOTPICK_HERD_RANK
+# (11) or worse, listed with the class it has now, whose own "seen" is under SLOTPICK_HERD_SEEN_S (300 s, half of OSTALE) old, is
+# answered WAIT at once from an UNLOCKED read of the waiters file: no host read, no lock, no pick, no ledger or waiters write (one
+# answers-log line). Anyone else (not listed, rank 1-10, seen 300 s or older, class changed) goes on to the lock and upserts as
+# before, so a waiter's "seen" is refreshed at least every 300 s and the 600 s prune never drops a live waiter. The rank is the one
+# ord_upsert computes (the same prune rule, the class-4/5 age-up, the same sort). PACE and LOAD-HOLD are unchanged.
+if [ -n "$ORD" ] && [ -r "$OWF" ]; then
+  OHS=${SLOTPICK_HERD_SEEN_S:-$(( OSTALE / 2 ))}; [[ "$OHS" =~ ^[0-9]+$ ]] || OHS=300; OHR=${SLOTPICK_HERD_RANK:-11}; [[ "$OHR" =~ ^[0-9]+$ ]] || OHR=11
+  _ht=$(date +%s); _hl=(); _hmc=; _hms=
+  while IFS=$'\t' read -r id c e sn pd lw h; do [ -n "$id" ] || continue
+    [[ "$c$e$sn$pd" =~ ^[0-9]+$ ]] || continue; [ "$sn" -ge $(( _ht - OSTALE )) ] || continue; [ -d "/proc/$pd" ] || continue
+    [ "$id" = "$OID" ] && { _hmc=$c; _hms=$sn; }
+    cc=$c; [ "$c" -gt 3 ] && [ $(( _ht - e )) -ge "$OAGE" ] && cc=$(( c - 1 )); _hl+=("$cc"$'\t'"$e"$'\t'"$id")
+  done < "$OWF"
+  if [ -n "$_hmc" ] && [ "$_hmc" = "$OCLS" ] && [ $(( _ht - _hms )) -lt "$OHS" ]; then
+    _hrk=$(printf '%s\n' "${_hl[@]}" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 | awk -F'\t' -v me="$OID" '$3 == me {print NR; exit}')
+    if [ "${_hrk:-0}" -ge "$OHR" ]; then
+      echo "slotpick: WAIT-UNLOCKED: you are $OID (class $OCLS), ${_hrk}th, seen $(( _ht - _hms ))s ago: no lock, no pick, no write (herd cut; retry next round)" >&2
+      alog WAIT-UNLOCKED:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi; fi
+fi
 # HOLD's stdout: unchanged unless the ordered head asked for the fast poll
 ord_holdout() { [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] || return 0
   if [ -n "$ORD" ] && [ "${OFAST:-}" = 1 ] && [ "${SLOTPICK_FASTPOLL_OK:-0}" = 1 ]; then echo HOLD-FASTPOLL; else echo HOLD; fi; }
