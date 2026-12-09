@@ -177,8 +177,22 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
   OID=${SLOTPICK_WAITER_ID:-${SLOTPICK_TAGHINT:-nohint}|$OPID}; OID=${OID//$'\t'/ }; OID=${OID//$'\n'/ }
   OHINT=${SLOTPICK_TAGHINT:-}; OHINT=${OHINT//$'\t'/ }; OHINT=${OHINT//$'\n'/ }
   OHEAD=; OHEADC=; OHEADW=; OMEC=$OCLS; ORANK=0; OLW=0
+  # Build-train session 10 Dec (observer + XO ruling; measured 15:59-16:56Z: in 21 of 57 minutes the head was a check-tests-lane
+  # row held only by "HOLD: TL-CAP" on both hosts, 0 picks while other rows waited and 27 slots stood empty; and after a pick the
+  # new head's next ask, median 19 s of its 30-31 s re-poll, was 90% of the gap between picks). rr/ORDERED-K, read once here
+  # before any lock: its first word, digits only, 1 or more (over 10 counts as 10). Absent, unreadable, empty, not a number or 0:
+  # NEITHER rule below applies and every answer is as before. With a valid value, at the pick-or-WAIT gate only (ord_may_pick):
+  #  rule 1: a waiter whose only refusal is the kind cap does not hold the line. While TL-CAP is on and BOTH hosts were read by
+  #    this call at or over it, a waiter whose recorded hint is a check-tests-lane row (the caller's own TLKIND hint test; its
+  #    SLOTPICK_KIND is not recorded, so a row marked only by that still holds the line) is skipped when ranking; class order
+  #    still holds among the rest. A capped tests-lane caller is refused by TL-CAP itself, as before.
+  #  rule 2: the first K waiters the caps allow may pick while their class (after the age-up) equals the first allowed waiter's.
+  # HEAD-FASTPOLL and every other head test stay ord_is_head (the true head). PACE, LOAD-HOLD, TL-CAP and the rest apply to every
+  # pick as before; a rank 2..K pick is written and dropped from the line exactly as a head pick. Undo: rm rr/ORDERED-K.
+  ORDK=; ORDR1=; { read -r ORDK _ < "$(dirname "$0")/ORDERED-K"; } 2>/dev/null
+  if [[ "${ORDK:-}" =~ ^[0-9]{1,6}$ ]] && [ $(( 10#$ORDK )) -ge 1 ]; then ORDK=$(( 10#$ORDK )); ORDR1=1; [ "$ORDK" -le 10 ] || ORDK=10; else ORDK=1; fi
   # prune (seen older than OSTALE s, or a pid that is gone), upsert this caller (enq kept, seen and pid refreshed), rank
-  ord_upsert() { local t id c e sn pd lw h out=() me=; t=$(date +%s)
+  ord_upsert() { local t id c e sn pd lw h out=() me=; t=$(date +%s); OUPT=$t
     [ -n "${_v3sh:-}" ] && { _v3ut=$t; _v3wr=; _v3wa=(); [ -r "$OWF" ] && { _v3wr=1; mapfile _v3wa < "$OWF"; }; }   # v3 shadow, sampled calls only: the list before this update, kept in memory (a builtin: no process is started under the lock)
     if [ -r "$OWF" ]; then while IFS=$'\t' read -r id c e sn pd lw h; do [ -n "$id" ] || continue
         [[ "$c$e$sn$pd" =~ ^[0-9]+$ ]] || continue; [ "$sn" -ge $(( t - OSTALE )) ] || continue; [ -d "/proc/$pd" ] || continue
@@ -191,6 +205,20 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
       | _sp_me=$OID awk -F'\t' -v t="$t" 'BEGIN {me = ENVIRON["_sp_me"]} NR == 1 {hd = $3; hc = $1; hw = t - $2} $3 == me {rk = NR; mc = $1} END {print hc "\037" hw "\037" rk "\037" mc "\037" hd}')
     IFS=$'\037' read -r OHEADC OHEADW ORANK OMEC OHEAD <<< "$r"; }
   ord_is_head() { [ "$OHEAD" = "$OID" ]; }
+  # rr/ORDERED-K (above). ord_tlhint: a recorded hint names a check-tests-lane row (the TLKIND hint test; SLOTPICK_KIND unknown).
+  # ord_tlfull: TL-CAP is on and both hosts' tests-lane counts, read by this call, are at or over it. ord_r1: the caller's place
+  # among the waiters the caps allow (same age-up and sort as ord_upsert, on the list it wrote; builtins per waiter).
+  ord_tlhint() { [[ " $1 " =~ check-tests-lane|[[:space:]]l[0-9]tl[0-9]{4,6}[a-z]?[[:space:]] ]] && ! [[ " $1 " =~ [[:space:]]tlscope=none[[:space:]] ]]; }
+  ord_tlfull() { [ "${TLCAP:-0}" -gt 0 ] && [ -n "${TLC[worker_a]:-}" ] && [ -n "${TLC[worker_b]:-}" ] && [ "${TLC[worker_a]}" -ge "$TLCAP" ] && [ "${TLC[worker_b]}" -ge "$TLCAP" ]; }
+  ord_r1() { local c e id h n=0 hc=
+    while IFS=$'\037' read -r c e id h; do
+      if [ "$id" = "$OID" ]; then [ -n "$hc" ] || hc=$c; [ $(( n + 1 )) -le "$ORDK" ] && [ "$c" = "$hc" ]; return; fi
+      ord_tlhint "$h" && continue
+      n=$(( n + 1 )); [ -n "$hc" ] || hc=$c; [ "$n" -ge "$ORDK" ] && return 1
+    done < <(awk -F'\t' -v t="$OUPT" -v ag="$OAGE" '{c = $2; if (c > 3 && t - $3 >= ag) c = c - 1; print c "\037" $3 "\037" $1 "\037" $7}' "$OWF" | LC_ALL=C sort -t$'\037' -k1,1n -k2,2n -k3,3)
+    return 1; }
+  ord_may_pick() { ord_is_head && return 0; [ -n "$ORDR1" ] && ord_tlfull && { ord_r1; return; }
+    [ "$ORDK" -gt 1 ] && [[ "${ORANK:-}" =~ ^[0-9]+$ ]] && [ "$ORANK" -le "$ORDK" ] && [ -n "${OHEADC:-}" ] && [ "${OMEC:-}" = "$OHEADC" ]; }   # the pick-or-WAIT gate only
   ord_drop() { [ -r "$OWF" ] || return 0; _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $1 != me' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"; }
   ord_wait() { local t; t=$(date +%s); [ $(( t - OLW )) -ge "$OWLOG" ] || return 0
     say "WAIT: head is $OHEAD (class $OHEADC, waiting ${OHEADW}s); you are $OID (class $OMEC), ${ORANK}th (ordered picker)"
@@ -205,15 +233,24 @@ fi
 # ord_upsert computes (the same prune rule, the class-4/5 age-up, the same sort). PACE and LOAD-HOLD are unchanged.
 if [ -n "$ORD" ] && [ -r "$OWF" ]; then
   OHS=${SLOTPICK_HERD_SEEN_S:-$(( OSTALE / 2 ))}; [[ "$OHS" =~ ^[0-9]+$ ]] || OHS=300; OHR=${SLOTPICK_HERD_RANK:-11}; [[ "$OHR" =~ ^[0-9]+$ ]] || OHR=11
+  # rr/ORDERED-K: ranks 1..K always reach the gate under the lock; and for a caller that is not a tests-lane row the rank here
+  # leaves out the tests-lane waiters (rule 1 may skip them once the hosts are read), so it never answers unlocked a caller
+  # that could be among the first K waiters the caps allow. A tests-lane caller keeps the plain rank (if the cap is full it is
+  # refused itself; if not, no waiter is skipped).
+  _hx=; if [ -n "$ORDR1" ]; then [ "$ORDK" -gt 1 ] && [ "$OHR" -le "$ORDK" ] && OHR=$(( ORDK + 1 )); _hx=1; [ "${SLOTPICK_KIND:-}" = tests-lane ] && _hx=
+    [[ " ${SLOTPICK_TAGHINT:-} " =~ check-tests-lane|[[:space:]]l[0-9]tl[0-9]{4,6}[a-z]?[[:space:]] ]] && ! [[ " ${SLOTPICK_TAGHINT:-} " =~ [[:space:]]tlscope=none[[:space:]] ]] && _hx=; fi
   _ht=$(date +%s); _hl=(); _hmc=; _hms=
   while IFS=$'\t' read -r id c e sn pd lw h; do [ -n "$id" ] || continue
     [[ "$c$e$sn$pd" =~ ^[0-9]+$ ]] || continue; [ "$sn" -ge $(( _ht - OSTALE )) ] || continue; [ -d "/proc/$pd" ] || continue
     [ "$id" = "$OID" ] && { _hmc=$c; _hms=$sn; }
     cc=$c; [ "$c" -gt 3 ] && [ $(( _ht - e )) -ge "$OAGE" ] && cc=$(( c - 1 )); _hl+=("$cc"$'\t'"$e"$'\t'"$id")
+    [ -n "$_hx" ] && [ "$id" != "$OID" ] && ord_tlhint "$h" && _hl[-1]+=$'\tT'   # rr/ORDERED-K: a tests-lane waiter, left out of the herd rank below
   done < "$OWF"
   if [ -n "$_hmc" ] && [ "$_hmc" = "$OCLS" ] && [ $(( _ht - _hms )) -lt "$OHS" ]; then
-    _hrk=$(printf '%s\n' "${_hl[@]}" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 | _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $3 == me {print NR; exit}')
-    if [ "${_hrk:-0}" -ge "$OHR" ]; then
+    if [ -n "$_hx" ]; then _hrn=; IFS=$'\037' read -r _hrk _hrn <<< "$(printf '%s\n' "${_hl[@]}" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 | _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $4 != "T" {n++} $3 == me {print NR "\037" n; exit}')"
+    else _hrn=
+    _hrk=$(printf '%s\n' "${_hl[@]}" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 | _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $3 == me {print NR; exit}'); fi
+    if [ "${_hrn:-${_hrk:-0}}" -ge "$OHR" ]; then   # rr/ORDERED-K: _hrn, the rank without the tests-lane waiters, decides; the text keeps the plain rank
       echo "slotpick: WAIT-UNLOCKED: you are $OID (class $OCLS), ${_hrk}th, seen $(( _ht - _hms ))s ago: no lock, no pick, no write (herd cut; retry next round)" >&2
       alog WAIT-UNLOCKED:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi; fi
 fi
@@ -391,7 +428,7 @@ if [ -n "$PACE" ]; then
   elif [ -z "$PKEEP" ]; then OFAST=; [ -n "$ORD" ] && ord_is_head && OFAST=1
     say "HOLD: PACE:$PACE: no start anywhere (exit 4; retry next round)$([ -n "$OFAST" ] && echo "; HEAD-FASTPOLL: $OID is the head (class $OMEC), re-poll in 5 s")"; alog HOLD:; ord_holdout; exit 4
   else for x in "${L[@]}"; do hof "$x"; hx=$_hv; [[ "$PACE" == *" $hx("* ]] && unset "N[$x]"; done; say "PACE:$PACE"; fi; fi
-if [ -n "$ORD" ] && ! ord_is_head; then ord_wait; alog WAIT:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi
+if [ -n "$ORD" ] && ! ord_may_pick; then ord_wait; alog WAIT:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi
 # v3 6 Dec (observer 13:30 and 14:19; XO): the score below is queue minutes; load only breaks ties, so a host at load5 68 won
 # a class-1 lab build over one at 54 and both lab builds shared a host (98 of 96). rr/PICK-LOAD-WEIGHT (ABSENT = off, exactly
 # as before) holds one number, <points>. For a HEAVY pick (SLOTPICK_HEAVY=1) or a full test-suite row (TLKIND), when BOTH hosts
