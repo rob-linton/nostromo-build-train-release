@@ -101,7 +101,13 @@ is_heavy() { local h; for h in "${HEAVY[@]}"; do [ "$h" = "$1" ] && return 0; do
 is_heavy_ok() { local h; for h in "${HEAVY_OK[@]}"; do [ "$h" = "$1" ] && return 0; done; return 1; }
 # L9 (XO DISK PAUSE): while rr/SLOTPICK-PAUSE exists, refuse every pick. stdout gets "PAUSED" (no such slot file, so a caller's
 # `L6_SLOT=$(bash slotpick.sh)` launch fails at `. ./slotPAUSED-q.sh` instead of falling back to slot j), stderr says why, exit 3.
-if [ -e "$(dirname "$0")/SLOTPICK-PAUSE" ]; then echo "slotpick: PAUSED: disk ($(head -c 120 "$(dirname "$0")/SLOTPICK-PAUSE"))" >&2; echo PAUSED; exit 3; fi
+# L6 9 Dec 12:4xZ (XO + observer terms, step A: count head turns without touching the ledger): one line per answer to a side
+# file, rr/slotpick-answers.log (SLOTPICK_ANSWERS_LOG overrides): "<epoch> <hint> <first word of the answer>" (a slot letter for a
+# pick; HOLD:, WAIT:, WARN:, PAUSED or NONE otherwise), appended without the lock like $LED.lockbusy (one short O_APPEND write).
+# slotpick-recent.txt's line format is untouched: PACE, the start gap, fill-read and the watchdog parse it.
+ALOG=${SLOTPICK_ANSWERS_LOG:-$(dirname "$0")/slotpick-answers.log}
+alog() { local h=${SLOTPICK_TAGHINT:-nohint}; h=${h//[$'\t\n']/ }; echo "$(date +%s) $h $1" >> "$ALOG" 2>/dev/null; }
+if [ -e "$(dirname "$0")/SLOTPICK-PAUSE" ]; then alog PAUSED; echo "slotpick: PAUSED: disk ($(head -c 120 "$(dirname "$0")/SLOTPICK-PAUSE"))" >&2; echo PAUSED; exit 3; fi
 # L9 2 Dec (XO URGENT disk): a host named in rr/SLOTPICK-AVOID (one host per line: worker_a|worker_b) is never picked,
 # letters passed explicitly included, unless every candidate is avoided (then nothing is printed, as for no slot).
 AV=$(dirname "$0")/SLOTPICK-AVOID
@@ -111,12 +117,12 @@ AVL=$(cat "$AV" 2>/dev/null)
 [ "${SLOTPICK_DB:-1}" = 1 ] && AVL="$AVL
 $(cat "$AV"-DB "$AV"-DB.d/* 2>/dev/null)"
 if [ -n "$AVL" ]; then K=(); for x in "${L[@]}"; do grep -qx "$(host_of "$x")" <<< "$AVL" || K+=("$x"); done
-  [ ${#K[@]} -gt 0 ] || { echo "slotpick: every candidate host is in SLOTPICK-AVOID" >&2; exit 0; }; L=("${K[@]}"); fi
+  [ ${#K[@]} -gt 0 ] || { echo "slotpick: every candidate host is in SLOTPICK-AVOID" >&2; alog NONE; exit 0; }; L=("${K[@]}"); fi
 # L9 2 Dec 23:3xZ (XO: no row may queue behind a pinned exclusive row): a slot named in rr/SLOT-EXCLUSIVE ("<slot> <owner tag>
 # <why>", one per line) is never offered, letters passed explicitly included; slotdefault.sh refuses a launch pinned to it.
 EXL=$(awk 'NF && $1 !~ /^#/ {print $1}' "$(dirname "$0")/SLOT-EXCLUSIVE" 2>/dev/null)
 if [ -n "$EXL" ]; then K=(); for x in "${L[@]}"; do grep -qx "$x" <<< "$EXL" || K+=("$x"); done; L=("${K[@]}"); fi
-[ ${#L[@]} -gt 0 ] || { echo "slotpick: no known slot letter in: $*; printing nothing (queue-X default applies)" >&2; exit 0; }
+[ ${#L[@]} -gt 0 ] || { echo "slotpick: no known slot letter in: $*; printing nothing (queue-X default applies)" >&2; alog NONE; exit 0; }
 [ "${SLOTPICK_V3_LIST:-}" = 1 ] && { printf '%s\n' "${L[@]}"; exit 0; }   # v3 hand-over check: this call's candidate slots, one a line; no host read, nothing written
 BH=${SLOTPICK_BH:-/var/tmp/lane-fleet/bh.sh}; LED=${SLOTPICK_LEDGER:-/var/tmp/example-lane/rr/slotpick-recent.txt}; now=$(date +%s)
 # L9 2 Dec (XO): every stderr line also goes to the ledger as a '# <epoch>' line (callers often send stderr to /dev/null),
@@ -234,7 +240,7 @@ if [ -n "$OVER" ]; then
     # review HIGH: only a caller that handles HOLD gets the word (slotdefault.sh, slot-mover.py: SLOTPICK_HOLD_OK=1); a direct caller
     # (pp-loop2.sh, wcmd lines: L6_SLOT=$(slotpick)) gets EMPTY stdout + exit 4 = "no pick, retry", never a slot named HOLD
     [ -n "$ORD" ] && { exec 9>>"$LED.lock"; flock -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && ord_upsert; }
-    [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
+    alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
   else for x in "${L[@]}"; do hx=$(host_of "$x"); [[ " $OVER " == *" $hx "* ]] && unset "N[$x]"; done
     say "LOAD-HOLD $LH: load5${LOADS}; over:${OVER}"; fi; fi
 # L6 5 Dec 22:2xZ (STAGED, measurement A/B: check-tests-lane rows peak 51-59 min after their pick, which the 300 s charge never sees;
@@ -254,7 +260,7 @@ if [ "$TLCAP" -gt 0 ] && [ -n "$TLKIND" ]; then TLOVER=; TLKEEP=
       for x in "${L[@]}"; do [ "$(host_of "$x")" = "$h" ] && unset "N[$x]"; done; else TLKEEP=1; fi; done
   if [ -n "$TLOVER" ] && [ -z "$TLKEEP" ]; then say "HOLD: TL-CAP:$TLOVER: every host already runs its check-tests-lane rows; no start (exit 4; retry next round)"
     [ -n "$ORD" ] && { exec 9>>"$LED.lock"; flock -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && ord_upsert; }
-    [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
+    alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
   elif [ -n "$TLOVER" ]; then say "TL-CAP:$TLOVER: no more check-tests-lane rows there"; fi; fi
 # L6 9 Dec 11:5xZ (observer YES via XO, part (b) of the ledger-lock convoy fix): on a lock timeout never pick unlocked: HOLD,
 # exit 4, no pick, no ledger write. The reason (with the caller's hint, for -54's head-timeout count) goes to stderr and to the
@@ -262,7 +268,7 @@ if [ "$TLCAP" -gt 0 ] && [ -n "$TLKIND" ]; then TLOVER=; TLKEEP=
 exec 9>>"$LED.lock"; flock -w "${SLOTPICK_LOCK_WAIT:-90}" 9 || { _lbh=${SLOTPICK_TAGHINT:-nohint}; _lbh=${_lbh//[$'\t\n']/ }
   _lbm="HOLD: lock busy ${SLOTPICK_LOCK_WAIT:-90} s; no pick, no ledger write (exit 4; retry next round): $_lbh"
   echo "slotpick: $_lbm" >&2; echo "# $(date +%s) $_lbm" >> "$LED.lockbusy" 2>/dev/null
-  [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; }
+  alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; }
 [ -n "$ORD" ] && ord_upsert
 # L9 4 Dec (XO order; L6's measurement: worker_b admitted 4 rows in 58 s at 23:11Z and worker_a 10 in 65 s at 23:16Z, each
 # on a dip of the lagging 5-min load just under the hold, ledger rr/slotpick-recent.txt). PACE, read UNDER the ledger lock so
@@ -352,9 +358,9 @@ done
 if [ -n "$PACE" ]; then
   if [ -z "$PKEEP" ] && [ "${SLOTPICK_HOLD_FALLBACK:-0}" = 1 ]; then say "PACE-FALLBACK:$PACE; SLOTPICK_HOLD_FALLBACK=1 -> picking anyway"
   elif [ -z "$PKEEP" ]; then OFAST=; [ -n "$ORD" ] && ord_is_head && OFAST=1
-    say "HOLD: PACE:$PACE: no start anywhere (exit 4; retry next round)$([ -n "$OFAST" ] && echo "; HEAD-FASTPOLL: $OID is the head (class $OMEC), re-poll in 5 s")"; ord_holdout; exit 4
+    say "HOLD: PACE:$PACE: no start anywhere (exit 4; retry next round)$([ -n "$OFAST" ] && echo "; HEAD-FASTPOLL: $OID is the head (class $OMEC), re-poll in 5 s")"; alog HOLD:; ord_holdout; exit 4
   else for x in "${L[@]}"; do hx=$(host_of "$x"); [[ "$PACE" == *" $hx("* ]] && unset "N[$x]"; done; say "PACE:$PACE"; fi; fi
-if [ -n "$ORD" ] && ! ord_is_head; then ord_wait; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi
+if [ -n "$ORD" ] && ! ord_is_head; then ord_wait; alog WAIT:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi
 # v3 6 Dec (observer 13:30 and 14:19; XO): the score below is queue minutes; load only breaks ties, so a host at load5 68 won
 # a class-1 lab build over one at 54 and both lab builds shared a host (98 of 96). rr/PICK-LOAD-WEIGHT (ABSENT = off, exactly
 # as before) holds one number, <points>. For a HEAVY pick (SLOTPICK_HEAVY=1) or a full test-suite row (TLKIND), when BOTH hosts
@@ -401,7 +407,7 @@ for x in "${L[@]}"; do
   if [ -z "$best" ] || [ "$n" -lt "$bestn" ]; then best=$x; bestn=$n; fi
 done
 [ -n "$lightempty" ] && say "light pick: a light slot is empty, so heavy slots (${HEAVY[*]}) were not candidates"
-if [ -z "$best" ]; then say "WARN: could not read any queue for: ${L[*]}; printing NO slot (no fixed-letter fallback, XO 2 Dec)"; exit 3; fi
+if [ -z "$best" ]; then say "WARN: could not read any queue for: ${L[*]}; printing NO slot (no fixed-letter fallback, XO 2 Dec)"; alog WARN:; exit 3; fi
 [ -n "$CBKON" ] && echo "# $now CHARGE $best $MYCHG" >> "$LED"   # v3 6 Dec: this pick's charge by kind, read back by the PACE sum above
 echo "$best $now" >> "$LED"
 [ -n "$ORD" ] && ord_drop
@@ -414,4 +420,5 @@ awk -v t=$((now - LKEEP)) '$2 !~ /^[0-9]+$/ || $2 > t' "$LED" 2>/dev/null | tail
 summary=""; for x in "${L[@]}"; do summary+="$x=${N[$x]:-?}/${W[$x]:-?} "; done
 for h in "${!HOT[@]}"; do [ "${SLOTPICK_DB:-1}" = 1 ] && say "HOT host $h (${HOT[$h]}): DB rows +${SLOTPICK_HOT_MIN:-600} min there"; done
 say "$best (score ${bestn} min) [load5${LOADS} hold $LH] of queue/deps ${summary% }$([ "$I3PREF" = 1 ] && echo " [worker_c DB preference: $i3busy/$I3CAP busy]")"
+alog "$best"
 echo "$best"

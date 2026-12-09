@@ -2724,6 +2724,49 @@ def skip_cache_update(cache, p, sig, why, now, head=None):
         cache[str(p)] = dict(sig=sig, why=why[:12], t=now, H=head, gates=sorted(set(re.findall(r' gate=(\S+)', '\n'.join(why)))))
     else: cache.pop(str(p), None)
 
+# L9 9 Dec (observer YES via XO, (c) and (d); staged, not live until the observer's read and the XO's minute). Grading is
+# unchanged: (c) only reorders the timer round, (d) only appends to a side file. Both run in the timer's mode (SKIPMODE) only.
+# LASTROWS_FILE: per change, the head and the ended-row set at its last judged grade ({"H": head40, "rs": sig, "red": bool}).
+LASTROWS_FILE = os.environ.get('AUTOSIGN_LASTROWS', '/var/tmp/lane-nine/last-graded-rows.json')
+HEAD_MOVES_FILE = os.environ.get('AUTOSIGN_HEAD_MOVES', '/var/tmp/lane-nine/head-moves.log')
+def row_state(H, logs_all):
+    """Pure. (sig, red) of the ENDED rows at head H: sig = sha over (log name, mtime, end line) of every ended row there, or
+    None when none has ended (a running row is not a result); red = an ended row there has a non-zero step or end rc."""
+    at = [(f, v) for f, v in logs_all.items() if f'-{H[:8]}-' in f and str(v.get('end', '')).startswith('DETACHED-END')]
+    if not at: return None, False
+    rs = sorted(f"{os.path.basename(f)}={v['mtime']}={v['end']}" for f, v in at)
+    red = any(rc != 0 for _, v in at for _, rc in v.get('steps', [])) or any(v['end'] != 'DETACHED-END rc=0' for _, v in at)
+    return hashlib.sha256(json.dumps([H, rs]).encode()).hexdigest()[:16], red
+def fresh_first(prs, meta, logs_all, lr):
+    """Pure (fixture-tested, (c)). A stable split: the changes with an ended row at their head that was not there at their
+    last judged grade (a new result) come first, the rest after; each part keeps the order it was given (release, members,
+    rest). Returns (ordered, fresh, state) with state[p] = row_state() at p's head ((None, False) when gh gave no meta)."""
+    st = {q: (row_state(meta[q]['headRefOid'], logs_all) if meta.get(q) else (None, False)) for q in prs}
+    fresh = [q for q in prs if st[q][0] and (lr.get(str(q)) or {}).get('rs') != st[q][0]]
+    fs = set(fresh)
+    return fresh + [q for q in prs if q not in fs], fresh, st
+def head_move_cause(G_, old, new, base_ref, red_old, sh_fn=None):
+    """(d) (cause, detail), read-only git. BASE-MERGE: old..new holds a merge whose other parent is in the base (a sync);
+    REBASE: old is not an ancestor of new (rebase or force-push); FIX-AFTER-RED: commits on top of a head with a red ended
+    row; UNKNOWN: anything else, or the old head cannot be read here."""
+    sh_fn = sh_fn or sh
+    if sh_fn(['git', '-C', G_, 'cat-file', '-e', old + '^{commit}'])[0] != 0: return 'UNKNOWN', 'old head not in the signer repo'
+    if sh_fn(['git', '-C', G_, 'cat-file', '-e', new + '^{commit}'])[0] != 0: return 'UNKNOWN', 'new head not in the signer repo'
+    if sh_fn(['git', '-C', G_, 'merge-base', '--is-ancestor', old, new])[0] != 0: return 'REBASE', f'red_at_old={int(bool(red_old))}'
+    rc, o = sh_fn(['git', '-C', G_, 'rev-list', '--merges', '--parents', f'{old}..{new}'])
+    if rc == 0:
+        for l in o.split('\n'):
+            ps = l.split()[2:]   # the merged-in parents of each merge commit (the first parent is the branch side)
+            if any(sh_fn(['git', '-C', G_, 'merge-base', '--is-ancestor', x, base_ref])[0] == 0 for x in ps):
+                return 'BASE-MERGE', f'merge {l.split()[0][:8]} red_at_old={int(bool(red_old))}'
+    if red_old: return 'FIX-AFTER-RED', 'new commits on a head with a red ended row'
+    return 'UNKNOWN', 'new commits; no red ended row at the old head' if rc == 0 else f'rev-list rc={rc}'
+def head_move_log(p, old, new, cause, detail, now=None, path=None):
+    """(d) Append one line per head move: epoch, PR, old head, new head, cause, detail (tab-separated). Never raises."""
+    try:
+        with open(path or HEAD_MOVES_FILE, 'a') as fh: fh.write(f"{int(now or time.time())}\t{p}\t{old}\t{new}\t{cause}\t{detail}\n")
+    except OSError: pass
+
 def fetch_head(p, m, H):
     """Fetch PR p's head into refs/l9s/pr<p> and its base into refs/l9s/base-<p>; return 0 only when both are present.
     pull/<p>/head first (one retry: a concurrent fetch can hold a ref lock). XO 3 Dec 00:2xZ (CHANGES #377; #85460: GitHub
@@ -3064,16 +3107,36 @@ def main():
     # finishes, "ROUND-TIMEOUT judged N of M" is printed, and the round ends through the normal path (cache, FGM file, summary).
     # What is accepted is unchanged: only the order, the printing time and the cache-save time move.
     STREAM = SKIPMODE and not js; EMITTED = set(); STOP = []; prev = None; FGM_OLD = {}
+    LR = {}; RSTATE = {}; FRESH = []   # (c)/(d): filled in SKIPMODE only
     if SKIPMODE:
         def cls_nums(fn):
             try: return [l.split()[0] for l in open(RR + '/' + fn) if re.match(r'[0-9]+(\s|$)', l)]
             except OSError: return []
         rel, mem = set(cls_nums('class-release.txt')), set(cls_nums('class-members.txt'))
         prs = [p for p in prs if p in rel] + [p for p in prs if p in mem and p not in rel] + [p for p in prs if p not in rel and p not in mem]
+        # (c) L9 9 Dec (observer YES via XO): the changes with a new ended row since their last grade are judged first.
+        try: LR = json.load(open(LASTROWS_FILE))
+        except (OSError, ValueError): LR = {}
+        prs, FRESH, RSTATE = fresh_first(prs, meta, logs_all, LR)
+        if not js: print(f"FRESH-FIRST {len(FRESH)} of {len(prs)}: {' '.join(FRESH[:40])}", flush=True)
         signal.signal(signal.SIGTERM, lambda s_, f_: STOP.append(time.time()))
     if STREAM:
         try: FGM_OLD = json.load(open(FGM_FILE))
         except (OSError, ValueError): FGM_OLD = {}
+    def lr_note(q):   # (c)/(d): the head and ended-row set this change was judged at (SKIPMODE; a judged change only)
+        if not SKIPMODE or q not in res or res[q].get('interrupted') or not meta.get(q): return
+        st_ = RSTATE.get(q) or (None, False)
+        LR[str(q)] = dict(H=meta[q]['headRefOid'], rs=st_[0], red=bool(st_[1]))
+        try:
+            with open(LASTROWS_FILE + '.new', 'w') as fh: json.dump(LR, fh)
+            os.replace(LASTROWS_FILE + '.new', LASTROWS_FILE)
+        except OSError: pass
+    def move_note(q, H_, fetched):   # (d): one side-file line when this change's head is not the one it was last judged at
+        if not SKIPMODE or q in AT: return
+        old_ = (LR.get(str(q)) or {}).get('H') or (CACHE.get(str(q)) or {}).get('H')
+        if not old_ or old_ == H_: return
+        c_, d_ = head_move_cause(G, old_, H_, f'refs/l9s/base-{q}', (LR.get(str(q)) or {}).get('red', False)) if fetched else ('UNKNOWN', 'new head not fetched this round (skipped)')
+        head_move_log(q, old_, H_, c_, d_)
     def done_one(q):
         if q in EMITTED or q not in res: return
         r = res[q]
@@ -3083,6 +3146,7 @@ def main():
             with open(SKIP_CACHE + '.new', 'w') as fh: json.dump(CACHE, fh)
             os.replace(SKIP_CACHE + '.new', SKIP_CACHE)
         except OSError: pass
+        lr_note(q)
     for p in prs:
         if STREAM and prev is not None: done_one(prev)
         if STOP:
@@ -3100,6 +3164,7 @@ def main():
         sig_ = skip_sig(p, m, H, logs) if SKIPMODE else None
         sk = skip_check(p, m, sig_, CACHE, NOW) if SKIPMODE and not COLLECT_FAIL and p in BATCH else None
         if sk:
+            move_note(p, H, False)
             res[p] = dict(head=H, base=m['baseRefName'], verdict='REFUSE', why=sk[1], skipped=sk[0], need=[], arm=None, green=[], ignored=[]); continue
         rw, newest = rows_verdict(logs); why += rw; ignored = list(LAST_IGN); deferc = list(LAST_DEFER_CWT); deferr = list(LAST_DEFER_REVAL)
         # XO one-PR preconditions (rr/required-rows.txt: "<PR> <stem> [<stem>...]  # why"): each named job stem must have a
@@ -3117,6 +3182,7 @@ def main():
         # timer review HIGH 1: a failed fetch / merge-base / gated-rows run must REFUSE, never read as "0 gated rows needed".
         # Own ref namespace (refs/l9s/), so the signer never moves the runner's refs/l9/base-<PR> under its merge sim.
         frc = fetch_head(p, m, H)   # CHANGES #377/#379: pull/N/head, one retry, then the same-repo head-branch fallback
+        move_note(p, H, frc == 0)   # (d) L9 9 Dec: record only; nothing below reads it
         mrc, mb = sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H]); mb = mb.strip()
         grc, gr = sh(['python3', RR + '/gated-rows.py', G, mb, H, '--labels']) if frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb) else (1, '')
         if grc != 0 or not gr.startswith('GATED '):
@@ -3296,6 +3362,8 @@ def main():
             if okq: res[p]['queued'] = True
             if note: res[p]['not_queued' if not okq else 'hold'] = note
     if STREAM and prev is not None: done_one(prev)
+    if SKIPMODE and not STREAM:   # (c)/(d): --json with --sign --queue never emits through done_one
+        for q in res: lr_note(q)
     if SKIPMODE:
         with open(SKIP_CACHE + '.new', 'w') as fh: json.dump(CACHE, fh)
         os.replace(SKIP_CACHE + '.new', SKIP_CACHE)
