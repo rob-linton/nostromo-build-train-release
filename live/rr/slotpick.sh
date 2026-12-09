@@ -283,6 +283,13 @@ if [ "$TLCAP" -gt 0 ] && [ -n "$TLKIND" ]; then TLOVER=; TLKEEP=
     [ -n "$ORD" ] && { exec 9>>"$LED.lock"; flock -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && ord_upsert; }
     alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
   elif [ -n "$TLOVER" ]; then say "TL-CAP:$TLOVER: no more check-tests-lane rows there"; fi; fi
+# Build-train session 10 Dec (performance only; the decisions are unchanged): host_of's answer for every default slot and
+# this call's candidates, worked out ONCE here, before the lock, by host_of itself in one subshell. The PACE loop and the
+# scoring below look a slot up in this map (hof) instead of starting a process per ledger line and per slot. A slot not in
+# the map, and every 3[a-x] (whose host_of refuses on stderr), still goes through host_of, so every answer and every
+# stderr line is as before.
+declare -A _HM _PR _LG; while read -r _hk _hh; do _HM[$_hk]=$_hh; done < <(for _hk in b c d e f g h i j k l m n o p q r s t u v w x y z a 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 1b 1c 1d 1e "${L[@]}"; do case $_hk in 3[a-x]) continue;; esac; printf '%s ' "$_hk"; host_of "$_hk"; done)
+hof() { if [[ "$1" =~ ^[a-z0-9]{1,2}$ ]] && [ -n "${_HM[$1]+set}" ]; then _hv=${_HM[$1]}; else _hv=$(host_of "$1"); fi; return 0; }
 # L6 9 Dec 11:5xZ (observer YES via XO, part (b) of the ledger-lock convoy fix): on a lock timeout never pick unlocked: HOLD,
 # exit 4, no pick, no ledger write. The reason (with the caller's hint, for -54's head-timeout count) goes to stderr and to the
 # side file $LED.lockbusy, not the ledger: nothing is written to the ledger without its lock.
@@ -363,12 +370,13 @@ PPRIO=; if [ -n "${SLOTPICK_TAGHINT:-}" ]; then phint=" $(tr ' ' '\n' <<< "$SLOT
 [ -n "$PPRIO" ] && say "PACE-PRIO: the launch names PRIO-PRS #$PPRIO: gap and charge apply as for every pick (bypass removed 5 Dec)"
 PACE=; PKEEP=; PWIN=$(( PGAP > PCHS ? PGAP : PCHS ))
 for h in worker_a worker_b; do
-  hs=0; for x in "${L[@]}"; do [ -n "${N[$x]:-}" ] && [ "$(host_of "$x")" = "$h" ] && { hs=1; break; }; done; [ $hs = 1 ] || continue
+  hs=0; for x in "${L[@]}"; do [ -n "${N[$x]:-}" ] && hof "$x" && [ "$_hv" = "$h" ] && { hs=1; break; }; done; [ $hs = 1 ] || continue
   hg=$PGAP; [ -n "${L5[$h]:-}" ] && awk -v a="${L5[$h]}" -v f="$PFLOOR" 'BEGIN {exit !(a < f)}' && [ "$PGAPLO" -lt "$PGAP" ] && hg=$PGAPLO   # never above the main gap (0 = off)
   if [ -n "${PGAPMID:-}" ] && [ "$hg" = "$PGAP" ] && [ -n "${L5[$h]:-}" ]; then   # v3 rr/PICK-GAP: the middle gap, only for a host whose load was READ (an unread host keeps the default: L6 review) and is at or under the ceiling line when one is given
     if [ -z "${PGAPCEIL:-}" ] || awk -v a="${L5[$h]}" -v c="$PGAPCEIL" 'BEGIN {exit !(a <= c)}'; then hg=$PGAPMID; fi; fi
-  rg=0; rc=0; cs=0; while read -r x t c; do [ "$(host_of "$x")" = "$h" ] || continue; [ "$t" -gt $((now - hg)) ] && rg=$((rg + 1)); [ "$t" -gt $((now - PCHS)) ] && { rc=$((rc + 1)); cs=$(awk -v a="$cs" -v b="$c" 'BEGIN {printf "%.2f", a + b}'); }; done \
+  rg=0; rc=0; cs=0; pcv=(); while read -r x t c; do hof "$x"; [ "$_hv" = "$h" ] || continue; [ "$t" -gt $((now - hg)) ] && rg=$((rg + 1)); [ "$t" -gt $((now - PCHS)) ] && { rc=$((rc + 1)); pcv+=("$c"); }; done \
     < <(awk -v t=$((now - PWIN)) -v d="$PCHG" '$1 == "#" && $3 == "CHARGE" {ch[$4 " " $2] = $5; next} $1 !~ /^#/ && $2 ~ /^[0-9]+$/ && $2 > t {k = $1 " " $2; print $1, $2, ((k in ch) ? ch[k] : d)}' "$LED" 2>/dev/null)
+  [ $rc -gt 0 ] && cs=$(awk 'BEGIN {cs = 0; for (i = 1; i < ARGC; i++) cs = sprintf("%.2f", cs + ARGV[i]); print cs}' "${pcv[@]}")   # the running sum, rounded at each step
   why=; [ $rg -gt 0 ] && why="$rg start(s) in the last ${hg}s"
   if [ -n "${L5[$h]:-}" ]; then
     if [ -n "$CBKON" ]; then eff=$(awk -v a="${L5[$h]}" -v s="$cs" 'BEGIN {printf "%.2f", a + s}'); cht="$rc pick(s) charged $cs by kind"
@@ -380,7 +388,7 @@ if [ -n "$PACE" ]; then
   if [ -z "$PKEEP" ] && [ "${SLOTPICK_HOLD_FALLBACK:-0}" = 1 ]; then say "PACE-FALLBACK:$PACE; SLOTPICK_HOLD_FALLBACK=1 -> picking anyway"
   elif [ -z "$PKEEP" ]; then OFAST=; [ -n "$ORD" ] && ord_is_head && OFAST=1
     say "HOLD: PACE:$PACE: no start anywhere (exit 4; retry next round)$([ -n "$OFAST" ] && echo "; HEAD-FASTPOLL: $OID is the head (class $OMEC), re-poll in 5 s")"; alog HOLD:; ord_holdout; exit 4
-  else for x in "${L[@]}"; do hx=$(host_of "$x"); [[ "$PACE" == *" $hx("* ]] && unset "N[$x]"; done; say "PACE:$PACE"; fi; fi
+  else for x in "${L[@]}"; do hof "$x"; hx=$_hv; [[ "$PACE" == *" $hx("* ]] && unset "N[$x]"; done; say "PACE:$PACE"; fi; fi
 if [ -n "$ORD" ] && ! ord_is_head; then ord_wait; alog WAIT:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi
 # v3 6 Dec (observer 13:30 and 14:19; XO): the score below is queue minutes; load only breaks ties, so a host at load5 68 won
 # a class-1 lab build over one at 54 and both lab builds shared a host (98 of 96). rr/PICK-LOAD-WEIGHT (ABSENT = off, exactly
@@ -391,24 +399,30 @@ LWF="$(dirname "$0")/PICK-LOAD-WEIGHT"
 lwre=; [ -r "$LWF" ] && lwre=$(awk '$1 ~ /^[0-9]+(\.[0-9]+)?$/ {print $2; exit}' "$LWF" 2>/dev/null)   # optional 2nd field: an ERE on the tag hint that also counts as heavy (L6: the lab .deb rows, "gs13lab")
 if [ -r "$LWF" ] && { [ $LIGHTPICK = 0 ] || [ -n "$TLKIND" ] || { [ -n "$lwre" ] && [[ " ${SLOTPICK_TAGHINT:-} " =~ $lwre ]]; }; }; then lwp=$(awk '$1 ~ /^[0-9]+(\.[0-9]+)?$/ {print $1; exit}' "$LWF" 2>/dev/null)
   if [ -n "$lwp" ] && [ -n "${L5[worker_a]:-}" ] && [ -n "${L5[worker_b]:-}" ]; then lw1=0; lw2=0
-    for x in "${L[@]}"; do [ -n "${N[$x]:-}" ] || continue; case "$(host_of "$x")" in worker_a) lw1=1;; worker_b) lw2=1;; esac; done
+    for x in "${L[@]}"; do [ -n "${N[$x]:-}" ] || continue; hof "$x"; case "$_hv" in worker_a) lw1=1;; worker_b) lw2=1;; esac; done
     if [ $lw1 = 1 ] && [ $lw2 = 1 ]; then lwb=$(awk -v a="${L5[worker_a]}" -v b="${L5[worker_b]}" -v p="$lwp" 'BEGIN {if (a - b > p) print "worker_a"; else if (b - a > p) print "worker_b"}')
-      if [ -n "$lwb" ]; then for x in "${L[@]}"; do [ "$(host_of "$x")" = "$lwb" ] && unset "N[$x]"; done
+      if [ -n "$lwb" ]; then for x in "${L[@]}"; do hof "$x"; [ "$_hv" = "$lwb" ] && unset "N[$x]"; done
         say "LOAD-WEIGHT: heavy pick: $lwb is more than $lwp over the other host (load5${LOADS}): its slots are not candidates"; fi; fi; fi; fi
 best=; bestn=; lightempty=
-score() { local x=$1 r cm; r=$(awk -v x="$x" -v t=$((now - 90)) '$1 == x && $2 > t' "$LED" 2>/dev/null | wc -l)
-  cm=$CM; { [ "$(host_of "$x")" = worker_b ] || [ "$(host_of "$x")" = worker_c ]; } && cm=$CM2
+# Build-train session 10 Dec (performance only): the ledger is read ONCE for the 90 s pick count of every candidate (prc, at
+# the first read the scoring makes, under the lock, as before; '$1 == x && $2 > t' per slot, the same comparison), the host
+# is a map lookup and the load comparison with LO is made once per host (lgt); before, each score() call read the whole
+# ledger and started five more processes.
+prc() { _prd=1; local k v; while read -r k v; do _PR[$k]=$v; done < <(awk -v t=$((now - 90)) -v s="${L[*]}" 'BEGIN {n = split(s, xs, " ")} $2 > t {for (i = 1; i <= n; i++) if ($1 == xs[i]) c[i]++} END {for (i = 1; i <= n; i++) print xs[i], c[i] + 0}' "$LED" 2>/dev/null); }
+lgt() { [ -n "${_LG[$1]:-}" ] || { awk -v a="${L5[$1]}" -v b="${L5[$LO]}" 'BEGIN {exit !(a > b)}' && _LG[$1]=1 || _LG[$1]=0; }; [ "${_LG[$1]}" = 1 ]; }
+score() { local x=$1 r cm; [ -n "${_prd:-}" ] || prc; r=${_PR[$x]:-0}
+  hof "$x"; cm=$CM; { [ "$_hv" = worker_b ] || [ "$_hv" = worker_c ]; } && cm=$CM2
   n=$(( (N[$x] + r) * JM )); [ "${W[$x]:-0}" -ge 1000 ] || n=$(( n + cm )); Q=$(( N[$x] + r ))
-  [ "$I3PREF" = 1 ] && [ "$(host_of "$x")" = worker_c ] && n=$(( n - 1 ))
-  [ "${SLOTPICK_DB:-1}" = 1 ] && [ -n "${HOT[$(host_of "$x")]:-}" ] && n=$(( n + ${SLOTPICK_HOT_MIN:-600} ));
-  hx=$(host_of "$x"); [ -n "$LO" ] && [ -n "${L5[$hx]:-}" ] && awk -v a="${L5[$hx]}" -v b="${L5[$LO]}" 'BEGIN {exit !(a > b)}' && n=$(( n + 1 )); }
+  [ "$I3PREF" = 1 ] && [ "$_hv" = worker_c ] && n=$(( n - 1 ))
+  [ "${SLOTPICK_DB:-1}" = 1 ] && [ -n "${HOT[$_hv]:-}" ] && n=$(( n + ${SLOTPICK_HOT_MIN:-600} ));
+  hx=$_hv; [ -n "$LO" ] && [ -n "${L5[$hx]:-}" ] && lgt "$hx" && n=$(( n + 1 )); }
 # L9 2 Dec 23:5xZ (XO, observer: DB rows piled on worker_a's disk PG while worker_c sat empty): a DB row (SLOTPICK_DB, default 1)
 # prefers worker_c while fewer than its cap of worker_c slots are busy (holder/waiter or picked in the last 90 s): an worker_c
 # slot scores 1 lower, so it wins every tie (an empty slot beats an empty slot elsewhere) but never beats a less-loaded slot.
 # Cap: rr/SLOTPICK-I3-DBCAP (L6 sizes it from the RAM PG data), else SLOTPICK_I3_DBCAP, else 12.
 I3CAP=$(tr -dc 0-9 2>/dev/null < "$(dirname "$0")/SLOTPICK-I3-DBCAP"); I3CAP=${I3CAP:-${SLOTPICK_I3_DBCAP:-12}}; [[ "$I3CAP" =~ ^[0-9]+$ ]] || I3CAP=12
-i3busy=0; for x in "${L[@]}"; do [ "$(host_of "$x")" = worker_c ] && [ -n "${N[$x]:-}" ] || continue
-  r=$(awk -v x="$x" -v t=$((now - 90)) '$1 == x && $2 > t' "$LED" 2>/dev/null | wc -l); [ $(( N[$x] + r )) -gt 0 ] && i3busy=$((i3busy + 1)); done
+i3busy=0; for x in "${L[@]}"; do hof "$x"; [ "$_hv" = worker_c ] && [ -n "${N[$x]:-}" ] || continue
+  [ -n "${_prd:-}" ] || prc; r=${_PR[$x]:-0}; [ $(( N[$x] + r )) -gt 0 ] && i3busy=$((i3busy + 1)); done
 I3PREF=0; [ "${SLOTPICK_DB:-1}" = 1 ] && [ "$i3busy" -lt "$I3CAP" ] && I3PREF=1
 # L9 2 Dec (XO, observer 07:25: union rows sat behind 92- and 319-min holders): a slot whose HOLDER's since_utc is older than
 # SLOTPICK_STALE_MIN (45) min is not a candidate while any readable slot is not stale (if every slot is stale, all count).
@@ -419,7 +433,7 @@ st=; for x in "${L[@]}"; do [ -n "${N[$x]:-}" ] && skipst "$x" && st="$st $x(${A
 # a light pick: is any non-HEAVY candidate empty (no holder, no waiter, no recent pick)? then HEAVY slots are not candidates
 # XO GO (review MED 2): for a DB row, an empty light slot on a HOT host does not count, so it never knocks the cool heavy slots out
 if [ $LIGHTPICK = 1 ]; then for x in "${L[@]}"; do [ -n "${N[$x]:-}" ] || continue; skipst "$x" && continue; is_heavy "$x" && continue
-  [ "${SLOTPICK_DB:-1}" = 1 ] && [ -n "${HOT[$(host_of "$x")]:-}" ] && continue; score "$x"; [ "$Q" = 0 ] && { lightempty=1; break; }; done; fi
+  [ "${SLOTPICK_DB:-1}" = 1 ] && hof "$x" && [ -n "${HOT[$_hv]:-}" ] && continue; score "$x"; [ "$Q" = 0 ] && { lightempty=1; break; }; done; fi
 for x in "${L[@]}"; do
   [ -n "${N[$x]:-}" ] || continue
   skipst "$x" && continue
