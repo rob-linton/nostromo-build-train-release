@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 9 Dec 2026 07:43Z (18:43 AEDT), by a read of the clock. **Measure: merged per hour. The Captain: 10 merges 07:25-08:25Z, 20 the hour after. Merged since 07:25Z: change-revision-fbf1bdb7a, change-revision-68a8eb34a, change-revision-b87673a77, change-revision-d8ab7464e (4).**
+Last updated: 9 Dec 2026 08:11Z (19:11 AEDT), by a read of the clock. **Merged since 07:25Z: 8 (change-revision-fbf1bdb7a, change-revision-b87673a77, change-revision-68a8eb34a, change-revision-d8ab7464e, change-revision-7078823c3, change-revision-d646e427b, change-revision-1f93d2b34, change-revision-774010056). The Captain's bar: 10 by 08:25Z.**
 
 ## Outstanding, in the order proposed to the observer
 
@@ -51,6 +51,8 @@ Last updated: 9 Dec 2026 07:43Z (18:43 AEDT), by a read of the clock. **Measure:
 | A31 | The Captain's GO (~07:28Z): [private quotation omitted]. 16 documentation-only drafts marked ready on GitHub 07:28:48-07:29:35Z after a live re-read of their files (not change-revision-a7e37f2de: crate-held .md). The signer's docs rule takes them; the round from 07:39Z puts them first | **done** | gh pr ready per change; list in this session's messages to the XO | Their signatures and merges |
 | A32 | Row placing split (the XO, agreed with lane 6, ~07:43Z): this session places rows for guests, no-lane-tag items, and owner-(a) items still without a row 15 min after the ask, through lane 6's launch path and helpers. First: change-revision-dd7ca8568 (gated sampleci-ner-sidecar[provenance,gliner-onnx] + scoped tests-lane gate row), unit s54-rows-16017 from 07:42:18Z | **running** | launcher in this session's scratch (lane 6's helper lines 5-27 copied unchanged) | The picks |
 | A33 | The signer's round 36 (07:17-07:38Z) refused 28 changes on its own fetch failure ("fetch rc=1"): bad refs written by lane 9's dry read at 07:24Z, removed 07:32Z; the round from 07:39:23Z re-judges all, clean so far | **found, fixed by lane 9** | the store's verdicts; lane 9's account | A watch in this session wakes on any further fetch fault |
+| A34 | API selection file widened: the observer's rule 4 (a changed test data file is a changed test) added by this session; lane 6's spec for every crate (--crate, readers of src/ data, WHOLE when unnamed data) being built | **building** | branch api-narrow; the selection file's sha goes to lane 6 and the observer | The observer's read of the file whole; lane 6's product PR |
+| A35 | rows.py also lists rows waiting in a running launcher (the XO's l1encg2 case) | **cleared** by the observer 08:1xZ | branch rows-launchers revision-aebdae933; diff revision-cfcaaf987 | The XO's minute to merge |
 | P1 | PARKED on the Captain's restart (they do not move merges): the engine switches HINTNUM, PICK-CHARGE-WINDOW (cleared as a piece), TLSCOPE; the combined engine swap; the guest launch path | parked 9 Dec ~07:23Z | branches hintnum-switch, charge-window, tl-scope-only, guest-launch | Resume only if a merge measurement shows they matter |
 
 ## Pacing changes made on 8 to 9 Dec (UTC), with their results
@@ -89,6 +91,9 @@ Last updated: 9 Dec 2026 07:43Z (18:43 AEDT), by a read of the clock. **Measure:
 | 9 Dec 06:20:36 | Engine re-armed (the observer's GO 06:09Z; script held until no reading over 96 for ten minutes) and floor on 06:20:56 | flag back; fallback log set aside | Starts per ten minutes: 2, 10, 13 after |
 | 9 Dec 06:33:12 | Charge file back, revision-1fe3c3333 (the 03:47Z file, no `7 .` line), the observer's direction 06:26:23Z: worker_b at load 10 with 40 waiting, 296 of 392 asks held on pace | `mv` it to `.withdrawn-<UTC>` | Half hour before: 47 starts (6, 5, 6, 7, 11, 12 per five minutes). Half hour after: 72 (11, 10, 15, 14, 12, 10), +53%; not withdrawn |
 | 9 Dec 07:35:28 | rr/LOAD-HOLD 90 -> 95 (the observer's word, from the lever replay: H95 started 306 more launches, no (a) run) | write 90 | Picker read "hold 95" within 25 s; half-hour starts and highest readings due ~08:06Z |
+| 9 Dec 07:45:02 | The charge watch withdrew rr/PICK-CHARGE-BY-KIND: (c) worker_b 5-min >= 85 for 183 s (peak 103.9); the guard set the engine aside 07:45:43Z | stays out tonight | The H95 call put more starts on worker_b; the replay model understated the load |
+| 9 Dec 07:45:41 | rr/LOAD-HOLD 95 -> 90 (the observer's word) | - | Both stay as they are tonight |
+| 9 Dec 08:06:26 | Engine re-armed by the script on the observer's standing word (second trip tonight; a third stays aside) | - | Floor on 08:06:46Z |
 
 ## Incidents on the build hosts that touched these changes
 
