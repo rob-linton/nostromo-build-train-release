@@ -45,7 +45,48 @@ MBS=$mb; [ "$NARROW" = 1 ] && MBS=$A; NPP=0; for pp_ in ${UNION_PLAN_PAIRS:-}; d
   files=$(printf '%s\n%s\n%s\n' "$files" "$(git diff --name-only "$m_" "$a_")" "$(git diff --name-only "$m_" "$b_")" | sed '/^$/d' | sort -u)
   case " $MBS " in *" $m_ "*) ;; *) MBS="$MBS $m_";; esac; done
 cr=; tools=; chat=0; fe=0; ct=; ft=
+# L9 9 Dec (the Captain's order via XO: "changed crates only ... never __ALL__ per change"): CRATES NARROW, on while
+# $U/CRATES-NARROW-ON exists (rm it = exactly as before; UNION_CRATES_NARROW=0|1 overrides, for tests). A file of a backend
+# crate checks ONLY that package (its reverse dependencies are NOT checked: the cut's full run is where they compile):
+# lib + bins in the test profile (their unit tests), plus the changed integration-test targets (tests/<x>.rs, tests/<x>/main.rs);
+# a test helper (any other tests/** file), the crate's Cargo.toml or build.rs -> every test target of that package. A [patch]
+# vendor crate -> `cargo check -p <name>@<version>` (lib). backend/migrations/* -> sample_project-db (it embeds them: pool.rs
+# sqlx::migrate!). Cargo.lock -> `cargo metadata --locked` (the lock still matches every manifest). A workspace-level file
+# that no package builds (clippy.toml, deny.toml, .config/, supply-chain/, ...) -> `cargo metadata --locked` too. Still whole
+# workspace (flagged, the only ones): the root backend/Cargo.toml, backend/.cargo/, a rust-toolchain file, .cargo/. Fail
+# closed: a crate or vendor file whose package cannot be read -> __ALL__.
+NC=${UNION_CRATES_NARROW:-}; [ -z "$NC" ] && { [ -e "$U/CRATES-NARROW-ON" ] && NC=1 || NC=0; }
+pk=; pst=; pall=; vend=; lock=0; wsl=0; nwhy=
+pkgof() {  # <dir> <stop>: "<name> <dir>" of the nearest Cargo.toml with a [package] name at M, from <dir> up to below <stop>
+  local d=$1 n; while [ "$d" != "$2" ] && [ "$d" != . ] && [ -n "$d" ]; do
+    if git cat-file -e "$M:$d/Cargo.toml" 2>/dev/null; then
+      n=$(git show "$M:$d/Cargo.toml" 2>/dev/null | awk '/^[[:space:]]*\[/{s=($0 ~ /^[[:space:]]*\[package\][[:space:]]*(#.*)?$/)} s && /^[[:space:]]*name[[:space:]]*=/{sub(/^[^=]*=[[:space:]]*"/,""); sub(/".*/,""); print; exit}')
+      [[ "$n" =~ ^[A-Za-z0-9_-]+$ ]] && { echo "$n $d"; return 0; }; return 1; fi
+    d=$(dirname "$d"); done; return 1; }
 while read -r f; do [ -z "$f" ] && continue
+  if [ "$NC" = 1 ]; then case "$f" in
+    backend/Cargo.lock) wsl=1; continue;;   # observer 9 Dec: the workspace lock moves every crate's dependencies -> cargo check --locked --workspace
+    Cargo.lock) lock=1; continue;;
+    backend/Cargo.toml|backend/.cargo/*|backend/rust-toolchain*|rust-toolchain*|.cargo/*) cr=__ALL__; nwhy="$nwhy ws:$f"; continue;;
+    backend/crates/*) r=$(pkgof "$(dirname "$f")" backend/crates) || { cr=__ALL__; nwhy="$nwhy nopkg:$f"; continue; }
+      n=${r%% *}; rel=${f#"${r#* }"/}; pk="$pk $n"
+      case "$rel" in
+        tests/*/main.rs) s=${rel#tests/}; s=${s%/main.rs}; git cat-file -e "$M:$f" 2>/dev/null && pst="$pst $n:$s";;
+        tests/*/*) hd=${rel#tests/}; hd=${hd%%/*}; us=   # a helper folder: the test targets that name it, else every test target
+          [[ "$hd" =~ ^[A-Za-z0-9_]+$ ]] && us=$(git grep -lE "(^|[^A-Za-z0-9_])$hd([[:space:]]*[{;]|/|::)" "$M" -- ":(glob)${r#* }/tests/*.rs" 2>/dev/null | sed 's|.*/tests/||; s|\.rs$||' | sort -u)
+          if [ -n "$us" ] && [ "$(wc -w <<< "$us")" -le "${UNION_HELPER_MAX:-20}" ]; then for s in $us; do pst="$pst $n:$s"; done; else pall="$pall $n"; fi;;
+        tests/*.rs) s=${rel#tests/}; s=${s%.rs}; git cat-file -e "$M:$f" 2>/dev/null && pst="$pst $n:$s";;
+        Cargo.toml|build.rs) pall="$pall $n";;
+      esac; continue;;
+    backend/vendor/*) r=$(pkgof "$(dirname "$f")" backend/vendor) && v=$(git show "$M:${r#* }/Cargo.toml" 2>/dev/null | awk '/^[[:space:]]*\[/{s=($0 ~ /^[[:space:]]*\[package\][[:space:]]*(#.*)?$/)} s && /^[[:space:]]*version[[:space:]]*=[[:space:]]*"/{sub(/^[^=]*=[[:space:]]*"/,""); sub(/".*/,""); print; exit}') && [[ "$v" =~ ^[0-9A-Za-z.+-]+$ ]] && { vend="$vend ${r%% *}@$v"; continue; }
+      cr=__ALL__; nwhy="$nwhy novendor:$f"; continue;;
+    backend/migrations/*) pk="$pk sample_project-db"; continue;;
+    *.md|Documentation/*|docs/*|.github/*) continue;;
+    backend/*) d=$(dirname "$f"); mf=; while [ "$d" != backend ] && [ "$d" != . ]; do git cat-file -e "$M:$d/Cargo.toml" 2>/dev/null && { mf=$d; break; }; d=$(dirname "$d"); done
+      if [ -z "$mf" ]; then lock=1
+      elif git show "$M:$mf/Cargo.toml" 2>/dev/null | grep -q '^\[workspace\]'; then tools="$tools $mf"
+      elif r=$(pkgof "$mf" backend); then pk="$pk ${r%% *}"; else cr=__ALL__; nwhy="$nwhy nopkg:$f"; fi; continue;;
+  esac; fi
   case "$f" in
     Cargo.lock|backend/Cargo.lock|backend/Cargo.toml) cr=__ALL__;;
     backend/crates/*) cr=__ALL__;;  # XO 2 Dec: a crate change checks the whole workspace (reverse deps) + --all-features
@@ -66,22 +107,30 @@ while read -r f; do [ -z "$f" ] && continue
   esac
 done <<< "$files"
 cr=$(echo $cr | tr ' ' '\n' | sort -u | tr '\n' ' '); case "$cr" in *__ALL__*) cr=__ALL__;; esac
+# CRATES NARROW: the package list becomes the crate set (unless something above made it __ALL__); rsteps = the Rust steps
+# queue-X-l9union.sh plans for it (one per package, the API feature set when sample_project-api is in it, vendor, metadata), written
+# to the PENDING line so union-status.sh waits for exactly those.
+rsteps=; if [ "$NC" = 1 ] && [ "$cr" != __ALL__ ]; then
+  cr=$(echo $pk | tr ' ' '\n' | sort -u | tr '\n' ' '); pst=$(echo $pst | tr ' ' '\n' | sort -u | tr '\n' ' '); pall=$(echo $pall | tr ' ' '\n' | sort -u | tr '\n' ' ')
+  vend=$(echo $vend | tr ' ' '\n' | sort -u | tr '\n' ' ')
+  rsteps=$(( $(wc -w <<< "$cr") + $(grep -cx sample_project-api <<< "$(tr ' ' '\n' <<< "$cr")") + $([ -n "${vend// }" ] && echo 1 || echo 0) + lock + wsl ))
+elif [ "$NC" = 1 ]; then echo "UNION-NARROW-ALL ${nwhy# }" >&2; fi
 tools=$(echo $tools | tr ' ' '\n' | sort -u | tr '\n' ' ')
 # L9 9 Dec (observer ruling P=A, delegated, via XO ~00:26Z): every change that is not docs-only gets the three checks
 # (check-integration-targets-compile, check-consumer-workspaces-compile, check-consumer-workspaces-test) exactly once, HERE, on
 # its landing tree; the signer no longer requires them per head. ONE predicate (three-checks-need.py, also read by the signer)
 # on A..M (what this merge adds); fail closed (unreadable = NEED). NEED plans cg=2 + cwt=1 below and never writes
 # nothing-to-compile, so a Dart-only or scripts-only change gets a union with the three. UNION_THREE_NEED (tests) overrides.
-tnl=${UNION_THREE_NEED:-$(python3 ${UNION_THREE_PRED:-/var/tmp/lane-nine/three-checks-need.py} "$G" "$(git rev-parse "$A" 2>/dev/null)" "$(git rev-parse "$M" 2>/dev/null)" 2>/dev/null | head -n 1)}
+tnl=${UNION_THREE_NEED:-$(THREE_OFF_FILE=$U/THREE-OFF python3 ${UNION_THREE_PRED:-/var/tmp/lane-nine/three-checks-need.py} "$G" "$(git rev-parse "$A" 2>/dev/null)" "$(git rev-parse "$M" 2>/dev/null)" 2>/dev/null | head -n 1)}
 case "$tnl" in THREE-NONE*) TNEED=0;; *) TNEED=1;; esac
-[ $TNEED = 0 ] && [ -z "${cr// }${tools// }" ] && [ $chat = 0 ] && [ $fe = 0 ] && { [ "${UNION_DRY:-0}" = 1 ] || echo "PASS nothing-to-compile $(date -u +%TZ)$(lp=$(sed -nE 's/^(tip|c)?([0-9]+).*/\2/p' <<< "$LAB"); [ -n "$lp" ] && echo " for=#$lp")" > $U/$T; echo "UNION-NOTHING tree $T"; exit 0; }
+[ $TNEED = 0 ] && [ -z "${cr// }${tools// }${vend// }" ] && [ "$lock" = 0 ] && [ "$wsl" = 0 ] && [ $chat = 0 ] && [ $fe = 0 ] && { [ "${UNION_DRY:-0}" = 1 ] || echo "PASS nothing-to-compile $(date -u +%TZ)$(lp=$(sed -nE 's/^(tip|c)?([0-9]+).*/\2/p' <<< "$LAB"); [ -n "$lp" ] && echo " for=#$lp")" > $U/$T; echo "UNION-NOTHING tree $T"; exit 0; }
 # XO 2 Dec 05:2x: the feature-gated sets this merged change needs, by the same selector the gated rows use (merge-base..merged).
 gl=; if [ -n "${cr// }" ]; then for m_ in $MBS; do go=$(python3 ${UNION_GATED_ROWS:-/var/tmp/example-lane/rr/gated-rows.py} "$G" "$m_" "$M" --labels 2>&1) || { echo "UNION-ERROR gated-rows: $(echo "$go" | tail -n 1)"; exit 2; }
   echo "$go" | head -n 1 | grep -q '^GATED ' || { echo "UNION-ERROR gated-rows: no GATED header"; exit 2; }
   gl="$gl${gl:+;}$(echo "$go" | sed -n 's/^   //p' | paste -sd';')"; done
   # K0: one merge-base (no pairs) keeps the old string exactly; several = the union of their sets, first-seen order
   [ "$MBS" = "$mb" ] || gl=$(tr ';' '\n' <<< "$gl" | sed '/^$/d' | awk '!s[$0]++' | paste -sd';'); fi
-[ "${UNION_DRY:-0}" = 1 ] && { echo "UNION-DRY tree=$T crates=[${cr% }] gated=[$gl] tools=[${tools% }] chat=$chat:${ct# } fe=$fe:${ft# } three=$TNEED ($tnl)"; exit 0; }
+[ "${UNION_DRY:-0}" = 1 ] && { echo "UNION-DRY tree=$T crates=[${cr% }] gated=[$gl] tools=[${tools% }] chat=$chat:${ct# } fe=$fe:${ft# } three=$TNEED ($tnl)$([ -n "$rsteps" ] && echo " narrow: tests=[${pst% }] alltests=[${pall% }] vendor=[${vend% }] lock=$lock wslock=$wsl rsteps=$rsteps")$([ "$NC" = 1 ] && [ -n "${nwhy// }" ] && echo " narrow-all:${nwhy}") cg=$([ -e "$U/THREE-OFF" ] && echo off || echo on)"; exit 0; }
 [ -n "${UNION_QUEUE:-}" ] || { git update-ref "refs/l9union/$M" "$M" && git -C $R6 fetch -q "$G" "+refs/l9union/$M:refs/l9union/$M" || { echo "UNION-ERROR cannot place $M in $R6"; exit 2; }; }
 hv=0; [ "$cr" = __ALL__ ] && hv=1
 # XO 2 Dec ~20:0xZ: spread union launches by host LOAD. XO/Captain 07:50 (review: 5 unions queued 20-31 min behind running
@@ -146,6 +195,10 @@ cwt=0; if { [ -n "${cr// }" ] || [ -n "${tools// }" ]; }; then
       esac; done; fi
   [ -e "$CWTF" ] && cwt=1; fi
 [ $TNEED = 1 ] && cwt=1   # P=A: and check-consumer-workspaces-test (the CWT fix is in both branches; the merge name-checks it)
+# L9 9 Dec (the Captain's order via XO: drop the three per change): while $U/THREE-OFF exists no union plans them (cg=0, cwt=0),
+# three-checks-need.py answers THREE-NONE (so the signer defers nothing) and union-defer-gate.sh clears an older receipt's
+# deferral. rm the file = exactly as before.
+[ -e "$U/THREE-OFF" ] && { cg=0; cwt=0; }
 # L6 6 Dec (observer 11:25 AEDT, XO): UNION WAITER, INTEGRATION ONLY, on while $U/UNION-WAIT-ON exists (rm it = exactly as before).
 # A held integration launch is not dropped: its tree is marked "WAITING <id> ..." in $U/<tree> (union-status prints it as it is;
 # union-chain.sh keeps the member in its place and launches nothing beside it), and ONE detached child, its own user unit
@@ -177,7 +230,7 @@ if [ -r "$PLF" ]; then gcut=$(date -ud "@$(( $(date +%s) - ${UNION_GUARD_S:-2160
     [ "$(bash "${UNION_DEAD:-/var/tmp/lane-nine/union-dead.sh}" "$t_" 2>/dev/null </dev/null)" = LIVE ] || continue
     tag=$t_; adopt=1; echo "UNION-ADOPT $T: live copy $t_ (launched, not ended): nothing launched" >&2; break; done; fi
 if [ -z "$adopt" ]; then ts0=$(( $(date +%s) - 1 ))
-  o=$(cd /var/tmp/example-lane/rr && env SLOTPICK_HOLD_WAIT_S=0 U_CWT=$cwt U_CG=$cg SLOTPICK_DB=0 L6_SHM_FLOOR=${UNION_SHM_FLOOR:-101} SLOTPICK_HEAVY=$hv U_TAG=l9union$LAB U_CRATES="${cr% }" U_GATED="$gl" U_TOOLS="${tools% }" U_CHAT=$chat U_CHAT_TESTS="${ct# }" U_FE=$fe U_FE_TESTS="${ft# }" bash ${UNION_QUEUE:-queue-X-l9union.sh} "$M" 2>&1)
+  o=$(cd /var/tmp/example-lane/rr && env SLOTPICK_HOLD_WAIT_S=0 U_CWT=$cwt U_CG=$cg SLOTPICK_DB=0 L6_SHM_FLOOR=${UNION_SHM_FLOOR:-101} SLOTPICK_HEAVY=$hv U_TAG=l9union$LAB U_CRATES="${cr% }" U_NARROW=$([ -n "$rsteps" ] && echo 1 || echo 0) U_PKG_TESTS="${pst% }" U_PKG_ALLTESTS="${pall% }" U_VENDOR="${vend% }" U_LOCK=$lock U_WSLOCK=$wsl U_GATED="$gl" U_TOOLS="${tools% }" U_CHAT=$chat U_CHAT_TESTS="${ct# }" U_FE=$fe U_FE_TESTS="${ft# }" bash ${UNION_QUEUE:-queue-X-l9union.sh} "$M" 2>&1)
   tag=$(echo "$o" | awk '/DETACHED-LAUNCH rc=0/{print $1; exit}')   # the FULL tag is field 1 (the tag= field is truncated by the launcher)
   case "$tag" in *-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]-[0-9a-z]*) ;; *) tag=;; esac
   if [ -z "$tag" ]; then lo=$(find "$LDIR" -maxdepth 1 -name "$key-*.launch.out" -newermt "@$ts0" -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-)
@@ -206,4 +259,4 @@ if [ -z "$tag" ]; then why=$(echo "$o" | tail -n 2 | tr '\n' ' ')
     { flock -w 10 9; { read -r ws w2 _ < "$U/$T"; } 2>/dev/null; [ "$ws $w2" = "WAITING $wid" ] && rm -f "$U/$T"; } 9>"$U/$T.lock"
     echo "UNION-ERROR launch: $why (waiter not armed: systemd-run failed)"; exit 2; fi
   echo "UNION-ERROR launch: $why"; exit 2; fi
-{ flock -w 10 9; echo "PENDING $tag $M branch=$br crates=[${cr% }] gated=[$gl] tools=[${tools% }] chat=$chat:${ct# } fe=$fe:${ft# } cg=$cg cwt=$cwt$([ "$NPP" -gt 0 ] && echo " plan-pairs=$NPP")" > $U/$T; } 9>"$U/$T.lock"; echo "UNION-TREE $T TAG $tag"
+{ flock -w 10 9; echo "PENDING $tag $M branch=$br crates=[${cr% }] gated=[$gl] tools=[${tools% }] chat=$chat:${ct# } fe=$fe:${ft# } cg=$cg cwt=$cwt$([ "$NPP" -gt 0 ] && echo " plan-pairs=$NPP")$([ -n "$rsteps" ] && echo " rsteps=$rsteps")" > $U/$T; } 9>"$U/$T.lock"; echo "UNION-TREE $T TAG $tag"
