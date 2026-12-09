@@ -1,0 +1,36 @@
+# Measuring tools (read-only)
+
+Written on 8 and 9 Dec 2026 and first handed to the observer in `/var/tmp/train-v3-tools/`. They live in `train/bin/measure/`.
+Every script here only reads: the v3 store
+(`~/train-v3/state.db`, opened read-only), the engine's decision record (`~/train-v3/sched-decisions.jsonl`), the load
+sampler's log (`~/train-v3/load-spikes.log`) and the picker's files under `/var/tmp/example-lane/rr`. Run each with
+`python3 -B train/bin/measure/<name>` from the checkout.
+
+| Script | Call | What it prints |
+|---|---|---|
+| `fill_read.py` | `fill_read.py [minutes]` (default 10) | The reading: slots and rows per host, 5-minute loads, whole-suite rows, free disk, picker asks, starts and holds by reason in the window, rows waiting and the oldest wait. Its whole-suite count can read one under the picker's own; use `head_read.py` for the picker's count. |
+| `head_read.py` | `head_read.py` | The queue head and the picker's own answers about the whole-suite cap (`rr/TL-CAP`). |
+| `starts_since.py` | `starts_since.py 2026-12-08T23:42:30Z` | Every row start since that time: host, class, whole-suite or not, loads and charges at the start. |
+| `reds_through.py` | `reds_through.py <from UTC> <to UTC>` | Every row running at some moment in the window, judged by STEP results: green, red, stopped (a deliberate stop is NOT-RUN, never red), running. Checked against a known red (cover15020-revision-0f3fb8d46-t, 8 Dec 23:01Z) and known greens. A cause is not read: read the row's verdict lines in `~/review_lane/detached/<tag>.raw` on its host. |
+| `place_last.py` | `place_last.py 500 2026-12-08T23:00:00Z` | Each start since a time: where it went, what the host-choice rule in observe would have done, whether the other host was admissible. |
+| `load_vs_busy.py` | `load_vs_busy.py [hours]` | Load against CPU busy by load band, from the sampler's lines (niced work left out). |
+| `hold1_whatif.py` | `hold1_whatif.py <since UTC>` | What-if: the start decision reading the 1-minute load, the 5-minute load as a ceiling. |
+| `stall_replay.py` | `stall_replay.py [days]` | Every stretch of 5 minutes or more with no row start, with launcher units beside rows at the picker. |
+| `dup_checks.py` | `dup_checks.py [days]` | Checks a change pays for twice (per head and in the union): CPU share, per-head reds, union reds after a per-head green. |
+
+Times are UTC. A load run over 96 is reported by the charge watch (`journalctl --user -u train-charge-watch`), and the
+sampler line of that minute (`~/train-v3/load-spikes.log`) gives niced against other threads and CPU busy: quote both
+before naming a cause.
+
+| `poll_latency.py` | `poll_latency.py <from UTC> <to UTC>` | Between one start and the next: did the row with a clear path start on its first ask, or was it refused first; the share of the time that was "nobody with a clear path had asked yet"; an estimate of the start rate if the next rows asked within 5 s. Run this BEFORE blaming the hold or the charges for idle machines. |
+| `load1_raw_whatif.py` | `load1_raw_whatif.py <from UTC> <to UTC> [windows...]` (`120`, or `L50:120` for a short window only at or under a 1-minute load of 50; `LIVECHG=1` charges every start by the live file) | What the 1-minute start rule would have answered, from the raw record (decisions, charge file, sampler), with a self-check against the record's own charge figures and, for each run over 96, how many of the starts before it the rule would have refused. |
+| `next_read.py` | `next_read.py <from UTC> [to UTC]` | The next-rows rule minute by minute: asks, starts, "ask again in 5 s" answers, the rule's record, decision time against the watch's bars, and how long after a start the next row with a clear path asked. |
+| `lock_occupancy.py` | `lock_occupancy.py [seconds]` | How busy the picker's lock is, from the kernel's lock table (it takes no lock): the share of the time held, each hold's length, and whether anyone waited. 9 Dec 2026: held 5.3% of the time, a median 46 ms a hold; a decision's 3.9 s is the host reads, outside the lock. |
+| `load1_whatif.py` | `load1_whatif.py <since UTC> [until] [--window S ...]` | The same question as `load1_raw_whatif.py`, from the 1-minute rule's own observe record once it exists. |
+
+## Which to run first
+
+- Machines idle with rows waiting: `poll_latency.py`, then `fill_read.py`. Only then the hold and the charges.
+- A host over its cores: the sampler's line for that minute, then `starts_since.py` for the starts before it.
+- Reds after a bad stretch on a host: `reds_through.py`, then each row's own verdict lines on its host.
+- Before building a pacing rule: replay it on the hour it is meant to fix (`load1_raw_whatif.py` is the pattern).
