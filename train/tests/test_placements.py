@@ -470,6 +470,14 @@ def a_picker_hold_written_as_error_is_a_retry_for_half_an_hour_then_owed():
     r = judge([nl(600, "l1x86004-11111111", "86004", "error", "xslotpick: HOLD: PACE: y")])
     assert r["open"] != [], "only a text that STARTS with the picker's answer is a retry"
 
+
+@case
+def the_status_line_says_how_many_lines_are_a_retry():
+    hold = "slotpick: HOLD: PACE: worker_a(load5 62.64 + 3 pick(s) x 10 = 92.64 over hold 90)"
+    f = facts([nl(600, "l1x86004-11111111", "86004", "error", hold), nl(700, "l1y86004-11111111", "86004", "error", hold)])
+    line = W.placements_line(f)
+    assert "retry 2 (the picker's own hold or wait answer: not owed for 30 min)" in line and "error 0 (owed)" in line, line
+
 def main():
     fails = 0
     for fn in CASES:

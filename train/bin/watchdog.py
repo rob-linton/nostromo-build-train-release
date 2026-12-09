@@ -687,6 +687,7 @@ def placements_line(f):
     nd = f" ({', '.join('#' + x for x in p['notdue'][:8])}{' and more' if len(p['notdue']) > 8 else ''})" if p["notdue"] else ""
     line = (f"- placements in the last 2 h (rr/placements.log, one line for every row asked for): {c.get('LAUNCHED', 0)} launched; "
             f"not launched: no-pick {c.get('no-pick', 0)}, refused {c.get('refused', 0)}, error {c.get('error', 0)} (owed); "
+            f"retry {c.get('retry', 0)} (the picker's own hold or wait answer: not owed for 30 min); "
             f"head-moved {c.get('head-moved', 0)}, not-due {c.get('not-due', 0)}{nd}, duplicate {c.get('duplicate', 0)}, "
             f"nothing-to-run {c.get('nothing-to-run', 0)}"
             )
