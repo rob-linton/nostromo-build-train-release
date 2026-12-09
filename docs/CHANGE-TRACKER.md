@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 9 Dec 2026 08:42Z (19:42 AEDT), by a read of the clock. **The Captain's first hour (07:25-08:25Z): 9 merged (bar 10). Second hour (bar 20) from 08:25Z: change-revision-647281ffe so far.**
+Last updated: 9 Dec 2026 09:18Z (20:18 AEDT), by a read of the clock. **12 merged in the 60 min to 09:13Z (GitHub). Pacing stays as it is tonight (the observer, 09:1xZ): the lever is supply and the merge loop. Merge-loop pre-gate (lane 9, AM-PREGATE-ON) on 09:03:51Z: before/after read at 10:04Z.**
 
 ## Outstanding, in the order proposed to the observer
 
@@ -54,7 +54,8 @@ Last updated: 9 Dec 2026 08:42Z (19:42 AEDT), by a read of the clock. **The Capt
 | A34 | API selection file widened: the observer's rule 4 (a changed test data file is a changed test) added by this session; lane 6's spec for every crate (--crate, readers of src/ data, WHOLE when unnamed data) being built | **building** | branch api-narrow; the selection file's sha goes to lane 6 and the observer | The observer's read of the file whole; lane 6's product PR |
 | A35 | rows.py also lists rows waiting in a running launcher (the XO's l1encg2 case) | **cleared** by the observer 08:1xZ | branch rows-launchers revision-aebdae933; diff revision-cfcaaf987 | The XO's minute to merge |
 | A36 | Migration-checksum false reds (the XO's ask): 4 rows / 12 steps today; bare `cargo test` steps open the slot's long-lived database. Fix: lane 6's queue-X-l1-rows.sh prepends @TL@ (the test-lane wrapper's fresh lane DB) to such steps, with a row-log line | **cleared** by the observer 08:4xZ, on condition of the proof row | diff /var/tmp/train-v3-l6-tlauto-20261209.diff (revision-447cb47e4); 12 step forms; proof row s54tl15921 at revision-1a9df022c | The proof row green; then lane 6 installs on the XO's minute |
-| A37 | HINTNUM resumed (it moves release rows: the engine works out classes itself, so lane 6's live first-word rule is only half in force) | **comparisons running** | branch hintnum-switch revision-58c195768; HINTNUM on vs live bash copy revision-4b328a791: 200/200 equal | Two runs against the installed engine; then the diff to the observer and one swap |
+| A37 | HINTNUM: release rows named by number in the first hint word go to class 1 in the engine (lane 6 changed the bash picker at 07:07Z) | **live** 09:07:26Z | engine revision-4e6771e05 swapped 09:02:03Z (--swap-equal 300/300); rr/SCHED-V3-HINTNUM "mode on" | - |
+| A38 | Guest launch path (the Captain: guest access without hand holding): plans and launches a guest change's own rows; ledger, once-only, two a round, waiter-list duplicate check, 5 MB log cap | **installed DRY** 09:16Z; on after ten dry rounds (~09:38Z) on the observer's word | main revision-7faddc91b; units train-guest-rows.service/.timer; GUEST-ROWS-NLTL-SHA pinned revision-8c8577635 (the version the observer read) | - |
 | P1 | PARKED on the Captain's restart (they do not move merges): the engine switches HINTNUM, PICK-CHARGE-WINDOW (cleared as a piece), TLSCOPE; the combined engine swap; the guest launch path | parked 9 Dec ~07:23Z | branches hintnum-switch, charge-window, tl-scope-only, guest-launch | Resume only if a merge measurement shows they matter |
 
 ## Pacing changes made on 8 to 9 Dec (UTC), with their results
@@ -97,6 +98,9 @@ Last updated: 9 Dec 2026 08:42Z (19:42 AEDT), by a read of the clock. **The Capt
 | 9 Dec 07:45:41 | rr/LOAD-HOLD 95 -> 90 (the observer's word) | - | Both stay as they are tonight |
 | 9 Dec 08:06:26 | Engine re-armed by the script on the observer's standing word (second trip tonight; a third stays aside) | - | Floor on 08:06:46Z |
 | 9 Dec 08:26:31 | rr/SCHED-V3-CAPHEAD observe -> on (the observer's word): a head held only by the whole-suite cap no longer stalls ordinary rows behind it | caphead.sh observe | First ten minutes: 17 starts (about 10 before), highest 1-min 76 and 63 |
+| 9 Dec 08:54:31 | FLOOR back on (the observer's word; its watch had pulled it at 08:23:49Z); NEXT to observe 08:42:56Z (decisions ~5 s, 99% 16 s) | - | - |
+| 9 Dec 09:02:03 / 09:07:26 | Engine swapped to revision-4e6771e05 (HINTNUM; --swap-equal 300/300), rr/SCHED-V3-HINTNUM on | observe | Release rows named by number in the first hint word class 1 |
+| 9 Dec 09:1xZ | Charge window (W180) NOT put in: the observer keeps hold 90 and the flat charge tonight (H95 overloaded both hosts in 10 min; the replay understates load) | - | waits for tomorrow's load model |
 
 ## Incidents on the build hosts that touched these changes
 
