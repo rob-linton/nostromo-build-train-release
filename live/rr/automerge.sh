@@ -111,9 +111,14 @@ case $dgr in 0) CWTD=1;; 1) CWTD=0;; *) say "REFUSE #$P grading receipt gated-ok
 # XO 3 Dec 02:5xZ (Captain: "get main merging again"): every file docs/**.md and the signer's docs-path note in the receipt
 # (doc-links ok, check-anchors 0, CI green) = nothing to compile, so no union (it can only say UNION-NOTHING). Step 7's anchors
 # and regen on the merge result still ran above. Mirrors docs_md_only() in autosign-l9.py. Fixture rr/test-docs-md-only.sh.
-DMD=0; dmb=$(git merge-base "$BF" "$H") && dfl=$(git diff --name-only "$dmb" "$H") && [ -n "$dfl" ] && ! printf '%s\n' "$dfl" | grep -qvE '^docs/.+\.md$' && grep -q 'DOCS-ONLY path' /var/tmp/example-lane/gated-ok/$H && DMD=1
+# L9 10 Dec (XO docs-only (2), observer read pending): the no-union path covers the whole pinned docs-at-once pattern (docs/ md,png,svg,jpg;
+# Documentation/ md,html,png,svg,jpg,css), the same pin the signer accepts (DOCS_AT_ONCE_PIN), read from rr/docs-at-once.ere and used only when
+# that file is EXACTLY the pin (else the old docs/**.md). union-check.sh skips every such path (:84/:100 '*.md|Documentation/*|docs/*'), so
+# its union could only say PASS nothing-to-compile: the run is skipped, not a check. Chain order stays (turn). --no-renames: a rename
+# from code into docs/ shows its code side.
+DMD=0; dpin='^(docs/.+\.(md|png|svg|jpg)|Documentation/.+\.(md|html|png|svg|jpg|css))$'; dere='^docs/.+\.md$'; [ "$(cat ${AM_DOCS_ERE:-/var/tmp/example-lane/rr/docs-at-once.ere} 2>/dev/null)" = "$dpin" ] && dere=$dpin; dmb=$(git merge-base "$BF" "$H") && dfl=$(git diff --name-only --no-renames "$dmb" "$H") && [ -n "$dfl" ] && ! printf '%s\n' "$dfl" | grep -qvE "$dere" && grep -q 'DOCS-ONLY path' /var/tmp/example-lane/gated-ok/$H && DMD=1
 if [ $DMD = 1 ] && [ $CWTD = 0 ] && [ "$HT" != "$CT" ]; then
-  turn; say "DOCS-MD-ONLY #$P every file docs/**.md, docs-path receipt: no union needed (nothing to compile; XO 3 Dec, Captain) merged tree ${CT:0:8}"
+  turn; say "DOCS-MD-ONLY #$P every file docs-only ($dere), docs-path receipt: no union needed (nothing to compile; XO 3 Dec, Captain) merged tree ${CT:0:8}"
 elif [ "$HT" != "$CT" ] || [ $CWTD = 1 ]; then
   us=$(UNION_FOR=$P bash /var/tmp/lane-nine/union-status.sh "$CT")   # L6 3 Dec (XO GO (b)): L9 union-status prints FOREIGN for a PASS tagged for another PR
   case "$us" in

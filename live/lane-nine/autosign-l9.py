@@ -1625,7 +1625,8 @@ def readers_glob_match(pattern, path):
 
 def docs_tl_block(G_, base_ref, H, sh_fn=None):
     """None when no path this head changes (vs its merge-base with base_ref, --no-renames) matches a row of
-    check-tests-lane-readers.tsv AND none is named, by full path or file name, in any file under backend/ or tools/ --
+    check-tests-lane-readers.tsv AND none is named, by full path or file name, in any file of DOC_READER_SCOPE (the whole tree
+    but docs/, Documentation/, .flutter-pub-cache/, *.md, .github/; L9 10 Dec, was backend/ and tools/ only) --
     both read at the HEAD and at base_ref (XO 02:2xZ MED-a: a reader the base added later counts); else the reason the
     credit is withheld. Fails closed: a merge-base, diff, table or grep it cannot read, or ANY exception (MED-b: a
     non-UTF-8 table must never crash the round), withholds."""
@@ -1689,10 +1690,10 @@ def _docs_tl_block(G_, base_ref, H, sh_fn):
         if hit_:
             rb = sorted({f'{r[1]}:{r[2]}' for _, r in hit_})
             return f'{len(hit_)} {READERS_TSV} match(es) at the {side}, e.g. {hit_[0][0]} -> {hit_[0][1][0]} ({hit_[0][1][1]} {hit_[0][1][2]}); the readers must run: {" ".join(rb[:6])}'
-        r3, hits = sh_fn(['git', '-C', G_, 'grep', '-l', '-F', '-f', '/dev/stdin', ref, '--', 'backend/', 'tools/'], inp='\n'.join(pats) + '\n')
+        r3, hits = sh_fn(['git', '-C', G_, 'grep', '-l', '-F', '-f', '/dev/stdin', ref, '--'] + DOC_READER_SCOPE, inp='\n'.join(pats) + '\n')   # L9 10 Dec (XO): the whole tree, as docs_readers_needed
         if r3 == 0:
             hl = [h.split(':', 1)[-1] for h in hits.splitlines() if h.strip()]
-            return f'a changed doc is named by {len(hl)} backend/tools file(s) at the {side}, e.g. {hl[0] if hl else "?"}: a test may read it'
+            return f'a changed doc is named by {len(hl)} file(s) outside the docs at the {side}, e.g. {hl[0] if hl else "?"}: a test may read it'
         if r3 != 1: return f'git grep could not look at the {side} (rc={r3})'
     return None
 
@@ -1929,14 +1930,18 @@ HOLD_NO_UNION_BEHIND = False   # XO GO 5 Dec (condition met: #85748 DOCS-MD-ONLY
 NO_UNION = {}
 
 def no_union_change(G_, base_ref, H, receipt_text):
-    """True = the merge loop would merge H with no union (automerge.sh DOCS-MD-ONLY or TREE-EQ, CWT not deferred); False =
+    """True = the merge loop would merge H with no union (automerge.sh DOCS-MD-ONLY, automerge-l9.sh DOCS-ONLY-NO-UNION, or TREE-EQ,
+    CWT not deferred); False =
     it needs its own union; None = could not look. Mirrors rr/automerge.sh at the head and base the signer just fetched."""
     if re.search(r'(?m)^ *DEFERRED-TO-UNION: ', receipt_text or ''): return False   # route B / observer P=A: a deferred check forces its own union
     mr, mb_ = sh(['git', '-C', G_, 'merge-base', base_ref, H]); mb_ = mb_.strip()
     if mr != 0 or not re.fullmatch(r'[0-9a-f]{40}', mb_): return None
-    dr, dfl = sh(['git', '-C', G_, 'diff', '--name-only', mb_, H]); fl = [x for x in dfl.splitlines() if x.strip()]
+    dr, dfl = sh(['git', '-C', G_, 'diff', '--name-only', '--no-renames', mb_, H]); fl = [x for x in dfl.splitlines() if x.strip()]
     if dr != 0 or not fl: return None
-    if all(re.fullmatch(r'docs/.+\.md', x) for x in fl) and 'DOCS-ONLY path' in (receipt_text or ''): return True
+    # L9 10 Dec (XO docs-only (2)): both loops skip the union for the whole pinned docs-at-once pattern when rr/docs-at-once.ere is
+    # exactly the pin (else docs/**.md, as before); main's DOCS-MD-ONLY and integration's DOCS-ONLY-NO-UNION branches.
+    pin_ = docs_at_once_re(); dre_ = pin_ if pin_ is not None else re.compile(r'docs/.+\.md$')
+    if all(dre_.match(x) and dre_.fullmatch(x) for x in fl) and 'DOCS-ONLY path' in (receipt_text or ''): return True
     tr, ct = sh(['git', '-C', G_, 'merge-tree', '--write-tree', base_ref, H]); hr, ht = sh(['git', '-C', G_, 'rev-parse', H + '^{tree}'])
     ct = ct.splitlines()[0].strip() if tr == 0 and ct.strip() else ''; ht = ht.strip()
     if not re.fullmatch(r'[0-9a-f]{40}', ct) or hr != 0 or not re.fullmatch(r'[0-9a-f]{40}', ht): return None

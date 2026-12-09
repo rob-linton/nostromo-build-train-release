@@ -101,7 +101,23 @@ case $grc in 0) SYN=1;; 1) SYN=0;; *) say "REFUSE #$P grading receipt gated-ok/$
 # every deferred check in this PR's own union log. Fail closed: grep rc > 1 (unreadable receipt) refuses.
 grep -q '^ *DEFERRED-TO-UNION: ' /var/tmp/example-lane/gated-ok/$H; dgr=$?
 case $dgr in 0) DEF=1;; 1) DEF=0;; *) say "REFUSE #$P grading receipt gated-ok/${H:0:12} unreadable at merge time (grep rc=$dgr): no merge"; exit 1;; esac
-if [ "$HT" != "$CT" ] || [ $SYN = 1 ] || [ $DEF = 1 ]; then
+# L9 10 Dec (XO docs-only (2), observer read pending): the no-union path covers the whole pinned docs-at-once pattern (docs/ md,png,svg,jpg;
+# Documentation/ md,html,png,svg,jpg,css), the same pin the signer accepts (DOCS_AT_ONCE_PIN), read from rr/docs-at-once.ere and used only when
+# that file is EXACTLY the pin (else the old docs/**.md). union-check.sh skips every such path (:84/:100 '*.md|Documentation/*|docs/*'), so
+# its union could only say PASS nothing-to-compile: the run is skipped, not a check. Chain order stays (turn). --no-renames: a rename
+# from code into docs/ shows its code side.
+DMD=0; dpin='^(docs/.+\.(md|png|svg|jpg)|Documentation/.+\.(md|html|png|svg|jpg|css))$'; dere='^docs/.+\.md$'; [ "$(cat ${AM_DOCS_ERE:-/var/tmp/example-lane/rr/docs-at-once.ere} 2>/dev/null)" = "$dpin" ] && dere=$dpin; dmb=$(git merge-base "$BF" "$H") && dfl=$(git diff --name-only --no-renames "$dmb" "$H") && [ -n "$dfl" ] && ! printf '%s\n' "$dfl" | grep -qvE "$dere" && grep -q 'DOCS-ONLY path' /var/tmp/example-lane/gated-ok/$H && DMD=1
+# A no-union merge on integration must not void the chained unions ahead of it (as automerge.sh turn(), main): it merges only
+# when no line ahead of it in the integration queue is a member of union/chain-integration.txt at that head. Fail closed: an
+# unreadable member list = every line ahead counts.
+turn_int() { local a cm=${AUTOMERGE_CHAIN_INT:-${UNION_DIR:-/var/tmp/lane-nine/union}/chain-integration.txt} all=0
+  [ -r "$cm" ] || { cm=/dev/null; all=1; }
+  a=$(awk -v p="$P" -v all=$all 'FILENAME == ARGV[1] { m[$1 " " $2] = 1; next } /^[[:space:]]*(#|$)/ {next}
+    $1 == p {exit} (all || (($1 " " $2) in m)) {print $1; exit}' "$cm" "${AM_QUEUE:-$RR/automerge-queue-int.txt}" 2>/dev/null)
+  [ -z "$a" ] || { say "REFUSE #$P not its turn: #$a is ahead in the integration queue and in the chain (a no-union merge would void the chained unions ahead)"; exit 1; }; }
+if [ $DMD = 1 ] && [ $DEF = 0 ] && [ "$HT" != "$CT" ]; then
+  turn_int; say "DOCS-ONLY-NO-UNION #$P every file docs-only ($dere), docs-path receipt: no union needed (nothing to compile; XO docs-only (2)) merged tree ${CT:0:8}"
+elif [ "$HT" != "$CT" ] || [ $SYN = 1 ] || [ $DEF = 1 ]; then
   us=$(UNION_FOR=$P bash /var/tmp/lane-nine/union-status.sh "$CT")   # L9 4 Dec (XO GO, #85378): a PASS another PR's row wrote is FOREIGN here
   case "$us" in
     # XO 3 Dec batched train (review HIGH 1/2): a PASS-BATCH prefix lands only as part of its whole batch. Before the batch's

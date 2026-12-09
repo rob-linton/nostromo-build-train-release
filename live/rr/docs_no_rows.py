@@ -124,6 +124,37 @@ def link_safe(mb, h, repo=None, base_ref=None):
     return True, 'link-safe (a)-(f)'
 
 
+# L6 10 Dec (XO; observer YES to staging): the signer's per-head grade, written atomically each round by its timer
+# (L9: .new then os.replace). Keyed by str(PR): {"H": head40, "why": [refusal lines], "t": grade epoch, ...}.
+# L6_SKIP_CACHE overrides the path for tests only.
+SKIP_CACHE = os.environ.get('L6_SKIP_CACHE', '/var/tmp/lane-nine/skip-cache.json')
+LANE_NOTRUN_RE = re.compile(r'A: arm bad scripts/check-tests-lane\.sh rc=NOT-RUN\b')
+
+
+def signer_lane_kept(pr, h):
+    """The KEPT arm (L9 13:31Z 10 Dec): when the signer's grade of THIS head (H == h) still refuses on the tests-lane
+    NOT-RUN line, the signer declined to credit the docs head (a real test reads the changed doc: A-DOCS-TL-KEPT), so the
+    head needs its normal rows. Returns that line, or None. No PR, no entry, another head, or an unreadable cache -> None,
+    which keeps today's answer (no rows): only positive evidence from the signer adds rows."""
+    if not pr:
+        return None
+    try:
+        import json
+        e = json.load(open(SKIP_CACHE)).get(str(pr))
+    except Exception:
+        return None
+    if not isinstance(e, dict) or e.get('H') != h:
+        return None
+    for w in e.get('why') or []:
+        if isinstance(w, str) and LANE_NOTRUN_RE.match(w):
+            try:
+                age = f'{int(__import__("time").time() - float(e.get("t", 0)))} s old'
+            except Exception:
+                age = 'age unknown'
+            return f'{w[:120]} ({age})'
+    return None
+
+
 def git(*a, timeout=60):
     r = subprocess.run(['git', '-C', C, *a], capture_output=True, text=True, timeout=timeout)
     return r.returncode, r.stdout.strip()
@@ -199,6 +230,9 @@ def verdict(h, pr=None, tags=''):
         ok, why = link_safe(mb, h, base_ref=t)
         if not ok:
             return False, f'base={b} docs-only but not link-safe: {why}'
+        kept = signer_lane_kept(pr, h)
+        if kept:
+            return False, f'base={b} docs-only and link-safe, but the signer keeps the tests lane at this head: {kept}'
         return True, f'base={b} commits={n} files={len(files)} all docs/ or Documentation/ (md/png/svg/jpg; html/css), {why}'
     other = next(f for f in files if not NO_ROWS_RE.match(f))
     return False, f'base={b} commits={n} files={len(files)} first non-doc {other}'
