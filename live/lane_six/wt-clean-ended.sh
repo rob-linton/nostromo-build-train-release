@@ -7,6 +7,7 @@ set -u; DRY=${DRY:-0}; cd ~/sample_project || exit 2; G=~/gatearm; now=$(date +%
 live_cwds=$(for p in /proc/[0-9]*; do readlink $p/cwd 2>/dev/null; done | grep -o "$G/wt-[^/]*" | sort -u)
 live_cmds=$(ps -eo args= | grep -v -e grep -e "ps -eo" | grep -o -E "gatearm/wt-[^/ ]*|bash -s -- [0-9]+ " | sort -u)
 for W in $G/wt-*; do b=${W##*/}
+  l1=$(cut -d" " -f1 /proc/loadavg); [ "${l1%%.*}" -ge 75 ] && { echo "STOP-LOAD load1=$l1 at $b"; break; }
   [[ $b =~ ^wt-([0-9]+)(-par)?$ ]] || { echo "KEEP $b not an arm worktree"; keep_n=$((keep_n+1)); continue; }
   n=${BASH_REMATCH[1]}
   grep -qxF "$W" <<< "$live_cwds" && { echo "KEEP $b live cwd"; keep_n=$((keep_n+1)); continue; }
