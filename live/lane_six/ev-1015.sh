@@ -4,7 +4,7 @@ n0=$(cat $f 2>/dev/null | wc -l)
 for i in $(seq 1 50); do
   n=$(cat $f 2>/dev/null | wc -l)
   [ "$n" -gt "$n0" ] && { date -u +%TZ; for x in $f; do echo "== $x"; tail -n 4 $x | cut -c1-260; done; exit 0; }
-  for u in l6-aa-16151-18197dae; do
+  for u in; do
     systemctl --user is-active -q $u || { date -u +%TZ; echo "ARM-END $u"; exit 0; }; done
   sleep 30
 done; date -u +%TZ; echo TIMEOUT
