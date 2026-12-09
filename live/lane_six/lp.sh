@@ -55,7 +55,7 @@ fi
 declare -F lp_res_body >/dev/null || eval "lp_res_body() $(declare -f res | tail -n +2)"
 res() { local o=$1 r tg; r=$(lp_res_body "$o"); tg="${TP:-gated${sfx:-}}-${H:0:8}"
   grep -qa 'DETACHED-LAUNCH' <<< "$o" || r="$r WHOLE: $(tr '\n\t' '  ' <<< "$o" | cut -c1-3000)"
-  if ! l6_placed_recent "$tg"; then l6_placed NOT-LAUNCHED "$tg" "${p:-}" "${H:-}" "$(l6_why "$o")" "$(l6_first "$o")" > /dev/null; r="$r NOT-LAUNCHED($(l6_why "$o"))"; fi
+  if ! grep -qa 'DETACHED-LAUNCH rc=0' <<< "$o" && ! l6_placed_recent "$tg"; then l6_placed NOT-LAUNCHED "$tg" "${p:-}" "${H:-}" "$(l6_why "$o")" "$(l6_first "$o")" > /dev/null; r="$r NOT-LAUNCHED($(l6_why "$o"))"; fi
   echo "$r"; }
 # Optional (XO 16:06): rawgate places no PR row, so it clears L6_PLACE_PR to "-" (else a layer-1 line could carry the last okhead's PR).
 declare -F lp_rawgate_body >/dev/null || eval "lp_rawgate_body() $(declare -f rawgate | tail -n +2)"
