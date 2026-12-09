@@ -145,13 +145,18 @@ def signer_lane_kept(pr, h):
         return None
     if not isinstance(e, dict) or e.get('H') != h:
         return None
-    for w in e.get('why') or []:
+    try:
+        age = f'{int(__import__("time").time() - float(e.get("t", 0)))} s old'
+    except Exception:
+        age = 'age unknown'
+    why = e.get('why') or []
+    for w in why:
         if isinstance(w, str) and LANE_NOTRUN_RE.match(w):
-            try:
-                age = f'{int(__import__("time").time() - float(e.get("t", 0)))} s old'
-            except Exception:
-                age = 'age unknown'
             return f'{w[:120]} ({age})'
+    # The signer stores why[:12] (autosign-l9.py skip_cache_update; XO 13:44Z): the lane line has been seen at index 10 of 12,
+    # so a cut list without it cannot say the lane is not needed. Rows launch (fail towards testing).
+    if len(why) >= 12:
+        return f'the signer stored only the first 12 of its reasons and the tests-lane line is not among them: cannot tell, rows launch ({age})'
     return None
 
 
