@@ -157,6 +157,18 @@ def exempt_prs(path):
         return set()
 
 
+WORD_COVER_S = 5          # a launch under <stem>-<word>-<commit> this long before a NOT-LAUNCHED <stem>-<commit> line still closes it
+
+
+def word_form(tag, head):
+    """Pure. For a row name that ends in its commit (<stem>-<8 hex>), the pattern of the same row launched with ONE word
+    between the stem and the commit (<stem>-<word>-<8 hex>); None for a name that does not end in the commit."""
+    h = (head or '')[:8]
+    if len(h) < 8 or not tag.endswith('-' + h) or len(tag) <= len(h) + 1:
+        return None
+    return re.compile('^' + re.escape(tag[:-len(h) - 1]) + '-[a-z][a-z0-9]{0,15}-' + re.escape(h) + '$')
+
+
 def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WINDOW_S, old_s=OLD_S, count_s=COUNT_S):
     """Pure. Which NOT-LAUNCHED lines are still open, and the counts for the status page.
       lines     raw lines, oldest first (file order is the order of events)
@@ -220,6 +232,14 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
         # 9 Dec 2026 00:01:12Z: l4ch16080-c3cab0d1 not-launched, l4ch16080-c3cab0d1-c3cab0d1 launched one line earlier.
         names = (p['tag'], '%s-%s' % (p['tag'], p['head'][:8]))
         if any(last_launch_t.get((n, p['head']), 0) >= p['t'] or launched.get(n, 0) >= p['t'] for n in names):
+            continue
+        # A third form, 9 Dec 2026 03:53Z (three false pages on release rows): the front-end test launcher starts the row as
+        # <stem>-<one word>-<commit> (l4d1kfe-file-9d39f0c7, l3s2fe-analyze-de1a2985) and then writes NOT-LAUNCHED for
+        # <stem>-<commit> with the picker's pacing chatter as its text, in the same second or the next. A launch under that
+        # longer name WORD_COVER_S before the line or any time after it closes the line.
+        wf = word_form(p['tag'], p['head'])
+        if wf is not None and (any(h == p['head'] and t >= p['t'] - WORD_COVER_S and wf.match(n) for (n, h), t in last_launch_t.items())
+                               or any(t >= p['t'] - WORD_COVER_S and wf.match(n) for n, t in launched.items())):
             continue
         if last_ruled.get((p['tag'], p['head']), -1) > i:
             continue                       # withdrawn by a later RULED line for this row and commit

@@ -46,6 +46,9 @@ cover_finish() {
 }
 cover_launch() {
   local p=$1 H=$2 h8=$3 k k2 g kk o nl ng hm="$RR/launch/.autocover-held-$1-$3"
+  # L6 9 Dec (Captain order via XO; observer scope and review 14:44 AEDT): no covers for a documentation-only change, judged
+  # by rr/docs_no_rows.py against the PR's own base.
+  . $RR/docsonly.sh; if l6_docsonly "$H" "$p" "cover$p"; then echo "$now DOCS-ONLY #$p $h8 (${L6_DOCSONLY_WHY:-}: no covers, Captain order 9 Dec)" >> "$LOG"; rm -f "$hm"; return; fi
   k=$(python3 $RR/armcover-list.py $p $H 2>&1 | tail -n 1)
   case "$k" in scripts/*|Documentation/*) ;; *) echo "$now NONE #$p $h8 ($k)" >> "$LOG"; rm -f "$hm"; return;; esac
   k=$(tlhold_filter "$p" "$k" "$H"); [ -n "$k" ] || { echo "$now NONE #$p $h8 (TL-HOLD-INT left no gate)" >> "$LOG"; rm -f "$hm"; return; }

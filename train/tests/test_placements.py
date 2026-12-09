@@ -369,6 +369,38 @@ def a_ruled_line_withdraws_the_lines_written_before_it_for_that_row_and_commit()
 
 
 @case
+def a_row_launched_with_one_word_before_its_commit_closes_the_line():
+    # 9 Dec 2026 03:53Z: three false PAGES on release rows. The front-end test launcher wrote, a second apart (the live lines,
+    # times moved):  LAUNCHED l4mfgt-file-6bbee7f2 ... head=6bbee7f2   then   NOT-LAUNCHED l4mfgt-6bbee7f2 ... why=error ::
+    # slotpick: PACE: ...  The row was running (store: l4mfgt-file-6bbee7f2-4). Seen before at 02:19Z as l3s2fe-analyze-de1a2985.
+    rel = {"prs": set(), "tags": ["l4mfgt", "l4d1kfe", "l3s2fe"]}
+    N = f"{ts(300)} NOT-LAUNCHED l4mfgt-6bbee7f2 pr=- head=6bbee7f2 why=error :: slotpick: PACE: worker_b(load5 78.38 + 2 pick(s) x 10 = 98.38 over hold 90)"
+    L1 = f"{ts(301)} LAUNCHED l4mfgt-file-6bbee7f2 198.51.100.15 4 pr=- head=6bbee7f2"
+    eq(alerts(facts([N], release=rel)), [("ROW-NOT-LAUNCHED l4mfgt-6bbee7f2", "page")], "the line alone is owed and pages")
+    eq(alerts(facts([L1, N], release=rel)), [], "the live case: launched one second BEFORE the line, one word before the commit")
+    eq(alerts(facts([N, L1.replace(ts(301), ts(300))], release=rel)), [], "the same second, the other order")
+    eq(alerts(facts([N, L1.replace(ts(301), ts(100))], release=rel)), [], "launched later under the longer name")
+    eq(alerts(facts([N, L1.replace("-file-", "-analyze-")], release=rel)), [], "another word (the 02:19Z form)")
+    eq(alerts(facts([N], release=rel, launched={"l4mfgt-file-6bbee7f2": NOW - 301})), [], "the store alone shows it started a second before")
+    # what must still page
+    page = [("ROW-NOT-LAUNCHED l4mfgt-6bbee7f2", "page")]
+    eq(alerts(facts([L1.replace(ts(301), ts(306)), N], release=rel)), page, "a launch SIX seconds before the line is an earlier launch")
+    eq(alerts(facts([N], release=rel, launched={"l4mfgt-file-6bbee7f2": NOW - 306})), page)
+    eq(alerts(facts([L1.replace("6bbee7f2", "aaaaaaaa"), N], release=rel)), page, "the longer name at ANOTHER commit")
+    eq(alerts(facts([L1.replace("l4mfgt-file", "l4mfgx-file"), N], release=rel)), page, "another row's launch")
+    eq(alerts(facts([L1.replace("l4mfgt-file", "l4mfgt-file-more"), N], release=rel)), page, "two words is not this form")
+    eq(alerts(facts([L1.replace("l4mfgt-file", "xl4mfgt-file"), N], release=rel)), page, "a longer stem is another row")
+    eq(alerts(facts([L1.replace("-file-", "-FILE-"), N], release=rel)), page, "the word is lower case, as the launcher writes it")
+    P = W.placements_mod if hasattr(W, "placements_mod") else None
+    import importlib.util as _iu
+    sp = _iu.spec_from_file_location("pl", os.path.join(REPO, "train", "bin", "measure", "placements.py")); pl = _iu.module_from_spec(sp); sp.loader.exec_module(pl)
+    eq(pl.word_form("l4mfgt", "6bbee7f2"), None, "a name that does not end in its commit has no such form")
+    eq(pl.word_form("6bbee7f2", "6bbee7f2"), None)
+    eq(pl.word_form("l4mfgt-6bbee7f2", ""), None)
+    assert pl.word_form("l4.x-6bbee7f2", "6bbee7f2").match("l4.x-file-6bbee7f2") and not pl.word_form("l4.x-6bbee7f2", "6bbee7f2").match("l4ax-file-6bbee7f2"), "the stem is matched as text, not as a pattern"
+
+
+@case
 def a_row_launched_under_its_name_with_the_commit_twice_or_in_the_same_second_closes_the_line():
     # 9 Dec 2026 00:01:12Z, a false page one minute after this reader went live. Lane 4 named a row with its commit already in
     # the name; the launcher appends the commit, so the LAUNCHED line read l4ch86080-c3cab0d1-c3cab0d1 while the NOT-LAUNCHED
