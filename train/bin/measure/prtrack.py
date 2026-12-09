@@ -218,7 +218,7 @@ def gather(now, c, prs, procs, waiters, slog=None, waits=None):
         st, since, flag = classify(p, f, now)
         out.append({'pr': n, 'stage': st, 'mins': round((now - since) / 60), 'flag': flag,
                     'owner': owner_of(p.get('headRefName'), (p.get('author') or {}).get('login')),
-                    'base': p.get('baseRefName'), 'head': h8, 'title': (p.get('title') or '')[:90], 'rows_at_head': len(rows),
+                    'base': p.get('baseRefName'), 'head': h8, 'mergeable': p.get('mergeable') or '', 'title': (p.get('title') or '')[:90], 'rows_at_head': len(rows),
                     'running': sum(1 for r in rows if r[0] in ('running', 'queued')), 'live': live,
                     'signer': sl[0] if sl and (sl[1] or '')[:8] == h8 else None, 'why': ('waits on #%d to merge first: %s' % (f['waits_on'], wp[1]))[:160] if st == 'WAIT-PARENT' else (reasons[0][:160] if reasons else '')})
     return out

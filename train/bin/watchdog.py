@@ -1432,6 +1432,8 @@ def conditions(f):
     for q, lines in f["queues"].items():
         if lines:
             c["queue-head:" + q] = f"{lines[0]['pr']} {lines[0]['head']}"
+    for h in (f.get("release_conflict") or {}).get("hits") or []:
+        c[f"release-conflict:{h['pr']}"] = h.get("head")
     if not f["store_stale"]:
         busy = collections.Counter(r["host"] for r in f["rows"])
         for h in f["hosts"]:
@@ -1588,6 +1590,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["known_slow"] = inject["known_slow"] if "known_slow" in inject else known_slow()
     f["release_class"] = inject["release_class"] if "release_class" in inject else release_class_facts(now)
     f["headcache"] = inject["headcache"] if "headcache" in inject else headcache_facts()
+    f["release_conflict"] = inject["release_conflict"] if "release_conflict" in inject else release_conflict_facts(now)
     f["live_signs"] = inject["live_signs"] if "live_signs" in inject else live_signs_facts()
     f["signer_rounds"] = inject["signer_rounds"] if "signer_rounds" in inject else signer_rounds(tail_lines(SIGNER_LOG, 1 << 20))
     # which engine decides row starts (bash picker, v3 engine, or v3 in shadow), and whether the stall guard is up
@@ -2476,6 +2479,74 @@ def rule_live_signs_stale(f):
                   f"skip-signed-head check treats every head as unknown, so cover rows can launch at heads that are already "
                   f"signed (and void their sign). Lane 9 owns it: /var/tmp/lane-nine/live-signs.sh and its unit.",
                   {"written_t": h.get("written"), "state": h.get("state")})]
+
+
+# Observer 10 Dec: #86124, the release-39 critical path, sat CONFLICTING with main from 18:58Z and nobody saw it for 50 min (the
+# signer's NOT-QUEUED was read as "awaiting union"). A change of the release (rr/class-release.txt: its number, or the PR number a
+# tag: stem carries as its first 4-6 digit run) that GitHub reports CONFLICTING pages at once. Read from pr-track's latest.jsonl (written every 10 min:
+# no new gh calls); the watchdog times it from when it first saw it, so "since" is within 10 min of the real turn.
+PRTRACK_LATEST = os.path.join(T.STATE, "pr-track", "latest.jsonl")
+
+
+def release_conflict_facts(now, path=None, release_text=None):
+    """Read only. -> {"hits": [{"pr", "head", "owner", "base", "stage"}], "age": seconds or None, "unread": reason or None}."""
+    try:
+        if release_text is None:
+            release_text = open(CLASS_RELEASE, errors="replace").read()
+        lines = open(path or PRTRACK_LATEST, errors="replace").read().splitlines()
+    except OSError as e:
+        return {"hits": [], "age": None, "unread": f"{type(e).__name__}: {e}"}
+    nums, stems = release_lines(release_text)
+    rel = {int(n) for n in nums} | {int(m.group(1)) for st in stems for m in [re.search(r"(?<!\d)(\d{4,6})(?!\d)", st)] if m}   # the first 4-6 digit run: l4nb16124, gated86139b, cover16118g1594 -> 16118
+    try:
+        age = now - json.loads(lines[0]).get("t", now) if lines else None
+    except ValueError:
+        age = None
+    hits = []
+    for ln in lines[1:]:
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue
+        if r.get("pr") in rel and (r.get("mergeable") == "CONFLICTING" or (not r.get("mergeable") and r.get("stage") == "CONFLICT")):
+            hits.append({k: r.get(k) for k in ("pr", "head", "owner", "base", "stage")})
+    return {"hits": sorted(hits, key=lambda h: h["pr"]), "age": age, "unread": None}
+
+
+def main_merges_before(t, text=None):
+    """Pure on text (the merge log's tail). -> the last "HH:MM:SSZ AUTOMERGED #n <sha> -> main <sha>" line at or before t
+    (UTC epoch; the log has no date: today's date is assumed, yesterday's when that would be after t), as a short line, or None."""
+    if text is None:
+        text = "\n".join(tail_lines(MERGE_LOG, 1 << 20))
+    day = time.strftime("%Y-%m-%d", time.gmtime(t))
+    best = None
+    for ln in text.splitlines():
+        m = re.search(r"(\d\d:\d\d:\d\d)Z AUTOMERGED #(\d+) (\w+) -> main ([0-9a-f]{8})", ln)
+        if not m:
+            continue
+        lt = calendar.timegm(time.strptime(day + "T" + m.group(1) + "Z", "%Y-%m-%dT%H:%M:%SZ"))
+        if lt > t:
+            lt -= 86400
+        if lt <= t and (best is None or lt >= best[0]):
+            best = (lt, f"#{m.group(2)} merged into main as {m.group(4)} at {m.group(1)}Z")
+    return best[1] if best else None
+
+
+def rule_release_pr_conflict(f):
+    rc = f.get("release_conflict") or {}
+    out = []
+    for h in rc.get("hits") or []:
+        held = f["held"].get(f"release-conflict:{h['pr']}", 0)
+        first = f["now"] - held
+        mv = f.get("main_moved_by", {}).get(h["pr"]) if f.get("main_moved_by") else main_merges_before(first)
+        out.append(Alert(f"RELEASE-PR-CONFLICT #{h['pr']}", "page",
+                         f"Release change #{h['pr']} (owner {h.get('owner') or 'unknown'}, head {h.get('head')}, base {h.get('base')}) "
+                         f"is CONFLICTING with its base, first seen {dur(held)} ago (pr-track reads GitHub every 10 min). It cannot "
+                         f"merge until its owner rebases it; the signer's NOT-QUEUED for it means this, not a wait for a union. "
+                         f"The last merge into main before it was seen: {mv or 'none in the merge log'}. "
+                         f"{h.get('owner') or 'The owning lane'} rebases it onto its base now.",
+                         {"pr": h["pr"], "head": h.get("head"), "owner": h.get("owner"), "first_seen_t": first}))
+    return out
 
 
 def rule_release_wrong_class(f):
@@ -3368,6 +3439,7 @@ RULES = (
     (rule_launches_waiting_at_picker, "LAUNCHES-WAITING-AT-PICKER", True),
     (rule_release_wrong_class, "RELEASE-ROW-WRONG-CLASS", False),
     (rule_headcache_stale, "HEADCACHE-STALE", False),
+    (rule_release_pr_conflict, "RELEASE-PR-CONFLICT ", False),
     (rule_live_signs_stale, "LIVE-SIGNS-STALE", False),
     (rule_host_empty, "HOST-EMPTY ", True),
     (rule_host_unreachable, "HOST-UNREACHABLE ", True),
