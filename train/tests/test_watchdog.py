@@ -2899,6 +2899,41 @@ def release_miss_names_each_mechanical_case_and_nothing_else():
 
 
 @case
+def the_live_sign_list_going_stale_is_a_warning():
+    # XO 10 Dec: the skip-signed-head check reads L9's live-signs.tsv; over 600 s old it counts as unknown.
+    ids = lambda h: [(a.id, a.severity) for a in W.rule_live_signs_stale(healthy(live_signs=h))]
+    eq(ids({"written": NOW - 120, "state": "ok"}), [], "written 2 min ago")
+    eq(ids({"written": NOW - 600, "state": "ok"}), [], "exactly 600 s: not over")
+    eq(ids({"written": NOW - 601, "state": "ok"}), [("LIVE-SIGNS-STALE", "warn")], "over 600 s: a warning")
+    eq(ids({"written": None, "state": "unreadable"}), [("LIVE-SIGNS-STALE", "warn")], "an unreadable header")
+    eq(ids({"written": None, "state": "absent"}), [], "no file: silent")
+    eq(ids(None), [], "no facts: silent")
+    m = W.rule_live_signs_stale(healthy(live_signs={"written": NOW - 1800, "state": "ok"}))[0].message
+    for want in ("30 min", "lane 9", "signed"):
+        assert want in m, (want, m)
+    d = tempfile.mkdtemp(prefix="wd-ls-")
+    try:
+        pth = os.path.join(d, "live-signs.tsv")
+        open(pth, "w").write("# written 1796842645 2026-12-09T18:57:25Z open=346\n86119\t" + "d" * 40 + "\tmain\t1796841592\n")
+        eq(W.live_signs_facts(pth), {"written": 1796842645, "state": "ok"}, "the live header form")
+        open(pth, "w").write("86119\tx\n")
+        eq(W.live_signs_facts(pth)["state"], "unreadable", "no header")
+        eq(W.live_signs_facts(os.path.join(d, "none"))["state"], "absent", "no file")
+    finally:
+        shutil.rmtree(d)
+    assert "rule_live_signs_stale" in [r.__name__ for r, _, _ in W.RULES]
+    # its writer's timer (every 2 min): stopped over 6 min, or a failed pass (exit 2 under 50 open PRs), is said
+    eq([t[3] for t in W.TIMERS if t[0] == "l9-live-signs.timer"], [120], "listed, every 2 minutes")
+    T2 = lambda **kw: dict({"load": "loaded", "active": "active", "last": NOW - 60}, **kw)
+    S2 = lambda **kw: dict({"load": "loaded", "active": "inactive", "last": None, "result": "success", "status": "0"}, **kw)
+    tids = lambda f: sorted((a.id, a.severity) for a in W.rule_timers(healthy(timers=f)))
+    eq(tids({"l9-live-signs.timer": T2(), "l9-live-signs.service": S2()}), [], "fired a minute ago, pass ok")
+    eq(tids({"l9-live-signs.timer": T2(last=NOW - 361)}), [("TIMER-STOPPED l9-live-signs.timer", "warn")], "silent over 3 periods")
+    eq(tids({"l9-live-signs.timer": T2(), "l9-live-signs.service": S2(result="exit-code", status="2")}),
+       [("TIMER-RUN-FAILED l9-live-signs.timer", "warn")], "a pass that exits 2 (under 50 open PRs) is said")
+
+
+@case
 def the_pr_head_cache_going_stale_is_a_warning():
     # L6 10 Dec 16:45Z: l6-headcache writes rr/pr-heads.tsv every minute; coversplit reads it, and falls back to ls-remote.
     ids = lambda h: [(a.id, a.severity) for a in W.rule_headcache_stale(healthy(headcache=h))]

@@ -183,6 +183,9 @@ TIMERS = (
     # L6 10 Dec 15:37Z (XO minute): one pass every 10 min at :05 of /tmp/lane_six/old-giveup.sh, for rows that launchers started
     # BEFORE the stay-in-line change gave up on (the old 480-try pick and the outer 4 h timeout write no WAIT-EXPIRED record).
     ("l6-old-giveup.timer", "old give-up re-placer", "re-places the rows that pre-15:00Z launchers gave up on", 600, "Lane 6"),
+    # L9 10 Dec 19:13Z (XO order): writes /var/tmp/lane-nine/live-signs.tsv every 2 min (oneshot l9-live-signs.service; it exits 2
+    # without writing when gh lists under 50 open PRs, which TIMER-RUN-FAILED reports); LIVE-SIGNS-STALE watches the file itself.
+    ("l9-live-signs.timer", "live-sign list writer", "writes the signer's live-sign list the skip-signed-head check reads", 120, "Lane 9"),
 )
 STOP_MEANING = {
     2: "exit 2: the merged tree differed from the tree that was checked (TREE-DIFF), or the script hit a STOP",
@@ -1585,6 +1588,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["known_slow"] = inject["known_slow"] if "known_slow" in inject else known_slow()
     f["release_class"] = inject["release_class"] if "release_class" in inject else release_class_facts(now)
     f["headcache"] = inject["headcache"] if "headcache" in inject else headcache_facts()
+    f["live_signs"] = inject["live_signs"] if "live_signs" in inject else live_signs_facts()
     f["signer_rounds"] = inject["signer_rounds"] if "signer_rounds" in inject else signer_rounds(tail_lines(SIGNER_LOG, 1 << 20))
     # which engine decides row starts (bash picker, v3 engine, or v3 in shadow), and whether the stall guard is up
     try:
@@ -2433,6 +2437,44 @@ def rule_headcache_stale(f):
                   f"The PR head cache (rr/pr-heads.tsv, written by lane 6's l6-headcache) is not current: {why}. Cover launchers "
                   f"fall back to one `git ls-remote` to GitHub per waiting row per minute meanwhile. Lane 6 owns it: "
                   f"systemctl --user status l6-headcache and /tmp/lane_six/headcache-writer.log.",
+                  {"written_t": h.get("written"), "state": h.get("state")})]
+
+
+# XO 10 Dec (L9's live-signs writer): /var/tmp/lane-nine/live-signs.tsv ("# written <epoch> ... open=<n>", then one line per signed
+# head) is read by the skip-signed-head fix (coversplit's signed(): a list older than 600 s counts as unknown and the cover goes
+# ahead), so a stale list lets rows launch at signed heads again: a warning, as for the head cache.
+LIVE_SIGNS = os.environ.get("TRAIN_LIVE_SIGNS", os.path.join(T.STAGE89, "live-signs.tsv"))
+LIVE_SIGNS_STALE_S = 600
+
+
+def live_signs_facts(path=None):
+    """Read only. -> {"written": epoch or None, "state": "ok" | "absent" | "unreadable"}."""
+    try:
+        with open(path or LIVE_SIGNS, errors="replace") as fh:
+            first = fh.readline()
+    except FileNotFoundError:
+        return {"written": None, "state": "absent"}
+    except OSError:
+        return {"written": None, "state": "unreadable"}
+    m = re.match(r"^# written (\d+)\b", first)
+    return {"written": int(m.group(1)), "state": "ok"} if m else {"written": None, "state": "unreadable"}
+
+
+def rule_live_signs_stale(f):
+    """The signer's live-sign list is older than LIVE_SIGNS_STALE_S or unreadable. Absent = not deployed: silent."""
+    h = f.get("live_signs")
+    if not h or h.get("state") == "absent":
+        return []
+    if h.get("state") == "unreadable":
+        why = "its first line is not \"# written <epoch> ...\""
+    elif f["now"] - h["written"] > LIVE_SIGNS_STALE_S:
+        why = f"it was last written {dur(f['now'] - h['written'])} ago"
+    else:
+        return []
+    return [Alert("LIVE-SIGNS-STALE", "warn",
+                  f"The signer's live-sign list ({LIVE_SIGNS}, lane 9's writer) is not current: {why}. While it is stale, the "
+                  f"skip-signed-head check treats every head as unknown, so cover rows can launch at heads that are already "
+                  f"signed (and void their sign). Lane 9 owns it: /var/tmp/lane-nine/live-signs.sh and its unit.",
                   {"written_t": h.get("written"), "state": h.get("state")})]
 
 
@@ -3326,6 +3368,7 @@ RULES = (
     (rule_launches_waiting_at_picker, "LAUNCHES-WAITING-AT-PICKER", True),
     (rule_release_wrong_class, "RELEASE-ROW-WRONG-CLASS", False),
     (rule_headcache_stale, "HEADCACHE-STALE", False),
+    (rule_live_signs_stale, "LIVE-SIGNS-STALE", False),
     (rule_host_empty, "HOST-EMPTY ", True),
     (rule_host_unreachable, "HOST-UNREACHABLE ", True),
     (rule_capacity, "CAPACITY", True),
