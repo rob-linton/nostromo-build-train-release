@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 9 Dec 2026 04:43Z (15:43 AEDT), by a read of the clock.
+Last updated: 9 Dec 2026 04:55Z (15:55 AEDT), by a read of the clock.
 
 ## Outstanding, in the order proposed to the observer
 
@@ -71,7 +71,7 @@ Last updated: 9 Dec 2026 04:43Z (15:43 AEDT), by a read of the clock.
 | 9 Dec 03:47:31 | Last night's charge file back in (the observer's minute of 03:38Z; both hosts under 85 for three minutes, none over 96 for ten, checked by the script) | live | Its reason: the overruns cost at most a re-run or two, the brakes cost starts every minute |
 | 9 Dec 03:51:31 | Whole-suite cap 5 to 6 (the observer's direction, its condition met) | live | Final count of the rows through the four overruns: 69 rows, 55 green, 8 red, at most 3 of the reds possibly the overload's, none with a timeout or connection line |
 | 9 Dec 04:02 (reading) | With both in: 24 starts in ten minutes onto hosts at 5-minute loads of 38 and 32, 39 launches waiting; faster than the 02:00Z refill that overran nineteen minutes later | watching | The charges, not the hosts, are the limit at low load; a start is charged for five minutes and its load arrives at about twenty: A7c |
-| 9 Dec 04:24:46 | One last line in `rr/PICK-CHARGE-BY-KIND`: `7 .` (a row no line names is charged 7, not the default 10; named kinds unchanged). The observer's yes | live; a half-hour reading runs to 04:55Z | Measured first: 54% of the last two hours' starts were named by no line; their peak 5-minute processors (median 2.9, 90th 7.4) are those of the rows charged 6, not of the rows charged 10. Before: 11.5 starts every five minutes with the hosts under half busy and about 40 waiting |
+| 9 Dec 04:24:46 | One last line in `rr/PICK-CHARGE-BY-KIND`: `7 .` (a row no line names is charged 7, not the default 10; named kinds unchanged). The observer's yes | live. The half hour after (04:24 to 04:54Z): 89 starts, 14.8 every five minutes against 11.5 before (29% more); highest 1-minute load 57 and 71; waiting 46 to 31; the LAUNCHES-WAITING warning cleared; no brake acted; merges unchanged in that half hour (2 and 2). The hosts still ran at loads of 40 to 57: the charges, not the machines, remain the limit | Measured first: 54% of the last two hours' starts were named by no line; their peak 5-minute processors (median 2.9, 90th 7.4) are those of the rows charged 6, not of the rows charged 10. Before: 11.5 starts every five minutes with the hosts under half busy and about 40 waiting |
 
 ## Incidents on the build hosts that touched these changes
 
