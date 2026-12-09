@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 9 Dec 2026 12:02Z (23:02 AEDT), by a read of the clock. **Pacing loosened 12:00:16Z: flat charge 10 -> 6 (the observer's ruling, the XO's minute), one-hour guard reverting at load5 80. Picker answers HOLD on a lock timeout since 11:53:26Z (lane 6). Watchdog prints retry counts since 11:43Z.**
+Last updated: 9 Dec 2026 12:22Z (23:22 AEDT), by a read of the clock. **Charge 6 in since 12:00:16Z (slotpick.sh revision-9b86fb596); guard readings to 12:20Z: worker_a load5 28-42, worker_b 41-62 (revert line 80). Merges (GitHub) 9 in the hour to 12:02Z. Reports at 12:30Z and 13:00Z.**
 
 ## Outstanding, in the order proposed to the observer
 
