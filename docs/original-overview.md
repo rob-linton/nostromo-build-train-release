@@ -206,7 +206,8 @@ Important files:
 | `train/bin/snapshot.py`, `drift.sh` | The recorder: copies the live folders into `live/`, commits, pushes |
 | `train/bin/v3ctl.py` | Read-only views over the store: `reaper-list`, `gate`, `admission`, `slots`, `shadow`, `shadowdiff`, `shadowcost`, `place`, `head`, `wholecrate` |
 | `train/bin/report.py`, `census.py`, `window.py`, `callers.py` | Reports: the white paper's tables, where row time goes, before and after one change, who calls the picker |
-| `train/bin/live.py` | A live view of both hosts, as text or a self-refreshing page (`~/train-v3/live.html`) |
+| `train/bin/live.py` | The build servers' live page: both hosts, the queue and the open changes, as text or as `~/train-v3/live.html` (unit `train-live-page`; `docs/LIVE-PAGE.md`) |
+| `train/bin/live_serve.py` | Serves that one page, and nothing else, at `https://service.invalid/reference` for a browser on the office network or the VPN (unit `train-live-serve`) |
 | `train/bin/install-v3.sh` | Installs v3's own unit files. `--enable <name>`, `--status` |
 | `train/bin/cutover.sh`, `cutover-at.sh` | Move one loop from a hand-started process to its unit (`docs/CUTOVER.md`) |
 | `train/bin/measure/load-sampler.sh` | Every 30 s reads each host's load, threads by program and by slot. Appends to `~/train-v3/load-spikes.log` |
@@ -393,8 +394,9 @@ These values change. Read the status page and the files for today's state.
 ## 7. The status page and the alerts
 
 **Read `~/train-v3/STATUS.md` first, always.** The watchdog rewrites it every minute. If the time on its second line
-is over 3 minutes old, the watchdog itself is down. `~/train-v3/live.html` is a page of both hosts that refreshes
-(`train/bin/live.py --html`; which process keeps it fresh is not verified).
+is over 3 minutes old, the watchdog itself is down. For a person, not for the train: the build servers' live page at
+`https://service.invalid/reference` (both hosts, the queue, the open changes by kind and by where each stands; units
+`train-live-page` and `train-live-serve`; `docs/LIVE-PAGE.md`).
 
 The page, in order: which engine decides and the pacing in force; open alerts; the loops; the build hosts; the merge
 queues; the holds; the full test runs on GitHub; the last 5 merges into main; GitHub quota; the last 10 alert and

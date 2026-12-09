@@ -615,7 +615,7 @@ bash train/bin/install-v3.sh --status
 ```
 (`train/bin/install-v3.sh`, header)
 
-The first copies eleven unit files and starts nothing. `--enable` takes exactly one name. Undo one:
+The first copies thirteen unit files and starts nothing. `--enable` takes exactly one name. Undo one:
 `systemctl --user disable --now <unit>` (same header).
 
 | Order | Name | What it does | Needs |
@@ -627,6 +627,7 @@ The first copies eleven unit files and starts nothing. `--enable` takes exactly 
 | 5 | `train-drift` | its timer records live edits into `live/` every 10 minutes and pushes | decision D7; git credentials |
 | 6 | `train-load-sampler` | every 30 s reads each build host's load and CPU pressure into `~/train-v3/load-spikes.log`; changes nothing on the hosts; one sampler at a time (a lock) | the ssh agent socket; lane 9's `bh.sh`. Enable it BEFORE any pacing watch: the charge watch and the rule watches judge their bars from its log |
 | later | `train-charge-watch`, `train-floor-watch`, `train-caphead-watch`, `train-next-watch` | each undoes one pacing rule if it misbehaves; each waits armed while its rule file is absent | enable before the rule it watches goes on |
+| any time | `train-live-page`, then `train-live-serve` | the build servers' live page for a person: the first rewrites `~/train-v3/live.html` every 5 s, the second serves that one file at `https://service.invalid/reference` | the store that `train-evlog` writes; the `gh` login. Before enabling the second, set its `--bind` address and port in `train/units/train-live-serve.service` to an address only the intended readers can reach (the page has no login); write the next release's number into `~/train-v3/NEXT-RELEASE` (`docs/LIVE-PAGE.md`) |
 
 ### 4.2 The state store and the status page
 
@@ -637,6 +638,7 @@ The first copies eleven unit files and starts nothing. `--enable` takes exactly 
 - Verify: the page lists every loop of Part 3 as UP, both hosts as reachable with load, rows and free disk, and both
   merge queues. `python3 train/bin/v3ctl.py reaper-list 6` and `python3 train/bin/census.py 24` answer from the store
   (`docs/RUNBOOK.md`, "Views").
+- The page for a person is `https://service.invalid/reference` (`docs/LIVE-PAGE.md`); nothing on the train reads it.
 - Never try an uninstalled branch against the live store. Copy it first:
   `cp -a ~/train-v3/state.db /tmp/<scratch>/state.db`, then
   `TRAIN_V3_STATE=/tmp/<scratch> python3 <branch>/train/bin/<program>.py --once --dry-run` (`docs/RUNBOOK.md`,
