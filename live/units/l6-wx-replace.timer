@@ -1,0 +1,12 @@
+# L6 10 Dec: every 10 minutes, one wx-replace pass (observer condition 2: my own user timer, like the guest units; -54 adds it to
+# the watchdog's service list). While a pass runs, the next start finds the unit active and does nothing.
+[Unit]
+Description=L6 stay-in-line: re-place expired rows, every 10 minutes
+
+[Timer]
+OnCalendar=*:0/10
+AccuracySec=10s
+Unit=l6-wx-replace.service
+
+[Install]
+WantedBy=timers.target

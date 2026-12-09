@@ -27,17 +27,31 @@ if [ -z "${L6_SLOT:-}" ]; then
        # slot frees, whatever the load, and the runner is not changed mid-cut). The launcher waits SLOTPICK_HOLD_SLEEP_S (60)
        # and re-picks until slotpick gives a slot (only hosts under the hold), up to SLOTPICK_HOLD_WAIT_S (14400 = 4 h); past
        # that it prints ONE fixed line, HELD-NOT-LAUNCHED <script> <args>, and exits 4 (relaunch it; never NOT-RUN).
-       _sd_w=0
+       # L6 10 Dec (XO 14:06Z; measured cause: launchers' outer `timeout 14400` killed rows still waiting in line, because this count
+       # summed only the sleeps): the wait is WALL-CLOCK from the first pick. On expiry it prints one countable line,
+       # "WAIT-EXPIRED <tag> <head8> waited <s> s" (stdout and stderr), and appends it to rr/wait-expired.log (SLOTPICK_WX_LOG).
+       _sd_w=0; _sd_t0=$(date +%s)
        # 8 Dec (observer 14:06 AEDT; proposed by the build-train session): the picker is asked with SLOTPICK_FASTPOLL_OK=1 and may
        # answer HOLD-FASTPOLL: this row is the head and only pacing holds it. It is a HOLD, never a slot: wait
        # SLOTPICK_FAST_SLEEP_S (5) and re-pick; each such round counts 10 s towards the same four-hour limit.
        while { [ "$L6_SLOT" = HOLD ] || [ "$L6_SLOT" = HOLD-FASTPOLL ]; } && [ "$_sd_w" -lt "${SLOTPICK_HOLD_WAIT_S:-14400}" ]; do
-         if [ "$L6_SLOT" = HOLD-FASTPOLL ]; then sleep "${SLOTPICK_FAST_SLEEP_S:-5}"; _sd_w=$((_sd_w + 10)); else
+         if [ "$L6_SLOT" = HOLD-FASTPOLL ]; then sleep "${SLOTPICK_FAST_SLEEP_S:-5}"; _sd_w=$(( $(date +%s) - _sd_t0 )); else
          echo "slotdefault: slotpick HOLD (every host over rr/LOAD-HOLD); nothing queued; waiting 60 s, then re-pick (waited ${_sd_w} s)" >&2
-         sleep "${SLOTPICK_HOLD_SLEEP_S:-60}"; _sd_w=$((_sd_w + 60)); fi
+         sleep "${SLOTPICK_HOLD_SLEEP_S:-60}"; _sd_w=$(( $(date +%s) - _sd_t0 )); fi
          L6_SLOT=$(SLOTPICK_TAGHINT="$_sd_hint" SLOTPICK_HOLD_OK=1 SLOTPICK_FASTPOLL_OK=1 SLOTPICK_DB=$_sd_db SLOTPICK_HEAVY=$_sd_heavy bash "$(dirname "${BASH_SOURCE[0]}")/slotpick.sh" </dev/null || true)
        done
-       { [ "$L6_SLOT" = HOLD ] || [ "$L6_SLOT" = HOLD-FASTPOLL ]; } && { echo "HELD-NOT-LAUNCHED $(basename "$0") $* : every host stayed over rr/LOAD-HOLD for ${_sd_w} s; nothing queued; relaunch it" >&2; exit 4; }
+       { [ "$L6_SLOT" = HOLD ] || [ "$L6_SLOT" = HOLD-FASTPOLL ]; } && { _sd_w=$(( $(date +%s) - _sd_t0 ))
+         _sd_tag=${SLOTPICK_TAGHINT:-${L6_CHATTAG:-${L6_FETAG:-$(basename "$0")}}}; _sd_tag=${_sd_tag%% *}; _sd_h=; for _sd_a in "$@"; do [[ "$_sd_a" =~ ^[0-9a-f]{40}$ ]] && { _sd_h=${_sd_a:0:8}; break; }; done
+         echo "WAIT-EXPIRED ${_sd_tag} ${_sd_h:-nohead} waited ${_sd_w} s" | tee -a "${SLOTPICK_WX_LOG:-$(dirname "${BASH_SOURCE[0]}")/wait-expired.log}" >&2 2>/dev/null; echo "WAIT-EXPIRED ${_sd_tag} ${_sd_h:-nohead} waited ${_sd_w} s"
+         # observer condition 1 (14:16Z): no row is lost because its wait got shorter. A caller with no helper record of its own (L6_CALL
+         # unset: autocover covers, guest rows, hand rows, fe rows) gets rr/wait-expired/<tag>-<head8>.qx = its cwd, its L6_*/SLOTPICK_*/U_*
+         # environment and its exact script + args; wx-replace.sh re-runs it at the same head unless the row was launched elsewhere since.
+         _sd_k="${_sd_tag}-${_sd_h:-nohead}-$(printf '%s ' "$0" "$@" | md5sum | cut -c1-6)"   # one record per distinct call
+         if [ -z "${L6_CALL:-}" ] && [ "${SLOTPICK_WX_RECORD:-1}" = 1 ]; then _sd_d=${SLOTPICK_WX_DIR:-$(dirname "${BASH_SOURCE[0]}")/wait-expired}
+           ( umask 022; mkdir -p "$_sd_d" && { echo "cwd=$PWD"; printf 'env'; env | grep -E '^(L6_|SLOTPICK_|U_)[A-Za-z0-9_]*=' | grep -vE '^(L6_SLOT|SLOTPICK_WX_[A-Z_]*)=' | while IFS= read -r _sd_kv; do printf ' %q' "$_sd_kv"; done
+             printf ' bash %q' "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"; printf ' %q' "$@"; echo; } > "$_sd_d/.$_sd_k.tmp" \
+             && mv -f "$_sd_d/.$_sd_k.tmp" "$_sd_d/$_sd_k.qx" ) 2>/dev/null; fi
+         echo "HELD-NOT-LAUNCHED $(basename "$0") $* : every host stayed over rr/LOAD-HOLD for ${_sd_w} s; nothing queued; relaunch it" >&2; exit 4; }
        case "$L6_SLOT" in ''|PAUSED) echo "ERROR: slotpick gave no slot (${L6_SLOT:-none}); not launching (no fixed-letter fallback)" >&2; exit 3 ;; esac
        echo "slotdefault: L6_SLOT unset -> picker chose $L6_SLOT (heavy=$_sd_heavy)" >&2
        # v3 6 Dec (operator's order; placement by L6): a launcher that waited above launches the head it was GIVEN, and rows were

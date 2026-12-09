@@ -9,13 +9,15 @@
 # SLOTPICK_FASTPOLL_OK=1; the answer HOLD-FASTPOLL means "this row is the head and only pacing holds it": ask again in
 # LP_FAST_S (5) s instead of 30. It is never a slot. Six fast asks count as one of the 480, so a head held for hours
 # still gives up after about the same time as before (480 x 34 s; now also 2,880 x 9 s at the most).
-pick() { local s i=0 f=0; while [ $i -lt 480 ]; do
+# L6 10 Dec (XO 14:06Z; measured: rows were killed by the 4 h outer timeouts while still in line): the wait is WALL-CLOCK,
+# L6_PICK_WAIT_S (14400) from the first ask; the 30 s retry is LP_SLEEP_S. Its give-up writes the countable WAIT-EXPIRED line.
+pick() { local s i=0 f=0 t0; t0=$(date +%s); while [ $(( $(date +%s) - t0 )) -lt "${L6_PICK_WAIT_S:-14400}" ]; do
   if [ -n "$(find "${LP_WAITDIR:-/var/tmp/example-lane/rr/launch}" -maxdepth 1 -name '.autocover-wait-*' -mmin -20 2>/dev/null | head -n 1)" ]; then sleep "${LP_YIELD_S:-30}"; i=$((i + 1)); continue; fi
   s=$(SLOTPICK_FASTPOLL_OK=1 SLOTPICK_TAGHINT="$1 #$2" SLOTPICK_DB=$3 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null 2>/dev/null)
   if [ "$s" = HOLD-FASTPOLL ]; then f=$((f + 1)); [ $((f % 6)) = 0 ] && i=$((i + 1)); sleep "${LP_FAST_S:-5}"; continue; fi
   if [ -n "$s" ] && [ "$s" != HOLD ]; then
     if [ -n "${H:-}" ] && [[ "$2" =~ ^[0-9]+$ ]] && ! okhead "$2" "$H" "$1" >&2; then echo ""; return; fi
-    echo "$s"; return; fi; i=$((i + 1)); sleep 30; done; echo ""; }
+    echo "$s"; return; fi; i=$((i + 1)); sleep "${LP_SLEEP_S:-30}"; done; echo ""; }
 chat() { local p=$1 H=$2 TP=$3 s o; okhead $p $H $TP || return; s=$(pick $TP $p 0); [ -n "$s" ] || { echo "SKIP #$p $TP: no pick"; return; }
   o=$(L6_SLOT=$s L6_CHATTAG=$TP L6_ENV_U=1 timeout 600 bash queue-X-chatfull.sh $H 2>&1)
   echo "#$p $TP-${H:0:8}-$s :: $(res "$o")$(echo "$o" | grep -ac DETACHED-LAUNCH | sed 's/^0$/ NO-LAUNCH-LINE/;s/^[1-9].*$//')"; }
@@ -46,7 +48,14 @@ okhead() { local o r; export L6_PLACE_PR="$1" L6_PLACE_HEAD="$2"; o=$(lp_okhead_
 # SLOTPICK_TAGHINT and `bash slotpick.sh` text. The give-up path (480 tries ran out) gets ONE call to l6_pick_gaveup, injected just before
 # pick's last `echo ""`; an edited copy carries the call with it. Injected once per definition (a second `. lp.sh` re-defines pick, then
 # injects again); a pick() with no final `echo ""` is left as it is, with one LP-PICK-INJECT-FAIL line on stderr (loud, never silent).
-l6_pick_gaveup() { l6_placed_recent "$1-${H:0:8}" || l6_placed NOT-LAUNCHED "$1-${H:0:8}" "$2" "${H:-}" no-pick "pick gave up: no slot after the 480 tries (about 4 h)" > /dev/null; }
+# l6_wx <tag> <PR> <head40> <text> (L6 10 Dec, XO 14:06Z): one countable line "<iso> WAIT-EXPIRED <tag> <head8> pr=<PR> <text>" in
+# rr/wait-expired.log (L6_WX_LOG), and, when the helper that waited is known (L6_CALL, set by the header's wrappers), the re-place
+# record rr/wait-expired/<tag>-<head8>.call (L6_WX_DIR) holding that call; the re-placer relaunches it at the PR's current head.
+l6_wx() { local d=${L6_WX_DIR:-/var/tmp/example-lane/rr/wait-expired} l=${L6_WX_LOG:-/var/tmp/example-lane/rr/wait-expired.log} k="$1-${3:0:8}"
+  echo "$(date -u +%FT%TZ) WAIT-EXPIRED $1 ${3:0:8} pr=$2 $4" >> "$l" 2>/dev/null
+  if [ -n "${L6_CALL:-}" ]; then mkdir -p "$d" 2>/dev/null && printf '%s\n' "$L6_CALL" > "$d/.$k.tmp" && mv -f "$d/.$k.tmp" "$d/$k.call"; fi; }
+l6_pick_gaveup() { local w="WAIT-EXPIRED $1 ${H:0:8}: pick waited ${L6_PICK_WAIT_S:-14400} s (wall clock) for a slot; re-placed at the current head by the re-placer"
+  l6_wx "$1" "$2" "${H:-}" "pick"; l6_placed_recent "$1-${H:0:8}" || l6_placed NOT-LAUNCHED "$1-${H:0:8}" "$2" "${H:-}" no-pick "$w" > /dev/null; }
 if ! declare -f pick | grep -q l6_pick_gaveup; then
   lp_pick_new=$(declare -f pick | awk '{L[NR]=$0} END {k=0; for (i=NR;i>0;i--) if (L[i] ~ /^    echo ""$/) {k=i; break}; for (i=1;i<=NR;i++) {if (i==k) print "    l6_pick_gaveup \"$@\";"; print L[i]}}')
   if grep -q l6_pick_gaveup <<< "$lp_pick_new"; then eval "$lp_pick_new"; else echo "LP-PICK-INJECT-FAIL: pick() has no final echo \"\" line; this launcher writes no no-pick placement line" >&2; fi

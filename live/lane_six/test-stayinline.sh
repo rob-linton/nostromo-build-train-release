@@ -11,7 +11,7 @@ pass=0; fail=0; ok() { if eval "$2"; then pass=$((pass+1)); echo "PASS $1"; else
 cp "$SD" $T/sd/slotdefault.sh; echo 'l6_docsonly() { return 1; }' > $T/sd/docsonly.sh
 printf 'sleep 2; echo HOLD\n' > $T/sd/slotpick.sh; printf '. "$(dirname "$0")/slotdefault.sh"\necho "SLOT=$L6_SLOT"\n' > $T/sd/queue-X-t.sh
 t0=$(date +%s); o=$(cd $T/sd && env -u L6_SLOT SLOTPICK_TAGHINT="sdtag #86164" SLOTPICK_HOLD_WAIT_S=4 SLOTPICK_HOLD_SLEEP_S=1 SLOTPICK_WX_LOG=$T/sd/wx.log timeout 30 bash queue-X-t.sh $H 2>&1); rc=$?; el=$(( $(date +%s) - t0 ))
-ok S1-wallclock '[ $rc = 4 ] && [ $el -le 8 ]' "(rc=$rc elapsed=${el}s; live counts only sleeps: about 3x longer)"
+ok S1-wallclock-bound '[ $rc = 4 ] && [ $el -le 11 ]' "(rc=$rc elapsed=${el}s: limit 4 s + one pick round; a bound, not the discriminating arm: live adds 60 per HOLD round and ends early here)"
 ok S1-wait-expired-line 'grep -q "^WAIT-EXPIRED sdtag d0f5767d waited" <<< "$o" && grep -q "WAIT-EXPIRED sdtag d0f5767d" $T/sd/wx.log 2>/dev/null' "(out: $(tr '\n' '|' <<< "$o" | cut -c1-200))"
 # --- the launcher helpers, sourced with stubs
 cat > $T/placed.sh <<EOF
@@ -51,7 +51,7 @@ ok S6-replaced '[ -n "$lf" ] && grep -qx "( gate 16164 $H gwtag 0 scripts/x.sh  
 ok S6-dropped 'grep -q "DROPPED chtag-d0f5767d #86165: now f378389f OPEN" $T/wx2.log && ls $T/wx2/chtag-d0f5767d.call.dropped-* >/dev/null 2>&1'
 # S7 (observer condition 1): slotdefault writes a .qx record of the exact call for a caller with no helper record; none when L6_CALL is set
 q=$(ls $T/sd/wait-expired/*.qx 2>/dev/null | head -1)
-ok S7-qx-written '[ -n "$q" ] && sed -n 1p "$q" | grep -qx "cwd=$T/sd" && sed -n 2p "$q" | grep -q "SLOTPICK_TAGHINT=sdtag\\\\ \\\\#86164" && sed -n 2p "$q" | grep -q "bash $T/sd/queue-X-t.sh $H\$"' "($(cat "$q" 2>/dev/null | tr '\n' '|' | cut -c1-220))"
+ok S7-qx-written '[ -n "$q" ] && sed -n 1p "$q" | grep -qx "cwd=$T/sd" && sed -n 2p "$q" | grep -qF "SLOTPICK_TAGHINT=sdtag\\ #86164" && sed -n 2p "$q" | grep -q "bash $T/sd/queue-X-t.sh $H\$"' "($(cat "$q" 2>/dev/null | tr '\n' '|' | cut -c1-220))"
 n0=$(ls $T/sd/wait-expired/*.qx 2>/dev/null | wc -l)
 (cd $T/sd && env -u L6_SLOT L6_CALL="gate 1 x" SLOTPICK_TAGHINT="hx #86164" SLOTPICK_HOLD_WAIT_S=2 SLOTPICK_HOLD_SLEEP_S=1 SLOTPICK_WX_LOG=$T/sd/wx.log timeout 30 bash queue-X-t.sh $H2 >/dev/null 2>&1)
 ok S7-none-with-helper-record '[ "$(ls $T/sd/wait-expired/*.qx 2>/dev/null | wc -l)" = "$n0" ]'

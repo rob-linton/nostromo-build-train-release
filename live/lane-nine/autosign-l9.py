@@ -1765,7 +1765,7 @@ def docs_reader_credit(need, newest, logs, cmd_fn=None):
     missing, credited = [], []
     for crate, binary in sorted(need):
         ok_ = None
-        for lab, (rc, f, _) in sorted(newest.items()):
+        for lab, (rc, f, _) in sorted(newest.items() if isinstance(newest, dict) else []):   # L9 9 Dec: rows_verdict returns 0 with no job log (#86136 crashed the dry read)
             if rc != 0: continue
             try: cmd = cmd_fn(f, lab) or ''
             except Exception: cmd = ''

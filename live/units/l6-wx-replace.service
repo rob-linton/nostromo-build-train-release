@@ -1,0 +1,14 @@
+# L6 10 Dec (XO 14:06Z stay-in-line, observer condition 2): one pass of /tmp/lane_six/wx-replace.sh, started by l6-wx-replace.timer every
+# 10 minutes. It re-places rows whose wall-clock wait expired (rr/wait-expired/*.call from launcher helpers, *.qx from slotdefault)
+# at their PR's current head, or drops them when the head moved, the PR closed, or the row was launched elsewhere since. Each outcome
+# is one line in rr/wait-expired.log. A one-shot started by a timer: no Restart=, no [Install] (enable the timer).
+[Unit]
+Description=L6 stay-in-line: re-place rows whose wait expired (one pass)
+
+[Service]
+Type=oneshot
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+UMask=0022
+ExecStart=/bin/bash /tmp/lane_six/wx-replace.sh
+TimeoutStartSec=600
