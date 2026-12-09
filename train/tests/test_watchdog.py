@@ -3,6 +3,7 @@
 Prints PASS/FAIL per case and exits non-zero on any FAIL. Everything runs in a temp folder: the live train, the real
 state store and systemd are never touched (process list, unit states, the agent answer and GitHub quota are injected).
 """
+import calendar
 import json
 import os
 import re
@@ -2896,6 +2897,49 @@ def release_miss_names_each_mechanical_case_and_nothing_else():
     # and the real ones are still release rows: the exact stem, and the change number as the first #NNNN
     assert W.picker_release("queue-X-gaterow.sh abc cover86118g1594 scripts/x.sh #86118", n3, s3)
     assert W.picker_release("l5tls85546 #85546", n3, s3) and W.picker_release("l9x #86118", n3, s3)
+
+
+@case
+def a_release_change_conflicting_with_its_base_pages_at_once():
+    # Observer 10 Dec: #86124 (the 39 critical path) sat CONFLICTING from 18:58Z for 50 min unseen.
+    import json as _j
+    d = tempfile.mkdtemp(prefix="wd-rc-")
+    try:
+        pth = os.path.join(d, "latest.jsonl")
+        recs = [{"pr": 86124, "head": "19a7dfac", "owner": "L4", "base": "main", "stage": "CONFLICT", "mergeable": "CONFLICTING"},
+                {"pr": 86126, "head": "aaaaaaaa", "owner": "L4", "base": "main", "stage": "TESTING", "mergeable": "MERGEABLE"},
+                {"pr": 15000, "head": "bbbbbbbb", "owner": "L1", "base": "main", "stage": "CONFLICT", "mergeable": "CONFLICTING"},
+                {"pr": 86118, "head": "cccccccc", "owner": "L5", "base": "main", "stage": "HELD", "mergeable": "CONFLICTING"},
+                {"pr": 86139, "head": "dddddddd", "owner": "L3", "base": "main", "stage": "CONFLICT"}]
+        open(pth, "w").write(_j.dumps({"t": NOW - 120}) + "\n" + "\n".join(_j.dumps(r) for r in recs) + "\n")
+        rel = "86124  # 39\n86126\ntag:l5aob86118\ntag:gated86139b\n"
+        r = W.release_conflict_facts(NOW, path=pth, release_text=rel)
+        eq([h["pr"] for h in r["hits"]], [86118, 86124, 86139], "by number (86124), by a stem's PR (l5aob86118 held but CONFLICTING; gated86139b, stage CONFLICT with no mergeable field); 15000 is not a release PR; 86126 is clean")
+        eq(r["age"], 120, "the file's age")
+        eq(W.release_conflict_facts(NOW, path=pth, release_text="86126\n")["hits"], [], "a clean release PR: nothing")
+        eq(W.release_conflict_facts(NOW, path=pth, release_text="")["hits"], [], "a conflicting PR not in the release: nothing")
+        old = [dict(recs[4])]
+        open(pth, "w").write(_j.dumps({"t": NOW}) + "\n" + _j.dumps(old[0]) + "\n")
+        eq([h["pr"] for h in W.release_conflict_facts(NOW, path=pth, release_text="tag:gated86139b\n")["hits"]], [86139],
+           "an older file without mergeable: stage CONFLICT counts")
+        eq(W.release_conflict_facts(NOW, path=os.path.join(d, "none"), release_text="1\n")["unread"] is not None, True, "no file: said, no hits")
+    finally:
+        shutil.rmtree(d)
+    hit = {"hits": [{"pr": 86124, "head": "19a7dfac", "owner": "L4", "base": "main", "stage": "CONFLICT"}], "age": 60, "unread": None}
+    f = healthy(release_conflict=hit, held={"release-conflict:86124": 3000}, main_moved_by={86124: "#86073 merged into main as af0e9a79 at 18:57:40Z"})
+    a = W.rule_release_pr_conflict(f)
+    eq([(x.id, x.severity) for x in a], [("RELEASE-PR-CONFLICT #86124", "page")], "a page at once")
+    for want in ("#86124", "L4", "19a7dfac", "50 min", "#86073 merged into main as af0e9a79", "rebases"):
+        assert want in a[0].message, (want, a[0].message)
+    eq(W.rule_release_pr_conflict(healthy(release_conflict={"hits": [], "age": 60, "unread": None})), [], "no hits: nothing")
+    eq(W.rule_release_pr_conflict(healthy()), [], "no facts: nothing")
+    c = W.conditions(healthy(release_conflict=hit))
+    eq(c.get("release-conflict:86124"), "19a7dfac", "timed per PR and head")
+    log = "18:50:01Z AUTOMERGED #86070 aaaaaaaa -> main 11111111 (tree)\n18:57:40Z AUTOMERGED #86073 bbbbbbbb -> main af0e9a79 (tree)\n19:30:00Z AUTOMERGED #86080 cccccccc -> main 22222222\n"
+    t = calendar.timegm(time.strptime("2026-12-09T19:00:00Z", "%Y-%m-%dT%H:%M:%SZ"))
+    eq(W.main_merges_before(t, log), "#86073 merged into main as af0e9a79 at 18:57:40Z", "the last main merge at or before the first sight")
+    eq(W.main_merges_before(t, "18:00:00Z AUTOMERGED #1 a -> integration/x 33333333\n"), None, "integration merges do not count")
+    assert "rule_release_pr_conflict" in [r.__name__ for r, _, _ in W.RULES]
 
 
 @case
