@@ -344,10 +344,10 @@ def decide(pr, intake, rows, arm, signer, mpos, mref):
     return b, tails
 
 
-FIRST = ("This pull request is on the build train. You do not merge it yourself: the train builds and tests every ready pull "
-         "request on main by its author, and merges it when it is green. To bring this branch onto the train, `git pull origin "
+FIRST = ("This pull request is in the automatic test and merge queue. You do not merge it yourself: the queue builds and tests every ready pull "
+         "request on main by its author, and merges it when it is green. To bring this branch into the queue, `git pull origin "
          "main` (that brings the new `/commit-pull-push`), then run `/commit-pull-push` on this branch: it rebases the branch onto "
-         "main and hands it to the train. If it comes back red, `/train-fix` reads this comment and fixes it.")
+         "main and hands it to the queue. If it comes back red, `/train-fix` reads this comment and fixes it.")
 
 
 def block_json(blk):
@@ -426,6 +426,59 @@ def plain_block(b):
     return b
 
 
+# Observer step 2 (via XO 9 Dec): each signer reason becomes ONE plain sentence for the author, saying what is waiting and
+# whether they must act (L3's pure plain_map.py, pinned beside this file); the raw reason stays only in the signer log. A
+# sentence that asks the author to change the pull request goes under "What to change"; the rest under the waiting list. The
+# review scrub still runs over every sentence. If the map cannot load or raises, step 1's scrubbed raw lines are used instead.
+PLAIN_MAP = E("CA2_PLAIN_MAP", f"{HERE}/plain_map.py.l3-d50654e8")
+
+
+def plain_sentences(reasons):
+    """(waiting, todo) sentence lists from raw reasons; None when the map cannot be used."""
+    try:
+        import importlib.machinery as im
+        ld = im.SourceFileLoader("plain_map_ca2", PLAIN_MAP); pm = iu.module_from_spec(iu.spec_from_loader("plain_map_ca2", ld))
+        ld.exec_module(pm)
+        waiting, todo = [], []
+        for r in reasons:
+            st, act = pm.plain(r)
+            if not st or st in waiting or st in todo:
+                continue
+            (todo if act else waiting).append(st)
+        return waiting, todo
+    except Exception:
+        return None
+
+
+# The row output ("tails") an author sees: the failing test's name and message, never our folders or machines. Paths are cut
+# back to their repo-relative part, build-slot words go, and a line the review scrub still flags is replaced (never silent).
+TAIL_REPO = re.compile(r"(?:<home>|<tmp>|/)\S*?/((?:backend|frontend|scripts|tools|deploy|docs|e2e|keyservice|bench|appliance|tests)/)")
+TAIL_SLOT = re.compile(r"(?i)\b(?:nostromo|remote-target)[\w.-]*")
+TAIL_HIDDEN = "(a build-machine line, not shown)"
+
+
+def plain_tail(lines):
+    out = []
+    for x in lines or []:
+        y = TAIL_SLOT.sub("", TAIL_REPO.sub(r"\1", x))
+        y = TAIL_HIDDEN if review_leaks(y) else y
+        if not (y == TAIL_HIDDEN and out and out[-1] == TAIL_HIDDEN):
+            out.append(y)
+    return out
+
+
+def plain_label(lab):
+    """A failing step's name as the author sees it: a standard check by its file name, a CI job by its name, else a test run."""
+    lab = str(lab or "")
+    if lab.startswith("ARM:"):
+        nm = os.path.basename(lab[4:].split()[0]) if lab[4:].split() else ""
+        return f"standard check {nm}" if nm and not review_leaks(nm) else "a standard check"
+    if lab.startswith("CI:"):
+        nm = lab[3:].strip()
+        return f"CI check {nm}" if nm and not review_leaks(nm) else "a CI check"
+    return "a test run of your change"
+
+
 def review_of(n, head):
     """The review text for this exact head, made safe for the comment; None when there is none or it cannot be read."""
     if not re.fullmatch(r"[0-9a-f]{40}", head or ""):
@@ -444,7 +497,7 @@ def review_of(n, head):
     return t if len(t) <= REVIEW_MAX else t[:REVIEW_MAX].rstrip() + "\n\n(cut at 4000 characters)"
 
 
-def render(b, tails, age_s, first, review=None, todo=None):
+def render(b, tails, age_s, first, review=None, todo=None, waiting=None):
     st = b["state"]
     head = f"## Build train: {st}" + (f" {b['progress']['done']} of {b['progress']['total']}" if st == "running" and b["progress"] else "")
     blk = dict(b)
@@ -456,7 +509,7 @@ def render(b, tails, age_s, first, review=None, todo=None):
     s += FIRST + "\n\n" if first else ""
     if st == "queued":
         q = blk.get("queue") or {}
-        s += f"Waiting for the train" + (f" (position {q['position']})" if q.get("position") else "") + f", {age_s // 60} min at this head.\n"
+        s += f"Waiting for the queue" + (f" (position {q['position']})" if q.get("position") else "") + f", {age_s // 60} min at this head.\n"
     elif st == "signed":
         s += f"Green and signed; position {b['queue']['position']} in the merge queue.\n"
     elif st == "green":
@@ -464,12 +517,15 @@ def render(b, tails, age_s, first, review=None, todo=None):
     elif st == "refused":
         s += "The train will not take this head yet:\n\n" + "".join(f"- `{r['code']}`: {r['detail']}\n" for r in b["refuse"])
     for tr, (lab, lines) in tails.items():
-        s += f"\n**{lab}**\n<!-- {tr} -->\n```text\n" + "\n".join(lines or ["(no error lines captured)"]) + "\n```\n"
+        s += f"\n**{plain_label(lab)}**\n<!-- {tr} -->\n```text\n" + "\n".join(plain_tail(lines) or ["(no error lines captured)"]) + "\n```\n"
     todo = (todo if todo is not None else todo_lines(b["reasons"])) if st not in ("merged", "closed") else []
     if todo:   # XO 5 Dec: say plainly what the author must change, outside the collapsed list
         s += "\n**What to change in this pull request**\n\n" + "".join(f"- {t}\n" for t in todo)
     if b["reasons"] and st not in ("merged", "closed"):
-        s += "\n<details><summary>What the train still needs</summary>\n\n" + "".join(f"- {r}\n" for r in b["reasons"][:12]) + "\n</details>\n"
+        if waiting is not None:   # step 2: plain sentences, shown open
+            s += ("\n**What is still waiting**\n\n" + "".join(f"- {r}\n" for r in waiting[:12])) if waiting else ""
+        else:
+            s += "\n<details><summary>What the train still needs</summary>\n\n" + "".join(f"- {r}\n" for r in b["reasons"][:12]) + "\n</details>\n"
     if review and st not in ("merged", "closed"):
         s += f"\n**Review of this head**\n\n{review}\n"
     s += f"\n<sub>Updated {b['updated']} at head {b['head'][:8]}. This comment is edited in place by the train.</sub>\n"
@@ -484,7 +540,7 @@ def status_of(b):
         d = "running %d of %d" % (b["progress"]["done"], b["progress"]["total"]) if st == "running" and b["progress"] else "queued"
         return "pending", d
     if st == "red":
-        return "failure", ("red: " + ", ".join(f["label"] for f in b["failing"]))[:139]
+        return "failure", ("red: " + ", ".join(dict.fromkeys(plain_label(f["label"]) for f in b["failing"])))[:139]
     if st == "refused":
         return "failure", ("refused: " + ", ".join(r["code"] for r in b["refuse"]))[:139]
     return "success", {"green": "green and signed", "signed": "green and signed, in the merge queue", "merged": "merged"}[st]
@@ -575,8 +631,10 @@ def main():
                 intake = {"pr": n, "head": head, "state": "refused", "reason": gref[n]}
             mpos, mref = merge_state(n, head, qtext, read_from(MERGELOG, rec.get("mlog_off", msize)))
             b, tails = decide(p, intake, rows.get((n, head[:8]), []), arm_result(n, head[:8]), signer_block(n, head[:8], stext), mpos, mref)
-            todo = plain_lines(todo_lines(b["reasons"]))   # the author's own action, from the RAW reasons, then scrubbed
-            b = plain_block(b)      # observer step 1: nothing internal reaches the author (raw reasons stay in the signer log)
+            ps = plain_sentences(b["reasons"])   # observer step 2: one plain sentence per reason (L3's map), for the visible text
+            waiting = plain_lines(ps[0]) if ps is not None else None
+            todo = plain_lines(ps[1]) if ps is not None else plain_lines(todo_lines(b["reasons"]))
+            b = plain_block(b)      # step 1: the v1 block (read by the train-fix reader) keeps the scrubbed raw lines
             if not collect_ok and b["state"] in ("running", "queued"):
                 continue      # L3 re-check N1: rows unread -> only the row-derived states are frozen; the signer's verdict still goes out
             age = int(NOW - rec["head_seen"])
@@ -586,12 +644,14 @@ def main():
                 rec["alerted"] = True
             first = not rec.get("comment_id")
             rv = review_of(n, head)
-            body = render(b, tails, age, first, rv, todo)
+            body = render(b, tails, age, first, rv, todo, waiting)
             sigd = {k2: v for k2, v in b.items() if k2 != "updated"}
             if rv:      # only a PR with a review gets the key, so installing this re-edits no comment
                 sigd["review"] = rv
             if todo:    # the author's action line is part of what they see
                 sigd["todo"] = todo
+            if waiting is not None:   # step 2: the plain waiting list is part of what they see
+                sigd["waiting"] = waiting
             sig = json.dumps(sigd, sort_keys=True)
             stat = status_of(b)
             open(f"{OUT}/{n}.md", "w").write(body)
@@ -607,7 +667,7 @@ def main():
                     rec["comment_id"] = cid
             if rec.get("comment_id"):
                 gh(["api", "-X", "PATCH", f"repos/{REPO}/issues/comments/{rec['comment_id']}", "--input", "-"],
-                   {"body": render(b, tails, age, False, rv, todo)})
+                   {"body": render(b, tails, age, False, rv, todo, waiting)})
                 log(f"#{n} {head[:8]} EDIT {b['state']}")
             else:
                 if new_left <= 0 or NOW - state.get("last_new", 0) < gap:

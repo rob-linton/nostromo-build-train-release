@@ -19,6 +19,7 @@ os.environ["TRAIN_V3_STATE"] = os.path.join(TMP, "state")       # set before the
 os.environ["TRAIN_RR"] = os.path.join(TMP, "rr")
 os.environ["TRAIN_V3_CACHE"] = os.path.join(TMP, "cache")
 os.environ["TRAIN_ARM_RED_ON_MAIN"] = os.path.join(TMP, "arm-red-on-main.tsv")      # the hand-kept list: a temp file, absent until a test writes it
+os.environ["TRAIN_DOCS_ERE"] = os.path.join(TMP, "docs-at-once.ere")                  # the shared documentation pattern: a temp file, absent until a test writes it
 os.environ["TRAIN_ARM_WORKER"] = os.path.join(TMP, "arm_worker")       # the guest arm's results: a temp folder, never the real one
 os.environ.pop("TRAIN_FLEET_AUTHORS", None)                     # the tests below expect the default fleet login
 for d_ in ("state", "rr", "cache", "arm_worker"):
@@ -49,7 +50,9 @@ def no_network():
     raise AssertionError("a test asked GitHub")
 
 
+REAL_FETCH = L.fetch_meta                                        # the page's own read, kept to try on made-up answers (it is handed its asker)
 L.fetch_meta = no_network
+L.ask_github = no_network
 MAIN, AGENTS = L.MAIN, L.AGENTS
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -290,7 +293,7 @@ check("cache: silent a second ago -> not asked again for two minutes", calls == 
 m = L.pr_meta(NOW + 200)
 e1 = m["p"].get("86091") or {}
 check("cache: the old titles file is still written, in its old form", json.load(open(os.path.join(L.CACHE, "pr-titles.json"))) == {"at": NOW + 200, "t": {"86091": T_FIX}})
-check("cache: a good read is kept in pr-meta.json", calls == [1] and os.path.exists(os.path.join(L.CACHE, "pr-meta.json")) and e1.get("base") == MAIN and e1.get("head") == "PR/nas-rename")
+check("cache: a good read is kept in pr-changes.json", calls == [1] and os.path.exists(os.path.join(L.CACHE, "pr-changes.json")) and e1.get("base") == MAIN and e1.get("head") == "PR/nas-rename")
 check("cache: the description is kept to about 600 characters, the creation time as an epoch", len(e1["b"]) == 600 and e1["created"] == 1796691723 and e1["own"] is True)
 L.fetch_meta = no_network
 m = L.pr_meta(NOW + 700)
@@ -301,12 +304,12 @@ check("cache: a fresh process reads the file, not GitHub", m["p"]["86091"]["t"] 
 L.fetch_meta = lambda: None
 m = L.pr_meta(NOW + 5000)
 check("cache: a failed read later keeps what there was", m["p"]["86091"]["t"] == T_FIX and m["ok"] == NOW + 200)
-with open(os.path.join(L.CACHE, "pr-meta.json"), "w") as fh:
+with open(os.path.join(L.CACHE, "pr-changes.json"), "w") as fh:
     fh.write("{ not json")
 L._META.update(key=None, cur=None)
 check("cache: a broken file reads as empty", L.pr_meta(NOW + 5001)["p"] == {})
-check("cache: nothing was written outside the test's cache folder", os.listdir(L.STATE) == [] and sorted(os.listdir(L.CACHE)) == ["pr-meta.json", "pr-titles.json"])
-os.remove(os.path.join(L.CACHE, "pr-meta.json"))
+check("cache: nothing was written outside the test's cache folder", os.listdir(L.STATE) == [] and sorted(os.listdir(L.CACHE)) == ["pr-changes.json", "pr-titles.json"])
+os.remove(os.path.join(L.CACHE, "pr-changes.json"))
 os.remove(os.path.join(L.CACHE, "pr-titles.json"))
 L._META.update(key=None, cur=None)
 
@@ -1045,6 +1048,289 @@ check("main list page: the headline figure and the legend", "46 checks run in al
       'shown as "fails on main too" and is not charged to the change' in doc and "ARM-RED-ON-MAIN.tsv" in doc and "a line comes off when main is fixed" in doc)
 
 # ---------------------------------------------------------------------------------------------------------------------
+# 13. what a change touches: GitHub's batched listing, documentation only, the backend, and the honest time on a tile
+EVIL_PATH = "docs/<img src=x onerror=alert('path')>.md"
+
+
+def gql_node(n, title="t", files=("docs/a.md",), nfiles=None, typ="User", login="demo-maintainer", fork=False, **kw):
+    return dict({"number": n, "title": title, "body": "In plain English: words. " + "z" * 7000, "isDraft": False, "mergeable": "MERGEABLE", "baseRefName": MAIN, "headRefName": "PR/h%d" % n,
+                 "createdAt": "2026-12-08T01:02:03Z", "isCrossRepository": fork, "changedFiles": len(files) if nfiles is None else nfiles, "author": {"login": login, "__typename": typ},
+                 "labels": {"nodes": [{"name": "train"}, {"name": "x"}]}, "files": {"nodes": [{"path": f} for f in files]}}, **kw)
+
+
+def gql_page(nodes, cursor=None):
+    return json.dumps({"data": {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor}, "nodes": nodes}}}})
+
+
+PAGE1 = gql_page([gql_node(1, EVIL, ("docs/a.md", "Documentation/b.html")), gql_node(2, files=("backend/crates/api/src/lib.rs", "docs/a.md"), isDraft=True, mergeable="CONFLICTING"),
+                  gql_node(3, typ="Bot", login="dependabot", fork=True), {"title": "no number"}, None], "CUR1")
+PAGE2 = gql_page([gql_node(4, files=["docs/%03d.md" % i for i in range(100)], nfiles=150), gql_node(5, files=(), nfiles=0, author=None, labels=None, files_=None), gql_node(6, files=(EVIL_PATH,))])
+rows1, cur1 = L.parse_listing(PAGE1)
+rows2, cur2 = L.parse_listing(PAGE2)
+check("listing: one page of GitHub's answer gives a dict for each change and the cursor of the next page", [r["n"] for r in rows1] == [1, 2, 3] and cur1 == "CUR1" and [r["n"] for r in rows2] == [4, 5, 6] and cur2 is None)
+check("listing: everything the page read before is still there: title, description (cut to 6000), branches, draft, created, labels, author, fork or not",
+      rows1[0]["t"] == EVIL and len(rows1[0]["b"]) == 6000 and rows1[0]["b"].startswith("In plain English") and (rows1[0]["base"], rows1[0]["head"]) == (MAIN, "PR/h1") and
+      (rows1[0]["draft"], rows1[1]["draft"]) == (False, True) and rows1[0]["created"] == "2026-12-08T01:02:03Z" and rows1[0]["labels"] == ["train", "x"] and rows1[0]["user"] == "demo-maintainer" and
+      (rows1[0]["own"], rows1[2]["own"]) == (True, False))
+check("listing: a robot's login is written as before, so it is still a robot and not a guest", rows1[2]["user"] == "dependabot[bot]" and L.author_kind(rows1[2]["user"]) == "bot" and
+      L.parse_listing(gql_page([gql_node(9, typ="Bot", login="x[bot]")]))[0][0]["user"] == "x[bot]" and L.parse_listing(gql_page([gql_node(9, typ="User", login="dependabot")]))[0][0]["user"] == "dependabot")
+check("listing: the new facts: the paths, how many files GitHub says there are, and its word on merging",
+      rows1[0]["files"] == ["docs/a.md", "Documentation/b.html"] and rows1[0]["nfiles"] == 2 and rows1[1]["mergeable"] == "CONFLICTING" and len(rows2[0]["files"]) == 100 and rows2[0]["nfiles"] == 150 and
+      rows2[1]["files"] == [] and rows2[1]["nfiles"] == 0 and rows2[1]["user"] == "" and rows2[1]["labels"] == [])
+
+
+def raises(text):
+    try:
+        L.parse_listing(text)
+    except ValueError:
+        return True
+    return False
+
+
+check("listing: an answer with an error, one that is not a listing and one that is not JSON are refused, not half-read",
+      raises(json.dumps({"errors": [{"message": "rate limited"}], "data": json.loads(PAGE1)["data"]})) and raises(json.dumps({"data": {"repository": None}})) and raises("{ not json") and
+      raises("[]") and raises(json.dumps({"data": {}})))
+asked = []
+
+
+def ask_two(cursor=None):
+    asked.append(cursor)
+    return PAGE1 if cursor is None else PAGE2
+
+
+got = REAL_FETCH(ask_two)
+check("listing: the pages are read one after another and joined", asked == [None, "CUR1"] and [r["n"] for r in got] == [1, 2, 3, 4, 5, 6])
+check("listing: a page that does not answer, or answers with an error, fails the whole read: a part is never used as the whole",
+      REAL_FETCH(lambda c=None: PAGE1 if c is None else None) is None and REAL_FETCH(lambda c=None: PAGE1 if c is None else "{ not json") is None and REAL_FETCH(lambda c=None: None) is None and
+      REAL_FETCH(lambda c=None: gql_page([])) is None)
+loops = []
+check("listing: an answer that always promises another page is given up on", REAL_FETCH(lambda c=None: loops.append(1) or gql_page([gql_node(1)], "AGAIN")) is None and len(loops) == 100)
+check("listing: the query asks for the file list and the rest in one request of 40 changes", all(x in L.GQL for x in (
+    "first: 40", "files(first: 100) { nodes { path } }", "changedFiles", "labels(first: 20)", "mergeable", "isDraft", "baseRefName", "headRefName", "createdAt", "body", "title", "number",
+    "author { login __typename }", "isCrossRepository", "states: OPEN", "$cursor")))
+
+# the cache with file lists in it
+L._META.update(key=None, cur=None)
+L.fetch_meta = lambda: got
+m = L.pr_meta(NOW + 9000)
+e4 = m["p"]["4"]
+check("cache: the file lists are kept in the cache of the new name", os.path.exists(os.path.join(L.CACHE, "pr-changes.json")) and L.META_FILE == "pr-changes.json" and m["p"]["1"]["files"] == ["docs/a.md", "Documentation/b.html"] and
+      m["p"]["1"]["nfiles"] == 2 and m["p"]["2"]["m"] == "CONFLICTING" and len(e4["files"]) == 100 and e4["nfiles"] == 150 and m["p"]["3"]["user"] == "dependabot[bot]" and len(m["p"]["1"]["b"]) == 600)
+L.fetch_meta = lambda: None
+L._META.update(key=None, cur=None)
+m = L.pr_meta(NOW + 20000)
+check("cache: a failed read keeps the old cache, file lists and all, and asks again in two minutes", m["p"]["1"]["files"] == ["docs/a.md", "Documentation/b.html"] and m["ok"] == NOW + 9000 and
+      m["at"] == NOW + 20000 - 600 + 120)
+L.fetch_meta = lambda: [{"n": 1, "t": "old shape", "b": "", "base": MAIN, "head": "h", "draft": False, "created": "", "labels": [], "user": "u", "own": True}]
+m = L.pr_meta(NOW + 30000)
+check("cache: a change with no file list read is 'never read', not 'no files'", m["p"]["1"]["files"] is None and m["p"]["1"]["nfiles"] is None)
+os.remove(os.path.join(L.CACHE, "pr-changes.json"))
+os.remove(os.path.join(L.CACHE, "pr-titles.json"))
+with open(os.path.join(L.CACHE, "pr-meta.json"), "w") as fh:
+    json.dump({"at": NOW, "ok": NOW - 50, "p": {"77": {"t": "kept from the page's earlier cache", "base": MAIN, "head": "h", "draft": False, "user": "demo-maintainer", "seen": NOW}}}, fh)
+L._META.update(key=None, cur=None)
+L.fetch_meta = lambda: None
+m = L.pr_meta(NOW + 100)
+check("cache: with no cache of the new name, the earlier one gives its titles while the first read is made; it is never written, and its changes have no files",
+      m["p"]["77"]["t"] == "kept from the page's earlier cache" and m["ok"] == NOW - 50 and "files" not in m["p"]["77"] and sorted(os.listdir(L.CACHE)) == ["pr-meta.json"] and
+      json.load(open(os.path.join(L.CACHE, "pr-meta.json")))["at"] == NOW)
+os.remove(os.path.join(L.CACHE, "pr-meta.json"))
+
+# the running page reads GitHub beside the page, not in front of it
+import threading   # noqa: E402
+L._META.update(key=None, cur=None)
+gate, started = threading.Event(), []
+
+
+def slow_fetch():
+    started.append(1)
+    gate.wait(10)
+    return got
+
+
+L.fetch_meta = slow_fetch
+L._ASK.update(beside=True, thread=None, got=None)
+m1 = L.pr_meta(NOW + 40000)
+m2 = L.pr_meta(NOW + 40005)
+check("beside: the page is not kept waiting: it gets what there is at once, and one read is going, not two", m1["p"] == {} and m2["p"] == {} and L._ASK["thread"] is not None and L._ASK["thread"].is_alive())
+gate.set()
+L._ASK["thread"].join(10)
+m3 = L.pr_meta(NOW + 40010)
+check("beside: when the answer is in, the next build has it and the cache is written", started == [1] and sorted(m3["p"]) == ["1", "2", "3", "4", "5", "6"] and m3["ok"] == NOW + 40010 and
+      L._ASK["thread"] is None and os.path.exists(os.path.join(L.CACHE, "pr-changes.json")))
+L.fetch_meta = lambda: None
+m4 = L.pr_meta(NOW + 41000)
+L._ASK["thread"].join(10)
+m5 = L.pr_meta(NOW + 41005)
+m6 = L.pr_meta(NOW + 41010)
+check("beside: a read that fails keeps the cache and is tried again in two minutes, not every round", sorted(m5["p"]) == ["1", "2", "3", "4", "5", "6"] and m5["ok"] == NOW + 40010 and
+      m5["at"] == NOW + 41005 - 600 + 120 and L._ASK["thread"] is None and m6 is m5)
+
+
+def boom():
+    raise RuntimeError("gh fell over")
+
+
+L.fetch_meta = boom
+L.pr_meta(NOW + 42000)
+L._ASK["thread"].join(10)
+check("beside: a read that falls over is a read that did not answer", L.pr_meta(NOW + 42005)["ok"] == NOW + 40010 and L._ASK["thread"] is None)
+L._ASK.update(beside=False, thread=None, got=None)
+L.fetch_meta = no_network
+os.remove(os.path.join(L.CACHE, "pr-changes.json"))
+os.remove(os.path.join(L.CACHE, "pr-titles.json"))
+L._META.update(key=None, cur=None)
+
+# the shared documentation pattern: one file, never copied into the program
+PAT_TEXT = r"^(docs/.+\.(md|png)|Documentation/.+\.(md|html|css))$"
+check("docs pattern: the tests read a temp file, and none is there yet: not known", L.DOCS_ERE == os.path.join(TMP, "docs-at-once.ere") and L.read_docs_pattern() == (None, None))
+check("docs pattern: no copy of the pattern is in the program", "Documentation/.+" not in open(L.__file__).read() and "docs/.+" not in open(L.__file__).read())
+PAT = L.docs_pattern(PAT_TEXT + "\n")
+check("docs pattern: the first line that is not blank is the pattern", PAT is not None and PAT.pattern == PAT_TEXT and L.docs_pattern("\n\n  " + PAT_TEXT + "  \nsecond line\n").pattern == PAT_TEXT)
+check("docs pattern: an empty file, a pattern that does not compile and one with a POSIX class are all 'not known'",
+      L.docs_pattern("") is None and L.docs_pattern("\n  \n") is None and L.docs_pattern(None) is None and L.docs_pattern("^(docs/.+\\.md") is None and L.docs_pattern("^docs/[[:alpha:]]+\\.md$") is None)
+with open(L.DOCS_ERE, "w") as fh:
+    fh.write(PAT_TEXT + "\n")
+pat1, key1 = L.read_docs_pattern()
+check("docs pattern: read from the file, and not compiled again while the file is unchanged", pat1.pattern == PAT_TEXT and key1 is not None and L.read_docs_pattern()[0] is pat1)
+with open(L.DOCS_ERE, "w") as fh:
+    fh.write("^(docs/.+\\.md\n")
+check("docs pattern: a changed file is read again; one that no longer compiles is 'not known'", L.read_docs_pattern()[0] is None and L.read_docs_pattern()[1] != key1)
+with open(L.DOCS_ERE, "w") as fh:
+    fh.write("")
+check("docs pattern: an empty file is 'not known'", L.read_docs_pattern()[0] is None)
+with open(L.DOCS_ERE, "w") as fh:
+    fh.write(PAT_TEXT + "\n")
+
+D2 = ["docs/a.md", "Documentation/x/b.html"]
+check("files known: all of them only when GitHub's count is no more than the list", L.files_known(D2, 2) and not L.files_known(D2, 3) and not L.files_known(D2, None) and not L.files_known([], 0) and
+      not L.files_known(None, 2) and not L.files_known(D2, True) and L.files_known(D2, 1))
+check("docs only: every path matches the shared pattern", L.docs_only(D2, 2, PAT) is True and L.docs_only(["docs/a.md"], 1, PAT) is True)
+check("docs only: one path that does not match is enough to say no", L.docs_only(D2 + ["backend/crates/api/src/lib.rs"], 3, PAT) is False and L.docs_only(["README.md"], 1, PAT) is False and
+      L.docs_only(["docs/a.txt"], 1, PAT) is False and L.docs_only([".claude/skills/x/SKILL.md"], 1, PAT) is False and L.docs_only(["xdocs/a.md"], 1, PAT) is False)
+check("docs only: with no pattern to read it is not known, whatever the files", L.docs_only(D2, 2, None) is None and L.docs_only(["backend/x.rs"], 1, None) is None)
+check("docs only: files not fully known: never 'yes' from a part of the list; 'no' only when a listed path is not documentation",
+      L.docs_only(["docs/%d.md" % i for i in range(100)], 150, PAT) is None and L.docs_only(D2, None, PAT) is None and L.docs_only([], 0, PAT) is None and L.docs_only(None, None, PAT) is None and
+      L.docs_only(["docs/%d.md" % i for i in range(99)] + ["src/x.rs"], 150, PAT) is False)
+check("backend: a crate, a migration, an .sql file and the backend's two Cargo files",
+      [L.touches_backend([x], 1) for x in ("backend/crates/api/src/lib.rs", "backend/crates/x/Cargo.toml", "backend/migrations/20261208_x.up.sql", "backend/migrations/README", "tools/seed.sql",
+                                          "backend/Cargo.toml", "backend/Cargo.lock")] == [True] * 7)
+check("backend: other paths are not the backend", [L.touches_backend([x], 1) for x in (
+    "docs/a.md", "frontend/lib/x.dart", "backend/README.md", "backend/Cargo.toml.bak", "backend/crates", "backend/crates/README.md", "backend/scripts/x.sh", "scripts/check-tests-lane.sh",
+    "xbackend/crates/a/b.rs", "notes/x.sql.md", "Cargo.toml", "e2e/tests/a.spec.ts")] == [False] * 12)
+check("backend: files not fully known: 'yes' when a listed path is in the backend, otherwise not known; never 'no' from a part of the list",
+      L.touches_backend(["docs/%d.md" % i for i in range(100)], 150) is None and L.touches_backend(["docs/a.md", "backend/crates/a/b.rs"], 150) is True and L.touches_backend([], 0) is None and
+      L.touches_backend(None, None) is None and L.touches_backend(["docs/a.md"], None) is None and L.touches_backend(["docs/a.md", "frontend/x.dart"], 2) is False)
+tm = {"ok": 5, "p": {"1": {"files": D2, "nfiles": 2}, "2": {"files": ["backend/crates/a/b.rs", "docs/a.md"], "nfiles": 2}, "3": {"files": ["docs/%d.md" % i for i in range(100)], "nfiles": 150},
+                     "4": {"t": "never listed"}, "5": {"files": ["frontend/x.dart"], "nfiles": 1}}}
+t1 = L.touches(tm, PAT, "k1")
+check("touches: each change's two answers", t1 == {"1": (True, False), "2": (False, True), "3": (None, None), "4": (None, None), "5": (False, False)})
+check("touches: worked out again only when the listing or the pattern changes", L.touches(tm, PAT, "k1") is t1 and L.touches(tm, None, "k2") is not t1 and L.touches(tm, None, "k2")["1"] == (None, False) and
+      L.touches(dict(tm, ok=6), PAT, "k1")["1"] == (True, False))
+
+# the two usual times of a whole-suite run, and the honest words
+SECS = [600, 641, 700, 818, 1799, 1800, 5400, 6300, 6323, 6957, 7200]
+tt2 = L.two_typicals(SECS)
+check("two typicals: runs under 30 minutes and the rest, each with its middle and the time nine in ten finish by", tt2 == {"short": (700, 1799), "long": (6323, 7200)} and L.SUITE_SPLIT == 1800)
+check("two typicals: a group with fewer than three runs has no usual time", L.two_typicals([600, 700, 6000, 6100, 6200]) == {"short": None, "long": (6100, 6200)} and
+      L.two_typicals([]) == {"short": None, "long": None} and L.two_typicals([600, 650, 700]) == {"short": (650, 700), "long": None})
+LIKE = {"short": (641, 818), "long": (6323, 6957)}
+s_no, s_yes, s_unk = L.suite_time(False, LIKE), L.suite_time(True, LIKE), L.suite_time(None, LIKE)
+check("suite time: nothing in the backend changed: the short group's usual time, and the reason in words",
+      abs(s_no["typ"] - 641 / 60.0) < 1e-9 and abs(s_no["p90"] - 818 / 60.0) < 1e-9 and s_no["both"] is None and
+      s_no["est"] == "nothing in the backend changed, so this run finds little or nothing to test" and
+      s_no["note"] == "Usual time for a run like it: about 11 min. Nothing in the backend changed, so this run finds little or nothing to test.")
+check("suite time: the change touches the backend: the long group's usual time, as before", abs(s_yes["typ"] - 6323 / 60.0) < 1e-9 and abs(s_yes["p90"] - 6957 / 60.0) < 1e-9 and s_yes["est"] == "" and
+      s_yes["note"] == "Usual time for a run like it: about 1 h 45 min (this change touches the backend).")
+check("suite time: not known: both figures, and it says what is not known", s_unk["typ"] is None and s_unk["both"] == (641 / 60.0, 6323 / 60.0) and
+      s_unk["est"] == "of ~11 min or ~1 h 45 min: what this change touches is not known" and
+      s_unk["note"] == "Usual time for a run like it: about 11 min or about 1 h 45 min. What this change touches is not known.")
+check("suite time: a group with no usual time is not made up", L.suite_time(False, {"short": None, "long": (6323, 6957)})["typ"] is None and
+      "not known" in L.suite_time(False, {"short": None, "long": (6323, 6957)})["note"] and L.suite_time(None, {"short": None, "long": (6323, 6957)})["est"] == "what this change touches is not known" and
+      L.suite_time(None, None)["both"] is None and L.suite_time(True, None)["typ"] is None)
+
+# the page: three whole-suite tiles (nothing in the backend, the backend, not known), a docs-only change on a slot, in the queue and in the guest table
+kt = {"86201": {"t": "docs(admin): bullet points in the release notes", "b": "x", "base": MAIN, "head": "PR/d1", "open": True, "docs": True, "backend": False},
+      "86202": {"t": T_FIX, "b": "x", "base": MAIN, "head": "PR/d2", "open": True, "docs": False, "backend": True},
+      "86203": {"t": "feat(x): a very large change", "b": "x", "base": MAIN, "head": "PR/d3", "open": True, "docs": None, "backend": None},
+      "86204": {"t": "feat(frontend): a button", "b": "x", "base": MAIN, "head": "PR/d4", "open": True, "docs": False, "backend": False},
+      "86205": {"t": "docs(guide): " + EVIL, "b": "x", "base": MAIN, "head": "PR/d5", "open": True, "docs": True, "backend": False}}
+ht = L.heads_index(kt)
+
+
+def wslot(tag, pr, what=None, mins=12.0):
+    r_ = slot(tag, pr, False, L.change_info(pr, kt, ht, "39", False, author="ann" if pr == "86205" else "demo-maintainer"))
+    r_.update(what=what or L.WHOLE, mins=mins, typ=103.0, p90=110.0, title=kt[pr]["t"])
+    return L.honest_time(r_, LIKE)
+
+
+d = picture("39")
+d["docs_rule"] = True
+d["hosts"]["worker_a"]["slots"] = {"h": wslot("cover86201gf384-aaaaaaaa-h", "86201"), "i": wslot("l3tl86202-bbbbbbbb-i", "86202"), "j": wslot("l3tl86203-cccccccc-j", "86203"),
+                                   "k": wslot("cover86204gf384-dddddddd-k", "86204"), "p": wslot("l8g91x86205-eeeeeeee-p", "86205", "Script gates"),
+                                   "q": wslot("l3tl86202-ffffffff-q", "86202", mins=200.0), "r": wslot("cover86204gf384-99999999-r", "86204", mins=30.0)}
+d["queue"] = [{"pr": "86205", "title": kt["86205"]["t"], "n": 1, "wait": 3.0, "cls": 5, "release": False, "what": "Lane check", "info": L.change_info("86205", kt, ht, "39", False, author="ann")},
+              {"pr": "86202", "title": T_FIX, "n": 1, "wait": 2.0, "cls": 5, "release": False, "what": "Lane check", "info": L.change_info("86202", kt, ht, "39", False)}]
+gd = L.guest_summary(NOW, [ch(86205, "ann", title=kt["86205"]["t"])], [])
+gd["rows"][0]["info"] = L.change_info("86205", kt, ht, "39", False, author="ann")
+d["guests"] = gd
+d["changes"] = L.change_summary(NOW, [{"pr": int(n_), "base": MAIN, "draft": n_ == "86205", "labels": [], "first_seen": NOW - 9 * 86400} for n_ in kt], [], kt, ht, {}, "39", hour=H)
+doc = L.page(d, 5)
+sh = Shape()
+sh.feed(doc)
+sh.close()
+check("touch page: every tag closes, one script", sh.stack == [] and sh.bad == [] and sh.scripts == 1)
+check("tile: nothing in the backend changed: the short usual time, and why, on the tile", "<span>12 min of ~11 min</span></div>" in tile("86201") and
+      '<div class="est">nothing in the backend changed, so this run finds little or nothing to test' in tile("86201") and "1 h 4" not in tile("86201").split('class="tip"')[0])
+check("tile: the change touches the backend: the long usual time, as before, and no extra line", "<span>12 min of ~1 h 45 min</span></div>" in tile("86202") and 'class="est"' not in tile("86202"))
+check("tile: not known: both figures, and it says what is not known", "<span>12 min</span></div>" in tile("86203") and
+      '<div class="est">of ~11 min or ~1 h 45 min: what this change touches is not known</div>' in tile("86203"))
+check("tile: a change that is not documentation and not the backend (a front-end change) gets the short time too", "<span>12 min of ~11 min</span>" in tile("86204") and "docs only" not in tile("86204"))
+check("tile: the thin bar fills towards the usual time of runs like it", 'style="width:88%"' in tile("86201") and 'style="width:10%"' in tile("86202") and 'style="width:10%"' in tile("86203"))
+check("tile: the hover note's run line is as honest as the tile",
+      "Usual time for a run like it: about 11 min. Nothing in the backend changed, so this run finds little or nothing to test." in tile("86201") and
+      "Usual time for a run like it: about 1 h 45 min (this change touches the backend)." in tile("86202") and
+      "Usual time for a run like it: about 11 min or about 1 h 45 min. What this change touches is not known." in tile("86203"))
+check("tile: 'long' is still measured against a full run, so a run with nothing to test is not flagged at 30 minutes",
+      d["hosts"]["worker_a"]["slots"]["q"]["long"] and not d["hosts"]["worker_a"]["slots"]["r"]["long"] and not d["hosts"]["worker_a"]["slots"]["h"]["long"])
+check("docs only: a text chip on the tile, and the tile says why a run is there at all", '<span class="chip kc-docs">docs only</span>' in tile("86201") and
+      "so this run finds little or nothing to test · started before the documentation rule, or by hand</div>" in tile("86201") and
+      '<div class="est">started before the documentation rule, or by hand</div>' in tile("86205") and "It started before the documentation rule, or by hand." in tile("86205"))
+DOCS_LINE = "<p><b>Tests:</b> documentation checks only. This change needs no run on a build machine; it is checked in seconds and merged when signed (the owner&#x27;s rule of 9 Dec).</p>"
+check("docs only: the hover note says how such a change is tested", DOCS_LINE in tile("86201") and DOCS_LINE in tile("86205") and "<b>Tests:</b>" not in tile("86202") and "<b>Tests:</b>" not in tile("86203") and
+      "<b>Tests:</b>" not in tile("86204"))
+q5 = cut(doc, "<span>Waiting for a slot</span>", "</table>")
+g5 = cut(doc, '<div class="card gst">', '<details class="card key"')
+check("docs only: the chip is on its queue row and its row of the guest table, and on no other change's",
+      cut(q5, "<b>#86205</b>", "</tr>") != "" and q5.count('<span class="chip kc-docs">docs only</span>') == 1 and 0 <= q5.find("kc-docs") < q5.find("<b>#86205</b>") < q5.find("<b>#86202</b>") and
+      g5.count('<span class="chip kc-docs">docs only</span>') == 1 and DOCS_LINE in g5 and doc.count('class="chip kc-docs"') == 2 + 1 + 1 + 1 and "kc-docs" not in tile("86202") and
+      "kc-docs" not in tile("86203"))
+cc = cut(doc, 'class="card chgs"', '<div class="card gst">')
+check("changes card: documentation only, with its drafts", '<b>Documentation only:</b> <span class="n">2 open (1 draft)</span>' in cc and "the files of 1 more change are not fully known, so it is not counted" in cc and
+      d["changes"]["touch"] == {"docs": 2, "docs_draft": 1, "backend": 1, "unknown": 1})
+check("touch page: the legend says where the time, the chip and the figure come from", "<dt>Whole-crate tests: the usual time:</dt>" in doc and
+      "for the time estimate only: the tests-lane script decides for real what a run tests" in doc and '<dt><span class="chip kc-docs">docs only</span>:</dt>' in doc and
+      "<dt>Documentation only (Changes card):</dt>" in doc)
+check("touch page: a hostile title on a docs-only change is escaped as everywhere", "<script>alert('title')" not in doc and "&lt;script&gt;alert(&#x27;title&#x27;)&lt;/script&gt;" in tile("86205"))
+txt = L.text(d)
+check("touch text view: the slot lines and the Changes lines say the same", "  documentation only: 2 open (1 draft) (the files of 1 more change are not fully known, so it is not counted). Touching the backend: 1; not known: 1." in txt and
+      " 12 min of ~11  " in txt and "[nothing in the backend changed, so this run finds little or nothing to test · started before the documentation rule, or by hand]" in txt and
+      " 12 min of ~11 or ~105  " in txt and " 12 min of ~105  " in txt)
+d["docs_rule"] = False
+for n_ in kt:
+    kt[n_]["docs"] = None
+d["hosts"]["worker_a"]["slots"] = {"h": wslot("cover86201gf384-aaaaaaaa-h", "86201"), "p": wslot("l8g91x86205-eeeeeeee-p", "86205", "Script gates")}
+d["queue"][0]["info"] = L.change_info("86205", kt, ht, "39", False, author="ann")
+gd["rows"][0]["info"] = L.change_info("86205", kt, ht, "39", False, author="ann")
+d["changes"] = L.change_summary(NOW, [{"pr": int(n_), "base": MAIN, "draft": False, "labels": [], "first_seen": NOW - 9 * 86400} for n_ in kt], [], kt, ht, {}, "39", hour=H)
+doc = L.page(d, 5)
+check("no pattern: with the shared pattern not readable nothing on the page claims documentation, and the time estimate still stands",
+      doc.count('class="chip kc-docs"') == 1 and "<b>Tests:</b>" not in doc and "started before the documentation rule" not in cut(doc, "<span>worker_a</span>", "<span>Waiting for a slot</span>") and
+      '<b>Documentation only:</b> <span class="n">not known</span>' in doc and "the shared pattern for a documentation file could not be read" in doc and "<span>12 min of ~11 min</span>" in tile("86201"))
+d = picture("39")
+check("touch page: a picture with none of this in it still builds, and says 'not known' for the figure", "<b>Documentation only:</b>" in L.page(d, 5) and "documentation only: not known" in L.text(d))
+
+# ---------------------------------------------------------------------------------------------------------------------
 # 8. the whole path on a made-up store: gather() reads it, a missing table or a silent GitHub never stops the page
 db = sqlite3.connect(os.path.join(L.STATE, "state.db"))
 db.executescript("""
@@ -1095,7 +1381,7 @@ c2 = d["changes"]
 check("gather: once GitHub answers, the note has the title in words, the description, the release and the kind",
       "<b>#86091:</b> Bug fix in nas: a hidden item stays NOT_FOUND after a rename" in doc and "<b>What it is for:</b> a renamed hidden item stays hidden." in doc and
       "<b>Kind:</b> Bug fix for the next release (39)" in doc and c2["kinds"]["fix"] == 1 and c2["kinds"]["plan"] == 2 and c2["targets"]["agents"] == 2)
-check("gather: the cache went to the cache folder, and the state folder holds only the made-up store", sorted(os.listdir(L.CACHE)) == ["pr-meta.json", "pr-titles.json"] and os.listdir(L.STATE) == ["state.db"])
+check("gather: the cache went to the cache folder, and the state folder holds only the made-up store", sorted(os.listdir(L.CACHE)) == ["pr-changes.json", "pr-titles.json"] and os.listdir(L.STATE) == ["state.db"])
 
 # the guests on the made-up store. Above, the store names 'a' as every change's author and GitHub named 'u' for three.
 g2 = d["guests"]
@@ -1122,7 +1408,7 @@ row = lambda n, t, base, user, born, draft=False: {"n": n, "t": t, "b": "", "bas
 L.fetch_meta = lambda: [row(86091, T_FIX, MAIN, "demo-maintainer", now - 86400), row(86092, "feat(chat): the base (S14.15 slice 2)", AGENTS, "dependabot[bot]", now - 86400),
                         row(86093, "feat(chat): stacked on it", "PR/h86092", "a", now - 86400, True), row(86097, "docs(admin): a guest's note", MAIN, "guest-g", t3 - 3 * 3600)]
 L._META.update(key=None, cur=None)
-os.remove(os.path.join(L.CACHE, "pr-meta.json"))
+os.remove(os.path.join(L.CACHE, "pr-changes.json"))
 d = L.gather(t3)
 doc = L.page(d, 5)
 g3 = d["guests"]
@@ -1184,6 +1470,57 @@ os.remove(L.RED_ON_MAIN)
 d = L.gather(t3 + 1)
 check("gather: with the line taken out of the list (the file gone) it is a failure again", d["guests"]["rows"][-1]["checks"]["failed"] == ["clearance-leak/run.sh selftest"] and
       d["guests"]["rows"][-1]["checks"]["main_red"] == [] and "passed except 1, being read" in L.page(d, 5) and "on main too" not in cut(L.page(d, 5), '<div class="card gst">', '<details class="card key"'))
+# what a change touches, on the made-up store: #86091 has a whole-suite run on slot h; six such runs have ended, three short and three long
+db = sqlite3.connect(os.path.join(L.STATE, "state.db"))
+db.executemany("insert into rows (tag, host, slot, sha8, sha, stem, kind, pr, started_at, ended_at, state, rc, notrun, steps, secs) values (?, 'worker_a', 'z', 'x', 'x', ?, 'lane', ?, ?, ?, 'ended', 0, null, ?, ?)",
+               [("l4tl150%02d-0000000%d-z" % (i_, i_), "l4tl150%02d" % i_, 15000 + i_, t3 - 20000, t3 - 9000, '[[0, "T:check-tests-lane"]]', secs_) for i_, secs_ in enumerate((600, 650, 700, 6000, 6300, 6600))] +
+               [("l4tl85099-00000009-z", "l4tl85099", 85099, t3 - 20000, t3 - 9000, '[[1, "T:check-tests-lane"]]', 60),            # two red ones: they are in neither usual time
+                ("l4tl85098-00000008-z", "l4tl85098", 85098, t3 - 20000, t3 - 9000, '[[101, "T:check-tests-lane"]]', 61)])
+db.commit()
+db.close()
+frow = lambda n, t, files, nfiles=None, **kw: dict(row(n, t, MAIN, "demo-maintainer", now - 86400), files=list(files), nfiles=len(files) if nfiles is None else nfiles, mergeable="MERGEABLE", **kw)
+
+
+def reread(rows_, when):
+    L.fetch_meta = lambda: rows_
+    L._META.update(key=None, cur=None)
+    os.remove(os.path.join(L.CACHE, "pr-changes.json"))
+    return L.gather(when)
+
+
+d = reread([frow(86091, "docs(admin): bullet points", ["docs/admin/notes.md"]), frow(86092, "feat(chat): x", ["backend/crates/chat/src/lib.rs", "docs/a.md"]),
+            frow(86093, "feat: big", ["docs/%d.md" % i_ for i_ in range(100)], 140, draft=True), frow(86097, "docs: " + EVIL, [EVIL_PATH], user="guest-g")], t3 + 10)
+doc = L.page(d, 5)
+sl_h = d["hosts"]["worker_a"]["slots"]["h"]
+check("gather: the two usual times of a whole-suite run come from the store's ended green runs", d["suite"] == {"short": (650, 700), "long": (6300, 6600)})
+check("gather: what each open change touches comes from GitHub's file lists and the shared pattern file",
+      d["changes"]["touch"] == {"docs": 2, "docs_draft": 0, "backend": 1, "unknown": 2} and d["docs_rule"] and sl_h["info"]["docs"] is True and sl_h["info"]["backend"] is False and
+      '<b>Documentation only:</b> <span class="n">2 open (0 drafts)</span>' in doc and "the files of 2 more changes are not fully known, so they are not counted" in doc)
+check("gather: the whole-suite run of a documentation-only change shows the short usual time, why, and that it need not be there",
+      sl_h["what"] == L.WHOLE and abs(sl_h["typ"] - 650 / 60.0) < 1e-9 and "of ~11 min</span>" in cut(doc, '<span class="pr">#86091</span>', '<span class="pr">#86095</span>') and
+      "nothing in the backend changed, so this run finds little or nothing to test · started before the documentation rule, or by hand</div>" in doc and
+      '<span class="chip kc-docs">docs only</span>' in cut(doc, '<span class="pr">#86091</span>', '<span class="pr">#86095</span>') and "of ~1 h 45 min" not in doc)
+check("gather: a hostile path never reaches the page (paths are read, not shown), and the guest's docs-only change carries the chip in the guest table",
+      "alert('path')" not in doc and "<img" not in doc and d["guests"]["rows"][-1]["info"]["docs"] is True and
+      '<span class="chip kc-docs">docs only</span>' in cut(doc, "<b>#86097</b>", "</tr>"))
+d = reread([frow(86091, "fix(api): x", ["backend/crates/api/src/lib.rs"])], t3 + 20)
+check("gather: the same run for a change that touches the backend shows the long usual time", abs(d["hosts"]["worker_a"]["slots"]["h"]["typ"] - 105.0) < 1e-9 and d["hosts"]["worker_a"]["slots"]["h"]["est"] == "" and
+      "of ~1 h 45 min</span>" in L.page(d, 5))
+d = reread([frow(86091, "feat: big", ["docs/%d.md" % i_ for i_ in range(100)], 140)], t3 + 30)
+check("gather: and for a change whose files are not fully known, both", d["hosts"]["worker_a"]["slots"]["h"]["both"] == (650 / 60.0, 105.0) and
+      '<div class="est">of ~11 min or ~1 h 45 min: what this change touches is not known</div>' in L.page(d, 5))
+L.fetch_meta = lambda: None
+d = L.gather(t3 + 5000)
+check("gather: GitHub silent later: the file lists are kept and the page says the same", d["hosts"]["worker_a"]["slots"]["h"]["both"] == (650 / 60.0, 105.0) and d["meta_age"] == 5000 - 30)
+d = reread([frow(86091, "docs(admin): bullet points", ["docs/admin/notes.md"])], t3 + 6000)
+os.remove(L.DOCS_ERE)
+d2 = L.gather(t3 + 6001)
+check("gather: with the shared pattern file gone nothing claims documentation, and the time estimate (from the file list alone) still stands",
+      d["hosts"]["worker_a"]["slots"]["h"]["info"]["docs"] is True and d2["hosts"]["worker_a"]["slots"]["h"]["info"]["docs"] is None and not d2["docs_rule"] and
+      d2["hosts"]["worker_a"]["slots"]["h"]["info"]["backend"] is False and L.page(d2, 5).count('class="chip kc-docs"') == 1 and "of ~11 min</span>" in L.page(d2, 5) and
+      '<b>Documentation only:</b> <span class="n">not known</span>' in L.page(d2, 5))
+with open(L.DOCS_ERE, "w") as fh:
+    fh.write(PAT_TEXT + "\n")
 keep = L.read_guests
 
 
@@ -1198,7 +1535,7 @@ L.read_guests = keep
 check("gather: when the guests' side of the store cannot be read the card says not known and the rest of the page is built",
       d["guests"] is None and "<span>Guest changes</span><span class=\"badge\" style=\"color:var(--mute)\">not known</span>" in doc and d["changes"]["open"] == 5 and "<span>worker_a</span>" in doc and
       "kc-guest" not in cut(doc, "<span>worker_a</span>", "<span>Waiting for a slot</span>") and "This run:" in cut(doc, "<span>worker_a</span>", "<span>Waiting for a slot</span>"))
-check("gather: still nothing written outside the cache folder", os.listdir(L.STATE) == ["state.db"] and sorted(os.listdir(L.CACHE)) == ["pr-meta.json", "pr-titles.json"])
+check("gather: still nothing written outside the cache folder", os.listdir(L.STATE) == ["state.db"] and sorted(os.listdir(L.CACHE)) == ["pr-changes.json", "pr-titles.json"])
 
 shutil.rmtree(TMP, ignore_errors=True)
 print("\n%d checks, %d failed" % (len(ran), len(fails)))

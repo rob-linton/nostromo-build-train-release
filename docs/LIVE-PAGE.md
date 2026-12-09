@@ -11,7 +11,7 @@ still `~/train-v3/STATUS.md` (the watchdog's).
 
 | Unit | Program | What it does |
 |---|---|---|
-| `train-live-page` | `train/bin/live.py --html ~/train-v3/live.html --every 5 --hours 24` | Rewrites the page every 5 s. Reads the store (`~/train-v3/state.db`, read-only), the picker's files in `rr/` (waiter list, decision log, `class-release.txt`, pacing files), the last 400 KB of the automatic launcher's log (`rr/autocover.log`), the guest arm's result files for the open guest changes (`arm_worker/l6-<change>-res-<host>-par.json`, read only) and ONE paginated GitHub listing of the open changes every ten minutes (`gh api`; cached in `~/train-v3/pr-meta.json`). The unit restarts it when its 24 hours end. |
+| `train-live-page` | `train/bin/live.py --html ~/train-v3/live.html --every 5 --hours 24` | Rewrites the page every 5 s. Reads the store (`~/train-v3/state.db`, read-only), the picker's files in `rr/` (waiter list, decision log, `class-release.txt`, pacing files), the last 400 KB of the automatic launcher's log (`rr/autocover.log`), the guest arm's result files for the open guest changes (`arm_worker/l6-<change>-res-<host>-par.json`, read only) the shared documentation pattern (`rr/docs-at-once.ere`) and ONE batched GitHub listing of the open changes every ten minutes (`gh api graphql`, 40 changes a request, about 11 requests for 413 changes; cached in `~/train-v3/pr-changes.json`, about 1.1 MB). The listing takes most of a minute, so the running page makes it beside the page and is never kept waiting; if GitHub does not answer, the old cache is kept and it asks again in two minutes. The unit restarts it when its 24 hours end. |
 | `train-live-serve` | `train/bin/live_serve.py --bind 192.0.2.169 --port 8480 --file ~/train-v3/live.html` | Serves that ONE file at `/` and `/live.html`, GET and HEAD only. Every other path is 404 and every other method 405: no folder listing, no other file of the state folder. It is bound to the fleet box's office-network address, not to every interface. |
 
 Install and start, one at a time (`train/bin/install-v3.sh`):
@@ -32,7 +32,8 @@ titles and descriptions and has no login: bind it only to an address that the pe
 1. **Changes** (top card). Merged and opened in the last hour and the last 24 hours; the average merged an hour over
    12 hours; an hour-by-hour strip of merged against opened for 12 hours (local time); how many changes are open and
    the difference from a day ago; the oldest open change that targets main and is not a draft. Then every open change
-   counted ONCE by where it stands, and the same total split by kind and by target branch.
+   counted ONCE by where it stands, and the same total split by kind and by target branch. Last line: **Documentation
+   only: N open (M drafts)**.
 2. **Guest changes** (directly under it). The changes written by outside authors: how many are open and from whom,
    what became of the others, the test runs the train gave them, and one row for each open one. See "Guest changes"
    below.
@@ -40,6 +41,9 @@ titles and descriptions and has no login: bind it only to an address that the pe
 4. **One card for each build host:** load now and over five minutes, cores in use, slots in use, what is holding the
    next start, and a tile for each slot with the change it is testing.
 5. **Waiting for a slot,** by priority and wait. **Last hour.** **Open changes: what each group means.**
+
+A change that touches documentation only carries a **docs only** chip wherever it is shown, and a whole-suite run's tile
+shows the usual time of runs like it: see "What a change touches" below.
 
 Pointing at a slot tile, a waiting change or a row of the guest table shows a note that stays until the pointer leaves,
 and the page does not update underneath it ("updates paused while you read"). The note says: the change in plain
@@ -67,6 +71,48 @@ reaches a release when that branch merges to main. A stack that ends on a branch
 each cut). Without that file: the number most often following "rides " in `rr/class-release.txt`; without that, the
 label is plain "release".
 
+## What a change touches
+
+The GitHub listing carries, for each open change, the paths of the files it touches (the first 100) and how many there
+are. Two questions are answered from that list, each yes, no or **not known**:
+
+| Question | Rule (`train/bin/live.py`) |
+|---|---|
+| documentation only? | every path matches THE one shared pattern: the single line of `/var/tmp/example-lane/rr/docs-at-once.ere` (an extended regular expression; `TRAIN_DOCS_ERE` names another file). The pattern is never copied into the page's code. No file, an empty file or a pattern that does not compile: not known, and then nothing on the page claims "documentation" (`docs_pattern`, `docs_only`) |
+| touches the backend? | any path under `backend/crates/<name>/` or `backend/migrations/`, any path ending `.sql`, `backend/Cargo.toml` or `backend/Cargo.lock` (`touches_backend`). **This is the page's own reading, for a time estimate only: the tests-lane script decides for real what a run tests** |
+
+A change with more files than GitHub listed (over 100), or none listed, has **files not fully known**: both answers are
+"not known", except where the part that is listed settles it (a listed backend path proves "touches the backend"; a
+listed path that is not documentation proves "not documentation only"). A part of a list never proves "documentation
+only" or "does not touch the backend".
+
+**The honest time on a tile.** A whole-suite run ("Whole-crate tests for this change") comes in two sorts: one that
+finds little or nothing to test ends in about ten minutes; one that tests the backend takes well over an hour. The page
+keeps a usual time for each, from the store's green whole-suite runs of the last 48 hours, split at 30 minutes
+(`two_typicals`; the figures of the same sort of row are used when there are three or more, else all whole-suite runs).
+The tile then shows the usual time of runs LIKE IT (`suite_time`, `honest_time`):
+
+| The change | The tile says |
+|---|---|
+| does not touch the backend | "N min of ~11 min", and under it "nothing in the backend changed, so this run finds little or nothing to test" |
+| touches the backend | "N min of ~1 h 45 min", as before |
+| not known | "N min", and under it "of ~11 min or ~1 h 45 min: what this change touches is not known" |
+
+The thin bar and the hover note's run line follow the same figure. The "long" flag is still measured against a full
+run. Other kinds of run keep their one usual time.
+
+**Documentation only.** Such a change carries a text chip **docs only** on its slot tile, its row of "Waiting for a
+slot" and its row of the guest table, and its note says "Tests: documentation checks only. This change needs no run on
+a build machine; it is checked in seconds and merged when signed (the owner's rule of 9 Dec)." If it HAS a run on a
+slot, the tile also says "started before the documentation rule, or by hand". The Changes card counts them.
+
+**The cache.** `pr-changes.json` replaced `pr-meta.json` on 9 Dec (the old file has no file lists; it is read once, for
+its titles, when the new one does not exist yet, and never written: it can be deleted). The page parses the cache only
+when the file changes, and works out what each change touches only when the listing or the pattern file changes, so
+the five-second build does neither. GitHub's `mergeable` is kept in the cache (`m`) but not used: the batched listing
+answers UNKNOWN for close to half the changes, so the "signed, but it clashes with its target" group still comes from
+the signer alone.
+
 ## Guest changes
 
 A **guest** is an outside author: anyone other than the fleet's own account or a robot. The rule is one function,
@@ -82,12 +128,13 @@ holds a copy. The page must be run from the checkout, with `train/lib` beside `t
 | guest | anyone else |
 | not known | no login on record: never counted as a guest |
 
-**Settings.** `TRAIN_ARM_WORKER=<folder>` is where the guest arm's result files are read from (tests point it at a temp
+**Settings.** `TRAIN_DOCS_ERE=<file>` is the shared documentation pattern (default `rr/docs-at-once.ere`).
+`TRAIN_ARM_WORKER=<folder>` is where the guest arm's result files are read from (tests point it at a temp
 folder). `TRAIN_ARM_RED_ON_MAIN=<file>` is the hand-kept list of standard checks that fail on main too (default
 `~/train-v3/ARM-RED-ON-MAIN.tsv`). `TRAIN_FLEET_AUTHORS=demo-maintainer,second-login` in the environment of `train-live-page` (an `Environment=`
 line in the unit) names more than one fleet account. Unset or empty means `demo-maintainer`. Case does not matter.
 
-**The author** of an open change is the login GitHub lists (`user` in `pr-meta.json`, from the same one read every ten
+**The author** of an open change is the login GitHub lists (`user` in `pr-changes.json`, from the same one read every ten
 minutes: there is no read per change); of any other change, the login the store keeps (`changes.author`). When both
 name someone and the names differ, GitHub's is used and the card says how many differ.
 
@@ -207,6 +254,7 @@ It is display only, so it does not wait for a minute from the observer; tell the
 4. Merge to main, `git pull --rebase` in the installed checkout, then `systemctl --user restart train-live-page`
    (and `train-live-serve` only if `live_serve.py` or its unit changed). Read the page back.
 
+File paths from GitHub are read to answer the two questions above and are never shown on the page.
 Text from GitHub and the store (titles, descriptions, branch names, logins, labels) is other people's: every piece is
 escaped before it reaches the page, the page has one script of its own, and the server sends a content policy that
 lets the browser load nothing from elsewhere. The tests hold a hostile title, description, login and label to prove it.

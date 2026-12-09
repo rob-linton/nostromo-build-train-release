@@ -104,7 +104,16 @@ def snapshot(fresh=False):
         old_shape = False
     if (fresh or old_shape or _snap_age() > SNAP_MAX_S) and not OFFLINE:
         try:
+            t0 = time.time()
             prs = json.loads(_gh(["pr", "list", "-R", REPO, "--state", "open", "-L", "2000", "--json", FIELDS]))
+            # L6 9 Dec (XO, #86105 ARM-REFUSED 03:05Z): the list read takes ~4 s and many callers refresh at once; a read
+            # that STARTED before another writer's newer snapshot must not overwrite it (a PR opened in between vanished).
+            try:
+                if os.path.getmtime(p) > t0:
+                    _note_heads(prs)
+                    return json.load(open(p))
+            except (OSError, ValueError):
+                pass
             _write(p, json.dumps(prs))
             _note_heads(prs)
             return prs
@@ -279,6 +288,12 @@ def sha_verdict(sha):
     if hist:   # a non-fleet head seen before: open PRs are in the snapshot, so it is an old head or a closed PR
         cur = {x["number"]: x for x in prs}
         n = hist[-1]
+        # L6 9 Dec (XO, #86105 ARM-REFUSED 03:05Z): the snapshot is a cache; never DENY a known head from it alone. GitHub's
+        # commit->pulls read decides: an open PR at this head takes its own verdict, UNKNOWN is retried (not launched),
+        # and only NONE (no open PR has this head) keeps the old-head / not-open refusal below.
+        k, rn, why = _by_rest(sha)
+        if k != "NONE":
+            return k, rn, why
         if n in cur:
             return "DENY", n, f"old head: #{n} is now at {cur[n]['headRefOid'][:8]}"
         return "DENY", n, f"#{n} is not open"

@@ -1418,6 +1418,40 @@ DOCS_RE = re.compile(r'^(?:docs/.+\.(?:md|png|svg|jpg)|Documentation/.+\.(?:md|h
 ANCHORS_KEY = 'Documentation/verification/check-anchors.py'
 REGEN_KEY = 'Documentation/verification/site/regenerate.sh --check'
 
+# XO ruling 9 Dec (Captain's guest order 14:55, "without hand holding"; #86083): the e2e browser specs need a browser, so no
+# build-host row can run them. A changed file that is one of them, or one of their top-level helpers, is "no row by ruling":
+# recorded as an E2E-BROWSER note, never a T: "no rule maps it" reason. Scoped to the current tree (main da143157): the Playwright
+# spec files at the top of e2e/standalone, e2e/tests and e2e/tests-remote, and the .ts files at the top of e2e/helpers. Every
+# other path (e2e configs, package files, screenplay/, scripts/, nested helpers) keeps its normal rules. A change whose EVERY
+# path matches also drops the two job-log reasons (no row can exist); the arm, CI, gated rows and all other reasons still apply.
+E2E_BROWSER_RE = re.compile(r'^e2e/(?:standalone|tests|tests-remote)/[^/]+\.spec\.ts$|^e2e/helpers/[^/]+\.ts$')
+E2E_RULING = 'XO 9 Dec: e2e browser specs need a browser, so no build-host row'
+
+def e2e_browser_only(files):
+    """Observer 15:27 AEDT 9 Dec (positive list): True only when the change has an e2e browser file and EVERY changed path is
+    (a) an e2e browser spec or helper (E2E_BROWSER_RE), (b) a .md under e2e/, (c) a docs path (DOCS_RE), or (d) a path under
+    MCP-chrome-testing/ or reports/ that is not code (T_CODE_EXT). Any other path, unit or not (a workflow, Dockerfile, json,
+    yaml, conf, html, CLAUDE.md ...), keeps it False, so the job-log reasons stay."""
+    try:
+        def ok_(f):
+            return bool(E2E_BROWSER_RE.match(f) or (f.startswith('e2e/') and f.endswith('.md')) or (DOCS_RE.match(f) and '/' in f)   # (c) DOCS_RE without its top-level `[^/]+\.md` alternative (observer 15:30): every other alternative has a '/'
+                        or (f.startswith(('MCP-chrome-testing/', 'reports/')) and not f.endswith(T_CODE_EXT)))
+        return bool(files) and any(E2E_BROWSER_RE.match(f) for f in files) and all(ok_(f) for f in files)
+    except Exception:
+        return False
+
+def e2e_changed_files(G_, base_ref, H, sh_fn=None):
+    """The head's changed paths (--no-renames, vs its merge-base with base_ref), or None when they cannot be read."""
+    try:
+        sh_fn = sh_fn or sh
+        r1, mb_ = sh_fn(['git', '-C', G_, 'merge-base', base_ref, H]); mb_ = mb_.strip()
+        if r1 != 0 or not re.fullmatch(r'[0-9a-f]{40}', mb_): return None
+        r2, fl = sh_fn(['git', '-C', G_, 'diff', '--name-only', '--no-renames', mb_, H])
+        fs = [x for x in fl.splitlines() if x.strip()]
+        return fs if r2 == 0 and fs else None
+    except Exception:
+        return None
+
 def docs_only(files):
     return bool(files) and all(DOCS_RE.match(f) for f in files)
 
@@ -2300,6 +2334,7 @@ def t_own(files, logs, newest, b2u, p2u, has_dir, paths, grep_hit, head_has, ser
             if arm_notrun_covered(tgt, newest, logs): notes.append(f'OWN-T: {unit} covered by a green gate row T:{gate_row_label(tgt)}')
             else: need.append(f'T: unit {unit}: no green gate row T:{gate_row_label(tgt)} at this head (its own test)')
             continue
+        if kind == 'other' and E2E_BROWSER_RE.match(unit): notes.append(f'E2E-BROWSER: {unit} is an e2e browser spec or helper: no row by ruling ({E2E_RULING})'); continue
         if kind == 'other': need.append(f'T: unit {unit} has no tests (no rule maps it to a test row)'); continue
         if not t_unit_has_tests(unit, kind, paths, has_dir, grep_hit): need.append(f'T: unit {unit} has no tests'); continue
         if feat is not None: feat['files'] = files   # XO 6 Dec MUST-RUN: the change's file list
@@ -3097,6 +3132,10 @@ def main():
                             why, tln_ = docs_tl_drop(why)
                             ignored += [f'A-DOCS-AT-ONCE: {w[len("A-DOCS-NOT-NEEDED: "):]} -- {daw_}; DOCLINKS is the doc check (readers kept the reason: {blk_[:120]})' for w in tln_]
                         else: ignored.append(f'A-DOCS-TL-KEPT: check-tests-lane NOT-RUN still needs its row: {blk_} (docs-at-once: {daw_})')   # the reason stays in why
+            elif any(w in DOCS_DROPS for w in why):   # XO 9 Dec ruling: an e2e-browser-only change has no row to log
+                efs_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H)
+                if efs_ is not None and e2e_browser_only(efs_):
+                    why = docs_drop(why); ignored.append(f'E2E-BROWSER-ONLY: all {len(efs_)} changed file(s) are e2e browser specs or helpers, e2e notes, docs, or MCP-chrome-testing/reports evidence: no row can run them, so no job log ({E2E_RULING}); the arm, CI and every other reason still apply')
         why, xg = xo_go_apply(p, H, why); ignored += xg
         if p in AT and AT[p] != CUR.get(p):   # a PAST head: its own check runs (GREEN = >=1, all completed, none failed); the current head uses ci-grade as live
             _, cr = sh(['gh', 'api', f'repos/{REPO}/commits/{H}/check-runs?per_page=100', '-q', '.check_runs[]|.status+" "+(.conclusion//"")'])
