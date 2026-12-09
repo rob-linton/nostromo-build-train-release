@@ -476,6 +476,19 @@ def backend_touched_read(G_, mb_, H, sh_fn=None):
     except Exception:
         return None
 
+# L9 9 Dec (XO, #86108): a change whose changed files are ALL Cargo.lock, none of them backend/Cargo.lock (the workspace lock
+# the tests lane builds), gets the check-tests-lane NOTHING-TO-RUN credit although backend_scope_touched() counts every
+# Cargo.lock: a nested lock (backend/fuzz is its own workspace; backend/vendor/* are excluded members) feeds no lane build.
+# The readers guard applies NARROWED (only rows whose glob names Cargo.lock count: readers_ntr_block(lock_only=True)), and
+# every lock still needs its unit credit (lockfile rule or a backend test). None = refuse.
+def lock_only_read(G_, mb_, H, sh_fn=None):
+    try:
+        r_, fl = (sh_fn or sh)(['git', '-C', G_, '-c', 'diff.ignoreSubmodules=none', 'diff', '--name-only', '--no-renames', mb_, H])
+        fs = [x for x in fl.splitlines() if x.strip()]
+        return (bool(fs) and all(f.rsplit('/', 1)[-1] == 'Cargo.lock' for f in fs) and 'backend/Cargo.lock' not in fs) if r_ == 0 else None
+    except Exception:
+        return None
+
 # XO / observer ruling 3 Dec (the Captain's, 11:28), route B, for check-consumer-workspaces-test ONLY: a head row whose rc 2 is
 # EXACTLY the euid-0 CANNOT-TELL of render_dir_group_writable_chmods_dir_0770 (sampleci-ctl self-skips as non-root) is deferred to
 # the union ("DEFERRED-TO-UNION: check-consumer-workspaces-test") when #85195 (the fix) is an ancestor of the PR's base. The
@@ -875,6 +888,9 @@ def gate_evidence(ev):
             bt = ev.get('backend_touched')
             if bt is False and ev.get('readers_block', NTR_READERS_UNREAD) is not None: return 0, 'NOTHING-TO-RUN, but the readers guard withholds: %s' % ev.get('readers_block', NTR_READERS_UNREAD)
             if bt is False: return 1, 'ok (NOTHING-TO-RUN; the PR head touches no backend scope by an independent diff)'
+            if bt and ev.get('lock_only') is True:   # L9 9 Dec (XO, #86108): lock_only_read() above
+                rb = ev.get('readers_block', NTR_READERS_UNREAD)
+                return (1, 'ok (NOTHING-TO-RUN; a lockfile-only change, backend/Cargo.lock untouched)') if rb is None else (0, 'NOTHING-TO-RUN (lockfile-only), but the readers guard withholds: %s' % rb)
             return 0, ('NOTHING-TO-RUN but the PR touches backend scope: a scope bug' if bt else 'NOTHING-TO-RUN and the PR file list could not be read')
     if ev['rc'] != 0: return 0, 'rc %d' % ev['rc']
     if ev['src'] != 'repo': return 0, 'not the repo script at this head (src=%s)' % ev['src']
@@ -1639,7 +1655,7 @@ def readers_table_rows(G_, ref, side, sh_fn):
 # it cannot read, or any exception withholds. gate_evidence reads ev['readers_block']; absent means not read and withholds.
 NTR_READERS_UNREAD = 'the readers table was not read for this head'
 
-def readers_ntr_block(G_, base_ref, mb_, H, sh_fn=None):
+def readers_ntr_block(G_, base_ref, mb_, H, sh_fn=None, lock_only=False):
     """None only when no path H changes vs mb_ (--no-renames) matches a READERS_TSV row at H and at base_ref; else the reason."""
     try:
         sh_fn = sh_fn or sh
@@ -1649,6 +1665,9 @@ def readers_ntr_block(G_, base_ref, mb_, H, sh_fn=None):
         for side, ref in (('head', H), ('base', base_ref)):
             e_, rows_ = readers_table_rows(G_, ref, side, sh_fn)
             if e_: return e_
+            # L9 9 Dec (XO, #86108): for a lockfile-only change (lock_only_read) only rows whose glob names Cargo.lock itself count;
+            # a directory-wide row (tools/**, deploy/**) is a source or doc reader, and a lockfile reader needs its own row
+            if lock_only: rows_ = [r for r in rows_ if r[0].rsplit('/', 1)[-1] == 'Cargo.lock']
             hit_ = [(f, r) for f in fs for r in rows_ if readers_glob_match(r[0], f)]
             if hit_:
                 rb = sorted({f'{r[1]}:{r[2]}' for _, r in hit_})
@@ -1773,7 +1792,7 @@ def gate_row_label(key):
     """The step label queue-X-gaterow gives a gate: T:$(basename <script> .sh) (a .py keeps its extension)."""
     b = os.path.basename(key.split()[0]); return b[:-3] if b.endswith('.sh') else b
 
-def arm_notrun_covered(key, newest, logs, backend_touched=None, readers_block=NTR_READERS_UNREAD):
+def arm_notrun_covered(key, newest, logs, backend_touched=None, readers_block=NTR_READERS_UNREAD, lock_only=None):
     """XO 2 Dec rule: an arm step that did NOT run (train2 skipped / rc 97) counts only when the same gate has a green
     gate row at THIS head: newest[T:<label>] rc 0 AND that log's GATEEV for the same script passes gate_evidence (the
     gate-row evidence rule). Anything else refuses. Pure (fixture: rr/test-arm-notrun.sh)."""
@@ -1783,7 +1802,7 @@ def arm_notrun_covered(key, newest, logs, backend_touched=None, readers_block=NT
     sc = os.path.basename(key.split()[0])
     evs = [ev for s_, ev in (logs.get(n[1], {}).get('gateev', {}) or {}).items() if os.path.basename(s_) == sc]
     if not evs: return False
-    res = [gate_evidence(dict(ev, backend_touched=backend_touched, readers_block=readers_block)) for ev in evs]
+    res = [gate_evidence(dict(ev, backend_touched=backend_touched, readers_block=readers_block, lock_only=lock_only)) for ev in evs]
     if n[0] != 0:   # XO 3 Dec: a non-zero row covers ONLY as an accepted check-tests-lane NOTHING-TO-RUN (independent scope read)
         return all(c > 0 and r.startswith('ok (NOTHING-TO-RUN') for c, r in res)
     return all(c > 0 for c, _ in res)
@@ -3107,10 +3126,12 @@ def main():
         if si_: SYNC_INFO[p] = si_
         rblock = NTR_READERS_UNREAD   # observer 13:53 (8 Dec): readers guard result; unread withholds the nothing-to-run credit
         btouch = None   # XO 3 Dec: independent backend-scope read for the NOTHING-TO-RUN rule (None = could not read = refuse)
+        lockonly = None   # L9 9 Dec (XO, #86108): lock_only_read(); None = not read = no credit
         if frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb):
             drc, dfl2 = sh(['git', '-C', G, '-c', 'diff.ignoreSubmodules=none', 'diff', '--name-only', mb, H])   # follow-up m2
             if drc == 0: btouch = backend_touched_read(G, mb, H)   # observer/XO 14:01 (8 Dec): renames read as both paths
-            if btouch is False: rblock = readers_ntr_block(G, f'refs/l9s/base-{p}', mb, H)   # observer 13:53: the nothing-to-run readers guard
+            if btouch: lockonly = lock_only_read(G, mb, H)   # L9 9 Dec (XO, #86108)
+            if btouch is False or lockonly is True: rblock = readers_ntr_block(G, f'refs/l9s/base-{p}', mb, H, lock_only=bool(btouch and lockonly is True))   # observer 13:53: the nothing-to-run readers guard (L9 9 Dec: Cargo.lock rows only for a lock-only change)
             # XO ruling 2 Dec 07:2xZ: the own-tests T rule replaces "T: zero tests reported" and the scripts-only special case
             why = [w for w in why if w != SCRIPTS_ONLY_ZERO]
             if drc != 0: why.append('T: the PR file list could not be read (own-tests rule): refuse')
@@ -3173,7 +3194,7 @@ def main():
                     ignored.append(f'A-UNION: {k} {"CB rc=" + rc if cat == "CB" else "rc=" + rc} in the arm: not required per head (observer P=A, 9 Dec); the union runs it on the landing tree'); continue
                 if k == CWT_KEY and deferc and (rc == 'NOT-RUN' or cat == 'CB'):
                     continue   # route B: decided once below from the parked head row (deferred to the union, or refused)
-                if (rc == 'NOT-RUN' or cat == 'CB') and arm_notrun_covered(k, newest, logs, backend_touched=btouch, readers_block=rblock):   # XO 2 Dec: a NOT-RUN or CB (cargo blocked, never ran) arm step counts only beside a green gate row
+                if (rc == 'NOT-RUN' or cat == 'CB') and arm_notrun_covered(k, newest, logs, backend_touched=btouch, readers_block=rblock, lock_only=lockonly):   # XO 2 Dec: a NOT-RUN or CB (cargo blocked, never ran) arm step counts only beside a green gate row
                     ignored.append(f'A-COVERED: {k} {"CB rc=" + rc if cat == "CB" else "NOT-RUN"} in the arm; green gate row T:{gate_row_label(k)} at this head'); continue
                 if cat == 'CB':
                     why.append(f'A: arm CB {k} rc={rc}: cargo blocked, the check never ran; needs a green gate row T:{gate_row_label(k)} at this head ({os.path.basename(arm)})'); continue
