@@ -8,6 +8,9 @@ exec 7>/tmp/l9-autosign-timer.lock; flock -n 7 || { echo "autosign-timer already
 for ((i = 0; i < N; i++)); do
   t0=$(date +%s)
   prs=$(for b in integration/ExampleOrg-agents main; do gh pr list -R ExampleOrg/sample_project --state open --base "$b" --limit 1000 --json number,isDraft -q '.[]|select(.isDraft|not)|.number'; done | sort -u | tr '\n' ' ')
+  # L9 9 Dec (XO): rr/sign-first.txt's numbers (first field) go to the front, in that file's order; only the order moves
+  sf=$(grep -oE '^[0-9]+' /var/tmp/example-lane/rr/sign-first.txt 2>/dev/null | tr '\n' ' ')
+  [ -n "$sf" ] && prs=$({ for x in $sf; do case " $prs " in *" $x "*) echo $x;; esac; done; for x in $prs; do case " $sf " in *" $x "*) ;; *) echo $x;; esac; done; } | awk '!s[$0]++' | tr '\n' ' ')
   { echo "== $(date -u +%FT%TZ) round $i ready: $prs"
     [ -n "$prs" ] && timeout 1500 python3 $D/autosign-l9.py --sign --queue $prs 2>&1
     echo "== round $i done in $(( $(date +%s) - t0 )) s"; } >> $LOG

@@ -78,13 +78,20 @@ def self_test():
     return 1 if bad else 0
 
 
+# L9 9 Dec (the Captain's order via XO: drop the three checks per change): while THREE-OFF exists (union-check.sh passes its
+# own $U/THREE-OFF; default the live union folder's), every verdict is THREE-NONE off: the signer defers nothing and no union
+# plans the three. rm the file = exactly as before. The self-test is unchanged (it never reads the switch).
+OFF = __import__('os').environ.get('THREE_OFF_FILE', '/var/tmp/lane-nine/union/THREE-OFF')
+
+
 def main(a):
     if a == ['--self-test']:
         return self_test()
     if a == ['--files']:
-        print(verdict(sys.stdin.read().splitlines())); return 0
+        files = sys.stdin.read().splitlines()
+        print('THREE-NONE off (%s)' % OFF if __import__('os').path.exists(OFF) else verdict(files)); return 0
     if len(a) == 3:
-        print(from_git(*a)); return 0
+        print('THREE-NONE off (%s)' % OFF if __import__('os').path.exists(OFF) else from_git(*a)); return 0
     print(__doc__.strip().splitlines()[0], file=sys.stderr); return 2
 
 
