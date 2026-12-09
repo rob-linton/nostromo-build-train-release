@@ -105,6 +105,26 @@ if [ "$l6wcg_mode" != off ] && [[ " $G " == *" scripts/check-tests-lane.sh"* ]];
       [[ "$l6wcg_first" =~ ^[0-9]+$ ]] || l6wcg_first=$l6wcg_now; [[ "$l6wcg_fails" =~ ^[0-9]+$ ]] || l6wcg_fails=0
       if [ "$l6wcg_look" = failed ]; then WC_RC=2; WC_KEY=; WC_WHY="no PR: GitHub look failed"
       else . "$RR/tlhold-int.sh"; wc_ask "$l6wcg_pr" "$H"; rm -f "$RR/launch/.wholecrate-spent-$$"; fi
+      # L6 9 Dec (XO 16:2xZ, #85927: one stale-list look dropped the step from a one-shot row, which then read green without it):
+      # a caller that does not ask again (every path but WC_REASK_PATHS, default "cover": autocover re-asks on its next round)
+      # never drops the step on a failed look. It HOLDS and re-asks every WC_HOLD_WAIT_S (30) while this script's budget allows:
+      # a re-ask starts only when SECONDS + wait + WC_HOLD_ASK_S (40, the re-ask's own timeout) <= WC_HOLD_BUDGET_S (150), inside
+      # the callers' `timeout 200`. A fresh answer decides as before (DUE launches; NOT-DUE drops the step). A look still failing at
+      # the budget launches as today (WC-FALLBACK kind=hold), the same outcome as WC_LOOKFAIL_N failed looks. One HOLD line per re-ask.
+      l6wcg_hn=0; l6wcg_hfb=0
+      if [ "$WC_RC" = 2 ] && [ "$l6wcg_mode" = on ] && [[ " ${WC_REASK_PATHS:-cover} " != *" $l6wcg_path "* ]]; then
+        while [ "$WC_RC" = 2 ] && [ $((SECONDS + ${WC_HOLD_WAIT_S:-30} + ${WC_HOLD_ASK_S:-40})) -le "${WC_HOLD_BUDGET_S:-150}" ]; do
+          l6wcg_hn=$((l6wcg_hn + 1)); l6wcg HOLD "n=$l6wcg_hn look failed (${WC_WHY:-?}); re-ask in ${WC_HOLD_WAIT_S:-30}s"
+          sleep "${WC_HOLD_WAIT_S:-30}"
+          if [ "$l6wcg_look" = failed ]; then
+            l6wcg_o=$(timeout "${WC_HOLD_ASK_S:-40}" "${L6_WCG_GH:-gh}" pr list -R ExampleOrg/sample_project --state open --search "$H" --json number,headRefOid -q ".[] | select(.headRefOid==\"$H\") | .number" 2>/dev/null </dev/null)
+            if [ "$(echo "$l6wcg_o" | grep -cE '^[0-9]+$')" = 1 ]; then l6wcg_pr=$(echo "$l6wcg_o" | grep -E '^[0-9]+$'); l6wcg_look=ok; l6wcg PR-LOOKED "from GitHub (hold n=$l6wcg_hn)"
+              l6wcg_hm="$RR/launch/.wholecrate-held-${l6wcg_pr}-${H:0:8}"; else continue; fi
+          fi
+          . "$RR/tlhold-int.sh"; WC_TIMEOUT_S=${WC_HOLD_ASK_S:-40} wc_ask "$l6wcg_pr" "$H"; rm -f "$RR/launch/.wholecrate-spent-$$"
+        done
+        [ "$WC_RC" = 2 ] && l6wcg_hfb=1
+      fi
       case $WC_RC in 0) l6wcg_v=DUE; l6wcg_fails=0;; 1) l6wcg_v=NOT-DUE; l6wcg_fails=0;; *) l6wcg_v=LOOKFAIL; l6wcg_fails=$((l6wcg_fails + 1));; esac
       l6wcg ASK "verdict=$l6wcg_v n=$l6wcg_fails key=${WC_KEY:--} why=${WC_WHY:--}"
       l6wcg_ff="$RR/launch/.wholecrate-force-${l6wcg_pr:-nopr}-${H:0:8}"
@@ -112,6 +132,7 @@ if [ "$l6wcg_mode" != off ] && [[ " $G " == *" scripts/check-tests-lane.sh"* ]];
       elif [ "$WC_RC" = 0 ]; then rm -f "$l6wcg_hm"; l6wcg_rep=launched
       elif [ -e "$l6wcg_ff" ]; then rm -f "$l6wcg_ff" "$l6wcg_hm"; l6wcg EXEMPT-FORCE "force file $(basename "$l6wcg_ff") consumed: launches once"; l6wcg_rep=launched
       elif [ "$WC_RC" = 2 ] && [ "$l6wcg_fails" -ge "${WC_LOOKFAIL_N:-3}" ]; then rm -f "$l6wcg_hm"; l6wcg WC-FALLBACK "kind=looks n=$l6wcg_fails failed looks: launches as today"; l6wcg_rep=launched
+      elif [ "$WC_RC" = 2 ] && [ "$l6wcg_hfb" = 1 ]; then rm -f "$l6wcg_hm"; l6wcg WC-FALLBACK "kind=hold n=$l6wcg_hn re-asks, the look still failing at the budget: launches as today"; l6wcg_rep=launched
       elif [ $((l6wcg_now - l6wcg_first)) -ge "${WC_MAX_AGE_S:-86400}" ]; then rm -f "$l6wcg_hm"; l6wcg WC-FALLBACK "kind=age held $((l6wcg_now - l6wcg_first))s: launches as today"; l6wcg_rep=launched
       else echo "$l6wcg_first $l6wcg_fails ${WC_KEY:-$l6wcg_okey}" > "$l6wcg_hm"; l6wcg_drop "${WC_WHY:-not due}"; fi
       [ -n "$l6wcg_pr" ] || l6wcg_rep=
