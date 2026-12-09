@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 9 Dec 2026 08:22Z (19:22 AEDT), by a read of the clock. **Merged since 07:25Z: 9 (change-revision-fbf1bdb7a, change-revision-b87673a77, change-revision-68a8eb34a, change-revision-d8ab7464e, change-revision-7078823c3, change-revision-d646e427b, change-revision-1f93d2b34, change-revision-774010056, change-revision-214816070). change-revision-5a567dbb9 green (host log), awaiting its signature; change-revision-993f20a52 signed behind it.**
+Last updated: 9 Dec 2026 08:42Z (19:42 AEDT), by a read of the clock. **The Captain's first hour (07:25-08:25Z): 9 merged (bar 10). Second hour (bar 20) from 08:25Z: change-revision-647281ffe so far.**
 
 ## Outstanding, in the order proposed to the observer
 
@@ -53,6 +53,8 @@ Last updated: 9 Dec 2026 08:22Z (19:22 AEDT), by a read of the clock. **Merged s
 | A33 | The signer's round 36 (07:17-07:38Z) refused 28 changes on its own fetch failure ("fetch rc=1"): bad refs written by lane 9's dry read at 07:24Z, removed 07:32Z; the round from 07:39:23Z re-judges all, clean so far | **found, fixed by lane 9** | the store's verdicts; lane 9's account | A watch in this session wakes on any further fetch fault |
 | A34 | API selection file widened: the observer's rule 4 (a changed test data file is a changed test) added by this session; lane 6's spec for every crate (--crate, readers of src/ data, WHOLE when unnamed data) being built | **building** | branch api-narrow; the selection file's sha goes to lane 6 and the observer | The observer's read of the file whole; lane 6's product PR |
 | A35 | rows.py also lists rows waiting in a running launcher (the XO's l1encg2 case) | **cleared** by the observer 08:1xZ | branch rows-launchers revision-aebdae933; diff revision-cfcaaf987 | The XO's minute to merge |
+| A36 | Migration-checksum false reds (the XO's ask): 4 rows / 12 steps today; bare `cargo test` steps open the slot's long-lived database. Fix: lane 6's queue-X-l1-rows.sh prepends @TL@ (the test-lane wrapper's fresh lane DB) to such steps, with a row-log line | **cleared** by the observer 08:4xZ, on condition of the proof row | diff /var/tmp/train-v3-l6-tlauto-20261209.diff (revision-447cb47e4); 12 step forms; proof row s54tl15921 at revision-1a9df022c | The proof row green; then lane 6 installs on the XO's minute |
+| A37 | HINTNUM resumed (it moves release rows: the engine works out classes itself, so lane 6's live first-word rule is only half in force) | **comparisons running** | branch hintnum-switch revision-58c195768; HINTNUM on vs live bash copy revision-4b328a791: 200/200 equal | Two runs against the installed engine; then the diff to the observer and one swap |
 | P1 | PARKED on the Captain's restart (they do not move merges): the engine switches HINTNUM, PICK-CHARGE-WINDOW (cleared as a piece), TLSCOPE; the combined engine swap; the guest launch path | parked 9 Dec ~07:23Z | branches hintnum-switch, charge-window, tl-scope-only, guest-launch | Resume only if a merge measurement shows they matter |
 
 ## Pacing changes made on 8 to 9 Dec (UTC), with their results
@@ -94,6 +96,7 @@ Last updated: 9 Dec 2026 08:22Z (19:22 AEDT), by a read of the clock. **Merged s
 | 9 Dec 07:45:02 | The charge watch withdrew rr/PICK-CHARGE-BY-KIND: (c) worker_b 5-min >= 85 for 183 s (peak 103.9); the guard set the engine aside 07:45:43Z | stays out tonight | The H95 call put more starts on worker_b; the replay model understated the load |
 | 9 Dec 07:45:41 | rr/LOAD-HOLD 95 -> 90 (the observer's word) | - | Both stay as they are tonight |
 | 9 Dec 08:06:26 | Engine re-armed by the script on the observer's standing word (second trip tonight; a third stays aside) | - | Floor on 08:06:46Z |
+| 9 Dec 08:26:31 | rr/SCHED-V3-CAPHEAD observe -> on (the observer's word): a head held only by the whole-suite cap no longer stalls ordinary rows behind it | caphead.sh observe | First ten minutes: 17 starts (about 10 before), highest 1-min 76 and 63 |
 
 ## Incidents on the build hosts that touched these changes
 
