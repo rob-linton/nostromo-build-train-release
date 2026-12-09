@@ -10,7 +10,15 @@ P=${1:?PR}; H=${2:?head40}; GL=${3:?gates}; TP=${4:-cover${P#\#}}; [ ${#H} = 40 
 # in its slot wait (its only child is the 60 s HOLD sleep) is stopped, no later gate is queued, and the script exits 5 with
 # HEAD-MOVED, so cover_finish returns and the per-PR lock is free for the new head's covers. A row that is launching (any other
 # child) is never stopped; the next gate's check catches it. An unreadable head (ls-remote fails) counts as not moved.
-headnow() { ${COVERSPLIT_HEAD_CMD:-git -C /home/reviewer/src/sample_project6 ls-remote origin refs/pull/$P/head} 2>/dev/null | cut -c1-40; }
+# L6 9 Dec (XO (b) 16:16Z): headnow() reads the shared head cache rr/pr-heads.tsv (headcache-writer.sh, one gh pr list per 60 s)
+# when its "# written <epoch>" line is at most COVERSPLIT_HEADCACHE_MAX_AGE_S (180) old and it names the PR; otherwise (no file,
+# stale, bad header, PR not listed) it falls back to the ls-remote it always used. COVERSPLIT_HEAD_CMD (tests) still wins.
+headnow() { [ -n "${COVERSPLIT_HEAD_CMD:-}" ] && { $COVERSPLIT_HEAD_CMD 2>/dev/null | cut -c1-40; return; }
+  local f=${COVERSPLIT_HEADCACHE:-/var/tmp/example-lane/rr/pr-heads.tsv} w h
+  if [ -r "$f" ]; then w=$(head -n 1 "$f" | awk '$1=="#" && $2=="written" {print $3}')
+    if [[ "$w" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - w )) -le "${COVERSPLIT_HEADCACHE_MAX_AGE_S:-180}" ]; then
+      h=$(awk -F'\t' -v p="${P#\#}" '$1==p {print $2; exit}' "$f"); [ ${#h} = 40 ] && { echo "$h"; return; }; fi; fi
+  git -C /home/reviewer/src/sample_project6 ls-remote origin refs/pull/$P/head 2>/dev/null | cut -c1-40; }
 moved() { local h; h=$(headnow); [ ${#h} = 40 ] && [ "$h" != "$H" ] && { MOVEDTO=$h; return 0; }; return 1; }
 # L6 9 Dec (XO MAJOR 14:5xZ; release 39): a cover judged needed while the head was unsigned waited 1-3.4 h for a slot and started after
 # the sign (#86105, #86149: the start voided the sign). signed() reads the signer's live-sign list; a head it names gets no further gate
