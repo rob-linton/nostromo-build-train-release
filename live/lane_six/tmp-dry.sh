@@ -17,5 +17,5 @@ awk -v OLD="$o.old" -v LIVE="$o.live" -v T="$T" '
     n=p; sub(".*/", "", n); k=n; sub(/[-_.][0-9A-Za-z]{6,}.*$/, "", k); sub(/[0-9]+$/, "", k); if (k=="") k="(other)"
     c[k]++; s[k]+=$1; ac++; as+=$1 }
   END { printf "TMP-TOTAL %.1f GB; old>12h not-live: %d entries %.1f GB; live (skipped): %d entries %.1f GB; younger than 12 h: %.1f GB\n", tot/1048576, ac, as/1048576, lvn, lv/1048576, young/1048576
-        for (k in c) printf "PFX %8d %9.1f GB %s\n", c[k], s[k]/1048576, k }' "$o" | sort -k3,3nr -t' ' | awk '/^TMP-TOTAL/{print; next} {print}' | head -n 40
+        for (k in c) printf "PFX %8d %9.1f GB %s\n", c[k], s[k]/1048576, k }' "$o" | { read -r t; echo "$t"; sort -k3,3 -g -r | head -n 40; }
 echo "DRY-DONE $(date -u +%TZ) (nothing deleted)"
