@@ -733,7 +733,7 @@ finally:
 open(GL.WAITERS, 'w').write('queue-X-gaterow.sh 82ba2a9ae35ab135d41f9d51dd2e83b54c4ddff9 l6gw86099 scripts/x.py #86099  |1\t2\t1\t1\t1\t0\tx\n'
                             'other #860990 |2\t5\t1\t1\t2\t0\tx\n')
 check('waiting_for: a hint with "#86099" as a word or the commit is found; "#860990" is another change',
-      len(GL.waiting_for(86099, 'f6604c0b' + '0' * 32)) == 1 and GL.waiting_for(860990, 'a' * 40) == ['other #860990 |2'] and GL.waiting_for(1, 'b' * 40) == [])
+      len(GL.waiting_for(86099, 'f6604c0b' + '0' * 32)) == 1 and [x.strip() for x in GL.waiting_for(860990, 'a' * 40)] == ['other #860990'] and GL.waiting_for(1, 'b' * 40) == [])
 check('waiting_for: an unreadable list is None (the round then launches nothing for the change)', GL.waiting_for(1, 'b' * 40, os.path.join(_WT, 'none')) is None)
 open(GL.WAITERS, 'w').close()
 
@@ -773,6 +773,15 @@ try:
           GL.classify(rc, out, 'zz-none', time.time())[:2] == ('skipped', 'the change left this commit while the launch waited: nothing launched'))
 finally:
     GL.POLL_S = _keep_poll
+
+
+# the picker's real waiter line ends the hint with "|<pid>" and no space (9 Dec: gated86099 placed beside lane 6's waiting one)
+open(GL.WAITERS, 'w').write('gated86099 #86099|3651285\t2\t1796805421\t1796810536\t3651285\t1796810536\tgated86099 \n'
+                            'a86099r #86099|2739931\t2\t1\t1\t2739931\t1\ta86099r #86099\n')
+check('waiting_for reads the real line form: "<hint>|<pid>" with no space before the bar', len(GL.waiting_for(86099, 'f' * 40)) == 2
+      and GL.waiting_for(86099, 'f' * 40)[0] == 'gated86099 #86099' and GL.waiting_for(1609, 'f' * 40) == [])
+check('and same_work then finds lane 6\'s waiting gated86099 for the planned gated86099', GL.same_work({'kind': 'gated', 'name': 'gated86099'}, GL.waiting_for(86099, 'f' * 40)[0]))
+open(GL.WAITERS, 'w').close()
 
 print('%d failed' % bad if bad else 'all passed')
 sys.exit(1 if bad else 0)

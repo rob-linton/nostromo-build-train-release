@@ -566,7 +566,7 @@ def waiting_for(pr, head, waiters_path=None):
         return None
     out = []
     for ln in text.split('\n'):
-        h = ln.split('\t', 1)[0]
+        h = ln.split('\t', 1)[0].rsplit('|', 1)[0]           # the hint, without the "|<pid>" the picker appends (9 Dec: "gated86099 #86099|3651285")
         if re.search(r'(?:^|\s)#%d(?:\s|$)' % pr, h) or (len(head) >= 8 and head[:8] in h):
             out.append(GU.safe_line(h, 120))
     return out
