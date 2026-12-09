@@ -124,6 +124,15 @@ How a change gets through (`docs/skill-drafts/V3Train.md`):
 What holds a change: the hold LABEL on the pull request, and the whole-queue files `rr/HOLD-ALL`, `rr/HOLD-MAIN` and
 `rr/HOLD-INTEGRATION`. A file named `rr/HOLD-<PR>.txt` holds nothing: no merge or signing script reads it.
 
+Hold labels do not all mean the same thing (read 10 Dec 2026). The merge paths for main (`automerge.sh`, called by the main
+merge loop, and `automerge-l9.sh`) refuse ANY label whose name contains "hold". Auto-arm (`rr/autoarm/autoarm.sh`) skips only
+the EXACT label `hold`, so a change labelled `hold` gets no rows. The integration merge bar (`merge_bar.py`) and `docs-sign.sh`
+use exact lists (`hold`, `train-hold`, ...). So:
+- `hold`: no rows and no merge.
+- `merge-only-hold` (created 10 Dec on the XO's order, for the train's own script PRs change-revision-e9a1cde76 and change-revision-a45a2ef11): its rows run and
+  its merge is refused; it merges only by hand, through the XO and the observer.
+- `train-hold`: set by the signer on a change queued behind others; the merge loop lifts it at its turn.
+
 ## 3. The hosts and the fleet box
 
 | Machine | What it is | Notes |
