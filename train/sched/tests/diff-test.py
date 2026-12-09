@@ -611,6 +611,7 @@ def main():
     ap.add_argument('--floor', default=None, help='text of rr/SCHED-V3-FLOOR to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker')
     ap.add_argument('--caphead', default=None, help='text of rr/SCHED-V3-CAPHEAD to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker')
     ap.add_argument('--load1', default=None, help='text of rr/SCHED-V3-LOAD1 to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker')
+    ap.add_argument('--hintnum', default=None, help='text of rr/SCHED-V3-HINTNUM (engine side, or both with --settings-both)')
     ap.add_argument('--tlname', default=None, help='text of rr/SCHED-V3-TLNAME to put on the ENGINE side only, e.g. "mode observe"; in observe mode every answer must still equal the bash picker')
     ap.add_argument('--next', dest='nxt', default=None, help='text of rr/SCHED-V3-NEXT to put on the ENGINE side only, e.g. "mode observe"; in observe mode, and in on mode for callers that do not set SLOTPICK_FASTPOLL_OK, every answer must still equal the bash picker')
     ap.add_argument('--no-fastpoll', action='store_true', help='no scenario sets SLOTPICK_FASTPOLL_OK (as every live launcher before 8 Dec 2026): with rr/SCHED-V3-NEXT in on mode every answer must then still equal the bash picker')
@@ -673,6 +674,8 @@ def main():
                     w(os.path.join(d, 'SCHED-V3-FLOOR'), a.floor.replace('\\n', '\n') + '\n')
                 if a.caphead is not None and (side == 'v3' or a.settings_both):
                     w(os.path.join(d, 'SCHED-V3-CAPHEAD'), a.caphead.replace('\\n', '\n') + '\n')
+                if a.hintnum is not None and (side == 'v3' or a.settings_both):
+                    w(os.path.join(d, 'SCHED-V3-HINTNUM'), a.hintnum.replace('\\n', '\n') + '\n')
                 if a.tlname is not None and (side == 'v3' or a.settings_both):
                     w(os.path.join(d, 'SCHED-V3-TLNAME'), a.tlname.replace('\\n', '\n') + '\n')
                 if a.load1 is not None and (side == 'v3' or a.settings_both):
@@ -711,6 +714,8 @@ def main():
                 v = (v[0], v[1], v[2], {k: val for k, val in v[3].items() if k != 'SCHED-V3-FLOOR'})
             if a.caphead is not None and not a.settings_both:        # and for the confined head's
                 v = (v[0], v[1], v[2], {k: val for k, val in v[3].items() if k != 'SCHED-V3-CAPHEAD'})
+            if a.hintnum is not None and not a.settings_both:        # and for the hint-number rule's
+                v = (v[0], v[1], v[2], {k: val for k, val in v[3].items() if k != 'SCHED-V3-HINTNUM'})
             if a.tlname is not None and not a.settings_both:         # and for the named rows' file
                 v = (v[0], v[1], v[2], {k: val for k, val in v[3].items() if k != 'SCHED-V3-TLNAME'})
             if a.load1 is not None and not a.settings_both:          # and for the 1-minute start's
@@ -796,6 +801,8 @@ def main():
         print('engine side ran with rr/SCHED-V3-FLOOR = %r' % a.floor)
     if a.caphead is not None:
         print('engine side ran with rr/SCHED-V3-CAPHEAD = %r' % a.caphead)
+    if a.hintnum is not None:
+        print('engine side ran with rr/SCHED-V3-HINTNUM = %r' % a.hintnum)
     if a.tlname is not None:
         print('engine side ran with rr/SCHED-V3-TLNAME = %r' % a.tlname)
     if a.load1 is not None:
