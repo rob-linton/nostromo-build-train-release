@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 10 Dec 2026 13:42Z (00:42 AEDT), by a read of the clock. **Picker C (fast poll ranks 2-5, my proposal) made it worse and was put back to B at 13:37:35Z. Lock hold measured on a timed copy: a pick holds ~3.1 s (slot scoring 1.76 s, pace 1.04 s, per-line subprocesses); a one-pass ledger read proposed. Chat rows strand because queue-X-chatfull.sh gives up on a picker hold: L6 stages the stay-in-line fix.**
+Last updated: 10 Dec 2026 14:02Z (01:02 AEDT), by a read of the clock. **The picker's ledger lock is the limit again on B (the observer, 00:55 AEDT: 6 picks / 10 min, 7 rows on 46 slots). The lock-hold rewrite is the top train item: being built with a decision-parity replay; to L6 by about 14:45Z if clean. Nothing else goes into the picker meanwhile.**
 
 ## Outstanding, in the order proposed to the observer
 
@@ -67,7 +67,7 @@ Last updated: 10 Dec 2026 13:42Z (00:42 AEDT), by a read of the clock. **Picker 
 | A47 | Per-PR tracker (the Captain: every PR's status at once; lost, stuck, forgotten): train/bin/measure/prtrack.py on train-pr-track.timer every 10 min; 'Every open PR' card on the live page | **live** 12:56Z | main revision-b23aa9b3a; first file 392 open, 10 lost, 67 stuck (not counting drafts); served card looked at | - (verdict fix live 13:10Z: NO-VERDICT 14 -> 5) |
 | A48 | Watchdog for lane 6's B: WAIT-UNLOCKED is a retry; a NOT-LAUNCHED line is not owed once its change is signed or queued at that head; DOCS-ONLY-NO-ROW is nothing-to-run | **live** 13:03Z and 13:08Z | main revision-0648457d1, revision-e39d7abcd; placements.py revision-b4118ff1a; change-revision-ed722d3cd's docs page cleared | - |
 | A49 | Fast poll near the head: C (ranks 2-5) measured worse (lock contention) and put back | **withdrawn** 13:37Z | C 10 min: picks 16 -> 6, lock-busy 0 -> 131 | - |
-| A50 | Lock hold time (the observer's ask): a pick holds ~3.1 s (score() 1.76 s and PACE 1.04 s run a subprocess per slot and per ledger line); one awk pass and host_of as an array lookup | **measured; with the observer** 13:44Z | timed copy of B, 13 runs, live inputs, nothing live written: held median 3.12 s (2.20-4.34) | Its word to build the faster copy with decision parity |
+| A50 | Lock hold time: a pick holds ~3.1 s (score() 1.76 s and PACE 1.04 s, a subprocess per slot and per ledger line); one awk pass and host_of as an array lookup, every read still under the lock | **building** (the observer YES 13:4xZ; top train item) | timed copy of B, 13 runs: held median 3.12 s; rewrite and smoke run in scratchpad sp-fast/ 13:54Z | Full parity replay, timing, my read; then L6 adopts, the observer reads, the XO's minute |
 | A51 | Chat rows stranded by a picker hold: queue-X-chatfull.sh returns on HOLD/PACE/WAIT instead of waiting (x54ch15132, l2ch16034/16081/16092b, l3ch14910, l5ch15255) | **L6 staging the stay-in-line fix** (the XO) | my retry unit s54-rows-chat15132 bridges change-revision-e6cfea143 until the fix is live | L6, the observer's read |
 | P1 | PARKED on the Captain's restart (they do not move merges): the engine switches HINTNUM, PICK-CHARGE-WINDOW (cleared as a piece), TLSCOPE; the combined engine swap; the guest launch path | parked 9 Dec ~07:23Z | branches hintnum-switch, charge-window, tl-scope-only, guest-launch | Resume only if a merge measurement shows they matter |
 
