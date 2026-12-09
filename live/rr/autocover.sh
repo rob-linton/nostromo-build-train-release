@@ -7,6 +7,14 @@
 # PR+head was already launched (rr/launch/cover<PR>-<h8>-*.json). The bar is unchanged: the same gates at the same head;
 # only the hand-off is gone. Log: rr/autocover.log. AUTOCOVER_DRY=1 prints instead of launching (fixture).
 set -u; RR=${AUTOCOVER_RR:-/var/tmp/example-lane/rr}; HA=${AUTOCOVER_HA:-/var/tmp/example-lane/arm_worker}; G=/home/reviewer/src/sample_project6
+# L6 9 Dec (-54 16:49Z, after (b) the head cache): achead <PR> reads rr/pr-heads.tsv (headcache-writer.sh, one gh pr list per
+# 60 s) when its "# written <epoch>" line is at most AUTOCOVER_HEADCACHE_MAX_AGE_S (180) old and it lists the PR; otherwise (no
+# file, stale, bad header, PR not listed) the same ls-remote as before. AUTOCOVER_HEAD (tests) still wins at each call site.
+achead() { local f=${AUTOCOVER_HEADCACHE:-/var/tmp/example-lane/rr/pr-heads.tsv} w h
+  if [ -r "$f" ]; then w=$(head -n 1 "$f" | awk '$1=="#" && $2=="written" {print $3}')
+    if [[ "$w" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - w )) -le "${AUTOCOVER_HEADCACHE_MAX_AGE_S:-180}" ]; then
+      h=$(awk -F'\t' -v p="$1" '$1==p {print $2; exit}' "$f"); [ ${#h} = 40 ] && { echo "$h"; return; }; fi; fi
+  git -C $G ls-remote origin refs/pull/$1/head 2>/dev/null | cut -f1; }
 ST=${AUTOCOVER_STAMP:-$RR/autocover.stamp}; LOG=${AUTOCOVER_LOG:-$RR/autocover.log}; now=$(date -u +%TZ)
 . $RR/tlhold-int.sh   # L9 2 Dec: TL-HOLD-INT defers the tests-lane cover on integration PRs
 [ -e "$ST" ] || touch -d '30 minutes ago' "$ST"; touch "$ST.new"
@@ -89,7 +97,7 @@ for j in $(find "$HA" -maxdepth 1 -name 'l6-*-res-*-par.json' -newer "$ST" 2>/de
   p=$(basename "$j" | sed -E 's/^l6-([0-9]+)-res-.*/\1/'); L=$HA/run-$p-par.log; [ -f "$L" ] || continue
   h8=$(grep -oE "ARM $p head=[0-9a-f]{8}" "$L" | tail -n 1 | grep -oE '[0-9a-f]{8}$'); [ -n "$h8" ] || continue
   awk -v p="$p" -v h="$h8" '$0 ~ "ARM " p " head=" h {s=1} s && $0 ~ "ARM-DONE " p {d=1} END {exit d ? 0 : 1}' "$L" || continue
-  H=${AUTOCOVER_HEAD:-$(git -C $G ls-remote origin refs/pull/$p/head 2>/dev/null | cut -f1)}
+  H=${AUTOCOVER_HEAD:-$(achead $p)}
   [ "${H:0:8}" = "$h8" ] || { echo "$now SKIP #$p arm $h8 is not the origin head ${H:0:8}" >> "$LOG"; continue; }
   # a closed/merged PR keeps refs/pull/N/head: only OPEN PRs get covers (one gh call per pass, on the first candidate)
   [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
@@ -111,7 +119,7 @@ done
 [ "${AUTOCOVER_KEEPSTAMP:-0}" = 1 ] && rm -f "$ST.new" || mv "$ST.new" "$ST"
 for hm in $(ls -tr "$RR"/launch/.autocover-held-* 2>/dev/null); do   # held PRs: their arm is not newer than the stamp any more. L6 5 Dec (XO GO): least recently tried first; a retry rewrites its marker, so a pass cut by the 600 s timeout no longer starves the markers that sort last
   [ -e "$hm" ] || continue; b=${hm##*/.autocover-held-}; p=${b%-*}; h8=${b##*-}
-  H=${AUTOCOVER_HEAD:-$(git -C $G ls-remote origin refs/pull/$p/head 2>/dev/null | cut -f1)}
+  H=${AUTOCOVER_HEAD:-$(achead $p)}
   [ -n "$H" ] || continue
   [ "${H:0:8}" = "$h8" ] || { echo "$now HELD-STALE #$p $h8: head is now ${H:0:8}; marker dropped (the new head's arm gets its own covers)" >> "$LOG"; rm -f "$hm"; continue; }
   # L6 3 Dec (XO GO): a held PR that is no longer OPEN gets no more retries (could not read the list = keep the marker, retry as before)
@@ -134,7 +142,7 @@ e=json.load(open(sys.argv[1])).get(sys.argv[2])
 print(int(float(e["t"]))) if isinstance(e, dict) and str(e.get("H") or "").startswith(sys.argv[3]) else None' \
        "${AUTOCOVER_SKIP_CACHE:-/var/tmp/lane-nine/skip-cache.json}" "$p" "$h8" 2>/dev/null | grep -xE '[0-9]+')
   [ -n "$ct" ] && [ "$ct" -gt "$dfirst" ] || continue
-  H=${AUTOCOVER_HEAD:-$(git -C $G ls-remote origin refs/pull/$p/head 2>/dev/null | cut -f1)}
+  H=${AUTOCOVER_HEAD:-$(achead $p)}
   [ -n "$H" ] || continue
   [ "${H:0:8}" = "$h8" ] || { echo "$now DOCS-ONLY-STALE #$p $h8: head is now ${H:0:8}; marker dropped" >> "$LOG"; rm -f "$dm"; continue; }
   [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
@@ -153,7 +161,7 @@ wm_mode=$(wc_mode); wn=0
 for wm in $(ls -tr "$RR"/launch/.wholecrate-held-* 2>/dev/null); do
   [ -e "$wm" ] || continue; [ "$wn" -lt "${WC_MAX_PER_PASS:-8}" ] || break
   b=${wm##*/.wholecrate-held-}; p=${b%-*}; h8=${b##*-}
-  H=${AUTOCOVER_HEAD:-$(git -C $G ls-remote origin refs/pull/$p/head 2>/dev/null | cut -f1)}
+  H=${AUTOCOVER_HEAD:-$(achead $p)}
   [ -n "$H" ] || continue
   [ "${H:0:8}" = "$h8" ] || { echo "$now WC-STALE #$p $h8: head is now ${H:0:8}; marker dropped" >> "$LOG"; rm -f "$wm"; continue; }
   [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
