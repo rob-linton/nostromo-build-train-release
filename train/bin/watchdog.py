@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import trainlib as T   # noqa: E402
 import envdeny as E    # noqa: E402
 import schedstate as SS  # noqa: E402
+import guests as GU     # noqa: E402   who is a guest; the guest arm's standard checks (one definition, shared with the page and the planner)
 
 
 def _env(name, default):
@@ -1552,6 +1553,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["disk_rate"] = inject["disk_rate"] if "disk_rate" in inject else disk_rates(c, now)
     f["recorder_skipped"] = inject["recorder_skipped"] if "recorder_skipped" in inject else recorder_skipped()
+    f["guest_waiting"] = inject["guest_waiting"] if "guest_waiting" in inject else guest_waiting_facts(c, now)
     f["disk_fall"] = inject["disk_fall"] if "disk_fall" in inject else ({} if "disk_rate" in inject else disk_falls(c, now))
     f["refusals"] = inject["refusals"] if "refusals" in inject else refusal_facts(c, now)
     f["union_launches"] = inject["union_launches"] if "union_launches" in inject else union_launches(c, now)
@@ -2472,6 +2474,94 @@ def rule_recorder_skipped(f):
     return out
 
 
+GUEST_WAITING_S = _env("GUEST_WAITING_S", 7200)    # a guest change this long with nothing started for it is said
+GUEST_WAITING_NAMES = 6                             # the alert names this many changes, then "and N more"
+
+
+def guest_waiting_facts(c, now, arm_worker=None):
+    """Every OPEN change of a guest author, with what the rule needs -> {"changes": [{"pr", "head", "since" (when its
+    present commit appeared), "draft", "labels", "arm" (guests.arm_state(): do the guest arm's standard checks have a
+    result for that commit), "arm_when" (when that result file was written), "own_rows" (the store's rows whose name
+    carries the commit's first 8 hex, any state), "log" (the last line of the arm's own log, when the arm has no result
+    for the commit)}]}, or None when the store cannot be read (the rule then says nothing).
+    Cost: two store reads in all (the open changes; the rows at the guests' commits), and for each guest change the
+    arm's small result file through guests.read_arm(), which keeps what it has read. No GitHub. Nothing is written.
+    A launch still waiting at the picker is counted only when the store already holds its row.
+    arm_worker: the arm's folder; the watchdog's own ARM_WORKER when not given (beside rr, or $TRAIN_ARM_WORKER)."""
+    arm_worker = arm_worker or ARM_WORKER
+    try:
+        opens = c.execute("SELECT pr, head, draft, labels, author, head_since FROM changes WHERE state = 'OPEN'").fetchall()
+        mine = []
+        for pr, head, draft, labels, author, since in opens:
+            if GU.author_kind(author) != "guest":
+                continue
+            try:
+                labs = json.loads(labels or "[]")
+            except ValueError:
+                labs = []
+            mine.append({"pr": int(pr), "head": str(head or ""), "since": since if isinstance(since, (int, float)) else None, "draft": bool(draft),
+                         "labels": [str(x) for x in labs] if isinstance(labs, list) else []})
+        heads = sorted({m["head"][:8] for m in mine if len(m["head"]) >= 8})
+        started = dict(c.execute("SELECT sha8, count(*) FROM rows WHERE sha8 IN (%s) GROUP BY sha8" % ",".join("?" * len(heads)), heads).fetchall()) if heads else {}
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
+    for m in mine:
+        res = GU.read_arm(m["pr"], arm_worker)
+        m["arm"] = GU.arm_state(res, m["since"], m["head"])
+        m["arm_when"] = (res or {}).get("when")
+        m["own_rows"] = started.get(m["head"][:8], 0) if len(m["head"]) >= 8 else 0
+        m["log"] = GU.arm_log_tail(m["pr"], arm_worker) if m["arm"] in ("none", "earlier") else ""
+    return {"changes": mine}
+
+
+def rule_guest_waiting(f):
+    """A guest's change is waiting and nothing has been started for it. The owner's order of 9 Dec 2026: "guest access to
+    the train needs to work correctly and smoothly without hand holding". That day #86105 sat admitted while its arm had
+    refused it as "not open" and nothing relaunched the arm; and four changes had their standard checks and then nothing
+    started their own tests until a lane placed rows by hand. ONE warning naming every such change: an OPEN change of a
+    guest author (guests.author_kind) with a train label, not a draft, with no hold label and not held by a line of
+    rr/hold-int.txt, when either
+      (i)  it has been at its present commit for over GUEST_WAITING_S and the guest arm has NO standard-check result for
+           that commit ("armed, no standard checks"); the last line of the arm's own log is shown when there is one; or
+      (ii) its standard checks have a result for that commit, and for over GUEST_WAITING_S since that result no row of
+           its own is in the store at that commit ("standard checks done, own tests not started").
+    Whether the arm's result counts for the commit is guests.arm_state(), the page's rule. The watchdog has no file
+    list and does not ask GitHub, so (ii) cannot know that nothing of the change is runnable: the message says what to
+    do then. A result that cannot be read, or a commit with no time on record, says nothing (not known is not none)."""
+    g = f.get("guest_waiting")
+    if not g:
+        return []
+    now, held = f["now"], (f.get("hold_file") or set())
+    hits = []
+    for ch in g["changes"]:
+        labs = ch["labels"]
+        if ch["draft"] or not any(x in GU.TRAIN_LABELS for x in labs) or any(GU.HOLD_LABEL.search(x) for x in labs) or str(ch["pr"]) in held:
+            continue
+        h8 = ch["head"][:8]
+        if ch["arm"] in ("none", "earlier") and ch["since"] and now - ch["since"] > GUEST_WAITING_S:
+            hits.append((ch["pr"], "i", now - ch["since"], h8,
+                         f"#{ch['pr']} (armed, no standard checks: {dur(now - ch['since'])} at commit {h8} and the guest arm has no result for it"
+                         + (f"; the arm's log ends: \"{ch['log']}\"" if ch.get("log") else "; the arm has left no log") + ")"))
+        elif ch["arm"] == "here" and not ch["own_rows"] and ch["arm_when"] and now - ch["arm_when"] > GUEST_WAITING_S:
+            hits.append((ch["pr"], "ii", now - ch["arm_when"], h8,
+                         f"#{ch['pr']} (standard checks done, own tests not started: {dur(now - ch['arm_when'])} since the checks ended and no "
+                         f"test run of its own has started at commit {h8})"))
+    if not hits:
+        return []
+    hits.sort()
+    said = "; ".join(x[4] for x in hits[:GUEST_WAITING_NAMES]) + (f" and {len(hits) - GUEST_WAITING_NAMES} more" if len(hits) > GUEST_WAITING_NAMES else "")
+    do = []
+    if any(x[1] == "i" for x in hits):
+        do.append("For a change with no standard checks: the guest arm has not run for its present commit; read the arm's log "
+                  "line and have lane 6 relaunch the arm.")
+    if any(x[1] == "ii" for x in hits):
+        do.append("For a change whose own tests have not started: if nothing of it is runnable (documentation, end-to-end or "
+                  "instruction files only), say so on the change; otherwise its own rows have not been started.")
+    return [Alert("GUEST-WAITING", "warn",
+                  f"{len(hits)} guest change(s) have waited over {dur(GUEST_WAITING_S)} with nothing started for them: {said}. " + " ".join(do),
+                  {"changes": [{"pr": x[0], "which": x[1], "secs": int(x[2]), "head": x[3]} for x in hits]})]
+
+
 def rule_github_quota(f):
     g = f.get("gh")
     if not g or not g.get("ok"):
@@ -2882,6 +2972,7 @@ RULES = (
     (rule_capacity, "CAPACITY", True),
     (rule_drift, "DRIFT", False),
     (rule_recorder_skipped, "RECORDER-SKIPPED", False),
+    (rule_guest_waiting, "GUEST-WAITING", True),
     (rule_load_sampler, "LOAD-SAMPLER-SILENT", False),
     (rule_timers, "TIMER-STOPPED ", False),
     (rule_github_quota, "GITHUB-QUOTA", False),

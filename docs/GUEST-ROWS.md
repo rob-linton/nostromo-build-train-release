@@ -3,7 +3,8 @@
 The owner's order, 9 Dec 2026: [private quotation omitted].
 
 A **guest** is an outside author: anyone other than the fleet's own logins (`TRAIN_FLEET_AUTHORS`, default
-`demo-maintainer`) or a robot. The rule is `live.author_kind()`, the same one the status page uses.
+`demo-maintainer`) or a robot. The rule is `author_kind()` in `train/lib/guests.py`: one definition, used by the status page,
+this planner and the watchdog. The planner does not load the page's module.
 
 When a guest opens a change with the `train` label, guest intake admits it and the guest arm runs its STANDARD
 checks. Until now nothing then started the change's OWN tests; lane 6 placed them by hand on 9 Dec. This program is
@@ -20,6 +21,7 @@ them as lane 6 would write them, and launches nothing.
 | Launching the rows through lane 6's commands | NOT built. `--launch` refuses and ends 3 |
 | The ledger (one line for each change and commit launched) | NOT built. Described below |
 | The unit file `train-guest-rows` (every two minutes) | NOT built |
+| The watchdog rule GUEST-WAITING (a guest change two hours with nothing started) | built and tested in `train/bin/watchdog.py`; live when the watchdog is next installed and restarted, which is not this change's to do |
 | The watchdog warning on the note "files this step has no row for" | NOT built |
 
 ## The dry command
@@ -58,9 +60,11 @@ All of these must hold. Every one that fails is named in the printed reason.
 2. Its author is a guest.
 3. It has a train label (`train` or `train2`).
 4. It is not a draft.
-5. It has no hold label (the status page's pattern).
+5. It has no hold label (`HOLD_LABEL` in `train/lib/guests.py`, the pattern the status page uses).
 6. Guest intake has admitted it AT THIS COMMIT. The step reads intake's decision; it never makes its own.
-7. Its standard checks have a result file written after this commit appeared.
+7. Its standard checks have a result that counts for this commit. That is `arm_state()` in `train/lib/guests.py`, the
+   page's rule: the result file was written after the commit appeared, and when the arm's own log names a commit, the
+   log decides. A result file that cannot be read (over 200 KB, not a list) is "not known", which is not a result.
 8. The step has not already launched for this change at this commit (its ledger; empty today).
 
 ## The table: files changed -> rows
@@ -114,8 +118,11 @@ The rules behind the rows:
   or more, or the marker `L6-CARGO-BLOCKED` in its tail. They are "not run: needs a build host", not failed. One gate
   row runs exactly those scripts on a build host; past nine scripts it is split (`gcb<PR>`, `gcb<PR>b`, ...). An item
   the arm marked `NOT-RUN` is not planned by this rule and is listed in a note. A real failure (not 0, cargo not
-  blocked) is not run again: "failed in the standard checks; for its author". The tail is read for the marker only;
-  no tail text is copied anywhere.
+  blocked) is not run again: "failed in the standard checks; for its author"; one that is on the hand-kept list of
+  checks that fail on main too (`~/train-v3/ARM-RED-ON-MAIN.tsv`) is said so and not charged to the change. What became
+  of each check is decided in ONE place, `classify()` in `train/lib/guests.py`, which the status page uses too; the
+  planner holds no classifier and no reader of the arm's files of its own. The tail is read for the marker only; no
+  tail text is copied anywhere.
 - **Documentation.** The program holds no definition of a documentation file. It loads lane 6's script and asks its
   function about each path. For a change that is documentation by every file, the verdict (with lane 6's link checks)
   is the script's own, asked with `--ask-docs`; lane 6's commands ask it again at every launch anyway.
@@ -158,8 +165,10 @@ line. Where the plan differs on purpose, the name of the test says why. The side
 `/var/tmp/train-v3-guest-rows-dry-20261209.md`.
 
 ```
-python3 train/tests/test_guest_rows.py        # the cases: no network, no live store, no live folder
-python3 train/tests/guest-rows-mutants.py     # plants one fault at a time; the tests must go red for each
+python3 train/tests/test_guest_rows.py        # the planner's cases: no network, no live store, no live folder
+python3 train/tests/test_guests.py            # train/lib/guests.py: who is a guest, the arm's standard checks
+python3 train/tests/guest-rows-mutants.py     # plants one fault at a time in the planner; the tests must go red for each
+python3 train/tests/guests-mutants.py         # the same for the library and the watchdog's GUEST-WAITING rule
 ```
 
 ## Not built yet
@@ -169,7 +178,25 @@ python3 train/tests/guest-rows-mutants.py     # plants one fault at a time; the 
 2. **The ledger.** One line for each change and commit launched: time, change, commit, the row names, the launcher
    number. It is what makes condition 8 above true, so a commit is launched once.
 3. **The unit** `train-guest-rows`, every two minutes, dry until the observer says on.
-4. **The watchdog warning** on a change whose notes hold "files this step has no row for", and on [private quotation omitted].
+4. **The watchdog warning** on a change whose notes hold "files this step has no row for".
+
+## The watchdog rule GUEST-WAITING (built)
+
+`train/bin/watchdog.py`, one warning naming every change it applies to: an OPEN change of a guest author with a train
+label, not a draft, with no hold label and no line in `rr/hold-int.txt`, when either
+
+1. it has been at its present commit for over two hours and the guest arm has no standard-check result for that commit
+   ("armed, no standard checks"; the last line of the arm's own log `run-<PR>-par.log` is shown, at most 160 characters,
+   made safe to print); or
+2. its standard checks have a result for that commit and, for over two hours since that result, the store holds no row
+   at that commit ("standard checks done, own tests not started"). A row counts in any state, by the commit's first 8
+   hex in its name; a launch still waiting at the picker counts only once the store holds its row.
+
+The watchdog has no file list and does not ask GitHub, so it cannot know that nothing of a change is runnable. Its
+message says: [private quotation omitted]. Until this planner launches and keeps its ledger, such a change
+stays in the warning: the ledger line "nothing runnable at this commit" is what will let the rule go quiet (open point).
+The threshold is `TRAIN_WD_GUEST_WAITING_S` (default 7200). The rule reads the store twice and each guest change's small
+arm file; it is skipped, and its alert held, while the recorder is not writing.
 
 ## Open points
 

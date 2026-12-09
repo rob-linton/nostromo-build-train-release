@@ -19,11 +19,11 @@ M = {
     "a-robot-is-eligible": ("    if kind != 'guest':", "    if kind not in ('guest', 'bot'):"),
     "a-closed-change-is-eligible": ("    if change.get('state') != 'OPEN':", "    if False:"),
     "no-train-label-is-eligible": ("    if not any(x in TRAIN_LABELS for x in labels):", "    if False:"),
-    "a-held-change-is-eligible": ("    if any(L.HOLD_LABEL.search(x) for x in labels):", "    if False:"),
+    "a-held-change-is-eligible": ("    if any(GU.HOLD_LABEL.search(x) for x in labels):", "    if False:"),
     "not-admitted-by-intake-is-eligible": ("    if not intake_admitted:", "    if False:"),
     "no-standard-checks-result-is-eligible": ("        why.append('its standard checks have no result yet')", "        pass"),
-    "a-result-older-than-the-commit-is-eligible": ("or arm_result_mtime <= since:", "or arm_result_mtime < 0:"),
-    "a-result-in-the-same-second-is-eligible": ("or arm_result_mtime <= since:", "or arm_result_mtime < since:"),
+    "a-result-that-does-not-count-for-the-commit-is-eligible": ("    elif state != 'here':", "    elif False:"),
+    "an-unreadable-result-is-said-as-an-old-one": ("    elif state == 'unknown':", "    elif False:"),
     "launched-before-is-eligible-again": ("    if launched_before:", "    if False:"),
     "launch-is-not-refused": ("    if a.launch:", "    if False:"),
     "the-unknown-path-note-is-dropped": ("    nr = whole + unknown\n    if nr:", "    nr = whole + unknown\n    if False:"),
@@ -39,10 +39,10 @@ M = {
     "the-flutter-cap-is-ignored": ("    if len(fe_list) > max_fe:", "    if False:"),
     "the-test-program-cap-is-ignored": ("        if len(progs) > max_tests:", "        if False:"),
     "the-nine-gate-split-is-ignored": ("    for i in range(0, len(toks), max(1, max_gates)):\n        part = toks[i:i + max(1, max_gates)]", "    for i in range(0, min(1, len(toks))):\n        part = toks"),
-    "a-not-run-check-is-planned": ("            out['not_run'].append(key)", "            out['blocked'].append(key)"),
-    "a-real-failure-is-run-again": ("            out['blocked' if hit else 'failed'].append(key)", "            out['blocked'].append(key)"),
-    "the-marker-alone-does-not-count": (" or MARKER in str(it.get('tail') or '')", ""),
-    "the-count-alone-does-not-count": ("        hit = (isinstance(cb, int) and not isinstance(cb, bool) and cb >= 1) or ", "        hit = False or "),
+    "a-not-run-check-is-planned": ("    for k in a['blocked']:", "    for k in a['blocked'] + a['not_run']:"),
+    "a-real-failure-is-run-again": ("    for k in a['blocked']:", "    for k in a['blocked'] + a['failed']:"),
+    "a-check-that-fails-on-main-too-is-not-said": ("    if a['main_red']:", "    if False:"),
+    "the-list-of-main-reds-is-not-used": ("    blocked_by_arm = GU.arm_keys(arm, known)", "    blocked_by_arm = GU.arm_keys(arm, None)"),
     "a-deleted-flutter-test-is-asked-to-run": ("            if f in removed:\n                gone_tests.append(f)\n            elif SAFE_FE", "            if False:\n                gone_tests.append(f)\n            elif SAFE_FE"),
     "a-deleted-test-program-is-asked-to-run": ("            if t and f in removed:", "            if False:"),
     "the-whole-backend-runs-on-a-lock-change": ("    if cl and whole:", "    if False:"),
@@ -63,8 +63,8 @@ M = {
     "the-store-is-opened-for-writing": ("'file:%s?mode=ro'", "'file:%s?mode=rwc'"),
     "the-docs-script-import-writes-bytecode": ("    sys.dont_write_bytecode = True               # the import", "    sys.dont_write_bytecode = False              # the import"),
     "a-definition-of-documentation-of-its-own": ("        elif is_doc is not None and is_doc(f):", "        elif f.startswith(('docs/', 'Documentation/')):"),
-    "a-fleet-change-is-listed-as-a-guest": ("        changes = [c for c in changes if L.author_kind(c.get('author')) == 'guest']", "        pass"),
-    "the-newest-arm-result-is-not-the-one-read": ("        if best is None or t > best[0]:", "        if best is None or t < best[0]:"),
+    "a-fleet-change-is-listed-as-a-guest": ("        changes = [c for c in changes if GU.author_kind(c.get('author')) == 'guest']", "        pass"),
+    "the-arm-folder-setting-is-not-the-one-read": ("    res = GU.read_arm_full(pr, ARM_WORKER, known=GU.read_known())", "    res = GU.read_arm_full(pr, None, known=GU.read_known())"),
     "the-launcher-line-drops-the-tag": ("    return 'TP=%s; s=$(pick %s %d %d); [ -n \"$s\" ] && echo", "    return 'TQ=%s; s=$(pick %s %d %d); [ -n \"$s\" ] && echo"),
 }
 
@@ -82,7 +82,7 @@ def main():
         try:
             os.makedirs(os.path.join(t, 'train/bin'))
             os.makedirs(os.path.join(t, 'train/tests'))
-            shutil.copy(os.path.join(REPO, 'train/bin/live.py'), os.path.join(t, 'train/bin/live.py'))
+            shutil.copytree(os.path.join(REPO, 'train/lib'), os.path.join(t, 'train/lib'), ignore=shutil.ignore_patterns('__pycache__'))
             shutil.copy(os.path.join(REPO, 'train/tests/test_guest_rows.py'), os.path.join(t, 'train/tests/test_guest_rows.py'))
             prog = os.path.join(t, 'train/bin/guest_rows.py')
             open(prog, 'w').write(src.replace(old, new))

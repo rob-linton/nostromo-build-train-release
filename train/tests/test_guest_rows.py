@@ -10,6 +10,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROG = os.environ.get('GUEST_ROWS_UNDER_TEST') or os.path.join(HERE, '..', 'bin', 'guest_rows.py')
 sys.dont_write_bytecode = True
 os.environ.pop('TRAIN_FLEET_AUTHORS', None)          # the cases below expect the default fleet login
+ENVT = tempfile.mkdtemp(prefix='test-guest-rows-env-')     # the shared library reads these once, at import: nothing live
+os.environ.update(TRAIN_V3_STATE=os.path.join(ENVT, 'state'), TRAIN_ARM_WORKER=os.path.join(ENVT, 'arm_worker'), TRAIN_ARM_RED_ON_MAIN=os.path.join(ENVT, 'arm-red-on-main.tsv'))
 spec = importlib.util.spec_from_file_location('guest_rows', PROG); G = importlib.util.module_from_spec(spec); spec.loader.exec_module(G)
 G.GH = '/nonexistent/no-github-in-a-test'              # nothing below can reach GitHub: a read that tried would fail here
 bad = 0
@@ -466,14 +468,15 @@ for bad_arg, word in ((dict(pr='86105; id'), 'pr'), (dict(head='abc'), 'head'), 
 
 print('# the standard checks that need a build host (the gate row gcb<PR>)')
 A = lambda key, rc, cb=0, tail='': {'key': key, 'rc': rc, 'secs': 1, 'cargo_blocked': cb, 'tail': tail}
-s = G.arm_split([A('scripts/a.sh', 1, 2), A('scripts/b.sh', 1, 0, 'x L6-CARGO-BLOCKED y'), A('scripts/c.sh', 3, 1, 'L6-CARGO-BLOCKED'), A('scripts/d.sh', 1), A('scripts/e.sh', 0),
-                 A('scripts/f.sh', 0, 1), A('scripts/g.sh', 'NOT-RUN'), A('scripts/h.sh', 'NOT-RUN', 5, 'L6-CARGO-BLOCKED'), A('scripts/i.sh', 'weird'), A('scripts/j.sh', None), 'junk', {'rc': 1},
-                 A('scripts/k.sh', True, 1), A('scripts/l.sh', 0, 0, 'L6-CARGO-BLOCKED'), A('scripts/m.sh', 2, '3')])
-eq(s['blocked'], ['scripts/a.sh', 'scripts/b.sh', 'scripts/c.sh'], 'cargo-blocked: a result that is not 0 with the count, with the marker alone, or with both')
-eq(s['failed'], ['scripts/d.sh', 'scripts/m.sh'], 'a result that is not 0 with no count and no marker is a real failure (a count that is not a number is no count)')
-eq(s['not_run'], ['scripts/g.sh', 'scripts/h.sh'], 'NOT-RUN is not-run, also when cargo was blocked')
+# What became of each check is train/lib/guests.py's classify() (the page's rules; its own cases are in test_guests.py).
+s = G.GU.arm_keys([A('scripts/a.sh', 1, 2), A('scripts/b.sh', 1, 0, 'x L6-CARGO-BLOCKED y'), A('scripts/c.sh', 3, 1, 'L6-CARGO-BLOCKED'), A('scripts/d.sh', 1), A('scripts/e.sh', 0),
+                   A('scripts/f.sh', 0, 1), A('scripts/g.sh', 'NOT-RUN'), A('scripts/h.sh', 'NOT-RUN', 5, 'L6-CARGO-BLOCKED'), A('scripts/i.sh', 'weird'), A('scripts/j.sh', None), 'junk', {'rc': 1},
+                   A('scripts/k.sh', True, 1), A('scripts/l.sh', 0, 0, 'L6-CARGO-BLOCKED'), A('scripts/m.sh', 2, '3')])
+eq(s['blocked'], ['scripts/a.sh', 'scripts/b.sh', 'scripts/c.sh', 'scripts/m.sh'], 'cargo-blocked: a result that is not 0 with the count, with the marker alone, or with both (the page\'s rule: a count written as text counts too)')
+eq(s['failed'], ['scripts/d.sh', ''], 'a result that is not 0 with no count and no marker is a real failure (the page\'s rule: also for an item with no key)')
+eq(s['not_run'], ['scripts/g.sh', 'scripts/h.sh', 'scripts/i.sh', 'scripts/j.sh', 'scripts/k.sh'], 'NOT-RUN is not-run, also when cargo was blocked (the page\'s rule: so is any other word, no result, or true)')
 eq(s['passed_blocked'], ['scripts/f.sh', 'scripts/l.sh'], 'result 0 with cargo blocked is kept apart')
-eq(s['unread'], 5, 'an item with no key, a result that is no number, or no result at all is counted as unread')
+eq(s['unread'], 1, 'an item that is not a {...} at all is counted as unread (the page\'s rule: every other item is in a class)')
 rows, notes = plan(['docs/a.md', 'x.txt'], arm=[A('scripts/a.sh', 1, 2), A('scripts/b.py --check', 1, 1), A('scripts/d.sh', 1), A('scripts/g.sh', 'NOT-RUN'), A('scripts/f.sh', 0, 1)])
 r = by(rows, 'gcb7001')
 eq(r['argv'] if r else None, ['timeout', '200', 'bash', 'queue-X-gaterow.sh', H, 'gcb7001', 'scripts/a.sh scripts/b.py+--check'], 'ONE gate row of exactly the cargo-blocked scripts; a script\'s argument is joined with +')
@@ -481,6 +484,12 @@ eq((r['pick'], r['env'], r['needs_db']) if r else None, ({'tag': 'gcb7001', 'pr'
 check('the real failure is not run again: "failed in the standard checks; for its author"', 'failed in the standard checks; for its author: scripts/d.sh' in text(notes, 'arm-failed') and 'scripts/d.sh' not in json.dumps(rows))
 check('the NOT-RUN check is not planned by this rule, and is listed', 'scripts/g.sh' in text(notes, 'arm-not-run') and 'scripts/g.sh' not in json.dumps(rows))
 check('the check that passed with cargo blocked is named and not run again', 'scripts/f.sh' in text(notes, 'arm-passed-blocked') and 'scripts/f.sh' not in json.dumps(rows))
+rows, notes = plan(['x.txt'], arm=[A('bench/clearance-leak/run.sh selftest', 1), A('scripts/d.sh', 1)], known={'bench/clearance-leak/run.sh selftest': 'being fixed on main'})
+check('a failed check on the list of checks that fail on main too is said so, not charged to the author, and not run again',
+      'bench/clearance-leak/run.sh selftest' in text(notes, 'arm-main-red') and 'not charged to this change' in text(notes, 'arm-main-red')
+      and text(notes, 'arm-failed') == 'failed in the standard checks; for its author: scripts/d.sh' and rows == [])
+rows, notes = plan(['x.txt'], arm=G.GU.classify([A('scripts/a.sh', 1, 1), A('scripts/d.sh', 1)]))
+check('plan() takes the shared classifier\'s answer as well as the raw list', by(rows, 'gcb7001')['argv'][6] == 'scripts/a.sh' and 'scripts/d.sh' in text(notes, 'arm-failed'))
 rows, notes = plan(['x.txt'], arm=[A('scripts/g%02d.sh' % i, 1, 1) for i in range(20)])
 eq([(r['name'], len(r['argv'][6].split())) for r in rows], [('gcb7001', 9), ('gcb7001b', 9), ('gcb7001c', 2)], 'past nine scripts the gate row is split: 9, 9 and 2')
 check('no script is lost or doubled in the split', sorted(w for r in rows for w in r['argv'][6].split()) == ['scripts/g%02d.sh' % i for i in range(20)])
@@ -533,6 +542,13 @@ for name, ch, args, word in (
         ('no commit on record', dict(OKC, head=''), (2000, True, False), 'commit is not known')):
     ok, why = G.eligible(ch, *args)
     check('not eligible, alone: %s -> "%s"' % (name, why), ok is False and word in why and ';' not in why)
+RES = lambda when, head='', ok=True: dict({'ok': ok, 'when': when, 'head': head}, run=1, passed=1, failed=[], skipped=0)
+check('the arm\'s own log decides when it names a commit: a result file OLDER than the commit counts when the log names this commit', G.eligible(OKC, RES(999, H[:8]), True, False)[0] is True)
+ok, why = G.eligible(OKC, RES(2000, 'deadbeef'), True, False)
+check('and a result file newer than the commit does NOT count when the log names another commit', ok is False and 'no result newer than this commit' in why)
+ok, why = G.eligible(OKC, RES(2000, ok=False), True, False)
+check('a result file that could not be read is not a result: not eligible, and it is said', ok is False and why == 'the record of its standard checks could not be read')
+check('with the shared reader\'s answer and no log, the time decides as before', G.eligible(OKC, RES(2000), True, False)[0] is True and G.eligible(OKC, RES(1000), True, False)[0] is False)
 ok, why = G.eligible(dict(OKC, draft=1, author='demo-maintainer'), None, False, True)
 check('every failed condition is named, not only the first', ok is False and why.count(';') == 4)
 check('the fleet list can be given: a second fleet login is not a guest', G.eligible(dict(OKC, author='Second-Fleet'), 2000, True, False, fleet=('demo-maintainer', 'second-fleet'))[0] is False
@@ -559,11 +575,11 @@ check('admitted: no file for another commit of the same change, or for another c
 json.dump([{'key': 'scripts/old.sh', 'rc': 0}], open(os.path.join(HA, 'l6-86105-res-worker_a-par.json'), 'w')); os.utime(os.path.join(HA, 'l6-86105-res-worker_a-par.json'), (5000, 5000))
 json.dump(ARM[86099], open(os.path.join(HA, 'l6-86105-res-worker_b-par.json'), 'w')); os.utime(os.path.join(HA, 'l6-86105-res-worker_b-par.json'), (6000, 6000))
 json.dump([], open(os.path.join(HA, 'l6-861050-res-worker_a-par.json'), 'w'))
-t, data = G.arm_result(86105, HA)
-check('arm_result: the newest result file of the change, by when it was written', t == 6000 and data == ARM[86099])
-check('arm_result: none for a change with no file', G.arm_result(86075, HA) == (None, None))
+res = G.GU.read_arm_full(86105, HA)                  # the shared reader (train/lib/guests.py); the planner has none of its own
+check('arm_result: the newest result file of the change, by when it was written', res['when'] == 6000 and [k for k, _ in res['checks']] == [x['key'] for x in ARM[86099]])
+check('arm_result: none for a change with no file', G.GU.read_arm_full(86075, HA) is None)
 open(os.path.join(HA, 'l6-7-res-x-par.json'), 'w').write('{not json')
-check('arm_result: a file that cannot be parsed gives its time and no list', G.arm_result(7, HA)[1] is None and G.arm_result(7, HA)[0] is not None)
+check('arm_result: a file that cannot be parsed gives its time and no list', G.GU.read_arm_full(7, HA)['ok'] is False and G.GU.read_arm_full(7, HA)['when'] is not None)
 
 calls = []
 
@@ -598,6 +614,9 @@ open(os.path.join(RRT, 'docs_no_rows.py'), 'w').write('import sys\nprint("DOCS-O
 check('docs_ask: the script\'s own exit code and line are the verdict', G.docs_ask('a' * 40, 7, RRT) == (True, 'DOCS-ONLY aaaaaaaa base=main') and G.docs_ask('c' * 40, 7, RRT) == (False, 'LAUNCH cccccccc not link-safe'))
 check('docs_ask: no script is "rows stay", never "documentation only"', G.docs_ask('a' * 40, 7, os.path.join(T, 'nowhere'))[0] is False)
 SRC = open(PROG).read()
+check('the planner does not import the page\'s module any more: who is a guest and the arm\'s checks come from train/lib/guests.py',
+      'live' not in sys.modules and "'live.py'" not in SRC and 'import live' not in SRC and 'import guests as GU' in SRC and G.GU.__file__.endswith(os.path.join('lib', 'guests.py')))
+check('the planner holds no classifier and no reader of the arm\'s results of its own', 'L6-CARGO-BLOCKED' not in SRC and ".get('cargo_blocked')" not in SRC and ".get('rc')" not in SRC and 'l6-%d-res' not in SRC and 'def arm_' not in SRC)
 check('the program holds no documentation pattern of its own (the one line that names Documentation is lane 6\'s allow-list of gate script folders)',
       [l for l in SRC.splitlines() if 'Documentation' in l and not l.startswith('GATE_SCRIPT = ')] == [] and 'docs-at-once' not in SRC and "'docs/'" not in SRC and 'DOCS_RE' not in SRC)
 

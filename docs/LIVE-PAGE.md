@@ -70,7 +70,10 @@ label is plain "release".
 ## Guest changes
 
 A **guest** is an outside author: anyone other than the fleet's own account or a robot. The rule is one function,
-`author_kind` in `train/bin/live.py`:
+`author_kind` in `train/lib/guests.py`. That library is the ONE definition of who is a guest and of what became of each
+of the guest arm's standard checks; the page (`train/bin/live.py`), the planner of a guest's own rows
+(`train/bin/guest_rows.py`) and the watchdog (`train/bin/watchdog.py`, rule GUEST-WAITING) all use it, and none of them
+holds a copy. The page must be run from the checkout, with `train/lib` beside `train/bin`.
 
 | Answer | When |
 |---|---|
@@ -126,11 +129,13 @@ change's own tests. The guest arm records them itself, NOT in the train's row st
 record: `l6-<change>-res-<host>-par.json` in the arm_worker folder (`TRAIN_ARM_WORKER`, default
 `/var/tmp/example-lane/arm_worker`), a JSON list with one item for each check. Only `key`, `rc` and `cargo_blocked` are read; the
 checks' output (`tail`) is searched for one literal marker and never reaches the page. With a file from each of two hosts the newer is used. A file over 200 KB, or
-one that is not a JSON list, reads as "not known".
+one that is not a JSON list, reads as "not known". The reader is `read_arm` and the table below is `classify`, both in
+`train/lib/guests.py`; whether a result counts for a change's present commit is `arm_state` there (the file is later
+than the commit, and the arm's own log decides when it names a commit).
 
 | In the file | Counted as |
 |---|---|
-| `rc` 0 | run, passed |
+| `rc` 0 | run, passed (the library keeps "passed although cargo was blocked" as a class of its own for the planner; the page counts it with the passed) |
 | `rc` another number, and `cargo_blocked` 1 or more or the marker `L6-CARGO-BLOCKED` in its `tail` | run, **needs a build host**: not a failure; its key is named |
 | `rc` another number with neither of those, or `TIMEOUT`, and its key is on the hand-kept list (below) | run, **fails on main too**: not charged to the change; its key and the list's note are shown |
 | `rc` another number with neither of those, or `TIMEOUT` | run, failed: its key is named, shortened to the script's file name (`short_key`) |

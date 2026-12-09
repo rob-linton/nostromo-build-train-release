@@ -2371,9 +2371,145 @@ def a_signed_change_refused_for_the_same_reason_round_after_round_is_said():
        "through the rule list: each alert once")
 
 
+@case
+def a_guest_change_waiting_with_nothing_started_is_said():
+    # 9 Dec 2026 (the owner: guest access must work "without hand holding"): #86105 sat admitted while its arm had refused it
+    # and nothing relaunched the arm; four more had their standard checks and then nothing started their own tests.
+    # A made-up store in memory and a temp arm folder: nothing live is read.
+    import sqlite3 as sq
+    ha = tempfile.mkdtemp(prefix="wd-guest-arm-")
+    H3, H1 = NOW - 3 * 3600, NOW - 3600
+    sha = lambda pr: ("%08x" % (pr * 7919)) + "0" * 32
+
+    def store(changes, rows=()):
+        c = sq.connect(":memory:")
+        c.executescript(T._TABLES)
+        for ch in changes:
+            d = dict(pr=7000, author="guest-contributor-SampleCompany", state="OPEN", labels='["train"]', draft=0, since=H3)
+            d.update(ch)
+            c.execute("INSERT INTO changes (pr, head, base, draft, state, labels, author, head_since) VALUES (?,?,?,?,?,?,?,?)",
+                      (d["pr"], d.get("head", sha(d["pr"])), "main", d["draft"], d["state"], d["labels"], d["author"], d["since"]))
+        for tag, pr, sha8, state in rows:
+            c.execute("INSERT INTO rows (tag, pr, sha8, state) VALUES (?,?,?,?)", (tag, pr, sha8, state))
+        return c
+
+    def arm(pr, when, items=None, raw=None):
+        path = os.path.join(ha, "l6-%d-res-worker_a-par.json" % pr)
+        with open(path, "w") as fh:
+            fh.write(raw if raw is not None else json.dumps(items if items is not None else [{"key": "scripts/a.sh", "rc": 0, "cargo_blocked": 0, "tail": "TAIL-TEXT"}]))
+        os.utime(path, (when, when))
+
+    def log(pr, text, when):
+        path = os.path.join(ha, "run-%d-par.log" % pr)
+        with open(path, "wb") as fh:
+            fh.write(text if isinstance(text, bytes) else text.encode())
+        os.utime(path, (when, when))
+
+    def al(changes, rows=(), hold_file=None, now=NOW):
+        g = W.guest_waiting_facts(store(changes, rows), now, ha)
+        f = healthy(guest_waiting=g, hold_file=hold_file)
+        f["now"] = now
+        return W.rule_guest_waiting(f), g
+
+    # (i) armed, no standard checks
+    a, g = al([{"pr": 7001}])
+    eq([(x.id, x.severity) for x in a], [("GUEST-WAITING", "warn")], "three hours at its commit and no arm result: ONE warning")
+    eq(a[0].evidence, {"changes": [{"pr": 7001, "which": "i", "secs": 3 * 3600, "head": sha(7001)[:8]}]})
+    assert "#7001 (armed, no standard checks: 3 h 00 min at commit %s and the guest arm has no result for it; the arm has left no log)" % sha(7001)[:8] in a[0].message, a[0].message
+    assert "1 guest change(s) have waited over 2 h 00 min" in a[0].message and "relaunch the arm" in a[0].message and "say so on the change" not in a[0].message, a[0].message
+    log(7001, "7001 ARM-REFUSED DENY 7001 #7001 is not open (relaunch the arm)\nARM-REFUSED 7001 head=abc DENY 7001 #7001 is not open\nHOST-CHAIN-DONE 03:05Z\n\n", NOW - 9000)
+    a, _ = al([{"pr": 7001}])
+    assert "; the arm's log ends: \"HOST-CHAIN-DONE 03:05Z\")" in a[0].message, a[0].message
+    log(7001, b"x\n\x1b[31mRED\x1b[0m \x07 " + b"y" * 400 + b"\n", NOW - 9000)
+    a, _ = al([{"pr": 7001}])
+    shown = a[0].message.split("the arm's log ends: \"", 1)[1].split("\")", 1)[0]
+    assert len(shown) == 160 and "\x1b" not in a[0].message and "\x07" not in a[0].message and "\n" not in a[0].message and shown.startswith("\\x1b[31mRED"), repr(shown)
+    eq(al([{"pr": 7001, "since": NOW - 7200}])[0], [], "exactly two hours is not over two hours")
+    eq(len(al([{"pr": 7001, "since": NOW - 7201}])[0]), 1, "one second over is")
+    eq(al([{"pr": 7001, "since": H1}])[0], [], "one hour at its commit: nothing yet")
+    arm(7002, H3 - 600)                                  # a result, but written before the present commit appeared
+    a, g = al([{"pr": 7002}])
+    eq((g["changes"][0]["arm"], a[0].evidence["changes"][0]["which"]), ("earlier", "i"), "a result for an EARLIER commit is no result for this one: (i)")
+    # (ii) standard checks done, own tests not started
+    arm(7003, H3 + 300)
+    a, g = al([{"pr": 7003}])
+    eq((g["changes"][0]["arm"], g["changes"][0]["own_rows"]), ("here", 0))
+    eq(a[0].evidence, {"changes": [{"pr": 7003, "which": "ii", "secs": 3 * 3600 - 300, "head": sha(7003)[:8]}]})
+    assert "#7003 (standard checks done, own tests not started: 2 h 55 min since the checks ended and no test run of its own has started at commit %s)" % sha(7003)[:8] in a[0].message, a[0].message
+    assert "if nothing of it is runnable (documentation, end-to-end or instruction files only), say so on the change; otherwise its own rows have not been started" in a[0].message
+    assert "relaunch the arm" not in a[0].message and "TAIL-TEXT" not in a[0].message
+    s8 = sha(7003)[:8]
+    for state in ("ended", "running", "queued", "notrun"):
+        eq(al([{"pr": 7003}], rows=[("gfe7003-file-%s-j" % s8, 7003, s8, state)])[0], [], "a row of its own at the commit, state %s: its own tests have started" % state)
+    eq(al([{"pr": 7003}], rows=[("gatedef-%s-t" % s8, None, s8, "ended")])[0], [], "a row the store holds with no change number counts by its commit (gatedef-108af324-t, 9 Dec)")
+    eq(len(al([{"pr": 7003}], rows=[("gfe7003-file-aaaaaaaa-j", 7003, "aaaaaaaa", "ended"), ("gfe7004-file-bbbbbbbb-j", 7004, "bbbbbbbb", "running")])[0]), 1,
+       "a row at an EARLIER commit of the change, or of another change, is not a start at this commit")
+    arm(7004, H1)                                        # five hours at its commit, checks ended one hour ago
+    eq(al([{"pr": 7004, "since": NOW - 5 * 3600}])[0], [], "(ii) counts from the result, not from the commit: one hour since the checks is nothing yet")
+    arm(7005, H3 - 600); log(7005, "7005 ARM 7005 head=%s slots=4\n" % sha(7005)[:8], H3 - 600 + 30)
+    a, g = al([{"pr": 7005}])
+    eq((g["changes"][0]["arm"], a[0].evidence["changes"][0]["which"]), ("here", "ii"), "the arm's own log names this commit: the result counts for it (the page's rule), so this is (ii), not (i)")
+    arm(7006, H3 + 300); log(7006, "7006 ARM 7006 head=deadbeef\n", H3 + 300)
+    a, g = al([{"pr": 7006}])
+    eq((g["changes"][0]["arm"], a[0].evidence["changes"][0]["which"]), ("earlier", "i"), "the arm's log names ANOTHER commit: no result for this one, whatever the file's time")
+    # each condition that makes it quiet, alone
+    for what, ch in (("a draft", {"draft": 1}), ("a hold label", {"labels": '["train", "hold"]'}), ("a hold label with a word before it", {"labels": '["train", "train-hold"]'}),
+                     ("no train label", {"labels": '["bug"]'}), ("no label", {"labels": "[]"}), ("labels that are not a list", {"labels": '"train"'}), ("labels that are not JSON", {"labels": "train"}),
+                     ("a fleet author", {"author": "demo-maintainer"}), ("a robot", {"author": "dependabot[bot]"}), ("a robot as the store writes it", {"author": "app/dependabot"}),
+                     ("no author on record", {"author": None}), ("merged", {"state": "MERGED"}), ("closed", {"state": "CLOSED"}), ("no time on record for its commit", {"since": None})):
+        for pr in (7001, 7003):                          # one that would be (i), one that would be (ii)
+            eq(al([dict(ch, pr=pr)])[0], [], "%s: nothing said (#%d)" % (what, pr))
+    eq(al([{"pr": 7001}, {"pr": 7003}], hold_file={"7001"})[0][0].evidence["changes"], [{"pr": 7003, "which": "ii", "secs": 3 * 3600 - 300, "head": sha(7003)[:8]}],
+       "a line in rr/hold-int.txt holds that change only")
+    eq(len(al([{"pr": 7001, "labels": '["train2"]'}])[0]), 1, "train2 is a train label")
+    eq(len(al([{"pr": 7001}], hold_file=None)[0]), 1, "a hold file that cannot be read holds nothing")
+    arm(7007, H3 + 300, raw="{not json")
+    a, g = al([{"pr": 7007}])
+    eq((g["changes"][0]["arm"], a), ("unknown", []), "a result that cannot be read is not known, which is neither (i) nor (ii): nothing said")
+    # one alert for all, both kinds, a cap on the names
+    a, _ = al([{"pr": 7003}, {"pr": 7001}])
+    eq((len(a), [x["pr"] for x in a[0].evidence["changes"]]), (1, [7001, 7003]), "two changes, both kinds: one alert, in number order")
+    assert "relaunch the arm" in a[0].message and "say so on the change" in a[0].message and a[0].message.count("GUEST") == 0
+    a, _ = al([{"pr": 7100 + i} for i in range(9)])
+    assert a[0].message.startswith("9 guest change(s)") and " and 3 more." in a[0].message and "#7105" in a[0].message and "#7106 " not in a[0].message, a[0].message
+    eq(len(a[0].evidence["changes"]), 9, "the evidence keeps them all")
+    # a store that cannot be read says nothing; so does no fact at all
+    eq(W.guest_waiting_facts(sq.connect(":memory:"), NOW, ha), None, "no changes table: not known")
+    closed = store([{"pr": 7001}]); closed.close()
+    eq(W.guest_waiting_facts(closed, NOW, ha), None, "a closed store: not known")
+    eq(W.rule_guest_waiting(healthy(guest_waiting=None)), []); eq(W.rule_guest_waiting(healthy()), []); eq(W.rule_guest_waiting(healthy(guest_waiting={"changes": []})), [])
+    eq(W.guest_waiting_facts(store([{"pr": 7001, "author": "demo-maintainer"}]), NOW, ha), {"changes": []}, "no guest change open: nothing to look at, and no arm file is read")
+    # the watchdog runs it, over the store's tables: skipped (and its alert held) while the recorder is not writing
+    assert [x for x in W.RULES if x[0] is W.rule_guest_waiting] == [(W.rule_guest_waiting, "GUEST-WAITING", True)]
+    g = W.guest_waiting_facts(store([{"pr": 7001}]), NOW, ha)
+    eq([x.id for x in W.evaluate(healthy(guest_waiting=g))[0] if x.id.startswith("GUEST")], ["GUEST-WAITING"])
+    stale = healthy(guest_waiting=g); stale["store_stale"] = True
+    al2, blind = W.evaluate(stale)
+    assert not [x for x in al2 if x.id.startswith("GUEST")] and "GUEST-WAITING" in blind
+    eq(W.GUEST_WAITING_S, 7200, "the default threshold is two hours")
+    got = subprocess.run([sys.executable, "-B", "-c", "import watchdog; print(watchdog.GUEST_WAITING_S)"], capture_output=True, text=True,
+                         cwd=os.path.join(REPO, "train", "bin"), env=dict(os.environ, TRAIN_WD_GUEST_WAITING_S="600"))
+    eq(got.stdout.strip(), "600", "TRAIN_WD_GUEST_WAITING_S sets it")
+    # a real pass reads the facts itself, from the temp store and the temp arm folder beside the temp rr: never the live ones
+    assert W.ARM_WORKER.startswith(TMP), W.ARM_WORKER
+    c = T.db()
+    try:
+        f = _real_gather(c, now=NOW, inject={"procs": procs(), "units": {}, "agent": 0, "arm_units": [], "timers": {}})
+        assert f["guest_waiting"] is not None and all(isinstance(x["pr"], int) for x in f["guest_waiting"]["changes"]), f["guest_waiting"]
+    finally:
+        c.close()
+
+
 def main():
     fails = 0
+    only = set(sys.argv[1:])                 # case names: run only these (the planted-fault runners use it); none = every case
+    unknown = only - {fn.__name__ for fn in CASES}
+    if unknown:
+        print("no such case: " + ", ".join(sorted(unknown)))
+        return 2
     for fn in CASES:
+        if only and fn.__name__ not in only:
+            continue
         try:
             fn()
             print(f"PASS {fn.__name__}")
@@ -2381,7 +2517,7 @@ def main():
             fails += 1
             where = traceback.extract_tb(e.__traceback__)[-1]
             print(f"FAIL {fn.__name__}: {type(e).__name__}: {e} (line {where.lineno})")
-    print(f"{len(CASES) - fails} passed, {fails} failed")
+    print(f"{(len(only) or len(CASES)) - fails} passed, {fails} failed")
     shutil.rmtree(TMP, ignore_errors=True)
     return 1 if fails else 0
 

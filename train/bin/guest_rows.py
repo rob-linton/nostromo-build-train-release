@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """guest_rows.py: plans a guest change's OWN test rows from the files it changes. DRY mode only: it launches nothing.
 
-A guest is an outside author (live.author_kind: not one of the fleet's own logins, not a robot). Today the guest arm runs a
+A guest is an outside author (guests.author_kind in train/lib: not one of the fleet's own logins, not a robot). Today the guest arm runs a
 guest change's STANDARD checks and then nothing starts the change's own tests; lane 6 placed them by hand on 9 Dec 2026.
 This program is the missing step's planner (docs/GUEST-ROWS.md; the owner's order of 9 Dec 2026: "guest access to the
 train needs to work correctly and smoothly without hand holding").
@@ -12,7 +12,8 @@ train needs to work correctly and smoothly without hand holding").
                                     person to compare. It is never run by this program.
 
 Everything else here READS: the train's store (opened read-only), guest intake's admission files, the guest arm's
-result files, lane 6's one shared definition of a documentation file (rr/docs_no_rows.py, used as it is), lane 6's own
+result files (through train/lib/guests.py, the one reader and the one classifier of them, shared with the status page
+and the watchdog), lane 6's one shared definition of a documentation file (rr/docs_no_rows.py, used as it is), lane 6's own
 calculator for the feature-gated rows (rr/gated-rows.py, git reads only, no cargo), lane 6's clone of the product (git
 reads only, never a fetch) and GitHub's file list of a change (one read for each change and commit, kept in --cache).
 
@@ -24,7 +25,6 @@ usage: guest_rows.py [--dry] [--pr N] [--cache DIR] [--json FILE] [--ask-docs] [
        guest_rows.py --launch        refused: launching is not built
 """
 import argparse
-import glob
 import importlib.util
 import json
 import os
@@ -37,25 +37,18 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-def _live():
-    """The status page's module, for the ONE rule on who is a guest and the ONE hold-label pattern."""
-    spec = importlib.util.spec_from_file_location('live', os.path.join(HERE, 'live.py'))
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
-
-
-L = _live()
+sys.path.insert(0, os.path.join(HERE, '..', 'lib'))
+import guests as GU   # noqa: E402   who is a guest; the guest arm's standard checks: ONE definition, shared with the page and the watchdog
 
 STATE = os.environ.get('TRAIN_V3_STATE', os.path.expanduser('~/train-v3'))
 RR = os.environ.get('TRAIN_RR', '/var/tmp/example-lane/rr')
-ARM_WORKER = os.environ.get('TRAIN_ARM_WORKER', os.path.join(os.path.dirname(RR.rstrip('/')), 'arm_worker'))
+ARM_WORKER = GU.ARM_WORKER        # the guest arm's result files ($TRAIN_ARM_WORKER)
 CLONE = os.environ.get('TRAIN_PRODUCT_CLONE', '/home/reviewer/src/sample_project6')       # lane 6's clone: read, never fetched into
 GH_CWD = os.environ.get('TRAIN_GH_CWD', '/home/reviewer/src/sample_project-bt-skill')      # a clone with the gh login context
 GH_REPO = os.environ.get('TRAIN_PRODUCT_REPO', 'ExampleOrg/sample_project')
 GH = os.environ.get('TRAIN_GH', 'gh')                # the GitHub command; a test points it at nothing
 
-TRAIN_LABELS = ('train', 'train2')
+TRAIN_LABELS = GU.TRAIN_LABELS
 MAX_ROWS = 6             # planned rows for one change; a row past it is left out and named
 MAX_FE = 40              # test files and folders in one Flutter file row
 MAX_TESTS = 40           # test programs in one Rust row
@@ -72,7 +65,6 @@ CRATE_FEATURES = {'sample_project-api': 's3,azure,test-license-injection,dev-moc
 I18N_TESTS = 'test/core/i18n'
 # The scoped tests-lane step, byte for byte from launcher 1483, with the base commit put in at @BASE@.
 TL_STEP = ('T:check-tests-lane|( cd .. && B=@BASE@; P=$(mktemp -d); trap "rm -rf \\"$P\\"" EXIT; G=$(git rev-parse --absolute-git-dir); C=$(cd "$(git rev-parse --git-common-dir)" && pwd); git init -q --bare "$P" && git --git-dir="$P" config core.bare false && echo "$C/objects" > "$P/objects/info/alternates" && git rev-parse HEAD > "$P/HEAD" && cp "$G/index" "$P/index" && git --git-dir="$P" update-ref refs/remotes/origin/main $B || exit 2; echo "TL-PRIV real-origin/main-before=$(git rev-parse -q --verify refs/remotes/origin/main) private-origin/main=$(git --git-dir="$P" rev-parse origin/main) head=$(git --git-dir="$P" rev-parse HEAD)"; L=scripts/check-tests-lane; GIT_DIR="$P" GIT_WORK_TREE="$PWD" bash $L.sh; r=$?; echo "TL-PRIV real-origin/main-after=$(git rev-parse -q --verify refs/remotes/origin/main) rc=$r"; exit $r )')
-MARKER = 'L6-CARGO-BLOCKED'
 
 SHA40 = re.compile(r'^[0-9a-f]{40}$')
 SAFE_FE = re.compile(r'^test(/[A-Za-z0-9_][A-Za-z0-9_.-]*)+$')              # a Flutter test path, relative to frontend/
@@ -146,33 +138,6 @@ def gate_token(key):
     return '+'.join(parts)
 
 
-def arm_split(arm):
-    """Pure. The guest arm's result list -> what became of each standard check, by its key:
-      blocked   a real result code that is not 0, with cargo blocked (the count, or the marker in its tail): the check
-                could not run where the arm runs. Not failed: not run, it needs a build host.
-      not_run   the arm wrote NOT-RUN: left for the ordinary rows.
-      failed    a real result code that is not 0 and cargo was not blocked: a failure, for the author.
-      passed_blocked  result 0 although cargo was blocked at least once.
-      unread    an item this cannot read.
-    The tail is looked at for the marker only; no tail text is ever copied anywhere."""
-    out = {'blocked': [], 'not_run': [], 'failed': [], 'passed_blocked': [], 'unread': 0}
-    for it in arm or []:
-        if not isinstance(it, dict) or not isinstance(it.get('key'), str):
-            out['unread'] += 1
-            continue
-        key, rc, cb = it['key'], it.get('rc'), it.get('cargo_blocked')
-        hit = (isinstance(cb, int) and not isinstance(cb, bool) and cb >= 1) or MARKER in str(it.get('tail') or '')
-        if rc == 'NOT-RUN':
-            out['not_run'].append(key)
-        elif isinstance(rc, bool) or not isinstance(rc, int):
-            out['unread'] += 1
-        elif rc != 0:
-            out['blocked' if hit else 'failed'].append(key)
-        elif hit:
-            out['passed_blocked'].append(key)
-    return out
-
-
 def tl_hint_expected(files):
     """Pure. The pick hint the scoped tests-lane row should get, AS FAR AS A FILE LIST SHOWS: 'tlscope=none' when no
     backend crate, migration, SQL file or workspace manifest is in it, else 'capped'. It is an expectation for a person
@@ -187,7 +152,7 @@ def tl_hint_expected(files):
 # ---------------------------------------------------------------------------------------------------------------------
 # The planner.
 
-def plan(files, pr, head, base, removed=(), arm=None, is_doc=None, docs_verdict=None, gated=None, test_tree=None,
+def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, docs_verdict=None, gated=None, test_tree=None,
          features=None, max_rows=MAX_ROWS, max_fe=MAX_FE, max_tests=MAX_TESTS, max_gates=MAX_GATES):
     """PURE: no input or output. The own rows of one guest change, from the files it changes -> (rows, notes).
 
@@ -196,7 +161,9 @@ def plan(files, pr, head, base, removed=(), arm=None, is_doc=None, docs_verdict=
     base          the commit the change is measured from (40 hex), or None when it is not known: then the two rows that
                   need it (gated, scoped tests-lane) are left out and a note says so
     removed       the paths in `files` that the change deletes: a deleted test is never asked to run
-    arm           the guest arm's result list ([{key, rc, cargo_blocked, tail, ...}]) or None
+    arm           the guest arm's result list ([{key, rc, cargo_blocked, tail, ...}]), or guests.classify()'s answer for
+                  it, or None. What became of each check is guests.classify()'s word, never this function's own.
+    known         the standard checks shown to fail on main too (guests.read_known()), when `arm` is the raw list
     is_doc        lane 6's one definition of a documentation file, as a function of one path (None: not on hand)
     docs_verdict  lane 6's verdict on the whole change when it was asked: (True, why) = documentation only, no rows;
                   (False, why) = its rows stay; None = not asked
@@ -225,7 +192,7 @@ def plan(files, pr, head, base, removed=(), arm=None, is_doc=None, docs_verdict=
     feats = dict(CRATE_FEATURES)
     feats.update(features or {})
     rows, notes = [], []
-    blocked_by_arm = arm_split(arm)
+    blocked_by_arm = GU.arm_keys(arm, known)
 
     if docs_verdict is not None and docs_verdict[0]:
         notes.append(note('docs-only', 'documentation checks only: lane 6\'s shared rule says this change is documentation only '
@@ -485,6 +452,9 @@ def plan(files, pr, head, base, removed=(), arm=None, is_doc=None, docs_verdict=
                           'them: ' + names(a['not_run'], 12), a['not_run']))
     if a['failed']:
         notes.append(note('arm-failed', 'failed in the standard checks; for its author: ' + names(a['failed'], 12), a['failed']))
+    if a['main_red']:
+        notes.append(note('arm-main-red', 'fails on main too (the list kept by hand), so it is not charged to this change and not run '
+                          'again: ' + names(a['main_red'], 12), a['main_red']))
     if a['passed_blocked']:
         notes.append(note('arm-passed-blocked', 'passed in the standard checks although cargo was blocked there; not run again by this '
                           'step: ' + names(a['passed_blocked'], 12), a['passed_blocked']))
@@ -522,10 +492,12 @@ def plan(files, pr, head, base, removed=(), arm=None, is_doc=None, docs_verdict=
 # ---------------------------------------------------------------------------------------------------------------------
 # Eligibility.
 
-def eligible(change, arm_result_mtime, intake_admitted, launched_before, fleet=None):
+def eligible(change, arm, intake_admitted, launched_before, fleet=None):
     """PURE. May this step act on the change at its present commit -> (yes or no, why).
     change: {'pr', 'head', 'state', 'draft', 'labels' (a list, or the store's JSON text), 'author', 'head_since'}.
-    arm_result_mtime: when the newest result file of the guest arm for this change was written (None: there is none).
+    arm: guests.read_arm()'s answer for the change (None: it has no result file), or only the time its newest result
+    file was written. Whether that result counts for the present commit is guests.arm_state()'s word (the page's rule:
+    the file is later than the commit, and the arm's own log decides when it names a commit).
     intake_admitted: guest intake has an admission file for this change AT THIS COMMIT (it decides who is let in; this
     step never does). launched_before: this step's own ledger already holds this change at this commit.
     Every condition that fails is named."""
@@ -537,7 +509,7 @@ def eligible(change, arm_result_mtime, intake_admitted, launched_before, fleet=N
         except ValueError:
             labels = []
     labels = [str(x) for x in (labels if isinstance(labels, (list, tuple)) else [])]
-    kind = L.author_kind(change.get('author'), fleet)
+    kind = GU.author_kind(change.get('author'), fleet)
     if change.get('state') != 'OPEN':
         why.append('it is not open')
     if kind != 'guest':
@@ -546,16 +518,21 @@ def eligible(change, arm_result_mtime, intake_admitted, launched_before, fleet=N
         why.append('it has no train label')
     if change.get('draft'):
         why.append('it is a draft')
-    if any(L.HOLD_LABEL.search(x) for x in labels):
+    if any(GU.HOLD_LABEL.search(x) for x in labels):
         why.append('it carries a hold label')
     if not SHA40.match(str(change.get('head') or '')):
         why.append('its commit is not known')
     if not intake_admitted:
         why.append('guest intake has not admitted it at this commit')
     since = change.get('head_since')
-    if arm_result_mtime is None:
+    since = since if isinstance(since, (int, float)) and not isinstance(since, bool) else None
+    res = arm if arm is None or isinstance(arm, dict) else {'ok': True, 'when': arm, 'head': ''}
+    state = GU.arm_state(res, since, str(change.get('head') or ''))
+    if state == 'none':
         why.append('its standard checks have no result yet')
-    elif not isinstance(since, (int, float)) or isinstance(since, bool) or arm_result_mtime <= since:
+    elif state == 'unknown':
+        why.append('the record of its standard checks could not be read')
+    elif state != 'here':
         why.append('its standard checks have no result newer than this commit')
     if launched_before:
         why.append('its own rows were already planned and launched at this commit')
@@ -610,25 +587,6 @@ def store_changes(conn, pr=None):
 def admitted(pr, head, rr=None):
     """Guest intake's own decision: its file guest-state/armed-<PR>-<first 8 of the commit>."""
     return bool(SHA40.match(str(head or ''))) and os.path.isfile(os.path.join(rr or RR, 'guest-state', 'armed-%d-%s' % (int(pr), head[:8])))
-
-
-def arm_result(pr, arm_worker=None):
-    """The newest result file of the guest arm for a change -> (when it was written, its list), or (None, None)."""
-    best = None
-    for f in glob.glob(os.path.join(arm_worker or ARM_WORKER, 'l6-%d-res-*-par.json' % int(pr))):
-        try:
-            t = os.path.getmtime(f)
-        except OSError:
-            continue
-        if best is None or t > best[0]:
-            best = (t, f)
-    if best is None:
-        return None, None
-    try:
-        data = json.load(open(best[1]))
-    except (OSError, ValueError):
-        return best[0], None
-    return best[0], data if isinstance(data, list) else None
 
 
 def file_list(pr, head, cache=None, gh=None):
@@ -756,9 +714,10 @@ def look(change, cache=None, ask_docs=False, base=None, is_doc=None, now=None):
     """Everything this step reads for ONE change, then the plan -> one dict for printing and for --json."""
     pr, head = int(change['pr']), str(change.get('head') or '')
     out = {'pr': pr, 'head': head, 'author': change.get('author'), 'base_ref': change.get('base'), 'rows': [], 'notes': [], 'reads': []}
-    arm_t, arm = arm_result(pr)
-    ok, why = eligible(change, arm_t, admitted(pr, head), False)       # no ledger yet: nothing was ever launched by this step
-    out.update(eligible=ok, reason=why, arm_result_at=arm_t)
+    res = GU.read_arm_full(pr, ARM_WORKER, known=GU.read_known())       # the one reader of the arm's results, with the list of checks that fail on main too
+    ok, why = eligible(change, res, admitted(pr, head), False)        # no ledger yet: nothing was ever launched by this step
+    out.update(eligible=ok, reason=why, arm_result_at=(res or {}).get('when'), arm_state=GU.arm_state(res, change.get('head_since'), head))
+    arm = {'checks': res['checks'], 'unread': res['unread']} if res and res.get('ok') else None
     if not SHA40.match(head):
         out['error'] = 'no commit on record for this change'
         return out
@@ -778,8 +737,8 @@ def look(change, cache=None, ask_docs=False, base=None, is_doc=None, now=None):
     if is_doc is not None and files and all(is_doc(f) for f in files) and ask_docs:
         verdict = docs_ask(head, pr)
     out['reads'].append('documentation rule: ' + ('lane 6\'s docs_no_rows.py' if is_doc is not None else 'lane 6\'s docs_no_rows.py is not on hand'))
-    if arm_t is not None and arm is None:
-        out['reads'].append('the arm\'s result file could not be parsed')
+    if res is not None and not res.get('ok'):
+        out['reads'].append('the arm\'s result file could not be read (over 200 KB, or not a list)')
     rows, notes = plan(files, pr, head, b, removed=gone, arm=arm, is_doc=is_doc, docs_verdict=verdict, gated=labels, test_tree=tree)
     out.update(rows=rows, notes=notes)
     return out
@@ -830,7 +789,7 @@ def main(argv=None):
         print('guest_rows: the train\'s store could not be read (%s)' % e, file=sys.stderr)
         return 2
     if not a.pr:
-        changes = [c for c in changes if L.author_kind(c.get('author')) == 'guest']
+        changes = [c for c in changes if GU.author_kind(c.get('author')) == 'guest']
     is_doc = load_is_doc()
     print('guest_rows DRY: nothing is launched, nothing is written%s. %d %s.' % (
         ' except ' + a.json if a.json else '', len(changes), 'change' if a.pr else 'open guest changes'))

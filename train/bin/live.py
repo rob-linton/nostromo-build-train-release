@@ -24,7 +24,7 @@ hour and the open ones by where they stand (GROUPS and status_of()). The release
 A "Guest changes" card under it counts the changes written by outside authors and the test runs the train gave them,
 with one row for each open one; a guest's change carries a "guest" chip on its slot and in the waiting list. A guest is
 any author other than the fleet's own logins ($TRAIN_FLEET_AUTHORS, comma-separated, default demo-maintainer) or a robot
-(author_kind() is the one rule). Authors come from the same GitHub read and from the store; the card adds four small
+(author_kind() in train/lib/guests.py is the one rule). Authors come from the same GitHub read and from the store; the card adds four small
 store reads and the last 400 KB of the automatic launcher's log (rr/autocover.log), never the whole file. The quick
 "standard checks" the guest arm runs for such a change are not in the store: they are read from the arm's own result
 files ($TRAIN_ARM_WORKER, default /var/tmp/example-lane/arm_worker; only each check's key, exit code and whether cargo was
@@ -44,10 +44,15 @@ import sqlite3
 import sys
 import time
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'lib'))
+# Who is a guest, and what became of each of the guest arm's standard checks: ONE definition, in train/lib/guests.py,
+# shared with the planner of a guest's own rows and the watchdog. The names are used below as they always were.
+from guests import (NOT_KNOWN, HOLD_LABEL, FLEET, fleet_authors, author_kind,                       # noqa: E402,F401
+                    ARM_WORKER, RED_ON_MAIN, ARM_MAX, ARM_FILE, CARGO_MARK, MAIN_NOTE, RED_MAX,
+                    short_key, cargo_blocked, arm_result, known_red, read_known, arm_at_head, read_arm)
+
 STATE = os.environ.get('TRAIN_V3_STATE', os.path.expanduser('~/train-v3'))
 RR = os.environ.get('TRAIN_RR', '/var/tmp/example-lane/rr')
-ARM_WORKER = os.environ.get('TRAIN_ARM_WORKER', '/var/tmp/example-lane/arm_worker')   # the guest arm's own record of the standard checks (read only)
-RED_ON_MAIN = os.environ.get('TRAIN_ARM_RED_ON_MAIN', os.path.join(STATE, 'ARM-RED-ON-MAIN.tsv'))   # standard checks judged, by hand, to fail on main too
 CACHE = os.environ.get('TRAIN_V3_CACHE', STATE)      # where the GitHub cache (pr-meta.json) is kept; a trial points it at a scratch folder
 CORES = 96
 SLOTS = {'worker_a': 'h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e'.split(),
@@ -593,7 +598,6 @@ GROUPS = [
     ('behind', 'waiting on another change', 'it is stacked on another change\'s branch, or the merge order names a change that must go first'),
     ('idle', 'nothing running and nothing asked for', 'ready, not held, not failed, and no test run going or waiting'),
 ]
-HOLD_LABEL = re.compile(r'(^|[-_ ])hold$|^hold([-_ ]|$)', re.I)
 
 
 def status_of(f):
@@ -731,37 +735,13 @@ def read_changes(c, now):
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Guests. A guest is an outside author: anyone other than the fleet's own account(s) or a robot. author_kind() is the
-# one rule. A change's author is the login GitHub lists for it while it is open (pr-meta.json 'user'), else the login the
+# one rule (train/lib/guests.py). A change's author is the login GitHub lists for it while it is open (pr-meta.json 'user'), else the login the
 # store keeps (changes.author). The "Guest changes" card counts guests' changes and the test runs the train gave them;
 # a guest's change also carries a 'guest' chip wherever the page already shows it. Logins and labels are other people's
 # text, like titles: page() escapes every piece.
-NOT_KNOWN = 'not known'
 GUEST_GAP = 2 * 3600         # a ready guest change open longer than this gets a mark: "not yet tested" or "own tests not yet run"
 GUEST_ROWS = 12              # the table shows this many open guest changes, oldest first
 LOG_TAIL = 400000            # how much of the end of the automatic launcher's log is read, in bytes
-
-
-def fleet_authors(text=None):
-    """Pure. The fleet's own logins from the TRAIN_FLEET_AUTHORS setting (comma-separated) -> a tuple, lower case.
-    Unset or empty means the default, demo-maintainer."""
-    return tuple(x.strip().lower() for x in (text or '').split(',') if x.strip()) or ('demo-maintainer',)
-
-
-FLEET = fleet_authors(os.environ.get('TRAIN_FLEET_AUTHORS'))
-
-
-def author_kind(login, fleet=None):
-    """Pure. THE rule for who wrote a change, from its author's GitHub login -> 'fleet' (the login is one of the fleet's
-    own), 'bot' (it ends in '[bot]', as GitHub writes a robot, or starts with 'app/', as the store does), 'guest' (anyone
-    else: an outside author) or 'not known' (no login on record: never a guest)."""
-    s = str(login or '').strip().lower()
-    if not s:
-        return NOT_KNOWN
-    if s in (FLEET if fleet is None else fleet):
-        return 'fleet'
-    if s.endswith('[bot]') or s.startswith('app/'):
-        return 'bot'
-    return 'guest'
 
 
 def author_key(login):
@@ -885,139 +865,8 @@ def read_looks(prs, now, path=None, back=LOG_TAIL):
 # ONE literal marker and never reaches the page. The arm runs on a box where cargo is blocked on purpose: a check that
 # needs cargo is stubbed there, ends non-zero, counts its blocked calls in 'cargo_blocked' and leaves the marker
 # L6-CARGO-BLOCKED in its tail. That is not a failure: the check "needs a build host", and one of the change's own rows
-# on a build host settles it.
-ARM_MAX = 200000             # a result file larger than this is not read: its checks are "not known"
-ARM_FILE = re.compile(r'^l6-(\d+)-res-[A-Za-z0-9_.-]+-par\.json$')
-PLAIN_NAMES = {'run', 'test', 'tests', 'check', 'main', 'selftest', 'build'}      # file names that say nothing without their folder
-CARGO_MARK = 'L6-CARGO-BLOCKED'                      # the one thing looked for in a check's output
-
-
-def short_key(key, limit=60):
-    """Pure. A check's key as its script's file name, keeping its arguments: 'scripts/check-as-built-refs.sh' ->
-    'check-as-built-refs.sh'; 'Documentation/verification/check-anchors.py' -> 'check-anchors.py';
-    'bench/clearance-leak/run.sh selftest' -> 'clearance-leak/run.sh selftest' (a file called run, test or the like keeps
-    its folder); 'L9:check-migration-order.sh' -> 'check-migration-order.sh'. Still someone else's text: page() escapes it."""
-    words = str(key or '').split()
-    if not words:
-        return ''
-    parts = [x for x in re.sub(r'^[A-Za-z]\d+:', '', words[0]).split('/') if x] or [words[0]]
-    name = parts[-1]
-    if len(parts) > 1 and name.rsplit('.', 1)[0].lower() in PLAIN_NAMES:
-        name = parts[-2] + '/' + name
-    return ' '.join([name] + words[1:])[:limit]
-
-
-def cargo_blocked(x):
-    """Pure. Did this check stop because cargo is blocked where the guest arm runs? Its 'cargo_blocked' count is 1 or
-    more, or its output carries the marker. (Only asked of a check that ended with a non-zero number.)"""
-    n = x.get('cargo_blocked')
-    try:
-        counted = not isinstance(n, bool) and n is not None and float(n) >= 1
-    except (TypeError, ValueError):
-        counted = False
-    return counted or CARGO_MARK in str(x.get('tail') or '')
-
-
-def arm_result(items, when=None, known=None):
-    """Pure. The guest arm's result list -> {'run': checks the arm ran, 'passed': how many of them ended 0, 'failed': [the
-    short keys of those that really failed], 'main_red': [(short key, note) of those that fail on main too], 'blocked':
-    [the short keys of those that need a build host], 'skipped': checks listed but left alone by the arm, 'when': the
-    file's time}; None when `items` is not a list.
-    known: {a check's key exactly as the arm records it: a short note}, the checks someone has shown to fail on main
-    itself (known_red(): a list kept by hand). In order:
-      rc 0                                  passed (on the list or not)
-      rc another number, cargo blocked      needs a build host (cargo_blocked(): not a failure, on the list or not)
-      rc another number, or the word TIMEOUT   fails on main too when its key is on the list; otherwise failed
-      rc any other word (NOT-RUN, N/A)      not run: neither passed nor failed
-    run = passed + failed + those that fail on main too + those that need a build host."""
-    if not isinstance(items, list):
-        return None
-    known = known or {}
-    out = {'run': 0, 'passed': 0, 'failed': [], 'main_red': [], 'blocked': [], 'skipped': 0, 'when': when}
-    for x in items:
-        if not isinstance(x, dict):
-            continue
-        rc = x.get('rc')
-        name = short_key(x.get('key')) or 'a check with no name'
-        number = isinstance(rc, int) and not isinstance(rc, bool)
-        if not number and str(rc).strip().upper() != 'TIMEOUT':
-            out['skipped'] += 1
-            continue
-        out['run'] += 1
-        if number and rc == 0:
-            out['passed'] += 1
-        elif number and cargo_blocked(x):
-            out['blocked'].append(name)
-        elif str(x.get('key') or '').strip() in known:
-            out['main_red'].append((name, known[str(x.get('key') or '').strip()] or MAIN_NOTE))
-        else:
-            out['failed'].append(name)
-    return out
-
-
-MAIN_NOTE = 'being fixed on main'                    # said of a check on the list whose entry has an empty note
+# on a build host settles it. The reading and the classes are train/lib/guests.py's (read_arm, classify, arm_at_head).
 NOTE_MAX = 80                                        # a note is cut at this many characters on the page
-RED_MAX = 65536                                      # at most this much of the list file is read
-
-
-def known_red(text):
-    """Pure. The hand-kept list of standard checks that fail on main too -> {key: note}. One entry a line, three fields
-    separated by tabs: the check's key exactly as the guest arm records it; a short note in plain words (may be empty);
-    who judged it and when, with the evidence. A line starting with '#' is a comment. A line without all three fields,
-    or with no key or no third field, is ignored. The note is other people's text: page() escapes it."""
-    out = {}
-    for ln in (text or '').split('\n'):
-        if not ln.strip() or ln.lstrip().startswith('#'):
-            continue
-        f = [x.strip() for x in ln.rstrip('\r').split('\t')]
-        if len(f) >= 3 and f[0] and f[2]:
-            out[f[0]] = f[1]
-    return out
-
-
-_RED = {'key': None, 'v': {}}            # the list as last parsed: read again only when the file changes
-
-
-def read_known(path=None):
-    """The list of standard checks that fail on main too (known_red()), from <state>/ARM-RED-ON-MAIN.tsv or the file
-    $TRAIN_ARM_RED_ON_MAIN names. A missing or unreadable file is no entries. At most RED_MAX bytes are read (a line cut
-    by that limit is dropped), and the file is parsed again only when its time or size changes. Nothing is written."""
-    path = path or RED_ON_MAIN
-    try:
-        st = os.stat(path)
-        key = (path, st.st_mtime_ns, st.st_size)
-        if _RED['key'] != key:
-            with open(path, 'rb') as fh:
-                text = fh.read(RED_MAX + 1).decode('utf-8', 'replace')
-            if len(text.encode('utf-8', 'replace')) > RED_MAX:
-                text = text[:RED_MAX].rsplit('\n', 1)[0]
-            _RED.update(key=key, v=known_red(text))
-        return _RED['v']
-    except OSError:
-        return {}
-
-
-def arm_at_head(res, since, head=''):
-    """Pure. One change's standard checks as the card uses them -> {'state', 'run', 'passed', 'failed', 'main_red', 'blocked', 'skipped', 'when'}.
-    res: read_arm()'s answer (None = no result file; {'ok': False} = one that could not be read; else arm_result()'s
-    figures plus 'head', the commit the arm's own log names, or '').
-    since: when the change's PRESENT commit appeared (the store's head_since, else GitHub's created_at); head: that commit.
-    state: 'none' (no record); 'unknown' (not readable); 'here' (the checks ran on the present commit: the result file is
-    later than the commit, or the arm's log names this commit); 'earlier' (the file is older than the commit, or the log
-    names another commit); 'undated' (nothing says when the present commit appeared)."""
-    if res is None:
-        return {'state': 'none', 'run': 0, 'passed': 0, 'failed': [], 'main_red': [], 'blocked': [], 'skipped': 0, 'when': None}
-    if not res.get('ok'):
-        return {'state': 'unknown', 'run': 0, 'passed': 0, 'failed': [], 'main_red': [], 'blocked': [], 'skipped': 0, 'when': res.get('when')}
-    named, head = (res.get('head') or '').lower(), (head or '').lower()
-    if named and head:
-        state = 'here' if head.startswith(named) else 'earlier'
-    elif since:
-        state = 'here' if (res.get('when') or 0) > since else 'earlier'
-    else:
-        state = 'undated'
-    return {'state': state, 'run': res['run'], 'passed': res['passed'], 'failed': list(res['failed']), 'main_red': [tuple(x) for x in (res.get('main_red') or [])],
-            'blocked': list(res.get('blocked') or []), 'skipped': res['skipped'], 'when': res.get('when')}
 
 
 def checks_words(a):
@@ -1052,61 +901,6 @@ def on_main_words(n):
 def build_host_words(n):
     """Pure. '1 needs a build host', '2 need a build host', '0 need a build host'."""
     return '%d %s a build host' % (n, 'needs' if n == 1 else 'need')
-
-
-_ARM = {'dir': None, 'names': {}, 'files': {}}       # the folder's listing (kept while the folder is unchanged) and each file as last parsed
-
-
-def read_arm(pr, folder=None, known=None):
-    """The guest arm's newest result for one change -> None when there is no result file for it; {'ok': False, 'when'}
-    when the newest cannot be used (over ARM_MAX bytes, not JSON, not a list) or the folder cannot be read; else
-    arm_result()'s figures with 'ok': True and 'head': the commit named by the arm's log (run-<change>-par.log, when it
-    begins with an ARM line and was written with the result file; a later refused attempt overwrites the log, and then
-    it says nothing). With a file for each of two hosts the newer is the one used. known: see arm_result. Nothing is written."""
-    folder = folder or ARM_WORKER
-    try:
-        at = os.stat(folder)
-        key = (folder, at.st_mtime_ns)
-        if _ARM['dir'] != key or time.time() - at.st_mtime < 2:      # list the folder again only when a file was added or removed (or may be, this second)
-            names = collections.defaultdict(list)
-            for n in os.listdir(folder):
-                m = ARM_FILE.match(n)
-                if m:
-                    names[int(m.group(1))].append(n)
-            _ARM.update(dir=key, names=names, files={})
-    except OSError:
-        return {'ok': False, 'when': None}
-    best = None
-    for n in _ARM['names'].get(int(pr), ()):
-        try:
-            st = os.stat(os.path.join(folder, n))
-        except OSError:
-            continue
-        if best is None or st.st_mtime > best[1].st_mtime:
-            best = (n, st)
-    if best is None:
-        return None
-    path, st = os.path.join(folder, best[0]), best[1]
-    key = (st.st_mtime_ns, st.st_size, tuple(sorted((known or {}).items())))     # a change to the list is a change to the answer
-    if (_ARM['files'].get(path) or (None,))[0] == key:
-        return _ARM['files'][path][1]
-    out = {'ok': False, 'when': st.st_mtime}
-    try:
-        if st.st_size <= ARM_MAX:
-            with open(path, 'rb') as fh:
-                got = arm_result(json.loads(fh.read(ARM_MAX + 1).decode('utf-8', 'replace')), st.st_mtime, known)
-            if got is not None:
-                out = dict(got, ok=True, head='')
-                log = os.path.join(folder, 'run-%d-par.log' % int(pr))
-                if abs(os.stat(log).st_mtime - st.st_mtime) <= 120:      # the log of this same arm, not of a later attempt
-                    with open(log, 'rb') as fh:
-                        m = re.match(r'%d ARM %d head=([0-9a-f]{8})\b' % (int(pr), int(pr)), fh.read(400).decode('utf-8', 'replace'))
-                    out['head'] = m.group(1) if m else ''
-    except (OSError, ValueError):
-        pass
-    if time.time() - st.st_mtime >= 2:                   # a file written this second may still be being written: read it again next round
-        _ARM['files'][path] = (key, out)
-    return out
 
 
 def guest_summary(now, changes, runs, running=None, waiting=None, total=None, start=None, runs_start=None, looks=None, fleet=None, cap=GUEST_ROWS, mismatch=(), arms=None):
@@ -1502,7 +1296,7 @@ def enrich(d, now):
         red = read_known()
         ask = [ch['pr'] for ch in gs['changes'] if ch['state'] == 'OPEN']        # the launcher's log is read only while a guest change is open
         g = d['guests'] = guest_summary(now, gs['changes'], gs['runs'], on_slot, {int(x['pr']): x['n'] for x in d['queue'] if x['pr'].isdigit()}, gs['total'], gs['start'], gs['runs_start'],
-                                        read_looks(ask, now) if ask else {'hours': 0.0, 'looks': {}}, mismatch=gs['mismatch'], arms={n: read_arm(n, known=red) for n in ask})
+                                        read_looks(ask, now) if ask else {'hours': 0.0, 'looks': {}}, mismatch=gs['mismatch'], arms={n: read_arm(n, ARM_WORKER, known=red) for n in ask})
         for r in g['rows']:
             r['info'] = info(r['pr'], str(r['pr']) in rel_n)
     busy = sum(len(v['slots']) for v in d['hosts'].values())
