@@ -246,15 +246,15 @@ CLOSING = re.compile(r"\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b(\s*:?\s+)((?:
 # the C-A2 v1 refusal codes (agreed with L3, 4 Dec): nothing else is ever written (L3 review HIGH 6)
 V1_CODES = {"draft", "hold", "fork", "not-main", "conflicts", "stale-base", "closing-keyword", "migration-order", "chain-order", "union",
             "anchors", "regen", "mergeable"}
-INTAKE_CODE = [("draft", "draft", "the pull request is a draft: mark it ready"),
-               ("hold label", "hold", "it carries the `hold` label: remove it when it should go"),
-               ("fork", "fork", "the branch must be on ExampleOrg/sample_project, not a fork"),
-               ("not-on-main", "not-main", "the base must be main"),
-               ("conflicts with main", "conflicts", "it conflicts with main: rebase onto main (`/commit-pull-push` does it)"),
-               ("rebase needed", "stale-base", "the base lacks main's tests-lane fix: rebase onto main (`/commit-pull-push` does it)")]
+INTAKE_CODE = [("draft", "draft", "the pull request is still a draft; the fleet is updating this change"),
+               ("hold label", "hold", "it carries the `hold` label; the fleet is updating this change"),
+               ("fork", "fork", "the branch is on a fork; the fleet is updating this change"),
+               ("not-on-main", "not-main", "its base is not main; the fleet is updating this change"),
+               ("conflicts with main", "conflicts", "it no longer merges cleanly with main; the fleet is updating this change"),
+               ("rebase needed", "stale-base", "its base lacks a fix on main that the tests need; the fleet is updating this change")]
 # L3 review HIGH 4: only merge-tree rc=1 is a conflict (rc=0 is clean, rc=128 a git error: a reason, never a refusal)
-MERGE_CODE = [(r"^sim: merge-tree rc=1\b", "conflicts", "it no longer merges cleanly into main: rebase onto main (`/commit-pull-push` does it)"),
-              (r"^chain order", "chain-order", None), (r"^draft\b", "draft", "the pull request is a draft: mark it ready"),
+MERGE_CODE = [(r"^sim: merge-tree rc=1\b", "conflicts", "it no longer merges cleanly with main; the fleet is updating this change"),
+              (r"^chain order", "chain-order", None), (r"^draft\b", "draft", "the pull request is still a draft; the fleet is updating this change"),
               (r"closing keyword", "closing-keyword", None), (r"check-anchors|\banchors?\b", "anchors", None),
               (r"\bregen(erate)?\b", "regen", None), (r"not mergeable", "mergeable", None)]
 RED_R = re.compile(r"^R: (T:\S+) newest rc=([0-9]+) \(([a-z0-9-]+)\.log\)")
@@ -277,16 +277,16 @@ def decide(pr, intake, rows, arm, signer, mpos, mref):
         b["state"] = "closed"; return b, tails
     ref = []
     if pr.get("isDraft"):
-        ref.append(("draft", "the pull request is a draft: mark it ready"))
+        ref.append(("draft", "the pull request is still a draft; the fleet is updating this change"))
     if "hold" in {l.get("name") for l in pr.get("labels") or []}:
-        ref.append(("hold", "it carries the `hold` label: remove it when it should go"))
+        ref.append(("hold", "it carries the `hold` label; the fleet is updating this change"))
     if pr.get("isCrossRepository") or (pr.get("headRepositoryOwner") or {}).get("login", "ExampleOrg") != "ExampleOrg":
-        ref.append(("fork", "the branch must be on ExampleOrg/sample_project, not a fork"))
+        ref.append(("fork", "the branch is on a fork; the fleet is updating this change"))
     if pr.get("baseRefName") != "main":
-        ref.append(("not-main", f"the base is {pr.get('baseRefName')}, not main"))
+        ref.append(("not-main", f"the base is {pr.get('baseRefName')}, not main; the fleet is updating this change"))
     m = CLOSING.search(pr.get("body") or "")
     if m:
-        ref.append(("closing-keyword", f"the description says \"{m.group(0)[:60]}\""))
+        ref.append(("closing-keyword", f"the description says \"{m.group(0)[:60]}\"; the fleet is updating this change"))
     if intake and intake.get("head") == head and intake.get("state") == "refused":
         why = intake.get("reason", "")
         hit = [(c, d) for k, c, d in INTAKE_CODE if k in why]
@@ -344,10 +344,11 @@ def decide(pr, intake, rows, arm, signer, mpos, mref):
     return b, tails
 
 
-FIRST = ("This pull request is in the automatic test and merge queue. You do not merge it yourself: the queue builds and tests every ready pull "
-         "request on main by its author, and merges it when it is green. To bring this branch into the queue, `git pull origin "
-         "main` (that brings the new `/commit-pull-push`), then run `/commit-pull-push` on this branch: it rebases the branch onto "
-         "main and hands it to the queue. If it comes back red, `/train-fix` reads this comment and fixes it.")
+# Captain ~20:09 AEDT 9 Dec (via observer + XO): a guest author has handed the PR over; this comment never asks them to rebase,
+# fix or change anything. Where the train needs a change, it says the fleet is updating this change.
+FIRST = ("This pull request is in the automatic test and merge queue. You do not need to do anything: the queue builds and tests "
+         "it, the fleet updates the change if the train needs anything, and the queue merges it when it is green. This comment "
+         "shows where it stands.")
 
 
 def block_json(blk):
@@ -362,7 +363,7 @@ def todo_lines(reasons):
     for r in reasons:
         m = NOSELFTEST_RE.search(r)
         if m:
-            t = f"Add a --self-test mode to `{m.group(1)}` in this PR; the train needs it to test the change."
+            t = f"`{m.group(1)}` needs a test before the train can take it; the fleet is updating this change."
             if t not in out: out.append(t)
     return out
 
@@ -430,7 +431,7 @@ def plain_block(b):
 # whether they must act (L3's pure plain_map.py, pinned beside this file); the raw reason stays only in the signer log. A
 # sentence that asks the author to change the pull request goes under "What to change"; the rest under the waiting list. The
 # review scrub still runs over every sentence. If the map cannot load or raises, step 1's scrubbed raw lines are used instead.
-PLAIN_MAP = E("CA2_PLAIN_MAP", f"{HERE}/plain_map.py.l3-d50654e8")
+PLAIN_MAP = E("CA2_PLAIN_MAP", f"{HERE}/plain_map.py.lane-fleet")
 
 
 def plain_sentences(reasons):
@@ -520,7 +521,7 @@ def render(b, tails, age_s, first, review=None, todo=None, waiting=None):
         s += f"\n**{plain_label(lab)}**\n<!-- {tr} -->\n```text\n" + "\n".join(plain_tail(lines) or ["(no error lines captured)"]) + "\n```\n"
     todo = (todo if todo is not None else todo_lines(b["reasons"])) if st not in ("merged", "closed") else []
     if todo:   # XO 5 Dec: say plainly what the author must change, outside the collapsed list
-        s += "\n**What to change in this pull request**\n\n" + "".join(f"- {t}\n" for t in todo)
+        s += "\n**What the fleet is updating**\n\n" + "".join(f"- {t}\n" for t in todo)
     if b["reasons"] and st not in ("merged", "closed"):
         if waiting is not None:   # step 2: plain sentences, shown open
             s += ("\n**What is still waiting**\n\n" + "".join(f"- {r}\n" for r in waiting[:12])) if waiting else ""

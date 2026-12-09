@@ -1,0 +1,22 @@
+# Build train v3 (docs/GUEST-ROWS.md): one round of the guest rows step, started by train-guest-rows.timer every two
+# minutes. For each eligible change of an outside author it plans the change's own test rows and, ONLY while
+# ~/train-v3/GUEST-ROWS-MODE says "mode on", starts them through lane 6's commands; otherwise the round is dry: it
+# prints what it would start and writes nothing but its log and the planner's cache of file lists.
+# The switch is turned with train/bin/guest-rows.sh (on | dry | status), never by editing this unit.
+# A one-shot started by a timer: no Restart= and no [Install] section (enable the timer, not this).
+# Kept in train/systemd/, NOT in train/units/: train/bin/install-v3.sh copies from train/units and knows nothing of this
+# file, so nothing installs or starts it. It is installed by hand, and only when the observer says so.
+# No "env -i" here on purpose: lane 6's commands reach the build hosts with the user's ssh keys, and the planner reads
+# a change's file list with the user's gh login (HOME).
+[Unit]
+Description=Build train v3: guest rows round (guest_launch.py: start a guest change's own test rows; dry unless the switch says on)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/src/build-train
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -B %h/src/build-train/train/bin/guest_launch.py --launch --dry-log %h/train-v3/guest-rows.log --cache %h/train-v3/guest-rows-cache
+# two launches a round, each at most 300 s, and the planning before them
+TimeoutStartSec=900
