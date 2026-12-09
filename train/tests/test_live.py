@@ -395,6 +395,12 @@ check("page: the card's group counts add up to the open total it shows", sum(int
 check("page: both dark and light have the four kind colours", L.CSS.count("--kp:") == 2 and L.CSS.count("--ko:") == 2 and "prefers-color-scheme:dark" in L.CSS)
 check("page: everything the old page had is still named", all(x in doc for x in ("How to read this page", "Waiting for a slot", "Last hour", "Most recent red runs", "Signed and waiting to merge",
                                                                                    "What is holding the next start here", "Slot colour", "RELEASE FULL RUN", "1/4 checks", "I/O pressure")))
+check("page: the legend folds: it is a details element, open by default, with its title as the summary and every entry inside it",
+      '<details class="card key" id="howto" open><summary>' in doc and doc.count('id="howto"') == 1
+      and doc.index('How to read this page') < doc.index('</summary>') < doc.index('<dl>') and doc.index('</dl></details>') > doc.index('Slot colour'))
+check("page: the reader's choice is kept in the browser and put back before the page is drawn and after each update in place",
+      "if(localStorage.getItem('live-howto')==='closed') d.open=false;" in doc and "howto(); document.addEventListener('DOMContentLoaded',howto);" in doc
+      and "localStorage.setItem('live-howto', d.open ? 'open' : 'closed')" in doc and 'here.innerHTML=m.innerHTML; howto();' in doc)
 txt = L.text(d)
 check("text view: the summary is at the top, and the release carries its number", txt.split("\n")[3].startswith("CHANGES: 12 open") and "merged  " in txt and "RELEASE 39" in txt
       and "by where each stands: held on purpose 2; signed, waiting to merge 1;" in txt and txt.index("CHANGES:") < txt.index("WORKER_A"))

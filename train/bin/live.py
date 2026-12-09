@@ -958,7 +958,7 @@ h3{font-size:14px;color:var(--mute);font-weight:600;margin:12px 0 8px}
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:6px 12px 6px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;vertical-align:top}th{color:var(--mute);font-weight:500;font-size:13px}
 td.t{max-width:0;width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.num{white-space:nowrap}
 .next{border-left:4px solid var(--fill);padding:6px 10px;margin:0 0 12px;background:var(--h1);border-radius:0 6px 6px 0;font-size:14px}.next b{font-weight:650}
-.key{margin-bottom:16px}.key h2{margin-bottom:8px}.key dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:6px 28px;margin:0}
+.key{margin-bottom:16px}details.key{display:block}details.key>summary{cursor:pointer;list-style:none;border-radius:6px}details.key>summary::-webkit-details-marker{display:none}details.key>summary:focus-visible{outline:2px solid var(--line);outline-offset:4px}details.key:not([open])>summary h2{margin-bottom:0}.fold{font-size:13px;font-weight:500;opacity:.75}.fold::after{content:'hide \\25B4'}details.key:not([open]) .fold::after{content:'show \\25BE'}.key h2{margin-bottom:8px}.key dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:6px 28px;margin:0}
 .key dt{font-weight:650;display:inline}.key dd{display:inline;margin:0;color:var(--ink)}.key div{font-size:13.5px;line-height:1.45}
 .sw{display:inline-block;width:18px;height:13px;border-radius:3px;border:1px solid var(--line);vertical-align:-2px;margin:0 4px 0 8px}.sw.free{background:transparent;border-style:dashed}
 .foot{color:var(--mute);font-size:13px;margin:10px 0 0}.stale{color:var(--crit);font-weight:600}
@@ -1018,7 +1018,7 @@ function tick(){
     var doc=new DOMParser().parseFromString(t,'text/html'), m=doc.getElementById('main'), here=document.getElementById('main');
     if(!m || !here || reading()) return;
     if(m.getAttribute('data-v')!==here.getAttribute('data-v')){ location.reload(); return; }
-    here.innerHTML=m.innerHTML;
+    here.innerHTML=m.innerHTML; howto();
   }).catch(function(){}).then(function(){ busy=false; });
 }
 function left(){ if(skipped) setTimeout(function(){ if(skipped && !reading()) tick(); },700); }
@@ -1029,6 +1029,9 @@ document.addEventListener('focusout',left);
 document.addEventListener('keydown',function(ev){ if(ev.key==='Escape' && document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
 window.addEventListener('scroll',function(){ place(document.querySelector(HOT)); },true);
 window.addEventListener('resize',function(){ place(document.querySelector(HOT)); });
+function howto(){ var d=document.getElementById('howto'); if(!d) return; try{ if(localStorage.getItem('live-howto')==='closed') d.open=false; }catch(e){} }
+document.addEventListener('toggle',function(ev){ var d=ev.target; if(d && d.id==='howto'){ try{ localStorage.setItem('live-howto', d.open ? 'open' : 'closed'); }catch(e){} } },true);
+howto(); document.addEventListener('DOMContentLoaded',howto);
 setInterval(tick,every);
 })();
 """
@@ -1122,7 +1125,9 @@ def page(d, every):
         ('Changes, hour by hour', 'changes merged and opened in each of the last 12 clock hours. A change counts as opened at the time GitHub says it was created; one that has since merged or closed, at the time the train first saw it.'),
         ('Open changes, by where each stands', 'each open change is counted once, in the first group that fits, in the order shown. The groups are explained at the foot of the page.'),
     ]
-    out.append('<div class="card key"><h2><span>How to read this page</span></h2><dl>' + ''.join('<div><dt>%s:</dt> <dd>%s</dd></div>' % kv for kv in key) + '</dl></div>')
+    # the legend folds away; the reader's choice is kept in the browser (the page reloads every few seconds), open by default
+    out.append('<details class="card key" id="howto" open><summary><h2><span>How to read this page</span><span class="fold"></span></h2></summary><dl>'
+               + ''.join('<div><dt>%s:</dt> <dd>%s</dd></div>' % kv for kv in key) + '</dl></details>')
     out.append('<div class="two">')
     for h in sorted(d['hosts']):
         v = d['hosts'][h]
