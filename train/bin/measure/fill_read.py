@@ -3,6 +3,14 @@ them"): is any pacing setting leaving a slot empty while a row waits? One readin
 waiting with the picker's last answer to each, starts a minute, and every hold answered in the window by reason."""
 import collections, importlib.util, json, os, re, sqlite3, sys, time
 ST = os.path.expanduser('~/train-v3'); RR = '/var/tmp/example-lane/rr'
+def _first_number(name, default):
+    try:
+        for line in open(os.path.join(RR, name), errors='replace'):
+            f = line.split('#', 1)[0].split()
+            if f: return f[0]
+    except OSError: pass
+    return default
+CAP, HOLD = _first_number('TL-CAP', '5'), _first_number('LOAD-HOLD', '90')     # as the files stand now, not a fixed figure
 mins = float(sys.argv[1]) if len(sys.argv) > 1 else 10.0
 spec = importlib.util.spec_from_file_location('pick', '/home/reviewer/src/build-train/train/sched/pick.py')
 pick = importlib.util.module_from_spec(spec); sys.dont_write_bytecode = True; spec.loader.exec_module(pick)
@@ -16,7 +24,7 @@ for h in ('worker_a', 'worker_b'):
     r = [x for x in rows if x[0] == h]
     used = {x[1] for x in r}
     ws = sum(1 for x in r if 'check-tests-lane' in (x[4] or '') or re.match(r'^l\d+tls', x[2]) or 'gf384' in x[2])
-    print('  %s: %d slots, %d with a row, %d EMPTY; 5-minute load %.0f (hold 90); whole-suite rows %d of 5; free disk %.0f GB' % (h, len(slots[h]), len(used & set(slots[h])), len(set(slots[h]) - used), hosts[h][1], ws, hosts[h][0]))
+    print('  %s: %d slots, %d with a row, %d EMPTY; 5-minute load %.0f (hold %s); whole-suite rows %d of %s (this count can read one under the picker\'s own); free disk %.0f GB' % (h, len(slots[h]), len(used & set(slots[h])), len(set(slots[h]) - used), hosts[h][1], HOLD, ws, CAP, hosts[h][0]))
 dec = []
 with open(os.path.join(ST, 'sched-decisions.jsonl'), 'rb') as fh:
     fh.seek(0, 2); fh.seek(max(0, fh.tell() - (40 << 20))); fh.readline()
@@ -35,7 +43,7 @@ def reason(r):
         if 'start(s) in the last' in t: k.append('start gap')
         if 'over hold' in t: k.append('load hold with charges')
         return 'PACE: ' + ' + '.join(k or ['other'])
-    if 'TL-CAP' in t: return 'whole-suite cap of 5 a host'
+    if 'TL-CAP' in t: return 'whole-suite cap of %s a host' % CAP
     if t.startswith('WAIT'): return 'WAIT: another row is ahead in the queue'
     if 'LOAD-HOLD' in t: return 'load hold (5-minute load over 90)'
     return re.sub(r'[0-9.]+', 'N', t[:50]) or 'other'

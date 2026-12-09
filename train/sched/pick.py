@@ -266,10 +266,11 @@ class Inputs(object):
 class HostState(object):
     """What the host reads returned, and the two files bash reads right after them."""
 
-    def __init__(self, outs=None, load_hold=None, tl_cap=None):
+    def __init__(self, outs=None, load_hold=None, tl_cap=None, tl_name=None):
         self.outs = dict(outs or {})     # host -> (text or None when both tries failed, date +%s after the read)
         self.load_hold = load_hold       # text of rr/LOAD-HOLD or None
         self.tl_cap = tl_cap             # text of rr/TL-CAP or None
+        self.tl_name = tl_name           # text of rr/SCHED-V3-TLNAME when readable (v3 only: a lane's row named ...tl asks the cap)
 
 
 class Locked(object):
@@ -618,6 +619,7 @@ def decide_steps(inp):
         if h in L5:
             d.info['loads'][h] = float(L5[h])
 
+    CAND0 = {place_slot_host(x) for x in L if x in N}       # v3 named rows only: the hosts this caller has a slot on, before any load rule
     # bash:155-170 LOAD-HOLD
     LH = ''
     for rec in awk_records(hs.load_hold or ''):
@@ -680,7 +682,22 @@ def decide_steps(inp):
     TLKIND = kind == 'tests-lane'
     if re.search(r'check-tests-lane|[ \t\n\r\f\v]l[0-9]tl[0-9]{4,6}[a-z]?[ \t\n\r\f\v]', ' ' + hint + ' '):
         TLKIND = True
-    if int(TLCAP) > 0 and TLKIND:
+    # v3 named rows (rr/SCHED-V3-TLNAME; ABSENT = as the bash picker). The host counts every running row whose script
+    # runs check-tests-lane. The picker asks the cap only for a caller whose HINT names that script (or the old lNtlNNNN
+    # form). A row whose hint does not name it is counted and never asked. 9 Dec 2026, 04:40Z and 04:42Z: l2lktl and
+    # l3tls14961, both with the hint '<name> mcp', started on a host already at its cap of six: eight sat under six.
+    # With this rule on, a caller whose row NAME (the hint's first word) is a lane name ending in tl, or tl and one
+    # letter (l3s1tl, l3s1tlf, l4lotl, l2lktl), or a lane's scoped row l<N>tls<digits>, asks the cap like the others.
+    # Never a row whose hint carries the word tlscope=none: that is lane 6's uncapped form, a row that runs no crate.
+    TNC = tlname_params(getattr(hs, 'tl_name', None))
+    TNON = TNC is not None and TNC['mode'] == 'on'
+    TSMARK = bool(re.search(r'(^|[ \t\n\r\f\v])tlscope=none([ \t\n\r\f\v]|$)', hint))
+    TLNAME = (not TLKIND) and (not TSMARK) and bool(re.match(r'^(?:l[0-9][a-z0-9]*tl[a-z]?|l[0-9]tls[0-9]{4,6}[a-z]?)$', (hint.split() or [''])[0]))
+    if TNC is not None:
+        d.info['tlname'] = {'mode': TNC['mode'], 'named': TLNAME, 'cap': int(TLCAP),
+                            'at_cap': sorted(h for h in CAND0 if h is not None and int(TLCAP) > 0 and (h not in TLC or int(TLC[h]) >= int(TLCAP))) if TLNAME else []}
+    TLASK = TLKIND or (TNON and TLNAME)        # this caller is a full test-suite row for the cap
+    if int(TLCAP) > 0 and TLASK:
         TLOVER, TLKEEP = '', False
         for h in HOSTS:
             hs_any = False
@@ -1311,6 +1328,20 @@ def caphead_params(text):
     return p
 
 
+def tlname_params(text):
+    """rr/SCHED-V3-TLNAME -> its settings, or None when the file is absent (then only a hint that names the script asks
+    the cap, as in the bash picker). One line: mode observe|on (default observe: answer as without the rule, record
+    whether the caller is such a named row and which of its hosts are at the cap)."""
+    if text is None:
+        return None
+    p = {'mode': 'observe'}
+    for line in text.split('\n'):
+        f = line.split('#', 1)[0].split()
+        if len(f) >= 2 and f[0] == 'mode' and f[1] in ('observe', 'on'):
+            p['mode'] = f[1]
+    return p
+
+
 def load1_params(text):
     """rr/SCHED-V3-LOAD1 -> its settings, or None when the file is absent (then every answer is as without the rule).
     Lines "<name> <value>", # comments: mode observe|on (default observe: answer as without the rule, record what the
@@ -1732,6 +1763,7 @@ def read_hosts(base, env, req):
         hs.outs[host] = (out, clock())
     hs.load_hold = _text(os.path.join(base, 'LOAD-HOLD'))
     hs.tl_cap = _text(os.path.join(base, 'TL-CAP'))
+    hs.tl_name = _readable_text(os.path.join(base, 'SCHED-V3-TLNAME'))
     return hs
 
 
@@ -1749,6 +1781,7 @@ def shadow_hosts(base, env, req):
         hs.outs[host] = (out, clock())
     hs.load_hold = _text(os.path.join(base, 'LOAD-HOLD'))
     hs.tl_cap = _text(os.path.join(base, 'TL-CAP'))
+    hs.tl_name = _readable_text(os.path.join(base, 'SCHED-V3-TLNAME'))
     return hs
 
 
@@ -2034,7 +2067,7 @@ def run(argv, env):
         _append_json(path, {'t': int(time.time()), 'hint': env.get('SLOTPICK_TAGHINT', ''), 'kind': env.get('SLOTPICK_KIND', ''),
                             'class': i['class'], 'out': d.out or '', 'rc': d.rc, 'host': i['host'], 'slot': i['slot'],
                             'reason': i['reason'], 'loads': i['loads'], 'charged': i['charged'],
-                            'waiters_ahead': i['waiters_ahead'], 'waiters_behind': i.get('waiters_behind'), 'place': i.get('place'), 'head': i.get('head'), 'floor': i.get('floor'), 'caphead': i.get('caphead'), 'load1': i.get('load1'), 'next': i.get('next'),
+                            'waiters_ahead': i['waiters_ahead'], 'waiters_behind': i.get('waiters_behind'), 'place': i.get('place'), 'head': i.get('head'), 'floor': i.get('floor'), 'caphead': i.get('caphead'), 'load1': i.get('load1'), 'tlname': i.get('tlname'), 'next': i.get('next'),
                             'pace': i.get('pace'),
                             'ms': int((time.monotonic() - t0) * 1000),
                             # the lean read only (absent otherwise, so a full read's line is unchanged): logged, never acted on
@@ -2172,7 +2205,7 @@ def run_shadow(argv, env):
                                'ms': int((time.monotonic() - t0) * 1000)},
                         'same': (v_out == b_out and v_rc == b_rci),
                         'loads': {'bash': b_loads, 'v3': d.info['loads']},
-                        'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head'), 'floor': d.info.get('floor'), 'caphead': d.info.get('caphead'), 'load1': d.info.get('load1'), 'next': d.info.get('next'),
+                        'class': d.info['class'], 'place': d.info.get('place'), 'head': d.info.get('head'), 'floor': d.info.get('floor'), 'caphead': d.info.get('caphead'), 'load1': d.info.get('load1'), 'tlname': d.info.get('tlname'), 'next': d.info.get('next'),
                         'waiters_ahead': d.info.get('waiters_ahead'), 'waiters_behind': d.info.get('waiters_behind'),
                         'args': list(argv)[:60], 'pace': d.info.get('pace'), 'ledger': led_info,
                         'enq_handed': bool(handed),

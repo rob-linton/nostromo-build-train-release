@@ -89,6 +89,7 @@ if [ "${1:-}" = --swap-equal ]; then
   [ -r "$RR/SCHED-V3-NEXT" ] && { dargs+=(--next "$(flat "$RR/SCHED-V3-NEXT")"); live="$live NEXT[$(flat "$RR/SCHED-V3-NEXT" | sed 's/\\n/; /g')]"; }
   # rr/SCHED-V3-LOAD1 (the 1-minute start, 9 Dec 2026): on both sides like the others. An engine that does not know the
   # file decides without it, so with the file ON the differential refuses a swap to or from such an engine, as it should.
+  [ -r "$RR/SCHED-V3-TLNAME" ] && { dargs+=(--tlname "$(flat "$RR/SCHED-V3-TLNAME")"); live="$live TLNAME[$(flat "$RR/SCHED-V3-TLNAME" | sed 's/\\n/; /g')]"; }
   [ -r "$RR/SCHED-V3-LOAD1" ] && { dargs+=(--load1 "$(flat "$RR/SCHED-V3-LOAD1")"); live="$live LOAD1[$(flat "$RR/SCHED-V3-LOAD1" | sed 's/\\n/; /g')]"; }
   # rr/SCHED-V3-READ (the lean host read, live since 09:05Z on 7 Dec): on 7 Dec the swap refused while this file existed,
   # because the engine coming in was the first to know it. Both engines know it now, so it goes on both sides like the
@@ -96,7 +97,7 @@ if [ "${1:-}" = --swap-equal ]; then
   # under it and the differential would refuse the swap.
   [ -r "$RR/SCHED-V3-READ" ] && { dargs+=(--read "$(flat "$RR/SCHED-V3-READ")"); live="$live READ[$(flat "$RR/SCHED-V3-READ" | sed 's/\\n/; /g')]"; }
   [ -n "$live" ] && dargs+=(--settings-both)
-  setsum() { for f in SCHED-V3-HEAD SCHED-V3-PLACE SCHED-V3-FLOOR SCHED-V3-CAPHEAD SCHED-V3-NEXT SCHED-V3-LOAD1 SCHED-V3-READ; do echo "$f $(sha256sum "$RR/$f" 2>/dev/null | cut -d' ' -f1)"; done; }
+  setsum() { for f in SCHED-V3-HEAD SCHED-V3-PLACE SCHED-V3-FLOOR SCHED-V3-CAPHEAD SCHED-V3-NEXT SCHED-V3-LOAD1 SCHED-V3-TLNAME SCHED-V3-READ; do echo "$f $(sha256sum "$RR/$f" 2>/dev/null | cut -d' ' -f1)"; done; }
   set0=$(setsum)       # the four settings files as the differential is given them: none may change while it runs
   echo "differential: ${cur:0:12} (deciding) against ${src:0:12} (to install), $n scenarios, v3 settings on both sides:${live:- none}; started $(date -u +%FT%TZ)"
   dout=$(python3 -B "$HERE/tests/diff-test.py" "${dargs[@]}" 2>&1); dlast=$(tail -n 1 <<< "$dout")
