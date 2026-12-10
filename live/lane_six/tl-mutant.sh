@@ -1,0 +1,94 @@
+#!/bin/bash
+# tl-mutant.sh <head40> (L6 10 Dec; XO's A87 bar for #86208): a real-crate mutation proof that the tests-lane narrow
+# selector never drops a program that covers the changed code.
+#
+# In plain English: put a panic marker into one plain sample_project-api handler (create_tag_handler), ask the head's own
+# selector which integration programs it would run for that change, then run programs it DROPS against the mutant.
+# A dropped program that fails with the marker covers the change and was dropped: that is MAJOR. The programs to run
+# are chosen by an oracle independent of the selector: every program whose text reaches the tags routes by URL
+# (or names the handler), plus a fixed-seed random sample of the other dropped programs. A positive control runs the
+# selected programs that reach the routes; at least one must fail with the marker, or the run proves nothing and the
+# verdict is INCONCLUSIVE (never PASS).
+#
+# 1. A throwaway `git clone --shared` at <head40> (never the live worktree); the marker is committed there.
+# 2. The selector is the head's scripts/check-tests-lane-select.py (--base <head40> --head <mutant> --lines).
+# 3. Each program runs alone: cargo test --locked -p sample_project-api --test <p> -- --test-threads=1, under the
+#    caller's test-lane environment (the row wraps this script in the lane wrapper).
+# Last line: 'TL-MUTANT VERDICT=<PASS|MAJOR|INCONCLUSIVE> ...'; exit 0 only on PASS. TL_MUTANT_DRY=1 stops after the
+# selection (no cargo). TL_MUTANT_SAMPLE sets the sample size (default 12).
+set -uo pipefail
+H=${1:-}; SEED=16208; K=${TL_MUTANT_SAMPLE:-12}
+MARK="TL-MUTANT-MARK-${SEED}-create_tag_handler"
+say() { echo "TL-MUTANT $*"; }
+fin() { say "VERDICT=$1 $2"; exit "${3:-1}"; }
+[[ $H =~ ^[0-9a-f]{40}$ ]] || fin INCONCLUSIVE "usage: tl-mutant.sh <head40>" 2
+SRC=$(git rev-parse --show-toplevel 2>/dev/null) || fin INCONCLUSIVE "not inside a git checkout" 2
+git -C "$SRC" cat-file -e "$H^{commit}" 2>/dev/null || fin INCONCLUSIVE "head $H not in $SRC" 2
+T=$(mktemp -d /tmp/tl-mutant.XXXXXX) || fin INCONCLUSIVE "mktemp"
+trap 'rm -rf "$T"' EXIT
+git clone -q --shared --no-checkout "$SRC" "$T/r" 2>/dev/null || fin INCONCLUSIVE "git clone --shared of $SRC"
+cd "$T/r" && git checkout -q --detach "$H" 2>/dev/null || fin INCONCLUSIVE "checkout $H in the clone"
+F=backend/crates/sample_project-api/src/routes/tags.rs
+python3 - "$F" "$MARK" <<'PY' || fin INCONCLUSIVE "could not place the marker in $F"
+import re, sys
+p, m = sys.argv[1], sys.argv[2]
+L = open(p).read().split('\n')
+i = next(k for k, l in enumerate(L) if l.startswith('pub async fn create_tag_handler('))
+j = next(k for k in range(i, min(i + 30, len(L))) if re.match(r'^\).*\{\s*$', L[k]))
+L.insert(j + 1, '    panic!("%s");' % m)
+open(p, 'w').write('\n'.join(L))
+PY
+grep -q "$MARK" "$F" || fin INCONCLUSIVE "marker not in $F after placing it"
+git -c user.name=tl-mutant -c user.email=tl-mutant@invalid commit -qam "tl-mutant: panic marker in create_tag_handler" \
+  || fin INCONCLUSIVE "commit the mutant"
+say "placed file=$F fn=create_tag_handler marker=$MARK head=${H:0:10} mutant=$(git rev-parse --short=10 HEAD)"
+sel=$(python3 scripts/check-tests-lane-select.py --repo . --base "$H" --head HEAD --crate sample_project-api --lines) \
+  || fin INCONCLUSIVE "selector exit $?"
+line=$(printf '%s\n' "$sel" | awk -F'\t' '$1=="SEL" && $2=="sample_project-api"')
+mode=$(cut -f3 <<<"$line"); total=$(cut -f4 <<<"$line"); run=$(cut -f5 <<<"$line")
+cd backend/crates/sample_project-api || fin INCONCLUSIVE "cd crate"
+ls tests/*.rs >/dev/null 2>&1 || fin INCONCLUSIVE "no tests/*.rs"
+all=$(ls tests/*.rs | sed 's#^tests/##; s#\.rs$##' | sort)
+nall=$(wc -l <<<"$all")
+say "selector mode=$mode total=$total programs-on-disk=$nall"
+[ "$mode" = narrow ] || fin INCONCLUSIVE "selector mode=$mode: nothing dropped, so nothing to prove"
+selset=$(tr ',' '\n' <<<"$run" | grep -v '^-$' | sort -u)
+cand=$(grep -lE '"/api/v1/tags|/tags"|/tags/|/tags\?|create_tag_handler' tests/*.rs | sed 's#^tests/##; s#\.rs$##' | sort -u)
+dcand=$(comm -23 <(printf '%s\n' "$cand") <(printf '%s\n' "$selset") | grep -v '^$')
+scand=$(comm -12 <(printf '%s\n' "$cand") <(printf '%s\n' "$selset") | grep -v '^$')
+other=$(comm -23 <(comm -23 <(printf '%s\n' "$all") <(printf '%s\n' "$selset")) <(printf '%s\n' "$cand") | grep -v '^$')
+samp=$(printf '%s\n' "$other" | python3 -c 'import random,sys; L=[l.strip() for l in sys.stdin if l.strip()]; k=int(sys.argv[2]); [print(x) for x in sorted(random.Random(int(sys.argv[1])).sample(L, min(k, len(L))))]' "$SEED" "$K")
+n() { grep -c . <<<"${1:-}"; }
+say "sets selected=$(n "$selset") url-oracle=$(n "$cand") dropped-url=$(n "$dcand") selected-url=$(n "$scand") dropped-other=$(n "$other") sample=$(n "$samp") seed=$SEED"
+for p in $dcand; do say "plan set=dropped-url prog=$p"; done
+for p in $samp; do say "plan set=dropped-sample prog=$p"; done
+for p in $scand; do say "plan set=selected-url prog=$p"; done
+[ "${TL_MUTANT_DRY:-0}" = 1 ] && fin INCONCLUSIVE "dry run: selection only, no cargo" 3
+v=$(cargo --version 2>/dev/null) || fin INCONCLUSIVE "cargo is not runnable"
+case "$v" in cargo\ [0-9]*) ;; *) fin INCONCLUSIVE "cargo on PATH is not a real cargo ($v)" ;; esac
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$SRC/backend/target}"
+say "cargo=$v target=$CARGO_TARGET_DIR"
+dmark=0; drun=0; dnodata=0; dother=0; smark=0; srun=0; snodata=0
+runp() { # <set> <prog>: run one program against the mutant; print one line; set R_MARK R_RAN R_RC
+  local o="$T/out.$2" ; cargo test --locked -p sample_project-api --test "$2" -- --test-threads=1 > "$o" 2>&1; R_RC=$?
+  R_RAN=$(grep -E '^test result: ' "$o" | sed -E 's/.* ([0-9]+) passed; ([0-9]+) failed.*/\1 \2/' | awk '{s+=$1+$2} END{print s+0}')
+  R_MARK=0; [ "$R_RC" != 0 ] && grep -q "$MARK" "$o" && R_MARK=1
+  say "prog set=$1 name=$2 rc=$R_RC ran=$R_RAN marker=$R_MARK"
+  if [ "$R_MARK" = 1 ]; then grep -E "^test .* FAILED|$MARK" "$o" | sort -u | head -n 6 | sed 's/^/TL-MUTANT   | /'
+  elif [ "$R_RC" != 0 ]; then grep -E '^test .* FAILED|^error(\[|:)|panicked at' "$o" | head -n 4 | sed 's/^/TL-MUTANT   | /'; fi
+}
+for p in $dcand $samp; do
+  runp dropped "$p"; drun=$((drun+1))
+  [ "$R_MARK" = 1 ] && dmark=$((dmark+1))
+  [ "$R_RAN" = 0 ] && dnodata=$((dnodata+1))
+  [ "$R_RC" != 0 ] && [ "$R_MARK" = 0 ] && dother=$((dother+1))
+done
+for p in $scand; do
+  runp selected "$p"; srun=$((srun+1))
+  [ "$R_MARK" = 1 ] && smark=$((smark+1))
+  [ "$R_RAN" = 0 ] && snodata=$((snodata+1))
+done
+c="dropped-run=$drun (url=$(n "$dcand") sample=$(n "$samp")) dropped-marker=$dmark dropped-nodata=$dnodata dropped-otherfail=$dother selected-run=$srun selected-marker=$smark selected-nodata=$snodata"
+[ "$dmark" -gt 0 ] && fin MAJOR "a dropped program covers the change: $c" 1
+[ "$smark" -lt 1 ] && fin INCONCLUSIVE "positive control failed (no selected program caught the marker): $c" 1
+fin PASS "$c" 0
