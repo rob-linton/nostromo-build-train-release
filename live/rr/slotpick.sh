@@ -76,10 +76,10 @@ if [ "${SLOTPICK_V3_LIST:-}" != 1 ] && [ "${SLOTPICK_TIMING:-}" != 0 ] && { [ "$
     p1=-; p2=-; [ -n "${PACE:-}" ] && { p1=0; p2=0; [[ "$PACE" == *" worker_a("* ]] && p1=1; [[ "$PACE" == *" worker_b("* ]] && p2=1; }
     lo=${OVER:-}; lo=${lo# }; lo=${lo// /,}; to=${TLOVER:-}; to=${to# }; to=${to// /,}; to=${to//\//:}   # hosts over LOAD-HOLD / TL-CAP ("worker_a(4:3)")
     hk=${SLOTPICK_TAGHINT:-}; _spt_enc "$hk" hn; _spt_enc "${OID:-}" wid; _spt_enc "${OHEAD:-}" hid
-    printf -v ln 'v=1 t0=%s t1=%s ms=%s rc=%s out=%s why=%s fast=%s pid=%s rd=%s lkw_load=%s lkw_tl=%s lkw_main=%s lkrc=%s lkheld=%s ord=%s k=%s r1on=%s cls=%s mec=%s rank=%s head=%s hcls=%s hwait=%s tlfull=%s r1=%s tlcap=%s tlc1=%s tlc2=%s load1=%s load2=%s pace1=%s pace2=%s ldover=%s tlover=%s opid=%s wid=%s headid=%s hint=%s' \
+    printf -v ln 'v=1 t0=%s t1=%s ms=%s rc=%s out=%s why=%s fast=%s pid=%s rd=%s lkw_load=%s lkw_tl=%s lkw_main=%s lkrc=%s lkheld=%s ord=%s k=%s r1on=%s cls=%s mec=%s rank=%s head=%s hcls=%s hwait=%s tlfull=%s r1=%s tlcap=%s tlc1=%s tlc2=%s load1=%s load2=%s pace1=%s pace2=%s ldover=%s tlover=%s opid=%s wid=%s headid=%s hint=%s src=%s' \
       "$(( a / 1000 ))" "$(( b / 1000 ))" "$ms" "$rc" "${_spt_o:--}" "$why" "${OFAST:-0}" "$$" "$rd" "$lwl" "$lwt" "$lwm" "${_sptlrc:--}" "$lkh" \
       "${ORD:-0}" "${ORDK:--}" "${ORDR1:-0}" "${OCLS:--}" "${OMEC:--}" "${rk:--}" "$hd" "${OHEADC:--}" "${OHEADW:--}" "$tf" "$r1" "${TLCAP:--}" "${TLC[worker_a]:--}" "${TLC[worker_b]:--}" \
-      "${L5[worker_a]:--}" "${L5[worker_b]:--}" "$p1" "$p2" "${lo:--}" "${to:--}" "${OPID:--}" "$wid" "$hid" "$hn"
+      "${L5[worker_a]:--}" "${L5[worker_b]:--}" "$p1" "$p2" "${lo:--}" "${to:--}" "${OPID:--}" "$wid" "$hid" "$hn" "${_spsr_worker_a:--}/${_spsr_worker_b:--}"
     { printf '%s\n' "${ln:0:3900}" >> "$_sptlog"; } 2>/dev/null
     return 0; }
   trap '_spt_exit "$@"' EXIT
@@ -325,6 +325,47 @@ fi
 # HOLD's stdout: unchanged unless the ordered head asked for the fast poll
 ord_holdout() { [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] || return 0
   if [ -n "$ORD" ] && [ "${OFAST:-}" = 1 ] && [ "${SLOTPICK_FASTPOLL_OK:-0}" = 1 ]; then echo HOLD-FASTPOLL; else echo HOLD; fi; }
+# Build-train session 11 Dec 2026 (the observer's load-cache ruling; STAGED): SLOTPICK-SAMPLE. OFF unless rr/SLOTPICK-SAMPLE
+# exists beside this script or the caller sets SLOTPICK_SAMPLE=1 (SLOTPICK_SAMPLE=0 forces it off). On, a host's read comes
+# from the train's load sampler (load-sampler.sh with LOAD_SAMPLER_PICKREAD_EVERY set) instead of an ssh call, ONLY when
+# its file <SLOTPICK_SAMPLE_DIR>/picker-read-<host>.latest
+#   SAMPLE v=1 host=<host> t=<epoch taken just before the sampler's ssh call>
+#   SLOT <slot> <HOLDER+WAITING lines> <deps entries> <holder since_utc as an epoch, or ->     (one per slot of the host)
+#   <the read's other lines exactly as this script's read prints them: HOSTLOAD, TLCOUNT, ..., SLOTPICK-READ-OK>
+# names this host, is at most 30 s old by its own t (SLOTPICK_SAMPLE_MAX_AGE may only LOWER the 30), is not from the future,
+# ends with SLOTPICK-READ-OK, has a well-formed line for EVERY slot this call reads on the host, and the caller is not a
+# check-tests-lane-class launch while TL-CAP is on (its own TL-CAP count is always read live; SLOTPICK_SAMPLE_TL_LIVE=0
+# lifts that). Otherwise the host is read over ssh exactly as before. The sample is turned into the very text the ssh read
+# returns (this call's slots in this call's order, the holder age computed now from since_utc as the host does, the other
+# lines verbatim), so every rule below reads the same variables with the same meaning; a pick made since the sample is
+# already counted by the 90 s ledger count in score() (30 < 90), as for a live read. The timing line's src= says, per host
+# (worker_a/worker_b): s<age in s> (the sample), L (read live: switch off), Lmiss, Lold, Lfut, Lbad, Lhost, Lslot (the
+# sample was refused for that reason) or Ltl (a capped tests-lane caller), - (host not read). Undo: rm rr/SLOTPICK-SAMPLE.
+SPS=; [ "${SLOTPICK_SAMPLE:-}" != 0 ] && { [ "${SLOTPICK_SAMPLE:-}" = 1 ] || [ -e "$_v3d/SLOTPICK-SAMPLE" ]; } && SPS=1
+SPSD=${SLOTPICK_SAMPLE_DIR:-/home/reviewer/train-v3}; SPSM=30
+[[ "${SLOTPICK_SAMPLE_MAX_AGE:-}" =~ ^[0-9]{1,2}$ ]] && [ "$((10#$SLOTPICK_SAMPLE_MAX_AGE))" -lt 30 ] && SPSM=$((10#$SLOTPICK_SAMPLE_MAX_AGE))
+_spstl=; if [ -n "$SPS" ] && [ "${SLOTPICK_SAMPLE_TL_LIVE:-1}" != 0 ]; then   # the TL-CAP test below (TLCAP, TLKIND), made early
+  _spsc=$(awk 'NF && $1 !~ /^#/ {print $1; exit}' "$(dirname "$0")/TL-CAP" 2>/dev/null); [[ "${_spsc:-}" =~ ^[0-9]+$ ]] || _spsc=0
+  [ "${SLOTPICK_KIND:-}" = tests-lane ] && _spstl=1
+  [[ " ${SLOTPICK_TAGHINT:-} " =~ check-tests-lane|[[:space:]]l[0-9]tl[0-9]{4,6}[a-z]?[[:space:]] ]] && _spstl=1
+  [[ " ${SLOTPICK_TAGHINT:-} " =~ [[:space:]]tlscope=none[[:space:]] ]] && [ "${SLOTPICK_KIND:-}" != tests-lane ] && _spstl=
+  [ "$_spsc" -gt 0 ] || _spstl=; fi
+sps_read() { local h=$1 f="$SPSD/picker-read-$1.latest" l t n x a o= r= v; local -A m=()
+  [ -r "$f" ] && [ -f "$f" ] || { _spsr=Lmiss; return 1; }
+  mapfile -t _spsl 2>/dev/null < "$f" || { _spsr=Lbad; return 1; }
+  [[ "${_spsl[0]:-}" =~ ^SAMPLE\ v=1\ host=([a-z0-9]+)\ t=([0-9]{1,11})$ ]] || { _spsr=Lbad; return 1; }
+  [ "${BASH_REMATCH[1]}" = "$h" ] || { _spsr=Lhost; return 1; }
+  t=${BASH_REMATCH[2]}; n=$EPOCHSECONDS
+  [ "$t" -le "$n" ] || { _spsr=Lfut; return 1; }
+  [ $(( n - t )) -le "$SPSM" ] || { _spsr=Lold; return 1; }
+  [ "${#_spsl[@]}" -ge 3 ] && [ "${_spsl[-1]}" = SLOTPICK-READ-OK ] || { _spsr=Lbad; return 1; }
+  for l in "${_spsl[@]:1}"; do
+    if [[ "$l" =~ ^SLOT\ ([a-z0-9]{1,2})\ ([0-9]+)\ ([0-9]+)\ ([0-9]{1,11}|-)$ ]]; then m[${BASH_REMATCH[1]}]="${BASH_REMATCH[2]} ${BASH_REMATCH[3]} ${BASH_REMATCH[4]}"
+    elif [[ "$l" == "SLOT "* ]]; then _spsr=Lbad; return 1
+    else r+="$l"$'\n'; fi; done
+  for x in "${mine[@]}"; do [ -n "${m[$x]:-}" ] || { _spsr=Lslot; return 1; }
+    v=(${m[$x]}); if [ "${v[2]}" = - ]; then a=-1; else a=$(( (n - v[2]) / 60 )); fi; o+="$x ${v[0]} ${v[1]} $a"$'\n'; done
+  out=$o${r%$'\n'}; _spsr=s$(( n - t )); return 0; }
 _spt_r0=$EPOCHREALTIME   # SLOTPICK-TIMING: host reads start
 for host in worker_a worker_b; do   # worker_c terminated (Captain 2 Dec 21:36 AEDT)
   mine=(); for x in "${L[@]}"; do [ "$(host_of "$x")" = "$host" ] && mine+=("$x"); done
@@ -333,9 +374,12 @@ for host in worker_a worker_b; do   # worker_c terminated (Captain 2 Dec 21:36 A
   # never invisible: before this, worker_b's empty slots were skipped and held slot B won the ties on letter order.
   # The read must end with SLOTPICK-READ-OK; a failed read is retried once, then a loud WARN names the host (never a silent drop).
   rcmd="for x in ${mine[*]}; do f=~/locks/BUILD-VM-IN-USE-\${x^^}.lock; c=0; [ -e \$f ] && c=\$(grep -cE '^(HOLDER|WAITING)' \$f); a=-1; h=\$(grep -m1 '^HOLDER' \$f 2>/dev/null | grep -o 'since_utc\":\"[^\"]*' | cut -d'\"' -f3); [ -n \"\$h\" ] && a=\$(( (\$(date +%s) - \$(date -d \"\$h\" +%s 2>/dev/null || date +%s)) / 60 )); echo \$x \$c \$(ls ~/review_lane-\$x/remote-target-l6/debug/deps 2>/dev/null | wc -l) \$a; done; if [ -r ~/.slotpick-hostload ]; then cat ~/.slotpick-hostload; else echo HOSTLOAD \$(cut -d' ' -f1 /proc/loadavg) \$(nproc) \$(vmstat 1 2 | tail -n 1 | awk '{print \$16}') \$(cut -d' ' -f2 /proc/loadavg); fi; n=0; for f in \$(find ~/review_lane/detached -maxdepth 1 -name '*.sh' -mmin -\${TLWIN:-300} 2>/dev/null); do grep -q check-tests-lane \$f || continue; grep -q DETACHED-END \${f%.sh}.log 2>/dev/null || n=\$((n+1)); done; echo TLCOUNT \$n; echo SLOTPICK-READ-OK"
+  _spsr=L; out=; [ -n "$SPS" ] && { if [ -n "$_spstl" ]; then _spsr=Ltl; else sps_read "$host"; fi; }   # SLOTPICK-SAMPLE (above)
+  if [ "${_spsr:0:1}" != s ]; then
   out=$(timeout 40 bash "$BH" "$host" run "$rcmd" 2>/dev/null) || true
   grep -qx SLOTPICK-READ-OK <<< "$out" || { out=$(timeout 40 bash "$BH" "$host" run "$rcmd" 2>/dev/null) || true; }
   grep -qx SLOTPICK-READ-OK <<< "$out" || { say "WARN: could not read $host's slot queues (2 tries); its slots ${mine[*]} are NOT scored this pick"; out=; }
+  fi; printf -v "_spsr_$host" %s "$_spsr"
   [ -n "$_v3sh" ] && printf -v "_v3o_$host" %s "$out"   # v3 shadow: this call's own reading of the host, handed to the engine (no second ssh)
   while read -r x c w a; do [[ "$x" =~ ^[a-z0-9]{1,2}$ && "$c" =~ ^[0-9]+$ ]] && { N[$x]=$c; W[$x]=${w:-0}; A[$x]=${a:--1}; }; done <<< "$out"
   # L9 2 Dec 00:4xZ (XO MAJOR, worker_b jam: load 247 on 96 cores, iowait 63%): a host over SLOTPICK_HOT_LOAD_X10/10 (1.3) x its
