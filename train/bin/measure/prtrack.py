@@ -305,6 +305,8 @@ def gather(now, c, prs, procs, waiters, slog=None, waits=None, mt=None):
                      # 11 Dec: #85778 and #85898 read FORGOTTEN with an empty reason (GitHub's mergeable UNKNOWN, so not CONFLICT);
                      # the signer had said why: "SIGN SIGNED NOT-QUEUED: M: GitHub says CONFLICTING ... (restack)".
                      ('signed; not queued: %s' % note.split('NOT-QUEUED:', 1)[1].strip())[:160] if (signed_here and 'NOT-QUEUED:' in note) else
+                     # 11 Dec: 23 DRAFT/STUCK rows had an empty reason; a draft waits on its author marking it ready
+                     ('draft: waits on its author (%s) to mark it ready; untouched %d h' % (owner_of(p.get('headRefName'), (p.get('author') or {}).get('login')), (now - since) // 3600)) if st == 'DRAFT' else
                      '')})
     return out
 
