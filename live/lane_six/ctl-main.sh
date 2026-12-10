@@ -262,13 +262,79 @@ floor_ran() {
   echo "${n:-0}"
 }
 
+# Features a reader is never built with, whatever its gate says (observer ruling 10 Dec, recorded in MASTER_PLAN §2):
+# the Captain's single-server order ("EXAMPLEORG IS A ONE SERVER PRODUCT INITIALLY", 24 Nov) binds test rows, so a
+# cluster-mode reader is never compiled. It is listed as "not run by policy" and counted, never dropped in silence.
+POLICY_NEVER_FEATURES="${CTL_POLICY_NEVER_FEATURES:-cluster-mode}"
+policy_never() { case " $POLICY_NEVER_FEATURES " in *" $1 "*) return 0 ;; esac; return 1; }
+
+# reader_policy_bins <crate>: the crate's picked reader binaries whose crate-level `#![cfg(...)]` gate names a
+# POLICY_NEVER feature (a not(...) gate does not count: it compiles WITHOUT the feature). One per line.
+reader_policy_bins() {
+  local c="$1" b f line x
+  for b in ${READER_BINS[$c]}; do
+    for f in "backend/crates/$c/tests/$b.rs" "backend/crates/$c/tests/$b/main.rs"; do
+      [ -f "$f" ] || continue
+      while IFS= read -r line; do
+        case "$line" in *"not("*) continue ;; esac
+        for x in $(grep -oE 'feature[[:space:]]*=[[:space:]]*"[^"]+"' <<< "$line" | sed -E 's/.*"([^"]+)"/\1/'); do
+          policy_never "$x" && { echo "$b $x"; break 2; }
+        done
+      done < <(grep -E '^[[:space:]]*#!\[cfg\(' "$f")
+    done
+  done
+}
+
+# reader_gate_features <crate>: the features named by a crate-level `#![cfg(...)]` gate in the crate's picked reader
+# files, comma-separated, each only if the crate defines it. A reader picked by the table runs with its own gate's
+# feature even when the lane leaves that feature off for a whole-crate run: without it the file compiles to an empty
+# binary and the run is NOT-COVERED (#85934, #85858). A POLICY_NEVER feature is never added (reader_policy_bins lists
+# those readers instead). A gate with not(...) adds nothing (turning a named feature on could compile the file OUT),
+# and a feature the crate does not define is reported; both keep the binary NOT-COVERED, which the floor still
+# refuses. Notes go to stderr; stdout is the list alone.
+reader_gate_features() {
+  local c="$1" b f line x out=()
+  for b in ${READER_BINS[$c]}; do
+    for f in "backend/crates/$c/tests/$b.rs" "backend/crates/$c/tests/$b/main.rs"; do
+      [ -f "$f" ] || continue
+      while IFS= read -r line; do
+        case "$line" in *"not("*) echo "  readers($c): $b gate '$line' has not(...): no feature added" >&2; continue ;; esac
+        for x in $(grep -oE 'feature[[:space:]]*=[[:space:]]*"[^"]+"' <<< "$line" | sed -E 's/.*"([^"]+)"/\1/'); do
+          policy_never "$x" && continue
+          if crate_defines "$c" "$x"; then
+            case " ${out[*]:-} " in *" $x "*) ;; *) out+=("$x") ;; esac
+          else echo "  readers($c): $b is gated on feature '$x', which $c does not define: it stays compiled out" >&2; fi
+        done
+      done < <(grep -E '^[[:space:]]*#!\[cfg\(' "$f")
+    done
+  done
+  local IFS=,
+  echo "${out[*]:-}"
+}
+
 # run_readers: the reader binaries of a crate the change does not otherwise touch (integration only: no lib step,
 # since no source of the crate changed). A crate already in CRATES runs whole and needs nothing here.
 run_readers() {
-  local c="$1" feats re irc flog nran
+  local c="$1" feats gate x re irc flog nran b pb pf run=()
+  # Readers gated on a POLICY_NEVER feature: listed and counted, never built.
+  declare -A pol=()
+  while read -r pb pf; do
+    [ -n "$pb" ] || continue
+    pol[$pb]=1; LANE_POLICY_NOT_RUN=$((LANE_POLICY_NOT_RUN + 1))
+    echo "  readers($c): $pb not run by policy (single-server order: gated on $pf, which test rows never build); counted, not executed"
+  done < <(reader_policy_bins "$c")
+  for b in ${READER_BINS[$c]}; do [ -n "${pol[$b]:-}" ] || run+=("$b"); done
+  if [ ${#run[@]} -eq 0 ]; then
+    echo "  readers($c): every picked reader is not run by policy; nothing executed for $c (not counted as executed)"
+    return 0
+  fi
   feats="$(crate_features "$c")"
-  re="^($(tr ' ' '|' <<< "${READER_BINS[$c]}"))\$"
-  echo "-- readers: $c ${READER_BINS[$c]} (they read ${READER_WHY[$c]}; features: ${feats:-none}) --"
+  gate="$(reader_gate_features "$c")"
+  for x in ${gate//,/ }; do
+    case ",$feats," in *",$x,"*) ;; *) feats="${feats:+$feats,}$x" ;; esac
+  done
+  re="^($(IFS='|'; echo "${run[*]}"))\$"
+  echo "-- readers: $c ${run[*]} (they read ${READER_WHY[$c]}; features: ${feats:-none}${gate:+; added for the reader cfg gates: $gate}) --"
   flog="$(mktemp)"
   RUST_TEST_THREADS="$LANE_TEST_THREADS" scripts/ci-isolated-test-runner.sh --select "-p $c" --features "$feats" --only "$re" --test-args "" ${BATCH_ARGS[@]+"${BATCH_ARGS[@]}"} ${REDIS_ARGS[@]+"${REDIS_ARGS[@]}"} ${TCK_ARGS[@]+"${TCK_ARGS[@]}"} | tee "$flog"
   irc=${PIPESTATUS[0]}
@@ -538,6 +604,7 @@ listed_bins_for() {
 MODE="scoped"
 PLAN=0
 LANE_EXECUTED=0
+LANE_POLICY_NOT_RUN=0
 ALL_WHY="--all"
 declare -a CRATES=() FILES=()
 while [ $# -gt 0 ]; do
@@ -624,7 +691,8 @@ if [ "$PLAN" = 1 ]; then
     done
     while IFS= read -r c; do
       [ -n "$c" ] || continue
-      echo "check-tests-lane: PLAN readers crate=$c binaries=${READER_BINS[$c]// /,} reason=${READER_WHY[$c]}"
+      gf="$(reader_gate_features "$c" 2>/dev/null)"
+      echo "check-tests-lane: PLAN readers crate=$c binaries=${READER_BINS[$c]// /,} reason=${READER_WHY[$c]}${gf:+ gate-features=$gf}"
     done < <(reader_only_crates)
   fi
   exit 0
@@ -666,7 +734,11 @@ if [ "$MODE" = "all" ]; then
   echo "== unit (--lib) =="
   # Literal `cargo test --lib --all` kept CONTIGUOUS so the coverage checker credits this as a real
   # invocation, not merely the header comment above.
-  ./scripts/test-lane.sh cargo test --lib --all --features "$WS_FEATURES" \
+  # --no-fail-fast (observer 08:09, 5 Dec): without it cargo stops at the first lib crate whose tests
+  # fail, so every later crate (alphabetical) runs nothing in that row; cover15617/15661 stopped at
+  # sampleci-inference, the 8th of 71, and 63 crates' lib tests never ran. The exit stays non-zero on any
+  # failure, so the verdict below is unchanged; only the crates after the first failure now run.
+  ./scripts/test-lane.sh cargo test --lib --all --features "$WS_FEATURES" --no-fail-fast \
       --manifest-path backend/Cargo.toml 2>&1 | tee "$UNIT_LOG"
   urc=${PIPESTATUS[0]}
   ran=$(grep -cE '^test result:' "$UNIT_LOG" 2>/dev/null); ran=${ran:-0}
@@ -697,6 +769,7 @@ else
   done < <(reader_only_crates)
   # XO 2 Dec: a scoped run whose crates executed no test (no lib tests, runner exit 4) is NOTHING-TO-RUN, never PASS.
   # Reader runs that passed count as executed (run_readers), so a reader-only scope is not NOTHING-TO-RUN.
+  [ "$LANE_POLICY_NOT_RUN" -eq 0 ] || echo "check-tests-lane: $LANE_POLICY_NOT_RUN reader binary(ies) not run by policy (single-server order)"
   if [ "$rc" -eq 0 ] && [ "$LANE_EXECUTED" -eq 0 ]; then
     VERDICT_NTR="$(IFS=,; echo "${CRATES[*]:-none}")"; rc=3
     echo "check-tests-lane: no test executed in scope (${CRATES[*]:-none}): nothing to run"

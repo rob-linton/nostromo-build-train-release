@@ -49,6 +49,43 @@ sel=$(python3 scripts/check-tests-lane-select.py --repo . --base "$H" --head HEA
   || fin INCONCLUSIVE "selector exit $?"
 line=$(printf '%s\n' "$sel" | awk -F'\t' '$1=="SEL" && $2=="sample_project-api"')
 mode=$(cut -f3 <<<"$line"); total=$(cut -f4 <<<"$line"); run=$(cut -f5 <<<"$line")
+# v4 (10 Dec, XO 18:1xZ): every program runs with the LANE's own features and env, taken from the head's
+# scripts/check-tests-lane.sh (its SURFACE_FEATURES, POLICY_NEVER_FEATURES, env-default exports and the functions
+# crate_defines, crate_features, policy_never, reader_gate_features), never hand-copied. v1-v3 ran each program with
+# no features, so a program needing test-license-injection failed for that alone (l6cb16208: cbr 13/14, 400 vs 200).
+LANEFN="$T/lane-fns.sh"
+python3 - scripts/check-tests-lane.sh "$LANEFN" <<'PY' || fin INCONCLUSIVE "could not take the lane's feature functions from scripts/check-tests-lane.sh"
+import re, sys
+src, out = sys.argv[1], sys.argv[2]
+L = open(src).read().split('\n')
+keep = []
+for want in (r'^SURFACE_FEATURES=\(', r'^POLICY_NEVER_FEATURES=', r'^export KMS_PASSPHRASE=', r'^export DB_REQUIRE_TLS='):
+    hit = [l for l in L if re.match(want, l)]
+    if not hit: sys.exit('missing line ' + want)
+    keep.append(hit[0])
+for fn in ('crate_defines', 'crate_features', 'policy_never', 'reader_gate_features'):
+    i = next((k for k, l in enumerate(L) if l.startswith(fn + '() {')), None)
+    if i is None: sys.exit('missing function ' + fn)
+    if L[i].rstrip().endswith('}') and L[i].count('{') == L[i].count('}'):
+        keep.append(L[i]); continue
+    j = next(k for k in range(i + 1, len(L)) if L[k] == '}')
+    keep.extend(L[i:j + 1])
+open(out, 'w').write('declare -A READER_BINS=()\n' + '\n'.join(keep) + '\n')
+PY
+# shellcheck disable=SC1090
+. "$LANEFN" || fin INCONCLUSIVE "could not source $LANEFN"
+BASEFEATS=$(crate_features sample_project-api)
+case ",$BASEFEATS," in *,test-license-injection,*) ;; *) crate_defines sample_project-api test-license-injection \
+  && fin INCONCLUSIVE "lane features for sample_project-api lack test-license-injection though the crate defines it ($BASEFEATS)" ;; esac
+say "lane-features crate=sample_project-api features=${BASEFEATS:-none} env=KMS_PASSPHRASE,DB_REQUIRE_TLS (from scripts/check-tests-lane.sh)"
+progfeats() { # <prog>: the lane's crate features plus the program's own #![cfg(feature)] gate features, as run_readers adds them
+  local g x f="$BASEFEATS"
+  READER_BINS[sample_project-api]="$1"; g=$(reader_gate_features sample_project-api 2>/dev/null)
+  for x in ${g//,/ }; do case ",$f," in *",$x,"*) ;; *) f="${f:+$f,}$x" ;; esac; done
+  echo "$f"
+}
+declare -A PF=()
+for p in $(ls backend/crates/sample_project-api/tests/*.rs | sed 's#.*/##; s#\.rs$##'); do PF[$p]=$(progfeats "$p"); done
 cd backend/crates/sample_project-api || fin INCONCLUSIVE "cd crate"
 ls tests/*.rs >/dev/null 2>&1 || fin INCONCLUSIVE "no tests/*.rs"
 all=$(ls tests/*.rs | sed 's#^tests/##; s#\.rs$##' | sort)
@@ -76,14 +113,15 @@ mkdir -p "$KEEP" || fin INCONCLUSIVE "cannot make keep dir $KEEP"
 say "kept=$KEEP (one <set>.<prog>.log per program)"
 dmark=0; drun=0; dnodata=0; dother=0; smark=0; srun=0; snodata=0
 runp() { # <set> <prog>: run one program against the mutant; print one line; set R_MARK R_RAN R_RC
-  local o="$T/out.$2" ; cargo test --locked -p sample_project-api --test "$2" -- --test-threads=1 > "$o" 2>&1; R_RC=$?
+  local o="$T/out.$2" f="${PF[$2]:-$BASEFEATS}"
+  cargo test --locked -p sample_project-api ${f:+--features "$f"} --test "$2" -- --test-threads=1 > "$o" 2>&1; R_RC=$?
   R_RAN=$(grep -E '^test result: ' "$o" | sed -E 's/.* ([0-9]+) passed; ([0-9]+) failed.*/\1 \2/' | awk '{s+=$1+$2} END{print s+0}')
   # v2: the marker counts only as a panic message (a line that IS the marker, or "panicked at ...: <marker>"); the
   # compiler's unreachable-code warning quotes the source line `panic!("<marker>")` and must not count (v1 counted it).
   R_MARK=0; [ "$R_RC" != 0 ] && grep -qE "^$MARK\$|panicked at .*$MARK" "$o" && R_MARK=1
   cp "$o" "$KEEP/$1.$2.log" 2>/dev/null || say "keep-copy-failed prog=$2"
   local st=ok; [ "$R_RC" != 0 ] && st=FAILED
-  say "prog set=$1 name=$2 rc=$R_RC ran=$R_RAN marker=$R_MARK status=$st kept=$1.$2.log"
+  say "prog set=$1 name=$2 rc=$R_RC ran=$R_RAN marker=$R_MARK status=$st features=${f:-none} kept=$1.$2.log"
   if [ "$R_MARK" = 1 ]; then grep -E "^test .* FAILED|^$MARK\$|panicked at" "$o" | head -n 6 | sed 's/^/TL-MUTANT   | /'
   elif [ "$R_RC" != 0 ]; then grep -E '^test .* FAILED|^error(\[|:)|panicked at|^test result' "$o" | head -n 8 | sed 's/^/TL-MUTANT   | /'; fi
 }
