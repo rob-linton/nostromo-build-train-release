@@ -217,6 +217,11 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
             last_launch_t[(p['tag'], p['head'])] = max(p['t'], last_launch_t.get((p['tag'], p['head']), 0))
             if p['t'] >= now - REPEAT_S:
                 again.setdefault(p['tag'], []).append(p['t'])
+    # 11 Dec 2026 (#86069, a release-class docs-only change): once a launcher refuses a change's row as DOCS-ONLY-NO-ROW at
+    # a head, the change gets no host rows at that head by design (lane 6's docs rule, Captain 9 Dec), so its EARLIER
+    # owed lines at that head (a tl row's give-up, a cover's no-pick) are no longer owed: nothing would ever launch them.
+    docs_only = {(p['pr'], p['head'][:8]) for p in recs
+                 if p['kind'] == 'NOT-LAUNCHED' and p['pr'] != '-' and (p['text'] or '').startswith('DOCS-ONLY-NO-ROW')}
     counts = collections.Counter()
     notdue, rows = set(), collections.OrderedDict()
     for i, p in enumerate(recs):
@@ -243,6 +248,8 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
                 continue                   # no change and not a release row: nothing could ever close it; counted only
         else:
             st, head = changes.get(p['pr'], ('OPEN', None))      # a change the store has not seen yet is taken as open
+            if (p['pr'], p['head'][:8]) in docs_only:
+                continue                   # a docs-only change at this head: no row is owed (see docs_only above)
             if (p['pr'], p['head'][:8]) in (done or ()):
                 continue                   # signed, or in the merge queue, at this head: whatever the row was for is done (9 Dec)
             if st != 'OPEN' or (head is not None and not head.startswith(p['head'])):
