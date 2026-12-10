@@ -133,6 +133,9 @@ _q = P.gather(NOW, _c, [pr()], [], [], {7001: (NOW - 300, 'SIGN', H[:8], [], 'SI
 check('a signed and queued PR keeps an empty reason', _q['why'] == '')
 _r = P.gather(NOW, _c, [pr()], [], [], {7001: (NOW - 300, 'SIGN', 'dddddddd', [], 'SIGNED NOT-QUEUED: M: x')})[0]
 check('a NOT-QUEUED note at another head is not used', 'not queued' not in _r['why'])
+_dp = pr(); _dp['isDraft'] = True
+_d = P.gather(NOW, _c, [_dp], [], [])[0]
+check('a draft says why it is there (11 Dec: 23 drafts had an empty reason)', _d['stage'] == 'DRAFT' and _d['why'].startswith('draft: waits on its author'))
 _lf = os.path.join(_db, 'autosign-timer.log')
 open(_lf, 'w').write('x' * 500 + '\n' + LOG)
 check('read_signer_log: a tail cut mid-file drops the partial first line and still parses', P.read_signer_log(_lf, len(LOG) + 10)[7001][2] == H[:8])
