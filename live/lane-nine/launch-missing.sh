@@ -16,6 +16,30 @@ set -u; L=${LM_LOG:-/var/tmp/lane-nine/autosign-timer.log}; RR=${LM_RR:-/var/tmp
 # so a round launches at most 4; the rotation still reaches every label over the rounds.
 TRIES=${LM_MAX_TRIES:-4}; tr=0
 PG=${LM_PAGE:-/var/tmp/lane-nine/lm-pages.log}   # v4: one line per failed launch (deduped); L9 relays it
+# v6 10 Dec (observer ruling, via XO; rounds 121-122: 8 of 8 tries HELD on ordered WAIT, never LOAD): a 45 s inline try joins the
+# picker's queue behind hundreds of aged waiters and never reaches the front. Each missing label now starts ONE detached background
+# waiter (the autocover LAUNCH-BG shape: setsid, its own slot wait LM_BG_WAIT_S, default 14400 s, so it keeps its place and ages),
+# once per (PR, head, label): the marker $RR/launch/.lm-wait-<PR>g<k>-<h8> holds the waiter's pid; while it lives the label is
+# WAITING (no try, no cap slot). The waiter's result goes to $LB (one line) and failures page to $PG exactly as v4/v5. A HELD
+# result carries the picker's last answer for its tag and the hosts' load5 from the launcher's own LOAD lines (observer YES (b)).
+# The waiter exports L6_HEADCHECK="<PR> <head40>" (slotdefault.sh :59-72): when it finally gets a slot it re-reads the PR, and a
+# moved head or a closed/merged PR prints HEAD-MOVED-NOT-LAUNCHED and exits 6, nothing queued (observer condition (b)).
+LB=${LM_BGLOG:-/var/tmp/lane-nine/lm-bg.log}; ANS=${LM_ANSWERS:-$RR/slotpick-answers.log}
+lm_bg() {   # lm_bg <RR> <W> <P> <h8> <lab> <sfx> <re> <H> <mb> <PG> <LB> <ANS>: the background waiter (runs under setsid)
+  local RR=$1 W=$2 P=$3 h8=$4 lab=$5 sfx=$6 re=$7 H=$8 mb=$9 PG=${10} LB=${11} ANS=${12} o why k2 la ld
+  echo $$ > "$W"   # its own pid (the caller also writes $!): the marker names the live waiter
+  (cd $RR && env -u L6_SLOT -u L6_GATED_MODE L6_HEADCHECK="$P $H" L6_TAGSFX=$sfx L6_GATED_ONLY="^T:$re" SLOTPICK_HOLD_WAIT_S=${LM_BG_WAIT_S:-14400} SLOTPICK_HOLD_SLEEP_S=${LM_BG_SLEEP_S:-60} bash queue-X-gated.sh $H $mb) > "$W.out" 2>&1
+  o=$(grep -oE 'DETACHED-LAUNCH rc=[0-9]+ tag=[^ ]+|GATED-NONE.*|ERROR.*|HELD-NOT-LAUNCHED|HEAD-MOVED-NOT-LAUNCHED.*|.*refused.*' "$W.out" | head -1)
+  case "$o" in
+    HEAD-MOVED-NOT-LAUNCHED*) echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) HEAD-MOVED #$P ${h8} $lab: $o (slotdefault.sh L6_HEADCHECK; no page)" >> "$LB";;
+    HELD-NOT-LAUNCHED*) la=$(grep -F "gated${sfx}" "$ANS" 2>/dev/null | tail -n 1 | awk '{print $NF}'); ld=$(grep -oE 'load5 worker_a=[^ ;]+ worker_b=[^ ;]+' "$W.out" | tail -n 1)
+      echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) HELD #$P ${h8} $lab: waited ${LM_BG_WAIT_S:-14400} s, not launched; picker-last=${la:-none} ${ld:-load5 not printed}; next round starts a new waiter" >> "$LB";;
+    ""|*refused*|ERROR*|GATED-NONE*|"DETACHED-LAUNCH rc="[1-9]*) why=${o:-no output}; echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) ERROR LAUNCH #$P ${h8} $lab: nothing launched: $why" >> "$LB"
+      k2="#$P $h8 $lab :: ${why%% *}"; grep -qF -- "$k2" "$PG" 2>/dev/null || echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) LM-PAGE $k2 :: $why" >> "$PG";;
+    *) echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) LAUNCH #$P ${h8} $lab: $o" >> "$LB";;
+  esac
+  rm -f "$W" "$W.out"
+}
 s=$(grep -n '^== .* round .* ready' $L | tail -n 1 | cut -d: -f1); [ -n "$s" ] || exit 0
 tail -n +$s $L | awk '/^#[0-9]+ [0-9a-f]{8} /{p=$1; h=$2} /^   R: still running\/queued/{busy[p]=1} /^   G: gated row .* \(missing\)/{if (busy[p]) next; sub(/^   G: gated row /,""); sub(/ has no rc-0 step.*/,""); print substr(p,2), h, $0}' | sort -u |
 awk -v r="$(sed -n "${s}p" "$L" | sed -nE 's/.* round ([0-9]+) ready.*/\1/p')" -v t="$TRIES" '{a[NR] = $0} END {if (!NR) exit; o = ((r + 0) * t) % NR; for (i = 0; i < NR; i++) print a[(o + i) % NR + 1]}' |
@@ -25,6 +49,8 @@ while read -r P h8 lab; do
   [ -e /tmp/lane_six/rule3-hold ] && ! grep -qE "^$P( |\$)" "$RR/PRIO-PRS.txt" 2>/dev/null && { echo "SKIP #$P not in PRIO-PRS.txt while /tmp/lane_six/rule3-hold exists (rule 3: no non-35 rows before the cut)"; continue; }
   k=$(printf '%s' "$lab" | md5sum | cut -c1-4); sfx="${P}g$k"
   ls $RR | grep -qE "^gated${sfx}-${h8}-[a-z0-9]{1,2}\.launch\.out$" && continue
+  W=$RR/launch/.lm-wait-${sfx}-${h8}   # v6: one live waiter per (PR, head, label); a dead pid is stale (removed, started again)
+  if [ -s "$W" ]; then wp=$(cat "$W"); if [[ "$wp" =~ ^[0-9]+$ ]] && kill -0 "$wp" 2>/dev/null; then echo "WAITING #$P ${h8} $lab: its background waiter (pid $wp) holds its place"; continue; fi; rm -f "$W"; fi
   j=$(gh pr view $P -R ExampleOrg/sample_project --json headRefOid,baseRefName,state,isDraft,author -q '.state+" "+(.isDraft|tostring)+" "+.baseRefName+" "+.headRefOid+" "+(.author.login // "")') || continue
   set -- $j; [ "$1" = OPEN ] && [ "$2" = false ] || { echo "SKIP #$P $1 draft=$2"; continue; }; H=$4
   [ "${5:-}" = "${LM_FLEET:-demo-maintainer}" ] || { echo "SKIP #$P author ${5:-unreadable} is not the fleet login (Program C: guest PRs wait for C-A1 intake)"; continue; }
@@ -40,14 +66,7 @@ while read -r P h8 lab; do
   # v4 10 Dec (XO; -54's finding, L6 confirmed): L6_GATED_MODE=--all is gone. Since 6 Dec 11:24Z (22:24 AEDT) queue-X-gated.sh refuses --all
   # ("NOFULL refused", exit 0) and the old filter dropped that line, so 3,734 rounds logged "no output" and launched nothing.
   # L6_GATED_ONLY alone runs the scoped (diff-selected) row of that label, or answers GATED-NONE.
-  o=$(cd $RR && env -u L6_SLOT -u L6_GATED_MODE L6_TAGSFX=$sfx L6_GATED_ONLY="^T:$re" SLOTPICK_HOLD_WAIT_S=${LM_HOLD_WAIT_S:-45} SLOTPICK_HOLD_SLEEP_S=${LM_HOLD_SLEEP_S:-15} timeout 180 bash queue-X-gated.sh $H $mb 2>&1 | grep -oE 'DETACHED-LAUNCH rc=[0-9]+ tag=[^ ]+|GATED-NONE.*|ERROR.*|HELD-NOT-LAUNCHED|.*refused.*' | head -1)
-  tr=$((tr + 1))
-  case "$o" in HELD-NOT-LAUNCHED*) echo "HELD #$P ${h8} $lab: the picker held it for two tries; it goes again next round"; continue;; esac
-  # v4: a launch that printed nothing we know, a "refused" line, an ERROR, GATED-NONE (the signer names the label missing but
-  # the scoped launcher selects no such row: the two disagree and nothing runs) or a DETACHED-LAUNCH with a non-zero rc
-  # launched NOTHING (observer 10 Dec): an ERROR line, no cap slot, and one page per (PR, head, label, reason) to $PG (the
-  # page log is the lasting record; L9 relays each new line to L6 and the XO only while L9 is up).
-  case "$o" in ""|*refused*|ERROR*|GATED-NONE*|"DETACHED-LAUNCH rc="[1-9]*) why=${o:-no output}; echo "ERROR LAUNCH #$P ${h8} $lab: nothing launched: $why"
-    k2="#$P $h8 $lab :: ${why%% *}"; grep -qF -- "$k2" "$PG" 2>/dev/null || echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) LM-PAGE $k2 :: $why" >> "$PG"; continue;; esac
-  echo "LAUNCH #$P ${h8} $lab: ${o:-no output}"; n=$((n + 1))
+  tr=$((tr + 1)); mkdir -p "$RR/launch"
+  setsid bash -c "$(declare -f lm_bg); lm_bg \"\$@\"" _ "$RR" "$W" "$P" "$h8" "$lab" "$sfx" "$re" "$H" "$mb" "$PG" "$LB" "$ANS" </dev/null >/dev/null 2>&1 &
+  echo $! > "$W"; echo "LAUNCH-BG #$P ${h8} $lab: one background waiter (pid $!, waits up to ${LM_BG_WAIT_S:-14400} s for a slot; result to $LB)"; n=$((n + 1))
 done
