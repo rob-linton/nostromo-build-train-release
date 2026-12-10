@@ -379,7 +379,7 @@ sh.close()
 check("page: every tag that opens closes, in order", sh.stack == [] and sh.bad == [])
 check("page: the Changes card is there, above the first server card", 'id="p-changes"' in doc and "<span>Changes</span>" in doc and doc.index('id="p-changes"') < doc.index("<span>worker_a</span>"))
 check("page: the release tag carries its number", '<span class="tag">release 39</span>' in doc and '<span class="tag">release</span>' not in doc)
-check("page: the release priority carries its number", "release 39 (1)" in doc and "release (1)" not in doc)
+check("page: class 1 reads top, never a release number of its own (the Captain, 10 Dec 13:26: a class-1 change can be for the next release)", "top (1)" in doc and "release 39 (1)" not in doc and "release (1)" not in doc)
 tiles = [t for t in sh.tags if t[0] == "div" and "slot" in (t[1].get("class") or "").split() and "free" not in (t[1].get("class") or "")]
 tips = [t for t in sh.tags if t[0] == "div" and t[1].get("class") == "tip"]
 check("page: every busy slot can take keyboard focus", len(tiles) == 4 and all(t[1].get("tabindex") == "0" for t in tiles))
@@ -403,7 +403,7 @@ check("page: the note says, in order, the title in words, what it is for, the re
       < tip1.index("<b>Kind:</b> Bug fix for the next release (39)") < tip1.index("This run: l4tl86091-aaaaaaaa-h.") and "11 processes; CPU figure 20 s old" in tip1)
 check("page: a change with no description says so; one GitHub has not listed says not known", "No description was written for this change." in doc and "not known: GitHub has not been read for this change yet" in doc)
 check("page: a run with no change number keeps a note from what is known", "No change number is on record for this run." in doc and "release 39: this run is in the release being cut" in doc)
-check("page: each kind is a word on a colour, and the slot's edge carries the kind", all(x in doc for x in ('class="chip kc-fix">fix 39<', 'class="chip kc-plan">plan<', 'class="chip kc-unknown">not known<',
+check("page: each kind is a word on a colour, and the slot's edge carries the kind", all(x in doc for x in ('class="chip kc-fix">fix<', 'class="chip kc-plan">plan<', 'class="chip kc-unknown">not known<',
                                                                                                    'class="slot hh2 rel k-fix"', 'class="slot hh2 k-plan"')))
 check("page: the four kinds and the nine groups are in the legend, with the caution about titles", all(('kc-%s' % x) in doc for x in ("plan", "fix", "tool", "other")) and
       "so a wrongly titled change can be wrongly coloured" in doc and all(("%d. %s:" % (n + 1, name[:1].upper() + name[1:])) in doc for n, (_, name, _) in enumerate(L.GROUPS)))
@@ -1735,6 +1735,23 @@ light, dark = L.CSS.split("prefers-color-scheme:dark")
 tok = lambda part, k: (lambda h: h if len(h) == 7 else "#" + "".join(c * 2 for c in h[1:]))(re.search(r"--%s:(#[0-9a-f]{6}|#[0-9a-f]{3})\b" % k, part).group(1))
 check("panels, contrast: the tile's summary (--mute) and title (--ink) on the card meet 4.5:1 in light and dark, and the fold sign is not faded",
       all(ratio(tok(x, "mute"), tok(x, "card")) >= 4.5 and ratio(tok(x, "ink"), tok(x, "card")) >= 4.5 for x in (light, dark)) and ".panel .sum .fold{flex:none;opacity:1}" in L.CSS)
+
+# The Captain, 10 Dec 13:26 AEDT: #86182 is NOT in 39 though its class line is class 1. The page takes a class-1 label from
+# the line's own comment and never names a release the line does not.
+check("class note: the line's own words, and no release it does not name",
+      L.class_note(" outside author, next release first item (Captain 10 Dec ~13:26); out when merged") == 'next release'
+      and L.class_note(" 39 pre-cut crall (XO pre-cut word)") == '39 pre-cut'
+      and L.class_note(" main-red fix for the gate") == 'main-red fix'
+      and L.class_note(" rides 39 (L6 front)") == 'release 39'
+      and L.class_note(" outside author, first item") == '' and L.class_note('') == '')
+_cr = os.path.join(tempfile.mkdtemp(), 'class-release.txt')
+open(_cr, 'w').write("86182  # outside author, next release first item (Captain 10 Dec ~13:26); out when merged\ntag:crall  # 39 pre-cut crall\n16200  # a fix the lane asked for\n")
+_rn = L.release_notes(_cr)
+check("class note: read per change and per tag from the class file; a line that names no release gets no label",
+      _rn.get('86182') == 'next release' and _rn.get('tag:crall') == '39 pre-cut' and _rn.get('16200') == '' and L.release_notes(_cr + '.absent') == {})
+check("class note: a class-1 line whose comment does not say 39 never renders 39",
+      all('39' not in L.class_note(c) for c in (" outside author, next release first item", " a fix the lane asked for", " L1 front", " first item of the next release")))
+
 
 print("\n%d checks, %d failed" % (len(ran), len(fails)))
 if fails:

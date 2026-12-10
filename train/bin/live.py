@@ -275,6 +275,36 @@ def release_marks():
     return nums, tags
 
 
+def class_note(comment):
+    """Pure. A short label from a class-1 line's own comment, so the page says what the line says and never names a
+    release the line does not (the Captain, 10 Dec 13:26: #86182 is NOT in 39, though its line is class 1). -> e.g.
+    'next release', '39 pre-cut', 'main-red fix', 'release 39', or '' when the comment names none of these."""
+    c = comment or ''
+    m = re.search(r'\b(\d{2,3}) pre-cut\b', c)
+    if m:
+        return '%s pre-cut' % m.group(1)
+    if re.search(r'\bnext release\b', c, re.I):
+        return 'next release'
+    if re.search(r'\bmain[- ]red\b', c, re.I):
+        return 'main-red fix'
+    m = re.search(r'\b(?:release|rides|in)\s+(\d{2,3})\b', c)
+    return ('release %s' % m.group(1)) if m else ''
+
+
+def release_notes(path=None):
+    """-> {change number or 'tag:<prefix>': class_note(its line's comment)} from the release class file; {} when unread."""
+    out = {}
+    try:
+        for ln in open(path or os.path.join(RR, 'class-release.txt'), errors='replace'):
+            body, _, com = ln.partition('#')
+            for tok in body.split():
+                if tok.isdigit() or tok.startswith('tag:'):
+                    out[tok] = class_note(com)
+    except OSError:
+        pass
+    return out
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # The changes themselves: what each one is for, which release it is headed for, what kind of work it is, and where the
 # open ones stand. Titles, descriptions and branch names come from ONE paginated GitHub read at most every ten minutes
@@ -801,7 +831,7 @@ def change_info(pr, known, heads, relno, in_release, title='', author=''):
     return {'pr': str(pr), 'title': title, 'plain': plain_title(title), 'for': describe(v.get('b')) if v.get('b') is not None else None,
             'release': release_words(bottom, why, via, in_release, relno) + (('. Its title names release %s' % named.group(1)) if named and named.group(1) != relno else ''),
             'kind': kind, 'kindwords': words, 'author': author or '', 'who': author_kind(author), 'docs': v.get('docs'), 'backend': v.get('backend'),
-            'chip': ('fix %s' % relno) if (kind == 'fix' and relno) else KIND_CHIP[kind], 'bottom': bottom if why == 'ok' else None}
+            'chip': KIND_CHIP[kind], 'bottom': bottom if why == 'ok' else None}
 
 
 # Where an open change stands. Each open change is in exactly ONE group: the first of these, top to bottom, that fits.
@@ -1402,6 +1432,7 @@ def enrich(d, now):
     meta = pr_meta(now)
     tt = {n: v.get('t') or '' for n, v in meta['p'].items()} or old_titles()
     rel_n, rel_t = release_marks()
+    rel_note = release_notes()
     relno = d['relno'] = release_number()
     d['meta_age'] = (now - meta['ok']) if meta.get('ok') else None
     c = sqlite3.connect('file:%s?mode=ro' % os.path.join(STATE, 'state.db'), uri=True, timeout=5)
@@ -1499,7 +1530,7 @@ def enrich(d, now):
             x['what'][nice(sc.group(1)) if sc else code_words(hint.split()[0] if hint.split() else '')] += 1
     except (OSError, ValueError, IndexError):
         pass
-    d['queue'] = sorted(({'pr': k, 'title': tt.get(k, ''), 'n': v['n'], 'wait': v['wait'], 'cls': v['cls'], 'release': k in rel_n, 'info': info(k, k in rel_n),
+    d['queue'] = sorted(({'pr': k, 'title': tt.get(k, ''), 'n': v['n'], 'wait': v['wait'], 'cls': v['cls'], 'release': k in rel_n, 'note': rel_note.get(k, ''), 'info': info(k, k in rel_n),
                           'what': ', '.join('%s%s' % (a, (' x%d' % b) if b > 1 else '') for a, b in v['what'].most_common(2))} for k, v in q.items()),
                         key=lambda x: (x['cls'], -x['wait']))
     mq = {}
@@ -2139,9 +2170,9 @@ def page(d, every):
         ('<span class="tag">&#9650; long</span>', 'the run has taken more than one and a half times as long as nine in ten of its kind: worth a look.'),
         ('1/4 checks', 'the run was given four checks and has finished one.'),
         ('Tests waiting for a CPU', 'the share of the last minute in which at least one test had to wait for a free core. Near 0% means there is spare CPU.'),
-        ('Priority', '%s (1) first, then high (2), raised (3), normal (5). Within a priority the longest wait goes first.' % e(rel)),
+        ('Priority', 'top (1) first, with what its class line says (next release, a pre-cut, a main-red fix), then high (2), raised (3), normal (5). Within a priority the longest wait goes first.'),
         (ch('plan', 'plan') + 'and the coloured top edge', 'master-plan work: the title carries a plan step such as S14.15, or the change targets the agents and chat branch.'),
-        (ch('fix', e(rel_name(relno, 'fix'))), 'a bug fix for the next release: the title starts with "fix" and the change targets main.'),
+        (ch('fix', 'fix'), 'a bug fix: the title starts with "fix" and the change targets main. Which release it ships in is the merge order\'s, not this chip\'s.'),
         (ch('tool', 'tooling'), 'work on the build train or the test tooling: neither the plan nor a product fix.'),
         (ch('other', 'other'), 'anything else, such as documentation, a dependency update or a new feature with no plan step in its title.'),
         ('<span class="chip kc-guest">guest</span>', 'the change was written by a guest: an outside author, not the fleet\'s own account. Its note names the author. Changes by the fleet carry no such mark.'),
@@ -2222,12 +2253,12 @@ def waiting_card(d, rel):
     nq = sum(x['n'] for x in queue)
     out = []
     out.append('<table><tr><th>Priority</th><th>Change</th><th>What is waiting</th><th>Waited</th></tr>')
-    names = {0: 'merge check', 1: rel, 2: 'high', 3: 'raised', 4: 'normal', 5: 'normal'}
+    names = {0: 'merge check', 1: 'top', 2: 'high', 3: 'raised', 4: 'normal', 5: 'normal'}
     for x in queue[:12]:
         i = x['info']
         run = 'Waiting for a build slot: %d launch%s (%s), the longest for %s. Priority: %s (%d).' % (x['n'], '' if x['n'] == 1 else 'es', x['what'], dur(x['wait']), names.get(x['cls'], 'normal'), x['cls'])
         out.append('<tr class="chg%s" tabindex="0"><td class="num">%s (%d)%s</td><td class="t">%s<b>#%s</b> %s</td><td>%s%s</td><td class="num">%s</td></tr>' % (
-            (' k-%s' % i['kind']) if i['kind'] else '', e(names.get(x['cls'], 'normal')), x['cls'], tip_html(i, run), chip_html(i) + guest_chip(i) + docs_chip(i), e(x['pr']),
+            (' k-%s' % i['kind']) if i['kind'] else '', e(names.get(x['cls'], 'normal') + ((' \u00b7 ' + x['note']) if x['cls'] == 1 and x.get('note') else '')), x['cls'], tip_html(i, run), chip_html(i) + guest_chip(i) + docs_chip(i), e(x['pr']),
             e(x['title'] or ''), e(x['what']), (' &middot; %d launches' % x['n']) if x['n'] > 1 else '', dur(x['wait'])))
     if not queue:
         out.append('<tr><td colspan="4">nothing is waiting</td></tr>')
