@@ -1884,13 +1884,21 @@ DOCS_TL_NOTRUN_RE = re.compile(r'A: arm bad scripts/check-tests-lane\.sh rc=NOT-
 
 READERS_TSV = 'scripts/check-tests-lane-readers.tsv'
 
-def readers_glob_match(pattern, path):
-    """Pure. The lane's own rule (scripts/check-tests-lane-readers.py glob_match): `dir/**` matches anything under dir and
-    dir itself; any other pattern is fnmatchcase."""
+def _readers_match_one(pattern, path):
     import fnmatch
     if pattern.endswith('/**'):
         b_ = pattern[:-3]; return path == b_ or path.startswith(b_ + '/')
     return fnmatch.fnmatchcase(path, pattern)
+
+def readers_glob_match(pattern, path):
+    """Pure. The lane's own rule (scripts/check-tests-lane-readers.py glob_match): `dir/**` matches anything under dir and
+    dir itself; any other pattern is fnmatchcase. L9 11 Dec (XO minute + observer YES, L2 4b770698 `tools/**,!tools/*.md`):
+    a row path may be a comma list; a `!` pattern that matches takes the path back out, else any positive pattern matches.
+    Without this the comma form matched NOTHING, and once on main (head AND base) a tools/**/*.rs-only PR got the
+    NOTHING-TO-RUN credit without its reader test."""
+    pats = pattern.split(',')
+    if any(_readers_match_one(p[1:], path) for p in pats if p.startswith('!')): return False
+    return any(_readers_match_one(p, path) for p in pats if not p.startswith('!'))
 
 def docs_tl_block(G_, base_ref, H, sh_fn=None):
     """None when no path this head changes (vs its merge-base with base_ref, --no-renames) matches a row of
@@ -3145,7 +3153,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-10.7'   # L9 10 Dec: test-packer-nas-image.sh strict line + MIN 22 (#85669)
+GRADE_VERSION = '2026-12-10.8'   # L9 11 Dec: readers_glob_match comma/! rule (L2 4b770698 tools/**,!tools/*.md)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
