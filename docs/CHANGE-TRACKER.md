@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 10 Dec 2026 04:22Z (15:22 AEDT), by a read of the clock. **Hourly 04:15Z: line ~3.2 h under the 4 h wall, expiries 41 -> 5, starts 80/h; 14.8 slots still empty. A76 K=3 A/B ordered by the observer, waiting for the XO's minute. A74, A73, A75, A65, A67 after the swap.**
+Last updated: 10 Dec 2026 04:42Z (15:42 AEDT), by a read of the clock. **A77 fleet-box auto-upgrades OFF (the Captain). A76 K=3 A/B armed, waiting for the XO's minute (ORDERED-K still 1). A74, A73, A75, A65, A67 after the swap.**
 
 ## Outstanding, in the order proposed to the observer
 
@@ -94,6 +94,7 @@ Last updated: 10 Dec 2026 04:22Z (15:22 AEDT), by a read of the clock. **Hourly 
 | A74 | Pacing round with per-row cgroup CPU (A66's next round) | **after the swap** (XO and observer: the account cap) | 76 starts/h after A71; ~18 of 46 slots empty at load5 63-67; 41 expiries/h | The XO's word that the swap happened; judged by slowdown by load band, rows lost to timeouts and 4 h expiry, memory |
 | A75 | 38's and 39's crall (check-tests-lane.sh --all at a main sha) ran scripts/ci-isolated-test-runner.sh --select "--workspace" and built and ran ONE batch of 5 integration binaries out of ~611 (L6's read 04:1xZ) | **after the swap** (XO, read-only first) | - | Find why it narrows (diff selection, gated exclusions, cluster-off filtering): a one-line cause with file:line; the fix PR then goes to a product lane, with a test that fails on the narrowing |
 | A76 | Empty slots while load has room (worker_b 8.3 empty, never at the hold): hypothesis, K=1 lets only one caller pick at a time | **A/B ordered** (observer: rr/ORDERED-K 3 for 20 min, rule 1 stays on: slotpick.sh 202-203) | Before-window read 04:02-04:22Z: 7.5 starts/10 min; worker_a 7.1 empty at load5 mean 83 (max 96), worker_b 8.0 empty at mean 54; class-1 longest wait 7 min. Measure: k3-ab.py | The XO's minute; L6 sets the file; back to 1 at once if worker_a load5 > 90 for 5 min or a class-1 row is delayed |
+| A77 | Unattended upgrades re-executed systemd on the fleet box at 06:51 AEDT and blinded the train's monitors ~2 min (both hosts read unreachable) | **done** 04:35:52Z (the Captain, /blockers: [private quotation omitted]) | Unattended-Upgrade "0" (backup 20auto-upgrades.bak-20261210); apt-daily-upgrade.timer disabled, inactive, no next run; package lists still refresh | Security patches now by hand in a quiet window |
 | P1 | PARKED on the Captain's restart (they do not move merges): the engine switches HINTNUM, PICK-CHARGE-WINDOW (cleared as a piece), TLSCOPE; the combined engine swap; the guest launch path | parked 9 Dec ~07:23Z | branches hintnum-switch, charge-window, tl-scope-only, guest-launch | Resume only if a merge measurement shows they matter |
 
 ## Pacing changes made on 8 to 9 Dec (UTC), with their results
