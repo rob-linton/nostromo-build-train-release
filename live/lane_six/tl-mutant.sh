@@ -16,6 +16,7 @@
 #    caller's test-lane environment (the row wraps this script in the lane wrapper).
 # Last line: 'TL-MUTANT VERDICT=<PASS|MAJOR|INCONCLUSIVE> ...'; exit 0 only on PASS. TL_MUTANT_DRY=1 stops after the
 # selection (no cargo). TL_MUTANT_SAMPLE sets the sample size (default 12).
+# v4: see "v4" below (lane features and env per program).
 # v3 (10 Dec, XO): every program's full output is kept in TL_MUTANT_KEEP (default
 # ~/review_lane/detached/tl-mutant-<h8>-<stamp>/<set>.<prog>.log, printed as kept=), and a failing program's own line
 # carries status=FAILED so a row filter that keeps FAILED lines keeps it beside its detail lines (v2 lost the name).
@@ -100,9 +101,9 @@ other=$(comm -23 <(comm -23 <(printf '%s\n' "$all") <(printf '%s\n' "$selset")) 
 samp=$(printf '%s\n' "$other" | python3 -c 'import random,sys; L=[l.strip() for l in sys.stdin if l.strip()]; k=int(sys.argv[2]); [print(x) for x in sorted(random.Random(int(sys.argv[1])).sample(L, min(k, len(L))))]' "$SEED" "$K")
 n() { grep -c . <<<"${1:-}"; }
 say "sets selected=$(n "$selset") url-oracle=$(n "$cand") dropped-url=$(n "$dcand") selected-url=$(n "$scand") dropped-other=$(n "$other") sample=$(n "$samp") seed=$SEED"
-for p in $dcand; do say "plan set=dropped-url prog=$p"; done
-for p in $samp; do say "plan set=dropped-sample prog=$p"; done
-for p in $scand; do say "plan set=selected-url prog=$p"; done
+for p in $dcand; do say "plan set=dropped-url prog=$p features=${PF[$p]:-none}"; done
+for p in $samp; do say "plan set=dropped-sample prog=$p features=${PF[$p]:-none}"; done
+for p in $scand; do say "plan set=selected-url prog=$p features=${PF[$p]:-none}"; done
 [ "${TL_MUTANT_DRY:-0}" = 1 ] && fin INCONCLUSIVE "dry run: selection only, no cargo" 3
 v=$(cargo --version 2>/dev/null) || fin INCONCLUSIVE "cargo is not runnable"
 case "$v" in cargo\ [0-9]*) ;; *) fin INCONCLUSIVE "cargo on PATH is not a real cargo ($v)" ;; esac
