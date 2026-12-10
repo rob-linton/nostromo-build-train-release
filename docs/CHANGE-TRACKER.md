@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 10 Dec 2026 08:42Z (19:42 AEDT), by a read of the clock. **A83 reader with L6 (dry run); launch-missing.sh gated-row defect found (L6). A84 approved. Windows: PICK-GAP report ~08:50Z, A65, A82, A67, A79, A84.**
+Last updated: 10 Dec 2026 08:49Z (19:49 AEDT), by a read of the clock. **PICK-GAP 20 kept after its +3 h report. Live under-fill stall (08:46Z) being replayed for the observer. Next windows: A65, A82, A67, A79, A84 on the XO's minutes.**
 
 ## Outstanding, in the order proposed to the observer
 
@@ -186,7 +186,7 @@ Last updated: 10 Dec 2026 08:42Z (19:42 AEDT), by a read of the clock. **A83 rea
 | 9 Dec 02:13 | How long a release row waits for a whole-suite place at a full cap | 132 whole-suite rows ended in 24 hours: from a random minute the next ends within ten minutes 56% of the time, within twenty 80%, longest gap 67 min. The cap has no pass for a release row | Observer: the cut's full row is launched first; no script raises the cap |
 | 9 Dec 02:43 | The refill of 02:00:38Z to 02:19:24Z replayed under the flat charge of 10 (`refill_replay.py`) | The flat charge would have delayed 19 of the 33 starts by about a minute each; 32 of 33 would still have started inside the nineteen minutes. The per-kind file was not the cause of the overload | Observer: the file stays out until the cut's run has ended all the same |
 | 9 Dec 03:24 | What today's overruns cost in red rows (`overrun-cost.py`): rows that ran through 01:35Z, 01:44Z, 02:19Z and 03:19Z on the host that overran | 69 rows: 44 green, 5 red, 3 stopped on purpose, 17 still running. None of the 5 red logs has a timeout or connection line: two are one route-parity test failing on two changes, one a chat byte comparison, one a governance gate that could not be assessed, one a single test not yet named | Observer: if it stays at one or two, leave the hosts alone until the charge table prices when a row's load arrives |
-| 10 Dec 05:45:34 | `rr/PICK-GAP` gap 30 -> 20 s for load5 48-80 (above 80 stays 120 s); pacing round charge-study3, observer YES, XO minute | live (backup PICK-GAP.bak-54-gap20-20261210T054534Z) | Read-back: 27 gap notes in 2 min, all 20 s, all worker_b at load5 74-78 (in band). Expected ~+4 starts/h at no slowdown cost; +3 h report ~08:50Z (picks/h at load5 48-80, slowdown by band, samples > 90 and > 96, expiries/h); undo: gap 30 |
+| 10 Dec 05:45:34 | `rr/PICK-GAP` gap 30 -> 20 s for load5 48-80 (above 80 stays 120 s); pacing round charge-study3, observer YES, XO minute | live, KEPT (observer 08:5xZ) | +3 h report (gap20-report.txt): acted (in-band 20-30 s picks 2/148 -> 21/188); picks/h at load5 48-80 81.5 -> 85.8 (+4.3, modelled +4.2, within noise); slowdown flat where data (70-90 thin); samples >96 4.6 -> 1.3/h; memory min 82 GB; no wrong-if tripped. Confound: rows-run GATEEV install 07:30:54Z. One more read of 70-90 slowdown at tomorrow's first busy hour |
 
 ## Measured and dropped
 
