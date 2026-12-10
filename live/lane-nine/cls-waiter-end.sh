@@ -5,10 +5,12 @@ R=/home/reviewer/src/build-train/train/bin/rows.py
 CR=/var/tmp/example-lane/rr/class-release.txt; CH=/var/tmp/example-lane/rr/CHANGES; LOG=/var/tmp/lane-nine/cls$P-waiter.log
 until row=$(python3 $R $P --all-heads 2>/dev/null | grep -E "^$S-$H8-" | head -1); [ -n "$row" ] && grep -q 'ended 20' <<<"$row"; do sleep 60; done
 st=$(awk '{print $4}' <<<"$row"); rt=$(awk '{print $1}' <<<"$row")
+exec 9>/var/tmp/lane-nine/class-tidy/.class-release.lock; flock 9   # 10 Dec 09:03Z: two waiters wrote in the same second and one removal was lost
 line=$(grep -m1 -E "^$P( |\$)" "$CR")
 if [ -n "$line" ]; then
   old=$(md5sum "$CR"|cut -c1-8); cp -p "$CR" /var/tmp/lane-nine/class-tidy/class-release.bak-$(date -u +%Y%m%dT%H%M%SZ)-$P
   T=$(mktemp "$CR.XXXX"); grep -vxF -- "$line" "$CR" > "$T"; chmod --reference="$CR" "$T"; mv "$T" "$CR"; new=$(md5sum "$CR"|cut -c1-8)
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) L9 class-release: removed '$P' (row $rt ENDED $st; XO: lift when it ends); $old -> $new" >> "$CH"
 fi
+flock -u 9
 echo "$(date -u +%H:%M:%SZ) REMOVED $P: row $rt ENDED $st" | tee -a "$LOG"

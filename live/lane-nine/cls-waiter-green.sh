@@ -17,6 +17,7 @@ while [ -n "$left" ]; do
     if [ -n "$row" ] && grep -q 'ended 20' <<<"$row"; then
       st=$(awk '{print $4}' <<<"$row"); rt=$(awk '{print $1}' <<<"$row")
       if [ "$st" = GREEN ]; then
+        exec 9>/var/tmp/lane-nine/class-tidy/.class-release.lock; flock 9   # 10 Dec 09:03Z race fix
         line=$(grep -m1 "^tag:$s " "$CR")
         if [ -n "$line" ]; then
           old=$(md5sum "$CR" | cut -c1-8); cp -p "$CR" /var/tmp/lane-nine/class-tidy/class-release.bak-$(date -u +%Y%m%dT%H%M%SZ)-$s
@@ -24,6 +25,7 @@ while [ -n "$left" ]; do
           new=$(md5sum "$CR" | cut -c1-8)
           echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) L9 class-release: removed 'tag:$s' (row $rt ENDED GREEN; out when they end); $old -> $new" >> "$CH"
         fi
+        flock -u 9
         echo "$(date -u +%H:%M:%SZ) REMOVED tag:$s: row $rt ENDED GREEN" | tee -a "$LOG"
       else
         echo "$(date -u +%H:%M:%SZ) KEPT tag:$s: row $rt ENDED $st (not green; line stays for the fix's rows)" | tee -a "$LOG"
