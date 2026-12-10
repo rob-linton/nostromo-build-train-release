@@ -79,6 +79,21 @@ echo "$sim" | grep -E "^check-anchors $C rc=0 +FAILED : 0" >/dev/null || { say "
 echo "$sim" | grep -E "^regen $C rc=0 0 pages" >/dev/null || { say "REFUSE #$P regen on result: $(echo "$sim" | grep -E "^regen $C")"; exit 1; }
 CT=$(git rev-parse "$C^{tree}")
 BF=$(git rev-parse refs/l6/base-$P); case "$BF" in $B*) ;; *) say "STOP #$P base ref $BF vs sim $B"; exit 1;; esac
+# MAIN-MIGRATION-ORDER: XO minute + observer YES 10 Dec 21:1xZ (delegated; not the Captain's words), via XO: main gets the 3 Dec
+# migration landing rule; COULD-NOT-LOOK refuses. Every NEW backend/migrations version the head adds must sort above the max on
+# the exact base this merge goes onto (BF, pinned by premerge-sim just above). OK/NONE pass; BAD and any other output
+# (COULD-NOT-LOOK, empty) refuse and drop the line from THIS target's queue (main: automerge-queue.txt) so the owner re-stamps
+# from date -u and re-queues. Placed before every in-flight write below (gaterow, batch-preflight marker, union launch, merge).
+# Integration keeps its own check in automerge-l9.sh (this script does not touch automerge-queue-int.txt).
+if [ "$T" = main ]; then
+  mo=$(MO_GIT=$G bash ${AM_MIGCHECK:-/var/tmp/lane-nine/check-migration-order.sh} "$H" "$BF" 2>&1 </dev/null | tail -n 1)
+  case "$mo" in "MIGRATION-ORDER OK"*|"MIGRATION-ORDER NONE"*) ;;
+    "MIGRATION-ORDER BAD"*) python3 ${AM_QEDIT:-/var/tmp/lane-nine/qedit.py} ${AUTOMERGE_QUEUE:-$RR/automerge-queue.txt} drop "$P" "$H" >/dev/null 2>&1
+       say "REFUSE #$P $mo -> dropped from the queue (send back to its owner)"; exit 1;;
+    *) python3 ${AM_QEDIT:-/var/tmp/lane-nine/qedit.py} ${AUTOMERGE_QUEUE:-$RR/automerge-queue.txt} drop "$P" "$H" >/dev/null 2>&1
+       say "REFUSE #$P migration-order check could not look (${mo:-no output}) -> dropped from the queue (send back to its owner; never a pass)"; exit 1;;
+  esac
+fi
 # L6 2 Dec (XO ruling): a NOT-ARM gate (real cargo, left out of the arm) whose triggers this PR touches must be green as
 # its own row and recorded in the receipt as "GATEROW-GREEN <script> <tag>"; could-not-look is a REFUSE, never a pass.
 gn=$(python3 $RR/gaterow-need.py /home/reviewer/src/sample_project6 "$BF" "$H" 2>&1) || { say "REFUSE #$P gaterow-need could not look: $(echo "$gn" | tail -n 1 | cut -c1-120)"; exit 1; }
