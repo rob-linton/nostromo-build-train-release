@@ -1,10 +1,15 @@
 #!/bin/bash
-# watch-tags.sh <launcher.out> <tagprefix>... : waits until every prefix has launched (or SKIPped) and ended; prints "== rc=" lines + key result lines per tag.
-O=$1; shift; I1=" 1c 1d d b e z g p x r 1e j a i c k f s q h 1b y "; host(){ case "$I1" in *" ${1##*-} "*) echo worker_a;; *) echo worker_b;; esac; }
-declare -A E D; for i in $(seq 1 700); do left=0
-  for p in "$@"; do [ -n "${D[$p]:-}" ] && continue
-    [ -n "${E[$p]:-}" ] || E[$p]=$(grep -oE "$p-[0-9a-f]{8}-[a-z0-9]+" "$O" 2>/dev/null | head -n 1)
-    if [ -z "${E[$p]}" ]; then grep -qE "SKIP #[0-9]+ $p" "$O" 2>/dev/null && { D[$p]=1; echo "SKIPPED $p: $(grep -m1 -E "SKIP #[0-9]+ $p" "$O" | cut -c1-160)"; continue; }; left=1; continue; fi
-    t=${E[$p]}; r=$(timeout 60 bash /var/tmp/lane-fleet/bh.sh $(host $t) run "l=~/review_lane/detached/$t.log; grep -q DETACHED-END \$l && { grep -aE '^== rc=|SELF-TEST|^test result:|DETACHED-END' \$l | sort -u | tail -n 14; }" 2>/dev/null | grep -aE '== rc=|SELF-TEST|test result|DETACHED-END')
-    if echo "$r" | grep -q DETACHED-END; then D[$p]=1; echo "== $t ($(host $t)) $(date -u +%TZ)"; echo "$r" | cut -c1-200; else left=1; fi; done
-  [ $left = 0 ] && { echo ALL-ENDED; exit 0; }; sleep 30; done; echo "STILL-WAITING: $(for p in "$@"; do [ -n "${D[$p]:-}" ] || echo -n "$p "; done)"
+# watch-tags.sh <tag-prefix>...: for each "LAUNCHED <prefix>-<sha8> <host> <slot>" in placements.log, poll the host's detached log until
+# DETACHED-END or NOT-RUN, then print its per-step "== rc=" lines. Exits when every prefix has ended (or after 6 h).
+export SSH_AUTH_SOCK=/nonexistent/review/disabled-agent; P=/var/tmp/example-lane/rr/placements.log
+declare -A done; t0=$(date +%s)
+while [ $(( $(date +%s) - t0 )) -lt 21600 ]; do
+  left=0
+  for pf in "$@"; do [ -n "${done[$pf]:-}" ] && continue; left=1
+    pl=$(grep -E "LAUNCHED $pf-[0-9a-f]{8} " $P | tail -1); [ -n "$pl" ] || continue
+    tag=$(echo "$pl" | awk '{print $3}'); ho=$(echo "$pl" | awk '{print $4}'); sl=$(echo "$pl" | awk '{print $5}')
+    r=$(timeout 60 ssh -o BatchMode=yes -o UserKnownHostsFile=/var/tmp/build-train/ec2/known_hosts-interim -o StrictHostKeyChecking=yes builder@$ho "L=~/review_lane/detached/$tag-$sl.log; grep -qE '^DETACHED-END|^NOT-RUN' \$L && grep -E '^== rc=|^DETACHED-END|^NOT-RUN|^test result:' \$L | tail -n 15" 2>/dev/null)
+    [ -n "$r" ] && { echo "== END $tag-$sl host=$ho $(date -u +%TZ)"; echo "$r"; done[$pf]=1; }
+  done
+  [ $left = 0 ] && exit 0; sleep 60
+done; echo "TIMEOUT $(date -u +%TZ)"
