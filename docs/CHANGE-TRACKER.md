@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 10 Dec 2026 21:02Z (08:02 AEDT 11 Dec), by a read of the clock. Live: slotpick revision-2fcf7994b (A79 since 20:47:21Z; A82 timing on to 23:50Z), TL-CAP 6, PICK-GAP 20, prtrack 10960726, placements revision-f9d083efe. **A79 after-report ~22:47Z. A95 L9 building. A97 live. A87 reverted. A67 after change-revision-a4cd512ca; A84 held.**
+Last updated: 10 Dec 2026 21:22Z (08:22 AEDT 11 Dec), by a read of the clock. Live: slotpick revision-2fcf7994b (A79 since 20:47:21Z; A82 timing on to 23:50Z), TL-CAP 6, PICK-GAP 20, prtrack 10960726, placements revision-f9d083efe. **Hourly 21:15Z: merges 2; starts 113/h (84); tl 30 waiters, median 154 min. A79 after-report ~22:47Z. A95 L9 building. A87 reverted. A67 after change-revision-a4cd512ca; A84 held.**
 
 ## Outstanding, in the order proposed to the observer
 
