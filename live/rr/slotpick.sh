@@ -52,9 +52,6 @@ _spt=; _spt_o=; _sptw=; _spt_r0=; _spt_r1=; _sptl_load=; _sptl_tl=; _sptl_main=;
 _sptf() { local _a=$EPOCHREALTIME _r; flock "${@:2}"; _r=$?; [ -n "$_spt" ] && { printf -v "_sptl_$1" '%s %s' "$_a" "$EPOCHREALTIME"; _sptlrc=$_r; [ $_r = 0 ] && _spt_acq=$EPOCHREALTIME; }; return $_r; }
 if [ "${SLOTPICK_V3_LIST:-}" != 1 ] && [ "${SLOTPICK_TIMING:-}" != 0 ] && { [ "${SLOTPICK_TIMING:-}" = 1 ] || [ -e "$_v3d/SLOTPICK-TIMING" ]; }; then
   _spt=1; _sptlog=${SLOTPICK_TIMING_LOG:-$_v3d/slotpick-timing.log}; declare -A TLC L5   # declared again (unchanged) below; the trap may run before that line
-  # sp-fastpoll3: fast=1 = this call got the fast answer (OFAST: allowed now or next, on PACE, LOAD-HOLD or - for the next
-  # waiter - WAIT); stdout is HOLD-FASTPOLL only when the caller also sent SLOTPICK_FASTPOLL_OK=1. out= stays the answers-log
-  # word (HOLD: / WAIT:) and why= the outcome (PACE / LOAD-HOLD / WAIT): a next-in-line WAIT reads out=WAIT: why=WAIT fast=1.
   _spt_us() { local v=${1//[.,]/}; [[ "$v" =~ ^[0-9]+$ ]] && printf -v "$2" '%s' "$(( 10#$v ))" || printf -v "$2" '%s' 0; }   # EPOCHREALTIME -> microseconds
   _spt_ms2() { local a b; [ -n "$1" ] && [ -n "$2" ] || { printf -v "$3" '%s' -; return; }; _spt_us "$1" a; _spt_us "$2" b; printf -v "$3" '%s' "$(( (b - a) / 1000 ))"; }
   _spt_enc() { local v=${1:0:300}; v=${v//%/%25}; v=${v// /%20}; v=${v//$'\t'/%09}; v=${v//$'\n'/%0A}; v=${v//$'\r'/%0D}; printf -v "$2" '%s' "${v:--}"; }
@@ -248,19 +245,6 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
   #  rule 2: the first K waiters the caps allow may pick while their class (after the age-up) equals the first allowed waiter's.
   # HEAD-FASTPOLL and every other head test stay ord_is_head (the true head). PACE, LOAD-HOLD, TL-CAP and the rest apply to every
   # pick as before; a rank 2..K pick is written and dropped from the line exactly as a head pick. Undo: rm rr/ORDERED-K.
-  # Build-train session 10 Dec (STAGED, sp-fastpoll; charge-study3: while pacing is open a row starts once per 32 s because the
-  # one waiter allowed to start re-asks every 30-60 s; HEAD-FASTPOLL went out 45 times in 6.7 h, its true head being mostly a
-  # TL-capped tests-lane row): the fast re-poll goes to the waiter ord_may_pick would let start (ord_allowed: the true head; or
-  # rule 1's or rule 2's allowed waiter), on HOLD: PACE and on HOLD: LOAD-HOLD (every read host over). Rule 1's answer for this
-  # caller (OR1) is worked out in ord_upsert's own awk | sort | awk, from the list it has just written (no new process, no new
-  # file read); ord_r1 at the gate is unchanged. Every other caller's answers, ledger, waiters and exit are as before.
-  # sp-fastpoll2 (observer ruling 10 Dec: the promotion wait is the lever; charge-study replay: 221 of 534 picks were rows told
-  # WAIT whose next ask came a median 29 s after the pick that promoted them): the waiter allowed NEXT gets the fast answer too,
-  # on its WAIT and on PACE / LOAD-HOLD, so it is already re-asking when the start ahead of it promotes it. P = the waiter the
-  # next start removes: under rule 1 (ORDERED-K valid, TL full on both hosts) the first waiter whose hint is not a tests-lane
-  # row, else the true head. ord_next = not ord_allowed on the list, and ord_allowed on the list without P (OP1, OR1N, OH2, OC2
-  # from ord_upsert's last awk). Its WAIT stays a WAIT (same ledger line when due, same waiter update, same answers word);
-  # only stdout says HOLD-FASTPOLL, for a caller that asked with SLOTPICK_FASTPOLL_OK=1.
   ORDK=; ORDR1=; { read -r ORDK _ < "$(dirname "$0")/ORDERED-K"; } 2>/dev/null
   if [[ "${ORDK:-}" =~ ^[0-9]{1,6}$ ]] && [ $(( 10#$ORDK )) -ge 1 ]; then ORDK=$(( 10#$ORDK )); ORDR1=1; [ "$ORDK" -le 10 ] || ORDK=10; else ORDK=1; fi
   # prune (seen older than OSTALE s, or a pid that is gone), upsert this caller (enq kept, seen and pid refreshed), rank
@@ -274,16 +258,9 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
     [ ${#gone[@]} -gt 0 ] && ord_fa_left "$t" "${gone[@]}"
     out+=("$me"); printf '%s\n' "${out[@]}" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"
     [ -n "${_v3sh:-}" ] && _v3wb=("${out[@]}")   # v3 shadow: the list after this update, as just written (who survived the prune)
-    # sp-fastpoll: field 4 = "T" when the line's hint is a tests-lane row by ord_tlhint's test (the same ERE, in awk); the sort keys
-    # are unchanged. The last awk also walks ord_r1's rule for this caller (OR1 = 1: it is among the first K waiters the caps
-    # allow and of the first one's class), so the fast re-poll needs no second pass over the list.
-    local r; r=$(awk -F'\t' -v t="$t" -v st="$OAGESTEP" -v fl="$OAGEFL" '{c = $2; if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; x = " " $7 " "; print c "\t" $3 "\t" $1 "\t" ((x ~ /check-tests-lane|[[:space:]]l[0-9]+(tl|lt)[a-z]{0,3}[0-9]{4,6}[a-z]?[[:space:]]|[[:space:]]crall-[0-9a-f]{8}[[:space:]]/ && x !~ /[[:space:]]tlscope=none[[:space:]]/) ? "T" : "")}' "$OWF" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 \
-      | _sp_me=$OID awk -F'\t' -v t="$t" -v k="$ORDK" 'BEGIN {me = ENVIRON["_sp_me"]; n = 0; c1 = ""; d = 0; r1 = 0; p1 = 0; m = 0; cb = ""; db = 0; r1n = 0; h2 = 0; c2 = ""} NR == 1 {hd = $3; hc = $1; hw = t - $2} NR == 2 {c2 = $1; h2 = ($3 == me) ? 1 : 0} $3 == me {rk = NR; mc = $1}
-        !d {if ($3 == me) {if (c1 == "") c1 = $1; r1 = (n + 1 <= k && ($1 "") == (c1 "")) ? 1 : 0; d = 1} else if ($4 != "T") {n++; if (c1 == "") c1 = $1; if (n >= k) d = 1}}
-        {q = 0; if (!p1 && $4 != "T") {p1 = NR; q = 1}}
-        !q && !db {if ($3 == me) {if (cb == "") cb = $1; r1n = (m + 1 <= k && ($1 "") == (cb "")) ? 1 : 0; db = 1} else if ($4 != "T") {m++; if (cb == "") cb = $1; if (m >= k) db = 1}}
-        END {print hc "\037" hw "\037" rk "\037" mc "\037" hd "\037" r1 "\037" p1 "\037" r1n "\037" h2 "\037" c2}')
-    IFS=$'\037' read -r OHEADC OHEADW ORANK OMEC OHEAD OR1 OP1 OR1N OH2 OC2 <<< "$r"; }
+    local r; r=$(awk -F'\t' -v t="$t" -v st="$OAGESTEP" -v fl="$OAGEFL" '{c = $2; if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; print c "\t" $3 "\t" $1}' "$OWF" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 \
+      | _sp_me=$OID awk -F'\t' -v t="$t" 'BEGIN {me = ENVIRON["_sp_me"]} NR == 1 {hd = $3; hc = $1; hw = t - $2} $3 == me {rk = NR; mc = $1} END {print hc "\037" hw "\037" rk "\037" mc "\037" hd}')
+    IFS=$'\037' read -r OHEADC OHEADW ORANK OMEC OHEAD <<< "$r"; }
   ord_is_head() { [ "$OHEAD" = "$OID" ]; }
   # rr/ORDERED-K (above). ord_tlhint: a recorded hint names a check-tests-lane row (the TLKIND hint test; SLOTPICK_KIND unknown).
   # ord_tlfull: TL-CAP is on and both hosts' tests-lane counts, read by this call, are at or over it. ord_r1: the caller's place
@@ -299,22 +276,6 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
     return 1; }
   ord_may_pick() { ord_is_head && return 0; [ -n "$ORDR1" ] && ord_tlfull && { ord_r1; return; }
     [ "$ORDK" -gt 1 ] && [[ "${ORANK:-}" =~ ^[0-9]+$ ]] && [ "$ORANK" -le "$ORDK" ] && [ -n "${OHEADC:-}" ] && [ "${OMEC:-}" = "$OHEADC" ]; }   # the pick-or-WAIT gate only
-  # sp-fastpoll: ord_may_pick's rule with rule 1 read from OR1 (ord_upsert) instead of a second pass; it decides only who gets
-  # the fast re-poll on a transient all-host refusal. ord_fastset (below): the ledger text (the head's is the text it always had).
-  ord_allowed() { ord_is_head && return 0; [ -n "$ORDR1" ] && ord_tlfull && { [ "${OR1:-0}" = 1 ]; return; }
-    [ "$ORDK" -gt 1 ] && [[ "${ORANK:-}" =~ ^[0-9]+$ ]] && [ "$ORANK" -le "$ORDK" ] && [ -n "${OHEADC:-}" ] && [ "${OMEC:-}" = "$OHEADC" ]; }
-  # sp-fastpoll2: ord_next (above); ord_fast = allowed now or next; ord_fastset puts the ledger text in OFTXT (no subshell).
-  ord_next() { ord_allowed && return 1
-    if [ -n "$ORDR1" ] && ord_tlfull; then [ "${OP1:-0}" -gt 0 ] 2>/dev/null || return 1
-      if [ "$OP1" = 1 ]; then [ "${OH2:-0}" = 1 ] && return 0; else ord_is_head && return 0; fi
-      [ "${OR1N:-0}" = 1 ]; return; fi
-    [ "${OH2:-0}" = 1 ] && return 0
-    [ "$ORDK" -gt 1 ] && [[ "${ORANK:-}" =~ ^[0-9]+$ ]] && [ "$ORANK" -ge 2 ] && [ $(( ORANK - 1 )) -le "$ORDK" ] && [ -n "${OC2:-}" ] && [ "${OMEC:-}" = "$OC2" ]; }
-  ord_fast() { ord_allowed || ord_next; }
-  ord_fastset() { if ord_is_head; then OFTXT="; HEAD-FASTPOLL: $OID is the head (class $OMEC), re-poll in 5 s"
-    elif ord_allowed; then if [ -n "$ORDR1" ] && ord_tlfull; then OFTXT="; HEAD-FASTPOLL: $OID may start next (rule 1: the first waiter the caps allow, class $OMEC; the head $OHEAD is a capped tests-lane row), re-poll in 5 s"
-      else OFTXT="; HEAD-FASTPOLL: $OID may start next (rule 2: rank $ORANK of the first $ORDK, class $OMEC; the head is $OHEAD), re-poll in 5 s"; fi
-    else OFTXT="; HEAD-FASTPOLL: $OID is next in line (allowed once the start ahead of it is made; rank $ORANK, class $OMEC), re-poll in 5 s"; fi; }
   ord_drop() { [ -r "$OWF" ] || return 0; _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $1 != me' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"
     [ -n "$OHINT" ] && [ -r "$OFAF" ] && { _sp_k=$OHINT awk -F'\t' 'BEGIN {k = ENVIRON["_sp_k"]} $1 != k' "$OFAF" > "$OFAF.tmp.$$" && mv "$OFAF.tmp.$$" "$OFAF"; }; return 0; }
   # AGING first-ask (above). ord_fa_take <now>: print the enq for a NEW waiter line (the hint's <first> if its line left the list at
@@ -328,7 +289,7 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
   ord_fa_left() { local t=$1; shift; [ -r "$OFAF" ] || return 0
     printf '%s\n' "$@" | awk -F'\t' -v t="$t" -v OFS='\t' 'NR == FNR {g[$0] = 1; next} ($1 in g) {$3 = t} 1' - "$OFAF" > "$OFAF.tmp.$$" && mv "$OFAF.tmp.$$" "$OFAF"; }
   ord_wait() { local t; t=$(date +%s); [ $(( t - OLW )) -ge "$OWLOG" ] || return 0
-    say "WAIT: head is $OHEAD (class $OHEADC, waiting ${OHEADW}s); you are $OID (class $OMEC), ${ORANK}th (ordered picker)${OFTXT:-}"
+    say "WAIT: head is $OHEAD (class $OHEADC, waiting ${OHEADW}s); you are $OID (class $OMEC), ${ORANK}th (ordered picker)"
     _sp_me=$OID awk -F'\t' -v OFS='\t' -v t="$t" 'BEGIN {me = ENVIRON["_sp_me"]} $1 == me {$6 = t} 1' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"; }
 fi
 # L6 9 Dec 12:4xZ (observer ruling via XO, step B, the herd cut; -54 12:20-12:30Z: about 1,250 WAIT answers and 7 picks in 10 min,
@@ -361,7 +322,7 @@ if [ -n "$ORD" ] && [ -r "$OWF" ]; then
       echo "slotpick: WAIT-UNLOCKED: you are $OID (class $OCLS), ${_hrk}th, seen $(( _ht - _hms ))s ago: no lock, no pick, no write (herd cut; retry next round)" >&2
       alog WAIT-UNLOCKED:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi; fi
 fi
-# HOLD's stdout: unchanged unless the waiter allowed to start now or next (sp-fastpoll2: ord_fast; was the true head only) asked for the fast poll
+# HOLD's stdout: unchanged unless the ordered head asked for the fast poll
 ord_holdout() { [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] || return 0
   if [ -n "$ORD" ] && [ "${OFAST:-}" = 1 ] && [ "${SLOTPICK_FASTPOLL_OK:-0}" = 1 ]; then echo HOLD-FASTPOLL; else echo HOLD; fi; }
 _spt_r0=$EPOCHREALTIME   # SLOTPICK-TIMING: host reads start
@@ -386,14 +347,6 @@ for host in worker_a worker_b; do   # worker_c terminated (Captain 2 Dec 21:36 A
     HOT[$host]="load ${hl} on ${hn} cores, iowait ${hw}%"; fi
 done
 _spt_r1=$EPOCHREALTIME   # SLOTPICK-TIMING: host reads end
-# sp-fastpoll: rr/TL-CAP (N) and TLKIND (this caller is a check-tests-lane-class row), read here so the load hold's fast re-poll
-# can use them; the TL-CAP test itself is below, as before.
-TLCAP=$(awk 'NF && $1 !~ /^#/ {print $1; exit}' "$(dirname "$0")/TL-CAP" 2>/dev/null); [[ "${TLCAP:-}" =~ ^[0-9]+$ ]] || TLCAP=0
-TLKIND=; [ "${SLOTPICK_KIND:-}" = tests-lane ] && TLKIND=1
-[[ " ${SLOTPICK_TAGHINT:-} " =~ check-tests-lane|[[:space:]]l[0-9]tl[0-9]{4,6}[a-z]?[[:space:]] ]] && TLKIND=1
-# L6 9 Dec 06:3xZ (observer order via XO): a tests-lane row whose scope plan runs no crate (nltl npick hint "<tag> tlscope=none #PR",
-# /tmp/lane_six/nltl.inc) is not a whole-suite row: it is not capped. An explicit SLOTPICK_KIND=tests-lane still is.
-[[ " ${SLOTPICK_TAGHINT:-} " =~ [[:space:]]tlscope=none[[:space:]] ]] && [ "${SLOTPICK_KIND:-}" != tests-lane ] && TLKIND=
 # L9 2 Dec (review MED, XO): host reads run OUTSIDE the lock (a down host takes up to 4 x 40 s); the lock covers only
 # reading the ledger, scoring and writing the pick, so a burst of launches is serialised in well under a second each.
 # L9 2 Dec (XO/Captain: an overloaded build host is a test-environment FAULT; L6 split: the mover holds starts, slotpick does
@@ -414,10 +367,8 @@ if [ -n "$OVER" ]; then
   elif [ -z "$KEEP" ]; then say "HOLD: LOAD-HOLD $LH: load5${LOADS}; every read host is over: no start anywhere (exit 4; retry next round)"
     # review HIGH: only a caller that handles HOLD gets the word (slotdefault.sh, slot-mover.py: SLOTPICK_HOLD_OK=1); a direct caller
     # (pp-loop2.sh, wcmd lines: L6_SLOT=$(slotpick)) gets EMPTY stdout + exit 4 = "no pick, retry", never a slot named HOLD
-    # sp-fastpoll: the waiter allowed to start (ord_allowed; not a tests-lane caller, whose TL-CAP test comes later) gets the fast
-    # re-poll: one more ledger line, under the lock, after the waiter update; stdout HOLD-FASTPOLL only with SLOTPICK_FASTPOLL_OK=1.
-    OFAST=; OFTXT=; [ -n "$ORD" ] && { exec 9>>"$LED.lock"; _sptf load -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && { ord_upsert; [ -z "$TLKIND" ] && ord_fast && { OFAST=1; ord_fastset; say "LOAD-HOLD-FASTPOLL: every read host is over LOAD-HOLD $LH$OFTXT"; }; }; }
-    _sptw=LOAD-HOLD; alog HOLD:; ord_holdout; exit 4
+    [ -n "$ORD" ] && { exec 9>>"$LED.lock"; _sptf load -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && ord_upsert; }
+    _sptw=LOAD-HOLD; alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
   else for x in "${L[@]}"; do hx=$(host_of "$x"); [[ " $OVER " == *" $hx "* ]] && unset "N[$x]"; done
     say "LOAD-HOLD $LH: load5${LOADS}; over:${OVER}"; fi; fi
 # L6 5 Dec 22:2xZ (STAGED, measurement A/B: check-tests-lane rows peak 51-59 min after their pick, which the 300 s charge never sees;
@@ -425,7 +376,12 @@ if [ -n "$OVER" ]; then
 # A check-tests-lane-class launch (SLOTPICK_KIND=tests-lane, or a hint naming check-tests-lane or an l<N>tl<PR> tag) is not started
 # on a host that already has N such rows resident (row scripts under ~/review_lane/detached from the last 300 min with no
 # DETACHED-END). A host whose count cannot be read counts as full (fail closed). Every other kind is unaffected.
-# (sp-fastpoll: rr/TL-CAP's read and the caller's tests-lane test are above the load hold, unchanged.)
+TLCAP=$(awk 'NF && $1 !~ /^#/ {print $1; exit}' "$(dirname "$0")/TL-CAP" 2>/dev/null); [[ "${TLCAP:-}" =~ ^[0-9]+$ ]] || TLCAP=0
+TLKIND=; [ "${SLOTPICK_KIND:-}" = tests-lane ] && TLKIND=1
+[[ " ${SLOTPICK_TAGHINT:-} " =~ check-tests-lane|[[:space:]]l[0-9]tl[0-9]{4,6}[a-z]?[[:space:]] ]] && TLKIND=1
+# L6 9 Dec 06:3xZ (observer order via XO): a tests-lane row whose scope plan runs no crate (nltl npick hint "<tag> tlscope=none #PR",
+# /tmp/lane_six/nltl.inc) is not a whole-suite row: it is not capped. An explicit SLOTPICK_KIND=tests-lane still is.
+[[ " ${SLOTPICK_TAGHINT:-} " =~ [[:space:]]tlscope=none[[:space:]] ]] && [ "${SLOTPICK_KIND:-}" != tests-lane ] && TLKIND=
 if [ "$TLCAP" -gt 0 ] && [ -n "$TLKIND" ]; then TLOVER=; TLKEEP=
   for h in worker_a worker_b; do hs=0; for x in "${L[@]}"; do [ -n "${N[$x]:-}" ] && [ "$(host_of "$x")" = "$h" ] && { hs=1; break; }; done; [ $hs = 1 ] || continue
     if [ -z "${TLC[$h]:-}" ] || [ "${TLC[$h]}" -ge "$TLCAP" ]; then TLOVER="$TLOVER $h(${TLC[$h]:-unread}/$TLCAP)"
@@ -539,10 +495,10 @@ for h in worker_a worker_b; do
 done
 if [ -n "$PACE" ]; then
   if [ -z "$PKEEP" ] && [ "${SLOTPICK_HOLD_FALLBACK:-0}" = 1 ]; then say "PACE-FALLBACK:$PACE; SLOTPICK_HOLD_FALLBACK=1 -> picking anyway"
-  elif [ -z "$PKEEP" ]; then OFAST=; OFTXT=; [ -n "$ORD" ] && ord_fast && { OFAST=1; ord_fastset; }
-    say "HOLD: PACE:$PACE: no start anywhere (exit 4; retry next round)$OFTXT"; _sptw=PACE; alog HOLD:; ord_holdout; exit 4
+  elif [ -z "$PKEEP" ]; then OFAST=; [ -n "$ORD" ] && ord_is_head && OFAST=1
+    say "HOLD: PACE:$PACE: no start anywhere (exit 4; retry next round)$([ -n "$OFAST" ] && echo "; HEAD-FASTPOLL: $OID is the head (class $OMEC), re-poll in 5 s")"; _sptw=PACE; alog HOLD:; ord_holdout; exit 4
   else for x in "${L[@]}"; do hof "$x"; hx=$_hv; [[ "$PACE" == *" $hx("* ]] && unset "N[$x]"; done; say "PACE:$PACE"; fi; fi
-if [ -n "$ORD" ] && ! ord_may_pick; then OFAST=; OFTXT=; ord_next && { OFAST=1; ord_fastset; }; ord_wait; alog WAIT:; ord_holdout; exit 4; fi   # sp-fastpoll2: the next waiter's WAIT answers HOLD-FASTPOLL (FASTPOLL_OK only)
+if [ -n "$ORD" ] && ! ord_may_pick; then ord_wait; alog WAIT:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi
 # v3 6 Dec (observer 13:30 and 14:19; XO): the score below is queue minutes; load only breaks ties, so a host at load5 68 won
 # a class-1 lab build over one at 54 and both lab builds shared a host (98 of 96). rr/PICK-LOAD-WEIGHT (ABSENT = off, exactly
 # as before) holds one number, <points>. For a HEAVY pick (SLOTPICK_HEAVY=1) or a full test-suite row (TLKIND), when BOTH hosts
