@@ -124,6 +124,15 @@ check('a log block at another head is ignored', _o['why'] == _a['why'] and _o['s
 _s = P.gather(NOW, _c, [pr()], [], [], {7001: (NOW - 300, 'SIGN', H[:8], [])})[0]
 check('the log verdict differs from the store: the log wins, with its own time', _s['signer'] == 'SIGN' and _s['stage'] == 'SIGNED')
 _c.execute('delete from events'); _c.commit()
+_nq = P.parse_signer_log('== 2026-12-11T03:00:00Z round 1 ready: 9\n#9 cc61c6f5 base=integration/x SIGN SIGNED NOT-QUEUED: M: GitHub says CONFLICTING with integration/x: not queued (restack)\n')
+check('parse: the flags after the verdict are kept as the 5th field', _nq[9][4].startswith('SIGNED NOT-QUEUED: M: GitHub says CONFLICTING'))
+_f = P.gather(NOW, _c, [pr()], [], [], {7001: (NOW - 300, 'SIGN', H[:8], [], 'SIGNED NOT-QUEUED: M: GitHub says CONFLICTING with integration/x: not queued (restack)')})[0]
+check('a signed PR the signer did not queue: the reason is the signer\'s (#85778 11 Dec: was empty)',
+      _f['stage'] == 'SIGNED' and _f['why'] == 'signed; not queued: M: GitHub says CONFLICTING with integration/x: not queued (restack)')
+_q = P.gather(NOW, _c, [pr()], [], [], {7001: (NOW - 300, 'SIGN', H[:8], [], 'SIGNED QUEUED')})[0]
+check('a signed and queued PR keeps an empty reason', _q['why'] == '')
+_r = P.gather(NOW, _c, [pr()], [], [], {7001: (NOW - 300, 'SIGN', 'dddddddd', [], 'SIGNED NOT-QUEUED: M: x')})[0]
+check('a NOT-QUEUED note at another head is not used', 'not queued' not in _r['why'])
 _lf = os.path.join(_db, 'autosign-timer.log')
 open(_lf, 'w').write('x' * 500 + '\n' + LOG)
 check('read_signer_log: a tail cut mid-file drops the partial first line and still parses', P.read_signer_log(_lf, len(LOG) + 10)[7001][2] == H[:8])

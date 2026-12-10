@@ -144,7 +144,7 @@ def parse_signer_log(text):
         if m:
             cur = None
             if t is not None:
-                cur = [t, m.group(3), m.group(2), [], 'SKIPPED-UNCHANGED' in m.group(4)]
+                cur = [t, m.group(3), m.group(2), [], 'SKIPPED-UNCHANGED' in m.group(4), m.group(4).strip()]
                 out[int(m.group(1))] = cur
             continue
         if cur is not None and ln.startswith('   '):
@@ -153,7 +153,7 @@ def parse_signer_log(text):
                 cur[3].append(x)
         elif ln.strip():
             cur = None
-    return {k: (v[0], v[1], v[2], v[3]) for k, v in out.items()}
+    return {k: (v[0], v[1], v[2], v[3], v[5]) for k, v in out.items()}
 
 
 def read_signer_log(path=None, tail=None):
@@ -274,11 +274,13 @@ def gather(now, c, prs, procs, waiters, slog=None, waits=None, mt=None):
         else:
             sl = c.execute('select verdict, head, changed_at from signer_last where pr=?', (n,)).fetchone()
         reasons = [x for x in (j.get('reasons') or []) if re.match(r'^[A-Z]: ', x)] if (j.get('head') or '')[:8] == h8 else []
+        note = ''           # the signer's flags after its verdict at this head, e.g. 'SIGNED NOT-QUEUED: M: ...'
         lg = (slog or {}).get(n)
         if lg and lg[2] == h8:      # the signer's own latest word at this head wins over the store's (class-change-only) record
             if not (sl and sl[0] == lg[1] and (sl[1] or '')[:8] == h8):
                 sl = (lg[1], lg[2], lg[0])
             reasons = lg[3]
+            note = lg[4] if len(lg) > 4 else ''
         tag = re.compile(r'#%d\b' % n)
         live = sum(1 for a in procs if (head and head in a) or tag.search(a)) + sum(1 for w in waiters if tag.search(w) or (h8 and h8 in w))
         labels = {x.get('name', '') for x in p.get('labels') or []}
@@ -299,7 +301,11 @@ def gather(now, c, prs, procs, waiters, slog=None, waits=None, mt=None):
                     'signer': sl[0] if sl and (sl[1] or '')[:8] == h8 else None, 'why': ('waits on #%d to merge first: %s' % (f['waits_on'], wp[1]))[:160] if st == 'WAIT-PARENT' else
                     ('held on purpose: %s' % wp[1])[:160] if (st == 'HELD' and ruled_hold) else
                     mt_words(p.get('baseRefName'), mtr)[:160] if (st == 'CONFLICT' and signed_here) else
-                    (reasons[0][:160] if reasons else '')})
+                    (reasons[0][:160] if reasons else
+                     # 11 Dec: #85778 and #85898 read FORGOTTEN with an empty reason (GitHub's mergeable UNKNOWN, so not CONFLICT);
+                     # the signer had said why: "SIGN SIGNED NOT-QUEUED: M: GitHub says CONFLICTING ... (restack)".
+                     ('signed; not queued: %s' % note.split('NOT-QUEUED:', 1)[1].strip())[:160] if (signed_here and 'NOT-QUEUED:' in note) else
+                     '')})
     return out
 
 
