@@ -31,6 +31,22 @@
 # sampler restarts. The memscan part runs after the load part and its lines are not the load lines' kinds, so
 # load-spikes.log keeps its lines byte for byte; if the memscan part fails or runs out of time, only mem-samples.log misses
 # the pass. Nothing reads mem-samples.log yet: no decision anywhere changes.
+# 11 Dec 2026 (the observer's load-cache ruling: a picker call spent a median 5.7 s reading the hosts over ssh): with
+# LOAD_SAMPLER_PICKREAD_EVERY=<s> set (unset, empty or 0 = off: the sampler is exactly as before), the sampler also runs the
+# slot picker's own host read (rr/slotpick.sh's rcmd, the same as train/sched/pick.py RCMD) for every slot of each host, in
+# a loop of its own per host (both hosts at once, <s> s after each read ends; no lock is held by those loops), and writes
+# each answer atomically (a temporary file, then mv in the same folder) to <LOAD_SAMPLER_PICKREAD_DIR, default the load
+# log's folder>/picker-read-<host>.latest:
+#   SAMPLE v=1 host=<host> t=<epoch taken just BEFORE the ssh call: the data is at least that new>
+#   SLOT <slot> <HOLDER+WAITING lines in its lock file> <deps entries> <the HOLDER's since_utc as an epoch, or ->
+#   <the read's other lines exactly as the picker's read prints them: HOSTLOAD (or ~/.slotpick-hostload), TLCOUNT,
+#    SLOTPICK-READ-OK>
+# The one change to the command: the holder's since_utc is printed as an epoch, not as an age in minutes, so the picker
+# computes the age at its own decision time. A read that does not end with SLOTPICK-READ-OK, or prints no SLOT line,
+# writes nothing (the last good file stays and ages out at the picker, which refuses a file over 30 s old). Slot lists:
+# LOAD_SAMPLER_SLOTS_worker_a and _worker_b (default: the picker's host_of lists; a slot missing here makes the picker read
+# that host live). Nothing reads these files until rr/SLOTPICK-SAMPLE is on for the picker. The load and memory logs and
+# their lines are unchanged.
 # LOAD_SAMPLER_OUT, _BH, _LOCK and _EVERY replace the log, the host helper, the lock file and the pause, for tests;
 # LOAD_SAMPLER_MEMOUT the memory log (default: mem-samples.log beside the load log).
 H=${1:-3}; OUT=${LOAD_SAMPLER_OUT:-$HOME/train-v3/load-spikes.log}; BH=${LOAD_SAMPLER_BH:-/var/tmp/lane-fleet/bh.sh}; EVERY=${LOAD_SAMPLER_EVERY:-30}
@@ -71,6 +87,26 @@ mem_lines() {   # <host> <stamp> <pass seconds> <the host's whole answer>: the m
   printf '%s\n' "$now $h HOST $hl oom_new=$oomn memwait_new=$mwn pass_s=$pt"
   printf '%s' "$rows"
 }
+PRE=${LOAD_SAMPLER_PICKREAD_EVERY:-0}; PRD=${LOAD_SAMPLER_PICKREAD_DIR:-$(dirname "$OUT")}
+PRS1=${LOAD_SAMPLER_SLOTS_worker_a:-h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e}
+PRS2=${LOAD_SAMPLER_SLOTS_worker_b:-l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g}
+# the picker's read, from its slot loop's end on, character for character (train/tests/test-load-sampler.sh checks it
+# against pick.py RCMD)
+PRT='if [ -r ~/.slotpick-hostload ]; then cat ~/.slotpick-hostload; else echo HOSTLOAD $(cut -d'"' '"' -f1 /proc/loadavg) $(nproc) $(vmstat 1 2 | tail -n 1 | awk '"'"'{print $16}'"'"') $(cut -d'"' '"' -f2 /proc/loadavg); fi; n=0; for f in $(find ~/review_lane/detached -maxdepth 1 -name '"'"'*.sh'"'"' -mmin -${TLWIN:-300} 2>/dev/null); do grep -q check-tests-lane $f || continue; grep -q DETACHED-END ${f%.sh}.log 2>/dev/null || n=$((n+1)); done; echo TLCOUNT $n; echo SLOTPICK-READ-OK'
+pickread() {   # <host> <slots>: the picker's read of one host, every PRE s after the last one ended, until the end or the sampler is gone
+  local h=$1 t a c="for x in $2; do f=~/locks/BUILD-VM-IN-USE-\${x^^}.lock; c=0; [ -e \$f ] && c=\$(grep -cE '^(HOLDER|WAITING)' \$f); s=-; h=\$(grep -m1 '^HOLDER' \$f 2>/dev/null | grep -o 'since_utc\":\"[^\"]*' | cut -d'\"' -f3); [ -n \"\$h\" ] && s=\$(date -d \"\$h\" +%s 2>/dev/null || date +%s); echo SLOT \$x \$c \$(ls ~/review_lane-\$x/remote-target-l6/debug/deps 2>/dev/null | wc -l) \$s; done; $PRT"
+  while [ "$(date +%s)" -lt $end ] && kill -0 $$ 2>/dev/null; do
+    t=$(date +%s); a=$(timeout 25 bash "$BH" $h run "$c" 2>/dev/null)
+    if [ "${a##*$'\n'}" = SLOTPICK-READ-OK ] && [ "${a#SLOT }" != "$a" ]; then
+      printf 'SAMPLE v=1 host=%s t=%s\n%s\n' "$h" "$t" "$a" > "$PRD/.picker-read-$h.tmp" && mv -f "$PRD/.picker-read-$h.tmp" "$PRD/picker-read-$h.latest"
+    fi
+    sleep "$PRE"
+  done
+}
+PRP=; if [[ "$PRE" =~ ^[0-9]+$ ]] && [ "$PRE" -gt 0 ]; then
+  pickread worker_a "$PRS1" 9>&- & PRP="$PRP $!"; pickread worker_b "$PRS2" 9>&- & PRP="$PRP $!"
+  trap 'kill $PRP 2>/dev/null' EXIT   # a normal end; on a kill the loops see the sampler gone (kill -0) and end themselves
+fi
 while [ "$(date +%s)" -lt $end ]; do
   for h in worker_a worker_b; do
     t0=$(date +%s.%N)
