@@ -510,6 +510,22 @@ def a_change_signed_or_queued_at_that_head_owes_nothing_and_docs_only_is_not_an_
     assert r["open"] == [] and r["counts"].get("nothing-to-run") == 1 and not r["counts"].get("error"), r
 
 
+
+@case
+def a_docs_only_refusal_closes_the_earlier_owed_lines_of_that_change_at_that_head():
+    # #86069, 11 Dec 2026: two tl rows gave up waiting (owed), then the launcher refused the change as docs-only; the
+    # watchdog paged ROW-NOT-LAUNCHED for rows that would never run.
+    g1 = nl(9000, "l4tlg86004-11111111", "86004", "no-pick", "pick gave up: no slot after the 480 tries (about 4 h)")
+    g2 = nl(5000, "l6tl86004z-11111111", "86004", "no-pick", "WAIT-EXPIRED l6tl86004z 11111111: pick waited 14400 s")
+    d = nl(600, "l1dg86004-11111111", "86004", "error", "DOCS-ONLY-NO-ROW 11111111 queue-X-l1-rows-run.sh: DOCS-ONLY 11111111 base=main")
+    assert sorted(o["tag"] for o in judge([g1, g2])["open"]) == ["l4tlg86004-11111111", "l6tl86004z-11111111"], "owed before the refusal"
+    assert judge([g1, g2, d])["open"] == [], "a docs-only refusal at that head closes them"
+    d2 = nl(600, "l1dg86004-22222222", "86004", "error", "DOCS-ONLY-NO-ROW 22222222 queue-X-l1-rows-run.sh: DOCS-ONLY 22222222 base=main")
+    assert sorted(o["tag"] for o in judge([g1, g2, d2])["open"]) == ["l4tlg86004-11111111", "l6tl86004z-11111111"], "at another head: still owed"
+    o = nl(600, "l1x85553-22222222", "85553", "error", "remote-run: the remote command is 162878 bytes")
+    assert [x["tag"] for x in judge([g1, d, o])["open"]] == ["l1x85553-22222222"], "another change stays owed"
+
+
 @case
 def done_heads_reads_signed_and_queued_and_a_store_without_the_tables_gives_none():
     import sqlite3 as _sq
