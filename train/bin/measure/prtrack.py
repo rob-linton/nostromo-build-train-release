@@ -40,6 +40,8 @@ WAITS = os.path.join(STATE, 'pr-track', 'waits-on.tsv')
 KEEP_S = 7 * 86400
 HIST_S = 86400                 # every 10-min run kept this long in pr-track/hist/ (the observer, 10 Dec: name a STUCK change by PR)
 SIGNED_CONFLICT_MIN = 60        # XO 10 Dec 06:1xZ: a signed PR that conflicts with its base is STUCK after this, 'signed; needs a rebase onto <base>'
+MT_DIR = os.path.join(STATE, 'pr-track', 'mt.git')   # private blobless bare repo for the merge-tree cross-check (refs/mt/*)
+MT_MAX = 8                      # merge-tree cross-checks per run at most (~20 s each; the unit allows 10 min)
 FIELDS = 'number,createdAt,updatedAt,isDraft,labels,baseRefName,headRefName,headRefOid,mergeable,author,title'
 
 
@@ -102,7 +104,7 @@ def classify(p, f, now):
         flag = 'LOST'
     elif mins > LIMIT_MIN[st]:
         flag = {'REFUSED-IDLE': 'LOST', 'SIGNED': 'FORGOTTEN'}.get(st, 'STUCK')
-    elif st == 'CONFLICT' and here and sig[0] == 'SIGN' and mins > SIGNED_CONFLICT_MIN:
+    elif st == 'CONFLICT' and here and sig[0] == 'SIGN' and mins > SIGNED_CONFLICT_MIN and (f.get('mt') or {}).get('state') != 'clean':
         flag = 'STUCK'      # signed and only a rebase away from merging: name it in the hour, not after CONFLICT's 8 h
     return st, since, flag
 
@@ -187,7 +189,67 @@ def read_waits(path=None):
     return out
 
 
-def gather(now, c, prs, procs, waiters, slog=None, waits=None):
+def mt_words(base, m):
+    """Pure. The reason for a signed PR that GitHub reads CONFLICTING, given mt_check's answer (or None)."""
+    if m and m.get('state') == 'clean':
+        return "signed; GitHub's conflict is stale (merge-tree clean onto %s %s)" % (base, m.get('tip', ''))
+    if m and m.get('state') == 'conflict':
+        return 'signed; needs a rebase onto %s: conflict in %s' % (base, ', '.join(m.get('files') or ['?'])[:100])
+    return 'signed; needs a rebase onto %s' % base
+
+
+def mt_check(n, base, git_dir=None, url=None, run=subprocess.run):
+    """Does PR <n>'s head really conflict with its base's tip? GitHub's mergeable can be stale (10 Dec: #86181 read
+    CONFLICTING against a base 9 commits old; merge-tree onto the tip was clean). Fetches refs/pull/<n>/head and the base
+    into a private blobless bare repo (refs/mt/...), checks BOTH commits are present, then `git merge-tree --write-tree`.
+    -> {'state': 'clean'|'conflict'|'failed', 'tip': <base tip, 8>, 'files': [conflicting paths], 'why': <on failure>}.
+    Only rc 1 is a conflict; any other failure is 'failed' (and the caller keeps GitHub's word)."""
+    g = git_dir or MT_DIR
+    url = url or 'https://github.com/%s.git' % REPO
+    bref = 'refs/mt/base-' + re.sub(r'[^A-Za-z0-9._-]', '_', base)
+    pref = 'refs/mt/pr%d' % n
+    G = lambda *a, **k: run(['git', '--git-dir', g] + list(a), capture_output=True, text=True, timeout=k.get('timeout', 60))
+    try:
+        if not os.path.isdir(g):
+            r = run(['git', 'init', '-q', '--bare', g], capture_output=True, text=True, timeout=30)
+            if r.returncode != 0:
+                return {'state': 'failed', 'why': 'init'}
+        r = G('fetch', '-q', '--filter=blob:none', url, '+refs/pull/%d/head:%s' % (n, pref), '+refs/heads/%s:%s' % (base, bref), timeout=180)
+        if r.returncode != 0:
+            return {'state': 'failed', 'why': 'fetch: ' + (r.stderr or '').strip()[:80]}
+        for ref in (pref, bref):
+            if G('cat-file', '-e', ref + '^{commit}').returncode != 0:
+                return {'state': 'failed', 'why': 'missing ' + ref}
+        tip = (G('rev-parse', bref).stdout or '').strip()[:8]
+        r = G('-c', 'remote.origin.url=' + url, 'merge-tree', '--write-tree', '--name-only', bref, pref, timeout=180)
+        if r.returncode == 0:
+            return {'state': 'clean', 'tip': tip, 'files': []}
+        if r.returncode == 1:
+            lines = (r.stdout or '').splitlines()[1:]
+            files = []
+            for x in lines:
+                if not x.strip():
+                    break
+                files.append(x.strip())
+            return {'state': 'conflict', 'tip': tip, 'files': files}
+        return {'state': 'failed', 'why': 'merge-tree rc %d' % r.returncode}
+    except (OSError, subprocess.SubprocessError) as e:
+        return {'state': 'failed', 'why': str(e)[:80]}
+
+
+def budgeted(fn, n):
+    """A wrapper that lets <fn> run at most <n> times; past that it answers None (the caller keeps GitHub's word).
+    Each mt_check is ~10-20 s of fetch and merge; MT_MAX per run keeps a run inside its unit timeout."""
+    left = [n]
+    def w(*a, **k):
+        if left[0] <= 0:
+            return None
+        left[0] -= 1
+        return fn(*a, **k)
+    return w
+
+
+def gather(now, c, prs, procs, waiters, slog=None, waits=None, mt=None):
     """The facts for each PR from the store, the processes and the waiter list. -> [record]."""
     heads_open = {p['headRefName'] for p in prs}
     open_nums = {p['number'] for p in prs}
@@ -224,7 +286,9 @@ def gather(now, c, prs, procs, waiters, slog=None, waits=None):
         wp = (waits or {}).get(n)
         ruled_hold = bool(wp) and wp[0] is None
         held = held or ruled_hold
-        f = {'head_at': head_at, 'rows': rows, 'live': live, 'signer': sl, 'reasons': reasons, 'held': held,
+        signed_here = bool(sl and sl[0] == 'SIGN' and (sl[1] or '')[:8] == h8)
+        mtr = mt(n, p.get('baseRefName') or 'main') if (mt and signed_here and p.get('mergeable') == 'CONFLICTING') else None
+        f = {'head_at': head_at, 'rows': rows, 'live': live, 'signer': sl, 'reasons': reasons, 'held': held, 'mt': mtr,
              'waits_on': wp[0] if wp and wp[0] in open_nums else None,
              'queue': queue.get((n, h8)), 'base_open': p.get('baseRefName') in heads_open}
         st, since, flag = classify(p, f, now)
@@ -234,7 +298,7 @@ def gather(now, c, prs, procs, waiters, slog=None, waits=None):
                     'running': sum(1 for r in rows if r[0] in ('running', 'queued')), 'live': live,
                     'signer': sl[0] if sl and (sl[1] or '')[:8] == h8 else None, 'why': ('waits on #%d to merge first: %s' % (f['waits_on'], wp[1]))[:160] if st == 'WAIT-PARENT' else
                     ('held on purpose: %s' % wp[1])[:160] if (st == 'HELD' and ruled_hold) else
-                    ('signed; needs a rebase onto %s' % p.get('baseRefName'))[:160] if (st == 'CONFLICT' and sl and sl[0] == 'SIGN' and (sl[1] or '')[:8] == h8) else
+                    mt_words(p.get('baseRefName'), mtr)[:160] if (st == 'CONFLICT' and signed_here) else
                     (reasons[0][:160] if reasons else '')})
     return out
 
@@ -312,7 +376,7 @@ def main(argv=None):
     except OSError:
         waiters = []
     c = sqlite3.connect('file:%s?mode=ro' % os.path.join(STATE, 'state.db'), uri=True, timeout=30)
-    recs = gather(now, c, prs, procs, waiters, read_signer_log(), read_waits())
+    recs = gather(now, c, prs, procs, waiters, read_signer_log(), read_waits(), budgeted(mt_check, MT_MAX))
     cnt, by = summary(recs)
     if '--dry' not in argv:
         print('wrote', write(recs, now))

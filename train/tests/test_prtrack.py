@@ -173,6 +173,35 @@ _r = P.gather(NOW + 300, _c, [pr(mergeable='CONFLICTING')], [], [], None, {})[0]
 check('gather: signed + CONFLICTING reads STUCK with "signed; needs a rebase onto <base>"', _r['stage'] == 'CONFLICT' and _r['flag'] == 'STUCK' and _r['why'] == 'signed; needs a rebase onto main')
 _c.execute('delete from events'); _c.commit()
 
+# 10 Dec (observer, XO): GitHub's CONFLICTING can be stale; a signed PR whose head merges clean onto its base tip is not flagged
+_sgm = lambda m: dict(facts(head_at=NOW - 61 * 60, signer=('SIGN', H[:8], NOW - 61 * 60)), mt=m)
+check('mt: a signed + CONFLICTING PR that merge-tree finds CLEAN is not flagged (GitHub stale)', st(pr(mergeable='CONFLICTING'), _sgm({'state': 'clean', 'tip': '8d8a953c'}))[2] == '')
+check('mt: a REAL conflict keeps the STUCK flag', st(pr(mergeable='CONFLICTING'), _sgm({'state': 'conflict', 'files': ['a.sh']}))[2] == 'STUCK')
+check('mt: a FAILED check keeps the STUCK flag (GitHub keeps its word)', st(pr(mergeable='CONFLICTING'), _sgm({'state': 'failed', 'why': 'fetch'}))[2] == 'STUCK')
+check('mt words: stale, real (files named) and unknown',
+      P.mt_words('main', {'state': 'clean', 'tip': '8d8a953c'}) == "signed; GitHub's conflict is stale (merge-tree clean onto main 8d8a953c)"
+      and P.mt_words('main', {'state': 'conflict', 'files': ['a.sh', 'b.md']}) == 'signed; needs a rebase onto main: conflict in a.sh, b.md'
+      and P.mt_words('main', None) == 'signed; needs a rebase onto main' and P.mt_words('main', {'state': 'failed'}) == 'signed; needs a rebase onto main')
+# mt_check against a real local git remote: clean, conflict, and a missing PR ref
+import subprocess as _sp
+_rd = tempfile.mkdtemp(prefix='prt-mt-'); _rem = os.path.join(_rd, 'remote.git'); _wk = os.path.join(_rd, 'work')
+_g = lambda *a: _sp.run(['git', '-C', _wk] + list(a), capture_output=True, text=True, env=dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@x', GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@x'))
+_sp.run(['git', 'init', '-q', '--bare', _rem]); _sp.run(['git', 'init', '-q', '-b', 'main', _wk])
+open(os.path.join(_wk, 'f.txt'), 'w').write('a\nb\nc\n'); _g('add', '.'); _g('commit', '-qm', 'base')
+_g('checkout', '-qb', 'pr1'); open(os.path.join(_wk, 'f.txt'), 'w').write('a\nB1\nc\n'); _g('commit', '-qam', 'pr1')
+_g('checkout', '-q', 'main'); _g('checkout', '-qb', 'pr2'); open(os.path.join(_wk, 'g.txt'), 'w').write('new\n'); _g('add', '.'); _g('commit', '-qm', 'pr2')
+_g('checkout', '-q', 'main'); open(os.path.join(_wk, 'f.txt'), 'w').write('a\nMAIN\nc\n'); _g('commit', '-qam', 'main moves')
+_g('push', '-q', _rem, 'main', 'pr1:refs/pull/1/head', 'pr2:refs/pull/2/head')
+_md = os.path.join(_rd, 'mt.git')
+_c1 = P.mt_check(1, 'main', _md, _rem); _c2 = P.mt_check(2, 'main', _md, _rem); _c3 = P.mt_check(3, 'main', _md, _rem)
+check('mt_check: a head that edits the same line as main is a conflict, file named', _c1.get('state') == 'conflict' and _c1.get('files') == ['f.txt'] and len(_c1.get('tip', '')) == 8)
+check('mt_check: a head that touches another file merges clean onto the moved tip', _c2.get('state') == 'clean' and _c2.get('tip') == _c1.get('tip'))
+check('mt_check: a PR ref that does not exist is failed, never clean', _c3.get('state') == 'failed')
+
+_calls = []
+_b = P.budgeted(lambda *a: _calls.append(a) or {'state': 'clean'}, 2)
+check('budgeted: at most n checks a run; past that None (GitHub keeps its word)', [_b(1, 'main'), _b(2, 'main'), _b(3, 'main')] == [{'state': 'clean'}, {'state': 'clean'}, None] and len(_calls) == 2)
+
 print('# files')
 d = tempfile.mkdtemp(prefix='prtrack-')
 recs = [{'pr': 1, 'stage': 'SIGNED', 'mins': 25, 'flag': 'FORGOTTEN', 'owner': 'L4'}, {'pr': 2, 'stage': 'DRAFT', 'mins': 5, 'flag': '', 'owner': 'L2'}]
