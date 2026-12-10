@@ -377,7 +377,7 @@ sh = Shape()
 sh.feed(doc)
 sh.close()
 check("page: every tag that opens closes, in order", sh.stack == [] and sh.bad == [])
-check("page: the Changes card is there, above the first server card", 'class="card chgs"' in doc and "<span>Changes</span>" in doc and doc.index('class="card chgs"') < doc.index("<span>worker_a</span>"))
+check("page: the Changes card is there, above the first server card", 'id="p-changes"' in doc and "<span>Changes</span>" in doc and doc.index('id="p-changes"') < doc.index("<span>worker_a</span>"))
 check("page: the release tag carries its number", '<span class="tag">release 39</span>' in doc and '<span class="tag">release</span>' not in doc)
 check("page: the release priority carries its number", "release 39 (1)" in doc and "release (1)" not in doc)
 tiles = [t for t in sh.tags if t[0] == "div" and "slot" in (t[1].get("class") or "").split() and "free" not in (t[1].get("class") or "")]
@@ -387,7 +387,7 @@ check("page: a note of the page's own for each slot and each waiting change, and
       all("title" not in t[1] for t in tiles))
 check("page: the queue rows can take focus and carry the note too", len([t for t in sh.tags if t[0] == "tr" and (t[1].get("class") or "").startswith("chg")]) == 2 and 'tr class="chg k-other" tabindex="0"' in doc)
 no_ns = re.sub(r"<noscript>.*?</noscript>", "", doc, flags=re.S)
-check("page: no whole-page refresh outside <noscript>, and one kept inside it", "http-equiv" not in no_ns and re.search(r'<noscript><meta http-equiv="refresh" content="5"></noscript>', doc) is not None)
+check("page: no whole-page refresh outside <noscript>, and one kept inside it", "http-equiv" not in no_ns and re.search(r'<noscript><meta http-equiv="refresh" content="5">(<style>[^<]*</style>)?</noscript>', doc) is not None)
 check("page: its own script fetches and swaps, and skips while a slot or a row is under the pointer", "fetch(location.href" in doc and "location.reload()" in doc and ".slot[tabindex]:hover,tr.chg:hover" in doc
       and 'id="paused" hidden>updates paused while you read<' in doc and 'id="main"' in doc)
 tick = doc[doc.index("function tick(){"):]
@@ -411,12 +411,13 @@ check("page: the card's group counts add up to the open total it shows", sum(int
 check("page: both dark and light have the four kind colours", L.CSS.count("--kp:") == 2 and L.CSS.count("--ko:") == 2 and "prefers-color-scheme:dark" in L.CSS)
 check("page: everything the old page had is still named", all(x in doc for x in ("How to read this page", "Waiting for a slot", "Last hour", "Most recent red runs", "Signed and waiting to merge",
                                                                                    "What is holding the next start here", "Slot colour", "RELEASE FULL RUN", "1/4 checks", "I/O pressure")))
-check("page: the legend folds: it is a details element, open by default, with its title as the summary and every entry inside it",
-      '<details class="card key" id="howto" open><summary>' in doc and doc.count('id="howto"') == 1
-      and doc.index('How to read this page') < doc.index('</summary>') < doc.index('<dl>') and doc.index('</dl></details>') > doc.index('Slot colour'))
-check("page: the reader's choice is kept in the browser and put back before the page is drawn and after each update in place",
-      "if(localStorage.getItem('live-howto')==='closed') d.open=false;" in doc and "howto(); document.addEventListener('DOMContentLoaded',howto);" in doc
-      and "localStorage.setItem('live-howto', d.open ? 'open' : 'closed')" in doc and 'here.innerHTML=m.innerHTML; howto();' in doc)
+howto = cut(doc, 'id="p-howto"', '</details>')
+check("page: the legend folds like every panel: a details element, folded by default, with its title as the summary and every entry inside it",
+      '<details class="card panel key" id="p-howto"><summary>' in doc and doc.count('id="p-howto"') == 1
+      and howto.index('How to read this page') < howto.index('</summary>') < howto.index('<dl>') and 'Slot colour' in howto)
+check("page: the reader's choice is kept in the browser and put back before the page is shown and before each update in place is swapped in",
+      "localStorage.getItem(LP+id)" in doc and "localStorage.setItem(LP+d.id, open ? 'open' : 'closed')" in doc and "LP='live-panel:'" in doc
+      and 'panels(m); here.innerHTML=m.innerHTML;' in doc and "try{ panels(document); }finally{ document.documentElement.classList.remove('lp-wait'); }" in doc)
 txt = L.text(d)
 check("text view: the summary is at the top, and the release carries its number", txt.split("\n")[3].startswith("CHANGES: 12 open") and "merged  " in txt and "RELEASE 39" in txt
       and "by where each stands: held on purpose 2; signed, waiting to merge 1;" in txt and txt.index("CHANGES:") < txt.index("WORKER_A"))
@@ -592,7 +593,7 @@ doc = L.page(d, 5)
 sh = Shape()
 sh.feed(doc)
 sh.close()
-card = cut(doc, '<div class="card gst">', '<div class="card"><h2><span>Every open PR')
+card = cut(doc, 'id="p-guests"', 'id="p-prs"')
 
 
 def tile(pr):
@@ -601,9 +602,9 @@ def tile(pr):
 
 
 check("guest page: every tag that opens closes, and the page still has one script", sh.stack == [] and sh.bad == [] and sh.scripts == 1 and doc.count("<script") == 1)
-check("guest page: the card is directly under the Changes card and above 'How to read this page'", doc.count('<div class="card gst">') == 1 and "<span>Guest changes</span>" in card and
-      0 <= doc.find('class="card chgs"') < doc.find('<div class="card gst">') < doc.find('id="howto"') and
-      cut(doc, 'class="card chgs"', '<div class="card gst">').count('class="card') == 1)
+check("guest page: the card is directly under the Changes card and above 'How to read this page'", doc.count('id="p-guests"') == 1 and "<span>Guest changes</span>" in card and
+      0 <= doc.find('id="p-changes"') < doc.find('id="p-guests"') < doc.find('id="p-howto"') and
+      cut(doc, 'id="p-changes"', 'id="p-guests"').count('class="card') == 1)
 check("guest page: the headline figures and the gap are in words, and the badge says the gap with a mark, not by colour alone",
       "18 guest changes are open: ann 17, " in card and "16 of them have been open for more than 2 hours and are not yet tested: no standard checks and no test run on their present commit." in card and
       '<span class="badge warn">18 open &middot; &#9650; 16 not yet tested</span>' in card and all(x in card for x in (
@@ -645,7 +646,7 @@ check("guest text view: the same facts in a few lines, under the Changes lines",
 
 d = picture("39")
 doc0 = L.page(d, 5)
-card0 = cut(doc0, '<div class="card gst">', '<div class="card"><h2><span>Every open PR')
+card0 = cut(doc0, 'id="p-guests"', 'id="p-prs"')
 check("guest page: with no guest anywhere the card is one line and has no table", "No change by a guest (outside) author is open, and the train's record holds none." in card0 and
       "<table" not in card0 and 'class="tiles"' not in card0 and len(card0) < 400 and "GUEST CHANGES: none." in L.text(d) and doc0.count('class="chip kc-guest"') == 1 and "<b>Author:</b>" not in doc0)
 d["guests"] = None
@@ -657,7 +658,7 @@ check("guest page: a picture with no guest figures at all is the same", "not kno
 gone_only = picture("39")
 gone_only["guests"] = L.guest_summary(NOW, [ch(403, "bob", "CLOSED", closed_seen=NOW - 100)], [], {}, {}, (36000.0, 50), S0, R0, None)
 doc0 = L.page(gone_only, 5)
-card0 = cut(doc0, '<div class="card gst">', '<div class="card"><h2><span>Every open PR')
+card0 = cut(doc0, 'id="p-guests"', 'id="p-prs"')
 check("guest page: none open but some on record: the figures, no table, no warning", "No guest change is open now." in card0 and "<table" not in card0 and ">Closed without merging<" in card0 and
       "badge warn" not in card0 and "could not be read" not in card0)
 
@@ -824,7 +825,7 @@ doc = L.page(d, 5)
 sh = Shape()
 sh.feed(doc)
 sh.close()
-card = cut(doc, '<div class="card gst">', '<div class="card"><h2><span>Every open PR')
+card = cut(doc, 'id="p-guests"', 'id="p-prs"')
 rowp = lambda n: cut(card, "<b>#%d</b>" % n, "</tr>")
 check("checks page: every tag closes, one script", sh.stack == [] and sh.bad == [] and sh.scripts == 1)
 check("checks page: the badge and the headline say the two cases apart; the mark sign is on 'not yet tested' only",
@@ -920,7 +921,7 @@ doc = L.page(d, 5)
 sh = Shape()
 sh.feed(doc)
 sh.close()
-card = cut(doc, '<div class="card gst">', '<div class="card"><h2><span>Every open PR')
+card = cut(doc, 'id="p-guests"', 'id="p-prs"')
 check("build host page: the cell says 'need a build host' and not 'failed'; the real failure still says failed", sh.stack == [] and sh.bad == [] and sh.scripts == 1 and
       "<div>standard checks: 8 run, 6 passed, 2 need a build host (governance-safety-battery.sh, check-api-only-build.sh); 2 not run</div>" in rowp(851) and len(rowp(851).split('<td class="rn">')) == 2 and "failed" not in rowp(851).split('<td class="rn">')[-1] and "failed" not in cut(rowp(851), '<p class="run">', "</p>") and
       "1 failed (clearance-leak/run.sh selftest), 2 need a build host (a.sh, b.sh)</div>" in rowp(852) and
@@ -1036,7 +1037,7 @@ doc = L.page(d, 5)
 sh = Shape()
 sh.feed(doc)
 sh.close()
-card = cut(doc, '<div class="card gst">', '<div class="card"><h2><span>Every open PR')
+card = cut(doc, 'id="p-guests"', 'id="p-prs"')
 check("main list page: the cell says 'fails on main too' with the note, and the mark's sentence does not say 'except'", sh.stack == [] and sh.bad == [] and sh.scripts == 1 and
       "2 fail on main too (clearance-leak/run.sh selftest: being fixed on main; on-list-slow.sh: being fixed on main), 3 need a build host" in rowp(862) and
       '<span class="chip kc-note">own tests not yet run</span> standard checks passed (1 fails on main too); its own tests not yet run' in rowp(861) and
@@ -1300,12 +1301,12 @@ DOCS_LINE = "<p><b>Tests:</b> documentation checks only. This change needs no ru
 check("docs only: the hover note says how such a change is tested", DOCS_LINE in tile("86201") and DOCS_LINE in tile("86205") and "<b>Tests:</b>" not in tile("86202") and "<b>Tests:</b>" not in tile("86203") and
       "<b>Tests:</b>" not in tile("86204"))
 q5 = cut(doc, "<span>Waiting for a slot</span>", "</table>")
-g5 = cut(doc, '<div class="card gst">', '<div class="card"><h2><span>Every open PR')
+g5 = cut(doc, 'id="p-guests"', 'id="p-prs"')
 check("docs only: the chip is on its queue row and its row of the guest table, and on no other change's",
       cut(q5, "<b>#86205</b>", "</tr>") != "" and q5.count('<span class="chip kc-docs">docs only</span>') == 1 and 0 <= q5.find("kc-docs") < q5.find("<b>#86205</b>") < q5.find("<b>#86202</b>") and
       g5.count('<span class="chip kc-docs">docs only</span>') == 1 and DOCS_LINE in g5 and doc.count('class="chip kc-docs"') == 2 + 1 + 1 + 1 and "kc-docs" not in tile("86202") and
       "kc-docs" not in tile("86203"))
-cc = cut(doc, 'class="card chgs"', '<div class="card gst">')
+cc = cut(doc, 'id="p-changes"', 'id="p-guests"')
 check("changes card: documentation only, with its drafts", '<b>Documentation only:</b> <span class="n">2 open (1 draft)</span>' in cc and "the files of 1 more change are not fully known, so it is not counted" in cc and
       d["changes"]["touch"] == {"docs": 2, "docs_draft": 1, "backend": 1, "unknown": 1})
 check("touch page: the legend says where the time, the chip and the figure come from", "<dt>Whole-crate tests: the usual time:</dt>" in doc and
@@ -1469,7 +1470,7 @@ check("gather: a failed standard check named in the list file is 'fails on main 
 os.remove(L.RED_ON_MAIN)
 d = L.gather(t3 + 1)
 check("gather: with the line taken out of the list (the file gone) it is a failure again", d["guests"]["rows"][-1]["checks"]["failed"] == ["clearance-leak/run.sh selftest"] and
-      d["guests"]["rows"][-1]["checks"]["main_red"] == [] and "passed except 1, being read" in L.page(d, 5) and "on main too" not in cut(L.page(d, 5), '<div class="card gst">', '<div class="card"><h2><span>Every open PR'))
+      d["guests"]["rows"][-1]["checks"]["main_red"] == [] and "passed except 1, being read" in L.page(d, 5) and "on main too" not in cut(L.page(d, 5), 'id="p-guests"', 'id="p-prs"'))
 # what a change touches, on the made-up store: #86091 has a whole-suite run on slot h; six such runs have ended, three short and three long
 db = sqlite3.connect(os.path.join(L.STATE, "state.db"))
 db.executemany("insert into rows (tag, host, slot, sha8, sha, stem, kind, pr, started_at, ended_at, state, rc, notrun, steps, secs) values (?, 'worker_a', 'z', 'x', 'x', ?, 'lane', ?, ?, ?, 'ended', 0, null, ?, ?)",
@@ -1558,7 +1559,182 @@ check("every-PR card: a flagged change is listed by owner with its step, time th
 check("every-PR card: every open PR is in the folded table, and the stage counts are shown", _c.count('pull/86001') == 1 and '<b>1</b>Draft' in _c and '<b>1</b>Signed' in _c)
 check("every-PR card: a file older than 30 minutes is marked stale", 'class="stale"' in L.prtrack_card({'prtrack': L.read_prtrack(1796820000 + 3600, _pf)}))
 check("every-PR card: no file: the card says not read, and the page is still built", 'not read' in L.prtrack_card({'prtrack': L.read_prtrack(0, os.path.join(_pd, 'none'))}))
-check("every-PR card: on the page, after the guest card", 0 < doc0.find('<div class="card gst">') < L.page(dict(picture("39"), prtrack=_t), 5).find('Every open PR'))
+check("every-PR card: on the page, after the guest card", 0 < doc0.find('id="p-guests"') < L.page(dict(picture("39"), prtrack=_t), 5).find('Every open PR'))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 12. panels (the Captain, 10 Dec): every section folds to a small dashboard tile with a one-line summary worked out from
+# the panel's own figures; a panel with a warning badge is open by default; the reader's choice is kept in the browser
+PANEL_IDS = ["p-changes", "p-guests", "p-prs", "p-howto", "p-host-worker_a", "p-waiting", "p-lasthour", "p-groups"]
+
+
+class Panels(HTMLParser):
+    """Each details.panel: its id, attributes, whether its first child is a summary, and its summary line's text."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack, self.found, self.cur, self.in_st = [], [], None, 0
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag in Shape.VOID:
+            return
+        if tag == "details" and "panel" in (a.get("class") or "").split():
+            self.cur = {"id": a.get("id"), "attrs": a, "first": None, "st": "", "depth": len(self.stack)}
+            self.found.append(self.cur)
+        elif self.cur is not None and self.cur["first"] is None and len(self.stack) == self.cur["depth"] + 1:
+            self.cur["first"] = tag
+        if self.cur is not None and tag == "span" and a.get("class") == "st":
+            self.in_st = len(self.stack) + 1
+        self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in Shape.VOID:
+            return
+        if self.in_st and len(self.stack) == self.in_st:
+            self.in_st = 0
+        if self.stack:
+            self.stack.pop()
+
+    def handle_data(self, data):
+        if self.in_st and self.cur is not None:
+            self.cur["st"] += data
+
+
+def panels_of(doc):
+    pp = Panels()
+    pp.feed(doc)
+    pp.close()
+    return {x["id"]: x for x in pp.found}, [x["id"] for x in pp.found]
+
+
+def panel_html(doc, pid):
+    """One panel's markup: from its id to the next panel (an inner details, as in the every-PR panel, stays inside)."""
+    i = doc.find('id="%s"' % pid)
+    if i < 0:
+        return ""
+    j = doc.find('<details class="card panel', i)
+    return doc[i:j if j >= 0 else doc.find('<div id="paused"', i)]
+
+
+def summary_of(doc, pid):
+    m = re.search(r'<span class="st">(.*?)</span>', panel_html(doc, pid))
+    return html_unescape(m.group(1)) if m else ""
+
+
+from html import unescape as html_unescape   # noqa: E402
+
+pd = dict(picture("39"), prtrack=_t)
+pdoc = L.page(pd, 5)
+got, order = panels_of(pdoc)
+check("panels: every section is a details panel with a stable id, in the page's order, each id once", order == PANEL_IDS)
+check("panels: no section card is left outside a panel (every card is a panel, every title is in a summary)",
+      pdoc.count('class="card') == pdoc.count('class="card panel') == len(PANEL_IDS) and pdoc.count("<h2>") == len(PANEL_IDS)
+      and all(cut(pdoc, 'id="%s"' % x, "</summary>").count("<h2>") == 1 for x in PANEL_IDS))
+check("panels: each panel's first child is a real <summary>, so the keyboard opens and closes it", all(got[x]["first"] == "summary" for x in PANEL_IDS))
+check("panels: each panel has a one-line summary that is not empty", all(got[x]["st"].strip() and "\n" not in got[x]["st"] for x in PANEL_IDS))
+pd2 = dict(picture(None), prtrack={"unread": "FileNotFoundError"})
+pd2["hosts"]["worker_a"]["load1"] = 120.0
+check("panels: the ids do not move with the figures", panels_of(L.page(pd2, 5))[1] == PANEL_IDS)
+sh2 = Shape()
+sh2.feed(pdoc)
+sh2.close()
+check("panels: every tag that opens closes, in order, and the page has one script", sh2.stack == [] and sh2.bad == [] and sh2.scripts == 1)
+check("panels: the panels sit in one grid, with Open all and Close all above it", 0 < pdoc.find('data-all="open">Open all</button>') < pdoc.find('data-all="closed">Close all</button>')
+      < pdoc.find('<div class="panels">') < pdoc.find('id="p-changes"'))
+
+hp = panel_html(pdoc, "p-host-worker_a")
+tile_v = lambda part, k: (re.search(r'<div class="k">%s</div><div class="v">([^<]*)</div>' % re.escape(k), part) or [None, None])[1]
+hs = summary_of(pdoc, "p-host-worker_a")
+disk = re.search(r"disk free (\d+) GB", hp).group(1)
+check("panels, host: the summary's slots, 5-minute load and disk equal the panel's own tiles and foot",
+      tile_v(hp, "Slots in use") == "4 of 22" and ("%s slots running" % tile_v(hp, "Slots in use")) in hs and tile_v(hp, "Load, last 5 minutes") == "60"
+      and ("load %s over 5 min, of 96 cores" % tile_v(hp, "Load, last 5 minutes")) in hs and disk == "900" and ("%s GB disk free" % disk) in hs and "STALE" not in hs)
+check("panels, host: the badge is the server's state, kept on the tile", 'id="p-host-worker_a"><summary><h2><span>worker_a</span><span class="badge ok">&#80003; healthy</span></h2>' in pdoc)
+stale = dict(picture("39"))
+stale["hosts"] = {"worker_a": dict(stale["hosts"]["worker_a"], age=75.0)}
+check("panels, host: stale server figures say so on the tile, as in the panel's foot", "figures STALE, 75 s old" in summary_of(L.page(stale, 5), "p-host-worker_a"))
+
+wp = panel_html(pdoc, "p-waiting")
+nl, nc = re.search(r"(\d+) launches, (\d+) changes</span>", wp).groups()
+waits = re.findall(r'<td class="num">([^<]*)</td></tr>', wp)
+ws = summary_of(pdoc, "p-waiting")
+check("panels, waiting: launches, changes and the longest wait equal the panel's badge and its Waited column",
+      (nl, nc) == ("3", "2") and ws.startswith("%s launches for %s changes waiting" % (nl, nc)) and waits == ["14 min", "3 min"] and "longest 14 min (#86093)" in ws)
+check("panels, waiting: nothing waiting says so", L.waiting_summary([]) == "Nothing is waiting for a slot." and
+      "Nothing is waiting for a slot." in summary_of(L.page(dict(picture("39"), queue=[]), 5), "p-waiting"))
+
+lp = panel_html(pdoc, "p-lasthour")
+ls = summary_of(pdoc, "p-lasthour")
+signed = sum(int(x) for x in re.findall(r'<tr><td>[^<]*</td><td class="num">(\d+)</td>', lp))
+merged = tile_v(panel_html(pdoc, "p-changes"), "Merged, last hour")
+check("panels, last hour: started, green, red and stopped equal the panel's tiles; signed equals its merge queues; merged equals the Changes panel's tile",
+      ls == "%s started · %s green · %s red · %s stopped · %s merged · %d signed, waiting to merge" % (
+          tile_v(lp, "Test runs started"), tile_v(lp, "Finished green"), tile_v(lp, "Finished red"), tile_v(lp, "Stopped"), merged, signed)
+      and (tile_v(lp, "Test runs started"), tile_v(lp, "Finished red"), signed) == ("9", "1", 1))
+
+pp_ = panel_html(pdoc, "p-prs")
+po, pf, l_, s_, f_ = re.search(r"(\d+) open &middot; (\d+) flagged \((\d+) lost, (\d+) stuck, (\d+) forgotten\)", pp_).groups()
+ps = summary_of(pdoc, "p-prs")
+check("panels, every PR: open and the LOST, STUCK and FORGOTTEN counts equal the panel's badge; the owner with the most flagged is named",
+      ps.startswith("%s open · %s LOST, %s STUCK, %s FORGOTTEN" % (po, l_, s_, f_)) and (po, l_, s_, f_) == ("4", "1", "0", "1") and "most flagged: L7 (1)" in ps)
+cs = summary_of(pdoc, "p-changes")
+check("panels, changes: the open count is the badge's, and the largest groups are named with their counts from the panel's list",
+      cs.startswith("%s open" % re.search(r'id="p-changes".*?<span class="badge"[^>]*>(\d+) open', pdoc, re.S).group(1)) and
+      all(("%s %d" % (L.GROUP_NAME[k], n)) in cs for n, k in sorted(((n, k) for k, n in pd["changes"]["groups"].items() if n), key=lambda x: -x[0])[:1]))
+check("panels, the two keys: a short line of their own", summary_of(pdoc, "p-howto") and summary_of(pdoc, "p-groups").startswith("The %d groups" % len(L.GROUPS)))
+
+bare = {"now": NOW, "hold": 90.0, "hosts": {}}
+try:
+    bdoc, err = L.page(bare, 5), None
+except Exception as ex:                      # noqa: BLE001
+    bdoc, err = "", ex
+bgot, border = panels_of(bdoc)
+check("panels, missing data: a picture with none of the cards' figures still builds, each panel saying not read rather than a made-up figure",
+      err is None and border == ["p-changes", "p-guests", "p-prs", "p-howto", "p-waiting", "p-lasthour", "p-groups"]
+      and all(bgot[x]["st"].startswith("not read") for x in ("p-changes", "p-guests", "p-prs", "p-waiting", "p-lasthour")))
+check("panels, missing data: a server with no load, disk or age figure says not read for each, and does not fail",
+      L.host_summary({}, 22) == "0 of 22 slots running · load not read · disk free not read · age of the figures not read" and L.host_summary(None, 0).startswith("0 of 0"))
+check("panels, missing data: last hour with runs but no merge figures says not read for those", L.lasthour_summary({"recent": {"green": 1, "red": 0, "stopped": 0}, "started_1h": 2}) ==
+      "2 started · 1 green · 0 red · 0 stopped · merged not read · merge queues not read")
+
+is_open = lambda doc, pid: re.search(r'<details [^>]*id="%s"[^>]*>' % pid, doc).group(0).endswith(" open>")
+check("panels, default: with no warning badge every panel is folded (the server healthy, no PR flagged, no guest untested)",
+      not any(is_open(L.page(dict(picture("39"), prtrack={"t": 1, "age": 60, "recs": [_recs[3]]}), 5), x) for x in PANEL_IDS))
+check("panels, default: the every-PR panel opens while it has a flagged PR (a crit badge), and its tile is marked", is_open(pdoc, "p-prs") and 'data-alert="crit" open>' in pdoc)
+over = dict(picture("39"))
+over["hosts"] = {"worker_a": dict(over["hosts"]["worker_a"], load1=120.0)}
+held = dict(picture("39"))
+held["hosts"] = {"worker_a": dict(held["hosts"]["worker_a"], load5=95.0)}
+check("panels, default: a server over its cores (crit) or at the load hold (warn) opens; a healthy one does not",
+      is_open(L.page(over, 5), "p-host-worker_a") and 'id="p-host-worker_a" data-alert="crit" open>' in L.page(over, 5) and
+      is_open(L.page(held, 5), "p-host-worker_a") and 'data-alert="warn"' in L.page(held, 5) and not is_open(pdoc, "p-host-worker_a"))
+check("panels, default: the panels with grey badges or none never open by themselves", not any(is_open(pdoc, x) for x in ("p-changes", "p-guests", "p-howto", "p-waiting", "p-lasthour", "p-groups")))
+check("panels, default: an unread tracker file is a crit badge, so that panel opens", is_open(L.page(pd2, 5), "p-prs"))
+check("panels, the reader's choice wins: a kept 'open' or 'closed' is put on every panel whatever the default, and only a click on a title or Open all / Close all keeps one",
+      "if(c==='open') ps[i].open=true; else if(c==='closed') ps[i].open=false;" in pdoc and "addEventListener('toggle'" not in pdoc
+      and "if(d && d.matches && d.matches('details.panel[id]')){ keep(d,!d.open); return; }" in pdoc and "for(var i=0;i<ps.length;i++){ ps[i].open=open; keep(ps[i],open); }" in pdoc)
+check("panels, no flicker: the page starts hidden until the choices are put back, shows at once with no script, and shows anyway after 1.5 s",
+      '<html lang="en" class="lp-wait">' in pdoc and "html.lp-wait #main{visibility:hidden;animation:lpshow 0s 1.5s forwards}" in L.CSS and
+      re.search(r"<noscript>[^/]*<style>html\.lp-wait #main\{visibility:visible!important\}</style></noscript>", pdoc) is not None)
+check("panels, layout: folded panels are tiles in an auto-fill grid, first; an open one spans the row, below the tiles", "grid-template-columns:repeat(auto-fill,minmax(280px,1fr))" in L.CSS and ".panel[open]{grid-column:1/-1;order:1}" in L.CSS)
+
+
+def lum(hx):
+    c = [int(hx[i:i + 2], 16) / 255.0 for i in (1, 3, 5)]
+    c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
+def ratio(a, b):
+    la, lb = sorted((lum(a), lum(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+light, dark = L.CSS.split("prefers-color-scheme:dark")
+tok = lambda part, k: (lambda h: h if len(h) == 7 else "#" + "".join(c * 2 for c in h[1:]))(re.search(r"--%s:(#[0-9a-f]{6}|#[0-9a-f]{3})\b" % k, part).group(1))
+check("panels, contrast: the tile's summary (--mute) and title (--ink) on the card meet 4.5:1 in light and dark, and the fold sign is not faded",
+      all(ratio(tok(x, "mute"), tok(x, "card")) >= 4.5 and ratio(tok(x, "ink"), tok(x, "card")) >= 4.5 for x in (light, dark)) and ".panel .sum .fold{flex:none;opacity:1}" in L.CSS)
 
 print("\n%d checks, %d failed" % (len(ran), len(fails)))
 if fails:

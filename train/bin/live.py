@@ -1725,6 +1725,16 @@ tr.k-plan>td:first-child{border-left-color:var(--kp)}tr.k-fix>td:first-child{bor
 .kc-guest{background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink)}.kc-docs{background:var(--card);color:var(--mute);box-shadow:inset 0 0 0 1.5px var(--mute)}.slot .est{font-size:12px;line-height:1.3;margin-top:3px;white-space:normal;overflow-wrap:anywhere}
 .kc-warn{background:var(--warn)}.kc-note{background:var(--card);color:var(--warn);box-shadow:inset 0 0 0 1.5px var(--warn)}
 .grp li.z{color:var(--mute)}.by{font-size:13px;margin:3px 0 0}.by .chip{margin:0 3px 0 8px}.by .n{font-variant-numeric:tabular-nums;font-weight:650}
+.panels{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;align-items:start}.panels>.panel{margin:0}.panel[open]{grid-column:1/-1;order:1}
+details.panel>summary{cursor:pointer;list-style:none;border-radius:6px}details.panel>summary::-webkit-details-marker{display:none}details.panel>summary:focus-visible{outline:2px solid var(--fill);outline-offset:4px}
+details.panel>summary h2{margin:0 0 4px;flex-wrap:wrap;gap:4px 10px}.panel[open]>summary{margin-bottom:12px}
+.panel .sum{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:13.5px;line-height:1.4;color:var(--mute)}.panel .sum .st{min-width:0;overflow-wrap:anywhere}.panel .sum .fold{flex:none;opacity:1}
+details.panel:not([open])>summary .fold::after{content:'show \\25BE'}
+.panel:not([open]){padding:12px 14px}.panel:not([open])>summary h2{font-size:16.5px}.panel:not([open])>summary .badge{white-space:normal;font-size:12px;padding:2px 8px}
+.panel[data-alert=warn]{border-left:4px solid var(--warn)}.panel[data-alert=crit]{border-left:4px solid var(--crit)}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px;font-size:13px;color:var(--mute)}
+.ctl button{font:inherit;font-size:13px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:3px 12px;cursor:pointer}.ctl button:focus-visible{outline:2px solid var(--fill);outline-offset:2px}
+html.lp-wait #main{visibility:hidden;animation:lpshow 0s 1.5s forwards}@keyframes lpshow{to{visibility:visible}}
 """
 
 
@@ -1734,7 +1744,7 @@ tr.k-plan>td:first-child{border-left-color:var(--kp)}tr.k-fix>td:first-child{bor
 # reloads instead, under the same rule. It also keeps each note inside the window.
 SCRIPT = """
 (function(){
-var every=EVERY*1000, HOT='.slot[tabindex]:hover,tr.chg:hover', KEY='.slot[tabindex]:focus-visible,tr.chg:focus-visible', skipped=false, busy=false;
+var every=EVERY*1000, HOT='.slot[tabindex]:hover,tr.chg:hover', KEY='.slot[tabindex]:focus-visible,tr.chg:focus-visible,details.panel>summary:focus-visible', skipped=false, busy=false, LP='live-panel:';
 function reading(){
   if(document.querySelector(HOT)) return true;
   var a=document.activeElement;
@@ -1760,7 +1770,7 @@ function tick(){
     var doc=new DOMParser().parseFromString(t,'text/html'), m=doc.getElementById('main'), here=document.getElementById('main');
     if(!m || !here || reading()) return;
     if(m.getAttribute('data-v')!==here.getAttribute('data-v')){ location.reload(); return; }
-    here.innerHTML=m.innerHTML; howto();
+    panels(m); here.innerHTML=m.innerHTML;
   }).catch(function(){}).then(function(){ busy=false; });
 }
 function left(){ if(skipped) setTimeout(function(){ if(skipped && !reading()) tick(); },700); }
@@ -1771,9 +1781,25 @@ document.addEventListener('focusout',left);
 document.addEventListener('keydown',function(ev){ if(ev.key==='Escape' && document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
 window.addEventListener('scroll',function(){ place(document.querySelector(HOT)); },true);
 window.addEventListener('resize',function(){ place(document.querySelector(HOT)); });
-function howto(){ var d=document.getElementById('howto'); if(!d) return; try{ if(localStorage.getItem('live-howto')==='closed') d.open=false; }catch(e){} }
-document.addEventListener('toggle',function(ev){ var d=ev.target; if(d && d.id==='howto'){ try{ localStorage.setItem('live-howto', d.open ? 'open' : 'closed'); }catch(e){} } },true);
-howto(); document.addEventListener('DOMContentLoaded',howto);
+// Panels: the reader's open or closed choice for each panel is kept in this browser under the panel's id and put back
+// on load and on every update in place, before the new content is shown. With no choice kept, the page's own default
+// stands (open only while the panel carries a warning). Only a click on a panel's title (or Enter or Space on it, which
+// the browser turns into a click) or Open all / Close all records a choice: a default never does.
+function choice(id){ try{ return localStorage.getItem(LP+id); }catch(e){ return null; } }
+function keep(d,open){ try{ localStorage.setItem(LP+d.id, open ? 'open' : 'closed'); }catch(e){} }
+function panels(root){
+  var ps=root.querySelectorAll('details.panel[id]');
+  for(var i=0;i<ps.length;i++){ var c=choice(ps[i].id); if(c==='open') ps[i].open=true; else if(c==='closed') ps[i].open=false; }
+}
+document.addEventListener('click',function(ev){
+  var t=ev.target; if(!t || !t.closest) return;
+  var s=t.closest('summary'), d=s && s.parentNode;
+  if(d && d.matches && d.matches('details.panel[id]')){ keep(d,!d.open); return; }
+  var b=t.closest('button[data-all]'); if(!b) return;
+  var open=b.getAttribute('data-all')==='open', ps=document.querySelectorAll('details.panel[id]');
+  for(var i=0;i<ps.length;i++){ ps[i].open=open; keep(ps[i],open); }
+});
+try{ panels(document); }finally{ document.documentElement.classList.remove('lp-wait'); }
 setInterval(tick,every);
 })();
 """
@@ -1815,19 +1841,129 @@ def docs_chip(i):
     return '<span class="chip kc-docs">docs only</span>' if i.get('docs') is True else ''
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Panels (the Captain, 10 Dec): every section is a <details> panel. Folded, it is a small dashboard tile: its title, its
+# badge and ONE line that sums up what the panel shows, worked out from the same figures the panel draws (never a new
+# figure; a figure the page has not got is "not read"). Open, it spans the page and shows the whole section under that
+# line. A panel whose badge is an alert (warn or crit) is open by default; the reader's own choice, kept in the browser,
+# wins over that (SCRIPT).
+NOT_READ = 'not read'
+DOT = ' · '
+
+
+def panel(pid, title, badge, summary, body, alert=None, cls=''):
+    """Pure. One section as a panel. badge: its HTML ('' for none); summary: plain words, escaped here; body: the
+    section's HTML; alert: 'warn' or 'crit' makes it open by default and marks the tile; pid: a stable id (the browser
+    keeps the reader's choice under it)."""
+    al = alert if alert in ('warn', 'crit') else None
+    return ('<details class="card panel%s" id="%s"%s%s><summary><h2><span>%s</span>%s</h2><span class="sum"><span class="st">%s</span><span class="fold"></span></span></summary>%s</details>' % (
+        (' ' + cls) if cls else '', html.escape(pid), (' data-alert="%s"' % al) if al else '', ' open' if al else '', html.escape(title), badge,
+        html.escape(summary or NOT_READ), body))
+
+
+def panel_id(name):
+    """Pure. A stable panel id from a name: 'worker_a' -> 'p-host-worker_a'."""
+    return 'p-host-' + (re.sub(r'[^A-Za-z0-9_-]+', '-', str(name)).strip('-') or 'x')
+
+
+def host_summary(v, n_slots):
+    """Pure. A server's tile line: slots in use, the 5-minute load against its cores, disk free, what is placed on it
+    and waiting, and whether its figures are stale. The same figures as the server's panel."""
+    v = v or {}
+    l5, disk, age, placed = v.get('load5'), v.get('disk_free_gb'), v.get('age'), v.get('placed_waiting')
+    out = ['%d of %d slots running' % (len(v.get('slots') or {}), n_slots),
+           ('load %.0f over 5 min, of %d cores' % (l5, CORES)) if l5 is not None else 'load ' + NOT_READ,
+           ('%.0f GB disk free' % disk) if disk is not None else 'disk free ' + NOT_READ]
+    if placed:
+        out.append('%d placed here and waiting' % placed)
+    if age is None:
+        out.append('age of the figures ' + NOT_READ)
+    elif age > 60:
+        out.append('figures STALE, %.0f s old' % age)
+    return DOT.join(out)
+
+
+def waiting_summary(queue):
+    """Pure. The "Waiting for a slot" tile line: launches, changes and the longest wait (with its change)."""
+    if queue is None:
+        return NOT_READ + ': the waiting list could not be read this round'
+    if not queue:
+        return 'Nothing is waiting for a slot.'
+    top = max(queue, key=lambda x: x.get('wait') or 0)
+    nq = sum(x['n'] for x in queue)
+    return '%d %s for %d %s waiting%slongest %s (#%s)' % (nq, 'launch' if nq == 1 else 'launches', len(queue), 'change' if len(queue) == 1 else 'changes', DOT,
+                                                          dur(top.get('wait') or 0), top.get('pr') or '?')
+
+
+def lasthour_summary(d):
+    """Pure. The "Last hour" tile line: runs started, green, red and stopped, changes merged in the hour (the Changes
+    panel's figure) and the changes signed and waiting to merge."""
+    r, started = d.get('recent'), d.get('started_1h')
+    if r is None or started is None:
+        return NOT_READ + ': the train\'s record of runs could not be read this round'
+    merged = (d.get('changes') or {}).get('merged_1h')
+    queued = sum(len(v) for v in (d.get('merge') or {}).values()) if d.get('merge') is not None else None
+    return DOT.join(['%d started' % started, '%d green' % r['green'], '%d red' % r['red'], '%d stopped' % r['stopped'],
+                     ('%d merged' % merged) if merged is not None else 'merged ' + NOT_READ,
+                     ('%d signed, waiting to merge' % queued) if queued is not None else 'merge queues ' + NOT_READ])
+
+
+def changes_summary(d):
+    """Pure. The "Changes" tile line: the open count, the two largest groups of where they stand, and merged in the last hour."""
+    s = d.get('changes')
+    if not s:
+        return NOT_READ + ': the train\'s record of changes could not be read this round'
+    big = sorted(((n, k) for k, n in s['groups'].items() if n), key=lambda x: (-x[0], [g for g, _, _ in GROUPS].index(x[1]) if x[1] in GROUP_NAME else 99))[:2]
+    return DOT.join(['%d open' % s['open'], ('most: ' + ', '.join('%s %d' % (GROUP_NAME.get(k, k), n) for n, k in big)) if big else 'no open change in any group',
+                     '%d merged in the last hour' % s['merged_1h']])
+
+
+def guests_summary(g):
+    """Pure. The "Guest changes" tile line: how many are open and by whom, and how many have waited past the mark."""
+    if g is None:
+        return NOT_READ + ': the train\'s record of changes could not be read this round'
+    if not g['total'] or not g['open']:
+        return 'No guest change is open.'
+    out = ['%d open (%s)' % (g['open'], ', '.join('%s %d' % kv for kv in g['by'][:2]) + (', and more' if len(g['by']) > 2 else ''))]
+    if g['untested']:
+        out.append('%d not yet tested after %d h' % (g['untested'], GUEST_GAP // 3600))
+    if g['own_pending']:
+        out.append('%d with own tests not yet run' % g['own_pending'])
+    if not g['untested'] and not g['own_pending']:
+        out.append('none waiting untested past %d h' % (GUEST_GAP // 3600))
+    return DOT.join(out)
+
+
+def prtrack_summary(t):
+    """Pure. The "Every open PR" tile line: open, the LOST, STUCK and FORGOTTEN counts (drafts left out, as on the
+    badge) and the owner with the most flagged."""
+    t = t or {'unread': 'not gathered'}
+    if 'unread' in t:
+        return '%s: the tracker\'s file could not be read (%s)' % (NOT_READ, t['unread'])
+    recs = t['recs']
+    flagged = [r for r in recs if r.get('flag') and r.get('stage') != 'DRAFT']
+    fc = collections.Counter(r['flag'] for r in flagged)
+    by = collections.Counter(r.get('owner') or '?' for r in flagged)
+    top = sorted(by.items(), key=lambda kv: (-kv[1], kv[0]))[:1]
+    return DOT.join(['%d open' % len(recs), '%d LOST, %d STUCK, %d FORGOTTEN' % (fc['LOST'], fc['STUCK'], fc['FORGOTTEN'])]
+                    + (['most flagged: %s (%d)' % top[0]] if top else ['none flagged']))
+
+
 def guests_card(d):
     """Pure. The "Guest changes" card: how many changes outside authors have open, what became of the others, the test
     runs the train gave them, and one row for each open one. Logins, titles and labels are escaped here."""
     e = html.escape
     g = d.get('guests')
-    head = '<div class="card gst"><h2><span>Guest changes</span><span class="badge%s"%s>%s</span></h2>'
+    badge = '<span class="badge%s"%s>%s</span>'
+    wrap = lambda b, body, alert=None: panel('p-guests', 'Guest changes', b, guests_summary(g), body, alert, 'gst')
     if g is None:
-        return head % ('', ' style="color:var(--mute)"', 'not known') + '<p class="foot">Not known this round: the train\'s record of changes could not be read.</p></div>'
+        return wrap(badge % ('', ' style="color:var(--mute)"', 'not known'), '<p class="foot">Not known this round: the train\'s record of changes could not be read.</p>')
     if not g['total']:
-        return head % ('', ' style="color:var(--mute)"', 'none') + '<p class="foot">No change by a guest (outside) author is open, and the train\'s record holds none.</p></div>'
+        return wrap(badge % ('', ' style="color:var(--mute)"', 'none'), '<p class="foot">No change by a guest (outside) author is open, and the train\'s record holds none.</p>')
     w = guests_words(g)
     mark = ''.join(' &middot; %s%s' % ('&#9650; ' if (g['untested'] and n == 0) else '', e(m)) for n, m in enumerate(w['marks']))       # the mark is for "not yet tested" only
-    out = [head % ((' warn', '', '%d open%s' % (g['open'], mark)) if g['untested'] else ('', ' style="color:var(--mute)"', '%d open%s' % (g['open'], mark)))]
+    b = badge % ((' warn', '', '%d open%s' % (g['open'], mark)) if g['untested'] else ('', ' style="color:var(--mute)"', '%d open%s' % (g['open'], mark)))
+    out = []
     out.append('<p class="lead">%s</p>' % e(w['lead']))
     out.append('<div class="tiles">' + ''.join('<div class="tile"><div class="k">%s</div><div class="v">%s</div><div class="u">%s</div></div>' % tuple(e(x) for x in t) for t in (
         ('Open now', '%d' % g['open'], w['names']),
@@ -1854,19 +1990,23 @@ def guests_card(d):
     out.append('<p class="foot">%s%s%sOldest first. The standard checks are a set of quick checks the train runs for an outside author\'s change before any of the change\'s own tests. '
                'Both marks are for a change that is ready (not a draft, not held) and has been open for more than %d hours: "not yet tested" means neither the standard checks nor a test run '
                'of its own on its present commit; "own tests not yet run" means the standard checks ran and no test run of its own has started. '
-               'Own test runs, merges and closes are counted from the train\'s own record%s; the standard checks from the guest arm\'s.</p></div>' % (
+               'Own test runs, merges and closes are counted from the train\'s own record%s; the standard checks from the guest arm\'s.</p>' % (
                    ('and %d more open guest %s. ' % (g['more'], 'change' if g['more'] == 1 else 'changes')) if g['more'] else '',
                    (e(w['mismatch']) + ' ') if w['mismatch'] else '', (e(w['log']) + ' ') if w['log'] else '', GUEST_GAP // 3600,
                    (', which began on %s' % e(w['began'])) if w['began'] else ''))
-    return ''.join(out)
+    return wrap(b, ''.join(out), 'warn' if g['untested'] else None)
 
 
 def changes_card(d):
     """Pure. The "Changes" card: merged and opened by the hour, and the open changes by where they stand."""
     e = html.escape
+    if not d.get('changes'):
+        return panel('p-changes', 'Changes', '<span class="badge" style="color:var(--mute)">%s</span>' % NOT_READ, changes_summary(d),
+                     '<p class="foot">Not read this round: the train\'s record of changes could not be read.</p>', cls='chgs')
     s, w = d['changes'], changes_words(d)
     top = max([1] + [max(x['merged'], x['opened']) for x in s['hours']])
-    out = ['<div class="card chgs"><h2><span>Changes</span><span class="badge" style="color:var(--mute)">%d open &middot; %s</span></h2><div class="cg">' % (s['open'], e(w['net']))]
+    badge = '<span class="badge" style="color:var(--mute)">%d open &middot; %s</span>' % (s['open'], e(w['net']))
+    out = ['<div class="cg">']
     out.append('<div class="tiles">' + ''.join('<div class="tile"><div class="k">%s</div><div class="v">%s</div><div class="u">%s</div></div>' % t for t in (
         ('Merged, last hour', '%d' % s['merged_1h'], '%d in the last 24 hours' % s['merged_24h']),
         ('Opened, last hour', '%d' % s['opened_1h'], '%d in the last 24 hours' % s['opened_24h']),
@@ -1884,8 +2024,8 @@ def changes_card(d):
     out.append('<p class="by"><b>By target:</b> %s <span style="color:var(--mute)">&middot; titles and branches %s</span></p>' % (
         ' &middot; '.join('%s <span class="n">%d</span>' % (e(n), c) for n, c in w['targets']), e(w['github'])))
     out.append('<p class="by"><b>Documentation only:</b> <span class="n">%s</span>%s</p></div>' % (e(w['docs'][0]), (' <span style="color:var(--mute)">&middot; %s</span>' % e(w['docs'][1])) if w['docs'][1] else ''))
-    out.append('</div></div>')
-    return ''.join(out)
+    out.append('</div>')
+    return panel('p-changes', 'Changes', badge, changes_summary(d), ''.join(out), cls='chgs')
 
 
 PRT_STAGES = [('REFUSED-IDLE', 'Refused, and nothing running or waiting for it'), ('SIGNED', 'Signed, not yet in the merge queue'),
@@ -1916,9 +2056,10 @@ def prtrack_card(d):
     the reason, and (folded) every open PR with its step, time there and owner."""
     e = html.escape
     t = d.get('prtrack') or {'unread': 'not gathered'}
+    title = 'Every open PR: where it is and why'
     if 'unread' in t:
-        return ('<div class="card"><h2><span>Every open PR: where it is and why</span><span class="badge" style="color:var(--crit)">not read</span></h2>'
-                '<p class="foot">The tracker\'s file could not be read (%s). It is written by train/bin/measure/prtrack.py every 10 minutes.</p></div>' % e(t['unread']))
+        return panel('p-prs', title, '<span class="badge" style="color:var(--crit)">%s</span>' % NOT_READ, prtrack_summary(t),
+                     '<p class="foot">The tracker\'s file could not be read (%s). It is written by train/bin/measure/prtrack.py every 10 minutes.</p>' % e(t['unread']), 'crit')
     recs = t['recs']
     cnt = collections.Counter(r.get('stage') for r in recs)
     flagged = [r for r in recs if r.get('flag') and r.get('stage') != 'DRAFT']
@@ -1927,9 +2068,10 @@ def prtrack_card(d):
     link = lambda n: '<a href="https://git.example.invalid/ExampleOrg/sample_project/pull/%d" target="_blank" rel="noopener">#%d</a>' % (n, n)
     age = t.get('age')
     old = age is not None and age > 1800
-    out = ['<div class="card"><h2><span>Every open PR: where it is and why</span><span class="badge" style="color:var(--%s)">%d open &middot; %d flagged '
-           '(%d lost, %d stuck, %d forgotten) &middot; %s</span></h2>' % ('crit' if flagged else 'mute', len(recs), len(flagged), fc['LOST'], fc['STUCK'], fc['FORGOTTEN'],
-                                                                      ('<span class="stale">read %s ago</span>' % hm(int(age // 60))) if old else ('read %s ago' % hm(int((age or 0) // 60))))]
+    badge = ('<span class="badge" style="color:var(--%s)">%d open &middot; %d flagged '
+             '(%d lost, %d stuck, %d forgotten) &middot; %s</span>' % ('crit' if flagged else 'mute', len(recs), len(flagged), fc['LOST'], fc['STUCK'], fc['FORGOTTEN'],
+                                                                      ('<span class="stale">read %s ago</span>' % hm(int(age // 60))) if old else ('read %s ago' % hm(int((age or 0) // 60)))))
+    out = []
     out.append('<ul class="grp">%s</ul>' % ''.join('<li%s title="%s"><b>%d</b>%s</li>' % ('' if cnt.get(k) else ' class="z"', e(k), cnt.get(k, 0), e(w)) for k, w in PRT_STAGES))
     if flagged:
         by = collections.defaultdict(list)
@@ -1950,8 +2092,8 @@ def prtrack_card(d):
             link(r['pr']), e(r.get('owner') or ''), e(r.get('stage') or ''), hm(int(r.get('mins', 0))), e(r.get('flag') or ''), r.get('rows_at_head', 0),
             e(r.get('title') or ''), e(r.get('title') or '')))
     out.append('</table></details><p class="foot">Flags: LOST, %s; STUCK, %s; FORGOTTEN, %s. Time at a step counts from the change\'s last progress. '
-               'Written every 10 minutes by train/bin/measure/prtrack.py.</p></div>' % (e(PRT_FLAGS['LOST']), e(PRT_FLAGS['STUCK']), e(PRT_FLAGS['FORGOTTEN'])))
-    return ''.join(out)
+               'Written every 10 minutes by train/bin/measure/prtrack.py.</p>' % (e(PRT_FLAGS['LOST']), e(PRT_FLAGS['STUCK']), e(PRT_FLAGS['FORGOTTEN'])))
+    return panel('p-prs', title, badge, prtrack_summary(t), ''.join(out), 'crit' if flagged else None)
 
 
 def page(d, every):
@@ -1962,10 +2104,16 @@ def page(d, every):
     relno = d.get('relno')
     rel = rel_name(relno)
     script = SCRIPT.replace('EVERY', '%d' % every)
-    out = ['<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><noscript><meta http-equiv="refresh" content="%d"></noscript><title>Build servers, live</title><style>%s</style></head><body>' % (every, CSS)]
+    # lp-wait hides the panels until the script has put back the reader's open and closed choices, so a reload never
+    # flashes every panel open; with no script the noscript style shows them at once, and a CSS timer shows them anyway.
+    out = ['<!DOCTYPE html><html lang="en" class="lp-wait"><head><meta charset="utf-8"><noscript><meta http-equiv="refresh" content="%d"><style>html.lp-wait #main{visibility:visible!important}</style></noscript>'
+           '<title>Build servers, live</title><style>%s</style></head><body>' % (every, CSS)]
     out.append('<div id="main" data-v="%s">' % hashlib.sha1((CSS + SCRIPT).encode()).hexdigest()[:10])
     out.append('<h1>Build servers, live</h1><p class="when">%s (%s UTC) &middot; updates every %d s &middot; scheduler: %s</p><p class="head">%s</p>' % (
-        e(local(d['now'])), time.strftime('%H:%M:%S', time.gmtime(d['now'])), every, ('new v3 engine' if d['engine'] else 'old picker (engine off)'), e(d['headline'])))
+        e(local(d['now'])), time.strftime('%H:%M:%S', time.gmtime(d['now'])), every, ('new v3 engine' if d.get('engine') else 'old picker (engine off)'), e(d.get('headline') or '')))
+    out.append('<p class="ctl"><button type="button" data-all="open">Open all</button><button type="button" data-all="closed">Close all</button>'
+               '<span>Each panel opens and closes on its title; this browser keeps your choice. A panel with a warning opens by itself until you choose.</span></p>')
+    out.append('<div class="panels">')
     out.append(changes_card(d))
     out.append(guests_card(d))
     out.append(prtrack_card(d))
@@ -2013,29 +2161,28 @@ def page(d, every):
         ('Changes, hour by hour', 'changes merged and opened in each of the last 12 clock hours. A change counts as opened at the time GitHub says it was created; one that has since merged or closed, at the time the train first saw it.'),
         ('Open changes, by where each stands', 'each open change is counted once, in the first group that fits, in the order shown. The groups are explained at the foot of the page.'),
     ]
-    # the legend folds away; the reader's choice is kept in the browser (the page reloads every few seconds), open by default
-    out.append('<details class="card key" id="howto" open><summary><h2><span>How to read this page</span><span class="fold"></span></h2></summary><dl>'
-               + ''.join('<div><dt>%s:</dt> <dd>%s</dd></div>' % kv for kv in key) + '</dl></details>')
-    out.append('<div class="two">')
+    # the legend is a panel like the rest: folded by default, the reader's choice kept in the browser
+    out.append(panel('p-howto', 'How to read this page', '', 'What every colour, chip, mark and figure on this page means.',
+                     '<dl>' + ''.join('<div><dt>%s:</dt> <dd>%s</dd></div>' % kv for kv in key) + '</dl>', cls='key'))
     for h in sorted(d['hosts']):
         v = d['hosts'][h]
         word, cls = state_of(v['load1'], v['load5'], d['hold'])
         mark = {'ok': '&#80003; ', 'warn': '&#9650; ', 'crit': '&#9632; '}[cls]
         order = SLOTS.get(h, []) + sorted(set(v['slots']) - set(SLOTS.get(h, [])))
         used = sum((r.get('cores') or 0.0) for r in v['slots'].values())
-        out.append('<div class="card"><h2><span>%s</span><span class="badge %s">%s%s</span></h2>' % (e(h), cls, mark, e(word)))
-        out.append('<div class="tiles">' + ''.join('<div class="tile %s"><div class="k">%s</div><div class="v">%s</div><div class="u">%s</div></div>' % t for t in (
+        body = []
+        body.append('<div class="tiles">' + ''.join('<div class="tile %s"><div class="k">%s</div><div class="v">%s</div><div class="u">%s</div></div>' % t for t in (
             ('hh%d' % heat_host(v['load1']), 'Load right now', '%.0f' % v['load1'], '%d%% of its %d cores' % (round(100 * v['load1'] / CORES), CORES)),
             ('hh%d' % heat_host(v['load5']), 'Load, last 5 minutes', '%.0f' % v['load5'], 'new starts pause at %.0f' % d['hold']),
             ('', 'Cores used by test runs', '%.0f' % used, 'of %d, over the last minute' % CORES),
             ('', 'Slots in use', '%d of %d' % (len(v['slots']), len(order)), 'tests waiting for a CPU: %s%%' % f(v['cpu60'])))) + '</div>')
-        out.append('<div class="meter" title="load right now, on a scale of 0 to %d"><i style="width:%.1f%%"></i><b style="left:%.1f%%"></b><span style="left:%.1f%%;transform:translateX(-100%%)">starts pause (%.0f)&nbsp;</span><b style="left:%.1f%%"></b><span style="left:%.1f%%">&nbsp;all %d cores busy</span></div>' % (
+        body.append('<div class="meter" title="load right now, on a scale of 0 to %d"><i style="width:%.1f%%"></i><b style="left:%.1f%%"></b><span style="left:%.1f%%;transform:translateX(-100%%)">starts pause (%.0f)&nbsp;</span><b style="left:%.1f%%"></b><span style="left:%.1f%%">&nbsp;all %d cores busy</span></div>' % (
             scale, pct(v['load1']), pct(d['hold']), pct(d['hold']), d['hold'], pct(CORES), pct(CORES), CORES))
-        out.append('<p class="next"><b>What is holding the next start here:</b> %s</p><div class="slots">' % e(v.get('holding') or '-'))
+        body.append('<p class="next"><b>What is holding the next start here:</b> %s</p><div class="slots">' % e(v.get('holding') or '-'))
         for s in order:
             r = v['slots'].get(s)
             if not r:
-                out.append('<div class="slot free"><span class="sl">%s</span><span>free</span></div>' % e(s))
+                body.append('<div class="slot free"><span class="sl">%s</span><span>free</span></div>' % e(s))
                 continue
             mins = r['mins'] or 0
             base = r['p90'] or 0
@@ -2047,33 +2194,59 @@ def page(d, every):
                 r['tag'], r['what'], (' (%s)' % (r['lane'] or r['kind'])) if (r['lane'] or r['kind']) else '', s, dur(mins),
                 r.get('procs') if r.get('procs') is not None else '-', ('%.0f' % r['cpu_age']) if r.get('cpu_age') is not None else '-',
                 (' ' + r['note']) if r.get('note') else '', (' It %s.' % DOCS_RUN) if i.get('docs') is True else '')
-            out.append('<div class="slot hh%d%s%s" tabindex="0"><div class="top"><span><span class="sl">%s</span><span class="pr">#%s</span>%s%s</span><span class="cores">%s</span></div><div class="what">%s</div><div class="ttl">%s<span class="tx">%s</span></div><div class="meta"><span>%s%s</span><span>%s%s</span></div>%s%s%s</div>' % (
+            body.append('<div class="slot hh%d%s%s" tabindex="0"><div class="top"><span><span class="sl">%s</span><span class="pr">#%s</span>%s%s</span><span class="cores">%s</span></div><div class="what">%s</div><div class="ttl">%s<span class="tx">%s</span></div><div class="meta"><span>%s%s</span><span>%s%s</span></div>%s%s%s</div>' % (
                 heat(r.get('cores')), ' rel' if r['release'] else '', (' k-%s' % i['kind']) if i['kind'] else '',
                 e(s), e(str(r['pr'] or '-')), ('<span class="tag">%s</span>' % e(rel)) if r['release'] else '', '<span class="tag">&#9650; long</span>' if r['long'] else '', cores,
                 e(r['what']), chip_html(i) + guest_chip(i) + docs_chip(i), e(r['title'] or '(no title on record)'), e(r['lane'] or r['kind']), steps, dur(mins), (' of ~%s' % dur(r['typ'])) if r['typ'] else '',
                 ('<div class="bar"><i style="width:%.0f%%"></i></div>' % w) if base else '', ('<div class="est">%s</div>' % e(r['est'])) if r.get('est') else '', tip_html(i, run)))
-        out.append('</div><p class="foot">I/O pressure %s%% &middot; 15-minute load %.0f &middot; disk free %.0f GB &middot; placed on this server and waiting: %d &middot; server figures read <span class="%s">%.0f s ago%s</span>; each run\'s cores are measured once a minute</p></div>' % (
+        body.append('</div><p class="foot">I/O pressure %s%% &middot; 15-minute load %.0f &middot; disk free %.0f GB &middot; placed on this server and waiting: %d &middot; server figures read <span class="%s">%.0f s ago%s</span>; each run\'s cores are measured once a minute</p>' % (
             f(v['io10']), v['load15'], v['disk_free_gb'], v['placed_waiting'], 'stale' if v['age'] > 60 else '', v['age'], ' (STALE)' if v['age'] > 60 else ''))
-    out.append('</div><div class="two">')
-    nq = sum(x['n'] for x in d['queue'])
-    out.append('<div class="card"><h2><span>Waiting for a slot</span><span class="badge" style="color:var(--mute)">%d launches, %d changes</span></h2>' % (nq, len(d['queue'])))
+        out.append(panel(panel_id(h), h, '<span class="badge %s">%s%s</span>' % (cls, mark, e(word)), host_summary(v, len(order)), ''.join(body), cls))
+    out.append(waiting_card(d, rel))
+    out.append(lasthour_card(d))
+    out.append(panel('p-groups', 'Open changes: what each group means', '', 'The %d groups the open changes are counted in, in order, and what each means.' % len(GROUPS),
+                     '<dl>' + ''.join('<div><dt>%d. %s:</dt> <dd>%s.</dd></div>' % (n + 1, e(name[:1].upper() + name[1:]), e(why)) for n, (_, name, why) in enumerate(GROUPS))
+                     + '</dl><p class="foot">Each open change is counted once, in the first group that fits, in this order, so the groups add up to the number open. '
+                     '"Tests failed" is read from the test runs on the change\'s current commit, not from the signer.</p>', cls='key'))
+    out.append('</div></div><div id="paused" hidden>updates paused while you read</div><script>%s</script></body></html>' % script)
+    return '\n'.join(out)
+
+
+def waiting_card(d, rel):
+    """Pure. The "Waiting for a slot" panel: each change waiting for a build slot, highest priority first."""
+    e = html.escape
+    queue = d.get('queue')
+    if queue is None:
+        return panel('p-waiting', 'Waiting for a slot', '<span class="badge" style="color:var(--mute)">%s</span>' % NOT_READ, waiting_summary(None),
+                     '<p class="foot">Not read this round: the waiting list could not be read.</p>')
+    nq = sum(x['n'] for x in queue)
+    out = []
     out.append('<table><tr><th>Priority</th><th>Change</th><th>What is waiting</th><th>Waited</th></tr>')
     names = {0: 'merge check', 1: rel, 2: 'high', 3: 'raised', 4: 'normal', 5: 'normal'}
-    for x in d['queue'][:12]:
+    for x in queue[:12]:
         i = x['info']
         run = 'Waiting for a build slot: %d launch%s (%s), the longest for %s. Priority: %s (%d).' % (x['n'], '' if x['n'] == 1 else 'es', x['what'], dur(x['wait']), names.get(x['cls'], 'normal'), x['cls'])
         out.append('<tr class="chg%s" tabindex="0"><td class="num">%s (%d)%s</td><td class="t">%s<b>#%s</b> %s</td><td>%s%s</td><td class="num">%s</td></tr>' % (
             (' k-%s' % i['kind']) if i['kind'] else '', e(names.get(x['cls'], 'normal')), x['cls'], tip_html(i, run), chip_html(i) + guest_chip(i) + docs_chip(i), e(x['pr']),
             e(x['title'] or ''), e(x['what']), (' &middot; %d launches' % x['n']) if x['n'] > 1 else '', dur(x['wait'])))
-    if not d['queue']:
+    if not queue:
         out.append('<tr><td colspan="4">nothing is waiting</td></tr>')
     by = collections.Counter()
-    for x in d['queue']:
+    for x in queue:
         by[x['cls']] += x['n']
-    out.append('</table><p class="foot">%s%s. Highest priority first; within a priority, longest wait first.</p></div>' % (
-        ('Showing 12 of %d changes. ' % len(d['queue'])) if len(d['queue']) > 12 else '', 'By priority: ' + ', '.join('%s (%d): %d' % (e(names.get(k, 'normal')), k, n) for k, n in sorted(by.items())) if by else 'Queue empty'))
-    r = d['recent']
-    out.append('<div class="card"><h2><span>Last hour</span></h2><div class="tiles">' + ''.join('<div class="tile"><div class="k">%s</div><div class="v">%s</div><div class="u">%s</div></div>' % t for t in (
+    out.append('</table><p class="foot">%s%s. Highest priority first; within a priority, longest wait first.</p>' % (
+        ('Showing 12 of %d changes. ' % len(queue)) if len(queue) > 12 else '', 'By priority: ' + ', '.join('%s (%d): %d' % (e(names.get(k, 'normal')), k, n) for k, n in sorted(by.items())) if by else 'Queue empty'))
+    return panel('p-waiting', 'Waiting for a slot', '<span class="badge" style="color:var(--mute)">%d launches, %d changes</span>' % (nq, len(queue)), waiting_summary(queue), ''.join(out))
+
+
+def lasthour_card(d):
+    """Pure. The "Last hour" panel: runs started and how they ended, the latest red ones, and the merge queues."""
+    e = html.escape
+    r = d.get('recent')
+    if r is None or d.get('started_1h') is None:
+        return panel('p-lasthour', 'Last hour', '', lasthour_summary(d), '<p class="foot">Not read this round: the train\'s record of runs could not be read.</p>')
+    out = []
+    out.append('<div class="tiles">' + ''.join('<div class="tile"><div class="k">%s</div><div class="v">%s</div><div class="u">%s</div></div>' % t for t in (
         ('Test runs started', '%d' % d['started_1h'], 'about %.1f a minute' % (d['started_1h'] / 60.0)), ('Finished green', '%d' % r['green'], 'passed'),
         ('Finished red', '%d' % r['red'], 'a check failed'), ('Stopped', '%d' % r['stopped'], 'replaced by a newer commit'))) + '</div>')
     out.append('<h3>Most recent red runs</h3><table><tr><th>When</th><th>Change</th><th>What failed</th></tr>')
@@ -2082,16 +2255,10 @@ def page(d, every):
     if not r['reds']:
         out.append('<tr><td colspan="3">none in the last hour</td></tr>')
     out.append('</table><h3>Signed and waiting to merge</h3><table><tr><th>Queue</th><th>Changes</th><th>First in line</th></tr>')
-    for k, v in d['merge'].items():
+    for k, v in (d.get('merge') or {}).items():
         out.append('<tr><td>%s</td><td class="num">%d</td><td class="t">%s</td></tr>' % (e(k), len(v), ('<b>#%s</b> %s' % (e(v[0]['pr']), e(v[0]['title']))) if v else 'empty'))
-    out.append('</table><p class="foot">This page reads only what the train already records on this machine; it adds no load to the build servers.</p></div>')
-    out.append('</div>')
-    out.append('<div class="card key"><h2><span>Open changes: what each group means</span></h2><dl>' + ''.join(
-        '<div><dt>%d. %s:</dt> <dd>%s.</dd></div>' % (n + 1, e(name[:1].upper() + name[1:]), e(why)) for n, (_, name, why) in enumerate(GROUPS))
-        + '</dl><p class="foot">Each open change is counted once, in the first group that fits, in this order, so the groups add up to the number open. '
-        '"Tests failed" is read from the test runs on the change\'s current commit, not from the signer.</p></div>')
-    out.append('</div><div id="paused" hidden>updates paused while you read</div><script>%s</script></body></html>' % script)
-    return '\n'.join(out)
+    out.append('</table><p class="foot">This page reads only what the train already records on this machine; it adds no load to the build servers.</p>')
+    return panel('p-lasthour', 'Last hour', '', lasthour_summary(d), ''.join(out))
 
 
 def main():
