@@ -9,6 +9,8 @@ merge with less testing than they get today. It was found before main was switch
 chat branch had batching on and was exposed from 11:33 until merges on that branch were held at 15:47 AEDT, about four
 and a quarter hours; it is now back on single checks and the gap is being closed (below).
 
+**Standing condition (XO, 10 Dec 2026, the observer agreeing):** Do not create rr/MAIN-BATCH-ON (union-chain.sh:79-80 turns on main batching) until main's batch path order-checks each later batch member's new migrations against main's tip plus the earlier members (int has batch-migration-check.sh; main's PASS-BATCH path does not yet). XO 10 Dec, after L9 found main had no migration-order check. The single-merge check is in rr/automerge.sh (mainmig, revision-2a4a016e7). A replay found three past main merges (25-27 Nov) that landed out of migration order; sqlx 0.8.6 applies them cleanly on upgrade, so this is a hygiene rule, not an upgrade break.
+
 ## What batching is
 
 Before a signed change merges, the train builds the tree the merge would produce and runs a combined check on it. Today

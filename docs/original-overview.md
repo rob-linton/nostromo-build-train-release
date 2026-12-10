@@ -613,7 +613,7 @@ bash train/patches/main-batch-trial/test-main-batch-paths.sh <script dir>   # fa
 | `docs/RESULT-REUSE.md` | "Re-test only what changed": the size of it, measured before the design |
 | `docs/RESULTS-2026-12-07.md` | The first white paper's figures against 24 hours of the event store |
 | `docs/BAND-TABLE-2026-12-08.md` | The placement rule in observe: the band table, the peaks, what the queue is made of |
-| `docs/BATCHING-TRIAL.md` | Why batching main's combined check was not switched on (6 Dec 2026) |
+| `docs/BATCHING-TRIAL.md` | Why batching main's combined check was not switched on (6 Dec 2026). **Standing condition:** Do not create rr/MAIN-BATCH-ON (union-chain.sh:79-80 turns on main batching) until main's batch path order-checks each later batch member's new migrations against main's tip plus the earlier members (int has batch-migration-check.sh; main's PASS-BATCH path does not yet). XO 10 Dec, after L9 found main had no migration-order check. The single-merge check is in rr/automerge.sh (mainmig, revision-2a4a016e7). |
 | `docs/WHITEPAPER-CONS-MAP.md` | The first white paper's 50 cons mapped to v3 |
 | `docs/handover/` | Lane 6's guest-intake cut-over notes, a rollback line and a read-back script |
 | `docs/skill-drafts/` | Two drafts for other repos: `V3Train.md` (the product repo's BuildTrain skill) and `observer-train-check.md` (the harness `/observer` skill). Their `STATE:` lines date from 7 Dec 2026 |
