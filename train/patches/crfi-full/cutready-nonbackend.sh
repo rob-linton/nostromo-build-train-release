@@ -10,7 +10,7 @@
 #          (test-release-ledger is NOT here: scripts/release/claim.sh:24 already runs it on the cut main and refuses the claim unless it passes)
 #   crlkh  T:build-lakekeeper + T:test-lakekeeper-warehouse-heal with the built binary and the F6 capture hook (lkh shape)
 #   crfe   frontend full: pub get --enforce-lockfile, flutter analyze --no-fatal-infos, the whole flutter test (#85531 #85697)
-#   crfi   frontend/integration_test: one flutter test per file under xvfb-run, Linux desktop, per-file FEIT-FILE lines
+#   crfi   frontend/integration_test: one flutter test per file, -d flutter-tester (headless), per-file FEIT-FILE lines
 #          (queue-X-feit.sh; Captain's order 2, 15:37 AEDT 10 Dec: the cut's full run only)
 # Machine rule (observer 16:56Z): each row is pinned to a FREE worker_b slot while i2 load5 < 90; otherwise L6_SLOT stays
 # unset and slotpick decides (LOAD-HOLD applies). Tags cr<group>-<sha8>-<slot>: no PR number, so the mover's stale-head

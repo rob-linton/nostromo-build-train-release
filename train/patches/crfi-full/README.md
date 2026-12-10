@@ -6,14 +6,14 @@ script) beside crall and crfe-full, and only there ("the only full run is the pr
 fixed or named to him before the release. Owner of the cut row set: lane 6. This patch is lane 4's build-and-prove half,
 handed to lane 6 through the XO (build-train rule: lane 6's `rr/` and `/tmp/lane_six` files are changed by lane 6).
 
-*In plain English: the release check gains one more row that starts the real frontend app once per integration test file,
-on a build host with a virtual screen, and says which files passed, failed or did not really run.*
+*In plain English: the release check gains one more row that runs each frontend integration test file on its own, on a
+build host with no screen, and says which files passed, failed or did not really run.*
 
 ## Files
 
 | File | What | Goes to |
 |---|---|---|
-| `queue-X-feit.sh` | New. One row, one step `T:frontend-integration-linux`: `flutter pub get --enforce-lockfile`, then ONE `flutter test <file> -d linux` per `*_test.dart` under its own `xvfb-run`, 900 s each | `/var/tmp/example-lane/rr/queue-X-feit.sh` |
+| `queue-X-feit.sh` | New. One row, one step `T:frontend-integration-tester`: `flutter pub get --enforce-lockfile`, then ONE `flutter test <file> -d flutter-tester` per `*_test.dart`, 900 s each | `/var/tmp/example-lane/rr/queue-X-feit.sh` |
 | `cutready-nonbackend.sh` (+ `.orig`, `.diff`) | One `run crfi ...` line after crfe, the header comment and the CHANGES line | `/tmp/lane_six/cutready-nonbackend.sh` |
 | `test-feit.sh` | The fixture test (below) | stays here |
 
@@ -22,9 +22,16 @@ on a build host with a virtual screen, and says which files passed, failed or di
 
 ## Why it is shaped like this
 
-- **One file per `flutter test`, each under its own `xvfb-run`:** the same form as `queue-X-chatit.sh`. Lane 6 measured
-  on 1 Dec that in one `flutter test integration_test -d linux` only the first app attaches and every later launch dies
-  with "Error waiting for a debug connection" (chatit-287668ce-8: +1 -39).
+- **One `flutter test <file> -d flutter-tester` per file, headless:** the repo's documented per-file grading practice
+  (FlutterFrontend `Testing.md`: "each `integration_test/*_test.dart` on its own with `-d flutter-tester`", 93 files in
+  about 45 minutes on two worktrees). XO ruling (b), 10 Dec: chosen over `queue-X-chatit.sh`'s `-d linux` under
+  `xvfb-run`, which builds and launches the Linux desktop app once per file and could pass the slot's 6 h timeout with
+  93 files. One file per run, as chatit does (lane 6, 1 Dec: in one `flutter test integration_test -d linux` only the
+  first app attached).
+- **A file that needs a desktop device is NOT-RUN with its reason, never a pass** (the observer's condition, 10 Dec): a
+  file that fails only on `MissingPluginException` (a platform plugin or window API flutter-tester lacks), with no
+  assertion failure in it, reads `FEIT-FILE NOT-RUN ... reason=needs-desktop-device: <the exception>`. A file with both
+  stays a FAIL. The dry run lists every such file, so it is known what the cut run does not cover.
 - **Per-file lines:** `FEIT-FILE <PASS|FAIL|TIMEOUT|NOT-RUN> rc= secs= <file> <+pass ~skip -fail>`, a failing file's
   first 6 error lines under it, then `FEIT-SUMMARY files= pass= fail= notrun= RAW=` and `STEPSECS=`. A red names its
   file. Raw output per file is kept on the host: `~/review_lane/raw/feit/<tag>/<path with / as __>.out`.
@@ -47,10 +54,11 @@ on a build host with a virtual screen, and says which files passed, failed or di
 
 `bash test-feit.sh`: a temp rr directory with a stub `slotdefault.sh` and a stub slot `q` that only records the step,
 then the recorded step run against a fake checkout with stub `flutter` and `xvfb-run` on PATH. No live file, no slot
-pick, no launch, no Flutter. 20 cases, `FAILS 0` on 10 Dec 2026. Two mutations checked by hand: dropping the closed-port
-`--dart-define` fails 1 case; counting an all-skipped file as a pass fails 3.
+pick, no launch, no Flutter. 23 cases, `FAILS 0` on 10 Dec 2026 (one checks the row calls no `xvfb-run` and no Linux
+desktop config; two cover the desktop-device NOT-RUN rule). Three mutations checked by hand: dropping the closed-port
+`--dart-define` fails 1 case; counting an all-skipped file as a pass fails 3; dropping the desktop-device rule fails 2.
 
-Not covered by the fixture: a real Flutter Linux build on a build host. That is the dry-run row on main (below).
+Not covered by the fixture: a real Flutter run on a build host. That is the dry-run row on main (below).
 
 ## Dry run
 

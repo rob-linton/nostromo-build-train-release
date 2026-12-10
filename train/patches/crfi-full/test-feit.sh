@@ -1,7 +1,7 @@
 #!/bin/bash
 # test-feit.sh: fixture for queue-X-feit.sh (beside this file). No live file, no slot pick, no launch, no Flutter: the rr
 # directory is a temp copy with a stub slotdefault.sh and a stub slot q that only records the step; the recorded step then
-# runs against a fake checkout with stub flutter and xvfb-run binaries on PATH. Prints PASS/FAIL per case, exits 1 on FAIL.
+# runs against a fake checkout with a stub flutter binary on PATH, and an xvfb-run stub that records any use (there must be none). Prints PASS/FAIL per case, exits 1 on FAIL.
 set -u; HERE=$(cd "$(dirname "$0")" && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; fails=0
 ok() { if [ "$2" = 1 ]; then echo "PASS $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
 H=9d570c945c765a2b2c5a5339a0c9f88d151556b8
@@ -24,13 +24,16 @@ case "$1" in
       *skip*) echo "00:01 +0 ~1: All tests skipped."; exit 0;;
       *fail*) echo "00:01 +1: one"; echo "Expected: true"; echo "  Actual: false"; echo "00:02 +1 -1: Some tests failed."; exit 1;;
       *hang*) echo "00:01 +0: loading"; exit 124;;
+      *plugin*) echo "00:01 +0: loading"; echo "MissingPluginException(No implementation found for method getApplicationDocumentsDirectory on channel plugins.flutter.io/path_provider)"; echo "00:02 +0 -1: Some tests failed."; exit 1;;
+      *mixed*) echo "MissingPluginException(No implementation found for method x on channel y)"; echo "Expected: true"; echo "  Actual: false"; echo "00:02 +0 -1: Some tests failed."; exit 1;;
     esac;;
 esac
 exit 3
 EOF
-# stub xvfb-run: drop its own options, run the command.
+# stub xvfb-run: records that it was called (the flutter-tester row needs no display), then runs the command.
 cat > $T/bin/xvfb-run <<'EOF'
 #!/bin/bash
+echo "xvfb-run $*" >> "$FIXTURE_ARGS"
 while [ $# -gt 0 ]; do case "$1" in -a) shift;; -s) shift 2;; *) break;; esac; done
 exec "$@"
 EOF
@@ -46,7 +49,7 @@ o=$( (cd /tmp && env -u L6_SLOT L6_RR=$RR L6_CUT_FULL=1 FIXTURE_STEP=$T/step bas
 ok "short sha: NEED-FULL-SHA, nothing launched" "$([[ "$o" == *NEED-FULL-SHA* ]] && [ ! -e $T/step ] && echo 1)"
 o=$(launch L6_CUT_FULL=1 L6_FEIT_FLOOR=1)   # floor 1 for the small fixtures below; the default 93 has its own case
 ok "L6_CUT_FULL=1: launches tag crfi-<sha8>-<slot> at the head" "$([[ "$o" == "DETACHED-LAUNCH crfi-01234567-z $H" ]] && [ -s $T/step ] && echo 1)"
-ok "the step is named T:frontend-integration-linux" "$([[ "$(cat $T/step)" == "T:frontend-integration-linux|"* ]] && echo 1)"
+ok "the step is named T:frontend-integration-tester" "$([[ "$(cat $T/step)" == "T:frontend-integration-tester|"* ]] && echo 1)"
 
 mkco a_pass_test.dart b_skip_test.dart c_fail_test.dart sub/d_pass_test.dart notatest.dart
 o=$(runstep)
@@ -58,7 +61,8 @@ ok "a file in a subdirectory is run and named by its path" "$(echo "$o" | grep -
 ok "summary counts: files=4 pass=2 fail=1 notrun=1" "$(echo "$o" | grep -q '^FEIT-SUMMARY files=4 pass=2 fail=1 notrun=1 RAW=' && echo 1)"
 ok "STEPSECS printed" "$(echo "$o" | grep -qE '^STEPSECS=[0-9]+$' && echo 1)"
 ok "a failing file fails the step (rc 1)" "$([[ "$o" == *"rc=1" ]] && echo 1)"
-ok "every flutter test call is -d linux with the closed-port SAMPLECI_IT_BASE_URL" "$([ "$(grep -c '^test ' $T/args)" = 4 ] && [ "$(grep '^test ' $T/args | grep -c -- '-d linux --reporter expanded --dart-define=SAMPLECI_IT_BASE_URL=http://127.0.0.1:9$')" = 4 ] && echo 1)"
+ok "every flutter test call is -d flutter-tester with the closed-port SAMPLECI_IT_BASE_URL" "$([ "$(grep -c '^test ' $T/args)" = 4 ] && [ "$(grep '^test ' $T/args | grep -c -- '-d flutter-tester --reporter expanded --dart-define=SAMPLECI_IT_BASE_URL=http://127.0.0.1:9$')" = 4 ] && echo 1)"
+ok "headless: no xvfb-run, no Linux desktop config" "$(! grep -q '^xvfb-run' $T/args && ! grep -q '^config' $T/args && echo 1)"
 ok "pub get runs with --enforce-lockfile, before the first test" "$(head -n 3 $T/args | grep -q '^pub get --enforce-lockfile$' && echo 1)"
 ok "raw output per file, a subdirectory's / written as __" "$(ls $T/home/demo/raw/feit/crfi-01234567-z/ | grep -qx 'integration_test__sub__d_pass_test.dart.out' && echo 1)"
 
@@ -79,4 +83,8 @@ ok "the default floor is 93 (main f0f7cf0f's count)" "$(grep -q 'below 93' $T/st
 mkco a_pass_test.dart
 o=$(runstep STUB_FLUTTER_VERSION=3.41.0)
 ok "a host without Flutter 3.44.2: NO-FLUTTER-3.44.2, rc 7, no test run" "$(echo "$o" | grep -q '^NO-FLUTTER-3.44.2$' && [[ "$o" == *"rc=7" ]] && ! grep -q '^test ' $T/args && echo 1)"
+rm -f $T/step; o=$(launch L6_CUT_FULL=1 L6_FEIT_FLOOR=1); mkco g_plugin_test.dart h_mixed_test.dart a_pass_test.dart
+o=$(runstep)
+ok "a file failing only on MissingPluginException: NOT-RUN with its reason, not a fail" "$(echo "$o" | grep -qE '^FEIT-FILE NOT-RUN rc=1 .* integration_test/g_plugin_test.dart \+0 -1 reason=needs-desktop-device: MissingPluginException\(No implementation found for method getApplicationDocumentsDirectory' && echo 1)"
+ok "MissingPluginException plus an assertion failure stays a FAIL" "$(echo "$o" | grep -qE '^FEIT-FILE FAIL rc=1 .* integration_test/h_mixed_test.dart' && echo "$o" | grep -q 'files=3 pass=1 fail=1 notrun=1' && [[ "$o" == *"rc=1" ]] && echo 1)"
 echo "FAILS $fails"; [ $fails = 0 ]
