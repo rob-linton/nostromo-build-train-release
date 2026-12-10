@@ -170,6 +170,8 @@ SAMPLER_LOG = os.path.join(T.STATE, "load-spikes.log")
 # gate `l4abg #39` sat 55 minutes at class 5 and, re-placed as class 1, launched in 90 s.
 CLASS_RELEASE = os.path.join(T.RR, "class-release.txt")
 WAITERS_TSV = os.path.join(T.RR, "slotpick-waiters.tsv")
+ANSWERS_LOG = os.path.join(T.RR, "slotpick-answers.log")
+PICKED_GRACE_S = 300
 NEXT_RELEASE = os.path.join(T.STATE, "NEXT-RELEASE")
 RELEASE_WAIT_S = 600          # a release row waiting this long at a class other than 0 or 1 is warned
 RELEASE_ALIVE_S = 300         # ... while its waiter still asks (last poll this recent)
@@ -731,6 +733,28 @@ def waiting_stems(path=None):
         return out
     except OSError:
         return None
+
+
+def picked_stems(now, path=None, within=PICKED_GRACE_S, tail=2_000_000):
+    """Read only. Stems the slot picker gave a slot (an answer that is a bare slot number, rr/slotpick-answers.log:
+    "<epoch> <stem> ... <slot>") in the last `within` seconds. The picker drops a waiter from its list when it answers, and
+    the launcher writes its LAUNCHED line to rr/placements.log some seconds later; in that gap the stem is in neither, so
+    #84992's re-placed l2tl14992o paged "nobody has put them back" at 13:03:24Z, picked at 13:03:25Z, LAUNCHED 13:03:37Z,
+    cleared 13:04:24Z (10 Dec 2026). A stem picked this recently is being launched: it counts as put back. -> a set
+    (empty when the log cannot be read)."""
+    out = set()
+    try:
+        with open(path or ANSWERS_LOG, "rb") as fh:
+            fh.seek(0, 2); size = fh.tell(); fh.seek(max(0, size - tail))
+            if size > tail:
+                fh.readline()
+            for raw in fh:
+                w = raw.decode("utf-8", "replace").split()
+                if len(w) >= 3 and w[0].isdigit() and w[-1].isdigit() and now - int(w[0]) <= within:
+                    out.add(w[1])
+    except OSError:
+        pass
+    return out
 
 
 def rule_row_not_launched(f):
@@ -1612,7 +1636,11 @@ def gather(c, now=None, inject=None, dry=False):
     f["stacks"] = inject["stacks"] if "stacks" in inject else stack_bottoms(c, now)
     f["hold_file"] = inject["hold_file"] if "hold_file" in inject else hold_file_prs(T.RR)
     f["placements"] = inject["placements"] if "placements" in inject else placements_facts(now, f["stacks"])
-    f["waiting_stems"] = inject["waiting_stems"] if "waiting_stems" in inject else waiting_stems()
+    if "waiting_stems" in inject:
+        f["waiting_stems"] = inject["waiting_stems"]
+    else:
+        ws = waiting_stems()
+        f["waiting_stems"] = None if ws is None else ws | picked_stems(now)
     f["wholecrate"] = inject["wholecrate"] if "wholecrate" in inject else wholecrate_facts(now)
     f["one_host"] = inject["one_host"] if "one_host" in inject else one_host_test(c, now)
     f["disk_rate"] = inject["disk_rate"] if "disk_rate" in inject else disk_rates(c, now)

@@ -3074,6 +3074,27 @@ def row_not_launched_but_waiting_again_at_the_picker_is_a_warning_not_a_page():
     eq(W.waiting_stems(p), {"l2ssoca", "queue-X-gaterow.sh"}); eq(W.waiting_stems(p + ".none"), None)
 
 
+@case
+def a_stem_the_picker_just_gave_a_slot_counts_as_put_back():
+    # #84992, 10 Dec 2026: l2tl84992o left the waiter list when picked at 13:03:25Z, LAUNCHED at 13:03:37Z; in between it
+    # paged "nobody has put them back" for one watchdog run.
+    p = os.path.join(TMP, "answers-pk.log")
+    open(p, "w").write(f"{NOW - 30} l2tl84992o #84992 check-tests-lane 2\n"
+                       f"{NOW - 20} l6tl86195z #86195 check-tests-lane WAIT-UNLOCKED:\n"
+                       f"{NOW - 900} l3old #1 check-tests-lane 1\n"
+                       f"{NOW - 10} queue-X-gated-nx.sh 5dcb 15329gd992  gated WAIT-UNLOCKED:\n"
+                       "junk line\n\n")
+    eq(W.picked_stems(NOW, p), {"l2tl84992o"}, "a slot answer in the window only: not a WAIT, not an old pick, not junk")
+    eq(W.picked_stems(NOW, p + ".none"), set(), "the log unread: nothing counts as picked")
+    eq(W.picked_stems(NOW, p, within=1000), {"l2tl84992o", "l3old"}, "the window is a parameter")
+    o = {"tag": "l2tl84992o-f9631de5", "pr": "84992", "head": "f9631de5", "cls": "the bottom of a stack", "why": "no-pick",
+         "said": "no-pick", "n": 1, "t": NOW - 9400, "text": "WAIT-EXPIRED l2tl84992o f9631de5", "page": True}
+    pl = {"bad": 0, "bad_first": None, "counts": {}, "notdue": [], "open": [o], "old": [], "last_write": NOW - 60, "store_rows_24h": 0}
+    sev = lambda ws: {x.id: x.severity for x in W.rule_row_not_launched(healthy(placements=pl, waiting_stems=ws))}
+    eq(sev(set() | W.picked_stems(NOW, p)), {"ROW-NOT-LAUNCHED #84992": "warn"}, "picked a moment ago: a warning, not a page")
+    eq(sev(set()), {"ROW-NOT-LAUNCHED #84992": "page"}, "neither waiting nor just picked: still a page")
+
+
 def main():
     fails = 0
     only = set(sys.argv[1:])                 # case names: run only these (the planted-fault runners use it); none = every case
