@@ -130,7 +130,7 @@ the EXACT label `hold`, so a change labelled `hold` gets no rows. The integratio
 use exact lists (`hold`, `train-hold`, ...). So:
 - `hold`: no rows and no merge.
 - `merge-only-hold` (created 10 Dec on the XO's order, for the train's own script PRs change-revision-e9a1cde76 and change-revision-a45a2ef11): its rows run and
-  its merge is refused; it merges only by hand, through the XO and the observer.
+  its merge is refused. It is released by the observer's YES on its evidence (its rows ran through the change), then the XO's minute: its owner removes the label and the main merge loop merges it at its turn. Never a hand `gh pr merge` (10 Dec: a hand merge on main stopped main's loop with FOREIGN-TIP).
 - `train-hold`: set by the signer on a change queued behind others; the merge loop lifts it at its turn.
 
 ## 3. The hosts and the fleet box
