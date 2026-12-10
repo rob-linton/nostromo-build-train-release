@@ -20,6 +20,7 @@
 # `while read` loop over its command file must keep its remaining lines).
 set -uo pipefail
 exec </dev/null
+_spt_t0=$EPOCHREALTIME   # SLOTPICK-TIMING (below): the call's start; read only when the flag is on
 # v3 hand-over (operator's order, 6 Dec 2026; ExampleOrg/build-train train/sched/README.md; lane 6 review H1, M1, M2, L1, L2, L5 applied).
 # With NEITHER flag file beside this script, the three lines below do two file tests and nothing else.
 # rr/SCHED-V3-ON (its first word = the sha256 of the installed engine, written by train/sched/install-engine.sh --switch-on):
@@ -38,6 +39,51 @@ exec </dev/null
 # itself made (it makes no ssh of its own; decide only, background, 20 s limit); it appends one line to
 # ~/train-v3/sched-shadow.jsonl and can change neither the output nor the exit code.
 case "$0" in */*) _v3d=${0%/*};; *) _v3d=.;; esac; _v3sh=
+# Build-train session 10 Dec (XO + observer, MEASUREMENT ONLY; hypothesis: with rr/ORDERED-K 1 starts follow the head's
+# polling, not free slots). SLOTPICK-TIMING: OFF unless rr/SLOTPICK-TIMING exists beside this script or SLOTPICK_TIMING=1
+# (SLOTPICK_TIMING=0 forces it off; the SLOTPICK_V3_LIST=1 self-call never logs). Off, it costs one file test and a few
+# assignments, and no answer, exit code, stderr byte or file differs. On, every call appends ONE line to rr/slotpick-timing.log
+# (SLOTPICK_TIMING_LOG overrides) from an EXIT trap, so every exit path writes it: space-separated key=value fields (start/end
+# epoch ms, total ms, host-read ms, the wait at each flock, the answers-log word and a finer outcome, the caller's class, rank
+# and head state, ord_tlfull, ord_r1, the hint percent-encoded). The trap first lets the v3 shadow run (it chains to it: this
+# is still the only EXIT trap), then releases the ledger lock (fd 9), THEN builds and appends the line in one printf with >>
+# (under 4 KB: one O_APPEND write). It writes nothing to stdout or stderr and never changes the exit code. Undo: rm the flag.
+_spt=; _spt_o=; _sptw=; _spt_r0=; _spt_r1=; _sptl_load=; _sptl_tl=; _sptl_main=; _spt_acq=; _sptlrc=
+_sptf() { local _a=$EPOCHREALTIME _r; flock "${@:2}"; _r=$?; [ -n "$_spt" ] && { printf -v "_sptl_$1" '%s %s' "$_a" "$EPOCHREALTIME"; _sptlrc=$_r; [ $_r = 0 ] && _spt_acq=$EPOCHREALTIME; }; return $_r; }
+if [ "${SLOTPICK_V3_LIST:-}" != 1 ] && [ "${SLOTPICK_TIMING:-}" != 0 ] && { [ "${SLOTPICK_TIMING:-}" = 1 ] || [ -e "$_v3d/SLOTPICK-TIMING" ]; }; then
+  _spt=1; _sptlog=${SLOTPICK_TIMING_LOG:-$_v3d/slotpick-timing.log}; declare -A TLC L5   # declared again (unchanged) below; the trap may run before that line
+  _spt_us() { local v=${1//[.,]/}; [[ "$v" =~ ^[0-9]+$ ]] && printf -v "$2" '%s' "$(( 10#$v ))" || printf -v "$2" '%s' 0; }   # EPOCHREALTIME -> microseconds
+  _spt_ms2() { local a b; [ -n "$1" ] && [ -n "$2" ] || { printf -v "$3" '%s' -; return; }; _spt_us "$1" a; _spt_us "$2" b; printf -v "$3" '%s' "$(( (b - a) / 1000 ))"; }
+  _spt_enc() { local v=${1:0:300}; v=${v//%/%25}; v=${v// /%20}; v=${v//$'\t'/%09}; v=${v//$'\n'/%0A}; v=${v//$'\r'/%0D}; printf -v "$2" '%s' "${v:--}"; }
+  _spt_ret() { return "$1"; }
+  _spt_exit() { local rc=$? e1=$EPOCHREALTIME a b ms rd lwl lwt lwm lkh why hd r1 tf p1 p2 hk wid hid hn rk ln lo to
+    [ "$BASHPID" = "$$" ] || return 0
+    [ -n "${_v3sh:-}" ] && { _spt_ret "$rc"; _v3_shadow "$@"; }   # the sampled v3 shadow call, exactly as its own trap did (it needs $? = rc)
+    exec 9>&-   # the ledger lock is released here (the process is exiting anyway): nothing below runs under it
+    _spt_us "$_spt_t0" a; _spt_us "$e1" b; ms=$(( (b - a) / 1000 ))
+    _spt_ms2 "$_spt_r0" "$_spt_r1" rd
+    _spt_ms2 "${_sptl_load% *}" "${_sptl_load#* }" lwl; _spt_ms2 "${_sptl_tl% *}" "${_sptl_tl#* }" lwt; _spt_ms2 "${_sptl_main% *}" "${_sptl_main#* }" lwm
+    _spt_ms2 "$_spt_acq" "$e1" lkh
+    case "$_spt_o" in '') why=NOANS; [ -n "${_v3ok:-}" ] && { why=V3; _spt_o="V3:${_v3a:--}"; };; HOLD:) why=${_sptw:-HOLD};; WAIT:) why=WAIT;; WAIT-UNLOCKED:) why=WAIT-UNLOCKED;;
+      PAUSED) why=PAUSED;; NONE) why=NONE;; WARN:) why=WARN;; *) why=PICK;; esac
+    hd=-; r1=-; tf=-; rk=-
+    if [ -n "${ORD:-}" ]; then
+      [ -n "${TLCAP:-}" ] && { ord_tlfull && tf=1 || tf=0; }
+      if [ -n "${OUPT:-}" ]; then rk=${ORANK:-}; ord_is_head && hd=1 || hd=0
+        if [ "$hd" = 0 ] && [ -n "${ORDR1:-}" ] && [ "$tf" = 1 ]; then
+          case $why in WAIT) r1=0;; PICK|WARN) r1=1;; *) ord_r1 && r1=1 || r1=0;; esac; fi   # WAIT/PICK: the gate's own answer; else read now, unlocked
+      elif [ -n "${_hrk:-}" ]; then rk=$_hrk; fi; fi
+    p1=-; p2=-; [ -n "${PACE:-}" ] && { p1=0; p2=0; [[ "$PACE" == *" worker_a("* ]] && p1=1; [[ "$PACE" == *" worker_b("* ]] && p2=1; }
+    lo=${OVER:-}; lo=${lo# }; lo=${lo// /,}; to=${TLOVER:-}; to=${to# }; to=${to// /,}; to=${to//\//:}   # hosts over LOAD-HOLD / TL-CAP ("worker_a(4:3)")
+    hk=${SLOTPICK_TAGHINT:-}; _spt_enc "$hk" hn; _spt_enc "${OID:-}" wid; _spt_enc "${OHEAD:-}" hid
+    printf -v ln 'v=1 t0=%s t1=%s ms=%s rc=%s out=%s why=%s fast=%s pid=%s rd=%s lkw_load=%s lkw_tl=%s lkw_main=%s lkrc=%s lkheld=%s ord=%s k=%s r1on=%s cls=%s mec=%s rank=%s head=%s hcls=%s hwait=%s tlfull=%s r1=%s tlcap=%s tlc1=%s tlc2=%s load1=%s load2=%s pace1=%s pace2=%s ldover=%s tlover=%s opid=%s wid=%s headid=%s hint=%s' \
+      "$(( a / 1000 ))" "$(( b / 1000 ))" "$ms" "$rc" "${_spt_o:--}" "$why" "${OFAST:-0}" "$$" "$rd" "$lwl" "$lwt" "$lwm" "${_sptlrc:--}" "$lkh" \
+      "${ORD:-0}" "${ORDK:--}" "${ORDR1:-0}" "${OCLS:--}" "${OMEC:--}" "${rk:--}" "$hd" "${OHEADC:--}" "${OHEADW:--}" "$tf" "$r1" "${TLCAP:--}" "${TLC[worker_a]:--}" "${TLC[worker_b]:--}" \
+      "${L5[worker_a]:--}" "${L5[worker_b]:--}" "$p1" "$p2" "${lo:--}" "${to:--}" "${OPID:--}" "$wid" "$hid" "$hn"
+    { printf '%s\n' "${ln:0:3900}" >> "$_sptlog"; } 2>/dev/null
+    return 0; }
+  trap '_spt_exit "$@"' EXIT
+fi
 if [ "${SLOTPICK_V3_LIST:-}" = 1 ]; then :   # the list-only run (below): no engine, no shadow
 elif [ -e "$_v3d/SCHED-V3-ON" ]; then
   _v3e=/home/reviewer/train-v3/sched/pick.py; _v3t=300; _v3want=
@@ -79,7 +125,7 @@ elif [ -e "$_v3d/SCHED-V3-SHADOW" ]; then
     return 0; }
   # This is the picker's ONLY EXIT trap, and it is set only on a sampled call. A later change that adds another EXIT trap to
   # this script must chain to _v3_shadow (or the two will replace each other): lane 6 review, 6 Dec.
-  [ "$_v3n" -gt 0 ] && [ $(( RANDOM % _v3n )) = 0 ] && { _v3sh=1; trap '_v3_shadow "$@"' EXIT; }
+  [ "$_v3n" -gt 0 ] && [ $(( RANDOM % _v3n )) = 0 ] && { _v3sh=1; [ -n "$_spt" ] || trap '_v3_shadow "$@"' EXIT; }   # SLOTPICK-TIMING on: its trap calls _v3_shadow
 fi
 host_of() { case $1 in h|i|j|k|p|q|r|s|x|y|z|a|b|c|d|e|f|g|1b|1c|1d|1e) echo worker_a;; l|m|n|o|t|u|v|w|2|3|4|5|6|7|8|9|0|1|2b|2c|2d|2e|2f|2g) echo worker_b;; 3[a-x]) echo "REFUSE worker_c (i-00000000000000000) is TERMINATED by Captain order 2 Dec 21:36 AEDT: no row is queued, moved, started or read there; no third build machine unless the Captain directs it" >&2; exit 3;; *) echo "";; esac; }
 L=(); for a in "$@"; do for x in $a; do
@@ -106,7 +152,7 @@ is_heavy_ok() { local h; for h in "${HEAVY_OK[@]}"; do [ "$h" = "$1" ] && return
 # pick; HOLD:, WAIT:, WARN:, PAUSED or NONE otherwise), appended without the lock like $LED.lockbusy (one short O_APPEND write).
 # slotpick-recent.txt's line format is untouched: PACE, the start gap, fill-read and the watchdog parse it.
 ALOG=${SLOTPICK_ANSWERS_LOG:-$(dirname "$0")/slotpick-answers.log}
-alog() { local h=${SLOTPICK_TAGHINT:-nohint}; h=${h//[$'\t\n']/ }; echo "$(date +%s) $h $1" >> "$ALOG" 2>/dev/null; }
+alog() { _spt_o=$1; local h=${SLOTPICK_TAGHINT:-nohint}; h=${h//[$'\t\n']/ }; echo "$(date +%s) $h $1" >> "$ALOG" 2>/dev/null; }
 if [ -e "$(dirname "$0")/SLOTPICK-PAUSE" ]; then alog PAUSED; echo "slotpick: PAUSED: disk ($(head -c 120 "$(dirname "$0")/SLOTPICK-PAUSE"))" >&2; echo PAUSED; exit 3; fi
 # L9 2 Dec (XO URGENT disk): a host named in rr/SLOTPICK-AVOID (one host per line: worker_a|worker_b) is never picked,
 # letters passed explicitly included, unless every candidate is avoided (then nothing is printed, as for no slot).
@@ -279,6 +325,7 @@ fi
 # HOLD's stdout: unchanged unless the ordered head asked for the fast poll
 ord_holdout() { [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] || return 0
   if [ -n "$ORD" ] && [ "${OFAST:-}" = 1 ] && [ "${SLOTPICK_FASTPOLL_OK:-0}" = 1 ]; then echo HOLD-FASTPOLL; else echo HOLD; fi; }
+_spt_r0=$EPOCHREALTIME   # SLOTPICK-TIMING: host reads start
 for host in worker_a worker_b; do   # worker_c terminated (Captain 2 Dec 21:36 AEDT)
   mine=(); for x in "${L[@]}"; do [ "$(host_of "$x")" = "$host" ] && mine+=("$x"); done
   [ ${#mine[@]} -gt 0 ] || continue
@@ -299,6 +346,7 @@ for host in worker_a worker_b; do   # worker_c terminated (Captain 2 Dec 21:36 A
   if [[ "${hn:-}" =~ ^[0-9]+$ && "${hw:-}" =~ ^[0-9]+$ ]] && awk -v l="${hl:-0}" -v n="$hn" -v w="$hw" -v x="${SLOTPICK_HOT_LOAD_X10:-13}" -v iw="${SLOTPICK_HOT_IOWAIT:-20}" 'BEGIN {exit !(l * 10 > n * x || w >= iw)}'; then
     HOT[$host]="load ${hl} on ${hn} cores, iowait ${hw}%"; fi
 done
+_spt_r1=$EPOCHREALTIME   # SLOTPICK-TIMING: host reads end
 # L9 2 Dec (review MED, XO): host reads run OUTSIDE the lock (a down host takes up to 4 x 40 s); the lock covers only
 # reading the ledger, scoring and writing the pick, so a burst of launches is serialised in well under a second each.
 # L9 2 Dec (XO/Captain: an overloaded build host is a test-environment FAULT; L6 split: the mover holds starts, slotpick does
@@ -319,8 +367,8 @@ if [ -n "$OVER" ]; then
   elif [ -z "$KEEP" ]; then say "HOLD: LOAD-HOLD $LH: load5${LOADS}; every read host is over: no start anywhere (exit 4; retry next round)"
     # review HIGH: only a caller that handles HOLD gets the word (slotdefault.sh, slot-mover.py: SLOTPICK_HOLD_OK=1); a direct caller
     # (pp-loop2.sh, wcmd lines: L6_SLOT=$(slotpick)) gets EMPTY stdout + exit 4 = "no pick, retry", never a slot named HOLD
-    [ -n "$ORD" ] && { exec 9>>"$LED.lock"; flock -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && ord_upsert; }
-    alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
+    [ -n "$ORD" ] && { exec 9>>"$LED.lock"; _sptf load -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && ord_upsert; }
+    _sptw=LOAD-HOLD; alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
   else for x in "${L[@]}"; do hx=$(host_of "$x"); [[ " $OVER " == *" $hx "* ]] && unset "N[$x]"; done
     say "LOAD-HOLD $LH: load5${LOADS}; over:${OVER}"; fi; fi
 # L6 5 Dec 22:2xZ (STAGED, measurement A/B: check-tests-lane rows peak 51-59 min after their pick, which the 300 s charge never sees;
@@ -339,8 +387,8 @@ if [ "$TLCAP" -gt 0 ] && [ -n "$TLKIND" ]; then TLOVER=; TLKEEP=
     if [ -z "${TLC[$h]:-}" ] || [ "${TLC[$h]}" -ge "$TLCAP" ]; then TLOVER="$TLOVER $h(${TLC[$h]:-unread}/$TLCAP)"
       for x in "${L[@]}"; do [ "$(host_of "$x")" = "$h" ] && unset "N[$x]"; done; else TLKEEP=1; fi; done
   if [ -n "$TLOVER" ] && [ -z "$TLKEEP" ]; then say "HOLD: TL-CAP:$TLOVER: every host already runs its check-tests-lane rows; no start (exit 4; retry next round)"
-    [ -n "$ORD" ] && { exec 9>>"$LED.lock"; flock -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && ord_upsert; }
-    alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
+    [ -n "$ORD" ] && { exec 9>>"$LED.lock"; _sptf tl -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && ord_upsert; }
+    _sptw=TL-CAP; alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
   elif [ -n "$TLOVER" ]; then say "TL-CAP:$TLOVER: no more check-tests-lane rows there"; fi; fi
 # Build-train session 10 Dec (performance only; the decisions are unchanged): host_of's answer for every default slot and
 # this call's candidates, worked out ONCE here, before the lock, by host_of itself in one subshell. The PACE loop and the
@@ -352,10 +400,10 @@ hof() { if [[ "$1" =~ ^[a-z0-9]{1,2}$ ]] && [ -n "${_HM[$1]+set}" ]; then _hv=${
 # L6 9 Dec 11:5xZ (observer YES via XO, part (b) of the ledger-lock convoy fix): on a lock timeout never pick unlocked: HOLD,
 # exit 4, no pick, no ledger write. The reason (with the caller's hint, for -54's head-timeout count) goes to stderr and to the
 # side file $LED.lockbusy, not the ledger: nothing is written to the ledger without its lock.
-exec 9>>"$LED.lock"; flock -w "${SLOTPICK_LOCK_WAIT:-90}" 9 || { _lbh=${SLOTPICK_TAGHINT:-nohint}; _lbh=${_lbh//[$'\t\n']/ }
+exec 9>>"$LED.lock"; _sptf main -w "${SLOTPICK_LOCK_WAIT:-90}" 9 || { _lbh=${SLOTPICK_TAGHINT:-nohint}; _lbh=${_lbh//[$'\t\n']/ }
   _lbm="HOLD: lock busy ${SLOTPICK_LOCK_WAIT:-90} s; no pick, no ledger write (exit 4; retry next round): $_lbh"
   echo "slotpick: $_lbm" >&2; echo "# $(date +%s) $_lbm" >> "$LED.lockbusy" 2>/dev/null
-  alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; }
+  _sptw=LOCKBUSY; alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; }
 [ -n "$ORD" ] && ord_upsert
 # L9 4 Dec (XO order; L6's measurement: worker_b admitted 4 rows in 58 s at 23:11Z and worker_a 10 in 65 s at 23:16Z, each
 # on a dip of the lagging 5-min load just under the hold, ledger rr/slotpick-recent.txt). PACE, read UNDER the ledger lock so
@@ -448,7 +496,7 @@ done
 if [ -n "$PACE" ]; then
   if [ -z "$PKEEP" ] && [ "${SLOTPICK_HOLD_FALLBACK:-0}" = 1 ]; then say "PACE-FALLBACK:$PACE; SLOTPICK_HOLD_FALLBACK=1 -> picking anyway"
   elif [ -z "$PKEEP" ]; then OFAST=; [ -n "$ORD" ] && ord_is_head && OFAST=1
-    say "HOLD: PACE:$PACE: no start anywhere (exit 4; retry next round)$([ -n "$OFAST" ] && echo "; HEAD-FASTPOLL: $OID is the head (class $OMEC), re-poll in 5 s")"; alog HOLD:; ord_holdout; exit 4
+    say "HOLD: PACE:$PACE: no start anywhere (exit 4; retry next round)$([ -n "$OFAST" ] && echo "; HEAD-FASTPOLL: $OID is the head (class $OMEC), re-poll in 5 s")"; _sptw=PACE; alog HOLD:; ord_holdout; exit 4
   else for x in "${L[@]}"; do hof "$x"; hx=$_hv; [[ "$PACE" == *" $hx("* ]] && unset "N[$x]"; done; say "PACE:$PACE"; fi; fi
 if [ -n "$ORD" ] && ! ord_may_pick; then ord_wait; alog WAIT:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi
 # v3 6 Dec (observer 13:30 and 14:19; XO): the score below is queue minutes; load only breaks ties, so a host at load5 68 won
