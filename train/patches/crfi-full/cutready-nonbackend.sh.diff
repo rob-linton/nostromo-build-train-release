@@ -1,0 +1,19 @@
+--- cutready-nonbackend.sh.orig	2026-12-10 17:42:46.942595888 +1100
++++ cutready-nonbackend.sh	2026-12-10 17:43:36.094186399 +1100
+@@ -10,6 +10,8 @@
+ #          (test-release-ledger is NOT here: scripts/release/claim.sh:24 already runs it on the cut main and refuses the claim unless it passes)
+ #   crlkh  T:build-lakekeeper + T:test-lakekeeper-warehouse-heal with the built binary and the F6 capture hook (lkh shape)
+ #   crfe   frontend full: pub get --enforce-lockfile, flutter analyze --no-fatal-infos, the whole flutter test (#85531 #85697)
++#   crfi   frontend/integration_test: one flutter test per file under xvfb-run, Linux desktop, per-file FEIT-FILE lines
++#          (queue-X-feit.sh; Captain's order 2, 15:37 AEDT 10 Dec: the cut's full run only)
+ # Machine rule (observer 16:56Z): each row is pinned to a FREE worker_b slot while i2 load5 < 90; otherwise L6_SLOT stays
+ # unset and slotpick decides (LOAD-HOLD applies). Tags cr<group>-<sha8>-<slot>: no PR number, so the mover's stale-head
+ # check never cancels them and they are rule-3 safe (35 cut work, not a PR row). DRY=1 prints every planned tag and
+@@ -76,5 +78,6 @@
+ run crs3 bash queue-X-l1-rows.sh crs3 $M \
+   "T:sample_storage-api[test-hooks]|($(ptl "@TL@ cargo test --locked -p sample_storage-api --features s3,azure,monoio-storage,block_compression_zstd,parquet-select,test-hooks --test pr_2026_10_09_s3_cache_generation_tests --test pr_2026_10_12_post_object_folder_lookup_fail_closed_tests --test pr_2026_10_12_s3_wal_pending_write_gate_tests --no-fail-fast -- --test-threads=1"))"
+ run crfe env L6_CUT_FULL=1 L6_FETAG=crfe L6_TAGSFX=crfe bash queue-X-fe.sh full $M   # L6 7 Dec (XO): NOFULL's own pre-cut exemption + crfe in the picker hint (tag:crfe); R37 needed a hand relaunch
+-[ "$DRY" = 1 ] || echo "$(date -u +%FT%TZ) L6 CUT-READY non-backend rows launched at main $M8 (crcon cr3bin crctl crks crimg crscr crlkh crfe; observer 04:20 AEDT)" >> $RR/CHANGES.md
++run crfi env L6_CUT_FULL=1 bash queue-X-feit.sh $M crfi   # Captain's order 2 (15:37 AEDT 10 Dec): frontend/integration_test per file, cut only (tag:crfi)
++[ "$DRY" = 1 ] || echo "$(date -u +%FT%TZ) L6 CUT-READY non-backend rows launched at main $M8 (crcon cr3bin crctl crks crimg crscr crlkh crfe crfi; observer 04:20 AEDT)" >> $RR/CHANGES.md
+ echo "CUTREADY-NB-END $(date -u +%TZ)"
