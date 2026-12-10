@@ -813,6 +813,11 @@ SELFTEST_STRICT = {
     'keyservice/scripts/test-deploy-ec2.sh': r'PASS X LK-2 active, public file missing -> refused',
     # test-licence-host-ec2.sh (blob 600e5b1d) -> licence-host-ec2.py --self-test :227; its 20 ok() checks print nothing: countless, credits 1.
     'keyservice/scripts/test-licence-host-ec2.sh': r'LICENCE-HOST-EC2 SELF-TEST PASS \(0 checks failed\)',
+    # L9 10 Dec (XO minute + observer YES, #86099, L3 d27ef4ef): check-test-migration-runner.py's counted lines (its arms print
+    # '  [PASS] <label>', which GATEEV does not count: checks 0). cases= is its arm count (13 at d27ef4ef; its own test
+    # test-check-test-migration-runner.py proves cases= equals the arms and the [PASS] lines). Floor 13: a run that lost arms refuses.
+    'scripts/check-test-migration-runner.py': r'TEST-MIGRATION-RUNNER VERDICT=PASS cases=(1[3-9]|[2-9][0-9]|[1-9][0-9]{2,}) failed=0 problems=0',
+    'scripts/check-test-migration-runner.py+--self-test': r'TEST-MIGRATION-RUNNER SELF-TEST VERDICT=PASS cases=(1[3-9]|[2-9][0-9]|[1-9][0-9]{2,}) failed=0',
     # L9 5 Dec (L7 #85753): its "  ok   … COULD-NOT-LOOK (2), never a pass" check names a bad word, so the generic rule can never
     # credit it; its failures print "  FAIL " (sbad) and its last line is the count.
     'scripts/release/test-release-scripts.sh': r'test-release-scripts: 0 failed',
@@ -3132,7 +3137,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-10.3'   # L9 10 Dec: the da117b5d strict-map entries (missed bump) + the @@GW header stops at the remote runner's '-- tail' digest
+GRADE_VERSION = '2026-12-10.4'   # L9 10 Dec: #86099 check-test-migration-runner.py strict lines (plain + --self-test)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
