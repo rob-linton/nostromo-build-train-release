@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 10 Dec 2026 15:22Z (02:22 AEDT 11 Dec), by a read of the clock. **Hourly 15:15Z: merges 3; tl median wait 284 min. A87: change-revision-a0e0ab012 should sign at the next round. Pages: FULL-RUN-RED int (XO's CI in progress), change-revision-52a5633bc conflict (L4). A92 measuring. Windows queued: A82, A67, A79, A84.**
+Last updated: 10 Dec 2026 15:42Z (02:42 AEDT 11 Dec), by a read of the clock. **A87 building: change-revision-a0e0ab012 merged 15:33:48Z; L6's change-revision-2aa725f66 rebased, waits L9 CLEAN + XO GO. Pages: FULL-RUN-RED int (XO's CI), change-revision-52a5633bc and change-revision-aaeeb187a conflicts (L4, L3). A92 measuring. Windows queued: A82, A67, A79, A84.**
 
 ## Outstanding, in the order proposed to the observer
 
