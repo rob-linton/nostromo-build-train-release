@@ -5,7 +5,7 @@
 (
 set -u; cd /var/tmp/example-lane/rr
 T=${1:?tagprefix}; H=${2:?sha}; shift 2; [ ${#H} = 40 ] || { echo NEED-FULL-SHA; exit 2; }
-( . ./slot${L6_SLOT}-q.sh; P="$P|^ *Running |^ *Doc-tests |^test result|panicked|FAILED|^warning|^error|^ *--> |^E2E-|passed|failed|^GATEEV"
+( . ./slot${L6_SLOT}-q.sh; P="$P|^ *Running |^ *Doc-tests |^test result|panicked|FAILED|^warning|^error|^ *--> |^E2E-|passed|failed"   # L6 10 Dec (XO 14:1xZ): |^GATEEV is appended below ONLY when a step was GATEEV-wrapped, so a pinned step (T:lk-build, 9 Dec pin) keeps its byte-exact command text
 eval "$(declare -f q | sed -f /tmp/lane_six/q-rows-run.sed)"   # L6 5 Dec: Running + result lines in ONE ordered pass (L9: signer ties a result to the Running line before it)
 # Observer 08:39 / 09:25 (XO 5 Dec): while cluster-mode is off by the Captain's order (gated-rows.py PER_PR_EXCLUDE holds
 # sample_project-api[cluster-mode]; cluster-mode-off.py, fail closed: unknown = on), the step labelled exactly
@@ -21,7 +21,7 @@ steps=(); real=0; for s in "$@"; do
   # env -C .. forms, label = the gate's own T:<x>) gets queue-X-gaterow's step shape and its GATEEV lines (l6-gateev.snip), so the
   # signer's existing strict reader grades it as a gate row. Every other step is unchanged (rowsrun-gateev.sh).
   [ -n "${l9gev+x}" ] || { . "${L9_ROWSRUN_GATEEV:-/var/tmp/example-lane/rr/rowsrun-gateev.sh}" && l9gev=1 || l9gev=0; }
-  if [ "$l9gev" = 1 ]; then n=$(l9_rowsrun_gateev "$st"); [ "$n" != "$st" ] && { echo "GATEEV-WRAP ${st%%|*}"; st=$n; }; fi
+  if [ "$l9gev" = 1 ]; then n=$(l9_rowsrun_gateev "$st"); [ "$n" != "$st" ] && { echo "GATEEV-WRAP ${st%%|*}"; st=$n; l6gw=1; }; fi
   # XO 5 Dec (L2 backlog: 50 PRs blocked on clippy): every cargo clippy call in a row step carries --all-targets (the signer
   # credits a clippy step only with it). clippy-at.py adds it where missing and says so; a step with no clippy is untouched.
   case "$st" in *"cargo clippy"*) n=$(printf '%s' "$st" | python3 -I /tmp/lane_six/clippy-at.py) || n=$st
@@ -30,7 +30,12 @@ steps=(); real=0; for s in "$@"; do
   # it at this head is RUNNING or GREEN (one copy per head; R37 not exempt). Other steps: unchanged.
   case "$st" in *test-check-tests-lane.sh*) ;; */check-tests-lane.sh*) [ -n "${l6tld+x}" ] || { . ./tl-dup.sh; l6_tl_dup "$H" "$T" && l6tld=1 || l6tld=0; }
     [ "$l6tld" = 1 ] && { echo "TL-DUP ${H:0:8} step ${st%%|*} dropped for $T: a running/green cover copy exists"; continue; };; esac
+  # L6 10 Dec (observer 14:2xZ): a PINNED step (signer compares its command bytes; L6_PINNED_LABELS) must not share a row
+  # with a GATEEV-wrapped step, because |^GATEEV goes into the row-wide filter P and would change the pinned bytes.
+  case " ${L6_PINNED_LABELS:-T:lk-build} " in *" ${st%%|*} "*) l6pin=1;; esac
   steps+=("$st"); real=$((real+1)); done
+[ "${l6gw:-0}" = 1 ] && [ "${l6pin:-0}" = 1 ] && { echo "ERROR: pinned and GATEEV steps in one row; split them (${T})"; exit 2; }
+[ "${l6gw:-0}" = 1 ] && P="$P|^GATEEV"
 [ $real -gt 0 ] || { echo "ERROR: no step left to launch for ${T} (only skipped steps)"; exit 2; }
 q ${T}-${H:0:8}-${L6_SLOT} $H "${steps[@]}"
 ) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^SKIPPED |^CLIPPY-ALL-TARGETS |^TL-DUP |^GATEEV-WRAP '
