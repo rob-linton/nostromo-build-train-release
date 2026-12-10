@@ -84,7 +84,18 @@ chat() { local p=$1 H=$2 TP=$3 s o; okhead $p $H $TP || return; s=$(pick $TP $p 
 # with SLOTPICK_KIND=tests-lane for such a list, and with no kind otherwise. slotpick's regex is NOT widened. These definitions replace the
 # header's gate() and any later rawgate() a launcher defines must be dropped (lp.sh is sourced after the header).
 lp_tlkind() { local w; for w in $1; do case "$w" in scripts/check-tests-lane.sh|scripts/check-tests-lane.sh+*) echo tests-lane; return;; esac; done; }
-lp_kpick() { local k; k=$(lp_tlkind "$4"); if [ -n "$k" ]; then SLOTPICK_KIND=$k pick "$1" "$2" "$3"; else pick "$1" "$2" "$3"; fi; }
+# lp-tlhint (build-train session 10 Dec, observer YES; the 08:46Z stall: l8gx15256 asked with SLOTPICK_KIND=tests-lane and hint
+# "l8gx15256 #85256", so the picker's TL-CAP capped it while rule 1 (rr/ORDERED-K), which sees only the recorded hint, counted it
+# as the first non-tests-lane waiter and held every other row behind it). A tests-lane-kind pick now also says so in its hint:
+# lp_tlpick is a copy of pick AS IT IS AT THE CALL (a launcher's own `eval "$(declare -f pick | sed ...)"` edits included) whose
+# SLOTPICK_TAGHINT="..." gets " check-tests-lane" appended unless that text already holds it (a launcher that already turned the
+# tests-lane hint on is left exactly as it is). pick() itself and every call without the tests-lane kind are unchanged. If the
+# copy cannot be made, the old call runs (fail toward today's behaviour, one LP-TLHINT-FAIL line on stderr).
+lp_tlpick_def() { local d; d=$(declare -f pick | sed -e '1s/^pick ()/lp_tlpick ()/' -e '/check-tests-lane/!s/SLOTPICK_TAGHINT="\([^"]*\)"/SLOTPICK_TAGHINT="\1 check-tests-lane"/')
+  [[ "$d" == "lp_tlpick ()"* ]] && [[ "$d" == *'check-tests-lane"'* ]] && eval "$d"; }
+lp_kpick() { local k; k=$(lp_tlkind "$4"); if [ -n "$k" ]; then
+    if lp_tlpick_def; then SLOTPICK_KIND=$k lp_tlpick "$1" "$2" "$3"; else echo "LP-TLHINT-FAIL: no tests-lane hint copy of pick; asking as before" >&2; SLOTPICK_KIND=$k pick "$1" "$2" "$3"; fi
+  else pick "$1" "$2" "$3"; fi; }
 gate() { local p=$1 H=$2 TP=$3 db=$4 G=$5; okhead $p $H $TP || return; local s; s=$(lp_kpick $TP $p $db "$G"); [ -n "$s" ] || { echo "SKIP #$p $TP: no pick"; return; }
   echo "#$p $TP-${H:0:8}-$s :: $(res "$(L6_SLOT=$s SLOTPICK_DB=$db L6_ENV_U=1 timeout 200 bash queue-X-gaterow.sh $H $TP "$G" 2>&1)")"; }
 rawgate() { local TP=$1 H=$2 db=$3 G=$4; local s; s=$(lp_kpick $TP int $db "$G"); [ -n "$s" ] || { echo "SKIP $TP: no pick"; return; }
