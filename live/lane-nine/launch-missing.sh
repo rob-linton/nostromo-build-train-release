@@ -11,7 +11,10 @@ set -u; L=${LM_LOG:-/var/tmp/lane-nine/autosign-timer.log}; RR=${LM_RR:-/var/tmp
 # 153 and 154 launched nothing; no later label was ever tried. Now ONLY a real launch costs a cap slot. To keep the round short
 # a separate limit, LM_MAX_TRIES (default 2 x the cap: lane 9, the cycle is the chain's clock), bounds how many labels are tried in one round, and the list starts at a
 # different label each round (rotated by the round number), so labels behind a held front are reached.
-TRIES=${LM_MAX_TRIES:-$((MAX * 2))}; tr=0
+# v5 10 Dec (observer YES, XO minute): at most 4 tries a round by default (was 2 x the cap). A held label costs ~58 s inline in the
+# signer timer; round 117 tried 16 and stretched the signer cycle from ~10 to ~20 min. Every try counts, a launch included,
+# so a round launches at most 4; the rotation still reaches every label over the rounds.
+TRIES=${LM_MAX_TRIES:-4}; tr=0
 PG=${LM_PAGE:-/var/tmp/lane-nine/lm-pages.log}   # v4: one line per failed launch (deduped); L9 relays it
 s=$(grep -n '^== .* round .* ready' $L | tail -n 1 | cut -d: -f1); [ -n "$s" ] || exit 0
 tail -n +$s $L | awk '/^#[0-9]+ [0-9a-f]{8} /{p=$1; h=$2} /^   R: still running\/queued/{busy[p]=1} /^   G: gated row .* \(missing\)/{if (busy[p]) next; sub(/^   G: gated row /,""); sub(/ has no rc-0 step.*/,""); print substr(p,2), h, $0}' | sort -u |
