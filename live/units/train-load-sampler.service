@@ -14,6 +14,9 @@ Environment=HOME=%h
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 # the sampler reaches the build hosts through lane 9's bh.sh, which uses the shared build agent
 Environment=SSH_AUTH_SOCK=%t/nostromo-build.agent
+# A99 (10 Dec 2026, observer YES, XO minute): also write the slot picker's own host read to
+# ~/train-v3/picker-read-<host>.latest every 10 s, so the picker can use it when at most 30 s old (rr/SLOTPICK-SAMPLE).
+Environment=LOAD_SAMPLER_PICKREAD_EVERY=10
 ExecStart=/bin/bash %h/src/build-train/train/bin/measure/load-sampler.sh forever
 Restart=always
 RestartSec=60
