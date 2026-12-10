@@ -1,9 +1,9 @@
 #!/bin/bash
 # L6 6 Dec (XO ruling (2), Captain 22:00 "the only full run on the train should be the pre-release cut"): NOFULL. A gated row in --all mode (L6_GATED_MODE=--all, a whole-crate run per label)
-# is refused HERE, before any slot pick: prints one "NOFULL ..." line, launches nothing, exit 0 (the launcher goes on to its next
+# is refused HERE, before any slot pick: prints one "ERROR NOFULL ..." line, launches nothing, exit 3 (10 Dec, observer: a refused launch is a failure; was exit 0) (the launcher goes on to its next
 # row). Exempt only the release cut's own pre-cut run, which sets L6_CUT_FULL=1 from the run sheet. Main-based tests-lane rows
 # never come through this script. To reverse: restore the .bak of this file.
-case " ${L6_GATED_MODE:-} " in *" --all "*) [ "${L6_CUT_FULL:-0}" = 1 ] || { echo "NOFULL refused: gated --all ${L6_TAGSFX:-?} ${1:0:8} (Captain 22:00; diff-selected gated rows run as before)"; exit 0; };; esac
+case " ${L6_GATED_MODE:-} " in *" --all "*) [ "${L6_CUT_FULL:-0}" = 1 ] || { echo "ERROR NOFULL refused: gated --all ${L6_TAGSFX:-?} ${1:0:8} (Captain 22:00; diff-selected gated rows run as before)"; exit 3; };; esac
 # L6 1 Dec 10:4xZ XO SWITCH (crate by crate after the #85031 both-ways proof): gated rows now run under nextest-lanes,
 # EXCEPT rows matching L6_NX_EXCLUDE (default sampleci-inference: 3 class-A tests, serial cargo test until L3 #85095).
 # Same tags (prefix "gated"), same args <head40> <base40>. Old serial script: queue-X-gated-serial.sh. Each step prints STEPSECS=.

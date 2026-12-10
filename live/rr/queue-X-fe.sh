@@ -1,9 +1,9 @@
 #!/bin/bash
 # L6 6 Dec (XO ruling (2), Captain 22:00 "the only full run on the train should be the pre-release cut"): NOFULL. A whole frontend flutter test (mode full)
-# is refused HERE, before any slot pick: prints one "NOFULL ..." line, launches nothing, exit 0 (the launcher goes on to its next
+# is refused HERE, before any slot pick: prints one "ERROR NOFULL ..." line, launches nothing, exit 3 (10 Dec, observer: a refused launch is a failure; was exit 0) (the launcher goes on to its next
 # row). Exempt only the release cut's own pre-cut run, which sets L6_CUT_FULL=1 from the run sheet. Main-based tests-lane rows
 # never come through this script. To reverse: restore the .bak of this file.
-[ "${1:-}" != full ] || [ "${L6_CUT_FULL:-0}" = 1 ] || { echo "NOFULL refused: whole frontend suite ${L6_FETAG:-?} ${2:0:8} (Captain 22:00; mode full)"; exit 0; }
+[ "${1:-}" != full ] || [ "${L6_CUT_FULL:-0}" = 1 ] || { echo "ERROR NOFULL refused: whole frontend suite ${L6_FETAG:-?} ${2:0:8} (Captain 22:00; mode full)"; exit 3; }
 . /var/tmp/example-lane/rr/slotdefault.sh  # L9 2 Dec (XO): unset L6_SLOT -> slotpick.sh, never a fixed letter; no pick = no launch
 # L6 1 Dec generic frontend Flutter rows (pinned 3.44.2). args: <mode analyze|lint|full|sui|core|file(L6_FETEST)> <head40>. Tag ${L6_FETAG}-<mode>-<sha8>-<slot>. full = pub get + analyze + whole frontend suite (grade NEW-only vs a main run).
 (

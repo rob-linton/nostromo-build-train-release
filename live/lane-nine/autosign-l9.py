@@ -803,6 +803,8 @@ SELFTEST_STRICT = {
     # L9 3 Dec (XO GO ~23:4xZ, #85230, L8): its success line is "SELF-TEST PASS (N arms)", which the generic rule never reads as
     # its own PASS ("last verdict line is not its own PASS (none)"); the same shape as the isolated-runner entry above.
     'scripts/test-check-tests-lane.sh': r'SELF-TEST PASS \([1-9][0-9]* arms\)',
+    # L9 10 Dec (observer YES 09:1xZ, XO minute; #86192, L2): "SELF-TEST PASS (N arms)", the test-check-tests-lane.sh case above.
+    'scripts/test-check-chat-tests.sh': r'SELF-TEST PASS \([1-9][0-9]* arms\)',
     # L9 5 Dec (L7 #85753): its "  ok   … COULD-NOT-LOOK (2), never a pass" check names a bad word, so the generic rule can never
     # credit it; its failures print "  FAIL " (sbad) and its last line is the count.
     'scripts/release/test-release-scripts.sh': r'test-release-scripts: 0 failed',
