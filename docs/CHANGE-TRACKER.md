@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 10 Dec 2026 12:42Z (23:42 AEDT), by a read of the clock. Live: slotpick revision-470f96784, TL-CAP 6, PICK-GAP 20, signer revision-c844cd3d8 (L9's third swap tonight), wx-replace revision-ab176eb01, autocover revision-7f1646685, lp revision-e22a7bf9a. **No pacing change since 05:45Z. Bottleneck = tl queue; A87 narrowing with L6. Windows queued: A82, A67, A79, A84.**
+Last updated: 10 Dec 2026 13:02Z (00:02 AEDT 11 Dec), by a read of the clock. Live: slotpick revision-470f96784, TL-CAP 6, PICK-GAP 20, signer revision-34977b09d (L9, fourth swap tonight), wx-replace revision-ab176eb01, autocover revision-7f1646685, lp revision-e22a7bf9a. **No pacing change since 05:45Z. Bottleneck = tl queue; A87 narrowing with L6. Windows queued: A82, A67, A79, A84.**
 
 ## Outstanding, in the order proposed to the observer
 
