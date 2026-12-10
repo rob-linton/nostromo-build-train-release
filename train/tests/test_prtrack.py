@@ -152,6 +152,12 @@ _r = [x for x in _w if x['pr'] == 7001][0]
 check('gather: parent open -> WAIT-PARENT with the ruling as the reason', _r['stage'] == 'WAIT-PARENT' and _r['why'].startswith('waits on #6999 to merge first: XO ruling (a)'))
 _r = P.gather(NOW, _c, [pr(mergeable='CONFLICTING')], [], [], None, {7001: (6999, 'XO ruling (a)')})[0]
 check('gather: parent no longer open -> the ruling no longer applies (CONFLICT)', _r['stage'] == 'CONFLICT')
+open(_wf, 'w').write('15036\t-\twaits on L9 rename + L4 restack (XO 10 Dec)\n85037\t-\t\n85038\tx\twhy\n')
+check('read_waits: a ruled hold with no parent reads as parent None; a hold without words, or a bad parent, is not read', P.read_waits(_wf) == {15036: (None, 'waits on L9 rename + L4 restack (XO 10 Dec)')})
+_r = P.gather(NOW, _c, [pr(mergeable='CONFLICTING')], [], [], None, {7001: (None, 'parked under the account cap; L5 releases it')})[0]
+check('gather: a ruled hold is HELD (not LOST or CONFLICT) with its words as the reason', _r['stage'] == 'HELD' and _r['flag'] != 'LOST' and _r['why'] == 'held on purpose: parked under the account cap; L5 releases it')
+_r = P.gather(NOW, _c, [pr(mergeable='CONFLICTING')], [], [], None, {})[0]
+check('gather: no ruling, judged as before (both ways)', _r['stage'] == 'CONFLICT')
 _c.execute('delete from events'); _c.commit()
 
 print('# files')

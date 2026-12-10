@@ -33,7 +33,8 @@ LIMIT_MIN = {'NO-VERDICT': 60, 'REFUSED-IDLE': 30, 'SIGNED': 20, 'IN-QUEUE': 180
 ORDER = ('REFUSED-IDLE', 'SIGNED', 'NO-VERDICT', 'RED', 'IN-QUEUE', 'TESTING', 'CONFLICT', 'HELD', 'STACKED', 'WAIT-PARENT', 'DRAFT')
 # WAIT-PARENT (XO ruling (a), 10 Dec, for L4's #84948 on #84943): a change ruled to wait for another change to merge first,
 # though GitHub does not show it as stacked (it carries an old copy of its parent and is restacked once the parent merges).
-# The ruling lives in WAITS (one line "<PR>\t<parent PR>\t<who ruled and when>", all three required); it applies only
+# The ruling lives in WAITS (one line "<PR>\t<parent PR>\t<who ruled and when>", all three required; parent '-' = a ruled
+# hold with no parent PR, read as HELD with its words as the reason); a parent ruling applies only
 # while the parent is open: once the parent merges or closes, the change is judged as any other again.
 WAITS = os.path.join(STATE, 'pr-track', 'waits-on.tsv')
 KEEP_S = 7 * 86400
@@ -164,14 +165,19 @@ def read_signer_log(path=None, tail=None):
 
 
 def read_waits(path=None):
-    """Read only. WAITS -> {pr: (parent, note)}; a line without all three fields, or with a non-number, is not read."""
+    """Read only. WAITS -> {pr: (parent, note)}; parent None for a ruled hold ('-' in the file: held on purpose, no parent
+    PR, e.g. a lane parked or a restack awaited). A line without all three fields, or with a parent that is neither a
+    number nor '-', is not read."""
     out = {}
     try:
         for ln in open(path or WAITS, errors='replace'):
             w = ln.rstrip('\n').split('\t')
-            if ln.startswith('#') or len(w) < 3 or not w[0].strip().isdigit() or not w[1].strip().isdigit() or not w[2].strip():
+            if ln.startswith('#') or len(w) < 3 or not w[0].strip().isdigit() or not w[2].strip():
                 continue
-            out[int(w[0])] = (int(w[1]), w[2].strip())
+            if w[1].strip() == '-':         # a ruled hold with no parent PR: "<PR>\t-\t<why, and the lane that releases it>"
+                out[int(w[0])] = (None, w[2].strip())
+            elif w[1].strip().isdigit():
+                out[int(w[0])] = (int(w[1]), w[2].strip())
     except OSError:
         pass
     return out
@@ -212,6 +218,8 @@ def gather(now, c, prs, procs, waiters, slog=None, waits=None):
         labels = {x.get('name', '') for x in p.get('labels') or []}
         held = any('hold' in x.lower() for x in labels) or os.path.exists(os.path.join(RR, 'HOLD-%d.txt' % n))
         wp = (waits or {}).get(n)
+        ruled_hold = bool(wp) and wp[0] is None
+        held = held or ruled_hold
         f = {'head_at': head_at, 'rows': rows, 'live': live, 'signer': sl, 'reasons': reasons, 'held': held,
              'waits_on': wp[0] if wp and wp[0] in open_nums else None,
              'queue': queue.get((n, h8)), 'base_open': p.get('baseRefName') in heads_open}
@@ -220,7 +228,8 @@ def gather(now, c, prs, procs, waiters, slog=None, waits=None):
                     'owner': owner_of(p.get('headRefName'), (p.get('author') or {}).get('login')),
                     'base': p.get('baseRefName'), 'head': h8, 'mergeable': p.get('mergeable') or '', 'title': (p.get('title') or '')[:90], 'rows_at_head': len(rows),
                     'running': sum(1 for r in rows if r[0] in ('running', 'queued')), 'live': live,
-                    'signer': sl[0] if sl and (sl[1] or '')[:8] == h8 else None, 'why': ('waits on #%d to merge first: %s' % (f['waits_on'], wp[1]))[:160] if st == 'WAIT-PARENT' else (reasons[0][:160] if reasons else '')})
+                    'signer': sl[0] if sl and (sl[1] or '')[:8] == h8 else None, 'why': ('waits on #%d to merge first: %s' % (f['waits_on'], wp[1]))[:160] if st == 'WAIT-PARENT' else
+                    ('held on purpose: %s' % wp[1])[:160] if (st == 'HELD' and ruled_hold) else (reasons[0][:160] if reasons else '')})
     return out
 
 
