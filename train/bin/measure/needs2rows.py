@@ -283,12 +283,12 @@ def map_reason(r, ctx):
             return unmapped(r, 'gate path refused by queue-X-gaterow.sh\'s allowlist')
         if tok == TL_SCRIPT:
             return need('tl', TL_SCRIPT, r)       # the tests-lane gate is placed by ltl (T:check-tests-lane + its GATEEV)
-        return need('selftest' if st else 'gate', tok, r)
+        return need('selftest' if st else 'gate', tok, r, label=None if st else 'T:' + m.group(2))
     m = _R_SO_ST.match(r)
     if m:
         if not gate_token(m.group(3)):
             return unmapped(r, 'gate path refused by queue-X-gaterow.sh\'s allowlist')
-        return need('selftest', m.group(3) + '+--self-test', r)
+        return need('selftest', m.group(3) + '+--self-test', r, label='T:' + m.group(2))
     m = _R_OWN.match(r)
     if m:
         unit, lab = m.group(1), m.group(2)
@@ -300,7 +300,7 @@ def map_reason(r, ctx):
             tgt = ctx['serves'][unit]
         if not tgt or not gate_token(tgt):
             return unmapped(r, 'its test script could not be read at the head')
-        return need('tl', TL_SCRIPT, r) if tgt == TL_SCRIPT else need('gate', tgt, r)
+        return need('tl', TL_SCRIPT, r) if tgt == TL_SCRIPT else need('gate', tgt, r, label='T:' + lab)
     m = _R_NA.match(r)
     if m:
         if not gate_token(m.group(1)):
@@ -506,25 +506,48 @@ def store_rows(db, h8):
     return out
 
 
+def need_label(n):
+    """The step label the signer will credit for need n: the one its reason names (T:<label> in the line), else the label
+    queue-X-gaterow / the gated row gives it (gate_row_label, "+self-test" for a self-test run)."""
+    k = n['kind']
+    if k == 'gated':
+        return 'T:' + n['key']
+    if k == 'tl':
+        return 'T:check-tests-lane'
+    if k in ('gate', 'notarm'):
+        return n.get('label') or 'T:' + gate_row_label(n['key'])
+    if k == 'selftest':
+        return n.get('label') or 'T:' + gate_row_label(n['key']) + '+self-test'
+    return None
+
+
 def answers(n, script, blob, labels=()):
     """Does a row (its launcher script, its unescaped args/env/call text, its step labels) answer need n in the form the
-    signer credits? gated: a gated row selecting the label (or every label); gate: a gaterow row with the token;
-    selftest: a gaterow row with "<script>+--self-test"; tl: a T:check-tests-lane step that prints GATEEV (gaterow, or the
-    tlg step); clippy / fg / unit: a cargo clippy / cargo test call on the package."""
+    signer credits? For a gated, gate, self-test, NOT-ARM or tests-lane need, a row with recorded steps answers ONLY when
+    one step carries EXACTLY the label the signer names (need_label): a green T:chat-tests-full row that ran the same
+    script never covers "needs a green gate row T:check-chat-tests.py" (#86192, 10 Dec). A row with no steps on record yet
+    (launched, or a wait-expired call) answers only through the launcher whose label follows from the call itself: a gated
+    row selecting the label, a gaterow row with the exact token, an ltl call. clippy / fg / unit: a cargo clippy / cargo
+    test call on the package (the signer reads the call, not the label)."""
     k = n['kind']
     labs = {l for l, _ in labels}
+    lab = need_label(n)
+    if lab is not None and labs:
+        if lab not in labs:
+            return False
+        if k == 'tl':                     # the tests-lane credit also needs the GATEEV block (gaterow, or the tlg step)
+            return 'gaterow' in script or 'GATEEV' in blob or blob.startswith('ltl ')
+        return True
     if k == 'gated':
-        return ('T:' + n['key']) in labs or ('queue-X-gated' in script or blob.startswith('gated ')) and (
+        return ('queue-X-gated' in script or blob.startswith('gated ')) and (
             n['key'] in blob or 'L6_GATED_ONLY' not in blob and not blob.startswith('gated '))
-    if k in ('gate', 'notarm'):
-        return ('gaterow' in script or blob.startswith('gate ')) and (re.search(r'(^|[\s\'"])%s($|[\s\'"])' % re.escape(n['key']), blob) is not None
-                                                                     or ('T:' + gate_row_label(n['key'])) in labs)
-    if k == 'selftest':
-        return ('gaterow' in script or blob.startswith('gate ')) and (n['key'] in blob or ('T:' + gate_row_label(n['key']) + '+self-test') in labs)
+    if k in ('gate', 'notarm', 'selftest'):
+        tok = n['key']
+        return ('gaterow' in script or blob.startswith('gate ')) and re.search(r'(^|[\s\'"])%s($|[\s\'"])' % re.escape(tok), blob) is not None
     if k == 'tl':
         if blob.startswith('ltl '):
             return True
-        return ('T:check-tests-lane' in labs or 'T:check-tests-lane' in blob or TL_SCRIPT in blob) and ('gaterow' in script or 'GATEEV' in blob)
+        return ('T:check-tests-lane' in blob or TL_SCRIPT in blob) and ('gaterow' in script or 'GATEEV' in blob)
     if k == 'clippy':
         tgt = n.get('manifest') or '-p ' + n['pkg']
         return 'cargo clippy' in blob and tgt in blob

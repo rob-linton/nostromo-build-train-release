@@ -189,8 +189,60 @@ tl_old = {'l4tl7001-11111111-g': ('ended', 0, 50, 90, [('T:check-tests-lane', 0)
 check('a rows-run tests-lane row without GATEEV does not answer the arm NOT-RUN (the 07:15Z LOST class)',
       N.need_state(M(A_TL), tl_old, {'l4tl7001-11111111-g': (40, '/tmp/lane_six/queue-X-l1-rows-run.sh', 'T:check-tests-lane|( cargo test ...)')}, {}, 100)[0] == 'NEVER-PLACED')
 check('the tlg form (GATEEV in its step) does', N.need_state(M(A_TL), tl_old, {'l4tl7001-11111111-g': (40, '/tmp/lane_six/queue-X-l1-rows-run.sh', 'T:check-tests-lane|( ... GATEEV-VERDICT ...)')}, {}, 100)[0] == 'RAN-GREEN-NOT-CREDITED')
+check('launched, not in the store yet: a plain rows-run tests-lane row does not answer; the tlg form (GATEEV) is LIVE',
+      N.need_state(M(A_TL), {}, {'l4tl7001-11111111-g': (40, '/tmp/lane_six/queue-X-l1-rows-run.sh', 'l4tl7001 %s T:check-tests-lane|( cargo test ...)' % H1)}, {}, 100)[0] == 'NEVER-PLACED'
+      and N.need_state(M(A_TL), {}, {'l4tl7001-11111111-g': (40, '/tmp/lane_six/queue-X-l1-rows-run.sh', 'l4tl7001 %s T:check-tests-lane|( ... GATEEV-VERDICT ...)' % H1)}, {}, 100)[0] == 'LIVE')
 cv = {'cover7001gb5f1-11111111-8': ('running', None, 50, None, [], '/var/tmp/example-lane/rr/queue-X-gaterow.sh')}
 check('an autocover gate row running for the token: LIVE', N.need_state(M(A_NR), cv, {'cover7001gb5f1-11111111-8': (40, '/var/tmp/example-lane/rr/queue-X-gaterow.sh', '%s cover7001gb5f1 scripts/check-bin-target-tests.sh ' % H1)}, {}, 100)[0] == 'LIVE')
+
+print('# #86192 (10 Dec, XO via observer): a GREEN full chat run labelled T:chat-tests-full never covers the gate row T:check-chat-tests.py')
+# the signer's own lines, its full REFUSE block of 2026-12-10T08:28:24Z at head b85f6b4b (autosign-timer.log)
+C1 = ('T: scripts-only PR: scripts/check-chat-tests.py needs a green gate row T:check-chat-tests.py at this head gate=scripts/check-chat-tests.py '
+      '(its self-test or the gate it serves)')
+C2 = ('T: scripts-only PR: scripts/test-check-chat-tests.sh needs a green gate row T:test-check-chat-tests at this head gate=scripts/test-check-chat-tests.sh '
+      '(its self-test or the gate it serves)')
+LOG86192 = ('== 2026-12-10T08:28:24Z round 9 ready: 86192\n#86192 b85f6b4b base=main REFUSE\n   R: no job log at this head\n   %s\n   %s\n'
+            '   THREE-CHECKS: none deferred (THREE-NONE off (/var/tmp/lane-nine/union/THREE-OFF)): docs-only, no union check of the three (observer P=A)\n') % (C1, C2)
+b92 = N.last_full(N.parse_blocks(LOG86192))[(86192, 'b85f6b4b')]
+H92 = '16549ffd9adb866bb2c73d2afaf4ab87adea89fe'
+VT = N.ts('2026-12-10T08:28:24Z')
+# the two rows the store and rr/launch hold at that head (both ended rc 0 at 1796893449 / 1796893181, after the verdict)
+ROWS92 = {'l2cf86192r-b85f6b4b-4': ('ended', 0, 1796893130, 1796893449, [('T:chat-tests-full', 0)], '/tmp/lane_six/queue-X-l1-rows-run.sh'),
+          'l2cs86192r-b85f6b4b-6': ('ended', 0, 1796893152, 1796893181, [('T:test-check-chat-tests', 0)], '/var/tmp/example-lane/rr/queue-X-gaterow.sh')}
+BLOBS92 = {'l2cf86192r-b85f6b4b-4': (1796893130, '/tmp/lane_six/queue-X-l1-rows-run.sh',
+                                     'l2cf86192r %s T:chat-tests-full|( cd .. && export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH && flutter --version 2>/dev/null '
+                                     '| head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; CHAT_TESTS_FLUTTER=$HOME/flutter/bin/flutter python3 scripts/check-chat-tests.py ) ' % H92),
+           'l2cs86192r-b85f6b4b-6': (1796893152, '/var/tmp/example-lane/rr/queue-X-gaterow.sh', '%s l2cs86192r scripts/test-check-chat-tests.sh ' % H92)}
+n1, n2 = M(C1), M(C2)
+check('(1) the real reason maps to a gate need with the signer\'s own label T:check-chat-tests.py (gate_row_label keeps .py)',
+      (n1['kind'], n1['key'], N.need_label(n1)) == ('gate', 'scripts/check-chat-tests.py', 'T:check-chat-tests.py') and N.gate_row_label(n1['key']) == 'check-chat-tests.py')
+check('(2) the green T:chat-tests-full row (same script, rows-run) does NOT cover it: NEVER-PLACED',
+      N.need_state(n1, ROWS92, BLOBS92, {}, VT) == ('NEVER-PLACED', ''))
+check('    while the exact-label gaterow T:test-check-chat-tests, green after the verdict, does cover its own need (no duplicate)',
+      N.need_state(n2, ROWS92, BLOBS92, {}, VT) == ('RAN-GREEN-AFTER', 'l2cs86192r-b85f6b4b-6'))
+check('    nor does a gaterow row that names the script but records another step label (the 84a3e8e matcher took it on the token)',
+      N.need_state(n1, {'gx-b85f6b4b-1': ('ended', 0, VT + 5, VT + 60, [('T:chat-tests-full', 0)], '/var/tmp/example-lane/rr/queue-X-gaterow.sh')},
+                   {'gx-b85f6b4b-1': (VT + 5, '/var/tmp/example-lane/rr/queue-X-gaterow.sh', '%s gx scripts/check-chat-tests.py ' % H92)}, {}, VT)[0] == 'NEVER-PLACED')
+check('    a row carrying the exact label T:check-chat-tests.py does cover it',
+      N.need_state(n1, dict(ROWS92, **{'l2cq-b85f6b4b-9': ('ended', 0, VT + 5, VT + 60, [('T:check-chat-tests.py', 0)], '/var/tmp/example-lane/rr/queue-X-gaterow.sh')}), BLOBS92, {}, VT)[0] == 'RAN-GREEN-AFTER')
+kept = [n for n in (n1, n2) if N.need_state(n, ROWS92, BLOBS92, {}, VT)[0] not in ('LIVE', 'RAN-GREEN-AFTER', 'EXPIRED-PENDING')]
+c92 = N.build_calls(86192, 'unowned', kept + [M('R: no job log at this head')], None)
+check('(1) the reader emits exactly the gaterow call for the script, nothing for the covered need',
+      [c for c, _, _ in c92] == ["L6_GATEROW_CMDLINE=1 L6_GATEROW_ROOT_CWD=1 gate 86192 $H nxgr86192n 1 'scripts/check-chat-tests.py'"] and C1 in c92[0][1] and C2 not in c92[0][1])
+check('    the parsed block holds exactly the signer\'s three reason lines', b92['reasons'] == ['R: no job log at this head', C1, C2])
+# (3) the de-dup must fail closed on the label: a matcher loosened to the script path or to the kind marks it covered
+loose_script = lambda n, script, blob, labels=(): n['key'] in blob or any(n['key'] in l for l, _ in labels)
+loose_kind = lambda n, script, blob, labels=(): n['kind'] in ('gate', 'notarm', 'selftest') and bool(labels)
+real = N.answers
+try:
+    states = []
+    for lo in (loose_script, loose_kind):
+        N.answers = lo
+        states.append(N.need_state(n1, ROWS92, BLOBS92, {}, VT)[0])
+finally:
+    N.answers = real
+check('(3) loosened to script or to kind, the T:chat-tests-full row WOULD count as covering it (so (2) is the check that catches that loosening)',
+      states == ['RAN-GREEN-AFTER', 'RAN-GREEN-AFTER'])
 
 print('# merge-tree first: a real conflict is REBASE FIRST and no rows (local git remote, as test_prtrack)')
 rd = tempfile.mkdtemp(prefix='n2r-mt-'); rem = os.path.join(rd, 'remote.git'); wk = os.path.join(rd, 'work')
