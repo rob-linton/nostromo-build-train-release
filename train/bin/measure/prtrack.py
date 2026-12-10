@@ -38,6 +38,7 @@ ORDER = ('REFUSED-IDLE', 'SIGNED', 'NO-VERDICT', 'RED', 'IN-QUEUE', 'TESTING', '
 # while the parent is open: once the parent merges or closes, the change is judged as any other again.
 WAITS = os.path.join(STATE, 'pr-track', 'waits-on.tsv')
 KEEP_S = 7 * 86400
+HIST_S = 86400                 # every 10-min run kept this long in pr-track/hist/ (the observer, 10 Dec: name a STUCK change by PR)
 FIELDS = 'number,createdAt,updatedAt,isDraft,labels,baseRefName,headRefName,headRefOid,mergeable,author,title'
 
 
@@ -234,17 +235,32 @@ def gather(now, c, prs, procs, waiters, slog=None, waits=None):
 
 
 def write(recs, now, out_dir=None):
-    """latest.jsonl replaced whole; the hour's snapshot replaced by each run in that hour; snapshots older than KEEP_S
-    removed. -> the snapshot path."""
+    """latest.jsonl replaced whole (the one it replaces kept as previous.jsonl); the hour's snapshot replaced by each run in
+    that hour; every run also kept in hist/<YYYYMMDDTHHMMZ>.jsonl for HIST_S (24 h); hour snapshots older than KEEP_S
+    removed. -> the hour snapshot path."""
     d = out_dir or os.path.join(STATE, 'pr-track')
     os.makedirs(d, exist_ok=True)
     body = ''.join(json.dumps(r, sort_keys=True) + '\n' for r in recs)
     head = json.dumps({'t': int(now)}) + '\n'
-    for name in ('latest.jsonl', time.strftime('%Y%m%dT%HZ.jsonl', time.gmtime(now))):
-        tmp = os.path.join(d, '.%s.tmp' % name)
+    if os.path.exists(os.path.join(d, 'latest.jsonl')):      # the run before this one, so a change between runs can be named by PR
+        try:
+            os.replace(os.path.join(d, 'latest.jsonl'), os.path.join(d, 'previous.jsonl'))
+        except OSError:
+            pass
+    hd = os.path.join(d, 'hist')                                 # every run for HIST_S (24 h), named by the minute
+    os.makedirs(hd, exist_ok=True)
+    for dd, name in ((d, 'latest.jsonl'), (d, time.strftime('%Y%m%dT%HZ.jsonl', time.gmtime(now))),
+                     (hd, time.strftime('%Y%m%dT%H%MZ.jsonl', time.gmtime(now)))):
+        tmp = os.path.join(dd, '.%s.tmp' % name)
         with open(tmp, 'w') as fh:
             fh.write(head + body)
-        os.replace(tmp, os.path.join(d, name))
+        os.replace(tmp, os.path.join(dd, name))
+    for old in glob.glob(os.path.join(hd, '20*Z.jsonl')):
+        try:
+            if os.path.getmtime(old) < now - HIST_S:
+                os.remove(old)
+        except OSError:
+            pass
     for old in glob.glob(os.path.join(d, '20*Z.jsonl')):
         try:
             if os.path.getmtime(old) < now - KEEP_S:
