@@ -59,6 +59,20 @@ for f in "$D"/*.qx; do
     ja=$(python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("sha","")+"\t"+" ".join(str(d.get("args","")).split()))' "$j" 2>/dev/null)
     [ "${ja%%$'\t'*}" = "$H" ] && [ "${ja#*$'\t'}" = "$(tr -s ' ' <<< "$want" | sed 's/ $//')" ] && { dup=$j; break; }; done; fi
   [ -z "$dup" ] || { echo "$(date -u +%FT%TZ) DROPPED $k: launched elsewhere since the record ($(basename "$dup"))" >> "$L"; mv -f "$f" "$f.dropped-$ts"; continue; }
+  # L6 10 Dec 11:2xZ (XO, ROW-LAUNCHED-REPEATEDLY on #85993: three tl copies at one head, u/v from two wxq chains of one key
+  # beside autocover's own waiter). A LIVE TWIN means the row is still being asked for, so a re-place would double it:
+  #   (1) a wxq unit of this same key is still active (an earlier re-place of it waits or runs), or
+  #   (2) rr/slotpick-waiters.tsv holds a live pid whose key names this tag and this sha (or this tag, for a key with no sha:
+  #       rows-run waiters hint "<tag> #<PR> ..."). The tag is the first arg that is neither a 40-hex sha nor T:/scripts/.
+  tw=; act=$(if [ -n "${WX_ACTIVE_CMD:-}" ]; then $WX_ACTIVE_CMD; else systemctl --user list-units --type=service --state=active,activating --no-legend --plain 2>/dev/null | awk '{print $1}'; fi)
+  grep -q "^l6-rows-wxq-$(sed 's/[][\.*^$]/\\&/g' <<< "$k")-[0-9TZ]*\.service$" <<< "$act" && tw="active unit l6-rows-wxq-$k-*"
+  if [ -z "$tw" ]; then tg=; for x in "${args[@]}"; do case "$x" in T:*|scripts/*|*/*) ;; *) [[ "$x" =~ ^[0-9a-f]{40}$ ]] || { tg=$x; break; };; esac; done
+    if [ -n "$tg" ]; then while IFS=$'\t' read -r wk _ || [ -n "${wk:-}" ]; do wp=${wk##*|}; wk=${wk%|*}; [[ "$wp" =~ ^[0-9]+$ ]] || continue
+        case " $wk " in *" $tg "*) ;; *) continue;; esac
+        if [[ "$wk" =~ [0-9a-f]{40} ]]; then case "$wk" in *"$H"*) ;; *) continue;; esac; fi
+        kill -0 "$wp" 2>/dev/null && { tw="live waiter pid $wp ($tg)"; break; }
+      done < "${WX_WAITERS:-/var/tmp/example-lane/rr/slotpick-waiters.tsv}"; fi; fi
+  [ -z "$tw" ] || { echo "$(date -u +%FT%TZ) DROPPED $k ${p:+#$p }${H:0:8}: live twin ($tw): a re-place would double the row" >> "$L"; mv -f "$f" "$f.dropped-$ts"; continue; }
   if [ "${WX_DRY:-0}" = 1 ]; then echo "$(date -u +%FT%TZ) REPLACED(dry) $k ${p:+#$p }${H:0:8}: cd $cwd && $line" >> "$L"
   else systemd-run --user --unit="l6-rows-wxq-$k-$ts" --collect bash -c "cd $(printf %q "$cwd") && $line > /tmp/lane_six/wxq-$k-$ts.out 2>&1" >/dev/null 2>&1 \
          && echo "$(date -u +%FT%TZ) REPLACED $k ${p:+#$p }${H:0:8} -> unit l6-rows-wxq-$k-$ts" >> "$L" \
