@@ -1717,7 +1717,7 @@ check("panels, the reader's choice wins: a kept 'open' or 'closed' is put on eve
 check("panels, no flicker: the page starts hidden until the choices are put back, shows at once with no script, and shows anyway after 1.5 s",
       '<html lang="en" class="lp-wait">' in pdoc and "html.lp-wait #main{visibility:hidden;animation:lpshow 0s 1.5s forwards}" in L.CSS and
       re.search(r"<noscript>[^/]*<style>html\.lp-wait #main\{visibility:visible!important\}</style></noscript>", pdoc) is not None)
-check("panels, layout: folded panels are tiles in an auto-fill grid, first; an open one spans the row, below the tiles", "grid-template-columns:repeat(auto-fill,minmax(280px,1fr))" in L.CSS and ".panel[open]{grid-column:1/-1;order:1}" in L.CSS)
+check("panels, layout (the Captain, 10 Dec 13:5x): each panel, folded or open, is full width in the page's own order; a folded one is its summary where the full panel was, and nothing is reordered", ".panels{display:flex;flex-direction:column;gap:12px}" in L.CSS and "width:100%" in L.CSS and not re.search(r"(?<![a-z-])order:", L.CSS) and "grid-column:1/-1" not in L.CSS and "auto-fill,minmax(280px" not in L.CSS)
 
 
 def lum(hx):

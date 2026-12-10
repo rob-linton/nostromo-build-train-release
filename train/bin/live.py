@@ -1756,7 +1756,7 @@ tr.k-plan>td:first-child{border-left-color:var(--kp)}tr.k-fix>td:first-child{bor
 .kc-guest{background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--ink)}.kc-docs{background:var(--card);color:var(--mute);box-shadow:inset 0 0 0 1.5px var(--mute)}.slot .est{font-size:12px;line-height:1.3;margin-top:3px;white-space:normal;overflow-wrap:anywhere}
 .kc-warn{background:var(--warn)}.kc-note{background:var(--card);color:var(--warn);box-shadow:inset 0 0 0 1.5px var(--warn)}
 .grp li.z{color:var(--mute)}.by{font-size:13px;margin:3px 0 0}.by .chip{margin:0 3px 0 8px}.by .n{font-variant-numeric:tabular-nums;font-weight:650}
-.panels{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;align-items:start}.panels>.panel{margin:0}.panel[open]{grid-column:1/-1;order:1}
+.panels{display:flex;flex-direction:column;gap:12px}.panels>.panel{margin:0;width:100%;box-sizing:border-box}
 details.panel>summary{cursor:pointer;list-style:none;border-radius:6px}details.panel>summary::-webkit-details-marker{display:none}details.panel>summary:focus-visible{outline:2px solid var(--fill);outline-offset:4px}
 details.panel>summary h2{margin:0 0 4px;flex-wrap:wrap;gap:4px 10px}.panel[open]>summary{margin-bottom:12px}
 .panel .sum{display:flex;justify-content:space-between;align-items:baseline;gap:10px;font-size:13.5px;line-height:1.4;color:var(--mute)}.panel .sum .st{min-width:0;overflow-wrap:anywhere}.panel .sum .fold{flex:none;opacity:1}
