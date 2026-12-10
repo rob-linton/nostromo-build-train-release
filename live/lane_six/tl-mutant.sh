@@ -16,6 +16,9 @@
 #    caller's test-lane environment (the row wraps this script in the lane wrapper).
 # Last line: 'TL-MUTANT VERDICT=<PASS|MAJOR|INCONCLUSIVE> ...'; exit 0 only on PASS. TL_MUTANT_DRY=1 stops after the
 # selection (no cargo). TL_MUTANT_SAMPLE sets the sample size (default 12).
+# v3 (10 Dec, XO): every program's full output is kept in TL_MUTANT_KEEP (default
+# ~/review_lane/detached/tl-mutant-<h8>-<stamp>/<set>.<prog>.log, printed as kept=), and a failing program's own line
+# carries status=FAILED so a row filter that keeps FAILED lines keeps it beside its detail lines (v2 lost the name).
 set -uo pipefail
 H=${1:-}; SEED=16208; K=${TL_MUTANT_SAMPLE:-12}
 MARK="TL-MUTANT-MARK-${SEED}-create_tag_handler"
@@ -68,6 +71,9 @@ v=$(cargo --version 2>/dev/null) || fin INCONCLUSIVE "cargo is not runnable"
 case "$v" in cargo\ [0-9]*) ;; *) fin INCONCLUSIVE "cargo on PATH is not a real cargo ($v)" ;; esac
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$SRC/backend/target}"
 say "cargo=$v target=$CARGO_TARGET_DIR"
+KEEP=${TL_MUTANT_KEEP:-$HOME/review_lane/detached/tl-mutant-${H:0:8}-$(date -u +%Y%m%dT%H%M%SZ)}
+mkdir -p "$KEEP" || fin INCONCLUSIVE "cannot make keep dir $KEEP"
+say "kept=$KEEP (one <set>.<prog>.log per program)"
 dmark=0; drun=0; dnodata=0; dother=0; smark=0; srun=0; snodata=0
 runp() { # <set> <prog>: run one program against the mutant; print one line; set R_MARK R_RAN R_RC
   local o="$T/out.$2" ; cargo test --locked -p sample_project-api --test "$2" -- --test-threads=1 > "$o" 2>&1; R_RC=$?
@@ -75,7 +81,9 @@ runp() { # <set> <prog>: run one program against the mutant; print one line; set
   # v2: the marker counts only as a panic message (a line that IS the marker, or "panicked at ...: <marker>"); the
   # compiler's unreachable-code warning quotes the source line `panic!("<marker>")` and must not count (v1 counted it).
   R_MARK=0; [ "$R_RC" != 0 ] && grep -qE "^$MARK\$|panicked at .*$MARK" "$o" && R_MARK=1
-  say "prog set=$1 name=$2 rc=$R_RC ran=$R_RAN marker=$R_MARK"
+  cp "$o" "$KEEP/$1.$2.log" 2>/dev/null || say "keep-copy-failed prog=$2"
+  local st=ok; [ "$R_RC" != 0 ] && st=FAILED
+  say "prog set=$1 name=$2 rc=$R_RC ran=$R_RAN marker=$R_MARK status=$st kept=$1.$2.log"
   if [ "$R_MARK" = 1 ]; then grep -E "^test .* FAILED|^$MARK\$|panicked at" "$o" | head -n 6 | sed 's/^/TL-MUTANT   | /'
   elif [ "$R_RC" != 0 ]; then grep -E '^test .* FAILED|^error(\[|:)|panicked at|^test result' "$o" | head -n 8 | sed 's/^/TL-MUTANT   | /'; fi
 }
@@ -90,6 +98,7 @@ for p in $scand; do
   [ "$R_MARK" = 1 ] && smark=$((smark+1))
   [ "$R_RAN" = 0 ] && snodata=$((snodata+1))
 done
+say "kept=$KEEP"
 c="dropped-run=$drun (url=$(n "$dcand") sample=$(n "$samp")) dropped-marker=$dmark dropped-nodata=$dnodata dropped-otherfail=$dother selected-run=$srun selected-marker=$smark selected-nodata=$snodata"
 [ "$dmark" -gt 0 ] && fin MAJOR "a dropped program covers the change: $c" 1
 [ "$smark" -lt 1 ] && fin INCONCLUSIVE "positive control failed (no selected program caught the marker): $c" 1
