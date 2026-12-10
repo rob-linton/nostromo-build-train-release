@@ -860,7 +860,7 @@ SELFTEST_STRICT = {
     'scripts/test-cluster-mode-local-bringup.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=17',
     'scripts/test-cluster-mode-local-join.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=17',
     # :472-474 (blob eab3a3ee at 3081e667): FLOOR=60 :38, 64 arms. test-bake-provision is a 5-line wrapper that execs this file.
-    'scripts/test-appliance-image-vmware.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=60',
+    'scripts/test-appliance-image-vmware.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=6[01]',   # L9 10 Dec (observer YES + XO minute): #85669 moves its own floor to 61 (the floor moves in the same PR); MIN 64 unchanged
     'scripts/test-bake-provision.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=60',
     # :121-123 (blob 3a7fdfcf at 3081e667): "VERDICT=PASS arms=$n" only when fail = 0 AND n >= 14 (the floor is literal in the test
     # and not printed); else "VERDICT=FAIL arms=$n" exit 1; its NO DATA (:24) exits 2. Its failures print "  FAIL " (:29, sbad).
@@ -3137,7 +3137,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-10.4'   # L9 10 Dec: #86099 check-test-migration-runner.py strict lines (plain + --self-test)
+GRADE_VERSION = '2026-12-10.5'   # L9 10 Dec: test-appliance-image-vmware strict line accepts floor=6[01] (#85669)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.

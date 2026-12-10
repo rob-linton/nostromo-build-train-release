@@ -70,4 +70,4 @@ while read -r P h8 lab; do
   setsid bash -c "$(declare -f lm_bg); lm_bg \"\$@\"" _ "$RR" "$W" "$P" "$h8" "$lab" "$sfx" "$re" "$H" "$mb" "$PG" "$LB" "$ANS" </dev/null >/dev/null 2>&1 &
   echo $! > "$W"; echo "LAUNCH-BG #$P ${h8} $lab: one background waiter (pid $!, waits up to ${LM_BG_WAIT_S:-14400} s for a slot; result to $LB)"; n=$((n + 1))
 done
-timeout 75 bash /var/tmp/lane-nine/gateev-grade-pass.sh >/dev/null 2>&1   # v6.1 10 Dec (observer YES, driver (i)): the GATEEV-GRADE net after each round; it bounds itself (GG_TIMEOUT 60 s)
+setsid bash "${LM_GG:-/var/tmp/lane-nine/gateev-grade-pass.sh}" </dev/null >/dev/null 2>&1 &   # v6.2 10 Dec (observer YES + XO minute): the GATEEV-GRADE net, DETACHED (own lock, own 150 s bound), so it adds nothing to the round
