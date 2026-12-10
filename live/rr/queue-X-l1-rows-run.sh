@@ -5,7 +5,7 @@
 (
 set -u; cd /var/tmp/example-lane/rr
 T=${1:?tagprefix}; H=${2:?sha}; shift 2; [ ${#H} = 40 ] || { echo NEED-FULL-SHA; exit 2; }
-( . ./slot${L6_SLOT}-q.sh; P="$P|^ *Running |^ *Doc-tests |^test result|panicked|FAILED|^warning|^error|^ *--> |^E2E-|passed|failed"
+( . ./slot${L6_SLOT}-q.sh; P="$P|^ *Running |^ *Doc-tests |^test result|panicked|FAILED|^warning|^error|^ *--> |^E2E-|passed|failed|^GATEEV"
 eval "$(declare -f q | sed -f /var/tmp/example-lane/rr/q-rows-run.sed)"   # L6 5 Dec: Running + result lines in ONE ordered pass (L9: signer ties a result to the Running line before it)
 # Observer 08:39 / 09:25 (XO 5 Dec): while cluster-mode is off by the Captain's order (gated-rows.py PER_PR_EXCLUDE holds
 # sample_project-api[cluster-mode]; cluster-mode-off.py, fail closed: unknown = on), the step labelled exactly
@@ -17,6 +17,11 @@ steps=(); real=0; for s in "$@"; do
     echo "SKIPPED T:node-fingerprint: cluster-mode is off (gated-rows.py PER_PR_EXCLUDE; observer 08:39)"
     steps+=("T:node-fingerprint-SKIPPED|echo SKIPPED T:node-fingerprint, the fingerprint scan did NOT run: cluster-mode is off by the Captain order, gated-rows.py PER_PR_EXCLUDE, observer 08:39"); continue; fi
   st="${s//@TL@/$TL}"
+  # L9 10 Dec (observer ruling via XO, wrong-verdict class): a BARE gate step (bash ../scripts/x.sh, python3 ../scripts/x.py or the
+  # env -C .. forms, label = the gate's own T:<x>) gets queue-X-gaterow's step shape and its GATEEV lines (l6-gateev.snip), so the
+  # signer's existing strict reader grades it as a gate row. Every other step is unchanged (rowsrun-gateev.sh).
+  [ -n "${l9gev+x}" ] || { . "${L9_ROWSRUN_GATEEV:-/var/tmp/example-lane/rr/rowsrun-gateev.sh}" && l9gev=1 || l9gev=0; }
+  if [ "$l9gev" = 1 ]; then n=$(l9_rowsrun_gateev "$st"); [ "$n" != "$st" ] && { echo "GATEEV-WRAP ${st%%|*}"; st=$n; }; fi
   # XO 5 Dec (L2 backlog: 50 PRs blocked on clippy): every cargo clippy call in a row step carries --all-targets (the signer
   # credits a clippy step only with it). clippy-at.py adds it where missing and says so; a step with no clippy is untouched.
   case "$st" in *"cargo clippy"*) n=$(printf '%s' "$st" | python3 -I /var/tmp/example-lane/rr/clippy-at.py) || n=$st
@@ -28,5 +33,5 @@ steps=(); real=0; for s in "$@"; do
   steps+=("$st"); real=$((real+1)); done
 [ $real -gt 0 ] || { echo "ERROR: no step left to launch for ${T} (only skipped steps)"; exit 2; }
 q ${T}-${H:0:8}-${L6_SLOT} $H "${steps[@]}"
-) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^SKIPPED |^CLIPPY-ALL-TARGETS |^TL-DUP '
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^SKIPPED |^CLIPPY-ALL-TARGETS |^TL-DUP |^GATEEV-WRAP '
 )
