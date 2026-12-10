@@ -38,9 +38,14 @@ for a in "$@"; do n=${a%%:*}; h=${a#*:}
   # check-migration-order.sh runs here on the dev box against the PR's base tip (main -> origin/main, anything else ->
   # origin/integration/ExampleOrg-agents, the script's own default) and is appended to the res json as one more gate:
   # rc 0 = OK or NONE, 1 = BAD (a new version not above the tip's max), 2 = could not look (never a pass).
-  mo_b=$(gh pr view "$n" --json baseRefName -q .baseRefName 2>/dev/null); case "$mo_b" in main) mo_t=origin/main;; *) mo_t=origin/integration/ExampleOrg-agents;; esac
-  git -C $GR fetch -q origin "+refs/heads/${mo_t#origin/}:refs/remotes/$mo_t" 2>/dev/null
-  mo_o=$(bash /var/tmp/lane-nine/check-migration-order.sh "$hf" "$mo_t" 2>&1); mo_rc=$?; mo_o=$(tail -n 1 <<< "$mo_o")
+  # L9 10 Dec (XO): gh needs -R here (the arm's cwd is not a clone); an unreadable base was read as integration, so every
+  # main PR was measured against integration's tip. Now: main or integration/ExampleOrg-agents only; anything else is rc 2.
+  mo_b=$(gh pr view "$n" -R ExampleOrg/sample_project --json baseRefName -q .baseRefName 2>/dev/null); mo_t=
+  case "$mo_b" in main) mo_t=origin/main;; integration/ExampleOrg-agents) mo_t=origin/integration/ExampleOrg-agents;; esac
+  if [ -n "$mo_t" ]; then
+    git -C $GR fetch -q origin "+refs/heads/${mo_t#origin/}:refs/remotes/$mo_t" 2>/dev/null
+    mo_o=$(bash /var/tmp/lane-nine/check-migration-order.sh "$hf" "$mo_t" 2>&1); mo_rc=$?; mo_o=$(tail -n 1 <<< "$mo_o")
+  else mo_rc=2; mo_o="MIGRATION-ORDER COULD-NOT-LOOK base '${mo_b:-unreadable}' of #$n (gh)"; fi
   echo "$n GATE rc=$mo_rc L9:check-migration-order.sh $mo_o" | emit $n
   python3 - /var/tmp/example-lane/arm_worker/l6-$n-res-$HOSTN-par.json "$mo_rc" "$mo_o" <<'PY' 2>/dev/null || echo "$n MIGRATION-ORDER-NOT-RECORDED (res json unreadable)" | emit $n
 import json,sys
