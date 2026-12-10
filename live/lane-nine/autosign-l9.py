@@ -50,6 +50,7 @@ COLLECT = r'''set -u; cd ~/review_lane/detached 2>/dev/null || exit 0
 for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
   e=$(tail -n 3 "$f" | grep -o 'DETACHED-END rc=[0-9]*' | tail -n 1); st=$(grep -c 'REMOTE-RUN START' "$f"); grep -q 'disk still at or over 90%% after emptying' "$f" && e="DETACHED-END NOTRUN-DISK"; [ -n "$e" ] && grep -qs 'No space left on device' "$f" $(grep -oE 'RAW=[^ ]+' "$f" | cut -d= -f2) && e="DETACHED-END NOTRUN-ENOSPC" 
   echo "@@R $f $(stat -c %%Y "$f") $st ${e:-RUNNING}"
+  hd=$(grep -m1 -oE '^REMOTE-RUN START .* head=[0-9a-f]{40}' "$f" | grep -oE 'head=[0-9a-f]{40}' | tail -n 1 | cut -c6-); [ -n "$hd" ] && echo "@@HD $f $hd"   # L9 10 Dec NOT-ARM (observer (a)): the row's own head40
   awk -v F="$f" 'function refl(l) { return (l ~ /too many clients/ || (l ~ /[Cc]onnection refused/ && l ~ /127\.0\.0\.(1|2|12)(:5432|"?, port 5432)([^0-9]|$)/)) }
     function an(l,  nm) { gsub(/\033\[[0-9;]*[A-Za-z]/, "", l)
       if (l ~ /^---- .* stdout ----$/) { nm=l; sub(/^---- /, "", nm); sub(/ stdout ----$/, "", nm); cur=nm; fl[nm]=1; msg=0; return }
@@ -1175,6 +1176,8 @@ def collect(h8s):
                 # when it shows that refusal and no panic/assert/FAILED/compile error. Anything else is a red.
                 if m and p[-1] == '@@DBNOTRUN' and int(m.group(1)) != 0: logs[p[1]].setdefault('notrun', []).append(m.group(2))
                 elif m: logs[p[1]]['steps'].append((m.group(2), int(m.group(1))))
+            elif p[0] == '@@HD' and p[1] in logs and len(p) == 3 and re.fullmatch(r'[0-9a-f]{40}', p[2]):   # L9 10 Dec NOT-ARM: the row's head40 (REMOTE-RUN START head=)
+                logs[p[1]]['head40'] = p[2]
             elif p[0] == '@@EF' and p[1] in logs:   # XO 2 Dec: this red step's ONLY failures are engine_unreachable
                 logs[p[1]].setdefault('ef', set()).add(p[2])
             elif p[0] == '@@V' and p[1] in logs and len(p) >= 5:   # XO 2 Dec: per-step tests-run counts (vacuous-step rule)
@@ -2256,6 +2259,41 @@ def arm_notrun_covered(key, newest, logs, backend_touched=None, readers_block=NT
         return all(c > 0 and r.startswith('ok (NOTHING-TO-RUN') for c, r in res)
     return all(c > 0 for c, _ in res)
 
+def notarm_row_credit(gs, H, newest, logs):
+    """L9 10 Dec (XO + observer (a), after 18 heads / 12 PRs sat on a missing hand GATEROW-GREEN line): a NOT-ARM gate with no
+    receipt line is credited from the green queue-X-gaterow row's OWN GATEEV block, through the same gate_evidence rule
+    arm_notrun_covered uses. (tag, why) when credited, (None, why) when not. Refuses unless ALL hold: no row still running at
+    this head (its result is not known yet); the NEWEST T:<label> step at this head is rc 0 (an older green never outvotes a
+    newer red); that row's own head40 (REMOTE-RUN START head=) is H; it carries a GATEEV block for exactly gs (a +--self-test
+    block never counts); and that block passes gate_evidence (GATE_SUCCESS_MAP_V2's exact success line, strict count).
+    Pure (fixture: /var/tmp/lane-nine/notarm/test-notarm.sh)."""
+    lab = 'T:' + gate_row_label(gs)
+    run = sorted(f for f, v in logs.items() if v.get('end') == 'RUNNING')
+    if run: return None, f'a row is still running at this head ({run[0]}): the newest {lab} result is not known yet'
+    n = newest.get(lab) if isinstance(newest, dict) else None
+    if not n: return None, f'no {lab} row at this head'
+    if n[0] != 0: return None, f'the newest {lab} row is red (rc={n[0]}, {n[1]}): an older green never counts'
+    v = logs.get(n[1]) or {}
+    if v.get('head40') != H: return None, f'{n[1]} ran head {str(v.get("head40"))[:12]}, not this head {H[:12]}'
+    ev = (v.get('gateev') or {}).get(gs)
+    if not ev: return None, f'{n[1]} has no GATEEV block for {gs}'
+    c, w = gate_evidence(dict(ev, backend_touched=None, readers_block=NTR_READERS_UNREAD, lock_only=None))
+    if c <= 0: return None, f'{n[1]} GATEEV for {gs} does not pass gate_evidence ({w})'
+    return (n[1][:-4] if n[1].endswith('.log') else n[1]), f'gate_evidence ok {n[1]} ({w})'
+
+def notarm_verdict(gates, rec, H, newest, logs, where='rr/receipt-notes'):
+    """(why lines, receipt note lines) for the NOT-ARM gates of a main head. A hand "GATEROW-GREEN <gs> " line in rec (the
+    receipt notes, or gated-ok once signed) stays an override; else notarm_row_credit decides, and a credit becomes the note
+    line "GATEROW-GREEN <gs> <tag>  # signer: ..." the sign copies into the receipt (rr/automerge.sh:85 greps
+    "GATEROW-GREEN <gs> "). Pure (fixture: /var/tmp/lane-nine/notarm/test-notarm.sh)."""
+    why, notes = [], []
+    for gs in gates:
+        if re.search(r'^\s*GATEROW-GREEN ' + re.escape(gs) + r' ', rec, re.M): continue
+        tg_, nw_ = notarm_row_credit(gs, H, newest, logs)
+        if tg_: notes.append(f'GATEROW-GREEN {gs} {tg_}  # signer: {nw_}')
+        else: why.append(f'N: NOT-ARM gate {gs} needs a green row (rr/queue-X-gaterow.sh) and a "GATEROW-GREEN {gs} <tag>" line in {where}/<head40> (the main loop refuses without it); the signer could not credit a row: {nw_}')
+    return why, notes
+
 # XO 3 Dec ruling (#85209, #85187; same class as #85201/#85207/#85178/#85182): a PR whose changed files are ALL under
 # scripts/** or .claude/** has nothing for the backend test step to run, so "T: zero tests reported" is not a refusal for it.
 # Its T is met instead by, for EACH changed scripts/*.sh|*.py: a green gate row at the head for its own self-test
@@ -3237,7 +3275,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-10.10'   # L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-10.12'   # .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
@@ -4035,9 +4073,11 @@ def main():
                     fn_ = os.path.join(OK, H) if os.path.exists(os.path.join(OK, H)) else RR + '/receipt-notes/' + H
                     try: rec = open(fn_).read()
                     except OSError: rec = ''
-                    for gs in nout.split():
-                        if not re.search(r'^\s*GATEROW-GREEN ' + re.escape(gs) + r' ', rec, re.M):
-                            why.append(f'N: NOT-ARM gate {gs} needs a green row (rr/queue-X-gaterow.sh) and a "GATEROW-GREEN {gs} <tag>" line in {'gated-ok' if os.path.exists(os.path.join(OK, H)) else 'rr/receipt-notes'}/<head40> (the main loop refuses without it)')
+                    # L9 10 Dec (XO + observer (a)): a hand line stays an override; else the green gaterow row's own GATEEV credits
+                    # the gate and the note rides into the receipt this sign writes (receipt_notes(ignored)), so rr/automerge.sh:85
+                    # reads it unchanged.
+                    nw_, nn_ = notarm_verdict(nout.split(), rec, H, newest, logs, 'gated-ok' if os.path.exists(os.path.join(OK, H)) else 'rr/receipt-notes')
+                    why += nw_; ignored += nn_
             # observer P=A (9 Dec, see THREE_KEYS): which changes defer the three checks to their union (one shared predicate)
             t3 = sh(['python3', THREE_PRED, G, mb, H], t=180)[1].strip().splitlines()[:1] if frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb) else ['THREE-NEED could-not-read (base or merge-base unreadable)']
             ignored += three_defer_lines(t3[0] if t3 else '')
