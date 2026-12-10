@@ -140,6 +140,13 @@ check('a change with waits_on is WAIT-PARENT, not CONFLICT, and unflagged for da
 check('after a week it is STUCK, like STACKED', st(pr(), facts(head_at=NOW - 8 * 86400, waits_on=84943))[2] == 'STUCK')
 check('draft and held still come first', st(pr(isDraft=True), facts(waits_on=84943))[0] == 'DRAFT' and st(pr(), facts(held=True, waits_on=84943))[0] == 'HELD')
 check('no waits_on: judged as before (CONFLICT)', st(pr(mergeable='CONFLICTING'), facts(head_at=NOW - 600))[0] == 'CONFLICT')
+
+# XO 10 Dec: a signed PR that conflicts with its base is named in the hour (signed; needs a rebase), not after CONFLICT's 8 h
+_sg = lambda mins: facts(head_at=NOW - mins * 60, signer=('SIGN', H[:8], NOW - mins * 60))
+check('signed + CONFLICTING over 60 min: STUCK', st(pr(mergeable='CONFLICTING'), _sg(61)) == ('CONFLICT', NOW - 61 * 60, 'STUCK'))
+check('signed + CONFLICTING under 60 min: not flagged', st(pr(mergeable='CONFLICTING'), _sg(59))[2] == '')
+check('refused + CONFLICTING at 61 min: not flagged (CONFLICT keeps its 8 h)', st(pr(mergeable='CONFLICTING'), facts(head_at=NOW - 61 * 60, signer=('REFUSE', H[:8], NOW - 61 * 60)))[2] == '')
+check('signed at an OLD head + CONFLICTING: not flagged by this rule', st(pr(mergeable='CONFLICTING'), facts(head_at=NOW - 61 * 60, signer=('SIGN', 'deadbeef', NOW - 61 * 60)))[2] == '')
 _wf = os.path.join(tempfile.mkdtemp(prefix='prt-w-'), 'waits-on.tsv')
 open(_wf, 'w').write('# pr<TAB>parent<TAB>who\n84948\t84943\tXO ruling (a) 10 Dec, L4\n84949\t84943\n15000\tabc\tx\n')
 check('read_waits: full lines only', P.read_waits(_wf) == {84948: (84943, 'XO ruling (a) 10 Dec, L4')})
@@ -158,6 +165,12 @@ _r = P.gather(NOW, _c, [pr(mergeable='CONFLICTING')], [], [], None, {7001: (None
 check('gather: a ruled hold is HELD (not LOST or CONFLICT) with its words as the reason', _r['stage'] == 'HELD' and _r['flag'] != 'LOST' and _r['why'] == 'held on purpose: parked under the account cap; L5 releases it')
 _r = P.gather(NOW, _c, [pr(mergeable='CONFLICTING')], [], [], None, {})[0]
 check('gather: no ruling, judged as before (both ways)', _r['stage'] == 'CONFLICT')
+_c.execute('delete from events'); _c.commit()
+
+_c.execute("insert into events values (?, 'signer.verdict', '7001', ?)", (NOW - 7200, _js.dumps({'verdict': 'SIGN', 'head': H[:8], 'reasons': []})))
+_c.commit()
+_r = P.gather(NOW + 300, _c, [pr(mergeable='CONFLICTING')], [], [], None, {})[0]   # 5 min past the fixture's 60-min-old head
+check('gather: signed + CONFLICTING reads STUCK with "signed; needs a rebase onto <base>"', _r['stage'] == 'CONFLICT' and _r['flag'] == 'STUCK' and _r['why'] == 'signed; needs a rebase onto main')
 _c.execute('delete from events'); _c.commit()
 
 print('# files')

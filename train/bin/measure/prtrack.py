@@ -39,6 +39,7 @@ ORDER = ('REFUSED-IDLE', 'SIGNED', 'NO-VERDICT', 'RED', 'IN-QUEUE', 'TESTING', '
 WAITS = os.path.join(STATE, 'pr-track', 'waits-on.tsv')
 KEEP_S = 7 * 86400
 HIST_S = 86400                 # every 10-min run kept this long in pr-track/hist/ (the observer, 10 Dec: name a STUCK change by PR)
+SIGNED_CONFLICT_MIN = 60        # XO 10 Dec 06:1xZ: a signed PR that conflicts with its base is STUCK after this, 'signed; needs a rebase onto <base>'
 FIELDS = 'number,createdAt,updatedAt,isDraft,labels,baseRefName,headRefName,headRefOid,mergeable,author,title'
 
 
@@ -101,6 +102,8 @@ def classify(p, f, now):
         flag = 'LOST'
     elif mins > LIMIT_MIN[st]:
         flag = {'REFUSED-IDLE': 'LOST', 'SIGNED': 'FORGOTTEN'}.get(st, 'STUCK')
+    elif st == 'CONFLICT' and here and sig[0] == 'SIGN' and mins > SIGNED_CONFLICT_MIN:
+        flag = 'STUCK'      # signed and only a rebase away from merging: name it in the hour, not after CONFLICT's 8 h
     return st, since, flag
 
 
@@ -230,7 +233,9 @@ def gather(now, c, prs, procs, waiters, slog=None, waits=None):
                     'base': p.get('baseRefName'), 'head': h8, 'mergeable': p.get('mergeable') or '', 'title': (p.get('title') or '')[:90], 'rows_at_head': len(rows),
                     'running': sum(1 for r in rows if r[0] in ('running', 'queued')), 'live': live,
                     'signer': sl[0] if sl and (sl[1] or '')[:8] == h8 else None, 'why': ('waits on #%d to merge first: %s' % (f['waits_on'], wp[1]))[:160] if st == 'WAIT-PARENT' else
-                    ('held on purpose: %s' % wp[1])[:160] if (st == 'HELD' and ruled_hold) else (reasons[0][:160] if reasons else '')})
+                    ('held on purpose: %s' % wp[1])[:160] if (st == 'HELD' and ruled_hold) else
+                    ('signed; needs a rebase onto %s' % p.get('baseRefName'))[:160] if (st == 'CONFLICT' and sl and sl[0] == 'SIGN' and (sl[1] or '')[:8] == h8) else
+                    (reasons[0][:160] if reasons else '')})
     return out
 
 
