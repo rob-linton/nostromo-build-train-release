@@ -72,10 +72,12 @@ dmark=0; drun=0; dnodata=0; dother=0; smark=0; srun=0; snodata=0
 runp() { # <set> <prog>: run one program against the mutant; print one line; set R_MARK R_RAN R_RC
   local o="$T/out.$2" ; cargo test --locked -p sample_project-api --test "$2" -- --test-threads=1 > "$o" 2>&1; R_RC=$?
   R_RAN=$(grep -E '^test result: ' "$o" | sed -E 's/.* ([0-9]+) passed; ([0-9]+) failed.*/\1 \2/' | awk '{s+=$1+$2} END{print s+0}')
-  R_MARK=0; [ "$R_RC" != 0 ] && grep -q "$MARK" "$o" && R_MARK=1
+  # v2: the marker counts only as a panic message (a line that IS the marker, or "panicked at ...: <marker>"); the
+  # compiler's unreachable-code warning quotes the source line `panic!("<marker>")` and must not count (v1 counted it).
+  R_MARK=0; [ "$R_RC" != 0 ] && grep -qE "^$MARK\$|panicked at .*$MARK" "$o" && R_MARK=1
   say "prog set=$1 name=$2 rc=$R_RC ran=$R_RAN marker=$R_MARK"
-  if [ "$R_MARK" = 1 ]; then grep -E "^test .* FAILED|$MARK" "$o" | sort -u | head -n 6 | sed 's/^/TL-MUTANT   | /'
-  elif [ "$R_RC" != 0 ]; then grep -E '^test .* FAILED|^error(\[|:)|panicked at' "$o" | head -n 4 | sed 's/^/TL-MUTANT   | /'; fi
+  if [ "$R_MARK" = 1 ]; then grep -E "^test .* FAILED|^$MARK\$|panicked at" "$o" | head -n 6 | sed 's/^/TL-MUTANT   | /'
+  elif [ "$R_RC" != 0 ]; then grep -E '^test .* FAILED|^error(\[|:)|panicked at|^test result' "$o" | head -n 8 | sed 's/^/TL-MUTANT   | /'; fi
 }
 for p in $dcand $samp; do
   runp dropped "$p"; drun=$((drun+1))
