@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 10 Dec 2026 16:42Z (03:42 AEDT 11 Dec), by a read of the clock. Live: slotpick revision-470f96784, TL-CAP 6, PICK-GAP 20, prtrack 10960726. **A87: pinned-script option ruled (L9 and L6 build, dry run first). A92 closed. A93 done. Pages: change-revision-52a5633bc, change-revision-150a9f63e re-conflicted on int (L4, L5). Windows queued: A82, A67, A79, A84.**
+Last updated: 10 Dec 2026 17:02Z (04:02 AEDT 11 Dec), by a read of the clock. Live: slotpick revision-470f96784, TL-CAP 6, PICK-GAP 20, prtrack 10960726. **A87 REVERTING (change-revision-573b1ed6c), v2 mutation re-run decides; not live. A92 closed. A93 done. Pages: change-revision-52a5633bc, change-revision-150a9f63e (int conflicts), change-revision-36459adba window-1 (L1; clears with change-revision-573b1ed6c). Windows queued: A82, A67, A79, A84.**
 
 ## Outstanding, in the order proposed to the observer
 
