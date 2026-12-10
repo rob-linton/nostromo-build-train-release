@@ -29,8 +29,9 @@ lm_bg() {   # lm_bg <RR> <W> <P> <h8> <lab> <sfx> <re> <H> <mb> <PG> <LB> <ANS>:
   local RR=$1 W=$2 P=$3 h8=$4 lab=$5 sfx=$6 re=$7 H=$8 mb=$9 PG=${10} LB=${11} ANS=${12} o why k2 la ld
   echo $$ > "$W"   # its own pid (the caller also writes $!): the marker names the live waiter
   (cd $RR && env -u L6_SLOT -u L6_GATED_MODE L6_HEADCHECK="$P $H" L6_TAGSFX=$sfx L6_GATED_ONLY="^T:$re" SLOTPICK_HOLD_WAIT_S=${LM_BG_WAIT_S:-14400} SLOTPICK_HOLD_SLEEP_S=${LM_BG_SLEEP_S:-60} bash queue-X-gated.sh $H $mb) > "$W.out" 2>&1
-  o=$(grep -oE 'DETACHED-LAUNCH rc=[0-9]+ tag=[^ ]+|GATED-NONE.*|ERROR.*|HELD-NOT-LAUNCHED|HEAD-MOVED-NOT-LAUNCHED.*|.*refused.*' "$W.out" | head -1)
+  o=$(grep -oE 'DETACHED-LAUNCH rc=[0-9]+ tag=[^ ]+|GATED-NONE.*|ERROR.*|HELD-NOT-LAUNCHED|HEAD-MOVED-NOT-LAUNCHED.*|SKIP #[0-9]+ [^ ]+: head now .*|.*refused.*' "$W.out" | head -1)
   case "$o" in
+    "SKIP #"*": head now "*) echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) HEAD-MOVED #$P ${h8} $lab: $o (picker okhead: the PR moved, merged or closed while waiting; no page; L9 10 Dec, #84971)" >> "$LB";;
     HEAD-MOVED-NOT-LAUNCHED*) echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) HEAD-MOVED #$P ${h8} $lab: $o (slotdefault.sh L6_HEADCHECK; no page)" >> "$LB";;
     HELD-NOT-LAUNCHED*) la=$(grep -F "gated${sfx}" "$ANS" 2>/dev/null | tail -n 1 | awk '{print $NF}'); ld=$(grep -oE 'load5 worker_a=[^ ;]+ worker_b=[^ ;]+' "$W.out" | tail -n 1)
       echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) HELD #$P ${h8} $lab: waited ${LM_BG_WAIT_S:-14400} s, not launched; picker-last=${la:-none} ${ld:-load5 not printed}; next round starts a new waiter" >> "$LB";;
