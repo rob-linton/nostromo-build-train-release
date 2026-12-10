@@ -776,6 +776,9 @@ SELFTEST_STRICT = {
     # I3-CLEAR-FAIL, FBI-GW-POLICY-FAIL-STOPS), so the generic bad count cannot read it. The pattern does NOT pin the floor
     # value (47 at 28139001): a reviewer reads any FLOOR change in a later PR. Test: after-cut/fsc/test-signer-fsc.sh.
     'scripts/test-first-start-console.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=[1-9][0-9]*',
+    # L9 11 Dec (#85669 14663cb4, observer YES + XO minute): its own verdict (:194-196: PASS only with FAILN=0 and N >= FLOOR).
+    # The lenient count read the PASSING arm named "BAKE-QUIET-FAIL: ..." as bad=1, so a green row was never credited.
+    'scripts/test-quiet-console.sh': r'VERDICT=PASS arms=[1-9][0-9]* floor=[1-9][0-9]*',
     # XO GO 6 Dec (#85788; L6 traced the refusal: "last verdict line is not its own PASS (none)"): :311-312 (blob 756816cb at 28139001)
     # print "ALL PASS (T tests)" and exit 0 only when F is 0, else "F/T FAILED" and exit 1; T and F change only in eq/like (:26-33),
     # none of whose 91 calls runs in a subshell or pipe. Its failure lines are "  FAIL <label>" (sbad). NOT pinned: the test count
@@ -930,7 +933,9 @@ SELFTEST_STRICT_MIN = {'scripts/test-gate-verdict-lines.sh': 26,
                        # L9 10 Dec (#85747 / #85654): the ledger's own floor (:120); deploy-ec2's 30 ok calls
                        'scripts/test-release-ledger.sh': 30, 'keyservice/scripts/test-deploy-ec2.sh': 30,
                        # L9 10 Dec (observer YES + XO minute): main's 22-check copy; raise to 24 once #85669 is on main and no open triggering head carries 22 (L9 owns)
-                       'scripts/test-packer-nas-image.sh': 22}
+                       'scripts/test-packer-nas-image.sh': 22,
+                       # L9 11 Dec (observer YES + XO minute, #85669 l8qc15669b-14663cb4-n): arms=11 floor=11, on main since #82798
+                       'scripts/test-quiet-console.sh': 11}
 assert set(SELFTEST_STRICT_MIN) <= set(SELFTEST_STRICT), 'SELFTEST_STRICT_MIN names a gate outside the strict map'
 
 def strict_min_why(ev, g_):
@@ -3232,7 +3237,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-10.9'   # L9 11 Dec: LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-10.10'   # L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
