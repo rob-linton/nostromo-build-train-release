@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 10 Dec 2026 20:42Z (07:42 AEDT 11 Dec), by a read of the clock. Live: slotpick revision-5c5098b34 (A82 timing on to 23:50Z), TL-CAP 6, PICK-GAP 20, prtrack 10960726, placements revision-f9d083efe. **A82 baseline at 20:45Z, then A79. A97 live; change-revision-3cbc4d1d2 signed. A95 L9 building. A87 reverted. A67 after change-revision-a4cd512ca; A84 held.**
+Last updated: 10 Dec 2026 21:02Z (08:02 AEDT 11 Dec), by a read of the clock. Live: slotpick revision-2fcf7994b (A79 since 20:47:21Z; A82 timing on to 23:50Z), TL-CAP 6, PICK-GAP 20, prtrack 10960726, placements revision-f9d083efe. **A79 after-report ~22:47Z. A95 L9 building. A97 live. A87 reverted. A67 after change-revision-a4cd512ca; A84 held.**
 
 ## Outstanding, in the order proposed to the observer
 
@@ -172,6 +172,8 @@ Last updated: 10 Dec 2026 20:42Z (07:42 AEDT 11 Dec), by a read of the clock. Li
 | 9 Dec 17:18:01 | Lane 6: TL-CAP 6 -> 8 per host (interim; the XO's order while Rule 1 is staged); l6-tlcap-guard writes 6 at load5 80 | live, interim (kept, XO) | 17:08-17:18Z against 17:18-17:28Z: TL-CAP-held-head minutes 7 -> 0, picks 9 -> 11, store starts 10 -> 11, rows running 16.8 -> 20.5 of 46, peak load5 69.5; the next limits are the PACE start gap and charge, and the head's 30 s re-ask |
 | 9 Dec 18:31:40 | Lane 6: backslash-head fix (slotpick revision-52e7ca47d -> revision-e84ee2029; observer YES; XO minute 18:31:00Z) | live | 18:21:40-18:31:40Z against 18:31:40-18:41:40Z: picks 21 -> 25, store starts 20 -> 22, load5 63/59 -> 42/48, 0 "head is  (" notes on both sides (the 4 backslash covers held out since 17:58Z) |
 | 9 Dec 20:00:00 / 20:01:00 | Lane 6: slotpick revision-e84ee2029 -> revision-81987f8f6 (Rule 1 code, inert without the file), then rr/ORDERED-K = 1 (observer YES; XO minutes) | kept | 19:41-20:01Z vs 20:01-20:21Z: picks 0 -> 32, TL-capped-head stall minutes 11 -> 2, release waiters 7 -> 1, peak load5 142.7 -> 100-104 (the load hold then cut picks from 20 to 12), lockbusy 0, no errors |
+| 10 Dec 18:43:26 | Lane 6: A82 timing line, slotpick revision-470f96784 -> revision-5c5098b34, rr/SLOTPICK-TIMING on (measure only) | live to 23:50Z | Baseline 2 h: 189 picks, gap median 30.9 s; 53% of open time 'allowed, not taken' (median 16.6 s a pick) |
+| 10 Dec 20:47:21 | Lane 6: A79 combined re-poll, slotpick revision-5c5098b34 -> revision-2fcf7994b (observer YES, XO minute) | live, 2 h test | Report ~22:47Z against A82: starts/h, lost s per pick, fast=1 by why=; guard: class-1 hwait per hour (worse pre-install hour 264 / 837 s), load > 96 twice |
 
 ## Incidents on the build hosts that touched these changes
 
