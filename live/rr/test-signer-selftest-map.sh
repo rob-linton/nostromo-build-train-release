@@ -174,7 +174,7 @@ ok('gvl PASS + extra text / another final line -> refused', all(ge(dict(g0, fina
 GS = GV + m.SELFTEST_SUFFIX; gst = dict(g0, script=GS, gcmd=[(m.selftest_label(GV), GV, '--self-test')])
 ok('gvl through the --self-test route: 26 -> credited, 25 -> refused by the minimum', ge(gst)[0] == 26 and ge(dict(gst, checks=25))[0] == 0 and 'strict minimum' in ge(dict(gst, checks=25))[1])
 ok('every other strict entry keeps no minimum: test-build-lock with checks=1, tests-lane self-test with checks=1 -> credited', ge(dict(L, checks=1))[0] == 1 and ge(dict(TC, checks=1))[0] == 1)
-ok('the minimum names only test-gate-verdict-lines (26)', getattr(m, 'SELFTEST_STRICT_MIN', None) == {GV: 26})
+ok('the minimum keeps test-gate-verdict-lines at 26, and every minimum names a strict-map gate (L9 10 Dec: the 9-10 Dec ruled MINs)', (getattr(m, 'SELFTEST_STRICT_MIN', None) or {}).get(GV) == 26 and set(m.SELFTEST_STRICT_MIN) <= set(m.SELFTEST_STRICT))
 sv = os.environ.get('SERVES_FILE', '')
 if sv:
     sd = dict(l.split()[:2] for l in open(sv) if len(l.split()) >= 2 and not l.startswith('#'))

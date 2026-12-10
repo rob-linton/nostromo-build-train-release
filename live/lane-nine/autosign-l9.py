@@ -805,6 +805,14 @@ SELFTEST_STRICT = {
     'scripts/test-check-tests-lane.sh': r'SELF-TEST PASS \([1-9][0-9]* arms\)',
     # L9 10 Dec (observer YES 09:1xZ, XO minute; #86192, L2): "SELF-TEST PASS (N arms)", the test-check-tests-lane.sh case above.
     'scripts/test-check-chat-tests.sh': r'SELF-TEST PASS \([1-9][0-9]* arms\)',
+    # L9 10 Dec (XO minute + observer YES, #85654/#85747 LOST twice at the same heads): three gates whose success line no rule read
+    # (_gate_evidence_v1 :1077 'last verdict line is not its own PASS (none)'); proof on the real l6g* logs: batch-ge/test-ge-strict.py.
+    # test-release-ledger.sh :119-120 (blob 47cf67c2) prints this line always, exits 1 unless FAILS=0 and PASSES>=30 (MIN below).
+    'scripts/test-release-ledger.sh': r'test-release-ledger: [1-9][0-9]* passed, 0 failed',
+    # test-deploy-ec2.sh (blob 2cee3837) has no verdict line (exit $fail): its LAST CHECK line, fail-closed (a new last check refuses); MIN 30.
+    'keyservice/scripts/test-deploy-ec2.sh': r'PASS X LK-2 active, public file missing -> refused',
+    # test-licence-host-ec2.sh (blob 600e5b1d) -> licence-host-ec2.py --self-test :227; its 20 ok() checks print nothing: countless, credits 1.
+    'keyservice/scripts/test-licence-host-ec2.sh': r'LICENCE-HOST-EC2 SELF-TEST PASS \(0 checks failed\)',
     # L9 5 Dec (L7 #85753): its "  ok   … COULD-NOT-LOOK (2), never a pass" check names a bad word, so the generic rule can never
     # credit it; its failures print "  FAIL " (sbad) and its last line is the count.
     'scripts/release/test-release-scripts.sh': r'test-release-scripts: 0 failed',
@@ -907,7 +915,9 @@ SELFTEST_STRICT_MIN = {'scripts/test-gate-verdict-lines.sh': 26,
                        'scripts/test-appliance-image-vmware.sh': 64, 'scripts/test-bake-provision.sh': 64,
                        'scripts/test-postinst-rpcbind-mask.sh': 14,
                        # L9 9 Dec (#85953 ae4d6606, green l3s15953b): checks=44 and checks=95
-                       'scripts/test-rest-bind-single-node.sh': 44, 'scripts/test-provision-config-preserve.sh': 95}
+                       'scripts/test-rest-bind-single-node.sh': 44, 'scripts/test-provision-config-preserve.sh': 95,
+                       # L9 10 Dec (#85747 / #85654): the ledger's own floor (:120); deploy-ec2's 30 ok calls
+                       'scripts/test-release-ledger.sh': 30, 'keyservice/scripts/test-deploy-ec2.sh': 30}
 assert set(SELFTEST_STRICT_MIN) <= set(SELFTEST_STRICT), 'SELFTEST_STRICT_MIN names a gate outside the strict map'
 
 def strict_min_why(ev, g_):
