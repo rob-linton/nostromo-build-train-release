@@ -2854,7 +2854,80 @@ def lk_fips_t(newest, logs):
     if hit: return [f'T: unit {u}: {f}: the row header names {",".join(hit[:6])}, which can change the build or its check: refuse'], []
     return [], [f'OWN-T: {u} built and FIPS-checked at this head: {f} {LK_LABEL} (XO ruling 6 Dec)']
 
-def t_own(files, logs, newest, b2u, p2u, has_dir, paths, grep_hit, head_has, serves=None, head_text=None, feat=None, base_text=None):
+# L9 11 Dec (XO minute 14:5xZ + observer YES, -54's finding on #86202/#85737): LANE-OWN. A T:check-tests-lane gate row at a head
+# that changes only the lane's own files has no crate to test (NOTHING-TO-RUN rc 3, credited only by the backend-scope rule), so
+# a scripts-only change to the lane itself could never be credited. When EVERY changed path is a lane-own file (or a .claude/**.md
+# doc, or scripts/local-gates.tsv), the lane's own real test -- the newest T:test-check-tests-lane gate row at this head, green
+# under the strict self-test map, with at least LANE_OWN_MIN[pr] checks (default: main's copy) -- credits check-tests-lane.sh and
+# check-tests-lane-select.py. Any other changed path keeps the real tl row; check-tests-lane-readers.py keeps its own gate.
+LANE_OWN_RE = re.compile(r'scripts/(?:check-tests-lane\.sh|check-tests-lane-select\.py|check-tests-lane-[A-Za-z0-9_-]+\.tsv|check-tests-lane-readers\.py|test-check-tests-lane\.sh)')
+LANE_OWN_EXTRA = ('scripts/local-gates.tsv',)
+LANE_OWN_CREDITED = ('scripts/check-tests-lane.sh', 'scripts/check-tests-lane-select.py')
+LANE_OWN_SELFTEST = 'scripts/test-check-tests-lane.sh'
+LANE_OWN_MIN = {'16202': 105, '15737': 93, '16208': 131}   # XO minute: each head's arm count (checks on its green row)
+LANE_OWN_MIN_DEFAULT = 92   # main a8fcaac1's copy (L2 4b770698: 92 arms); a PR not listed needs at least main's count
+# Observer ruling 11 Dec (delegated; not the Captain's words), via XO: the stub-cargo self-test alone is not enough. LANE-OWN also
+# needs the newest T:check-tests-lane-smoke row at the head green: rr/tl-smoke.sh (pinned by sha256 below; unpinned or changed =
+# refuse) runs the HEAD's check-tests-lane.sh with REAL cargo over one synthetic commit to one small backend crate, and ends on
+# its exact verdict line; ran>0 is checked against the step's own cargo summaries (@@V tot), and a head whose lane prints
+# TL-SCOPE must report a TL-SCOPE mode (narrow|whole|lib), a head without it mode=none.
+LANE_SMOKE_SCRIPT = RR + '/tl-smoke.sh'
+LANE_SMOKE_LABEL = 'T:check-tests-lane-smoke'   # L6's launcher label (GATE-CMD T:check-tests-lane-smoke rr/tl-smoke.sh <head40>); its @@V tot is read by this label
+LANE_SMOKE_SHA256 = '0000000000000000000000000000000000000000000000000000000000000000'   # L9 read L6's rr/tl-smoke.sh 11 Dec (3885 bytes); a change refuses until re-read and re-pinned
+LANE_SMOKE_FINAL = re.compile(r'TL-SMOKE VERDICT=PASS crate=([A-Za-z0-9_-]+) file=(\S+) mode=(narrow|whole|lib|none) ran=([1-9][0-9]*)')
+
+def lane_smoke_pin_ok():
+    """(ok, why): the live rr/tl-smoke.sh matches LANE_SMOKE_SHA256."""
+    if not LANE_SMOKE_SHA256: return False, 'rr/tl-smoke.sh is not pinned in the signer yet'
+    try:
+        import hashlib; h_ = hashlib.sha256(open(LANE_SMOKE_SCRIPT, 'rb').read()).hexdigest()
+    except OSError as e_: return False, f'rr/tl-smoke.sh cannot be read ({type(e_).__name__})'
+    return (True, 'pinned') if h_ == LANE_SMOKE_SHA256 else (False, f'rr/tl-smoke.sh sha256 {h_[:12]} is not the pinned {LANE_SMOKE_SHA256[:12]}')
+
+def lane_smoke_credit(newest, logs, head_text=None, pin_ok=None):
+    """(ok, why). The newest T:check-tests-lane-smoke row at this head: rc 0, exactly one tl-smoke.sh GATEEV with rc 0 and the exact
+    verdict final line, the step's own executed-test count >= 1, the mode rule, and the pinned script."""
+    po, pw = (pin_ok or lane_smoke_pin_ok)()
+    if not po: return False, pw
+    n = newest.get(LANE_SMOKE_LABEL) if isinstance(newest, dict) else None
+    if not n: return False, f'no {LANE_SMOKE_LABEL} row at this head (the real-cargo smoke, observer 11 Dec)'
+    if n[0] != 0: return False, f'the newest {LANE_SMOKE_LABEL} row is red (rc={n[0]}, {n[1]})'
+    evs = [ev for k_, ev in (logs.get(n[1], {}).get('gateev', {}) or {}).items() if os.path.basename(k_) == 'tl-smoke.sh']
+    if len(evs) != 1: return False, f'{n[1]}: {len(evs)} tl-smoke.sh GATEEV record(s) (exactly one)'
+    ev = evs[0]
+    if ev.get('rc') != 0: return False, f'{n[1]}: tl-smoke.sh rc={ev.get("rc")}'
+    fin = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', ev.get('final', '') or '').replace('\r', '').strip()
+    m = LANE_SMOKE_FINAL.fullmatch(fin)
+    if not m: return False, f'{n[1]}: final line is not the exact TL-SMOKE PASS line ({fin[:90] or "none"})'
+    tot_ = ((logs.get(n[1], {}).get('tc', {}) or {}).get(LANE_SMOKE_LABEL) or {}).get('tot')
+    if (tot_ or 0) < 1: return False, f'{n[1]}: the step counted no executed test (cargo summaries under {LANE_SMOKE_LABEL}), whatever the line says'
+    txt = head_text('scripts/check-tests-lane.sh') if head_text else None
+    if txt is None: return False, 'scripts/check-tests-lane.sh at this head could not be read (mode rule)'
+    want = ('narrow', 'whole', 'lib') if 'TL-SCOPE' in txt else ('none',)
+    if m.group(3) not in want: return False, f'{n[1]}: smoke mode={m.group(3)}, this head\'s lane needs {"|".join(want)}'
+    return True, f'smoke {n[1]} crate={m.group(1)} mode={m.group(3)} ran={m.group(4)} tests={tot_}'
+
+def lane_own_only(files):
+    """Pure. True when files is non-empty and every path is a lane-own file, scripts/local-gates.tsv, or a .claude/**.md doc."""
+    return bool(files) and all(LANE_OWN_RE.fullmatch(f) or f in LANE_OWN_EXTRA or (f.startswith('.claude/') and f.endswith('.md')) for f in files)
+
+def lane_own_credit(newest, logs, pr=None, head_text=None, pin_ok=None):
+    """Pure. (True, note) when the newest T:test-check-tests-lane row at this head is rc 0 and its GATEEV for the self-test is
+    credited by gate_evidence (strict map: exact 'SELF-TEST PASS (N arms)', sbad 0, src=repo) with checks >= the minimum; else (False, why)."""
+    mn = LANE_OWN_MIN.get(str(pr), LANE_OWN_MIN_DEFAULT)
+    n = newest.get('T:' + gate_row_label(LANE_OWN_SELFTEST)) if isinstance(newest, dict) else None
+    if not n: return False, f'no T:{gate_row_label(LANE_OWN_SELFTEST)} gate row at this head (min {mn} checks)'
+    if n[0] != 0: return False, f'the newest T:{gate_row_label(LANE_OWN_SELFTEST)} row is red (rc={n[0]}, {n[1]})'
+    ev = (logs.get(n[1], {}).get('gateev', {}) or {}).get(LANE_OWN_SELFTEST)
+    if not ev: return False, f'no GATEEV for {LANE_OWN_SELFTEST} in {n[1]}'
+    c, w = gate_evidence(ev)
+    if c < 1: return False, f'{n[1]}: {w}'
+    if (ev.get('checks') or 0) < mn: return False, f'{n[1]}: {ev.get("checks") or 0} check line(s), needs at least {mn} (LANE_OWN_MIN)'
+    so_, sw_ = lane_smoke_credit(newest, logs, head_text, pin_ok)
+    if not so_: return False, f'self-test {n[1]} green, but {sw_}'
+    return True, f'{n[1]} checks={ev.get("checks")} >= {mn}; {sw_}'
+
+def t_own(files, logs, newest, b2u, p2u, has_dir, paths, grep_hit, head_has, serves=None, head_text=None, feat=None, base_text=None, pr=None):
     """Pure given its inputs. (reasons, notes) for the own-tests T rule. head_text(path) -> the file's text at the head or None.
     feat = None (no feature-gate rule) or dict(req={unit: fg_crate info}, ok=f(log, label, unit) -> None|why, near={})."""
     need, notes = [], []
@@ -2863,6 +2936,12 @@ def t_own(files, logs, newest, b2u, p2u, has_dir, paths, grep_hit, head_has, ser
         except OSError: serves = {}
     if deny_cfg_only(files) and head_text and base_text:   # XO ruling 9 Dec (b), #85768: the deny-config rule
         dn_, dno_, files = deny_cfg_t(files, newest, logs, paths, head_text, base_text); need += dn_; notes += dno_
+    if lane_own_only(files):   # L9 11 Dec (XO minute + observer YES): LANE-OWN, see lane_own_credit
+        lo_ok, lo_why = lane_own_credit(newest, logs, pr, head_text)
+        for u in [f for f in files if f in LANE_OWN_CREDITED]:
+            if lo_ok: notes.append(f'LANE-OWN T: {u} covered by the lane\'s own green self-test row T:{gate_row_label(LANE_OWN_SELFTEST)} ({lo_why})')
+            else: need.append(f'T: lane-own PR: {u} needs a green T:{gate_row_label(LANE_OWN_SELFTEST)} gate row at this head ({lo_why})')
+        files = [f for f in files if f not in LANE_OWN_CREDITED]
     for unit, kind in sorted(t_units(files).items()):
         if unit == LK_UNIT:   # r37 item 4 (XO ruling 6 Dec, #85767)
             ln, lo = lk_fips_t(newest, logs); need += ln; notes += lo; continue
@@ -3153,7 +3232,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-10.8'   # L9 11 Dec: readers_glob_match comma/! rule (L2 4b770698 tools/**,!tools/*.md)
+GRADE_VERSION = '2026-12-10.9'   # L9 11 Dec: LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
@@ -3932,7 +4011,7 @@ def main():
                                     okfile=lambda f, lab, u, q: fg_file_ok(step_cmd(f, lab), u, freq[u], q)); FGM[p] = feat['missing']   # XO 6 Dec FEATURE-GATE (+ its read-only MISSING output, filled by t_own)
                         tn, tnotes = t_own(tfl, logs, newest, b2u, p2u, hasd, thi[0], thi[2],
                                            lambda pth: sh(['git', '-C', G, 'cat-file', '-e', f'{H}:{pth}'])[0] == 0,
-                                           head_text=lambda pth: (lambda r: r[1] if r[0] == 0 else None)(sh(['git', '-C', G, 'show', f'{H}:{pth}'])), feat=feat,
+                                           head_text=lambda pth: (lambda r: r[1] if r[0] == 0 else None)(sh(['git', '-C', G, 'show', f'{H}:{pth}'])), feat=feat, pr=p,
                                            base_text=lambda pth: (lambda mb_: (lambda r: r[1] if r[0] == 0 else '')(sh(['git', '-C', G, 'show', f'{mb_}:{pth}'])) if re.fullmatch(r'[0-9a-f]{40}', mb_) else None)((lambda r: r[1].strip() if r[0] == 0 else '')(sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H]))))
                         why += tn; ignored += tnotes
                         cn, cnotes = t_clippy(tfl, logs, p2u, freq=freq); why += cn; ignored += cnotes   # XO 5 Dec clippy rule (+ FEATURE-GATE H3, XO 6 Dec)
