@@ -162,7 +162,12 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
         p=index(t, P0); if (k > 0 && p > 0 && index(substr(t, k + 1), "case T:lk-build in") == 0 && substr(t, p, length(C)) == C && (substr(t, p + length(C), 1) == q || substr(t, p + length(C), 1) == ";")) { h=substr(t, 1, p - 1); n1=sub(/cd backend; /, "", h); gsub(q, " ", h)
           ok=(n1 == 1 && index(t, "case T:") == p + index(C, "case T:") - 1 && h !~ /(^|[^A-Za-z0-9_.\/-])(cd|pushd|popd|alias|unalias|function|enable|source|exec|eval|trap|shopt|set|hash|builtin|command)([ \t";(]|$)/ && h !~ /[A-Za-z0-9_.:-]+ *\( *\)/ && h !~ /(^|[ ;(])\. /) } }
       if ($3 == "T:lk-build") print "@@LK " F " " ok " " sp+0 " " sn+0 " " substr($2, 4) " " rd+0 " " ch+0; sp=0; sn=0; rd=0; ch=0 }' "$f"   # r37 item 4 (XO 6 Dec): the lk-build step's pinned command + its dist PASS line
-  awk -v F="$f" '/^DENY-OK [A-Za-z0-9_.\/-]+$/ { k[++n]=$0 } /^== rc=[0-9]+ / { for (i=1; i<=n; i++) print "@@DL " F " " $3 " " k[i]; n=0 }' "$f"   # XO 9 Dec lockfile proof (#86108)
+  awk -v F="$f" '/^(DENY|AUDIT)-OK [A-Za-z0-9_.\/-]+$/ { k[++n]=$0 } /^== rc=[0-9]+ / { for (i=1; i<=n; i++) print "@@DL " F " " $3 " " k[i]; n=0 }' "$f"   # XO 9 Dec lockfile proof (#86108)
+  awk -v F="$f" 'function an(l) { gsub(/\033\[[0-9;]*[A-Za-z]/, "", l); gsub(/\r/, "", l); sub(/^ +/, "", l)
+      if (l ~ /^GATE-CMD T:schema-equality( |$)/) { gcn++; gc=l; sub(/^GATE-CMD /, "", gc) } else if (l ~ /^SCHEMA-EQ VERDICT=/) { sen++; sv=l } }
+    function rst() { gcn=0; sen=0; gc=""; sv=""; raw="" }
+    BEGIN { rst() } /^== rc=[0-9]+ /{ if (raw != "") { r=raw; rst(); while ((getline l < r) > 0) an(l); close(r) } if ($3 == "T:schema-equality") print "@@SE " F " " substr($2, 4) " gcn=" gcn " sen=" sen "\t" gc "\t" sv; rst(); next }
+    { if (match($0, /RAW=[^ ]+/)) raw=substr($0, RSTART+4, RLENGTH-4); an($0) }' "$f"   # L9 10 Dec RENAME-CREDIT row (2), rowsr form: per step, the GATE-CMD T:schema-equality and SCHEMA-EQ VERDICT= line counts + the last of each (TAB-separated)
 done; done; exit 0'''
 
 COLLECT_FAIL = []   # review HIGH: a host whose job logs could not be read (rc != 0 / timeout) makes EVERY head refuse
@@ -430,6 +435,113 @@ GATE_SUCCESS_MAP_V2 = {
     'scripts/test-check-preview-manual-hold.sh': ('test-check-preview-manual-hold: (?P<n>1[6-9]|[2-9][0-9]|[1-9][0-9]{2,}) passed, 0 failed', _n),   # scripts/test-check-preview-manual-hold.sh:71 at 2f63ae9f (#85863; exit 0 only when fails=0 and pass>=16 (:72); reads no env)
 }
 for _g in GATE_OUT_V3: GATE_SUCCESS_MAP_V2.pop(_g)   # observer 12:07: OUT (reason in GATE_OUT_V3)
+# L9 10 Dec (sweep-gates/GAPS.md + proposals.py, staged in stage-smap): observer YES (delegated; not the Captain's words), via XO:
+#   "the 2 ruled entries, the 27 SELFTEST_STRICT lines, and only the V2 entries whose line carries a real count. Each needs rc=0
+#   AND count > 0, a GATE_ENV_DENY_V2 review, and fixtures both ways (the FAIL line, rc≠0 and '0 checked' never credit). After the
+#   cut: the count-less entries, the trailer fix and the 15 script changes."
+# V2 below: each line carries a count the script measures (a zero count refuses in the wrapper: n < 1), each credited the REAL
+# latest green row in the sweep (verified.json). Ruled entry (a) is check-no-ignore-allowlist.sh ("all 0 row(s)" refuses). Ruled
+# entry (b), check-test-migration-runner.py, is NOT here: its line carries no case count and no GATEEV field counts its "  [PASS]"
+# lines (checks 0, tests 0), so ">= 1 case" is not expressible without a script change (cases=N) or a collector change.
+# Deny lists: the env census of each script at 0a6af258 (stage-smap/DENY-REVIEW.md). Fixture: stage-smap/test-smap.sh.
+_SMAP_V2 = {
+    '.claude/hooks/skillgate-test.sh': ('=== skillgate self-test: (?P<n>[0-9]+) passed, 0 failed ===', _n),   # .claude/hooks/skillgate-test.sh:540 at 0a6af258
+    'deploy/test-units-systemd255.sh': ('test-units-systemd255\\.sh: (?P<n>[0-9]+) units checked with systemd 255 \\([^)]*\\), 0 refused or warned about', _n),   # deploy/test-units-systemd255.sh:22,116 at 0a6af258
+    'scripts/brand/check-manual-assets.py': ('check-manual-assets: (?P<n>[0-9]+) references checked, 0 broken: OK', _n),   # scripts/brand/check-manual-assets.py:455,459 at 0a6af258
+    'scripts/check-classification-doc-claims.py': ('CLASSIFICATION-DOC-CLAIMS VERDICT=PASS checked=(?P<n>[0-9]+) failed=0 baselined=[0-9]+ stale_baseline=[0-9]+ disarmed=0 arms=\\S+ selftest=PASS ratchet=checked sha_check=on', _n),   # scripts/check-classification-doc-claims.py:36,1145 at 0a6af258
+    'scripts/check-config-dir-posture.sh': ('PASS: all (?P<n>[0-9]+) guarded config directories are non-world-traversable\\.', _n),   # scripts/check-config-dir-posture.sh:112 at 0a6af258
+    'scripts/check-e2e-test-aid-not-in-release.sh': ('E2E-AID-RELEASE VERDICT=PASS checks=(?P<n>[0-9]+) failed=0', _n),   # scripts/check-e2e-test-aid-not-in-release.sh:13,66 at 0a6af258
+    'scripts/check-sampleci-embed-no-mmap.sh': ('check-sampleci-embed-no-mmap: OK \\(no mmap symbols, no crypto — (?P<n>[0-9]+) \\.rs file\\(s\\) in src/ \\+ tests/ \\+ Cargo\\.toml scanned in tools/sampleci-embed; vendor/ and target/ out of scope\\)', _n),   # scripts/check-sampleci-embed-no-mmap.sh:171 at 0a6af258
+    'scripts/check-install-config-keys.sh': ('OK: all (?P<n>[0-9]+) security-critical install/bootstrap keys are documented in INSTALL-KEYS\\.md\\.', _n),   # scripts/check-install-config-keys.sh:190 at 0a6af258
+    'scripts/check-mcp-contract-doc-sync.py': ('mcp-contract doc-sync: contract=\\S+/backend/crates/sampleci-mcp/src/contract\\.rs \\((?P<n>[0-9]+) tools\\) doc=\\S+/Documentation/PLANS/mcp-server/MCP-CONTRACT\\.md \\((?P<d>[0-9]+) rows\\) — OK \\(tool set, required/optional sets, enum values, hints, coarse perms and sources all agree; [0-9]+ allowlisted Source presentation\\(s\\): [^)]*\\)', lambda m: _n(m) if _n(m) == _n(m, 'd') else 0),   # scripts/check-mcp-contract-doc-sync.py:604 at 0a6af258
+    'scripts/check-metric-cardinality.py': ('METRIC CARDINALITY GATE: PASS \\(no high-cardinality id on any metric label — (?P<n>[0-9]+) \\.rs file\\(s\\) across (?P<r>[0-9]+) root\\(s\\)\\)', lambda m: _n(m) if _n(m, 'r') >= 1 else 0),   # scripts/check-metric-cardinality.py:138 at 0a6af258
+    'scripts/check-no-ignore-allowlist.sh': ('PASS: all (?P<n>[0-9]+) row\\(s\\) of scripts/lane-ignored-tests\\.tsv name an existing, allowlisted, still-#\\[ignore\\]d binary\\.', _n),   # scripts/check-no-ignore-allowlist.sh:269 at 0a6af258
+    'scripts/check-reference-front-routes.sh': ('FRONT-ROUTES VERDICT=PASS files=(?P<n>[0-9]+)', _n),   # scripts/check-reference-front-routes.sh:49,158,160 at 0a6af258
+    'scripts/check-vector-c4-manifest-expectation.sh': ('check-vector-c4-manifest-expectation: OK \\((?P<n>[0-9]+) per-RPC §2 expectation\\(s\\) agree with the manifest\\)\\.', _n),   # scripts/check-vector-c4-manifest-expectation.sh:159 at 0a6af258
+    'scripts/gen-vector-wire-reference.py': ('gen-vector-wire-reference: OK — (?P<n>[0-9]+) page\\(s\\) match the dispositions manifest', _n),   # scripts/gen-vector-wire-reference.py:366 at 0a6af258
+    'scripts/nightly/private-redis.sh': ('PRIVATE-REDIS-SELFTEST VERDICT=PASS cases=(?P<n>[0-9]+) failed=0', _n),   # scripts/nightly/private-redis.sh:193,195,205+5 at 0a6af258
+    'scripts/nightly/remote-lane.sh': ('REMOTE-LANE-SELFTEST VERDICT=PASS cases=(?P<n>[0-9]+) failed=0', _n),   # scripts/nightly/remote-lane.sh:225,363,364+1 at 0a6af258
+    'scripts/release-ledger.sh': ('PASS: ledger ok \\((?P<n>[0-9]+) row\\(s\\), last [0-9]+, NEXT [0-9]+\\)', _n),   # scripts/release-ledger.sh:127 at 0a6af258
+    'scripts/ExampleOrg-io-feature-battery.sh': ('SELF-TEST: PASS \\((?P<n>[0-9]+) arms, 0 failures\\) — the battery can go red\\.', _n),   # scripts/ExampleOrg-io-feature-battery.sh:1771 at 0a6af258
+    'scripts/test-bake-addon-staging.sh': ('(?P<n>[0-9]+) passed, 0 failed', _n),   # scripts/test-bake-addon-staging.sh:245 at 0a6af258
+    'scripts/test-bake-capkill.sh': ('(?P<n>[0-9]+) passed, 0 failed', _n),   # scripts/test-bake-capkill.sh:121 at 0a6af258
+    'scripts/test-bake-ner-licence.sh': ('(?P<n>[0-9]+) passed, 0 failed', _n),   # scripts/test-bake-ner-licence.sh:119 at 0a6af258
+    'scripts/test-bake-release-set.sh': ('RESULT: (?P<n>[0-9]+) passed, 0 failed', _n),   # scripts/test-bake-release-set.sh:124 at 0a6af258
+    'scripts/test-bootstrap-lakekeeper-catalog-key.sh': ('RESULT: (?P<n>[0-9]+)/(?P<t>[0-9]+) passed', lambda m: _n(m) if _n(m) == _n(m, 't') else 0),   # scripts/test-bootstrap-lakekeeper-catalog-key.sh:151 at 0a6af258
+    'scripts/test-bootstrap-lakekeeper-library-description.sh': ('BOOTSTRAP-LIBRARY-DESCRIPTION VERDICT=PASS checks=(?P<n>[0-9]+)', _n),   # scripts/test-bootstrap-lakekeeper-library-description.sh:52,53 at 0a6af258
+    'scripts/test-build-deployments-ExampleOrg-release.sh': ('TEST-BD-EXAMPLEORG: (?P<n>[0-9]+) passed, 0 failed', _n),   # scripts/test-build-deployments-ExampleOrg-release.sh:77,147 at 0a6af258
+    'scripts/test-build-sampleci-package-chat-stamp.sh': ('chat-stamp: (?P<n>[0-9]+)/(?P<t>[0-9]+) PASS', lambda m: _n(m) if _n(m) == _n(m, 't') else 0),   # scripts/test-build-sampleci-package-chat-stamp.sh:47,263,264 at 0a6af258
+    'scripts/test-build-sampleci-package-ExampleOrg-release.sh': ('TEST-EXAMPLEORG-RELEASE: (?P<n>[0-9]+) passed, 0 failed', _n),   # scripts/test-build-sampleci-package-ExampleOrg-release.sh:62,106 at 0a6af258
+    'scripts/test-build-nocloud-iso-site-options.sh': ('VERDICT=PASS arms=(?P<n>[0-9]+) floor=(?P<f>[0-9]+)', lambda m: _n(m) if _n(m) >= _n(m, 'f') >= 1 else 0),   # scripts/test-build-nocloud-iso-site-options.sh:14,20,153 at 0a6af258
+    'scripts/test-check-no-source-in-release.sh': ('test-check-no-source-in-release: (?P<n>[0-9]+) passed, 0 failed', _n),   # scripts/test-check-no-source-in-release.sh:105 at 0a6af258
+    'scripts/test-cluster-software.sh': ('PASS: (?P<n>[0-9]+) checks \\(single node has no cluster software; cluster node has all of it; members never stripped\\)', _n),   # scripts/test-cluster-software.sh:437 at 0a6af258
+    'scripts/test-deploy-set-no-internal-refs.sh': ('DEPLOY-SET-NO-INTERNAL-REFS VERDICT=PASS files=(?P<n>[0-9]+)', _n),   # scripts/test-deploy-set-no-internal-refs.sh:163,164 at 0a6af258
+    'scripts/test-dev-iceberg-overlap-400.sh': ('(?P<n>[0-9]+) passed, 0 failed', _n),   # scripts/test-dev-iceberg-overlap-400.sh:45 at 0a6af258
+    'scripts/test-first-boot-cloudinit-wait.sh': ('VERDICT=PASS arms=(?P<n>[0-9]+) floor=(?P<f>[0-9]+)', lambda m: _n(m) if _n(m) >= _n(m, 'f') >= 1 else 0),   # scripts/test-first-boot-cloudinit-wait.sh:11,17,76 at 0a6af258
+    'scripts/test-first-boot-public-endpoints.sh': ('VERDICT=PASS arms=(?P<n>[0-9]+) floor=(?P<f>[0-9]+)', lambda m: _n(m) if _n(m) >= _n(m, 'f') >= 1 else 0),   # scripts/test-first-boot-public-endpoints.sh:17,28,140 at 0a6af258
+    'scripts/test-front-private-paths.py': ('FRONT-PRIVATE-PATHS VERDICT=PASS fronts=(?P<f>[0-9]+) arms=(?P<n>[0-9]+) failed=0', lambda m: _n(m) if _n(m, 'f') >= 1 else 0),   # scripts/test-front-private-paths.py:26,393,396 at 0a6af258
+    'scripts/test-sampleci-name-apply.sh': ('VERDICT=PASS \\((?P<n>[0-9]+)/(?P<t>[0-9]+)\\)', lambda m: _n(m) if _n(m) == _n(m, 't') else 0),   # scripts/test-sampleci-name-apply.sh:18,24,199 at 0a6af258
+    'scripts/test-image-root-lock.sh': ('VERDICT=PASS arms=(?P<n>[0-9]+) floor=(?P<f>[0-9]+)', lambda m: _n(m) if _n(m) >= _n(m, 'f') >= 1 else 0),   # scripts/test-image-root-lock.sh:157 at 0a6af258
+    'scripts/test-nginx-frontdoor-log-redaction.sh': ('NGINX-LOG-REDACTION VERDICT=PASS confs=(?P<c>[0-9]+) checks=(?P<n>[0-9]+)', lambda m: _n(m) if _n(m, 'c') >= 1 else 0),   # scripts/test-nginx-frontdoor-log-redaction.sh:256,257 at 0a6af258
+    'scripts/test-postinst-catalog-account-adopt.sh': ('test-postinst-catalog-account-adopt: (?P<n>[0-9]+)/(?P<t>[0-9]+) passed', lambda m: _n(m) if _n(m) == _n(m, 't') else 0),   # scripts/test-postinst-catalog-account-adopt.sh:113 at 0a6af258
+    'scripts/test-provision-appliance.sh': ('VERDICT=PASS arms=(?P<n>[0-9]+) floor=(?P<f>[0-9]+)', lambda m: _n(m) if _n(m) >= _n(m, 'f') >= 1 else 0),   # scripts/test-provision-appliance.sh:18,26,354 at 0a6af258
+    'scripts/test-provision-keeps-release-set.sh': ('RESULT: (?P<n>[0-9]+) passed, 0 failed', _n),   # scripts/test-provision-keeps-release-set.sh:190 at 0a6af258
+}
+_SMAP_CMD_V2 = {
+    'scripts/brand/check-manual-assets.py': 'env -C \\.\\. python3 scripts/brand/check-manual-assets\\.py --build',
+    'scripts/gen-vector-wire-reference.py': 'env -C \\.\\. python3 scripts/gen-vector-wire-reference\\.py --check',
+    'scripts/nightly/private-redis.sh': 'bash (?:\\.\\./)?scripts/nightly/private-redis\\.sh selftest',
+    'scripts/nightly/remote-lane.sh': 'bash (?:\\.\\./)?scripts/nightly/remote-lane\\.sh --self-test',
+    'scripts/release-ledger.sh': 'env -C \\.\\. bash scripts/release-ledger\\.sh check',
+    'scripts/ExampleOrg-io-feature-battery.sh': 'bash (?:\\.\\./)?scripts/ExampleOrg-io-feature-battery\\.sh --self-test',
+}
+_SMAP_DENY_V2 = {
+    '.claude/hooks/skillgate-test.sh': ["SG_*", "SKILLGATE_*", "NOSTROMO_SKILLGATE", "NOSTROMO_PILOT", "NOSTROMO_PILOT_MARKER", "NOSTROMO_BUILD_TRAIN_ONLY*", "BUILD_TRAIN_DIR", "GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR"],
+    'deploy/test-units-systemd255.sh': ["SAMPLECI_SYSTEMD255_CACHE", "XDG_CACHE_HOME"],
+    'scripts/brand/check-manual-assets.py': ["MDBOOK", "MDBOOK_*"],
+    'scripts/check-classification-doc-claims.py': [],
+    'scripts/check-config-dir-posture.sh': ["HELPER"],
+    'scripts/check-e2e-test-aid-not-in-release.sh': ["CHECK_PROFILE", "CARGO_TARGET_DIR"],
+    'scripts/check-sampleci-embed-no-mmap.sh': [],
+    'scripts/check-install-config-keys.sh': [],
+    'scripts/check-mcp-contract-doc-sync.py': [],
+    'scripts/check-metric-cardinality.py': ["SAMPLECI_TELEMETRY_GATE_CRATE_ROOTS", "SAMPLECI_TELEMETRY_*"],
+    'scripts/check-no-ignore-allowlist.sh': ["LANE_IGNORED_TSV", "WORKSPACE_TOML"],
+    'scripts/check-reference-front-routes.sh': [],
+    'scripts/check-vector-c4-manifest-expectation.sh': ["SAMPLECI_VC4_*"],
+    'scripts/gen-vector-wire-reference.py': [],
+    'scripts/nightly/private-redis.sh': ["PRIVATE_REDIS_*"],
+    'scripts/nightly/remote-lane.sh': ["REMOTE_LANE_*", "STUB_*", "FSL_REDIS_SLOT_BASE", "FSL_SLOTS", "FSL_TRIM_DEBUG_BEFORE_RELEASE", "PRIVATE_REDIS_*", "SAMPLECI_GATE_ALLOW_SKIP", "SAMPLECI_TEST_REDIS", "DATABASE_URL"],
+    'scripts/release-ledger.sh': ["RELEASE_LEDGER_DIR"],
+    'scripts/ExampleOrg-io-feature-battery.sh': ["SAMPLECI_FEATURES_SETTLE_SECS", "SAMPLECI_VECTOR_TEXT_WAIT_SECS"],
+    'scripts/test-bake-addon-staging.sh': ["SAMPLECI_*", "BAKE_*", "OCR_*", "LLM_*", "GWCIDR", "GW_BOXKEY_FILES", "EXAMPLEORG_GW_ETC", "EGRESS_APT_D", "DEB_PATH"],
+    'scripts/test-bake-capkill.sh': ["SAMPLECI_*", "SHOW_NO_KILL", "SHOW_REPLACED", "DROPIN_DIR", "BAKE_*", "EXAMPLEORG_GW_ETC", "EGRESS_APT_D"],
+    'scripts/test-bake-ner-licence.sh': ["SAMPLECI_*", "NER_*", "BAKE_*", "EXAMPLEORG_GW_ETC", "EGRESS_APT_D"],
+    'scripts/test-bake-release-set.sh': ["SAMPLECI_*", "DEB_NAME", "BAKE_*", "EXAMPLEORG_GW_ETC", "EGRESS_APT_D"],
+    'scripts/test-bootstrap-lakekeeper-catalog-key.sh': ["BOOTSTRAP_SCRIPT", "SAMPLECI_*", "LAKEKEEPER_*", "WAREHOUSE_CREDENTIAL_WRITTEN", "EXISTING_KEYS", "S3_REGION", "SAMPLE_STORAGE_S3_ENDPOINT"],
+    'scripts/test-bootstrap-lakekeeper-library-description.sh': ["LAKEKEEPER_*", "SAMPLECI_*"],
+    'scripts/test-build-deployments-ExampleOrg-release.sh': ["EXAMPLEORG_*", "RELEASE_LEDGER_DIR", "RELEASE_JSON", "SAMPLECI_*"],
+    'scripts/test-build-sampleci-package-chat-stamp.sh': ["STEP1C_PROFILE", "STUB_*", "CHAT_*"],
+    'scripts/test-build-sampleci-package-ExampleOrg-release.sh': ["EXAMPLEORG_*", "RELEASE_LEDGER_DIR", "SAMPLECI_*"],
+    'scripts/test-build-nocloud-iso-site-options.sh': ["NOCLOUD_TEST_ROOT", "SAMPLECI_*", "HOSTNAME_OPT", "INSTANCE_ID_OPT", "SELF_DESTRUCT_HOURS"],
+    'scripts/test-check-no-source-in-release.sh': ["BAKE_*", "SAMPLECI_*", "EXAMPLEORG_GW_ETC", "EGRESS_APT_D"],
+    'scripts/test-cluster-software.sh': ["SAMPLECI_*", "STUB_*", "LK_PREV_VER"],
+    'scripts/test-deploy-set-no-internal-refs.sh': [],
+    'scripts/test-dev-iceberg-overlap-400.sh': [],
+    'scripts/test-first-boot-cloudinit-wait.sh': ["CIWAIT_TEST_ROOT", "SAMPLECI_*"],
+    'scripts/test-first-boot-public-endpoints.sh': ["EP_TEST_ROOT", "SAMPLECI_*"],
+    'scripts/test-front-private-paths.py': ["FRONT_TEST_ROOT"],
+    'scripts/test-sampleci-name-apply.sh': ["NAME_APPLY_HELPER", "NGINX_T_FAIL", "SAMPLECI_*"],
+    'scripts/test-image-root-lock.sh': ["ROOT_LOCK_TEST_ROOT", "GETENT_UBUNTU", "SSHD_RUNDIR", "SAMPLECI_*"],
+    'scripts/test-nginx-frontdoor-log-redaction.sh': ["NGINX_REFERENCE_CONF_DIR", "NGINX_IMAGE_FRONTDOOR_CONF"],
+    'scripts/test-postinst-catalog-account-adopt.sh': ["POSTINST", "SAMPLECI_*"],
+    'scripts/test-provision-appliance.sh': ["SAMPLECI_*", "_SAMPLECI_*", "GW_FW", "GW_SSHD_ACT", "GWCONF", "APT_CONFIG", "DEB_PATH", "_ADDON_PRIVATE", "VD_*", "MF_*", "ST_*"],
+    'scripts/test-provision-keeps-release-set.sh': ["SAMPLECI_*", "FAKE_PKGS", "DEB_PATH", "BAKE_*", "EXAMPLEORG_GW_ETC", "EGRESS_APT_D"],
+}
+assert not set(_SMAP_V2) & (set(GATE_SUCCESS_MAP_V2) | set(GATE_OUT_V3)), 'smap: a new V2 entry is already mapped or OUT'
+assert set(_SMAP_V2) == set(_SMAP_DENY_V2) and set(_SMAP_CMD_V2) <= set(_SMAP_V2), 'smap: every new V2 entry has a deny review; pins only for new entries'
+assert not set(_SMAP_DENY_V2) & set(GATE_ENV_DENY_V2) and not set(_SMAP_CMD_V2) & set(GATE_CMD_V2), 'smap: a deny list or pin already exists'
+GATE_SUCCESS_MAP_V2.update(_SMAP_V2); GATE_CMD_V2.update(_SMAP_CMD_V2); GATE_ENV_DENY_V2.update(_SMAP_DENY_V2)
 
 # XO 00:0xZ: a mapped gate that EXECUTES tests but whose green line carries no count must also show >= 1 executed test in the
 # same step (the collector's @@V count of that step's 'test result: ok. N passed' / nextest 'Summary ... N passed' lines);
@@ -745,6 +857,42 @@ SELFTEST_STRICT = {
     # name SAMPLECI_SKIP_PG ("ok   B9 SAMPLECI_SKIP_PG=1: ..."), which the generic count reads as SKIP (bad=2 on the green row).
     'scripts/test-provision-config-preserve.sh': r'test-provision-config-preserve: PASS',
 }
+# L9 10 Dec (same observer YES as _SMAP_V2 above, via XO): the 27 self-test lines of the sweep (GAPS.md [ST]). Keyed "<script>+--self-test":
+# each grades ONLY a row whose one launcher line is exactly "GATE-CMD <label> <script> --self-test" (selftest_run), with rc 0, the repo
+# script, GATEEV-STRICT sbad present and 0, and this exact final line (fullmatch). Where the line carries a count it must be >= 1 in
+# the pattern. Countless ones credit max(checks, 1): a per-gate minimum (SELFTEST_STRICT_MIN) keys the plain script name and is
+# not added here (after the cut). None of the plain keys is in STRICT_PINNED (that route refuses a self-test run).
+_SMAP_ST = {
+    'deploy/packer/scripts/write-image-manifest.sh+--self-test': 'SELF-TEST PASS — manifest records the full bake package set \\+ normalizes etcd; the mismatch arm proves the accuracy check can fail\\.',   # deploy/packer/scripts/write-image-manifest.sh:322 at 0a6af258
+    'scripts/build-api-catalogue.py+--self-test': 'API-CATALOGUE SELF-TEST VERDICT=PASS arms=[1-9][0-9]*',   # scripts/build-api-catalogue.py
+    'scripts/check-bin-target-tests.sh+--self-test': 'SELF-TEST OK',   # scripts/check-bin-target-tests.sh:416 at 0a6af258
+    'scripts/check-catalog-backup-not-shipped.sh+--self-test': 'SELF-TEST PASS \\([1-9][0-9]* arms\\)',   # scripts/check-catalog-backup-not-shipped.sh:117 at 0a6af258
+    'scripts/check-chat-appliance-bundle.sh+--self-test': 'self-test: ([1-9][0-9]*)/\\1 PASS',   # scripts/check-chat-appliance-bundle.sh:280,281 at 0a6af258
+    'scripts/check-config-key-registry.sh+--self-test': '✅ SELF-TEST GREEN — SRC_CONST \\+ SRC_MACRO \\+ SRC_LIT \\+ SRC_MULTILINE \\+ SRC_WRAPPER \\+ SRC_CONST_ARRAY \\+ SRC_CONST_INDIRECT each fail loud on an undocumented key\\.',   # scripts/check-config-key-registry.sh:249 at 0a6af258
+    'scripts/check-eval-licence.sh+--self-test': 'SELF-TEST PASS: [1-9][0-9]* arms \\(baseline, 60-day boundary both sides, claims, signature, kid key set, could-not-look\\)',   # scripts/check-eval-licence.sh:186 at 0a6af258
+    'scripts/check-gate-trigger-coverage.py+--self-test': 'SELF-TEST PASS arms=[1-9][0-9]* failed=0',   # scripts/check-gate-trigger-coverage.py:143,159,165+2 at 0a6af258
+    'scripts/check-integration-targets-compile.sh+--self-test': 'SELF-TEST OK',   # scripts/check-integration-targets-compile.sh:816 at 0a6af258
+    'scripts/check-model-pack-asset-size.sh+--self-test': 'SELF-TEST PASS: baseline, at-cap, LLM, reranker, >cap embed/clip bundle, route-parity, LLM-headroom, unknown-kind, mixed, override and empty arms all fired\\.',   # scripts/check-model-pack-asset-size.sh:170 at 0a6af258
+    'scripts/check-no-model-weights-in-package.sh+--self-test': 'SELF-TEST PASS \\([1-9][0-9]* arms\\)',   # scripts/check-no-model-weights-in-package.sh:277 at 0a6af258
+    'scripts/check-package-ships-day1-provisioner.sh+--self-test': 'SELF-TEST PASS \\([1-9][0-9]* arms\\)',   # scripts/check-package-ships-day1-provisioner.sh:254 at 0a6af258
+    'scripts/check-tests-lane.sh+--self-test': 'SELF-TEST PASS \\([1-9][0-9]* arms\\)',   # scripts/check-tests-lane.sh:139 at 0a6af258
+    'scripts/check-tool-destructive-list.py+--self-test': 'TOOL-DESTRUCTIVE-LIST self-test PASS cases=[1-9][0-9]* bad=0',   # scripts/check-tool-destructive-list.py
+    'scripts/check-vector-ratelimit-inventory.sh+--self-test': 'check-vector-ratelimit-inventory --self-test: PASS \\([1-9][0-9]* arms\\)',   # scripts/check-vector-ratelimit-inventory.sh:327 at 0a6af258
+    'scripts/check-vector-ux-acceptance.py+--self-test': 'VECTOR-UX-ACCEPTANCE VERDICT=PASS failed=\\[\\] checked=\\[[^]]+\\] phase_b=CLOSED',   # scripts/check-vector-ux-acceptance.py:1017,1035 at 0a6af258
+    'scripts/classification-bench/gen-calibration-corpus.py+--self-test': 'SELF-TEST: PASS',   # scripts/classification-bench/gen-calibration-corpus.py
+    'scripts/classification-bench/reconcile-registry.py+--self-test': 'SELF-TEST: PASS — [1-9][0-9]* cases, 0 red',   # scripts/classification-bench/reconcile-registry.py:208 at 0a6af258
+    'scripts/classification-bench/run-calibration.sh+--self-test': 'CALIBRATION: oracle guards PASS \\(golden currency \\+ registry reconciliation\\)',   # scripts/classification-bench/run-calibration.sh:81 at 0a6af258
+    'scripts/nightly/redis-ready-pool.py+--self-test': 'POOL-PROBE-SELFTEST VERDICT=PASS cases=[1-9][0-9]* failed=0',   # scripts/nightly/redis-ready-pool.py:355,358,360 at 0a6af258
+    'scripts/pilot-merge-gate.sh+--self-test': 'PILOT-GATE SELF-TEST PASSED \\([1-9][0-9]* arms\\)',   # scripts/pilot-merge-gate.sh:480 at 0a6af258
+    'scripts/required-gates.py+--self-test': 'SELF-TEST PASSED \\([1-9][0-9]* arms\\)',   # scripts/required-gates.py:468 at 0a6af258
+    'scripts/smoke-boot-sampleci-image.sh+--self-test': 'SELF-TEST PASS — the OOM guard fires at the boundary, --run gates the boot, and the health oracle can register failure\\.',   # scripts/smoke-boot-sampleci-image.sh:151 at 0a6af258
+    'scripts/ExampleOrg-io-feature-battery.sh+--self-test': 'SELF-TEST: PASS \\([1-9][0-9]* arms, 0 failures\\) — the battery can go red\\.',   # scripts/ExampleOrg-io-feature-battery.sh:1771 at 0a6af258
+    'scripts/test-sampleci-agent-package-dark.sh+--self-test': 'E4-SELFTEST ok=([1-9][0-9]*) wrong=0 \\(expected ok=\\1 wrong=0\\)',   # scripts/test-sampleci-agent-package-dark.sh
+    'scripts/train-host-ec2.sh+--self-test': 'TRAIN-HOST SELF-TEST VERDICT=PASS arms=[1-9][0-9]*',   # scripts/train-host-ec2.sh:2199,2200 at 0a6af258
+    'scripts/train2-daemon.py+--self-test': 'TRAIN2-DAEMON VERDICT=PASS self-test',   # scripts/train2-daemon.py:107,6139,6140+6 at 0a6af258
+}
+assert len(_SMAP_ST) == 27 and all(k.endswith('+--self-test') for k in _SMAP_ST) and not set(_SMAP_ST) & set(SELFTEST_STRICT), 'smap: 27 new self-test keys'
+SELFTEST_STRICT.update(_SMAP_ST)
 # Observer YES 13:36 AEDT 8 Dec (delegated; not the Captain's words), via XO: a per-gate MINIMUM of counted check lines (GATEEV checks =
 # the step's "  ok "/"  PASS " lines), applied in the strict path after the final-line match, for a gate whose final line carries no
 # count. Every other strict entry keeps today's rule (no minimum). test-gate-verdict-lines: 26 = its arm calls at 43377e0e (#85194):
@@ -1052,8 +1200,14 @@ def collect(h8s):
             elif p[0] == '@@CL' and p[1] in logs and len(p) >= 7:   # XO 5 Dec clippy rule: "@@CL <log> <label> <n calls> <cd 0|1> <wired 0|1> <cmd>"
                 try: logs[p[1]].setdefault('cl', {})[p[2]] = (int(p[3]), p[4] == '1', p[5] == '1', ' '.join(p[6:]))
                 except ValueError: pass
-            elif p[0] == '@@DL' and p[1] in logs and len(p) == 5:   # XO 9 Dec lockfile proof: "@@DL <log> <label> DENY-OK <dir>"
+            elif p[0] == '@@DL' and p[1] in logs and len(p) == 5:   # XO 9 Dec lockfile proof: "@@DL <log> <label> DENY-OK <dir>" (and AUDIT-OK, deny-config rule)
                 logs[p[1]].setdefault('dl', {}).setdefault(p[2], set()).add((p[3], p[4]))
+            elif p[0] == '@@SE':   # RENAME-CREDIT row (2): "@@SE <log> <rc> gcn=<n> sen=<n>\t<GATE-CMD args>\t<verdict line>" (last step wins)
+                tp_ = l.split('\t'); hp_ = tp_[0].split(' ')
+                if (len(tp_) == 3 and len(hp_) == 5 and hp_[1] in logs and hp_[2].isdigit()
+                        and re.fullmatch(r'gcn=\d+', hp_[3]) and re.fullmatch(r'sen=\d+', hp_[4])):
+                    logs[hp_[1]]['se'] = dict(rc=int(hp_[2]), gcn=int(hp_[3][4:]), sen=int(hp_[4][4:]), gcmd=tp_[1], verdict=tp_[2])
+                elif len(hp_) > 1 and hp_[1] in logs: logs[hp_[1]]['se'] = dict(rc=-1, gcn=-1, sen=-1, gcmd='', verdict='', bad='unparseable @@SE line')   # fail closed
             elif p[0] == '@@T' and p[1] in logs:
                 logs[p[1]]['passed'] = int(p[2])
     # XO 2 Dec 08:1x (worker_a RAM PG ENOSPC 21:00-21:19Z + OOM 21:20Z): a row named in rr/void-rows.txt ("<tag> <reason>")
@@ -1518,6 +1672,96 @@ def lockfile_t(unit, newest, logs, cmd_of=None):
     miss = ' and '.join(x for x, v in (('a pinned cargo-deny DENY-OK step', deny), ('a pinned cargo check|build|test --locked step', build)) if not v)
     return [f'T: unit {unit} has no tests (no rule maps it to a test row; a lockfile-only unit needs {miss} for {d} at this head)'], []
 
+# XO ruling 9 Dec (b), #85768 (L1): a change whose EVERY path is a cargo-deny config (<c>/deny.toml) or a cargo-audit config
+# (<d>/.cargo/audit.toml) has no unit test that can read it; its test is the tool that reads it. cargo-deny 0.19 reads <cwd>/deny.toml
+# unless --config is given, so the pin names the config. <c>/deny.toml is credited when every in-repo workspace it configures (a dir with
+# Cargo.toml AND Cargo.lock, at or under <c>, whose nearest deny.toml at or above is <c>/deny.toml) has a green newest step that is
+# exactly DENYCFG_PIN with --config <c>/deny.toml, <d> in its list and n = the list's length, and printed "DENY-OK <d>"; and only
+# lines inside its [advisories] table changed (the pin checks advisories only). <d>/.cargo/audit.toml is credited by a green newest
+# step that is exactly AUDIT_PIN for <d> and printed "AUDIT-OK <d>". A config no in-repo workspace reads (tools/lakekeeper-fips:
+# no Cargo.toml) keeps its unit rule. Anything else credits nothing. Pure but for cmd_of (fixture: stage-gv/test-deny-config.py).
+DENYCFG_RE = re.compile(r'(?:(?P<c>[A-Za-z0-9_./-]+)/)?deny\.toml|(?P<a>[A-Za-z0-9_./-]+)/\.cargo/audit\.toml')
+DENYCFG_PIN = re.compile(r'\( cd \.\. && f=0; for d in ' + _LF_DIRS + r'; do cargo deny --manifest-path \$d/Cargo\.toml check --config '
+                         r'(?P<c>[A-Za-z0-9_./-]+)/deny\.toml advisories > (?P<t>/tmp/[A-Za-z0-9_.]+\.\$\$) 2>&1; r=\$\?; if \[ \$r -eq 0 \]; '
+                         r'then echo "DENY-OK \$d"; else echo "DENY-FAIL \$d rc=\$r"; grep -E "\^error" -A4 (?P=t) \| head -n 20; '
+                         r'f=\$\(\(f\+1\)\); fi; done; rm -f (?P=t); echo "DENY-FAIL-COUNT \$f/(?P<n>[0-9]+)"; \[ \$f -eq 0 \] \)')
+AUDIT_PIN = re.compile(r'\( cd \.\./(?P<d>[A-Za-z0-9_./-]+) && cargo audit > (?P<t>/tmp/[A-Za-z0-9_.]+\.\$\$) 2>&1; r=\$\?; '
+                       r'tail -n 40 (?P=t); rm -f (?P=t); if \[ \$r -eq 0 \]; then echo "AUDIT-OK (?P=d)"; fi; exit \$r \)')
+
+def deny_cfg_only(files):
+    """Pure. True when files is non-empty and every path is a deny.toml or a .cargo/audit.toml."""
+    return bool(files) and all(DENYCFG_RE.fullmatch(f) for f in files)
+
+def deny_cfg_workspaces(c, paths):
+    """Pure. The in-repo workspaces <c>/deny.toml configures (see above). c = '' for a root deny.toml."""
+    ps = set(paths); out = []
+    for ct in sorted(x for x in ps if x == 'Cargo.toml' or x.endswith('/Cargo.toml')):
+        d = ct[:-len('/Cargo.toml')] if '/' in ct else ''
+        if (d + '/Cargo.lock' if d else 'Cargo.lock') not in ps: continue
+        if c and not (d == c or d.startswith(c + '/')): continue
+        near, cur = None, d
+        while True:
+            if (cur + '/deny.toml' if cur else 'deny.toml') in ps: near = cur; break
+            if not cur: break
+            cur = cur.rsplit('/', 1)[0] if '/' in cur else ''
+        if near == c: out.append(d)
+    return out
+
+def toml_tables_changed(old, new):
+    """Pure. The set of TOML tables ('' = top level) holding a removed or added line between two texts (a changed header line
+    counts as its own table and the one before it)."""
+    import difflib
+    def tabs(txt):
+        cur, out = '', []
+        for l in (txt or '').splitlines():
+            m = re.match(r'\s*\[\[?\s*([^\]\s]+)\s*\]\]?\s*(#.*)?$', l)
+            if m: out.append(cur + '|' + m.group(1)); cur = m.group(1); continue
+            out.append(cur)
+        return out
+    a, b = (old or '').splitlines(), (new or '').splitlines(); ta, tb = tabs(old), tabs(new); ch = set()
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == 'equal': continue
+        for i in range(i1, i2): ch.update(ta[i].split('|'))
+        for j in range(j1, j2): ch.update(tb[j].split('|'))
+    return ch
+
+def deny_cfg_t(files, newest, logs, paths, head_text, base_text, cmd_of=None):
+    """(need, notes) for a deny-config-only change, or (None, None) when a config is read by no in-repo workspace and no other rule is
+    given here (the caller then applies the unit rules to it)."""
+    cmd_of = cmd_of or step_cmd; need, notes, rest = [], [], []
+    nw = newest if isinstance(newest, dict) else {}
+    for f in sorted(files):
+        m = DENYCFG_RE.fullmatch(f)
+        if m.group('a') is not None:
+            d = m.group('a'); hit = None
+            for lab, n in sorted(nw.items()):
+                if not n or n[0] != 0: continue
+                if ('AUDIT-OK', d) not in ((logs.get(n[1]) or {}).get('dl') or {}).get(lab, set()): continue
+                pm = AUDIT_PIN.fullmatch(cmd_of(n[1], lab) or '')
+                if pm and pm.group('d') == d: hit = f'{lab} ({n[1]})'; break
+            if hit: notes.append(f'DENY-CONFIG: {f} credited by {hit} AUDIT-OK {d}')
+            else: need.append(f'T: unit {f}: a cargo-audit config: no green pinned cargo audit step for {d} (AUDIT-OK {d}) at this head')
+            continue
+        c = m.group('c') or ''
+        ws = deny_cfg_workspaces(c, paths)
+        if not ws: rest.append(f); continue
+        try: tabs_ = toml_tables_changed(base_text(f), head_text(f))
+        except Exception: tabs_ = None
+        if tabs_ is None or not tabs_ or any(x != 'advisories' and not x.startswith('advisories.') for x in tabs_):
+            need.append(f'T: unit {f}: a cargo-deny config changed outside its [advisories] table ({", ".join(sorted(tabs_ or {"unreadable"}))}): the pinned check reads advisories only'); continue
+        miss = []
+        for d in ws:
+            ok_ = False
+            for lab, n in sorted(nw.items()):
+                if not n or n[0] != 0: continue
+                if ('DENY-OK', d) not in ((logs.get(n[1]) or {}).get('dl') or {}).get(lab, set()): continue
+                pm = DENYCFG_PIN.fullmatch(cmd_of(n[1], lab) or '')
+                if pm and pm.group('c') == c and d in pm.group('dirs').split() and int(pm.group('n')) == len(pm.group('dirs').split()): ok_ = True; break
+            if not ok_: miss.append(d)
+        if miss: need.append(f'T: unit {f}: a cargo-deny config: no green pinned cargo deny step with --config {f} printed DENY-OK for {", ".join(miss)} at this head')
+        else: notes.append(f'DENY-CONFIG: {f} credited: every workspace it configures ({", ".join(ws)}) DENY-OK under --config {f}')
+    return need, notes, rest
+
 def e2e_browser_only(files):
     """Observer 15:27 AEDT 9 Dec (positive list): True only when the change has an e2e browser file and EVERY changed path is
     (a) an e2e browser spec or helper (E2E_BROWSER_RE), (b) a .md under e2e/, (c) a docs path (DOCS_RE), or (d) a path under
@@ -1716,9 +1960,67 @@ _READER_TEST_RE = re.compile(r'(?:backend|keyservice)/crates/([^/]+)/tests/(?:([
 # themselves, vendored pub caches, markdown, and CI workflows (CI is its own required reason)
 _COMMENT_LINE_RE = re.compile(r'\s*(?:#|//|/\*|\*|<!--|;|--\s)')   # a whole-line comment in a non-Rust file (shell, Python, YAML, Dart, JS, HTML, SQL)
 DOC_READER_SCOPE = ['.', ':(exclude)docs/', ':(exclude)Documentation/', ':(exclude).flutter-pub-cache/', ':(exclude)*.md', ':(exclude).github/']
-def docs_readers_needed(G_, base_ref, H, sh_fn=None):
-    """(None, {(crate, binary)}, note) when the readers of this docs-only head's changed paths are all named test binaries;
-    else (reason, None, ''). Read-only git; never raises."""
+# L9 10 Dec (XO MAJOR "the Captain's docs order is broken", observer ruling (a)+(b), delegated; not the Captain's words, via XO):
+# (a) readers.tsv:47 (docs/** -> pr_2026_11_21_in_product_doc_links_tests) and :48 (docs/admin-manual/src/** ->
+#     pr_2026_11_21_preflight_doc_links_tests) are COVERED on a docs-only head when the pinned Python copy of the in-product
+#     test (INPROD_PY, proven by a differential against the Rust test on main plus a mutant in each book) PASSES on the merge
+#     tree of the PR's base and the head. :48's other two tests read route, deploy/ and tools/ sources only, which a docs-only
+#     head cannot change; its /admin-docs/ page check is a subset of the in-product check. Any other result (FAIL, a pin
+#     mismatch, an error) covers nothing: those two reader binaries must run, as before. inprod_gate() never raises.
+# (b) a non-Rust file naming a changed doc: a data file (READER_DATA_EXTS: YAML, tsv, JSON...) or a whole-line comment is a
+#     plain mention and needs nothing (the tests lane runs only cargo tests, so it could not serve it); a script
+#     (READER_CHECK_EXTS) is a check that may read the doc and keeps ITS OWN gate requirement: a green gate row at the head for
+#     rr/script-serves.txt's gate for it, else for the script itself (arm_notrun_covered). Any other non-Rust file refuses
+#     (the lane reason stays), as before.
+INPROD_PY = os.environ.get('L9_INPROD_PY', '/var/tmp/lane-nine/docsgate/inprod_doclinks.py')
+INPROD_PY_SHA256 = os.environ.get('L9_INPROD_PY_SHA256', 'PIN-NOT-SET')
+INPROD_COVERED = frozenset({('docs/**', 'sample_project-api', 'pr_2026_11_21_in_product_doc_links_tests'),
+                            ('docs/admin-manual/src/**', 'sample_project-api', 'pr_2026_11_21_preflight_doc_links_tests')})
+INPROD_FINAL_RE = re.compile(r'INPROD links=([0-9]+) distinct=([0-9]+) broken=([0-9]+) problems=([0-9]+) verdict=(PASS|FAIL)')
+READER_DATA_EXTS = ('.yml', '.yaml', '.tsv', '.json', '.toml', '.txt', '.csv', '.out', '.log')   # data and run logs: a plain mention
+READER_CHECK_EXTS = ('.sh', '.bash', '.py')
+
+def inprod_gate(G_, base_ref, H, sh_fn=None, py=None, pin=None):
+    """(True, line) only when the pinned INPROD_PY passes (rc 0, verdict=PASS, broken=0, problems=0, links >= 1) on the tree
+    git merge-tree --write-tree base_ref H; (False, line) when it reports FAIL (rc 1); (None, why) when it could not look.
+    Objects go to a private object dir (the shared clone gets none). Never raises."""
+    import hashlib, shlex, shutil, tempfile
+    sh_fn = sh_fn or sh; py = py or INPROD_PY; pin = pin or INPROD_PY_SHA256
+    tmp = None
+    try:
+        try: dig = hashlib.sha256(open(py, 'rb').read()).hexdigest()
+        except OSError: return None, f'{py} not readable'
+        if dig != pin: return None, f'{os.path.basename(py)} sha256 {dig[:12]} is not the pinned {str(pin)[:12]}'
+        rc0, gd = sh_fn(['git', '-C', G_, 'rev-parse', '--path-format=absolute', '--git-common-dir']); gd = gd.strip()
+        if rc0 != 0 or not gd: return None, 'git dir could not be read'
+        tmp = tempfile.mkdtemp(prefix='l9-inprod-', dir='/var/tmp/lane-nine')
+        os.makedirs(f'{tmp}/obj/info'); os.makedirs(f'{tmp}/tree')
+        env_ = f'GIT_OBJECT_DIRECTORY={shlex.quote(tmp + "/obj")} GIT_ALTERNATE_OBJECT_DIRECTORIES={shlex.quote(gd + "/objects")}'
+        r1, mt = sh_fn(f'{env_} git -C {shlex.quote(G_)} merge-tree --write-tree {shlex.quote(base_ref)} {shlex.quote(H)}')
+        mt = (mt.splitlines() or [''])[0].strip()
+        if r1 != 0 or not re.fullmatch(r'[0-9a-f]{40}', mt): return None, f'merge tree could not be written (rc={r1})'
+        r2, _ = sh_fn(f'set -o pipefail; {env_} git -C {shlex.quote(G_)} archive {mt} | tar -x -C {shlex.quote(tmp + "/tree")}', t=300)
+        if r2 != 0: return None, f'merge tree {mt[:8]} could not be extracted (rc={r2})'
+        r3, out = sh_fn(['python3', '-I', py, '--root', f'{tmp}/tree'], t=300)
+        fin = next((l for l in reversed(out.splitlines()) if l.startswith('INPROD ')), '')
+        m = INPROD_FINAL_RE.fullmatch(fin.strip())
+        if r3 == 0 and m and m.group(5) == 'PASS' and m.group(3) == '0' and m.group(4) == '0' and int(m.group(1)) >= 1:
+            return True, f'{fin.strip()} on merge tree {mt[:8]}'
+        if r3 == 1 and m and m.group(5) == 'FAIL': return False, f'{fin.strip()} on merge tree {mt[:8]}'
+        return None, f'rc={r3}, final line not understood: {fin.strip()[:120] or "none"}'
+    except Exception as e_:
+        return None, f'inprod gate raised {type(e_).__name__}: could not look'
+    finally:
+        if tmp: shutil.rmtree(tmp, ignore_errors=True)
+
+def _script_serves():
+    try: return dict(l.split()[:2] for l in open(RR + '/script-serves.txt') if len(l.split()) >= 2 and not l.startswith('#'))
+    except OSError: return {}
+
+def docs_readers_needed(G_, base_ref, H, sh_fn=None, covered=frozenset()):
+    """(None, {(crate, binary)} | {('GATE', <script>)}, note) when the readers of this docs-only head's changed paths are all
+    named test binaries or script gates; else (reason, None, ''). covered: READERS_TSV rows (glob, crate, binary) another
+    check has already answered (INPROD_COVERED when inprod_gate() passed). Read-only git; never raises."""
     try:
         sh_fn = sh_fn or sh
         pin = docs_at_once_re()
@@ -1736,6 +2038,7 @@ def docs_readers_needed(G_, base_ref, H, sh_fn=None):
             if e_: return e_, None, ''
             for f in fs:
                 for r in rows_:
+                    if tuple(r[:3]) in covered: continue   # (a) answered by inprod_gate on this head's merge tree
                     if readers_glob_match(r[0], f):
                         if r[2] == '*': return f'{READERS_TSV} row {r[0]} -> {r[1]} * at the {side}: every test of the crate reads it', None, ''
                         need.add((r[1], r[2]))
@@ -1749,6 +2052,8 @@ def docs_readers_needed(G_, base_ref, H, sh_fn=None):
                 if m: need.add((m.group(1), m.group(2) or m.group(3))); continue
                 if path == READERS_TSV: continue   # the table itself: its rows are read above
                 if not path.endswith('.rs') and _COMMENT_LINE_RE.match(text): mentions.add(path); continue   # a comment cannot read a file
+                if not path.endswith('.rs') and path.endswith(READER_DATA_EXTS): mentions.add(path); continue   # (b) a plain mention in data
+                if not path.endswith('.rs') and path.endswith(READER_CHECK_EXTS): need.add(('GATE', path)); continue   # (b) a check keeps its gate
                 if not path.endswith('.rs'): return f'{path} names a changed doc at the {side} ({text.strip()[:80]}): not Rust, so a read cannot be told from a mention', None, ''
                 if DOC_LOAD_RE.search(text): return f'{path} loads a changed doc at the {side} ({text.strip()[:80]}): its crate must build and test', None, ''
                 mentions.add(path)
@@ -1763,8 +2068,15 @@ def docs_reader_credit(need, newest, logs, cmd_fn=None):
     import fnmatch
     cmd_fn = cmd_fn or step_cmd
     missing, credited = [], []
+    serves = None
     for crate, binary in sorted(need):
         ok_ = None
+        if crate == 'GATE':   # (b) a script naming a changed doc: its own gate (rr/script-serves.txt's, else itself), green at the head
+            if serves is None: serves = _script_serves()
+            g_ = serves.get(binary, binary)
+            if arm_notrun_covered(g_, newest, logs): credited.append(f'{binary}: gate row T:{gate_row_label(g_)} green')
+            else: missing.append(f'gate row T:{gate_row_label(g_)} ({binary} names a changed doc)')
+            continue
         for lab, (rc, f, _) in sorted(newest.items() if isinstance(newest, dict) else []):   # L9 9 Dec: rows_verdict returns 0 with no job log (#86136 crashed the dry read)
             if rc != 0: continue
             try: cmd = cmd_fn(f, lab) or ''
@@ -1782,12 +2094,13 @@ def docs_reader_credit(need, newest, logs, cmd_fn=None):
     return missing, credited
 
 
-def docs_readers_decide(why, blk_, daw_, G_, base_ref, H, newest, logs, needed_fn=None, credit_fn=None):
+def docs_readers_decide(why, blk_, daw_, G_, base_ref, H, newest, logs, needed_fn=None, credit_fn=None, covered=frozenset()):
     """main()'s docs branch once docs_tl_block() kept the lane reason and docs-at-once declined. Returns (why, ignored lines).
     Only the exact tests-lane NOT-RUN reason is touched: dropped when every reader binary is green at this head (none mapped
     = no reader row needed), REPLACED by an 'A: docs readers' refusal naming the missing binaries otherwise, and kept as it is
     when docs_readers_needed() declines (a mixed head, a '*' row, a loader line, anything it cannot read)."""
-    rr_, need_, rnote_ = (needed_fn or docs_readers_needed)(G_, base_ref, H)
+    rr_, need_, rnote_ = ((needed_fn or docs_readers_needed)(G_, base_ref, H, covered=covered) if covered
+                          else (needed_fn or docs_readers_needed)(G_, base_ref, H))
     if rr_ is not None:
         return why, [f'A-DOCS-TL-KEPT: check-tests-lane NOT-RUN still needs its row: {blk_} (docs-at-once: {daw_}; readers: {rr_})']
     miss_, okn_ = (credit_fn or docs_reader_credit)(need_, newest, logs)
@@ -2508,13 +2821,15 @@ def lk_fips_t(newest, logs):
     if hit: return [f'T: unit {u}: {f}: the row header names {",".join(hit[:6])}, which can change the build or its check: refuse'], []
     return [], [f'OWN-T: {u} built and FIPS-checked at this head: {f} {LK_LABEL} (XO ruling 6 Dec)']
 
-def t_own(files, logs, newest, b2u, p2u, has_dir, paths, grep_hit, head_has, serves=None, head_text=None, feat=None):
+def t_own(files, logs, newest, b2u, p2u, has_dir, paths, grep_hit, head_has, serves=None, head_text=None, feat=None, base_text=None):
     """Pure given its inputs. (reasons, notes) for the own-tests T rule. head_text(path) -> the file's text at the head or None.
     feat = None (no feature-gate rule) or dict(req={unit: fg_crate info}, ok=f(log, label, unit) -> None|why, near={})."""
     need, notes = [], []
     if serves is None:   # r37 item 2 (XO MAJOR, #85899): the call in main never passed serves, so no unit outside scripts/ was ever credited
         try: serves = dict(l.split()[:2] for l in open(RR + '/script-serves.txt') if len(l.split()) >= 2 and not l.startswith('#'))
         except OSError: serves = {}
+    if deny_cfg_only(files) and head_text and base_text:   # XO ruling 9 Dec (b), #85768: the deny-config rule
+        dn_, dno_, files = deny_cfg_t(files, newest, logs, paths, head_text, base_text); need += dn_; notes += dno_
     for unit, kind in sorted(t_units(files).items()):
         if unit == LK_UNIT:   # r37 item 4 (XO ruling 6 Dec, #85767)
             ln, lo = lk_fips_t(newest, logs); need += ln; notes += lo; continue
@@ -2803,13 +3118,25 @@ SKIP_TRANSIENT = ('R: cannot read', 'G: cannot compute', 'A: cannot read grade-a
 def _st(fn):
     try: s_ = os.stat(fn); return f'{s_.st_mtime_ns}:{s_.st_size}'
     except OSError: return '-'
+# L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
+# verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
+GRADE_VERSION = '2026-12-10.2'
+# Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
+# cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
+# which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
+def sig_data_files(H):
+    return [RR + '/script-serves.txt', DOCS_AT_ONCE_ERE, DOCS_AT_ONCE_MOD, RR + '/gated-rows.tsv', RR + '/gated-rows.py',
+            RR + '/grade-arm.py', RR + '/gaterow-need.py', RR + '/ci-grade.py', RR + '/precheck-doclinks.sh', RR + '/DOCS-PATH-SUSPENDED',
+            THREE_PRED, '/var/tmp/lane-nine/union-status.sh', UNION_DIR + '/THREE-OFF', '/var/tmp/lane-nine/VACUOUS-ON', BH,
+            f'{HOST_STOPPED_DIR}/HOST-STOPPED-worker_a', f'{HOST_STOPPED_DIR}/HOST-STOPPED-worker_b', os.path.join(SMO_DC_READ_DIR, H), INPROD_PY]
 def skip_sig(p, m, H, logs):
     roll = sorted(f"{c.get('name') or c.get('context')}={c.get('status') or ''}/{c.get('conclusion') or c.get('state') or ''}" for c in (m.get('statusCheckRollup') or []))
     arms = sorted(f'{y}={_st(os.path.join(HA, y))}' for y in os.listdir(HA) if armlog(p, os.path.join(HA, y)) or re.fullmatch(rf'l6-{p}-res-[A-Za-z0-9-]+\.json', y))
     rows = sorted(f"{os.path.basename(f)}={v['mtime']}={v['end']}" for f, v in logs.items())
     glob = [_st(x) for x in (RR + '/void-rows.txt', RR + '/required-rows.txt', XO_GO_FILE, ETX_PAIR_FILE, RR + '/hold-int.txt', RR + '/hold-exempt.txt',
-                             RR + '/automerge-stopped.txt', RR + '/automerge-stopped-int.txt', os.path.abspath(__file__), RR + '/receipt-notes/' + H, f'{RR}/HOLD-{p}.txt', os.path.join(OK, H))]
-    return hashlib.sha256(json.dumps([H, m.get('state'), m.get('isDraft'), m.get('baseRefName'), m.get('title'), roll, arms, rows, glob]).encode()).hexdigest()[:16]
+                             RR + '/automerge-stopped.txt', RR + '/automerge-stopped-int.txt', RR + '/receipt-notes/' + H, f'{RR}/HOLD-{p}.txt', os.path.join(OK, H))]
+    glob += [_st(x) for x in sig_data_files(H)]
+    return hashlib.sha256(json.dumps([H, m.get('state'), m.get('isDraft'), m.get('baseRefName'), m.get('title'), roll, arms, rows, glob, GRADE_VERSION]).encode()).hexdigest()[:16]
 def skip_check(p, m, sig, cache, now):
     try: age_d = (now - calendar.timegm(time.strptime(m.get('createdAt') or '', '%Y-%m-%dT%H:%M:%SZ'))) / 86400
     except ValueError: age_d = 0
@@ -2868,6 +3195,219 @@ def head_move_log(p, old, new, cause, detail, now=None, path=None):
     try:
         with open(path or HEAD_MOVES_FILE, 'a') as fh: fh.write(f"{int(now or time.time())}\t{p}\t{old}\t{new}\t{cause}\t{detail}\n")
     except OSError: pass
+
+# L9 10 Dec, RENAME-CREDIT (STAGED; observer YES, delegated; not the Captain's words, via XO). The ruling's terms: "credit a
+# head's rows from its previous signed or green head when the trees differ ONLY by renamed migration files with identical
+# blobs, plus reference lines whose only change is the old name to the new. The union freshness rule is unchanged. Two
+# required rows at the new head: (1) the db upgrade-order test; (2) a schema-equality row: on the same base, a fresh database
+# migrated in the new head's order, dumped schema-only, must be byte-identical (after normalising, and ignoring the migrations
+# bookkeeping table's names) to the same dump in the credited head's order. Any difference means a full row set ... Tests
+# both ways: a pure rename credits; any SQL byte, any other file, or a schema-dump difference doesn't."
+# What is credited: the previous head's JOB-LOG ROWS only (merged into this head's logs for grading; a row at this head wins
+# on the same job stem). Never credited: the arm (find_arm is per head), the union, rr/required-rows.txt (stem-keyed on this
+# head's h8), the SMO sync row (smo_gate reads head=<h8> from the line), or anything else keyed on the head. Fails closed:
+# any exception or unreadable input = no credit, graded exactly as before. One hop only: the previous head's OWN logs.
+# GATEEV src=repo ("the repo script at this head") read from a credited row means the script at the previous head. The two
+# trees can differ only by the renamed migrations and by reference lines whose only change is old name -> new, so a gate
+# script is either byte-identical or differs only in the migration name it names (it then reads the renamed file).
+RNC_GATED_OK = os.environ.get('AUTOSIGN_RNC_GATED_OK', OK)   # read-only here (eligibility); signing still writes OK only
+RNC_MIG_RE = re.compile(r'backend/migrations/([0-9]{14})_([^/]+\.sql)')
+RNC_UO_CRATE = 'sample_project-db'
+RNC_UO_BIN = 'pr_2026_12_08_notification_type_check_upgrade_order_tests'   # required row (1): the db upgrade-order test
+# Required row (2), the rowsr form (L6's launcher step: it echoes "GATE-CMD T:schema-equality schema-eq.sh sha256=<12> old=<40>
+# new=<40>" once, then the script's last "SCHEMA-EQ VERDICT=" line once, last before "== rc="; no GATEEV lines). The observer
+# accepted L6's schema-eq.sh as the second required row (XO 22:0xZ); its sha256 prefix is pinned here (collector pass @@SE).
+SCHEMA_EQ_LABEL = 'T:schema-equality'
+SCHEMA_EQ_SHA12 = '71f83d600b1c'   # observer accepted L6's schema-eq.sh as the second required row, XO 22:0xZ
+SCHEMA_EQ_VERDICT_RE = r'SCHEMA-EQ VERDICT=PASS migrations=([1-9][0-9]*) diff=0 old=([0-9a-f]{8}) new=([0-9a-f]{8})'
+
+def _rnc_git(G_, args, t=120):
+    """(rc, text) of a read-only git call; bytes decoded with surrogateescape (never a decode error), C locale, no pager."""
+    try:
+        r = subprocess.run(['git', '-C', G_, '-c', 'core.quotepath=off', '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false'] + args,
+                           capture_output=True, timeout=t, env=dict(os.environ, LC_ALL='C', GIT_PAGER='cat', GIT_OPTIONAL_LOCKS='0'))
+    except (subprocess.TimeoutExpired, OSError): return 124, ''
+    return r.returncode, r.stdout.decode('utf-8', 'surrogateescape')
+
+def rnc_rust_grouped(ver):
+    """Pure. 20261209005135 -> 20_261_209_005_135 (Rust's underscore grouping by threes from the right)."""
+    g = []; s = ver
+    while len(s) > 3: g.insert(0, s[-3:]); s = s[:-3]
+    return '_'.join([s] + g)
+
+def rnc_subst_map(renames):
+    """Pure. {old form: new form} for every rename (old basename -> new): the full basename, the basename without .sql,
+    the 14-digit version and its Rust underscore-grouped form."""
+    mp = {}
+    for ob, nb in renames.items():
+        ov, nv = ob[:14], nb[:14]
+        for a_, b_ in ((ob, nb), (ob[:-4], nb[:-4]), (ov, nv), (rnc_rust_grouped(ov), rnc_rust_grouped(nv))):
+            if mp.get(a_, b_) != b_: return None   # one old form, two new forms: ambiguous
+            mp[a_] = b_
+    return mp
+
+def rnc_apply(line, mp):
+    """Pure. One pass, longest form first (a substituted part is never substituted again)."""
+    if not mp: return line
+    rx = re.compile('|'.join(re.escape(k) for k in sorted(mp, key=lambda k: (-len(k), k))))
+    return rx.sub(lambda m_: mp[m_.group(0)], line)
+
+def rnc_pair_hunks(diff_text, mp):
+    """Pure. None when every hunk of a -U0 diff has equal counts of - and + lines and each pair (in order) becomes
+    byte-equal after rnc_apply on the - line; else the reason. A '\\ No newline' marker binds to the line before it."""
+    hunks = []; cur = None; started = False; last = None
+    for l in diff_text.split('\n'):
+        if l.startswith('@@ '):
+            started = True; cur = ([], []); hunks.append(cur); last = None; continue
+        if not started:
+            if l.startswith(('diff --git ', 'index ', '--- ', '+++ ')) or l == '': continue
+            return 'unreadable diff header line: ' + l[:80]
+        if l.startswith('-'): cur[0].append(l[1:]); last = cur[0]; continue
+        if l.startswith('+'): cur[1].append(l[1:]); last = cur[1]; continue
+        if l.startswith('\\'):
+            if not last: return 'a "\\ No newline" marker without a line'
+            last[-1] += '\x00NONL'; continue
+        if l == '': continue
+        if l.startswith('Binary files ') or l.startswith('GIT binary patch'): return 'a binary file change'
+        return 'unexpected diff line: ' + l[:80]
+    if not hunks: return 'no hunk in a modified file (a mode-only or unreadable change)'
+    for i, (mi, pl) in enumerate(hunks, 1):
+        if len(mi) != len(pl) or not mi: return f'hunk {i}: {len(mi)} removed vs {len(pl)} added line(s) (an unpaired line)'
+        for a_, b_ in zip(mi, pl):
+            if rnc_apply(a_, mp) != b_ or a_ == b_:
+                return f'hunk {i}: a line differs by more than the old name -> new ({a_[:60]!r} -> {b_[:60]!r})'
+    return None
+
+def rename_only_delta(G_, old, new):
+    """(ok, renames, why). ok only when the trees of old and new differ by (a) migrations removed and added under
+    backend/migrations/ with the SAME blob and mode, the same name after the 14-digit version, and a different version
+    (renames = {old basename: new basename}), and (b) modified regular files whose -U0 hunks pair line for line, each pair
+    byte-equal after substituting old -> new (rnc_subst_map). Anything else, or anything unreadable, is (False, {}, why)."""
+    try:
+        for c_ in (old, new):
+            if not re.fullmatch(r'[0-9a-f]{40}', c_ or ''): return False, {}, f'not a full head id: {c_!r}'
+            if _rnc_git(G_, ['cat-file', '-e', c_ + '^{commit}'])[0] != 0: return False, {}, f'{c_[:8]} is not in the signer repo'
+        rc, raw = _rnc_git(G_, ['diff-tree', '-r', '-z', '--no-renames', '--no-abbrev', '--raw', '--ignore-submodules=none', old, new])
+        if rc != 0: return False, {}, f'diff-tree rc={rc}'
+        parts = raw.split('\0')
+        if parts and parts[-1] == '': parts.pop()
+        if len(parts) % 2: return False, {}, 'unreadable diff-tree output'
+        rem, add, mod = {}, {}, []
+        for i in range(0, len(parts), 2):
+            hd, path = parts[i], parts[i + 1]
+            f_ = hd.lstrip(':').split(' ')
+            if len(f_) != 5: return False, {}, f'unreadable diff-tree entry for {path}'
+            om, nm, ob, nb, st = f_
+            mg = RNC_MIG_RE.fullmatch(path)
+            if st == 'D':
+                if not mg: return False, {}, f'removed file {path} (not a migration)'
+                rem[path] = (om, ob, mg.group(1), mg.group(2))
+            elif st == 'A':
+                if not mg: return False, {}, f'added file {path} (not a migration)'
+                add[path] = (nm, nb, mg.group(1), mg.group(2))
+            elif st == 'M':
+                if om != nm: return False, {}, f'mode change {om} -> {nm} on {path}'
+                if om not in ('100644', '100755'): return False, {}, f'{path} is not a regular file (mode {om})'
+                if mg or path.startswith('backend/migrations/'): return False, {}, f'a migration file changed in place: {path}'
+                mod.append(path)
+            else: return False, {}, f'change kind {st} on {path}'
+        renames = {}; used = set()
+        for rp, (om, ob, ov, sfx) in sorted(rem.items()):
+            hit = [ap for ap, (nm, nb, nv, nsfx) in add.items() if nb == ob and nsfx == sfx and nm == om and nv != ov]
+            if len(hit) != 1: return False, {}, f'removed migration {rp} has {len(hit)} added twin(s) with its blob, mode and name (exactly one)'
+            if hit[0] in used: return False, {}, f'added migration {hit[0]} pairs with two removed ones'
+            used.add(hit[0]); renames[os.path.basename(rp)] = os.path.basename(hit[0])
+        extra = sorted(set(add) - used)
+        if extra: return False, {}, f'added migration {extra[0]} renames nothing (a new or changed migration)'
+        if not renames: return False, {}, 'no renamed migration'
+        mp = rnc_subst_map(renames)
+        if mp is None: return False, {}, 'ambiguous renames (one old name maps to two new names)'
+        for path in mod:
+            rc, d_ = _rnc_git(G_, ['diff', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', '--diff-algorithm=myers',
+                                   '-U0', '--inter-hunk-context=0', '--src-prefix=a/', '--dst-prefix=b/', old, new, '--', path])
+            if rc != 0: return False, {}, f'diff of {path} rc={rc}'
+            w_ = rnc_pair_hunks(d_, mp)
+            if w_: return False, {}, f'{path}: {w_}'
+        return True, renames, f'{len(renames)} rename(s), {len(mod)} file(s) with reference lines only'
+    except Exception as e_:
+        return False, {}, f'could not read ({type(e_).__name__})'
+
+def rnc_candidate(p, H, moves_text):
+    """Pure. The previous head (40 hex) of PR p for current head H: the LATEST head-moves.log line with that PR and new == H,
+    when its kind is not BASE-MERGE (that line alone decides). None otherwise."""
+    old = None
+    for l in (moves_text or '').splitlines():
+        f_ = l.split('\t')
+        if len(f_) >= 5 and f_[1] == str(p) and f_[3] == H: old = f_[2] if f_[4] != 'BASE-MERGE' else None
+    return old if old and re.fullmatch(r'[0-9a-f]{40}', old) and old != H else None
+
+def _rnc_newest(logs):
+    """Pure. label -> (rc, log) of the newest step per label (by log mtime); a disk-guard / ENOSPC job ran nothing."""
+    nw = {}
+    for f, v in sorted(logs.items(), key=lambda kv: kv[1].get('mtime', 0)):
+        if 'NOTRUN-DISK' in str(v.get('end', '')) or 'NOTRUN-ENOSPC' in str(v.get('end', '')): continue
+        for lab, rc in v.get('steps', []): nw[lab] = (rc, f)
+    return nw
+
+def rnc_upgrade_order_row(logs):
+    """Pure. (evidence, None) when a step at this head that is the newest of its label, rc 0, ran the sample_project-db test
+    binary RNC_UO_BIN with >= 1 test passed (cargo 'Running ... deps/<bin>-<hash>' + 'test result', or nextest
+    'PASS [..] sample_project-db::<bin> ...'); else (None, why)."""
+    seen = []
+    for lab, (rc, f) in sorted(_rnc_newest(logs).items()):
+        ub = (logs[f].get('ub') or {}).get(lab) or {}
+        n = (ub.get(RNC_UO_BIN) or 0) + (ub.get(f'NX:{RNC_UO_CRATE}::{RNC_UO_BIN}') or 0)
+        if n >= 1 and rc == 0: return f'{f} {lab} {RNC_UO_BIN}={n}', None
+        if n >= 1: seen.append(f'{lab} rc={rc} ({f})')
+    return None, ('its newest step is red: ' + '; '.join(seen[:2]) if seen else f'no green step ran {RNC_UO_BIN}')
+
+def rnc_schema_eq_row(logs, old, new):
+    """Pure. (evidence, None) only when the newest SCHEMA_EQ_LABEL step at this head (new) is rc 0 and its log's @@SE record
+    (the last schema-equality step of that log) has rc 0, exactly one GATE-CMD T:schema-equality line and exactly one
+    SCHEMA-EQ VERDICT= line, the GATE-CMD args are exactly the pinned script sha + old40 (the credited previous head) + new40
+    (this head), and the verdict full-matches SCHEMA_EQ_VERDICT_RE with old8/new8 = old[:8]/new[:8]; else (None, why)."""
+    ent = _rnc_newest(logs).get(SCHEMA_EQ_LABEL)
+    if not ent: return None, f'no {SCHEMA_EQ_LABEL} step'
+    rc, f = ent
+    if rc != 0: return None, f'newest {SCHEMA_EQ_LABEL} rc={rc} ({f})'
+    se = logs[f].get('se')
+    if not isinstance(se, dict): return None, f'no schema-equality record (@@SE) in {f}'
+    if se.get('bad'): return None, f'{se["bad"]} ({f})'
+    if se.get('rc') != 0: return None, f'@@SE rc={se.get("rc")} ({f})'
+    if se.get('gcn') != 1: return None, f'{se.get("gcn")} "GATE-CMD {SCHEMA_EQ_LABEL}" lines in the step (exactly one) ({f})'
+    if se.get('sen') != 1: return None, f'{se.get("sen")} "SCHEMA-EQ VERDICT=" lines in the step (exactly one) ({f})'
+    want = f'{SCHEMA_EQ_LABEL} schema-eq.sh sha256={SCHEMA_EQ_SHA12} old={old} new={new}'
+    if se.get('gcmd') != want: return None, f'GATE-CMD is "{str(se.get("gcmd"))[:150]}", not the pinned "{want}" ({f})'
+    mm = re.fullmatch(SCHEMA_EQ_VERDICT_RE, se.get('verdict') or '')
+    if not mm: return None, f'verdict is not the pinned PASS line ({str(se.get("verdict"))[:100] or "none"}) ({f})'
+    if (mm.group(2), mm.group(3)) != (old[:8], new[:8]): return None, f'verdict names old={mm.group(2)} new={mm.group(3)}, not {old[:8]}/{new[:8]} ({f})'
+    return f'{f} {SCHEMA_EQ_LABEL} migrations={mm.group(1)} script={SCHEMA_EQ_SHA12}', None
+
+def rename_credit(G_, H, old, logs, logs_all, fetched, ok_dir=None, delta_fn=None):
+    """(logs_for_grading, why_add, notes). Unchanged logs unless every condition holds (fail closed)."""
+    o8, n8 = old[:8], H[:8]
+    if not fetched: return logs, [], [f'RENAME-CREDIT: not checked vs {o8}: the head could not be fetched; graded on this head\'s rows only']
+    rcpt = os.path.exists(os.path.join(ok_dir or RNC_GATED_OK, old))
+    sig, red = row_state(old, logs_all)
+    if not rcpt and (sig is None or red):
+        return logs, [], [f'RENAME-CREDIT: {o8} is not eligible (no receipt, and ' + ('a red ended row there' if red else 'no ended row there') + ')']
+    olds = {f: v for f, v in logs_all.items() if f'-{o8}-' in f}
+    if not olds: return logs, [], [f'RENAME-CREDIT: {o8} has no job log to credit']
+    ok, renames, dw = (delta_fn or rename_only_delta)(G_, old, H)
+    if not ok: return logs, [], [f'RENAME-CREDIT: not a pure rename vs {o8}: {dw}']
+    rn = ', '.join(f'{a_}->{b_}' for a_, b_ in sorted(renames.items()))
+    uo, uw = rnc_upgrade_order_row(logs); se, sw = rnc_schema_eq_row(logs, old, H)
+    why = []
+    if not uo: why.append(f'R: rename-credit from {o8} needs green upgrade-order ({RNC_UO_CRATE} {RNC_UO_BIN}) at this head: {uw}')
+    if not se: why.append(f'R: rename-credit from {o8} needs green {SCHEMA_EQ_LABEL} at this head: {sw}')
+    if why: return logs, why, [f'RENAME-CREDIT: pure rename vs {o8} ({rn}); not credited until the required rows are green at {n8}']
+    import copy
+    tag = lambda f, h: re.sub(rf'-{h}$', '', stem(f))
+    here = {tag(f, n8) for f in logs}
+    merged = {f: copy.deepcopy(v) for f, v in olds.items() if tag(f, o8) not in here}
+    merged.update(logs)
+    return merged, [], [f'RENAME-CREDIT: rows from {o8} (renames: {rn}); required at {n8}: upgrade-order {uo}, schema-equality {se}'
+                        + (f'; {len(olds) - (len(merged) - len(logs))} row(s) of {o8} replaced by this head\'s same-stem row' if len(merged) - len(logs) != len(olds) else '')]
 
 def fetch_head(p, m, H):
     """Fetch PR p's head into refs/l9s/pr<p> and its base into refs/l9s/base-<p>; return 0 only when both are present.
@@ -3199,7 +3739,16 @@ def main():
         if meta[p] and p in AT: meta[p]['headRefOid'] = AT[p]
     SYNC_INFO = {}
     T_COLLECT = time.time()   # fresh_sign(): a receipt written after this instant is not withdrawn by this round
-    logs_all = collect(sorted({m['headRefOid'][:8] for m in meta.values() if m}))
+    # RENAME-CREDIT (L9 10 Dec, staged): the previous head of a change whose current head is the new end of a non-merge move in
+    # head-moves.log; only those old heads are added to the collect (no git here).
+    try: _mv = open(HEAD_MOVES_FILE).read()
+    except OSError: _mv = ''
+    RNC_CAND = {}
+    for p_, m_ in meta.items():
+        try: o_ = rnc_candidate(p_, m_['headRefOid'], _mv) if m_ else None
+        except Exception: o_ = None
+        if o_: RNC_CAND[p_] = o_
+    logs_all = collect(sorted({m['headRefOid'][:8] for m in meta.values() if m} | {o_[:8] for o_ in RNC_CAND.values()}))
     res = {}; FGM = {}   # FGM: XO 6 Dec FEATURE-GATE-MISSING (read-only output)
     # L9 6 Dec (XO MAJOR, observer 17:54: rounds 160-162 hit the 1500 s timeout and printed NOTHING; the skip cache, written only
     # after the loop, was never saved, so every later round graded all ~200 in full again). In the timer's mode (SKIPMODE):
@@ -3250,220 +3799,245 @@ def main():
         except OSError: pass
         lr_note(q)
     for p in prs:
-        if STREAM and prev is not None: done_one(prev)
-        if STOP:
-            print(f"ROUND-TIMEOUT judged {sum(1 for q in EMITTED if not res[q].get('interrupted'))} of {len(prs)} (SIGTERM at {time.strftime('%H:%M:%SZ', time.gmtime(STOP[0]))}; next unjudged #{p}; release/sync first)", flush=True); break
-        prev = p
-        m = meta[p]; why = []
-        if not m and recheck:   # landing review HIGH 2: was `continue` -> main() returned -> exit 0 = "RECHECK OK" with no look at all
-            print(f'RECHECK-COULD-NOT-LOOK #{p} {recheck[:8]} :: gh view failed'); sys.exit(2)   # rr/automerge.sh:45 keeps the line, no merge
-        if not m: res[p] = dict(verdict='REFUSE', why=['gh view failed']); continue
-        H = m['headRefOid']; h8 = H[:8]
-        if queue and p not in AT:   # L9 6 Dec (observer 20:56): a moved head takes its old queue line with it (before any early exit)
-            for qn_, h_ in drop_stale_heads(p, H): print(f'STALE-HEAD-DROPPED #{p} {h_[:8]} from {qn_} (head now {h8})', flush=True)
-        if p not in AT and (m['state'] != 'OPEN' or m['isDraft']): why.append(f"state {m['state']} draft={m['isDraft']}")
-        logs = {f: v for f, v in logs_all.items() if f'-{h8}-' in f}
-        sig_ = skip_sig(p, m, H, logs) if SKIPMODE else None
-        sk = skip_check(p, m, sig_, CACHE, NOW) if SKIPMODE and not COLLECT_FAIL and p in BATCH else None
-        if sk:
-            move_note(p, H, False)
-            res[p] = dict(head=H, base=m['baseRefName'], verdict='REFUSE', why=sk[1], skipped=sk[0], need=[], arm=None, green=[], ignored=[]); continue
-        rw, newest = rows_verdict(logs); why += rw; ignored = list(LAST_IGN); deferc = list(LAST_DEFER_CWT); deferr = list(LAST_DEFER_REVAL)
-        # XO one-PR preconditions (rr/required-rows.txt: "<PR> <stem> [<stem>...]  # why"): each named job stem must have a
-        # log at THIS head that ended DETACHED-END rc=0 (e.g. #85170's F16 auth proofs). Not a general gate.
-        rq = RR + '/required-rows.txt'
-        if os.path.exists(rq):
-            for l in open(rq):
-                f_ = l.split('#', 1)[0].split()
-                if f_ and f_[0] == str(p):
-                    for st in f_[1:]:
-                        if not any(stem(fn) == f'{st}-{h8}' and v['end'] == 'DETACHED-END rc=0' for fn, v in logs.items()):
-                            why.append(f'P: required row {st} has no green job at {h8} (XO precondition, rr/required-rows.txt)')
-        if COLLECT_FAIL: why.append('R: cannot read the job logs from ' + ', '.join(COLLECT_FAIL) + ': refuse')
-        # gated completeness
-        # timer review HIGH 1: a failed fetch / merge-base / gated-rows run must REFUSE, never read as "0 gated rows needed".
-        # Own ref namespace (refs/l9s/), so the signer never moves the runner's refs/l9/base-<PR> under its merge sim.
-        frc = fetch_head(p, m, H)   # CHANGES #377/#379: pull/N/head, one retry, then the same-repo head-branch fallback
-        move_note(p, H, frc == 0)   # (d) L9 9 Dec: record only; nothing below reads it
-        mrc, mb = sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H]); mb = mb.strip()
-        grc, gr = sh(['python3', RR + '/gated-rows.py', G, mb, H, '--labels']) if frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb) else (1, '')
-        if grc != 0 or not gr.startswith('GATED '):
-            why.append(f'G: cannot compute the gated rows (fetch rc={frc} merge-base rc={mrc} gated-rows rc={grc}): refuse')
-        need = [l.strip() for l in gr.splitlines()[1:] if l.startswith(' ') and l.strip()]  # SKIP-NOT-MEMBER lines are not needed rows
-        si_, wa_, ia_ = sync_gate(p, m, H, frc, logs=logs); why += wa_; ignored += ia_
-        if si_: SYNC_INFO[p] = si_
-        rblock = NTR_READERS_UNREAD   # observer 13:53 (8 Dec): readers guard result; unread withholds the nothing-to-run credit
-        btouch = None   # XO 3 Dec: independent backend-scope read for the NOTHING-TO-RUN rule (None = could not read = refuse)
-        lockonly = None   # L9 9 Dec (XO, #86108): lock_only_read(); None = not read = no credit
-        if frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb):
-            drc, dfl2 = sh(['git', '-C', G, '-c', 'diff.ignoreSubmodules=none', 'diff', '--name-only', mb, H])   # follow-up m2
-            if drc == 0: btouch = backend_touched_read(G, mb, H)   # observer/XO 14:01 (8 Dec): renames read as both paths
-            if btouch: lockonly = lock_only_read(G, mb, H)   # L9 9 Dec (XO, #86108)
-            if btouch is False or lockonly is True: rblock = readers_ntr_block(G, f'refs/l9s/base-{p}', mb, H, lock_only=bool(btouch and lockonly is True))   # observer 13:53: the nothing-to-run readers guard (L9 9 Dec: Cargo.lock rows only for a lock-only change)
-            # XO ruling 2 Dec 07:2xZ: the own-tests T rule replaces "T: zero tests reported" and the scripts-only special case
-            why = [w for w in why if w != SCRIPTS_ONLY_ZERO]
-            if drc != 0: why.append('T: the PR file list could not be read (own-tests rule): refuse')
-            else:
-                tfl = [x for x in dfl2.splitlines() if x.strip()]
-                if SYNC_INFO.get(p):   # XO GO (A): a sync grades only its hand resolutions here; main's units by main's evidence
-                    sk = sorted(set(tfl) - set(SYNC_INFO[p]['resolved']))   # follow-up m3: the files the sync credits (skips here)
-                    bad = sync_tree_check(G, H, SYNC_INFO[p]['pm'], SYNC_INFO[p]['pi'], sk)
-                    if bad: why.append(f'S: sync invariant: {len(bad)} credited file(s) at the head match neither the main parent nor the integration parent ({" ".join(bad[:3])}): refuse')
-                    else: tfl = SYNC_INFO[p]['resolved']
-                tun = t_units(tfl)
-                thi = t_head_inputs(G, H, tun, changed=tfl) if tun else ([], {}, lambda u: False, {})
-                if thi is None: why.append('T: the head tree could not be read (own-tests rule): refuse')
+        _gt0 = time.monotonic()   # L9 9 Dec (XO): the per-head grade-time line
+        try:
+            if STREAM and prev is not None: done_one(prev)
+            if STOP:
+                print(f"ROUND-TIMEOUT judged {sum(1 for q in EMITTED if not res[q].get('interrupted'))} of {len(prs)} (SIGTERM at {time.strftime('%H:%M:%SZ', time.gmtime(STOP[0]))}; next unjudged #{p}; release/sync first)", flush=True); break
+            prev = p
+            m = meta[p]; why = []
+            if not m and recheck:   # landing review HIGH 2: was `continue` -> main() returned -> exit 0 = "RECHECK OK" with no look at all
+                print(f'RECHECK-COULD-NOT-LOOK #{p} {recheck[:8]} :: gh view failed'); sys.exit(2)   # rr/automerge.sh:45 keeps the line, no merge
+            if not m: res[p] = dict(verdict='REFUSE', why=['gh view failed']); continue
+            H = m['headRefOid']; h8 = H[:8]
+            if queue and p not in AT:   # L9 6 Dec (observer 20:56): a moved head takes its old queue line with it (before any early exit)
+                for qn_, h_ in drop_stale_heads(p, H): print(f'STALE-HEAD-DROPPED #{p} {h_[:8]} from {qn_} (head now {h8})', flush=True)
+            if p not in AT and (m['state'] != 'OPEN' or m['isDraft']): why.append(f"state {m['state']} draft={m['isDraft']}")
+            logs = {f: v for f, v in logs_all.items() if f'-{h8}-' in f}
+            rnc_old = RNC_CAND.get(p)   # RENAME-CREDIT: the previous head's rows key the skip cache too (a change there re-grades)
+            rnc_logs = {f: v for f, v in logs_all.items() if f'-{rnc_old[:8]}-' in f} if rnc_old else {}
+            sig_ = skip_sig(p, m, H, dict(rnc_logs, **logs)) if SKIPMODE else None
+            sk = skip_check(p, m, sig_, CACHE, NOW) if SKIPMODE and not COLLECT_FAIL and p in BATCH else None
+            if sk:
+                move_note(p, H, False)
+                res[p] = dict(head=H, base=m['baseRefName'], verdict='REFUSE', why=sk[1], skipped=sk[0], need=[], arm=None, green=[], ignored=[]); continue
+            rnc_frc = None; rnc_why = []; rnc_notes = []
+            if rnc_old:   # RENAME-CREDIT (L9 10 Dec, staged): fetch first (reused below), then credit or not; never raises
+                try:
+                    rnc_frc = fetch_head(p, m, H)
+                    logs_, rnc_why, rnc_notes = rename_credit(G, H, rnc_old, logs, logs_all, rnc_frc == 0)
+                    logs = logs_
+                except Exception as e_:
+                    rnc_why = []; rnc_notes = [f'RENAME-CREDIT: not applied ({type(e_).__name__}); graded on this head\'s rows only']
+            rw, newest = rows_verdict(logs); why += rw; ignored = list(LAST_IGN); deferc = list(LAST_DEFER_CWT); deferr = list(LAST_DEFER_REVAL)
+            why += rnc_why; ignored += rnc_notes
+            # XO one-PR preconditions (rr/required-rows.txt: "<PR> <stem> [<stem>...]  # why"): each named job stem must have a
+            # log at THIS head that ended DETACHED-END rc=0 (e.g. #85170's F16 auth proofs). Not a general gate.
+            rq = RR + '/required-rows.txt'
+            if os.path.exists(rq):
+                for l in open(rq):
+                    f_ = l.split('#', 1)[0].split()
+                    if f_ and f_[0] == str(p):
+                        for st in f_[1:]:
+                            if not any(stem(fn) == f'{st}-{h8}' and v['end'] == 'DETACHED-END rc=0' for fn, v in logs.items()):
+                                why.append(f'P: required row {st} has no green job at {h8} (XO precondition, rr/required-rows.txt)')
+            if COLLECT_FAIL: why.append('R: cannot read the job logs from ' + ', '.join(COLLECT_FAIL) + ': refuse')
+            # gated completeness
+            # timer review HIGH 1: a failed fetch / merge-base / gated-rows run must REFUSE, never read as "0 gated rows needed".
+            # Own ref namespace (refs/l9s/), so the signer never moves the runner's refs/l9/base-<PR> under its merge sim.
+            frc = rnc_frc if rnc_frc is not None else fetch_head(p, m, H)   # CHANGES #377/#379 (RENAME-CREDIT: fetched above already): pull/N/head, one retry, then the same-repo head-branch fallback
+            move_note(p, H, frc == 0)   # (d) L9 9 Dec: record only; nothing below reads it
+            mrc, mb = sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H]); mb = mb.strip()
+            grc, gr = sh(['python3', RR + '/gated-rows.py', G, mb, H, '--labels']) if frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb) else (1, '')
+            if grc != 0 or not gr.startswith('GATED '):
+                why.append(f'G: cannot compute the gated rows (fetch rc={frc} merge-base rc={mrc} gated-rows rc={grc}): refuse')
+            need = [l.strip() for l in gr.splitlines()[1:] if l.startswith(' ') and l.strip()]  # SKIP-NOT-MEMBER lines are not needed rows
+            si_, wa_, ia_ = sync_gate(p, m, H, frc, logs=logs); why += wa_; ignored += ia_
+            if si_: SYNC_INFO[p] = si_
+            rblock = NTR_READERS_UNREAD   # observer 13:53 (8 Dec): readers guard result; unread withholds the nothing-to-run credit
+            btouch = None   # XO 3 Dec: independent backend-scope read for the NOTHING-TO-RUN rule (None = could not read = refuse)
+            lockonly = None   # L9 9 Dec (XO, #86108): lock_only_read(); None = not read = no credit
+            if frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb):
+                drc, dfl2 = sh(['git', '-C', G, '-c', 'diff.ignoreSubmodules=none', 'diff', '--name-only', mb, H])   # follow-up m2
+                if drc == 0: btouch = backend_touched_read(G, mb, H)   # observer/XO 14:01 (8 Dec): renames read as both paths
+                if btouch: lockonly = lock_only_read(G, mb, H)   # L9 9 Dec (XO, #86108)
+                if btouch is False or lockonly is True: rblock = readers_ntr_block(G, f'refs/l9s/base-{p}', mb, H, lock_only=bool(btouch and lockonly is True))   # observer 13:53: the nothing-to-run readers guard (L9 9 Dec: Cargo.lock rows only for a lock-only change)
+                # XO ruling 2 Dec 07:2xZ: the own-tests T rule replaces "T: zero tests reported" and the scripts-only special case
+                why = [w for w in why if w != SCRIPTS_ONLY_ZERO]
+                if drc != 0: why.append('T: the PR file list could not be read (own-tests rule): refuse')
                 else:
-                    b2u, p2u, hasd = t_index(thi[1], thi[0])
-                    freq = {u: i for u in sorted(set(thi[3]) | {x for x, k in tun.items() if k in ('crate', 'tool')}) for i in [fg_crate(u, thi[3].get(u, {}), thi[1].get(u + '/Cargo.toml'))] if i is not None}   # MED-2: every crate unit ([[test]] required-features)
-                    feat = dict(req=freq, near={}, missing=[], ok=lambda f, lab, u: fg_why(step_cmd(f, lab), u, freq[u]),
-                                okfile=lambda f, lab, u, q: fg_file_ok(step_cmd(f, lab), u, freq[u], q)); FGM[p] = feat['missing']   # XO 6 Dec FEATURE-GATE (+ its read-only MISSING output, filled by t_own)
-                    tn, tnotes = t_own(tfl, logs, newest, b2u, p2u, hasd, thi[0], thi[2],
-                                       lambda pth: sh(['git', '-C', G, 'cat-file', '-e', f'{H}:{pth}'])[0] == 0,
-                                       head_text=lambda pth: (lambda r: r[1] if r[0] == 0 else None)(sh(['git', '-C', G, 'show', f'{H}:{pth}'])), feat=feat)
-                    why += tn; ignored += tnotes
-                    cn, cnotes = t_clippy(tfl, logs, p2u, freq=freq); why += cn; ignored += cnotes   # XO 5 Dec clippy rule (+ FEATURE-GATE H3, XO 6 Dec)
-        for lab in need:
-            n = newest.get('T:' + lab) if isinstance(newest, dict) else None
-            if not n: why.append(f'G: gated row {lab} has no rc-0 step at this head (missing)')
-            elif n[0] != 0: why.append(f'G: gated row {lab} has no rc-0 step at this head (red rc={n[0]})')
-        # L6 3 Dec (XO, #85347 sat 1 h 40 min): rr/automerge.sh refuses a main head whose touched NOT-ARM gate (rr/gaterow-need.py)
-        # has no "GATEROW-GREEN <script> " line in its receipt; the signer refuses on the same read so the gap shows at sign time.
-        # Record the line in rr/receipt-notes/<H> before the sign (copied into the receipt) or in gated-ok/<H> after it.
-        if m['baseRefName'] == 'main' and frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb):
-            nrc, nout = sh(['python3', RR + '/gaterow-need.py', G, mb, H])
-            if nrc != 0: why.append(f'N: gaterow-need.py could not look (rc={nrc}): refuse')
-            else:
-                # Same file the loop reads once signed; before the sign, the notes file the sign copies into the receipt.
-                fn_ = os.path.join(OK, H) if os.path.exists(os.path.join(OK, H)) else RR + '/receipt-notes/' + H
-                try: rec = open(fn_).read()
-                except OSError: rec = ''
-                for gs in nout.split():
-                    if not re.search(r'^\s*GATEROW-GREEN ' + re.escape(gs) + r' ', rec, re.M):
-                        why.append(f'N: NOT-ARM gate {gs} needs a green row (rr/queue-X-gaterow.sh) and a "GATEROW-GREEN {gs} <tag>" line in {'gated-ok' if os.path.exists(os.path.join(OK, H)) else 'rr/receipt-notes'}/<head40> (the main loop refuses without it)')
-        # observer P=A (9 Dec, see THREE_KEYS): which changes defer the three checks to their union (one shared predicate)
-        t3 = sh(['python3', THREE_PRED, G, mb, H], t=180)[1].strip().splitlines()[:1] if frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb) else ['THREE-NEED could-not-read (base or merge-base unreadable)']
-        ignored += three_defer_lines(t3[0] if t3 else '')
-        # arm at this head
-        arm = find_arm(p, h8, why)
-        rows = load_arm(arm) if arm and arm != 'BOUND-FAIL' else None
-        if arm == 'BOUND-FAIL': pass   # reason recorded above
-        elif not arm: why.append(f'A: no arm result at head {h8}')
-        elif not rows: why.append(f'A: arm NOT-RUN (empty result) {os.path.basename(arm)}')
-        else:
-            _, go = sh(['python3', RR + '/grade-arm.py', BASEARM, arm])
-            tails = {x['key']: (x['rc'], x.get('tail', '')) for x in rows}
-            news = [(k, rc, c) for k, rc, c in re.findall(r"\('([^']+)', '?([A-Za-z0-9_-]+)'?, '([A-Z][A-Z-]*)'\)", go)]   # every bad category (NEW, BASE-NZ-DIFF-TAIL, ...); rc may be 'TIMEOUT'
-            mb = re.search(r' bad=(\d+)', go)
-            if not mb or int(mb.group(1)) != len(news):   # fail closed: an arm verdict we cannot fully read is a refuse
-                why.append(f'A: cannot read grade-arm output for {os.path.basename(arm)} (bad={mb.group(1) if mb else "?"}, parsed {len(news)})')
-            for k, rc, cat in news:
-                if k in THREE_KEYS and (rc == 'NOT-RUN' or cat == 'CB' or not rc.lstrip('-').isdigit()):
-                    ignored.append(f'A-UNION: {k} {"CB rc=" + rc if cat == "CB" else "rc=" + rc} in the arm: not required per head (observer P=A, 9 Dec); the union runs it on the landing tree'); continue
-                if k == CWT_KEY and deferc and (rc == 'NOT-RUN' or cat == 'CB'):
-                    continue   # route B: decided once below from the parked head row (deferred to the union, or refused)
-                if (rc == 'NOT-RUN' or cat == 'CB') and arm_notrun_covered(k, newest, logs, backend_touched=btouch, readers_block=rblock, lock_only=lockonly):   # XO 2 Dec: a NOT-RUN or CB (cargo blocked, never ran) arm step counts only beside a green gate row
-                    ignored.append(f'A-COVERED: {k} {"CB rc=" + rc if cat == "CB" else "NOT-RUN"} in the arm; green gate row T:{gate_row_label(k)} at this head'); continue
-                if cat == 'CB':
-                    why.append(f'A: arm CB {k} rc={rc}: cargo blocked, the check never ran; needs a green gate row T:{gate_row_label(k)} at this head ({os.path.basename(arm)})'); continue
-                if not rc.lstrip('-').isdigit():
-                    why.append(f'A: arm bad {k} rc={rc} ({os.path.basename(arm)})'); continue
-                # the three host-blind checks were fixed on both hosts at HOSTFIX (CHANGES #55/#58): an arm run after it must RUN them
-                st = []   # XO RULING (after 15:0xZ): a check that did NOT RUN refuses (hand-signed until its host runs it); no automatic excuse, pre-fix arms included
-                ok = any(k == s and int(rc) == r and t in tails.get(k, (0, ''))[1] for s, r, t in st)
-                if k == 'scripts/milvus-pymilvus-e2e.sh' and any('milvus' in f and v['end'] == 'DETACHED-END rc=0' and all(r == 0 for _, r in v['steps']) for f, v in logs.items()):
-                    ok = True
-                if not ok: why.append(f'A: arm bad {k} rc={rc} ({os.path.basename(arm)})')
-        # route B (observer ruling 3 Dec): the newest T:check-consumer-workspaces-test step at this head is EXACTLY the euid-0
-        # CANNOT-TELL (rows_verdict parked it). Defer it to the union only when #85195 is in the PR's base; the receipt line
-        # makes rr/automerge.sh demand "== rc=0 T:check-consumer-workspaces-test" in this PR's union log. Otherwise refuse.
-        if deferc:
-            kind, txt = cwt_defer_decision(deferc, frc == 0 and cwt_fix_in_base(f'refs/l9s/base-{p}'))
-            (ignored if kind == 'defer' else why).append(txt)
-        for d_ in deferr:   # XO 6 Dec GO: routing-eval NO-DATA credited only by the target branch's own evidence (reval_credit)
-            ok_, txt = reval_credit(G, f'refs/l9s/base-{p}', H, logs, d_, frc == 0)
-            (ignored if ok_ else why).append(txt)
-        # docs-only path (XO 2 Dec ruling (a)): see docs_path() / docs_reasons()
-        if frc == 0:
-            isdocs, dwhy, dnote = docs_path(G, f'refs/l9s/base-{p}', H, p, rows, anchors_row=anchors_row_ok(newest, logs))
-            if isdocs:
-                why = docs_drop(why) + dwhy
-                ignored.append(dnote)
-                if any(DOCS_TL_NOTRUN_RE.fullmatch(w) for w in why):   # XO 8 Dec: a docs-only head needs no check-tests-lane run
-                    blk_ = docs_tl_block(G, f'refs/l9s/base-{p}', H)   # review HIGH-1: unless a backend/tools file names a changed doc
-                    if blk_ is None: why, tln_ = docs_tl_drop(why); ignored += tln_
+                    tfl = [x for x in dfl2.splitlines() if x.strip()]
+                    if SYNC_INFO.get(p):   # XO GO (A): a sync grades only its hand resolutions here; main's units by main's evidence
+                        sk = sorted(set(tfl) - set(SYNC_INFO[p]['resolved']))   # follow-up m3: the files the sync credits (skips here)
+                        bad = sync_tree_check(G, H, SYNC_INFO[p]['pm'], SYNC_INFO[p]['pi'], sk)
+                        if bad: why.append(f'S: sync invariant: {len(bad)} credited file(s) at the head match neither the main parent nor the integration parent ({" ".join(bad[:3])}): refuse')
+                        else: tfl = SYNC_INFO[p]['resolved']
+                    tun = t_units(tfl)
+                    thi = t_head_inputs(G, H, tun, changed=tfl) if tun else ([], {}, lambda u: False, {})
+                    if thi is None: why.append('T: the head tree could not be read (own-tests rule): refuse')
                     else:
-                        dao_, daw_ = docs_at_once(G, f'refs/l9s/base-{p}', H)   # Captain 9 Dec; observer 14:54 AEDT: link-safe docs sign at once
-                        if dao_:
-                            why, tln_ = docs_tl_drop(why)
-                            ignored += [f'A-DOCS-AT-ONCE: {w[len("A-DOCS-NOT-NEEDED: "):]} -- {daw_}; DOCLINKS is the doc check (readers kept the reason: {blk_[:120]})' for w in tln_]
-                        else:   # L9 10 Dec (XO design, observer read pending): the lane is replaced by exactly its reader tests
-                            why, dri_ = docs_readers_decide(why, blk_, daw_, G, f'refs/l9s/base-{p}', H, newest, logs); ignored += dri_
-            elif any(w in DOCS_DROPS for w in why):   # XO 9 Dec ruling: an e2e-browser-only change has no row to log
-                efs_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H)
-                if efs_ is not None and e2e_browser_only(efs_):
-                    why = docs_drop(why); ignored.append(f'E2E-BROWSER-ONLY: all {len(efs_)} changed file(s) are e2e browser specs or helpers, e2e notes, docs, or MCP-chrome-testing/reports evidence: no row can run them, so no job log ({E2E_RULING}); the arm, CI and every other reason still apply')
-        why, xg = xo_go_apply(p, H, why); ignored += xg
-        if p in AT and AT[p] != CUR.get(p):   # a PAST head: its own check runs (GREEN = >=1, all completed, none failed); the current head uses ci-grade as live
-            _, cr = sh(['gh', 'api', f'repos/{REPO}/commits/{H}/check-runs?per_page=100', '-q', '.check_runs[]|.status+" "+(.conclusion//"")'])
-            cl = [l.split() for l in cr.splitlines() if l.strip()]
-            ci = 'GREEN' if cl and all(c[0] == 'completed' and len(c) > 1 and c[1] in ('success', 'skipped', 'neutral') for c in cl) else f'NOT-GREEN({len(cl)} runs)'
-        else:
-            _, ci = sh(f"gh pr view {p} -R {REPO} --json statusCheckRollup | python3 {RR}/ci-grade.py | tail -n 1")
-        if ci.strip() != 'GREEN': why.append('C: CI ' + ci.strip())
-        green = sorted(f for f, v in logs.items() if v['end'] == 'DETACHED-END rc=0')
-        lf_ = look_failed(why, bool(COLLECT_FAIL) or frc != 0)   # landing review HIGH 1: from the failure state, not only the wording
-        if recheck:
+                        b2u, p2u, hasd = t_index(thi[1], thi[0])
+                        freq = {u: i for u in sorted(set(thi[3]) | {x for x, k in tun.items() if k in ('crate', 'tool')}) for i in [fg_crate(u, thi[3].get(u, {}), thi[1].get(u + '/Cargo.toml'))] if i is not None}   # MED-2: every crate unit ([[test]] required-features)
+                        feat = dict(req=freq, near={}, missing=[], ok=lambda f, lab, u: fg_why(step_cmd(f, lab), u, freq[u]),
+                                    okfile=lambda f, lab, u, q: fg_file_ok(step_cmd(f, lab), u, freq[u], q)); FGM[p] = feat['missing']   # XO 6 Dec FEATURE-GATE (+ its read-only MISSING output, filled by t_own)
+                        tn, tnotes = t_own(tfl, logs, newest, b2u, p2u, hasd, thi[0], thi[2],
+                                           lambda pth: sh(['git', '-C', G, 'cat-file', '-e', f'{H}:{pth}'])[0] == 0,
+                                           head_text=lambda pth: (lambda r: r[1] if r[0] == 0 else None)(sh(['git', '-C', G, 'show', f'{H}:{pth}'])), feat=feat,
+                                           base_text=lambda pth: (lambda mb_: (lambda r: r[1] if r[0] == 0 else '')(sh(['git', '-C', G, 'show', f'{mb_}:{pth}'])) if re.fullmatch(r'[0-9a-f]{40}', mb_) else None)((lambda r: r[1].strip() if r[0] == 0 else '')(sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H]))))
+                        why += tn; ignored += tnotes
+                        cn, cnotes = t_clippy(tfl, logs, p2u, freq=freq); why += cn; ignored += cnotes   # XO 5 Dec clippy rule (+ FEATURE-GATE H3, XO 6 Dec)
+            for lab in need:
+                n = newest.get('T:' + lab) if isinstance(newest, dict) else None
+                if not n: why.append(f'G: gated row {lab} has no rc-0 step at this head (missing)')
+                elif n[0] != 0: why.append(f'G: gated row {lab} has no rc-0 step at this head (red rc={n[0]})')
+            # L6 3 Dec (XO, #85347 sat 1 h 40 min): rr/automerge.sh refuses a main head whose touched NOT-ARM gate (rr/gaterow-need.py)
+            # has no "GATEROW-GREEN <script> " line in its receipt; the signer refuses on the same read so the gap shows at sign time.
+            # Record the line in rr/receipt-notes/<H> before the sign (copied into the receipt) or in gated-ok/<H> after it.
+            if m['baseRefName'] == 'main' and frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb):
+                nrc, nout = sh(['python3', RR + '/gaterow-need.py', G, mb, H])
+                if nrc != 0: why.append(f'N: gaterow-need.py could not look (rc={nrc}): refuse')
+                else:
+                    # Same file the loop reads once signed; before the sign, the notes file the sign copies into the receipt.
+                    fn_ = os.path.join(OK, H) if os.path.exists(os.path.join(OK, H)) else RR + '/receipt-notes/' + H
+                    try: rec = open(fn_).read()
+                    except OSError: rec = ''
+                    for gs in nout.split():
+                        if not re.search(r'^\s*GATEROW-GREEN ' + re.escape(gs) + r' ', rec, re.M):
+                            why.append(f'N: NOT-ARM gate {gs} needs a green row (rr/queue-X-gaterow.sh) and a "GATEROW-GREEN {gs} <tag>" line in {'gated-ok' if os.path.exists(os.path.join(OK, H)) else 'rr/receipt-notes'}/<head40> (the main loop refuses without it)')
+            # observer P=A (9 Dec, see THREE_KEYS): which changes defer the three checks to their union (one shared predicate)
+            t3 = sh(['python3', THREE_PRED, G, mb, H], t=180)[1].strip().splitlines()[:1] if frc == 0 and mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb) else ['THREE-NEED could-not-read (base or merge-base unreadable)']
+            ignored += three_defer_lines(t3[0] if t3 else '')
+            # arm at this head
+            arm = find_arm(p, h8, why)
+            rows = load_arm(arm) if arm and arm != 'BOUND-FAIL' else None
+            if arm == 'BOUND-FAIL': pass   # reason recorded above
+            elif not arm: why.append(f'A: no arm result at head {h8}')
+            elif not rows: why.append(f'A: arm NOT-RUN (empty result) {os.path.basename(arm)}')
+            else:
+                _, go = sh(['python3', RR + '/grade-arm.py', BASEARM, arm])
+                tails = {x['key']: (x['rc'], x.get('tail', '')) for x in rows}
+                news = [(k, rc, c) for k, rc, c in re.findall(r"\('([^']+)', '?([A-Za-z0-9_-]+)'?, '([A-Z][A-Z-]*)'\)", go)]   # every bad category (NEW, BASE-NZ-DIFF-TAIL, ...); rc may be 'TIMEOUT'
+                mb = re.search(r' bad=(\d+)', go)
+                if not mb or int(mb.group(1)) != len(news):   # fail closed: an arm verdict we cannot fully read is a refuse
+                    why.append(f'A: cannot read grade-arm output for {os.path.basename(arm)} (bad={mb.group(1) if mb else "?"}, parsed {len(news)})')
+                for k, rc, cat in news:
+                    if k in THREE_KEYS and (rc == 'NOT-RUN' or cat == 'CB' or not rc.lstrip('-').isdigit()):
+                        ignored.append(f'A-UNION: {k} {"CB rc=" + rc if cat == "CB" else "rc=" + rc} in the arm: not required per head (observer P=A, 9 Dec); the union runs it on the landing tree'); continue
+                    if k == CWT_KEY and deferc and (rc == 'NOT-RUN' or cat == 'CB'):
+                        continue   # route B: decided once below from the parked head row (deferred to the union, or refused)
+                    if (rc == 'NOT-RUN' or cat == 'CB') and arm_notrun_covered(k, newest, logs, backend_touched=btouch, readers_block=rblock, lock_only=lockonly):   # XO 2 Dec: a NOT-RUN or CB (cargo blocked, never ran) arm step counts only beside a green gate row
+                        ignored.append(f'A-COVERED: {k} {"CB rc=" + rc if cat == "CB" else "NOT-RUN"} in the arm; green gate row T:{gate_row_label(k)} at this head'); continue
+                    if cat == 'CB':
+                        why.append(f'A: arm CB {k} rc={rc}: cargo blocked, the check never ran; needs a green gate row T:{gate_row_label(k)} at this head ({os.path.basename(arm)})'); continue
+                    if not rc.lstrip('-').isdigit():
+                        why.append(f'A: arm bad {k} rc={rc} ({os.path.basename(arm)})'); continue
+                    # the three host-blind checks were fixed on both hosts at HOSTFIX (CHANGES #55/#58): an arm run after it must RUN them
+                    st = []   # XO RULING (after 15:0xZ): a check that did NOT RUN refuses (hand-signed until its host runs it); no automatic excuse, pre-fix arms included
+                    ok = any(k == s and int(rc) == r and t in tails.get(k, (0, ''))[1] for s, r, t in st)
+                    if k == 'scripts/milvus-pymilvus-e2e.sh' and any('milvus' in f and v['end'] == 'DETACHED-END rc=0' and all(r == 0 for _, r in v['steps']) for f, v in logs.items()):
+                        ok = True
+                    if not ok: why.append(f'A: arm bad {k} rc={rc} ({os.path.basename(arm)})')
+            # route B (observer ruling 3 Dec): the newest T:check-consumer-workspaces-test step at this head is EXACTLY the euid-0
+            # CANNOT-TELL (rows_verdict parked it). Defer it to the union only when #85195 is in the PR's base; the receipt line
+            # makes rr/automerge.sh demand "== rc=0 T:check-consumer-workspaces-test" in this PR's union log. Otherwise refuse.
+            if deferc:
+                kind, txt = cwt_defer_decision(deferc, frc == 0 and cwt_fix_in_base(f'refs/l9s/base-{p}'))
+                (ignored if kind == 'defer' else why).append(txt)
+            for d_ in deferr:   # XO 6 Dec GO: routing-eval NO-DATA credited only by the target branch's own evidence (reval_credit)
+                ok_, txt = reval_credit(G, f'refs/l9s/base-{p}', H, logs, d_, frc == 0)
+                (ignored if ok_ else why).append(txt)
+            # docs-only path (XO 2 Dec ruling (a)): see docs_path() / docs_reasons()
+            if frc == 0:
+                isdocs, dwhy, dnote = docs_path(G, f'refs/l9s/base-{p}', H, p, rows, anchors_row=anchors_row_ok(newest, logs))
+                if isdocs:
+                    why = docs_drop(why) + dwhy
+                    ignored.append(dnote)
+                    if any(DOCS_TL_NOTRUN_RE.fullmatch(w) for w in why):   # XO 8 Dec: a docs-only head needs no check-tests-lane run
+                        blk_ = docs_tl_block(G, f'refs/l9s/base-{p}', H)   # review HIGH-1: unless a backend/tools file names a changed doc
+                        if blk_ is None: why, tln_ = docs_tl_drop(why); ignored += tln_
+                        else:
+                            dao_, daw_ = docs_at_once(G, f'refs/l9s/base-{p}', H)   # Captain 9 Dec; observer 14:54 AEDT: link-safe docs sign at once
+                            if dao_:
+                                why, tln_ = docs_tl_drop(why)
+                                ignored += [f'A-DOCS-AT-ONCE: {w[len("A-DOCS-NOT-NEEDED: "):]} -- {daw_}; DOCLINKS is the doc check (readers kept the reason: {blk_[:120]})' for w in tln_]
+                            else:   # L9 10 Dec (XO design, observer read pending): the lane is replaced by exactly its reader tests
+                                ipok_, ipl_ = inprod_gate(G, f'refs/l9s/base-{p}', H)   # L9 10 Dec, observer (a): readers :47/:48 covered on PASS
+                                cov_ = INPROD_COVERED if ipok_ is True else frozenset()
+                                why, dri_ = docs_readers_decide(why, blk_, daw_, G, f'refs/l9s/base-{p}', H, newest, logs, covered=cov_); ignored += dri_
+                                ignored.append(f'INPROD: {ipl_} ({"readers :47/:48 covered" if cov_ else "covers nothing: their reader binaries must run"})')
+                elif any(w in DOCS_DROPS for w in why):   # XO 9 Dec ruling: an e2e-browser-only change has no row to log
+                    efs_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H)
+                    if efs_ is not None and e2e_browser_only(efs_):
+                        why = docs_drop(why); ignored.append(f'E2E-BROWSER-ONLY: all {len(efs_)} changed file(s) are e2e browser specs or helpers, e2e notes, docs, or MCP-chrome-testing/reports evidence: no row can run them, so no job log ({E2E_RULING}); the arm, CI and every other reason still apply')
+            why, xg = xo_go_apply(p, H, why); ignored += xg
+            if p in AT and AT[p] != CUR.get(p):   # a PAST head: its own check runs (GREEN = >=1, all completed, none failed); the current head uses ci-grade as live
+                _, cr = sh(['gh', 'api', f'repos/{REPO}/commits/{H}/check-runs?per_page=100', '-q', '.check_runs[]|.status+" "+(.conclusion//"")'])
+                cl = [l.split() for l in cr.splitlines() if l.strip()]
+                ci = 'GREEN' if cl and all(c[0] == 'completed' and len(c) > 1 and c[1] in ('success', 'skipped', 'neutral') for c in cl) else f'NOT-GREEN({len(cl)} runs)'
+            else:
+                _, ci = sh(f"gh pr view {p} -R {REPO} --json statusCheckRollup | python3 {RR}/ci-grade.py | tail -n 1")
+            if ci.strip() != 'GREEN': why.append('C: CI ' + ci.strip())
+            green = sorted(f for f, v in logs.items() if v['end'] == 'DETACHED-END rc=0')
+            lf_ = look_failed(why, bool(COLLECT_FAIL) or frc != 0)   # landing review HIGH 1: from the failure state, not only the wording
+            if recheck:
+                hd = held(p, m['baseRefName'], m.get('title'))
+                ok = H == recheck and keep_signed(H, why) and not hd
+                if not ok and H == recheck and not hd and os.path.exists(os.path.join(OK, H)) and lf_:
+                    print(f'RECHECK-COULD-NOT-LOOK #{p} {recheck[:8]} :: ' + '; '.join(why)[:300]); sys.exit(2)   # rr/automerge.sh:45 keeps the line
+                print(('RECHECK-OK' if ok else 'RECHECK-REFUSE') + f' #{p} {recheck[:8]}' + ('' if ok else ' :: ' + ('head moved to ' + H[:8] if H != recheck else hd or '; '.join(why)[:300] or 'no receipt')))
+                sys.exit(0 if ok else 1)
+            if STOP: CACHE.pop(str(p), None); res[p] = dict(head=H, base=m['baseRefName'], verdict='INTERRUPTED', why=['I: the round timeout (SIGTERM) came while this change was judged; its subprocesses may be dead, so no verdict was reached: no sign, receipt, queue, withdraw or cache entry; the next round judges it'], need=[], arm=None, green=[], ignored=[], interrupted=True); continue   # L9 6 Dec (observer 18:09, MED-1): fail closed
+            qf = queue_file(m['baseRefName'])   # XO 2 Dec 08:04: the PR's OWN queue (main too), not int only
+            if queue and why and not keep_signed(H, why) and fresh_sign(H, T_COLLECT):
+                res_w = f'NOT WITHDRAWN from {qf}: its receipt is newer than this round\'s collect (a fresher sign; the next round re-grades)'
+            elif queue and why and not keep_signed(H, why) and not lf_ and withdraw(RR + '/' + qf, p, H):   # a failed look never withdraws (LANDING-38-SIGNER)
+                res_w = f'WITHDRAWN from {qf} ({why[0][:120]})'
+            else: res_w = None
+            res[p] = dict(head=H, base=m['baseRefName'], verdict='SIGN' if not why else 'REFUSE', why=why, need=need,
+                          arm=os.path.basename(arm) if arm else None, green=green, ignored=ignored)
+            if res_w: res[p]['withdrawn'] = res_w
+            if FGM.get(p): res[p]['fgmissing'] = FGM[p]   # XO 6 Dec: FEATURE-GATE-MISSING (read-only)
+            if SKIPMODE: skip_cache_update(CACHE, p, sig_, why, NOW, H)
+            if SKIPMODE: wc_cache_store(CACHE, p, res[p], H, m)   # the W-list: the class at this FULL grade (never raises)
+            if SKIPMODE and STOP: CACHE.pop(str(p), None)   # L9 6 Dec (XO cond. 2): SIGTERM came while this change was judged: not judged in full, never cached
+            if SKIPMODE and res_w and res_w.startswith('NOT WITHDRAWN'): CACHE.pop(str(p), None)   # a fresher sign: always re-grade next round
+            if not why and sign:
+                rcpt = os.path.join(OK, H)
+                if not os.path.exists(rcpt):
+                    with open(rcpt, 'w') as fh:
+                        fh.write(f"#{p} {H} {m['baseRefName']} AUTOSIGN-L9: rows newest-step GREEN ({' '.join(x[:-4] for x in green)[:400]}); "
+                                 f"gated {len(need)}/{len(need)}; arm {res[p]['arm']} clean (standing host-blind excluded); CI GREEN. "
+                                 f"{time.strftime('%H:%M:%SZ', time.gmtime())}\n" + receipt_notes(ignored)
+                                 + (open(RR + '/receipt-notes/' + H).read() if os.path.exists(RR + '/receipt-notes/' + H) else ''))   # XO one-off notes (e.g. a retired log)
+                res[p]['signed'] = rcpt
+            stopped = any(f' {p} {H} ' in l for f in ('automerge-stopped.txt', 'automerge-stopped-int.txt') if os.path.exists(RR + '/' + f) for l in open(RR + '/' + f))
+            if not why and queue and stopped: res[p]['not_queued'] = 'a runner STOPPED this head (rr/automerge-stopped*.txt): a human re-queues it'   # review HIGH 2
             hd = held(p, m['baseRefName'], m.get('title'))
-            ok = H == recheck and keep_signed(H, why) and not hd
-            if not ok and H == recheck and not hd and os.path.exists(os.path.join(OK, H)) and lf_:
-                print(f'RECHECK-COULD-NOT-LOOK #{p} {recheck[:8]} :: ' + '; '.join(why)[:300]); sys.exit(2)   # rr/automerge.sh:45 keeps the line
-            print(('RECHECK-OK' if ok else 'RECHECK-REFUSE') + f' #{p} {recheck[:8]}' + ('' if ok else ' :: ' + ('head moved to ' + H[:8] if H != recheck else hd or '; '.join(why)[:300] or 'no receipt')))
-            sys.exit(0 if ok else 1)
-        if STOP: CACHE.pop(str(p), None); res[p] = dict(head=H, base=m['baseRefName'], verdict='INTERRUPTED', why=['I: the round timeout (SIGTERM) came while this change was judged; its subprocesses may be dead, so no verdict was reached: no sign, receipt, queue, withdraw or cache entry; the next round judges it'], need=[], arm=None, green=[], ignored=[], interrupted=True); continue   # L9 6 Dec (observer 18:09, MED-1): fail closed
-        qf = queue_file(m['baseRefName'])   # XO 2 Dec 08:04: the PR's OWN queue (main too), not int only
-        if queue and why and not keep_signed(H, why) and fresh_sign(H, T_COLLECT):
-            res_w = f'NOT WITHDRAWN from {qf}: its receipt is newer than this round\'s collect (a fresher sign; the next round re-grades)'
-        elif queue and why and not keep_signed(H, why) and not lf_ and withdraw(RR + '/' + qf, p, H):   # a failed look never withdraws (LANDING-38-SIGNER)
-            res_w = f'WITHDRAWN from {qf} ({why[0][:120]})'
-        else: res_w = None
-        res[p] = dict(head=H, base=m['baseRefName'], verdict='SIGN' if not why else 'REFUSE', why=why, need=need,
-                      arm=os.path.basename(arm) if arm else None, green=green, ignored=ignored)
-        if res_w: res[p]['withdrawn'] = res_w
-        if FGM.get(p): res[p]['fgmissing'] = FGM[p]   # XO 6 Dec: FEATURE-GATE-MISSING (read-only)
-        if SKIPMODE: skip_cache_update(CACHE, p, sig_, why, NOW, H)
-        if SKIPMODE: wc_cache_store(CACHE, p, res[p], H, m)   # the W-list: the class at this FULL grade (never raises)
-        if SKIPMODE and STOP: CACHE.pop(str(p), None)   # L9 6 Dec (XO cond. 2): SIGTERM came while this change was judged: not judged in full, never cached
-        if SKIPMODE and res_w and res_w.startswith('NOT WITHDRAWN'): CACHE.pop(str(p), None)   # a fresher sign: always re-grade next round
-        if not why and sign:
-            rcpt = os.path.join(OK, H)
-            if not os.path.exists(rcpt):
-                with open(rcpt, 'w') as fh:
-                    fh.write(f"#{p} {H} {m['baseRefName']} AUTOSIGN-L9: rows newest-step GREEN ({' '.join(x[:-4] for x in green)[:400]}); "
-                             f"gated {len(need)}/{len(need)}; arm {res[p]['arm']} clean (standing host-blind excluded); CI GREEN. "
-                             f"{time.strftime('%H:%M:%SZ', time.gmtime())}\n" + receipt_notes(ignored)
-                             + (open(RR + '/receipt-notes/' + H).read() if os.path.exists(RR + '/receipt-notes/' + H) else ''))   # XO one-off notes (e.g. a retired log)
-            res[p]['signed'] = rcpt
-        stopped = any(f' {p} {H} ' in l for f in ('automerge-stopped.txt', 'automerge-stopped-int.txt') if os.path.exists(RR + '/' + f) for l in open(RR + '/' + f))
-        if not why and queue and stopped: res[p]['not_queued'] = 'a runner STOPPED this head (rr/automerge-stopped*.txt): a human re-queues it'   # review HIGH 2
-        hd = held(p, m['baseRefName'], m.get('title'))
-        if not why and queue and hd: res[p]['not_queued'] = hd; stopped = True   # XO sequencing ruling: signed, never queued
-        if queue and hd and withdraw(RR + '/' + qf, p, H): res[p]['withdrawn'] = 'WITHDRAWN (' + hd + ')'
-        if not why and queue and not stopped and not STOP and m['baseRefName'] in QUEUES:   # LANDING-38-SIGNER: never queue a CONFLICTING head
-            mr_, mn_ = mergeable_refusal(p, m, H, sh)
-            if mn_: res[p]['mergeable_note'] = mn_
-            if mr_:
-                res[p]['not_queued'] = mr_; stopped = True
-                if mr_.startswith('M: GitHub says CONFLICTING') or 'conflicts in' in mr_:
-                    if withdraw(RR + '/' + qf, p, H): res[p]['withdrawn'] = 'WITHDRAWN (' + mr_ + ')'
-        if not why and queue and not stopped and m['baseRefName'] in QUEUES:
-            q = RR + '/' + QUEUES[m['baseRefName']]; line = f"{p} {H} {m['baseRefName']}"
-            try: rtxt = open(os.path.join(OK, H)).read()
-            except OSError: rtxt = None
-            NO_UNION[str(p)] = no_union_change(G, f'refs/l9s/base-{p}', H, rtxt) if rtxt is not None else None
-            okq, note = queue_with_hold(q, line, p, sh)
-            if okq: res[p]['queued'] = True
-            if note: res[p]['not_queued' if not okq else 'hold'] = note
+            if not why and queue and hd: res[p]['not_queued'] = hd; stopped = True   # XO sequencing ruling: signed, never queued
+            if queue and hd and withdraw(RR + '/' + qf, p, H): res[p]['withdrawn'] = 'WITHDRAWN (' + hd + ')'
+            if not why and queue and not stopped and not STOP and m['baseRefName'] in QUEUES:   # LANDING-38-SIGNER: never queue a CONFLICTING head
+                mr_, mn_ = mergeable_refusal(p, m, H, sh)
+                if mn_: res[p]['mergeable_note'] = mn_
+                if mr_:
+                    res[p]['not_queued'] = mr_; stopped = True
+                    if mr_.startswith('M: GitHub says CONFLICTING') or 'conflicts in' in mr_:
+                        if withdraw(RR + '/' + qf, p, H): res[p]['withdrawn'] = 'WITHDRAWN (' + mr_ + ')'
+            if not why and queue and not stopped and m['baseRefName'] in QUEUES:
+                q = RR + '/' + QUEUES[m['baseRefName']]; line = f"{p} {H} {m['baseRefName']}"
+                try: rtxt = open(os.path.join(OK, H)).read()
+                except OSError: rtxt = None
+                NO_UNION[str(p)] = no_union_change(G, f'refs/l9s/base-{p}', H, rtxt) if rtxt is not None else None
+                okq, note = queue_with_hold(q, line, p, sh)
+                if okq: res[p]['queued'] = True
+                if note: res[p]['not_queued' if not okq else 'hold'] = note
+        except Exception as e_:   # L9 9 Dec (observer + XO, after #86136 killed round 25 at 14:18Z): one head never stops the round
+            tb_ = __import__('traceback').extract_tb(e_.__traceback__)[-1] if e_.__traceback__ else None
+            at_ = f'{os.path.basename(tb_.filename)}:{tb_.lineno}' if tb_ else '?'
+            print(f'GRADE-ERROR #{p} {type(e_).__name__}: {str(e_)[:160]} at {at_}', file=sys.stderr if js else sys.stdout, flush=True)
+            CACHE.pop(str(p), None)
+            res[p] = dict(head=(meta.get(p) or {}).get('headRefOid', ''), base=(meta.get(p) or {}).get('baseRefName', ''), verdict='INTERRUPTED', why=[f'I: grading this change raised {type(e_).__name__} at {at_}: no verdict this round (no sign, receipt, queue, withdraw or cache entry from the error); the next round judges it'], need=[], arm=None, green=[], ignored=[], interrupted=True)
+        finally:
+            if not js: print(f'GRADE-TIME #{p} {time.monotonic() - _gt0:.1f}s', flush=True)
     if STREAM and prev is not None: done_one(prev)
     if SKIPMODE and not STREAM:   # (c)/(d): --json with --sign --queue never emits through done_one
         for q in res: lr_note(q)
