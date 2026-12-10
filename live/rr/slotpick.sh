@@ -219,7 +219,7 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
   # rr/ORDERED-K (above). ord_tlhint: a recorded hint names a check-tests-lane row (the TLKIND hint test; SLOTPICK_KIND unknown).
   # ord_tlfull: TL-CAP is on and both hosts' tests-lane counts, read by this call, are at or over it. ord_r1: the caller's place
   # among the waiters the caps allow (same age-up and sort as ord_upsert, on the list it wrote; builtins per waiter).
-  ord_tlhint() { [[ " $1 " =~ check-tests-lane|[[:space:]]l[0-9]tl[0-9]{4,6}[a-z]?[[:space:]] ]] && ! [[ " $1 " =~ [[:space:]]tlscope=none[[:space:]] ]]; }
+  ord_tlhint() { [[ " $1 " =~ check-tests-lane|[[:space:]]l[0-9]+(tl|lt)[a-z]{0,3}[0-9]{4,6}[a-z]?[[:space:]]|[[:space:]]crall-[0-9a-f]{8}[[:space:]] ]] && ! [[ " $1 " =~ [[:space:]]tlscope=none[[:space:]] ]]; }
   ord_tlfull() { [ "${TLCAP:-0}" -gt 0 ] && [ -n "${TLC[worker_a]:-}" ] && [ -n "${TLC[worker_b]:-}" ] && [ "${TLC[worker_a]}" -ge "$TLCAP" ] && [ "${TLC[worker_b]}" -ge "$TLCAP" ]; }
   ord_r1() { local c e id h n=0 hc=
     while IFS=$'\037' read -r c e id h; do
