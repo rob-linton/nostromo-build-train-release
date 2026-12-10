@@ -818,6 +818,11 @@ SELFTEST_STRICT = {
     # test-check-test-migration-runner.py proves cases= equals the arms and the [PASS] lines). Floor 13: a run that lost arms refuses.
     'scripts/check-test-migration-runner.py': r'TEST-MIGRATION-RUNNER VERDICT=PASS cases=(1[3-9]|[2-9][0-9]|[1-9][0-9]{2,}) failed=0 problems=0',
     'scripts/check-test-migration-runner.py+--self-test': r'TEST-MIGRATION-RUNNER SELF-TEST VERDICT=PASS cases=(1[3-9]|[2-9][0-9]|[1-9][0-9]{2,}) failed=0',
+    # L9 10 Dec (XO ruling 4 owner fix + observer YES, #84942, L4 2d10c1ba): sync-chat-catalogue-mirror.py's counted last lines. keys floor
+    # 1300 (1360 at 2d10c1ba; L4's headroom for legitimate removals; an emptied catalogue refuses); entries == keys*4 is the script's own check
+    # (the fullmatch cannot test it); cases floor 26 (its self-test count at 2d10c1ba).
+    'scripts/sync-chat-catalogue-mirror.py': r'SYNC-CHAT-CATALOGUE-MIRROR VERDICT=PASS keys=(1[3-9][0-9]{2}|[2-9][0-9]{3}|[1-9][0-9]{4,}) locales=4 entries=[1-9][0-9]* drift=0 problems=0',
+    'scripts/sync-chat-catalogue-mirror.py+--self-test': r'SYNC-CHAT-CATALOGUE-MIRROR SELF-TEST VERDICT=PASS cases=(2[6-9]|[3-9][0-9]|[1-9][0-9]{2,}) failed=0',
     # L9 5 Dec (L7 #85753): its "  ok   … COULD-NOT-LOOK (2), never a pass" check names a bad word, so the generic rule can never
     # credit it; its failures print "  FAIL " (sbad) and its last line is the count.
     'scripts/release/test-release-scripts.sh': r'test-release-scripts: 0 failed',
@@ -3137,7 +3142,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-10.5'   # L9 10 Dec: test-appliance-image-vmware strict line accepts floor=6[01] (#85669)
+GRADE_VERSION = '2026-12-10.6'   # L9 10 Dec: sync-chat-catalogue-mirror.py strict lines (#84942)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
