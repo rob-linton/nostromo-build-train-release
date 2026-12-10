@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 10 Dec 2026 21:42Z (08:42 AEDT 11 Dec), by a read of the clock. Live: slotpick revision-2fcf7994b (A79 re-installed 21:40:08Z after the 21:37:50Z undo; A82 timing on to 23:50Z), TL-CAP 6, PICK-GAP 20, prtrack 10960726, placements revision-f9d083efe. **A79 measured +43% picks; re-installed. A98 change-revision-e9a1cde76 observer YES, release on the XO's minute. A95 L9 building. A87 reverted. A67 after change-revision-a4cd512ca; A84 held.**
+Last updated: 10 Dec 2026 22:02Z (09:02 AEDT 11 Dec), by a read of the clock. Live: slotpick revision-2fcf7994b (A79 re-installed 21:40:08Z; A82 timing on to 23:50Z), TL-CAP 6, PICK-GAP 20, prtrack 10960726, placements revision-f9d083efe. **A79 report ~22:47Z. A98 change-revision-e9a1cde76 observer YES, label still on (XO minute). A95 L9 building. A87 reverted. A67 after change-revision-a4cd512ca; A84 held.**
 
 ## Outstanding, in the order proposed to the observer
 
@@ -175,6 +175,7 @@ Last updated: 10 Dec 2026 21:42Z (08:42 AEDT 11 Dec), by a read of the clock. Li
 | 9 Dec 20:00:00 / 20:01:00 | Lane 6: slotpick revision-e84ee2029 -> revision-81987f8f6 (Rule 1 code, inert without the file), then rr/ORDERED-K = 1 (observer YES; XO minutes) | kept | 19:41-20:01Z vs 20:01-20:21Z: picks 0 -> 32, TL-capped-head stall minutes 11 -> 2, release waiters 7 -> 1, peak load5 142.7 -> 100-104 (the load hold then cut picks from 20 to 12), lockbusy 0, no errors |
 | 10 Dec 18:43:26 | Lane 6: A82 timing line, slotpick revision-470f96784 -> revision-5c5098b34, rr/SLOTPICK-TIMING on (measure only) | live to 23:50Z | Baseline 2 h: 189 picks, gap median 30.9 s; 53% of open time 'allowed, not taken' (median 16.6 s a pick) |
 | 10 Dec 20:47:21 | Lane 6: A79 combined re-poll, slotpick revision-5c5098b34 -> revision-2fcf7994b (observer YES, XO minute) | undone 21:37:50 by L6's guard (a re-classing artefact) | 50 min against the 50 before: picks 76 -> 109, lost per pick 10.8 -> 5.6 s; class-1 latency like for like 255/726 -> 130/382 s (median/p90) |
+| 10 Dec 21:40:08 | Lane 6: A79 re-installed (revision-2fcf7994b; backup .bak-pre-fastpoll3b-20261210T214008Z) after the artefact trip | live | Report ~22:47Z on the A82 line; guard to exclude waiters that held a lower class |
 
 ## Incidents on the build hosts that touched these changes
 
