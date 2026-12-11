@@ -14,7 +14,11 @@
 # (as rule 4 does with no PR). Steps are whitespace-separated tokens: a label (T:<crate>[feats], T:clippy-<crate>,
 # T:<crate>-named/-lib/-<x>, T:<gate-stem>), a bare crate name, or a script path; anything else is read as a gate stem.
 # Head: L6_HEADCHECK "<PR> <head40>" when it names this PR, else the PR's current head from the cached gh read.
-# Env (tests): RULE2_GH (gh command), RULE2_GIT (clone, default L6's sample_project6), RULE2_RR, RULE2_DIR, RULE2_LOG, RULE2_TTL.
+# Clone (observer 12 Dec): the helper's OWN bare clone, /var/tmp/lane-nine/rule2/git (never a lane's working clone). Every fetch goes into
+# its own refs, under a flock ($RULE2_DIR/git.lock), with --no-write-fetch-head: a head into refs/rule2/<PR> (only when the head is
+# missing), the base into refs/rule2-base/<base> (refreshed once per head, when that head's affected set is first read).
+# Dir tokens (L6, Flutter steps): a token ending "/" (chat/, frontend/, packages/sampleci_core/) is inside when a changed file starts with it.
+# Env (tests): RULE2_GH (gh command), RULE2_GIT (clone), RULE2_RR, RULE2_DIR, RULE2_LOG, RULE2_TTL.
 l6_rule2() {
   local p=${1:-} t=${2:-} s=${3:-} rr=${RULE2_RR:-/var/tmp/example-lane/rr} out rc tag
   tag=${t%%[ ]*}
@@ -28,7 +32,7 @@ l6_rule2() {
   out=$(RULE2_RR=$rr python3 -I - "$p" "$tag" "$s" "$t" <<'PY' 2>&1
 import json, os, re, subprocess, sys, time, tomllib
 p, tag, steps, hint = sys.argv[1], sys.argv[2], sys.argv[3].split(), sys.argv[4].split()[1:]
-E = os.environ.get; rr = E('RULE2_RR'); D = E('RULE2_DIR', '/var/tmp/lane-nine/rule2'); G = E('RULE2_GIT', '/home/reviewer/src/sample_project6')
+E = os.environ.get; rr = E('RULE2_RR'); D = E('RULE2_DIR', '/var/tmp/lane-nine/rule2'); G = E('RULE2_GIT', '/var/tmp/lane-nine/rule2/git')
 GH = (E('RULE2_GH') or 'gh').split(); TTL = int(E('RULE2_TTL', '60'))
 def git(*a, t=120): return subprocess.run(['git', '-C', G, *a], capture_output=True, text=True, timeout=t)
 os.makedirs(f'{D}/cache', exist_ok=True)
@@ -52,7 +56,8 @@ hc = (E('L6_HEADCHECK') or '').split()
 H = hc[1] if len(hc) >= 2 and hc[0] == p and re.fullmatch(r'[0-9a-f]{40}', hc[1]) else st['head']
 # (c1) wide markers, in the steps or the hint: refused on a draft hand row whatever the change. --all-targets/--all-features
 #      are ordinary cargo flags (one crate's targets/features), not wide.
-WIDE = {'--all', '--workspace', 'all', 'all-gates', '--all-gates', '--every-gate', 'every-gate', 'gates:all'}
+WIDE = {'--all', '--workspace', 'all', 'all-gates', '--all-gates', '--every-gate', 'every-gate', 'gates:all',
+        '--transitive', '--lock-all', '--mig-all'}   # the last three: gated-rows.py's wide flags (L6 (b): gated rows unchecked otherwise)
 for x in steps + hint:
     xl = x.lower()
     if xl in WIDE: print(f'REFUSE step {x}: --all / workspace / every-gate set on a draft (rule 2: only what the change touches)'); sys.exit(3)
@@ -62,11 +67,16 @@ af = f'{D}/cache/aff-{H}.json'
 try: A = json.load(open(af))
 except Exception:
     try:
-        if git('cat-file', '-e', f'{H}^{{commit}}').returncode != 0:
-            git('fetch', '-q', 'origin', f'+refs/pull/{p}/head:refs/rule2/{p}', t=180)
+        import fcntl
+        if not re.fullmatch(r'[A-Za-z0-9._/-]+', st['base']) or '..' in st['base']: raise ValueError(f'odd base name {st["base"][:40]}')
+        with open(f'{D}/git.lock', 'w') as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)   # one fetch at a time into the helper's own clone
+            if git('cat-file', '-e', f'{H}^{{commit}}').returncode != 0:
+                git('fetch', '-q', '--no-write-fetch-head', 'origin', f'+refs/pull/{p}/head:refs/rule2/{p}', t=180)
+            fb = git('fetch', '-q', '--no-write-fetch-head', 'origin', f'+refs/heads/{st["base"]}:refs/rule2-base/{st["base"]}', t=180)
         if git('cat-file', '-e', f'{H}^{{commit}}').returncode != 0: raise ValueError(f'head {H[:8]} not in {G}')
-        bref = f'origin/{st["base"]}'
-        if git('rev-parse', '-q', '--verify', bref).returncode != 0: git('fetch', '-q', 'origin', st['base'], t=180); bref = 'FETCH_HEAD'
+        bref = f'refs/rule2-base/{st["base"]}'
+        if fb.returncode != 0 or git('rev-parse', '-q', '--verify', bref).returncode != 0: raise ValueError(f'base {st["base"]} not fetched (rc={fb.returncode})')
         mb = git('merge-base', bref, H).stdout.strip()
         if not re.fullmatch(r'[0-9a-f]{40}', mb): raise ValueError('no merge-base')
         r = subprocess.run(['python3', f'{rr}/gated-rows.py', G, mb, H, '--labels'], capture_output=True, text=True, timeout=180)
@@ -100,6 +110,9 @@ def crate_of(x):
     return None
 for x in steps:
     if x.startswith('-'): continue                                 # a cargo flag (--features, --test-threads): not a step
+    if x.endswith('/'):                                            # a dir token (Flutter steps: chat/, frontend/, packages/sampleci_core/)
+        if any(f.startswith(x) for f in A['files']): continue
+        print(f'REFUSE step {x}: dir {x} is untouched by the change at {H[:8]} (rule 2)'); sys.exit(3)
     c = crate_of(x)
     if c is not None:
         if A['glob'] or c in aff: continue

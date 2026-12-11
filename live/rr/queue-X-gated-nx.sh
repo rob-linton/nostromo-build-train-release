@@ -1,6 +1,8 @@
 #!/bin/bash
 # CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L6 12 Dec, XO resume order): a change past 40 launched jobs gets no further train job until the XO decides (rr/overbudget.sh). Before the slot pick. PR = L6_PLACE_PR, else L6_HEADCHECK word 1, else from the tag/hint.
 . /var/tmp/example-lane/rr/overbudget.sh; _obp=${L6_HEADCHECK:-}; _obp=${L6_PLACE_PR:-${_obp%% *}}; if l6_overbudget "$_obp" "${L6_NX_TAGPFX:-gatednx}${L6_TAGSFX:-} ${SLOTPICK_TAGHINT:-}"; then exit 3; fi
+# CAPTAIN ORDER 12 Dec 02:29 AEDT rule 2 (L6 12 Dec, XO): a lane HAND row on a DRAFT runs only what the change touches (rr/rule2.sh, L9). Above the slot pick, after rule 4. l6_rule2 returns 3 to refuse (|| exit 3); a missing helper refuses too (fail closed). Tokens: rr/rule2-tok.sh.
+. /var/tmp/example-lane/rr/rule2-tok.sh; . /var/tmp/example-lane/rr/rule2.sh; l6_rule2 "$_obp" "${L6_NX_TAGPFX:-gatednx}${L6_TAGSFX:-} ${SLOTPICK_TAGHINT:-}" "$(printf '%s' "${L6_GATED_ONLY:-}" | sed -E 's/^\^T:\(//; s/\)\$$//; s/\\//g' | tr '|' ' ' | sed -E 's/[^ ]+/T:&/g') ${L6_GATED_MODE:-}" || exit 3
 . /var/tmp/example-lane/rr/slotdefault.sh  # L9 2 Dec (XO): unset L6_SLOT -> slotpick.sh, never a fixed letter; no pick = no launch
 # L6 1 Dec NEXTEST variant (Captain order, XO lever: nextest-lanes, one private PG db + redis per running test). Same rows as queue-X-gated.sh;
 # each '$TL cargo test' becomes scripts/nextest-lanes.sh --slots ${L6_NX_SLOTS:-12} on the main PG (127.0.0.1), plus a separate '$TL cargo test --doc' L6 2 Dec 16:1xZ (XO MAJOR, worker_b disk PG checkpoint stall): NX now targets the RAM PG 127.0.0.12 (tmpfs, fsync off) via L6_NX_PG; every --fresh test reset is DROP + CREATE FILE_COPY, each forcing an immediate checkpoint on the disk cluster.

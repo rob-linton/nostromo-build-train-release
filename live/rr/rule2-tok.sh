@@ -1,0 +1,37 @@
+# rule2-tok.sh (L6 12 Dec; CAPTAIN ORDER 02:29 AEDT, rule 2 on hand runs): sourced by the six launch seams next to rr/rule2.sh.
+# l6_r2tok <step>...: prints the space-separated tokens rr/rule2.sh's l6_rule2 judges, read from each step's COMMAND (the text
+# after the first "|" of "T:<label>|<cmd>"; a step with no "|" is read whole):
+#   - every crate a cargo command names (-p X, -pX, --package X, --package=X), read only inside cargo segments (so "mkdir -p" is not a crate);
+#   - a bare --workspace or --all on a cargo command (--all-targets / --all-features are not wide);
+#   - every scripts/, deploy/, Documentation/ or tools/ *.sh|*.py path, and check-tests-lane;
+#   - the app dir of a Flutter step: chat/, frontend/ or packages/sampleci_core/ (from "cd ../chat", "cd ../frontend", "packages/sampleci_core");
+#   - nothing found: the step's label (T:<label>), so the helper judges it (an unknown gate stem is refused on a draft hand row).
+# In plain English: turns a row's commands into the list of crates, scripts and app folders it would test.
+l6_r2tok() {
+  python3 -I - "$@" <<'PY'
+import re, sys
+out, hit = [], []
+def add(t):
+    if t: hit.append(t)
+    if t and t not in out: out.append(t)
+for s in sys.argv[1:]:
+    lab, cmd = (s.split('|', 1) + [''])[:2] if '|' in s else ('', s)
+    hit.clear()
+    for seg in re.split(r'[;&|()]|\$\(|`', cmd):
+        w = seg.split()
+        if 'cargo' not in w: continue
+        w = w[w.index('cargo'):]
+        for i, x in enumerate(w):
+            if x in ('-p', '--package') and i + 1 < len(w): add(w[i + 1])
+            elif x.startswith('--package='): add(x.split('=', 1)[1])
+            elif re.fullmatch(r'-p[A-Za-z0-9_-]+', x): add(x[2:])
+            elif x in ('--workspace', '--all'): add(x)
+    for m in re.finditer(r'(?:^|[\s"\'=/.])((?:scripts|deploy|Documentation|tools)/[A-Za-z0-9_./-]+\.(?:sh|py))', cmd): add(m.group(1))
+    if 'check-tests-lane' in cmd: add('check-tests-lane')
+    if re.search(r'cd\s+(\.\./)?chat(/|\s|;|&|$)', cmd): add('chat/')
+    if re.search(r'cd\s+(\.\./)?frontend(/|\s|;|&|$)', cmd): add('frontend/')
+    if 'packages/sampleci_core' in cmd: add('packages/sampleci_core/')
+    if not hit and lab: add(lab)
+print(' '.join(out))
+PY
+}

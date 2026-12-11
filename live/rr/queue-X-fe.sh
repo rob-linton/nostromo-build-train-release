@@ -6,6 +6,8 @@
 [ "${1:-}" != full ] || [ "${L6_CUT_FULL:-0}" = 1 ] || { echo "ERROR NOFULL refused: whole frontend suite ${L6_FETAG:-?} ${2:0:8} (Captain 22:00; mode full)"; exit 3; }
 # CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L6 12 Dec, XO resume order): a change past 40 launched jobs gets no further train job until the XO decides (rr/overbudget.sh). Before the slot pick. PR = L6_PLACE_PR, else L6_HEADCHECK word 1, else from the tag/hint.
 . /var/tmp/example-lane/rr/overbudget.sh; _obp=${L6_HEADCHECK:-}; _obp=${L6_PLACE_PR:-${_obp%% *}}; if l6_overbudget "$_obp" "${L6_FETAG:-} ${SLOTPICK_TAGHINT:-}"; then exit 3; fi
+# CAPTAIN ORDER 12 Dec 02:29 AEDT rule 2 (L6 12 Dec, XO): a lane HAND row on a DRAFT runs only what the change touches (rr/rule2.sh, L9). Above the slot pick, after rule 4. l6_rule2 returns 3 to refuse (|| exit 3); a missing helper refuses too (fail closed). Tokens: rr/rule2-tok.sh.
+. /var/tmp/example-lane/rr/rule2-tok.sh; . /var/tmp/example-lane/rr/rule2.sh; l6_rule2 "$_obp" "${L6_FETAG:-${SLOTPICK_TAGHINT:-}} ${SLOTPICK_TAGHINT:-}" "$(case ${1:-} in core) echo packages/sampleci_core/;; sui) echo packages/ExampleOrg_ui/;; *) echo frontend/;; esac)" || exit 3
 . /var/tmp/example-lane/rr/slotdefault.sh  # L9 2 Dec (XO): unset L6_SLOT -> slotpick.sh, never a fixed letter; no pick = no launch
 # L6 1 Dec generic frontend Flutter rows (pinned 3.44.2). args: <mode analyze|lint|full|sui|core|file(L6_FETEST)> <head40>. Tag ${L6_FETAG}-<mode>-<sha8>-<slot>. full = pub get + analyze + whole frontend suite (grade NEW-only vs a main run).
 (
