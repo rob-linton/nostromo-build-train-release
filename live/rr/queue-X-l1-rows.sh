@@ -1,4 +1,6 @@
 #!/bin/bash
+# CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L6 12 Dec, XO resume order): a change past 40 launched jobs gets no further train job until the XO decides (rr/overbudget.sh). Before the slot pick. PR = L6_PLACE_PR, else L6_HEADCHECK word 1, else from the tag/hint.
+. /var/tmp/example-lane/rr/overbudget.sh; _obp=${L6_HEADCHECK:-}; _obp=${L6_PLACE_PR:-${_obp%% *}}; if l6_overbudget "$_obp" "${1:-} ${SLOTPICK_TAGHINT:-}"; then exit 3; fi
 . /var/tmp/example-lane/rr/slotdefault.sh  # L9 2 Dec (XO): unset L6_SLOT -> slotpick.sh, never a fixed letter; no pick = no launch
 # L1 generic row: args <tagprefix> <head40> <step>...; a step's literal @TL@ becomes the slot's test-lane wrapper,
 # the database is picked by the slot prelude and L6 RAM cap (XO 2 Dec: no disk-PG pin). DB ROW: launch only in L1's L9 window.

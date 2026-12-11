@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 # L6 1 Dec (XO fix-now): which feature-gated rows (gated-rows.tsv) a change needs. Usage: gated-rows.py <clone> <base> <head> [--labels]
 # Affected (per-PR default) = crates whose files changed. --transitive adds every crate that path-depends on one (for the integration-tip sweep).
-# backend/Cargo.toml: every row. backend/Cargo.lock: crates whose locked graph changed (--lock-all = old all-rows rule). backend/migrations/: every DB-backed ($TL) row. Read-only; no cargo.
+# backend/Cargo.toml: every row. backend/Cargo.lock: crates whose locked graph changed (--lock-all = old all-rows rule). backend/migrations/: NO extra rows (XO ruling 12 Dec 14:40Z (a), narrowed by L6: a migration change gets the gated rows of the crates
+# the PR itself touches, its own src or tests, never every DB-backed crate; the Captain's one whole-test run per release cut covers the rest;
+# the old every-$TL-row rule is kept only under --mig-all, for a sweep). Read-only; no cargo.
+# In plain English: a database migration no longer pulls in every database-backed test suite, only the suites of the code the change edits.
 import subprocess, sys, tomllib, os, collections
 clone, base, head = sys.argv[1:4]
 def git(*a): return subprocess.run(['git','-C',clone,*a],capture_output=True,text=True,check=True).stdout
@@ -45,7 +48,14 @@ if 'backend/Cargo.lock' in files and not glob:
     for p in lock(head).get('package', []):
         for d in p.get('dependencies', []):
             rev[d.split(' ')[0]].add(p['name'])
-    seen = set(changed_pk); todo = list(changed_pk)
+    # L6 12 Dec (XO, after L5's #85942 catch): when every changed lock entry is a workspace member with no source (a path crate whose own
+    # dependency list changed, e.g. sampleci-agent gaining sample_project-db), no external crate moved: add just those members, no reverse walk
+    # (the per-PR rule never walks path dependants; --transitive is the sweep's). An external crate added, removed or bumped keeps the walk.
+    ent = {k: v for k, v in list(a.items()) + list(b.items()) if k in (set(a) ^ set(b)) or (k in a and k in b and a[k] != b[k])}
+    if changed_pk and all(k[0] in dir_of and v[0] is None for k, v in ent.items()):
+        todo = []; seen = set(changed_pk)
+    else:
+        seen = set(changed_pk); todo = list(changed_pk)
     while todo:
         x = todo.pop()
         for r in rev.get(x, ()):
@@ -79,7 +89,7 @@ for line in open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'gated-
     if line.startswith('#') or not line.strip(): continue
     crates, label, cmd = line.rstrip('\n').split('\t')
     if label in PER_PR_EXCLUDE and '--all' not in sys.argv: continue
-    if set(crates.split(',')) & aff or (mig and '$TL' in cmd):
+    if set(crates.split(',')) & aff or (mig and '--mig-all' in sys.argv and '$TL' in cmd):
         cs = set(crates.split(','))
         own_ws = '--manifest-path' in cmd and cs <= set(dir_of)   # its own workspace (tools/sampleci-ner-sidecar): membership n/a
         if members is not None and not own_ws and not cs <= members: skipped.append(label); continue

@@ -4,6 +4,8 @@
 # row). Exempt only the release cut's own pre-cut run, which sets L6_CUT_FULL=1 from the run sheet. Main-based tests-lane rows
 # never come through this script. To reverse: restore the .bak of this file.
 [ "${1:-}" != full ] || [ "${L6_CUT_FULL:-0}" = 1 ] || { echo "ERROR NOFULL refused: whole frontend suite ${L6_FETAG:-?} ${2:0:8} (Captain 22:00; mode full)"; exit 3; }
+# CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L6 12 Dec, XO resume order): a change past 40 launched jobs gets no further train job until the XO decides (rr/overbudget.sh). Before the slot pick. PR = L6_PLACE_PR, else L6_HEADCHECK word 1, else from the tag/hint.
+. /var/tmp/example-lane/rr/overbudget.sh; _obp=${L6_HEADCHECK:-}; _obp=${L6_PLACE_PR:-${_obp%% *}}; if l6_overbudget "$_obp" "${L6_FETAG:-} ${SLOTPICK_TAGHINT:-}"; then exit 3; fi
 . /var/tmp/example-lane/rr/slotdefault.sh  # L9 2 Dec (XO): unset L6_SLOT -> slotpick.sh, never a fixed letter; no pick = no launch
 # L6 1 Dec generic frontend Flutter rows (pinned 3.44.2). args: <mode analyze|lint|full|sui|core|file(L6_FETEST)> <head40>. Tag ${L6_FETAG}-<mode>-<sha8>-<slot>. full = pub get + analyze + whole frontend suite (grade NEW-only vs a main run).
 (
