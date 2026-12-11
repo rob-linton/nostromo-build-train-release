@@ -1,0 +1,120 @@
+# rule2.sh (L9 12 Dec; CAPTAIN ORDER 02:29 AEDT "don't wait, enforce rule 2 on hand runs now", relayed by the XO): sourced by every
+# launch seam, like rr/overbudget.sh. Rule 2 (Captain order 01:13 AEDT): IN DRAFT, hand runs test ONLY what you just changed: the named
+# --test programs and the one or two gates your change touches; no full suite, no broad gate sets.
+# l6_rule2 "<PR-or-empty>" "<tag> <hint>" "<step crates/labels>": returns 3 and prints + logs "RULE2-REFUSE #<PR> <why>" when ALL hold:
+#   (a) the tag is a lane HAND ROW: l<digit><letters><PR>... (l5n15942, l1nt15239, l6tl16069z);
+#   (b) the PR is a DRAFT (gh isDraft, cached 60 s in $RULE2_DIR/cache/<PR>.json, so there is no gh load per row);
+#   (c) a step is wider than the change: --all, whole-crate check-tests-lane, an every-gate marker (ALL, all-gates, --all-gates,
+#       --every-gate, gates:all), a crate outside rr/gated-rows.py's per-PR affected set for that head (changed_crates + lock_crates;
+#       no --all, no --transitive; global=True = every crate), or a gate/script whose stem names no file the change touches
+#       (directly, as its own test-<stem>/<stem>-test, or through an rr/script-serves.txt line of a changed file).
+# Returns 0 (allowed) otherwise. ALLOWED always: a ready PR; a tag that is not a hand row (automatic cover/gated/union rows);
+# a tag starting "cr" (crall, release pre-cut rows); a PR or "tag:<stem>" line in rr/class-release.txt (same reading as
+# overbudget.sh); no PR found. FAIL-OPEN, logged "RULE2-UNREADABLE": the draft state or the affected set cannot be read
+# (as rule 4 does with no PR). Steps are whitespace-separated tokens: a label (T:<crate>[feats], T:clippy-<crate>,
+# T:<crate>-named/-lib/-<x>, T:<gate-stem>), a bare crate name, or a script path; anything else is read as a gate stem.
+# Head: L6_HEADCHECK "<PR> <head40>" when it names this PR, else the PR's current head from the cached gh read.
+# Env (tests): RULE2_GH (gh command), RULE2_GIT (clone, default L6's sample_project6), RULE2_RR, RULE2_DIR, RULE2_LOG, RULE2_TTL.
+l6_rule2() {
+  local p=${1:-} t=${2:-} s=${3:-} rr=${RULE2_RR:-/var/tmp/example-lane/rr} out rc tag
+  tag=${t%%[ ]*}
+  case "$tag" in cr*) return 0;; esac
+  [[ "$tag" =~ ^l[0-9][a-z]+([0-9]{4,6}) ]] || return 0          # not a lane hand row: automatic rows pass
+  local tp=${BASH_REMATCH[1]}                                      # taken BEFORE the next =~ (it resets BASH_REMATCH; set -u callers)
+  [[ "$p" =~ ^[0-9]{4,6}$ ]] || p=$tp
+  if [ -r "$rr/class-release.txt" ]; then
+    awk -v p="$p" -v t=" $tag" 'BEGIN{f=0} { k=$1; if (k==p) f=1; if (k ~ /^tag:./ && index(t, " " substr(k,5))==1) f=1 } END{exit !f}' "$rr/class-release.txt" && return 0
+  fi
+  out=$(RULE2_RR=$rr python3 -I - "$p" "$tag" "$s" "$t" <<'PY' 2>&1
+import json, os, re, subprocess, sys, time, tomllib
+p, tag, steps, hint = sys.argv[1], sys.argv[2], sys.argv[3].split(), sys.argv[4].split()[1:]
+E = os.environ.get; rr = E('RULE2_RR'); D = E('RULE2_DIR', '/var/tmp/lane-nine/rule2'); G = E('RULE2_GIT', '/home/reviewer/src/sample_project6')
+GH = (E('RULE2_GH') or 'gh').split(); TTL = int(E('RULE2_TTL', '60'))
+def git(*a, t=120): return subprocess.run(['git', '-C', G, *a], capture_output=True, text=True, timeout=t)
+os.makedirs(f'{D}/cache', exist_ok=True)
+# (b) draft state, cached TTL s per PR
+cf = f'{D}/cache/{p}.json'; st = None
+try:
+    c = json.load(open(cf))
+    if time.time() - c['ts'] < TTL: st = c
+except Exception: pass
+if st is None:
+    try:
+        r = subprocess.run([*GH, 'pr', 'view', p, '-R', 'ExampleOrg/sample_project', '--json', 'isDraft,headRefOid,baseRefName'], capture_output=True, text=True, timeout=60)
+        d = json.loads(r.stdout) if r.returncode == 0 else None
+        if not (isinstance(d, dict) and isinstance(d.get('isDraft'), bool) and re.fullmatch(r'[0-9a-f]{40}', d.get('headRefOid', ''))): raise ValueError(f'gh rc={r.returncode}')
+        st = dict(ts=time.time(), draft=d['isDraft'], head=d['headRefOid'], base=d.get('baseRefName', ''))
+        tmp = f'{cf}.{os.getpid()}'; json.dump(st, open(tmp, 'w')); os.replace(tmp, cf)
+    except Exception as e:
+        print(f'UNREADABLE draft state ({type(e).__name__}: {str(e)[:80]})'); sys.exit(0)
+if not st['draft']: sys.exit(0)
+hc = (E('L6_HEADCHECK') or '').split()
+H = hc[1] if len(hc) >= 2 and hc[0] == p and re.fullmatch(r'[0-9a-f]{40}', hc[1]) else st['head']
+# (c1) wide markers, in the steps or the hint: refused on a draft hand row whatever the change. --all-targets/--all-features
+#      are ordinary cargo flags (one crate's targets/features), not wide.
+WIDE = {'--all', '--workspace', 'all', 'all-gates', '--all-gates', '--every-gate', 'every-gate', 'gates:all'}
+for x in steps + hint:
+    xl = x.lower()
+    if xl in WIDE: print(f'REFUSE step {x}: --all / workspace / every-gate set on a draft (rule 2: only what the change touches)'); sys.exit(3)
+    if 'check-tests-lane' in xl or xl in ('t:tests-lane', 'tests-lane'): print(f'REFUSE step {x}: whole-crate check-tests-lane on a draft (rule 2; Captain 00:5x: never per change)'); sys.exit(3)
+# (c2) the affected set for this head, cached per head (per-PR rule: no --all, no --transitive)
+af = f'{D}/cache/aff-{H}.json'
+try: A = json.load(open(af))
+except Exception:
+    try:
+        if git('cat-file', '-e', f'{H}^{{commit}}').returncode != 0:
+            git('fetch', '-q', 'origin', f'+refs/pull/{p}/head:refs/rule2/{p}', t=180)
+        if git('cat-file', '-e', f'{H}^{{commit}}').returncode != 0: raise ValueError(f'head {H[:8]} not in {G}')
+        bref = f'origin/{st["base"]}'
+        if git('rev-parse', '-q', '--verify', bref).returncode != 0: git('fetch', '-q', 'origin', st['base'], t=180); bref = 'FETCH_HEAD'
+        mb = git('merge-base', bref, H).stdout.strip()
+        if not re.fullmatch(r'[0-9a-f]{40}', mb): raise ValueError('no merge-base')
+        r = subprocess.run(['python3', f'{rr}/gated-rows.py', G, mb, H, '--labels'], capture_output=True, text=True, timeout=180)
+        m = re.search(r"^GATED files=\d+ changed_crates=(\[.*?\]) lock_crates=(\[.*?\]) migrations=\w+ global=(\w+)", r.stdout, re.M)
+        if r.returncode != 0 or not m: raise ValueError(f'gated-rows.py rc={r.returncode}')
+        lit = lambda x: re.findall(r"'([^']+)'", x)
+        files = git('diff', '--name-only', f'{mb}...{H}').stdout.split()
+        crates = []
+        for f in git('ls-tree', '-r', '--name-only', H, 'backend/crates', 'tools').stdout.split():
+            if f.endswith('/Cargo.toml') and f.count('/') == 3:
+                try: n = tomllib.loads(git('show', f'{H}:{f}').stdout).get('package', {}).get('name')
+                except Exception: n = None
+                if n: crates.append(n)
+        try: serves = [l.split()[:2] for l in open(f'{rr}/script-serves.txt') if len(l.split()) >= 2 and not l.startswith('#')]
+        except OSError: serves = []
+        A = dict(head=H, mb=mb, aff=sorted(set(lit(m.group(1))) | set(lit(m.group(2)))), glob=m.group(3) == 'True', files=files,
+                 crates=sorted(set(crates)), serves=[b for a, b in serves if a in files], labels=[l.strip() for l in r.stdout.splitlines() if l.startswith('   ')])
+        tmp = f'{af}.{os.getpid()}'; json.dump(A, open(tmp, 'w')); os.replace(tmp, af)
+    except Exception as e:
+        print(f'UNREADABLE affected set at {H[:8]} ({type(e).__name__}: {str(e)[:100]})'); sys.exit(0)
+aff, crates = set(A['aff']), sorted(A['crates'], key=len, reverse=True)
+stems = set()
+for f in A['files'] + A['serves']:
+    b = os.path.basename(f); s0 = re.sub(r'\.(sh|py)$', '', b); stems |= {s0, b}
+    if s0.startswith('test-'): stems.add(s0[5:])
+    if s0.endswith('-test'): stems.add(s0[:-5])
+def crate_of(x):
+    x = re.sub(r'^T:', '', x); x = re.sub(r'\[.*$', '', x); x = re.sub(r'^clippy-', '', x)
+    for c in crates:
+        if x == c or x.startswith(c + '-'): return c
+    return None
+for x in steps:
+    if x.startswith('-'): continue                                 # a cargo flag (--features, --test-threads): not a step
+    c = crate_of(x)
+    if c is not None:
+        if A['glob'] or c in aff: continue
+        print(f'REFUSE step {x}: crate {c} is outside the change (affected at {H[:8]}: {",".join(sorted(aff)) or "none"}; rule 2)'); sys.exit(3)
+    g = re.sub(r'^T:', '', x); g = re.sub(r'\+.*$', '', g); gb = os.path.basename(g); g0 = re.sub(r'\.(sh|py)$', '', gb)
+    if g in A['files'] or gb in stems or g0 in stems or ('test-' + g0) in stems: continue
+    print(f'REFUSE step {x}: gate {g0} serves no file the change touches at {H[:8]} (rule 2: only the one or two gates the change touches)'); sys.exit(3)
+sys.exit(0)
+PY
+)
+  rc=$?
+  case "$out" in UNREADABLE*) echo "$(date -u +%FT%TZ) RULE2-UNREADABLE #$p $tag: ${out#UNREADABLE } (allowed, logged)" >> "${RULE2_LOG:-$rr/rule2.log}"; return 0;; esac
+  if [ $rc = 3 ]; then
+    echo "RULE2-REFUSE #$p ${out#REFUSE }"; echo "$(date -u +%FT%TZ) RULE2-REFUSE #$p $tag: ${out#REFUSE }" >> "${RULE2_LOG:-$rr/rule2.log}"; return 3
+  fi
+  [ $rc = 0 ] || { echo "$(date -u +%FT%TZ) RULE2-UNREADABLE #$p $tag: helper rc=$rc ${out:0:160} (allowed, logged)" >> "${RULE2_LOG:-$rr/rule2.log}"; return 0; }
+  return 0
+}

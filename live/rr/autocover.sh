@@ -166,6 +166,7 @@ print(int(float(e["t"]))) if isinstance(e, dict) and str(e.get("H") or "").start
   [ "${H:0:8}" = "$h8" ] || { echo "$now DOCS-ONLY-STALE #$p $h8: head is now ${H:0:8}; marker dropped" >> "$LOG"; rm -f "$dm"; continue; }
   [ -n "${OPEN+x}" ] || open_read
   if [ "$OPEN" = "  " ]; then unset OPEN; continue; else case "$OPEN" in *" $p "*) ;; *) echo "$now DOCS-ONLY-CLOSED #$p $h8: PR is not open; marker dropped" >> "$LOG"; rm -f "$dm"; continue;; esac; fi
+  case " ${DRAFTS:-} " in *" $p "*) echo "$now DOCS-ONLY-DRAFT #$p $h8: draft, marker kept, no re-ask until ready" >> "$LOG"; continue;; esac   # L6 12 Dec: rule 1 (the 15:09Z #85985 leak)
   exec 8>"$RR/launch/.autocover-$p.lock"; flock -n 8 || continue
   echo "$now DOCS-ONLY-REASK #$p $h8: the signer graded this head at $ct, after the DOCS-ONLY answer at $dfirst" >> "$LOG"
   cover_launch "$p" "$H" "$h8"
@@ -185,6 +186,7 @@ for wm in $(ls -tr "$RR"/launch/.wholecrate-held-* 2>/dev/null); do
   [ "${H:0:8}" = "$h8" ] || { echo "$now WC-STALE #$p $h8: head is now ${H:0:8}; marker dropped" >> "$LOG"; rm -f "$wm"; continue; }
   [ -n "${OPEN+x}" ] || open_read
   if [ "$OPEN" = "  " ]; then unset OPEN; else case "$OPEN" in *" $p "*) ;; *) echo "$now WC-CLOSED #$p $h8: PR is not open; marker dropped" >> "$LOG"; rm -f "$wm"; continue;; esac; fi
+  case " ${DRAFTS:-} " in *" $p "*) echo "$now WC-DRAFT #$p $h8: draft, marker kept, no re-ask until ready" >> "$LOG"; continue;; esac   # L6 12 Dec: rule 1; the WC loop launched drafts #85985 15:09Z and #84942 15:16Z
   read -r wfirst _ 2>/dev/null < "$wm"; [[ "${wfirst:-}" =~ ^[0-9]+$ ]] || wfirst=$(date +%s)
   exec 8>"$RR/launch/.autocover-$p.lock"; flock -n 8 || continue
   wn=$((wn + 1))
