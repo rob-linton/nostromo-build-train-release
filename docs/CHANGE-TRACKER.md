@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 11 Dec 2026 01:22Z (12:22 AEDT), by a read of the clock. Live: slotpick revision-f0a624945 with rr/SLOTPICK-SAMPLE ON (A99 since 00:15:53Z; +1 h: picks 79 -> 100/h, call 6.3 -> 0.5 s), load sampler with picker read, evlog with dated merge-log reader (A67 window 1), TL-CAP 6, PICK-GAP 20, prtrack 10960726, placements revision-f9d083efe. **A67 window 2 (watchdog restart) awaits the XO. A99 +2 h ~02:16Z. A100 PSI sampler on. A98 24 h measure armed. A79 shelved. A95 L9 building. A87 reverted. A84 held.**
+Last updated: 11 Dec 2026 01:42Z (12:42 AEDT), by a read of the clock. Live: slotpick revision-f0a624945 with rr/SLOTPICK-SAMPLE ON (A99 since 00:15:53Z), load sampler with picker read, dated merge log (A67 done 01:30:34Z), TL-CAP 6, PICK-GAP 20, prtrack 10960726, placements revision-f9d083efe. **A99 +2 h ~02:16Z. A100 PSI sampler on. A98 24 h measure armed. A79 shelved. A95 L9 building. A87 reverted. A84 held.**
 
 ## Outstanding, in the order proposed to the observer
 
