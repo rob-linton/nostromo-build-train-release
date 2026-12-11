@@ -27,7 +27,7 @@ one() { # tag sha testargs...
     git -C "$CL" cat-file -e "$sha^{commit}" 2>/dev/null || { echo "FETCH-FAIL $sha"; echo "DETACHED-END rc=4 utc=$(date -u +%FT%TZ)"; exit 0; }
     git -C "$CL" worktree add -q --detach "$wt" "$sha" || { echo "WORKTREE-FAIL"; echo "DETACHED-END rc=5 utc=$(date -u +%FT%TZ)"; exit 0; }
     echo "HEAD $(git -C "$wt" rev-parse HEAD)"
-    flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; r=7; }
+    flutter --version 2>/dev/null | grep 3.44.2 > /dev/null || { echo NO-FLUTTER-3.44.2; r=7; }
     if [ $r = 0 ]; then
       # A package with no committed pubspec.lock (packages/sampleci_core: a path dependency, lock gitignored) cannot
       # --enforce-lockfile; resolve it plainly and say so (L6 21 Nov 19:5xZ, #84298/#84301 sampleci_core NO DATA).

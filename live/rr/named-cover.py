@@ -20,8 +20,8 @@ if not re.fullmatch(r'[0-9a-f]{40}', mb): sys.exit(f'NAMED-COVER-ERROR merge-bas
 files = [l for l in g('diff', '--name-only', '--diff-filter=AMR', mb, H).stdout.split('\n') if l]
 show = lambda p: g('show', f'{H}:{p}').stdout
 ls = lambda d: [l for l in g('ls-tree', '--name-only', f'{H}:{d}').stdout.split('\n') if l]
-FL = ('set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | '
-      'grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }')
+FL = ('set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | '
+      'grep 3.44.2 > /dev/null || { echo NO-FLUTTER-3.44.2; exit 7; }')
 def gate(path):
     m = re.search(r'^#!\[cfg\(feature\s*=\s*"([^"]+)"\)\]', show(path), re.M); return m.group(1) if m else None
 # Optimiser 12 Dec (XO, false REDs fleet-wide: cover16191g1281 #86191 11e42582 T:sample_project-api-named rc=101, 14 of 15 "DIRECTIVE #3:
