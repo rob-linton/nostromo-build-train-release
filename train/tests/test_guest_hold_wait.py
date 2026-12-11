@@ -36,8 +36,8 @@ H = 'ab' * 20
 check('HOLD_WAIT_S is 90 and CALL_TIMEOUT_S is 390', GL.HOLD_WAIT_S == 90 and GL.CALL_TIMEOUT_S == 390)
 row = {'kind': 'l1-rows', 'name': 'a99901r', 'argv': ['timeout', '1', 'bash', 'queue-X-l1-rows.sh', 'a99901r', H, 'T:x|true'], 'env': {}}
 call = GL.build_call(row, 99901, H, H)
-check('the call asks lane 6 for a 90 s wait and a 390 s timeout',
-      call['env'].get('SLOTPICK_HOLD_WAIT_S') == '90' and call['argv'][:2] == ['timeout', '390'])
+check('the call asks lane 6 for a 90 s wait and a 390 s timeout, and for no wait-expired record',
+      call['env'].get('SLOTPICK_HOLD_WAIT_S') == '90' and call['argv'][:2] == ['timeout', '390'] and call['env'].get('SLOTPICK_WX_RECORD') == '0')
 
 if os.environ.get('GUEST_HOLD_QUICK') != '1':
     L = os.path.join(T, 'l6')
@@ -68,6 +68,8 @@ if os.environ.get('GUEST_HOLD_QUICK') != '1':
     verdict = GL.classify(p.returncode, out, 'a99901r-%s-' % H[:8], since, rr=os.path.join(T, 'fake-rr'))
     check('guest_launch reads the answer as "not yet" (HELD-NOT-LAUNCHED), never "unknown": %s' % (verdict[:2],), verdict[0] == 'not-yet')
     check('nothing launched (no DETACHED-LAUNCH)', 'DETACHED-LAUNCH' not in out)
+    wx = os.path.join(L, 'wait-expired')
+    check('no wait-expired .qx record for wx-replace to re-run (SLOTPICK_WX_RECORD=0)', not (os.path.isdir(wx) and os.listdir(wx)))
 
 shutil.rmtree(T, ignore_errors=True)
 print('TEST-GUEST-HOLD-WAIT %s' % ('PASS' if bad == 0 else 'FAIL (%d)' % bad))

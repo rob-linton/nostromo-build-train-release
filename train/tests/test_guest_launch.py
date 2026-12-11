@@ -481,7 +481,7 @@ eq((by['gated7001']['script'], by['gated7001']['argv'], by['gated7001']['env']['
 eq((by['gcb7001']['script'], by['gcb7001']['argv'], by['gcb7001']['env']['SLOTPICK_DB']), ('queue-X-gaterow.sh', [H1, 'gcb7001', 'scripts/governance-safety-battery.sh scripts/check-api-only-build.sh'], '1'),
    'the gate row: queue-X-gaterow.sh <commit> <name> <the scripts as ONE word>, with a database for the battery')
 check('every call: NO slot is given (lane 6\'s command picks it), the hint is "<row> #<change>", it waits in the picker\'s line only 90 s and then ends "not yet", keeping its place through the first-ask age (11 Dec; was 4 h), the commit is checked again at the slot, and the launch record gets the change and the commit',
-      all('L6_SLOT' not in c['env'] and c['env']['SLOTPICK_TAGHINT'].startswith('%s #%s' % (k, c['env']['L6_PLACE_PR'])) and c['env']['SLOTPICK_HOLD_WAIT_S'] == str(GL.HOLD_WAIT_S) == '90'
+      all('L6_SLOT' not in c['env'] and c['env']['SLOTPICK_TAGHINT'].startswith('%s #%s' % (k, c['env']['L6_PLACE_PR'])) and c['env']['SLOTPICK_HOLD_WAIT_S'] == str(GL.HOLD_WAIT_S) == '90' and c['env']['SLOTPICK_WX_RECORD'] == '0'
           and c['env']['L6_HEADCHECK'] == '%s %s' % (c['env']['L6_PLACE_PR'], c['env']['L6_PLACE_HEAD']) and c['env']['L6_ENV_U'] == '1' for k, c in by.items()))
 check('a call inherits a short fixed list of the program\'s own environment and nothing else: an L6_ or SLOTPICK_ word that was in the program\'s environment is NOT passed on',
       all('L6_SNEAKED_IN' not in c['env'] and 'SLOTPICK_SNEAKED' not in c['env'] and 'TRAIN_GH' not in c['env'] for c in made) and os.environ.get('L6_SNEAKED_IN') == 'x')

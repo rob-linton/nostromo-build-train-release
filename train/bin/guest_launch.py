@@ -270,6 +270,7 @@ def build_call(row, pr, head, base, rr=None, lane_six=None, timeout_s=None, hold
     hint = '%s #%d' % (name, pr) + (' check-tests-lane' if kind == 'scoped-tl' else '')
     env.update({'SLOTPICK_TAGHINT': hint, 'SLOTPICK_DB': '1' if row.get('needs_db') else '0', 'L6_ENV_U': '1',
                 'SLOTPICK_HOLD_WAIT_S': str(HOLD_WAIT_S if hold_s is None else hold_s),
+                'SLOTPICK_WX_RECORD': '0',   # no rr/wait-expired/*.qx: the next round retries the row itself, so wx-replace must not re-run it too
                 'L6_HEADCHECK': '%d %s' % (pr, head), 'L6_PLACE_PR': str(pr), 'L6_PLACE_HEAD': head})
     if kind == 'scoped-tl':
         words = [os.path.join(lane_six, 'queue-X-l1-rows-run.sh'), name, head, argv[5]]
