@@ -2,7 +2,8 @@
 # test-premerge-preview-hold.sh: premerge-preview-hold.sh on a fixture repo whose stub gate reads what the real one reads
 # (the trial commit's subject and tree). Arms: not triggered, GREEN, RED by subject, RED by tree, conflict, could-not-look x2,
 # the PR's own gate copy deleted or replaced with exit 0 (the BASE copy runs, so still refused), and the four no-gate-base
-# branches (hold on base: 13; no hold anywhere: 0; hold only in the trial: the trusted int gate, 12/0, or 13 without one),
+# branches (hold on base: 13; no hold anywhere: 0; hold only in the trial: the trusted int gate fetched fresh, 12/0, 13 without
+# one, 13 when the fetch fails, and a stale local ref is refreshed),
 # and the source repo gains no ref or object.
 set -uo pipefail
 P=${PREMERGE_PH:-$(cd "$(dirname "$0")" && pwd)/premerge-preview-hold.sh}; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; fail=0
@@ -31,7 +32,8 @@ NB=$(br sh -c 'git rm -q scripts/check-preview-manual-hold.sh docs/preview-hold.
 SIDE=$(br2 "$NB" sh -c 'echo s > docs/m/preview/x.md')
 TRH=$(br2 "$NB" sh -c 'printf "docs/m/src/p.md\tedited\t1:G-S1\t-\n" > docs/preview-hold.tsv; echo new > docs/m/src/p.md')
 TRG=$(br2 "$NB" sh -c 'printf "docs/m/src/p.md\tedited\t1:G-S1\t-\nexempt\t42\tx\n" > docs/preview-hold.tsv; echo new > docs/m/src/p.md')
-git update-ref refs/remotes/origin/integration/ExampleOrg-agents "$B"; git checkout -q --detach "$B"
+git init -q --bare "$T/o.git"; git remote add origin "$T/o.git"; setint() { git push -q -f "$T/o.git" "$1:refs/heads/integration/ExampleOrg-agents" 2>/dev/null; }
+setint "$B"; git update-ref refs/remotes/origin/integration/ExampleOrg-agents "$B"; git checkout -q --detach "$B"
 before=$(git for-each-ref | md5sum; git count-objects -v | grep -E '^(count|in-pack)' | md5sum)
 run() { bash "$P" --git-dir "$T/r/.git" --base "${BASE:-$B}" --head "$1" --pr "$2" --subject "x (#$2)" --main "$B" > "$T/out" 2>&1; echo $?; }
 r=$(run "$CODE" 42); [ "$r" = 0 ] && grep -q 'not triggered' "$T/out" && ok "code-only: not triggered rc 0" || bad "code-only rc=$r"
@@ -47,9 +49,13 @@ r=$(BASE=$NOGB run "$GREEN" 42); [ "$r" = 13 ] && grep -q 'no gate in base.*prev
 r=$(BASE=$NB run "$SIDE" 42); [ "$r" = 0 ] && grep -q 'not applicable: no hold on base or trial' "$T/out" && ok "branch 1: no gate and no hold on base, none in the trial: not applicable rc 0" || bad "branch 1 rc=$r"
 r=$(BASE=$NB run "$TRH" 42); [ "$r" = 12 ] && grep -q 'origin/integration/ExampleOrg-agents' "$T/out" && grep -q 'row #42' "$T/out" && ok "branch 2: trial has the hold file: the trusted int gate runs and refuses rc 12" || bad "branch 2 red rc=$r"
 r=$(BASE=$NB run "$TRG" 42); [ "$r" = 0 ] && grep -q 'PREMERGE-PH PASS #42' "$T/out" && ok "branch 2: trial has the hold file and exempts itself: the trusted int gate passes rc 0" || bad "branch 2 green rc=$r"
-git update-ref refs/remotes/origin/integration/ExampleOrg-agents "$NB"
+setint "$NB"
 r=$(BASE=$NB run "$TRH" 42); [ "$r" = 13 ] && grep -q 'trusted ref .* has no gate' "$T/out" && ok "branch 2: the trusted ref has no gate: rc 13" || bad "branch 2 no-gate rc=$r"
-git update-ref refs/remotes/origin/integration/ExampleOrg-agents "$B"
+setint "$B"; git update-ref refs/remotes/origin/integration/ExampleOrg-agents "$NB"
+r=$(BASE=$NB run "$TRH" 42); [ "$r" = 12 ] && grep -q 'row #42' "$T/out" && ok "branch 2: a stale local ref with no gate is refreshed by the fetch: the fresh int gate refuses rc 12" || bad "branch 2 stale-ref rc=$r"
+git remote set-url origin "$T/missing.git"
+r=$(BASE=$NB run "$TRH" 42); [ "$r" = 13 ] && grep -q 'fetch of origin/integration/ExampleOrg-agents failed' "$T/out" && ok "branch 2: the fetch fails: rc 13, the local ref's gate is not used" || bad "branch 2 fetch-fail rc=$r"
+git remote set-url origin "$T/o.git"
 after=$(git for-each-ref | md5sum; git count-objects -v | grep -E '^(count|in-pack)' | md5sum)
 [ "$before" = "$after" ] && ok "source repo: no new ref or object" || bad "source repo changed"
 [ "$fail" = 0 ] && echo "TEST-PREMERGE-PREVIEW-HOLD PASS" || { echo "TEST-PREMERGE-PREVIEW-HOLD FAIL"; exit 1; }

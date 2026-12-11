@@ -35,13 +35,16 @@ C=$(GIT_AUTHOR_NAME=premerge GIT_AUTHOR_EMAIL=premerge@local GIT_COMMITTER_NAME=
 # No gate in the base (observer ruling 12 Dec 09:3x, four branches):
 #   base has the hold file but no gate -> 13; neither on base nor in the trial -> not applicable, 0;
 #   neither on base but the TRIAL has the hold file (#86058's window) -> the gate from the trusted merged ref
-#   origin/integration/ExampleOrg-agents runs against the trial (rc!=0 -> 12; that ref has no gate -> 13); anything else -> 13.
+#   origin/integration/ExampleOrg-agents (fetched fresh; a failed fetch -> 13) runs against the trial (rc!=0 -> 12; that ref has no gate -> 13); anything else -> 13.
 if ! { git -C "$T/c" show "$B:scripts/check-preview-manual-hold.sh" > "$T/gate.sh" 2>/dev/null && [ -s "$T/gate.sh" ]; }; then
   if git -C "$T/c" cat-file -e "$B:docs/preview-hold.tsv" 2>/dev/null; then
     echo "PREMERGE-PH COULD-NOT-LOOK no gate in base $B but the base has docs/preview-hold.tsv"; exit 13
   elif ! git -C "$T/c" cat-file -e "$C:docs/preview-hold.tsv" 2>/dev/null; then
     echo "PREMERGE-PH not applicable: no hold on base or trial (#$N)"; exit 0
   fi
+  # A fresh copy of the trusted ref first: a stale local ref could carry an old gate (observer YES 12 Dec 09:34).
+  g fetch -q origin "+refs/heads/integration/ExampleOrg-agents:refs/remotes/origin/integration/ExampleOrg-agents" 2> "$T/fetch.err" \
+    || { echo "PREMERGE-PH COULD-NOT-LOOK fetch of origin/integration/ExampleOrg-agents failed (a stale gate is never used): $(head -c 200 "$T/fetch.err" | tr '\n' ' ')"; exit 13; }
   TR=$(g rev-parse --verify -q "refs/remotes/origin/integration/ExampleOrg-agents^{commit}") \
     || { echo "PREMERGE-PH COULD-NOT-LOOK trial has the hold file, base has no gate, no trusted ref origin/integration/ExampleOrg-agents"; exit 13; }
   g show "$TR:scripts/check-preview-manual-hold.sh" > "$T/gate.sh" 2>/dev/null && [ -s "$T/gate.sh" ] \
