@@ -63,7 +63,18 @@ for x in steps + hint:
     if xl in WIDE: print(f'REFUSE step {x}: --all / workspace / every-gate set on a draft (rule 2: only what the change touches)'); sys.exit(3)
     if 'check-tests-lane' in xl or xl in ('t:tests-lane', 'tests-lane'): print(f'REFUSE step {x}: whole-crate check-tests-lane on a draft (rule 2; Captain 00:5x: never per change)'); sys.exit(3)
 # (c2) the affected set for this head, cached per head (per-PR rule: no --all, no --transitive)
-af = f'{D}/cache/aff-{H}.json'
+# Cache key (optimiser 12 Dec; L6 via the XO: 3b162527 kept serves=[] after a script-serves.txt edit): the head AND the content of
+# what the set is built from: rr/script-serves.txt (sha) and READERS_TSV's blob at the head and at the local base ref (no fetch).
+# An edit to either table re-reads the set; nothing else changes. A key read before the head or base is in the clone is re-made
+# after the fetch, so the saved file always carries the full key.
+import hashlib
+def akey():
+    try: ss = hashlib.sha256(open(f'{rr}/script-serves.txt', 'rb').read()).hexdigest()[:12]
+    except OSError: ss = 'none'
+    rb = [(git('rev-parse', '-q', '--verify', f'{ref}:scripts/check-tests-lane-readers.tsv').stdout.strip()[:12] or 'none')
+          for ref in (H, f'refs/rule2-base/{st["base"]}')] if re.fullmatch(r'[A-Za-z0-9._/-]+', st['base']) and '..' not in st['base'] else ['none', 'none']
+    return f'{D}/cache/aff3-{H}-{ss}-{rb[0]}-{rb[1]}.json'
+af = akey()
 try: A = json.load(open(af))
 except Exception:
     try:
@@ -92,12 +103,34 @@ except Exception:
                 if n: crates.append(n)
         try: serves = [l.split()[:2] for l in open(f'{rr}/script-serves.txt') if len(l.split()) >= 2 and not l.startswith('#')]
         except OSError: serves = []
-        A = dict(head=H, mb=mb, aff=sorted(set(lit(m.group(1))) | set(lit(m.group(2)))), glob=m.group(3) == 'True', files=files,
+        # Optimiser 12 Dec (observer MINOR 04:42 AEDT, via the XO): the signer credits doc READERS (scripts/check-tests-lane-readers.tsv:
+        # <glob>TAB<crate>TAB<binary|*>, autosign READERS_TSV + readers_glob_match): a test binary that reads a changed non-code file.
+        # A row whose glob matches a changed file puts its crate and binary in the affected set, read at the head and at the base tip
+        # (a reader the base added later counts, as in the signer). An unreadable table adds nothing (the crate/gate rules still apply).
+        def _rm1(pt, f):
+            import fnmatch
+            if pt.endswith('/**'): b_ = pt[:-3]; return f == b_ or f.startswith(b_ + '/')
+            return fnmatch.fnmatchcase(f, pt)
+        def _rm(pt, f):
+            ps = pt.split(',')
+            if any(_rm1(x[1:], f) for x in ps if x.startswith('!')): return False
+            return any(_rm1(x, f) for x in ps if not x.startswith('!'))
+        readers = set()
+        for ref in (H, bref):
+            rt = git('show', f'{ref}:scripts/check-tests-lane-readers.tsv')
+            if rt.returncode != 0: continue
+            for ln in rt.stdout.splitlines():
+                if not ln.strip() or ln.lstrip().startswith('#'): continue
+                cols = ln.split('\t')
+                if len(cols) >= 3 and all(c.strip() for c in cols[:3]) and any(_rm(cols[0].strip(), f) for f in files):
+                    readers.add((cols[1].strip(), cols[2].strip()))
+        A = dict(head=H, mb=mb, readers=sorted(readers), aff=sorted(set(lit(m.group(1))) | set(lit(m.group(2)))), glob=m.group(3) == 'True', files=files,
                  crates=sorted(set(crates)), serves=[b for a, b in serves if a in files], labels=[l.strip() for l in r.stdout.splitlines() if l.startswith('   ')])
-        tmp = f'{af}.{os.getpid()}'; json.dump(A, open(tmp, 'w')); os.replace(tmp, af)
+        af = akey(); tmp = f'{af}.{os.getpid()}'; json.dump(A, open(tmp, 'w')); os.replace(tmp, af)   # the key after the fetch
     except Exception as e:
         print(f'UNREADABLE affected set at {H[:8]} ({type(e).__name__}: {str(e)[:100]})'); sys.exit(0)
 aff, crates = set(A['aff']), sorted(A['crates'], key=len, reverse=True)
+rd_crates = {c for c, b in A.get('readers', [])}; rd_bins = {b for c, b in A.get('readers', []) if b != '*'}
 stems = set()
 for f in A['files'] + A['serves']:
     b = os.path.basename(f); s0 = re.sub(r'\.(sh|py)$', '', b); stems |= {s0, b}
@@ -115,10 +148,10 @@ for x in steps:
         print(f'REFUSE step {x}: dir {x} is untouched by the change at {H[:8]} (rule 2)'); sys.exit(3)
     c = crate_of(x)
     if c is not None:
-        if A['glob'] or c in aff: continue
+        if A['glob'] or c in aff or c in rd_crates: continue   # rd_crates: a reader of a changed file (READERS_TSV)
         print(f'REFUSE step {x}: crate {c} is outside the change (affected at {H[:8]}: {",".join(sorted(aff)) or "none"}; rule 2)'); sys.exit(3)
     g = re.sub(r'^T:', '', x); g = re.sub(r'\+.*$', '', g); gb = os.path.basename(g); g0 = re.sub(r'\.(sh|py)$', '', gb)
-    if g in A['files'] or gb in stems or g0 in stems or ('test-' + g0) in stems: continue
+    if g in A['files'] or gb in stems or g0 in stems or ('test-' + g0) in stems or g0 in rd_bins: continue
     print(f'REFUSE step {x}: gate {g0} serves no file the change touches at {H[:8]} (rule 2: only the one or two gates the change touches)'); sys.exit(3)
 sys.exit(0)
 PY

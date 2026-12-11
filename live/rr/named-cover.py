@@ -24,6 +24,44 @@ FL = ('set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bi
       'grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }')
 def gate(path):
     m = re.search(r'^#!\[cfg\(feature\s*=\s*"([^"]+)"\)\]', show(path), re.M); return m.group(1) if m else None
+# Optimiser 12 Dec (XO, false REDs fleet-wide: cover16191g1281 #86191 11e42582 T:sample_project-api-named rc=101, 14 of 15 "DIRECTIVE #3:
+# the full-features license must apply ... Run with --features test-license-injection"; same file, same head, GREEN under L4's
+# [test-hooks,tli]): a named program that uses the archiving harness or calls apply_full_license_and_assert needs the
+# test-license-injection feature at RUNTIME though it has no #![cfg(feature)] line. A program that uses neither gets nothing extra.
+LICENSE_USE = re.compile(r'\bapply_full_license_and_assert\b|\barchiving_harness\b|\bseed_archiving_env\b|\barchiving_env\b')
+# L6 12 Dec (observer YES 04:45 AEDT follow-up): ITEM-level gates too. A #[cfg(feature = "x")] (or all(...)/any(...) of features) on a
+# fn/mod inside a named program compiles that item OUT unless the row enables x, so the row passes on "running 0 tests" for it.
+# Every feature named in a #[cfg(...)] attribute is added, except one under not(...) (enabling it would compile the item out) and
+# one the crate does not declare ([features] key or optional dependency): cargo refuses an unknown --features name, and an
+# undeclared one can never be on. The file-level #![cfg(feature)] gate keeps its old unconditional reading.
+def cfg_feats(t):
+    t = re.sub(r'//[^\n]*', '', t); fs = set()
+    for m in re.finditer(r'#\[cfg\(', t):
+        i, st, word, depth = m.end(), [], '', 1
+        while i < len(t) and depth:
+            ch = t[i]
+            if ch == '(': st.append(word.strip()); word = ''; depth += 1
+            elif ch == ')': depth -= 1; st and st.pop(); word = ''
+            elif ch == '"':
+                j = t.find('"', i + 1); lit = t[i + 1:j] if j > i else ''
+                if re.search(r'\bfeature\s*=\s*$', word) and 'not' not in st: fs.add(lit)
+                i = j if j > i else len(t); word = ''
+            elif ch == ',': word = ''
+            else: word += ch
+            i += 1
+    return fs
+def declared(cd):
+    try:
+        import tomllib; d = tomllib.loads(show(cd + '/Cargo.toml'))
+    except Exception: return set()
+    opt = {k for sec in ('dependencies', 'dev-dependencies') for k, v in d.get(sec, {}).items() if isinstance(v, dict) and v.get('optional')}
+    return set(d.get('features', {})) | opt
+def needs(path):
+    t = show(path); m = re.search(r'^#!\[cfg\(feature\s*=\s*"([^"]+)"\)\]', t, re.M)
+    fs = {m.group(1)} if m else set()
+    cd = path.split('/tests/')[0]; fs |= cfg_feats(t) & declared(cd)
+    if LICENSE_USE.search(t): fs.add('test-license-injection')
+    return fs
 out = []
 crates = {}
 for f in files:
@@ -39,7 +77,7 @@ for cd, rel in sorted(crates.items()):
         cand = [t[:-3] for t in ls(cd + '/tests') if t.endswith('.rs')]
         hits = [t for t in cand if not gate(f'{cd}/tests/{t}.rs') and any(re.search(r'\b' + re.escape(s) + r'\b', show(f'{cd}/tests/{t}.rs')) for s in stems)]
         progs = sorted(hits)[:3]
-    feats = sorted({x for x in (gate(f'{cd}/tests/{p}.rs') for p in progs) if x})
+    feats = sorted({x for p in progs for x in needs(f'{cd}/tests/{p}.rs')})
     fa = f' --features {",".join(feats)}' if feats else ''
     if progs:
         out.append(f'T:{pkg}-named|( @TL@ cargo test --locked --no-fail-fast -p {pkg}{fa} ' + ' '.join('--test ' + p for p in progs) + ' -- --test-threads=1 )')
