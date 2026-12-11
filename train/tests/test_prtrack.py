@@ -44,10 +44,10 @@ check('a number that only looks like a lane is not one ("l10n-fixes", "pr-l15")'
 _td = tempfile.mkdtemp()
 _of = os.path.join(_td, 'owners.tsv')
 open(_of, 'w').write('# comment\n85450\tL7\tXO 11 Dec via L7\n86058\tL1\tXO 11 Dec\n86058\tL3\tlater line wins\n'
-                     '99\tL7\n100\tbogus\tx\nabc\tL2\tx\n101\tguest:guest-contributor\tx\n')
+                     '99\tL7\n100\tbogus\tx\nabc\tL2\tx\n101\tguest:example-author\tx\n102\tL10\tx\n')
 _ow = P.read_owners(_of)
 check('owners.tsv: a ruled owner per PR; a later line wins; lines missing a field, with a bad owner or a bad PR are not read',
-      _ow == {85450: 'L7', 86058: 'L3', 101: 'guest:guest-contributor'})
+      _ow == {85450: 'L7', 86058: 'L3', 101: 'guest:example-author', 102: 'L10'})
 check('owners.tsv absent: no overrides', P.read_owners(os.path.join(_td, 'none.tsv')) == {})
 
 print('# stages, in order')
