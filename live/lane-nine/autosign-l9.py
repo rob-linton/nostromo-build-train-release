@@ -578,6 +578,16 @@ assert not set(_SMAP_V2) & (set(GATE_SUCCESS_MAP_V2) | set(GATE_OUT_V3)), 'smap:
 assert set(_SMAP_V2) == set(_SMAP_DENY_V2) and set(_SMAP_CMD_V2) <= set(_SMAP_V2), 'smap: every new V2 entry has a deny review; pins only for new entries'
 assert not set(_SMAP_DENY_V2) & set(GATE_ENV_DENY_V2) and not set(_SMAP_CMD_V2) & set(GATE_CMD_V2), 'smap: a deny list or pin already exists'
 GATE_SUCCESS_MAP_V2.update(_SMAP_V2); GATE_CMD_V2.update(_SMAP_CMD_V2); GATE_ENV_DENY_V2.update(_SMAP_DENY_V2)
+# L9 12 Dec (XO: a map entry, not a one-off; observer YES <placeholder> (delegated; not the Captain's words), via XO): the
+# test-lane claim race test (#86290). Its last line (:231) is printf '== %d passed, %d failed, %d no data ==' after every arm;
+# :232 exits 1 on any FAIL, :233 exits 2 on any NO DATA, :234 exit 0. The entry requires 0 failed AND 0 no data, and at least the
+# 9 checks of the green l6gw16290-35542a58-j (C1-C8 + the stand-ins line); fewer counts 0. Bad=0 on that row, so the V2 path
+# applies (bare command only: --script/--rounds/--runs refuse). Denied header words: C8_ROUNDS (:196; 0 makes C8 vacuous) and
+# SAMPLECI_TEST_LANE* (test-lane.sh reads them; the test sets its own per run).
+_RACE = 'scripts/test-lane-claim-race-test.sh'
+assert _RACE not in GATE_SUCCESS_MAP_V2 and _RACE not in GATE_SUCCESS_MAP, 'race: already mapped'
+GATE_SUCCESS_MAP_V2[_RACE] = (r'^== (?P<n>[1-9][0-9]*) passed, 0 failed, 0 no data ==$', lambda m: _n(m) if _n(m) >= 9 else 0)
+GATE_ENV_DENY_V2[_RACE] = ['C8_ROUNDS', 'SAMPLECI_TEST_LANE*']
 
 # XO 00:0xZ: a mapped gate that EXECUTES tests but whose green line carries no count must also show >= 1 executed test in the
 # same step (the collector's @@V count of that step's 'test result: ok. N passed' / nextest 'Summary ... N passed' lines);
@@ -3466,7 +3476,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.5'   # .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.6'   # .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
