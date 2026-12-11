@@ -37,6 +37,10 @@ ORDER = ('REFUSED-IDLE', 'SIGNED', 'NO-VERDICT', 'RED', 'IN-QUEUE', 'TESTING', '
 # hold with no parent PR, read as HELD with its words as the reason); a parent ruling applies only
 # while the parent is open: once the parent merges or closes, the change is judged as any other again.
 WAITS = os.path.join(STATE, 'pr-track', 'waits-on.tsv')
+# 11 Dec 2026: the owner comes from the branch name, so a PR the XO hands to another lane (#85450, L2 -> L7) kept
+# showing its old lane, and a fleet branch with no lane in its name read 'unowned'. OWNERS overrides it: one line
+# "<PR>\t<owner>\t<who ruled and when>", all three required; the owner is L<N>, 'guest:<login>' or 'unowned'.
+OWNERS = os.path.join(STATE, 'pr-track', 'owners.tsv')
 KEEP_S = 7 * 86400
 HIST_S = 86400                 # every 10-min run kept this long in pr-track/hist/ (the observer, 10 Dec: name a STUCK change by PR)
 SIGNED_CONFLICT_MIN = 60        # XO 10 Dec 06:1xZ: a signed PR that conflicts with its base is STUCK after this, 'signed; needs a rebase onto <base>'
@@ -189,6 +193,23 @@ def read_waits(path=None):
     return out
 
 
+def read_owners(path=None):
+    """Read only. OWNERS -> {pr: owner}. A line without all three fields, a PR that is not a number, or an owner that is
+    not L<digit>, guest:<login> or 'unowned' is not read; a later line for the same PR wins."""
+    out = {}
+    try:
+        for ln in open(path or OWNERS, errors='replace'):
+            w = ln.rstrip('\n').split('\t')
+            if ln.startswith('#') or len(w) < 3 or not w[0].strip().isdigit() or not w[2].strip():
+                continue
+            o = w[1].strip()
+            if re.fullmatch(r'L\d|guest:[A-Za-z0-9-]+|unowned', o):
+                out[int(w[0])] = o
+    except OSError:
+        pass
+    return out
+
+
 def mt_words(base, m):
     """Pure. The reason for a signed PR that GitHub reads CONFLICTING, given mt_check's answer (or None)."""
     if m and m.get('state') == 'clean':
@@ -249,14 +270,16 @@ def budgeted(fn, n):
     return w
 
 
-def gather(now, c, prs, procs, waiters, slog=None, waits=None, mt=None):
+def gather(now, c, prs, procs, waiters, slog=None, waits=None, mt=None, owners=None):
     """The facts for each PR from the store, the processes and the waiter list. -> [record]."""
     heads_open = {p['headRefName'] for p in prs}
     open_nums = {p['number'] for p in prs}
     queue = {(pr, (h or '')[:8]): t for pr, h, t in c.execute('select pr, head, entered_at from queue')}
     out = []
+    owners = owners or {}
     for p in prs:
         n, head = p['number'], p.get('headRefOid') or ''
+        own = owners.get(n) or owner_of(p.get('headRefName'), (p.get('author') or {}).get('login'))
         h8 = head[:8]
         row = c.execute('select head_since, first_seen from changes where pr=?', (n,)).fetchone()
         head_at = (row[0] or row[1]) if row else gts(p['createdAt'])
@@ -295,7 +318,7 @@ def gather(now, c, prs, procs, waiters, slog=None, waits=None, mt=None):
              'queue': queue.get((n, h8)), 'base_open': p.get('baseRefName') in heads_open}
         st, since, flag = classify(p, f, now)
         out.append({'pr': n, 'stage': st, 'mins': round((now - since) / 60), 'flag': flag,
-                    'owner': owner_of(p.get('headRefName'), (p.get('author') or {}).get('login')),
+                    'owner': own,
                     'base': p.get('baseRefName'), 'head': h8, 'mergeable': p.get('mergeable') or '', 'title': (p.get('title') or '')[:90], 'rows_at_head': len(rows),
                     'running': sum(1 for r in rows if r[0] in ('running', 'queued')), 'live': live,
                     'signer': sl[0] if sl and (sl[1] or '')[:8] == h8 else None, 'why': ('waits on #%d to merge first: %s' % (f['waits_on'], wp[1]))[:160] if st == 'WAIT-PARENT' else
@@ -306,7 +329,7 @@ def gather(now, c, prs, procs, waiters, slog=None, waits=None, mt=None):
                      # the signer had said why: "SIGN SIGNED NOT-QUEUED: M: GitHub says CONFLICTING ... (restack)".
                      ('signed; not queued: %s' % note.split('NOT-QUEUED:', 1)[1].strip())[:160] if (signed_here and 'NOT-QUEUED:' in note) else
                      # 11 Dec: 23 DRAFT/STUCK rows had an empty reason; a draft waits on its author marking it ready
-                     ('draft: waits on its author (%s) to mark it ready; untouched %d h' % (owner_of(p.get('headRefName'), (p.get('author') or {}).get('login')), (now - since) // 3600)) if st == 'DRAFT' else
+                     ('draft: waits on its author (%s) to mark it ready; untouched %d h' % (own, (now - since) // 3600)) if st == 'DRAFT' else
                      '')})
     return out
 
@@ -384,7 +407,7 @@ def main(argv=None):
     except OSError:
         waiters = []
     c = sqlite3.connect('file:%s?mode=ro' % os.path.join(STATE, 'state.db'), uri=True, timeout=30)
-    recs = gather(now, c, prs, procs, waiters, read_signer_log(), read_waits(), budgeted(mt_check, MT_MAX))
+    recs = gather(now, c, prs, procs, waiters, read_signer_log(), read_waits(), budgeted(mt_check, MT_MAX), read_owners())
     cnt, by = summary(recs)
     if '--dry' not in argv:
         print('wrote', write(recs, now))
