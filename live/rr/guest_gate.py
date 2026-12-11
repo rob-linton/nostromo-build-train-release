@@ -13,7 +13,7 @@ A sha that is no open PR's head and was never a non-fleet head (a union tree, a 
 Files (dir GUEST_GATE_DIR, default rr/): GUESTS and FLEET-LOGINS (one login per line, # comments), GUEST-CAPS
 ("inflight N" and "rows N"; missing or unreadable = 0 = no guest work), guest-state/ (open.json snapshot, heads.tsv every
 non-fleet head ever seen, rows.tsv guest rows launched, verdict/<PR>.json for the C-A2 comment).
-CLI: guest_gate.py pr <N> | sha <sha40> | caps | sync | row-gate <tag> <sha40>     (fixtures: GUEST_GATE_OFFLINE=1)
+CLI: guest_gate.py pr <N> | sha <sha40> [tag] | caps | sync | row-gate <tag> <sha40>     (fixtures: GUEST_GATE_OFFLINE=1)
 """
 import fcntl, glob, hashlib, json, os, re, subprocess, sys, time, urllib.parse
 
@@ -361,15 +361,24 @@ def row_gate(tag, sha, states=None):
     return "GUEST", f"#{n} {why}; guest rows running {r} < cap {c}"
 
 
+
+def sha_cli(args):
+    """`sha <sha40> [tag]`: the line a slot's q() reads to pick its target tier. With the row's tag, a fleet HAND_ROW at a
+    guest draft head reads GUEST here exactly as row_gate reads it (L6 12 Dec, XO (B): without the tag, q() expected the
+    l6 target while row_gate launched the row in the guest tier, and the slot's target guard stopped l7cv16099 rc=3)."""
+    try:
+        tag = args[1] if len(args) > 1 else ""
+        k, n, why = sha_verdict(args[0], draft_ok=bool(HAND_ROW.fullmatch(tag)))
+        return f"{k} {n} {why}"
+    except Exception as e:   # review H1: a gate error is never an empty answer that callers could read as "go"
+        return f"UNKNOWN 0 gate error {type(e).__name__} {str(e)[:100]}"
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if a[:1] == ["pr"]:
         k, why, _ = pr_verdict(int(a[1])); print(k, a[1], why)
     elif a[:1] == ["sha"]:
-        try:
-            k, n, why = sha_verdict(a[1]); print(k, n, why)
-        except Exception as e:   # review H1: a gate error is never an empty answer that callers could read as "go"
-            print("UNKNOWN 0 gate error", type(e).__name__, str(e)[:100])
+        print(sha_cli(a[1:]))
     elif a[:1] == ["caps"]:
         print(" ".join(f"{k} {v}" for k, v in caps().items()), "| guest rows running", guest_rows_running())
     elif a[:1] == ["sync"]:
