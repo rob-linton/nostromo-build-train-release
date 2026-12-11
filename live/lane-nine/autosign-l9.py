@@ -191,6 +191,14 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
       pkft=$(grep -E '\[4/4\] executed=' "$pkg" | grep -oE 'failed-tests=[0-9]+' | cut -d= -f2 | awk '{ s += $1 } END { print s + 0 }')
       pknx=$(grep -E '^ *Summary \[' "$pkg" | grep -cE '(^|[^0-9])[1-9][0-9]* failed')
     fi
+    tlp=$(printf '%%s\n' "$pkb" | sed -nE 's/^\[FAIL rc=[0-9]+ n=([0-9]+)\] ([A-Za-z0-9_]+) \(slot [0-9]+\)$/\2:\1/p' | sort -u | tr '\n' ',' | sed 's/,$//'); tlnl=$(printf '%%s\n' "$pkb" | grep -c '^\[FAIL ')   # @@TLF L9 12 Dec (Captain order; XO+observer reconciled ruling)
+    tlkp=$(grep -m1 -E '^GATE-LOG-KEPT [^ ]+( STEPSECS=[0-9]+)?$' "$f" | cut -d' ' -f2); tlg=""; tln=0; tlgk=0; tlce=-1; tlfb=-1; tlft=-1   # own discovery: rows now add STEPSECS= (the @@PK one is unchanged)
+    if [ -n "$tlkp" ]; then for tlc in "$tlkp"-[0-9][0-9][0-9][0-9][0-9][0-9].log; do [ -e "$tlc" ] || continue; tlcm=$(stat -c %%Y "$tlc")
+      if [ "$tlcm" -le "$pkm" ] && [ $((pkm - tlcm)) -le 900 ]; then tln=$((tln + 1)); tlg="$tlc"; fi; done; fi
+    if [ "$tln" = 1 ]; then tlgk=1; tlce=$(grep -cE 'error\[E|could not compile|signal: [0-9]|SIGSEGV|SIGABRT' "$tlg")
+      tlfb=$(grep -E '\[4/4\] executed=' "$tlg" | grep -oE 'failed-binaries=[0-9]+' | cut -d= -f2 | awk '{ s += $1 } END { print s + 0 }')
+      tlft=$(grep -E '\[4/4\] executed=' "$tlg" | grep -oE 'failed-tests=[0-9]+' | cut -d= -f2 | awk '{ s += $1 } END { print s + 0 }'); fi
+    echo "@@TLF $f progs=${tlp:--} nfl=$tlnl gk=$tlgk cerr=$tlce fb=$tlfb ft=$tlft"
     echo "@@PK $f bad_other=$pko has_bin=$pkhb has_test=$pkht gk=$pkgk nf=$pknf name1=$pkn1 found1=$pkfo viol=$pkvn aa121=$pkaa cerr=$pkce fb=$pkfb ft=$pkft nxf=$pknx"
   fi
   # @@PK-END
@@ -791,6 +799,61 @@ PK_ARM_RE = re.compile(r'A: arm bad scripts/check-tests-lane\.sh rc=NOT-RUN \([^
 PK_SHAPE = dict(bad_other='0', has_bin='1', has_test='1', gk='1', nf='1', name1=PK_TEST_NAME, found1='1', viol='1', aa121='1',
                 cerr='0', fb='1', ft='1', nxf='0')
 
+# L9 12 Dec, CAPTAIN ORDER ("one whole-test run per release cut") + the XO/observer reconciled ruling (01:1x AEDT): an already-run
+# RED tests-lane row is evidence PER FAILED TEST, not a whole-crate bar. Its failed programs come from its GATEEV "[FAIL rc n=K]
+# <program>" lines, reconciled (fail closed) against the gate log's own totals: [FAIL] lines == failed-binaries, sum K ==
+# failed-tests, 0 compile errors, exactly one kept gate log. Each failed program is credited ONLY by a green, non-vacuous named
+# step at this head whose command runs `--test <program>`. The class printed per program -- (a) the change's own test file;
+# (c) on main at MAIN_FULL_RUN (main's newest full run, GREEN: its log names only failing programs) or not on main (int-only,
+# fail closed) -- is information only: it never credits. (b) main-inherited goes only through the pk credit (pk_inherit_decision).
+TLF_ON = True
+MAIN_FULL_RUN = ('dc1c2cae3f3598bbfe1ca20f4858c74576f94d4b', 'crall-88e76227-h', 'GREEN 2026-12-11T10:30:16Z')
+
+def tlf_decision(d_, logs, newest, p, H):
+    """(credited, text, info lines) for one parked red tests-lane step d_ = (label, rc, log)."""
+    lab, rc, f = d_
+    t = logs.get(f, {}).get('tlf') or {}
+    base_r = f'R: {lab} newest rc={rc} ({f})'
+    def ii(k):
+        try: return int(t.get(k, '-1'))
+        except (TypeError, ValueError): return -1
+    progs = []
+    for x in (t.get('progs') or '').split(','):
+        m_ = re.fullmatch(r'([A-Za-z0-9_]+):([0-9]+)', x)
+        if m_: progs.append((m_.group(1), int(m_.group(2))))
+    nfl, gk, cerr, fb, ft = ii('nfl'), ii('gk'), ii('cerr'), ii('fb'), ii('ft'); sn = sum(n for _, n in progs)
+    if not progs or gk != 1 or cerr != 0 or nfl != len(progs) or fb != len(progs) or ft != sn:
+        return False, base_r + f' [TLF: not judged per program, fail closed: programs={len(progs)} [FAIL]-lines={nfl} kept-gate-log={gk} compile-errors={cerr} failed-binaries={fb} failed-tests={ft} sum-n={sn}]', []
+    chs = mains = None
+    try:
+        r1, mbo = sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H]); mbo = mbo.strip()
+        if r1 == 0 and re.fullmatch(r'[0-9a-f]{40}', mbo):
+            r2, ch = sh(['git', '-C', G, 'diff', '--name-only', mbo, H]); chs = set(ch.split()) if r2 == 0 else None
+        r3, ms = sh(['git', '-C', G, 'ls-tree', '-r', '--name-only', MAIN_FULL_RUN[0], 'backend']); mains = set(ms.split()) if r3 == 0 else None
+    except Exception: pass
+    def has(paths, prog): return None if paths is None else any(re.search(r'(^|/)tests/' + re.escape(prog) + r'(\.rs|/main\.rs)$', x) for x in paths)
+    lines, missing = [], []
+    for prog, n in progs:
+        own, onm = has(chs, prog), has(mains, prog)
+        cls = '(?) changed files unreadable' if own is None else '(a) the change\'s own test file' if own else \
+            (f'(c) main GREEN at {MAIN_FULL_RUN[0][:8]} ({MAIN_FULL_RUN[1]} {MAIN_FULL_RUN[2]})' if onm else '(c) not on main (int-only; fail closed)' if onm is False else '(c?) main tree unreadable')
+        cred = None
+        for labnode_b, (rc2_, g, _) in sorted(newest.items()):
+            if rc2_ != 0 or labnode_b == lab: continue
+            try:
+                cmd = step_cmd(g, labnode_b)
+                if not cmd: continue
+                _n, _m, targets = named_tests(cmd)
+                if prog not in (targets or ()): continue
+                if vacuous(cmd, logs[g].get('tc', {}).get(labnode_b)): continue
+            except Exception: continue
+            cred = f'{labnode_b} in {g}'; break
+        lines.append(f'TLF: {prog} n={n} {cls}: ' + (f'green named row {cred}' if cred else 'NO green named row at this head'))
+        if not cred: missing.append(prog)
+    if missing:
+        return False, base_r + ' [TLF: needs a green named row (cargo test --test <program>) at this head for: ' + ' '.join(missing) + ']', lines
+    return True, f'A-TL-NOT-REQUIRED: red {lab} ({f}) credited per failed program (Captain order 12 Dec; XO+observer reconciled ruling): each failed program has a green named row at this head', lines
+
 def pk_shape_ok(d):
     """Pure. True only when every PK_SHAPE field is present with exactly its value; anything missing or else is False."""
     return isinstance(d, dict) and all(d.get(k) == v for k, v in PK_SHAPE.items())
@@ -1264,6 +1327,8 @@ def collect(h8s):
                 elif m: logs[p[1]]['steps'].append((m.group(2), int(m.group(1))))
             elif p[0] == '@@PK' and p[1] in logs:   # L9 11 Dec (XO minute): the main-inherited pr_1703 shape fields (pk_shape_ok)
                 logs[p[1]]['pk'] = dict(x.split('=', 1) for x in p[2:] if '=' in x)
+            elif p[0] == '@@TLF' and p[1] in logs:   # L9 12 Dec: a red tests-lane row's failed programs + the gate log's totals (tlf_decision)
+                logs[p[1]]['tlf'] = dict(x.split('=', 1) for x in p[2:] if '=' in x)
             elif p[0] == '@@HD' and p[1] in logs and len(p) == 3 and re.fullmatch(r'[0-9a-f]{40}', p[2]):   # L9 10 Dec NOT-ARM: the row's head40 (REMOTE-RUN START head=)
                 logs[p[1]]['head40'] = p[2]
             elif p[0] == '@@EF' and p[1] in logs:   # XO 2 Dec: this red step's ONLY failures are engine_unreachable
@@ -1567,12 +1632,13 @@ def etx_pair(lab, rc, f, logs):
     return None
 
 LAST_DEFER_REVAL = []   # XO 6 Dec: (label, rc, log) of routing-eval NO-DATA 'no evidence matches' steps, judged per PR by reval_credit()
+LAST_DEFER_TLF = []   # L9 12 Dec: (label, rc, log) of red tests-lane rows judged per failed program (tlf_decision)
 LAST_DEFER_PK = []   # L9 11 Dec: (label, rc, log) of exact main-inherited pr_1703 tests-lane reds parked by rows_verdict (pk_inherit_decision)
 LAST_DEFER_CWT = []   # route B: (label, rc, log) of exact euid-0 CANNOT-TELL steps parked by rows_verdict
 
 def rows_verdict(logs):
     why = []
-    global LAST_IGN, LAST_DEFER_CWT, LAST_DEFER_REVAL, LAST_DEFER_PK; LAST_IGN = []; LAST_DEFER_CWT = []; LAST_DEFER_REVAL = []; LAST_DEFER_PK = []
+    global LAST_IGN, LAST_DEFER_CWT, LAST_DEFER_REVAL, LAST_DEFER_PK, LAST_DEFER_TLF; LAST_IGN = []; LAST_DEFER_CWT = []; LAST_DEFER_REVAL = []; LAST_DEFER_PK = []; LAST_DEFER_TLF = []
     if not logs: return ['R: no job log at this head'], 0
     # XO 2 Dec ruling (1a): a step whose label is in PER_PR_EXCLUDE is out of per-PR selection: it never refuses, and it is
     # kept visible (R-IGNORED, written into the receipt). Every other label still refuses on red.
@@ -1619,6 +1685,8 @@ def rows_verdict(logs):
                 LAST_DEFER_CWT.append((lab, rc, f)); continue
             if lab == 'T:check-tests-lane' and pk_shape_ok(logs[f].get('pk')):   # L9 11 Dec (XO minute): judged per PR (pk_inherit_decision)
                 LAST_DEFER_PK.append((lab, rc, f)); continue
+            if lab == 'T:check-tests-lane' and TLF_ON and logs[f].get('tlf'):   # L9 12 Dec (Captain order; XO+observer reconciled ruling): judged per failed program
+                LAST_DEFER_TLF.append((lab, rc, f)); continue
             why.append(f'R: {lab} newest rc={rc} ({f})')
     # XO 2 Dec (L5 #85020: a --test file behind #![cfg(feature)] ran 0 tests green): a GREEN newest step that NAMES what it
     # tests (--test X, a nextest binary()/test() filter, a test-name filter) and ran 0 tests is refused as VACUOUS: not a red,
@@ -3366,7 +3434,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.1'   # .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.2'   # .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
@@ -4092,7 +4160,7 @@ def main():
                     logs = logs_
                 except Exception as e_:
                     rnc_why = []; rnc_notes = [f'RENAME-CREDIT: not applied ({type(e_).__name__}); graded on this head\'s rows only']
-            rw, newest = rows_verdict(logs); why += rw; ignored = list(LAST_IGN); deferc = list(LAST_DEFER_CWT); deferr = list(LAST_DEFER_REVAL); deferpk = list(LAST_DEFER_PK)
+            rw, newest = rows_verdict(logs); why += rw; ignored = list(LAST_IGN); deferc = list(LAST_DEFER_CWT); deferr = list(LAST_DEFER_REVAL); deferpk = list(LAST_DEFER_PK); defertlf = list(LAST_DEFER_TLF)
             why += rnc_why; ignored += rnc_notes
             # XO one-PR preconditions (rr/required-rows.txt: "<PR> <stem> [<stem>...]  # why"): each named job stem must have a
             # log at THIS head that ended DETACHED-END rc=0 (e.g. #85170's F16 auth proofs). Not a general gate.
@@ -4217,6 +4285,9 @@ def main():
                 ok_, txt = pk_inherit_decision(deferpk, H, frc == 0)
                 if ok_: ignored.append(txt); why = [w for w in why if not PK_ARM_RE.fullmatch(w)]
                 else: why.append(txt)
+            for d_ in defertlf:   # L9 12 Dec (Captain order; XO+observer reconciled ruling): a red tests-lane row, per failed program
+                ok_, txt, tl_ = tlf_decision(d_, logs, newest, p, H)
+                (ignored if ok_ else why).append(txt); ignored += tl_
             # docs-only path (XO 2 Dec ruling (a)): see docs_path() / docs_reasons()
             if frc == 0:
                 isdocs, dwhy, dnote = docs_path(G, f'refs/l9s/base-{p}', H, p, rows, anchors_row=anchors_row_ok(newest, logs))
