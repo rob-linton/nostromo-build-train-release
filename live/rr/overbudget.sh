@@ -6,7 +6,7 @@
 # PR: the first argument if numeric, else from the tag: cover<PR>, gated<PR> or gatednx<PR> followed by any non-digit or the end (L6 12 Dec, XO: was
 # "<PR>g" only, so gatednx15679g1 from a direct queue-X-gated-nx.sh call, or gated85679a1, parsed no PR and passed), else "#<PR>" in the hint,
 # else the stem's last 5 digits (a lane digit can precede the PR: l5g1 15871). No PR found still passes (release and lab rows carry none).
-# Exempt (never refused): a tag starting "cr" (crall and the release pre-cut rows); a PR number or "tag:<stem>" line in rr/class-release.txt
+# Exempt (never refused): a tag starting "cr" (crall and the release pre-cut rows); a union tag l9union* of a change SIGNED at its queued head; a PR number or "tag:<stem>" line in rr/class-release.txt
 # (the release claim, cut and release-path rows, L9's list); no PR found (release and lab rows carry none).
 # XO decision record: rr/OVER-BUDGET-ALLOW, one line per decision: "<pr> <max-launches>  # XO <stamp> why" (allowed while n < max).
 # Count unreadable (state.db locked or missing) = refused with n=? (the Captain: stop the train if you have to).
@@ -19,6 +19,19 @@ l6_overbudget() {
     elif [[ "${t%%[ -]*}" =~ ([0-9]{5})[a-z]*$ ]]; then p=${BASH_REMATCH[1]}
     else return 1; fi
   fi
+  # L6+L9 12 Dec (XO 06:1x, observer 06:11: FINAL "room 0" lines refused the pre-merge union row and stalled MAIN): a union row
+  # (tag l9union*/l9unionc*) is exempt when its change is SIGNED at the head it is queued at, in either merge queue (state.db queue +
+  # signer_last, looked up AT the queued head: signer_last keeps one row per graded head, signer_last.head is 8 hex, queue.head is 40).
+  # As cr* rows are. Unreadable state.db = no exemption (the count below still decides). A main batch row is tagged by its last
+  # member; every member is queued. In plain English: once a change is signed and waiting to merge, its last merge check is never
+  # blocked by the job budget.
+  case "$t" in l9union*)
+    python3 -I -c 'import sqlite3,sys
+pr=int(sys.argv[1]); c=sqlite3.connect("file:"+sys.argv[2]+"?mode=ro",uri=True,timeout=20)
+q=[h for (h,) in c.execute("select head from queue where pr=?",(pr,)) if h]
+ok=any((c.execute("select verdict from signer_last where pr=? and head=?",(pr,h[:8])).fetchone() or [""])[0].upper().startswith("SIGN") for h in q)
+sys.exit(0 if ok else 1)' "$p" "${OB_DB:-/home/reviewer/train-v3/state.db}" 2>/dev/null && return 1;;
+  esac
   if [ -r "$rr/class-release.txt" ]; then
     awk -v p="$p" -v t=" ${t%%[ -]*}" 'BEGIN{f=0} { k=$1; if (k==p) f=1; if (k ~ /^tag:./ && index(t, " " substr(k,5))==1) f=1 } END{exit !f}' "$rr/class-release.txt" && return 1
   fi
