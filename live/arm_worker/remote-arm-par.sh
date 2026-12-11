@@ -1,6 +1,8 @@
 #!/bin/bash
 # PARALLEL exec variant (L6 1 Dec, XO lever 6). runs ON the build host (stdin script): remote-arm.sh <name> <merge-base40>. Uses ~/sample_project refs pushed by L9 push-refs.sh.
-set -u; n=$1; MB=$2; VR=${3:-}; cd ~/sample_project || exit 2; mkdir -p ~/gatearm
+set -u; n=$1
+rm -f /tmp/l6-$n-res-par.json   # L6 12 Dec (observer YES 10:23): before anything can fail, so no early exit leaves an older arm's result for hostselchain-par.sh:36 to copy
+MB=$2; VR=${3:-}; cd ~/sample_project || exit 2; mkdir -p ~/gatearm
 W=~/gatearm/wt-$n-par
 if [ -d $W ]; then git -C $W checkout -q -f --detach refs/l9/pr-$n && git -C $W clean -fdq; else git worktree add -q --detach $W refs/l9/pr-$n; fi || { echo "ARM-FAIL worktree"; exit 3; }
 echo "ARM $n head=$(git -C $W rev-parse --short=8 HEAD) base=${MB:0:8} host=$(hostname) $(date -u +%TZ)"
@@ -18,6 +20,16 @@ if not any(x['key']==a for x in g): g.append({'key':a,'script':a,'args':[],'why'
 d['gates']=g; json.dump(d,open(f'/tmp/l6-{n}-sel.json','w'))
 print('SELECTED', len(g), 'of', len(d['gates'])+0)
 PY
+# Interim (observer 10:1x; XO): the arm's runner gates (cvwc Redis dbs 32-35, FSL 48+) get a PRIVATE Redis, as each slot q()
+# does with slot-redis.sh: without REDIS_URL they defaulted to 6379, beside slot test lanes 32/33 and offload lanes 48/49.
+# One of 8 ports 7480-7487 per concurrent arm on this host (held by flock for the arm; 24 h max 3, all-time max 6).
+while :; do for k in 0 1 2 3 4 5 6 7; do exec 7>/tmp/l6-arm-redis-$k.lock; flock -n 7 && break 2; exec 7>&-; done; sleep 15; done
+AP=$((7480 + k)); bash /home/builduser/locks/slot-redis.sh $AP >/dev/null 2>&1
+redis-cli -p $AP ping >/dev/null 2>&1 || { echo "ARM-FAIL private redis $AP did not start"
+  # every selected gate reads rc ARM-FAIL (L9 12 Dec: NOT-RUN rows can be excused by A-COVERED/A-UNION/A-TL-NOT-REQUIRED and sign; ARM-FAIL is a refuse no gate row covers): the arm re-runs, never a green
+  python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); json.dump([{"key":g["key"],"rc":"ARM-FAIL","secs":0,"cargo_blocked":0,"tail":"NOT RUN: ARM-FAIL private redis "+sys.argv[3]+" did not start; re-run the arm"} for g in s["gates"]],open(sys.argv[2],"w"),indent=1)' /tmp/l6-$n-sel.json /tmp/l6-$n-res-par.json $AP
+  exit 5; }
+export REDIS_URL=redis://localhost:$AP; echo "ARM-REDIS $n port=$AP"
 export NOSTROMO_CARGO_LOCK=/tmp/l6-arm-$n-cargo.lock  # L6 1 Dec: cargo is stubbed in the arm; a private lock stops the vec suite waiting 900 s on the host lock a slot-l vec row holds
 t0=$(date +%s); python3 /var/tmp/l6-docsgate-exec-par.py $W /tmp/l6-$n-sel.json /tmp/l6-$n-res-par.json > /tmp/l6-$n-exec-par.log 2>&1
 echo "ARM-DONE $n secs=$(( $(date +%s)-t0 ))"; grep -E "GATE rc=|SUMMARY" /tmp/l6-$n-exec-par.log
