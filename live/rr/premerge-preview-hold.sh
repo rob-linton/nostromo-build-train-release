@@ -30,10 +30,27 @@ git -C "$T/c" merge-tree --write-tree "$B" "$H" > "$T/mt" 2>/dev/null; mt=$?
 TREE=$(head -n 1 "$T/mt")
 C=$(GIT_AUTHOR_NAME=premerge GIT_AUTHOR_EMAIL=premerge@local GIT_COMMITTER_NAME=premerge GIT_COMMITTER_EMAIL=premerge@local \
     git -C "$T/c" commit-tree "$TREE" -p "$B" -m "$S") || { echo "PREMERGE-PH COULD-NOT-LOOK commit-tree"; exit 13; }
+# The BASE's copy of the gate runs, never the PR's (observer YES 12 Dec 09:3x): this runs in the merge loop, which holds
+# the merge credentials, so a PR's own edit to the gate script must never execute here. No gate in the base: fail closed.
+# No gate in the base (observer ruling 12 Dec 09:3x, four branches):
+#   base has the hold file but no gate -> 13; neither on base nor in the trial -> not applicable, 0;
+#   neither on base but the TRIAL has the hold file (#86058's window) -> the gate from the trusted merged ref
+#   origin/integration/ExampleOrg-agents runs against the trial (rc!=0 -> 12; that ref has no gate -> 13); anything else -> 13.
+if ! { git -C "$T/c" show "$B:scripts/check-preview-manual-hold.sh" > "$T/gate.sh" 2>/dev/null && [ -s "$T/gate.sh" ]; }; then
+  if git -C "$T/c" cat-file -e "$B:docs/preview-hold.tsv" 2>/dev/null; then
+    echo "PREMERGE-PH COULD-NOT-LOOK no gate in base $B but the base has docs/preview-hold.tsv"; exit 13
+  elif ! git -C "$T/c" cat-file -e "$C:docs/preview-hold.tsv" 2>/dev/null; then
+    echo "PREMERGE-PH not applicable: no hold on base or trial (#$N)"; exit 0
+  fi
+  TR=$(g rev-parse --verify -q "refs/remotes/origin/integration/ExampleOrg-agents^{commit}") \
+    || { echo "PREMERGE-PH COULD-NOT-LOOK trial has the hold file, base has no gate, no trusted ref origin/integration/ExampleOrg-agents"; exit 13; }
+  g show "$TR:scripts/check-preview-manual-hold.sh" > "$T/gate.sh" 2>/dev/null && [ -s "$T/gate.sh" ] \
+    || { echo "PREMERGE-PH COULD-NOT-LOOK trial has the hold file, base has no gate, trusted ref ${TR:0:12} has no gate"; exit 13; }
+  echo "PREMERGE-PH base has no gate; the trial has the hold file: running the gate from origin/integration/ExampleOrg-agents ${TR:0:12}"
+fi
 git -C "$T/c" update-ref refs/remotes/origin/main "$M" && git -C "$T/c" checkout -q --detach "$C" \
   || { echo "PREMERGE-PH COULD-NOT-LOOK checkout"; exit 13; }
-[ -f "$T/c/scripts/check-preview-manual-hold.sh" ] || { echo "PREMERGE-PH COULD-NOT-LOOK no gate in trial tree"; exit 13; }
-out=$(cd "$T/c" && bash scripts/check-preview-manual-hold.sh 2>&1); rc=$?
+out=$(cd "$T/c" && bash "$T/gate.sh" 2>&1); rc=$?
 printf '%s\n' "$out" | grep -E '^(FAIL|NO DATA)' | head -n 5
 printf '%s\n' "$out" | tail -n 1
 [ "$rc" = 0 ] || { echo "PREMERGE-PH REFUSE gate rc=$rc on trial squash of #$N ($H onto $B; touched $hit)"; exit 12; }

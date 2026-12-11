@@ -1132,6 +1132,28 @@ STRICT_PINNED = {
     'scripts/test-provision-config-preserve.sh': ['T_*', 'TMPDIR', 'I_PORT', 'H_PORT'],
 }
 assert set(STRICT_PINNED) <= set(SELFTEST_STRICT), 'STRICT_PINNED names a gate outside the strict map'
+# L9 12 Dec (XO route (a) for #86274; observer YES <placeholder> (delegated; not the Captain's words), via XO): the three
+# vector-security-suites harness tests. Their PASSING arm names carry the bad words ("RED on the ... mutant", "FAILED", "BUILD-FAILED"),
+# so the generic count is never 0 (bad=1/2/1 on the green l6gw16274-640bfb23-k) and the V2 map (bad 0) cannot credit them: the strict
+# self-test map can (rc 0, src=repo, GATEEV-STRICT sbad 0, the exact final line, the check floor, the pinned bare command). Each line
+# prints ONLY when fails=0 and is followed by exit 0 (each fail() does fails=$((fails + 1))), at 640bfb23:
+#   failure-log :176 'if [ "$fails" -eq 0 ]; then echo "PASS: every arm holds"; exit 0; fi'  (fail() :55; else :177 "FAIL: N arm(s) failed"; exit 1)
+#   scope       :165 the same line                                                          (fail() :50; else :166 the same FAIL; exit 1)
+#   lock        :256 'echo "test-check-vector-security-suites-lock: all $( [ "$nas" -eq 0 ] || echo applicable) arms hold"; exit 0'
+#               (fail() :63; else :257 "...: N arm(s) FAILED"; exit 1); with nas=0 the line has two spaces ("all  arms hold").
+# Floors = the checks counted on that green row (failure-log 10 / scope 13 / lock 17). Pinned words: what the scripts or their stubs read (STUB_FAIL,
+# STUB_MODE, REC, BUILD_LOCK_HOLD_STATE, VECTOR_SECURITY_KEEP_TEST_BINARIES): a row header naming one refuses.
+_ST_VSS = {
+    'scripts/test-check-vector-security-suites-failure-log.sh': r'^PASS: every arm holds$',
+    'scripts/test-check-vector-security-suites-scope.sh': r'^PASS: every arm holds$',
+    'scripts/test-check-vector-security-suites-lock.sh': r'^test-check-vector-security-suites-lock: all (?:applicable)? arms hold$',
+}
+assert not set(_ST_VSS) & (set(SELFTEST_STRICT) | set(GATE_SUCCESS_MAP) | set(GATE_SUCCESS_MAP_V2)), 'vss: already mapped'
+SELFTEST_STRICT.update(_ST_VSS)
+SELFTEST_STRICT_MIN.update({'scripts/test-check-vector-security-suites-failure-log.sh': 10,
+                            'scripts/test-check-vector-security-suites-scope.sh': 13,
+                            'scripts/test-check-vector-security-suites-lock.sh': 17})
+STRICT_PINNED.update({k: ['STUB_*', 'REC', 'BUILD_LOCK_HOLD_STATE', 'VECTOR_SECURITY_*'] for k in _ST_VSS})
 
 # L9 5 Dec (XO GO + observer 15:34/15:46, one rule for every author). A row step whose launcher prints exactly one
 # "GATE-CMD T:<stem>+self-test <script> --self-test" line is a SELF-TEST RUN: the collector files its GATEEV under the key
@@ -3444,7 +3466,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.4'   # .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.5'   # .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
