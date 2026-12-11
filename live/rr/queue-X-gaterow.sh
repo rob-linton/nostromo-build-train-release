@@ -6,6 +6,8 @@
 [[ "${2:-}" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { echo "ERROR gate key refused: tagprefix outside [A-Za-z0-9_-]"; exit 2; }
 [[ "${3:-}" =~ ^(scripts|Documentation|deploy|docs|\.claude|keyservice)/[A-Za-z0-9._/-]+\.(sh|py)(\+[A-Za-z0-9._=:,/-]+)*(\ (scripts|Documentation|deploy|docs|\.claude|keyservice)/[A-Za-z0-9._/-]+\.(sh|py)(\+[A-Za-z0-9._=:,/-]+)*)*$ ]] && [[ "${3:-}" != *..* ]] \
   || { echo "ERROR gate key refused: the gate list is not scripts/, Documentation/, deploy/, docs/, .claude/ or keyservice/<path>.sh|.py tokens (allowed: letters, digits . _ / - and +args of . _ = : , / -)"; exit 2; }
+# CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L6 12 Dec, XO B second finding: moved ABOVE the slot pick, so an over-budget row never takes a pick or a PACE start). PR = L6_PLACE_PR, else L6_HEADCHECK word 1, else from the tag/hint.
+. /var/tmp/example-lane/rr/overbudget.sh; _obp=${L6_HEADCHECK:-}; _obp=${L6_PLACE_PR:-${_obp%% *}}; if l6_overbudget "$_obp" "${2:-} ${SLOTPICK_TAGHINT:-}"; then exit 3; fi
 . /var/tmp/example-lane/rr/slotdefault.sh  # L9 2 Dec (XO): unset L6_SLOT -> slotpick.sh, never a fixed letter; no pick = no launch
 # L6 2 Dec (XO ruling: a gate that cannot run in the arm runs where it can): run each named gate script with REAL cargo on a
 # slot, one step each, serially, under the slot's own 6 h timeout; LOAD and STEPSECS printed. args: <head40> <tagprefix> "<gate scripts>".
@@ -25,8 +27,6 @@ G2=; for g in $G; do case "$g" in
   scripts/check-tests-lane.sh|scripts/check-tests-lane.sh+*) echo "CAPTAIN-NO-WHOLECRATE ${H:0:8} $g dropped for $TP: no whole-crate run per change (Captain 12 Dec)";;
   *) G2="$G2 $g";; esac; done; G=${G2# }
 [ -n "$G" ] || { echo "CAPTAIN-NO-WHOLECRATE NOLAUNCH ${H:0:8} $TP: no gate left, nothing launched"; exit 0; }
-# CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L6): a change past 40 launched jobs gets no further train job until the XO decides (rr/overbudget.sh).
-. /var/tmp/example-lane/rr/overbudget.sh; if l6_overbudget "" "$TP ${SLOTPICK_TAGHINT:-}"; then exit 3; fi
 # L6 3 Dec 04:3xZ (XO, Captain's fix order): a tests-lane step runs only on a head that carries the observer's fix (#85235/#85236,
 # the head's check-tests-lane.sh knows CHECK_TESTS_LANE_TEST_THREADS); on any other head the step is dropped (TL-NOFIX), never run,
 # and a row left with no gate is not launched. L6_TL_NOFIX_OK=1 overrides (XO only).

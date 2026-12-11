@@ -1,15 +1,19 @@
 #!/bin/bash
 # hostread.sh <PR:sha8>... : run ON a build host (bh.sh <host> run "bash -s -- <args>" < hostread.sh). L9 4 Dec, Program C C-A2.
-# For every row log of each PR at that head (tag = letters, the PR number, an optional letter-led suffix, -sha8-, slot), print:
+# For every row log at that head (any tag that starts with a letter and ends -<sha8>-<slot>; L9 9 Dec, observer order via
+# XO: rows are found by the HEAD COMMIT, not by the change number in the name; train-verdict uses the number only as a
+# second key), print:
 #   ROW <tag> <ended 0|1> <start_utc> <end_utc|->      (a row moved by slot-mover is skipped: its new tag is listed itself)
 #   STEP <tag> <rc> <label>                             (one per "== rc=N <label>" line)
 #   TAIL <tag> <label> <text>                           (red steps only: up to 40 raw lines; the box redacts and caps them)
 # Read-only. Prints nothing for a PR with no rows.
 cd ~/review_lane/detached 2>/dev/null || exit 0
+seen=
 for a in "$@"; do
   p=${a%%:*}; s=${a##*:}
   [[ $p =~ ^[0-9]+$ && $s =~ ^[0-9a-f]{8}$ ]] || continue
-  for f in $(ls -t 2>/dev/null | grep -E "^[a-z]+${p}([a-z][a-z0-9]*)?-${s}-[a-z0-9]+\.log$"); do
+  [[ " $seen " == *" $s "* ]] && continue; seen="$seen $s"      # two asked changes at one head: list its rows once
+  for f in $(ls -t 2>/dev/null | grep -E "^[a-z][a-z0-9-]*-${s}-[a-z0-9]+\.log$"); do
     t=${f%.log}
     grep -q '^MOVED-TO ' "$f" && continue
     st=$(grep -m1 'REMOTE-RUN START' "$f" | grep -oE 'utc=[0-9T:-]+Z' | cut -d= -f2)

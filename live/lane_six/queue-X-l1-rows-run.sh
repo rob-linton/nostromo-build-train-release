@@ -1,12 +1,12 @@
 #!/bin/bash
+# CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L6 12 Dec, XO B second finding: moved ABOVE the slot pick, so an over-budget row never takes a pick or a PACE start). PR = L6_PLACE_PR, else L6_HEADCHECK word 1, else from the tag/hint.
+. /var/tmp/example-lane/rr/overbudget.sh; _obp=${L6_HEADCHECK:-}; _obp=${L6_PLACE_PR:-${_obp%% *}}; if l6_overbudget "$_obp" "${1:-} ${SLOTPICK_TAGHINT:-}"; then exit 3; fi
 . /var/tmp/example-lane/rr/slotdefault.sh  # L9 2 Dec (XO): unset L6_SLOT -> slotpick.sh, never a fixed letter; no pick = no launch
 # L1 generic row: args <tagprefix> <head40> <step>...; a step's literal @TL@ becomes the slot's test-lane wrapper,
 # the database is picked by the slot prelude and L6 RAM cap (XO 2 Dec: no disk-PG pin). DB ROW: launch only in L1's L9 window.
 (
 set -u; cd /var/tmp/example-lane/rr
 T=${1:?tagprefix}; H=${2:?sha}; shift 2; [ ${#H} = 40 ] || { echo NEED-FULL-SHA; exit 2; }
-# CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L6): a change past 40 launched jobs gets no further train job until the XO decides (rr/overbudget.sh).
-. /var/tmp/example-lane/rr/overbudget.sh; if l6_overbudget "" "$T ${SLOTPICK_TAGHINT:-}"; then exit 3; fi
 ( . ./slot${L6_SLOT}-q.sh; P="$P|^ *Running |^ *Doc-tests |^test result|panicked|FAILED|^warning|^error|^ *--> |^E2E-|passed|failed"   # L6 10 Dec (XO 14:1xZ): |^GATEEV is appended below ONLY when a step was GATEEV-wrapped, so a pinned step (T:lk-build, 9 Dec pin) keeps its byte-exact command text
 eval "$(declare -f q | sed -f /tmp/lane_six/q-rows-run.sed)"   # L6 5 Dec: Running + result lines in ONE ordered pass (L9: signer ties a result to the Running line before it)
 # Observer 08:39 / 09:25 (XO 5 Dec): while cluster-mode is off by the Captain's order (gated-rows.py PER_PR_EXCLUDE holds

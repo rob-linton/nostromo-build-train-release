@@ -173,10 +173,22 @@ def host_rows(pairs):
             elif f[0] == "TAIL" and len(f) >= 3 and f[1] in rows:
                 t = l.split(" ", 3)                       # TAIL <tag> <label> <text>
                 rows[f[1]]["tails"].setdefault(t[2], []).append(t[3] if len(t) > 3 else "")
+    # L9 9 Dec (observer order via XO, -54's replay: 5 of 7 guest changes lost rows named l<N>tls<PR>, gfe<PR>-file-, gatedef-):
+    # a row belongs to a guest change by its HEAD COMMIT, the exact 8-hex field before the slot at the end of every row name.
+    # The change number in the name is only the second key: a row whose name holds the change's number (not inside a longer
+    # number) is its row; a row whose name holds no number as long as the change's (gatedef-, l6tls-) is its row too; a row
+    # whose name holds another change's number (cover1105g1- at #105's head) is not.
+    want = {}
+    for p, s in pairs:
+        want.setdefault(str(s)[:8], []).append(int(p))
     for r in rows.values():
-        m = re.match(r"^[a-z]+(\d+)(?:[a-z][a-z0-9]*)?-([0-9a-f]{8})-", r["tag"])
-        if m:
-            res.setdefault((int(m.group(1)), m.group(2)), []).append(r)
+        m = re.match(r"^[a-z][a-z0-9-]*-([0-9a-f]{8})-[a-z0-9]+$", r["tag"])
+        if not m or m.group(1) not in want:
+            continue
+        stem = r["tag"].rsplit("-", 2)[0]
+        for p in want[m.group(1)]:
+            if re.search(rf"(?<![0-9]){p}(?![0-9])", stem) or not re.search(r"[0-9]{%d,}" % len(str(p)), stem):
+                res.setdefault((p, m.group(1)), []).append(r)
     return res, ok
 
 

@@ -104,6 +104,12 @@ cover_launch() {
   export RR LOG now; U_TAG="$ut" L6_TAGSFX="#$p" WC_MODE="$(wc_mode)" WC_DUE="${WC_DUE:-}" WC_DUELAUNCH=$wd env $ac setsid bash -c "$(declare -f cover_finish); cover_finish \"\$@\"" _ "$p" "$H" "$h8" "$k" "$hm" "$RR/launch/.autocover-wait-$p-$h8" "${AUTOCOVER_WAIT_S:-14400}" </dev/null >/dev/null 2>&1 &
   echo "$now LAUNCH-BG #$p $h8 gates: $k${ut:+ hint=$ut} (waits up to ${AUTOCOVER_WAIT_S:-14400}s for slots, pid $!)" >> "$LOG"
 }
+# L6 12 Dec (XO, Captain rule 1 "draft until finished": the automatic loop skips drafts): ONE gh call gives the open PRs (OPEN)
+# and, among them, the drafts (DRAFTS). A draft keeps its place in OPEN (held, docs-only and whole-crate markers are kept, not
+# dropped as closed), but gets NO new cover: the cover pass logs "SKIP #N draft" and a held retry waits. A test may preset OPEN and
+# DRAFTS (unset DRAFTS = none). In plain English: a pull request still being worked on gets no automatic test runs.
+open_read() { local l; l=$(gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number,isDraft -q '.[] | "\(.number) \(.isDraft)"' 2>/dev/null)
+  OPEN=" $(awk '{print $1}' <<< "$l" | tr '\n' ' ') "; DRAFTS=" $(awk '$2 == "true" {print $1}' <<< "$l" | tr '\n' ' ') "; }
 for j in $(find "$HA" -maxdepth 1 -name 'l6-*-res-*-par.json' -newer "$ST" 2>/dev/null); do
   p=$(basename "$j" | sed -E 's/^l6-([0-9]+)-res-.*/\1/'); L=$HA/run-$p-par.log; [ -f "$L" ] || continue
   h8=$(grep -oE "ARM $p head=[0-9a-f]{8}" "$L" | tail -n 1 | grep -oE '[0-9a-f]{8}$'); [ -n "$h8" ] || continue
@@ -111,9 +117,10 @@ for j in $(find "$HA" -maxdepth 1 -name 'l6-*-res-*-par.json' -newer "$ST" 2>/de
   H=${AUTOCOVER_HEAD:-$(achead $p)}
   [ "${H:0:8}" = "$h8" ] || { echo "$now SKIP #$p arm $h8 is not the origin head ${H:0:8}" >> "$LOG"; continue; }
   # a closed/merged PR keeps refs/pull/N/head: only OPEN PRs get covers (one gh call per pass, on the first candidate)
-  [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
+  [ -n "${OPEN+x}" ] || open_read
   [ "$OPEN" != "  " ] || { echo "$now SKIP #$p cannot read the open PR list" >> "$LOG"; unset OPEN; continue; }
   case "$OPEN" in *" $p "*) ;; *) echo "$now SKIP #$p not open" >> "$LOG"; continue;; esac
+  case " ${DRAFTS:-} " in *" $p "*) echo "$now SKIP #$p draft (rule 1: no automatic covers until ready)" >> "$LOG"; continue;; esac
   case " ${DONE_PH:-} " in *" $p-$h8 "*) continue;; esac; DONE_PH="${DONE_PH:-} $p-$h8"   # one PR, two host results: once per pass
   # L6 4 Dec (Program C): a DENY head (unlisted author, fork, draft, hold, not on main, old head) gets no covers; a GUEST head's
   # covers go through slot_tier's guest tier and rows cap (a row over the cap is HELD and retried); fleet heads as before
@@ -134,8 +141,9 @@ for hm in $(ls -tr "$RR"/launch/.autocover-held-* 2>/dev/null); do   # held PRs:
   [ -n "$H" ] || continue
   [ "${H:0:8}" = "$h8" ] || { echo "$now HELD-STALE #$p $h8: head is now ${H:0:8}; marker dropped (the new head's arm gets its own covers)" >> "$LOG"; rm -f "$hm"; continue; }
   # L6 3 Dec (XO GO): a held PR that is no longer OPEN gets no more retries (could not read the list = keep the marker, retry as before)
-  [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
+  [ -n "${OPEN+x}" ] || open_read
   if [ "$OPEN" = "  " ]; then unset OPEN; else case "$OPEN" in *" $p "*) ;; *) echo "$now HELD-CLOSED #$p $h8: PR is not open; marker dropped" >> "$LOG"; rm -f "$hm"; continue;; esac; fi
+  case " ${DRAFTS:-} " in *" $p "*) echo "$now HELD-DRAFT #$p $h8: draft, held marker kept, no retry until ready" >> "$LOG"; continue;; esac
   exec 8>"$RR/launch/.autocover-$p.lock"; flock -n 8 || continue
   cover_launch "$p" "$H" "$h8"
 done
@@ -156,7 +164,7 @@ print(int(float(e["t"]))) if isinstance(e, dict) and str(e.get("H") or "").start
   H=${AUTOCOVER_HEAD:-$(achead $p)}
   [ -n "$H" ] || continue
   [ "${H:0:8}" = "$h8" ] || { echo "$now DOCS-ONLY-STALE #$p $h8: head is now ${H:0:8}; marker dropped" >> "$LOG"; rm -f "$dm"; continue; }
-  [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
+  [ -n "${OPEN+x}" ] || open_read
   if [ "$OPEN" = "  " ]; then unset OPEN; continue; else case "$OPEN" in *" $p "*) ;; *) echo "$now DOCS-ONLY-CLOSED #$p $h8: PR is not open; marker dropped" >> "$LOG"; rm -f "$dm"; continue;; esac; fi
   exec 8>"$RR/launch/.autocover-$p.lock"; flock -n 8 || continue
   echo "$now DOCS-ONLY-REASK #$p $h8: the signer graded this head at $ct, after the DOCS-ONLY answer at $dfirst" >> "$LOG"
@@ -175,7 +183,7 @@ for wm in $(ls -tr "$RR"/launch/.wholecrate-held-* 2>/dev/null); do
   H=${AUTOCOVER_HEAD:-$(achead $p)}
   [ -n "$H" ] || continue
   [ "${H:0:8}" = "$h8" ] || { echo "$now WC-STALE #$p $h8: head is now ${H:0:8}; marker dropped" >> "$LOG"; rm -f "$wm"; continue; }
-  [ -n "${OPEN+x}" ] || OPEN=" $(gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number -q '.[].number' 2>/dev/null | tr '\n' ' ') "
+  [ -n "${OPEN+x}" ] || open_read
   if [ "$OPEN" = "  " ]; then unset OPEN; else case "$OPEN" in *" $p "*) ;; *) echo "$now WC-CLOSED #$p $h8: PR is not open; marker dropped" >> "$LOG"; rm -f "$wm"; continue;; esac; fi
   read -r wfirst _ 2>/dev/null < "$wm"; [[ "${wfirst:-}" =~ ^[0-9]+$ ]] || wfirst=$(date +%s)
   exec 8>"$RR/launch/.autocover-$p.lock"; flock -n 8 || continue
