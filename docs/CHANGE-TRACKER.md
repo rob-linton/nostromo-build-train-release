@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 11 Dec 2026 05:02Z (16:02 AEDT), by a read of the clock. Live: slotpick revision-f0a624945 with rr/SLOTPICK-SAMPLE ON (A99), **LOAD-HOLD 100 since 03:50:27Z** (+1 h: starts 118/h vs 91, rows 100/h vs 93; stop rule 1 restated by the observer and guarded automatically: avg60 > 10, OOM kill, MemAvailable < 15% twice), TL-CAP 6, PICK-GAP 20/above 80, charge 6, drift catch-up revision-3b115cc6d (A103), watchdog full-run read revision-b75f46abb (A104), prtrack 10960726, placements revision-f9d083efe. **+2 h report ~05:50Z. A101 conflicts with the observer. A98 24 h measure armed. A100, A102 closed. A79 shelved. A95 L9 building. A87 reverted. A84 held.**
+Last updated: 11 Dec 2026 05:42Z (16:42 AEDT), by a read of the clock. Live: slotpick revision-f0a624945 with rr/SLOTPICK-SAMPLE ON (A99), **LOAD-HOLD 100 since 03:50:27Z** (+1 h: starts 118/h vs 91, rows 100/h vs 93; stop rule 1 restated by the observer and guarded automatically: avg60 > 10, OOM kill, MemAvailable < 15% twice), TL-CAP 6, PICK-GAP 20/above 80, charge 6, drift catch-up revision-3b115cc6d (A103), watchdog full-run read revision-b75f46abb (A104), prtrack 10960726, placements revision-f9d083efe. **+2 h report ~05:50Z. A105 closed (arrivals are new code). A101 conflicts with the observer. A98 24 h measure armed. A100, A102 closed. A79 shelved. A95 L9 building. A87 reverted. A84 held.**
 
 ## Outstanding, in the order proposed to the observer
 
