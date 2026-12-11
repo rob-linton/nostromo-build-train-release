@@ -5,6 +5,7 @@
 #   - a bare --workspace or --all on a cargo command (--all-targets / --all-features are not wide);
 #   - every scripts/, deploy/, Documentation/ or tools/ *.sh|*.py path, and check-tests-lane;
 #   - the app dir of a Flutter step: chat/, frontend/ or packages/sampleci_core/ (from "cd ../chat", "cd ../frontend", "packages/sampleci_core");
+#   - a standalone tools crate's dir, tools/<x>/, from cargo --manifest-path [../]tools/<x>/Cargo.toml (optimiser 12 Dec, L9 MINOR);
 #   - nothing found: the step's label (T:<label>), so the helper judges it (an unknown gate stem is refused on a draft hand row).
 # In plain English: turns a row's commands into the list of crates, scripts and app folders it would test.
 l6_r2tok() {
@@ -26,6 +27,10 @@ for s in sys.argv[1:]:
             elif x.startswith('--package='): add(x.split('=', 1)[1])
             elif re.fullmatch(r'-p[A-Za-z0-9_-]+', x): add(x[2:])
             elif x in ('--workspace', '--all'): add(x)
+            elif x == '--manifest-path' or x.startswith('--manifest-path='):   # optimiser 12 Dec (L9 MINOR, L4 #85440): a standalone tools/<x>
+                mp = x.split('=', 1)[1] if '=' in x else (w[i + 1] if i + 1 < len(w) else '')   # crate (own Cargo.lock, no workspace)
+                m = re.fullmatch(r'(?:\.\./|\./)*(tools/[A-Za-z0-9_.-]+)/Cargo\.toml', mp)      # is its dir token tools/<x>/, admitted
+                if m: add(m.group(1) + '/')                                              # when a changed file is under it (as chat/)
     for m in re.finditer(r'(?:^|[\s"\'=/.])((?:scripts|deploy|Documentation|tools)/[A-Za-z0-9_./-]+\.(?:sh|py))', cmd): add(m.group(1))
     if 'check-tests-lane' in cmd: add('check-tests-lane')
     if re.search(r'cd\s+(\.\./)?chat(/|\s|;|&|$)', cmd): add('chat/')

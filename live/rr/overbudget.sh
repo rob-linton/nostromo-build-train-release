@@ -11,7 +11,7 @@
 # XO decision record: rr/OVER-BUDGET-ALLOW, one line per decision: "<pr> <max-launches>  # XO <stamp> why" (allowed while n < max).
 # Count unreadable (state.db locked or missing) = refused with n=? (the Captain: stop the train if you have to).
 l6_overbudget() {
-  local p=${1:-} t=${2:-} rr=/var/tmp/example-lane/rr n mx
+  local p=${1:-} t=${2:-} rr=${OB_RR:-/var/tmp/example-lane/rr} n mx
   case "$t" in cr*) return 1;; esac
   if ! [[ "$p" =~ ^[0-9]{4,6}$ ]]; then
     if [[ "$t" =~ ^(cover|gated)(nx)?([0-9]{4,6})([^0-9]|$) ]]; then p=${BASH_REMATCH[3]}
@@ -22,10 +22,22 @@ l6_overbudget() {
   if [ -r "$rr/class-release.txt" ]; then
     awk -v p="$p" -v t=" ${t%%[ -]*}" 'BEGIN{f=0} { k=$1; if (k==p) f=1; if (k ~ /^tag:./ && index(t, " " substr(k,5))==1) f=1 } END{exit !f}' "$rr/class-release.txt" && return 1
   fi
-  n=$(python3 -I -c 'import sqlite3,sys
-c=sqlite3.connect("file:/home/reviewer/train-v3/state.db?mode=ro",uri=True,timeout=20)
-r=c.execute("select launches from change_launches where pr=?",(int(sys.argv[1]),)).fetchone()
-print(r[0] if r else 0)' "$p" 2>/dev/null) || n=
+  # Optimiser 12 Dec (XO, L6 #85871: 4 autocovers passed a FINAL line at 17:48:32-57Z while state.db lagged the launches by ~1 min):
+  # the count is state.db's change_launches PLUS this PR's launch records (rr/launch/<tag>.json, written at launch) from the last
+  # 15 min whose tag state.db does not hold yet. The PR is read from the tag stem by the same rules as above (cover/gated<PR>g, else
+  # the stem's last 5 digits), never by a bare digit match (a sha8 can hold the digits). Unreadable = refused, as before.
+  n=$(python3 -I -c 'import sqlite3,sys,glob,os,re,time
+pr=int(sys.argv[1]); c=sqlite3.connect("file:"+sys.argv[2]+"?mode=ro",uri=True,timeout=20)
+r=c.execute("select launches from change_launches where pr=?",(pr,)).fetchone(); n=r[0] if r else 0
+known={t for (t,) in c.execute("select tag from rows where pr=?",(pr,))}
+def prof(tag):
+    st=tag.split("-")[0]; m=re.match(r"^(cover|gated)([0-9]{4,6})g",st) or re.search(r"([0-9]{5})[a-z]*$",st)
+    return int(m.group(m.lastindex)) if m else None
+for f in glob.glob(os.path.join(sys.argv[3],"launch","*.json")):
+    tag=os.path.basename(f)[:-5]
+    if tag in known or prof(tag)!=pr or os.path.getmtime(f)<time.time()-900: continue
+    n+=1
+print(n)' "$p" "${OB_DB:-/home/reviewer/train-v3/state.db}" "$rr" 2>/dev/null) || n=
   [[ "$n" =~ ^[0-9]+$ ]] || { echo "OVER-BUDGET $p n=?: launch count unreadable (state.db); XO decides"; return 0; }
   [ "$n" -gt 40 ] || return 1
   mx=$(awk -v p="$p" '$1==p {m=$2} END{print m+0}' "$rr/OVER-BUDGET-ALLOW" 2>/dev/null)

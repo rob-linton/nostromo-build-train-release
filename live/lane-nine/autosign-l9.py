@@ -440,6 +440,7 @@ GATE_SUCCESS_MAP_V2 = {
     'scripts/test-build-update-iso.sh': ('test-build-update-iso: (?P<n>[5-9][0-9]|[1-9][0-9]{2,}) passed, 0 failed', _n),   # scripts/test-build-update-iso.sh:297
     'scripts/test-pipe-grep-sweep.sh': ('PASS', lambda m: 1),   # scripts/test-pipe-grep-sweep.sh:84
     'scripts/test-redis-auth.sh': ('TEST-REDIS-AUTH PASS', lambda m: 1),   # scripts/test-redis-auth.sh:277
+    'deploy/test-connection-egress-classify.sh': ('CLASSIFY-TESTS PASS n=(?P<n>[1-9][0-9]*)', _n),   # deploy/test-connection-egress-classify.sh last line (L4 #85440 12 Dec; fail form 'CLASSIFY-TESTS FAIL bad=N n=N' never matches)
     'scripts/buildtrain/rr/test-slotpick.sh': ('TEST-SLOTPICK PASS', lambda m: 1),   # scripts/buildtrain/rr/test-slotpick.sh:48
     'scripts/check-bench-vector-tests.sh': ('check-bench-vector-tests: PASS: every test binary ran and passed \\(floor 4 binaries\\)\\.', lambda m: 1),   # scripts/check-bench-vector-tests.sh:95
     'scripts/check-chat-tests.py': ('CHAT-TESTS VERDICT=PASS files=(?P<files>[0-9]+)/(?P=files) passed=(?P<n>[0-9]+) failed=0 skipped=(?P<skipped>[0-9]+)', _n),   # scripts/check-chat-tests.py:56
@@ -3443,7 +3444,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.3'   # .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.4'   # .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
