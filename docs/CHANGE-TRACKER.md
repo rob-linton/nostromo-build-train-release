@@ -8,7 +8,7 @@ States: **live** (in use on the train), **in observe** (installed, recording, no
 tested, not installed), **building**, **planned**, **dropped** (measured and not taken), **reverted** (went live and came
 back out).
 
-Last updated: 11 Dec 2026 03:22Z (14:22 AEDT), by a read of the clock. Live: slotpick revision-f0a624945 reading LIVE (A99 flag off since 03:15:41Z), load sampler with picker read, dated merge log (A67), TL-CAP 6, PICK-GAP 20, prtrack 10960726, placements revision-f9d083efe. **A102 spread-guard replay running. PSI sampler to ~13:20Z. A101 conflicts 45 -> 20 (lanes rebasing). A98 24 h measure armed. A100 closed. A79 shelved. A95 L9 building. A87 reverted. A84 held.**
+Last updated: 11 Dec 2026 04:03Z (15:03 AEDT), by a read of the clock. Live: slotpick revision-f0a624945 with rr/SLOTPICK-SAMPLE ON (A99, back 03:46:55Z), **LOAD-HOLD 100 since 03:50:27Z** (31 launches in the first 12.6 min, against 5-7 per 10 min before), TL-CAP 6, PICK-GAP 20/above 80, charge 6, drift catch-up revision-3b115cc6d (A103), prtrack 10960726, placements revision-f9d083efe. **Hold-100 reports due ~04:50Z and ~05:50Z. A101 conflicts with the observer. A98 24 h measure armed. A100, A102 closed. A79 shelved. A95 L9 building. A87 reverted. A84 held.**
 
 ## Outstanding, in the order proposed to the observer
 
@@ -185,7 +185,7 @@ Last updated: 11 Dec 2026 03:22Z (14:22 AEDT), by a read of the clock. Live: slo
 | 11 Dec 00:15:53 | A99 step 3: rr/SLOTPICK-SAMPLE on (the picker uses the sampler's host read when <= 30 s old; tl callers read live) | live | First non-tl pick 453 ms (host read 64 ms) against ~6.3 s before; report at +1 h |
 | 11 Dec 03:15:41 | A99 flag removed (rr/SLOTPICK-SAMPLE) on stop rule (a) | live picker reads again | worker_b load5 > 96 for 7 PSI samples 02:52-02:59Z after a 9-row class-1 burst of change-revision-8a4161b07; 3 h with the flag: picks ~97/h vs ~81/h, call 0.5 vs 6.3 s |
 | 11 Dec 03:46:55 | A99 flag re-created (rr/SLOTPICK-SAMPLE) | fast host read on again | the spread replay showed the same picks/h with either read; stop rule (a) restated |
-| 11 Dec 03:50:27 | rr/LOAD-HOLD 90 -> 100 (observer YES; XO minute; backup .bak-54-20261211T035027Z) | starving by load: 5-7 starts per 10 min, 265 waiting, 22 slots empty | first note 03:50:53Z: worker_b 4 picks in 300 s at load5 81.75 (was 2); stop rules: OOM or mem-some > 10%, hourly median slowdown > 1.15x, 2-h tl wall median +15%; reports +1 h, +2 h |
+| 11 Dec 03:50:27 | rr/LOAD-HOLD 90 -> 100 (observer YES; XO minute; backup .bak-54-20261211T035027Z) | starving by load: 5-7 starts per 10 min, 265 waiting, 22 slots empty | first note 03:50:53Z: worker_b 4 picks in 300 s at load5 81.75 (was 2); stop rules: OOM or mem-some > 10%, hourly median slowdown > 1.15x, 2-h tl wall median +15%; reports +1 h, +2 h; +12.6 min: 31 LAUNCHED (~147/h), load5 50.6/63.7 at 04:02Z |
 
 ## Incidents on the build hosts that touched these changes
 
