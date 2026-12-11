@@ -14,7 +14,7 @@
 set -u; cd /var/tmp/example-lane/rr
 M=${1:?mode}; H=${2:?sha}; [ ${#H} = 40 ] || { echo NEED-FULL-SHA; exit 2; }
 ( . ./slot${L6_SLOT}-q.sh; eval "$(declare -f q | sed 's/head -n 40/head -n 600/; s/tail -n 8/tail -n 300/')"; L6_NEED=10; L6_CAP=200
-FL='export PATH=$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }'
+FL='export PATH=$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | grep 3.44.2 > /dev/null || { echo NO-FLUTTER-3.44.2; exit 7; }'
 TG=${L6_FETAG:?L6_FETAG}
 st(){ local t=$1; shift; echo "T:$t|bash -o pipefail -c '$FL; mkdir -p \$HOME/review_lane/raw/$TG; R=\$HOME/review_lane/raw/$TG/${H:0:8}-$t.out; cd .. && ( $* ) > \$R 2>&1; r=\$?; echo $t-RC=\$r; grep -E \"\\[E\\]|error •|warning •|No issues|issues found|Some tests failed|All tests passed|doubled-label scan|ceiling|^[0-9:]+ \\+[0-9]+.*-[0-9]+: .*\\[E\\]\" \$R | head -n 80; tail -n 3 \$R; exit \$r'"; }
 case $M in
