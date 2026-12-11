@@ -222,7 +222,8 @@ print(base64.b64encode(json.dumps(d).encode()).decode())' 2>/dev/null) || l6rcb=
   # (56 of 58 slot clones sat at 47a10ee9, 5 Dec 18:03Z; 14 tl rows since 06:00Z ran on a stale base, 4 of them WHOLE-backend only
   # because of it). Each slot clone's origin IS the host mirror ~/sample_project, which push-refs keeps at main: one local fetch of main
   # right before the step. A failed fetch leaves the ref as it was and says so; the step runs either way.
-  l6mf=; case "$g" in scripts/check-tests-lane.sh|scripts/check-tests-lane.sh+*) l6mf="git -c gc.auto=0 fetch -q origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null && echo MAIN-FRESH origin/main=\$(git rev-parse --short=10 origin/main) || echo MAIN-FRESH-FAILED origin/main=\$(git rev-parse --short=10 origin/main 2>/dev/null); ";; esac
+  # Build-train optimiser 12 Dec (Captain: narrow tests): the narrow bin-target and vector gates diff from origin/main too, so they get the same fresh main.
+  l6mf=; case "$g" in scripts/check-tests-lane.sh|scripts/check-tests-lane.sh+*|scripts/check-bin-target-tests.sh|scripts/check-bin-target-tests.sh+*|scripts/check-vector-security-suites.sh|scripts/check-vector-security-suites.sh+*) l6mf="git -c gc.auto=0 fetch -q origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null && echo MAIN-FRESH origin/main=\$(git rev-parse --short=10 origin/main) || echo MAIN-FRESH-FAILED origin/main=\$(git rev-parse --short=10 origin/main 2>/dev/null); ";; esac
   # L6 5 Dec (XO, DoD-C1 item 1 (c); L9 credit needs the command): "GATE-CMD T:<label> <gate> <args>" goes into the row log
   # just before the gate runs, outside its output file.
   # Observer 15:57: GATE-CMD is printed ONLY on a new-style self-test row: the flag (set by whichever launcher answers the

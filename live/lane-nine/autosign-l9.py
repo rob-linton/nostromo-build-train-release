@@ -95,6 +95,7 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
   awk -v F="$f" '/^test result:/{ n=$4+0; if ($3=="ok.") p+=n } /All tests passed!/{ if (match($0, /\+[0-9]+/)) p+=substr($0, RSTART+1, RLENGTH-1)+0 } /^ *Summary \[[^]]*\] [0-9]+ tests? run: [0-9]+ passed/{ n=$0; sub(/^.* tests? run: /, "", n); p+=n+0 } /^=* *[0-9]+ passed( in |, [0-9]+ (skipped|deselected|warnings?|xfailed|xpassed))/ && !/failed|error/{ n=$0; sub(/^=* */, "", n); p+=n+0 } /^ *[0-9]+ passed \([0-9.]+(ms|s|m|h)\) *$/{ n=$0; sub(/^ */, "", n); pw+=n+0 } /^ *[0-9]+ (failed|flaky|interrupted)( |$)/{ pwbad=1 } /(^|[^0-9])[0-9]+\/[0-9]+ [a-z]+ passed/ && !/FAIL|NO-DATA|SKIP|UNHEALTHY|failed/{ if (match($0, /[0-9]+\/[0-9]+ [a-z]+ passed/)) { split(substr($0, RSTART, RLENGTH), a, /[\/ ]/); if (a[1] == a[2] && a[1] > 0) p+=a[1] } } /checks=[0-9]+ failed=0([^0-9]|$)/ && !/FAIL|NO-DATA|SKIP|UNHEALTHY/{ if (match($0, /checks=[0-9]+/)) { n=substr($0, RSTART+7, RLENGTH-7)+0; if (n > 0) p+=n } } END{ if (!pwbad) p+=pw; print "@@T " F " " p+0}' "$f"
   awk -v F="$f" 'function an(l,  k, n) { gsub(/\033\[[0-9;]*[A-Za-z]/, "", l)
       if (l ~ /^ *Running [^(]+ \(/) { k=l; sub(/^ *Running /, "", k); sub(/ \(.*$/, "", k); gsub(/ /, "_", k); cur=k; ks[k]=1; return }
+      if (l ~ /^(check-bin-target-tests|check-vector-security-suites): nothing in scope/) { nis=1; return }   # build-train optimiser 12 Dec (Captain: narrow tests): the explicit empty-scope line of a narrow gate
       if (l ~ /^RED-SHOWN$/) { rsh=1; return }   # XO 2 Dec (#85425): the red-once proof line of the step, exact
       if (l ~ /test result: FAILED\. 0 passed; [0-9]+ failed/) { n=l; sub(/^.*test result: FAILED\. 0 passed; /, "", n); rf+=n+0 }
       if (l ~ /test result: [A-Za-z]+\. [0-9]+ passed/) { n=l; sub(/^.*test result: [A-Za-z]+\. /, "", n); n=n+0; c[cur]+=n; ks[cur]=1; tot+=n; return }   # also a step that echoes its own summary (PROBE ... test result: ok. 1 passed)
@@ -103,8 +104,8 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
       if (l ~ /^ +[A-Za-z0-9_]+ +ok +passed=[0-9]+ failed=0( |$)/) { n=l; sub(/^.* passed=/, "", n); n=n+0; tot+=n; return }   # L6 2 Dec (#85216, L9): check-vector-security-suites prints its own per-suite rows
       if (l ~ /^ *Summary \[[^]]*\] [0-9]+ tests? run: [0-9]+ passed/) { n=l; sub(/^.* tests? run: /, "", n); n=n+0; nx+=n; tot+=n; return }
       if (l ~ /^ *PASS \[/) { nx++; tot++ } }
-    function rst(  k) { for (k in c) delete c[k]; for (k in ks) delete ks[k]; cur="?"; tot=0; nx=0; raw=""; rsh=0; rf=0 }
-    function out(lab,  k, o) { o="@@V " F " " lab " tot=" tot " nx=" nx " rs=" (rsh ? rf : 0); for (k in ks) o=o " " k "=" (c[k]+0); print o }
+    function rst(  k) { for (k in c) delete c[k]; for (k in ks) delete ks[k]; cur="?"; tot=0; nx=0; raw=""; rsh=0; rf=0; nis=0 }
+    function out(lab,  k, o) { o="@@V " F " " lab " tot=" tot " nx=" nx " rs=" (rsh ? rf : 0) " nis=" nis; for (k in ks) o=o " " k "=" (c[k]+0); print o }
     BEGIN{ rst() } /^== rc=[0-9]+ /{ if (raw != "") { r=raw; rst(); while ((getline l < r) > 0) an(l); close(r) } out($3); rst(); next }
     { if (match($0, /RAW=[^ ]+/)) raw=substr($0, RSTART+4, RLENGTH-4); an($0) }' "$f"
   awk -v F="$f" 'function an(l,  n) { gsub(/\033\[[0-9;]*[A-Za-z]/, "", l); sub(/\r$/, "", l)
@@ -580,6 +581,11 @@ GATE_SUCCESS_MAP_V2.update(_SMAP_V2); GATE_CMD_V2.update(_SMAP_CMD_V2); GATE_ENV
 # XO 00:0xZ: a mapped gate that EXECUTES tests but whose green line carries no count must also show >= 1 executed test in the
 # same step (the collector's @@V count of that step's 'test result: ok. N passed' / nextest 'Summary ... N passed' lines);
 # a run that found or ran zero tests refuses. Compile, guard and fixed-case self-test gates stay bare-verdict.
+# Build-train optimiser 12 Dec 2026 (Captain: "Prefer narrow tests ... We are running the full test twice a day anyway"): the
+# narrow bin-target and vector gates run only what a change touches. A run whose scope is empty prints
+# '<stem>: nothing in scope ...' (collector nis=1), exits 0 and ends on its normal PASS line; that step is credited with 0
+# executed tests. Only these two gates; rc 0, src=repo and bad=0 still apply (checked before the success map).
+NARROW_NIS_GATES = {'scripts/check-bin-target-tests.sh', 'scripts/check-vector-security-suites.sh'}
 GATE_RUNS_TESTS = {'scripts/check-tests-lane.sh', 'scripts/check-bin-target-tests.sh', 'scripts/check-vector-wire-conformance.sh',
                    'scripts/check-vector-security-suites.sh'}
 
@@ -631,7 +637,7 @@ def lock_only_read(G_, mb_, H, sh_fn=None):
     try:
         r_, fl = (sh_fn or sh)(['git', '-C', G_, '-c', 'diff.ignoreSubmodules=none', 'diff', '--name-only', '--no-renames', mb_, H])
         fs = [x for x in fl.splitlines() if x.strip()]
-        return (bool(fs) and all(f.rsplit('/', 1)[-1] == 'Cargo.lock' for f in fs) and 'backend/Cargo.lock' not in fs) if r_ == 0 else None
+        return (bool(fs) and all(f.rsplit('/', 1)[-1] == 'Cargo.lock' for f in fs)) if r_ == 0 else None   # optimiser 12 Dec: backend/Cargo.lock included (narrow lane)
     except Exception:
         return None
 
@@ -1242,6 +1248,8 @@ def gate_evidence(ev):
         if n < 1: return 0, 'success line carries a zero or mismatched count (%s)' % fin[:90]
         if ev['script'] in GATE_RUNS_TESTS:
             t = ev.get('tests') or 0
+            if t < 1 and ev.get('nis') == 1 and ev['script'] in NARROW_NIS_GATES:
+                return 1, 'ok (narrow: nothing in scope for this change; the twice-daily full run covers it)'
             if t < 1: return 0, 'no executed test counted in the step (%s test result/Summary lines)' % ('no' if ev.get('tests') is None else '0-pass')
             n = t
         return n, 'ok (exact map)'
@@ -1335,12 +1343,13 @@ def collect(h8s):
                 logs[p[1]].setdefault('ef', set()).add(p[2])
             elif p[0] == '@@V' and p[1] in logs and len(p) >= 5:   # XO 2 Dec: per-step tests-run counts (vacuous-step rule)
                 kv = dict(x.split('=', 1) for x in p[3:] if '=' in x)
-                try: logs[p[1]].setdefault('tc', {})[p[2]] = dict(tot=int(kv.pop('tot')), nx=int(kv.pop('nx')), rs=int(kv.pop('rs', 0)), keys={k: int(n) for k, n in kv.items()})
+                try: logs[p[1]].setdefault('tc', {})[p[2]] = dict(tot=int(kv.pop('tot')), nx=int(kv.pop('nx')), rs=int(kv.pop('rs', 0)), nis=int(kv.pop('nis', 0)), keys={k: int(n) for k, n in kv.items()})
                 except (KeyError, ValueError): pass
             elif p[0] == '@@G' and p[1] in logs:   # XO 2 Dec: gate-row evidence (queue-X-gaterow + l6-gateev.snip), graded by gate_evidence()
                 ev = parse_gateev(' '.join(p[2:]))
                 if ev:   # XO 2 Dec 00:0xZ: the step's executed-test count (@@V tot, cargo/nextest summaries in that step) rides along
                     ev['tests'] = logs[p[1]].get('tc', {}).get('T:' + gate_row_label(ev['script']), {}).get('tot')
+                    ev['nis'] = logs[p[1]].get('tc', {}).get('T:' + gate_row_label(ev['script']), {}).get('nis')   # build-train optimiser 12 Dec
                     ev['sbad'] = logs[p[1]].get('gstrict', {}).get(ev['script'])   # GATEEV-STRICT precedes GATEEV-VERDICT in the log
                     rcd = logs[p[1]].get('rcc', {}).get('T:' + gate_row_label(ev['script']))   # XO 6 Dec rcc per-gate credit (@@RC precedes @@G)
                     if rcd is not None: ev['rcc'] = rcd   # only a step with rcc lines carries it (other gates' evidence is unchanged)

@@ -2,7 +2,7 @@
 # CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L6 12 Dec, XO B second finding: moved ABOVE the slot pick, so an over-budget row never takes a pick or a PACE start). PR = L6_PLACE_PR, else L6_HEADCHECK word 1, else from the tag/hint.
 . /var/tmp/example-lane/rr/overbudget.sh; _obp=${L6_HEADCHECK:-}; _obp=${L6_PLACE_PR:-${_obp%% *}}; if l6_overbudget "$_obp" "${L6_CHATTAG:-} ${SLOTPICK_TAGHINT:-}"; then exit 3; fi
 # CAPTAIN ORDER 12 Dec 02:29 AEDT rule 2 (L6 12 Dec, XO): a lane HAND row on a DRAFT runs only what the change touches (rr/rule2.sh, L9). Above the slot pick, after rule 4. l6_rule2 returns 3 to refuse (|| exit 3); a missing helper refuses too (fail closed). Tokens: rr/rule2-tok.sh.
-. /var/tmp/example-lane/rr/rule2-tok.sh; . /var/tmp/example-lane/rr/rule2.sh; l6_rule2 "$_obp" "${L6_CHATTAG:-${SLOTPICK_TAGHINT:-}} ${SLOTPICK_TAGHINT:-}" "chat/" || exit 3
+. /var/tmp/example-lane/rr/rule2-tok.sh; . /var/tmp/example-lane/rr/rule2.sh; l6_rule2 "$_obp" "${L6_CHATTAG:-${SLOTPICK_TAGHINT:-}} ${SLOTPICK_TAGHINT:-}" "all" || exit 3   # XO follow-up (c) 12 Dec: chatfull is the WHOLE chat suite, so a draft hand row is refused outright ("all" is the helper's wide token); the owner runs the touched chat tests via l1-rows
 . /var/tmp/example-lane/rr/slotdefault.sh  # L9 2 Dec (XO): unset L6_SLOT -> slotpick.sh, never a fixed letter; no pick = no launch
 # L6 1 Dec generic: chat sqlc-helper, analyze, lint, FULL chat suite. Tag prefix from L6_CHATTAG (required).
 (

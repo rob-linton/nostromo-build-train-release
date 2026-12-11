@@ -10,6 +10,8 @@
 # R2TOK (default the staged /tmp/lane_six/r2/rule2-tok.sh). Expect: r2-refuse (l6zz99999) -> rc 3 NO pick, and the tokens the seam
 # passed are the expected ones; r2-allow (l6zz99998) and r2-auto (cover99999g1) -> pick asked; r2-nohelper (rule2.sh missing,
 # l6zz99998) -> rc 3 NO pick (fail closed). Seams without the rule-2 hook FAIL r2-refuse and r2-nohelper.
+# Follow-ups 12 Dec: chatfull passes "all" (a draft hand row is refused outright); gated-nx r2-nxwide (L6_GATED_MODE=--transitive,
+# L6_TAGSFX=99999g1, automatic tag) -> rc 3 NO pick; r2-nxwide-ready (#99998) -> pick asked.
 # In plain English: proves a change that has used its 40 jobs, or a lane's hand row on an unfinished pull request that tests
 # more than the change, is turned away before it can take a build slot.
 set -u
@@ -27,7 +29,7 @@ for f in "$@"; do
              -e "s#/var/tmp/example-lane/rr/rule2.sh#$1#" "$f" > "$W/$b"; }
   case "$b" in
     queue-X-gaterow*)  args() { A=("$H" "$1" scripts/check-share-cap-guard.sh); }; want="scripts/check-share-cap-guard.sh" ;;
-    queue-X-chatfull*) args() { A=("$H"); }; want="chat/" ;;
+    queue-X-chatfull*) args() { A=("$H"); }; want="all" ;;
     queue-X-fe*)       args() { A=(file "$H"); }; want="frontend/" ;;
     queue-X-gated-nx*) args() { A=("$H" "$H"); }; want="T:sampleci-mcp[mcp-server] T:sampleci-agent[runner]" ;;
     *)                 args() { A=("$1" "$H" "T:x|true" "T:y|( cargo test -p outcrate --test t1 )" "T:z|cd ../chat/ && flutter analyze"); }; want="T:x outcrate chat/" ;;
@@ -41,15 +43,18 @@ for f in "$@"; do
     case "$name" in over-budget*) ok "$b $name ($tag${pr:+ PR=$pr})" "rc=3 not-asked" "rc=$rc $asked";;
                     *)            ok "$b $name ($tag)" "asked" "$asked";; esac
   done
-  for c in "r2-refuse:l6zz99999" "r2-allow:l6zz99998" "r2-auto:cover99999g1" "r2-nohelper:l6zz99998"; do
+  cases="r2-refuse:l6zz99999 r2-allow:l6zz99998 r2-auto:cover99999g1 r2-nohelper:l6zz99998"
+  case "$b" in queue-X-gated-nx*) cases="$cases r2-nxwide:gatednx99999g1 r2-nxwide-ready:gatednx99998g1";; esac   # follow-up (a)
+  for c in $cases; do
     IFS=: read -r name tag <<< "$c"; : > "$W/rec"; : > "$W/r2tok"
     if [ $name = r2-nohelper ]; then mk "$W/no-such-rule2.sh"; else mk "$W/rule2-stub.sh"; fi
     nx=; case "$b" in queue-X-gated-nx*) nx="L6_NX_TAGPFX=${tag%%[0-9]*} L6_TAGSFX=${tag#${tag%%[0-9]*}}";; esac
+    case "$name" in r2-nxwide*) nx="L6_TAGSFX=${tag#gatednx} L6_GATED_MODE=--transitive";; esac
     args "$tag"; ( cd /var/tmp/example-lane/rr && env $nx L6_GATED_ONLY='^T:(sampleci-mcp\[mcp-server\]|sampleci-agent\[runner\])$' L6_CHATTAG="$tag" L6_FETAG="$tag" SLOTPICK_TAGHINT="$tag" timeout 30 bash "$W/$b" "${A[@]}" </dev/null >/dev/null 2>&1 ); rc=$?
     asked=$([ -s "$W/rec" ] && echo asked || echo not-asked)
     case "$name" in
       r2-refuse)   ok "$b $name ($tag)" "rc=3 not-asked tokens=[$want]" "rc=$rc $asked tokens=[$(sed -E "s/ +$//" "$W/r2tok")]";;
-      r2-nohelper) ok "$b $name ($tag)" "rc=3 not-asked" "rc=$rc $asked";;
+      r2-nohelper|r2-nxwide) ok "$b $name ($tag)" "rc=3 not-asked" "rc=$rc $asked";;
       *)           ok "$b $name ($tag)" "asked" "$asked";; esac
   done
 done
