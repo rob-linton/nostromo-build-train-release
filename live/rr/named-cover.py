@@ -28,7 +28,10 @@ def gate(path):
 # the full-features license must apply ... Run with --features test-license-injection"; same file, same head, GREEN under L4's
 # [test-hooks,tli]): a named program that uses the archiving harness or calls apply_full_license_and_assert needs the
 # test-license-injection feature at RUNTIME though it has no #![cfg(feature)] line. A program that uses neither gets nothing extra.
-LICENSE_USE = re.compile(r'\bapply_full_license_and_assert\b|\barchiving_harness\b|\bseed_archiving_env\b|\barchiving_env\b')
+# L6 12 Dec (XO; L4's find at #86191 11e42582): retrieval_quality_eval_tests and retrieval_quality_eval_tier_r_tests reach the licence ONLY
+# through `mod retrieval_eval_common;` (its mod.rs calls apply_full_license_and_assert), so name that module here. Deliberately NOT a
+# follow-every-`mod x;` rule: tests/common/mod.rs also mentions the archiving harness, and following it would put tli on nearly every program.
+LICENSE_USE = re.compile(r'\bapply_full_license_and_assert\b|\barchiving_harness\b|\bseed_archiving_env\b|\barchiving_env\b|\bretrieval_eval_common\b')
 # L6 12 Dec (observer YES 04:45 AEDT follow-up): ITEM-level gates too. A #[cfg(feature = "x")] (or all(...)/any(...) of features) on a
 # fn/mod inside a named program compiles that item OUT unless the row enables x, so the row passes on "running 0 tests" for it.
 # Every feature named in a #[cfg(...)] attribute is added, except one under not(...) (enabling it would compile the item out) and
@@ -79,12 +82,19 @@ for cd, rel in sorted(crates.items()):
         progs = sorted(hits)[:3]
     feats = sorted({x for p in progs for x in needs(f'{cd}/tests/{p}.rs')})
     fa = f' --features {",".join(feats)}' if feats else ''
+    # L7 12 Dec (L9 root #84108/#84152): a tools/<x> crate is its own workspace (own Cargo.lock), not a member of backend/'s,
+    # where rows run; plain -p <pkg> there fails 'package ID specification ... did not match any packages'. Name its manifest
+    # (the signer credits -p and ../tools/<x>/Cargo.toml: autosign-l9.py clippy_covers; hand rows' form, queue-B-l2-c3b.sh:6).
+    mp = f'--manifest-path ../{cd}/Cargo.toml ' if cd.startswith('tools/') else ''
     if progs:
-        out.append(f'T:{pkg}-named|( @TL@ cargo test --locked --no-fail-fast -p {pkg}{fa} ' + ' '.join('--test ' + p for p in progs) + ' -- --test-threads=1 )')
+        out.append(f'T:{pkg}-named|( @TL@ cargo test --locked --no-fail-fast {mp}-p {pkg}{fa} ' + ' '.join('--test ' + p for p in progs) + ' -- --test-threads=1 )')
     elif srcs:
-        out.append(f'T:{pkg}-lib|( @TL@ cargo test --locked --no-fail-fast -p {pkg} --lib -- --test-threads=1 )')
+        # L7 12 Dec: a bin-only crate (tools/sampleci-ctl: src/main.rs, no lib target) fails --lib ('no library targets found');
+        # its unit tests are in the binary, so --bins (the signer credits the unittests binaries that ran: t_unit_tested).
+        sel = '--lib' if ('lib.rs' in ls(cd + '/src') or re.search(r'^\[lib\]', toml, re.M)) else '--bins'
+        out.append(f'T:{pkg}-lib|( @TL@ cargo test --locked --no-fail-fast {mp}-p {pkg} {sel} -- --test-threads=1 )')
     if any(r.endswith('.rs') for r in rel):
-        out.append(f'T:clippy-{pkg}|cargo clippy --locked -p {pkg} --all-targets{fa} -- -D warnings')
+        out.append(f'T:clippy-{pkg}|cargo clippy --locked {mp}-p {pkg} --all-targets{fa} -- -D warnings')
 for d in ('frontend', 'chat'):
     rel = [f[len(d) + 1:] for f in files if f.startswith(d + '/')]
     if not rel: continue
