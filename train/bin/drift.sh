@@ -10,11 +10,16 @@ cd "$REPO" || { echo "DRIFT cannot enter $REPO"; exit 0; }
 
 python3 train/bin/snapshot.py --commit --push; snap_rc=$?
 
-# snapshot.py pushes only when it has just committed: a commit whose push failed earlier is pushed here
+# snapshot.py pushes only when it has just committed: a commit whose push failed earlier is pushed here, after
+# drift-sync.sh has rebased the checkout onto the remote if the remote moved on (a held or failed sync leaves the push
+# to fail, so drift.push_rc and the status page show it)
 push_rc=0
 if git rev-parse -q --verify '@{u}' >/dev/null 2>&1; then
   ahead=$(git rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)
   if [ "${ahead:-0}" -gt 0 ]; then
+    # level with the remote first when it moved on (docs/ and live/ only; anything else is held: drift-sync.sh)
+    bash train/bin/drift-sync.sh "$REPO"
+    ahead=$(git rev-list --count '@{u}..HEAD' 2>/dev/null || echo "$ahead")
     timeout 120 git push -q origin HEAD; push_rc=$?
     echo "DRIFT-PUSH $ahead commit(s) ahead of the remote: push rc $push_rc"
   fi
