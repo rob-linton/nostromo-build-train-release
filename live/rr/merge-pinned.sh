@@ -34,10 +34,23 @@ M=$(git ls-remote origin refs/heads/main | cut -f1); [ "$M" = "$MAIN" ] || { ech
 # XO 1 Dec fix-now (main too): feature-gated rows must be GREEN at this exact head before it merges.
 gr=$(python3 /var/tmp/example-lane/rr/gated-rows.py /home/reviewer/src/sample_project6 "$MAIN" "$HEAD" | wc -l)
 if [ "$gr" -gt 0 ] && [ ! -s /var/tmp/example-lane/gated-ok/$HEAD ] && [ "${L6_GATED_WAIVE:-}" != "$HEAD" ]; then echo "STOP $gr feature-gated row(s) apply and no GREEN receipt in gated-ok/${HEAD:0:12}"; exit 10; fi
+# XO 11 Dec (no-AI-trailer rule; observer YES 12 Dec 09:2x AEDT, delegated, via XO): compose the squash message ourselves instead of GitHub's COMMIT_MESSAGES
+# default, which copies every commit's Co-Authored-By / Generated-with lines onto main. squash-msg.py strips them and
+# refuses (rc 1) if one survives; test: test-squash-msg.sh. Composed BEFORE the hold re-read so nothing slow runs after it.
+TITLE=$(gh pr view "$PR" --json title -q .title); SQS=$(mktemp); SQB=$(mktemp)
+python3 -I /var/tmp/example-lane/rr/squash-msg.py --git-dir "$(git rev-parse --git-dir)" --base origin/main --head "$HEAD" \
+  --pr "$PR" --title "$TITLE" --subject-out "$SQS" --body-out "$SQB" || { echo "STOP squash message not composed"; exit 7; }
+# XO 12 Dec (#86276 preview-hold red; observer YES 12 Dec 09:28, delegated, via XO): a squash touching docs/preview-hold.tsv, a
+# preview sidecar or a held page runs check-preview-manual-hold.sh on the TRIAL squash (merge-tree of main + head, parent main,
+# the composed subject: the gate reads "(#N)" subjects) and stops on rc!=0. 12 = refused, 13 = could not look (fail closed).
+# ~7 s when triggered, ~0.03 s when not. Test: test-premerge-preview-hold.sh.
+bash /var/tmp/example-lane/rr/premerge-preview-hold.sh --git-dir "$(git rev-parse --absolute-git-dir)" --base origin/main --head "$HEAD" \
+  --pr "$PR" --subject "$(head -n 1 "$SQS")" --main origin/main; ph=$?
+[ "$ph" = 0 ] || { echo "STOP preview-hold refused on the trial squash (rc=$ph)"; exit $([ "$ph" = 12 ] && echo 12 || echo 13); }
 # XO 1 Dec (review M4, MAJOR): re-read the holds IMMEDIATELY before the squash (nothing slow runs after this line), so a
 # HOLD-MAIN or HOLD-ALL written while this merge was being checked refuses it.
 for hf in HOLD-ALL HOLD-MAIN; do [ -e /var/tmp/example-lane/rr/$hf ] && { echo "STOP $hf present at squash time: $(head -c 120 /var/tmp/example-lane/rr/$hf)"; exit 6; }; done
-echo "main == $MAIN; files OK; merge-tree rc0"; [ "${DRY:-0}" = 1 ] && { echo "DRY: all guards pass, not merging"; exit 0; }
-gh pr merge "$PR" --squash --match-head-commit "$HEAD"
+echo "main == $MAIN; files OK; merge-tree rc0; squash subject: $(head -n 1 "$SQS")"; [ "${DRY:-0}" = 1 ] && { echo "DRY: all guards pass, not merging"; exit 0; }
+gh pr merge "$PR" --squash --match-head-commit "$HEAD" --subject "$(head -n 1 "$SQS")" --body-file "$SQB"
 sleep 3; B=$(gh pr view "$PR" --json mergeCommit -q .mergeCommit.oid); git fetch -q origin main
 echo "MERGED b=$B first-parent=$(git rev-parse "$B^") files=$(git diff --name-only "$B^" "$B" | tr '\n' ' ')"

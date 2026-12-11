@@ -32,7 +32,24 @@ for e in "$@"; do p=${e%%:*}; h=${e#*:}
     git fetch -q origin main "+refs/pull/$p/head:refs/l9m/pr$p" 2>/dev/null
     git merge-base --is-ancestor "$ms" "refs/l9m/pr$p" 2>/dev/null && git merge-base --is-ancestor "$ms" origin/main 2>/dev/null && how=--merge; fi
   echo "  method $how" | tee -a $LOG
-  out=$(gh pr merge $p $how --match-head-commit $h 2>&1); rc=$?
+  # XO 11 Dec (no-AI-trailer rule; observer YES 12 Dec 09:2x AEDT, delegated, via XO): a SQUASH composes its own message (squash-msg.py: subject "<title> (#N)",
+  # body = the PR's commit messages with Co-Authored-By / Generated-with lines stripped; rc 1 if one survives) instead of
+  # GitHub's COMMIT_MESSAGES default. A sync --merge keeps its merge commit as before.
+  sq=()
+  if [ "$how" = --squash ]; then
+    git fetch -q origin integration/ExampleOrg-agents main "+refs/pull/$p/head:refs/l9m/pr$p" 2>/dev/null
+    [ "$(git rev-parse "refs/l9m/pr$p" 2>/dev/null)" = "$h" ] || { echo "STOP #$p: fetched head != $h (squash message)" | tee -a $LOG; exit 11; }
+    SQS=$(mktemp); SQB=$(mktemp)
+    python3 -I /var/tmp/example-lane/rr/squash-msg.py --git-dir "$(git rev-parse --git-dir)" --base "$EXP" --head "$h" --pr "$p" \
+      --title "$t" --subject-out "$SQS" --body-out "$SQB" >> $LOG 2>&1 || { echo "STOP #$p: squash message not composed" | tee -a $LOG; exit 11; }
+    sq=(--subject "$(head -n 1 "$SQS")" --body-file "$SQB"); echo "  squash subject: $(head -n 1 "$SQS")" | tee -a $LOG
+    # XO 12 Dec (#86276 preview-hold red; observer YES 12 Dec 09:28, delegated, via XO): check-preview-manual-hold.sh on the
+    # TRIAL squash (merge-tree of $EXP + head, parent $EXP, the composed subject); stop on rc!=0 (12 refused, 13 could not look).
+    bash /var/tmp/example-lane/rr/premerge-preview-hold.sh --git-dir "$(git rev-parse --absolute-git-dir)" --base "$EXP" --head "$h" \
+      --pr "$p" --subject "$(head -n 1 "$SQS")" --main origin/main >> $LOG 2>&1; ph=$?
+    [ "$ph" = 0 ] || { echo "STOP #$p: preview-hold refused on the trial squash (rc=$ph; see $LOG)" | tee -a $LOG; exit $([ "$ph" = 12 ] && echo 12 || echo 13); }
+  fi
+  out=$(gh pr merge $p $how --match-head-commit $h "${sq[@]}" 2>&1); rc=$?
   echo "  rc=$rc $out" | tee -a $LOG; [ $rc = 0 ] || exit 5
   for i in $(seq 1 20); do s=$(gh pr view $p --json state,mergeCommit -q '.state+" "+(.mergeCommit.oid // "")'); [ "${s%% *}" = MERGED ] && break; sleep 3; done
   [ "${s%% *}" = MERGED ] || { echo "STOP #$p: state $s" | tee -a $LOG; exit 6; }
