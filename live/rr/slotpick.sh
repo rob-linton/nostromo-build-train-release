@@ -465,8 +465,8 @@ now=$(date +%s)
 PGAP=${SLOTPICK_HOST_GAP_S:-120}; PCHS=${SLOTPICK_CHARGE_S:-300}; PCHG=${SLOTPICK_PICK_CHARGE:-3}
 # XO 3 Dec 23:3xZ (L6 MED: an idle host refilled at most 30 rows/h): below load5 SLOTPICK_GAP_FLOOR_LOAD (48, half the cores) the gap is
 # SLOTPICK_HOST_GAP_LOW_S (20) s; the per-pick charge still applies (it caps an idle host near nine starts per 300 s).
-PFLOOR=${SLOTPICK_GAP_FLOOR_LOAD:-48}; PGAPLO=${SLOTPICK_HOST_GAP_LOW_S:-20}
-[[ "$PFLOOR" =~ ^[0-9]+(\.[0-9]+)?$ ]] || PFLOOR=48; [[ "$PGAPLO" =~ ^[0-9]+$ ]] || PGAPLO=20
+PFLOOR=${SLOTPICK_GAP_FLOOR_LOAD:-48}; PGAPLO=${SLOTPICK_HOST_GAP_LOW_S:-10}
+[[ "$PFLOOR" =~ ^[0-9]+(\.[0-9]+)?$ ]] || PFLOOR=48; [[ "$PGAPLO" =~ ^[0-9]+$ ]] || PGAPLO=10
 [[ "$PGAP" =~ ^[0-9]+$ ]] || PGAP=120; [[ "$PCHS" =~ ^[0-9]+$ ]] || PCHS=300; [[ "$PCHG" =~ ^[0-9]+(\.[0-9]+)?$ ]] || PCHG=3
 # v3 6 Dec (operator's order on the train's speed and cost; the observer's recommendation of 11:48; L6 measurement B,
 # /var/tmp/lane_six/CHARGE-BY-KIND.md): the flat charge of 10 per pick is 3 to 10 times what most row kinds add in their first 10
