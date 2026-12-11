@@ -305,7 +305,10 @@ def one_host_line(g, now):
             + "; ".join(g["fails"][:4]) + ". Both build hosts are needed.")
 
 
-FULL_RUN_BRANCHES = (("main", "schedule"), ("integration/ExampleOrg-agents", "workflow_dispatch"))
+# Each branch with the events whose CI runs are the FULL suite. 11 Dec 2026: a dispatch run on main (48701447891 at
+# 050a399d, the fix-forward proof after #86234) was not read because only "schedule" was, so the page kept naming the
+# older red run (73859083) for about 12 h, until the next scheduled run. Main's dispatch runs are the same workflow.
+FULL_RUN_BRANCHES = (("main", ("schedule", "workflow_dispatch")), ("integration/ExampleOrg-agents", ("workflow_dispatch",)))
 FULL_RUN_MISSING_S = _env("FULL_RUN_MISSING_S", 14 * 3600)
 
 
@@ -329,17 +332,20 @@ def full_runs(c, now, every_s=600):
     if prev and now - prev.get("t", 0) < every_s:
         return prev
     res = {"t": int(now), "branches": {}}
-    for branch, event in FULL_RUN_BRANCHES:
-        rc, out, _ = T.run(["gh", "run", "list", "-R", T.REPO_SLUG, "--workflow", "CI", "--branch", branch, "--event", event,
-                            "--limit", "6", "--json", "status,conclusion,createdAt,headSha,databaseId"], timeout=45)
-        if rc != 0:
-            return prev
-        try:
-            runs = json.loads(out)
-        except ValueError:
-            return prev
+    for branch, events in FULL_RUN_BRANCHES:
+        runs = []
+        for event in events:   # gh filters one event per call; the runs of all of a branch's events are merged, newest first
+            rc, out, _ = T.run(["gh", "run", "list", "-R", T.REPO_SLUG, "--workflow", "CI", "--branch", branch, "--event", event,
+                                "--limit", "6", "--json", "status,conclusion,createdAt,headSha,databaseId"], timeout=45)
+            if rc != 0:
+                return prev
+            try:
+                runs += json.loads(out)
+            except ValueError:
+                return prev
+        runs.sort(key=lambda r: _iso_epoch(r.get("createdAt")) or 0, reverse=True)
         res["branches"][branch] = [{"created": _iso_epoch(r.get("createdAt")), "status": r.get("status"), "conclusion": r.get("conclusion") or "",
-                                    "sha": (r.get("headSha") or "")[:8], "id": r.get("databaseId")} for r in runs]
+                                    "sha": (r.get("headSha") or "")[:8], "id": r.get("databaseId")} for r in runs[:6]]
     try:
         T.kv_set(c, "watchdog.full_runs", json.dumps(res))
         c.commit()
