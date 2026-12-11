@@ -6,6 +6,12 @@
 # gate when the caller passes the head. With the switch file absent it changes nothing.
 tlhold_filter() {
   local p=$1 k=$2 b
+  # CAPTAIN ORDER 12 Dec 00:5x AEDT (relayed by observer-28; XO piece 1a, L6): no whole-crate tests-lane run FOR A CHANGE on any path.
+  # The cover loop never launches the plain scripts/check-tests-lane.sh gate (it is dropped and logged before every branch below:
+  # TL-HOLD-INT, DUE, WC-FALLBACK, over-age, WC_TODAY). The pre-cut crall (scripts/check-tests-lane.sh+--all, a hand row) never comes here.
+  if [[ " $k " == *" scripts/check-tests-lane.sh "* ]]; then
+    echo "${now:-$(date -u +%TZ)} CAPTAIN-NO-WHOLECRATE: tests-lane dropped #$p ${3:0:8} (no whole-crate run per change; Captain 12 Dec)" >> "${LOG:-/dev/stderr}"
+    k=" $k "; k=${k// scripts\/check-tests-lane.sh / }; k=${k# }; k=${k% }; [ -n "$k" ] || { echo ""; return; }; fi
   if [ ! -e "${TLHOLD_FLAG:-$RR/TL-HOLD-INT}" ] || [[ " $k " != *" scripts/check-tests-lane.sh "* ]]; then wc_filter "$p" "$k" "${3:-}"; return; fi
   b=${TLHOLD_BASE-$(gh pr view "$p" -R ExampleOrg/sample_project --json baseRefName -q .baseRefName 2>/dev/null)}
   case "$b" in

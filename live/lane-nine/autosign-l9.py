@@ -3366,7 +3366,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-11.1'   # .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.1'   # .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
@@ -4190,6 +4190,8 @@ def main():
                         ignored.append(f'A-UNION: {k} {"CB rc=" + rc if cat == "CB" else "rc=" + rc} in the arm: not required per head (observer P=A, 9 Dec); the union runs it on the landing tree'); continue
                     if k == CWT_KEY and deferc and (rc == 'NOT-RUN' or cat == 'CB'):
                         continue   # route B: decided once below from the parked head row (deferred to the union, or refused)
+                    if k == 'scripts/check-tests-lane.sh' and (rc == 'NOT-RUN' or cat == 'CB'):   # CAPTAIN ORDER 12 Dec 00:5x AEDT via XO (piece 3, L9): no whole-crate run per change
+                        ignored.append(f'A-TL-NOT-REQUIRED: {k} {"CB rc=" + rc if cat == "CB" else "NOT-RUN"} in the arm: no whole-crate tests-lane run per change (Captain order 12 Dec, via XO); the change signs on its named test programs (OWN-T/FEATURE-GATE), the arm and its other gates; the release-cut crall is the full-suite gate'); continue
                     if (rc == 'NOT-RUN' or cat == 'CB') and arm_notrun_covered(k, newest, logs, backend_touched=btouch, readers_block=rblock, lock_only=lockonly):   # XO 2 Dec: a NOT-RUN or CB (cargo blocked, never ran) arm step counts only beside a green gate row
                         ignored.append(f'A-COVERED: {k} {"CB rc=" + rc if cat == "CB" else "NOT-RUN"} in the arm; green gate row T:{gate_row_label(k)} at this head'); continue
                     if cat == 'CB':
