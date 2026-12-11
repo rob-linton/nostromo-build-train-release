@@ -169,6 +169,31 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
     function rst() { gcn=0; sen=0; gc=""; sv=""; raw="" }
     BEGIN { rst() } /^== rc=[0-9]+ /{ if (raw != "") { r=raw; rst(); while ((getline l < r) > 0) an(l); close(r) } if ($3 == "T:schema-equality") print "@@SE " F " " substr($2, 4) " gcn=" gcn " sen=" sen "\t" gc "\t" sv; rst(); next }
     { if (match($0, /RAW=[^ ]+/)) raw=substr($0, RSTART+4, RLENGTH-4); an($0) }' "$f"   # L9 10 Dec RENAME-CREDIT row (2), rowsr form: per step, the GATE-CMD T:schema-equality and SCHEMA-EQ VERDICT= line counts + the last of each (TAB-separated)
+  # @@PK-BEGIN L9 11 Dec (XO minute, main-inherited pr_1703 red): the exact single-violation shape of a red check-tests-lane
+  # step, read here from the log and its KEPT gate log; judged only by pk_shape_ok (python). One line per log, never a verdict.
+  if grep -qE '^GATEEV-VERDICT script=scripts/check-tests-lane\.sh rc=[1-9]' "$f"; then
+    pkb=$(grep '^GATEEV-BAD ' "$f" | sed -E 's/^GATEEV-BAD +//')
+    pko=$(printf '%%s\n' "$pkb" | grep -cvE '^$|^(test result: FAILED\. [0-9]+ passed; 1 failed; .*|\[FAIL rc=101 n=1\] pr_1703_followup_parked_library_query_audit \(slot [0-9]+\)|test parked_at_is_null_filter_covers_every_library_query \.\.\. FAILED|integration\(sample_project-api\): FAILED)$')
+    pkhb=0; printf '%%s\n' "$pkb" | grep -qE '^\[FAIL rc=101 n=1\] pr_1703_followup_parked_library_query_audit \(slot [0-9]+\)$' && pkhb=1
+    pkht=0; printf '%%s\n' "$pkb" | grep -qxF 'test parked_at_is_null_filter_covers_every_library_query ... FAILED' && pkht=1
+    pkp=$(grep -m1 -E '^GATE-LOG-KEPT [^ ]+$' "$f" | cut -d' ' -f2); pkm=$(stat -c %%Y "$f"); pkg=""; pkn=0
+    if [ -n "$pkp" ]; then for pkc in "$pkp"-[0-9][0-9][0-9][0-9][0-9][0-9].log; do [ -e "$pkc" ] || continue; pkcm=$(stat -c %%Y "$pkc")
+      if [ "$pkcm" -le "$pkm" ] && [ $((pkm - pkcm)) -le 900 ]; then pkn=$((pkn + 1)); pkg="$pkc"; fi; done; fi
+    pkgk=0; pknf=-1; pkn1=-; pkfo=0; pkvn=-1; pkaa=0; pkce=-1; pkfb=-1; pkft=-1; pknx=-1
+    if [ "$pkn" = 1 ]; then pkgk=1
+      pknf=$(sed -nE 's/^ *test (.+) \.\.\. FAILED$/\1/p' "$pkg" | sort -u | wc -l)
+      [ "$pknf" = 1 ] && pkn1=$(sed -nE 's/^ *test (.+) \.\.\. FAILED$/\1/p' "$pkg" | sort -u | head -n 1 | tr ' ' '_')
+      grep -qF 'Found 1 library query site(s) without `parked_at IS NULL`' "$pkg" && pkfo=1
+      pkvl=$(grep -E '\.rs:[0-9]+: missing `parked_at IS NULL`' "$pkg"); pkvn=$(printf '%%s\n' "$pkvl" | grep -c .)
+      [ "$pkvn" = 1 ] && case "$pkvl" in *'/backend/crates/sample_storage-api/src/access_audit.rs:121: missing `parked_at IS NULL` within 12 lines:') pkaa=1;; esac
+      pkce=$(grep -cE 'error\[E|could not compile|signal: [0-9]|SIGSEGV|SIGABRT' "$pkg")
+      pkfb=$(grep -E '\[4/4\] executed=' "$pkg" | grep -oE 'failed-binaries=[0-9]+' | cut -d= -f2 | awk '{ s += $1 } END { print s + 0 }')
+      pkft=$(grep -E '\[4/4\] executed=' "$pkg" | grep -oE 'failed-tests=[0-9]+' | cut -d= -f2 | awk '{ s += $1 } END { print s + 0 }')
+      pknx=$(grep -E '^ *Summary \[' "$pkg" | grep -cE '(^|[^0-9])[1-9][0-9]* failed')
+    fi
+    echo "@@PK $f bad_other=$pko has_bin=$pkhb has_test=$pkht gk=$pkgk nf=$pknf name1=$pkn1 found1=$pkfo viol=$pkvn aa121=$pkaa cerr=$pkce fb=$pkfb ft=$pkft nxf=$pknx"
+  fi
+  # @@PK-END
 done; done; exit 0'''
 
 COLLECT_FAIL = []   # review HIGH: a host whose job logs could not be read (rc != 0 / timeout) makes EVERY head refuse
@@ -741,6 +766,67 @@ def cwt_fix_in_base(base_ref, mc=None, lookup=None):
             return True
     return False
 
+# L9 11 Dec, XO minute (main-red MAJOR; delegated; not the Captain's words), via XO, on the observer's YES: #84133 (822a859d)
+# put a LEFT JOIN libraries in sample_storage-api/src/access_audit.rs:121 that the pr_1703 parked-library audit test flags, so main
+# itself reds that ONE test and every check-tests-lane run on a base at or after 822a859d reds with it until the fix (#86234,
+# a test-only allowlist entry) is in the base. A newest red T:check-tests-lane step is credited ONLY when ALL hold:
+# (1) shape (COLLECT @@PK, pk_shape_ok): every GATEEV-BAD line is one of the four lines of that single failure; the step's KEPT
+#     gate log (exactly one candidate, mtime at or before the log and within 900 s) names exactly one failing test, that one,
+#     one violation line, access_audit.rs:121, "Found 1 library query site(s)", no compile/signal error, and the
+#     failed-binaries / failed-tests sums are exactly 1 / 1 with no nextest summary failure;
+# (2) per PR (pk_inherit_decision): 822a859d is an ancestor of the head; at the head both scanned files are main 73859083's
+#     pre-fix blobs (so the fix is not in it and the PR changed neither input); the head was fetched; #86234's state reads,
+#     and the rule has not expired (48 h after #86234 merges; a failed read refuses).
+# Credit drops the R: line and ONLY the arm's "A: arm bad scripts/check-tests-lane.sh rc=NOT-RUN (...)"; nothing else is
+# credited from the red step. Fixture: /var/tmp/lane-nine/pk-inherit/test-pk-inherit.sh.
+PK_BREAK = 'fec7fc42b6db6695c33b3ddffc1f95426d626381'
+PK_TEST_PATH = 'backend/crates/sample_project-api/tests/pr_1703_followup_parked_library_query_audit.rs'
+PK_TEST_BLOB = 'f4daf54093b7dad8c8ed860f0f98ca4025c417b1'   # main 73859083 (pre-fix)
+PK_SITE_PATH = 'backend/crates/sample_storage-api/src/access_audit.rs'
+PK_SITE_BLOB = 'b106ffa76f1ab38dfb7f1878fdf04594e36702e3'   # main 73859083
+PK_TEST_NAME = 'parked_at_is_null_filter_covers_every_library_query'
+PK_FIX_PR = 16234
+PK_EXPIRE_SECS = 48 * 3600
+PK_ARM_RE = re.compile(r'A: arm bad scripts/check-tests-lane\.sh rc=NOT-RUN \([^()]*\)')
+PK_SHAPE = dict(bad_other='0', has_bin='1', has_test='1', gk='1', nf='1', name1=PK_TEST_NAME, found1='1', viol='1', aa121='1',
+                cerr='0', fb='1', ft='1', nxf='0')
+
+def pk_shape_ok(d):
+    """Pure. True only when every PK_SHAPE field is present with exactly its value; anything missing or else is False."""
+    return isinstance(d, dict) and all(d.get(k) == v for k, v in PK_SHAPE.items())
+
+_PK_FIX_ST = {}   # cache per process: {pr: (state, mergedAt) or None}
+def _pk_fix_state(n):
+    if n not in _PK_FIX_ST:
+        r, o = sh(['gh', 'pr', 'view', str(n), '--repo', REPO, '--json', 'state,mergedAt', '-q', '.state + " " + (.mergedAt // "")'])
+        w = o.split() if r == 0 else []
+        _PK_FIX_ST[n] = (w[0], w[1] if len(w) > 1 else '') if w and w[0] in ('OPEN', 'MERGED', 'CLOSED') else None
+    return _PK_FIX_ST[n]
+
+def pk_inherit_decision(deferpk, H, fetched, now=None, anc=None, blob=None, lookup=None):
+    """(True, 'MAIN-INHERITED-RED: ...' note) or (False, 'R: ...' refusal). anc(commit, head) -> bool, blob(head, path) -> 40-hex
+    or '', lookup(pr) -> (state, mergedAt) or None, now (epoch) injectable (fixture). Fail closed on every unknown."""
+    lab, rc, f = deferpk[0]
+    no = lambda w: (False, f'R: {lab} newest rc={rc} ({f}): main-inherited red not credited: {w}')
+    if not fetched: return no('the head could not be fetched')
+    anc = anc or (lambda c, h: sh(['git', '-C', G, 'merge-base', '--is-ancestor', c, h])[0] == 0)
+    blob = blob or (lambda h, p_: (lambda r: r[1].strip() if r[0] == 0 else '')(sh(['git', '-C', G, 'rev-parse', f'{h}:{p_}'])))
+    if not anc(PK_BREAK, H): return no(f'#84133 {PK_BREAK[:8]} is not an ancestor of the head')
+    if blob(H, PK_TEST_PATH) != PK_TEST_BLOB: return no(f'the head\'s {os.path.basename(PK_TEST_PATH)} is not main 73859083\'s pre-fix blob')
+    if blob(H, PK_SITE_PATH) != PK_SITE_BLOB: return no('the head\'s sample_storage-api/src/access_audit.rs is not main 73859083\'s blob')
+    st = (lookup or _pk_fix_state)(PK_FIX_PR)
+    if not st: return no(f'#{PK_FIX_PR} state could not be read (fail closed)')
+    now = time.time() if now is None else now
+    if st[0] == 'MERGED':
+        try: t0 = calendar.timegm(time.strptime(st[1], '%Y-%m-%dT%H:%M:%SZ'))
+        except (ValueError, TypeError): return no(f'#{PK_FIX_PR} mergedAt unreadable ({st[1]!r})')
+        if now > t0 + PK_EXPIRE_SECS: return no(f'expired: #{PK_FIX_PR} merged {st[1]}, the rule ended 48 h later')
+        exp = 'expires ' + time.strftime('%Y-%m-%dT%H:%MZ', time.gmtime(t0 + PK_EXPIRE_SECS))
+    else: exp = f'expires 48 h after #{PK_FIX_PR} merges (now {st[0]})'
+    return True, (f'MAIN-INHERITED-RED: {lab} rc={rc} ({f}) is exactly ONE failing test, {PK_TEST_NAME} '
+                  f'(pr_1703 parked-library audit) on sample_storage-api/src/access_audit.rs:121 from #84133 {PK_BREAK[:8]}; the other '
+                  f'binaries green; both scanned files are main 73859083\'s pre-fix blobs; XO minute 11 Dec + observer YES; {exp}')
+
 # XO 3 Dec GO (#85209, L9's shape): two self-test gates whose own passing "  ok " case lines name NO DATA / SKIP (they test
 # those paths), so the generic bad-word count can never be 0. For THESE TWO ONLY: rc 0, the repo script, the exact final
 # line, and bad counted ONLY from lines starting "  FAIL " / "  NO DATA " (GATEEV-STRICT sbad, which must be present and 0).
@@ -1176,6 +1262,8 @@ def collect(h8s):
                 # when it shows that refusal and no panic/assert/FAILED/compile error. Anything else is a red.
                 if m and p[-1] == '@@DBNOTRUN' and int(m.group(1)) != 0: logs[p[1]].setdefault('notrun', []).append(m.group(2))
                 elif m: logs[p[1]]['steps'].append((m.group(2), int(m.group(1))))
+            elif p[0] == '@@PK' and p[1] in logs:   # L9 11 Dec (XO minute): the main-inherited pr_1703 shape fields (pk_shape_ok)
+                logs[p[1]]['pk'] = dict(x.split('=', 1) for x in p[2:] if '=' in x)
             elif p[0] == '@@HD' and p[1] in logs and len(p) == 3 and re.fullmatch(r'[0-9a-f]{40}', p[2]):   # L9 10 Dec NOT-ARM: the row's head40 (REMOTE-RUN START head=)
                 logs[p[1]]['head40'] = p[2]
             elif p[0] == '@@EF' and p[1] in logs:   # XO 2 Dec: this red step's ONLY failures are engine_unreachable
@@ -1479,11 +1567,12 @@ def etx_pair(lab, rc, f, logs):
     return None
 
 LAST_DEFER_REVAL = []   # XO 6 Dec: (label, rc, log) of routing-eval NO-DATA 'no evidence matches' steps, judged per PR by reval_credit()
+LAST_DEFER_PK = []   # L9 11 Dec: (label, rc, log) of exact main-inherited pr_1703 tests-lane reds parked by rows_verdict (pk_inherit_decision)
 LAST_DEFER_CWT = []   # route B: (label, rc, log) of exact euid-0 CANNOT-TELL steps parked by rows_verdict
 
 def rows_verdict(logs):
     why = []
-    global LAST_IGN, LAST_DEFER_CWT, LAST_DEFER_REVAL; LAST_IGN = []; LAST_DEFER_CWT = []; LAST_DEFER_REVAL = []
+    global LAST_IGN, LAST_DEFER_CWT, LAST_DEFER_REVAL, LAST_DEFER_PK; LAST_IGN = []; LAST_DEFER_CWT = []; LAST_DEFER_REVAL = []; LAST_DEFER_PK = []
     if not logs: return ['R: no job log at this head'], 0
     # XO 2 Dec ruling (1a): a step whose label is in PER_PR_EXCLUDE is out of per-PR selection: it never refuses, and it is
     # kept visible (R-IGNORED, written into the receipt). Every other label still refuses on red.
@@ -1528,6 +1617,8 @@ def rows_verdict(logs):
             c = logs[f].get('gateev', {}).get(CWT_KEY) if lab == 'T:check-consumer-workspaces-test' else None
             if c and cwt_euid0_only(c):   # route B: parked; the per-PR code defers it (fix in base) or refuses it
                 LAST_DEFER_CWT.append((lab, rc, f)); continue
+            if lab == 'T:check-tests-lane' and pk_shape_ok(logs[f].get('pk')):   # L9 11 Dec (XO minute): judged per PR (pk_inherit_decision)
+                LAST_DEFER_PK.append((lab, rc, f)); continue
             why.append(f'R: {lab} newest rc={rc} ({f})')
     # XO 2 Dec (L5 #85020: a --test file behind #![cfg(feature)] ran 0 tests green): a GREEN newest step that NAMES what it
     # tests (--test X, a nextest binary()/test() filter, a test-name filter) and ran 0 tests is refused as VACUOUS: not a red,
@@ -3275,7 +3366,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-10.12'   # .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-11.1'   # .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
@@ -4001,7 +4092,7 @@ def main():
                     logs = logs_
                 except Exception as e_:
                     rnc_why = []; rnc_notes = [f'RENAME-CREDIT: not applied ({type(e_).__name__}); graded on this head\'s rows only']
-            rw, newest = rows_verdict(logs); why += rw; ignored = list(LAST_IGN); deferc = list(LAST_DEFER_CWT); deferr = list(LAST_DEFER_REVAL)
+            rw, newest = rows_verdict(logs); why += rw; ignored = list(LAST_IGN); deferc = list(LAST_DEFER_CWT); deferr = list(LAST_DEFER_REVAL); deferpk = list(LAST_DEFER_PK)
             why += rnc_why; ignored += rnc_notes
             # XO one-PR preconditions (rr/required-rows.txt: "<PR> <stem> [<stem>...]  # why"): each named job stem must have a
             # log at THIS head that ended DETACHED-END rc=0 (e.g. #85170's F16 auth proofs). Not a general gate.
@@ -4120,6 +4211,10 @@ def main():
             for d_ in deferr:   # XO 6 Dec GO: routing-eval NO-DATA credited only by the target branch's own evidence (reval_credit)
                 ok_, txt = reval_credit(G, f'refs/l9s/base-{p}', H, logs, d_, frc == 0)
                 (ignored if ok_ else why).append(txt)
+            if deferpk:   # L9 11 Dec (XO minute, observer YES): the main-inherited pr_1703 red; credit drops only the arm tests-lane NOT-RUN
+                ok_, txt = pk_inherit_decision(deferpk, H, frc == 0)
+                if ok_: ignored.append(txt); why = [w for w in why if not PK_ARM_RE.fullmatch(w)]
+                else: why.append(txt)
             # docs-only path (XO 2 Dec ruling (a)): see docs_path() / docs_reasons()
             if frc == 0:
                 isdocs, dwhy, dnote = docs_path(G, f'refs/l9s/base-{p}', H, p, rows, anchors_row=anchors_row_ok(newest, logs))
