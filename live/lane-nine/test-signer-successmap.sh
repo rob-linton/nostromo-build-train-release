@@ -67,6 +67,11 @@ GREEN = {
  'check-full-surface-classification.sh': 'FULL-SURFACE VERDICT=PARTIAL arms=debug:pass,release:skipped scanned=207 targets=207 executed_binaries=207 executed_tests=3931 failed_targets=[] release_targets=0 reason=debug-only',   # L6 2 Dec
  'test-build-vm-queue.sh': 'test-build-vm-queue: 54 passed, 0 failed',
  'check-vector-security-suites.sh': 'every run row ran, passed, kept its ignored count and reported its named proofs',
+ # L9 12 Dec (XO MINOR): the four map entries added 5 Dec had no green case here (signer :254-266).
+ 'check-tests-lane-readers.py': 'TL-READERS VERDICT=PASS readers=9 unresolved=0 paths=40 rows=12 problems=0',
+ 'check-gate-trigger-coverage.py': 'GATE-TRIGGER-COVERAGE rows=31 paths=12 not_triggered=0',
+ 'test-sampleci-appliance-arm.sh': 'VERDICT=PASS arms=14 floor=12',
+ 'test-sampleci-day1-leader.sh': 'test-sampleci-day1-leader: 22/22 passed',
 }
 RUNS = {'check-tests-lane.sh', 'check-bin-target-tests.sh', 'check-vector-wire-conformance.sh', 'check-vector-security-suites.sh'}
 for g, line in GREEN.items(): ok(f'green line passes: {g}', G(g, line, tests=(7 if g in RUNS else None)))
@@ -74,6 +79,10 @@ ok('the test-running set matches the signer', set('scripts/' + g for g in RUNS) 
 for g in sorted(RUNS):
     ok(f'XO: {g} green line but 0 executed tests refuses', not G(g, GREEN[g], tests=0))
     ok(f'XO: {g} green line and no test summary at all refuses', not G(g, GREEN[g]))
+ok('L9 12 Dec: appliance arms below floor refuses', not G('test-sampleci-appliance-arm.sh', 'VERDICT=PASS arms=11 floor=12'))
+ok('L9 12 Dec: day1-leader n != t refuses', not G('test-sampleci-day1-leader.sh', 'test-sampleci-day1-leader: 21/22 passed'))
+ok('L9 12 Dec: gate-trigger not_triggered=1 refuses', not G('check-gate-trigger-coverage.py', 'GATE-TRIGGER-COVERAGE rows=31 paths=12 not_triggered=1'))
+ok('L9 12 Dec: tl-readers unresolved=1 refuses', not G('check-tests-lane-readers.py', 'TL-READERS VERDICT=PASS readers=9 unresolved=1 paths=40 rows=12 problems=0'))
 ok('every mapped gate has a green case here', set('scripts/' + g for g in GREEN) == set(m.GATE_SUCCESS_MAP))
 ok('L6: vss table header as the final line (no all-clear) refuses', not G('check-vector-security-suites.sh', 'vector-security-suites: 31 run row(s), 2 excluded', tests=7))
 ok('L6: vss all-clear with rc 1 refuses', not G('check-vector-security-suites.sh', GREEN['check-vector-security-suites.sh'], rc=1, tests=7))
