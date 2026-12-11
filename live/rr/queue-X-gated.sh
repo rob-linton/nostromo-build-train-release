@@ -7,4 +7,6 @@ case " ${L6_GATED_MODE:-} " in *" --all "*) [ "${L6_CUT_FULL:-0}" = 1 ] || { ech
 # L6 1 Dec 10:4xZ XO SWITCH (crate by crate after the #85031 both-ways proof): gated rows now run under nextest-lanes,
 # EXCEPT rows matching L6_NX_EXCLUDE (default sampleci-inference: 3 class-A tests, serial cargo test until L3 #85095).
 # Same tags (prefix "gated"), same args <head40> <base40>. Old serial script: queue-X-gated-serial.sh. Each step prints STEPSECS=.
+# CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L6): a change past 40 launched jobs gets no further train job until the XO decides (rr/overbudget.sh).
+. /var/tmp/example-lane/rr/overbudget.sh; if l6_overbudget "" "gated${L6_TAGSFX:-} ${SLOTPICK_TAGHINT:-}"; then exit 3; fi
 exec env L6_NX_EXCLUDE="${L6_NX_EXCLUDE:-^T:sampleci-inference}" L6_NX_TAGPFX="${L6_NX_TAGPFX:-gated}" bash /var/tmp/example-lane/rr/queue-X-gated-nx.sh "$@"

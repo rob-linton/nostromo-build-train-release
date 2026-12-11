@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""named-cover.py <PR> <head40> <base-ref-or-sha> [--clone DIR]  (L6 11 Dec 14:4xZ; XO MAJOR after the Captain's no-whole-crate order)
+Prints the NAMED-program steps that cover what a change touched, one rows-run step per line ("T:<label>|<cmd>"), so the
+cover loop and the guest launcher can launch them instead of the dropped whole-crate tests-lane gate. Rules are L9's
+signer rules (autosign-l9.py t_own/t_unit_tested, FEATURE-GATE, MUST-RUN, CLIPPY; L9 to L6 11 Dec 14:3xZ):
+  Rust crate (backend/crates/<c>, tools/<c>): cargo test -p <c> --test <every top-level tests/*.rs the change adds or edits>;
+    when none, up to 3 ungated tests/*.rs that name a changed src file's stem, else --lib. Features = the #![cfg(feature)]
+    gates of the named programs. Plus one cargo clippy -p <c> --all-targets [--features] -- -D warnings when a .rs changed.
+  frontend/, chat/: flutter test on the test files the change adds or edits plus every test file that imports a changed
+    lib/ file (package:<name>/<path>); the command names "<dir>/" (the signer's @@UC) and must print "All tests passed!".
+  Nothing whole-crate, never scripts/check-tests-lane.sh. Prints "NAMED-COVER-NONE <why>" on stderr when nothing applies.
+In plain English: work out which test programs exercise the files this change touched, and run only those."""
+import re, subprocess, sys
+a = [x for x in sys.argv[1:] if not x.startswith('--')]; C = '/home/reviewer/src/sample_project6'
+if '--clone' in sys.argv: C = sys.argv[sys.argv.index('--clone') + 1]; a = [x for x in a if x != C]
+pr, H, B = a[0], a[1], a[2]
+g = lambda *x: subprocess.run(['git', '-C', C] + list(x), capture_output=True, text=True)
+mb = g('merge-base', B, H).stdout.strip()
+if not re.fullmatch(r'[0-9a-f]{40}', mb): sys.exit(f'NAMED-COVER-ERROR merge-base {B[:12]} {H[:8]} unreadable')
+files = [l for l in g('diff', '--name-only', '--diff-filter=AMR', mb, H).stdout.split('\n') if l]
+show = lambda p: g('show', f'{H}:{p}').stdout
+ls = lambda d: [l for l in g('ls-tree', '--name-only', f'{H}:{d}').stdout.split('\n') if l]
+FL = ('set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | '
+      'grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }')
+def gate(path):
+    m = re.search(r'^#!\[cfg\(feature\s*=\s*"([^"]+)"\)\]', show(path), re.M); return m.group(1) if m else None
+out = []
+crates = {}
+for f in files:
+    m = re.match(r'^(backend/crates|tools)/([^/]+)/(.*)$', f)
+    if m: crates.setdefault(m.group(1) + '/' + m.group(2), []).append(m.group(3))
+for cd, rel in sorted(crates.items()):
+    toml = show(cd + '/Cargo.toml'); nm = re.search(r'^name\s*=\s*"([^"]+)"', toml, re.M)
+    if not nm: continue
+    pkg = nm.group(1); progs = sorted({r[6:-3] for r in rel if re.fullmatch(r'tests/[^/]+\.rs', r)})
+    srcs = [r for r in rel if r.startswith('src/') and r.endswith('.rs')]
+    if not progs and srcs:
+        stems = {re.sub(r'\.rs$', '', s.split('/')[-1]) for s in srcs} - {'mod', 'lib', 'main'}
+        cand = [t[:-3] for t in ls(cd + '/tests') if t.endswith('.rs')]
+        hits = [t for t in cand if not gate(f'{cd}/tests/{t}.rs') and any(re.search(r'\b' + re.escape(s) + r'\b', show(f'{cd}/tests/{t}.rs')) for s in stems)]
+        progs = sorted(hits)[:3]
+    feats = sorted({x for x in (gate(f'{cd}/tests/{p}.rs') for p in progs) if x})
+    fa = f' --features {",".join(feats)}' if feats else ''
+    if progs:
+        out.append(f'T:{pkg}-named|( @TL@ cargo test --locked --no-fail-fast -p {pkg}{fa} ' + ' '.join('--test ' + p for p in progs) + ' -- --test-threads=1 )')
+    elif srcs:
+        out.append(f'T:{pkg}-lib|( @TL@ cargo test --locked --no-fail-fast -p {pkg} --lib -- --test-threads=1 )')
+    if any(r.endswith('.rs') for r in rel):
+        out.append(f'T:clippy-{pkg}|cargo clippy --locked -p {pkg} --all-targets{fa} -- -D warnings')
+for d in ('frontend', 'chat'):
+    rel = [f[len(d) + 1:] for f in files if f.startswith(d + '/')]
+    if not rel: continue
+    nm = re.search(r'^name:\s*(\S+)', show(d + '/pubspec.yaml'), re.M); pk = nm.group(1) if nm else d
+    tests = {r for r in rel if r.startswith('test/') and r.endswith('_test.dart')}
+    libs = [r[4:] for r in rel if r.startswith('lib/') and r.endswith('.dart')]
+    if libs:
+        pat = '|'.join(re.escape(f'package:{pk}/{l}') for l in libs)
+        gr = g('grep', '-l', '-E', pat, H, '--', f'{d}/test/').stdout.split('\n')
+        tests |= {l.split(':', 1)[1][len(d) + 1:] for l in gr if l.endswith('_test.dart')}
+    tests = sorted(tests)[:60]
+    if tests:
+        out.append(f'T:{d}-named-tests|({FL}; cd ../{d}/ && flutter pub get --enforce-lockfile > /dev/null || exit 9; flutter test ' + ' '.join(tests) + ' 2>&1 | tail -n 60)')
+if not out: print(f'NAMED-COVER-NONE #{pr} {H[:8]}: no crate, frontend or chat file changed', file=sys.stderr); sys.exit(3)
+print('\n'.join(out))

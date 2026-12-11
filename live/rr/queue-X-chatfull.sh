@@ -4,6 +4,8 @@
 (
 set -u; cd /var/tmp/example-lane/rr
 H=${1:?sha}; [ ${#H} = 40 ] || { echo NEED-FULL-SHA; exit 2; }
+# CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L6): a change past 40 launched jobs gets no further train job until the XO decides (rr/overbudget.sh).
+. /var/tmp/example-lane/rr/overbudget.sh; if l6_overbudget "" "${L6_CHATTAG:-} ${SLOTPICK_TAGHINT:-}"; then exit 3; fi
 ( . ./slot${L6_SLOT}-q.sh; eval "$(declare -f q | sed 's/head -n 40/head -n 400/; s/tail -n 8/tail -n 300/')"; L6_NEED=10; L6_CAP=200
 FL='export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; node --version; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }'
 q ${L6_CHATTAG:?L6_CHATTAG}${L6_TAGSFX:-}-${H:0:8}-${L6_SLOT} $H \

@@ -66,6 +66,9 @@ cover_launch() {
   rm -f "$RR/launch/.autocover-docsonly-$p-$h8"
   k=$(python3 $RR/armcover-list.py $p $H 2>&1 | tail -n 1)
   case "$k" in scripts/*|Documentation/*) ;; *) echo "$now NONE #$p $h8 ($k)" >> "$LOG"; rm -f "$hm"; return;; esac
+  # L6 11 Dec 14:4xZ (XO MAJOR, after the Captain's no-whole-crate order): where the arm lists the tests-lane gate (now always dropped
+  # below), launch the change's NAMED-program cover instead (rr/namedcover-launch.sh: once per head, OVER-BUDGET checked, detached).
+  [[ " $k " == *" scripts/check-tests-lane.sh "* ]] && now="$now" bash $RR/namedcover-launch.sh "$p" "$H" >> "$LOG" 2>&1
   k=$(tlhold_filter "$p" "$k" "$H"); [ -n "$k" ] || { echo "$now NONE #$p $h8 (TL-HOLD-INT left no gate)" >> "$LOG"; rm -f "$hm"; return; }
   # L6 9 Dec (observer P = A, via XO; live only in the SAME minute as L9's signer change): the three workspace-compile checks no
   # longer run per head; the union runs them on the landing tree. They are dropped from the cover list and logged, never launched.

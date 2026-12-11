@@ -25,6 +25,8 @@ G2=; for g in $G; do case "$g" in
   scripts/check-tests-lane.sh|scripts/check-tests-lane.sh+*) echo "CAPTAIN-NO-WHOLECRATE ${H:0:8} $g dropped for $TP: no whole-crate run per change (Captain 12 Dec)";;
   *) G2="$G2 $g";; esac; done; G=${G2# }
 [ -n "$G" ] || { echo "CAPTAIN-NO-WHOLECRATE NOLAUNCH ${H:0:8} $TP: no gate left, nothing launched"; exit 0; }
+# CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L6): a change past 40 launched jobs gets no further train job until the XO decides (rr/overbudget.sh).
+. /var/tmp/example-lane/rr/overbudget.sh; if l6_overbudget "" "$TP ${SLOTPICK_TAGHINT:-}"; then exit 3; fi
 # L6 3 Dec 04:3xZ (XO, Captain's fix order): a tests-lane step runs only on a head that carries the observer's fix (#85235/#85236,
 # the head's check-tests-lane.sh knows CHECK_TESTS_LANE_TEST_THREADS); on any other head the step is dropped (TL-NOFIX), never run,
 # and a row left with no gate is not launched. L6_TL_NOFIX_OK=1 overrides (XO only).

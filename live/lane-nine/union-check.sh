@@ -231,6 +231,11 @@ if [ -r "$PLF" ]; then gcut=$(date -ud "@$(( $(date +%s) - ${UNION_GUARD_S:-2160
     # ssh error) adopt nothing, so a corpse or an unreadable host leads to a fresh launch, never a wait.
     [ "$(bash "${UNION_DEAD:-/var/tmp/lane-nine/union-dead.sh}" "$t_" 2>/dev/null </dev/null)" = LIVE ] || continue
     tag=$t_; adopt=1; echo "UNION-ADOPT $T: live copy $t_ (launched, not ended): nothing launched" >&2; break; done; fi
+# CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L9 mirror of L6's launch guard, XO item): a change past 40 launched train jobs gets no new
+# union row until the XO decides (rr/OVER-BUDGET-ALLOW). L6's l6_overbudget reads the PR from the tag (l9union<PR>-..., c/tip prefixes
+# included); class-release lines and tags with no PR are exempt. A refusal is UNION-ERROR (could not look: never a pass, never a red).
+if [ -z "$adopt" ] && [ -z "${UNION_QUEUE:-}" ] && [ -r /var/tmp/example-lane/rr/overbudget.sh ]; then . /var/tmp/example-lane/rr/overbudget.sh
+  if ob_=$(l6_overbudget "" "l9union$LAB-${M:0:8}" 2>&1); then echo "UNION-ERROR ${ob_:-OVER-BUDGET}: no union row launched (Captain rule 4: past 40 train jobs, the XO decides)"; exit 2; fi; fi
 if [ -z "$adopt" ]; then ts0=$(( $(date +%s) - 1 ))
   o=$(cd /var/tmp/example-lane/rr && env SLOTPICK_HOLD_WAIT_S=0 U_CWT=$cwt U_CG=$cg SLOTPICK_DB=0 L6_SHM_FLOOR=${UNION_SHM_FLOOR:-101} SLOTPICK_HEAVY=$hv U_TAG=l9union$LAB U_CRATES="${cr% }" U_NARROW=$([ -n "$rsteps" ] && echo 1 || echo 0) U_PKG_TESTS="${pst% }" U_PKG_ALLTESTS="${pall% }" U_VENDOR="${vend% }" U_LOCK=$lock U_WSLOCK=$wsl U_GATED="$gl" U_TOOLS="${tools% }" U_CHAT=$chat U_CHAT_TESTS="${ct# }" U_FE=$fe U_FE_TESTS="${ft# }" bash ${UNION_QUEUE:-queue-X-l9union.sh} "$M" 2>&1)
   tag=$(echo "$o" | awk '/DETACHED-LAUNCH rc=0/{print $1; exit}')   # the FULL tag is field 1 (the tag= field is truncated by the launcher)

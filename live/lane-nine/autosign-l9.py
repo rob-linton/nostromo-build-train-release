@@ -176,7 +176,7 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
     pko=$(printf '%%s\n' "$pkb" | grep -cvE '^$|^(test result: FAILED\. [0-9]+ passed; 1 failed; .*|\[FAIL rc=101 n=1\] pr_1703_followup_parked_library_query_audit \(slot [0-9]+\)|test parked_at_is_null_filter_covers_every_library_query \.\.\. FAILED|integration\(sample_project-api\): FAILED)$')
     pkhb=0; printf '%%s\n' "$pkb" | grep -qE '^\[FAIL rc=101 n=1\] pr_1703_followup_parked_library_query_audit \(slot [0-9]+\)$' && pkhb=1
     pkht=0; printf '%%s\n' "$pkb" | grep -qxF 'test parked_at_is_null_filter_covers_every_library_query ... FAILED' && pkht=1
-    pkp=$(grep -m1 -E '^GATE-LOG-KEPT [^ ]+$' "$f" | cut -d' ' -f2); pkm=$(stat -c %%Y "$f"); pkg=""; pkn=0
+    pkp=$(grep -m1 -E '^GATE-LOG-KEPT [^ ]+( STEPSECS=[0-9]+)?$' "$f" | cut -d' ' -f2); pkm=$(stat -c %%Y "$f"); pkg=""; pkn=0
     if [ -n "$pkp" ]; then for pkc in "$pkp"-[0-9][0-9][0-9][0-9][0-9][0-9].log; do [ -e "$pkc" ] || continue; pkcm=$(stat -c %%Y "$pkc")
       if [ "$pkcm" -le "$pkm" ] && [ $((pkm - pkcm)) -le 900 ]; then pkn=$((pkn + 1)); pkg="$pkc"; fi; done; fi
     pkgk=0; pknf=-1; pkn1=-; pkfo=0; pkvn=-1; pkaa=0; pkce=-1; pkfb=-1; pkft=-1; pknx=-1
@@ -3434,7 +3434,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.2'   # .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.3'   # .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.

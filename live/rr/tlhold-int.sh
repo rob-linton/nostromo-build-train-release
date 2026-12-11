@@ -12,6 +12,8 @@ tlhold_filter() {
   if [[ " $k " == *" scripts/check-tests-lane.sh "* ]]; then
     echo "${now:-$(date -u +%TZ)} CAPTAIN-NO-WHOLECRATE: tests-lane dropped #$p ${3:0:8} (no whole-crate run per change; Captain 12 Dec)" >> "${LOG:-/dev/stderr}"
     k=" $k "; k=${k// scripts\/check-tests-lane.sh / }; k=${k# }; k=${k% }; [ -n "$k" ] || { echo ""; return; }; fi
+  # CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L6): a change past 40 launched jobs gets no cover launch until the XO decides (rr/overbudget.sh).
+  . /var/tmp/example-lane/rr/overbudget.sh; local l6ob; if l6ob=$(l6_overbudget "$p" "cover$p"); then echo "${now:-$(date -u +%TZ)} $l6ob (cover gates ${k// /,})" >> "${LOG:-/dev/stderr}"; echo ""; return; fi
   if [ ! -e "${TLHOLD_FLAG:-$RR/TL-HOLD-INT}" ] || [[ " $k " != *" scripts/check-tests-lane.sh "* ]]; then wc_filter "$p" "$k" "${3:-}"; return; fi
   b=${TLHOLD_BASE-$(gh pr view "$p" -R ExampleOrg/sample_project --json baseRefName -q .baseRefName 2>/dev/null)}
   case "$b" in
