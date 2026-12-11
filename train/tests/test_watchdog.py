@@ -1985,6 +1985,14 @@ def attempt_numbers_and_launch_counts_come_from_the_real_store():
     eq(got, {"l5t1-aaaaaaaa-b": 1, "l5t1-aaaaaaaa-c": 2, "l5t1-bbbbbbbb-b": 1, "l5g1-aaaaaaaa-b": 1}, "attempt numbers")
     r = c.execute("SELECT launches, heads FROM change_launches WHERE pr=1").fetchone()
     eq((r["launches"], r["heads"]), (4, 2), "launches and commits of change 1")
+    # a slot-mover move: the queued row ends NOT-RUN and its twin runs; the move costs no launch (optimiser 12 Dec, L6 #85871)
+    c.execute("INSERT INTO rows (tag, host, slot, sha8, stem, kind, pr, launched_at, state, notrun) VALUES (?,?,?,?,?,?,?,?,?,?)",
+              ("l5t1-bbbbbbbb-c", "worker_a", "c", "bbbbbbbb", "l5t1", "lane", 1, 310, "notrun", "cancelled-while-queued reason=moved-by-slot-mover-to-d"))
+    c.execute("INSERT INTO rows (tag, host, slot, sha8, stem, kind, pr, launched_at, state) VALUES (?,?,?,?,?,?,?,?,?)",
+              ("l5t1-bbbbbbbb-d", "worker_a", "d", "bbbbbbbb", "l5t1", "lane", 1, 311, "queued"))
+    c.commit()
+    r = c.execute("SELECT launches, not_run, rows FROM change_launches WHERE pr=1").fetchone()
+    eq((r["launches"], r["not_run"], r["rows"]), (5, 1, 6), "a moved row: its NOT-RUN original costs no launch, its queued twin counts once")
     c.execute("DELETE FROM rows")
     c.commit()
     c.close()

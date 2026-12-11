@@ -71,9 +71,13 @@ SELECT r.*, row_number() OVER (PARTITION BY r.stem, r.sha8 ORDER BY COALESCE(r.l
 FROM rows r;
 
 -- Row launches per change (the first paper: median 9, 90th percentile 40, maximum 131 over a change's life).
+-- launches counts rows that ran or will run: a row that ended NOT-RUN (cancelled while queued: moved by the slot-mover, a stale
+-- head, superseded) never took a slot, and its moved twin is the one that runs, so a move costs no launch (rule 4, L6 #85871,
+-- the optimiser 12 Dec). not_run counts those rows; rows = both.
 DROP VIEW IF EXISTS change_launches;
 CREATE VIEW change_launches AS
-SELECT r.pr AS pr, count(*) AS launches, count(DISTINCT r.sha8) AS heads,
+SELECT r.pr AS pr, sum(CASE WHEN r.state = 'notrun' THEN 0 ELSE 1 END) AS launches,
+       sum(CASE WHEN r.state = 'notrun' THEN 1 ELSE 0 END) AS not_run, count(*) AS rows, count(DISTINCT r.sha8) AS heads,
        min(COALESCE(r.launched_at, r.queued_at, r.started_at)) AS first_launch, max(COALESCE(r.launched_at, r.queued_at, r.started_at)) AS last_launch
 FROM rows r WHERE r.pr IS NOT NULL GROUP BY r.pr;
 """
