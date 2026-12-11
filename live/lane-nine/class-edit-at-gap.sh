@@ -15,6 +15,8 @@ case "$MODE" in
   *) echo usage; exit 2 ;;
 esac
 exec 9>${CLASS_LOCK:-/var/tmp/lane-nine/batch-gn/.class.lock}; flock 9
+# NXT=__EOF__: the anchor must be the LAST line (append at the tail); else the line after it must match NXT.
+nxt_ok() { if [ "$NXT" = __EOF__ ]; then [ "$1" -gt "$2" ]; else sed -n "$1p" "$3" | grep -qE "$NXT"; fi; }
 for t in 1 2 3; do
   until N=$(gap); do sleep 2; done
   T=$(date -u +%Y%m%dT%H%M%SZ); n0=$(grep -c '' $C)
@@ -24,9 +26,9 @@ for t in 1 2 3; do
     chk() { [ "$(grep -c '' $C.new.$$)" = $want ] && [ "$(grep -cE "$PAT" $C.new.$$)" = 0 ]; }
   else
     while IFS= read -r x; do k0=$(printf '%s' "$x" | cut -d' ' -f1); grep -qE "^${k0}( |\$)" $R/class-release.txt $R/class-members.txt $R/class-onething.txt && { echo "ABORT: $k0 already in a class file"; exit 1; }; done < "$LF"
-    k=$(grep -nE "$PAT" $C | cut -d: -f1); sed -n "$((k+1))p" $C | grep -qE "$NXT" || { echo "ABORT: line after anchor does not match $NXT"; exit 1; }
+    k=$(grep -nE "$PAT" $C | cut -d: -f1); nxt_ok $((k+1)) $n0 $C || { echo "ABORT: line after anchor does not match $NXT"; exit 1; }
     m=$(grep -c '' "$LF"); awk -v f="$LF" -v k=$k '{print} NR==k{while((getline x < f)>0) print x}' $C > $C.new.$$; want=$((n0+m))
-    chk() { [ "$(grep -c '' $C.new.$$)" = $want ] && [ "$(sed -n "$((k+1)),$((k+m))p" $C.new.$$)" = "$(cat "$LF")" ] && sed -n "$((k+m+1))p" $C.new.$$ | grep -qE "$NXT" && diff <(grep -vxFf "$LF" $C.new.$$) $C >/dev/null; }
+    chk() { [ "$(grep -c '' $C.new.$$)" = $want ] && [ "$(sed -n "$((k+1)),$((k+m))p" $C.new.$$)" = "$(cat "$LF")" ] && nxt_ok $((k+m+1)) $want $C.new.$$ && diff <(grep -vxFf "$LF" $C.new.$$) $C >/dev/null; }
   fi
   chmod --reference=$C $C.new.$$
   chk || { echo "ABORT: count/placement"; rm -f $C.new.$$; exit 1; }
