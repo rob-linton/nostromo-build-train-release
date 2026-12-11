@@ -71,9 +71,15 @@ LANE_SIX = os.environ.get('GUEST_ROWS_LANE_SIX', '/tmp/lane_six')
 
 MAX_PER_ROUND = 2            # launcher calls in one round
 FAIL_MAX = 3                 # tries of a row at a commit that ended "failed"
-HOLD_WAIT_S = 14400          # how long lane 6's command waits for a slot inside one call: as its own launchers do (slotdefault.sh's 4 h)
+HOLD_WAIT_S = 90             # how long lane 6's command waits for a slot inside one call (slotdefault.sh's SLOTPICK_HOLD_WAIT_S)
                              # 9 Dec 2026: at 0, each call left the picker's ORDERED line on its first HOLD and came back two minutes
-                             # later at its end, behind ~150 waiters: it could never start. The round lock keeps the next timer runs out.
+                             # later at its end, behind ~150 waiters: it could never start. So it became 14400 (85f7a5c).
+                             # 11 Dec 2026 (L6, XO and observer YES): 14400 held ONE round "activating" for over an hour on two class-5
+                             # calls (#86185), so no other guest row launched. 85f7a5c's reason no longer holds: slotpick.sh keeps a
+                             # hint's FIRST ask in rr/slotpick-first-ask.tsv, and a new waiter line with the same hint ("<row> #<change>",
+                             # the same every round) takes that age back when its old line left under 3600 s ago; only a pick drops it.
+                             # At 90 the call ends "not yet" (slotdefault's HELD-NOT-LAUNCHED), the round ends, and the next round's
+                             # ask keeps the row's place. In plain English: wait briefly, give up the turn, keep the place in the queue.
 CALL_TIMEOUT_S = HOLD_WAIT_S + 300   # one call: the wait in the picker's line, the slot pick and the detached launch (its ssh step allows 120 s)
 PATH_MAX = G.PATH_MAX        # a path or a script word from a change is at most this long (the planner leaves a longer one out)
 OUT_MAX = 20000              # at most this much of a call's output is read
