@@ -11,6 +11,7 @@ set -u; cd /var/tmp/example-lane/rr
 T=${1:?tagprefix}; H=${2:?sha}; shift 2; [ ${#H} = 40 ] || { echo NEED-FULL-SHA; exit 2; }
 ( . ./slot${L6_SLOT}-q.sh; P="$P|^ *Running |^ *Doc-tests |^test result|panicked|FAILED|^warning|^error|^ *--> |^E2E-|passed|failed"   # L6 10 Dec (XO 14:1xZ): |^GATEEV is appended below ONLY when a step was GATEEV-wrapped, so a pinned step (T:lk-build, 9 Dec pin) keeps its byte-exact command text
 eval "$(declare -f q | sed -f /tmp/lane_six/q-rows-run.sed)"   # L6 5 Dec: Running + result lines in ONE ordered pass (L9: signer ties a result to the Running line before it)
+. /var/tmp/example-lane/rr/q-faildetail.sh   # FD (L7, observer OK 12 Dec 10:1x; XO YES for this copy): a failing step keeps its panic/assert lines and every [test-lane] line in an FD-KEPT side file
 # Observer 08:39 / 09:25 (XO 5 Dec): while cluster-mode is off by the Captain's order (gated-rows.py PER_PR_EXCLUDE holds
 # sample_project-api[cluster-mode]; cluster-mode-off.py, fail closed: unknown = on), the step labelled exactly
 # T:node-fingerprint (a cluster-only source scan) does not run, so no member waits on it. It is REPLACED by an instant

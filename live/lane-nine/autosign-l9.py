@@ -588,6 +588,17 @@ _RACE = 'scripts/test-lane-claim-race-test.sh'
 assert _RACE not in GATE_SUCCESS_MAP_V2 and _RACE not in GATE_SUCCESS_MAP, 'race: already mapped'
 GATE_SUCCESS_MAP_V2[_RACE] = (r'^== (?P<n>[1-9][0-9]*) passed, 0 failed, 0 no data ==$', lambda m: _n(m) if _n(m) >= 9 else 0)
 GATE_ENV_DENY_V2[_RACE] = ['C8_ROUNDS', 'SAMPLECI_TEST_LANE*']
+# L9 12 Dec (#86247; observer YES <placeholder> (delegated; not the Captain's words), via XO): the verification-site build check.
+# rr/script-serves.txt maps build.py and regenerate.sh to it (T:regenerate). Its only success line (regenerate.sh :76 at 43eed2aa)
+# is printed after every check passed: build.py exit 0 (:61-63), a page count reported and index.html written (:66-70), and
+# reported == pages == sources (find's own count, floor > 0; :71-74), then the script ends (exit 0 by set -e). Every failure path
+# exits 1 or 2 with BUILD BROKEN / BUILD INCOMPLETE / COULD NOT LOOK. The entry requires pages == sources (backreference) and
+# at least 1; the step must be exactly `bash Documentation/verification/site/regenerate.sh --check` (the scratch-dir check mode;
+# without --check the script builds into the tree and prints "Done.", which never matches).
+_REGEN = 'Documentation/verification/site/regenerate.sh'
+assert _REGEN not in GATE_SUCCESS_MAP_V2 and _REGEN not in GATE_SUCCESS_MAP, 'regen: already mapped'
+GATE_SUCCESS_MAP_V2[_REGEN] = (r'^VERIFICATION-SITE VERDICT=PASS pages=(?P<n>[1-9][0-9]*) sources=(?P=n)$', _n)
+GATE_CMD_V2[_REGEN] = r'(?:env -C \.\. )?bash (?:\.\./)?Documentation/verification/site/regenerate\.sh --check'
 
 # XO 00:0xZ: a mapped gate that EXECUTES tests but whose green line carries no count must also show >= 1 executed test in the
 # same step (the collector's @@V count of that step's 'test result: ok. N passed' / nextest 'Summary ... N passed' lines);
@@ -3476,7 +3487,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.6'   # .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.7'   # .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.

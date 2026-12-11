@@ -11,6 +11,7 @@ set -u; cd /var/tmp/example-lane/rr
 T=${1:?tagprefix}; H=${2:?sha}; shift 2; [ ${#H} = 40 ] || { echo NEED-FULL-SHA; exit 2; }
 ( . ./slot${L6_SLOT}-q.sh; P="$P|^test result|panicked|FAILED|^warning|^error|^ *--> |^E2E-|passed|failed"
 eval "$(declare -f q | sed 's/head -n 40/head -n 400/; s/tail -n 8/tail -n 40/')"
+. /var/tmp/example-lane/rr/q-faildetail.sh   # FD (L7 draft): a failing step keeps its panic/assert lines and every [test-lane] line
 # Observer 08:39 / 09:25 (XO 5 Dec): while cluster-mode is off by the Captain's order (gated-rows.py PER_PR_EXCLUDE holds
 # sample_project-api[cluster-mode]; cluster-mode-off.py, fail closed: unknown = on), the step labelled exactly
 # T:node-fingerprint (a cluster-only source scan) does not run, so no member waits on it. It is REPLACED by an instant

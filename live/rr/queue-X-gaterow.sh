@@ -174,6 +174,7 @@ eval "$(declare -f q | sed 's/head -n 40/head -n 400/; s/grep -E -A4/grep -E -A6
 # L6 5 Dec (c; L9: exactly ONE GATE-CMD line per script per row): with the flag, the T: tail section of q() skips GATE-CMD
 # lines (the P grep keeps the one line); without the flag q() is untouched.
 if [ "${L6_GATEROW_CMDLINE:-0}" = 1 ]; then eval "$(declare -f q | sed 's#tail -n 30 \(/tmp/l6o[^;]*\);;#grep -av ^GATE-CMD \1 | tail -n 30;;#')"; fi
+. /var/tmp/example-lane/rr/q-faildetail.sh   # FD (L7 draft): a failing step keeps its panic/assert lines and every [test-lane] line
 # L6 3 Dec (XO/observer, tests-lane batch trial): L6_STEP_ENV="K=V ..." is exported at the start of every step of this row
 # (names [A-Z_][A-Z0-9_]*, values [A-Za-z0-9._/:-]*, anything else refuses the launch). L6_ prefix: the launch record keeps it.
 # XO 2 Dec 06:3xZ (fix A): gate scripts call scripts/test-lane.sh themselves; without this they got its default 10-15 (6 lanes

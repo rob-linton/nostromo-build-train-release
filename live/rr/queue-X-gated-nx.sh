@@ -25,6 +25,7 @@ if [ "${L6_GATED_SWEEP:-0}" != 1 ]; then EXC=" $(sed -n "s/^PER_PR_EXCLUDE = {\(
 [ ${#R[@]} -gt 0 ] || { echo "GATED-NONE ${H:0:8}"; exit 0; }
 ( . ./slot${L6_SLOT}-q.sh; P="$P|^test result|panicked|FAILED|left:|right:|^error|^ *--> |^     Running|^running [0-9]+ test|STEPSECS|Summary \\["
 eval "$(declare -f q | sed 's/head -n 40/head -n 6000/; s/grep -E -A4/grep -E -A12/; s/tail -n 8/tail -n 12/')"; L6_NEED=80; L6_CAP=260
+. /var/tmp/example-lane/rr/q-faildetail.sh   # FD (L7 draft): a failing step keeps its panic/assert lines and every [test-lane] line
 APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
 NX="SAMPLECI_TEST_PG_HOST=${L6_NX_PG:-127.0.0.12} ../scripts/nextest-lanes.sh --slots ${L6_NX_SLOTS:-12} --"
 X=(); for r in "${R[@]}"; do r=${r//\$APIF/$APIF}; lab=${r%%|*}; cmd=${r#*|}
