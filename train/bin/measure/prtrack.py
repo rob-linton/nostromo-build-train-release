@@ -195,7 +195,7 @@ def read_waits(path=None):
 
 def read_owners(path=None):
     """Read only. OWNERS -> {pr: owner}. A line without all three fields, a PR that is not a number, or an owner that is
-    not L<digit>, guest:<login> or 'unowned' is not read; a later line for the same PR wins."""
+    not L<number>, guest:<login> or 'unowned' is not read; a later line for the same PR wins."""
     out = {}
     try:
         for ln in open(path or OWNERS, errors='replace'):
@@ -203,7 +203,7 @@ def read_owners(path=None):
             if ln.startswith('#') or len(w) < 3 or not w[0].strip().isdigit() or not w[2].strip():
                 continue
             o = w[1].strip()
-            if re.fullmatch(r'L\d|guest:[A-Za-z0-9-]+|unowned', o):
+            if re.fullmatch(r'L\d+|guest:[A-Za-z0-9-]+|unowned', o):
                 out[int(w[0])] = o
     except OSError:
         pass
