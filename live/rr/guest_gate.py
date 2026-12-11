@@ -181,7 +181,7 @@ def _pushers(pr, fleet, guests):
 STRICT = {"DENY": 0, "UNKNOWN": 1, "GUEST": 2, "NONE": 3, "FLEET": 4}   # observer 11:47: the stricter verdict wins
 
 
-def verdict(pr):
+def verdict(pr, draft_ok=False):
     """(FLEET|GUEST|DENY|UNKNOWN, reason) for one PR dict (gh pr list fields). No I/O but the two login files and, for a
     fleet-authored PR on ExampleOrg/sample_project, GitHub's push record of its head branch (_pushers; cached per head).
     Review H2: an unreadable or empty FLEET-LOGINS blocks GUESTS only; any other author is treated as before (FLEET).
@@ -210,12 +210,14 @@ def verdict(pr):
         return "DENY", f"unlisted-author {a or '?'}"
     if pr.get("isCrossRepository") or (pr.get("headRepositoryOwner") or {}).get("login") != OWNER:
         return "DENY", "fork: the branch must be on ExampleOrg/sample_project"
-    if pr.get("isDraft"):
+    if pr.get("isDraft") and not draft_ok:
         return "DENY", "draft"
     if "hold" in {l.get("name") for l in pr.get("labels") or []}:
         return "DENY", "hold label"
     if pr.get("baseRefName") != "main":
         return "DENY", f"not-on-main (base {pr.get('baseRefName')})"
+    if pr.get("isDraft"):   # draft_ok: only row_gate sets it, for a fleet lane's hand row (HAND_ROW); hold/fork/base still apply
+        return "GUEST", "listed author, DRAFT (a fleet lane's hand row), on main, no hold" + via
     return "GUEST", "listed author, ready, on main, no hold" + via
 
 
@@ -253,7 +255,7 @@ def _rest_pr(p):
             "labels": [{"name": l.get("name")} for l in p.get("labels") or []]}
 
 
-def _by_rest(sha):
+def _by_rest(sha, draft_ok=False):
     """(kind, PR, why) from GitHub's commit->pulls API. Review H1: only "No commit found" (a union tree, never pushed) is
     NONE; any other error is UNKNOWN, and an UNKNOWN row is not launched (its launcher retries)."""
     if OFFLINE:
@@ -268,21 +270,21 @@ def _by_rest(sha):
     if not op:
         return "NONE", 0, "no open PR has this head"
     _note_heads(op)
-    ks = [(verdict(x), x["number"]) for x in op]
+    ks = [(verdict(x, draft_ok), x["number"]) for x in op]
     # observer 11:47 (was: the fleet verdict wins): a head shared by several PRs takes the STRICTEST verdict
     (k, why), n = min(ks, key=lambda v: STRICT.get(v[0][0], 0))
     return k, n, why
 
 
-def sha_verdict(sha):
+def sha_verdict(sha, draft_ok=False):
     """(kind, PR or 0, reason) for a row at `sha`: FLEET | GUEST | DENY | NONE (no open non-fleet PR has this head and it
     was never one) | UNKNOWN (cannot tell: not launched, retried)."""
     prs = snapshot()
     hit = [x for x in prs if x["headRefOid"] == sha]
     if hit:   # observer 11:47: several open PRs at one head take the STRICTEST verdict
-        (k, why), x = min(((verdict(x), x) for x in hit), key=lambda v: STRICT.get(v[0][0], 0))
+        (k, why), x = min(((verdict(x, draft_ok), x) for x in hit), key=lambda v: STRICT.get(v[0][0], 0))
         if k == "GUEST" and _snap_age() > GUEST_SNAP_MAX_S and not OFFLINE:
-            return _by_rest(sha)   # a stale GUEST is re-read (it may have turned draft or got `hold`)
+            return _by_rest(sha, draft_ok)   # a stale GUEST is re-read (it may have turned draft or got `hold`)
         return k, x["number"], why
     hist = [n for h, n in _heads() if h == sha]
     if hist:   # a non-fleet head seen before: open PRs are in the snapshot, so it is an old head or a closed PR
@@ -291,13 +293,13 @@ def sha_verdict(sha):
         # L6 9 Dec (XO, #86105 ARM-REFUSED 03:05Z): the snapshot is a cache; never DENY a known head from it alone. GitHub's
         # commit->pulls read decides: an open PR at this head takes its own verdict, UNKNOWN is retried (not launched),
         # and only NONE (no open PR has this head) keeps the old-head / not-open refusal below.
-        k, rn, why = _by_rest(sha)
+        k, rn, why = _by_rest(sha, draft_ok)
         if k != "NONE":
             return k, rn, why
         if n in cur:
             return "DENY", n, f"old head: #{n} is now at {cur[n]['headRefOid'][:8]}"
         return "DENY", n, f"#{n} is not open"
-    return _by_rest(sha)   # a head newer than the snapshot (or a union tree)
+    return _by_rest(sha, draft_ok)   # a head newer than the snapshot (or a union tree)
 
 
 def _row_states(tags):
@@ -332,10 +334,20 @@ def guest_rows_running(states=None):
     return sum(1 for t in tags if st.get(t) != "ENDED") + guest_arms_running()
 
 
+# L6 12 Dec (XO + observer YES in principle, #86099): a fleet lane's HAND row (tag l<lane digit><letters><PR>..., e.g.
+# l7cv16099) at a guest's DRAFT head reads GUEST (guest tier, counted against the GUEST-CAPS rows cap) instead of DENY "draft",
+# so a lane can test a guest draft by hand (Captain rule 2). Every automatic path keeps DENY: the guest launcher's tags
+# (gfe/gfa/a<PR>r/glk/gated/a<PR>tls/gcb), autocover (cover/gated/gatednx) and intake never start with l<digit>. Hold, fork,
+# unlisted-author and not-on-main still DENY a hand row. In plain English: a lane may run its own tests on a guest's
+# unfinished pull request; nothing automatic does.
+HAND_ROW = re.compile(r"l[1-9][a-z]+[0-9]{4,6}([^0-9].*)?")
+
+
 def row_gate(tag, sha, states=None):
     """slot_tier.py calls this for every row. (kind, reason): NONE/FLEET launch as before; GUEST launches in the guest
-    tier (the row is recorded); DENY, CAP and UNKNOWN are not launched (UNKNOWN and CAP: the launcher retries)."""
-    k, n, why = sha_verdict(sha)
+    tier (the row is recorded); DENY, CAP and UNKNOWN are not launched (UNKNOWN and CAP: the launcher retries).
+    A fleet hand row (HAND_ROW) at a guest draft head reads GUEST (L6 12 Dec, #86099)."""
+    k, n, why = sha_verdict(sha, draft_ok=bool(HAND_ROW.fullmatch(tag or "")))
     if k != "GUEST":
         return k, (f"#{n} " if n else "") + why
     c = caps()["rows"]
