@@ -41,6 +41,15 @@ check('a lane in the branch name: PR/agents-l4-..., l8/..., ...-l2-...', [P.owne
 check('no lane and the fleet account: unowned; an outside author: guest:<login>', P.owner_of('PR/share-x', 'demo-maintainer') == 'unowned' and P.owner_of('feature/x', 'guest') == 'guest:guest')
 check('a number that only looks like a lane is not one ("l10n-fixes", "pr-l15")', P.owner_of('l10n-fixes', 'demo-maintainer') == 'unowned')
 
+_td = tempfile.mkdtemp()
+_of = os.path.join(_td, 'owners.tsv')
+open(_of, 'w').write('# comment\n85450\tL7\tXO 11 Dec via L7\n86058\tL1\tXO 11 Dec\n86058\tL3\tlater line wins\n'
+                     '99\tL7\n100\tbogus\tx\nabc\tL2\tx\n101\tguest:guest-contributor\tx\n')
+_ow = P.read_owners(_of)
+check('owners.tsv: a ruled owner per PR; a later line wins; lines missing a field, with a bad owner or a bad PR are not read',
+      _ow == {85450: 'L7', 86058: 'L3', 101: 'guest:guest-contributor'})
+check('owners.tsv absent: no overrides', P.read_owners(os.path.join(_td, 'none.tsv')) == {})
+
 print('# stages, in order')
 check('draft first, whatever else is true', st(pr(isDraft=True), facts(held=True))[0] == 'DRAFT')
 check('a hold label or a HOLD file: HELD', st(pr(), facts(held=True))[0] == 'HELD')
@@ -120,6 +129,9 @@ check('without the log: the store reason (stale, #85816 9 Dec)', _a['why'].start
 check('with the log at the current head: its reason, and the verdict time stays the store one when the verdict is the same',
       _b['why'].startswith('R: T:check-tests-lane newest rc=1') and _b['signer'] == 'REFUSE' and _b['mins'] == _a['mins'])
 _o = P.gather(NOW, _c, [pr()], [], [], {7001: (NOW - 300, 'SIGN', 'dddddddd', [])})[0]
+check('gather: an owners.tsv entry overrides the branch-name owner; without one the branch name decides',
+      P.gather(NOW, _c, [pr()], [], [], owners={7001: 'L7'})[0]['owner'] == 'L7' and P.gather(NOW, _c, [pr()], [], [])[0]['owner'] == 'L4')
+check('gather: the reason for a draft names the ruled owner', 'its author (L7)' in P.gather(NOW, _c, [pr(number=7099, isDraft=True)], [], [], owners={7099: 'L7'})[0]['why'])
 check('a log block at another head is ignored', _o['why'] == _a['why'] and _o['signer'] == 'REFUSE')
 _s = P.gather(NOW, _c, [pr()], [], [], {7001: (NOW - 300, 'SIGN', H[:8], [])})[0]
 check('the log verdict differs from the store: the log wins, with its own time', _s['signer'] == 'SIGN' and _s['stage'] == 'SIGNED')
