@@ -19,7 +19,9 @@ while [ $(date +%s) -lt $end ]; do
       # launched, a HOLD-* file, gh/fetch/CI-pending/no-verdict blips) means WAIT here: the items behind it are not tried.
       # (review HIGH-1) a launch that failed (UNION-ERROR) is item-specific; a wait older than AML_WAIT_MAX (90 min) on the
       # same head is recorded as a skip and the loop goes on, so one stuck item never stops the queue.
-      *"union check launched"*UNION-ERROR*|*"no grading receipt"*|*"REFUSE #$p CI RED"*|*"REFUSE #$p CI FAILURE"*|*"anchors on result"*|*"regen on result"*|*"chain order"*|*"stack carry"*|*"vec row"*|*vecrow*|*"signer recheck: RECHECK-"*|*"sim: merge-tree rc=1"*)
+      # L9 12 Dec (observer 02:13 AEDT, via XO): a DRAFT is item-specific (Captain rule 1: a draft is unfinished; the author marks it
+      # ready once), so it is skipped like the rest and the items behind it are tried (#85778 draft held #85441 up to 90 min).
+      *"union check launched"*UNION-ERROR*|*"no grading receipt"*|*"REFUSE #$p CI RED"*|*"REFUSE #$p CI FAILURE"*|*"anchors on result"*|*"regen on result"*|*"chain order"*|*"stack carry"*|*"vec row"*|*vecrow*|*"signer recheck: RECHECK-"*|*"sim: merge-tree rc=1"*|*"REFUSE #$p draft"*)
         echo "$p $h $(date +%s) ${o:0:160}" >> $UD/chain-skip.txt; echo "SKIP-ITEM #$p (item-specific refusal: left out of the chain 15 min)";;
       *"union check RED"*|*"union HELD"*) ;;
       *REFUSE*) w0=$(awk -v p=$p -v h=$h '$1 == p && $2 == h {print $3; exit}' $UD/inorder-wait.txt 2>/dev/null)

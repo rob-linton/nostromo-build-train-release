@@ -200,7 +200,7 @@ if [ -n "$ORD" ]; then
   # later row with the same hint starts at 0. Aging only reorders; it adds no starts.
   OAGESTEP=${SLOTPICK_AGE_STEP_S:-3600}; OAGEFL=${SLOTPICK_AGE_FLOOR:-2}; OFAF=${SLOTPICK_FIRSTASK:-$(dirname "$0")/slotpick-first-ask.tsv}; OFAGAP=${SLOTPICK_FIRSTASK_GAP_S:-3600}
   [[ "$OAGESTEP" =~ ^[0-9]+$ ]] && [ "$OAGESTEP" -gt 0 ] || OAGESTEP=3600; [[ "$OAGEFL" =~ ^[0-9]+$ ]] || OAGEFL=2; [[ "$OFAGAP" =~ ^[0-9]+$ ]] || OFAGAP=3600
-  [[ "$OC4AGE" =~ ^[0-9]+$ ]] || OC4AGE=1800; [[ "$OSTALE" =~ ^[0-9]+$ ]] || OSTALE=600; [[ "$OAGE" =~ ^[0-9]+$ ]] || OAGE=10800; [[ "$OWLOG" =~ ^[0-9]+$ ]] || OWLOG=60
+  [[ "$OC4AGE" =~ ^[0-9]+$ ]] || OC4AGE=1800; [[ "$OSTALE" =~ ^[0-9]+$ ]] || OSTALE=600; OHSIL=${SLOTPICK_HEAD_SILENT_S:-120}; [[ "$OHSIL" =~ ^[0-9]+$ ]] || OHSIL=120; [[ "$OAGE" =~ ^[0-9]+$ ]] || OAGE=10800; [[ "$OWLOG" =~ ^[0-9]+$ ]] || OWLOG=60
   OPR=$(grep -oE '#[0-9]+' <<< "${SLOTPICK_TAGHINT:-}" | head -n 1 | tr -d '#')
   [ -n "$OPR" ] || OPR=$(tr ' ' '\n' <<< "${SLOTPICK_TAGHINT:-}" | grep -m 1 -xE '[0-9]{4,6}')
   # L6 9 Dec 07:1xZ (observer order via XO; -54's replay: 11 release rows answered class 5 with the change number only in the row
@@ -258,7 +258,12 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
     [ ${#gone[@]} -gt 0 ] && ord_fa_left "$t" "${gone[@]}"
     out+=("$me"); printf '%s\n' "${out[@]}" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"
     [ -n "${_v3sh:-}" ] && _v3wb=("${out[@]}")   # v3 shadow: the list after this update, as just written (who survived the prune)
-    local r; r=$(awk -F'\t' -v t="$t" -v st="$OAGESTEP" -v fl="$OAGEFL" '{c = $2; if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; print c "\t" $3 "\t" $1}' "$OWF" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 \
+    # L6 12 Dec (XO order B, observer YES in principle; measured 14:30Z: 80 of 107 WAIT answers behind a head silent > 90 s): a waiter
+    # whose own last ask ("seen") is over SLOTPICK_HEAD_SILENT_S (120 s = two missed 60 s HOLD sleeps) old is left out of the RANKING
+    # (not pruned: it keeps its line, and its next ask puts it back in its place), so a silent head no longer holds the line for the
+    # 600 s prune. 0 = off (the old ranking). The caller itself is never left out. In plain English: a queue head that stopped
+    # asking steps aside until it asks again.
+    local r; r=$(_sp_me=$OID awk -F'\t' -v t="$t" -v st="$OAGESTEP" -v fl="$OAGEFL" -v hs="$OHSIL" 'BEGIN {me = ENVIRON["_sp_me"]} hs > 0 && $1 != me && t - $4 > hs {next} {c = $2; if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; print c "\t" $3 "\t" $1}' "$OWF" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 \
       | _sp_me=$OID awk -F'\t' -v t="$t" 'BEGIN {me = ENVIRON["_sp_me"]} NR == 1 {hd = $3; hc = $1; hw = t - $2} $3 == me {rk = NR; mc = $1} END {print hc "\037" hw "\037" rk "\037" mc "\037" hd}')
     IFS=$'\037' read -r OHEADC OHEADW ORANK OMEC OHEAD <<< "$r"; }
   ord_is_head() { [ "$OHEAD" = "$OID" ]; }
@@ -272,7 +277,7 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
       if [ "$id" = "$OID" ]; then [ -n "$hc" ] || hc=$c; [ $(( n + 1 )) -le "$ORDK" ] && [ "$c" = "$hc" ]; return; fi
       ord_tlhint "$h" && continue
       n=$(( n + 1 )); [ -n "$hc" ] || hc=$c; [ "$n" -ge "$ORDK" ] && return 1
-    done < <(awk -F'\t' -v t="$OUPT" -v st="$OAGESTEP" -v fl="$OAGEFL" '{c = $2; if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; print c "\037" $3 "\037" $1 "\037" $7}' "$OWF" | LC_ALL=C sort -t$'\037' -k1,1n -k2,2n -k3,3)
+    done < <(_sp_me=$OID awk -F'\t' -v t="$OUPT" -v st="$OAGESTEP" -v fl="$OAGEFL" -v hs="$OHSIL" 'BEGIN {me = ENVIRON["_sp_me"]} hs > 0 && $1 != me && t - $4 > hs {next} {c = $2; if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; print c "\037" $3 "\037" $1 "\037" $7}' "$OWF" | LC_ALL=C sort -t$'\037' -k1,1n -k2,2n -k3,3)
     return 1; }
   ord_may_pick() { ord_is_head && return 0; [ -n "$ORDR1" ] && ord_tlfull && { ord_r1; return; }
     [ "$ORDK" -gt 1 ] && [[ "${ORANK:-}" =~ ^[0-9]+$ ]] && [ "$ORANK" -le "$ORDK" ] && [ -n "${OHEADC:-}" ] && [ "${OMEC:-}" = "$OHEADC" ]; }   # the pick-or-WAIT gate only

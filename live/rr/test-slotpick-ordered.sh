@@ -43,9 +43,10 @@ ok 2 "age within class 3: the two younger are held, the oldest (a) picks" '[ $r1
 # 3 retries keep their place (PACE holds: a start 10 s ago on worker_a, the 120 s gap)
 reset; e0=; same=1; for k in $(seq 10); do echo "b $(( $(date +%s) - 10 ))" > "$T/ledger"; call r3 "r #555" SLOTPICK_HOST_GAP_S=120; [ -z "$e0" ] && e0=$(enq r3); [ "$(enq r3)" = "$e0" ] || same=0; done
 ok 3 "retries keep their place: 10 calls, one line, the first enq kept" '[ -n "$e0" ] && [ $same = 1 ] && [ "$(grep -c "^r3	" "$T/w.tsv")" = 1 ]'
-# 4 a stale head (seen 121 s ago: a frozen or stopped launcher) is pruned
+# 4 a silent head (seen 121 s ago: a frozen or stopped launcher) steps aside (L6 12 Dec: SLOTPICK_HEAD_SILENT_S, 120 s): the caller
+# picks; the silent head keeps its line (only the 600 s prune, SLOTPICK_WAITER_STALE_S, removes it), so its next ask finds its place
 reset; addw st 1 600 121 $ALIVE "s #111"; call n4 "n #555"
-ok 4 "stale head (seen 121 s ago) pruned: the class-5 caller picks" 'picked && [ -z "$(enq st)" ]'
+ok 4 "silent head (seen 121 s ago) steps aside: the class-5 caller picks, the head keeps its line" 'picked && [ -n "$(enq st)" ]'
 # 5 a dead pid is pruned
 bash -c 'exit 0' & dp=$!; wait $dp
 reset; addw dd 1 600 0 $dp "d #111"; call n5 "n #555"
