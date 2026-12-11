@@ -14,7 +14,7 @@
 # in step 7, and reads back the merged tree == the sim tree. Prints AUTOMERGED <PR> <head8> -> <sha> or REFUSE/STOP.
 set -uo pipefail
 P=${1:?pr} H=${2:?head} T=${3:?target}; RR=/var/tmp/example-lane/rr; G=/home/reviewer/src/sample_project; cd $G
-LOG=$RR/automerge-l9.log; say(){ echo "$(date -u +%TZ) $*" | tee -a $LOG; }
+LOG=$RR/automerge-l9.log; say(){ echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" | tee -a $LOG; }
 [ ${#H} = 40 ] || { say "REFUSE #$P need full head"; exit 1; }
 case $T in main|integration/ExampleOrg-agents) ;; *) say "REFUSE #$P bad target $T"; exit 1;; esac
 # XO merge-bar order (4): grade the post-merge tip checks first; a red one writes HOLD-INTEGRATION, refused just below.
