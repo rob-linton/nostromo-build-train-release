@@ -42,7 +42,7 @@ rm -f $T/rr/busy; settle; ok "(c1) slot freed: each gate launched exactly once" 
 reset; printf '%s' "{\"tag\": \"cover${P}h-$h8-z\", \"sha\": \"$H\", \"args\": \"$H cover${P}h scripts/check-a.sh\\\\ scripts/check-b.sh \"}" > $T/rr/launch/cover${P}h-$h8-z.json; touch $T/rr/launch/cover${P}g0000-$h8-old.json
 run; settle; ok "(a5) escaped multi-gate hand row (real format): nothing launched, HELD-DONE" '[ $(na) = 0 ] && [ $(nb) = 0 ] && grep -q "HELD-DONE #$P" $T/log'
 # (b1) a slot frees while the cover waits: the cover launches both gates in the background (old code: one try, 0 of 2)
-reset; touch $T/rr/busy; run; sleep 2; ok "(b1) while busy: pass returned, nothing launched yet, wait file present" '[ $(na) = 0 ] && [ -e $T/rr/launch/.autocover-wait-$P-$h8 ] && grep -q "LAUNCH-BG #$P" $T/log'
+reset; touch $T/rr/busy; run; sleep 2; ok "(b1) while busy: pass returned, nothing launched yet, NO wait file (L6 12 Dec, XO B: no launcher yield under the ordered picker)" '[ $(na) = 0 ] && [ ! -e $T/rr/launch/.autocover-wait-$P-$h8 ] && grep -q "LAUNCH-BG #$P" $T/log'
 rm -f $T/rr/busy; settle; ok "(b1) slot freed: both launched, wait file and marker gone" '[ $(na) = 1 ] && [ $(nb) = 1 ] && [ ! -e $T/rr/launch/.autocover-wait-$P-$h8 ] && [ ! -e $T/rr/launch/.autocover-held-$P-$h8 ]'
 # (b2) lp.sh pick yields while a fresh wait file exists (makes no slotpick call), then picks once it is gone
 if [ -n "$LP" ]; then cd $T; printf '#!/bin/bash\necho call >> %s/calls; echo q\n' $T > $T/slotpick.sh; : > $T/calls

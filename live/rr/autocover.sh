@@ -96,7 +96,11 @@ cover_launch() {
   # one-thing 3, else 4/5 as for any row naming a PR. L6_TAGSFX is kept in the launch record, so a mover relaunch keeps it.
   # (a) L6 5 Dec (XO): the marker goes down BEFORE the launch, so a pass killed mid-launch leaves it and the held loop retries
   # only the gates with no launch record; it is removed once every gate has one (cover_finish, or HELD-DONE).
-  : > "$hm"; : > "$RR/launch/.autocover-wait-$p-$h8"
+  # L6 12 Dec (XO order B, throughput): NO .autocover-wait marker. Under the ordered picker (PICKER-ORDERED, ORDERED-K=1) a launcher that
+  # yields to it (lp.sh pick: no ask while a marker is under 20 min old) keeps its rank, so a yielding HEAD blocked every waiter,
+  # covers included, until pruned at 600 s stale (14:29:04-14:43:05Z: head gatedl4kg14961 silent 841 s; no pick 14:33:28-14:38:45Z).
+  # The picker's class order already puts covers first. cover_finish still removes the (absent) file: harmless. Undo: restore the .bak.
+  : > "$hm"
   export RR LOG now; U_TAG="$ut" L6_TAGSFX="#$p" WC_MODE="$(wc_mode)" WC_DUE="${WC_DUE:-}" WC_DUELAUNCH=$wd env $ac setsid bash -c "$(declare -f cover_finish); cover_finish \"\$@\"" _ "$p" "$H" "$h8" "$k" "$hm" "$RR/launch/.autocover-wait-$p-$h8" "${AUTOCOVER_WAIT_S:-14400}" </dev/null >/dev/null 2>&1 &
   echo "$now LAUNCH-BG #$p $h8 gates: $k${ut:+ hint=$ut} (waits up to ${AUTOCOVER_WAIT_S:-14400}s for slots, pid $!)" >> "$LOG"
 }
