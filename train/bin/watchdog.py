@@ -334,7 +334,10 @@ def full_runs(c, now, every_s=600):
     res = {"t": int(now), "branches": {}}
     for branch, events in FULL_RUN_BRANCHES:
         runs = []
-        for event in events:   # gh filters one event per call; the runs of all of a branch's events are merged, newest first
+        # gh filters one event per call; the runs of all of a branch's events are merged, newest first. Known trap (observer,
+        # 11 Dec): gh's --branch filter is not fully reliable; if another branch's run ever slips in, add headBranch to
+        # --json and filter on it here.
+        for event in events:
             rc, out, _ = T.run(["gh", "run", "list", "-R", T.REPO_SLUG, "--workflow", "CI", "--branch", branch, "--event", event,
                                 "--limit", "6", "--json", "status,conclusion,createdAt,headSha,databaseId"], timeout=45)
             if rc != 0:
