@@ -2046,6 +2046,38 @@ def the_two_daily_full_runs_on_github_are_on_the_page_and_alert():
     assert "not read yet" in W.render_status(healthy(full_runs=None), {}, [])
 
 
+@case
+def full_runs_on_main_read_dispatch_runs_too():
+    # 11 Dec 2026: main's dispatch run 48701447891 (050a399d, after the fix-forward) was never read, because only main's
+    # "schedule" runs were; the page kept the older red 73859083 run. Both events are read and merged, newest first.
+    calls = []
+    def fake_run(argv, timeout=None):
+        b, e = argv[argv.index("--branch") + 1], argv[argv.index("--event") + 1]
+        calls.append((b, e))
+        rows = {("main", "schedule"): [{"status": "completed", "conclusion": "failure", "createdAt": "2026-12-11T00:24:20Z", "headSha": "73859083" + "0" * 32, "databaseId": 2}],
+                ("main", "workflow_dispatch"): [{"status": "completed", "conclusion": "success", "createdAt": "2026-12-11T02:51:56Z", "headSha": "050a399d" + "0" * 32, "databaseId": 3}],
+                ("integration/ExampleOrg-agents", "workflow_dispatch"): []}
+        return 0, json.dumps(rows[(b, e)]), ""
+    old_run, old_get, old_set = T.run, T.kv_get, T.kv_set
+    try:
+        T.run, T.kv_get, T.kv_set = fake_run, (lambda c, k, d=None: d), (lambda c, k, v: None)
+        class C:
+            def commit(self): pass
+        fr = W.full_runs(C(), calendar.timegm((2026, 12, 11, 4, 40, 0)))
+    finally:
+        T.run, T.kv_get, T.kv_set = old_run, old_get, old_set
+    eq(sorted(calls), [("integration/ExampleOrg-agents", "workflow_dispatch"), ("main", "schedule"), ("main", "workflow_dispatch")], "one call per branch and event")
+    eq([r["sha"] for r in fr["branches"]["main"]], ["050a399d", "73859083"], "main's runs merged, newest first")
+    f = healthy(full_runs=fr, merges_since={"main": 0, "integration/ExampleOrg-agents": 0})
+    assert not [a for a in W.evaluate(f)[0] if a.id == "FULL-RUN-RED main"], "a newer green dispatch run clears main's page"
+    # and a failed call still keeps the last good reading (no half-read branch)
+    T.run = lambda argv, timeout=None: (1, "", "boom")
+    try:
+        T.kv_get = lambda c, k, d=None: json.dumps({"t": 1, "branches": {"main": []}})
+        eq(W.full_runs(C(), calendar.timegm((2026, 12, 11, 4, 40, 0))), {"t": 1, "branches": {"main": []}}, "gh failed: the last reading")
+    finally:
+        T.run, T.kv_get = old_run, old_get
+
 # `v3ctl.py gate 24` as it printed on the fleet box at 06:47Z on 8 Dec 2026 (the INFO and OLD lines shortened)
 GATE_OUT = """one-host drain gate over the last 24.0 h: 1436 minutes sampled, 1934 rows started
   FAIL  demand, rows arriving an hour: 77.1   want <= 40.5 (one host's hourly starts at the level in force); median of 46 host-hours with work on offer all hour; arrivals = 1936 started -85 waiting
