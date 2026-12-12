@@ -1,0 +1,22 @@
+# Build train v3: one pass of the disk janitor (docs/DISK-JANITOR.md), started by train-disk-janitor.timer every 10 minutes.
+# It is the ONE owner of a build host's disk: before it is enabled the old loop (l6-reclaim-loop.service, or a
+# hand-started /tmp/lane_six/l6-reclaim-loop.sh) is stopped. Never two cleaners; a pass refuses to act while that unit is active.
+# A one-shot started by a timer: Restart= is not allowed on Type=oneshot and the timer is what runs it again, so this
+# unit has no Restart= and no [Install] section (enable the timer, not this). Installed by hand, as the per-PR
+# tracker's units are: it is not in install-v3.sh's list.
+# Off without touching systemd: touch ~/train-v3/DISK-JANITOR-OFF (the pass still runs and still writes its dead-man file).
+[Unit]
+Description=Build train v3: disk janitor pass (disk_janitor.py --apply: one budget over a build host's whole disk)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/src/build-train
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# the janitor reaches the build hosts through the shared build agent (rr/ssh-interim.sh, as evlog does)
+Environment=SSH_AUTH_SOCK=%t/nostromo-build.agent
+Nice=10
+ExecStart=/usr/bin/python3 -B %h/src/build-train/train/bin/disk_janitor.py --apply
+# one inventory (300 s at most) plus one apply (620 s at most), with room
+TimeoutStartSec=1200

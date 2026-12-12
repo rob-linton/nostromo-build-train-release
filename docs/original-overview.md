@@ -632,6 +632,7 @@ bash train/patches/main-batch-trial/test-main-batch-paths.sh <script dir>   # fa
 | `docs/STATE-2026-12-12.md` | **Current state since 12 Dec 2026**: one host, CI off and the status poster, automatic merges with no union check, what runs per PR and what runs twice a day and at the cut, citations at the cut, the launcher, the signer's credits and waivers, the kept-worktree trial, the switch files, the measured results, the approval route for a PR-hour cut |
 | `docs/MEASURE-TOOLS.md` | The read-only measure tools: the hourly scorecard, the profile, the red split and the pacing tools |
 | `docs/RUNBOOK.md` | What runs, where to look, how to switch each part off, the views and the tests |
+| `docs/DISK-JANITOR.md` | The disk janitor (`train/bin/disk_janitor.py`, built 12 Dec 2026, not installed): the one cleaner of a build host's disk, what it deletes and never deletes, the budget, the dry list, install and stop |
 | `docs/PLAN.md` | The v3 plan of 6 Dec 2026: the order, the constraints, the work packages, the operator's rulings, the night of 6 to 7 Dec |
 | `docs/SCHEDULER.md` | The engine: design, proof before switch-on, switching on and off, and a dated log of each pacing step |
 | `docs/CUTOVER.md` | Moving each loop from a hand-started process to its unit: the steps, the order, the rollback |
