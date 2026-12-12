@@ -116,7 +116,23 @@ for d in ('frontend', 'chat'):
         gr = g('grep', '-l', '-E', pat, H, '--', f'{d}/test/').stdout.split('\n')
         tests |= {l.split(':', 1)[1][len(d) + 1:] for l in gr if l.endswith('_test.dart')}
     tests = sorted(tests)[:60]
-    if tests:
+    # L6 12 Dec (XO order, PANEL MAJOR: #86243 and #86232 merged green and turned main red): the frontend named step ALSO runs every
+    # whole-tree ratchet test frontend/test/lint/*_test.dart (static scans of lib/, seconds each). The glob is expanded by the row's
+    # shell in the worktree at run time, so a lint test added later is picked up; a lint file already in the named list is not run
+    # twice. The named list itself is unchanged. Output keeps the s-feu form (/tmp/lane_six/s-feu.txt): [E] blocks, the last 2 lines
+    # (flutter's "All tests passed!" or "Some tests failed."), then the failing test names LAST, and the step exits with flutter's rc.
+    # chat/ is unchanged. In plain English: every frontend test row now also runs the lint checks that guard the whole app.
+    if tests and d == 'frontend':
+        ex = [t for t in tests if re.fullmatch(r'test/lint/[^/]+_test\.dart', t)]
+        sk = ('case $fl in ' + '|'.join(ex) + ') continue;; esac; ') if ex else ''
+        out.append(f'T:frontend-named-tests|({FL}; cd ../frontend/ && flutter pub get --enforce-lockfile > /dev/null || exit 9; '
+                   'fe_lint=; for fl in test/lint/*_test.dart; do [ -f "$fl" ] || continue; ' + sk + 'fe_lint="$fe_lint $fl"; done; '
+                   'echo "FE-LINT-RATCHET $(echo $fe_lint | wc -w) whole-tree lint test(s) from test/lint/*_test.dart:$fe_lint"; '
+                   'fo=$(mktemp); flutter test ' + ' '.join(tests) + ' $fe_lint > $fo 2>&1; fr=$?; '
+                   'grep -a -A12 "\\[E\\]\\$" $fo | head -n 120; echo "-- end:"; tail -n 2 $fo; '
+                   'echo "-- failing tests (last, so the row tail keeps them):"; grep -a "\\[E\\]\\$" $fo | sed -E "s#^.*/frontend/##" | sort -u | head -n 30; '
+                   'rm -f $fo; exit $fr)')
+    elif tests:
         out.append(f'T:{d}-named-tests|({FL}; cd ../{d}/ && flutter pub get --enforce-lockfile > /dev/null || exit 9; flutter test ' + ' '.join(tests) + ' 2>&1 | tail -n 60)')
 if not out: print(f'NAMED-COVER-NONE #{pr} {H[:8]}: no crate, frontend or chat file changed', file=sys.stderr); sys.exit(3)
 print('\n'.join(out))

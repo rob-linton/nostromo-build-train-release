@@ -1,4 +1,5 @@
 #!/bin/bash
+[ -z "${L6_CI_ONLY_STEPS:-}" ] || [ "$(printf '%s\n' "${@:3}")" = "$L6_CI_ONLY_STEPS" ] || { echo "CI-ONLY-MISMATCH ${1:-}: the row's steps differ from L6_CI_ONLY_STEPS (the signed-head allowance in lp.sh); nothing picked, nothing launched"; exit 3; }   # L6 12 Dec (optimiser): FIRST line, before budget/headgate/slot pick
 # CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L6 12 Dec, XO B second finding: moved ABOVE the slot pick, so an over-budget row never takes a pick or a PACE start). PR = L6_PLACE_PR, else L6_HEADCHECK word 1, else from the tag/hint.
 . /var/tmp/example-lane/rr/overbudget.sh; _obp=${L6_HEADCHECK:-}; _obp=${L6_PLACE_PR:-${_obp%% *}}; if l6_overbudget "$_obp" "${1:-} ${SLOTPICK_TAGHINT:-}"; then exit 3; fi
 # CAPTAIN ORDER 12 Dec 02:29 AEDT rule 2 (L6 12 Dec, XO): a lane HAND row on a DRAFT runs only what the change touches (rr/rule2.sh, L9). Above the slot pick, after rule 4. l6_rule2 returns 3 to refuse (|| exit 3); a missing helper refuses too (fail closed). Tokens: rr/rule2-tok.sh.

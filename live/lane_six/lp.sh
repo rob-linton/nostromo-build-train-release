@@ -19,6 +19,12 @@ l6_signed() { local f=${L6_SIGNS:-/var/tmp/lane-nine/live-signs.tsv} w; [ -r "$f
   w=$(head -n 1 "$f" | awk '$1=="#" && $2=="written" {print $3}'); [[ "$w" =~ ^[0-9]+$ ]] || return 1
   [ $(( $(date +%s) - w )) -le "${L6_SIGNS_MAX_AGE_S:-600}" ] || return 1
   awk -F'\t' -v p="$1" -v h="$2" 'NR > 1 && $1 == p && $2 == h {f = 1} END {exit !f}' "$f"; }
+# L6 12 Dec (optimiser; PR-hour cut): a row whose EVERY step is one of the signer-pinned CI literals (rr file L6_CI_PINNED,
+# /tmp/lane_six/ci-pinned-steps.txt: the exact T:rustfmt and T:flutter-analyze lines) may start on a signed head: the merge poster needs
+# that step AT the signed head, and a red one only makes the poster refuse. The launcher exports L6_CI_ONLY_STEPS (the row's steps,
+# one per line); queue-X-l1-rows-run.sh refuses (CI-ONLY-MISMATCH) when its real steps differ from that variable.
+l6_ci_only_ok() { local v=${L6_CI_ONLY_STEPS:-} pf=${L6_CI_PINNED:-/tmp/lane_six/ci-pinned-steps.txt} l n=0; [ -n "$v" ] && [ -r "$pf" ] || return 1
+  while IFS= read -r l; do [ -z "$l" ] && continue; grep -qxF -- "$l" "$pf" || return 1; n=$((n + 1)); done <<< "$v"; [ $n -gt 0 ]; }
 l6_signed_skip() { echo "SIGNED-HEAD $1 #$2 ${3:0:8}: the head holds a live sign (live-signs.tsv); not started" >&2
   echo "$(date -u +%FT%TZ) SIGNED-HEAD $1-${3:0:8} pr=$2 head=${3:0:8}" >> "${L6_SIGNED_LOG:-/var/tmp/example-lane/rr/signed-head-skips.log}"; }
 # L6 10 Dec (XO order; staged, not installed): HEAD RECHECK AFTER THE PICK, WITH THE SLOT GIVEN BACK. lp_postpick <tag> <PR> <slot>
@@ -70,7 +76,7 @@ lp_postpick() { local t=$1 p=$2 s=$3 c= o r n
   echo ""; }
 pick() { local s i=0 f=0 t0; t0=$(date +%s); while [ $(( $(date +%s) - t0 )) -lt "${L6_PICK_WAIT_S:-14400}" ]; do
   if [ -n "$(find "${LP_WAITDIR:-/var/tmp/example-lane/rr/launch}" -maxdepth 1 -name '.autocover-wait-*' -mmin -20 2>/dev/null | head -n 1)" ]; then sleep "${LP_YIELD_S:-30}"; i=$((i + 1)); continue; fi
-  if [ -n "${H:-}" ] && [[ "$2" =~ ^[0-9]+$ ]] && l6_signed "$2" "$H"; then l6_signed_skip "$1" "$2" "$H"; echo ""; return; fi
+  if [ -n "${H:-}" ] && [[ "$2" =~ ^[0-9]+$ ]] && l6_signed "$2" "$H"; then if l6_ci_only_ok; then [ -n "${_ciok:-}" ] || { echo "SIGNED-HEAD-CI-ALLOWED $1 #$2 ${H:0:8}: only the signer-pinned T:rustfmt/T:flutter-analyze steps (optimiser 12 Dec)" >&2; _ciok=1; }; else l6_signed_skip "$1" "$2" "$H"; echo ""; return; fi; fi
   s=$(SLOTPICK_FASTPOLL_OK=1 SLOTPICK_TAGHINT="$1 #$2" SLOTPICK_DB=$3 SLOTPICK_HOLD_OK=1 bash slotpick.sh </dev/null 2>/dev/null)
   if [ "$s" = HOLD-FASTPOLL ]; then f=$((f + 1)); [ $((f % 6)) = 0 ] && i=$((i + 1)); sleep "${LP_FAST_S:-5}"; continue; fi
   if [ -n "$s" ] && [ "$s" != HOLD ]; then
