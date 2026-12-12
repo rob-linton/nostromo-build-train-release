@@ -176,7 +176,7 @@ sw = ["CI-OFF", "CLIPPY-AT-CUT", "COVER-ONE-ROW", "GATES34-SCHEDULED", "GATESC-S
       "AUTO-ONE-OFF", "UNION-SKIP-OFF", "UNION-SKIP-INT-OFF", "KEPT-WT-OFF", "HOLD-ALL", "HOLD-MAIN", "HOLD-INTEGRATION"]
 print("6 SWITCHES present: " + " ".join(s for s in sw if os.path.exists(f"{RR}/{s}")))
 ps = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
-print("   loops: main merge " + ("UP" if "automerge-loop2.sh" in ps else "DOWN") + "; int merge " + ("UP" if "automerge-loop-l9.sh" in ps else ("idle, queue empty (the signer round restarts it)" if not open(f"{RR}/automerge-queue-int.txt").read().strip() else "DOWN WITH A QUEUE"))
+print("   loops: main merge " + ("UP" if "automerge-loop2.sh" in ps else "DOWN") + "; int merge " + ("UP" if "automerge-loop-l9.sh" in ps else ("idle, queue empty (the signer round restarts it)" if not open(f"{RR}/automerge-queue-int.txt").read().strip() else ("queue waiting for the signer round to restart the loop" if now - os.path.getmtime(f"{RR}/automerge-queue-int.txt") < 600 else "DOWN WITH A QUEUE OVER 10 MIN OLD")))
       + "; signer timer " + ("UP" if "autosign-timer" in ps else "DOWN") + "; int stop marker " + ("PRESENT" if os.path.exists("/var/tmp/lane-nine/AMRUN-STOPPED") else "absent"))
 
 # 7 outside authors (guests): the arm that runs their standard checks, then their own rows. A guest head whose arm never
