@@ -1,0 +1,24 @@
+# Program D (MASTER_PLAN §1D) unit, owner L6 (the runner script amrun.sh is L9's). XO panel MAJOR 2, 12 Dec: Restart=always.
+# Inventory row 9 (integration merge runner). The supervisor honours /var/tmp/lane-nine/AMRUN-STOPPED (a loop rc=2 stop that a person reads).
+[Unit]
+Description=Build train: integration merge runner (amrun-supervise.sh -> L9 amrun.sh -> automerge-loop-l9.sh) (L6/L9)
+Documentation=file:/var/tmp/example-lane/rr/PROGRAM-D-INVENTORY.md
+After=train-build-agent.service
+Wants=train-build-agent.service
+StartLimitIntervalSec=1800
+StartLimitBurst=10
+
+[Service]
+Type=simple
+IgnoreSIGPIPE=no
+WorkingDirectory=/var/tmp/lane-nine
+ExecStart=/usr/bin/env -i HOME=/home/reviewer USER=developer LOGNAME=developer LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/1000 SSH_AUTH_SOCK=/nonexistent/review/disabled-agent PATH=/home/reviewer/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin TRAIN_STOP_WAIT_S=1560 /bin/bash /var/tmp/example-lane/rr/one-copy.sh int-merge /bin/bash /var/tmp/example-lane/rr/amrun-supervise.sh bash /var/tmp/lane-nine/amrun.sh
+Restart=always
+RestartSec=60
+KillMode=mixed
+TimeoutStopSec=1620
+StandardOutput=append:/var/tmp/example-lane/rr/loop-logs/train-int-merge.out
+StandardError=inherit
+
+[Install]
+WantedBy=default.target

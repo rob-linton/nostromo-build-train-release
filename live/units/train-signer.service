@@ -1,4 +1,4 @@
-# Program D (MASTER_PLAN §1D) unit, owner L9. Installed by scripts/buildtrain/services/install.sh; edit HERE, then install + restart between rounds.
+# Program D (MASTER_PLAN §1D) unit, owner L9. L6 12 Dec: Restart=always (XO panel MAJOR 2; was on-failure). Installed by scripts/buildtrain/services/install.sh; edit HERE, then install + restart between rounds.
 [Unit]
 Description=Build train: signer timer (autosign-timer.sh, runs launch-missing.sh) (L9)
 Documentation=file:/var/tmp/example-lane/rr/PROGRAM-D-INVENTORY.md
@@ -13,7 +13,7 @@ Type=simple
 IgnoreSIGPIPE=no
 WorkingDirectory=/var/tmp/lane-nine
 ExecStart=/usr/bin/env -i HOME=/home/reviewer USER=developer LOGNAME=developer LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/1000 SSH_AUTH_SOCK=/nonexistent/review/disabled-agent PATH=/home/reviewer/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin TRAIN_STOP_WAIT_S=1560 /bin/bash /var/tmp/example-lane/rr/one-copy.sh signer /bin/bash /var/tmp/lane-nine/autosign-timer.sh
-Restart=on-failure
+Restart=always
 RestartSec=60
 KillMode=mixed
 TimeoutStopSec=1620
