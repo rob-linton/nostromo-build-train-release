@@ -4973,7 +4973,9 @@ def cutred_filter(why, gate_fn, logs):
             if rc in CUTRED_STOP_RCS and not named:
                 notes.append(f'CUT-DEFERRED: {g}: stopped rc={rc} in {f} with no named failure, not a result ({CUTRED_NOTE}); dropped "{w[:160]}"'); continue
             it, err = inh_items(ev)
-            items = ' '.join(sorted(it))[:1500] if it else f'UNREADABLE ({err}): read {f}'
+            if it and any(re.search(r'\s', x) for x in it):   # a gate's GATEEV-BAD lines hold spaces: the checker reads items as space-separated names, so the whole step must pass (L9 review of cut_watch_check.py)
+                items = f'WHOLE-STEP (gate, {len(it)} bad line(s)): read {f}'
+            else: items = ' '.join(sorted(it))[:1500] if it else f'UNREADABLE ({err}): read {f}'
         else:
             if rc in CUTRED_STOP_RCS:
                 notes.append(f'CUT-DEFERRED: {g}: arm step stopped rc={rc} ({f}), not a result ({CUTRED_NOTE}); dropped "{w[:160]}"'); continue
