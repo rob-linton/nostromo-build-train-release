@@ -2,7 +2,7 @@
 seen=""; hi=0; dw=0
 while true; do
   SEEN=/tmp/lane_six/watch-slots8.seen; touch $SEEN
-  python3 - <<'P' 2>&1 | while read -r l; do grep -qxF -- "${l%% *}" $SEEN || { echo "PICK $l"; echo "${l%% *}" >> $SEEN; }; done
+  python3 - <<'P' 2>&1 | while read -r l; do grep -qxF -- "${l%% *}" $SEEN || { : ; echo "${l%% *}" >> $SEEN; }; done
 import sqlite3
 c=sqlite3.connect('file:/home/reviewer/train-v3/state.db?mode=ro',uri=True)
 for t,s,st,q in c.execute("select tag,slot,state,coalesce(launched_at,queued_at) from rows where slot in ('2h','2i','2j','2k','2l','2m','2n','2o') and tag!='l6s2h-876d6430-2h'"): print(t,s,st,q)
