@@ -21,6 +21,16 @@ for e in "$@"; do p=${e%%:*}; h=${e#*:}
   gr=$(printf '%s' "$gro" | grep -c .)
   if [ "$gr" -gt 0 ] && [ ! -s /var/tmp/example-lane/gated-ok/$h ] && [ "${L6_GATED_WAIVE:-}" != "$h" ]; then echo "STOP #$p: $gr feature-gated row(s) apply and no GREEN receipt in gated-ok/${h:0:12} (python3 rr/gated-rows.py <clone> $EXP $h --labels)" | tee -a $LOG; exit 10; fi
   [ "$gr" -gt 0 ] && echo "  gated rows=$gr receipt: $(head -n1 /var/tmp/example-lane/gated-ok/$h 2>/dev/null || echo WAIVED-by-XO)" | tee -a $LOG
+  # L6 13 Dec (XO order, observer ruling): Dart-overlap analyze. #86292 + #86307 each added excludeSemantics to the same
+  # Semantics widgets; each analyzed clean alone, main broke ("Duplicated named argument"). When this PR and the branch
+  # both changed a .dart file since their merge-base, dart-overlap.sh analyzes the merged tree and the tip on worker_b;
+  # an error only the merged tree has = STOP (rc 11); could not run = STOP (rc 12, fail closed); no overlap / rr/DART-OVERLAP-OFF
+  # = rc 0. One line per verdict in rr/dart-overlap.log. Its run takes ~1 min, so the tip is re-read after it.
+  dov=$(bash ${MI_DART_OVERLAP:-/var/tmp/example-lane/rr/dart-overlap.sh} "$p" integration/ExampleOrg-agents "$EXP" "$h" </dev/null 2>&1); drc=$?
+  printf '%s\n' "$dov" | sed 's/^/  /' | tee -a $LOG
+  [ "$drc" = 0 ] || { echo "STOP #$p: dart-overlap rc=$drc: $(printf '%s\n' "$dov" | tail -n 1)" | tee -a $LOG; exit 14; }
+  m=$(git ls-remote origin refs/heads/integration/ExampleOrg-agents | cut -f1)
+  [ "$m" = "$EXP" ] || { echo "STOP #$p: integration $m != expected $EXP (moved during the dart-overlap check)" | tee -a $LOG; exit 3; }
   echo "$(date -u +%TZ) MERGE #$p head ${h:0:12} integration ${EXP:0:12} checks=$4" | tee -a $LOG
   for hf in HOLD-ALL HOLD-INTEGRATION; do [ -e /var/tmp/example-lane/rr/$hf ] && { echo "STOP #$p: $hf present at squash time: $(head -c 120 /var/tmp/example-lane/rr/$hf)" | tee -a $LOG; exit 6; }; done  # XO 1 Dec M4
   out=$(gh pr merge $p --squash --match-head-commit $h 2>&1); rc=$?

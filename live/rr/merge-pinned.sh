@@ -48,6 +48,16 @@ python3 -I /var/tmp/example-lane/rr/squash-msg.py --git-dir "$(git rev-parse --g
 bash /var/tmp/example-lane/rr/premerge-preview-hold.sh --git-dir "$(git rev-parse --absolute-git-dir)" --base origin/main --head "$HEAD" \
   --pr "$PR" --subject "$(head -n 1 "$SQS")" --main origin/main; ph=$?
 [ "$ph" = 0 ] || { echo "STOP preview-hold refused on the trial squash (rc=$ph)"; exit $([ "$ph" = 12 ] && echo 12 || echo 13); }
+# L6 13 Dec (XO order, observer ruling): Dart-overlap analyze. #86292 + #86307 each added excludeSemantics to the same
+# Semantics widgets; each analyzed clean alone, main broke ("Duplicated named argument"). When this PR and the branch
+# both changed a .dart file since their merge-base, dart-overlap.sh analyzes the merged tree and the tip on worker_b;
+# an error only the merged tree has = STOP (rc 11); could not run = STOP (rc 12, fail closed); no overlap / rr/DART-OVERLAP-OFF
+# = rc 0. One line per verdict in rr/dart-overlap.log. Its run takes ~1 min, so the tip is re-read after it.
+# set -e here: the rc is read with && / || so a STOP verdict cannot end this script before its STOP line.
+dov=$(bash ${MP_DART_OVERLAP:-/var/tmp/example-lane/rr/dart-overlap.sh} "$PR" main "$MAIN" "$HEAD" </dev/null 2>&1) && drc=0 || drc=$?
+printf '%s\n' "$dov"
+[ "$drc" = 0 ] || { echo "STOP dart-overlap rc=$drc: $(printf '%s\n' "$dov" | tail -n 1)"; exit 14; }
+M=$(git ls-remote origin refs/heads/main | cut -f1 || true); [ "$M" = "$MAIN" ] || { echo "STOP main $M != expected $MAIN (moved during the dart-overlap check)"; exit 3; }
 # XO 1 Dec (review M4, MAJOR): re-read the holds IMMEDIATELY before the squash (nothing slow runs after this line), so a
 # HOLD-MAIN or HOLD-ALL written while this merge was being checked refuses it.
 for hf in HOLD-ALL HOLD-MAIN; do [ -e /var/tmp/example-lane/rr/$hf ] && { echo "STOP $hf present at squash time: $(head -c 120 /var/tmp/example-lane/rr/$hf)"; exit 6; }; done

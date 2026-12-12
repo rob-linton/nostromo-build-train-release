@@ -26,6 +26,16 @@ for e in "$@"; do p=${e%%:*}; h=${e#*:}
   # the merged tree (merge-tree EXP h) printed "== rc=0 T:<check>" for each (union-defer-gate.sh; DEFER-NONE = nothing deferred).
   dg=$(bash ${MI_DEFER_GATE:-/var/tmp/lane-nine/union-defer-gate.sh} "$p" "$h" --base "$EXP" 2>&1 | tail -n 1)
   case "$dg" in DEFER-OK*|DEFER-NONE*) echo "  $dg" | tee -a $LOG;; *) echo "STOP #$p: $dg" | tee -a $LOG; exit 10;; esac
+  # L6 13 Dec (XO order, observer ruling): Dart-overlap analyze. #86292 + #86307 each added excludeSemantics to the same
+  # Semantics widgets; each analyzed clean alone, main broke ("Duplicated named argument"). When this PR and the branch
+  # both changed a .dart file since their merge-base, dart-overlap.sh analyzes the merged tree and the tip on worker_b;
+  # an error only the merged tree has = STOP (rc 11); could not run = STOP (rc 12, fail closed); no overlap / rr/DART-OVERLAP-OFF
+  # = rc 0. One line per verdict in rr/dart-overlap.log. Its run takes ~1 min, so the tip is re-read after it.
+  dov=$(bash ${MI_DART_OVERLAP:-/var/tmp/example-lane/rr/dart-overlap.sh} "$p" integration/ExampleOrg-agents "$EXP" "$h" </dev/null 2>&1); drc=$?
+  printf '%s\n' "$dov" | sed 's/^/  /' | tee -a $LOG
+  [ "$drc" = 0 ] || { echo "STOP #$p: dart-overlap rc=$drc: $(printf '%s\n' "$dov" | tail -n 1)" | tee -a $LOG; exit 14; }
+  m=$(git ls-remote origin refs/heads/integration/ExampleOrg-agents | cut -f1)
+  [ "$m" = "$EXP" ] || { echo "STOP #$p: integration $m != expected $EXP (moved during the dart-overlap check)" | tee -a $LOG; exit 3; }
   echo "$(date -u +%TZ) MERGE #$p head ${h:0:12} integration ${EXP:0:12} checks=$4" | tee -a $LOG
   # XO 2 Dec: a sync FROM main lands as a MERGE COMMIT (so the merge-base moves; the next sync carries only new commits);
   # feature PRs stay squash. A sync = title "merge: main <sha> into integration/ExampleOrg-agents" AND that sha is in the head's
