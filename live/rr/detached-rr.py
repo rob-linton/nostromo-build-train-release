@@ -40,7 +40,14 @@ if STDIN_DATA is None and "--" in argv and argv.index("--") == len(argv) - 2:
     _c = argv[-1].encode()
     if len(_c) > int(os.environ.get("L6_STDIN_AUTO_BYTES", "32768")):
         STDIN_DATA = _c
-        argv[-1] = f'bash "$HOME/review_lane/detached/{tag}.in"'
+        # L6 12 Dec (L9 ruling, shape (a)): the signer's COLLECT (autosign-l9.py:140-150) reads the row LOG from line 1 up to the
+        # first `^== rc=[0-9]+ ` line for the "case T:<label> in " blocks; the .in form hid them (l6nx15546-e52949e2-4: 17/17 green,
+        # 0 blocks, uncredited). So the row first cats the decoded .in into the log byte for byte, unprefixed, before any step
+        # runs, exactly the text the inline form echoes. If a line of it would itself end the collect region, it is not catted
+        # and the log says so. The command's rc is still the rc of `bash <tag>.in`.
+        _inf = f'"$HOME/review_lane/detached/{tag}.in"'
+        argv[-1] = (f"if grep -qE \"^== rc=[0-9]+ \" {_inf}; then echo \"DETACHED-IN-HEADER-SKIPPED tag={tag}: the input has a "
+                    f"step-result line\"; else cat {_inf}; echo; fi; bash {_inf}")
         sys.stderr.write(f"DETACHED-STDIN-AUTO tag={tag}: the {len(_c)}-byte row command goes in as the row input file\n")
 # L6 8 Dec (XO 15:18 AEDT, observer; with -54; CANDIDATE): layer 1 of the placement line. Every call that reaches this launcher
 # writes exactly ONE line to rr/placements.log (format in rr/placed.sh) at exit, from atexit and on SIGTERM (`timeout 200`):

@@ -162,6 +162,16 @@ elif [ "$HT" != "$CT" ] || [ $CWTD = 1 ]; then
        uo=$(UNION_G=/home/reviewer/src/sample_project6 bash /var/tmp/lane-nine/union-check.sh "$(git rev-parse "$C")" "$BF" "$H" "$P" 2>&1 | tail -n 1); say "REFUSE #$P union check launched on merged tree ${CT:0:8}: $uo"; exit 1;;
   esac
 else turn; say "TREE-EQ #$P head tree = merge result ${CT:0:8} (tested tree)"; fi
+# Optimiser 12 Dec (Captain 07:5xZ "make the build train merge automatically again"; Captain 1a 06:36Z): GitHub CI is off and
+# main's 3 required checks are accepted from any source. Post them for THIS head with the train's poster just before the
+# merge. It posts all three or none (signer SIGN 0 at the head, the PR's own files read complete, a green T:rustfmt /
+# T:flutter-analyze at this exact sha, or "not needed" by ci.yml's filters) and logs to ~/train-v3/ci-status-posts.jsonl.
+# A refusal is a REFUSE for this pass (exit 1). Revert: this .bak, or AM_POSTER=off.
+if [ "$T" = main ] && [ "${AM_POSTER:-on}" != off ]; then
+  po=$(cd /tmp && timeout 1800 python3 ${AM_POSTER_BIN:-/home/reviewer/src/build-train/train/bin/ci-status-post.py} "$P" --post 2>&1 </dev/null); prc=$?
+  [ $prc = 0 ] || { say "REFUSE #$P required-check poster: $(echo "$po" | tail -n 1 | cut -c1-200)"; exit 1; }
+  say "POSTED #$P ${H:0:8} the 3 required checks (train poster)"
+fi
 if [ "$T" = main ]; then
   F=$(git diff --name-only $BF...$H | paste -sd,); o=$(bash $RR/merge-pinned.sh $P $H $BF "$F" 2>&1 </dev/null); m=$(echo "$o" | grep -oE '^MERGED b=[0-9a-f]{40}' | cut -d= -f2)
   # XO 2 Dec (#83758 waited 12 min): 'mergeable UNKNOWN' is GitHub still computing. When it is the ONLY bar failure, re-ask
