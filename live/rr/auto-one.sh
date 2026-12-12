@@ -534,6 +534,10 @@ PY
 headrows() { python3 -I - "$RR/launch" "$1" "$2" <<'PY' 2>/dev/null
 import glob, json, os, sys
 d, h8, H = sys.argv[1:4]; RS = json.loads(os.environ.get('AUTOONE_RSJ') or 'null') or {}; n = 0; tags = []
+# L6 12 Dec (L9 ruling 21:3xZ, #86374): tags in rr/autoone-cap-ignore.txt (one tag per line, '#' comments) are an owner's
+# pre-push measurement rows at the same sha, not the PR's verification rows: they never count toward the per-head cap.
+try: IGN = {l.split('#')[0].strip() for l in open(os.environ.get('AUTOONE_CAP_IGNORE') or os.path.join(os.path.dirname(d), 'autoone-cap-ignore.txt'))} - {''}
+except OSError: IGN = set()
 for f in glob.glob(os.path.join(d, '*-' + h8 + '-*.json')):
     try: r = json.load(open(f))
     except Exception: n += 1; tags.append(os.path.basename(f)[:-5] + '(unreadable)'); continue
@@ -542,6 +546,7 @@ for f in glob.glob(os.path.join(d, '*-' + h8 + '-*.json')):
     # L6 12 Dec (optimiser 19:24Z, #84943 counted 4 for 3): an ENDED row counts only when at least one step has a numeric rc (st[2],
     # rowstate's "ran"); a notrun row never counts; queued, running and not-yet-recorded rows count (they will run).
     if st[0] == 'notrun' or (st[0] == 'ended' and len(st) > 2 and not st[2]): continue
+    if t in IGN: continue
     n += 1; tags.append(t)
 print(n, ','.join(sorted(tags)) or '-')
 PY
