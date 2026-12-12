@@ -70,7 +70,11 @@ fi
 # a receipt never outranks the signer's latest grade. Ask it at this head just before merging: RECHECK-REFUSE (rc 1) withdraws
 # the line (qedit, the one queue writer); any other non-zero rc = could not look = refuse this round, line kept.
 RCK=${AUTOMERGE_RECHECK:-python3 /var/tmp/lane-nine/autosign-l9.py --recheck}
-rk=$(timeout 300 $RCK $P $H 2>&1 </dev/null); rkc=$?; rk=$(echo "$rk" | tail -n 1)
+rk=$(timeout 300 $RCK $P $H 2>&1 </dev/null); rkc=$?; rkr=$(echo "$rk" | grep -m 1 '^RECHECK-REFUSE '); rk=$(echo "$rk" | tail -n 1)
+# L6 12 Dec (optimiser; PR-hour cut; #86099 WITHDRAWN 09:37:49Z while its l6ci row ran, back only at the next signer round): a
+# refusal that names a row still running or queued at THIS head is not final, so the queue line is KEPT and the next pass asks
+# again; the merge is still refused this pass. A refusal with no running row withdraws as before. AUTOMERGE_KEEP_RUNNING=0 = old.
+if [ $rkc = 1 ] && [ "${AUTOMERGE_KEEP_RUNNING:-1}" = 1 ] && [[ "$rkr" == *" :: R: still running/queued: "* || "$rkr" == *"; R: still running/queued: "* ]]; then say "REFUSE #$P ${H:0:8} signer: a row is still running/queued at this head; line KEPT for the next pass: ${rkr:0:220}"; exit 1; fi
 if [ $rkc = 1 ]; then python3 /var/tmp/lane-nine/qedit.py ${AUTOMERGE_QUEUE:-$RR/automerge-queue.txt} drop $P $H >/dev/null 2>&1; say "WITHDRAWN #$P ${H:0:8} signer $rk"; exit 1; fi
 [ $rkc = 0 ] || { say "REFUSE #$P signer recheck could not look (rc $rkc): ${rk:0:160}"; exit 1; }
 if [ -s /var/tmp/example-lane/arm_worker/vecrow/$P ]; then

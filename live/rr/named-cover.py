@@ -122,12 +122,15 @@ for d in ('frontend', 'chat'):
     # twice. The named list itself is unchanged. Output keeps the s-feu form (/tmp/lane_six/s-feu.txt): [E] blocks, the last 2 lines
     # (flutter's "All tests passed!" or "Some tests failed."), then the failing test names LAST, and the step exits with flutter's rc.
     # chat/ is unchanged. In plain English: every frontend test row now also runs the lint checks that guard the whole app.
+    # XO 12 Dec (hardening): if git tracks lint tests here but the glob found none (cwd or glob drift), the step exits 8, never green.
     if tests and d == 'frontend':
         ex = [t for t in tests if re.fullmatch(r'test/lint/[^/]+_test\.dart', t)]
         sk = ('case $fl in ' + '|'.join(ex) + ') continue;; esac; ') if ex else ''
         out.append(f'T:frontend-named-tests|({FL}; cd ../frontend/ && flutter pub get --enforce-lockfile > /dev/null || exit 9; '
-                   'fe_lint=; for fl in test/lint/*_test.dart; do [ -f "$fl" ] || continue; ' + sk + 'fe_lint="$fe_lint $fl"; done; '
+                   'fe_lint=; fe_n=0; for fl in test/lint/*_test.dart; do [ -f "$fl" ] || continue; fe_n=$((fe_n+1)); ' + sk + 'fe_lint="$fe_lint $fl"; done; '
                    'echo "FE-LINT-RATCHET $(echo $fe_lint | wc -w) whole-tree lint test(s) from test/lint/*_test.dart:$fe_lint"; '
+                   'fe_ls=$(git ls-files -- "test/lint/*_test.dart" 2>/dev/null | wc -l); if [ "$fe_ls" -gt 0 ] && [ "$fe_n" = 0 ]; then '
+                   'echo "FE-LINT-RATCHET-EMPTY: git ls-files lists $fe_ls lint test(s) under test/lint but the glob found 0 (cwd or glob drift); not green"; exit 8; fi; '
                    'fo=$(mktemp); flutter test ' + ' '.join(tests) + ' $fe_lint > $fo 2>&1; fr=$?; '
                    'grep -a -A12 "\\[E\\]\\$" $fo | head -n 120; echo "-- end:"; tail -n 2 $fo; '
                    'echo "-- failing tests (last, so the row tail keeps them):"; grep -a "\\[E\\]\\$" $fo | sed -E "s#^.*/frontend/##" | sort -u | head -n 30; '

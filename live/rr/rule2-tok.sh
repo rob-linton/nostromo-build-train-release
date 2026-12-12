@@ -19,7 +19,14 @@ for s in sys.argv[1:]:
     lab, cmd = (s.split('|', 1) + [''])[:2] if '|' in s else ('', s)
     # L6 12 Dec (L9 (c), XO standing ruling): the signer's exact CI-DISABLED rustfmt literal formats-checks the tree without a
     # compile; it is a required check on every head, so it yields no token (its --all is not a wide test set).
-    if cmd.strip() == 'cargo fmt --all -- --check': continue
+    # L6 12 Dec (L9 + optimiser, observer agreed; PR-hour cut): normalised compare against BOTH signer-pinned CI literals, the
+    # signer's ci_pin_norm (whitespace collapsed, one wrapping ( ) dropped), so rule 2 lets through exactly what the signer credits.
+    def _pn(c):
+        t = ' '.join((c or '').split())
+        if t.startswith('(') and t.endswith(')'): t = ' '.join(t[1:-1].split())
+        return t
+    FLUTTER_PIN = '(set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | grep 3.44.2 > /dev/null || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../frontend/ && flutter pub get > /dev/null || exit 9; flutter analyze --no-fatal-infos)'
+    if _pn(cmd) in {_pn('cargo fmt --all -- --check'), _pn(FLUTTER_PIN)}: continue
     hit.clear()
     for seg in re.split(r'[;&|()]|\$\(|`', cmd):
         w = seg.split()

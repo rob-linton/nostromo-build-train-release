@@ -74,8 +74,8 @@ rv=$(timeout 600 python3 ${L9_SIGNER:-/var/tmp/lane-nine/autosign-l9.py} --reche
 sim=$(bash $RR/premerge-sim-l9.sh $P $H $T 2>&1 </dev/null); echo "$sim" > /tmp/l9-am-sim-$P.txt
 B=$(echo "$sim" | awk '/^base /{print $3}'); echo "$sim" | grep -q '^merge-tree rc=0' || { say "REFUSE #$P sim: $(echo "$sim" | grep -m1 -E 'merge-tree|HEAD-MOVED|FETCH')"; exit 1; }
 C=$(echo "$sim" | grep -E '^check-anchors ' | tail -n 1 | awk '{print $2}')
-echo "$sim" | grep -E "^check-anchors $C rc=0 +FAILED : 0" >/dev/null || { say "REFUSE #$P anchors on result: $(echo "$sim" | grep -E "^check-anchors $C")"; exit 1; }
-echo "$sim" | grep -E "^regen $C rc=0 0 pages" >/dev/null || { say "REFUSE #$P regen on result: $(echo "$sim" | grep -E "^regen $C")"; exit 1; }
+echo "$sim" | grep -E "^check-anchors $C (rc=0 +FAILED : 0|MOVED-TO-CUT$)" >/dev/null || { say "REFUSE #$P anchors on result: $(echo "$sim" | grep -E "^check-anchors $C")"; exit 1; }
+echo "$sim" | grep -E "^regen $C (rc=0 0 pages|MOVED-TO-CUT$)" >/dev/null || { say "REFUSE #$P regen on result: $(echo "$sim" | grep -E "^regen $C")"; exit 1; }
 CT=$(git rev-parse "$C^{tree}")
 BF=$(git rev-parse refs/l9/base-$P); case "$BF" in $B*) ;; *) say "STOP #$P base ref $BF vs sim $B"; exit 1;; esac
 # XO merge-bar order (2), Captain 18 Nov: merge only if the TESTED tree (the head's) EQUALS the merge result, or a compile-level

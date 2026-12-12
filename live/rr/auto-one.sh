@@ -86,11 +86,16 @@ steps() {  # steps <PR> <head40> <base-ref>: the l6one steps, one per line (empt
   else grep -E '^T:' <<< "$nc" | grep -vE '^T:(frontend|chat)-named-tests\|'; fi
   if grep -q '^chat/' <<< "$fl"; then hv analyze || echo "$CHA"; grep -E '^T:chat-named-tests\|' <<< "$nc"; fi
   return 0; }
-one() {  # one <PR> <head40> <base-branch>
-  local p=$1 H=$2 bb=$3 h8=${2:0:8} gv o r S lab
+one() {  # one <PR> <head40> <base-branch> [<mergeable> <mergeStateStatus>]
+  local p=$1 H=$2 bb=$3 h8=${2:0:8} mg=${4:-} ms=${5:-} gv o r S lab bm pm
   [[ "$p" =~ ^[0-9]{3,6}$ ]] && [[ "$H" =~ ^[0-9a-f]{40}$ ]] || { lg "SKIP #$p bad args"; return 1; }
   [ "$DRY" = 1 ] || [ ! -e "$RR/launch/.autoone-$p-$h8" ] || return 0   # placed (or decided) once per head
   case "$bb" in main|integration/ExampleOrg-agents) ;; *) skip "$p" "$h8" "base '$bb' is not main or integration/ExampleOrg-agents (stacked: hand rows)"; return 1;; esac
+  # v11 (L6 12 Dec, XO 09:2xZ lift condition via coordinator): a head that cannot merge gets no row. GitHub's mergeable/mergeStateStatus
+  # (from the sweep's one gh pr list; a single-head call asks gh pr view): CONFLICTING or DIRTY = SKIP. UNKNOWN (GitHub still
+  # computing, usual right after a push) or an unreadable answer does not skip: the next sweep reads it again.
+  if [ -z "$mg$ms" ]; then read -r mg ms < <(timeout 60 gh pr view "$p" -R ExampleOrg/sample_project --json mergeable,mergeStateStatus -q '"\(.mergeable) \(.mergeStateStatus)"' 2>/dev/null </dev/null); fi
+  if [ "$mg" = CONFLICTING ] || [ "$ms" = DIRTY ]; then skip "$p" "$h8" "CONFLICTING (mergeable=$mg mergeStateStatus=$ms): no row until it is rebased"; return 1; fi
   gv=$(timeout 90 python3 "$RR/guest_gate.py" sha "$H" 2>/dev/null | head -n 1); case "$gv" in FLEET*|GUEST*) ;; *) skip "$p" "$h8" "guest_gate says ${gv:-nothing}: no row"; return 1;; esac
   # a hand launcher still waiting with this head (live-dup-check LIVE line) = a placement is under way: the hand placement wins
   # (a launcher that holds this head may also hold other PRs' rows: only LIVE lines naming THIS PR count)
@@ -142,6 +147,12 @@ PY
   git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || { [ "$DRY" = 1 ] || timeout 120 git -C "$G" fetch -q origin "$H" 2>/dev/null; }
   git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || { skip "$p" "$h8" "head not in the clone (fetch failed)"; return 1; }
   [ "$DRY" = 1 ] || timeout 120 git -C "$G" fetch -q origin "+refs/heads/$bb:refs/remotes/origin/$bb" 2>/dev/null
+  # v11: MIGRATION-ORDER-BAD, pc-base's own check (/tmp/lane_six/pc-base.sh:16): the lowest 14-digit stamp of a migration the head adds
+  # (a name under backend/migrations/ the base lacks) must be above the base's highest stamp. Not above = SKIP (it cannot land).
+  bm=$(git -C "$G" ls-tree --name-only "origin/$bb" backend/migrations/ 2>/dev/null | sed "s#.*/##" | grep -oE "^[0-9]{14}" | sort | tail -n 1)
+  pm=$(comm -13 <(git -C "$G" ls-tree --name-only "origin/$bb" backend/migrations/ 2>/dev/null | sort) <(git -C "$G" ls-tree --name-only "$H" backend/migrations/ 2>/dev/null | sort) | sed "s#.*/##" | grep -oE "^[0-9]{14}" | sort | head -n 1)
+  if [ -n "$pm" ] && [ -z "$bm" ]; then skip "$p" "$h8" "MIGRATION-ORDER-UNKNOWN: base max unreadable (origin/$bb)"; return 1; fi
+  if [ -n "$pm" ] && ! [ "$pm" \> "$bm" ]; then skip "$p" "$h8" "MIGRATION-ORDER-BAD PR min $pm <= base max $bm"; return 1; fi
   mapfile -t S < <(steps "$p" "$H" "origin/$bb"); [ ${#S[@]} -gt 0 ] || { skip "$p" "$h8" "no step missing (changes need none, or the launched rows carry:${CV:- nothing})"; [ "$DRY" = 1 ] || : > "$RR/launch/.autoone-$p-$h8"; return 1; }
   if printf '%s\n' "${S[@]}" | grep -q '^AUTOONE-ERROR'; then skip "$p" "$h8" "$(printf '%s\n' "${S[@]}" | grep -m1 '^AUTOONE-ERROR')"; return 1; fi
   . "$RR/overbudget.sh"; if ob=$(l6_overbudget "$p" "l6one$p" 2>&1); then skip "$p" "$h8" "budget: $(tr '\n' ' ' <<< "$ob" | cut -c1-200)"; return 1; fi
@@ -153,11 +164,11 @@ PY
   # l6one16313's rows-run (08:48:58Z), so every later sweep's flock -n failed silently.
   lg "PLACED #$p $h8 l6one$p ($bb, pid $!): ${lab% }"; return 0; }
 if [ "${1:-}" = --sweep ]; then
-  l=$(timeout 90 gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number,isDraft,baseRefName,headRefOid -q '.[] | "\(.number) \(.isDraft) \(.baseRefName) \(.headRefOid)"' 2>/dev/null) || { lg "SWEEP could not read the open PR list"; exit 0; }
-  n=0; while read -r p d bb H; do [ -n "$p" ] || continue; [ "$d" = false ] || continue   # drafts get nothing (rule 1)
+  l=$(timeout 90 gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number,isDraft,baseRefName,headRefOid,mergeable,mergeStateStatus -q '.[] | "\(.number) \(.isDraft) \(.baseRefName) \(.headRefOid) \(.mergeable) \(.mergeStateStatus)"' 2>/dev/null) || { lg "SWEEP could not read the open PR list"; exit 0; }
+  n=0; while read -r p d bb H mg ms; do [ -n "$p" ] || continue; [ "$d" = false ] || continue   # drafts get nothing (rule 1)
     [ "$n" -lt "${AUTOONE_MAX_PER_SWEEP:-4}" ] || { lg "SWEEP cap ${AUTOONE_MAX_PER_SWEEP:-4} reached: the rest next sweep"; break; }
     if [ "$DRY" != 1 ] && [ -e "$RR/launch/.autoone-$p-${H:0:8}" ]; then continue; fi
-    one "$p" "$H" "$bb" < /dev/null && { [ "$DRY" = 1 ] || n=$((n + 1)); }
+    one "$p" "$H" "$bb" "${mg:-}" "${ms:-}" < /dev/null && { [ "$DRY" = 1 ] || n=$((n + 1)); }
   done <<< "$l"; exit 0; fi
-[ $# = 3 ] || { echo "usage: auto-one.sh --sweep | <PR> <head40> <base-branch>"; exit 2; }
-one "$1" "$2" "$3"
+[ $# = 3 ] || [ $# = 5 ] || { echo "usage: auto-one.sh --sweep | <PR> <head40> <base-branch> [<mergeable> <mergeStateStatus>]"; exit 2; }
+one "$@"
