@@ -71,6 +71,25 @@ def open_by_any(path):
     return False
 
 
+# L6 12 Dec (optimiser YES 04:1xZ): worker_a was stopped for good (Captain 02:22Z; flag /var/tmp/lane-nine/HOST-STOPPED-worker_a,
+# the signer's). A marker armed-<PR>-<h8> naming a stopped host is NOT armed (its arm reads NOT-RUN), so the head is armed
+# again; host_for_guest never returns a stopped host (SLOTPICK-AVOID was already read); with no host left, the head waits and
+# is logged, never sent to a stopped host. In plain English: a guest's arm on a switched-off machine does not count.
+HOST_STOPPED_DIR = os.environ.get("GUEST_INTAKE_HOST_STOPPED_DIR", "/var/tmp/lane-nine")
+
+
+def host_stopped(h):
+    return bool(h) and os.path.exists(f"{HOST_STOPPED_DIR}/HOST-STOPPED-{h}")
+
+
+def marker_live(path):
+    try:
+        h = open(path).read().split()
+    except OSError:
+        return False
+    return not (h and host_stopped(h[0]))
+
+
 def host_for_guest():
     """A host whose guest lock is free AND that has a free fleet arm lock (so no fleet arm is waiting there)."""
     try:
@@ -78,7 +97,7 @@ def host_for_guest():
     except OSError:
         avoid = []
     for h in ("worker_a", "worker_b"):
-        if h in avoid:
+        if h in avoid or host_stopped(h):
             continue
         if free(GUEST_LOCK[h]) and not all(open_by_any(f"{FLEET_LOCKS[h]}.{k}") for k in "abcd"):
             return h
@@ -251,7 +270,7 @@ def main():
         if why:
             put(n, head, "refused", why); continue
         ready.append(x)
-    armed = [x for x in ready if os.path.exists(f"{ST}/armed-{x['number']}-{x['headRefOid'][:8]}")]
+    armed = [x for x in ready if marker_live(f"{ST}/armed-{x['number']}-{x['headRefOid'][:8]}")]
     for x in armed:
         put(x["number"], x["headRefOid"], "armed", "arm launched at this head; covers follow in the guest tier")
     gate_rows(armed)
