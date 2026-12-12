@@ -266,21 +266,41 @@ whatever the config says; nor are `/`, `/dev`, `/proc`, `/sys`, `/run`, `/home`.
   home folder, a slot's `remote-clone` and its build-lock files, and any symlink under the home folder.
 - `/dev/shm`.
 
-## Load, sizes and time
+## Pacing
 
-- **Load ceiling 80**, as in the old script: no `du` and no delete while load1 is at or over it, except past the
-  urgent line (85% used). Every action that goes through for that reason carries, on its own JSON line,
-  `"override": "DISK-OVERRIDE", "used_pct": <n>, "load1": <n>, "ceiling": <n>`, and the pass record counts them
-  (`overrides`). A pass skipped for load is recorded as such.
-- **Every delete runs at idle priority**: `ionice -c3 nice -n19` in front of each `rm`, each `git worktree remove`
-  and the temp batch. The test reads the priority from the processes themselves.
+The reviewer's ruling of 13 Dec 2026, after the first hand `--apply` was skipped for load (load1 100.79 against 80)
+with the disk at 73% used. Load is not I/O.
+
+1. **Load.** `reclaim`, `offload` and `gatearm` act at **any** load: neither the whole pass nor one of their actions
+   is held by the load ceiling. The ceiling of 80 stays for the `budget` scope and for all measuring (`du`); the
+   `worktrees`, `owners` and `tmp` scopes keep it too, as they had it. Past the urgent line (85% used) a `budget`
+   delete goes ahead whatever the load, and its JSON line then carries `"override": "DISK-OVERRIDE", "used_pct",
+   "load1", "ceiling"`; the pass record counts them (`overrides`). The marker concerns the `budget` scope only.
+2. **The I/O scheduler.** Every delete runs under `ionice -c3 nice -n19`, but `ionice -c3` slows a delete only under
+   the `bfq` scheduler; on `none` or `mq-deadline` (usual on NVMe) it does nothing. The acting script reads
+   `/sys/block/<disk>/queue/scheduler` for the disk under the host root (a partition such as `nvme0n1p1` is resolved
+   to `nvme0n1`) and puts the active scheduler and `"ionice_effective": true|false` in the pass record and in the
+   first log line of the pass.
+3. **The IO-BRAKE.** Before **each** action of any scope the host reads `/proc/pressure/io`, the line `some`, value
+   `avg10`. Over 30 (`io_brake_avg10`): one `IO-BRAKE` line in the log (the value, the action's index), a 60 s sleep
+   (`io_brake_sleep_s`), and another read. A brake that has not cleared in 600 s (`io_brake_max_s`) **ends the pass
+   cleanly**: what was done stays done, the rest is recorded as waiting, the result is "ended on IO-BRAKE". If the
+   pressure file cannot be read there is no brake, the head of the pass says so once, and the load ceiling then holds
+   for **every** action of that pass, the three scopes included (fail closed). The pass record counts `io_brakes` and
+   `io_braked_s`.
+
+Also:
+
+- **Sizes are measured cheaply**: `du -sx` on candidates of the scopes that are on, one at a time, with a 120 s
+  limit, never on a slot in use, never over the load ceiling, and for 120 s a pass at most. A size not measured in
+  time reads "?"; the path is still taken in its turn.
+- **One pass acts for 540 s at most** and then stops starting actions; the rest wait for the next pass, 200 actions a
+  pass at most (`max_actions`; `--max-actions N` on the command line for one run). A delete cut short leaves a
+  `.reclaim-<stamp>` folder, which goes first next time.
+- **The summary line** an apply pass prints: free space before and after (GB, and GiB as `df -BG` shows them),
+  actions done by scope, the GB freed by the before/after difference, `io_brakes`, the scheduler, elapsed seconds.
 - **Units.** Sizes are printed in GB of 10^9 bytes, as the store and the watchdog count; `df -BG` shows GiB (2^30),
   so the disk df calls 7,935G reads 8,519.5 GB here. The dry head says both once. The policy keys on percentages.
-- **Sizes are measured cheaply**: `du -sx` on candidates of the scopes that are on, one at a time, under
-  `ionice -c3 nice -n19` with a 120 s limit, never on a slot in use, and for 120 s a pass at most. A size not
-  measured in time reads "?"; the path is still taken in its turn.
-- **One pass acts for 540 s at most** and then stops starting actions; the rest wait for the next pass, 200 actions a
-  pass at most. A delete cut short leaves a `.reclaim-<stamp>` folder, which goes first next time.
 
 ## Policy and files
 
@@ -293,7 +313,7 @@ The policy is the `DEFAULTS` block at the top of `disk_janitor.py`. `~/train-v3/
 | `disk-janitor-allow.txt` | Stale families their owner has confirmed, one name or path a line |
 | `disk-janitor-protect.txt` | Never to touch, one a line: a path or pattern (absolute, `~/...`, or below `/home/builder`), an offload key or key prefix ending in `*`, `/tmp/<name>` for a temp entry |
 | `DISK-JANITOR-OFF` | Present: an apply pass does nothing. It still runs and still writes its pass file |
-| `disk-janitor.jsonl` | One JSON line per action: `path`, `bytes` (or `count` for a temp batch), `reason`, `evidence` (as planned and as read on the host), `result`, `ts` (UTC), free space before and after |
+| `disk-janitor.jsonl` | The first line of a pass is its head (scopes, disk, I/O scheduler, `ionice_effective`, free space, `io_avg10`); one line per `IO-BRAKE`; then one JSON line per action: `path`, `bytes` (or `count` for a temp batch), `reason`, `evidence` (as planned and as read on the host), `result`, `ts` (UTC), free space before and after |
 | `disk-janitor-tmp-removed.log` | Every temp entry removed, by name, with host and UTC time |
 | `disk-janitor.last` | The dead-man file: written by every apply pass, whatever it did |
 | `disk-janitor-last-apply.sh` | The last acting script sent to a host |
@@ -334,8 +354,8 @@ Not installed on 12 Dec 2026. The reviewer's order (13 Dec 2026), at a minute th
    `offload`, `gatearm`.
 
 ```
-python3 -B ~/src/build-train/train/bin/disk_janitor.py --apply --host worker_b --verbose
-tail -n 40 ~/train-v3/disk-janitor.jsonl
+python3 -B ~/src/build-train/train/bin/disk_janitor.py --apply --host worker_b --verbose --max-actions 50
+tail -n 60 ~/train-v3/disk-janitor.jsonl
 ```
 
 3. **Read back free space**: `cat ~/train-v3/disk-janitor.last` (free bytes after the pass), against the host page.
