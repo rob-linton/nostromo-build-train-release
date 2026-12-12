@@ -25,11 +25,14 @@ HP=""; for c in $(git -C /home/reviewer/src/sample_project6 ls-tree --name-only 
 S=${H:0:8}; D='$HOME/review_lane/raw/'${L6_PPTAG:-cut33pp}
 NXR() { # label, output name, nextest args: run, keep the full log on the host, print FAIL lines + Summary
  echo "$1|mkdir -p $D; R=$D/$S-$2.out; l6t0=\$(date +%s); SAMPLECI_TEST_PG_HOST=127.0.0.12 ../scripts/nextest-lanes.sh --slots ${L6_PP_SLOTS:-80} --fresh test -- --locked $3 --no-fail-fast > \$R 2>&1; l6r=\$?; echo STEPSECS=\$(( \$(date +%s)-l6t0 )) RAW=\$R; grep -E '^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT) \\[' \$R | sed -E 's/\\[[^]]*\\]//' | sort -u; grep -E 'Summary \\[|^error' \$R | tail -n 5; (exit \$l6r)"; }
+# L6 13 Dec (XO 17:4xZ #86058 FOLD, one build per head): L6_PP_EXTRA_FILE=<step file> (one "T:<label>|<cmd>" per line) appends those
+# steps to this row after sampleci-doc, so R1 and a PR's other test steps share ONE row. Unset (every existing caller) = no change.
+PPX=(); [ -z "${L6_PP_EXTRA_FILE:-}" ] || { [ -r "$L6_PP_EXTRA_FILE" ] && mapfile -t PPX < <(grep -E "^T:[^|]+\|" "$L6_PP_EXTRA_FILE") && [ ${#PPX[@]} -gt 0 ] || { echo "ERROR L6_PP_EXTRA_FILE $L6_PP_EXTRA_FILE unreadable or holds no T: step"; exit 2; }; PPX=("${PPX[@]//@TL@/$TL}"); }   # @TL@ = the slot lane wrapper, as rows-run expands it
 API_STEP="$(NXR T:api-full api "-p sample_project-api --features $APIF")"; [ -n "${L6_PP_SKIP_API:-}" ] && API_STEP="T:api-skipped|echo API-STEP-SKIPPED L6_PP_SKIP_API: the api leg ran in an earlier row at this sha"
 q ${L6_PPTAG:-cut33pp}${L6_TAGSFX:-}-$S-${L6_SLOT} $H \
  "$API_STEP" \
  "$(NXR T:sampleci-nx sampleci "$HP")" \
  "T:sampleci-inference-serial|mkdir -p $D; R=$D/$S-hinf.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked -p sampleci-inference --features inference-engine,test-license-injection --no-fail-fast > \$R 2>&1; l6r=\$?; grep -E '^test .* FAILED|^test result|panicked' \$R | head -n 60; (exit \$l6r)" \
- "T:sampleci-doc|mkdir -p $D; R=$D/$S-hdoc.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked $HP -p sampleci-inference --doc > \$R 2>&1; l6r=\$?; grep -E 'FAILED|^test result: FAILED|^error' \$R | head -n 60; grep -c '^test result: ok' \$R; (exit \$l6r)"
+ "T:sampleci-doc|mkdir -p $D; R=$D/$S-hdoc.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked $HP -p sampleci-inference --doc > \$R 2>&1; l6r=\$?; grep -E 'FAILED|^test result: FAILED|^error' \$R | head -n 60; grep -c '^test result: ok' \$R; (exit \$l6r)" "${PPX[@]}"
 ) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error'
 )
