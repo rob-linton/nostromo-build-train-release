@@ -7,6 +7,10 @@ Written 9 Dec 2026. Every statement here was read from a file in this repo, or f
 box that day. The state of the pacing files on 9 Dec is from `rr/CHANGES.md` and from the coordinating session's read
 of the live files. Where something could not be checked it says "not verified".
 
+**Since 12 Dec 2026 read `docs/STATE-2026-12-12.md` first.** The train runs on one host (`worker_b`), GitHub CI is off,
+the merge loops are stopped and the optimiser session merges by hand, lint moves to the cut, and each change head
+gets one build. Where this file disagrees with that one, that one is current.
+
 ## Contents
 
 1. What this repo is, and is not
@@ -53,8 +57,8 @@ describes.
 
 ## 2. The train in one page
 
-A lane pushes a commit to an open change (a pull request). The train tests that commit as **slot rows** on two build
-hosts, a **signer** judges the results once a round, and **merge loops** merge what the signer signed. Nothing in the
+A lane pushes a commit to an open change (a pull request). The train tests that commit as **slot rows** on the build
+host (one since 12 Dec 2026: `worker_b`), a **signer** judges the results once a round, and **merge loops** merge what the signer signed. Nothing in the
 train lowers the merge bar: no test is skipped, retried or quarantined by these scripts.
 
 ```
@@ -78,7 +82,7 @@ train lowers the merge bar: no test is skipped, retried or quarantined by these 
         answer: a slot, or HOLD (ask again later)
         |
         v
-  SLOT ROW on worker_a (22 slots) or worker_b (24 slots)
+  SLOT ROW on worker_b (32 slots, 28 in use; worker_a stopped since 12 Dec 2026)
         log on the host: ~/review_lane/detached/<tag>.log and <tag>.raw
         |
         v
@@ -106,7 +110,7 @@ train lowers the merge bar: no test is skipped, retried or quarantined by these 
 | Who launches a row? | The check arm, the autocover loop, a lane launcher or the union chain | Lane 6 (arm, autocover, launchers), lane 9 (union chain) |
 | Who picks a slot? | The picker `rr/slotpick.sh`. While `rr/SCHED-V3-ON` exists the v3 engine decides; otherwise the bash picker does | Lane 6 owns the picker file. The build-train session owns the engine and the `SCHED-V3-*` files |
 | Who judges? | The signer, once a round, from each row's steps at the change's current head | Lane 9 |
-| Who merges? | The main merge loop and the integration merge runner, after the union check | Lane 6 (main loop), lane 9 (integration runner, union chain) |
+| Who merges? | Since 12 Dec 2026: the optimiser (build-train) session, by hand, on the signer's SIGN 0 at the exact head, the posted checks and GitHub `CLEAN` (`docs/STATE-2026-12-12.md`, section 4). The merge loops are stopped. Before: the main merge loop and the integration merge runner, after the union check | The optimiser session (lanes 6 and 9 owned the loops) |
 | Who watches? | The watchdog (status page and alerts). It never acts | The build-train session |
 | Who ends a row early? | The reaper, and a lane's own stop of its row | The build-train session (reaper) |
 | Who names the minute for a live change? | The XO, the orchestrating session | The XO |
@@ -137,8 +141,8 @@ use exact lists (`hold`, `train-hold`, ...). So:
 
 | Machine | What it is | Notes |
 |---|---|---|
-| `worker_a` | AWS build host, c7i.24xlarge: 96 cores, 185 GB, 7,935 GiB root disk | 22 picker slots (`train/sched/pick.py`, `I1`) |
-| `worker_b` | The same size | 24 picker slots (`I2`) |
+| `worker_a` | AWS build host, c7i.24xlarge: 96 cores, 185 GB, 7,935 GiB root disk | STOPPED since 02:26:56Z on 12 Dec 2026 on the operator's order (in `rr/SLOTPICK-AVOID`; flag `/var/tmp/lane-nine/HOST-STOPPED-worker_a`). Not terminated. Do not start it |
+| `worker_b` | The same size | The only host since 12 Dec 2026. 32 picker slots (`I2`; `2h`-`2o` added 12 Dec), 28 in use while `2l`-`2o` are rolled back on memory |
 | `worker_c` | Terminated on 2 Dec 2026 on the operator's order | Never started. The picker, `bh.sh` and `interim-stop.sh` all refuse its name |
 | Fleet box | Runs every control script as the user `developer` | The docs call it node_c (`train/services/OBSERVER-RUNBOOK.md`) |
 
@@ -273,7 +277,7 @@ loop is moved from a hand-started process to its unit one at a time (`docs/CUTOV
 
 | Loop | Script | What it does | Runs on 9 Dec 2026 as |
 |---|---|---|---|
-| merge-main | `rr/automerge-loop2.sh` | Merges signed changes into main | unit `train-merge-main`, active |
+| merge-main | `rr/automerge-loop2.sh` | Merges signed changes into main | unit `train-merge-main`: STOPPED since 12 Dec 2026 (merges by hand, `docs/STATE-2026-12-12.md`) |
 | guest-intake | `rr/guest-intake-loop.sh` | Takes in changes from outside authors | unit `train-guest-intake`, active |
 | autocover | `rr/autocover-loop.sh` | Launches the test rows a change still needs | transient unit `l6-autocover`, active |
 | slot-mover | `rr/slot-mover.py` | Moves waiting rows to empty build slots | transient unit `l6-slot-mover`, active |
@@ -361,6 +365,15 @@ on which the change is taken back, written before the change is made (for the ch
 | `rr/class-ready-prs.json` | Class 4: changes ready by the picker's own test, when the file is under 30 minutes old | Written by a script: not edited by hand |
 
 Class 0 is a union row (its hint starts `queue-X-l9union.sh`). Class 5 is everything else. Lower starts first.
+
+### Switches added on 12 Dec 2026
+
+| File | What it does | How to undo |
+|---|---|---|
+| `rr/CLIPPY-AT-CUT` | Present: the signer no longer needs a clippy step on a change head; planners stop adding `T:clippy-*` to per-change rows. Lint runs in the cut and scheduled rows. Not created yet: only after the whole-workspace baseline is green and the observer has seen it | Remove the file |
+| `rr/COVER-ONE-ROW` (staged) | Present: autocover launches one gaterow row per head with every gate not yet launched and not green at that head | Remove the file |
+| `rr/PRIO-PRS.txt` | Changes whose queued rows the slot mover re-picks with their own tag hint, so they keep class 1. Written by the optimiser | Remove the line when the change merges |
+| `rr/class-release.txt` | (see Classes) Lane 9 is the only writer, on the optimiser's or the XO's word | Lane 9 removes the line |
 
 ### Tests, the reaper and merges
 
@@ -597,6 +610,7 @@ bash train/patches/main-batch-trial/test-main-batch-paths.sh <script dir>   # fa
 | File | What it is |
 |---|---|
 | `docs/SETUP-FROM-SCRATCH.md` | Setting up a new build train from nothing (with the skill `build-train-setup`) |
+| `docs/STATE-2026-12-12.md` | **Current state since 12 Dec 2026**: one host, CI off and the status poster, merging by hand, the signer changes, lint at the cut, one build per head, the waste cuts, the profile and the red split |
 | `docs/RUNBOOK.md` | What runs, where to look, how to switch each part off, the views and the tests |
 | `docs/PLAN.md` | The v3 plan of 6 Dec 2026: the order, the constraints, the work packages, the operator's rulings, the night of 6 to 7 Dec |
 | `docs/SCHEDULER.md` | The engine: design, proof before switch-on, switching on and off, and a dated log of each pacing step |

@@ -108,6 +108,25 @@ Design and switch-on conditions: `docs/SCHEDULER.md`. The first lines of `STATUS
 - `train/host/sshd-maxstartups.sh apply|status|undo`: the ssh server's connection limit (raised to 200:30:400 on both
   hosts on 6 Dec; `status` prints connections dropped in the last hour).
 
+## Since 12 Dec 2026: one host, CI off, merging by hand
+
+Current state and the reasons are in `docs/STATE-2026-12-12.md`. The operating facts:
+
+- `worker_a` is stopped and `worker_b` is the only host. Do not start `worker_a`; terminating it is the operator's
+  call.
+- The merge loops are stopped (`train-merge-main` inactive). The optimiser session merges by hand. A merge needs:
+  1. the signer's live dry read says SIGN with 0 reasons at the exact head;
+  2. for main, `python3 train/bin/ci-status-post.py <PR> --post` has posted the three required checks;
+  3. GitHub reads `CLEAN`;
+  4. the merge uses `gh pr merge <PR> -R ExampleOrg/sample_project --squash --match-head-commit <head40>`, or `--merge` for
+     a sync PR.
+- The poster refuses without SIGN 0 or a green train step at that exact sha. Every post is logged in
+  `~/train-v3/ci-status-posts.jsonl`. Switch it off by not running it: nothing calls it but the merger.
+- Lint at the cut: the scheduled unit `l6-sched-wholesuite` (12:00Z) and the pre-cut template run the lint from
+  `rr/lintcut/`. Per-change lint stops when `rr/CLIPPY-AT-CUT` exists. Remove that file to bring per-change lint back.
+- One build per head: per-change rows are folded into `l6one<PR>` (all `T:` steps) and `l6ong<PR>` (all gates).
+  Autocover's one-row mode is `rr/COVER-ONE-ROW`; remove the file for the old one-row-per-gate behaviour.
+
 ## The loops (the train itself)
 
 Each loop is moved to its unit `train-<loop>` by `train/bin/cutover.sh <loop>` (or `cutover-at.sh <HH:MM> <loop>`):
@@ -125,6 +144,8 @@ and their sha256 in the message (`git log -- live/`). `live/SKIPPED.txt` lists w
 (`/example/review/src/build-train`).
 
 ## Stopping a build host
+
+(`worker_a` was stopped this way at 02:26:56Z on 12 Dec 2026, on the operator's order.)
 
 Only when `v3ctl.py gate` says MET and the XO has been told the minute. Then, with the fleet's own tool:
 `bash /var/tmp/lane-fleet/interim-stop.sh <worker_a|worker_b> --dry-run`, twice, minutes apart, both showing no live

@@ -18,6 +18,9 @@ sampler's log (`~/train-v3/load-spikes.log`) and the picker's files under `/var/
 | `stall_replay.py` | `stall_replay.py [days]` | Every stretch of 5 minutes or more with no row start, with launcher units beside rows at the picker. |
 | `dup_checks.py` | `dup_checks.py [days]` | Checks a change pays for twice (per head and in the union): CPU share, per-head reds, union reds after a per-head green. |
 
+| `profile.py` | `profile.py [hours] [steps.tsv]` | Where machine time goes (12 Dec 2026): row-hours by row type, rows per PR head, re-runs of steps already green at that head, rows launched for a PR's old head, red rows, slot use; with a steps file from `step-scope-remote.sh`, cargo build time by step type (lint, named, wide, gate) and dependency rebuilds. |
+| `step-scope-remote.sh` | run on the host through lane 6's read-only runner, base64-piped: `L6CMD="echo $(base64 -w0 train/bin/measure/step-scope-remote.sh) \| base64 -d \| nice -n 19 bash" bash /var/tmp/example-lane/rr/rcmd-l6.sh <live-tag> > steps.tsv` | Per step of every row log from the last 26 h: tag, label, tests passed, failed, filtered, cargo build seconds, crates compiled (the log's repeated lines removed). |
+| `red-steps-remote.sh` and `red-split.py` | the same way, then `red-split.py red-steps.tsv` | Red rows split into real, inherited (the failure also fails at the base branch's tip, or on 3 or more PRs of that base), mixed and PR-less; the inherited signatures to give one owner each; real reds re-run at the same commit. Method in `docs/STATE-2026-12-12.md`, section 10. |
 Times are UTC. A load run over 96 is reported by the charge watch (`journalctl --user -u train-charge-watch`), and the
 sampler line of that minute (`~/train-v3/load-spikes.log`) gives niced against other threads and CPU busy: quote both
 before naming a cause.
@@ -29,6 +32,9 @@ before naming a cause.
 | `load1_whatif.py` | `load1_whatif.py <since UTC> [until] [--window S ...]` | The same question as `load1_raw_whatif.py`, from the 1-minute rule's own observe record once it exists. |
 
 ## Which to run first
+
+- Before any change meant to cut the train's cost: `profile.py` with a fresh steps file. Compile, not test, was 12 Dec's cost.
+- Red rows: `red-split.py` before charging a red to a change.
 
 - Machines idle with rows waiting: `poll_latency.py`, then `fill_read.py`. Only then the hold and the charges.
 - A host over its cores: the sampler's line for that minute, then `starts_since.py` for the starts before it.

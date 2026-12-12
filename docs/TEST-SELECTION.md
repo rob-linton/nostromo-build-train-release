@@ -42,3 +42,15 @@ GitHub runs the full suite twice a day on main and on the chat branch.
 
 Lane 4's replay over 113 changes and its oracle over 55 red results (`/var/tmp/l4-replay/out/`, read by the build-train
 session); `docs/CENSUS.md`; the event store. Each figure above is marked measured or estimated.
+
+## What 12 Dec 2026 measured after selection went in
+
+Option A's selection is in use: a narrow step ran a median of 9 tests (p90 65) over 26 h to about 07:30Z. Selection
+did not cut the cost much, because a selected run still compiles the crate's test binaries. One narrow row ran 4
+tests in 21 minutes: about 9.5 minutes compiling `sample_project-api` and about 8 minutes of clippy. Cargo build time
+split: whole-crate and feature builds 43%, named-test builds 28%, clippy 27%, gate checks 3%. Steps that recompiled
+30 or more crates held 59% of build time; the cause is unproven and being measured.
+
+What followed on the operator's word (`docs/STATE-2026-12-12.md`): clippy moves to the cut and the scheduled runs,
+each change head gets one build (`l6one`/`l6ong`) instead of about six rows, and already-green steps are not re-run.
+The next measure is test-hours per merged change by row type, compile against test (`train/bin/measure/profile.py`).
