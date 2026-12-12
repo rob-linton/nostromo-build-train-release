@@ -283,8 +283,8 @@ with the disk at 73% used. Load is not I/O.
    first log line of the pass.
 3. **The IO-BRAKE.** Before **each** action of any scope the host reads `/proc/pressure/io`, the line `some`, value
    `avg10`. Over 30 (`io_brake_avg10`): one `IO-BRAKE` line in the log (the value, the action's index), a 60 s sleep
-   (`io_brake_sleep_s`), and another read. A brake that has not cleared in 600 s (`io_brake_max_s`) **ends the pass
-   cleanly**: what was done stays done, the rest is recorded as waiting, the result is "ended on IO-BRAKE". If the
+   (`io_brake_sleep_s`), and another read. A brake that has not cleared in 600 s (`io_brake_max_s`), or by the time
+   the pass's own 540 s are up (so, as shipped, after nine waits), **ends the pass cleanly**: what was done stays done, the rest is recorded as waiting, the result is "ended on IO-BRAKE". If the
    pressure file cannot be read there is no brake, the head of the pass says so once, and the load ceiling then holds
    for **every** action of that pass, the three scopes included (fail closed). The pass record counts `io_brakes` and
    `io_braked_s`.

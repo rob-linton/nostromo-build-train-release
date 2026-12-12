@@ -2382,8 +2382,9 @@ def one_pass(host, cfg, mode, conn=None, runner=None, args=None, out=print, root
     if isinstance(rec.get("free_before"), int) and isinstance(rec["free_bytes"], int):
         rec["freed_by_difference"] = rec["free_bytes"] - rec["free_before"]
     if end.get("ended") == "IO-BRAKE":      # a clean end: what was done is done, the rest waits for the next pass
-        rec.update(ok=not blind, result="ended on IO-BRAKE: I/O pressure stayed over %d (some avg10) for %d s; %d of %d planned action(s) acted, %d wait%s" % (
-            cfg["io_brake_avg10"], cfg["io_brake_max_s"], rec["actions"], len(doing), rec["waiting"], blind))
+        rec.update(ok=not blind, result="ended on IO-BRAKE: I/O pressure (some avg10) stayed over %d through %d brake(s), %d s of waiting in this pass "
+                   "(a brake ends the pass after %d s, or when the pass's own %d s are up); %d of %d planned action(s) acted, %d wait%s" % (
+                       cfg["io_brake_avg10"], rec["io_brakes"], rec["io_braked_s"], cfg["io_brake_max_s"], cfg["apply_budget_s"], rec["actions"], len(doing), rec["waiting"], blind))
         return rec
     late = (" (%d left for the next pass: the pass's time was up)" % end["late"]) if end.get("late") else ""
     ovr = (" (%d under DISK-OVERRIDE: load at or over the ceiling, disk past %d%% used)" % (rec["overrides"], cfg["urgent_used_pct"])) if rec["overrides"] else ""
