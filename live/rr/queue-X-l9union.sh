@@ -76,6 +76,19 @@ CT=$(tl "$CU"); CN=; [ -n "${CI// }" ] && CN=" && echo \"UNION-CHAT-INTEG NOT RU
 [ "${U_CHAT:-0}" = 1 ] && X+=("T:union-chat|bash -o pipefail -c '$FL; cd ../chat && flutter pub get --enforce-lockfile > /dev/null && flutter analyze lib test integration_test 2>&1 | tail -n 15${CT}${CN}'")
 FT=$(tl "${U_FE_TESTS:-}")
 [ "${U_FE:-0}" = 1 ] && X+=("T:union-frontend|bash -o pipefail -c '$FL; cd ../frontend && flutter pub get --enforce-lockfile > /dev/null && flutter analyze --no-fatal-infos 2>&1 | tail -n 15${FT}'")
+# L6 12 Dec (Captain #3/#4 via optimiser: GATES34); optimiser via XO: 225 union runs, ~13 row-hours per 26 h, and main merges no longer wait for a union
+# check): while rr/UNION-STEPS-OFF exists (UNION_STEPS_OFF_FILE overrides) the per-row union steps T:union-pkg-*,
+# T:union-cargo-check-api-apif and T:union-feat-* are dropped from a union row for MAIN (UNION_BRANCH=main, set by union-chain.sh).
+# An integration or unknown branch keeps them (automerge-l9.sh still reads UNION-OK for integration merges) unless the switch
+# file's first line is "all". One line per step in rr/union-steps-off.log ("UNION-STEP-SKIP <label> #<PR>" or "UNION-STEP-KEPT
+# ..."); a row left with no step is UNION-NOTHING, as before. Absent: the row is as before.
+UOF=${UNION_STEPS_OFF_FILE:-/var/tmp/example-lane/rr/UNION-STEPS-OFF}
+if [ -e "$UOF" ]; then upr=$(grep -oE '[0-9]{4,6}' <<< "${U_TAG:-}" | head -n 1); usc=$(head -n 1 "$UOF" 2>/dev/null | tr -d ' \r\t'); ULOG=${UNION_STEPS_LOG:-/var/tmp/example-lane/rr/union-steps-off.log}
+  X2=(); for x in "${X[@]}"; do l=${x%%|*}
+    case "$l" in T:union-pkg-*|T:union-cargo-check-api-apif|T:union-feat-*)
+      if [ "${UNION_BRANCH:-}" = main ] || [ "$usc" = all ]; then echo "$(date -u +%FT%TZ) UNION-STEP-SKIP $l #${upr:--} ${H:0:8} branch=${UNION_BRANCH:-unknown}" >> "$ULOG"; continue
+      else echo "$(date -u +%FT%TZ) UNION-STEP-KEPT $l #${upr:--} ${H:0:8} branch=${UNION_BRANCH:-unknown} (not main; switch line '${usc}')" >> "$ULOG"; fi;; esac
+    X2+=("$x"); done; X=("${X2[@]}"); fi
 [ ${#X[@]} -gt 0 ] || { echo "UNION-NOTHING (no Rust crate and no Dart package moved)"; exit 0; }
 q ${U_TAG:?U_TAG}-${H:0:8}-${L6_SLOT} $H "${X[@]}"
 ) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|UNION-NOTHING'

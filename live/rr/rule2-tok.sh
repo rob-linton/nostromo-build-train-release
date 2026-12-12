@@ -17,6 +17,9 @@ def add(t):
     if t and t not in out: out.append(t)
 for s in sys.argv[1:]:
     lab, cmd = (s.split('|', 1) + [''])[:2] if '|' in s else ('', s)
+    # L6 12 Dec (L9 (c), XO standing ruling): the signer's exact CI-DISABLED rustfmt literal formats-checks the tree without a
+    # compile; it is a required check on every head, so it yields no token (its --all is not a wide test set).
+    if cmd.strip() == 'cargo fmt --all -- --check': continue
     hit.clear()
     for seg in re.split(r'[;&|()]|\$\(|`', cmd):
         w = seg.split()

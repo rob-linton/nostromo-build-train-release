@@ -2187,13 +2187,12 @@ def docs_reasons(files, arm_rows, doclinks, head_tree, merge_tree, union_st, anc
     anchors_row: anchors_row_ok() for this head (a green T:check-anchors.py gate row counts as the arm's check-anchors).
     Returns [] when the docs-only bar holds, else 'D:' reasons."""
     why = []
-    if arm_rows.get(ANCHORS_KEY) != 0 and not anchors_row: why.append(f'D: check-anchors not rc 0 at this head ({arm_rows.get(ANCHORS_KEY, "missing")})')
+    # MB (Captain 08:3xZ via optimiser): check-anchors is no longer required here: premerge-sim runs it on the merge result at merge time
     if any(f.startswith('Documentation/verification/') and f.endswith('.md') for f in files) and arm_rows.get(REGEN_KEY) != 0:
         why.append(f'D: regenerate.sh --check not rc 0 at this head ({arm_rows.get(REGEN_KEY, "missing")})')
     if not re.search(r' (ok|skip \(no docs\))$', (doclinks or '').strip()): why.append(f'D: doc-links not ok ({(doclinks or "no line").strip()[:120]})')
     if not merge_tree: why.append('D: cannot compute the merge tree: refuse')
-    elif head_tree != merge_tree and not (union_st or '').startswith('PASS') and not docs_md_only(files):
-        why.append(f'D: not TREE-EQ and no union PASS on merge tree {merge_tree[:8]} ({(union_st or "NONE").strip()[:80]})')
+    # MB: no union on either branch since UNION-SKIP (main 08:10Z, int 08:24Z): merge-tree rc 0 is the bar, so no union PASS is asked
     return why
 
 # A docs-only head has no test job by design: these two row reasons never apply to it (L9 audit 2 Dec: #83758, #84115).
@@ -3546,10 +3545,10 @@ def t_clippy_at_cut(files, logs, p2u, freq, cmdf):
                 sc = clippy_scope(cmd) if n == 1 else None
                 if n != 1 or sc is None or unit in clippy_covers(dict(sc, all_targets=True, deny=True, loose=False), p2u, cd):
                     red.append(f'{os.path.basename(f)} {lab}: red rc={st[lab]}')
-        if red: need.append(f'T: unit {unit}: a clippy step at this head that lints it ran RED (CLIPPY-AT-CUT still refuses a known red) [' + '; '.join(red) + ']')
+        if red: notes.append(f'CLIPPY-AT-CUT: {unit}: a clippy step ran RED, not required per PR (Captain 12 Dec; lint at the cut and the scheduled rows) [' + '; '.join(red) + ']')
         fw = fg_build_why(unit, freq[unit], files, logs, cmdf) if freq and unit in freq else None
         if fw: need.append(f'T: unit {unit}: FEATURE-GATE (CLIPPY-AT-CUT H3): {fw}')
-        if not red and not fw: notes.append(f'CLIPPY-AT-CUT: {unit}: no per-PR clippy needed (lint runs at the release cut and the scheduled main/int rows; Captain 12 Dec)')
+        if not fw: notes.append(f'CLIPPY-AT-CUT: {unit}: no per-PR clippy needed (lint runs at the release cut and the scheduled main/int rows; Captain 12 Dec)')
     return need, notes
 
 FG_H1 = '\x00H1 '   # an H1 gate's expression in t_head_inputs' gates map (fg_crate strips it and records info['h1'])
@@ -3704,7 +3703,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.15'   # .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.17'   # .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
@@ -4139,7 +4138,10 @@ def sync_tree_check(G_, H, pm, pi, files, sh_fn=None):
 # vector suite's manifest runs (it names its tests as proof) keeps the gate per-PR. Changed files unreadable -> all kept (fail
 # closed). Pure: cut3_kept / cut3_filter (fixture stage-cut3/test-cut3.py).
 CUT3_GATES = ('scripts/check-vector-security-suites.sh', 'scripts/check-bin-target-tests.sh', 'scripts/governance-safety-battery.sh',
-              'scripts/check-sampleci-package-manifest.sh', 'scripts/check-retrieval-eval.sh')   # (c) Captain ~08:2xZ "do all four": +package manifest, +retrieval eval
+              'scripts/check-sampleci-package-manifest.sh', 'scripts/check-retrieval-eval.sh',
+              # MB (Captain 08:3xZ via optimiser): share-cap guard; the four NOT-ARM gates (option (i), both branches)
+              'scripts/check-share-cap-guard.sh', 'scripts/check-full-surface-classification.sh', 'scripts/check-vector-wire-conformance.sh',
+              'scripts/milvus-pymilvus-e2e.sh', 'scripts/test-sampleci-memory-dropin.sh')   # (c) Captain ~08:2xZ "do all four": +package manifest, +retrieval eval
 CUT3_OWN = {
     'scripts/check-vector-security-suites.sh': re.compile(r'scripts/(check-vector-security-suites\.sh|vector-security-suites\.(py|tsv)|check-vector-security-suite-manifest\.py|test-check-vector-security-suites-[A-Za-z0-9_.-]+)'),
     'scripts/check-bin-target-tests.sh': re.compile(r'scripts/(test-)?check-bin-target-tests[A-Za-z0-9_.-]*|backend/(crates/[^/]+/)?src/(bin/.+|main\.rs)'),
@@ -4147,9 +4149,15 @@ CUT3_OWN = {
     # (c): the gate, the packaging manifest and every package script / its tests, and the docs/manual files the manifest packages
     'scripts/check-sampleci-package-manifest.sh': re.compile(r'scripts/((test-)?check-sampleci-package-manifest[A-Za-z0-9_.-]*|(test-)?build-sampleci-package[A-Za-z0-9_.-]*|test-sampleci-packages-disc\.sh)|deploy/sampleci/.+|docs/manual/.+'),
     # (c): the gate and its helpers, and any path naming retrieval (the eval set, its tests and the retrieval code)
+    'scripts/check-share-cap-guard.sh': re.compile(r'scripts/(test-)?check-share-cap-guard[A-Za-z0-9_.-]*|backend/crates/sample_project-acl/.+'),   # + any changed file naming acl_entries (cut3_kept)
+    'scripts/check-full-surface-classification.sh': re.compile(r'scripts/((test-)?check-full-surface-classification[A-Za-z0-9_.-]*|full-surface-classification-lane\.sh)'),
+    'scripts/check-vector-wire-conformance.sh': re.compile(r'scripts/(test-)?check-vector-wire-conformance[A-Za-z0-9_.-]*'),
+    'scripts/milvus-pymilvus-e2e.sh': re.compile(r'scripts/(test-)?milvus-pymilvus-e2e[A-Za-z0-9_.-]*'),
+    'scripts/test-sampleci-memory-dropin.sh': re.compile(r'scripts/test-sampleci-memory-dropin\.sh'),
     'scripts/check-retrieval-eval.sh': re.compile(r'(?i)scripts/(check-retrieval-eval\.(sh|py)|retrieval_eval_lib\.py|assert-tests-ran\.py)|.*retrieval.*'),
 }
 CUT3_KEEP_FILE = RR + '/CUT3-KEEP.txt'
+CUT3_NOTARM = ('scripts/check-full-surface-classification.sh', 'scripts/check-vector-wire-conformance.sh', 'scripts/milvus-pymilvus-e2e.sh', 'scripts/test-sampleci-memory-dropin.sh')
 CUT3_NOTE = 'Captain orders 12 Dec (08:01:41Z #3/#4; ~08:2xZ (c)): not required per PR; it runs in the pre-cut set (red or missing blocks the cut) and twice daily'
 
 def cut3_manifest_tests(tsv):
@@ -4163,7 +4171,7 @@ def cut3_manifest_tests(tsv):
             pats.append(re.compile(r'backend/crates/' + re.escape(c[0]) + r'/tests/' + re.escape(c[2]) + r'(\.rs|/.+)'))
     return pats or None
 
-def cut3_kept(pr, files, manifest_tsv, keep_text):
+def cut3_kept(pr, files, manifest_tsv, keep_text, text_at=None):
     """Pure. {gate: reason it stays per-PR, or None when it moves to the cut}. Fail closed: unreadable files keep all three."""
     keep = {}
     for l in (keep_text or '').splitlines():
@@ -4181,20 +4189,28 @@ def cut3_kept(pr, files, manifest_tsv, keep_text):
         else:
             hit = [f for f in files if any(p_.fullmatch(f) for p_ in pats)]
             if hit: out['scripts/check-vector-security-suites.sh'] = f'the PR changes {hit[0]}, a test program the suite runs (its tests are the proof)'
+    if out.get('scripts/check-share-cap-guard.sh') is None:   # MB: a changed Rust file that names acl_entries may add an uncapped query
+        for f in files:
+            if not f.endswith('.rs'): continue
+            t = text_at(f) if text_at else None
+            if t is None: out['scripts/check-share-cap-guard.sh'] = f'{f} unreadable (fail closed)'; break
+            if any('acl_entries' in (x or '') for x in t): out['scripts/check-share-cap-guard.sh'] = f'{f} names acl_entries (a permission query the guard checks)'; break
     return out
 
-_CUT3_RES = (re.compile(r'A: arm (?:bad|CB) (\S+) rc=.*', re.S), re.compile(r'R: T:(\S+) newest rc=[0-9]+ \(.*', re.S))
+_CUT3_RES = (re.compile(r'A: arm (?:bad (\S+) rc=NOT-RUN|CB (\S+) rc=\S+:) .*', re.S), re.compile(r'(?!)'), re.compile(r'N: NOT-ARM gate (\S+) needs .*', re.S))   # FX (observer review 08:3x): a red that RAN at the head is never dropped here; only not-required (NOT-RUN, CB, N: need)
 def cut3_filter(why, kept):
     """Pure. (why without the moved gates' reasons, notes). Only these exact shapes are dropped: the arm's 'A: arm bad|CB <gate>'
     and a red gate row 'R: T:<gate label> newest rc=N (...)'. A kept gate's reasons stay."""
-    labnode_bg = {'T:' + gate_row_label(g): g for g in CUT3_GATES}
+    labnode_bg = {'T:' + gate_row_label(g): g for g in CUT3_GATES}; labnode_bg.update({'T:' + os.path.basename(g): g for g in CUT3_GATES})
     out, notes = [], []
     for w in why:
         g = None
         m = _CUT3_RES[0].fullmatch(w)
-        if m and m.group(1) in CUT3_GATES: g = m.group(1)
+        if m and (m.group(1) or m.group(2)) in CUT3_GATES: g = m.group(1) or m.group(2)
         m = _CUT3_RES[1].fullmatch(w)
         if m and ('T:' + m.group(1)) in labnode_bg: g = labnode_bg['T:' + m.group(1)]
+        m = _CUT3_RES[2].fullmatch(w)
+        if m and m.group(1) in CUT3_GATES: g = m.group(1)
         if g and kept.get(g) is None:
             notes.append(f'GATE-AT-CUT: {g}: {CUT3_NOTE}; dropped "{w[:200]}"'); continue
         out.append(w)
@@ -4250,8 +4266,9 @@ def fgate_touch(crate_dir, feat, files, text_at, cargo_toml):
                     if any(pr_.search(x or '') for x in t2): return f'{f} sits in module {mods[i]}, declared under a cfg(feature) in {c}'
     return None
 
-FG_G_RE = re.compile(r'G: gated row (\S+) has no rc-0 step at this head \(missing\)')
-FG_A_RE = re.compile(r'A: arm (?:bad scripts/check-api-only-build\.sh rc=NOT-RUN|CB scripts/check-api-only-build\.sh rc=)', re.S)
+FG_G_RE = re.compile(r'G: gated row (\S+) has no rc-0 step at this head \(missing\)')   # FX: a red gated row blocks (unless INHERITED)
+FG_R_RE = re.compile(r'(?!)')   # FX: a red variant / api-only-build row blocks (unless INHERITED)
+FG_A_RE = re.compile(r'A: arm (?:bad scripts/check-api-only-build\.sh rc=NOT-RUN|CB scripts/check-api-only-build\.sh rc=)', re.S)   # FX: NOT-RUN and CB only; a red arm run blocks
 def fgate_filter(why, keep_of):
     """Pure. keep_of(label) -> reason or None (None = moved to the cut). Drops only 'G: gated row <crate[feat]> ... (missing)' and the
     api-only-build arm NOT-RUN / CB lines (keep_of(FG_API_ONLY)). A label without [feature] is never dropped."""
@@ -4260,6 +4277,7 @@ def fgate_filter(why, keep_of):
         m = FG_G_RE.fullmatch(w); k = None
         if m and re.fullmatch(r'[A-Za-z0-9_.-]+\[[A-Za-z0-9_,.-]+\]', m.group(1)): k = m.group(1)
         elif FG_A_RE.match(w): k = FG_API_ONLY
+        elif FG_R_RE.fullmatch(w): k = FG_R_RE.fullmatch(w).group(1); k = FG_API_ONLY if k.startswith('check-api-only-build') else k   # MB: a red moved variant row
         if k is not None:
             r = keep_of(k)
             if r is None: notes.append(f'GATED-AT-CUT: {k}: {FG_NOTE}; dropped "{w[:200]}"'); continue
@@ -4381,6 +4399,21 @@ def inh_base_logs(shas):
     k = tuple(sorted(shas))
     if k not in _INH_BASE: _INH_BASE[k] = collect(sorted({s[:8] for s in shas}))
     return _INH_BASE[k]
+
+CLIP_R_RE = re.compile(r'R: (T:\S+) newest rc=([0-9]+) \(([^()\s]+)\)')
+def clip_red_filter(why, cmdf):
+    """MB (Captain 08:3xZ via optimiser; CLIPPY-AT-CUT on): a red step that is ONLY a lint (its literal runs cargo clippy and no
+    cargo test/nextest/build/check/run) is not required per PR. Unreadable literal -> kept (fail closed). Pure given cmdf."""
+    out, notes = [], []
+    for w in why:
+        m = CLIP_R_RE.fullmatch(w)
+        if m:
+            try: c = cmdf(m.group(3), m.group(1)) or ''
+            except Exception: c = ''
+            if 'cargo clippy' in c and not re.search(r'cargo (test|nextest|build|check|run)\b', c):
+                notes.append(f'CLIPPY-AT-CUT: {m.group(1)} red rc={m.group(2)} ({m.group(3)}): a lint-only step, not required per PR (lint at the cut and the scheduled rows)'); continue
+        out.append(w)
+    return out, notes
 
 def receipt_notes(ignored):
     """The note lines a receipt (gated-ok/<head>) carries, one per note, exactly as main() writes them. automerge-l9.sh reads
@@ -4849,10 +4882,21 @@ def main():
                 c3m_ = (lambda r: r[1] if r[0] == 0 else None)(sh(['git', '-C', G, 'show', f'{H}:scripts/vector-security-suites.tsv'])) if frc == 0 else None
                 try: c3k_ = open(CUT3_KEEP_FILE).read()
                 except OSError: c3k_ = ''
-                why, c3n_ = cut3_filter(why, cut3_kept(p, c3f_, c3m_, c3k_)); ignored += c3n_
+                c3mb_ = (lambda r: r[1].strip() if r[0] == 0 else '')(sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H])) if frc == 0 else ''
+                def c3txt_(pth, _mb=c3mb_):
+                    if not re.fullmatch(r'[0-9a-f]{40}', _mb): return None
+                    rb = sh(['git', '-C', G, 'show', f'{_mb}:{pth}']); rh = sh(['git', '-C', G, 'show', f'{H}:{pth}'])
+                    return (rb[1] if rb[0] == 0 else '', rh[1] if rh[0] == 0 else '') if (rb[0] == 0 or rh[0] == 0) else None
+                c3kp_ = cut3_kept(p, c3f_, c3m_, c3k_, c3txt_)
+                why, c3n_ = cut3_filter(why, c3kp_); ignored += c3n_
+                if all(c3kp_.get(g_) is None for g_ in CUT3_NOTARM):   # option (i): no NOT-ARM gate is asked per PR, so gaterow-need's could-not-look asks nothing
+                    ignored += [f'GATE-AT-CUT: NOT-ARM: dropped "{w[:160]}" (no NOT-ARM gate is required per PR; option (i))' for w in why if w.startswith('N: gaterow-need.py could not look')]
+                    why = [w for w in why if not w.startswith('N: gaterow-need.py could not look')]
+                if clippy_at_cut():   # MB: a red clippy step no longer refuses (lint runs at the cut and the scheduled rows)
+                    why, ccn_ = clip_red_filter(why, step_cmd); ignored += ccn_
             except Exception as e_: ignored.append(f'CUT3: not applied ({type(e_).__name__}): the three gates stay per PR')
             try:   # FGATE-AT-CUT (Captain ~08:2xZ (b)): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched
-                if any(FG_G_RE.fullmatch(w) or FG_A_RE.match(w) for w in why):
+                if any(FG_G_RE.fullmatch(w) or FG_A_RE.match(w) or FG_R_RE.fullmatch(w) for w in why):
                     fbf_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H) if frc == 0 else None
                     fbmb_ = mb if isinstance(mb, str) and re.fullmatch(r'[0-9a-f]{40}', mb) else (lambda r: r[1].strip() if r[0] == 0 else '')(sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H]))
                     def fbtxt_(pth, _mb=fbmb_):

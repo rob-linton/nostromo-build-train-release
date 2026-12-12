@@ -13,7 +13,14 @@ echo "ARM $n head=$(git -C $W rev-parse --short=8 HEAD) base=${MB:0:8} host=$(ho
 [[ "${L6_ARM_BASEREF:-}" =~ ^origin/[A-Za-z0-9._/-]+$ && "${L6_ARM_BASEREF:-}" != *..* ]] || L6_ARM_BASEREF=   # anything else: no base ref (2 args, today)
 python3 /var/tmp/l6-docsgate-sel.py $W $MB ${L6_ARM_BASEREF:-} > /tmp/l6-$n-sel0.json || { echo "NARROW-BASE-TSV base=head reason=select-failed"; echo "ARM-FAIL select"; exit 4; }
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("narrow_base_tsv") or ("NARROW-BASE-TSV base=head reason=" + ("selector-without-base-tsv" if sys.argv[2] else "no-base-ref")))' /tmp/l6-$n-sel0.json "${L6_ARM_BASEREF:-}" 2>/dev/null || echo "NARROW-BASE-TSV base=head reason=selection-unreadable"
-python3 - "$n" "$VR" <<'PY'
+# L6 12 Dec (Captain #3/#4 via optimiser: GATES34) v2, Part D (Captain standing order via the optimiser): with L6_ARM_G34=1 (hostselchain-par.sh sets it while the dev
+# box has rr/GATES34-SCHEDULED; unset = this block selects exactly as before) the arm drops the always-run gates that now run on
+# the schedule (config-safety battery, non-vacuity floors, secrets-off-argv s13y, vector UX acceptance) unless the PR edits that
+# gate's own files (the script and every repo path its text names, read in the worktree; git diff <merge-base>..HEAD), and drops
+# check-anchors entirely (a duplicate of premerge-sim's anchors on the merge result; never appended). Path-triggered gates stay.
+# Lines: "GATES34-SCHEDULED skip <script> #<PR> (arm)", "GATES34-KEPT <script> #<PR> (arm: edits its own files)", and
+# "ARM-EMPTY #<PR> head=<head40>" when no gate is left, so the signer can read the arm as satisfied instead of waiting.
+python3 - "$n" "$VR" "$W" "$MB" <<'PY'
 import json,sys
 n=sys.argv[1]
 d=json.load(open(f'/tmp/l6-{n}-sel0.json'))
@@ -22,7 +29,34 @@ vr=sys.argv[2] if len(sys.argv)>2 else ''
 if vr: skip=skip+('check-vector-security-suites.sh',); print('vec suite: graded by slot-l row', vr)
 g=[x for x in d['gates'] if not any(s in x['key'] for s in skip)]
 a='Documentation/verification/check-anchors.py'
-if not any(x['key']==a for x in g): g.append({'key':a,'script':a,'args':[],'why':'L6 add','skipped':None,'not_applicable':None})
+import os, re, subprocess
+if os.environ.get('L6_ARM_G34') != '1':
+    if not any(x['key']==a for x in g): g.append({'key':a,'script':a,'args':[],'why':'L6 add','skipped':None,'not_applicable':None})
+else:
+    W, MB = sys.argv[3], sys.argv[4]
+    OFF = ('scripts/config-safety-battery.sh', 'scripts/check-gate-nonvacuity-floors.sh', 'scripts/test-secrets-off-argv-s13y.sh', 'scripts/check-vector-ux-acceptance.py')
+    r = subprocess.run(['git', '-C', W, 'diff', '--name-only', MB, 'HEAD'], capture_output=True, text=True)
+    files = set(r.stdout.split()) if r.returncode == 0 else None
+    def own(sc):
+        try: t = open(os.path.join(W, sc), errors='replace').read()
+        except OSError: t = ''
+        return {sc} | (set(re.findall(r'(?:scripts|Documentation|deploy|docs|\.claude|chat|frontend|backend|tools|reports)/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+', t)) - {'scripts/local-gates.tsv', 'scripts/test-lane.sh'})
+    g2 = []
+    for x in g:
+        sc = x.get('script') or x['key'].split()[0]
+        if sc == a: print(f'GATES34-SCHEDULED skip {sc} #{n} (arm: premerge-sim checks the anchors on the merge result)'); continue
+        if sc in OFF:
+            if files is None: print(f'GATES34-KEPT {sc} #{n} (arm: changed files unreadable)'); g2.append(x); continue
+            if files & own(sc): print(f'GATES34-KEPT {sc} #{n} (arm: edits its own files)'); g2.append(x); continue
+            print(f'GATES34-SCHEDULED skip {sc} #{n} (arm)'); continue
+        g2.append(x)
+    g = g2
+    if not g:
+        # v3 (L6 for L9's signer): the FULL head; the run log line reads "<PR> ARM-EMPTY #<PR> head=<40-hex>" (hostselchain-par.sh
+        # prefixes every arm line with "<PR> "). The arm still prints ARM / ARM-DONE and writes its res json ([] from the exec,
+        # before hostselchain-par.sh appends L9's check-migration-order row on the dev box).
+        h = subprocess.run(['git', '-C', W, 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+        print(f'ARM-EMPTY #{n} head={h}')
 d['gates']=g; json.dump(d,open(f'/tmp/l6-{n}-sel.json','w'))
 print('SELECTED', len(g), 'of', len(d['gates'])+0)
 PY

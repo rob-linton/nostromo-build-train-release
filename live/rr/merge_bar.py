@@ -33,6 +33,9 @@ def live_checks(r):
     out = [c for cs in by.values() for c in (cs if all(canc(x) for x in cs) else [x for x in cs if not canc(x)])]
     # Captain order 1 Dec 23:50 AEDT (XO): the heavy lanes run 4x/day; the merge lane no longer WAITS for them. A heavy-lane
     # check that has not finished is dropped; a FINISHED one still counts, so a heavy red still stops the merge.
+    # L6 12 Dec (optimiser finding, as ci-grade.py since 5 Dec): the context named EXACTLY "sampleci-train" with no workflow is
+    # the train's own C-A2 status (an output, never an input); a stale "queued" one made the bar wait on itself.
+    out = [c for c in out if not ((c.get("name") or c.get("context")) == "sampleci-train" and not c.get("workflowName"))]
     return [c for c in out if not (HEAVY.match(c.get("name") or c.get("context") or "") and not done(c))]
 
 

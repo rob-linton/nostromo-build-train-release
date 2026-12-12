@@ -1,5 +1,5 @@
 # mkset.py: build a standard row-set launcher from a PR's changed files (L6 8 Dec). Args: n p H pfx tl(0|1) [chatfiles...]
-import subprocess,sys,re
+import subprocess,sys,re,os
 n,p,H,pf,tlok=sys.argv[1],sys.argv[2],sys.argv[3],sys.argv[4],sys.argv[5]=='1'; chat=sys.argv[6:]
 G='/home/reviewer/src/sample_project6'
 B=subprocess.run(['git','-C',G,'rev-parse','origin/main'],capture_output=True,text=True).stdout.strip()
@@ -17,13 +17,27 @@ F={'sample_project-api':'--features s3,azure,test-license-injection,dev-mock-sto
 def T(nm,c): return f'  "T:{nm}|($(tl "@TL@ {c} --no-fail-fast -- --test-threads=2"))"'
 def rowsr(tag,db,steps): return [f"rowsr {p} $H {tag} {db} \\"]+[s+(' \\' if i<len(steps)-1 else '') for i,s in enumerate(steps)]
 out=[f'# postcut-rows-{n}.sh (L6 8 Dec, mkset.py): #{p} at {H[:8]}; gated base {B[:8]}; tl={"yes" if tlok else "NO (agent-route pause)"}.',f'H={H}']
-out+=rowsr(f'{pf}k{p}',0,["  'T:fmt|cargo fmt --check "+' '.join('-p '+c for c in crates)+"'"]+[f"  'T:clippy-{c}|cargo clippy --locked -p {c}"+(' '+F[c] if c in F and c!='sample_project-api' else '')+" --all-targets -- -D warnings'" for c in crates])
-out.append(f"gated {p} $H {B} '^T:' {p}")
+# L6 12 Dec (Captain #3/#4 via optimiser: GATES34): with rr/CLIPPY-AT-CUT (CLIPPY_AT_CUT_FILE overrides) no T:clippy-<crate> step per PR (the cut lints
+# the whole workspace); one '# CLIPPY-AT-CUT skip' line in the launcher and on stderr. Absent: as before.
+CAC=os.path.exists(os.environ.get('CLIPPY_AT_CUT_FILE') or '/var/tmp/example-lane/rr/CLIPPY-AT-CUT')
+if CAC and crates:
+    _m=f'CLIPPY-AT-CUT skip '+' '.join('T:clippy-'+c for c in crates)+f' #{p}'; out.append('# '+_m); print(_m,file=sys.stderr)
+out+=rowsr(f'{pf}k{p}',0,["  'T:fmt|cargo fmt --check "+' '.join('-p '+c for c in crates)+"'"]+([] if CAC else [f"  'T:clippy-{c}|cargo clippy --locked -p {c}"+(' '+F[c] if c in F and c!='sample_project-api' else '')+" --all-targets -- -D warnings'" for c in crates]))
+# L6 12 Dec (Captain #3/#4 via optimiser: GATES34): the feature-variant (gated) row asks rr/gates34.py variants (GATESC-SCHEDULED; signer hook, unknown = kept).
+_vk=True
+if os.path.exists(os.environ.get('GATESC_SCHEDULED_FILE') or '/var/tmp/example-lane/rr/GATESC-SCHEDULED'):
+    try:
+        import importlib.machinery
+        _g=importlib.machinery.SourceFileLoader('gates34',os.environ.get('GATES34_HELPER') or '/var/tmp/example-lane/rr/gates34.py').load_module()
+        _vk,_vl=_g.variants_keep(p,H); out+=['# '+x for x in _vl]
+    except Exception as _e: out.append(f'# GATES34-ERROR #{p}: {type(_e).__name__}: variants kept')
+if _vk: out.append(f"gated {p} $H {B} '^T:' {p}")
 if tlok:
     g=subprocess.run(['python3','/tmp/lane_six/gen-gaterows.py',p,H,pf,G,'main'],capture_output=True,text=True).stdout.split('\n')
 else:
     g=subprocess.run(['python3','/tmp/lane_six/gen-gaterows.py',p,H,pf,G,'main'],capture_output=True,text=True).stdout.split('\n')
 gl=[x for x in g if x.startswith(('L6_GATEROW','gate '))]
+out+=[x for x in g if x.startswith(('# GATES34','# GATESC'))]   # L6 12 Dec (Captain #3/#4 via optimiser: GATES34): the filter's decisions, into the launcher
 tl=[x for x in gl if f' {pf}tl{p} ' in x]; rest=[x for x in gl if f' {pf}tl{p} ' not in x]
 if tlok: out+= [ev[0]]+tl+[ev[1]]
 if 'sample_project-api' in crates:

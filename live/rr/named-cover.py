@@ -10,7 +10,8 @@ signer rules (autosign-l9.py t_own/t_unit_tested, FEATURE-GATE, MUST-RUN, CLIPPY
     lib/ file (package:<name>/<path>); the command names "<dir>/" (the signer's @@UC) and must print "All tests passed!".
   Nothing whole-crate, never scripts/check-tests-lane.sh. Prints "NAMED-COVER-NONE <why>" on stderr when nothing applies.
 In plain English: work out which test programs exercise the files this change touched, and run only those."""
-import re, subprocess, sys
+import os, re, subprocess, sys
+CAC = os.path.exists(os.environ.get('CLIPPY_AT_CUT_FILE') or '/var/tmp/example-lane/rr/CLIPPY-AT-CUT')   # L6 12 Dec (Captain #3/#4 via optimiser: GATES34)
 a = [x for x in sys.argv[1:] if not x.startswith('--')]; C = '/home/reviewer/src/sample_project6'
 if '--clone' in sys.argv: C = sys.argv[sys.argv.index('--clone') + 1]; a = [x for x in a if x != C]
 pr, H, B = a[0], a[1], a[2]
@@ -93,8 +94,17 @@ for cd, rel in sorted(crates.items()):
         # its unit tests are in the binary, so --bins (the signer credits the unittests binaries that ran: t_unit_tested).
         sel = '--lib' if ('lib.rs' in ls(cd + '/src') or re.search(r'^\[lib\]', toml, re.M)) else '--bins'
         out.append(f'T:{pkg}-lib|( @TL@ cargo test --locked --no-fail-fast {mp}-p {pkg} {sel} -- --test-threads=1 )')
+    # L6 12 Dec (Captain #3/#4 via optimiser: GATES34): with rr/CLIPPY-AT-CUT (CLIPPY_AT_CUT_FILE overrides) no per-PR clippy step (the cut lints the workspace).
+    # The decision goes to autocover.log (NAMED_COVER_LOG overrides), never to stdout or stderr: the caller turns every
+    # output line into a row step. Absent: as before.
     if any(r.endswith('.rs') for r in rel):
-        out.append(f'T:clippy-{pkg}|cargo clippy --locked {mp}-p {pkg} --all-targets{fa} -- -D warnings')
+        if CAC:
+            try:
+                import time; open(os.environ.get('NAMED_COVER_LOG') or '/var/tmp/example-lane/rr/autocover.log', 'a').write(
+                    time.strftime('%H:%M:%SZ', time.gmtime()) + f' CLIPPY-AT-CUT skip T:clippy-{pkg} #{pr} {H[:8]}\n')
+            except OSError: pass
+        else:
+            out.append(f'T:clippy-{pkg}|cargo clippy --locked {mp}-p {pkg} --all-targets{fa} -- -D warnings')
 for d in ('frontend', 'chat'):
     rel = [f[len(d) + 1:] for f in files if f.startswith(d + '/')]
     if not rel: continue

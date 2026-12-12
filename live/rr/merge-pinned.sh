@@ -20,6 +20,7 @@ if re.search(r"^[ \t]*OPERATOR-(HOLD|GATE):",d["body"] or "",re.M): bad.append("
 roll=d["statusCheckRollup"] or []
 if not roll: bad.append("no checks")
 sys.path.insert(0,"/var/tmp/example-lane/rr"); from merge_bar import live_checks; roll=live_checks(roll)  # L6 1 Dec: drop cancelled duplicates
+if d["statusCheckRollup"] and not roll: bad.append("no checks after filter")  # L6 12 Dec: the sampleci-train drop must not leave an empty bar passing
 for c in roll:
     k=c.get("conclusion") or c.get("state")
     if k not in ("SUCCESS","SKIPPED","NEUTRAL"): bad.append(f"check {c.get('name') or c.get('context')}={k}")

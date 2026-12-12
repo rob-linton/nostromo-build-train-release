@@ -35,7 +35,10 @@ for a in "$@"; do n=${a%%:*}; h=${a#*:}
   [ -n "$mb" ] || { arm_push_fail $n $h $HOSTN "$(echo "$out" | tail -n 2 | tr '\n' ' ')"; continue; }
   vr=; [ -s /var/tmp/example-lane/arm_worker/vecrow/$n ] && vr=$(head -n 1 /var/tmp/example-lane/arm_worker/vecrow/$n | tr -dc 'a-z0-9-')  # XO 1 Dec: vec suite graded by the slot-l row
   case "$vr" in "") ;; *-${h:0:8}-l) ;; *) echo "$n VECROW-IGNORED $vr (not slot l at ${h:0:8}): vec suite stays in the arm" | emit $n; vr=;; esac
-  timeout 7200 $S "${bref:+L6_ARM_BASEREF=$bref }bash -s -- $n $mb $vr" < /var/tmp/example-lane/arm_worker/remote-arm-par.sh | sed "s/^/$n /" | emit $n
+  # L6 12 Dec (Captain #3/#4 via optimiser: GATES34) v2, Part D: while the dev box has rr/GATES34-SCHEDULED (GATES34_SCHEDULED_FILE overrides) the arm gets
+  # L6_ARM_G34=1 (remote-arm-par.sh: the always-run gates and check-anchors leave the per-PR arm). Absent: the command is as before.
+  g34=; [ -e "${GATES34_SCHEDULED_FILE:-/var/tmp/example-lane/rr/GATES34-SCHEDULED}" ] && g34=1
+  timeout 7200 $S "${bref:+L6_ARM_BASEREF=$bref }${g34:+L6_ARM_G34=1 }bash -s -- $n $mb $vr" < /var/tmp/example-lane/arm_worker/remote-arm-par.sh | sed "s/^/$n /" | emit $n
   $S "cat /tmp/l6-$n-res-par.json" > /var/tmp/example-lane/arm_worker/l6-$n-res-$HOSTN-par.json 2>/dev/null
   # L6 9 Dec (XO + observer 23:40Z): migration ORDER beside the migration uniqueness/safety/immutable gates. L9's read-only
   # check-migration-order.sh runs here on the dev box against the PR's base tip (main -> origin/main, anything else ->

@@ -89,6 +89,19 @@ cover_launch() {
   k2=; for g in $k; do case "$g" in scripts/check-integration-targets-compile.sh|scripts/check-consumer-workspaces-compile.sh|scripts/check-consumer-workspaces-test.sh)
     echo "$now UNION-ONLY #$p $h8 $g (runs in the union, not per head)" >> "$LOG";; *) k2="$k2 $g";; esac; done; k=${k2# }
   [ -n "$k" ] || { echo "$now NONE #$p $h8 (only union-only gates were listed)" >> "$LOG"; rm -f "$hm"; return; }
+  # L6 12 Dec (Captain #3/#4 via optimiser: GATES34): built on COVER-ONE-ROW v2 (3349d499). While rr/GATES34-SCHEDULED or rr/GATESC-SCHEDULED exists, the gates that
+  # now run on a schedule (rr/gates34.py: GATES34 = vector security suites, bin-target tests, governance battery; GATESC = package
+  # manifest, retrieval eval, and API-only build when the signer hook says so) leave this list, unless the PR is in rr/CUT3-KEEP.txt
+  # or edits that gate's own suite. The arm's NOT-RUN/CB list (armcover-list.py, the signer's reasons) is filtered here, so a
+  # filtered gate never gets a cover row or a held marker. v2 (Part D): + the share-cap guard and the four always-run arm gates. Every decision is one line in autocover.log. Both files absent: the
+  # helper is not called and the list is as before. A helper that gives no answer keeps every gate (fail toward running).
+  if { [ -e "${GATES34_SCHEDULED_FILE:-/var/tmp/example-lane/rr/GATES34-SCHEDULED}" ] || [ -e "${GATESC_SCHEDULED_FILE:-/var/tmp/example-lane/rr/GATESC-SCHEDULED}" ]; } \
+     && [[ " $k " =~ (vector-security-suites|bin-target-tests|governance-safety-battery|api-only-build|sampleci-package-manifest|retrieval-eval|share-cap-guard|config-safety-battery|gate-nonvacuity-floors|secrets-off-argv-s13y|vector-ux-acceptance) ]]; then
+    g34o=$(timeout 180 python3 -I "${GATES34_HELPER:-$RR/gates34.py}" filter "$p" "$H" - $k 2>/dev/null </dev/null)
+    if grep -q '^TOKENS' <<< "$g34o"; then awk -v n="$now" '/^LOG /{print n " " substr($0, 5)}' <<< "$g34o" >> "$LOG"; k=$(sed -n 's/^TOKENS //p' <<< "$g34o" | tail -n 1)
+    else echo "$now GATES34-ERROR #$p $h8: rr/gates34.py gave no answer; every gate kept (today's behaviour)" >> "$LOG"; fi
+    [ -n "$k" ] || { echo "$now NONE #$p $h8 (only scheduled gates were listed: GATES34)" >> "$LOG"; rm -f "$hm"; return; }
+  fi
   # L6 6 Dec (XO; L9 finding 12:16Z): EVERY cover_launch, held or new-arm, launches only the gates with no launch record at this
   # sha (a hand row's or an earlier cover's). Before, only a held PR was filtered: the new-arm pass launched cover15926gf384 six
   # minutes after l1tl15926 ran the same gate at the same head, and it held the ordered head at TL-CAP for 11+ minutes.

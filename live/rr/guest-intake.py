@@ -163,6 +163,24 @@ def signer_gates(n, head):
     return list(dict.fromkeys(t for t in g if isinstance(t, str) and GATE_TOK.match(t) and ".." not in t))
 
 
+# L6 12 Dec (Captain #3/#4 via optimiser: GATES34): while rr/GATES34-SCHEDULED or rr/GATESC-SCHEDULED exists, rr/gates34.py drops the scheduled gates from a guest head's
+# list (CUT3-KEEP.txt and own-suite edits keep them); each decision is one intake.log line. Both absent: the list is untouched and
+# the helper is never loaded. Any helper error keeps the list (fail toward running).
+def g34_filter(n, head, toks):
+    if not toks or not (os.path.exists(os.environ.get('GATES34_SCHEDULED_FILE') or f'{RR}/GATES34-SCHEDULED')
+                        or os.path.exists(os.environ.get('GATESC_SCHEDULED_FILE') or f'{RR}/GATESC-SCHEDULED')):
+        return toks
+    try:
+        import importlib.machinery
+        h = importlib.machinery.SourceFileLoader('gates34', os.environ.get('GATES34_HELPER') or f'{RR}/gates34.py').load_module()
+        kept, logs = h.filter_tokens(n, head, None, toks)
+    except Exception as e:
+        log(f'#{n} {head[:8]} GATES34-ERROR {type(e).__name__}: every gate kept'); return toks
+    for l in logs:
+        log(f'#{n} {head[:8]} {l}')
+    return kept
+
+
 def launched(head, tok):
     """A launch record at this head whose args name the gate token (multi-gate args are shell-escaped: '\\ ' read as ' ')."""
     for f in glob.glob(f"{gg.LAUNCH}/*-{head[:8]}-*.json"):
@@ -220,6 +238,8 @@ def gate_rows(armed):
         toks = signer_gates(n, head)
         if toks is None:
             return log(f"gate rows: signer cache {SIGNER_CACHE} unreadable: no gate row this pass")
+        # L6 12 Dec (Captain #3/#4 via optimiser: GATES34): the signer-named gates (its NOT-RUN reasons) pass the scheduled-gates filter, as autocover's do.
+        toks = g34_filter(n, head, toks)
         todo = [t for t in toks if not launched(head, t)]
         if todo:
             work.append((n, head, todo))
