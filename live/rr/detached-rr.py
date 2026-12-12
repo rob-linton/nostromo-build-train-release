@@ -35,20 +35,63 @@ if "--stdin-input" in argv[:_dd]:
 # build_train's wrapping can triple it before its 131,071-byte check) goes in as the row's INPUT FILE, exactly as
 # --stdin-input does (written 0600 and sha256-checked by the host prefix in popen() below), and the argument build_train sees
 # becomes `bash "$HOME/review_lane/detached/<tag>.in"`. One file, so every path is covered: slot q(), the mover, cover rows.
-# A smaller command, an explicit --stdin-input and any argv without exactly one word after "--" are unchanged.
-if STDIN_DATA is None and "--" in argv and argv.index("--") == len(argv) - 2:
-    _c = argv[-1].encode()
-    if len(_c) > int(os.environ.get("L6_STDIN_AUTO_BYTES", "32768")):
+# A smaller command and an explicit --stdin-input are unchanged.
+# L6 12 Dec (XO order: no row may be silently dropped because its command is too big for one ssh argument). Three rows were
+# refused by build_train's check although they reached this block with ONE word after "--" and the auto path in place:
+# l6gw15871-e1217818 (133,978 B wrapped), l6gx16239-792903cc (132,425 B) and l6one16311-655786ae (137,855 B). Their commands
+# were UNDER 32,768 raw bytes (l6one16311 rebuilt offline: 29,753 B; build_train's own remote_run_cmd made it 136,565 B). Why:
+# build_train puts the command into its remote script three times (the setsid line, the perl fallback and the START receipt,
+# quoted once more), then quotes the whole script once more for BVM_CMD, so a plain byte costs 3 bytes and each single quote 87.
+# So the trigger is now ALSO the wrapped size, estimated the same way (_l6_wrapped_estimate), plus an allowance for the fixed
+# rest of the script (15-17 KB measured; L6_WRAP_ALLOWANCE_BYTES, default 32768), against the same 131,071-byte limit. And it
+# applies to ANY number of words after "--": several words go into the .in as shlex.join(words), the exact text remote-run
+# runs for several words (build_train remote_run_command_text). A command under both checks is unchanged, byte for byte.
+L6_SSH_ARG_MAX = 131071   # build_train SSH_ARG_MAX (Linux MAX_ARG_STRLEN less 1)
+# L6-AUTO-IN-BEGIN
+
+
+def _l6_wrapped_estimate(words):
+    """Bytes the command adds to build_train's run_cmd: its text 3 times (one copy shlex-quoted again), then the whole
+    script shlex-quoted once more (each ' becomes '"'"', 4 bytes more). build_train's fixed part is not counted here."""
+    t = ("bash -c " + shlex.quote(words[0])) if len(words) == 1 else shlex.join(words)
+    body = t + t + shlex.quote(t)
+    return len(body.encode()) + 4 * body.count("'") + 2
+
+
+def _l6_auto_in(tag, argv, env):
+    """(data, argv, lines). data = the row's .in bytes, or None when nothing changes; argv = what build_train then sees;
+    lines = what to print on stderr. Pure: no I/O."""
+    if "--" not in argv or argv.index("--") == len(argv) - 1:
+        return None, argv, []
+    dd = argv.index("--")
+    words = argv[dd + 1:]
+    c = (words[0] if len(words) == 1 else shlex.join(words)).encode()
+    est = _l6_wrapped_estimate(words) + int(env.get("L6_WRAP_ALLOWANCE_BYTES", "32768"))
+    over_raw = len(c) > int(env.get("L6_STDIN_AUTO_BYTES", "32768"))
+    if not over_raw and est <= L6_SSH_ARG_MAX:
+        return None, argv, []
+    # L6 12 Dec (L9 ruling, shape (a)): the signer's COLLECT (autosign-l9.py:140-150) reads the row LOG from line 1 up to the
+    # first `^== rc=[0-9]+ ` line for the "case T:<label> in " blocks; the .in form hid them (l6nx15546-e52949e2-4: 17/17 green,
+    # 0 blocks, uncredited). So the row first cats the decoded .in into the log byte for byte, unprefixed, before any step
+    # runs, exactly the text the inline form echoes. If a line of it would itself end the collect region, it is not catted
+    # and the log says so. The command's rc is still the rc of `bash <tag>.in`.
+    inf = f'"$HOME/review_lane/detached/{tag}.in"'
+    cmd = (f"if grep -qE \"^== rc=[0-9]+ \" {inf}; then echo \"DETACHED-IN-HEADER-SKIPPED tag={tag}: the input has a "
+           f"step-result line\"; else cat {inf}; echo; fi; bash {inf}")
+    lines = [f"DETACHED-STDIN-AUTO tag={tag}: the {len(c)}-byte row command goes in as the row input file\n",
+             f"DETACHED-STDIN-AUTO-WHY tag={tag}: words={len(words)} raw={len(c)} wrapped-estimate={est} "
+             f"limit={L6_SSH_ARG_MAX} trigger={'raw-size' if over_raw else 'wrapped-size'}\n"]
+    return c, argv[:dd + 1] + [cmd], lines
+# L6-AUTO-IN-END
+
+
+if STDIN_DATA is None:
+    _c, _argv, _lines = _l6_auto_in(tag, argv, os.environ)
+    if _c is not None:
         STDIN_DATA = _c
-        # L6 12 Dec (L9 ruling, shape (a)): the signer's COLLECT (autosign-l9.py:140-150) reads the row LOG from line 1 up to the
-        # first `^== rc=[0-9]+ ` line for the "case T:<label> in " blocks; the .in form hid them (l6nx15546-e52949e2-4: 17/17 green,
-        # 0 blocks, uncredited). So the row first cats the decoded .in into the log byte for byte, unprefixed, before any step
-        # runs, exactly the text the inline form echoes. If a line of it would itself end the collect region, it is not catted
-        # and the log says so. The command's rc is still the rc of `bash <tag>.in`.
-        _inf = f'"$HOME/review_lane/detached/{tag}.in"'
-        argv[-1] = (f"if grep -qE \"^== rc=[0-9]+ \" {_inf}; then echo \"DETACHED-IN-HEADER-SKIPPED tag={tag}: the input has a "
-                    f"step-result line\"; else cat {_inf}; echo; fi; bash {_inf}")
-        sys.stderr.write(f"DETACHED-STDIN-AUTO tag={tag}: the {len(_c)}-byte row command goes in as the row input file\n")
+        argv[:] = _argv
+        for _ln in _lines:
+            sys.stderr.write(_ln)
 # L6 8 Dec (XO 15:18 AEDT, observer; with -54; CANDIDATE): layer 1 of the placement line. Every call that reaches this launcher
 # writes exactly ONE line to rr/placements.log (format in rr/placed.sh) at exit, from atexit and on SIGTERM (`timeout 200`):
 # LAUNCHED <tag> <host> <slot> after DETACHED-LAUNCH rc=0, else NOT-LAUNCHED why=refused (remote-run's refusal, or a host

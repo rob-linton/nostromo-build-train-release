@@ -261,6 +261,13 @@ l6nb_resolve() {
     while IFS=$'\t' read -r lc lb lr; do case "$lc" in ''|'#'*) continue;; esac; [[ "$lc" =~ ^[A-Za-z0-9_-]+$ && "$lb" =~ ^[A-Za-z0-9_-]+$ ]] || continue
       git -C "$C" cat-file -e "$H:backend/crates/$lc/tests/$lb.rs" 2>/dev/null || lmiss="$lmiss $lc/$lb"; done < <(git -C "$C" show "$stip:scripts/lane-ignored-tests.tsv" 2>/dev/null)
     [ -z "$lmiss" ] || { l6nb_say "SKIPPED base lane-ignored list names tests the head lacks: $(echo $lmiss | tr ' ' ','): the head scripts run"; return 0; }; fi
+  # L6 12 Dec (L9 finding on #86312 a8a45fdb: rc=2 COULD NOT LOOK, the int tip manifest named #85025's test file the head lacks): the
+  # base vector manifest must not name a test target the head lacks, else the narrowed run cannot look. Then the head's own scripts
+  # and manifest run (the head is behind its base: a re-stack brings the base rows).
+  local vc vk vt vr vmiss=
+  while IFS=$'\t' read -r vc vk vt vr _; do case "$vc" in ''|'#'*) continue;; esac; [ "$vk" = test ] || continue; [[ "$vc" =~ ^[A-Za-z0-9_-]+$ && "$vt" =~ ^[A-Za-z0-9_-]+$ ]] || continue
+    git -C "$C" cat-file -e "$H:backend/crates/$vc/tests/$vt.rs" 2>/dev/null || vmiss="$vmiss $vc/$vt"; done < <(git -C "$C" show "$stip:scripts/vector-security-suites.tsv" 2>/dev/null)
+  [ -z "$vmiss" ] || { l6nb_say "SKIPPED head behind base, re-stack: the base vector manifest names tests the head lacks: $(echo $vmiss | tr ' ' ',' | cut -c1-200): the head scripts and manifest run"; return 0; }
   for f in $L6NB_FILES; do
     e=$(git -C "$C" ls-tree "$stip" -- "$f" 2>/dev/null); [ -n "$e" ] || continue   # absent at the base tip: the head copy stays
     mo=${e%% *}; bl=${e#* blob }; bl=${bl%%$'\t'*}

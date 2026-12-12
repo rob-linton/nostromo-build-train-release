@@ -11,4 +11,5 @@ for t,h,s,rc,st in c.execute("select tag,host,slot,rc,steps from rows where laun
   if t in seen: continue
   print(f"END {t} {h}/{s} rc={rc} steps={st}",flush=True); out.write(t+"\n")
 P
+rs=/tmp/lane_six/watch-90.refseen; pl=/var/tmp/example-lane/rr/placements.log; [ -e $rs ] || grep -aF ' NOT-LAUNCHED ' $pl | grep -F ' why=refused ' > $rs; grep -aF ' NOT-LAUNCHED ' $pl | grep -F ' why=refused ' | grep -vxFf $rs | tee -a $rs | sed -u 's/^/ROW-REFUSED (not launched: re-place it or rule it out) /'   # L6 12 Dec (XO order: no silent size drop): every NEW why=refused placement line, once
 sleep 60; done

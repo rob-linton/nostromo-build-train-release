@@ -3705,7 +3705,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.19'   # .18 L9 12 Dec KILLED-NO-STEP: a row ended rc=143/137 with no step is no reason (its labels stay needed; Captain via optimiser); .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.21'   # .18 L9 12 Dec KILLED-NO-STEP: a row ended rc=143/137 with no step is no reason (its labels stay needed; Captain via optimiser); .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
@@ -3993,6 +3993,245 @@ def rename_credit(G_, H, old, logs, logs_all, fetched, ok_dir=None, delta_fn=Non
     merged.update(logs)
     return merged, [], [f'RENAME-CREDIT: rows from {o8} (renames: {rn}); required at {n8}: upgrade-order {uo}, schema-equality {se}'
                         + (f'; {len(olds) - (len(merged) - len(logs))} row(s) of {o8} replaced by this head\'s same-stem row' if len(merged) - len(logs) != len(olds) else '')]
+
+# --- RESTACK-CREDIT (L9 12 Dec; observer spec 12 Dec, optimiser GO, standing ruling; the observer reads the first three receipts
+# after install). When a PR's head moves ONLY by a merge of its base (head-moves.log BASE-MERGE), a GREEN cargo test step of the
+# signed old head keeps its credit at the new head when the base movement cannot have reached it. Fail closed, every rule:
+#  1. The PR's own change is identical: H's parents are exactly [old, X], X on the base, and the full `git patch-id --stable`
+#     of mb_old..old equals that of X..H (mb_old = merge-base(old, X); X is the new merge-base). Any conflict resolution or
+#     extra edit, docs included, breaks it. The old head must hold a receipt (gated-ok/<old>).
+#  2. Per step: the base movement mb_old..X, mapped by the narrow planner's own path map (scripts/check-tests-lane.sh
+#     scope_from_files at H: backend/crates/<c>/ -> c; backend/migrations/ or *.sql -> its DB_CRATES set; paths outside
+#     backend/ -> scripts/check-tests-lane-readers.py --select at H; backend/Cargo.toml, Cargo.lock or any other backend/
+#     path -> everything), touches no crate in the step's crates' path-dependency closure at H. Else the step re-runs.
+#  3. Never carried: a red, a NOT-RUN, any step that is not a plain `cargo test -p <crate>` (gate scripts, exception-(b)
+#     gates, migration-order, poster results, rustfmt, clippy, workspace-wide cargo), a log that did not end rc 0, a label
+#     the new head already ran, the arm (the new head needs its own), and everything when a merge-base or tree is unreadable.
+#  4. Receipt: "RESTACK-CREDIT <label> from <old8> mb <o8>-><n8> base-diff <n> files, none in scope".
+RS_CARGO_RE = re.compile(r'\bcargo\s+(?:\+\S+\s+)?test\b')
+
+def rs_step_crates(cmd):
+    """Pure. The set of crates a plain cargo test step names with -p/--package (and `crate/feature` features), or None when
+    the step is anything else (a script, several programs, no -p, --workspace/--all)."""
+    if not cmd or not RS_CARGO_RE.search(cmd): return None
+    if re.search(r'\.(sh|py)\b|\bbash\b|\bpython3?\b|--workspace\b|--all\b|\|', re.sub(r'(\.\./)?scripts/test-lane\.sh', '', cmd)): return None
+    parts = [x for x in re.split(r'&&|;|\(|\)', cmd) if x.strip()]
+    out = set()
+    for part in parts:
+        t = part.split()
+        t = [x for x in t if x not in ('@TL@', 'cd', 'backend', 'env')]
+        if not t: continue
+        if t[0] != 'cargo': return None
+        ps = [t[i + 1] for i, x in enumerate(t[:-1]) if x in ('-p', '--package')] + [x.split('=', 1)[1] for x in t if x.startswith('--package=')]
+        if not ps: return None
+        out |= set(ps)
+        for i, x in enumerate(t):
+            fs = t[i + 1] if x == '--features' and i + 1 < len(t) else (x.split('=', 1)[1] if x.startswith('--features=') else None)
+            if fs: out |= {y.split('/')[0] for y in re.split(r'[ ,]', fs) if '/' in y}
+    return out or None
+
+def rs_crate_graph(tomls):
+    """Pure. tomls: {path: text} for backend/Cargo.toml and backend/crates/*/Cargo.toml. (dir2pkg, deps) where deps[pkg] is
+    the set of local packages it names in any dependency table (normal, dev, build, target.*), by key, package= or path."""
+    import tomllib
+    dir2pkg, raw = {}, {}
+    for pth, txt in tomls.items():
+        if pth == 'backend/Cargo.toml': continue
+        d_ = tomllib.loads(txt); nm = d_['package']['name'] if isinstance(d_.get('package', {}).get('name'), str) else None
+        if not nm: raise ValueError(f'{pth}: no package name')
+        dir2pkg[pth.split('/')[2]] = nm; raw[nm] = d_
+    loc = set(dir2pkg.values())
+    wsd = {}   # [workspace.dependencies]: a `x = { workspace = true }` dependency resolves through the root's entry
+    if 'backend/Cargo.toml' in tomls:
+        wsd = (tomllib.loads(tomls['backend/Cargo.toml']).get('workspace') or {}).get('dependencies') or {}
+    def tables(d_):
+        for k in ('dependencies', 'dev-dependencies', 'build-dependencies'):
+            if isinstance(d_.get(k), dict): yield d_[k]
+        for tv in (d_.get('target') or {}).values():
+            if isinstance(tv, dict): yield from tables(tv)
+    deps = {}
+    for nm, d_ in raw.items():
+        s_ = set()
+        for tb in tables(d_):
+            for k, v in tb.items():
+                cand = {k}
+                if isinstance(v, dict) and v.get('workspace') is True and isinstance(wsd.get(k), dict): v = dict(wsd[k], **{x_: y_ for x_, y_ in v.items() if x_ != 'workspace'})
+                if isinstance(v, dict):
+                    if isinstance(v.get('package'), str): cand.add(v['package'])
+                    if isinstance(v.get('path'), str): cand.add(dir2pkg.get(os.path.basename(v['path'].rstrip('/')), ''))
+                s_ |= cand & loc
+        deps[nm] = s_ - {nm}
+    return dir2pkg, deps
+
+def rs_closure(pkgs, deps):
+    seen, todo = set(), list(pkgs)
+    while todo:
+        x = todo.pop()
+        if x in seen: continue
+        seen.add(x); todo += list(deps.get(x, ()))
+    return seen
+
+def rs_base_scope(files, dir2pkg, db_crates, readers_fn):
+    """Pure but for readers_fn. ('ALL', why) or (set_of_packages, None) for the base movement's files (rule 2's path map)."""
+    out, outside = set(), []
+    for f in files:
+        if f.startswith('backend/crates/'):
+            d_ = f.split('/')[2]
+            if d_ not in dir2pkg: return 'ALL', f'{f}: a crate folder with no Cargo.toml at the head'
+            out.add(dir2pkg[d_])
+        elif f.startswith('backend/migrations/') or f.endswith('.sql'):
+            if not db_crates: return 'ALL', f'{f}: the DB crate set could not be read'
+            out |= set(db_crates)
+        elif f.startswith('backend/'): return 'ALL', f'{f} (workspace or backend file outside a crate)'
+        else: outside.append(f)
+    if outside:
+        r_ = readers_fn(outside)
+        if r_ is None: return 'ALL', 'check-tests-lane-readers.py --select could not look'
+        for c in r_:
+            if c not in set(dir2pkg.values()): return 'ALL', f'reader crate {c} unknown at the head'
+        out |= set(r_)
+    return out, None
+
+def restack_candidate(p, H, moves_text):
+    """Pure. The old head (40 hex) when the LATEST head-moves.log line for PR p with new == H is BASE-MERGE; else None."""
+    old = None
+    for l in (moves_text or '').splitlines():
+        f_ = l.split('\t')
+        if len(f_) >= 5 and f_[1] == str(p) and f_[3] == H: old = f_[2] if f_[4] == 'BASE-MERGE' else None
+    return old if old and re.fullmatch(r'[0-9a-f]{40}', old) and old != H else None
+
+def rs_git_facts(G_, old, H, base_ref, sh_fn):
+    """(facts, None) or (None, why). Rule 1 plus everything rule 2 needs read from git at H."""
+    r, o = sh_fn(['git', '-C', G_, 'rev-list', '--parents', '-n', '1', H]); ps = o.split()
+    if r != 0 or len(ps) != 3: return None, f'the head is not a two-parent merge'
+    if ps[1] != old: return None, f'its first parent {ps[1][:8]} is not the signed head {old[:8]}'
+    X = ps[2]
+    if sh_fn(['git', '-C', G_, 'merge-base', '--is-ancestor', X, base_ref])[0] != 0: return None, f'its second parent {X[:8]} is not on the base'
+    r, mbo = sh_fn(['git', '-C', G_, 'merge-base', old, X]); mbo = mbo.strip()
+    if r != 0 or not re.fullmatch(r'[0-9a-f]{40}', mbo): return None, 'the old merge-base could not be read'
+    def pid(a, b):
+        r_, d_ = sh_fn(['git', '-C', G_, 'diff', '--no-renames', '--binary', a, b])
+        if r_ != 0 or not d_.strip(): return None
+        r2, o2 = sh_fn(['git', 'patch-id', '--stable'], inp=d_)
+        return o2.split()[0] if r2 == 0 and o2.split() else None
+    a_, b_ = pid(mbo, old), pid(X, H)
+    if not a_ or not b_: return None, 'patch-id could not be computed'
+    if a_ != b_: return None, f'the PR\'s own change differs (patch-id {a_[:8]} at {old[:8]} vs {b_[:8]} now): a resolution or an edit'
+    r, fl = sh_fn(['git', '-C', G_, 'diff', '--name-only', '--no-renames', mbo, X])
+    if r != 0: return None, 'the base movement could not be listed'
+    files = [x for x in fl.split('\n') if x.strip()]
+    r, ls_ = sh_fn(['git', '-C', G_, 'ls-tree', '-r', '--name-only', H, '--', 'backend/Cargo.toml', 'backend/crates'])
+    if r != 0: return None, 'the head tree could not be listed'
+    tp = [x for x in ls_.split('\n') if x == 'backend/Cargo.toml' or re.fullmatch(r'backend/crates/[^/]+/Cargo\.toml', x)]
+    tomls = {}
+    for t_ in tp:
+        r, tx = sh_fn(['git', '-C', G_, 'show', f'{H}:{t_}'])
+        if r != 0: return None, f'{t_} could not be read'
+        tomls[t_] = tx
+    r, lane = sh_fn(['git', '-C', G_, 'show', f'{H}:scripts/check-tests-lane.sh'])
+    m_ = re.search(r'^DB_CRATES=\(([^)]*)\)', lane, re.M) if r == 0 else None
+    db = m_.group(1).split() if m_ else None
+    return dict(X=X, mbo=mbo, pid=a_, files=files, tomls=tomls, db=db), None
+
+def rs_readers_fn(G_, H, sh_fn):
+    """readers_fn for rs_base_scope: runs the head's own check-tests-lane-readers.py --select (isolated copy of its two files)."""
+    def f(paths):
+        import tempfile, shutil
+        d_ = tempfile.mkdtemp(prefix='l9-rs-'); 
+        try:
+            os.makedirs(d_ + '/scripts')
+            for n_ in ('check-tests-lane-readers.py', 'check-tests-lane-readers.tsv'):
+                r, tx = sh_fn(['git', '-C', G_, 'show', f'{H}:scripts/{n_}'])
+                if r != 0: return None
+                open(f'{d_}/scripts/{n_}', 'w').write(tx)
+            r = subprocess.run(['python3', '-I', 'scripts/check-tests-lane-readers.py', '--select'], cwd=d_, input='\n'.join(paths) + '\n',
+                               capture_output=True, text=True, timeout=60)
+            if r.returncode != 0: return None
+            return {l_.split()[0] for l_ in r.stdout.splitlines() if l_.strip() and not l_.startswith('#')}
+        except Exception: return None
+        finally: shutil.rmtree(d_, ignore_errors=True)
+    return f
+
+def restack_credit(G_, p, H, old, logs, logs_all, fetched, ok_dir=None, sh_fn=None, cmd_fn=None, readers_fn=None, facts=None):
+    """(logs_for_grading, notes). Unchanged logs unless rules 1-3 hold; then each carriable green step of the old head
+    is added as a copy of its log holding only the carried steps. Never raises past the caller's try."""
+    o8, n8 = old[:8], H[:8]
+    if not fetched: return logs, [f'RESTACK-NO: vs {o8}: the head could not be fetched']
+    if not os.path.exists(os.path.join(ok_dir or OK, old)): return logs, [f'RESTACK-NO: {o8} was never signed (no receipt)']
+    sh_fn = sh_fn or sh; cmd_fn = cmd_fn or step_cmd
+    fx_, w_ = facts if facts is not None else rs_git_facts(G_, old, H, f'refs/l9s/base-{p}', sh_fn)
+    if fx_ is None: return logs, [f'RESTACK-NO: vs {o8}: {w_}']
+    try: dir2pkg, deps = rs_crate_graph(fx_['tomls'])
+    except Exception as e_: return logs, [f'RESTACK-NO: vs {o8}: the crate graph could not be read ({type(e_).__name__})']
+    scope, sw = rs_base_scope(fx_['files'], dir2pkg, fx_['db'], readers_fn or rs_readers_fn(G_, H, sh_fn))
+    nf = len(fx_['files']); mbs = f"mb {fx_['mbo'][:8]}->{fx_['X'][:8]}"
+    olds = {f: v for f, v in logs_all.items() if f'-{o8}-' in f}
+    newest = {}
+    for f, v in sorted(olds.items(), key=lambda kv: kv[1].get('mtime', 0)):
+        for lab, rc in v.get('steps', []): newest[lab] = (rc, f)
+    here = {lab for v in logs.values() for lab, _ in v.get('steps', [])} | {lab for v in logs.values() for lab in v.get('notrun', [])}
+    notes, carry = [], {}
+    for lab, (rc, f) in sorted(newest.items()):
+        v = olds[f]
+        if lab in here: notes.append(f'RESTACK-NO {lab}: this head ran it'); continue
+        if rc != 0: notes.append(f'RESTACK-NO {lab}: red rc={rc} at {o8}'); continue
+        if v.get('end') != 'DETACHED-END rc=0': notes.append(f'RESTACK-NO {lab}: its log {f} ended {str(v.get("end"))[:30]}'); continue
+        if lab in v.get('notrun', []): notes.append(f'RESTACK-NO {lab}: NOT-RUN at {o8}'); continue
+        cr = rs_step_crates(cmd_fn(f, lab))
+        if not cr: notes.append(f'RESTACK-NO {lab}: not a plain cargo test -p step (re-runs)'); continue
+        if not cr <= set(dir2pkg.values()): notes.append(f'RESTACK-NO {lab}: crate(s) {sorted(cr - set(dir2pkg.values()))} unknown at {n8}'); continue
+        if scope == 'ALL': notes.append(f'RESTACK-NO {lab}: base movement in scope of every step: {sw}'); continue
+        hit = rs_closure(cr, deps) & scope
+        if hit: notes.append(f'RESTACK-NO {lab}: {mbs} base-diff {nf} files touches {sorted(hit)[:3]}'); continue
+        carry.setdefault(f, []).append((lab, rc))
+        notes.append(f'RESTACK-CREDIT {lab} from {o8} {mbs} base-diff {nf} files, none in scope')
+    if not carry: return logs, notes
+    import copy
+    merged = dict(logs)
+    for f, st in carry.items():
+        c_ = copy.deepcopy(olds[f]); c_['steps'] = st; c_['notrun'] = []; c_['gateev'] = {}; c_['fi'] = {}; c_['passed'] = 0; c_['restack_from'] = old
+        merged[f] = c_
+    return merged, notes
+
+
+# --- ANCHORS-AT-CUT (L9 12 Dec): CAPTAIN'S ORDER 09:06:40Z (verified by the XO as typed by him): "stop committing generated pages
+# in PRs, generate them at the cut". Line-number checks leave the per-PR bar on BOTH branches: check-anchors (and fix-anchors),
+# regenerate.sh --check, and the two code-citation checkers. They run at the cut (fix-anchors --since=<rr/anchors-baseline.txt>).
+# A red that ran, a NOT-RUN or a CB of these is a note, not a refusal, UNLESS the PR edits the checker itself or (for the chat
+# design citations) the design docs it checks. Changed files unreadable -> every one stays (fail closed). Pure (fixture
+# stage-ac/test-ac.py).
+AC_GATES = {
+    ANCHORS_KEY: re.compile(r'Documentation/verification/((check|fix|plan-check)-anchors[A-Za-z0-9_.-]*|reanchor[A-Za-z0-9_.-]*)|Documentation/PLANS/[^/]+/tools/plan-check-anchors\.py'),
+    REGEN_KEY: re.compile(r'Documentation/verification/site/.+'),
+    'scripts/check-chat-design-citations.py': re.compile(r'scripts/(test-)?check-chat-design-citations[A-Za-z0-9_.-]*|chat/design/.+\.md'),
+    'scripts/check-mcp-dart-citations.py': re.compile(r'scripts/(test-)?check-mcp-dart-citations[A-Za-z0-9_.-]*'),
+}
+AC_NOTE = "Captain 09:06:40Z: generated pages and line-number checks run at the cut, not per PR"
+
+def ac_kept(files):
+    """Pure. {gate: why it stays per PR, or None (moved to the cut)}."""
+    if files is None: return {g: 'changed files unreadable (fail closed)' for g in AC_GATES}
+    out = {}
+    for g, rx in AC_GATES.items():
+        own = [f for f in files if rx.fullmatch(f)]
+        out[g] = f'the PR edits {own[0]}' if own else None
+    return out
+
+def anchors_cut_filter(why, kept):
+    """Pure. (why, notes): drops the A:/R:/D:/N: reasons of AC_GATES that ac_kept moved to the cut."""
+    out, notes = [], []
+    for w in why:
+        g = None
+        for g_ in AC_GATES:
+            sc = g_.split()[0]; lab = 'T:' + gate_row_label(g_)
+            if (w.startswith(f'A: arm bad {sc} ') or w.startswith(f'A: arm bad {sc}\t') or w.startswith(f'A: arm CB {sc} ')
+                    or w.startswith(f'R: {lab} newest rc=') or w.startswith(f'N: NOT-ARM gate {sc} ')
+                    or (g_ == REGEN_KEY and w.startswith('D: regenerate.sh --check not rc 0'))):
+                g = g_; break
+        if g is None: out.append(w); continue
+        if kept.get(g): out.append(w); notes.append(f'ANCHORS-AT-CUT: {g.split()[0]} kept per PR: {kept[g]}'); continue
+        notes.append(f'ANCHORS-AT-CUT: dropped "{w[:160]}" ({AC_NOTE})')
+    return out, notes
 
 def fetch_head(p, m, H):
     """Fetch PR p's head into refs/l9s/pr<p> and its base into refs/l9s/base-<p>; return 0 only when both are present.
@@ -4682,12 +4921,15 @@ def main():
     # head-moves.log; only those old heads are added to the collect (no git here).
     try: _mv = open(HEAD_MOVES_FILE).read()
     except OSError: _mv = ''
-    RNC_CAND = {}
+    RNC_CAND = {}; RSC_CAND = {}   # RSC: RESTACK-CREDIT candidates (BASE-MERGE head moves)
     for p_, m_ in meta.items():
         try: o_ = rnc_candidate(p_, m_['headRefOid'], _mv) if m_ else None
         except Exception: o_ = None
         if o_: RNC_CAND[p_] = o_
-    logs_all = collect(sorted({m['headRefOid'][:8] for m in meta.values() if m} | {o_[:8] for o_ in RNC_CAND.values()}))
+        try: o2_ = restack_candidate(p_, m_['headRefOid'], _mv) if m_ else None
+        except Exception: o2_ = None
+        if o2_: RSC_CAND[p_] = o2_
+    logs_all = collect(sorted({m['headRefOid'][:8] for m in meta.values() if m} | {o_[:8] for o_ in RNC_CAND.values()} | {o_[:8] for o_ in RSC_CAND.values()}))
     res = {}; FGM = {}   # FGM: XO 6 Dec FEATURE-GATE-MISSING (read-only output)
     # L9 6 Dec (XO MAJOR, observer 17:54: rounds 160-162 hit the 1500 s timeout and printed NOTHING; the skip cache, written only
     # after the loop, was never saved, so every later round graded all ~200 in full again). In the timer's mode (SKIPMODE):
@@ -4768,8 +5010,16 @@ def main():
                     logs = logs_
                 except Exception as e_:
                     rnc_why = []; rnc_notes = [f'RENAME-CREDIT: not applied ({type(e_).__name__}); graded on this head\'s rows only']
+            rsc_notes = []
+            rsc_old = RSC_CAND.get(p) if not rnc_old else None
+            if rsc_old:   # RESTACK-CREDIT (L9 12 Dec, observer spec): per-step carry across a base-only merge; never raises
+                try:
+                    rsc_frc = rnc_frc if rnc_frc is not None else fetch_head(p, m, H)
+                    logs, rsc_notes = restack_credit(G, p, H, rsc_old, logs, logs_all, rsc_frc == 0)
+                except Exception as e_:
+                    rsc_notes = [f'RESTACK-NO: not applied ({type(e_).__name__}); graded on this head\'s rows only']
             rw, newest = rows_verdict(logs); why += rw; ignored = list(LAST_IGN); deferc = list(LAST_DEFER_CWT); deferr = list(LAST_DEFER_REVAL); deferpk = list(LAST_DEFER_PK); defertlf = list(LAST_DEFER_TLF)
-            why += rnc_why; ignored += rnc_notes
+            why += rnc_why; ignored += rnc_notes + rsc_notes
             # XO one-PR preconditions (rr/required-rows.txt: "<PR> <stem> [<stem>...]  # why"): each named job stem must have a
             # log at THIS head that ended DETACHED-END rc=0 (e.g. #85170's F16 auth proofs). Not a general gate.
             rq = RR + '/required-rows.txt'
@@ -4955,6 +5205,11 @@ def main():
                     fbkeep_, fbf_ = fgate_keep_fn(p, H, frc, mb)
                     why, fbn_ = fgate_filter(why, fbkeep_); ignored += fbn_
             except Exception as e_: ignored.append(f'FGATE-AT-CUT: not applied ({type(e_).__name__}): feature variants stay per PR')
+            try:   # ANCHORS-AT-CUT (Captain 09:06:40Z): line-number checks run at the cut
+                if any(w.startswith(('A: arm ', 'R: T:', 'D: regenerate', 'N: NOT-ARM')) for w in why):
+                    acf_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H) if frc == 0 else None
+                    why, acn_ = anchors_cut_filter(why, ac_kept(acf_)); ignored += acn_
+            except Exception as e_: ignored.append(f'ANCHORS-AT-CUT: not applied ({type(e_).__name__}): line-number checks stay per PR')
             why, xg = xo_go_apply(p, H, why); ignored += xg
             if p in AT and AT[p] != CUR.get(p):   # a PAST head: its own check runs (GREEN = >=1, all completed, none failed); the current head uses ci-grade as live
                 _, cr = sh(['gh', 'api', f'repos/{REPO}/commits/{H}/check-runs?per_page=100', '-q', '.check_runs[]|.status+" "+(.conclusion//"")'])
