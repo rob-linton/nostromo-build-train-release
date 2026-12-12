@@ -18,6 +18,9 @@ for ((i = 0; i < N; i++)); do
   bash $D/launch-missing.sh 8 >> $LOG 2>&1   # XO: launch the required gated rows nobody started (capped)   # a head graded minutes ago may have merged meanwhile
   if [ -e $D/AMRUN-STOPPED ]; then echo "$(date -u +%TZ) runner STOPPED ($(head -c 200 $D/AMRUN-STOPPED)); NOT restarting until a human removes $D/AMRUN-STOPPED" >> $LOG
   elif grep -qE '^[0-9]' /var/tmp/example-lane/rr/automerge-queue-int.txt && ! pgrep -f 'bash /var/tmp/lane-nine/amrun.sh' >/dev/null; then
-    setsid nohup bash $D/amrun.sh >/dev/null 2>&1 < /dev/null 7>&- & echo "$(date -u +%TZ) started amrun.sh" >> $LOG; fi
+    # L9 12 Dec (XO DECISION 1 via L6, review H1): amrun runs in ITS OWN unit train-merge-int.service, never setsid from here (a
+    # setsid child sits in this unit's cgroup and a signer restart, KillMode=mixed, would SIGKILL an integration merge mid-round).
+    if timeout 60 systemctl --user start train-merge-int 7>&- </dev/null >/dev/null 2>&1; then echo "$(date -u +%TZ) started amrun.sh (systemctl --user start train-merge-int)" >> $LOG
+    else amrc=$?; echo "$(date -u +%TZ) FAILED to start amrun.sh: systemctl --user start train-merge-int rc=$amrc" >> $LOG; fi; fi
   [ $((i + 1)) -lt "$N" ] && sleep 60   # L9 12 Dec (optimiser PR-hour cut, Captain: build server idle): rounds back to back, 60 s after each ends (was a 600 s period)
 done

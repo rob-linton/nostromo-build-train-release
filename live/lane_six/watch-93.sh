@@ -7,7 +7,7 @@ import sqlite3,sys,re
 c=sqlite3.connect('file:/home/reviewer/train-v3/state.db?mode=ro',uri=True)
 seen=set(open(sys.argv[1]).read().split())
 out=open(sys.argv[1],'a')
-pat=re.compile(r'^(l6|gatedw|cvpin|ctlch|fullch|mainfeu|lintr|adz|ricw|wgrn|wred|mfn|mgw|mhw|wzlr|krs|kpc|lccw|redfix|rfh|clr|colgrn|cr|l2int|l3|ssorw|l4of|l2intreds16364|krsv|krsx|l2fold|mcpunl|wzlt|l4wrec|l4g|l4clr|l4hstats|l5|wzls|ad[v-z])')
+pat=re.compile(r'^(l6|gatedw|cvpin|ctlch|fullch|mainfeu|lintr|adz|ricw|wgrn|wred|mfn|mgw|mhw|wzlr|krs|kpc|lccw|redfix|rfh|clr|colgrn|cr|l2int|l3|ssorw|l4of|l2intreds16364|krsv|krsx|l2fold|l2mem|mcpunl|wzlt|l4wrec|l4g|l4clr|l4hstats|l5|wzls|ad[v-z])')
 for t,h,s,rc,st in c.execute("select tag,host,slot,rc,steps from rows where launched_at>=1797078600 and state='ended'"):
   if t in seen or not pat.match(t): continue
   print(f"END {t} {h}/{s} rc={rc} steps={st}",flush=True); out.write(t+"\n")
