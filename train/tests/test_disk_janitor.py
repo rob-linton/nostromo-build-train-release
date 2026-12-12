@@ -1244,6 +1244,8 @@ def t_host_inventory_reads_the_tree():
     ok("without the list of names live scripts use, the inventory does not look at the temp folders at all", J.parse_inventory(out2)["complete"] and J.parse_inventory(out2)["tmp"] == [])
     fam = {f["name"]: f for f in i["families"]}
     ok("a top-level folder with a process inside says so", fam["nostromo-l4-w"]["nproc"] == 1)
+    ok("the offload folder and the arm folder are not walked as families (their entries are read one by one)", fam["offload"]["newest"] is None and fam["gatearm"]["newest"] is None
+       and isinstance(fam["sample_project"]["newest"], int))
     ok("a family's newest file time is read to depth 3", abs(fam["ucheck-1575f2f76d19"]["newest"] - (time.time() - 86400)) < 120 and abs(fam["nostromo-l3-x"]["newest"] - (time.time() - 30 * 86400)) < 120)
     ok("stale families are measured; the fresh one and the one in use are not", fam["ucheck-6ee02e1027b3"]["bytes"] and fam["ucheck-1575f2f76d19"]["bytes"] is None and fam["nostromo-l4-w"]["bytes"] is None)
     # the load ceiling: no du at all
