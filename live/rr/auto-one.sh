@@ -645,7 +645,13 @@ PY
   bm=$(git -C "$G" ls-tree --name-only "origin/$bb" backend/migrations/ 2>/dev/null | sed "s#.*/##" | grep -oE "^[0-9]{14}" | sort | tail -n 1)
   pm=$(comm -13 <(git -C "$G" ls-tree --name-only "origin/$bb" backend/migrations/ 2>/dev/null | sort) <(git -C "$G" ls-tree --name-only "$H" backend/migrations/ 2>/dev/null | sort) | sed "s#.*/##" | grep -oE "^[0-9]{14}" | sort | head -n 1)
   if [ -n "$pm" ] && [ -z "$bm" ]; then skip "$p" "$h8" "MIGRATION-ORDER-UNKNOWN: base max unreadable (origin/$bb)"; return 1; fi
-  if [ -n "$pm" ] && ! [ "$pm" \> "$bm" ]; then skip "$p" "$h8" "MIGRATION-ORDER-BAD PR min $pm <= base max $bm"; return 1; fi
+  # XO 12 Dec ~20:5xZ (observer direction, delegated): WINDOW-ONLY exemption (rr/window-migexempt.sh): a window PR's BAD stamps
+  # pass only when each file is on integration byte-identical or pinned in rr/window-migexempt-edits.txt; logged WINDOW-EXEMPT.
+  if [ -n "$pm" ] && ! [ "$pm" \> "$bm" ]; then
+    local wx=; [ "$DRY" = 1 ] || timeout 120 git -C "$G" fetch -q origin "+refs/heads/integration/ExampleOrg-agents:refs/remotes/origin/integration/ExampleOrg-agents" 2>/dev/null
+    if wx=$(bash "$RR/window-migexempt.sh" "$G" "$p" "$H" "origin/$bb" 2>&1 </dev/null); then echo "$(date -u +%FT%TZ) NOTE #$p $h8 $wx" >> "$LOG"
+    else skip "$p" "$h8" "MIGRATION-ORDER-BAD PR min $pm <= base max $bm"; return 1; fi
+  fi
   mapfile -t S < <(steps "$p" "$H" "origin/$bb")
   if [ "${AUTOONE_V9:-1}" != 1 ] && [ ${#S[@]} = 0 ]; then skip "$p" "$h8" "no step missing (changes need none, or the launched rows carry:${CV:- nothing})"; [ "$DRY" = 1 ] || : > "$RR/launch/.autoone-$p-$h8"; return 1; fi
   if printf '%s\n' "${S[@]}" | grep -q '^AUTOONE-ERROR'; then skip "$p" "$h8" "$(printf '%s\n' "${S[@]}" | grep -m1 '^AUTOONE-ERROR')"; return 1; fi

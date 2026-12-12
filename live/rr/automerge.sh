@@ -113,8 +113,14 @@ BF=$(git rev-parse refs/l6/base-$P); case "$BF" in $B*) ;; *) say "STOP #$P base
 if [ "$T" = main ]; then
   mo=$(MO_GIT=$G bash ${AM_MIGCHECK:-/var/tmp/lane-nine/check-migration-order.sh} "$H" "$BF" 2>&1 </dev/null | tail -n 1)
   case "$mo" in "MIGRATION-ORDER OK"*|"MIGRATION-ORDER NONE"*) ;;
-    "MIGRATION-ORDER BAD"*) python3 ${AM_QEDIT:-/var/tmp/lane-nine/qedit.py} ${AUTOMERGE_QUEUE:-$RR/automerge-queue.txt} drop "$P" "$H" >/dev/null 2>&1
-       say "REFUSE #$P $mo -> dropped from the queue (send back to its owner)"; exit 1;;
+    "MIGRATION-ORDER WINDOW-EXEMPT"*) say "MIGRATION-ORDER WINDOW-EXEMPT #$P (checker, L9 window-exempt.txt): $mo";;
+    "MIGRATION-ORDER BAD"*)
+       # XO 12 Dec ~20:5xZ: WINDOW-ONLY exemption (rr/window-migexempt.sh; exit 0 only when every BAD file is on integration
+       # byte-identical or pinned in rr/window-migexempt-edits.txt); anything else refuses exactly as before.
+       git -C "$G" fetch -q origin "+refs/heads/integration/ExampleOrg-agents:refs/remotes/origin/integration/ExampleOrg-agents" 2>/dev/null
+       if wx=$(bash ${AM_WINMIG:-$RR/window-migexempt.sh} "$G" "$P" "$H" "$BF" 2>&1 </dev/null); then say "MIGRATION-ORDER WINDOW-EXEMPT #$P: $wx (checker said: $mo)"
+       else python3 ${AM_QEDIT:-/var/tmp/lane-nine/qedit.py} ${AUTOMERGE_QUEUE:-$RR/automerge-queue.txt} drop "$P" "$H" >/dev/null 2>&1
+       say "REFUSE #$P $mo -> dropped from the queue (send back to its owner)"; exit 1; fi;;
     *) python3 ${AM_QEDIT:-/var/tmp/lane-nine/qedit.py} ${AUTOMERGE_QUEUE:-$RR/automerge-queue.txt} drop "$P" "$H" >/dev/null 2>&1
        say "REFUSE #$P migration-order check could not look (${mo:-no output}) -> dropped from the queue (send back to its owner; never a pass)"; exit 1;;
   esac
