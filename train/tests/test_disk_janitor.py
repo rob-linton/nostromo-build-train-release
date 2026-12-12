@@ -1051,6 +1051,7 @@ def build(live_procs=True):
         mine.append(hold(note="offload/l5-rsync-77778888/wt/"))
         mine.append(hold_file(os.path.join(P["tmp_open"], "sub", "data")))
         mine.append(hold(cwd=os.path.join(P["tmp_cwd"], "sub")))
+        mine.append(hold_file(os.path.join(f, "remote-clone", "f.txt")))     # a file held OPEN inside idle slot f: not a row
         mine.append(hold(cwd=os.path.join(P["arm_cwd"], "backend")))
         mine.append(hold_file(os.path.join(P["arm_open"], "backend", "x.rs")))
         mine.append(hold_socket(os.path.join(P["tmp_sock"], "s.sock")))
@@ -1216,7 +1217,8 @@ def t_host_inventory_reads_the_tree():
     ok("the arm worktree a process sits in and the one with a file held OPEN inside each say so (cwd, fd)",
        ce["wt-15001-par"]["nproc"] >= 1 and ce["wt-15001-par"]["procs"][0][1] == "cwd" and ce["wt-15003-par"]["nproc"] == 1 and ce["wt-15003-par"]["procs"][0][1] == "fd")
     ok("dead arm worktrees are measured; one in use and a young one are not", ce["wt-15000-par"]["bytes"] and ce["wt-15001-par"]["bytes"] is None and ce["wt-15002-par"]["bytes"] is None)
-    ok("an open file does not make a SLOT busy (its lock and its processes are its test): slot a still reads idle with no process", s["review_lane-a"]["nproc"] == 0)
+    ok("an open file does not make a SLOT busy (its lock and its processes are its test): slot f, with a file held open in its clone, still reads idle with no process",
+       s["review_lane-f"]["nproc"] == 0 and (s["review_lane-f"]["lock1"], s["review_lane-f"]["lock2"]) == ("idle", "idle") and all(t["bytes"] for t in s["review_lane-f"]["targets"]))
     ok("each slot's lock time and its kept trees' .built time are read (the budget's order)", abs(s["review_lane-a"]["lock_mtime"] - time.time()) < 300 and s["review_lane-a"]["built"] > 0 and s["review_lane-b"]["built"] == 0)
     ok("kept worktrees of idle slots are measured in dry mode, as their own family", J.kept_worktrees(i)["count"] == 1 and J.kept_worktrees(i)["measured"] == 1 and J.kept_worktrees(i)["bytes"] > 0)
     ko = {o["key"]: o for o in i["offload"]}
@@ -1233,6 +1235,11 @@ def t_host_inventory_reads_the_tree():
     ok("its oldest dead entries, oldest first, and their name shapes", tm[P["tmpd"]]["oldest"][0] == "vkstage-17-3" and sorted(tm[P["tmpd"]]["oldest"][1:]) == ["sample_project-test-builder-4242", "tmp.aB3dE9"]
        and ["vkstage-N-N", 1] in tm[P["tmpd"]]["families"] and ["tmp.*", 1] in tm[P["tmpd"]]["families"])
     ok("/var/tmp is read too: 1 dead entry, 1 kept because a HOLD file names it", (tm[P["vtmp"]]["removable"], tm[P["vtmp"]]["kept_by_name"]) == (1, 1))
+    ok("dry mode measures the dead entries of the next batch and gives the largest first (only dead entries: none in use, kept or young)",
+       tm[P["tmpd"]]["measured"] == 3 and sorted(x[1] for x in tm[P["tmpd"]]["top"]) == ["sample_project-test-builder-4242", "tmp.aB3dE9", "vkstage-17-3"]
+       and [x[0] for x in tm[P["tmpd"]]["top"]] == sorted((x[0] for x in tm[P["tmpd"]]["top"]), reverse=True) and tm[P["tmpd"]]["measured_bytes"] == sum(x[0] for x in tm[P["tmpd"]]["top"]))
+    rc3, out3, _ = runner(HOST, J.inventory_script(conf, size_families=[], keep_names=(names, prefixes)))
+    ok("an apply pass's inventory does not measure temp entries at all", "measured" not in J.parse_inventory(out3)["tmp"][0])
     rc2, out2, _ = runner(HOST, J.inventory_script(conf))
     ok("without the list of names live scripts use, the inventory does not look at the temp folders at all", J.parse_inventory(out2)["complete"] and J.parse_inventory(out2)["tmp"] == [])
     fam = {f["name"]: f for f in i["families"]}
@@ -1280,6 +1287,9 @@ def t_dry_writes_nothing():
     ok("each scope's head line counts its own paths", "SCOPE reclaim: " in text and "WOULD ACT on 5 path(s)" in text and "SCOPE gatearm: " in text and "SCOPE budget: " in text)
     ok("the dry list says which arms are live and armed", "check arms live on the fleet box: PR 85954; armed in the last 600 s: 16323" in text)
     ok("kept worktrees are their own line: counted, never removed", "KEPT WORKTREES (their own family, never removed): 1 on 1 slot(s); 1 measured" in text)
+    first = [n for n, x in enumerate(text.splitlines()) if "clean-tmp" in x][0]
+    ok("the temp scope's list starts with the largest paths: TOP 3 BY SIZE comes before its actions", "TOP 3 BY SIZE in %s, of the 3 dead entries measured" % P["tmpd"] in text
+       and [n for n, x in enumerate(text.splitlines()) if "BY SIZE in" in x][0] < first)
     ok("the dry list has a total over the scopes that are on, and the row share", "TOTAL over the scopes that are on: %d path(s)" % N_GO in text and "ROW SHARE" in text)
 
     class V(Args):

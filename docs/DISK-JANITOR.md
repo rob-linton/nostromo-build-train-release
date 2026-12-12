@@ -238,8 +238,10 @@ pass at most, when **all** hold:
   such starts;
 - its name has no space or other odd character and no leading dot.
 
-Only the folder itself is read: one `find -maxdepth 1` (one `lstat` an entry) and one read of `/proc` a pass. Every
-entry removed is written by name to `~/train-v3/disk-janitor-tmp-removed.log`. `/dev/shm` is never a temp folder,
+An apply pass reads only the folder itself: one `find -maxdepth 1` (one `lstat` an entry) and one read of `/proc`.
+**Dry mode also measures** the dead entries of the next batch (`du`, 200 names a call, idle priority, inside the
+measuring budget) and prints the 30 largest first. Every entry removed is written by name to
+`~/train-v3/disk-janitor-tmp-removed.log`. `/dev/shm` is never a temp folder,
 whatever the config says; nor are `/`, `/dev`, `/proc`, `/sys`, `/run`, `/home`.
 
 ## What it never deletes
@@ -362,8 +364,8 @@ last good pass, is over 30 minutes old. It is a patch file, not applied.
 - **REUSE-HOLD.** Its real form was not found: neither `/tmp/lane_six/l6-reclaim-idle.sh` nor `rr/slotpick.sh` says
   REUSE-HOLD on 12 Dec 2026, nor does the product repo at `origin/main`. The janitor takes a REUSE-HOLD line in a
   slot's lock file and a REUSE-HOLD marker file as a hold. Confirm the real form before `budget` is switched on.
-- **`tmp`: the top 30 paths by size are not printed.** The dry list gives counts, name shapes and the oldest names;
-  nothing inside an entry is read, so there is no size. The reviewer asked for sizes: not built.
+- **`tmp`: the top 30 by size are of the entries measured**, which is the next batch (20,000 at most) as far as the
+  measuring budget reaches, not of all 207,087. Give it `--measure-budget`.
 - **`~/review_lane/raw/<tag>/*.out` over 14 days old** are not pruned (asked for; not built). `raw` is listed.
 - A folder to ask an owner about that sits inside `~/review_lane` cannot be removed by the janitor, allowed or not.
 - A process of another user is read only as far as `/proc` allows. The old script had the same limit.
