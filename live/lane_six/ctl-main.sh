@@ -65,17 +65,47 @@
 #   unit        : cargo test --lib --all      (run scoped as `--lib -p <crate>`; whole-diff = --all)
 #   integration : --test '*'                  (crates/*/tests/*.rs, via ci-isolated-test-runner.sh)
 #
+# NARROW SCOPE (the default; the Captain, 12 Dec 2026: "Prefer narrow tests. Prioritise narrow tests. We are running
+# the full test twice a day anyway."). Whole-suite coverage comes from GitHub's twice-daily scheduled full runs and
+# the release pre-cut run (`--all`). Per change, the auto-detected scope is:
+#   - every crate with a changed file runs its `--lib` unit tests;
+#   - its integration binaries run ONLY where the change touches them: a changed backend/crates/<c>/tests/<name>.rs
+#     (or a file under tests/<name>/ when that is a binary's own module directory or main.rs) runs binary <name>; a
+#     changed shared helper under tests/<dir>/ (common/, support/, ...) runs the binaries that include that directory
+#     (`mod <dir>;`, or `#[path = ".../<dir>/..."]`) AND name the changed module, or a sibling module that names it
+#     (`common::license`, `license::`). A changed `mod.rs` (or a sibling it re-uses) runs every binary that includes
+#     the directory. A changed non-Rust file under tests/ (a fixture) runs the binaries, or the binaries of the helper
+#     modules, whose source names the file; if none does, the binaries that name its directory (`fixtures/`).
+#     Full-line `//` comments never select. A helper reached only through ANOTHER helper directory is not followed.
+#   - a src/ (or the crate's own Cargo.toml, build.rs, ...) change with no test-file change runs the lib tests only.
+#     When that lib step executes no test and no binary was picked, the crate widens to its whole integration set,
+#     so a real code change is never "nothing to run".
+#   - backend/Cargo.toml or backend/Cargo.lock: no longer the whole backend. Nothing extra runs for them (said out
+#     loud: "covered by the twice-daily full run"); a lockfile-only change is NOTHING-TO-RUN (exit 3).
+#   - backend/migrations/** or any *.sql outside a crate: sample_project-db's `--lib` tests (plus any changed test files).
+#   - a reader-table row (scripts/check-tests-lane-readers.tsv) naming a binary runs that binary; a `*` row runs the
+#     crate's whole integration set, as before.
+# `--crate-wide` restores the earlier default: every changed crate runs ALL its integration binaries, the workspace
+# manifest or lockfile widens to --all, and a migration runs the 6-crate DB set. `-p` and `--all` are unchanged.
+#
 # USAGE
-#   scripts/check-tests-lane.sh                            # auto-detect changed backend crates, scoped
+#   scripts/check-tests-lane.sh                            # auto-detect changed backend files, NARROW scope (above)
 #                  (scope = committed since merge-base(HEAD, origin/main) + working tree + index +
 #                   untracked; the base SHA is printed; no fetch — a stale origin/main widens it)
+#   scripts/check-tests-lane.sh --crate-wide               # auto-detect, but each changed crate runs whole (the
+#                  pre-12-Dec-2026 default); combines with --plan
+#   CHECK_TESTS_LANE_BASE=<branch> scripts/check-tests-lane.sh   # the same, measured from the pull request's OWN base
+#                  branch (origin/<branch>: main, integration/<name> or PR/<name>). Meant for the build train's
+#                  launcher, never by hand; not wired yet; unset = main. See "THE BASE BRANCH" at the scope block.
 #   scripts/check-tests-lane.sh --all                      # whole backend lib + integration (heavy)
 #   scripts/check-tests-lane.sh -p sample_project-api -p sample_project-iceberg   # explicit crates
 #   scripts/check-tests-lane.sh --self-test                # stub-runner self-test (scripts/test-check-tests-lane.sh)
 #   scripts/check-tests-lane.sh --print-features sample_project-api   # the features the lane uses (or --workspace)
 #   scripts/check-tests-lane.sh --plan [--files F...|-p C|--all]   # dry run: the crates the lane WOULD run, each with
 #                  the reason it was added and its features; no cargo call (G040). With no --files/-p/--all it plans
-#                  the auto-detected branch scope. `backend/migrations/**` or any `*.sql` adds the 6-crate DB set
+#                  the auto-detected branch scope. In the narrow default each crate's integration selection is one
+#                  "PLAN integration crate=<c> ..." line, and each picked binary one "PLAN binary crate=<c> name=<b>
+#                  reason=..." line. With --crate-wide, `backend/migrations/**` or any `*.sql` adds the 6-crate DB set
 #                  (check-tests.md "Changed path" table), in the plan AND in a real scoped run (one mapping, #7440).
 #   scripts/check-tests-lane.sh --check-feature-policy   # every crate-level `#![cfg(feature = "x")]` gate in
 #                  backend/crates/*/tests/*.rs needs a scripts/test-feature-policy.tsv row whose decision matches
@@ -158,13 +188,17 @@ LANE_BATCH=$((10#$LANE_BATCH))
 BATCH_ARGS=()
 if [ "$LANE_BATCH" -gt 0 ]; then BATCH_ARGS=(--batch "$LANE_BATCH"); fi
 
-# One test at a time inside each integration binary, as ci.yml runs them (`-- --test-threads=1`). The tests of one
-# binary share that binary's database and Redis db, and many change a shared setting (the password policy, an auth
-# toggle). libtest's default is one thread per CPU, so on a 96-CPU build host they all ran at once and failed on each
-# other's state: "Password is too short (minimum 21 characters)" from a neighbour's policy, an audit count of 4 for 1.
+# One test at a time inside each test binary, unit and integration, as ci.yml runs them (`--lib` and `--tests`, both
+# with `-- --test-threads=1`). The tests of one binary share that binary's database and Redis db, and many change a
+# shared setting (the password policy, an auth toggle). libtest's default is one thread per CPU, so on a 96-CPU build
+# host they all ran at once and failed on each other's state: "Password is too short (minimum 21 characters)" from a
+# neighbour's policy, an audit count of 4 for 1. The unit pass failed the same way in 7 of 13 lane runs (2 Dec 2026):
+# "Too many open files" in sample_project-storage (96 tests at once under a 1024 open-file limit), a log-capture test in
+# sample_project-inference that read a neighbour's line, three stream-scanner tests in sample_project-api.
 # CHECK_TESTS_LANE_TEST_THREADS overrides it. It is passed as RUST_TEST_THREADS, which libtest reads when no
-# --test-threads is given, so the runner's argv (`--test-args ""`, non-ignored only) is unchanged. The binaries still
-# run K at a time, each in its own database. The reviewed --ignored pass is left as it was.
+# --test-threads is given, so the runner's argv (`--test-args ""`, non-ignored only) and the unit pass's cargo line
+# are unchanged, and a caller's own RUST_TEST_THREADS decides neither. The integration binaries still run K at a
+# time, each in its own database. The reviewed --ignored pass is left as it was.
 LANE_TEST_THREADS="${CHECK_TESTS_LANE_TEST_THREADS:-1}"
 case "$LANE_TEST_THREADS" in
   ''|*[!0-9]*) echo "check-tests-lane: CHECK_TESTS_LANE_TEST_THREADS must be a whole number, 1 or more, got '$LANE_TEST_THREADS'" >&2; exit 2 ;;
@@ -214,18 +248,198 @@ DB_CRATES=(sample_project-db sample_project-api sample_storage-api vectordrop-ap
 
 # scope_from_files — read changed paths on stdin; add to CRATES (with a reason in CRATE_WHY) or set MODE=all. The ONE
 # mapping both a real scoped run and --plan use, so the plan cannot disagree with the run.
+# NARROW (see "NARROW SCOPE" in the header): 1 = the default, 0 = --crate-wide or -p. TEST_PATHS[c] collects the
+# changed paths under backend/crates/<c>/tests/ (relative to tests/, one per line) for narrow_resolve; WS_ONLY the
+# workspace manifest/lockfile paths that no longer widen the run; CRATE_WIDE[c]=1 a crate that runs its whole
+# integration set even in the narrow default (a `*` reader row); NARROW_BINS[c] the picked binaries, each with its
+# reason in BIN_WHY[<c>/<b>]; NARROW_NOTES[c] what the selection said about a changed test file it ran nothing for.
+NARROW=1
+declare -a WS_ONLY=()
+declare -A TEST_PATHS=() CRATE_WIDE=() NARROW_BINS=() BIN_WHY=() NARROW_NOTES=()
 declare -A CRATE_WHY=()
 scope_from_files() {
   local f c
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in
-      backend/Cargo.toml|backend/Cargo.lock) MODE="all"; ALL_WHY="$f" ;;
-      backend/crates/*/*) c="${f#backend/crates/}"; c="${c%%/*}"; CRATES+=("$c"); CRATE_WHY[$c]="${CRATE_WHY[$c]:-$f}" ;;
+      backend/Cargo.toml|backend/Cargo.lock)
+        if [ "$NARROW" = 1 ]; then WS_ONLY+=("$f"); else MODE="all"; ALL_WHY="$f"; fi ;;
+      backend/crates/*/*) c="${f#backend/crates/}"; c="${c%%/*}"; CRATES+=("$c"); CRATE_WHY[$c]="${CRATE_WHY[$c]:-$f}"
+        case "$f" in backend/crates/"$c"/tests/?*) TEST_PATHS[$c]="${TEST_PATHS[$c]:-}${f#backend/crates/"$c"/tests/}"$'\n' ;; esac ;;
       backend/migrations/*|*.sql)
-        for c in "${DB_CRATES[@]}"; do CRATES+=("$c"); CRATE_WHY[$c]="${CRATE_WHY[$c]:-$f (DB set)}"; done ;;
+        if [ "$NARROW" = 1 ]; then
+          CRATES+=(sample_project-db); CRATE_WHY[sample_project-db]="${CRATE_WHY[sample_project-db]:-$f (migration: sample_project-db lib)}"
+        else
+          for c in "${DB_CRATES[@]}"; do CRATES+=("$c"); CRATE_WHY[$c]="${CRATE_WHY[$c]:-$f (DB set)}"; done
+        fi ;;
     esac
     case "$f" in backend/*) ;; *) OUTSIDE_PATHS+=("$f") ;; esac
+  done
+}
+
+# NARROW_PY: the narrow selection for ONE crate. argv[1] = backend/crates/<c>/tests; stdin = the changed paths
+# relative to it. Prints "BIN<TAB><binary><TAB><reason>" per picked binary and "NOTE<TAB>-<TAB><text>" for a changed
+# file that picks nothing. Rules: the header's "NARROW SCOPE". Reads only files; no cargo call.
+NARROW_PY="$(cat <<'PY'
+import os, re, sys
+root = sys.argv[1]
+changed = [l.rstrip("\n") for l in sys.stdin if l.strip()]
+W = r'(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])'
+def strip(t):  # full-line comments (//, ///, //!) never select a binary
+    return "\n".join(l for l in t.splitlines() if not l.lstrip().startswith("//"))
+def read(p):
+    try:
+        with open(p, encoding="utf-8", errors="replace") as fh:
+            return strip(fh.read())
+    except OSError:
+        return ""
+def rs_under(d):
+    out = []
+    for dp, dns, fns in os.walk(d):
+        dns.sort()
+        out += [os.path.join(dp, f) for f in sorted(fns) if f.endswith(".rs")]
+    return out
+bins = {}
+if os.path.isdir(root):
+    for n in sorted(os.listdir(root)):
+        p = os.path.join(root, n)
+        if n.endswith(".rs") and os.path.isfile(p):
+            b = n[:-3]
+            bins[b] = [p] + (rs_under(os.path.join(root, b)) if os.path.isdir(os.path.join(root, b)) else [])
+        elif os.path.isdir(p) and os.path.isfile(os.path.join(p, "main.rs")) and not os.path.isfile(p + ".rs"):
+            bins[n] = rs_under(p)
+src = {b: "\n".join(read(f) for f in fs) for b, fs in bins.items()}
+sel, notes = {}, []
+def add(b, why):
+    if b in bins and b not in sel:
+        sel[b] = why
+def mentions(text, word):
+    return re.search(W % re.escape(word), text) is not None
+def mod_decl(m):
+    return re.compile(r'(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+%s\s*;' % re.escape(m))
+ANY_MOD = re.compile(r'^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z0-9_]+\s*;\s*$')
+def path_attr(rel):
+    return re.compile(r'#\[path\s*=\s*"(?:[^"]*/)?%s"\s*\]' % re.escape(rel))
+def helper(d, sub, why):
+    """A changed module <sub> of helper directory tests/<d>/ ("mod" = its mod.rs)."""
+    ddir = os.path.join(root, d)
+    sibs = {}
+    if os.path.isdir(ddir):
+        for f in sorted(os.listdir(ddir)):
+            fp = os.path.join(ddir, f)
+            if f.endswith(".rs") and os.path.isfile(fp):
+                sibs[f[:-3]] = read(fp)
+            elif os.path.isdir(fp):
+                sibs[f] = "\n".join(read(x) for x in rs_under(fp))
+    if sub == "mod":
+        aff, whole = {"mod"}, True
+    else:
+        aff, grew = {sub}, True
+        while grew:  # the sibling modules that name a changed one use it: they changed too
+            grew = False
+            for n, t in sibs.items():
+                if n != "mod" and n not in aff and any(mentions(t, a) for a in aff):
+                    aff.add(n); grew = True
+        modtxt = "\n".join(l for l in sibs.get("mod", "").splitlines() if not ANY_MOD.match(l))
+        whole = any(mentions(modtxt, a) for a in aff)  # mod.rs itself uses (re-exports) a changed module
+    inc_mod, inc_path = mod_decl(d), path_attr(d + "/mod.rs")
+    for b in sorted(bins):
+        s = src[b]
+        if inc_mod.search(s) or inc_path.search(s):
+            if whole:
+                add(b, "%s; it includes tests/%s/" % (why, d))
+            else:
+                hit = sorted(a for a in aff if mentions(s, a))
+                if hit:
+                    add(b, "%s; it includes tests/%s/ and names %s" % (why, d, ",".join(hit)))
+        for a in sorted(aff):
+            if a != "mod" and path_attr("%s/%s.rs" % (d, a)).search(s):
+                add(b, "%s; it includes tests/%s/%s.rs by #[path]" % (why, d, a))
+def data_file(rel, why):
+    base, n0 = os.path.basename(rel), len(sel)
+    for b in sorted(bins):
+        if base in src[b]:
+            add(b, "%s; it names %s" % (why, base))
+    for hd in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        hp = os.path.join(root, hd)
+        if hd in bins or not os.path.isdir(hp):
+            continue
+        for f in rs_under(hp):
+            if base in read(f):
+                sub = os.path.relpath(f, hp).split(os.sep)[0]
+                sub = sub[:-3] if sub.endswith(".rs") else sub
+                helper(hd, sub, "%s; tests/%s/%s names %s" % (why, hd, os.path.relpath(f, hp), base))
+    parts = rel.split("/")
+    if len(sel) == n0 and len(parts) > 1 and not base.endswith(".md") and not base.startswith("."):
+        for b in sorted(bins):
+            if parts[0] + "/" in src[b]:
+                add(b, "%s; no test names %s, and it names %s/" % (why, base, parts[0]))
+    if len(sel) == n0:
+        notes.append("tests/%s: no test names it: nothing run for it" % rel)
+for rel in changed:
+    why = "tests/%s changed" % rel
+    parts = rel.split("/")
+    n0 = len(sel)
+    if len(parts) == 1:
+        f = parts[0]
+        if not f.endswith(".rs"):
+            data_file(rel, why); continue
+        b = f[:-3]
+        add(b, why)
+        for o in sorted(bins):  # a top-level file another binary includes as a module (`mod <b>;`, #[path = "<b>.rs"])
+            if o != b and (mod_decl(b).search(src[o]) or path_attr(f).search(src[o])):
+                add(o, "%s; it includes %s as a module" % (why, f))
+        if len(sel) == n0 and b not in sel:
+            notes.append("tests/%s: no such binary now (removed) and nothing includes it: nothing run for it" % rel)
+        continue
+    d = parts[0]
+    if d in bins:  # tests/<d>.rs's own module directory, or tests/<d>/main.rs
+        add(d, why)
+    if not rel.endswith(".rs"):
+        data_file(rel, why); continue
+    sub = parts[1][:-3] if len(parts) == 2 else parts[1]
+    if not (d in bins and sub == "main"):
+        helper(d, sub, why)
+    if len(sel) == n0 and d not in sel:
+        notes.append("tests/%s: no binary includes it: nothing run for it" % rel)
+for b in sorted(sel):
+    print("BIN\t%s\t%s" % (b, sel[b]))
+for n in notes:
+    print("NOTE\t-\t%s" % n)
+PY
+)"
+
+# narrow_resolve: fill NARROW_BINS/BIN_WHY/NARROW_NOTES for every crate in CRATES (narrow default only). Run once,
+# after CRATES is sorted, by both a real scoped run and --plan (one mapping). A selection that cannot be computed is
+# could-not-look (exit 2), never "lib only".
+narrow_resolve() {
+  [ "$NARROW" = 1 ] && [ "$MODE" != "all" ] || return 0
+  local c out kind b why
+  for c in ${CRATES[@]+"${CRATES[@]}"}; do
+    [ -z "${CRATE_WIDE[$c]:-}" ] || continue
+    [ -n "${TEST_PATHS[$c]:-}" ] || continue
+    if ! out="$(printf '%s' "${TEST_PATHS[$c]}" | python3 -c "$NARROW_PY" "backend/crates/$c/tests")"; then
+      echo "check-tests-lane: could not compute the narrow test selection for $c: could not look." >&2
+      exit 2
+    fi
+    while IFS=$'\t' read -r kind b why; do
+      case "$kind" in
+        BIN) NARROW_BINS[$c]="${NARROW_BINS[$c]:-}${NARROW_BINS[$c]:+ }$b"; BIN_WHY[$c/$b]="$why" ;;
+        NOTE) NARROW_NOTES[$c]="${NARROW_NOTES[$c]:-}${why}"$'\n' ;;
+      esac
+    done <<< "$out"
+  done
+}
+
+# ws_only_note: say out loud that the workspace manifest / lockfile no longer widens the narrow run.
+ws_only_note() {
+  [ "$NARROW" = 1 ] && [ ${#WS_ONLY[@]} -gt 0 ] || return 0
+  local f
+  for f in "${WS_ONLY[@]}"; do
+    case "$f" in
+      backend/Cargo.lock) echo "check-tests-lane: $f changed: lockfile only: covered by the twice-daily full run (narrow scope runs nothing extra for it; --crate-wide widens it to --all)" ;;
+      *) echo "check-tests-lane: $f changed: workspace manifest: covered by the twice-daily full run (narrow scope runs nothing extra for it; a crate whose own Cargo.toml changed runs its lib tests; --crate-wide widens it to --all)" ;;
+    esac
   done
 }
 
@@ -245,7 +459,8 @@ readers_from_paths() {
   while IFS=' ' read -r _r c b f; do
     [ "$_r" = READ ] || continue
     if [ "$b" = "*" ]; then
-      CRATES+=("$c"); CRATE_WHY[$c]="${CRATE_WHY[$c]:-$f (a test of this crate reads it)}"
+      # Which binary reads it is not recorded, so even the narrow default runs the crate's whole integration set.
+      CRATES+=("$c"); CRATE_WHY[$c]="${CRATE_WHY[$c]:-$f (a test of this crate reads it)}"; CRATE_WIDE[$c]=1
     else
       case " ${READER_BINS[$c]:-} " in *" $b "*) ;; *) READER_BINS[$c]="${READER_BINS[$c]:-}${READER_BINS[$c]:+ }$b" ;; esac
       READER_WHY[$c]="${READER_WHY[$c]:-$f}"
@@ -312,8 +527,9 @@ reader_gate_features() {
   echo "${out[*]:-}"
 }
 
-# run_readers: the reader binaries of a crate the change does not otherwise touch (integration only: no lib step,
-# since no source of the crate changed). A crate already in CRATES runs whole and needs nothing here.
+# run_readers: the reader binaries of a crate (integration only: no lib step, since no source of the crate changed).
+# A crate already in CRATES that runs whole needs nothing here; in the narrow default a crate in CRATES runs its readers
+# here too, less the binaries its own narrow selection already runs.
 run_readers() {
   local c="$1" feats gate x re irc flog nran b pb pf run=()
   # Readers gated on a POLICY_NEVER feature: listed and counted, never built.
@@ -323,7 +539,12 @@ run_readers() {
     pol[$pb]=1; LANE_POLICY_NOT_RUN=$((LANE_POLICY_NOT_RUN + 1))
     echo "  readers($c): $pb not run by policy (single-server order: gated on $pf, which test rows never build); counted, not executed"
   done < <(reader_policy_bins "$c")
-  for b in ${READER_BINS[$c]}; do [ -n "${pol[$b]:-}" ] || run+=("$b"); done
+  for b in ${READER_BINS[$c]}; do
+    [ -z "${pol[$b]:-}" ] || continue
+    case " ${NARROW_BINS[$c]:-} " in *" $b "*) echo "  readers($c): $b already runs in the narrow selection of $c"; continue ;; esac
+    run+=("$b")
+  done
+  if [ ${#run[@]} -eq 0 ] && [ -n "${NARROW_BINS[$c]:-}" ]; then return 0; fi
   if [ ${#run[@]} -eq 0 ]; then
     echo "  readers($c): every picked reader is not run by policy; nothing executed for $c (not counted as executed)"
     return 0
@@ -350,11 +571,15 @@ run_readers() {
   esac
 }
 
-# reader_only_crates: the crates READER_BINS names that are not in CRATES, one per line.
+# reader_only_crates: the crates READER_BINS names whose readers need their own run, one per line: those not in
+# CRATES, and (narrow default) those in CRATES that do not run their whole integration set.
 reader_only_crates() {
   local c
   for c in "${!READER_BINS[@]}"; do
-    case " ${CRATES[*]:-} " in *" $c "*) ;; *) echo "$c" ;; esac
+    case " ${CRATES[*]:-} " in
+      *" $c "*) [ "$NARROW" = 1 ] && [ -z "${CRATE_WIDE[$c]:-}" ] && echo "$c" ;;
+      *) echo "$c" ;;
+    esac
   done | sort
 }
 
@@ -495,9 +720,10 @@ print("?" if not p else ("yes" if any(set(t["kind"]) & lib for t in p[0]["target
 
 # run_crate <crate> — unit (--lib) + integration for ONE crate, feature-aware. Sets rc=1 on a real
 # failure; a crate with no lib target / no integration targets is legitimate, not a failure; a
-# runner that REFUSED to run the crate is could-not-look (rc 2), never a pass.
+# runner that REFUSED to run the crate is could-not-look (rc 2), never a pass. In the narrow default
+# (NARROW=1, not CRATE_WIDE) the integration step runs only the crate's NARROW_BINS (run_crate_narrow).
 run_crate() {
-  local c="$1" feats featarg log urc ran irc flog nran
+  local c="$1" feats featarg log urc ran irc flog nran lib_ran=0
   feats="$(crate_features "$c")"
   featarg=""; [ -n "$feats" ] && featarg="--features $feats"
   echo "-- crate: $c (features: ${feats:-none}) --"
@@ -510,13 +736,24 @@ run_crate() {
     [ "$haslib" -eq 2 ] && echo "  unit($c): could not read cargo metadata — running the lib step anyway"
     log="$(mktemp)"
     # shellcheck disable=SC2086  # $featarg is an intentional optional `--features s3,azure`
-    ./scripts/test-lane.sh cargo test --lib -p "$c" $featarg --manifest-path backend/Cargo.toml 2>&1 | tee "$log"
+    RUST_TEST_THREADS="$LANE_TEST_THREADS" ./scripts/test-lane.sh cargo test --lib -p "$c" $featarg --manifest-path backend/Cargo.toml 2>&1 | tee "$log"
     urc=${PIPESTATUS[0]}
     ran=$(grep -cE '^test result:' "$log" 2>/dev/null); ran=${ran:-0}
     rm -f "$log"
     if [ "$urc" -ne 0 ]; then echo "  unit($c): FAILED (cargo exit $urc)"; rc=1
     elif [ "$ran" -eq 0 ]; then echo "  unit($c): no lib tests (ok)"
-    else echo "  unit($c): ok ($ran 'test result:' line(s))"; LANE_EXECUTED=$((LANE_EXECUTED + 1)); fi
+    else echo "  unit($c): ok ($ran 'test result:' line(s))"; LANE_EXECUTED=$((LANE_EXECUTED + 1)); lib_ran=1; fi
+  fi
+
+  if [ "$NARROW" = 1 ] && [ -z "${CRATE_WIDE[$c]:-}" ]; then
+    local note
+    while IFS= read -r note; do [ -z "$note" ] || echo "  integration($c): note: $note"; done <<< "${NARROW_NOTES[$c]:-}"
+    if [ -n "${NARROW_BINS[$c]:-}" ]; then run_crate_narrow "$c" "$feats"; return; fi
+    if [ "$lib_ran" = 1 ] || [ "${urc:-0}" -ne 0 ]; then
+      echo "  integration($c): lib only: no integration test file of $c changed (narrow scope; the twice-daily full run and the pre-cut --all run cover the rest; --crate-wide runs them all)"
+      return
+    fi
+    echo "  integration($c): the lib step executed no test and no test file of $c changed: widened to the crate's whole integration set, so this change is tested"
   fi
 
   # --test-args "" : non-ignored tests only (check-tests.md: default = unit + non-ignored integration;
@@ -541,6 +778,34 @@ run_crate() {
   listed="$(listed_bins_for "$c")"
   # shellcheck disable=SC2086  # $listed is a space-separated list of binary names
   [ -z "$listed" ] || run_ignored_pass "$c" "-p $c" "$feats" $listed
+}
+
+# run_crate_narrow <crate> <features> — the integration step of the narrow default: ONLY the picked binaries
+# (NARROW_BINS), by name (--only). Their source files exist (narrow_resolve read them), so a runner that selects none
+# of them (exit 4) could not look (rc 2), never "no targets (ok)". The reviewed --ignored pass runs only for listed
+# binaries that were picked.
+run_crate_narrow() {
+  local c="$1" feats="$2" re irc flog nran b listed=()
+  re="^($(IFS='|'; echo "${NARROW_BINS[$c]// /|}"))\$"
+  echo "  integration($c): narrow: ${NARROW_BINS[$c]} (the binaries this change touches; --crate-wide runs them all)"
+  tck_note "$c"
+  flog="$(mktemp)"
+  RUST_TEST_THREADS="$LANE_TEST_THREADS" scripts/ci-isolated-test-runner.sh --select "-p $c" --features "$feats" --test-args "" ${BATCH_ARGS[@]+"${BATCH_ARGS[@]}"} ${REDIS_ARGS[@]+"${REDIS_ARGS[@]}"} ${TCK_ARGS[@]+"${TCK_ARGS[@]}"} --only "$re" | tee "$flog"
+  irc=${PIPESTATUS[0]}
+  nran="$(floor_ran "$flog")"; rm -f "$flog"
+  case "$irc" in
+    0) if [ "$nran" -ge 1 ]; then echo "  integration($c): ok ($nran binary(ies) ran a test)"; LANE_EXECUTED=$((LANE_EXECUTED + 1))
+       else echo "  integration($c): no test ran (runner exit 0, floor: 0 binaries ran a test; NOT-COVERED above); not counted as executed"; fi ;;
+    1) echo "  integration($c): FAILED"; rc=1 ;;
+    2|4) echo "  integration($c): COULD NOT RUN or VACUOUS (runner exit $irc: a picked binary was not found, the runner refused, or a binary ran no test; its reason is above); never scored as a pass"
+       [ "$rc" -eq 1 ] || rc=2 ;;
+    3) echo "  integration($c): BUILD FAILED"; rc=1 ;;
+    *) echo "  integration($c): unexpected exit $irc"; rc=1 ;;
+  esac
+  for b in $(listed_bins_for "$c"); do
+    case " ${NARROW_BINS[$c]} " in *" $b "*) listed+=("$b") ;; esac
+  done
+  [ ${#listed[@]} -eq 0 ] || run_ignored_pass "$c" "-p $c" "$feats" "${listed[@]}"
 }
 
 # ── the reviewed --ignored pass (WS-09 G071) ─────────────────────────────────────────────────
@@ -606,10 +871,12 @@ PLAN=0
 LANE_EXECUTED=0
 LANE_POLICY_NOT_RUN=0
 ALL_WHY="--all"
+P_GIVEN=""
 declare -a CRATES=() FILES=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --all) MODE="all" ;;
+    --crate-wide) NARROW=0 ;;
     --plan) PLAN=1; VERDICT_STEM="" ;;
     --files)
       shift
@@ -617,7 +884,7 @@ while [ $# -gt 0 ]; do
       [ ${#FILES[@]} -gt 0 ] || { echo "check-tests-lane: --files needs at least one path" >&2; exit 2; }
       continue ;;
     --check-feature-policy) VERDICT_STEM=""; check_feature_policy; exit $? ;;
-    -p) shift; [ $# -gt 0 ] || { echo "check-tests-lane: -p needs a crate name" >&2; exit 2; }; CRATES+=("$1") ;;
+    -p) shift; [ $# -gt 0 ] || { echo "check-tests-lane: -p needs a crate name" >&2; exit 2; }; CRATES+=("$1"); P_GIVEN=1 ;;
     --self-test) exec bash "$REPO/scripts/test-check-tests-lane.sh" ;;
     --print-features)
       VERDICT_STEM=""; shift; [ $# -gt 0 ] || { echo "check-tests-lane: --print-features needs a crate name or --workspace" >&2; exit 2; }
@@ -629,37 +896,98 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+# -p names crates to run whole: the narrow selection applies only to an auto-detected (or --files) scope.
+[ -z "$P_GIVEN" ] || NARROW=0
 if [ ${#FILES[@]} -gt 0 ]; then
   [ "$PLAN" = 1 ] || { echo "check-tests-lane: --files is a --plan input (use --plan --files ...)" >&2; exit 2; }
   scope_from_files < <(printf '%s\n' "${FILES[@]}")
   [ "$MODE" = "all" ] || readers_from_paths
   [ ${#CRATES[@]} -gt 0 ] && mapfile -t CRATES < <(printf '%s\n' "${CRATES[@]}" | sort -u)
+  narrow_resolve
+  ws_only_note
   if [ "$MODE" != "all" ] && [ ${#CRATES[@]} -eq 0 ] && [ ${#READER_BINS[@]} -eq 0 ]; then
-    echo "check-tests-lane: PLAN mode=scoped crates=none: no backend crate, migration, SQL or workspace manifest in" \
-         "--files, so the lib/integration lane has nothing to run"
+    if [ ${#WS_ONLY[@]} -gt 0 ]; then
+      echo "check-tests-lane: PLAN mode=scoped crates=none: nothing in scope: only the workspace manifest/lockfile" \
+           "(${WS_ONLY[*]}) of the backend changed in --files; narrow scope runs nothing for it (twice-daily full run)"
+    else
+      echo "check-tests-lane: PLAN mode=scoped crates=none: no backend crate, migration, SQL or workspace manifest in" \
+           "--files, so the lib/integration lane has nothing to run"
+    fi
     exit 0
   fi
 fi
 
 if [ "$MODE" = "scoped" ] && [ ${#CRATES[@]} -eq 0 ]; then
   # Map the branch's diff → backend crate names: everything committed since the branch left
-  # origin/main (merge-base..HEAD) PLUS the working tree, the index and untracked files — the same
+  # its base branch (merge-base..HEAD; origin/main unless CHECK_TESTS_LANE_BASE names another) PLUS the working tree, the index and untracked files — the same
   # three-way union /check-tests Step 1 uses. Before G008 this saw the working tree only, so once the
   # ship flow had committed, a branch full of Rust changes read "nothing to run" and exited 0.
-  # The base ref is FIXED (not an env var): a caller-settable base such as HEAD would empty the
-  # committed scope and forge that same vacuous pass (CLAUDE.md §33). The lane does not fetch; a
-  # stale origin/main only moves the base earlier, which widens the scope (over-run, never under-run).
-  # A change to the workspace root manifest widens to --all (safer to over-run than to under-run).
-  if ! base="$(git merge-base HEAD origin/main 2>/dev/null)" || [ -z "$base" ]; then
-    echo "check-tests-lane: could not compute the merge-base of HEAD and origin/main (missing ref or" >&2
+  # THE BASE BRANCH. The scope is measured from the branch the change is going INTO. By default that is
+  # origin/main. A pull request that targets another branch names it in CHECK_TESTS_LANE_BASE (the value
+  # GitHub gives as baseRefName: main, integration/<name> or PR/<name>), resolved as origin/<name>.
+  # Why (operator ruling 5 Dec 2026: a change is tested on what IT changed; found 6 Dec 2026): measured
+  # from main, a change that targets integration/ExampleOrg-agents carried that whole branch's difference
+  # from main, the workspace manifest included, so it widened to --all: 77 of 90 such train rows in one
+  # day ran the WHOLE backend (about 105 minutes each) for changes that touched one crate or none.
+  # The safety case the old FIXED base made, kept: a caller-settable base such as HEAD would empty the
+  # committed scope and forge the vacuous pass of CLAUDE.md §33. So the variable is not free:
+  #   - only main, integration/<name> or PR/<name> is accepted, and only as the REMOTE ref origin/<name>
+  #     (never a sha, a local branch, HEAD or a tag);
+  #   - a ref that does not resolve is could-not-look (exit 2), never "nothing to run";
+  #   - when the variable is set, a base ref that already CONTAINS HEAD is refused (exit 2): against such
+  #     a base the committed scope is empty by construction;
+  #   - the base name, the ref's sha and the merge-base are printed on one fixed line
+  #     (CHECK-TESTS-LANE-BASE ...), so a receipt can carry it.
+  # NOT WIRED YET (7 Dec 2026): no signer compares that line with the pull request's base on GitHub, and no
+  # launcher sets the variable. That comparison is the safety case: a valid but WRONG base (a sibling PR/<name>
+  # branch that shares some of the head's commits) narrows the scope, and "the base contains HEAD" does not
+  # catch it. So the signer's check must land before any launcher sets the variable; a person never sets it.
+  # Unset or empty is origin/main, line for line as before. The lane does not fetch; a stale base ref
+  # only moves the base earlier, which widens the scope (over-run, never under-run).
+  # With --crate-wide, a change to the workspace root manifest widens to --all; the narrow default only says so
+  # (ws_only_note: the twice-daily full run covers it).
+  base_branch="${CHECK_TESTS_LANE_BASE:-main}"
+  base_src="default"; [ -n "${CHECK_TESTS_LANE_BASE:-}" ] && base_src="CHECK_TESTS_LANE_BASE"
+  case "$base_branch" in
+    *..*|*//*|*[!A-Za-z0-9._/-]*|/*|*/|-*) base_ok=0 ;;
+    main|integration/?*|PR/?*) base_ok=1 ;;
+    *) base_ok=0 ;;
+  esac
+  if [ "$base_ok" != 1 ]; then
+    echo "check-tests-lane: CHECK_TESTS_LANE_BASE='$base_branch' is not main, integration/<name> or PR/<name>" >&2
+    echo "                  could not look, never scored as 'nothing to run'." >&2
+    exit 2
+  fi
+  base_ref="origin/$base_branch"
+  if ! base_tip="$(git rev-parse --verify -q "refs/remotes/$base_ref^{commit}" 2>/dev/null)" || [ -z "$base_tip" ]; then
+    if [ "$base_src" = default ]; then   # no variable: the message is the one this lane always gave
+      echo "check-tests-lane: could not compute the merge-base of HEAD and origin/main (missing ref or" >&2
+      echo "                  unrelated history): could not look, never scored as 'nothing to run'." >&2
+      echo "                  Fix: git fetch origin main, or pass the crates explicitly with -p." >&2
+      exit 2
+    fi
+    echo "check-tests-lane: the base ref $base_ref does not resolve here (missing ref): could not look," >&2
+    echo "                  never scored as 'nothing to run'. Fix: git fetch origin $base_branch, or pass the" >&2
+    echo "                  crates explicitly with -p." >&2
+    exit 2
+  fi
+  if [ "$base_src" != default ] && git merge-base --is-ancestor HEAD "$base_tip" 2>/dev/null; then
+    echo "check-tests-lane: the base ref $base_ref already contains HEAD ($(git rev-parse --short HEAD)): against" >&2
+    echo "                  that base the committed scope is empty by construction: could not look, never" >&2
+    echo "                  scored as 'nothing to run'." >&2
+    exit 2
+  fi
+  if ! base="$(git merge-base HEAD "$base_tip" 2>/dev/null)" || [ -z "$base" ]; then
+    echo "check-tests-lane: could not compute the merge-base of HEAD and $base_ref (missing ref or" >&2
     echo "                  unrelated history) — could not look, never scored as 'nothing to run'." >&2
-    echo "                  Fix: git fetch origin main, or pass the crates explicitly with -p." >&2
+    echo "                  Fix: git fetch origin $base_branch, or pass the crates explicitly with -p." >&2
     exit 2
   fi
   # The ref's own sha is printed too, so a train row's log can be matched against remote-run's
   # "REMOTE-RUN base refs shipped: main=<sha10>" line (observer 08:00, 5 Dec).
-  echo "check-tests-lane: diff base $(git rev-parse --short "$base") (merge-base of HEAD and origin/main;" \
-       "origin/main=$(git rev-parse --short=10 origin/main 2>/dev/null); fetch first if it is stale)"
+  echo "check-tests-lane: diff base $(git rev-parse --short "$base") (merge-base of HEAD and $base_ref;" \
+       "$base_ref=$(git rev-parse --short=10 "$base_tip" 2>/dev/null); fetch first if it is stale)"
+  echo "CHECK-TESTS-LANE-BASE branch=$base_branch ref=$base_ref ref_sha=$base_tip merge_base=$base head=$(git rev-parse HEAD) source=$base_src"
   if ! committed="$(git diff --name-only "$base"..HEAD 2>/dev/null)"; then
     echo "check-tests-lane: git diff $base..HEAD failed — could not look." >&2
     exit 2
@@ -671,10 +999,18 @@ if [ "$MODE" = "scoped" ] && [ ${#CRATES[@]} -eq 0 ]; then
   if [ ${#CRATES[@]} -gt 0 ]; then
     mapfile -t CRATES < <(printf '%s\n' "${CRATES[@]}" | sort -u)
   fi
+  narrow_resolve
+  ws_only_note
   if [ "$MODE" != "all" ] && [ ${#CRATES[@]} -eq 0 ] && [ ${#READER_BINS[@]} -eq 0 ]; then
-    echo "check-tests-lane: no backend/crates/* or workspace change on this branch or in the working"
-    echo "                  tree — the lib/integration lane has nothing to run. (BIN units, consumer"
-    echo "                  workspaces and Playwright are separate lanes.)"
+    if [ ${#WS_ONLY[@]} -gt 0 ]; then
+      echo "check-tests-lane: nothing in scope: of the backend only the workspace manifest/lockfile (${WS_ONLY[*]})"
+      echo "                  changed; the narrow scope runs nothing for it (covered by the twice-daily full run;"
+      echo "                  --crate-wide widens it to --all). The lib/integration lane has nothing to run."
+    else
+      echo "check-tests-lane: no backend/crates/* or workspace change on this branch or in the working"
+      echo "                  tree — the lib/integration lane has nothing to run. (BIN units, consumer"
+      echo "                  workspaces and Playwright are separate lanes.)"
+    fi
     VERDICT_NTR=none  # XO 2 Dec: zero executed tests is never a PASS
     exit 3
   fi
@@ -686,9 +1022,26 @@ if [ "$PLAN" = 1 ]; then
     echo "check-tests-lane: PLAN mode=all reason=$ALL_WHY features=$(workspace_features)"
   else
     echo "check-tests-lane: PLAN mode=scoped crates=${#CRATES[@]}"
+    if [ "$NARROW" = 1 ]; then echo "check-tests-lane: PLAN scope=narrow (each crate's lib tests + only the integration binaries the change touches; --crate-wide runs each crate whole)"
+    else echo "check-tests-lane: PLAN scope=crate-wide (each crate's lib tests + all its integration binaries)"; fi
+    nb_total=0
     for c in ${CRATES[@]+"${CRATES[@]}"}; do
       echo "check-tests-lane: PLAN crate=$c reason=${CRATE_WHY[$c]:--p} features=$(crate_features "$c")"
+      if [ "$NARROW" = 1 ] && [ -z "${CRATE_WIDE[$c]:-}" ]; then
+        if [ -n "${NARROW_BINS[$c]:-}" ]; then
+          set -- ${NARROW_BINS[$c]}
+          nb_total=$((nb_total + $#))
+          echo "check-tests-lane: PLAN integration crate=$c binaries=$# (narrow)"
+          for b in "$@"; do echo "check-tests-lane: PLAN binary crate=$c name=$b reason=${BIN_WHY[$c/$b]}"; done
+        else
+          echo "check-tests-lane: PLAN integration crate=$c binaries=0 (lib only: no integration test file of $c changed; if its lib step executes no test, the crate widens to all its binaries)"
+        fi
+        while IFS= read -r x; do [ -z "$x" ] || echo "check-tests-lane: PLAN note crate=$c $x"; done <<< "${NARROW_NOTES[$c]:-}"
+      else
+        echo "check-tests-lane: PLAN integration crate=$c binaries=all ($(ls "backend/crates/$c/tests/"*.rs 2>/dev/null | wc -l) tests/*.rs file(s); crate-wide)"
+      fi
     done
+    [ "$NARROW" = 1 ] && echo "check-tests-lane: PLAN narrow binaries=$nb_total (plus readers below, if any)"
     while IFS= read -r c; do
       [ -n "$c" ] || continue
       gf="$(reader_gate_features "$c" 2>/dev/null)"
@@ -738,7 +1091,7 @@ if [ "$MODE" = "all" ]; then
   # fail, so every later crate (alphabetical) runs nothing in that row; cover15617/15661 stopped at
   # sampleci-inference, the 8th of 71, and 63 crates' lib tests never ran. The exit stays non-zero on any
   # failure, so the verdict below is unchanged; only the crates after the first failure now run.
-  ./scripts/test-lane.sh cargo test --lib --all --features "$WS_FEATURES" --no-fail-fast \
+  RUST_TEST_THREADS="$LANE_TEST_THREADS" ./scripts/test-lane.sh cargo test --lib --all --features "$WS_FEATURES" --no-fail-fast \
       --manifest-path backend/Cargo.toml 2>&1 | tee "$UNIT_LOG"
   urc=${PIPESTATUS[0]}
   ran=$(grep -cE '^test result:' "$UNIT_LOG" 2>/dev/null); ran=${ran:-0}
@@ -763,6 +1116,7 @@ if [ "$MODE" = "all" ]; then
   run_ignored_pass "all" "--workspace" "$WS_FEATURES" "${IGN_BIN[@]}"
 else
   echo "check-tests-lane: scoped to changed backend crate(s): ${CRATES[*]:-none}"
+  if [ "$NARROW" = 1 ]; then echo "check-tests-lane: narrow scope: lib tests + only the integration binaries the change touches (the twice-daily full run and the pre-cut --all run cover the rest; --crate-wide runs each crate whole)"; fi
   for c in ${CRATES[@]+"${CRATES[@]}"}; do run_crate "$c"; done
   while IFS= read -r c; do
     [ -n "$c" ] && run_readers "$c"

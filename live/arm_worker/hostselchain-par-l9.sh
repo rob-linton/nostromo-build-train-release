@@ -14,12 +14,17 @@ for a in "$@"; do n=${a%%:*}; h=${a#*:}; XB=; case $h in *:*) XB=${h#*:}; h=${h%
   GR=/home/reviewer/src/sample_project6; git -C $GR cat-file -e $h^{commit} 2>/dev/null || git -C $GR fetch -q origin +pull/$n/head:refs/l6/pr$n 2>/dev/null; git -C $GR cat-file -e $h^{commit} 2>/dev/null || git -C $GR fetch -q origin $h 2>/dev/null; git -C $GR cat-file -e $h^{commit} 2>/dev/null || { echo "$n PUSH-FAIL: head $h not fetchable"; continue; }
   out=$(bash /var/tmp/lane-fleet/push-refs.sh $HOSTN $h $n 2>&1); mb=$(echo "$out" | grep -oE '^MERGE-BASE [0-9a-f]{40}' | cut -d' ' -f2)
   [ -n "$mb" ] && [ -n "$XB" ] && mb=$XB
+  # Build-train optimiser 12 Dec (observer + XO, the int arm chain): as hostselchain-par.sh, the ref push-refs.sh took that merge-base
+  # against ("base=<ref>") goes to the arm as L6_ARM_BASEREF (env, safe chars only); the host selector then reads local-gates.tsv from
+  # that base tip when it carries #86274 and the PR leaves the tsv alone, else the head's (one NARROW-BASE-TSV line says which, and why).
+  # NOT when an explicit diff base was given (<name>:<head>:<base40>, the post-merge arm): that arm keeps today's head tsv exactly.
+  bref=; [ -z "$XB" ] && bref=$(echo "$out" | grep -oE '^MERGE-BASE [0-9a-f]{40} base=origin/[A-Za-z0-9._/-]+$' | head -n 1 | sed 's/^.* base=//'); case "$bref" in *..*) bref=;; esac
   # XO 3 Dec: a push that STOPs leaves the arm NOT-RUN (relaunch), never silent; the stale result of an earlier run is removed
   [ -n "$mb" ] || { echo "$n PUSH-FAIL: $(echo "$out" | tail -n 2)"; echo "$n ARM-NOT-RUN push-fail head=${h:0:12}: relaunch ($(cat /var/tmp/lane-fleet/push-notrun/$n-$HOSTN 2>/dev/null))"
     rm -f /var/tmp/example-lane/arm_worker/l6-$n-res-$HOSTN-par.json; continue; }
   vr=; [ -s /var/tmp/example-lane/arm_worker/vecrow/$n ] && vr=$(head -n 1 /var/tmp/example-lane/arm_worker/vecrow/$n | tr -dc 'a-z0-9-')  # XO 1 Dec: vec suite graded by the slot-l row
   case "$vr" in "") ;; *-${h:0:8}-l) ;; *) echo "$n VECROW-IGNORED $vr (not slot l at ${h:0:8}): vec suite stays in the arm"; vr=;; esac
-  timeout 3600 $S "bash -s -- $n $mb $vr" < /var/tmp/example-lane/arm_worker/remote-arm-par.sh | sed "s/^/$n /"
+  timeout 3600 $S "${bref:+L6_ARM_BASEREF=$bref }bash -s -- $n $mb $vr" < /var/tmp/example-lane/arm_worker/remote-arm-par.sh | sed "s/^/$n /"
   $S "cat /tmp/l6-$n-res-par.json" > /var/tmp/example-lane/arm_worker/l6-$n-res-$HOSTN-par.json 2>/dev/null
 done
 echo "HOST-CHAIN-DONE $(date -u +%H:%MZ)"
