@@ -17,7 +17,7 @@ SIGN only when ALL hold; anything else REFUSE (it stays with the lane / hand gra
  Never grades by DETACHED-END rc alone or by a FAILED grep. CARRY / INHERITED are NOT automatic here (hand, with
  evidence): a refuse names the reason so the lane or L9 can apply them.
 """
-import json, os, re, subprocess, sys, time, collections, hashlib, calendar, signal
+import json, os, re, subprocess, sys, time, collections, hashlib, calendar, signal, tomllib
 RR = '/var/tmp/example-lane/rr'; HA = '/var/tmp/example-lane/arm_worker'; OK = '/var/tmp/example-lane/gated-ok'
 G = '/home/reviewer/src/sample_project'; BH = '/var/tmp/lane-fleet/bh.sh'; REPO = 'ExampleOrg/sample_project'
 TARGET = 'integration/ExampleOrg-agents'; BASEARM = HA + '/l6-15029-res-worker_b.json'
@@ -203,6 +203,23 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
     echo "@@PK $f bad_other=$pko has_bin=$pkhb has_test=$pkht gk=$pkgk nf=$pknf name1=$pkn1 found1=$pkfo viol=$pkvn aa121=$pkaa cerr=$pkce fb=$pkfb ft=$pkft nxf=$pknx"
   fi
   # @@PK-END
+  awk -v F="$f" 'function em(k, v) { if (n < 1500) b[++n]=k " " v; else ov=1 }
+    function an(l,  x) { gsub(/\033\[[0-9;]*[A-Za-z]/, "", l); sub(/\r$/, "", l)
+      if (l ~ /^-- tail$/) { em("K", "-"); return }
+      if (l ~ /^ *Running /) { x=l; if (x ~ /\/deps\/[^)]+\)/) { sub(/^.*\/deps\//, "", x); sub(/\).*$/, "", x); sub(/-[0-9a-f]+$/, "", x); em("R", x) } return }
+      if (l ~ /^ *Doc-tests /) { em("R", "doctest"); return }
+      if (l ~ /^test .+ \.\.\. FAILED$/) { x=l; sub(/^test /, "", x); sub(/ \.\.\. FAILED$/, "", x); em("F", x); return }
+      if (l ~ /^---- .+ stdout ----$/) { x=l; sub(/^---- /, "", x); sub(/ stdout ----$/, "", x); em("S", x); return }
+      if (l ~ /^test result: FAILED\. [0-9]+ passed; [0-9]+ failed/) { x=l; sub(/^test result: FAILED\. [0-9]+ passed; /, "", x); em("T", x+0); return }
+      if (l ~ /^--- [A-Za-z0-9_]+::[^ ]+ \(stdout\)/) { x=l; sub(/^--- /, "", x); sub(/ \(stdout\).*$/, "", x); em("V", x); return }
+      if (l ~ /^ *FAILED [A-Za-z0-9_]+: [0-9]+ failed$/) { x=l; sub(/^ *FAILED /, "", x); em("W", x); return }
+      if (l ~ /^GATEEV-BAD /) { x=l; sub(/^GATEEV-BAD +/, "", x); em("B", x); return }
+      if (l ~ /^GATEEV-VERDICT script=/) { x=l; sub(/^GATEEV-VERDICT /, "", x); em("G", x); return }
+      if (l ~ /^ *`-p [^`]+`$/) { x=l; sub(/^ *`/, "", x); sub(/`$/, "", x); em("X", x); return }
+      if (l ~ /^error\[E[0-9]+\]|^error: could not compile|\(signal: [0-9]+|^thread .main. panicked|panicked while panicking|^error: (no test target|package ID specification|failed to run|failed to compile)|^Killed$|^memory allocation of [0-9]+ bytes failed/) { em("E", substr(l, 1, 160)); return } }
+    BEGIN { n=0; ov=0; raw="" }
+    /^== rc=[0-9]+ / { if (raw != "") { r=raw; n=0; ov=0; while ((getline y < r) > 0) an(y); close(r) } if ($2 != "rc=0") { for (i=1; i<=n; i++) print "@@FI " F " " $3 " " b[i]; if (ov) print "@@FI " F " " $3 " O -" } n=0; ov=0; raw=""; next }
+    { if (match($0, /RAW=[^ ]+/)) raw=substr($0, RSTART+4, RLENGTH-4); an($0) }' "$f"   # L9 12 Dec INHERITED (Captain #1): a red step's failing test names, gate bad lines and crash markers
 done; done; exit 0'''
 
 COLLECT_FAIL = []   # review HIGH: a host whose job logs could not be read (rc != 0 / timeout) makes EVERY head refuse
@@ -1377,6 +1394,8 @@ def collect(h8s):
                 # when it shows that refusal and no panic/assert/FAILED/compile error. Anything else is a red.
                 if m and p[-1] == '@@DBNOTRUN' and int(m.group(1)) != 0: logs[p[1]].setdefault('notrun', []).append(m.group(2))
                 elif m: logs[p[1]]['steps'].append((m.group(2), int(m.group(1))))
+            elif p[0] == '@@FI' and p[1] in logs and len(p) >= 5:   # L9 12 Dec INHERITED: (kind, payload) per red step, in log order
+                logs[p[1]].setdefault('fi', {}).setdefault(p[2], []).append((p[3], ' '.join(p[4:])))
             elif p[0] == '@@PK' and p[1] in logs:   # L9 11 Dec (XO minute): the main-inherited pr_1703 shape fields (pk_shape_ok)
                 logs[p[1]]['pk'] = dict(x.split('=', 1) for x in p[2:] if '=' in x)
             elif p[0] == '@@TLF' and p[1] in logs:   # L9 12 Dec: a red tests-lane row's failed programs + the gate log's totals (tlf_decision)
@@ -3685,7 +3704,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.12'   # .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.15'   # .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
@@ -4119,14 +4138,19 @@ def sync_tree_check(G_, H, pm, pi, files, sh_fn=None):
 # that IS a zero-leak fix (rr/CUT3-KEEP.txt, "<PR> # why"), that edits a suite/battery file, or that changes a test program the
 # vector suite's manifest runs (it names its tests as proof) keeps the gate per-PR. Changed files unreadable -> all kept (fail
 # closed). Pure: cut3_kept / cut3_filter (fixture stage-cut3/test-cut3.py).
-CUT3_GATES = ('scripts/check-vector-security-suites.sh', 'scripts/check-bin-target-tests.sh', 'scripts/governance-safety-battery.sh')
+CUT3_GATES = ('scripts/check-vector-security-suites.sh', 'scripts/check-bin-target-tests.sh', 'scripts/governance-safety-battery.sh',
+              'scripts/check-sampleci-package-manifest.sh', 'scripts/check-retrieval-eval.sh')   # (c) Captain ~08:2xZ "do all four": +package manifest, +retrieval eval
 CUT3_OWN = {
     'scripts/check-vector-security-suites.sh': re.compile(r'scripts/(check-vector-security-suites\.sh|vector-security-suites\.(py|tsv)|check-vector-security-suite-manifest\.py|test-check-vector-security-suites-[A-Za-z0-9_.-]+)'),
     'scripts/check-bin-target-tests.sh': re.compile(r'scripts/(test-)?check-bin-target-tests[A-Za-z0-9_.-]*|backend/(crates/[^/]+/)?src/(bin/.+|main\.rs)'),
     'scripts/governance-safety-battery.sh': re.compile(r'scripts/(governance-safety-battery[A-Za-z0-9_.-]*|e2e/both_halves_matrix\.py|local-gates\.tsv|test-lane\.sh|verify-column-seal-runtime\.sh|verify-cross-rack-durability\.py|verify-sampleci-artifacts\.sh)'),
+    # (c): the gate, the packaging manifest and every package script / its tests, and the docs/manual files the manifest packages
+    'scripts/check-sampleci-package-manifest.sh': re.compile(r'scripts/((test-)?check-sampleci-package-manifest[A-Za-z0-9_.-]*|(test-)?build-sampleci-package[A-Za-z0-9_.-]*|test-sampleci-packages-disc\.sh)|deploy/sampleci/.+|docs/manual/.+'),
+    # (c): the gate and its helpers, and any path naming retrieval (the eval set, its tests and the retrieval code)
+    'scripts/check-retrieval-eval.sh': re.compile(r'(?i)scripts/(check-retrieval-eval\.(sh|py)|retrieval_eval_lib\.py|assert-tests-ran\.py)|.*retrieval.*'),
 }
 CUT3_KEEP_FILE = RR + '/CUT3-KEEP.txt'
-CUT3_NOTE = 'Captain order 12 Dec 08:01:41Z #3/#4: not required per PR; it runs in the pre-cut set (red or missing blocks the cut) and twice daily'
+CUT3_NOTE = 'Captain orders 12 Dec (08:01:41Z #3/#4; ~08:2xZ (c)): not required per PR; it runs in the pre-cut set (red or missing blocks the cut) and twice daily'
 
 def cut3_manifest_tests(tsv):
     """Pure. The test-file path patterns of the vector manifest's 'test' rows, or None when the text is unreadable/empty."""
@@ -4177,6 +4201,186 @@ def cut3_filter(why, kept):
     for g in CUT3_GATES:
         if kept.get(g): notes.append(f'GATE-PER-PR: {g} kept: {kept[g]}')
     return out, notes
+
+# --- FGATE-AT-CUT (L9 12 Dec): CAPTAIN ORDER ~08:2xZ "do all four" (b) via optimiser; XO standing ruling (PR-hour cut, installed on
+# build, observer reviews after). A feature-variant gated row (crate[feature], gated-rows.py) and scripts/check-api-only-build.sh
+# are no longer required per PR UNLESS the PR touches feature-gated code of that crate: a changed .rs file whose base or head text
+# has a cfg(feature ...)/cfg_attr(feature ...), a changed file inside a module its parent declares under a cfg(feature), a test
+# target with required-features, a path naming the feature, the crate's build.rs or Cargo.toml (or backend/Cargo.toml). A need
+# that does not come from the crate's own changed files (Cargo.lock / workspace), or anything unreadable, is KEPT (fail closed).
+# Only MISSING is dropped: a red gated row or a red check-api-only-build still blocks. Pure: fgate_touch / fgate_filter.
+FG_CFG_RE = re.compile(r'cfg(?:_attr)?!?\s*\([^\]\n;{]*?\bfeature\b')   # any depth: cfg(all(test, feature = "x")) too
+FG_API_ONLY = 'scripts/check-api-only-build.sh'
+FG_NOTE = 'Captain order 12 Dec ~08:2xZ (b): a feature variant is not required per PR unless the PR touches feature-gated code; it runs in the pre-cut set and the scheduled rows'
+
+def fgate_touch(crate_dir, feat, files, text_at, cargo_toml):
+    """Pure. None when the crate's changed files touch no feature-gated code; else the reason the need stays.
+    text_at(path) -> (base_text or '', head_text or '') or None when unreadable; cargo_toml = the crate's head Cargo.toml text or None."""
+    if files is None: return 'changed files unreadable (fail closed)'
+    if 'backend/Cargo.toml' in files: return 'backend/Cargo.toml changed'
+    if not crate_dir: return 'the crate directory is unknown (fail closed)'
+    own = [f for f in files if f.startswith(crate_dir + '/')]
+    if not own: return 'the need does not come from this crate\'s own files (lock/workspace): kept'
+    fv = {feat, feat.replace('-', '_'), feat.replace('_', '-')} if feat else set()
+    for f in own:
+        rel = f[len(crate_dir) + 1:]
+        if rel in ('Cargo.toml', 'build.rs'): return f'the PR edits {f}'
+        if fv and any(x in fv or x.rsplit('.', 1)[0] in fv for x in rel.split('/')): return f'{f} is the feature\'s own module'
+        if not f.endswith('.rs'): continue
+        t = text_at(f)
+        if t is None: return f'{f} unreadable (fail closed)'
+        if any(FG_CFG_RE.search(x or '') for x in t): return f'{f} carries a cfg(feature) gate'
+        ps = rel.split('/')
+        if ps[0] == 'tests' and len(ps) >= 2:
+            if cargo_toml is None: return 'Cargo.toml unreadable (fail closed)'
+            nm = ps[1][:-3] if ps[1].endswith('.rs') else ps[1]
+            try: tt = tomllib.loads(cargo_toml)
+            except Exception: return 'Cargo.toml unparsable (fail closed)'
+            if any(x.get('name') == nm and x.get('required-features') for x in tt.get('test') or []): return f'{f} is a test target with required-features'
+        if ps[0] == 'src' and len(ps) >= 2:   # the module chain: a parent declaring this module under a cfg(feature)
+            mods = [x[:-3] if x.endswith('.rs') else x for x in ps[1:]]
+            if mods[-1] in ('mod', 'lib', 'main'): mods = mods[:-1]
+            for i in range(len(mods)):
+                parent = ps[0] + ('/' + '/'.join(mods[:i]) if i else '')
+                cands = [crate_dir + '/' + parent + '/' + n for n in (('lib.rs', 'main.rs') if i == 0 else ('mod.rs',))] + ([crate_dir + '/' + parent + '.rs'] if i else [])
+                pr_ = re.compile(r'#\[cfg(?:_attr)?\s*\([^\]]*?\bfeature\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+' + re.escape(mods[i]) + r'\b')
+                for c in cands:
+                    t2 = text_at(c)
+                    if t2 is None: continue
+                    if any(pr_.search(x or '') for x in t2): return f'{f} sits in module {mods[i]}, declared under a cfg(feature) in {c}'
+    return None
+
+FG_G_RE = re.compile(r'G: gated row (\S+) has no rc-0 step at this head \(missing\)')
+FG_A_RE = re.compile(r'A: arm (?:bad scripts/check-api-only-build\.sh rc=NOT-RUN|CB scripts/check-api-only-build\.sh rc=)', re.S)
+def fgate_filter(why, keep_of):
+    """Pure. keep_of(label) -> reason or None (None = moved to the cut). Drops only 'G: gated row <crate[feat]> ... (missing)' and the
+    api-only-build arm NOT-RUN / CB lines (keep_of(FG_API_ONLY)). A label without [feature] is never dropped."""
+    out, notes = [], []
+    for w in why:
+        m = FG_G_RE.fullmatch(w); k = None
+        if m and re.fullmatch(r'[A-Za-z0-9_.-]+\[[A-Za-z0-9_,.-]+\]', m.group(1)): k = m.group(1)
+        elif FG_A_RE.match(w): k = FG_API_ONLY
+        if k is not None:
+            r = keep_of(k)
+            if r is None: notes.append(f'GATED-AT-CUT: {k}: {FG_NOTE}; dropped "{w[:200]}"'); continue
+            notes.append(f'GATED-PER-PR: {k} kept: {r}')
+        out.append(w)
+    return out, notes
+
+# --- INHERITED (L9 12 Dec): CAPTAIN ORDER 08:01:41Z "do all four" #1 (via optimiser; observer conditions; XO standing ruling:
+# PR-hour cut, installed on build). A red step at the PR head no longer blocks when EVERY failing item in it is also red in a
+# PR-LESS row (no PR number in its stem) that ended at the PR's exact merge-base or at its base branch's current tip (the row's
+# own REMOTE-RUN head40 must equal that sha). Items: binary::test for cargo steps ("test X ... FAILED", "---- X stdout ----",
+# under the "Running ... /deps/<binary>-<hash>" they ran in) and for the vector suite ("--- suite::test (stdout)"); for any other
+# gate, "<script>::<GATEEV-BAD line>". The label alone never matches; a name red at the head and not red on the base blocks.
+# Fail closed: a compile error / crash / signal / overflow in the head step, a per-binary count that does not match its
+# "test result: FAILED ... N failed", an unattributable name, no parsed items, or no base evidence -> the reason stays.
+# Each credit is written to the receipt: "INHERITED <label> base <sha8> <row tag>: <names>". Same rule on main and int.
+INH_PRLESS_RE = re.compile(r'[0-9]{4,}')
+INH_R_RE = re.compile(r'R: (T:\S+) newest rc=([0-9]+) \(([^()\s]+)\)(?:: .*)?', re.S)
+INH_G_RE = re.compile(r'G: gated row (\S+) has no rc-0 step at this head \(red rc=[0-9]+\)')
+
+def inh_items(ev):
+    """Pure. (frozenset of items, None) or (None, why) for one red step's @@FI events [(kind, payload), ...]."""
+    if not ev: return None, 'no failing-item record for this step (a row from before the INHERITED emitter, or nothing printed)'
+    ks = [k for k, _ in ev]
+    if 'O' in ks: return None, 'more than 1500 failure lines (overflow)'
+    e = [v for k, v in ev if k == 'E']
+    if e: return None, 'compile error / crash marker: ' + e[0][:100]
+    vit = {v for k, v in ev if k == 'V'}
+    wl = [v for k, v in ev if k == 'W']
+    if vit or wl:   # the vector suite: per-suite counts must equal its named failures; every bad line must be a suite failure
+        wc = {}
+        for w in wl:
+            m = re.fullmatch(r'([A-Za-z0-9_]+): ([0-9]+) failed', w)
+            if not m: return None, f'unreadable suite summary {w[:80]}'
+            wc[m.group(1)] = max(wc.get(m.group(1), 0), int(m.group(2)))
+        for su, n in wc.items():
+            if n < 1 or sum(1 for x in vit if x.startswith(su + '::')) != n: return None, f'suite {su}: {n} failed but {sum(1 for x in vit if x.startswith(su + "::"))} named'
+        if any(x.split('::', 1)[0] not in wc for x in vit): return None, 'a named failure has no suite summary'
+        for b in (v for k, v in ev if k == 'B'):
+            m = re.fullmatch(r'\s*([A-Za-z0-9_]+)\s+FAILED\s+passed=[0-9]+ failed=[0-9]+.*', b) or re.fullmatch(r'\s*FAILED ([A-Za-z0-9_]+): [0-9]+ failed\s*', b)
+            if not m or m.group(1) not in wc: return None, f'a gate bad line that is not a suite failure: {b[:90]}'
+        return (frozenset(vit), None) if vit else (None, 'no named suite failure')
+    gs = [v for k, v in ev if k == 'G']
+    if gs:   # any other gate: its distinct GATEEV-BAD lines, under its script
+        m = re.match(r'script=(\S+) rc=([0-9]+) .*\bbad=([0-9]+)', gs[-1])
+        if not m: return None, 'unreadable GATEEV-VERDICT'
+        bl = {re.sub(r'\s+', ' ', v).strip() for k, v in ev if k == 'B'}
+        if not bl or int(m.group(3)) < 1 or len(bl) > int(m.group(3)): return None, f'the gate has rc={m.group(2)} bad={m.group(3)} and {len(bl)} distinct bad line(s)'
+        return frozenset(f'{m.group(1)}::{x}' for x in bl), None
+    cur = None; names = collections.defaultdict(set); tc = {}; tgt = []
+    for k, v in ev:
+        if k == 'K': cur = None
+        elif k == 'R': cur = v
+        elif k in ('F', 'S'): names[cur or '?'].add(v)
+        elif k == 'T':
+            n = int(v) if v.isdigit() else -1
+            if n < 0: return None, 'unreadable test result line'
+            if n > 0: tc[cur or '?'] = max(tc.get(cur or '?', 0), n)
+        elif k == 'X': tgt.append(v)
+    for nm in names.pop('?', set()):
+        if any(nm in s_ for s_ in names.values()): continue
+        cand = [b for b in tc if b != '?']
+        if len(cand) != 1: return None, f'failing test {nm[:60]} cannot be tied to one test binary'
+        names[cand[0]].add(nm)
+    q = tc.pop('?', None)
+    if q is not None and q not in tc.values(): return None, 'a FAILED result line with no test binary matches no binary'
+    for b in set(names) | set(tc):
+        if len(names.get(b, ())) != tc.get(b, 0): return None, f'binary {b}: {tc.get(b, 0)} failed but {len(names.get(b, ()))} named'
+    for t in tgt:
+        m = re.fullmatch(r'-p (\S+) (?:--test|--bin) (\S+)', t) or re.fullmatch(r'-p (\S+) --(lib|doc)', t)
+        if not m: return None, f'unreadable failed target {t[:60]}'
+        b = m.group(2) if m.group(2) not in ('lib', 'doc') else (m.group(1).replace('-', '_') if m.group(2) == 'lib' else 'doctest')
+        if tc.get(b, 0) < 1: return None, f'failed target {t[:60]} has no failing test (crashed?)'
+    it = frozenset(f'{b}::{n}' for b, s_ in names.items() for n in s_)
+    return (it, None) if it else (None, 'no failing test named')
+
+def inh_base_index(blogs, shas):
+    """Pure. {item: (sha8, tag)} over the PR-less, ended rows in blogs whose own head40 is one of shas (every red step)."""
+    out = {}
+    for f, v in sorted(blogs.items()):
+        tag = re.sub(r'\.log$', '', os.path.basename(f))
+        if INH_PRLESS_RE.search(stem(f)) or v.get('end', 'RUNNING') == 'RUNNING' or v.get('head40') not in shas: continue
+        for lab, ev in (v.get('fi') or {}).items():
+            it, _ = inh_items(ev)
+            for x in it or ():
+                out.setdefault(x, (v['head40'][:8], tag))
+    return out
+
+def inh_apply(why, logs, newest, base_idx, base_ok):
+    """Pure. (why, notes). base_ok None = base evidence readable; else the reason it is not (every candidate stays)."""
+    out, notes, inh_labs = [], [], set()
+    for w in why:
+        m = INH_R_RE.fullmatch(w); lab = f = None
+        if m: lab, f = m.group(1), m.group(3)
+        else:
+            m = INH_G_RE.fullmatch(w)
+            if m and isinstance(newest, dict) and newest.get('T:' + m.group(1)): lab = 'T:' + m.group(1); f = newest[lab][1]
+        if not lab: out.append(w); continue
+        if base_ok is not None: notes.append(f'INHERITED-NO: {lab}: {base_ok}'); out.append(w); continue
+        it, err = inh_items(((logs.get(f) or {}).get('fi') or {}).get(lab))
+        if err: notes.append(f'INHERITED-NO: {lab} ({f}): {err}'); out.append(w); continue
+        miss = sorted(x for x in it if x not in base_idx)
+        if miss: notes.append(f'INHERITED-NO: {lab} ({f}): {len(miss)} of {len(it)} failing item(s) not red in a PR-less base row: {", ".join(miss[:5])}'); out.append(w); continue
+        by = collections.defaultdict(list)
+        for x in sorted(it): by[base_idx[x]].append(x)
+        for (s8, tag), xs in sorted(by.items()): notes.append(f'INHERITED {lab} base {s8} {tag}: {len(xs)} name(s): {"; ".join(xs)}')
+        inh_labs.add(lab)
+    out2 = []
+    for w in out:   # the arm's NOT-RUN / CB of a gate whose head row was credited above
+        m = re.fullmatch(r'A: arm (?:bad (\S+) rc=NOT-RUN|CB (\S+) rc=\S+:) .*', w, re.S)
+        g = m and (m.group(1) or m.group(2))
+        if g and 'T:' + gate_row_label(g) in inh_labs: notes.append(f'INHERITED-ARM: {g}: its gate row T:{gate_row_label(g)} is an inherited red (above); dropped "{w[:160]}"'); continue
+        out2.append(w)
+    return out2, notes
+
+_INH_BASE = {}
+def inh_base_logs(shas):
+    """The collected rows at these shas (cached per process)."""
+    k = tuple(sorted(shas))
+    if k not in _INH_BASE: _INH_BASE[k] = collect(sorted({s[:8] for s in shas}))
+    return _INH_BASE[k]
 
 def receipt_notes(ignored):
     """The note lines a receipt (gated-ok/<head>) carries, one per note, exactly as main() writes them. automerge-l9.sh reads
@@ -4410,7 +4614,7 @@ def main():
         def cls_nums(fn):
             try: return [l.split()[0] for l in open(RR + '/' + fn) if re.match(r'[0-9]+(\s|$)', l)]
             except OSError: return []
-        rel, mem = set(cls_nums('class-release.txt')), set(cls_nums('class-members.txt'))
+        rel, mem = set(), set(cls_nums('class-members.txt'))   # (d) Captain ~08:2xZ via optimiser: rr/class-release.txt retired here (it only ordered the round; no verdict read it)
         prs = [p for p in prs if p in rel] + [p for p in prs if p in mem and p not in rel] + [p for p in prs if p not in rel and p not in mem]
         # (c) L9 9 Dec (observer YES via XO): the changes with a new ended row since their last grade are judged first.
         try: LR = json.load(open(LASTROWS_FILE))
@@ -4627,6 +4831,19 @@ def main():
                     efs_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H)
                     if efs_ is not None and e2e_browser_only(efs_):
                         why = docs_drop(why); ignored.append(f'E2E-BROWSER-ONLY: all {len(efs_)} changed file(s) are e2e browser specs or helpers, e2e notes, docs, or MCP-chrome-testing/reports evidence: no row can run them, so no job log ({E2E_RULING}); the arm, CI and every other reason still apply')
+            try:   # INHERITED (Captain 08:01:41Z #1): a red whose every failing item is red in a PR-less row at the merge-base or base tip
+                if any(INH_R_RE.fullmatch(w) or INH_G_RE.fullmatch(w) for w in why):
+                    ib_ok_ = None; ib_idx_ = {}
+                    if frc != 0: ib_ok_ = 'the head could not be fetched'
+                    else:
+                        t_ = sh(['git', '-C', G, 'rev-parse', f'refs/l9s/base-{p}^{{commit}}']); b_ = sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H])
+                        shas_ = {x.strip() for x in (t_[1] if t_[0] == 0 else '', b_[1] if b_[0] == 0 else '') if re.fullmatch(r'[0-9a-f]{40}', x.strip())}
+                        if not shas_: ib_ok_ = 'the base tip and merge-base could not be read'
+                        else:
+                            ib_idx_ = inh_base_index(inh_base_logs(shas_), shas_)
+                            if not ib_idx_: ib_ok_ = f'no PR-less ended row with a red step at the base tip or merge-base ({" ".join(sorted(x[:8] for x in shas_))})'
+                    why, ibn_ = inh_apply(why, logs, newest, ib_idx_, ib_ok_); ignored += ibn_
+            except Exception as e_: ignored.append(f'INHERITED: not applied ({type(e_).__name__}: {str(e_)[:80]}): every red stays')
             try:   # CUT3 (Captain 08:01:41Z #3/#4): three gates leave the per-PR need (observer exception (b) keeps them)
                 c3f_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H) if frc == 0 else None
                 c3m_ = (lambda r: r[1] if r[0] == 0 else None)(sh(['git', '-C', G, 'show', f'{H}:scripts/vector-security-suites.tsv'])) if frc == 0 else None
@@ -4634,6 +4851,38 @@ def main():
                 except OSError: c3k_ = ''
                 why, c3n_ = cut3_filter(why, cut3_kept(p, c3f_, c3m_, c3k_)); ignored += c3n_
             except Exception as e_: ignored.append(f'CUT3: not applied ({type(e_).__name__}): the three gates stay per PR')
+            try:   # FGATE-AT-CUT (Captain ~08:2xZ (b)): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched
+                if any(FG_G_RE.fullmatch(w) or FG_A_RE.match(w) for w in why):
+                    fbf_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H) if frc == 0 else None
+                    fbmb_ = mb if isinstance(mb, str) and re.fullmatch(r'[0-9a-f]{40}', mb) else (lambda r: r[1].strip() if r[0] == 0 else '')(sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H]))
+                    def fbtxt_(pth, _mb=fbmb_):
+                        if not re.fullmatch(r'[0-9a-f]{40}', _mb): return None
+                        rb = sh(['git', '-C', G, 'show', f'{_mb}:{pth}']); rh = sh(['git', '-C', G, 'show', f'{H}:{pth}'])
+                        if rb[0] != 0 and rh[0] != 0: return None if sh(['git', '-C', G, 'cat-file', '-e', f'{H}^{{commit}}'])[0] != 0 else ('', '')
+                        return (rb[1] if rb[0] == 0 else '', rh[1] if rh[0] == 0 else '')
+                    fbdirs_ = {}
+                    for f_ in (fbf_ or []):
+                        mm_ = re.match(r'((?:backend/crates|tools)/[^/]+)/', f_)
+                        if mm_ and mm_.group(1) not in fbdirs_.values():
+                            ct_ = sh(['git', '-C', G, 'show', f'{H}:{mm_.group(1)}/Cargo.toml'])
+                            try: nm_ = tomllib.loads(ct_[1]).get('package', {}).get('name') if ct_[0] == 0 else None
+                            except Exception: nm_ = None
+                            if nm_: fbdirs_[nm_] = mm_.group(1)
+                    def fbkeep_(k):
+                        if k == FG_API_ONLY:
+                            if fbf_ is None: return 'changed files unreadable (fail closed)'
+                            if FG_API_ONLY in fbf_ or 'scripts/test-check-api-only-build.sh' in fbf_: return 'the PR edits the gate itself'
+                            for n_, d_ in fbdirs_.items():
+                                ct_ = sh(['git', '-C', G, 'show', f'{H}:{d_}/Cargo.toml'])
+                                r_ = fgate_touch(d_, '', fbf_, fbtxt_, ct_[1] if ct_[0] == 0 else None)
+                                if r_: return f'{n_}: {r_}'
+                            return None if fbdirs_ or not any(f_.endswith('.rs') or f_.endswith('Cargo.toml') for f_ in fbf_) else 'changed Rust outside a known crate (fail closed)'
+                        cr_, ft_ = re.fullmatch(r'([A-Za-z0-9_.-]+)\[([^\]]+)\]', k).groups()
+                        d_ = fbdirs_.get(cr_)
+                        ct_ = sh(['git', '-C', G, 'show', f'{H}:{d_}/Cargo.toml']) if d_ else (1, '')
+                        return fgate_touch(d_, ft_.split(',')[0], fbf_, fbtxt_, ct_[1] if ct_[0] == 0 else None)
+                    why, fbn_ = fgate_filter(why, fbkeep_); ignored += fbn_
+            except Exception as e_: ignored.append(f'FGATE-AT-CUT: not applied ({type(e_).__name__}): feature variants stay per PR')
             why, xg = xo_go_apply(p, H, why); ignored += xg
             if p in AT and AT[p] != CUR.get(p):   # a PAST head: its own check runs (GREEN = >=1, all completed, none failed); the current head uses ci-grade as live
                 _, cr = sh(['gh', 'api', f'repos/{REPO}/commits/{H}/check-runs?per_page=100', '-q', '.check_runs[]|.status+" "+(.conclusion//"")'])

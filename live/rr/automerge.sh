@@ -79,8 +79,20 @@ if [ -s /var/tmp/example-lane/arm_worker/vecrow/$P ]; then
   echo "$vo" | grep -q '^DETACHED-END' || { say "REFUSE #$P vec row $vt not finished"; exit 1; }
   echo "$vo" | grep -E '^== rc=' | grep -vq '^== rc=0 ' && { say "REFUSE #$P vec row $vt has a non-zero step"; exit 1; }
 fi
+# Optimiser 12 Dec (Captain: GitHub CI off 02:22Z; "bypass approval ... push them in" 08:03:35Z): with rr/CI-OFF present
+# GitHub CI is not graded. Main: the train's poster posts the 3 required checks HERE (it refuses without SIGN 0 at this
+# head and green T:rustfmt/T:flutter-analyze at this sha) and the later poster block is skipped. Int (no protection): no CI
+# grade. Revert = rm rr/CI-OFF (the original grade runs unchanged).
+if [ -e $RR/CI-OFF ]; then
+  if [ "$T" = main ]; then
+    po=$(cd /tmp && timeout 1800 python3 ${AM_POSTER_BIN:-/home/reviewer/src/build-train/train/bin/ci-status-post.py} "$P" --post 2>&1 </dev/null); prc=$?
+    [ $prc = 0 ] || { say "REFUSE #$P required-check poster: $(echo "$po" | tail -n 1 | cut -c1-200)"; exit 1; }
+    say "POSTED #$P ${H:0:8} the 3 required checks (train poster, CI-OFF)"; AM_POSTER=off
+  else say "CI-OFF #$P ${H:0:8} GitHub CI is off: not graded (int has no required checks)"; fi
+else
 ci=$(gh pr view $P --json statusCheckRollup 2>/dev/null | python3 $RR/ci-grade.py 2>/dev/null | tail -n 1)
 [ "$ci" = GREEN ] || { say "REFUSE #$P CI $ci"; exit 1; }
+fi
 sim=$(bash $RR/premerge-sim.sh $P $H $T 2>&1 </dev/null); echo "$sim" > /tmp/l6-am-sim-$P.txt
 B=$(echo "$sim" | awk '/^base /{print $3}'); echo "$sim" | grep -q '^merge-tree rc=0' || { say "REFUSE #$P sim: $(echo "$sim" | grep -m1 -E 'merge-tree|HEAD-MOVED|FETCH')"; exit 1; }
 C=$(echo "$sim" | grep -E '^check-anchors ' | tail -n 1 | awk '{print $2}')

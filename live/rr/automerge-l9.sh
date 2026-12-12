@@ -49,8 +49,13 @@ if [ -s /var/tmp/example-lane/arm_worker/vecrow/$P ]; then
   echo "$vo" | grep -q '^DETACHED-END' || { say "REFUSE #$P vec row $vt not finished"; exit 1; }
   echo "$vo" | grep -E '^== rc=' | grep -vq '^== rc=0 ' && { say "REFUSE #$P vec row $vt has a non-zero step"; exit 1; }
 fi
+# Optimiser 12 Dec (Captain: GitHub CI off 02:22Z; bypass order 08:03:35Z): with rr/CI-OFF the int path grades no GitHub
+# CI (integration has no required checks). Revert = rm rr/CI-OFF.
+if [ -e $RR/CI-OFF ]; then say "CI-OFF #$P ${H:0:8} GitHub CI is off: not graded"
+else
 ci=$(gh pr view $P --json statusCheckRollup 2>/dev/null | python3 $RR/ci-grade.py 2>/dev/null | tail -n 1)
 [ "$ci" = GREEN ] || { say "REFUSE #$P CI $ci"; exit 1; }
+fi
 # XO MED-3: just before merging, re-ask the signer about THIS head now (its base may have moved and need new gated rows).
 rv=$(timeout 600 python3 ${L9_SIGNER:-/var/tmp/lane-nine/autosign-l9.py} --recheck $P $H 2>&1 </dev/null | grep -m1 -E '^RECHECK-'); case "$rv" in RECHECK-OK*) ;; *) say "REFUSE #$P signer recheck: ${rv:-no verdict (signer failed)}"; exit 1;; esac
 sim=$(bash $RR/premerge-sim-l9.sh $P $H $T 2>&1 </dev/null); echo "$sim" > /tmp/l9-am-sim-$P.txt

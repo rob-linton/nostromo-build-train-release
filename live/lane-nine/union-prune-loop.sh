@@ -26,7 +26,9 @@ while :; do
     co=$(timeout 900 bash "$CH" 2>&1); crc=$?; echo "$co" >> "$LOGF"
     # main's chain right after (same .chain.lock, so never concurrent with the integration run); before the prune, so the prune
     # keeps its trees. One union per member on main (union-chain.sh forces it). The marker advances only when BOTH succeeded.
-    cm=$(UNION_CHAIN_BRANCH=main UNION_BATCH_N=0 timeout 900 bash "$CH" 2>&1); cmrc=$?; sed 's/^/[main] /' <<< "$cm" >> "$LOGF"
+    # XO 12 Dec 19:1x AEDT (PR-hour cut, standing ruling): main merges skip the union since rr/automerge.sh a83991d3 (08:10:01Z UNION-SKIP),
+    # so main's chain runs OFF (a flag path that never exists: an EMPTY chain-main.txt, no launch). Revert: UPL_MAIN_FLAG=/var/tmp/example-lane/rr/MAIN-CHAIN-ON.
+    cm=$(UNION_MAIN_FLAG=${UPL_MAIN_FLAG:-/var/tmp/lane-nine/union/MAIN-CHAIN-OFF-unionskip-NEVER-CREATE} UNION_CHAIN_BRANCH=main UNION_BATCH_N=0 timeout 900 bash "$CH" 2>&1); cmrc=$?; sed 's/^/[main] /' <<< "$cm" >> "$LOGF"
     timeout 900 bash "$PR" >> "$LOGF" 2>&1
     if [ $crc = 0 ] && grep -q '^CHAIN members=' <<< "$co" && [ $cmrc = 0 ] && grep -q '^CHAIN members=' <<< "$cm"; then echo "$cur" > "$M"
     else echo "$(date -u +%TZ) chain run FAILED (int rc=$crc: $(tail -n 1 <<< "$co" | cut -c1-80); main rc=$cmrc: $(tail -n 1 <<< "$cm" | cut -c1-80)): marker not advanced, retried next pass" >> "$LOGF"; fi; fi
