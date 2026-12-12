@@ -36,6 +36,14 @@ if [ -f $RR/chain-order.txt ]; then
   done
 fi
 [ -s /var/tmp/example-lane/gated-ok/$H ] || { say "REFUSE #$P no grading receipt gated-ok/${H:0:12}"; exit 1; }
+# L6 12 Dec (Captain via optimiser ~08:1xZ: UNION-SKIP): main merges no longer wait for a merged-tree compile (union) check.
+# USKIP=1 (target main only) drops, for this merge: the union pre-gate, the union-status wait and the union-check launch on the
+# merged tree, the route-B / P=A defer gate (DEFERRED-TO-UNION), and turn() (it only kept chained unions ahead from being voided).
+# Every merge that would have needed the union logs "UNION-SKIPPED (Captain 12 Dec)" with its PR and head8. Kept: hold files,
+# receipt, signer recheck, vec row, CI, premerge-sim (merge-tree rc 0, anchors, regen), the migration-order guard, gaterow, the
+# required-check poster and the pinned merge. Revert: touch rr/UNION-SKIP-OFF (path from env UNION_SKIP_OFF_FILE for tests):
+# with that file present this script behaves as the live feb1f389 did.
+USKIP=0; [ "$T" = main ] && [ ! -e "${UNION_SKIP_OFF_FILE:-$RR/UNION-SKIP-OFF}" ] && USKIP=1
 # L9 9 Dec (observer + XO: a main pass took ~10 min, so #86100 waited 6.5 min from union GREEN to merge): PRE-GATE before the
 # costly recheck (<=300 s) and premerge-sim. A main-chain member whose chained union (union/chain-main.txt "<pr> <head40>
 # <tree> <sim>", this exact head) is still PENDING cannot merge this pass: refuse with the union arm's own wording, so
@@ -44,7 +52,8 @@ fi
 # Observer conditions (09:0xZ, L6's review): (1) never for a "DOCS-ONLY path" receipt (the DOCS-MD-ONLY short-circuit below
 # lands those with no union); (2) a PENDING older than 30 min on that chained tree (its union/<tree> file time, else the chain
 # file's time; unreadable = old) falls through to the full path, so a stale chain line can never hold a change.
-if [ "$T" = main ] && [ -e $RR/MAIN-CHAIN-ON ] && [ -e $RR/AM-PREGATE-ON ] && ! grep -q 'DOCS-ONLY path' /var/tmp/example-lane/gated-ok/$H; then
+# L6 12 Dec (Captain via optimiser ~08:1xZ: UNION-SKIP): no pre-gate while USKIP=1
+if [ $USKIP = 0 ] && [ "$T" = main ] && [ -e $RR/MAIN-CHAIN-ON ] && [ -e $RR/AM-PREGATE-ON ] && ! grep -q 'DOCS-ONLY path' /var/tmp/example-lane/gated-ok/$H; then
   pud=${UNION_DIR:-/var/tmp/lane-nine/union}
   pct=$(awk -v p="$P" -v h="$H" '$1 == p && $2 == h {print $3; exit}' "$pud/chain-main.txt" 2>/dev/null)
   if [[ "$pct" =~ ^[0-9a-f]{40}$ ]]; then
@@ -133,8 +142,11 @@ case $dgr in 0) CWTD=1;; 1) CWTD=0;; *) say "REFUSE #$P grading receipt gated-ok
 # from code into docs/ shows its code side.
 DMD=0; dpin='^(docs/.+\.(md|png|svg|jpg)|Documentation/.+\.(md|html|png|svg|jpg|css))$'; dere='^docs/.+\.md$'; [ "$(cat ${AM_DOCS_ERE:-/var/tmp/example-lane/rr/docs-at-once.ere} 2>/dev/null)" = "$dpin" ] && dere=$dpin; dmb=$(git merge-base "$BF" "$H") && dfl=$(git diff --name-only --no-renames "$dmb" "$H") && [ -n "$dfl" ] && ! printf '%s\n' "$dfl" | grep -qvE "$dere" && grep -q 'DOCS-ONLY path' /var/tmp/example-lane/gated-ok/$H && DMD=1
 if [ $DMD = 1 ] && [ $CWTD = 0 ] && [ "$HT" != "$CT" ]; then
-  turn; say "DOCS-MD-ONLY #$P every file docs-only ($dere), docs-path receipt: no union needed (nothing to compile; XO 3 Dec, Captain) merged tree ${CT:0:8}"
+  [ $USKIP = 1 ] || turn; say "DOCS-MD-ONLY #$P every file docs-only ($dere), docs-path receipt: no union needed (nothing to compile; XO 3 Dec, Captain) merged tree ${CT:0:8}"
 elif [ "$HT" != "$CT" ] || [ $CWTD = 1 ]; then
+  # L6 12 Dec (Captain via optimiser ~08:1xZ: UNION-SKIP): no union-status read, no union launch, no defer gate; log and go on
+  if [ $USKIP = 1 ]; then say "UNION-SKIPPED (Captain 12 Dec) #$P ${H:0:8} merged tree ${CT:0:8} ($([ "$HT" != "$CT" ] && echo "head tree ${HT:0:8} != merge result" || echo "TREE-EQ")$([ $CWTD = 1 ] && echo ", DEFERRED-TO-UNION checks not gated"))"
+  else
   us=$(UNION_FOR=$P UNION_CARRY_HEAD=$([ "$T" = main ] && echo "$H") bash /var/tmp/lane-nine/union-status.sh "$CT")   # L6 3 Dec (XO GO (b)): L9 union-status prints FOREIGN for a PASS tagged for another PR
   case "$us" in
     PASS*)
@@ -161,7 +173,8 @@ elif [ "$HT" != "$CT" ] || [ $CWTD = 1 ]; then
     *) if [ "$T" = main ] && [ -e $RR/MAIN-CHAIN-ON ]; then say "REFUSE #$P union check pending on the main chain (tree ${CT:0:8})"; exit 1; fi
        uo=$(UNION_G=/home/reviewer/src/sample_project6 bash /var/tmp/lane-nine/union-check.sh "$(git rev-parse "$C")" "$BF" "$H" "$P" 2>&1 | tail -n 1); say "REFUSE #$P union check launched on merged tree ${CT:0:8}: $uo"; exit 1;;
   esac
-else turn; say "TREE-EQ #$P head tree = merge result ${CT:0:8} (tested tree)"; fi
+  fi   # L6 12 Dec (Captain via optimiser ~08:1xZ: UNION-SKIP): end of the USKIP=0 union path
+else [ $USKIP = 1 ] || turn; say "TREE-EQ #$P head tree = merge result ${CT:0:8} (tested tree)"; fi
 # Optimiser 12 Dec (Captain 07:5xZ "make the build train merge automatically again"; Captain 1a 06:36Z): GitHub CI is off and
 # main's 3 required checks are accepted from any source. Post them for THIS head with the train's poster just before the
 # merge. It posts all three or none (signer SIGN 0 at the head, the PR's own files read complete, a green T:rustfmt /

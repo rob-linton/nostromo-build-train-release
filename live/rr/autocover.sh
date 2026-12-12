@@ -32,12 +32,17 @@ gate_launched() { local p=$1 h8=$2 H=$3 g=$4 f a
     # "T:check-tests-lane|<cmd>", JSON-escaped in the record: a backslash or the bar follows the label) runs the check-tests-lane gate at this head; it
     # credits that gate like a cover record, so a held marker stops re-queuing a whole-crate cover (#86119, #86170, #86124).
     if [ "$g" = scripts/check-tests-lane.sh ]; then case " $a " in *" T:check-tests-lane"['\|']*) return 0;; esac; fi; done; return 1; }
+# L6 12 Dec (STAGED v2): l6one_launched <PR> <h8> <head40>: 0 when a launch record l6one<PR>[letters]-<h8>-<slot>.json carries "sha": "<head40>"
+# (exact head, as gate_launched; a same-h8 other commit does not count). Sets L6ONE_TAG. Records only: a row still waiting for its slot has none.
+l6one_launched() { local p=$1 h8=$2 H=$3 f b
+  for f in "$RR"/launch/l6one"$p"*-"$h8"-*.json; do [ -e "$f" ] || continue; b=${f##*/}; [[ "${b%%-*}" =~ ^l6one${p}[a-z]*$ ]] || continue
+    grep -qF "\"sha\": \"$H\"" "$f" && { L6ONE_TAG=${b%.json}; return 0; }; done; return 1; }
 # (b) the launch itself, in the background: it waits for a slot (AUTOCOVER_WAIT_S, default 4 h, like a launcher's pick) instead of
 # one slotpick try per pass, under the per-PR lock (fd 8, inherited), so no other pass relaunches the PR while it waits.
 # .autocover-wait-<PR>-<h8> tells L6's launchers (lp.sh pick) to yield for 20 min, so a waiting cover wins the next PACE window.
 cover_finish() {
   local p=$1 H=$2 h8=$3 k=$4 hm=$5 wf=$6 W=$7 o nl ng ntl lr lk lf
-  o=$(SLOTPICK_HOLD_WAIT_S=$W bash $RR/queue-X-coversplit.sh $p $H "$k" 8>&- 2>&1 | grep -oE '[a-z0-9]+-[0-9a-f]{8}-[a-z0-9]+ DETACHED-LAUNCH rc=0|NO LAUNCH LINE|TL-NOFIX-NOT-LAUNCHED|Error.*' | sed 's/ DETACHED-LAUNCH rc=0//' | tr '\n' ' ')
+  o=$(SLOTPICK_HOLD_WAIT_S=$W bash $RR/queue-X-coversplit.sh $p $H "$k" 8>&- 2>&1 | grep -oE '[a-z0-9]+-[0-9a-f]{8}-[a-z0-9]+ DETACHED-LAUNCH rc=0|NO LAUNCH LINE|TL-NOFIX-NOT-LAUNCHED|ONEROW-GATES=[0-9]+|ONEROW-GREEN-DROPPED|Error.*' | sed 's/ DETACHED-LAUNCH rc=0//' | tr '\n' ' ')
   rm -f "$wf"; echo "$now LAUNCH #$p $h8 gates: $k -> $o (ended $(date -u +%TZ))" >> "$LOG"
   # L6 7 Dec (option B phase 1; -54 contract e7ffe5e9): after an actual whole-crate launch report it: under record with
   # --launched-today (recorded, no later answer changes, so the record still sees DUE), under on with --launched (DUE or fallback);
@@ -53,7 +58,10 @@ cover_finish() {
   nl=$(grep -oE '[a-z0-9]+-[0-9a-f]{8}-[a-z0-9]+' <<< "$o" | wc -l); ng=$(wc -w <<< "$k")
   ntl=$(grep -o 'TL-NOFIX-NOT-LAUNCHED' <<< "$o" | wc -l)
   [ "$ntl" -gt 0 ] && echo "$now TL-NOFIX #$p $h8: tests-lane cover not launched, the head lacks the tests-lane fix: needs a rebase onto main (no retry)" >> "$LOG"
-  nl=$((nl + ntl))
+  # L6 12 Dec (STAGED, one-row mode, rr/COVER-ONE-ROW): one <tagprefix>one row carries ONEROW-GATES=<n> gates (its tag counted once
+  # above, so n-1 more), and a gate dropped as green at this head (ONEROW-GREEN-DROPPED) needs no launch; both count as launched.
+  nog=$(grep -oE 'ONEROW-GATES=[0-9]+' <<< "$o" | awk -F= '{s += $2 - 1} END {print s + 0}'); ngr=$(grep -o 'ONEROW-GREEN-DROPPED' <<< "$o" | wc -l)
+  nl=$((nl + ntl + nog + ngr))
   if [ "$nl" -lt "$ng" ]; then : > "$hm"; echo "$now HELD #$p $h8 launched $nl of $ng gates (no slot in ${W}s); the rest retry next pass" >> "$LOG"; else rm -f "$hm"; fi
 }
 cover_launch() {
@@ -68,7 +76,13 @@ cover_launch() {
   case "$k" in scripts/*|Documentation/*) ;; *) echo "$now NONE #$p $h8 ($k)" >> "$LOG"; rm -f "$hm"; return;; esac
   # L6 11 Dec 14:4xZ (XO MAJOR, after the Captain's no-whole-crate order): where the arm lists the tests-lane gate (now always dropped
   # below), launch the change's NAMED-program cover instead (rr/namedcover-launch.sh: once per head, OVER-BUDGET checked, detached).
-  [[ " $k " == *" scripts/check-tests-lane.sh "* ]] && now="$now" bash $RR/namedcover-launch.sh "$p" "$H" >> "$LOG" 2>&1
+  # L6 12 Dec (STAGED v2, one build per head; optimiser via XO): while rr/COVER-ONE-ROW exists (AUTOCOVER_ONEROW_SWITCH overrides), a head
+  # that already has an l6one<PR> launch record AT THIS head40 (l6one_launched: the record's full "sha", as gate_launched reads it) gets
+  # no named-cover row (cover<PR>g1281): its named/clippy T: steps ride in the l6one row. Switch absent: the call is as before.
+  if [[ " $k " == *" scripts/check-tests-lane.sh "* ]]; then
+    if [ -e "${AUTOCOVER_ONEROW_SWITCH:-/var/tmp/example-lane/rr/COVER-ONE-ROW}" ] && l6one_launched "$p" "$h8" "$H"; then
+      echo "$now NAMED-COVER-SKIP #$p $h8: $L6ONE_TAG is launched at this head (one build per head): no cover${p}g1281" >> "$LOG"
+    else now="$now" bash $RR/namedcover-launch.sh "$p" "$H" >> "$LOG" 2>&1; fi; fi
   k=$(tlhold_filter "$p" "$k" "$H"); [ -n "$k" ] || { echo "$now NONE #$p $h8 (TL-HOLD-INT left no gate)" >> "$LOG"; rm -f "$hm"; return; }
   # L6 9 Dec (observer P = A, via XO; live only in the SAME minute as L9's signer change): the three workspace-compile checks no
   # longer run per head; the union runs them on the landing tree. They are dropped from the cover list and logged, never launched.

@@ -130,7 +130,7 @@ fi
 host_of() { case $1 in h|i|j|k|p|q|r|s|x|y|z|a|b|c|d|e|f|g|1b|1c|1d|1e) echo worker_a;; l|m|n|o|t|u|v|w|2|3|4|5|6|7|8|9|0|1|2b|2c|2d|2e|2f|2g|2h|2i|2j|2k|2l|2m|2n|2o) echo worker_b;; 3[a-x]) echo "REFUSE worker_c (i-00000000000000000) is TERMINATED by Captain order 2 Dec 21:36 AEDT: no row is queued, moved, started or read there; no third build machine unless the Captain directs it" >&2; exit 3;; *) echo "";; esac; }
 L=(); for a in "$@"; do for x in $a; do
   if [ -n "$(host_of "$x")" ]; then L+=("$x"); else echo "slotpick: ignoring unknown slot letter '$x'" >&2; fi; done; done
-[ $# -gt 0 ] || L=(b c d e f g h i j k l m n o p q r s t u v w x y z a 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 1b 1c 1d 1e 2h 2i 2j 2k)
+[ $# -gt 0 ] || L=(b c d e f g h i j k l m n o p q r s t u v w x y z a 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 1b 1c 1d 1e 2h 2i 2j 2k 2l 2m 2n 2o)
 # L9 (XO disk-cause ruling 2): full sample_project-api builds (cut pre-proofs, every-row --all runs) go only to 3 named slots
 # per host, so the other slots' targets stay near 100G. Call those with SLOTPICK_HEAVY=1 (letters passed are then ignored).
 # L6 2 Dec 17:0xZ (XO: heavy rows could not use idle capacity): + b d (worker_a) and 2c 2g (worker_b); disk 37% and 20% used of 7.8T, RAM 185G (106G free on worker_b); heavy only means a big target (cap 260G). Before: 10 heavy jobs on 6 heavy slots with 12 slots free.
@@ -139,14 +139,13 @@ L=(); for a in "$@"; do for x in $a; do
 # L6 12 Dec (optimiser ask 04:43Z, worker_a stopped for good): +8 worker_b slots 2h..2o, NEW ids (not re-homed worker_a
 # letters: 30 guest rows launched on h..s to worker_a in the last 24 h would read NOLOG on worker_b and shut the guest
 # cap). Each takes the heavy/light role of the worker_a letter it replaces: 2h=h 2i=i 2l=p heavy; 2j=j 2k=k 2m=q 2n=r
-# 2o=s HEAVY_OK. ROLLBACK variant (optimiser rule 05:0xZ: MemAvailable < 40G or load5 > 90 for 10 min): 2l-2o out of the
-# default and heavy lists; host_of keeps them so their running rows still read on worker_b. In plain English: eight new slots on the running machine do the jobs of eight on the stopped one.
-HEAVY=(${SLOTPICK_HEAVY_SLOTS:-g a c 0 1 n b d 2c 2g h i p x 2h 2i})
+# 2o=s HEAVY_OK. In plain English: eight new slots on the running machine do the jobs of eight on the stopped one.
+HEAVY=(${SLOTPICK_HEAVY_SLOTS:-g a c 0 1 n b d 2c 2g h i p x 2h 2i 2l})
 # L6 1 Dec 18:4xZ (XO, observer 05:22: light rows held the new heavy slots while light slots sat empty, and heavy rows
 # waited 42-52 min): HEAVY_OK = light slots that may ALSO take a heavy row (worker_a's: 6 TB free, ~50% busy; none on
 # worker_b, at 88%). A heavy pick scores HEAVY + HEAVY_OK (HEAVY_OK +1 min on ties, so reserved heavy slots go first);
 # a light pick never takes a HEAVY slot while any non-HEAVY candidate is empty (see the two-pass pick below).
-HEAVY_OK=(${SLOTPICK_HEAVY_OK:-j k q r s y z e f 2j 2k})
+HEAVY_OK=(${SLOTPICK_HEAVY_OK:-j k q r s y z e f 2j 2k 2m 2n 2o})
 LIGHTPICK=1; [ "${SLOTPICK_HEAVY:-0}" = 1 ] && { L=("${HEAVY[@]}" "${HEAVY_OK[@]}"); LIGHTPICK=0; }
 is_heavy() { local h; for h in "${HEAVY[@]}"; do [ "$h" = "$1" ] && return 0; done; return 1; }
 is_heavy_ok() { local h; for h in "${HEAVY_OK[@]}"; do [ "$h" = "$1" ] && return 0; done; return 1; }

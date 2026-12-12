@@ -3685,7 +3685,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.11'   # .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.12'   # .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
@@ -4112,6 +4112,71 @@ def sync_tree_check(G_, H, pm, pi, files, sh_fn=None):
     th, tm, ti = tree(H), tree(pm), tree(pi)
     if None in (th, tm, ti): return list(files)
     return [f for f in files if th.get(f) != tm.get(f) and th.get(f) != ti.get(f)]
+
+# --- CUT3 (L9 12 Dec): CAPTAIN ORDER 08:01:41Z "do all four" #3/#4 (via optimiser; observer confirmed human origin; XO standing
+# ruling 19:0x AEDT: PR-hour cuts install on build, observer reviews after). Three gates leave the PER-PR requirement; they run
+# in the pre-cut set (a red or missing one blocks the cut) and in the twice-daily scheduled rows. Observer exception (b): a PR
+# that IS a zero-leak fix (rr/CUT3-KEEP.txt, "<PR> # why"), that edits a suite/battery file, or that changes a test program the
+# vector suite's manifest runs (it names its tests as proof) keeps the gate per-PR. Changed files unreadable -> all kept (fail
+# closed). Pure: cut3_kept / cut3_filter (fixture stage-cut3/test-cut3.py).
+CUT3_GATES = ('scripts/check-vector-security-suites.sh', 'scripts/check-bin-target-tests.sh', 'scripts/governance-safety-battery.sh')
+CUT3_OWN = {
+    'scripts/check-vector-security-suites.sh': re.compile(r'scripts/(check-vector-security-suites\.sh|vector-security-suites\.(py|tsv)|check-vector-security-suite-manifest\.py|test-check-vector-security-suites-[A-Za-z0-9_.-]+)'),
+    'scripts/check-bin-target-tests.sh': re.compile(r'scripts/(test-)?check-bin-target-tests[A-Za-z0-9_.-]*|backend/(crates/[^/]+/)?src/(bin/.+|main\.rs)'),
+    'scripts/governance-safety-battery.sh': re.compile(r'scripts/(governance-safety-battery[A-Za-z0-9_.-]*|e2e/both_halves_matrix\.py|local-gates\.tsv|test-lane\.sh|verify-column-seal-runtime\.sh|verify-cross-rack-durability\.py|verify-sampleci-artifacts\.sh)'),
+}
+CUT3_KEEP_FILE = RR + '/CUT3-KEEP.txt'
+CUT3_NOTE = 'Captain order 12 Dec 08:01:41Z #3/#4: not required per PR; it runs in the pre-cut set (red or missing blocks the cut) and twice daily'
+
+def cut3_manifest_tests(tsv):
+    """Pure. The test-file path patterns of the vector manifest's 'test' rows, or None when the text is unreadable/empty."""
+    if not tsv: return None
+    pats = []
+    for l in tsv.splitlines():
+        if not l.strip() or l.startswith('#'): continue
+        c = l.split('\t')
+        if len(c) >= 3 and c[1] == 'test' and re.fullmatch(r'[A-Za-z0-9_-]+', c[0]) and re.fullmatch(r'[A-Za-z0-9_]+', c[2]):
+            pats.append(re.compile(r'backend/crates/' + re.escape(c[0]) + r'/tests/' + re.escape(c[2]) + r'(\.rs|/.+)'))
+    return pats or None
+
+def cut3_kept(pr, files, manifest_tsv, keep_text):
+    """Pure. {gate: reason it stays per-PR, or None when it moves to the cut}. Fail closed: unreadable files keep all three."""
+    keep = {}
+    for l in (keep_text or '').splitlines():
+        m = re.match(r'\s*([0-9]+)\b(.*)$', l)
+        if m: keep[int(m.group(1))] = m.group(2).strip().lstrip('#').strip() or 'listed'
+    if pr in keep: return {g: f'zero-leak fix kept per PR (rr/CUT3-KEEP.txt: {keep[pr][:80]})' for g in CUT3_GATES}
+    if files is None: return {g: 'changed files unreadable (fail closed)' for g in CUT3_GATES}
+    out = {}
+    for g in CUT3_GATES:
+        own = [f for f in files if CUT3_OWN[g].fullmatch(f)]
+        out[g] = f'the PR edits its own file {own[0]}' if own else None
+    if out['scripts/check-vector-security-suites.sh'] is None:
+        pats = cut3_manifest_tests(manifest_tsv)
+        if pats is None: out['scripts/check-vector-security-suites.sh'] = 'the head manifest scripts/vector-security-suites.tsv is unreadable (fail closed)'
+        else:
+            hit = [f for f in files if any(p_.fullmatch(f) for p_ in pats)]
+            if hit: out['scripts/check-vector-security-suites.sh'] = f'the PR changes {hit[0]}, a test program the suite runs (its tests are the proof)'
+    return out
+
+_CUT3_RES = (re.compile(r'A: arm (?:bad|CB) (\S+) rc=.*', re.S), re.compile(r'R: T:(\S+) newest rc=[0-9]+ \(.*', re.S))
+def cut3_filter(why, kept):
+    """Pure. (why without the moved gates' reasons, notes). Only these exact shapes are dropped: the arm's 'A: arm bad|CB <gate>'
+    and a red gate row 'R: T:<gate label> newest rc=N (...)'. A kept gate's reasons stay."""
+    labnode_bg = {'T:' + gate_row_label(g): g for g in CUT3_GATES}
+    out, notes = [], []
+    for w in why:
+        g = None
+        m = _CUT3_RES[0].fullmatch(w)
+        if m and m.group(1) in CUT3_GATES: g = m.group(1)
+        m = _CUT3_RES[1].fullmatch(w)
+        if m and ('T:' + m.group(1)) in labnode_bg: g = labnode_bg['T:' + m.group(1)]
+        if g and kept.get(g) is None:
+            notes.append(f'GATE-AT-CUT: {g}: {CUT3_NOTE}; dropped "{w[:200]}"'); continue
+        out.append(w)
+    for g in CUT3_GATES:
+        if kept.get(g): notes.append(f'GATE-PER-PR: {g} kept: {kept[g]}')
+    return out, notes
 
 def receipt_notes(ignored):
     """The note lines a receipt (gated-ok/<head>) carries, one per note, exactly as main() writes them. automerge-l9.sh reads
@@ -4562,6 +4627,13 @@ def main():
                     efs_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H)
                     if efs_ is not None and e2e_browser_only(efs_):
                         why = docs_drop(why); ignored.append(f'E2E-BROWSER-ONLY: all {len(efs_)} changed file(s) are e2e browser specs or helpers, e2e notes, docs, or MCP-chrome-testing/reports evidence: no row can run them, so no job log ({E2E_RULING}); the arm, CI and every other reason still apply')
+            try:   # CUT3 (Captain 08:01:41Z #3/#4): three gates leave the per-PR need (observer exception (b) keeps them)
+                c3f_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H) if frc == 0 else None
+                c3m_ = (lambda r: r[1] if r[0] == 0 else None)(sh(['git', '-C', G, 'show', f'{H}:scripts/vector-security-suites.tsv'])) if frc == 0 else None
+                try: c3k_ = open(CUT3_KEEP_FILE).read()
+                except OSError: c3k_ = ''
+                why, c3n_ = cut3_filter(why, cut3_kept(p, c3f_, c3m_, c3k_)); ignored += c3n_
+            except Exception as e_: ignored.append(f'CUT3: not applied ({type(e_).__name__}): the three gates stay per PR')
             why, xg = xo_go_apply(p, H, why); ignored += xg
             if p in AT and AT[p] != CUR.get(p):   # a PAST head: its own check runs (GREEN = >=1, all completed, none failed); the current head uses ci-grade as live
                 _, cr = sh(['gh', 'api', f'repos/{REPO}/commits/{H}/check-runs?per_page=100', '-q', '.check_runs[]|.status+" "+(.conclusion//"")'])

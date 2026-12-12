@@ -30,6 +30,100 @@ signed() { local f=${COVERSPLIT_SIGNS:-/var/tmp/lane-nine/live-signs.tsv} w; [ -
   awk -F'\t' -v p="${P#\#}" -v h="$H" 'NR > 1 && $1 == p && $2 == h {f = 1} END {exit !f}' "$f"; }
 sg_exit() { echo "COVERSPLIT #$P ${H:0:8} SIGNED-HEAD: $1; gates not queued:${2:- none}"; exit 6; }
 hm_exit() { echo "COVERSPLIT #$P ${H:0:8} HEAD-MOVED to ${MOVEDTO:0:8}: $1; gates not queued:${2:- none}"; exit 5; }
+# L6 12 Dec (STAGED v2; Captain: ONE build per PR head, at most one T:-steps row and one gate row per head; 41 per-gate cover rows
+# in the hour before): ONE-ROW MODE, live only while rr/COVER-ONE-ROW exists (COVERSPLIT_ONEROW_SWITCH overrides, tests). Undo: remove
+# the file. (1) Every uncovered gate goes in ONE queue-X-gaterow.sh row, tag <tagprefix>one-<h8>-<slot>: its launch record's "args"
+# names every gate, so autocover's gate_launched() credits each one. (2) A plain scripts/check-tests-lane.sh token (autocover never
+# passes one; other callers may) keeps its own row through the per-gate loop below (tlg-v2 at an integration head), as before.
+# (3) GREEN-DROP, a SECOND switch, default OFF (COVERONE_GREEN_DROP=1 or the file rr/COVER-ONE-GREEN-DROP; COVERSPLIT_GREENDROP_SWITCH
+# overrides the path, tests). Off: newest.py is not asked and nothing is dropped. On: a plain token is dropped only when L9's
+# newest.py --json entry for T:<basename .sh> is rc 0 AND carries a "gateev" field (that log's GATEEV-VERDICT / GATEEV-STRICT lines)
+# showing the gate's OWN pass: every GATEEV-VERDICT for exactly this script has rc=0 src=repo checks>=1 bad=0 and a last line that is
+# "<stem>: PASS", "VERDICT=PASS" or "RESULT: PASS" at line start and no self-test verdict, and its GATEEV-STRICT says sbad=0. #86310
+# (12 Dec): a rc 0 step with no GATEEV, or with only the --self-test verdict, is NOT the signer's credit. newest.py has no "gateev"
+# field today, so every candidate logs GREEN-DROP-UNSUPPORTED and is kept (needs L9). A token with +args is never dropped. newest.py
+# failing, timing out (COVERSPLIT_NEWEST_TIMEOUT_S, 120) or printing COLLECT-FAIL drops nothing: fail toward running.
+# Head-moved (exit 5) and signed-head (exit 6) checks, the slot wait and the HELD-NOT-LAUNCHED reading are the per-gate loop's.
+# Every decision: rr/coverone.log. In plain English: with the switch on, one pull-request head gets one test row for all its
+# leftover checks. With the switch off, this block is skipped and the script runs exactly as before.
+if [ -e "${COVERSPLIT_ONEROW_SWITCH:-/var/tmp/example-lane/rr/COVER-ONE-ROW}" ]; then
+  orl() { echo "$(date -u +%FT%TZ) #${P#\#} ${H:0:8} $*" >> "${COVERSPLIT_ONEROW_LOG:-coverone.log}"; }
+  moved && hm_exit "before the one row" " $GL"
+  signed && sg_exit "before the one row" " $GL"
+  ogr=; if [ "${COVERONE_GREEN_DROP:-0}" = 1 ] || [ -e "${COVERSPLIT_GREENDROP_SWITCH:-/var/tmp/example-lane/rr/COVER-ONE-GREEN-DROP}" ]; then
+    ot=$(mktemp); oe=$(mktemp)
+    timeout "${COVERSPLIT_NEWEST_TIMEOUT_S:-120}" python3 "${COVERSPLIT_NEWEST:-/var/tmp/lane-nine/newest.py}" "$H" --json > "$ot" 2> "$oe" < /dev/null; orc=$?
+    if [ $orc = 0 ] && ! grep -q '^COLLECT-FAIL' "$oe"; then
+      # one line per token: "DROP <token> <log>" or "KEEP <token> <why> [<log>]"; any error = no line = nothing dropped
+      ogr=$(python3 -I -c 'import json, os, re, sys
+d = json.load(open(sys.argv[1])); ent = {}
+for e in (d.get("newest") or []):
+    if isinstance(e, dict) and isinstance(e.get("label"), str): ent.setdefault(e["label"], e)
+for tok in sys.argv[2:]:
+    if "+" in tok: print("KEEP", tok, "ARGS"); continue
+    b = os.path.basename(tok); lab = "T:" + (b[:-3] if b.endswith(".sh") else b)
+    e = ent.get(lab)
+    if not e or str(e.get("rc")) != "0": print("KEEP", tok, "NOT-GREEN"); continue
+    lg = str(e.get("log") or "-")
+    if "gateev" not in e: print("KEEP", tok, "UNSUPPORTED", lg); continue
+    ls = [x.strip() for x in (e.get("gateev") or []) if isinstance(x, str)]
+    vs = [x for x in ls if x.startswith("GATEEV-VERDICT script=" + tok + " ")]
+    ss = [x for x in ls if x.startswith("GATEEV-STRICT script=" + tok + " ")]
+    if not vs: print("KEEP", tok, "NO-GATEEV", lg); continue
+    st = re.sub(r"\.(sh|py)$", "", b.lower()).replace("_", "-"); core = re.sub(r"-tests?$", "", re.sub(r"^(test|check)-", "", st))
+    names = {st, core, re.sub(r"^(test|check)-", "", st)}; why = None
+    for v in vs:
+        m = re.fullmatch(r"GATEEV-VERDICT script=\S+ rc=(\d+) src=(\S+) checks=(\d+) bad=(\d+) last=(.*)", v)
+        if not m: why = "UNPARSED"; break
+        last = m.group(5).strip()
+        if re.search(r"self[-_ ]?test", last, re.I): why = "SELFTEST-VERDICT"; break
+        if m.group(1) != "0" or m.group(2) != "repo" or int(m.group(3)) < 1 or m.group(4) != "0": why = "VERDICT-NOT-PASS"; break
+        if not (any(re.match(re.escape(n) + r": PASS\b", last, re.I) for n in names) or re.match(r"(VERDICT=PASS|RESULT: PASS)\b", last)): why = "NOT-OWN-PASS"; break
+    if why is None and not (ss and all(re.fullmatch(r"GATEEV-STRICT script=\S+ sbad=0", x) for x in ss)): why = "STRICT-NOT-0"
+    print("KEEP", tok, why, lg) if why else print("DROP", tok, lg)' "$ot" $GL 2>/dev/null) || ogr=
+      [ -n "$ogr" ] || { echo "COVERSPLIT #$P ${H:0:8} ONE-ROW newest.py --json unreadable: nothing dropped (fail toward running)"; orl "NEWEST-UNREADABLE: nothing dropped"; }
+    else ocf=; grep -q '^COLLECT-FAIL' "$oe" && ocf=" COLLECT-FAIL"
+      echo "COVERSPLIT #$P ${H:0:8} ONE-ROW newest.py rc=$orc$ocf: nothing dropped (fail toward running)"; orl "NEWEST-FAIL rc=$orc$ocf: nothing dropped"; fi
+    rm -f "$ot" "$oe"
+  fi
+  okeep=; otl=; for og in $GL; do
+    ov=$(awk -v t="$og" '$2 == t {print; exit}' <<< "$ogr"); read -r ov1 _ ov3 ov4 <<< "$ov"
+    case "$ov1 $ov3" in
+      "DROP "*) echo "COVERSPLIT #$P ${H:0:8} $og GREEN-AT-HEAD with its own GATEEV pass ($ov3): not launched ONEROW-GREEN-DROPPED"; orl "GREEN-DROPPED $og $ov3"; continue;;
+      "KEEP UNSUPPORTED") echo "COVERSPLIT #$P ${H:0:8} $og GREEN-DROP-UNSUPPORTED: rc 0 at this head ($ov4) but newest.py gives no GATEEV field (needs L9): kept"; orl "GREEN-DROP-UNSUPPORTED $og $ov4";;
+      "KEEP NOT-GREEN"|"KEEP ARGS"|" ") ;;
+      "KEEP "*) echo "COVERSPLIT #$P ${H:0:8} $og GREEN-NOT-DROPPED $ov3: rc 0 at this head ($ov4) without the gate's own GATEEV pass: kept"; orl "GREEN-NOT-DROPPED $og $ov3 $ov4";;
+    esac
+    if [ "$og" = scripts/check-tests-lane.sh ]; then otl=$og; else okeep="$okeep $og"; fi
+  done; okeep=${okeep# }
+  if [ -z "$okeep" ] && [ -z "$otl" ]; then
+    echo "COVERSPLIT #$P ${H:0:8} ONE-ROW ALL-GREEN: every gate is green at this head; no row launched"; orl "ALL-GREEN no row launched: $GL"; exit 0; fi
+  if [ -n "$okeep" ]; then
+    odb=0; for og in $okeep; do case "$og" in *check-integration-targets-compile*|*check-consumer-workspaces-compile*|*check-bin-target-tests*) ;; *) odb=1;; esac; done
+    ot=$(mktemp); ( unset L6_SLOT; SLOTPICK_DB=$odb exec bash queue-X-gaterow.sh "$H" "${TP}one" "$okeep" ) > "$ot" 2>&1 & oc=$!
+    on=0; while kill -0 $oc 2>/dev/null; do
+      sleep "${COVERSPLIT_TICK_S:-5}" & wait $!; on=$((on + ${COVERSPLIT_TICK_S:-5}))
+      kill -0 $oc 2>/dev/null || break; [ $on -ge "${COVERSPLIT_HEAD_POLL_S:-60}" ] || continue; on=0
+      if moved && [ "$(ps --ppid $oc -o comm= | tr '\n' ' ')" = "sleep " ]; then
+        kill -TERM $oc; wait $oc 2>/dev/null; rm -f "$ot"; orl "HEAD-MOVED in the slot wait: ${TP}one stopped"; hm_exit "stopped ${TP}one in its slot wait (never launched)" " $okeep${otl:+ $otl}"
+      fi
+      if signed && [ "$(ps --ppid $oc -o comm= | tr '\n' ' ')" = "sleep " ]; then
+        kill -TERM $oc; wait $oc 2>/dev/null; rm -f "$ot"; orl "SIGNED-HEAD in the slot wait: ${TP}one stopped"; sg_exit "stopped ${TP}one in its slot wait (never launched)" " $okeep${otl:+ $otl}"
+      fi
+    done
+    wait $oc 2>/dev/null; oa=$(cat "$ot"); rm -f "$ot"
+    oo=$(grep -E 'DETACHED-LAUNCH|Error|ERROR|^TL-NOFIX [0-9a-f]+: no gate left' <<< "$oa" | tail -n 1)
+    case "$oo" in TL-NOFIX*) oo=; for og in $okeep; do oo="$oo TL-NOFIX-NOT-LAUNCHED $og"; done; oo=${oo# };; esac
+    if [ -z "$oo" ] && grep -q '^HELD-NOT-LAUNCHED ' <<< "$oa"; then
+      orr=$(grep -E '^slotpick: HOLD: ' <<< "$oa" | tail -n 1 | sed 's/^slotpick: HOLD: //; s/Error/error/g' | tr -c 'A-Za-z0-9 ():;,.=_/+\n' ' ' | tr -s ' ' | cut -c1-160)
+      oo="NO LAUNCH LINE (HELD-NOT-LAUNCHED: ${orr:-no slotpick reason})"
+    fi
+    ong=$(wc -w <<< "$okeep"); osf=; grep -q 'DETACHED-LAUNCH rc=0' <<< "$oo" && osf=" ONEROW-GATES=$ong"
+    echo "COVERSPLIT #$P ${H:0:8} ONE-ROW $okeep db=$odb -> ${oo:-NO LAUNCH LINE}$osf"; orl "ROW ${TP}one gates=$ong:$(printf ' %s' $okeep) -> ${oo:-NO LAUNCH LINE}"
+  fi
+  [ -n "$otl" ] || exit 0
+  GL=$otl   # the plain tests-lane token alone goes on to the per-gate loop below: its own row, as before
+fi
 left="$GL"
 for g in $GL; do
   left=${left#"$g"}; left=${left# }
