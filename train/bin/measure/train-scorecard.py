@@ -4,7 +4,8 @@
 The goal it scores: the most PRs merged, as fast as possible, for the fewest build-train hours per PR.
 Reads ~/train-v3/state.db (read-only), GitHub (gh), the signer's timer log and the rr switch files. Changes nothing.
 Sections: 1 merges and hours per merge; 2 a merged PR's journey by stage; 3 rows launched (per head, replaced heads,
-drafts, moved checks that leaked back); 4 ready PRs and what each waits on; 5 machine use; 6 switches.
+drafts, moved checks that leaked back); 4 ready PRs and what each waits on; 5 machine use (slots and cores busy, what the
+hours went on, idle while PRs wait, disk); 6 switches.
 """
 import calendar, collections, json, os, re, sqlite3, subprocess, sys, time
 
@@ -133,12 +134,40 @@ try:
 except Exception as e:
     print("   launcher-gap read failed:", e)
 
-# 5 machine use
+# 5 machine use: is the build machine working, and on what (Captain 12 Dec: "make sure the build train end to end includes the build machine usage")
+CORES = int(os.environ.get("TRAIN_CORES", "96")); SLOTS = int(os.environ.get("TRAIN_SLOTS", "32")); HOST = os.environ.get("TRAIN_HOST", "worker_b")
+def samples(t0, t1):
+    return [(t, json.loads(d)) for t, d in c.execute("select t, data from events where kind='host.sample' and subject=? and t between ? and ? order by t", (HOST, t0, t1))]
+S = samples(T0, now); P = samples(T0 - W * 3600, T0)
 run = c.execute("select count(*) from rows where state='running'").fetchone()[0]
 q = c.execute("select count(*), min(coalesce(queued_at, launched_at)) from rows where state in ('queued','waiting')").fetchone()
 w = sorted((s - qd) / 60 for s, qd in c.execute("select started_at, coalesce(queued_at, launched_at) from rows where started_at>=?", (T0,)) if s and qd and s >= qd)
-print(f"5 MACHINE: running {run}, queued {q[0]}" + (f" (oldest {int((now-q[1])/60)} min)" if q[0] and q[1] else "")
+print(f"5 MACHINE {HOST} ({CORES} cores, {SLOTS} slots): running now {run}, queued {q[0]}" + (f" (oldest {int((now-q[1])/60)} min)" if q[0] and q[1] else "")
       + (f"; wait for a slot: median {w[len(w)//2]:.0f} min, p90 {w[int(len(w)*.9)]:.0f} min" if w else ""))
+if S:
+    rr_ = [x["running"] for _, x in S]; ld = [x["load1"] for _, x in S]; avg = sum(rr_) / len(rr_)
+    prev = (f"; previous window avg {sum(x['running'] for _, x in P)/len(P):.0f} rows, load {sum(x['load1'] for _, x in P)/len(P):.0f}" if P else "")
+    print(f"   rows running: avg {avg:.0f}, min {min(rr_)}, max {max(rr_)} = {100*avg/SLOTS:.0f}% of slots; load avg {sum(ld)/len(ld):.0f}, max {max(ld):.0f} = {100*sum(ld)/len(ld)/CORES:.0f}% of cores{prev}")
+    idle = sum(1 for r in rr_ if r < SLOTS / 4)
+    print(f"   under a quarter of the slots busy for {100*idle/len(rr_):.0f}% of the window")
+    d0, d1 = S[0][1]["disk_free_gb"], S[-1][1]["disk_free_gb"]; rate = (d0 - d1) / max((S[-1][0] - S[0][0]) / 3600, 0.01)
+    print(f"   disk free {d1:.0f} GB, change {-rate:+.0f} GB/h" + (f", {max(d1-1000,0)/rate:.0f} h to 1,000 GB" if rate > 1 else ""))
+# what the machine's hours went on: row wall-hours and CPU core-hours, by purpose
+use = collections.Counter(); cpu = collections.Counter()
+cpul = dict(c.execute("select tag, max(cpu_s) from row_cpu_last where t>=? group by tag", (T0 - 6 * 3600,)))
+cpul.update(dict(c.execute("select tag, max(cpu_s) from row_cpu group by tag")))
+for tag, pr, sha, sa, ea, state in c.execute("select tag, pr, sha, started_at, ended_at, state from rows where coalesce(ended_at, ?) >= ? and started_at is not null and started_at <= ?", (now, T0, now)):
+    k = ("scheduled or cut run" if re.match(r"(gated)?cr", tag) else "no PR (lane compile checks, other)" if not pr else "merged or closed PR" if pr not in draft
+         else "replaced head" if head[pr] != sha else "draft PR" if draft[pr] else "ready PR")
+    span = max(min(ea or now, now) - max(sa, T0), 0); full = max((ea or now) - sa, 1)
+    use[k] += span; cpu[k] += cpul.get(tag, 0) * span / full
+tw = sum(use.values()) or 1; tc = sum(cpu.values())
+print(f"   machine time in the window: {tw/3600:.1f} row-hours of {SLOTS*W:.0f} slot-hours ({100*tw/3600/(SLOTS*W):.0f}%); CPU {tc/3600:.0f} of {CORES*W:.0f} core-hours ({100*tc/3600/(CORES*W):.0f}%)")
+print("   by purpose: " + "; ".join(f"{k} {v/3600:.1f} row-h ({100*v/tw:.0f}%), {cpu[k]/3600:.0f} core-h" for k, v in use.most_common()))
+try:
+    if S and avg < SLOTS / 2 and stall: print(f"   IDLE WHILE PRs WAIT: {SLOTS-avg:.0f} slots free on average with {len(stall)} ready PRs waiting for rows nothing has launched")
+except NameError:
+    pass
 
 # 6 switches and loops
 sw = ["CI-OFF", "CLIPPY-AT-CUT", "COVER-ONE-ROW", "GATES34-SCHEDULED", "GATESC-SCHEDULED", "UNION-STEPS-OFF", "STRIP-AT-CUT-OFF",
