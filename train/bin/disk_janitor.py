@@ -132,6 +132,10 @@ DEFAULTS = {
     "arm_units": "l6-guestarm-* l6-aa-* l6-arm-*",
     "arm_marker_s": 600,
     # folders with no reader in the code: always LISTED for their owner with a size; one goes only when the allow file names it
+    # REUSE-HOLD (lane 6, live since 13:19Z on 12 Dec 2026): ~/review_lane/raw/reuse-hold/<main row tag>.hold keeps a slot's
+    # target for the int whole suite to reuse. A live hold makes its slot "in use"; no hold lives past the cap.
+    "reuse_hold_dir": "review_lane/raw/reuse-hold",
+    "reuse_hold_cap_h": 12,
     "ask_owner": "rampg-evidence review_lane/raw review_lane/lab-deb review_lane/l1-lk review_lane/*.ec2b1-snapshot",
     # the host's temp folders: an entry the host user owns, not changed for tmp_idle_h, that no process has as cwd, as
     # an open file, as a bound socket or as a mount, goes on every pass, tmp_batch at most in one pass. /dev/shm never.
@@ -234,6 +238,9 @@ OFFDIR=@@OFFDIR@@
 CONTAINERS=@@CONTAINERS@@
 CT_AGE=@@CT_AGE@@
 SCOPES=@@SCOPES@@
+HOLD_DIR="$ROOT/"@@HOLD_REL@@
+HOLD_CAP=@@HOLD_CAP@@
+H_STATE=dead; H_TARGET=""; H_TAG=""; H_WHY=""; RH=""
 DU_T=@@DU_T@@
 FIND_T=@@FIND_T@@
 RECLAIM_RE='\.reclaim-[0-9]{8}T[0-9]{6}Z$'
@@ -270,7 +277,7 @@ free_bytes() {   # -> FREE, TOTAL in bytes ("" when unreadable): what a non-root
 load_now() { local l; read -r l _ < /proc/loadavg; LOAD1=$l; }
 load_ok() { load_now; [ "${LOAD1%.*}" -lt "$LOADMAX" ]; }
 lock_of() { LOCKF="$LOCKS/BUILD-VM-IN-USE-${1^^}.lock"; }
-lock_state() {   # $1 lock file -> LS = missing | unreadable | idle | busy; LL = its first HOLDER, WAITING or REUSE-HOLD line
+lock_state() {   # $1 lock file -> LS = missing | unreadable | idle | busy; LL = its first HOLDER or WAITING line
   local l
   LS=missing; LL=""
   [ -f "$1" ] || return 0
@@ -278,23 +285,66 @@ lock_state() {   # $1 lock file -> LS = missing | unreadable | idle | busy; LL =
   [ -r "$1" ] || return 0
   LS=idle
   while IFS= read -r l || [ -n "$l" ]; do
-    case "$l" in HOLDER*|WAITING*|*[Rr][Ee][Uu][Ss][Ee][-_][Hh][Oo][Ll][Dd]*) LS=busy; LL=${l:0:120}; return 0;; esac
+    case "$l" in HOLDER*|WAITING*) LS=busy; LL=${l:0:120}; return 0;; esac
   done < "$1"
 }
-slot_lock() {   # $1 slot folder, $2 slot name -> LS and LL as lock_state, and busy too when a REUSE-HOLD marker file names
-                # the slot: any file whose name has REUSE-HOLD in it, inside the slot folder, or in ~/locks and ending in the
-                # slot's name. (12 Dec 2026: the marker's real form was not found in the scripts on the fleet box; both a
-                # line in the lock file and a marker file are taken as a hold.)
-  local f b
+hold_read() {   # $1 a REUSE-HOLD file -> H_STATE = live | dead | unreadable; H_TARGET, H_TAG, H_WHY
+                # Lane 6's form (rr/lintcut/gates34-sched.sh g34_reusehold, installed 13:19Z on 12 Dec 2026), one line:
+                #   target=<a slot's target> tag=<main row tag> written=<epoch> ttl=<s> cap=<written + 12 h>
+                # Live as lane 6's own reclaim helper reads it: before the cap AND (the row's log has no DETACHED-END yet,
+                # or its END + ttl is still ahead, or there is no row log and written + ttl is still ahead). The cap is
+                # never taken as more than HOLD_CAP after "written". A file that cannot be read or does not parse is NOT
+                # taken as "no hold" here: it holds EVERY slot (fail closed) until the file itself is HOLD_CAP old.
+  local k line="" t="" tag="" w="" ttl="" cap="" now e lg m
+  local -a parts=()
+  H_STATE=dead; H_TARGET=""; H_TAG=""; H_WHY=""
+  now=$(printf '%(%s)T' -1)
+  m=$(stat -c %Y -- "$1" 2>/dev/null); [[ "$m" =~ ^[0-9]+$ ]] || m=$now
+  if [ -r "$1" ]; then IFS= read -r line < "$1" || true; fi
+  read -r -a parts <<< "$line" || true
+  for k in ${parts[@]+"${parts[@]}"}; do
+    case "$k" in target=*) t=${k#target=};; tag=*) tag=${k#tag=};; written=*) w=${k#written=};; ttl=*) ttl=${k#ttl=};; cap=*) cap=${k#cap=};; esac
+  done
+  if ! [[ "$w" =~ ^[0-9]+$ && "$ttl" =~ ^[0-9]+$ && "$cap" =~ ^[0-9]+$ && "$tag" =~ ^[A-Za-z0-9_-]+$ && "$t" == /* ]]; then
+    if [ $((now - m)) -lt "$HOLD_CAP" ]; then H_STATE=unreadable; H_WHY="cannot be read or does not parse: every slot is held until the file is $((HOLD_CAP / 3600)) h old"
+    else H_WHY="cannot be read or does not parse, and is over $((HOLD_CAP / 3600)) h old"; fi
+    return 0
+  fi
+  H_TARGET=$t; H_TAG=$tag
+  [ "$cap" -le $((w + HOLD_CAP)) ] || cap=$((w + HOLD_CAP))
+  lg="$ROOT/review_lane/detached/$tag.log"
+  if [ "$now" -ge "$cap" ]; then H_WHY="past its $((HOLD_CAP / 3600)) h cap"
+  elif [ -f "$lg" ]; then
+    e=$(tail -n 3 "$lg" 2>/dev/null | grep -aoE '^DETACHED-END rc=-?[0-9]+ utc=[0-9TZ:-]+' | tail -n 1 | sed 's/.*utc=//')
+    if [ -z "$e" ]; then H_STATE=live; H_WHY="its row is running"
+    else
+      e=$(date -u -d "$e" +%s 2>/dev/null)
+      if ! [[ "$e" =~ ^[0-9]+$ ]]; then H_STATE=live; H_WHY="its row's end time could not be read"
+      elif [ "$now" -lt $((e + ttl)) ]; then H_STATE=live; H_WHY="its row ended, held $(( (e + ttl - now) / 60 )) min more"
+      else H_WHY="expired: its row ended over $ttl s ago"; fi
+    fi
+  elif [ "$now" -lt $((w + ttl)) ]; then H_STATE=live; H_WHY="its row has not started, held $(( (w + ttl - now) / 60 )) min more"
+  else H_WHY="expired: written over $ttl s ago and its row has no log"; fi
+}
+reuse_held() {   # $1 slot folder -> 0 when a live REUSE-HOLD names a target of this slot, or a hold cannot be read. Sets RH.
+  local h
+  RH=""
+  [ -e "$HOLD_DIR" ] || return 1
+  if [ ! -d "$HOLD_DIR" ] || [ ! -r "$HOLD_DIR" ] || [ ! -x "$HOLD_DIR" ]; then RH="REUSE-HOLD: the hold folder cannot be read"; return 0; fi
+  for h in "$HOLD_DIR"/*.hold; do
+    [ -e "$h" ] || continue
+    hold_read "$h"
+    case "$H_STATE" in
+      unreadable) RH="REUSE-HOLD ${h##*/} $H_WHY"; return 0;;
+      live) case "$H_TARGET" in "$1"/*) RH="REUSE-HOLD $H_TAG on ${H_TARGET##*/}: $H_WHY"; return 0;; esac;;
+    esac
+  done
+  return 1
+}
+slot_lock() {   # $1 slot folder, $2 slot name -> LS and LL as lock_state, and busy too while a live REUSE-HOLD names the slot
   lock_of "$2"; lock_state "$LOCKF"
   [ "$LS" = idle ] || return 0
-  for f in "$1"/*[Rr][Ee][Uu][Ss][Ee][-_][Hh][Oo][Ll][Dd]* "$LOCKS"/*[Rr][Ee][Uu][Ss][Ee][-_][Hh][Oo][Ll][Dd]*; do
-    [ -e "$f" ] || continue
-    b=${f##*/}
-    case "$f" in "$1"/*) LS=busy; LL="REUSE-HOLD marker $b"; return 0;; esac
-    b=${b%.lock}; b=${b%.txt}
-    case "${b,,}" in *[-_.]"${2,,}") LS=busy; LL="REUSE-HOLD marker ${f##*/}"; return 0;; esac
-  done
+  if reuse_held "$1"; then LS=busy; LL=${RH:0:160}; fi
 }
 padd() { P_PID+=("$1"); P_KIND+=("$2"); P_TEXT+=("$3"); P_ALL+="$3"$'\n'; }
 scan_procs() {   # every process that names a path under ROOT by its cwd, its command line or its CARGO_TARGET_DIR
@@ -484,6 +534,16 @@ main() {
   for name in "${TOP[@]}"; do
     if [[ "$name" =~ $SLOT_RE ]]; then slot_lock "$ROOT/$name" "${BASH_REMATCH[1]}"; LOCK2[$name]=$LS; LINE2[$name]=$LL; fi
   done
+  if [ -d "$HOLD_DIR" ] && [ -r "$HOLD_DIR" ] && [ -x "$HOLD_DIR" ]; then
+    for t in "$HOLD_DIR"/*.hold; do
+      [ -e "$t" ] || continue
+      hold_read "$t"
+      jstr "${t##*/}"; p=$J; jstr "$H_TARGET"; w=$J; jstr "$H_TAG"; tn=$J; jstr "$H_WHY"
+      printf '{"k":"hold","file":"%s","state":"%s","target":"%s","tag":"%s","why":"%s"}\n' "$p" "$H_STATE" "$w" "$tn" "$J"
+    done
+  elif [ -e "$HOLD_DIR" ]; then
+    printf '{"k":"hold","file":"(the folder)","state":"unreadable","target":"","tag":"","why":"the hold folder cannot be read: every slot is held"}\n'
+  fi
   jstr "$ROOT"; p=$J; jstr "$CLEANERS"
   num "$FREE"; m=$N; num "$TOTAL"
   printf '{"k":"host","root":"%s","free":%s,"total":%s,"load1":"%s","load_max":%s,"now":%s,"procs_seen":%s,"cleaners":"%s"}\n' \
@@ -658,11 +718,21 @@ TMP_RESERVE=@@TMP_RESERVE@@
 STALE_S=@@STALE_S@@
 APPLY_S=@@APPLY_S@@
 NEVER_TOP=@@NEVER_TOP@@
-RESULT=skipped; WHY=""; EV=""; TS=""
+RESULT=skipped; WHY=""; EV=""; TS=""; OVERRIDE=""
 
 refuse() { RESULT=refused; WHY=$1; }
-gate_load() {   # past the urgent line a delete goes ahead whatever the load; before it the ceiling holds
-  if [ -n "$FREE" ] && [ -n "$TOTAL" ] && [ $((FREE * 100)) -lt $((TOTAL * URGENT_FREE_PCT)) ]; then load_now; return 0; fi
+gate_load() {   # the load ceiling holds, except past the urgent line (urgent_used_pct of the disk used): there a delete goes
+                # ahead whatever the load, and when the load IS at or over the ceiling the action's line says DISK-OVERRIDE
+  local u
+  if [ -n "$FREE" ] && [ -n "$TOTAL" ] && [ $((FREE * 100)) -lt $((TOTAL * URGENT_FREE_PCT)) ]; then
+    load_now
+    if [ "${LOAD1%.*}" -ge "$LOADMAX" ]; then
+      u=$(( (TOTAL - FREE) * 1000 / TOTAL ))
+      [[ "$LOAD1" =~ ^[0-9]+([.][0-9]+)?$ ]] || LOAD1=0
+      OVERRIDE=",\"override\":\"DISK-OVERRIDE\",\"used_pct\":$((u / 10)).$((u % 10)),\"load1\":$LOAD1,\"ceiling\":$LOADMAX"
+    fi
+    return 0
+  fi
   load_ok
 }
 safe() {   # $1 kind, $2 path
@@ -884,7 +954,7 @@ main() {
   printf '{"k":"start","free":%s,"load1":"%s","stamp":"%s"}\n' "$N" "$LOAD1" "$TS"
   while IFS=$'\t' read -r -u 3 kind path; do
     [ -n "$kind" ] || continue
-    RESULT=skipped; WHY=""; EV=""
+    RESULT=skipped; WHY=""; EV=""; OVERRIDE=""
     free_bytes; num "$FREE"; fb=$N
     left=$((END - SECONDS))
     [ "$kind" = tmp ] || left=$((left - TMP_RESERVE))     # the temp folders come last and keep their slice of the pass
@@ -904,8 +974,8 @@ main() {
     fi
     free_bytes; num "$FREE"
     jstr "$path"; jp=$J; jstr "$WHY"; jw=$J
-    printf '{"k":"act","kind":"%s","path":"%s","result":"%s","why":"%s","free_before":%s,"free_after":%s,"evidence":{%s},"utc":"%s"}\n' \
-      "$kind" "$jp" "$RESULT" "$jw" "$fb" "$N" "$EV" "$(printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)"
+    printf '{"k":"act","kind":"%s","path":"%s","result":"%s","why":"%s","free_before":%s,"free_after":%s,"evidence":{%s},"utc":"%s"%s}\n' \
+      "$kind" "$jp" "$RESULT" "$jw" "$fb" "$N" "$EV" "$(printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)" "$OVERRIDE"
     n=$((n + 1))
   done 3<<'JANITOR_ACTIONS'
 @@ACTIONS@@
@@ -970,6 +1040,13 @@ def _glob_rx(pattern):
     return "^" + "".join(".*" if c == "*" else "." if c == "?" else ("[" + c + "]" if c in ".+" else c) for c in pattern) + "$"
 
 
+def _rel(path):
+    """A path below the host root from the policy: plain names only, no "..", no leading "/"."""
+    if not re.fullmatch(r"[A-Za-z0-9._@+=-]+(/[A-Za-z0-9._@+=-]+)*", path or "") or ".." in path.split("/"):
+        raise ValueError("not a plain path below the host root: %r" % path)
+    return path
+
+
 def _common(cfg, keep_names=None):
     """keep_names: the temp-folder entry names a live script, a HOLD file or the protect file names (tmp_keep_names),
     or (names, prefixes). None, or the tmp scope off = the temp folders are not looked at by this script at all."""
@@ -994,6 +1071,7 @@ def _common(cfg, keep_names=None):
                  TMP_KEEP_RE=shlex.quote("|".join([_glob_rx(p) for p in pats] + [_glob_rx(p + "*") for p in sorted(prefixes) if SAFE_NAME.match(p)]) or "^$"),
                  CONTAINERS=shlex.quote(" ".join(c for c in cfg["containers"].split() if SAFE_NAME.match(c))),
                  CT_AGE=cfg["gatearm_idle_h"] * 3600, SCOPES=shlex.quote(" ".join(on)),
+                 HOLD_REL=shlex.quote(_rel(cfg["reuse_hold_dir"])), HOLD_CAP=cfg["reuse_hold_cap_h"] * 3600,
                  TMP_KEEP_NAMES="\n".join(sorted(n for n in (keep_names or ()) if SAFE_NAME.match(n))))
 
 
@@ -1056,7 +1134,7 @@ def parse_inventory(text):
     """The inventory script's JSON lines -> one dict. complete is True only when the host line and the end line both
     arrived and every line parsed: an inventory cut short decides nothing."""
     inv = {"complete": False, "host": None, "families": [], "slots": {}, "reclaim": [], "offload": [], "centries": [], "evidence": [],
-           "tmp": [], "odd": [], "bad_lines": 0, "end": None}
+           "tmp": [], "holds": [], "odd": [], "bad_lines": 0, "end": None}
     built = {}
     sizes, targets, worktrees = {}, [], []
     for line in (text or "").splitlines():
@@ -1084,6 +1162,8 @@ def parse_inventory(text):
             inv["offload"].append(r)
         elif k == "centry":
             inv["centries"].append(r)
+        elif k == "hold":
+            inv["holds"].append(r)
         elif k == "evidence":
             inv["evidence"].append(r)
         elif k == "slotuse":
@@ -1849,6 +1929,11 @@ def gb(n):
     return "   ?" if n is None else "%.1f" % (n / GB)
 
 
+def gib(n):
+    """Bytes as df -BG prints them: whole GiB (2^30 bytes), rounded up."""
+    return "?" if not isinstance(n, int) else "%dG" % -(-n // (1 << 30))
+
+
 SCOPE_TITLE = {
     "reclaim": "leftovers a cleaner renamed aside and never finished deleting",
     "offload": "dead offload keys (~/offload/<key>), oldest first",
@@ -1871,6 +1956,8 @@ def dry_text(host, inventory, config, references, actions, kept, verbose=False):
     used = "?" if lines is None or not isinstance(h.get("free"), int) else "%.1f" % (100 - h["free"] * 100 / h["total"])
     out.append("disk-janitor DRY %s %s: %s%% of the disk used (free %s GB of %s GB); load1 %s (ceiling %d)" % (
         host, T.iso(h.get("now")), used, gb(h.get("free")), gb(h.get("total")), h.get("load1"), config["load_max"]))
+    out.append("  units: GB = 10^9 bytes, as the store and the watchdog count; df -BG shows GiB: %s of %s. The policy keys on the percentages." % (
+        gib(h.get("free")), gib(h.get("total"))))
     out.append("  scopes ON, in the order of a pass: %s. OFF: %s" % (", ".join(on) or "none", ", ".join(x for x in SCOPES if x not in on) or "none"))
     out.append("  budget (scope budget): warm targets start to go over %d%% used (under %s GB free) and go on to %d%% (%s GB free)" % (
         config["start_used_pct"], gb(lines[0] if lines else None), config["restore_used_pct"], gb(lines[1] if lines else None)))
@@ -1888,6 +1975,9 @@ def dry_text(host, inventory, config, references, actions, kept, verbose=False):
     for r in references.get("roots") or []:
         if r.get("error"):
             out.append("  reference folder %s (%s): %s" % (r["name"], r["dir"], r["error"]))
+    for x in inventory.get("holds") or []:
+        out.append("  REUSE-HOLD %s: %s%s (%s)" % (x.get("file"), {"live": "LIVE, its slot is in use", "unreadable": "NOT READABLE, every slot is in use", "dead": "dead, protects nothing"}.get(x.get("state"), x.get("state")),
+                                             (" [" + x["target"][len(config["host_root"].rstrip("/")) + 1:] + "]") if x.get("target") else "", x.get("why")))
     if h.get("cleaners"):
         out.append("  ANOTHER CLEANER is running on the host: " + h["cleaners"])
     out.append("  the inventory took %s s on the host (%s processes read)" % ((inventory.get("end") or {}).get("secs"), h.get("procs_seen")))
@@ -1996,6 +2086,8 @@ def log_result(host, planned, result, path=None):
            "reason": planned.get("reason"), "result": result.get("result"),
            "why": result.get("why") or "", "evidence": {"plan": planned.get("evidence"), "host": result.get("evidence")},
            "free_before": result.get("free_before"), "free_after": result.get("free_after")}
+    if result.get("override"):      # the load ceiling was passed because the disk is past the urgent line: said on the line itself
+        rec.update({k: result.get(k) for k in ("override", "used_pct", "load1", "ceiling")})
     with open(path or state_path("disk-janitor.jsonl"), "a") as f:
         f.write(json.dumps(rec, sort_keys=True) + "\n")
     return rec
@@ -2025,7 +2117,7 @@ def one_pass(host, cfg, mode, conn=None, runner=None, args=None, out=print, root
     """One host, one pass. mode "dry" prints and writes nothing; "apply" acts. -> the pass record (for the dead-man file
     and the janitor.pass event). ok is True for a pass that decided, and for a skip with a stated reason."""
     runner = runner or T.ssh_host
-    rec = {"mode": mode, "ok": False, "result": "", "free_bytes": None, "actions": 0, "bytes_freed": 0, "planned": 0}
+    rec = {"mode": mode, "ok": False, "result": "", "free_bytes": None, "actions": 0, "bytes_freed": 0, "planned": 0, "overrides": 0}
     verbose = bool(args and args.verbose)
     if mode == "apply" and os.path.exists(state_path("DISK-JANITOR-OFF")):
         rec.update(ok=True, result="off: %s is present" % state_path("DISK-JANITOR-OFF"))
@@ -2129,6 +2221,7 @@ def one_pass(host, cfg, mode, conn=None, runner=None, args=None, out=print, root
         if p is None:
             continue
         line = log_result(host, p, r)
+        rec["overrides"] += 1 if r.get("override") else 0
         if r.get("result") in ("deleted", "removed", "partial"):
             rec["actions"] += 1
         if r.get("result") in ("deleted", "removed"):
@@ -2145,7 +2238,8 @@ def one_pass(host, cfg, mode, conn=None, runner=None, args=None, out=print, root
         return rec
     rec["free_bytes"] = end.get("free", rec["free_bytes"])
     late = (" (%d left for the next pass: the pass's time was up)" % end["late"]) if end.get("late") else ""
-    rec.update(ok=not blind, result="applied: %d of %d planned action(s) acted%s%s" % (rec["actions"], len(doing), late, blind))
+    ovr = (" (%d under DISK-OVERRIDE: load at or over the ceiling, disk past %d%% used)" % (rec["overrides"], cfg["urgent_used_pct"])) if rec["overrides"] else ""
+    rec.update(ok=not blind, result="applied: %d of %d planned action(s) acted%s%s%s" % (rec["actions"], len(doing), ovr, late, blind))
     return rec
 
 
@@ -2233,14 +2327,14 @@ def main(argv=None):
             rec = one_pass(host, cfg, mode, conn=conn, args=a)
         except Exception as e:   # noqa: BLE001  (a pass that breaks still writes its dead-man line, as a failure)
             rec = {"mode": mode, "ok": False, "result": "error: %s: %s" % (type(e).__name__, e), "free_bytes": None, "actions": 0,
-                   "bytes_freed": 0, "planned": 0}
+                   "bytes_freed": 0, "planned": 0, "overrides": 0}
         recs[host] = rec
         if mode == "apply" or not rec["ok"] or rec["result"].startswith("skipped"):
             print("disk-janitor %s %s: %s%s" % (mode, host, rec["result"],
                                                "" if rec["free_bytes"] is None else "; free %s GB" % gb(rec["free_bytes"])), flush=True)
         if mode == "apply":
             try:
-                T.emit(conn, "janitor.pass", host, mode=mode, ok=rec["ok"], result=rec["result"], actions=rec["actions"],
+                T.emit(conn, "janitor.pass", host, mode=mode, ok=rec["ok"], result=rec["result"], actions=rec["actions"], overrides=rec.get("overrides", 0),
                        planned=rec["planned"], bytes_freed=rec["bytes_freed"], secs=int(time.time() - t0),
                        disk_free_gb=None if rec["free_bytes"] is None else round(rec["free_bytes"] / GB, 1))
                 if conn is not None:

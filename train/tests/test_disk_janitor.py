@@ -40,13 +40,15 @@ REAL_GIT = shutil.which("git")
 GIT_LOG = os.path.join(TMP, "git.log")
 os.makedirs(os.path.join(TMP, "shim"))
 with open(os.path.join(TMP, "shim", "git"), "w") as _f:
-    _f.write('#!/bin/sh\necho "$*" >> "%s"\nexec "%s" "$@"\n' % (GIT_LOG, REAL_GIT))
+    _f.write('#!/bin/sh\necho "$*" >> "%s"\necho "git $(nice) $(ionice -p $$ 2>/dev/null | cut -d: -f1) $*" >> "%s"\nexec "%s" "$@"\n' % (GIT_LOG, os.path.join(TMP, "prio.log"), REAL_GIT))
 os.chmod(os.path.join(TMP, "shim", "git"), 0o755)
 # ... and rm can be made to wait once, so a test can start a process BETWEEN two actions of one host script
+PRIO_LOG = os.path.join(TMP, "prio.log")
 REAL_RM = shutil.which("rm")
 RM_HOOK = os.path.join(TMP, "rm-hook")
 with open(os.path.join(TMP, "shim", "rm"), "w") as _f:
-    _f.write('#!/bin/sh\nif [ -e "%s.armed" ] && [ ! -e "%s.done" ]; then : > "%s.want"; while [ ! -e "%s.ready" ]; do sleep 0.05; done; : > "%s.done"; fi\n'
+    _f.write('#!/bin/sh\necho "rm $(nice) $(ionice -p $$ 2>/dev/null | cut -d: -f1) $*" >> "%s"\n' % os.path.join(TMP, "prio.log"))
+    _f.write('if [ -e "%s.armed" ] && [ ! -e "%s.done" ]; then : > "%s.want"; while [ ! -e "%s.ready" ]; do sleep 0.05; done; : > "%s.done"; fi\n'
              'exec "%s" "$@"\n' % (RM_HOOK, RM_HOOK, RM_HOOK, RM_HOOK, RM_HOOK, REAL_RM))
 os.chmod(os.path.join(TMP, "shim", "rm"), 0o755)
 
@@ -715,6 +717,10 @@ def t_scripts_are_bash_and_take_only_safe_paths():
     acode = "\n".join(re.sub(r"(^|\s{2,})#.*$", "", line) for line in s.splitlines())
     ok("the same search does find the writers in the apply script (the search can fail)", {"rm", "mv", "git"} <= set(
         re.findall(r"(?:^|[;&|({]|\bthen|\bdo|\belse|\$\()\s*(?:timeout \S+ |\"\$\{IDLE\[@\]\}\" )*(rm|mv|cp|ln|git|mkdir|rmdir|touch|tee|chmod|truncate|dd|install|sed -i)\b", acode, re.M)))
+    dele = [x.strip() for x in acode.splitlines() if re.search(r"(^|[\s(;])rm -rf |worktree remove --force|xargs .* rm ", x) and "P_KIND" not in x]
+    ok("every delete command in the apply script is written under the idle prefix \"${IDLE[@]}\" (%d commands: rm, git worktree remove, the temp batch)" % len(dele),
+       len(dele) >= 6 and all('"${IDLE[@]}" rm -rf' in x or '"${IDLE[@]}" git ' in x or '"${IDLE[@]}" xargs ' in x for x in dele))
+    ok("the idle prefix is ionice -c3 nice -n19 (nice alone only where ionice is missing)", "IDLE=(nice -n19); command -v ionice >/dev/null 2>&1 && IDLE=(ionice -c3 nice -n19)" in s)
     for bad in ("../x", "a b", "", "abc", "A"):
         try:
             J.row_check_script(c, bad, 1)
@@ -1284,6 +1290,10 @@ def t_dry_writes_nothing():
        and "CAVEAT: %s:2 builds names of this shape" % os.path.join(T.RR, "slota-q.sh") in text)
     would = "\n".join(x for x in text.splitlines() if re.match(r"^\s+\d+ (delete|remove|clean)-", x)) + "\n"
     ok("the dry list names no live or never-touched path as going", would.count("\n") == N_GO and not any(P[k] + "\n" in would for k in LIVE + NEVER))
+    i0 = J.parse_inventory(runner(HOST, J.inventory_script(conf))[1])["host"]
+    ok("the head says the unit once: GB = 10^9 bytes, and what df -BG would show in GiB (rounded up, as df does)",
+       text.count("units: GB = 10^9 bytes") == 1 and "df -BG shows GiB: " in text and " of %dG." % -(-i0["total"] // 2 ** 30) in text
+       and J.gib(8519500000000) == "7935G" and J.gib(2 ** 30) == "1G" and J.gib(2 ** 30 + 1) == "2G" and J.gib(None) == "?")
     heads = [x.split(":")[0] for x in text.splitlines() if x.startswith("SCOPE ")]
     ok("the dry list has ONE list for each scope, in the order of a pass", heads == ["SCOPE " + x for x in J.SCOPES])
     ok("each scope's head line counts its own paths", "SCOPE reclaim: " in text and "WOULD ACT on 5 path(s)" in text and "SCOPE gatearm: " in text and "SCOPE budget: " in text)
@@ -1328,8 +1338,15 @@ def t_apply_both_halves():
     conf, c, roots = setup(root, P)
     listed = git("worktree", "list", cwd=P["a_clone"])
     open(GIT_LOG, "w").close()
+    open(PRIO_LOG, "w").close()
     rec, _ = apply_pass(conf, c, roots)
     gl = git_log()
+    pr = [x.split(" ", 3) for x in open(PRIO_LOG).read().splitlines()]
+    dels = [x for x in pr if (x[0] == "rm" and "-rf" in x[3]) or (x[0] == "git" and " worktree remove " in x[3])]
+    ok("EVERY delete ran at idle I/O priority and niceness 19 (ionice -c3 nice -n19): %d rm and %d git worktree remove, read from the processes themselves" % (
+        sum(1 for x in dels if x[0] == "rm"), sum(1 for x in dels if x[0] == "git")),
+       len(dels) >= 17 and all(x[1] == "19" and x[2] == "idle" for x in dels) and sum(1 for x in dels if x[0] == "git") == 4)
+    ok("the pass used no DISK-OVERRIDE (the load was under the ceiling) and says so by counting none", rec["overrides"] == 0 and "DISK-OVERRIDE" not in rec["result"])
     ok("PRINCIPLE 2: the orphan worktree is removed by `git worktree remove --force` on its parent clone, then `git worktree prune` there",
        "--git-dir=%s/.git worktree remove --force %s" % (P["a_clone"], P["a_orphan"]) in gl and "--git-dir=%s/.git worktree prune" % P["a_clone"] in gl)
     ok("PRINCIPLE 2: the stale family's worktree is removed by git on ITS parent clone, before the family is deleted",
@@ -1458,22 +1475,84 @@ def t_host_checks_again_before_acting():
     res = J.parse_results(out)[0]
     ok("a row that queued for the slot after the plan: target and worktree both skipped", [r["result"] for r in res] == ["skipped", "skipped"] and os.path.isdir(P["a_l6"]) and os.path.isdir(P["a_orphan"]))
     open(os.path.join(root, "locks", "BUILD-VM-IN-USE-A.lock"), "w").write("")
-    # a REUSE-HOLD on the slot: a line in its lock file, or a marker file
-    lockf = os.path.join(root, "locks", "BUILD-VM-IN-USE-A.lock")
-    for name, make, undo in (
-            ("a REUSE-HOLD line in the slot's lock file", lambda: open(lockf, "w").write('REUSE-HOLD {"id":"row-3","until_utc":"2026-12-13T00:00:00Z"}\n'), lambda: open(lockf, "w").write("")),
-            ("a REUSE-HOLD marker file in ~/locks ending in the slot's name", lambda: open(os.path.join(root, "locks", "REUSE-HOLD-A"), "w").close(), lambda: os.remove(os.path.join(root, "locks", "REUSE-HOLD-A"))),
-            ("a REUSE-HOLD marker file inside the slot folder", lambda: open(os.path.join(root, "review_lane-a", "REUSE-HOLD"), "w").close(), lambda: os.remove(os.path.join(root, "review_lane-a", "REUSE-HOLD")))):
-        make()
-        rc, out, err = runner(HOST, J.apply_script(conf, acts))
-        res = J.parse_results(out)[0]
-        ok("%s: the slot is live, target and worktree both skipped" % name, [r["result"] for r in res] == ["skipped", "skipped"] and "lock is busy" in res[0]["why"]
-           and "REUSE-HOLD" in res[0]["why"] and os.path.isdir(P["a_l6"]) and os.path.isdir(P["a_orphan"]))
-        undo()
-    open(os.path.join(root, "locks", "REUSE-HOLD-B"), "w").close()
+    # REUSE-HOLD, lane 6's real form: ~/review_lane/raw/reuse-hold/<main row tag>.hold, one line
+    #   target=<a slot's target> tag=<row tag> written=<epoch> ttl=<s> cap=<written + 12 h>
+    hd = os.path.join(root, "review_lane", "raw", "reuse-hold")
+    os.makedirs(hd)
+    now = int(time.time())
+    iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))     # noqa: E731
+
+    def hold_file_(tag, target, written, ttl=2700, cap=None, log=None):
+        for f in os.listdir(hd):
+            os.chmod(os.path.join(hd, f), 0o644)
+            os.remove(os.path.join(hd, f))
+        for f in os.listdir(P["logs"]):
+            if f.startswith("crapisched-"):
+                os.remove(os.path.join(P["logs"], f))
+        open(os.path.join(hd, tag + ".hold"), "w").write("target=%s tag=%s written=%d ttl=%d cap=%d\n" % (target, tag, written, ttl, written + 43200 if cap is None else cap))
+        if log is not None:
+            open(os.path.join(P["logs"], tag + ".log"), "w").write("REMOTE-RUN START sha=x\n== rc=0 step\n" + log)
+        return os.path.join(hd, tag + ".hold")
+
+    def seen():
+        i_ = J.parse_inventory(runner(HOST, J.inventory_script(conf))[1])
+        return i_["slots"]["review_lane-a"], i_["slots"]["review_lane-f"], {h["file"]: h for h in i_["holds"]}
+
+    tag = "crapisched-f9fc4ba2-a"
+    hold_file_(tag, P["a_l6"], now - 60)
+    sa, sf, hs = seen()
+    ok("a REUSE-HOLD whose row has not started and whose 45 minutes are not up is LIVE: its slot reads in use, the other slots do not",
+       hs[tag + ".hold"]["state"] == "live" and (sa["lock1"], sa["lock2"]) == ("busy", "busy") and sa["lock_line"].startswith("REUSE-HOLD " + tag) and (sf["lock1"], sf["lock2"]) == ("idle", "idle"))
+    rc, out, err = runner(HOST, J.apply_script(conf, acts + [{"action": "clean-target", "act": True, "path": P["a_guest"]}]))
+    res = J.parse_results(out)[0]
+    ok("the LIVE hold stays: handed straight to the host, both targets of the held slot and its worktree are skipped, with the hold as the reason",
+       [r["result"] for r in res] == ["skipped", "skipped", "skipped"] and "REUSE-HOLD " + tag in res[0]["why"] and os.path.isdir(P["a_l6"]) and os.path.isdir(P["a_guest"]) and os.path.isdir(P["a_orphan"]))
+    cf = dict(conf, protect=[P["protected"]], allow=[])
+    i_ = J.parse_inventory(runner(HOST, J.inventory_script(conf))[1])
+    pl = paths(J.plan(i_, cf, J.gather_references(i_, cf, HOST, c, roots=roots)), "clean-target")
+    ok("the budget's plan leaves the held slot's targets out and still takes another idle slot's", P["a_l6"] not in pl and P["a_guest"] not in pl and P["f_l6"] in pl)
+    hold_file_(tag, P["a_l6"], now - 7200, log="")
+    ok("a hold whose row is still running (its log has no DETACHED-END) is live two hours after it was written", seen()[0]["lock1"] == "busy" and "its row is running" in seen()[0]["lock_line"])
+    hold_file_(tag, P["a_l6"], now - 7200, log="DETACHED-END rc=0 utc=%s\n" % iso(now - 600))
+    ok("a hold whose row ended 10 minutes ago is live for the rest of its 45 minutes", seen()[0]["lock1"] == "busy" and "its row ended, held 3" in seen()[0]["lock_line"])
+    hold_file_(tag, P["a_l6"], now - 3 * 3600, log="DETACHED-END rc=0 utc=%s\n" % iso(now - 2 * 3600))
+    sa, sf, hs = seen()
+    ok("an EXPIRED hold does not protect: its row ended two hours ago", hs[tag + ".hold"]["state"] == "dead" and "expired" in hs[tag + ".hold"]["why"] and (sa["lock1"], sa["lock2"]) == ("idle", "idle"))
+    hold_file_(tag, P["a_l6"], now - 3600)
+    ok("an expired hold does not protect: written an hour ago and its row never started", seen()[2][tag + ".hold"]["state"] == "dead" and seen()[0]["lock1"] == "idle")
+    hold_file_(tag, P["a_l6"], now - 13 * 3600, log="")
+    sa, sf, hs = seen()
+    ok("a hold OLDER THAN THE 12 h CAP does not protect, even with its row still running", hs[tag + ".hold"]["state"] == "dead" and "12 h cap" in hs[tag + ".hold"]["why"] and sa["lock1"] == "idle")
+    hold_file_(tag, P["a_l6"], now - 13 * 3600, cap=now + 10 ** 6, log="")
+    ok("... nor does one whose cap field says later than written + 12 h", seen()[0]["lock1"] == "idle")
+    hf = hold_file_(tag, P["a_l6"], now - 60)
+    os.chmod(hf, 0)
+    sa, sf, hs = seen()
+    ok("an UNREADABLE hold file protects (fail closed): every slot reads in use and the file is named", hs[tag + ".hold"]["state"] == "unreadable"
+       and sa["lock1"] == "busy" and sf["lock1"] == "busy" and "cannot be read" in sf["lock_line"])
+    rc, out, err = runner(HOST, J.apply_script(conf, [{"action": "clean-target", "act": True, "path": P["f_l6"]}]))
+    ok("... and the host removes no target while it is there", J.parse_results(out)[0][0]["result"] == "skipped" and os.path.isdir(P["f_l6"]))
+    os.chmod(hf, 0o644)
+    open(hf, "w").write("not a hold line\n")
+    ok("a hold file that does not parse protects every slot too", seen()[1]["lock1"] == "busy")
+    os.utime(hf, (now - 13 * 3600,) * 2)
+    ok("... until the file itself is over 12 h old (no hold lives past the cap)", seen()[1]["lock1"] == "idle" and seen()[2][tag + ".hold"]["state"] == "dead")
+    hold_file_(tag, P["f_l6"], now - 60)
+    ok("a live hold on ANOTHER slot's target does not hold this one", seen()[0]["lock1"] == "idle" and seen()[1]["lock1"] == "busy")
+    hold_file_(tag, os.path.dirname(P["a_l6"]) + "b/remote-target-l6", now - 60)
+    ok("a hold on a slot whose name only starts like this one's (review_lane-ab) does not hold this one", seen()[0]["lock1"] == "idle")
+    hold_file_(tag, P["a_guest"], now - 60)
+    ok("a live hold on either target of a slot makes the whole slot in use", seen()[0]["lock1"] == "busy")
+    os.remove(os.path.join(hd, tag + ".hold"))
+    os.chmod(hd, 0)
+    ok("a hold folder that cannot be read protects every slot (fail closed)", seen()[0]["lock1"] == "busy" and seen()[1]["lock1"] == "busy")
+    os.chmod(hd, 0o755)
+    before_holds = sorted(os.listdir(hd))
+    hold_file_(tag, P["a_l6"], now - 3 * 3600, log="DETACHED-END rc=0 utc=%s\n" % iso(now - 2 * 3600))
     rc, out, err = runner(HOST, J.apply_script(conf, acts[1:]))
-    ok("a REUSE-HOLD marker for ANOTHER slot does not hold this one", J.parse_results(out)[0][0]["result"] == "removed")
-    os.remove(os.path.join(root, "locks", "REUSE-HOLD-B"))
+    ok("with only a dead hold the slot is idle again: its orphan worktree goes; the janitor never removes a hold file, dead or not",
+       J.parse_results(out)[0][0]["result"] == "removed" and os.path.isfile(os.path.join(hd, tag + ".hold")) and before_holds == [])
+    os.remove(os.path.join(hd, tag + ".hold"))
     # the target's own build lock is held
     import fcntl
     lk = open(P["a_l6"] + ".buildlock")
@@ -1495,6 +1574,14 @@ def t_host_checks_again_before_acting():
     rc, out, err = runner(HOST, J.apply_script(dict(conf, load_max=0, urgent_used_pct=0), acts[:1]))
     res = J.parse_results(out)[0]
     ok("past the urgent line the delete goes ahead whatever the load", res[0]["result"] == "deleted" and not os.path.exists(P["a_l6"]))
+    ok("... and its line says so: override DISK-OVERRIDE, the share of the disk used, load1 and the ceiling",
+       res[0].get("override") == "DISK-OVERRIDE" and isinstance(res[0]["used_pct"], float) and 0 < res[0]["used_pct"] < 100 and isinstance(res[0]["load1"], (int, float)) and res[0]["ceiling"] == 0)
+    rc, out, err = runner(HOST, J.apply_script(dict(conf, urgent_used_pct=0), [{"action": "clean-target", "act": True, "path": P["a_guest"]}]))
+    res = J.parse_results(out)[0]
+    ok("past the urgent line with the load UNDER the ceiling there is no override to report", res[0]["result"] == "deleted" and "override" not in res[0])
+    rc, out, err = runner(HOST, J.apply_script(dict(conf, load_max=0), [{"action": "delete-leftover", "act": True, "path": P["a_leftover"]}]))
+    res = J.parse_results(out)[0]
+    ok("an action stopped by the ceiling carries no override either", res[0]["result"] == "skipped" and "override" not in res[0])
     for p in mine:
         stop(p)
     c.close()
@@ -1643,6 +1730,25 @@ def t_temp_batches_and_blind_passes():
     ok("without the store's row list no target and no worktree goes; leftovers, dead offload keys and temp entries still do; a failed pass on record",
        all(os.path.lexists(P[k]) for k in ("a_l6", "a_guest", "f_l6", "a_orphan")) and not any(os.path.lexists(P[k]) for k in ("a_leftover", "off_dead", "tmp_dead"))
        and rec["ok"] is False and "the store's row list" in rec["result"])
+
+
+def t_override_is_logged_and_counted():
+    root, P, mine = build(live_procs=False)
+    conf, c, roots = setup(root, P)
+    rec, _ = apply_pass(dict(conf, scopes=J.DEFAULTS["scopes"], load_max=0, urgent_used_pct=0), c, roots)
+    L = log_lines()
+    ok("load at or over the ceiling and the disk past the urgent line: the pass acts, and EVERY action's JSON line carries override, used_pct, load1 and ceiling",
+       rec["ok"] and rec["actions"] == len(L) > 5 and all(x.get("override") == "DISK-OVERRIDE" and isinstance(x.get("used_pct"), float) and isinstance(x.get("load1"), (int, float)) and x.get("ceiling") == 0 for x in L))
+    ok("the pass record counts them and says so", rec["overrides"] == len(L) and "(%d under DISK-OVERRIDE" % len(L) in rec["result"])
+    w = J.write_last({HOST: rec})
+    ok("the count is in the dead-man file", w["hosts"][HOST]["overrides"] == len(L))
+    c.close()
+    root, P, mine = build(live_procs=False)
+    conf, c, roots = setup(root, P)
+    rec, _ = apply_pass(dict(conf, scopes=J.DEFAULTS["scopes"], urgent_used_pct=0), c, roots)
+    ok("the same pass with the load under the ceiling: no line carries an override and the count is 0",
+       rec["actions"] > 5 and rec["overrides"] == 0 and not [x for x in log_lines() if "override" in x])
+    c.close()
 
 
 def t_row_share_check():
