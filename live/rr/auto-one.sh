@@ -533,13 +533,17 @@ PY
 }
 headrows() { python3 -I - "$RR/launch" "$1" "$2" <<'PY' 2>/dev/null
 import glob, json, os, sys
-d, h8, H = sys.argv[1:4]; RS = json.loads(os.environ.get('AUTOONE_RSJ') or 'null') or {}; n = 0
+d, h8, H = sys.argv[1:4]; RS = json.loads(os.environ.get('AUTOONE_RSJ') or 'null') or {}; n = 0; tags = []
 for f in glob.glob(os.path.join(d, '*-' + h8 + '-*.json')):
     try: r = json.load(open(f))
-    except Exception: n += 1; continue
+    except Exception: n += 1; tags.append(os.path.basename(f)[:-5] + '(unreadable)'); continue
     if not isinstance(r, dict) or r.get('sha') != H: continue
-    n += (RS.get(os.path.basename(f)[:-5]) or ['absent'])[0] != 'notrun'
-print(n)
+    t = os.path.basename(f)[:-5]; st = RS.get(t) or ['absent', [], []]
+    # L6 12 Dec (optimiser 19:24Z, #84943 counted 4 for 3): an ENDED row counts only when at least one step has a numeric rc (st[2],
+    # rowstate's "ran"); a notrun row never counts; queued, running and not-yet-recorded rows count (they will run).
+    if st[0] == 'notrun' or (st[0] == 'ended' and len(st) > 2 and not st[2]): continue
+    n += 1; tags.append(t)
+print(n, ','.join(sorted(tags)) or '-')
 PY
 }
 # lastrelook_notrun <PR> <h8>: rc 0 = the newest re-look record at the head (l6one<PR>[r-z] / cover<PR>[r-z]one) is notrun in state.db.
@@ -630,8 +634,8 @@ PY
     [[ "$hn" =~ ^[0-9]+$ && "$hm" =~ ^[0-9]+$ ]] || { skip -r "$p" "$h8" "RELOOK-BUDGET #$p $h8: launches unreadable (budget ${AUTOONE_HEAD_BUDGET:-40})"; return 1; }
     [ "$hm" -lt "${AUTOONE_RELOOK_MANY:-10}" ] || { skip -r "$p" "$h8" "RELOOK-MANY #$p $h8: $hm re-look rows; stopping for this head"; return 1; }
     [ "$hn" -lt "${AUTOONE_HEAD_BUDGET:-40}" ] || { skip -r "$p" "$h8" "RELOOK-BUDGET #$p $h8: $hn launches (budget ${AUTOONE_HEAD_BUDGET:-40})"; return 1; }
-    local hr hc2=${AUTOONE_HEAD_CAP:-2}; hr=$(headrows "$h8" "$H"); [[ "$hr" =~ ^[0-9]+$ ]] || hr=$hc2   # RELOOK v3.2 (1); unreadable = at the cap
-    [ "$hr" -lt "$hc2" ] || { skip -r "$p" "$h8" "RELOOK-CAP #$p $h8: $hr rows ran at this head (cap $hc2, Captain: one build per PR head)"; return 1; }; fi
+    local hr htg hc2=${AUTOONE_HEAD_CAP:-2}; read -r hr htg <<< "$(headrows "$h8" "$H")"; [[ "$hr" =~ ^[0-9]+$ ]] || { hr=$hc2; htg=unreadable; }   # RELOOK v3.2 (1); unreadable = at the cap
+    [ "$hr" -lt "$hc2" ] || { skip -r "$p" "$h8" "RELOOK-CAP #$p $h8: $hr rows ran at this head (cap $hc2, Captain: one build per PR head; counted: ${htg:--})"; return 1; }; fi
   export AUTOONE_HAVE="$CV "
   git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || { [ "$DRY" = 1 ] || timeout 120 git -C "$G" fetch -q origin "$H" 2>/dev/null; }
   git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || { skip "$p" "$h8" "head not in the clone (fetch failed)"; return 1; }
@@ -688,9 +692,9 @@ PY
   #                            owner and L9.
   #   cap-1 (1): ONE row: the test row (or, with no test step missing, the gate row); gates that must wait are logged as CAP-HIT.
   #   0: unchanged (test row + gate row = 2).
-  if [ "$rl" != 1 ]; then local fr fc=${AUTOONE_HEAD_CAP:-2} fm; fr=$(headrows "$h8" "$H"); [[ "$fr" =~ ^[0-9]+$ ]] || fr=$fc
+  if [ "$rl" != 1 ]; then local fr ftg fc=${AUTOONE_HEAD_CAP:-2} fm; read -r fr ftg <<< "$(headrows "$h8" "$H")"; [[ "$fr" =~ ^[0-9]+$ ]] || { fr=$fc; ftg=unreadable; }
     if [ "$fr" -ge "$fc" ]; then fm=$(printf '%s ' "${S[@]%%|*}" "${GT[@]}"); unset AUTOONE_RSJ
-      skip -r "$p" "$h8" "CAP-HIT #$p $h8 ${fm% } :: $fr rows ran or wait at this head (cap $fc, Captain: one build per PR head); the owner and L9 decide"; return 1
+      skip -r "$p" "$h8" "CAP-HIT #$p $h8 ${fm% } :: $fr rows ran or wait at this head (cap $fc, Captain: one build per PR head; counted: ${ftg:--}); the owner and L9 decide"; return 1
     elif [ "$fr" -ge $((fc - 1)) ] && [ ${#S[@]} -gt 0 ] && [ ${#GT[@]} -gt 0 ]; then
       lg "CAP-HIT #$p $h8 ${GT[*]} :: $fr row ran or waits at this head; the test row takes the last place under the cap $fc (Captain: one build per PR head); the owner and L9 decide on these gates"; GT=(); fi; fi
   lab=$(printf '%s ' "${S[@]%%|*}")

@@ -21,7 +21,7 @@ import sys
 
 TSV = os.environ.get("CUTWATCH_TSV", "/var/tmp/example-lane/rr/cut-watch.tsv")
 DB = os.environ.get("CUTWATCH_DB", "/home/reviewer/train-v3/state.db")
-REPO = os.environ.get("CUTWATCH_REPO", "/home/reviewer/src/sample_project6")
+REPO = os.environ.get("CUTWATCH_REPO", "/var/tmp/cutwatch-repo.git")   # bare clone: a cut-time fetch never touches a working clone
 LOG_DIR = os.environ.get("CUTWATCH_LOG_DIR", "")
 GH = os.environ.get("CUTWATCH_GH", "gh")
 BH = os.environ.get("CUTWATCH_BH", "/var/tmp/lane-fleet/bh.sh")
@@ -30,6 +30,8 @@ HEX40 = re.compile(r"^[0-9a-f]{40}$")
 SAFE = re.compile(r"^[A-Za-z0-9._-]+$")
 TRUNC_AT = 1490          # the writer cuts items at 1500 chars; >= 1490 is treated as cut
 VS_STEP = "T:check-vector-security-suites"   # rule (a): its green suite summary may stand in for per-test lines
+TOKEN = re.compile(r"^[A-Za-z0-9_]+(::[A-Za-z0-9_]+)*$")   # MED-1 guard: any other token -> whole-step rule
+BOUNDARY = "CUTWATCH-FILE-BOUNDARY"   # between the row log and each kept gate log (ends a cargo section)
 MERGE_SLACK = 3600       # rows started this long before the merge commit's date are skipped (prune only)
 
 
@@ -152,7 +154,7 @@ def fetch_log(row):
             if os.path.isdir(d):
                 for n in sorted(os.listdir(d)):
                     parts.append(open(os.path.join(d, n), encoding="utf-8", errors="replace").read())
-            text = "\n".join(parts)
+            text = ("\n%s\n" % BOUNDARY).join(parts)
     else:
         host = row["host"] or ""
         if SAFE.match(tag) and SAFE.match(host):
@@ -161,7 +163,8 @@ def fetch_log(row):
             if isinstance(t0, int) and isinstance(t1, int):
                 gate = ("for p in $(grep -E '^GATE-LOG-KEPT /[A-Za-z0-9/._-]+$' \"$L\" | cut -d' ' -f2 | sort -u); do "
                         "find \"$(dirname \"$p\")\" -maxdepth 1 -type f -name \"$(basename \"$p\")-*.log\" "
-                        "-newermt @%d ! -newermt @%d -exec cat {} + 2>/dev/null; done" % (t0 - 60, t1 + 600))
+                        "-newermt @%d ! -newermt @%d -exec sh -c 'for f; do echo %s; cat \"$f\"; done' sh {} + 2>/dev/null; done; true"
+                        % (t0 - 60, t1 + 600, BOUNDARY))
             cmd = "L=~/review_lane/detached/%s.log; [ -s \"$L\" ] || { echo CUTWATCH-NO-LOG; exit 3; }; cat \"$L\"; %s" % (tag, gate)
             try:
                 r = subprocess.run(["bash", BH, host, "run", cmd], stdin=subprocess.DEVNULL,
@@ -222,12 +225,43 @@ def requirement(rec):
         return "T:" + base, [], "arm"
     if len(rec["items"]) >= TRUNC_AT:
         return step, [], "truncated"
-    if not items or items.startswith("UNREADABLE"):
-        return step, [], "unreadable"
-    names = [((tok.rsplit("::", 1) + [""])[0] if "::" in tok else "", tok.rsplit("::", 1)[-1]) for tok in items.split()]
-    if not all(n for _, n in names):
-        return step, [], "unreadable"
+    if not items or items.startswith("UNREADABLE") or items.startswith("WHOLE-STEP"):
+        return step, [], "whole-step"
+    toks = items.split()
+    if not all(TOKEN.match(t) for t in toks):          # MED-1 guard: e.g. old GATEEV-BAD lines with spaces
+        return step, [], "whole-step (guard)"
+    names = []
+    for t in toks:
+        parts = t.split("::")
+        names.append({"name": parts[-1], "suite": "::".join(parts[:-1]),
+                      "bin": parts[0] if len(parts) > 1 else "",
+                      "path": "::".join(parts[1:]) if len(parts) > 1 else t})
     return step, names, "named"
+
+
+HDR = re.compile(r"^\s*Running (?:tests/([A-Za-z0-9_-]+)\.rs|unittests \S+|\S+) \((?:\S*/)?deps/([A-Za-z0-9_]+)-[0-9a-f]+\)\s*$")
+SECTION_END = re.compile(r"^\s*(Running|Doc-tests) ")
+
+
+def binary_sections(text, binary):
+    """LOW-1: the lines under each cargo `Running ... (.../deps/<binary>-<hash>)` header (or
+    `Running tests/<binary>.rs (...)`) up to the next Running/Doc-tests header or file boundary."""
+    want = binary.replace("-", "_")
+    out, cur = [], None
+    for line in text.replace("\r", "").split("\n"):
+        if line == BOUNDARY or SECTION_END.match(line):
+            if cur is not None:
+                out.append("\n".join(cur))
+            cur = None
+            m = HDR.match(line)
+            if m and want in ((m.group(1) or "").replace("-", "_"), m.group(2).replace("-", "_")):
+                cur = []
+            continue
+        if cur is not None:
+            cur.append(line)
+    if cur is not None:
+        out.append("\n".join(cur))
+    return out
 
 
 def suite_lines(text, suite):
@@ -271,9 +305,17 @@ def red_n(con, rec, suite):
     return res
 
 
-def item_state(con, rec, label, text, suite, name):
-    """'ok' | why-not. Per-test `test ... ok` clears; a FAILED line blocks; for the vector gate a
-    green suite summary clears when failed=0 and passed >= N of the record's red run (rule (a))."""
+def item_state(con, rec, label, text, it):
+    """'ok' | 'failed...' (a red mark) | 'absent...' (no evidence either way).
+    Per-test `test ... ok` clears; a FAILED line blocks. A non-vector `<binary>::<path>` item reads
+    only that binary's cargo section (LOW-1). For the vector gate a green suite summary clears when
+    failed=0 and passed >= N of the record's red run (rule (a))."""
+    suite, name = it["suite"], it["name"]
+    if label != VS_STEP and it["bin"]:
+        secs = binary_sections(text, it["bin"])
+        if not secs:
+            return "absent (no %s test section)" % it["bin"][:60]
+        return test_state("\n".join(secs), it["path"])
     s = test_state(text, name)
     if s != "absent":
         return s
@@ -283,7 +325,7 @@ def item_state(con, rec, label, text, suite, name):
     if not lines:
         return "absent (no %s summary line)" % suite[:60]
     if any(w != "ok" or f != 0 for w, _, f, _ in lines):
-        return "absent (suite summary red)"
+        return "failed (suite summary red)"
     n, why = red_n(con, rec, suite)
     if n is None:
         return "absent (suite summary rule: N unreadable: %s)" % why
@@ -309,6 +351,8 @@ def candidate_rows(con, label):
             continue
         out.append({"tag": tag, "sha": (sha or "").lower(), "green": all(rc == 0 for rc in rcs),
                     "rcs": rcs, "started_at": t0, "ended_at": t1, "host": host})
+    # MED-2 newest wins: newest first by ended_at, then started_at, then tag
+    out.sort(key=lambda r: (r["ended_at"] or 0, r["started_at"] or 0, r["tag"]), reverse=True)
     return out
 
 
@@ -328,37 +372,38 @@ def judge(con, cut, rec):
         return "NOT-APPLICABLE", "merge %s not in cut head" % m[:8]
     label, names, rule = requirement(rec)
     mt = commit_time(m)
-    rows = candidate_rows(con, label)
-    contained, red, short = 0, [], []
-    for row in rows:
+    # MED-2: walk contained ended rows newest first. A red step or a FAILED named item decides OPEN
+    # (anything older, green or not, is outranked); a fully green row decides CLEARED; a green row
+    # with no evidence either way is passed over to the next older row.
+    contained, short = 0, []
+    for row in candidate_rows(con, label):
         if mt is not None and isinstance(row["started_at"], int) and row["started_at"] < mt - MERGE_SLACK:
             continue
         if not HEX40.match(row["sha"]) or is_ancestor(m, row["sha"]) is not True:
             continue
         contained += 1
+        at = "%s@%s" % (row["tag"], row["sha"][:8])
+        newer = " (newest deciding row; %d newer passed over)" % len(short) if short else " (newest deciding row)"
         if not row["green"]:
-            red.append("%s@%s rc=%s" % (row["tag"], row["sha"][:8], ",".join(map(str, row["rcs"]))))
-            continue
+            return "OPEN", "%s red at %s rc=%s%s" % (label, at, ",".join(map(str, row["rcs"])), newer)
         if not names:
-            return "CLEARED", "by %s@%s" % (row["tag"], row["sha"][:8])
+            return "CLEARED", "by " + at
         text = fetch_log(row)
         if text is None:
-            short.append("%s@%s log unreadable" % (row["tag"], row["sha"][:8]))
+            short.append("%s log unreadable" % at)
             continue
-        states = {n: item_state(con, rec, label, text, su, n) for su, n in names}
-        missing = [n for n, s in states.items() if s != "ok"]
+        states = [(it["name"], item_state(con, rec, label, text, it)) for it in names]
+        failed = [(n, st) for n, st in states if st.startswith("failed")]
+        if failed:
+            return "OPEN", "named test(s) not shown ok: %s %s rc 0 but %s%s" % (
+                at, label, "; ".join("%s %s" % (n[:80], st) for n, st in failed[:3]), newer)
+        missing = [(n, st) for n, st in states if st != "ok"]
         if not missing:
-            return "CLEARED", "by %s@%s" % (row["tag"], row["sha"][:8])
-        short.append("%s@%s %s rc 0 but %s" % (row["tag"], row["sha"][:8], label,
-                     "; ".join("%s %s" % (n[:80], states[n]) for n in missing[:3])))
+            return "CLEARED", "by " + at
+        short.append("%s %s rc 0 but %s" % (at, label, "; ".join("%s %s" % (n[:80], st) for n, st in missing[:3])))
     if contained == 0:
         return "OPEN", "no ended row at a head containing merge %s ran %s" % (m[:8], label)
-    bits = []
-    if short:
-        bits.append("named test(s) not shown ok: " + short[0] + (" (+%d more rows)" % (len(short) - 1) if len(short) > 1 else ""))
-    if red:
-        bits.append("%s red at %s" % (label, red[0]) + (" (+%d more)" % (len(red) - 1) if len(red) > 1 else ""))
-    return "OPEN", "; ".join(bits) or "no clearing row"
+    return "OPEN", "named test(s) not shown ok: " + short[0] + (" (+%d more rows)" % (len(short) - 1) if len(short) > 1 else "")
 
 
 def main(argv):
