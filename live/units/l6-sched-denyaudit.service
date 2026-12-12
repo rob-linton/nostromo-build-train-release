@@ -1,0 +1,11 @@
+[Unit]
+Description=L6 nightly cargo deny + cargo audit row at main tip (l6dnsched), Captain order 12 Dec 18:06 AEDT
+
+[Service]
+Type=oneshot
+Environment=L6_SCHED_GO=CAPTAIN-YES-20261212T0706Z-blockers-Both
+ExecStart=/usr/bin/bash -c 'echo "== START $(date -u +%%FT%%TZ)"; bash /var/tmp/example-lane/rr/lintcut/sched-deny-audit.sh </dev/null; echo "== END rc=$? $(date -u +%%FT%%TZ)"'
+StandardOutput=append:/var/tmp/example-lane/rr/lintcut/state/denyaudit-runs.log
+StandardError=append:/var/tmp/example-lane/rr/lintcut/state/denyaudit-runs.log
+TimeoutStartSec=infinity
+RuntimeMaxSec=infinity

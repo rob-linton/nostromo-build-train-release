@@ -3441,8 +3441,54 @@ def fg_clippy_why(cmd, unit, info, files):
     want = sorted({f for f, w in fg_feats(g0.ast) if w}) if isinstance(g0, FGX) else (['ALL'] if g0 == 'UNREADABLE' else sorted(g0))
     return f'{len(bad)} changed gated file(s) do not compile in it, e.g. {bad[0]} ({g0!r}); a row that clears it: cargo clippy -p {info["pkg"]} --all-targets' + (f' --features {",".join(want)}' if want and want != ['ALL'] else '') + ' -- -D warnings'
 
-def t_clippy(files, logs, p2u, freq=None):
-    """Pure given its inputs. (reasons, notes) for the clippy rule. freq (XO 6 Dec FEATURE-GATE H3): the crates' gate info."""
+# Captain 12 Dec 07:11:46Z ("yes, option 1", in the optimiser session; /var/tmp/bt-narrow-stage/LINT-AT-CUT-ORDER.md): lint
+# moves to the release cut and the scheduled main/int rows. With the flag file CLIPPY_AT_CUT_FLAG present, the CLIPPY RULE adds
+# NO reason for a missing clippy step; a clippy step that RAN red on the unit still refuses (a known red is never ignored); and
+# FEATURE-GATE H3 is met by a green TEST or CHECK build of the changed gated files (fg_build_why), never by clippy. Without the
+# flag, t_clippy is byte-for-byte the rule above. Pure: stage-cac/test-signer-clippy-at-cut.sh.
+CLIPPY_AT_CUT_FLAG = RR + '/CLIPPY-AT-CUT'
+def clippy_at_cut():
+    return os.path.exists(CLIPPY_AT_CUT_FLAG)
+
+def fg_build_why(unit, info, files, logs, cmdf):
+    """Pure given cmdf(log, label)->step command|None. CLIPPY-AT-CUT's H3: None when every CHANGED gated file of unit
+    compiles, with its features on, in some GREEN step at the head that is a cargo test/nextest call (fg_file_ok) or a
+    `cargo check` call (read as H3 reads a clippy call, so a tests/ file needs --all-targets/--tests), else the reason. A
+    crate whose gates its defaults turn on needs nothing (as H3: the default build compiles them). Fail closed on unreadable info."""
+    if not isinstance(info, dict): return 'its Cargo.toml [features] could not be read (fail closed)'
+    fs = set(files or ()); srcm = info.get('src', {})
+    left = {p for p in info['files'] if p in fs or srcm.get(p) in fs}
+    if not left or info.get('dflt_only'): return None
+    for f, v in sorted(logs.items()):
+        for lab in sorted({l for l, rc in v.get('steps', []) if rc == 0}):
+            cmd = cmdf(f, lab) if cmdf else None
+            if not cmd: continue
+            if re.search(r'\bcargo\s+check\b', cmd):
+                ck = re.sub(r'\bcargo\s+check\b', 'cargo clippy', cmd, count=1)
+                left = {q for q in left if fg_clippy_why(ck, unit, info, [q]) is not None}
+            left = {q for q in left if not (fg_file_ok(cmd, unit, info, q) or fg_src_built(cmd, unit, info, q))}
+            if not left: return None
+    return f'{len(left)} changed gated file(s) compile in no green test/check step at this head, e.g. {sorted(left)[0]} (CLIPPY-AT-CUT: a gated change needs a test or check build with its features, not clippy)'
+
+def fg_src_built(cmd, unit, info, q):
+    """Pure. CLIPPY-AT-CUT: True when src/ file q compiles in some cargo test/nextest invocation of cmd that targets the crate
+    (a --test selector still builds the lib, as a non-test build: cfg(test) off for q), with q's gate on. tests/ files: False
+    (fg_file_ok judges them). An any()/not() gate counts only under --all-features (as fg_file_ok)."""
+    if not q.startswith(unit + '/src/') or not isinstance(info, dict): return False
+    g = info['files'].get(q)
+    for d in fg_invocations(cmd):
+        how = fg_targets(d, unit, info['pkg'])
+        if how is None: continue
+        on = fg_closure(list(info['table']), info['table']) if d['all'] else _fg_on(d, how, info)
+        if isinstance(g, FGX):
+            if fg_eval(g.ast, on, fg_test_ctx(d, unit, q)): return True
+        elif d['all'] or (g != 'UNREADABLE' and g is not None and g <= on): return True
+    return False
+
+def t_clippy(files, logs, p2u, freq=None, at_cut=False, cmdf=None):
+    """Pure given its inputs. (reasons, notes) for the clippy rule. freq (XO 6 Dec FEATURE-GATE H3): the crates' gate info.
+    at_cut (Captain 12 Dec, the CLIPPY-AT-CUT flag): see CLIPPY_AT_CUT_FLAG above; cmdf = step_cmd (H3 by test/check build)."""
+    if at_cut: return t_clippy_at_cut(files, logs, p2u, freq, cmdf)
     need, notes = [], []
     for unit in clippy_rs_units(files):
         hit, near = None, []
@@ -3465,6 +3511,26 @@ def t_clippy(files, logs, p2u, freq=None):
                     near.append(f'{where}: names it without the full scope (' + ', '.join(x for x, bad in (('no --all-targets', not sc['all_targets']), ('no -D warnings', not sc['deny']), ('a lint loosened', sc['loose'])) if bad) + ')')
         if hit: notes.append(f'CLIPPY: {unit} linted: {hit}')
         else: need.append(f'T: unit {unit}: a .rs file changed and no green clippy step at this head lints it (one `cargo clippy -p <its package> --all-targets -- -D warnings` step)' + (' [' + '; '.join(near) + ']' if near else ''))   # r37 item 5: the full list
+    return need, notes
+
+def t_clippy_at_cut(files, logs, p2u, freq, cmdf):
+    """Pure given cmdf. CLIPPY-AT-CUT (Captain 12 Dec): (reasons, notes). Per clippy unit: a full-scope clippy step on the unit
+    that RAN red refuses (the same "T: unit" reason, red named); a missing clippy step adds only a note; a changed gated file
+    must compile in a green test/check build (fg_build_why), else a "T: unit ... FEATURE-GATE" reason."""
+    need, notes = [], []
+    for unit in clippy_rs_units(files):
+        red = []
+        for f, v in sorted(logs.items()):
+            st = dict(v.get('steps', []))
+            for lab, (n, cd, wired, cmd) in sorted(v.get('cl', {}).items()):
+                if lab not in st or st[lab] == 0: continue
+                sc = clippy_scope(cmd) if n == 1 else None
+                if n != 1 or sc is None or unit in clippy_covers(dict(sc, all_targets=True, deny=True, loose=False), p2u, cd):
+                    red.append(f'{os.path.basename(f)} {lab}: red rc={st[lab]}')
+        if red: need.append(f'T: unit {unit}: a clippy step at this head that lints it ran RED (CLIPPY-AT-CUT still refuses a known red) [' + '; '.join(red) + ']')
+        fw = fg_build_why(unit, freq[unit], files, logs, cmdf) if freq and unit in freq else None
+        if fw: need.append(f'T: unit {unit}: FEATURE-GATE (CLIPPY-AT-CUT H3): {fw}')
+        if not red and not fw: notes.append(f'CLIPPY-AT-CUT: {unit}: no per-PR clippy needed (lint runs at the release cut and the scheduled main/int rows; Captain 12 Dec)')
     return need, notes
 
 FG_H1 = '\x00H1 '   # an H1 gate's expression in t_head_inputs' gates map (fg_crate strips it and records info['h1'])
@@ -3619,7 +3685,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.10'   # .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.11'   # .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
@@ -3627,7 +3693,7 @@ def sig_data_files(H):
     return [RR + '/script-serves.txt', DOCS_AT_ONCE_ERE, DOCS_AT_ONCE_MOD, RR + '/gated-rows.tsv', RR + '/gated-rows.py',
             RR + '/grade-arm.py', RR + '/gaterow-need.py', RR + '/ci-grade.py', RR + '/precheck-doclinks.sh', RR + '/DOCS-PATH-SUSPENDED',
             THREE_PRED, '/var/tmp/lane-nine/union-status.sh', UNION_DIR + '/THREE-OFF', '/var/tmp/lane-nine/VACUOUS-ON', BH,
-            f'{HOST_STOPPED_DIR}/HOST-STOPPED-worker_a', f'{HOST_STOPPED_DIR}/HOST-STOPPED-worker_b', f'{HOST_STOPPED_DIR}/CI-DISABLED', os.path.join(SMO_DC_READ_DIR, H), INPROD_PY]
+            f'{HOST_STOPPED_DIR}/HOST-STOPPED-worker_a', f'{HOST_STOPPED_DIR}/HOST-STOPPED-worker_b', f'{HOST_STOPPED_DIR}/CI-DISABLED', os.path.join(SMO_DC_READ_DIR, H), INPROD_PY, CLIPPY_AT_CUT_FLAG]
 def skip_sig(p, m, H, logs):
     roll = sorted(f"{c.get('name') or c.get('context')}={c.get('status') or ''}/{c.get('conclusion') or c.get('state') or ''}" for c in (m.get('statusCheckRollup') or []))
     arms = sorted(f'{y}={_st(os.path.join(HA, y))}' for y in os.listdir(HA) if armlog(p, os.path.join(HA, y)) or re.fullmatch(rf'l6-{p}-res-[A-Za-z0-9-]+\.json', y))
@@ -4401,7 +4467,7 @@ def main():
                                            head_text=lambda pth: (lambda r: r[1] if r[0] == 0 else None)(sh(['git', '-C', G, 'show', f'{H}:{pth}'])), feat=feat, pr=p,
                                            base_text=lambda pth: (lambda mb_: (lambda r: r[1] if r[0] == 0 else '')(sh(['git', '-C', G, 'show', f'{mb_}:{pth}'])) if re.fullmatch(r'[0-9a-f]{40}', mb_) else None)((lambda r: r[1].strip() if r[0] == 0 else '')(sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H]))))
                         why += tn; ignored += tnotes
-                        cn, cnotes = t_clippy(tfl, logs, p2u, freq=freq); why += cn; ignored += cnotes   # XO 5 Dec clippy rule (+ FEATURE-GATE H3, XO 6 Dec)
+                        cn, cnotes = t_clippy(tfl, logs, p2u, freq=freq, at_cut=clippy_at_cut(), cmdf=step_cmd); why += cn; ignored += cnotes   # XO 5 Dec clippy rule (+ FEATURE-GATE H3, XO 6 Dec; CLIPPY-AT-CUT flag, Captain 12 Dec)
             for lab in need:
                 n = newest.get('T:' + lab) if isinstance(newest, dict) else None
                 if not n: why.append(f'G: gated row {lab} has no rc-0 step at this head (missing)')

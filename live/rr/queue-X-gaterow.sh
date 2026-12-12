@@ -22,10 +22,12 @@ set -u; cd /var/tmp/example-lane/rr
 H=${1:?sha}; TP=${2:?tagprefix}; G=${3:?gate scripts}; [ ${#H} = 40 ] || { echo NEED-FULL-SHA; exit 2; }
 # CAPTAIN ORDER 12 Dec 00:5x AEDT (relayed by observer-28; XO piece 1b, L6): no whole-crate tests-lane row FOR A CHANGE. Dropped here:
 # the plain scripts/check-tests-lane.sh and every +args form, except +--self-test (the lane script's own self-test) and +--all for a
-# release pre-cut row (tag prefix cr*: crall). Logged per gate; a row left with no gate is not launched.
+# release pre-cut row (tag crall), and +--all for the Captain's scheduled whole-suite row at main's tip (tag crsched; Captain
+# order 12 Dec 18:06 AEDT, observer condition iv: the scheduled-row exception is named here, no other cr* tag gets +--all).
+# Logged per gate; a row left with no gate is not launched.
 G2=; for g in $G; do case "$g" in
   scripts/check-tests-lane.sh+--self-test) G2="$G2 $g";;
-  scripts/check-tests-lane.sh+--all) case "$TP" in cr*) G2="$G2 $g";; *) echo "CAPTAIN-NO-WHOLECRATE ${H:0:8} $g dropped for $TP: +--all is the release pre-cut run only";; esac;;
+  scripts/check-tests-lane.sh+--all) case "$TP" in crall|crsched) G2="$G2 $g";; *) echo "CAPTAIN-NO-WHOLECRATE ${H:0:8} $g dropped for $TP: +--all is the release pre-cut run (crall) and the scheduled main run (crsched) only";; esac;;
   scripts/check-tests-lane.sh|scripts/check-tests-lane.sh+*) echo "CAPTAIN-NO-WHOLECRATE ${H:0:8} $g dropped for $TP: no whole-crate run per change (Captain 12 Dec)";;
   *) G2="$G2 $g";; esac; done; G=${G2# }
 [ -n "$G" ] || { echo "CAPTAIN-NO-WHOLECRATE NOLAUNCH ${H:0:8} $TP: no gate left, nothing launched"; exit 0; }

@@ -1,0 +1,11 @@
+[Unit]
+Description=L6 nightly cargo deny + cargo audit row at main tip (l6dnsched), Captain order 12 Dec 18:06 AEDT (timer)
+
+[Timer]
+OnCalendar=*-*-* 06:00:00 UTC
+AccuracySec=1s
+Persistent=false
+Unit=l6-sched-denyaudit.service
+
+[Install]
+WantedBy=timers.target

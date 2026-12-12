@@ -1,0 +1,11 @@
+[Unit]
+Description=L6 scheduled whole-suite row at main tip (crsched+crapisched) + lint at main and int tips (crlint/crlinti; v2, XO minute 18:18 AEDT), Captain order 12 Dec 18:06 AEDT
+
+[Service]
+Type=oneshot
+Environment=L6_SCHED_GO=CAPTAIN-YES-20261212T0706Z-blockers-Both
+ExecStart=/usr/bin/bash -c 'echo "== START $(date -u +%%FT%%TZ)"; bash /var/tmp/example-lane/rr/lintcut/sched-wholesuite-v2.sh </dev/null; echo "== END rc=$? $(date -u +%%FT%%TZ)"'
+StandardOutput=append:/var/tmp/example-lane/rr/lintcut/state/wholesuite-runs.log
+StandardError=append:/var/tmp/example-lane/rr/lintcut/state/wholesuite-runs.log
+TimeoutStartSec=infinity
+RuntimeMaxSec=infinity

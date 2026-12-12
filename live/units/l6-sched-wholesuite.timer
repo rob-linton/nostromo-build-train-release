@@ -1,0 +1,11 @@
+[Unit]
+Description=L6 scheduled whole-suite row at main tip (crsched+crapisched), Captain order 12 Dec 18:06 AEDT (timer)
+
+[Timer]
+OnCalendar=*-*-* 00,12:00:00 UTC
+AccuracySec=1s
+Persistent=false
+Unit=l6-sched-wholesuite.service
+
+[Install]
+WantedBy=timers.target
