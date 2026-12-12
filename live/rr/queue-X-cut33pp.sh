@@ -6,6 +6,11 @@
 # L6 2 Dec 18:3xZ: a step ends with (exit $l6r), never exit: the RAM-PG cap wrapper runs a capped step in a { } group,
 # so a bare exit ended the whole run after the api step (cut33pp-3dca208e, intpp-02f3bf03: sampleci steps NOT RUN). L6_PP_SKIP_API=1
 # runs the sampleci steps only (a follow-up at a sha whose api leg already ran). Backup .bak-exit.
+# L6 12 Dec (zlfloor v3; observer MUST-FIX): the sampleci-inference-serial step runs with --features inference-engine,test-license-injection
+# (the gated-rows.tsv sampleci-inference row's pair): without it, tests/zero_leak_harness.rs and
+# tests/pr_2026_07_05_provenance_envelope_zero_leak_e2e.rs (#![cfg(feature = "inference-engine")]) compiled to empty binaries and
+# "ran 0 tests" (crapi5d7e-7a5e22c4 hinf.out); test-license-injection is what the release-profile licence signing in
+# tests/common/licence.rs and pr_2026_10_15_inference_licence_gate_tests need. In plain English: run the zero-leak tests, not skip them.
 # usage: L6_SLOT=<x> queue-X-cut33pp.sh SCRATCH_SHA40   (scratch = main tip + #85094's 3 harness files, nothing else)
 (
 set -u; cd /var/tmp/example-lane/rr
@@ -21,7 +26,7 @@ API_STEP="$(NXR T:api-full api "-p sample_project-api --features $APIF")"; [ -n 
 q ${L6_PPTAG:-cut33pp}${L6_TAGSFX:-}-$S-${L6_SLOT} $H \
  "$API_STEP" \
  "$(NXR T:sampleci-nx sampleci "$HP")" \
- "T:sampleci-inference-serial|mkdir -p $D; R=$D/$S-hinf.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked -p sampleci-inference --no-fail-fast > \$R 2>&1; l6r=\$?; grep -E '^test .* FAILED|^test result|panicked' \$R | head -n 60; (exit \$l6r)" \
+ "T:sampleci-inference-serial|mkdir -p $D; R=$D/$S-hinf.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked -p sampleci-inference --features inference-engine,test-license-injection --no-fail-fast > \$R 2>&1; l6r=\$?; grep -E '^test .* FAILED|^test result|panicked' \$R | head -n 60; (exit \$l6r)" \
  "T:sampleci-doc|mkdir -p $D; R=$D/$S-hdoc.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked $HP -p sampleci-inference --doc > \$R 2>&1; l6r=\$?; grep -E 'FAILED|^test result: FAILED|^error' \$R | head -n 60; grep -c '^test result: ok' \$R; (exit \$l6r)"
 ) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error'
 )

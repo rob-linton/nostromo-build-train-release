@@ -1861,6 +1861,21 @@ def held(p, base, title):
 # XO one-off GO (3 Dec, runner PRs #85202/#85203 under the Captain's 12:09 order): a line in XO_GO_FILE
 # "<PR> <head40> <reason prefix> # <ruling>" drops ONLY reasons starting with that prefix, for that PR at EXACTLY that head
 # (any push voids it), and records "XO-GO one-off: ..." in the receipt. Never a pattern, never another head or reason.
+# L9 12 Dec XO-REQUIRE (XO order ~10:00Z, #86231): a line in XO_REQUIRE_FILE "<PR> <head40> <name> # <ruling>" adds the
+# reason "R: XO-REQUIRE <name> at <h8> (<ruling>)" for that PR at EXACTLY that head. Stricter only: nothing drops it (it is
+# added after the one-offs), and L9 removes the line by hand only after reading the named row green at that head.
+XO_REQUIRE_FILE = '/var/tmp/lane-nine/xo-require.txt'
+def xo_require(p, H, path=None):
+    try: lines = open(path or XO_REQUIRE_FILE).read().splitlines()
+    except FileNotFoundError: return []
+    except OSError: return [f'R: XO-REQUIRE file unreadable ({path or XO_REQUIRE_FILE})']
+    out = []
+    for l in lines:
+        body, _, ruling = l.partition('#'); f = body.split()
+        if len(f) < 3 or f[0] != str(p) or not re.fullmatch(r'[0-9a-f]{40}', f[1]) or f[1] != H: continue
+        out.append(f'R: XO-REQUIRE {" ".join(f[2:])} green at {H[:8]} ({ruling.strip() or "XO order"})')
+    return out
+
 XO_GO_FILE = '/var/tmp/lane-nine/xo-go-oneoff.txt'
 def xo_go_apply(p, H, why, path=None):
     """Pure-ish: returns (why_kept, notes). Reads path (default XO_GO_FILE); unreadable -> nothing dropped."""
@@ -3719,7 +3734,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.23'   # .18 L9 12 Dec KILLED-NO-STEP: a row ended rc=143/137 with no step is no reason (its labels stay needed; Captain via optimiser); .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.25'   # .25 L9 12 Dec XO-REQUIRE (xo-require.txt: a named reason per PR+head; XO order #86231)   # .18 L9 12 Dec KILLED-NO-STEP: a row ended rc=143/137 with no step is no reason (its labels stay needed; Captain via optimiser); .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
@@ -4130,8 +4145,8 @@ def rs_git_facts(G_, old, H, base_ref, sh_fn):
         for c in cs_:
             r, fl_ = sh_fn(['git', '-C', G_, 'diff-tree', '--no-commit-id', '--name-only', '-r', '--no-renames', c[0]])
             fs_ = [x for x in fl_.split('\n') if x.strip()] if r == 0 else None
-            if not fs_ or any(not DD_DOC_RE.fullmatch(x) for x in fs_):
-                return None, f'the chain {old[:8]}..{F_[:8]}: commit {c[0][:8]} is not documentation-only (Documentation/**/*.md)'
+            if not fs_ or any(not (DD_DOC_RE.fullmatch(x) or RS_SKILL_RE.fullmatch(x)) for x in fs_):
+                return None, f'the chain {old[:8]}..{F_[:8]}: commit {c[0][:8]} is not documentation-only (Documentation/**/*.md, .claude/skills/**/*.md)'
         chain = len(cs_)
     X = ps[2]
     if sh_fn(['git', '-C', G_, 'merge-base', '--is-ancestor', X, base_ref])[0] != 0: return None, f'its second parent {X[:8]} is not on the base'
@@ -4142,13 +4157,25 @@ def rs_git_facts(G_, old, H, base_ref, sh_fn):
     # still touches must be in the old diff with the SAME per-path patch-id; a path the old diff touched and the new one does
     # not is a RESTORATION, proved by blob identity (H:<path> == X:<path>, or absent at both). Anything else: no credit.
     DX = ':(exclude,glob)Documentation/**/*.md'
+    # observer 12 Dec: .claude/skills/**/*.md pages count like Documentation/**/*.md for RESTORATIONS ONLY: a skill page the old PR
+    # diff touched and the new one does not, with H:path == X:path, leaves the code patch-id; every other skill-page change stays in it.
+    def spaths(a, b):
+        r_, o_ = sh_fn(['git', '-C', G_, 'diff', '--name-only', '--no-renames', a, b, '--', ':(glob).claude/skills/**/*.md'])
+        return None if r_ != 0 else {x for x in o_.split('\n') if x.strip()}
+    so_, sn_ = spaths(mbo, old), spaths(X, H)
+    if so_ is None or sn_ is None: return None, 'the skill pages could not be listed'
+    srest = []
+    for d_ in sorted(so_ - sn_):
+        bh = sh_fn(['git', '-C', G_, 'rev-parse', '-q', '--verify', f'{H}:{d_}']); bx = sh_fn(['git', '-C', G_, 'rev-parse', '-q', '--verify', f'{X}:{d_}'])
+        if (bh[0] == 0) == (bx[0] == 0) and (bh[0] != 0 or bh[1].strip() == bx[1].strip()): srest.append(d_)
+    SX = [f':(exclude,literal){d_}' for d_ in srest]
     def pid(a, b, spec):
         r_, d_ = sh_fn(['git', '-C', G_, 'diff', '--no-renames', '--binary', a, b, '--'] + spec)
         if r_ != 0: return None
         if not d_.strip(): return 'EMPTY'
         r2, o2 = sh_fn(['git', 'patch-id', '--stable'], inp=d_)
         return o2.split()[0] if r2 == 0 and o2.split() else None
-    a_, b_ = pid(mbo, old, ['.', DX]), pid(X, H, ['.', DX])
+    a_, b_ = pid(mbo, old, ['.', DX] + SX), pid(X, H, ['.', DX] + SX)
     if not a_ or not b_: return None, 'patch-id could not be computed'
     if a_ != b_: return None, f'the PR\'s own change differs (code patch-id {a_[:8]} at {old[:8]} vs {b_[:8]} now): a resolution or an edit'
     def dpaths(a, b):
@@ -4160,7 +4187,7 @@ def rs_git_facts(G_, old, H, base_ref, sh_fn):
     for d_ in sorted(pn):
         x1, x2 = pid(mbo, old, [d_]), pid(X, H, [d_])
         if not x1 or not x2 or x1 != x2: return None, f'{d_}: its change differs from the signed head\'s (not a restoration to the base)'
-    restored = sorted(po - pn)
+    restored = sorted((po - pn) | set(srest))
     for d_ in restored:
         bh = sh_fn(['git', '-C', G_, 'rev-parse', '-q', '--verify', f'{H}:{d_}']); bx = sh_fn(['git', '-C', G_, 'rev-parse', '-q', '--verify', f'{X}:{d_}'])
         if (bh[0] == 0) != (bx[0] == 0) or (bh[0] == 0 and bh[1].strip() != bx[1].strip()): return None, f'{d_}: not restored to the base blob (H vs X differ)'
@@ -4299,6 +4326,7 @@ def anchors_cut_filter(why, kept):
 #  3. Never carried: as RESTACK (reds, NOT-RUN, gates and every non `cargo test -p` step, the arm, logs not ended rc 0, labels
 #     the new head ran). Receipt: "DOCS-DELTA-CREDIT <label> from <o8> docs <n> files, readers: none|<crate,...>".
 DD_DOC_RE = re.compile(r'Documentation/.+\.md')
+RS_SKILL_RE = re.compile(r'\.claude/skills/.+\.md')
 
 def docs_delta_candidate(p, H, moves_text):
     """Pure. The old head when the LATEST head-moves.log line for PR p with new == H is NOT a BASE-MERGE (that is RESTACK's)."""
@@ -5370,6 +5398,7 @@ def main():
                     why, acn_ = anchors_cut_filter(why, ac_kept(acf_)); ignored += acn_
             except Exception as e_: ignored.append(f'ANCHORS-AT-CUT: not applied ({type(e_).__name__}): line-number checks stay per PR')
             why, xg = xo_go_apply(p, H, why); ignored += xg
+            why = why + xo_require(p, H)   # L9 12 Dec XO-REQUIRE (after the one-offs: nothing drops it)
             if p in AT and AT[p] != CUR.get(p):   # a PAST head: its own check runs (GREEN = >=1, all completed, none failed); the current head uses ci-grade as live
                 _, cr = sh(['gh', 'api', f'repos/{REPO}/commits/{H}/check-runs?per_page=100', '-q', '.check_runs[]|.status+" "+(.conclusion//"")'])
                 cl = [l.split() for l in cr.splitlines() if l.strip()]
