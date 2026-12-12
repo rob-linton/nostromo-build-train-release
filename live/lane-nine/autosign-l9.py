@@ -3848,7 +3848,8 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.31+sec:'   # .31 L9 12 Dec: emit prints every G: gated-missing and R: running line past the 8-line summary (launch-missing reads them); --gated-decide passes the head's green-step evidence (GATED-NARROW); + SECURITY_GATES_SHA   # .30 L9 12 Dec HERMETIC pin TMPDIR=/tmp (L6: /home/builduser/tmp-s13y does not exist on worker_b); .29 L9 12 Dec HERMETIC (test-secrets-off-argv-s13y credited only from a GATE-ENV=clean env -i row; observer (4)) + API-ONLY-CLOSURE (the api-only-build keep reads only src/build files of crates in sample_project-api's normal+build dependency closure)   # .28 L9 12 Dec GATE-INVERT (observer ruling for the Captain: an ordinary unmapped gate credits on rc 0 + repo script + bare command + end line + clean vacuity screen; security gates (rr/security-gates.txt, missing = all) keep the positive line)
+GRADE_VERSION = '2026-12-12.32+sec:'   # .32 L9 12 Dec MOVED-TO-CUT: the signer reads rr/moved-to-cut.txt (observer ruling via XO; staged)
+_GV31 = '2026-12-12.31+sec:'   # .31 L9 12 Dec: emit prints every G: gated-missing and R: running line past the 8-line summary (launch-missing reads them); --gated-decide passes the head's green-step evidence (GATED-NARROW); + SECURITY_GATES_SHA   # .30 L9 12 Dec HERMETIC pin TMPDIR=/tmp (L6: /home/builduser/tmp-s13y does not exist on worker_b); .29 L9 12 Dec HERMETIC (test-secrets-off-argv-s13y credited only from a GATE-ENV=clean env -i row; observer (4)) + API-ONLY-CLOSURE (the api-only-build keep reads only src/build files of crates in sample_project-api's normal+build dependency closure)   # .28 L9 12 Dec GATE-INVERT (observer ruling for the Captain: an ordinary unmapped gate credits on rc 0 + repo script + bare command + end line + clean vacuity screen; security gates (rr/security-gates.txt, missing = all) keep the positive line)
 _GV27 = '2026-12-12.27'   # .27 L9 12 Dec GATED-NARROW (a test file's plain cfg(feature) covered by a green step that ran it; observer YES)   # .26 L9 12 Dec EVIDENCE-EXEMPT (Documentation/**/evidence/** needs no unit test; XO standing minute)   # .25 L9 12 Dec XO-REQUIRE (xo-require.txt: a named reason per PR+head; XO order #86231)   # .18 L9 12 Dec KILLED-NO-STEP: a row ended rc=143/137 with no step is no reason (its labels stay needed; Captain via optimiser); .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
@@ -4751,6 +4752,68 @@ def cut3_filter(why, kept):
         if kept.get(g): notes.append(f'GATE-PER-PR: {g} kept: {kept[g]}')
     return out, notes
 
+# --- MOVED-TO-CUT (L9 12 Dec; observer ruling via XO ~14:0xZ, PRIORITY ONE after the R41 signs): the signer reads
+# rr/moved-to-cut.txt, the SAME file the placer reads (rr/headgate.sh l6_strip_at_cut). A moved gate that NEVER RAN at this
+# head (the arm's NOT-RUN or cargo-blocked line, or a NOT-ARM need) is CUT-DEFERRED: it runs at the cut and in the scheduled
+# rows (Captain orders 08:01:41Z and 08:09:27Z). A gate that ran and went RED is never deferred (CUT3's FX rule, observer
+# 08:3x). Kept per PR: a PR that edits the gate's own files (column 2 "keep-if-edits:"), a PR in rr/CUT3-KEEP.txt (the placer
+# never strips those either), and every gate when the PR's changed files cannot be read. A "keep-if-gated:" line and the
+# "@gated-rows-labels" line are left to FGATE-AT-CUT (the signer's own gated decision, which the placer asks); a "when:<file>"
+# line applies only while rr/<file> exists. The file missing, unreadable, empty or with a column this code does not know ->
+# NO gate is deferred (fail closed). Pure: mtc_rules / mtc_filter (fixture stage-mtc/test-mtc.py).
+MTC_FILE = RR + '/moved-to-cut.txt'
+MTC_NOTE = 'Captain orders 12 Dec 08:01:41Z and 08:09:27Z; observer ruling, via XO: runs at the cut and in the scheduled rows'
+_MTC_RE = re.compile(r'A: arm (?:bad (\S+)(?: [^\n]*?)? rc=NOT-RUN|CB (\S+)(?: [^\n]*?)? rc=\S+:)(?: .*)?|N: NOT-ARM gate (\S+) needs .*', re.S)
+
+def mtc_rules(text):
+    """Pure. rr/moved-to-cut.txt -> [(line, regex, keep_globs, when_file, gated)], or None (missing, empty, a bad ERE or an
+    unknown column: fail closed, every gate stays required)."""
+    if not text or not text.strip(): return None
+    rules = []
+    for n, raw in enumerate(text.split('\n'), 1):
+        if not raw.strip() or raw.lstrip().startswith('#'): continue
+        cols = raw.split('\t'); pat = cols[0].strip()
+        keep, when, gated = [], None, False
+        for c in (x.strip() for x in cols[1:]):
+            if not c: continue
+            if c.startswith('keep-if-edits:'): keep = [g for g in c[len('keep-if-edits:'):].split(',') if g]
+            elif c.startswith('when:'): when = c[len('when:'):]
+            elif c.startswith('keep-if-gated:'): gated = True
+            else: return None
+        if pat.startswith('@'): rules.append((n, None, keep, when, True)); continue
+        try: rx = re.compile(pat)
+        except re.error: return None
+        rules.append((n, rx, keep, when, gated))
+    return rules or None
+
+def mtc_filter(why, rules, files, pr, keep_text, when_exists):
+    """Pure. (why without the CUT-DEFERRED reasons, notes)."""
+    import fnmatch
+    if not any(_MTC_RE.fullmatch(w) for w in why): return why, []
+    if rules is None:
+        return why, ['MOVED-TO-CUT: rr/moved-to-cut.txt missing, unreadable, empty or malformed: every moved gate stays required (fail closed)']
+    if str(pr) in {l.split()[0] for l in (keep_text or '').split('\n') if l.strip() and not l.lstrip().startswith('#')}:
+        return why, [f'MOVED-TO-CUT: #{pr} is in rr/CUT3-KEEP.txt: every moved gate stays per PR']
+    out, notes = [], []
+    for w in why:
+        m = _MTC_RE.fullmatch(w)
+        word = m and (m.group(1) or m.group(2) or m.group(3))
+        hit = None
+        if word:
+            for (n, rx, keep, when, gated) in rules:
+                if rx is None or not rx.search(word): continue
+                if when and not when_exists(when): continue
+                hit = (n, keep, gated); break
+        if not hit or hit[2]: out.append(w); continue
+        n, keep, _ = hit
+        if files is None:
+            out.append(w); notes.append(f'MOVED-TO-CUT: {word} kept per PR: changed files unreadable (fail closed)'); continue
+        own = [f for f in files if any(fnmatch.fnmatchcase(f, g) for g in keep)]
+        if own:
+            out.append(w); notes.append(f'MOVED-TO-CUT: {word} kept per PR: the PR edits its own file {own[0]} (moved-to-cut.txt:{n})'); continue
+        notes.append(f'CUT-DEFERRED: {word} (moved-to-cut.txt:{n}; {MTC_NOTE}); dropped "{w[:200]}"')
+    return out, notes
+
 # --- FGATE-AT-CUT (L9 12 Dec): CAPTAIN ORDER ~08:2xZ "do all four" (b) via optimiser; XO standing ruling (PR-hour cut, installed on
 # build, observer reviews after). A feature-variant gated row (crate[feature], gated-rows.py) and scripts/check-api-only-build.sh
 # are no longer required per PR UNLESS the PR touches feature-gated code of that crate: a changed .rs file whose base or head text
@@ -5619,6 +5682,16 @@ def main():
                     fbkeep_, fbf_ = fgate_keep_fn(p, H, frc, mb, cover=fg_cover_fn(logs, step_cmd), gn_notes=gnn_)
                     why, fbn_ = fgate_filter(why, fbkeep_); ignored += fbn_ + sorted(set(gnn_))
             except Exception as e_: ignored.append(f'FGATE-AT-CUT: not applied ({type(e_).__name__}): feature variants stay per PR')
+            try:   # MOVED-TO-CUT (observer ruling via XO 12 Dec): the signer reads rr/moved-to-cut.txt, the placer's own file
+                if any(_MTC_RE.fullmatch(w) for w in why):
+                    try: mtx_ = open(MTC_FILE).read()
+                    except OSError: mtx_ = None
+                    try: mtk_ = open(CUT3_KEEP_FILE).read()
+                    except OSError: mtk_ = ''
+                    mtf_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H) if frc == 0 else None
+                    why, mtn_ = mtc_filter(why, mtc_rules(mtx_), mtf_, p, mtk_, lambda f_: os.path.isfile(os.path.join(RR, os.path.basename(f_))))
+                    ignored += mtn_
+            except Exception as e_: ignored.append(f'MOVED-TO-CUT: not applied ({type(e_).__name__}): every moved gate stays required')
             try:   # ANCHORS-AT-CUT (Captain 09:06:40Z): line-number checks run at the cut
                 if any(w.startswith(('A: arm ', 'R: T:', 'D: regenerate', 'N: NOT-ARM')) for w in why):
                     acf_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H) if frc == 0 else None
