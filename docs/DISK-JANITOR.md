@@ -198,14 +198,21 @@ system's size **as the host reads it** (`df`: size, and the space a non-root wri
 
 **A slot is idle when all of these hold:**
 
-- its lock file `~/locks/BUILD-VM-IN-USE-<SLOT>.lock` exists, is readable and shows no `HOLDER`, `WAITING` or
-  `REUSE-HOLD` line, on two reads with the `/proc` scan between them, and no `REUSE-HOLD` marker file names the slot
-  (a file with REUSE-HOLD in its name inside the slot folder, or in `~/locks` ending in the slot's name);
+- its lock file `~/locks/BUILD-VM-IN-USE-<SLOT>.lock` exists, is readable and shows no `HOLDER` or `WAITING` line,
+  on two reads with the `/proc` scan between them;
+- no live **REUSE-HOLD** names one of its targets. Lane 6's form (installed 13:19Z on 12 Dec 2026,
+  `rr/lintcut/gates34-sched.sh`, `g34_reusehold`): `~/review_lane/raw/reuse-hold/<main row tag>.hold`, one line
+  `target=<a slot's target> tag=<row tag> written=<epoch> ttl=<s> cap=<written + 12 h>`. Live, as lane 6's own
+  reclaim helper reads it: before the cap, and the row's log has no `DETACHED-END` yet, or its end plus the ttl
+  (45 minutes) is still ahead, or there is no row log and written plus the ttl is still ahead. No hold lives past
+  12 h after it was written, whatever its cap field says. **A hold file or hold folder that cannot be read, or a file
+  that does not parse, holds every slot** (fail closed; lane 6's helper counts a malformed one as none) until the
+  file itself is 12 h old. The janitor never removes a hold file;
 - no process has the slot folder, or anything under it, as its cwd, in its command line or in `CARGO_TARGET_DIR`;
 - the store's row list is under 10 minutes old and has no queued or running row on the slot;
 - the picker's ledger (`rr/slotpick-recent.txt`) is readable and has no pick of the slot in the last 600 s.
 
-The first two are read on the host and read **again on the host just before each action**, from a fresh read of
+The first three are read on the host and read **again on the host just before each action**, from a fresh read of
 `/proc` for every action. The last two are known only on the fleet box, at plan time. For a target the host also
 takes the target's own build lock (`<target>.buildlock`, `flock -n`) for the rename, and reads the slot lock once
 more after the rename: if a row took the slot in that instant and has not made a new target, the target is put back.
@@ -262,7 +269,13 @@ whatever the config says; nor are `/`, `/dev`, `/proc`, `/sys`, `/run`, `/home`.
 ## Load, sizes and time
 
 - **Load ceiling 80**, as in the old script: no `du` and no delete while load1 is at or over it, except past the
-  urgent line. A pass skipped for load is recorded as such.
+  urgent line (85% used). Every action that goes through for that reason carries, on its own JSON line,
+  `"override": "DISK-OVERRIDE", "used_pct": <n>, "load1": <n>, "ceiling": <n>`, and the pass record counts them
+  (`overrides`). A pass skipped for load is recorded as such.
+- **Every delete runs at idle priority**: `ionice -c3 nice -n19` in front of each `rm`, each `git worktree remove`
+  and the temp batch. The test reads the priority from the processes themselves.
+- **Units.** Sizes are printed in GB of 10^9 bytes, as the store and the watchdog count; `df -BG` shows GiB (2^30),
+  so the disk df calls 7,935G reads 8,519.5 GB here. The dry head says both once. The policy keys on percentages.
 - **Sizes are measured cheaply**: `du -sx` on candidates of the scopes that are on, one at a time, under
   `ionice -c3 nice -n19` with a 120 s limit, never on a slot in use, and for 120 s a pass at most. A size not
   measured in time reads "?"; the path is still taken in its turn.
@@ -313,15 +326,22 @@ the host or on the fleet box. With no `--scope` it lists the scopes the policy h
 
 ## Install
 
-Not installed on 12 Dec 2026. The steps, at a minute the observer names (`CLAUDE.md`, [private quotation omitted]):
+Not installed on 12 Dec 2026. The reviewer's order (13 Dec 2026), at a minute the observer names (`CLAUDE.md`,
+"Changing the live train"):
 
-1. Pull the checkout: `git -C ~/src/build-train pull --rebase`.
-2. Read a dry list and take it to the reviewer (above).
-3. The old loop (`l6-reclaim-loop.service`) may go on while only the three shipped scopes are on. It is stopped the
-   day `budget` is enabled: never two cleaners of the same thing ("One owner", above).
+1. **Merge** the branch, then **pull** the installed checkout: `git -C ~/src/build-train pull --rebase`.
+2. **ONE `--apply` by hand**, reading the JSON log as it goes. It runs the scopes the policy has on: `reclaim`,
+   `offload`, `gatearm`.
+
+```
+python3 -B ~/src/build-train/train/bin/disk_janitor.py --apply --host worker_b --verbose
+tail -n 40 ~/train-v3/disk-janitor.jsonl
+```
+
+3. **Read back free space**: `cat ~/train-v3/disk-janitor.last` (free bytes after the pass), against the host page.
 4. Check linger, which every unit of the train relies on to start at boot without a login:
    `loginctl show-user $USER -p Linger` must print `Linger=yes`.
-5. Copy the two unit files and enable the **timer**:
+5. Copy the two unit files, **enable the timer**, and **read back** the timer list:
 
 ```
 install -m 0644 ~/src/build-train/train/units/train-disk-janitor.service ~/src/build-train/train/units/train-disk-janitor.timer ~/.config/systemd/user/
@@ -329,6 +349,9 @@ systemctl --user daemon-reload
 systemctl --user enable --now train-disk-janitor.timer
 systemctl --user list-timers train-disk-janitor.timer --no-pager
 ```
+
+6. **The old reclaim loop (`l6-reclaim-loop.service`) keeps running** until the `budget` scope is live, and
+   retires the same day: never two cleaners of the same thing ("One owner", above).
 
 **After a reboot it comes back by itself.** The timer is `WantedBy=timers.target`, so once enabled the user manager
 starts it at every boot (linger on). It is `Persistent=true`, so a pass missed while the box was down runs at once.
@@ -361,9 +384,8 @@ last good pass, is over 30 minutes old. It is a patch file, not applied.
   run only against a temp folder on the fleet box (bash 5.3, uutils coreutils, bfs, GNU awk, GNU xargs). They use
   `df --output`, `du -sx -B1`, `stat -c`, `find -printf`, `find -user -mmin`, `ls -l`, `grep -azH`, `sort`, `sed`,
   `awk`, `xargs -d`, `flock`, `timeout`, `nice`, `ionice` and git. The first dry pass is their first run on the host.
-- **REUSE-HOLD.** Its real form was not found: neither `/tmp/lane_six/l6-reclaim-idle.sh` nor `rr/slotpick.sh` says
-  REUSE-HOLD on 12 Dec 2026, nor does the product repo at `origin/main`. The janitor takes a REUSE-HOLD line in a
-  slot's lock file and a REUSE-HOLD marker file as a hold. Confirm the real form before `budget` is switched on.
+- **REUSE-HOLD** is read in lane 6's form from its writer (`g34_reusehold`) and from the reclaim helper lane 6
+  installed (`/tmp/lane_six/apislot-inst.5ysb/l6-reclaim-idle.sh`, sha256 revision-e067dbc37). No real hold file was seen.
 - **`tmp`: the top 30 by size are of the entries measured**, which is the next batch (20,000 at most) as far as the
   measuring budget reaches, not of all 207,087. Give it `--measure-budget`.
 - **`~/review_lane/raw/<tag>/*.out` over 14 days old** are not pruned (asked for; not built). `raw` is listed.
