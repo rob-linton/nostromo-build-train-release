@@ -174,6 +174,14 @@ eval "$(declare -f q | sed 's/head -n 40/head -n 400/; s/grep -E -A4/grep -E -A6
 # L6 5 Dec (c; L9: exactly ONE GATE-CMD line per script per row): with the flag, the T: tail section of q() skips GATE-CMD
 # lines (the P grep keeps the one line); without the flag q() is untouched.
 if [ "${L6_GATEROW_CMDLINE:-0}" = 1 ]; then eval "$(declare -f q | sed 's#tail -n 30 \(/tmp/l6o[^;]*\);;#grep -av ^GATE-CMD \1 | tail -n 30;;#')"; fi
+# Build-train optimiser 12 Dec (Captain's train; L6 defect 02:44Z: a 7-gate gaterow for #86239 was refused before launch, 132,425
+# bytes over one ssh argument, MAX_ARG_STRLEN 131,071, after the base-tip overlay and the GATEEV snippet grew each step). As
+# queue-X-l9union.sh has done since 4 Dec (L9, #85378), the row's command goes to the host on STDIN as its input file
+# (detached-rr.py --stdin-input -> ~/review_lane/detached/<tag>.in, sha256-checked) and the row runs `bash <that file>`, so no
+# size limit applies. A slot whose q() launches any other way keeps today's argv launch, said in one GATEROW-LAUNCH line.
+l6qd=$(declare -f q); l6qo='-- "$c" > "$tag.launch.out" 2>&1 < /dev/null'
+l6qn='--stdin-input -- "bash \"\$HOME/review_lane/detached/$tag.in\"" > "$tag.launch.out" 2>&1 <<< "$c"'
+if [[ "$l6qd" == *"$l6qo"* ]]; then eval "${l6qd/"$l6qo"/"$l6qn"}"; echo "GATEROW-LAUNCH stdin-input (slot ${L6_SLOT})"; else echo "GATEROW-LAUNCH argv (slot ${L6_SLOT}: unknown q() launch line)"; fi
 . /var/tmp/example-lane/rr/q-faildetail.sh   # FD (L7 draft): a failing step keeps its panic/assert lines and every [test-lane] line
 # L6 3 Dec (XO/observer, tests-lane batch trial): L6_STEP_ENV="K=V ..." is exported at the start of every step of this row
 # (names [A-Z_][A-Z0-9_]*, values [A-Za-z0-9._/:-]*, anything else refuses the launch). L6_ prefix: the launch record keeps it.
@@ -322,5 +330,5 @@ print(base64.b64encode(json.dumps(d).encode()).decode())' 2>/dev/null) || l6rcb=
 done
 q ${TP}-${H:0:8}-${L6_SLOT} $H "${A[@]}"
 [ "$l6wcg_mode" != off ] && declare -F l6wcg_report >/dev/null && l6wcg_report   # TEST-SCOPE-B guard: report the launch (switch on only)
-) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^TL-DUP |^TL-BASE |^WCG |^TL-NOTDUE|^NARROW-BASE '
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^TL-DUP |^TL-BASE |^WCG |^TL-NOTDUE|^NARROW-BASE |^GATEROW-LAUNCH '
 )
