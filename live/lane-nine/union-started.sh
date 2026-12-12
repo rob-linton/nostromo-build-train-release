@@ -7,7 +7,7 @@
 #   QUEUED           the log exists and has no REMOTE-RUN START (still waiting in its slot queue)
 #   UNKNOWN          no log, the host is unreadable, or a START with no readable epoch (callers never stop on UNKNOWN)
 set -u; tag=${1:?tag}
-case "${tag##*-}" in h|i|j|k|p|q|r|s|x|y|z|a|b|c|d|e|f|g|1b|1c|1d|1e) H=worker_a;; l|m|n|o|t|u|v|w|[0-9]|2[b-g]) H=worker_b;;
+case "${tag##*-}" in h|i|j|k|p|q|r|s|x|y|z|a|b|c|d|e|f|g|1b|1c|1d|1e) H=worker_a;; l|m|n|o|t|u|v|w|[0-9]|2[b-o]) H=worker_b;;
   *) echo UNKNOWN; exit 0;; esac
 o=$(timeout 60 bash ${UNION_BH:-/var/tmp/lane-fleet/bh.sh} $H run "L=\$HOME/review_lane/detached/$tag.log; [ -f \$L ] || { echo UNKNOWN; exit 0; }
   s=\$(grep -m1 '^REMOTE-RUN START' \$L) || { echo QUEUED; exit 0; }

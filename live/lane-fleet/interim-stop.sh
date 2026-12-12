@@ -13,7 +13,7 @@ while [ $# -gt 0 ]; do case $1 in --dry-run) DRY=1;; --cap-min) CAP=$2; shift;; 
 AWS=${ISTOP_AWS:-aws}; BH=${ISTOP_BH:-/var/tmp/lane-fleet/bh.sh}; RR=${ISTOP_RR:-/var/tmp/example-lane/rr}; REG=ap-southeast-2; T0=$(date +%s)
 case $H in
   worker_a) IID=i-00000000000000000; SL='h i j k p q r s x y z a b c d e f g';;
-  worker_b) IID=i-00000000000000000; SL='l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g';;
+  worker_b) IID=i-00000000000000000; SL='l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o';;
   worker_c) IID=i-00000000000000000; SL='3a 3b 3c 3d 3e 3f 3g 3h 3i 3j 3k 3l 3m 3n 3o 3p 3q 3r 3s 3t 3u 3v 3w 3x';;
   *) echo "usage: interim-stop.sh <worker_a|worker_b|worker_c> [--dry-run] [--cap-min N]"; exit 2;;
 esac
