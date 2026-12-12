@@ -112,6 +112,17 @@ DEFAULTS = {
     # 2026: the old loop logged a load skip on 394 of its 931 worker_b passes. 85% used is about where the watchdog's
     # DISK alert opens by level (1,200 GB free of 7,935).
     "urgent_used_pct": 85,
+    # Pacing (the reviewer, 13 Dec 2026). Load is not I/O: the first hand pass was skipped at load1 100.79 with the disk
+    # at 73%. The scopes reclaim, offload and gatearm act at ANY load. What slows a pass is real I/O pressure: before
+    # each action the host reads "some avg10" of io_pressure_file; over io_brake_avg10 it waits io_brake_sleep_s and
+    # reads again; a brake that has not cleared in io_brake_max_s ends the pass. If that file cannot be read there is no
+    # brake, and the load ceiling then holds for EVERY action of that pass (fail closed). The ceiling stays as it was
+    # for the budget scope and for all measuring (du).
+    "io_pressure_file": "/proc/pressure/io",
+    "io_brake_avg10": 30,
+    "io_brake_sleep_s": 60,
+    "io_brake_max_s": 600,
+    "scheduler_file": "",          # "" = /sys/block/<the disk under host_root>/queue/scheduler; a path here is for tests
     "row_limit_s": 21600,          # a row cannot run longer than this
     "worktree_grace_s": 600,       # an orphan worktree is older than the row limit plus this
     "stale_days": 7,               # a stale family has had no file activity for this long (read to depth 3)
@@ -166,6 +177,7 @@ RECLAIM = re.compile(r"\.reclaim-[0-9]{8}T[0-9]{6}Z$")
 TARGET_PREFIX = "remote-target-"
 ACTION_KIND = {"delete-leftover": "reclaim", "remove-offload": "offload", "remove-gatearm": "cwt", "remove-worktree": "worktree",
                "remove-family": "family", "clean-target": "target", "clean-tmp": "tmp"}
+ANY_LOAD = ("reclaim", "offload", "gatearm")      # these act at any load; the IO-BRAKE paces them
 SCOPE_OF = {"delete-leftover": "reclaim", "remove-offload": "offload", "remove-gatearm": "gatearm", "remove-worktree": "worktrees",
             "remove-family": "owners", "needs-owner-confirmation": "owners", "clean-target": "budget", "clean-tmp": "tmp"}
 GATEARM_PR = re.compile(r"^wt-(\d{4,6})(?:-par)?$")
@@ -718,9 +730,72 @@ TMP_RESERVE=@@TMP_RESERVE@@
 STALE_S=@@STALE_S@@
 APPLY_S=@@APPLY_S@@
 NEVER_TOP=@@NEVER_TOP@@
-RESULT=skipped; WHY=""; EV=""; TS=""; OVERRIDE=""
+PSI_FILE=@@PSI_FILE@@
+BRAKE_AVG10=@@BRAKE_AVG10@@
+BRAKE_SLEEP=@@BRAKE_SLEEP@@
+BRAKE_MAX=@@BRAKE_MAX@@
+SCHED_FILE=@@SCHED_FILE@@
+RESULT=skipped; WHY=""; EV=""; TS=""; OVERRIDE=""; PSI=""; PSI_OK=1; BRAKES=0; BRAKED_S=0; END=0
 
 refuse() { RESULT=refused; WHY=$1; }
+io_avg10() {   # -> PSI: the "some avg10" of the I/O pressure file; 1 when the file or the number cannot be read
+  local l
+  PSI=""
+  [ -r "$PSI_FILE" ] || return 1
+  while IFS= read -r l || [ -n "$l" ]; do
+    case "$l" in some\ *avg10=*) l=${l#*avg10=}; PSI=${l%% *}; break;; esac
+  done < "$PSI_FILE"
+  [[ "$PSI" =~ ^[0-9]+([.][0-9]+)?$ ]] || { PSI=""; return 1; }
+}
+psi_over() {   # is PSI over the brake line? (hundredths, whole-number arithmetic)
+  local i=${PSI%.*} f=0
+  [[ "$PSI" == *.* ]] && f=${PSI#*.}
+  f=${f}00; f=${f:0:2}
+  [ $((10#$i * 100 + 10#$f)) -gt $((BRAKE_AVG10 * 100)) ]
+}
+io_brake() {   # $1 the action's index. The IO-BRAKE: while I/O pressure is over the line, say so, sleep, read again.
+               # 0 = go on. 1 = it has not cleared in BRAKE_MAX seconds (or the pass's time would run out): end the pass.
+  local waited=0
+  [ "$PSI_OK" = 1 ] || return 0
+  while :; do
+    if ! io_avg10; then
+      PSI_OK=0
+      printf '{"k":"note","note":"IO-BRAKE lost: %s can no longer be read; the load ceiling applies to every action from here"}\n' "$PSI_FILE"
+      return 0
+    fi
+    psi_over || return 0
+    if [ "$waited" -ge "$BRAKE_MAX" ] || [ $((END - SECONDS)) -lt "$BRAKE_SLEEP" ]; then return 1; fi
+    BRAKES=$((BRAKES + 1))
+    printf '{"k":"brake","avg10":%s,"index":%s,"line":%s,"waited":%s,"sleep":%s,"utc":"%s"}\n' "$PSI" "$1" "$BRAKE_AVG10" "$waited" "$BRAKE_SLEEP" "$(printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)"
+    sleep "$BRAKE_SLEEP"
+    waited=$((waited + (BRAKE_SLEEP > 0 ? BRAKE_SLEEP : 1))); BRAKED_S=$((BRAKED_S + BRAKE_SLEEP))
+  done
+}
+gate_any() {   # for the scopes that act at any load (reclaim, offload, gatearm): the IO-BRAKE is their pacing. Only when
+               # the pressure file cannot be read does the load ceiling hold for them too (fail closed).
+  [ "$PSI_OK" = 1 ] && return 0
+  load_ok
+}
+io_scheduler() {   # -> DEV, SCHED, IONICE_OK: the disk under ROOT and its active I/O scheduler (the bracketed word of
+                   # /sys/block/<disk>/queue/scheduler). ionice -c3 slows a delete only under bfq (or the old cfq).
+  local src name link f line
+  DEV=unknown; SCHED=unknown; IONICE_OK=false
+  f=$SCHED_FILE
+  if [ -z "$f" ]; then
+    src=$(df --output=source "$ROOT" 2>/dev/null | tail -n 1); name=${src##*/}
+    [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || return 0
+    DEV=$name
+    if [ -e "/sys/class/block/$name/partition" ]; then      # a partition (nvme0n1p1, sda1): its disk is the folder above
+      link=$(readlink -f "/sys/class/block/$name" 2>/dev/null); link=${link%/*}; DEV=${link##*/}
+    fi
+    f="/sys/block/$DEV/queue/scheduler"
+  else DEV=${f%/queue/scheduler}; DEV=${DEV##*/}; fi
+  [[ "$DEV" =~ ^[A-Za-z0-9._-]+$ ]] || DEV=unknown
+  [ -r "$f" ] && IFS= read -r line < "$f" || return 0
+  case "$line" in *"["*"]"*) line=${line#*[}; SCHED=${line%%]*};; *) SCHED=${line:-unknown};; esac
+  [[ "$SCHED" =~ ^[A-Za-z0-9._-]+$ ]] || SCHED=unknown
+  case "$SCHED" in bfq|cfq) IONICE_OK=true;; esac
+}
 gate_load() {   # the load ceiling holds, except past the urgent line (urgent_used_pct of the disk used): there a delete goes
                 # ahead whatever the load, and when the load IS at or over the ceiling the action's line says DISK-OVERRIDE
   local u
@@ -769,7 +844,7 @@ do_reclaim() {   # a folder a cleaner renamed aside and never finished deleting
   [[ "$n" =~ $RECLAIM_RE ]] || { refuse "not a cleaner's own .reclaim-<stamp> name"; return; }
   [ "$up" = "$ROOT" ] || [ "${up%/*}" = "$ROOT" ] || { refuse "not at the top of the host root, of a slot folder or of the offload folder"; return; }
   [ -d "$p" ] && [ ! -L "$p" ] || { WHY="gone, or not a real folder"; return; }
-  gate_load || { WHY="load1 $LOAD1 is at or over the ceiling $LOADMAX"; return; }
+  gate_any || { WHY="I/O pressure cannot be read on this host, so the load ceiling holds: load1 $LOAD1 is at or over $LOADMAX"; return; }
   scan_recent 20; hits "$p" all      # nothing can start using a folder that was renamed aside: a scan of the last 20 s serves
   if [ "$NHIT" != 0 ]; then WHY="$NHIT process(es) name it (a delete may be running)"; EV="\"procs\":[$HITS]"; return; fi
   EV='"procs":0'
@@ -827,7 +902,7 @@ do_worktree() {   # an orphan row worktree: through git on its parent clone, nev
   slot=${BASH_REMATCH[1]}
   [[ "$n" =~ $ROWWT_RE ]] || { refuse "not a row worktree name (<sha40>-<unixtime>): kept-* and every other name stay"; return; }
   [ -d "$p" ] && [ ! -L "$p" ] || { WHY="gone, or not a real folder"; return; }
-  gate_load || { WHY="load1 $LOAD1 is at or over the ceiling $LOADMAX"; return; }
+  load_ok || { WHY="load1 $LOAD1 is at or over the ceiling $LOADMAX"; return; }
   slot_idle_now "$d" "$slot" || return
   hits "$p" all
   if [ "$NHIT" != 0 ]; then WHY="$NHIT process(es) name the worktree"; EV="\"procs\":[$HITS]"; return; fi
@@ -852,7 +927,7 @@ do_family() {   # a stale top-level folder the allow file names: its worktrees t
     lock_of "${BASH_REMATCH[1]}"
     [ ! -e "$LOCKF" ] || { refuse "a slot with a lock file is never a stale family"; return; }
   fi
-  gate_load || { WHY="load1 $LOAD1 is at or over the ceiling $LOADMAX"; return; }
+  load_ok || { WHY="load1 $LOAD1 is at or over the ceiling $LOADMAX"; return; }
   scan_procs; hits "$p" all
   if [ "$NHIT" != 0 ]; then WHY="$NHIT process(es) name it"; EV="\"procs\":[$HITS]"; return; fi
   NOW=$(printf '%(%s)T' -1); newest "$p"
@@ -879,7 +954,7 @@ do_offload() {   # a dead offload key: its wt through git when git knows it, the
   [ "$up" = "$ROOT/$OFFDIR" ] || { refuse "not a key folder of ~/$OFFDIR"; return; }
   [[ "$n" =~ $RECLAIM_RE ]] && { refuse "a leftover is not a key"; return; }
   [ -d "$p" ] && [ ! -L "$p" ] || { WHY="gone, or not a real folder"; return; }
-  gate_load || { WHY="load1 $LOAD1 is at or over the ceiling $LOADMAX"; return; }
+  gate_any || { WHY="I/O pressure cannot be read on this host, so the load ceiling holds: load1 $LOAD1 is at or over $LOADMAX"; return; }
   scan_recent 20; hits "$OFFDIR/$n" all      # the pass holds this key's own lock on the fleet box: no new run of it can begin
   if [ "$NHIT" != 0 ]; then WHY="$NHIT process(es) name the key"; EV="\"procs\":[$HITS]"; return; fi
   NOW=$(printf '%(%s)T' -1); key_newest "$p"
@@ -910,7 +985,7 @@ do_cwt() {   # a dead entry of a worktree folder (~/gatearm/wt-<PR>-par): throug
   case "$n" in target-*) refuse "a cargo target, not a worktree"; return;; esac
   [[ "$n" =~ $RECLAIM_RE ]] && { refuse "a leftover is not a worktree"; return; }
   [ -d "$p" ] && [ ! -L "$p" ] || { WHY="gone, or not a real folder"; return; }
-  gate_load || { WHY="load1 $LOAD1 is at or over the ceiling $LOADMAX"; return; }
+  gate_any || { WHY="I/O pressure cannot be read on this host, so the load ceiling holds: load1 $LOAD1 is at or over $LOADMAX"; return; }
   scan_recent 5; hits "$p" all
   if [ "$NHIT" != 0 ]; then WHY="$NHIT process(es) have it as cwd, name it or hold a file open in it"; EV="\"procs\":[$HITS]"; return; fi
   NOW=$(printf '%(%s)T' -1); m=$(stat -c %Y -- "$p" 2>/dev/null)
@@ -930,7 +1005,7 @@ do_cwt() {   # a dead entry of a worktree folder (~/gatearm/wt-<PR>-par): throug
 do_tmp() {   # one batch of a temp folder's dead entries. The list is made again here, from a fresh read of /proc.
   local d=$1 list e n=0 gone=0 inuse
   [ -d "$d" ] && [ ! -L "$d" ] || { WHY="gone, or not a real folder"; return; }
-  gate_load || { WHY="load1 $LOAD1 is at or over the ceiling $LOADMAX"; return; }
+  load_ok || { WHY="load1 $LOAD1 is at or over the ceiling $LOADMAX"; return; }
   INUSE=$(tmp_inuse)
   list=$(tmp_candidates "$d" list)
   inuse=0; [ -z "$INUSE" ] || inuse=$(printf '%s\n' "$INUSE" | grep -c "^$d/")
@@ -948,12 +1023,27 @@ do_tmp() {   # one batch of a temp folder's dead entries. The list is made again
 }
 
 main() {
-  local kind path left fb jp jw END=$((SECONDS + APPLY_S)) n=0 late=0
+  local kind path left fb jp jw n=0 late=0 idx=0 waiting=0 ended="" T0=$SECONDS
+  END=$((SECONDS + APPLY_S))
   TS=$(printf '%(%Y%m%dT%H%M%SZ)T' -1)
   free_bytes; load_now; num "$FREE"
-  printf '{"k":"start","free":%s,"load1":"%s","stamp":"%s"}\n' "$N" "$LOAD1" "$TS"
+  io_scheduler
+  if io_avg10; then jp=$PSI; else PSI_OK=0; jp=null; fi
+  printf '{"k":"start","free":%s,"load1":"%s","stamp":"%s","device":"%s","scheduler":"%s","ionice_effective":%s,"io_avg10":%s,"io_brake":%s}\n' \
+    "$N" "$LOAD1" "$TS" "$DEV" "$SCHED" "$IONICE_OK" "$jp" "$([ "$PSI_OK" = 1 ] && echo true || echo false)"
+  if [ "$PSI_OK" != 1 ]; then
+    jstr "$PSI_FILE"
+    printf '{"k":"note","note":"IO-BRAKE not available: %s cannot be read; the load ceiling (%s) applies to every action of this pass"}\n' "$J" "$LOADMAX"
+  fi
   while IFS=$'\t' read -r -u 3 kind path; do
     [ -n "$kind" ] || continue
+    idx=$((idx + 1))
+    if [ -n "$ended" ]; then waiting=$((waiting + 1)); continue; fi
+    if ! io_brake "$idx"; then      # the brake did not clear: the pass ends here, cleanly; this action and the rest wait
+      ended="IO-BRAKE"; waiting=$((waiting + 1))
+      printf '{"k":"brake-end","avg10":%s,"index":%s,"brakes":%s,"braked_s":%s}\n' "${PSI:-null}" "$idx" "$BRAKES" "$BRAKED_S"
+      continue
+    fi
     RESULT=skipped; WHY=""; EV=""; OVERRIDE=""
     free_bytes; num "$FREE"; fb=$N
     left=$((END - SECONDS))
@@ -984,7 +1074,8 @@ JANITOR_ACTIONS
     [ -d "$path" ] && timeout 120 git --git-dir="$path" worktree prune >/dev/null 2>&1 </dev/null
   done
   free_bytes; num "$FREE"
-  printf '{"k":"end","acts":%s,"late":%s,"pruned":%s,"free":%s}\n' "$n" "$late" "${#PRUNE[@]}" "$N"
+  printf '{"k":"end","acts":%s,"late":%s,"pruned":%s,"free":%s,"ended":"%s","waiting":%s,"io_brakes":%s,"io_braked_s":%s,"secs":%s}\n' \
+    "$n" "$late" "${#PRUNE[@]}" "$N" "$ended" "$waiting" "$BRAKES" "$BRAKED_S" "$((SECONDS - T0))"
 }
 main </dev/null
 exit 0
@@ -1038,6 +1129,12 @@ def _glob_rx(pattern):
     """A keep-list pattern (l6-rampg*, eic-*) as an awk/ERE regex over a whole entry name. A literal dot or plus is
     written [.] or [+]: no backslash, which awk -v would read as an escape of its own."""
     return "^" + "".join(".*" if c == "*" else "." if c == "?" else ("[" + c + "]" if c in ".+" else c) for c in pattern) + "$"
+
+
+def _abs(path):
+    if not SAFE_PATH.match(path or "") or ".." in path.split("/"):
+        raise ValueError("not a plain absolute path: %r" % path)
+    return path
 
 
 def _rel(path):
@@ -1116,6 +1213,8 @@ def apply_script(cfg, actions, keep_names=None):
         APPLY_SH, RESTORE_FREE_PCT=100 - cfg["restore_used_pct"], URGENT_FREE_PCT=100 - cfg["urgent_used_pct"],
         OFF_AGE=cfg["offload_idle_h"] * 3600, TMP_RESERVE=cfg["apply_budget_s"] // 4 if last and lines else 0,
         STALE_S=cfg["stale_days"] * 86400, APPLY_S=cfg["apply_budget_s"], NEVER_TOP=shlex.quote(cfg["never_top"]),
+        PSI_FILE=shlex.quote(_abs(cfg["io_pressure_file"])), BRAKE_AVG10=cfg["io_brake_avg10"], BRAKE_SLEEP=cfg["io_brake_sleep_s"],
+        BRAKE_MAX=cfg["io_brake_max_s"], SCHED_FILE=shlex.quote(_abs(cfg["scheduler_file"]) if cfg["scheduler_file"] else ""),
         ACTIONS="\n".join(lines + last))
 
 
@@ -1196,8 +1295,9 @@ def parse_inventory(text):
 
 
 def parse_results(text):
-    """The apply script's output -> (acts, start line, end line: None when it did not finish, [temp entries removed])."""
-    acts, start, end, gone = [], None, None, []
+    """The apply script's output -> (acts, start line, end line: None when it did not finish, [temp entries removed]).
+    The start line also carries "brakes" (each IO-BRAKE wait) and "notes" (what the host said once)."""
+    acts, start, end, gone, brakes, notes = [], None, None, [], [], []
     for line in (text or "").splitlines():
         if line.startswith("TMPGONE "):
             gone.append(line[8:])
@@ -1213,6 +1313,12 @@ def parse_results(text):
             start = r
         elif r.get("k") == "end":
             end = r
+        elif r.get("k") in ("brake", "brake-end"):
+            brakes.append(r)
+        elif r.get("k") == "note":
+            notes.append(r.get("note"))
+    if start is not None:
+        start["brakes"], start["notes"] = brakes, notes
     return acts, start, end, gone
 
 
@@ -2093,6 +2199,27 @@ def log_result(host, planned, result, path=None):
     return rec
 
 
+def pass_line(host, fields, path=None):
+    """A line of the pass itself in the JSON log (its start, each IO-BRAKE), beside the lines of its actions."""
+    rec = dict({"ts": T.iso(), "host": host}, **{k: v for k, v in fields.items() if not (k == "ts" and v is None)})
+    with open(path or state_path("disk-janitor.jsonl"), "a") as f:
+        f.write(json.dumps(rec, sort_keys=True) + "\n")
+    return rec
+
+
+def summary(host, mode, rec, secs):
+    """The one line a pass prints: free space before and after (GB of 10^9 bytes, and GiB as df -BG shows them), actions
+    done by scope, bytes freed by the before/after difference, IO-BRAKEs and elapsed seconds."""
+    by = rec.get("by_scope") or {}
+    diff = rec.get("freed_by_difference")
+    return ("disk-janitor %s %s: %s; free %s GB (%s) -> %s GB (%s); freed by the difference %s GB; actions %s; io_brakes %d (%d s braked); "
+            "scheduler %s (ionice %s); elapsed %d s" % (
+                mode, host, rec.get("result"), gb(rec.get("free_before")), gib(rec.get("free_before")), gb(rec.get("free_bytes")), gib(rec.get("free_bytes")),
+                gb(diff) if isinstance(diff, int) else "?", ", ".join("%s %d" % (x, by[x]) for x in SCOPES if x in by) or "none",
+                rec.get("io_brakes") or 0, rec.get("io_braked_s") or 0, rec.get("scheduler") or "?",
+                {True: "effective", False: "NOT effective"}.get(rec.get("ionice_effective"), "?"), secs))
+
+
 def write_last(hosts, path=None):
     """<STATE>/disk-janitor.last: the dead-man file. Written by EVERY apply pass, whatever it did: t (when), ok_t (the
     last pass that read a host and decided, or was skipped for a stated reason), and each host's free bytes and
@@ -2117,7 +2244,8 @@ def one_pass(host, cfg, mode, conn=None, runner=None, args=None, out=print, root
     """One host, one pass. mode "dry" prints and writes nothing; "apply" acts. -> the pass record (for the dead-man file
     and the janitor.pass event). ok is True for a pass that decided, and for a skip with a stated reason."""
     runner = runner or T.ssh_host
-    rec = {"mode": mode, "ok": False, "result": "", "free_bytes": None, "actions": 0, "bytes_freed": 0, "planned": 0, "overrides": 0}
+    rec = {"mode": mode, "ok": False, "result": "", "free_bytes": None, "actions": 0, "bytes_freed": 0, "planned": 0, "overrides": 0,
+           "io_brakes": 0, "io_braked_s": 0, "by_scope": {}, "free_before": None}
     verbose = bool(args and args.verbose)
     if mode == "apply" and os.path.exists(state_path("DISK-JANITOR-OFF")):
         rec.update(ok=True, result="off: %s is present" % state_path("DISK-JANITOR-OFF"))
@@ -2190,7 +2318,9 @@ def one_pass(host, cfg, mode, conn=None, runner=None, args=None, out=print, root
         over = float(h.get("load1")) >= cfg["load_max"]
     except (TypeError, ValueError):
         over = True
-    if over and not urgent:
+    # The whole pass is skipped for load only when nothing in it may act at any load: reclaim, offload and gatearm are
+    # paced by the IO-BRAKE on the host, not by load (the reviewer, 13 Dec 2026).
+    if over and not urgent and not any(a.get("scope") in ANY_LOAD for a in doing):
         rec.update(ok=not blind, result="skipped for load: load1 %s is at or over the ceiling %d (%d action(s) wait)%s" % (h.get("load1"), cfg["load_max"], len(doing), blind))
         return rec
     # offload keys: take each key's own lock (offload.sh's /tmp/offload-<key>.lock) for the length of the pass
@@ -2211,7 +2341,17 @@ def one_pass(host, cfg, mode, conn=None, runner=None, args=None, out=print, root
     finally:
         for fd in held.values():
             os.close(fd)
-    results, _, end, gone = parse_results(text)
+    results, start, end, gone = parse_results(text)
+    start = start or {}
+    rec.update(scheduler=start.get("scheduler"), device=start.get("device"), ionice_effective=start.get("ionice_effective"),
+               free_before=start.get("free"), io_brake=start.get("io_brake"))
+    # the first line of the pass in the log: the I/O scheduler (ionice -c3 slows a delete only under bfq), then each brake
+    pass_line(host, {"pass": "start", "scopes": rec.get("scopes"), "planned": len(doing), "device": start.get("device"), "scheduler": start.get("scheduler"),
+                     "ionice_effective": start.get("ionice_effective"), "free_before": start.get("free"), "load1": start.get("load1"),
+                     "io_avg10": start.get("io_avg10"), "io_brake_available": start.get("io_brake"), "notes": start.get("notes") or []})
+    for b in start.get("brakes") or []:
+        pass_line(host, {"event": "IO-BRAKE" if b.get("k") == "brake" else "IO-BRAKE-END", "avg10": b.get("avg10"), "action_index": b.get("index"),
+                         "line": cfg["io_brake_avg10"], "waited": b.get("waited"), "ts": b.get("utc")})
     if gone:   # every temp entry removed, by name, beside the log (one line each would drown the log itself)
         with open(state_path("disk-janitor-tmp-removed.log"), "a") as f:
             f.write("".join("%s %s %s\n" % (T.iso(), host, g) for g in gone))
@@ -2224,6 +2364,7 @@ def one_pass(host, cfg, mode, conn=None, runner=None, args=None, out=print, root
         rec["overrides"] += 1 if r.get("override") else 0
         if r.get("result") in ("deleted", "removed", "partial"):
             rec["actions"] += 1
+            rec["by_scope"][p.get("scope")] = rec["by_scope"].get(p.get("scope"), 0) + 1
         if r.get("result") in ("deleted", "removed"):
             rec["bytes_freed"] += p.get("bytes") or 0
         rec["tmp_removed"] = rec.get("tmp_removed", 0) + int(((r.get("evidence") or {}).get("count") or 0) if r.get("kind") == "tmp" else 0)
@@ -2237,6 +2378,13 @@ def one_pass(host, cfg, mode, conn=None, runner=None, args=None, out=print, root
         rec["result"] = "error: the apply script did not finish (rc %s; %d of %d action(s) reported): %s" % (rc, len(results), len(doing), (err or "").strip()[-160:])
         return rec
     rec["free_bytes"] = end.get("free", rec["free_bytes"])
+    rec.update(io_brakes=end.get("io_brakes") or 0, io_braked_s=end.get("io_braked_s") or 0, waiting=end.get("waiting") or 0, host_secs=end.get("secs"))
+    if isinstance(rec.get("free_before"), int) and isinstance(rec["free_bytes"], int):
+        rec["freed_by_difference"] = rec["free_bytes"] - rec["free_before"]
+    if end.get("ended") == "IO-BRAKE":      # a clean end: what was done is done, the rest waits for the next pass
+        rec.update(ok=not blind, result="ended on IO-BRAKE: I/O pressure stayed over %d (some avg10) for %d s; %d of %d planned action(s) acted, %d wait%s" % (
+            cfg["io_brake_avg10"], cfg["io_brake_max_s"], rec["actions"], len(doing), rec["waiting"], blind))
+        return rec
     late = (" (%d left for the next pass: the pass's time was up)" % end["late"]) if end.get("late") else ""
     ovr = (" (%d under DISK-OVERRIDE: load at or over the ceiling, disk past %d%% used)" % (rec["overrides"], cfg["urgent_used_pct"])) if rec["overrides"] else ""
     rec.update(ok=not blind, result="applied: %d of %d planned action(s) acted%s%s%s" % (rec["actions"], len(doing), ovr, late, blind))
@@ -2251,6 +2399,7 @@ def main(argv=None):
     ap.add_argument("--scope", help="the scopes to plan, comma-separated, or all (default: scopes in the policy). One of: " + ", ".join(SCOPES))
     ap.add_argument("--verbose", action="store_true", help="also list every candidate left alone, with its reason")
     ap.add_argument("--all-sizes", action="store_true", help="measure every idle slot's targets even above the floor")
+    ap.add_argument("--max-actions", type=int, metavar="N", help="at most N actions this run (overrides max_actions in the policy)")
     ap.add_argument("--measure-budget", type=int, help="seconds of du the inventory may spend (default: measure_budget_s)")
     ap.add_argument("--json", action="store_true", help="dry mode: print the inventory, references and plan as one JSON object")
     ap.add_argument("--row-check", metavar="SLOT", help="one row's use against its share: exit 0 within, 3 over, 4 not known")
@@ -2268,6 +2417,10 @@ def main(argv=None):
         scopes_on(cfg)
     except ValueError as e:
         ap.error(str(e))
+    if a.max_actions is not None:
+        if a.max_actions < 1:
+            ap.error("--max-actions takes a number from 1 up")
+        cfg["max_actions"] = a.max_actions
     if a.measure_budget:
         cfg["measure_budget_s"] = a.measure_budget
         cfg["du_timeout_s"] = max(cfg["du_timeout_s"], a.measure_budget // 3)      # one 171 GB leftover takes more than 120 s
@@ -2327,14 +2480,18 @@ def main(argv=None):
             rec = one_pass(host, cfg, mode, conn=conn, args=a)
         except Exception as e:   # noqa: BLE001  (a pass that breaks still writes its dead-man line, as a failure)
             rec = {"mode": mode, "ok": False, "result": "error: %s: %s" % (type(e).__name__, e), "free_bytes": None, "actions": 0,
-                   "bytes_freed": 0, "planned": 0, "overrides": 0}
+                   "bytes_freed": 0, "planned": 0, "overrides": 0, "io_brakes": 0, "io_braked_s": 0, "by_scope": {}, "free_before": None}
         recs[host] = rec
-        if mode == "apply" or not rec["ok"] or rec["result"].startswith("skipped"):
+        if mode == "apply":
+            print(summary(host, mode, rec, int(time.time() - t0)), flush=True)
+        elif not rec["ok"] or rec["result"].startswith("skipped"):
             print("disk-janitor %s %s: %s%s" % (mode, host, rec["result"],
                                                "" if rec["free_bytes"] is None else "; free %s GB" % gb(rec["free_bytes"])), flush=True)
         if mode == "apply":
             try:
                 T.emit(conn, "janitor.pass", host, mode=mode, ok=rec["ok"], result=rec["result"], actions=rec["actions"], overrides=rec.get("overrides", 0),
+                       io_brakes=rec.get("io_brakes", 0), io_braked_s=rec.get("io_braked_s", 0), scheduler=rec.get("scheduler"),
+                       ionice_effective=rec.get("ionice_effective"), by_scope=rec.get("by_scope") or {},
                        planned=rec["planned"], bytes_freed=rec["bytes_freed"], secs=int(time.time() - t0),
                        disk_free_gb=None if rec["free_bytes"] is None else round(rec["free_bytes"] / GB, 1))
                 if conn is not None:

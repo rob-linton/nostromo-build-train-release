@@ -44,6 +44,17 @@ with open(os.path.join(TMP, "shim", "git"), "w") as _f:
 os.chmod(os.path.join(TMP, "shim", "git"), 0o755)
 # ... and rm can be made to wait once, so a test can start a process BETWEEN two actions of one host script
 PRIO_LOG = os.path.join(TMP, "prio.log")
+# the IO-BRAKE: the host reads this file where /proc/pressure/io would be, and its sleep is this shim
+PSI = os.path.join(TMP, "pressure-io")
+PSI_LOW = "some avg10=1.50 avg60=2.00 avg300=3.00 total=1\nfull avg10=0.50 avg60=0.10 avg300=0.10 total=1\n"
+PSI_HIGH = "some avg10=80.25 avg60=72.39 avg300=68.70 total=63115543868\nfull avg10=62.94 avg60=56.49 avg300=49.76 total=3\n"
+SLEEP_LOG = os.path.join(TMP, "sleep.log")
+SLEEP_HOOK = os.path.join(TMP, "sleep-hook")
+with open(os.path.join(TMP, "shim", "sleep"), "w") as _f:
+    _f.write('#!/bin/sh\necho "$*" >> "%s"\n'
+             'if [ -e "%s.clear" ]; then printf "some avg10=1.00 avg60=9 avg300=9 total=1\\n" > "%s"; exit 0; fi\n'
+             'if [ -e "%s.fast" ]; then exit 0; fi\nexec "%s" "$@"\n' % (SLEEP_LOG, SLEEP_HOOK, PSI, SLEEP_HOOK, shutil.which("sleep")))
+os.chmod(os.path.join(TMP, "shim", "sleep"), 0o755)
 REAL_RM = shutil.which("rm")
 RM_HOOK = os.path.join(TMP, "rm-hook")
 with open(os.path.join(TMP, "shim", "rm"), "w") as _f:
@@ -1130,8 +1141,13 @@ def setup(root, P, **kw):
     # always over the line (a real disk cannot be filled to order): cleaning starts at 0% used and goes on to 0% used
     # other_cleaner_re is empty because this box may itself be running the old loop; the rule has its own test
     conf = cfg(host_root=root, start_used_pct=0, restore_used_pct=0, urgent_used_pct=100, load_max=10 ** 6, min_target_gb=0, other_cleaner_re="",
-               tmp_dirs=P["tmpd"] + " " + P["vtmp"], offload_lock_fmt=os.path.join(FLEET_LOCKS, "offload-{key}.lock"))
+               tmp_dirs=P["tmpd"] + " " + P["vtmp"], offload_lock_fmt=os.path.join(FLEET_LOCKS, "offload-{key}.lock"), io_pressure_file=PSI)
     conf.update(kw)
+    open(PSI, "w").write(PSI_LOW)             # no I/O pressure unless a test says so
+    for x in (".clear", ".fast"):
+        if os.path.exists(SLEEP_HOOK + x):
+            os.remove(SLEEP_HOOK + x)
+    open(SLEEP_LOG, "w").close()
     roots = [{"name": "rr", "dir": T.RR, "globs": ("*.sh", "*.py"), "recursive": False}]
     return conf, c, roots
 
@@ -1167,6 +1183,11 @@ def apply_pass(conf, c, roots, runner_override=None):
     rec = J.one_pass(HOST, conf, "apply", conn=c, runner=runner_override or runner, args=Args, out=lines.append, roots=roots, rr=T.RR)
     c.commit()
     return rec, lines
+
+
+def act_lines():
+    """The log's lines of actions (a pass also writes its head and its IO-BRAKEs there)."""
+    return [x for x in log_lines() if x.get("action")]
 
 
 def log_lines():
@@ -1375,7 +1396,8 @@ def t_apply_both_halves():
     ok("no half-deleted folder is left behind", not [n for d, dirs, _ in os.walk(root) for n in dirs if ".reclaim-" in n])
     ok("the slot keeps its clone, its build-lock files and its remote-wt folder", os.path.isdir(P["a_clone"]) and os.path.isfile(P["a_l6"] + ".buildlock") and os.path.isdir(os.path.dirname(P["a_orphan"])))
     ok("the row-named folder git does not know is left where it is (never rm), and was never planned", os.path.isfile(os.path.join(P["a_notgit"], "file")))
-    L = log_lines()
+    L = act_lines()
+    ok("the log starts with the pass's own head line, then one line an action", log_lines()[0].get("pass") == "start" and log_lines()[0]["planned"] == N_GO and len(log_lines()) == N_GO + 1)
     ok("one JSON line per action, in the planned order: leftovers first, then the offload keys oldest first, the worktree, the family, "
        "the targets least recently used first, the temp batches last",
        [x["action"] for x in L] == ["delete-leftover"] * 5 + ["remove-offload"] * 2 + ["remove-gatearm", "remove-worktree", "remove-family"] + ["clean-target"] * 5 + ["clean-tmp"] * 2
@@ -1404,7 +1426,7 @@ def t_apply_both_halves():
     ok("the exact script sent is kept beside the log", sent.count("\ttarget\t") == 0 and sent.count("target\t" + root) == 5 and sent.count("cwt\t" + root) == 1)
     # the second pass: nothing left to do
     rec2, _ = apply_pass(conf, c, roots)
-    ok("a second pass finds nothing to do and removes nothing more", rec2["ok"] and rec2["result"] == "nothing to do" and both_halves(P) == [] and len(log_lines()) == N_GO)
+    ok("a second pass finds nothing to do and removes nothing more", rec2["ok"] and rec2["result"] == "nothing to do" and both_halves(P) == [] and len(act_lines()) == N_GO)
     # the row ends: the slot that was live is now cleaned
     for p in mine:
         stop(p)
@@ -1579,9 +1601,10 @@ def t_host_checks_again_before_acting():
     rc, out, err = runner(HOST, J.apply_script(dict(conf, urgent_used_pct=0), [{"action": "clean-target", "act": True, "path": P["a_guest"]}]))
     res = J.parse_results(out)[0]
     ok("past the urgent line with the load UNDER the ceiling there is no override to report", res[0]["result"] == "deleted" and "override" not in res[0])
-    rc, out, err = runner(HOST, J.apply_script(dict(conf, load_max=0), [{"action": "delete-leftover", "act": True, "path": P["a_leftover"]}]))
+    rc, out, err = runner(HOST, J.apply_script(dict(conf, load_max=0), [{"action": "clean-target", "act": True, "path": P["f_l6"]}, {"action": "delete-leftover", "act": True, "path": P["a_leftover"]}]))
     res = J.parse_results(out)[0]
-    ok("an action stopped by the ceiling carries no override either", res[0]["result"] == "skipped" and "override" not in res[0])
+    ok("a target stopped by the ceiling carries no override; a leftover goes at ANY load and carries none either (the override is the budget's alone)",
+       [r["result"] for r in res] == ["skipped", "deleted"] and "ceiling" in res[0]["why"] and not any("override" in r for r in res) and os.path.isdir(P["f_l6"]))
     for p in mine:
         stop(p)
     c.close()
@@ -1634,8 +1657,8 @@ def t_every_pass_leaves_its_mark():
         rec, _ = apply_pass(conf, c, roots, **kw)
         return rec, J.write_last({HOST: rec})
 
-    rec, w = one(dict(conf, load_max=0))
-    ok("a pass skipped for load is ok, says so, removes nothing and writes the dead-man file",
+    rec, w = one(dict(conf, load_max=0, scopes="worktrees owners budget tmp"))
+    ok("a pass of only load-bound scopes, over the ceiling, is skipped for load: ok, says so, removes nothing and writes the dead-man file",
        rec["ok"] and rec["result"].startswith("skipped for load") and os.path.isdir(P["a_leftover"]) and w["ok_t"] == w["t"] and json.load(open(last))["hosts"][HOST]["result"] == rec["result"])
     open(J.state_path("DISK-JANITOR-OFF"), "w").close()
     rec, w = one(conf)
@@ -1735,20 +1758,171 @@ def t_temp_batches_and_blind_passes():
 def t_override_is_logged_and_counted():
     root, P, mine = build(live_procs=False)
     conf, c, roots = setup(root, P)
-    rec, _ = apply_pass(dict(conf, scopes=J.DEFAULTS["scopes"], load_max=0, urgent_used_pct=0), c, roots)
-    L = log_lines()
-    ok("load at or over the ceiling and the disk past the urgent line: the pass acts, and EVERY action's JSON line carries override, used_pct, load1 and ceiling",
-       rec["ok"] and rec["actions"] == len(L) > 5 and all(x.get("override") == "DISK-OVERRIDE" and isinstance(x.get("used_pct"), float) and isinstance(x.get("load1"), (int, float)) and x.get("ceiling") == 0 for x in L))
+    rec, _ = apply_pass(dict(conf, scopes="budget", load_max=0, urgent_used_pct=0), c, roots)
+    L = [x for x in log_lines() if x.get("action")]
+    ok("the budget scope, load at or over the ceiling and the disk past the urgent line: the pass acts, and EVERY target's JSON line carries override, used_pct, load1 and ceiling",
+       rec["ok"] and rec["actions"] == len(L) >= 5 and all(x["action"] == "clean-target" and x.get("override") == "DISK-OVERRIDE" and isinstance(x.get("used_pct"), float)
+                                                           and isinstance(x.get("load1"), (int, float)) and x.get("ceiling") == 0 for x in L))
     ok("the pass record counts them and says so", rec["overrides"] == len(L) and "(%d under DISK-OVERRIDE" % len(L) in rec["result"])
     w = J.write_last({HOST: rec})
     ok("the count is in the dead-man file", w["hosts"][HOST]["overrides"] == len(L))
     c.close()
     root, P, mine = build(live_procs=False)
     conf, c, roots = setup(root, P)
-    rec, _ = apply_pass(dict(conf, scopes=J.DEFAULTS["scopes"], urgent_used_pct=0), c, roots)
-    ok("the same pass with the load under the ceiling: no line carries an override and the count is 0",
+    rec, _ = apply_pass(dict(conf, scopes=J.DEFAULTS["scopes"], load_max=0, urgent_used_pct=0), c, roots)
+    ok("reclaim, offload and gatearm at the same load and the same disk: they act, and NO line carries an override (the marker is the budget scope's alone)",
        rec["actions"] > 5 and rec["overrides"] == 0 and not [x for x in log_lines() if "override" in x])
     c.close()
+
+
+def t_pacing_any_load_and_the_io_brake():
+    """The reviewer's pacing rules of 13 Dec 2026: reclaim, offload and gatearm act at any load; real I/O pressure brakes."""
+    def acted():
+        return [x for x in log_lines() if x.get("action")]
+
+    # (1) load far over the ceiling, no I/O pressure: the three scopes act; the load-bound scopes do not
+    root, P, mine = build(live_procs=False)
+    conf, c, roots = setup(root, P)
+    rec, _ = apply_pass(dict(conf, load_max=0), c, roots)
+    by = {}
+    for x in acted():
+        by.setdefault(x["action"], set()).add(x["result"])
+    ok("load at or over the ceiling: the pass is NOT skipped; every leftover, dead offload key and dead arm worktree goes",
+       rec["ok"] and rec["result"].startswith("applied") and by["delete-leftover"] == {"deleted"} and by["remove-offload"] == {"deleted"} and by["remove-gatearm"] == {"removed"}
+       and not any(os.path.lexists(P[k]) for k in GO3))
+    ok("... while the load-bound scopes wait for the ceiling: no target, no row worktree, no family and no temp batch",
+       by["clean-target"] == {"skipped"} and by["remove-worktree"] == {"skipped"} and by["remove-family"] == {"skipped"} and by["clean-tmp"] == {"skipped"}
+       and all(os.path.lexists(P[k]) for k in ("a_l6", "f_l6", "a_orphan", "stale_allowed", "tmp_dead")))
+    ok("... and the pass counts what it did by scope", {k: v for k, v in rec["by_scope"].items()} == {"reclaim": 5, "offload": 5, "gatearm": 3})
+    ok("(a) pressure low: no brake", rec["io_brakes"] == 0 and rec["io_braked_s"] == 0 and not [x for x in log_lines() if x.get("event")] and open(SLEEP_LOG).read() == "")
+    first = log_lines()[0]
+    ok("the FIRST log line of the pass is its head: the disk under the host root, its active I/O scheduler and whether ionice can work there",
+       first.get("pass") == "start" and isinstance(first.get("scheduler"), str) and first["scheduler"] and isinstance(first.get("ionice_effective"), bool)
+       and first.get("device") and first.get("io_brake_available") is True and first.get("io_avg10") == 1.5 and rec["scheduler"] == first["scheduler"])
+    c.close()
+
+    # (b) pressure high, then low after one wait: one brake, then the pass goes on
+    root, P, mine = build(live_procs=False)
+    conf, c, roots = setup(root, P, scopes=J.DEFAULTS["scopes"])
+    open(PSI, "w").write(PSI_HIGH)
+    open(SLEEP_HOOK + ".clear", "w").close()
+    rec, _ = apply_pass(conf, c, roots)
+    ev = [x for x in log_lines() if x.get("event")]
+    ok("(b) pressure over the line, then clear after one wait: ONE IO-BRAKE (60 s), then every action goes",
+       rec["ok"] and rec["io_brakes"] == 1 and rec["io_braked_s"] == 60 and rec["actions"] == 13 and not any(os.path.lexists(P[k]) for k in GO3)
+       and open(SLEEP_LOG).read().split() == ["60"])
+    ok("... the brake is a line of the log with the pressure it read and the action it stood before", len(ev) == 1 and ev[0]["event"] == "IO-BRAKE" and ev[0]["avg10"] == 80.25
+       and ev[0]["action_index"] == 1 and ev[0]["line"] == 30 and ev[0]["ts"].endswith("Z"))
+    c.close()
+
+    # (c) pressure high for the whole window: the pass ends cleanly and nothing is deleted
+    root, P, mine = build(live_procs=False)
+    conf, c, roots = setup(root, P, scopes=J.DEFAULTS["scopes"])
+    open(PSI, "w").write(PSI_HIGH)
+    open(SLEEP_HOOK + ".fast", "w").close()
+    before = snapshot(root)
+    rec, _ = apply_pass(conf, c, roots)
+    ok("(c) pressure over the line for the whole 600 s window: ten brakes of 60 s, then the pass ENDS: result 'ended on IO-BRAKE', a clean pass on record",
+       rec["ok"] and rec["result"].startswith("ended on IO-BRAKE") and rec["io_brakes"] == 10 and rec["io_braked_s"] == 600 and open(SLEEP_LOG).read().split() == ["60"] * 10)
+    ok("... NOTHING was deleted, and every planned action is recorded as waiting", snapshot(root) == before and rec["actions"] == 0 and rec["waiting"] == rec["planned"] == 13 and acted() == [])
+    ok("... the log has the ten brakes and the end", [x["event"] for x in log_lines() if x.get("event")] == ["IO-BRAKE"] * 10 + ["IO-BRAKE-END"])
+    # ... and a brake that starts in the middle of a pass stops it there: what went before stays done
+    os.remove(SLEEP_HOOK + ".fast")
+    open(PSI, "w").write(PSI_LOW)
+    os.remove(J.state_path("disk-janitor.jsonl"))
+    open(RM_HOOK + ".armed", "w").close()
+    for x in (".want", ".ready", ".done"):
+        if os.path.exists(RM_HOOK + x):
+            os.remove(RM_HOOK + x)
+    import threading
+
+    def pressure_rises():       # while the first delete runs, I/O pressure goes over the line and stays there
+        for _ in range(600):
+            if os.path.exists(RM_HOOK + ".want"):
+                break
+            time.sleep(0.05)
+        open(PSI, "w").write(PSI_HIGH)
+        open(SLEEP_HOOK + ".fast", "w").close()
+        open(RM_HOOK + ".ready", "w").close()
+
+    th = threading.Thread(target=pressure_rises)
+    th.start()
+    rec, _ = apply_pass(conf, c, roots)
+    th.join()
+    os.remove(RM_HOOK + ".armed")
+    ok("pressure that rises DURING a pass: the action under way finishes, the brake stands before the next one, the pass ends there with 12 waiting",
+       rec["result"].startswith("ended on IO-BRAKE") and rec["actions"] == 1 and rec["waiting"] == 12 and len(acted()) == 1 and rec["io_brakes"] == 10)
+    c.close()
+
+    # (d) the pressure file cannot be read: no brake, so the load ceiling holds for every action (fail closed)
+    root, P, mine = build(live_procs=False)
+    conf, c, roots = setup(root, P, scopes=J.DEFAULTS["scopes"], io_pressure_file=os.path.join(TMP, "no-such-pressure-file"))
+    before = snapshot(root)
+    rec, _ = apply_pass(dict(conf, load_max=0), c, roots)
+    L = acted()
+    ok("(d) pressure unreadable and load over the ceiling: the load ceiling holds for reclaim, offload and gatearm too; nothing goes",
+       snapshot(root) == before and len(L) == 13 and all(x["result"] == "skipped" and "I/O pressure cannot be read" in x["why"] and "load ceiling" in x["why"] for x in L))
+    first = log_lines()[0]
+    ok("... and the pass's head says once that there is no IO-BRAKE and that the ceiling applies", first["io_brake_available"] is False and first["io_avg10"] is None
+       and len(first["notes"]) == 1 and "IO-BRAKE not available" in first["notes"][0] and "load ceiling" in first["notes"][0])
+    os.remove(J.state_path("disk-janitor.jsonl"))
+    rec, _ = apply_pass(conf, c, roots)
+    ok("pressure unreadable and load UNDER the ceiling: the pass acts as before", rec["actions"] == 13 and rec["io_brakes"] == 0 and not any(os.path.lexists(P[k]) for k in GO3))
+    c.close()
+
+    # the scheduler: ionice -c3 works only under bfq
+    sysd = os.path.join(TMP, "sys", "block", "nvme0n1", "queue")
+    os.makedirs(sysd, exist_ok=True)
+    for text, sched, works in (("[none] mq-deadline kyber bfq\n", "none", False), ("none [mq-deadline] kyber bfq\n", "mq-deadline", False), ("none mq-deadline kyber [bfq]\n", "bfq", True)):
+        open(os.path.join(sysd, "scheduler"), "w").write(text)
+        root, P, mine = build(live_procs=False)
+        conf, c, roots = setup(root, P, scopes="reclaim", scheduler_file=os.path.join(sysd, "scheduler"))
+        rec, _ = apply_pass(conf, c, roots)
+        first = log_lines()[0]
+        ok("scheduler line %r: the pass record and the first log line say %s, ionice_effective %s, device nvme0n1" % (text.strip(), sched, works),
+           (rec["scheduler"], rec["ionice_effective"], rec["device"]) == (sched, works, "nvme0n1") and (first["scheduler"], first["ionice_effective"]) == (sched, works))
+        c.close()
+    root, P, mine = build(live_procs=False)
+    conf, c, roots = setup(root, P, scopes="reclaim", scheduler_file=os.path.join(sysd, "none-such"))
+    rec, _ = apply_pass(conf, c, roots)
+    ok("a scheduler that cannot be read is 'unknown', and ionice is then NOT called effective", rec["scheduler"] == "unknown" and rec["ionice_effective"] is False)
+    c.close()
+
+
+def t_max_actions_and_the_summary_line():
+    import contextlib
+    import io
+    root, P, mine = build(live_procs=False)
+    conf, c, roots = setup(root, P, scopes=J.DEFAULTS["scopes"])
+    c.close()
+    T_ssh, saved = T.ssh_host, (J.load_config, J.reference_roots)
+    T.ssh_host = runner
+    J.load_config = lambda *a, **k: dict(conf)
+    J.reference_roots = lambda: roots
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = J.main(["--apply", "--host", HOST, "--max-actions", "6"])
+        line = [x for x in buf.getvalue().splitlines() if x.startswith("disk-janitor apply " + HOST)]
+        L = [x for x in log_lines() if x.get("action")]
+        ok("--max-actions 6: exactly six actions this run, in the order of a pass (five leftovers, then the oldest offload key)",
+           rc == 0 and [x["action"] for x in L] == ["delete-leftover"] * 5 + ["remove-offload"] and sum(1 for k in GO3 if not os.path.lexists(P[k])) == 6)
+        last = json.load(open(J.state_path("disk-janitor.last")))["hosts"][HOST]
+        ok("the pass prints ONE summary line: free before and after in GB and GiB, actions by scope, the bytes freed by the before/after difference, io_brakes, elapsed seconds",
+           len(line) == 1 and re.search(r"free [0-9.]+ GB \([0-9]+G\) -> [0-9.]+ GB \([0-9]+G\); freed by the difference -?[0-9.]+ GB; actions reclaim 5, offload 1; "
+                                        r"io_brakes 0 \(0 s braked\); scheduler \S+ \(ionice (NOT )?effective\); elapsed [0-9]+ s$", line[0]) is not None)
+        ok("... and the same figures are in the dead-man file", last["by_scope"] == {"reclaim": 5, "offload": 1} and last["io_brakes"] == 0 and isinstance(last["free_before"], int)
+           and last["freed_by_difference"] == last["free_bytes"] - last["free_before"] and "scheduler" in last)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                J.main(["--apply", "--host", HOST, "--max-actions", "0"])
+                bad = False
+            except SystemExit:
+                bad = True
+        ok("--max-actions 0 is refused", bad)
+    finally:
+        T.ssh_host = T_ssh
+        J.load_config, J.reference_roots = saved
 
 
 def t_row_share_check():
@@ -1810,7 +1984,7 @@ def t_planted_faults_are_caught():
            len([w for w in wrong if w.startswith("GONE (live)")]) >= 6)
         ok("... the slot with a process cwd, the in-use target, the slot named on a command line, the queued slot and the busy slot's worktree are each among the losses",
            all("GONE (live): " + k in wrong for k in ("c_l6", "d_l6", "g_l6", "e_l6", "b_wt")))
-        back = [x for x in log_lines() if x["path"] in (P["b_l6"], P["b_guest"])]
+        back = [x for x in act_lines() if x["path"] in (P["b_l6"], P["b_guest"])]
         ok("... and even then the read of the lock AFTER the rename puts the HOLDER slot's targets back (a third layer)",
            [x["result"] for x in back] == ["restored", "restored"] and os.path.isfile(os.path.join(P["b_l6"], "debug", "deps", "lib.rlib")))
     finally:
