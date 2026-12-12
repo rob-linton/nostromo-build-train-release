@@ -123,6 +123,7 @@ Design and switch-on conditions: `docs/SCHEDULER.md`. The first lines of `STATUS
 ## The build hosts
 
 - `train/host/rowscan.py`: the read-only row scanner the event log runs each minute.
+- `train/bin/disk_janitor.py` (`docs/DISK-JANITOR.md`): the disk janitor, built 12 Dec 2026 and not installed. Dry list: `python3 train/bin/disk_janitor.py --dry --host worker_b --verbose`; off: `touch ~/train-v3/DISK-JANITOR-OFF`; tests: `python3 train/tests/test_disk_janitor.py` and `python3 train/tests/disk-janitor-mutants.py`.
 - `train/host/armleft.sh list|end`: leftover processes of finished check arms, ended by process group, never in a
   worktree with a running arm (13 ended on 6 Dec; the cause was fixed by lane 6's runner revision-95cc1d5d8).
 - `train/host/sshd-maxstartups.sh apply|status|undo`: the ssh server's connection limit (raised to 200:30:400 on both

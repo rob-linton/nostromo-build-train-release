@@ -1,0 +1,18 @@
+# Build train v3: every 10 minutes, one pass of the disk janitor (train/bin/disk_janitor.py, docs/DISK-JANITOR.md).
+# Why a timer and not a loop: the cleaner before this one was a hand-started loop that died when the fleet box
+# rebooted at 11:24Z on 11 Dec 2026, and nothing started it again. Enabled once, this timer is started by timers.target
+# at every start of the user manager (linger is on for this user: loginctl show-user $USER -p Linger), and
+# Persistent=true runs a pass at once when one was missed while the box was down.
+[Unit]
+Description=Build train v3: disk janitor, every 10 minutes (starts train-disk-janitor.service)
+
+[Timer]
+# minutes 3, 13, 23...: off the :00/:10 marks the drift recorder and the per-PR tracker use
+OnCalendar=*:3/10
+AccuracySec=30s
+Persistent=true
+Unit=train-disk-janitor.service
+
+[Install]
+# a timer is started through timers.target (the user manager's default.target pulls that in)
+WantedBy=timers.target

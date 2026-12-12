@@ -1,0 +1,95 @@
+--- a/train/bin/watchdog.py
++++ b/train/bin/watchdog.py
+@@ -189,6 +189,9 @@
+     # L9 10 Dec 19:13Z (XO order): writes /var/tmp/lane-nine/live-signs.tsv every 2 min (oneshot l9-live-signs.service; it exits 2
+     # without writing when gh lists under 50 open PRs, which TIMER-RUN-FAILED reports); LIVE-SIGNS-STALE watches the file itself.
+     ("l9-live-signs.timer", "live-sign list writer", "writes the signer's live-sign list the skip-signed-head check reads", 120, "Lane 9"),
++    # The disk janitor (train/bin/disk_janitor.py, docs/DISK-JANITOR.md): one pass every 10 minutes. A pass that could not
++    # read a host or one of its inputs exits 1, which TIMER-RUN-FAILED reports; JANITOR-SILENT watches the pass file itself.
++    ("train-disk-janitor.timer", "disk janitor timer", "starts the one cleaner of a build host's disk", 600, "The build-train session"),
+ )
+ STOP_MEANING = {
+     2: "exit 2: the merged tree differed from the tree that was checked (TREE-DIFF), or the script hit a STOP",
+@@ -1629,6 +1632,7 @@
+     f["headcache"] = inject["headcache"] if "headcache" in inject else headcache_facts()
+     f["release_conflict"] = inject["release_conflict"] if "release_conflict" in inject else release_conflict_facts(now)
+     f["live_signs"] = inject["live_signs"] if "live_signs" in inject else live_signs_facts()
++    f["janitor"] = inject["janitor"] if "janitor" in inject else janitor_facts()
+     f["signer_rounds"] = inject["signer_rounds"] if "signer_rounds" in inject else signer_rounds(tail_lines(SIGNER_LOG, 1 << 20))
+     # which engine decides row starts (bash picker, v3 engine, or v3 in shadow), and whether the stall guard is up
+     try:
+@@ -2504,6 +2508,66 @@
+     return {"written": int(m.group(1)), "state": "ok"} if m else {"written": None, "state": "unreadable"}
+ 
+ 
++# The disk janitor's dead-man file. disk_janitor.py --apply writes <STATE>/disk-janitor.last on EVERY pass, whatever the
++# pass did (nothing to do, skipped for load, switched off, failed): t = when, ok_t = the last pass that read its host and
++# its inputs. The cleaner before it was a hand-started loop that died with a reboot at 11:24Z on 11 Dec 2026; nobody saw
++# it stop and worker_b lost about 2,760 GB of free space in 25 hours. The timer fires every 10 minutes and a pass takes
++# 16 minutes at most, so 30 minutes without a pass is a stop.
++JANITOR_LAST = os.environ.get("TRAIN_JANITOR_LAST", os.path.join(T.STATE, "disk-janitor.last"))
++JANITOR_TIMER = os.environ.get("TRAIN_JANITOR_TIMER", os.path.expanduser("~/.config/systemd/user/train-disk-janitor.timer"))
++JANITOR_SILENT_S = _env("JANITOR_SILENT_S", 1800)
++
++
++def janitor_facts(path=None, timer=None):
++    """Read only. -> {"state": "ok" | "absent" | "unreadable", "t", "ok_t", "installed" (its timer file is there), "result"}."""
++    out = {"state": "absent", "t": None, "ok_t": None, "installed": os.path.exists(timer or JANITOR_TIMER), "result": ""}
++    try:
++        with open(path or JANITOR_LAST, errors="replace") as fh:
++            d = json.load(fh)
++    except FileNotFoundError:
++        return out
++    except (OSError, ValueError):
++        return dict(out, state="unreadable")
++    if not isinstance(d, dict) or not isinstance(d.get("t"), int):
++        return dict(out, state="unreadable")
++    hosts = d.get("hosts") if isinstance(d.get("hosts"), dict) else {}
++    return dict(out, state="ok", t=d["t"], ok_t=d.get("ok_t") if isinstance(d.get("ok_t"), int) else None,
++                result="; ".join(f"{h}: {(v or {}).get('result')}" for h, v in sorted(hosts.items()))[:300])
++
++
++def rule_janitor_silent(f):
++    """The disk janitor has stopped, or runs and fails: its last pass (or its last good pass) is older than
++    JANITOR_SILENT_S. Not installed and never run = not deployed: silent. Switched off on purpose
++    (~/train-v3/DISK-JANITOR-OFF) is one info line, so a forgotten switch stays on the page."""
++    h = f.get("janitor")
++    if not h or (h.get("state") == "absent" and not h.get("installed")):
++        return []
++    now = f["now"]
++    if h.get("state") == "absent":
++        why = "its timer is installed and it has never written its pass file"
++    elif h.get("state") == "unreadable":
++        why = "its pass file cannot be read"
++    elif now - h["t"] > JANITOR_SILENT_S:
++        why = f"its last pass was {dur(now - h['t'])} ago (the timer runs one every 10 minutes)"
++    elif h.get("ok_t") is None or now - h["ok_t"] > JANITOR_SILENT_S:
++        since = "ever" if h.get("ok_t") is None else f"for {dur(now - h['ok_t'])}"
++        why = f"it runs, but no pass has read its host and its inputs {since}. The last pass said: {h.get('result') or 'nothing'}"
++    elif ": off:" in (h.get("result") or ""):
++        return [Alert("JANITOR-OFF", "info",
++                      f"The disk janitor is switched off by {os.path.join(T.STATE, 'DISK-JANITOR-OFF')}: its passes run and remove "
++                      f"nothing. No other cleaner frees a build host's disk. Remove the file to switch it back on.",
++                      {"t": h.get("t"), "result": h.get("result")})]
++    else:
++        return []
++    return [Alert("JANITOR-SILENT", "warn",
++                  f"The disk janitor (train-disk-janitor.timer, train/bin/disk_janitor.py) is not cleaning: {why}. It is the only "
++                  f"cleaner of a build host's whole disk; without it the hosts fill (11 Dec 2026: about 2,760 GB in 25 hours). "
++                  f"Look: systemctl --user status train-disk-janitor.timer train-disk-janitor.service; "
++                  f"journalctl --user -u train-disk-janitor.service -n 30; {JANITOR_LAST}. Start: systemctl --user start "
++                  f"train-disk-janitor.timer (docs/DISK-JANITOR.md).",
++                  {"t": h.get("t"), "ok_t": h.get("ok_t"), "state": h.get("state"), "result": h.get("result")})]
++
++
+ def rule_live_signs_stale(f):
+     """The signer's live-sign list is older than LIVE_SIGNS_STALE_S or unreadable. Absent = not deployed: silent."""
+     h = f.get("live_signs")
+@@ -3508,6 +3572,7 @@
+     (rule_headcache_stale, "HEADCACHE-STALE", False),
+     (rule_release_pr_conflict, "RELEASE-PR-CONFLICT ", False),
+     (rule_live_signs_stale, "LIVE-SIGNS-STALE", False),
++    (rule_janitor_silent, "JANITOR-", False),              # JANITOR-SILENT and JANITOR-OFF
+     (rule_host_empty, "HOST-EMPTY ", True),
+     (rule_host_unreachable, "HOST-UNREACHABLE ", True),
+     (rule_capacity, "CAPACITY", True),
