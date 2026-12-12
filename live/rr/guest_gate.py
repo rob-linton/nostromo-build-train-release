@@ -309,6 +309,24 @@ def _row_states(tags):
     return m.poll_states(tags)
 
 
+HOST_STOPPED_DIR = os.environ.get("GUEST_GATE_HOST_STOPPED_DIR", "/var/tmp/lane-nine")   # fixtures point it at a temp dir
+
+
+def host_stopped(host):
+    return bool(host) and os.path.exists(f"{HOST_STOPPED_DIR}/HOST-STOPPED-{host}")
+
+
+def _host_of(tags):
+    """{tag: host} from the slot letter, through slot-mover's HOST_OF (the map poll_states uses). {} if unreadable."""
+    try:
+        import importlib.util as iu
+        sp = iu.spec_from_file_location("slot_mover", f"{RR}/slot-mover.py")
+        m = iu.module_from_spec(sp); sp.loader.exec_module(m)
+        return {t: m.HOST_OF.get(t.rsplit("-", 1)[-1], "") for t in tags}
+    except Exception:
+        return {}
+
+
 def guest_arms_running():
     n = 0
     for lk in GUEST_LOCKS:
@@ -331,7 +349,15 @@ def guest_rows_running(states=None):
     tags = [t for t in dict.fromkeys(tags) if os.path.exists(f"{LAUNCH}/{t}.json")
             and time.time() - os.path.getmtime(f"{LAUNCH}/{t}.json") < 24 * 3600]
     st = (states or _row_states)(tags) if tags else {}
-    return sum(1 for t in tags if st.get(t) != "ENDED") + guest_arms_running()
+    # L6 12 Dec (optimiser YES 03:43Z, observer's design): a row on a STOPPED host reads UNKNOWN for ever (its host cannot
+    # be read over ssh), so after worker_a was stopped for good 56 such rows held the cap (12) shut and every guest row was
+    # refused. A host is stopped when HOST_STOPPED_DIR/HOST-STOPPED-<host> exists: the same flag the signer reads, so one
+    # switch covers both and nothing goes stale when a host returns. Only UNKNOWN rows on a flagged host are left out; a
+    # row read QUEUED or STARTED, or on any other host, counts as before. In plain English: rows on a machine that is
+    # switched off are not running, so they no longer use up the guests' places.
+    hof = _host_of(tags)
+    return sum(1 for t in tags if st.get(t) != "ENDED"
+               and not (st.get(t) == "UNKNOWN" and host_stopped(hof.get(t, "")))) + guest_arms_running()
 
 
 # L6 12 Dec (XO + observer YES in principle, #86099): a fleet lane's HAND row (tag l<lane digit><letters><PR>..., e.g.

@@ -510,6 +510,18 @@ def review_of(n, head):
     return t if len(t) <= REVIEW_MAX else t[:REVIEW_MAX].rstrip() + "\n\n(cut at 4000 characters)"
 
 
+def owner_note():
+    """The first line of <D>/NOTE (the owner's one-line note for open PRs, e.g. "GitHub CI is paused"), or "" when the file is
+    absent, empty or unreadable. Plain text only: backticks, angle brackets and the marker are stripped so it cannot break the
+    comment's machine block."""
+    try:
+        with open(f"{D}/NOTE", encoding="utf-8") as f:
+            line = f.readline().strip()
+    except OSError:
+        return ""
+    return re.sub(r"[`<>]", "", line)[:300]
+
+
 def render(b, tails, age_s, first, review=None, todo=None, waiting=None):
     st = b["state"]
     head = f"## Test and merge queue: {st}" + (f" {b['progress']['done']} of {b['progress']['total']}" if st == "running" and b["progress"] else "")
@@ -529,6 +541,9 @@ def render(b, tails, age_s, first, review=None, todo=None, waiting=None):
         s += "Green and signed; waiting for its place in the merge queue.\n"
     elif st == "refused":
         s += "The train will not take this head yet:\n\n" + "".join(f"- `{r['code']}`: {r['detail']}\n" for r in b["refuse"])
+    note = owner_note()
+    if note and st in ("queued", "running", "refused", "red"):   # L9 12 Dec (XO direct word; optimiser word, observer 14:18): the owner's note
+        s += f"\n{note}\n"
     for tr, (lab, lines) in tails.items():
         s += f"\n**{plain_label(lab)}**\n<!-- {tr} -->\n```text\n" + "\n".join(plain_tail(lines) or ["(no error lines captured)"]) + "\n```\n"
     todo = (todo if todo is not None else todo_lines(b["reasons"])) if st not in ("merged", "closed") else []
@@ -665,6 +680,9 @@ def main():
                 sigd["todo"] = todo
             if waiting is not None:   # step 2: the plain waiting list is part of what they see
                 sigd["waiting"] = waiting
+            note = owner_note()
+            if note and b["state"] in ("queued", "running", "refused", "red"):   # L9 12 Dec: the shown note is part of what they see, so a new/changed/removed NOTE re-edits; no NOTE = no key = no re-edit
+                sigd["note"] = note
             sig = json.dumps(sigd, sort_keys=True)
             stat = status_of(b)
             open(f"{OUT}/{n}.md", "w").write(body)

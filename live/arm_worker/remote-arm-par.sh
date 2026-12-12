@@ -30,7 +30,11 @@ PY
 # does with slot-redis.sh: without REDIS_URL they defaulted to 6379, beside slot test lanes 32/33 and offload lanes 48/49.
 # One of 8 ports 7480-7487 per concurrent arm on this host (held by flock for the arm; 24 h max 3, all-time max 6).
 while :; do for k in 0 1 2 3 4 5 6 7; do exec 7>/tmp/l6-arm-redis-$k.lock; flock -n 7 && break 2; exec 7>&-; done; sleep 15; done
-AP=$((7480 + k)); bash /home/builduser/locks/slot-redis.sh $AP >/dev/null 2>&1
+# Build-train optimiser 12 Dec 03:4xZ: the daemonised redis-server inherited fd 7 (this lock) and nothing shut it down, so every arm left
+# its port lock held for ever; by 23:54Z 11 Dec all 8 were held by orphan redis-servers and every worker_b arm waited (measured: fuser).
+# Now the lock holder owns port $AP: it shuts down any redis left there, starts its own with fd 7 closed, and shuts it down on exit.
+AP=$((7480 + k)); redis-cli -p $AP shutdown nosave >/dev/null 2>&1; bash /home/builduser/locks/slot-redis.sh $AP 7>&- >/dev/null 2>&1
+trap 'redis-cli -p $AP shutdown nosave >/dev/null 2>&1' EXIT
 redis-cli -p $AP ping >/dev/null 2>&1 || { echo "ARM-FAIL private redis $AP did not start"
   # every selected gate reads rc ARM-FAIL (L9 12 Dec: NOT-RUN rows can be excused by A-COVERED/A-UNION/A-TL-NOT-REQUIRED and sign; ARM-FAIL is a refuse no gate row covers): the arm re-runs, never a green
   python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); json.dump([{"key":g["key"],"rc":"ARM-FAIL","secs":0,"cargo_blocked":0,"tail":"NOT RUN: ARM-FAIL private redis "+sys.argv[3]+" did not start; re-run the arm"} for g in s["gates"]],open(sys.argv[2],"w"),indent=1)' /tmp/l6-$n-sel.json /tmp/l6-$n-res-par.json $AP
