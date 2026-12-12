@@ -180,6 +180,10 @@ else say "TREE-EQ #$P head tree = merge result ${CT:0:8} (tested tree)"; fi
 # merged: merge-tree rc 0 on the new tip (above) AND its own code diff unchanged, i.e. the code patch-id of parent-head..head
 # equals that of new-tip..sim-result. Then its signed results carry and it merges with no rebase; else its owner rebases.
 for a in $(awk -v p=$P '$2==p{print $1}' $RR/chain-order.txt 2>/dev/null); do
+  # optimiser 12 Dec 23:4xZ (PR-hour cut; #85942 was refused 3 rounds on the dead line "15874 15942"): a prerequisite that GitHub
+  # reports CLOSED and never merged did not land, so there is no merged parent to carry across: the check does not apply.
+  # An unreadable answer falls through to the check as before.
+  [ "$(gh pr view $a --json state,mergedAt -q '.state+":"+(.mergedAt//"")' 2>/dev/null)" = "CLOSED:" ] && { say "CHAIN-DEAD-PREREQ #$a (closed unmerged) for #$P: stack carry not applied"; continue; }
   ah=$(gh pr view $a --json headRefOid -q .headRefOid 2>/dev/null) || continue
   git cat-file -e "$ah^{commit}" 2>/dev/null || git fetch -q origin "+pull/$a/head:refs/l9/pr$a" 2>/dev/null
   git merge-base --is-ancestor "$ah" "$H" 2>/dev/null || continue
