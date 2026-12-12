@@ -3740,7 +3740,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.26'   # .26 L9 12 Dec EVIDENCE-EXEMPT (Documentation/**/evidence/** needs no unit test; XO standing minute)   # .25 L9 12 Dec XO-REQUIRE (xo-require.txt: a named reason per PR+head; XO order #86231)   # .18 L9 12 Dec KILLED-NO-STEP: a row ended rc=143/137 with no step is no reason (its labels stay needed; Captain via optimiser); .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.27'   # .27 L9 12 Dec GATED-NARROW (a test file's plain cfg(feature) covered by a green step that ran it; observer YES)   # .26 L9 12 Dec EVIDENCE-EXEMPT (Documentation/**/evidence/** needs no unit test; XO standing minute)   # .25 L9 12 Dec XO-REQUIRE (xo-require.txt: a named reason per PR+head; XO order #86231)   # .18 L9 12 Dec KILLED-NO-STEP: a row ended rc=143/137 with no step is no reason (its labels stay needed; Captain via optimiser); .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
@@ -4653,7 +4653,78 @@ FG_CFG_RE = re.compile(r'cfg(?:_attr)?!?\s*\([^\]\n;{]*?\bfeature\b')   # any de
 FG_API_ONLY = 'scripts/check-api-only-build.sh'
 FG_NOTE = 'Captain order 12 Dec ~08:2xZ (b): a feature variant is not required per PR unless the PR touches feature-gated code; it runs in the pre-cut set and the scheduled rows'
 
-def fgate_touch(crate_dir, feat, files, text_at, cargo_toml):
+GN_CFG_RE = re.compile(r'#!?\[\s*cfg(_attr)?\s*\(')
+GN_PLAIN_RE = re.compile(r'(?:all|any)\s*\(|feature\s*=\s*"[A-Za-z0-9_.-]+"|[\s,()]')
+def gn_cfg_feats(texts):
+    """Pure. The set of features named by the cfg attributes in texts when EVERY cfg attribute that mentions a feature is a
+    plain positive feature list (cfg(feature = "x"), all/any of such); None when any is cfg_attr, uses not(...), or mixes
+    another predicate (observer condition 2). Attributes with no feature at all (cfg(test)) are ignored."""
+    feats = set()
+    for x in texts:
+        x = x or ''
+        for m in GN_CFG_RE.finditer(x):
+            i = m.end(); depth = 1; j = i
+            while j < len(x) and depth:
+                depth += {'(': 1, ')': -1}.get(x[j], 0); j += 1
+            body = x[i:j - 1]
+            if 'feature' not in body: continue
+            if m.group(1): return None
+            if GN_PLAIN_RE.sub('', body).strip(): return None
+            feats |= set(re.findall(r'feature\s*=\s*"([A-Za-z0-9_.-]+)"', body))
+    return feats or None
+
+def _gn_norm(x): return x.replace('_', '-')
+
+def gn_narrow(f, rel, t, crate, vfeats, cover, cargo_toml=None):
+    """Pure but for cover. A note when the variant need is narrowed for test file f, else None (kept)."""
+    ps = rel.split('/')
+    if ps[0] != 'tests' or len(ps) < 2 or not f.endswith('.rs'): return None
+    fs = gn_cfg_feats(t)
+    if not fs: return None
+    if {_gn_norm(v) for v in (vfeats or []) if v} & {_gn_norm(x) for x in fs}: return None   # condition (a): the variant's own feature
+    name = os.path.basename(f)[:-3] if len(ps) == 2 else ps[1]
+    ev = cover(name, crate, fs, cargo_toml)
+    if not ev: return None
+    return f'GATED-NARROW: {f}: cfg(feature={",".join(sorted(fs))}) covered by {ev}'
+
+def fg_cover_fn(logs, cmd_of):
+    """Pure but for cmd_of. cover(binary, crate, feats) -> evidence or None: a green step at this head (never a RESTACK or
+    DOCS-DELTA carried credit) that executed >= 1 test of <binary> under -p <crate> with every feature in feats enabled."""
+    def cover(name, crate, feats, cargo_toml=None):
+        want = {_gn_norm(x) for x in feats}
+        try: ftab = (tomllib.loads(cargo_toml).get('features') or {}) if cargo_toml else {}
+        except Exception: ftab = {}
+        ftab = {_gn_norm(k): [_gn_norm(x) for x in (v or []) if isinstance(x, str) and '/' not in x and not x.startswith('dep:')] for k, v in ftab.items()}
+        def close(xs):   # the crate's own feature implications ([features] table), transitively
+            out, todo = set(), list(xs)
+            while todo:
+                x = todo.pop()
+                if x in out: continue
+                out.add(x); todo += ftab.get(x, [])
+            return out
+        for f, v in sorted((logs or {}).items()):
+            if v.get('restack_from') or v.get('docs_delta_from'): continue
+            green = {lab for lab, rc in v.get('steps', []) if rc == 0}
+            for lab, ub in (v.get('ub') or {}).items():
+                if lab not in green: continue
+                n = max([c for k, c in ub.items() if _tnorm(k) == _tnorm(name)] or [0])
+                if n < 1: continue
+                cmd = cmd_of(f, lab) or ''
+                if not re.search(r'(?:^|\s)(?:-p|--package)[= ]' + re.escape(crate) + r'(?=\s|$)', cmd): continue
+                if '--all-features' in cmd: return f'{os.path.basename(f)} {lab} {name}={n} (--all-features)'
+                on = set()
+                for m in re.finditer(r'--features[= ]"?([^\s"]+)', cmd):
+                    for x in m.group(1).split(','):
+                        if '/' in x:
+                            c_, ft_ = x.split('/', 1)
+                            if c_ == crate: on.add(_gn_norm(ft_))
+                        elif x: on.add(_gn_norm(x))
+                if '--no-default-features' not in cmd: on |= set(ftab.get('default', []))
+                if want <= close(on): return f'{os.path.basename(f)} {lab} {name}={n}'
+        return None
+    return cover
+
+def fgate_touch(crate_dir, feat, files, text_at, cargo_toml, crate=None, vfeats=None, cover=None, gn_notes=None):
     """Pure. None when the crate's changed files touch no feature-gated code; else the reason the need stays.
     text_at(path) -> (base_text or '', head_text or '') or None when unreadable; cargo_toml = the crate's head Cargo.toml text or None."""
     if files is None: return 'changed files unreadable (fail closed)'
@@ -4669,7 +4740,14 @@ def fgate_touch(crate_dir, feat, files, text_at, cargo_toml):
         if not f.endswith('.rs'): continue
         t = text_at(f)
         if t is None: return f'{f} unreadable (fail closed)'
-        if any(FG_CFG_RE.search(x or '') for x in t): return f'{f} carries a cfg(feature) gate'
+        if any(FG_CFG_RE.search(x or '') for x in t):
+            # L9 12 Dec GATED-NARROW (observer YES 11:0xZ): a TEST file whose every cfg is a plain positive feature list, none
+            # of them the variant's own feature, is not kept when a green step at this head EXECUTED its binary (>= 1 test,
+            # not a carried credit) with all those features on. Any doubt keeps it.
+            gn = gn_narrow(f, rel, t, crate, vfeats, cover, cargo_toml) if (cover is not None and crate) else None
+            if gn is None: return f'{f} carries a cfg(feature) gate'
+            if gn_notes is not None: gn_notes.append(gn)
+            continue
         ps = rel.split('/')
         if ps[0] == 'tests' and len(ps) >= 2:
             if cargo_toml is None: return 'Cargo.toml unreadable (fail closed)'
@@ -4693,7 +4771,7 @@ def fgate_touch(crate_dir, feat, files, text_at, cargo_toml):
 FG_G_RE = re.compile(r'G: gated row (\S+) has no rc-0 step at this head \(missing\)')   # FX: a red gated row blocks (unless INHERITED)
 FG_R_RE = re.compile(r'(?!)')   # FX: a red variant / api-only-build row blocks (unless INHERITED)
 FG_A_RE = re.compile(r'A: arm (?:bad scripts/check-api-only-build\.sh rc=NOT-RUN|CB scripts/check-api-only-build\.sh rc=)', re.S)   # FX: NOT-RUN and CB only; a red arm run blocks
-def fgate_keep_fn(p, H, frc, mb):
+def fgate_keep_fn(p, H, frc, mb, cover=None, gn_notes=None):
     """L9 12 Dec GATED-DECIDE: (keep_of(label) -> reason or None, changed files). The FGATE-AT-CUT decision, shared by the
     per-PR grade and the read-only --gated-decide CLI (rr/gates34.py signer_says_gated). Needs refs/l9s/base-<p> fetched."""
     fbf_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H) if frc == 0 else None
@@ -4723,7 +4801,7 @@ def fgate_keep_fn(p, H, frc, mb):
         cr_, ft_ = re.fullmatch(r'([A-Za-z0-9_.-]+)\[([^\]]+)\]', k).groups()
         d_ = fbdirs_.get(cr_)
         ct_ = sh(['git', '-C', G, 'show', f'{H}:{d_}/Cargo.toml']) if d_ else (1, '')
-        return fgate_touch(d_, ft_.split(',')[0], fbf_, fbtxt_, ct_[1] if ct_[0] == 0 else None)
+        return fgate_touch(d_, ft_.split(',')[0], fbf_, fbtxt_, ct_[1] if ct_[0] == 0 else None, crate=cr_, vfeats=ft_.split(','), cover=cover, gn_notes=gn_notes)
     return fbkeep_, fbf_
 
 def fgate_filter(why, keep_of):
@@ -5395,8 +5473,9 @@ def main():
             except Exception as e_: ignored.append(f'CUT3: not applied ({type(e_).__name__}): the three gates stay per PR')
             try:   # FGATE-AT-CUT (Captain ~08:2xZ (b)): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched
                 if any(FG_G_RE.fullmatch(w) or FG_A_RE.match(w) or FG_R_RE.fullmatch(w) for w in why):
-                    fbkeep_, fbf_ = fgate_keep_fn(p, H, frc, mb)
-                    why, fbn_ = fgate_filter(why, fbkeep_); ignored += fbn_
+                    gnn_ = []
+                    fbkeep_, fbf_ = fgate_keep_fn(p, H, frc, mb, cover=fg_cover_fn(logs, step_cmd), gn_notes=gnn_)
+                    why, fbn_ = fgate_filter(why, fbkeep_); ignored += fbn_ + sorted(set(gnn_))
             except Exception as e_: ignored.append(f'FGATE-AT-CUT: not applied ({type(e_).__name__}): feature variants stay per PR')
             try:   # ANCHORS-AT-CUT (Captain 09:06:40Z): line-number checks run at the cut
                 if any(w.startswith(('A: arm ', 'R: T:', 'D: regenerate', 'N: NOT-ARM')) for w in why):
