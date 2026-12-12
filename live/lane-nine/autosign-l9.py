@@ -3255,6 +3255,43 @@ def lane_smoke_credit(newest, logs, head_text=None, pin_ok=None):
     if m.group(3) not in want: return False, f'{n[1]}: smoke mode={m.group(3)}, this head\'s lane needs {"|".join(want)}'
     return True, f'smoke {n[1]} crate={m.group(1)} mode={m.group(3)} ran={m.group(4)} tests={tot_}'
 
+# L9 12 Dec (optimiser pick (b) 04:04Z, observer agrees; #86304): scripts/test-feature-policy.tsv is read by scripts/build_train.py
+# too, so it is not a lane-own file. It counts as one for LANE-OWN ONLY when its diff changes nothing but the reason text (column 4,
+# 1-based) of existing rows: the same lines in the same order, every non-row line byte-identical, and in each row columns 1-3 and
+# 5+ byte-identical, at the merge-base and the head; the header (first non-comment line) byte-identical and every changed row's new
+# reason non-blank (check-tests-lane.sh:589+ reads both). Unreadable at either side, or any other change, = not lane-own (normal rules).
+FEATURE_POLICY_TSV = 'scripts/test-feature-policy.tsv'
+
+def feature_policy_reason_only(base_txt, head_txt):
+    """Pure. (True, why) when head_txt differs from base_txt only in column 4 (tab-separated, 1-based) of row lines; else (False, why)."""
+    if not isinstance(base_txt, str) or not isinstance(head_txt, str) or not base_txt or not head_txt:
+        return False, f'{FEATURE_POLICY_TSV} could not be read at the merge-base and the head'
+    bl, hl = base_txt.split('\n'), head_txt.split('\n')
+    if len(bl) != len(hl): return False, f'{FEATURE_POLICY_TSV}: {len(bl)} lines at the merge-base, {len(hl)} at the head (row set changed)'
+    n = 0
+    hdr = next((i for i, b_ in enumerate(bl, 1) if b_.strip() and not b_.lstrip().startswith('#')), None)   # optimiser read: the reader's HEADER line
+    for i, (b_, h_) in enumerate(zip(bl, hl), 1):
+        if b_ == h_: continue
+        if i == hdr: return False, f'{FEATURE_POLICY_TSV}:{i} is the header line (crate, feature, decision, reason) and changed'
+        bc, hc = b_.split('\t'), h_.split('\t')
+        if b_.lstrip().startswith('#') or h_.lstrip().startswith('#') or len(bc) < 4 or len(hc) < 4:
+            return False, f'{FEATURE_POLICY_TSV}:{i} changed and is not a row whose reason column alone changed'
+        if bc[:3] != hc[:3] or bc[4:] != hc[4:]:
+            return False, f'{FEATURE_POLICY_TSV}:{i} changes a column other than the reason (column 4)'
+        if not hc[3].strip(): return False, f'{FEATURE_POLICY_TSV}:{i}: the new reason is blank (the lane reader needs it non-empty)'
+        n += 1
+    return True, f'{FEATURE_POLICY_TSV}: reason text only ({n} row(s))'
+
+def lane_own_files(files, base_text=None, head_text=None):
+    """(lane-own file list, note or None). Drops FEATURE_POLICY_TSV from files when its change is reason-only (so lane_own_only
+    can hold); otherwise returns files unchanged. Pure but for the two readers."""
+    if FEATURE_POLICY_TSV not in files: return files, None
+    try:
+        ok, why = feature_policy_reason_only(base_text(FEATURE_POLICY_TSV) if base_text else None, head_text(FEATURE_POLICY_TSV) if head_text else None)
+    except (UnicodeDecodeError, ValueError, OSError) as e_:
+        ok, why = False, f'{FEATURE_POLICY_TSV} could not be read ({type(e_).__name__})'
+    return ([f for f in files if f != FEATURE_POLICY_TSV], why) if ok else (files, None)
+
 def lane_own_only(files):
     """Pure. True when files is non-empty and every path is a lane-own file, scripts/local-gates.tsv, or a .claude/**.md doc."""
     return bool(files) and all(LANE_OWN_RE.fullmatch(f) or f in LANE_OWN_EXTRA or (f.startswith('.claude/') and f.endswith('.md')) for f in files)
@@ -3284,7 +3321,9 @@ def t_own(files, logs, newest, b2u, p2u, has_dir, paths, grep_hit, head_has, ser
         except OSError: serves = {}
     if deny_cfg_only(files) and head_text and base_text:   # XO ruling 9 Dec (b), #85768: the deny-config rule
         dn_, dno_, files = deny_cfg_t(files, newest, logs, paths, head_text, base_text); need += dn_; notes += dno_
-    if lane_own_only(files):   # L9 11 Dec (XO minute + observer YES): LANE-OWN, see lane_own_credit
+    lo_files, lo_tsv = lane_own_files(files, base_text, head_text)   # L9 12 Dec (optimiser (b) + observer): reason-only feature-policy edits
+    if lane_own_only(lo_files):   # L9 11 Dec (XO minute + observer YES): LANE-OWN, see lane_own_credit
+        if lo_tsv: notes.append(f'LANE-OWN: {lo_tsv}, so it does not take the change out of LANE-OWN')
         lo_ok, lo_why = lane_own_credit(newest, logs, pr, head_text)
         for u in [f for f in files if f in LANE_OWN_CREDITED]:
             if lo_ok: notes.append(f'LANE-OWN T: {u} covered by the lane\'s own green self-test row T:{gate_row_label(LANE_OWN_SELFTEST)} ({lo_why})')
@@ -3580,7 +3619,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.9'   # .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.10'   # .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
