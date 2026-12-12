@@ -17,6 +17,7 @@ achead() { local f=${AUTOCOVER_HEADCACHE:-/var/tmp/example-lane/rr/pr-heads.tsv}
   git -C $G ls-remote origin refs/pull/$1/head 2>/dev/null | cut -f1; }
 ST=${AUTOCOVER_STAMP:-$RR/autocover.stamp}; LOG=${AUTOCOVER_LOG:-$RR/autocover.log}; now=$(date -u +%TZ)
 . $RR/tlhold-int.sh   # L9 2 Dec: TL-HOLD-INT defers the tests-lane cover on integration PRs
+. $RR/handrows.sh     # L6 12 Dec (acgate v4, leak (d)): hand_rows for the gate-cover guard in cover_launch
 [ -e "$ST" ] || touch -d '30 minutes ago' "$ST"; touch "$ST.new"
 # L6 3 Dec (XO: a launch never blocks a turn; a row never vanishes): covers launch with SLOTPICK_HOLD_WAIT_S=0, so a slotpick
 # HOLD returns at once (HELD-NOT-LAUNCHED) instead of waiting inside this 600 s pass. When a split launched fewer rows than
@@ -140,6 +141,22 @@ cover_launch() {
   if [ -z "$k" ]; then
     if [ -e "$hm" ]; then echo "$now HELD-DONE #$p $h8 every gate has a launch record" >> "$LOG"; rm -f "$hm"
     else echo "$now NEW-DONE #$p $h8 every gate has a launch record (no cover launched)" >> "$LOG"; fi; return; fi
+  # L6 12 Dec (acgate v4, XO minute 10:55:23Z, leak (d); observer option (a)) rr/handrows.sh hand_rows reads the hand L6 rows at this head
+  # (l6*<PR>, gatedw<PR>, lc*; auto-one's own l6one is not one). (1) A gate a hand row's launch record carries (gaterow token or a
+  # T:<gate>| step) leaves the list for good, even after that row ends; every gate carried = no cover, marker dropped. (2) While any hand
+  # row is not finished (state.db queued/running, not yet seen, or waiting in a launcher) the rest WAIT: one SKIP-GATE-COVER line, the held
+  # marker is kept, so every pass asks again and, once every hand row has finished, the cover places what the arm still lists.
+  # In plain English: while lane 6's own row is still running on this commit the gate row waits; then it runs what that row did not.
+  ac_hc=$(hand_rows "$p" "$h8" "$H" gates $k); ac_hk=; k2=
+  for g in $k; do ac_ht=$(awk -v g="$g" '$1 == "CARRIED" && $2 == g {print $3; exit}' <<< "$ac_hc"); if [ -n "$ac_ht" ]; then ac_hk="$ac_hk $g=$ac_ht"; else k2="$k2 $g"; fi; done
+  grep -q '^UNREADABLE ' <<< "$ac_hc" && echo "$now HAND-RECORD-UNREADABLE #$p $h8: $(sed -n 's/^UNREADABLE //p' <<< "$ac_hc" | tr '\n' ' ')(carries and holds nothing)" >> "$LOG"
+  grep -q '^DBDOWN ' <<< "$ac_hc" && echo "$now HAND-STATE-UNREADABLE #$p $h8: $(sed -n 's/^DBDOWN //p' <<< "$ac_hc" | head -n 1) (hand rows count as not finished; asked again next pass)" >> "$LOG"
+  if [ -n "$ac_hk" ]; then k=${k2# }
+    if [ -z "$k" ]; then echo "$now SKIP-GATE-COVER #$p $h8: hand rows at head carry every gate (${ac_hk# })" >> "$LOG"; rm -f "$hm"; return; fi
+    echo "$now GATE-COVER-PARTIAL #$p $h8: hand rows carry ${ac_hk# }; the cover keeps: $k" >> "$LOG"; fi
+  ac_hl=$(awk '$1 == "LIVE" {print $2}' <<< "$ac_hc" | tr '\n' ' '); ac_hl=${ac_hl% }
+  if [ -n "$ac_hl" ]; then echo "$now SKIP-GATE-COVER #$p $h8: hand rows at head not finished ($ac_hl); held, asked again each pass: $k" >> "$LOG"
+    [ "${AUTOCOVER_DRY:-0}" = 1 ] || : > "$hm"; return; fi
   if [ "${AUTOCOVER_DRY:-0}" = 1 ]; then echo "$now DRY #$p $h8 would launch: $k${ut:+ hint=$ut}" >> "$LOG"; return; fi
   # L6 7 Dec (XO 10:24Z, observer ruling 21:24 AEDT): L6_TAGSFX="#<PR>" puts the change number into the slot hint
   # (slotdefault.sh builds it from L6_TAGSFX), so slotpick classes the cover as its own change: release 1, members 2,

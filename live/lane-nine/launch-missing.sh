@@ -25,6 +25,7 @@ PG=${LM_PAGE:-/var/tmp/lane-nine/lm-pages.log}   # v4: one line per failed launc
 # The waiter exports L6_HEADCHECK="<PR> <head40>" (slotdefault.sh :59-72): when it finally gets a slot it re-reads the PR, and a
 # moved head or a closed/merged PR prints HEAD-MOVED-NOT-LAUNCHED and exits 6, nothing queued (observer condition (b)).
 LB=${LM_BGLOG:-/var/tmp/lane-nine/lm-bg.log}; ANS=${LM_ANSWERS:-$RR/slotpick-answers.log}
+. "${LM_HANDROWS:-/var/tmp/example-lane/rr/handrows.sh}"   # L6 12 Dec (acgate v4, leak (d)): hand_rows
 lm_bg() {   # lm_bg <RR> <W> <P> <h8> <lab> <sfx> <re> <H> <mb> <PG> <LB> <ANS>: the background waiter (runs under setsid)
   local RR=$1 W=$2 P=$3 h8=$4 lab=$5 sfx=$6 re=$7 H=$8 mb=$9 PG=${10} LB=${11} ANS=${12} o why k2 la ld
   echo $$ > "$W"   # its own pid (the caller also writes $!): the marker names the live waiter
@@ -56,6 +57,14 @@ while read -r P h8 lab; do
   set -- $j; [ "$1" = OPEN ] && [ "$2" = false ] || { echo "SKIP #$P $1 draft=$2"; continue; }; H=$4
   [ "${5:-}" = "${LM_FLEET:-demo-maintainer}" ] || { echo "SKIP #$P author ${5:-unreadable} is not the fleet login (Program C: guest PRs wait for C-A1 intake)"; continue; }
   [ "${H:0:8}" = "$h8" ] || { echo "SKIP #$P head moved ${h8} -> ${H:0:8}"; continue; }
+  # L6 12 Dec (acgate v4, leak (d); observer option (a)): no gated row for a label a hand L6 row's launch record at this head carries
+  # (a T:<label>| step or its L6_GATED_ONLY filter; for good, even after it ends), and none for any label while a hand row at this head is
+  # not finished (rr/handrows.sh hand_rows: state.db queued/running, not yet seen, or waiting in a launcher). Every round asks again, so
+  # once every hand row has finished the label launches if the signer still lists it. LM_HANDROWS overrides the helper path (tests).
+  lm_hc=$(hand_rows "$P" "$h8" "$H" gated "$lab"); lm_ht=$(awk '$1 == "CARRIED" {print $NF; exit}' <<< "$lm_hc")
+  [ -z "$lm_ht" ] || { echo "SKIP-GATE-COVER #$P ${h8}: $lab carried by hand row $lm_ht"; continue; }
+  lm_hl=$(awk '$1 == "LIVE" {print $2}' <<< "$lm_hc" | tr '\n' ' ')
+  [ -z "$lm_hl" ] || { echo "SKIP-GATE-COVER #$P ${h8}: hand rows at head not finished (${lm_hl% }); $lab waits for a later round"; continue; }
   git -C $G fetch -q origin "$3" "+pull/$P/head:refs/l9m/pr$P" 2>/dev/null; mb=$(git -C $G merge-base "origin/$3" "$H") || { echo "SKIP #$P no merge-base"; continue; }
   re=$(printf '%s' "$lab" | sed 's/[][\.*^$]/\\&/g')
   # v3 6 Dec, v2 (operator's order; evidence: 233 of the last 400 LAUNCH lines were "no output", each a 180 s timeout spent in the
