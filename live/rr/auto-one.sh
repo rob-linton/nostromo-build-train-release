@@ -42,12 +42,46 @@
 #   Shapes (optimiser 13 Dec): the row's named steps "( @TL@ cargo test --locked --no-fail-fast -p <pkg> [--features F] --test ..
 #       -- --test-threads=1 )" of one package and one feature set become ONE cargo call (AUTOONE_MERGE_SHAPES=1 = on; DEFAULT OFF, observer 13 Dec Q6). Never merged:
 #       different packages or features (that changes what the tests compile with), --lib/filter steps, gated-label steps.
+# RELOOK (L6 13 Dec, STAGED; optimiser spec, PR-hour). AUTOONE_RELOOK=0 = the marker returns early as before. A head WITH a marker is
+#   looked at again when its last look (launch/.autoone-relook-<PR>-<h8>, an epoch; no stamp yet = this look starts the clock) is at
+#   least AUTOONE_RELOOK_S (600) s old, no row at the head is waiting here (a queue-X-*.sh process naming the head) or running/queued
+#   (the signer's "R: still running/queued" reason), no hand launcher waits (live-dup-check, as before), the budget allows, and v9_plan
+#   still finds a step or gate no record at the head carries. It places under a new stem (l6one<PR>r..z, cover<PR>r..zone: a
+#   same-slot tag would overwrite the old record) and logs RELOOK before PLACED; otherwise SKIP RELOOK-BUSY / RELOOK-NOTHING.
+# RELOOK v2 (L6 13 Dec, STAGED; both decided by L6):
+#   (a) RAN = CARRIED. A gate whose record ENDED at this head with the gate's step run (any numeric rc, red included) is carried:
+#       no automatic rerun of a red at an unchanged head (the owner pushes a fix, or a hand row is placed). Only a NOT-RUN record
+#       (state.db state notrun, or the gate's step absent from its steps) leaves the gate uncarried. Queued/running: carried, as before.
+#   (b) RELOOK-CAP (Captain: one build per PR head, at most 2 rows per head). Before a re-look places, the head's launch records
+#       (sha == head) that are not notrun in state.db are counted (a record state.db lacks counts as a row); if the placement would
+#       take the head above AUTOONE_HEAD_CAP (2), nothing is placed and one line "RELOOK-CAP #<PR> <h8>: <n> rows at this head
+#       (cap 2); missing: <items>" is logged (once per reason): a hand row decides. The first look is unchanged. REMOVED in v3 (b).
+# RELOOK v3 (L6 13 Dec, STAGED; decided by L6 with the optimiser). AUTOONE_RELOOK=0 is still the kill switch (= live on every check).
+#   (a) EXACT TOKEN. A gate is carried only when the EXACT token the signer names (full string, +args included) is in a record at
+#       this head, and the record is queued/running or ENDED with that token's own step run (any rc: a red stays carried, no automatic
+#       rerun at an unchanged head). The step label must be the token's own: T:<name> (gaterow: basename, .sh dropped), or
+#       T:<name>+self-test when the signer asks for a self-test row (its "needs a green self-test row" reason; gaterow labels it so only
+#       with L6_GATEROW_CMDLINE=1, queue-X-gaterow.sh:341, so a queued record must carry that flag in its env). scripts/x.sh+--self-test
+#       is not scripts/x.sh; T:offload+self-test is not T:offload; a plain T:<label> step in a rows-run row is no gate token. NOT-RUN
+#       records carry nothing.
+#   (b) RELOOK-CAP removed. A re-look instead stops on: RELOOK-MANY (the head already has AUTOONE_RELOOK_MANY (10) re-look rows:
+#       launch records l6one<PR>[r-z]-<h8>-* / cover<PR>[r-z]one-<h8>-* with sha == head) and RELOOK-BUDGET (the head has
+#       AUTOONE_HEAD_BUDGET (40) launch records rr/launch/*-<h8>-*.json with sha == head, NOT-RUN ones counted: they were launches).
+#       Both are read before the signer is asked; each logs one line (once per reason) and places nothing. rr/overbudget.sh
+#       (l6_overbudget, rule 4: state.db rows at the PR's current head, notrun left out, refused above 40) still runs for every look.
+#   (c) ONE row per re-look. The stamp (launch/.autoone-relook-<PR>-<h8>) allows one re-look per AUTOONE_RELOOK_S (600) s and a re-look
+#       places at most ONE row holding every missing piece of its kind. A test step and a gate cannot share a row (gaterow takes only
+#       scripts/ tokens, queue-X-gaterow.sh:7), so with both missing the test row goes now and the gates wait for the next look (NOTE).
+#       Test rows and gate rows take their stem letters r..z separately (l6one<PR>r.., cover<PR>r..one). Every re-look placement logs
+#       "RELOOK #<PR> <h8> <token(s)> :: <signer reason(s)>".
+#   AUTOONE_DRY_RELOOK=1 (with AUTO_ONE_DRY=1): a marker head is planned as a re-look (age printed, stamp not read as a gate, nothing written).
 set -u; RR=${AUTOONE_RR:-/var/tmp/example-lane/rr}; G=${AUTOONE_GIT:-/home/reviewer/src/sample_project6}; LOG=${AUTOONE_LOG:-$RR/auto-one.log}
 ROWS=${AUTOONE_ROWS:-/tmp/lane_six/queue-X-l1-rows-run.sh}; DUPCHK=${AUTOONE_DUPCHK:-/tmp/lane_six/live-dup-check.sh}; RS=${AUTOONE_ROWSETS:-/var/tmp/lane-nine/rowsets-1937}
 SIGNER=${AUTOONE_SIGNER:-/var/tmp/lane-nine/autosign-l9.py}; DRY=${AUTO_ONE_DRY:-0}; now=$(date -u +%FT%TZ)
 lg() { echo "$now $*" >> "$LOG"; [ "$DRY" = 1 ] && echo "$*"; return 0; }
-skip() { local p=$1 h8=$2 m; shift 2; m="$RR/launch/.autoone-skip-$p-$h8"
-  if [ "$DRY" = 1 ] || [ "$(cat "$m" 2>/dev/null)" != "$*" ]; then lg "SKIP #$p $h8 $*"; [ "$DRY" = 1 ] || echo "$*" > "$m"; fi; return 1; }
+skip() { local raw=; [ "$1" = -r ] && { raw=1; shift; }   # -r (RELOOK v2 (b)): the line is logged as given, no "SKIP #<PR> <h8> " prefix
+  local p=$1 h8=$2 m; shift 2; m="$RR/launch/.autoone-skip-$p-$h8"
+  if [ "$DRY" = 1 ] || [ "$(cat "$m" 2>/dev/null)" != "$*" ]; then if [ -n "$raw" ]; then lg "$*"; else lg "SKIP #$p $h8 $*"; fi; [ "$DRY" = 1 ] || echo "$*" > "$m"; fi; return 1; }
 [ -e "${AUTOONE_OFF:-$RR/AUTO-ONE-OFF}" ] && { lg "AUTO-ONE-OFF: nothing placed (rr/AUTO-ONE-OFF exists)"; exit 0; }
 # L6 12 Dec (coordinator 08:5xZ, AUTO-ONE v6): T:frontend-unit is read at run time from /tmp/lane_six/s-feu.txt (AUTOONE_FEU_FILE), the one
 # source of truth: L6's form prints the failing test names ([E] lines + 25 lines after each) and exits with flutter's rc, where a bare
@@ -142,29 +176,70 @@ o += ['FGM ' + json.dumps(x, sort_keys=True) for x in r.get('fgmissing') or [] i
 done(*o)
 PY
 }
+# rowstate <h8> (RELOOK, coordinator 13 Dec item 2): state.db's rows at this head as JSON {tag: [state, [green T: labels]]}, read-only,
+# exported as AUTOONE_RSJ. A record in it that has ended (ended or notrun) counts only for the steps it ran green: a NOT-RUN record
+# carries nothing, and is no "l6one row launched at this head"; a gate token or label counts for a GATE only from a record still
+# queued or running (the signer has read the ended ones and still names the gate). A record state.db does not hold yet counts as
+# queued. Printed nothing (AUTOONE_RELOOK=0, or state.db unreadable) = no filter: every record counts, as before.
+# RELOOK v2 (a): a third list, the labels whose step RAN (any numeric rc, red included; "T:" dropped), [] for a notrun record (a
+# notrun record can hold steps of a cancelled run: state notrun wins). steps is a list of [rc, label]; NULL = no step ran.
+rowstate() { [ "${AUTOONE_RELOOK:-1}" = 1 ] || return 0
+  python3 -I - "${AUTOONE_STATEDB:-/home/reviewer/train-v3/state.db}" "$1" <<'PY' 2>/dev/null
+import json, sqlite3, sys
+c = sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True, timeout=20); o = {}
+for t, st, s in c.execute('select tag, state, steps from rows where sha8 = ?', (sys.argv[2],)):
+    try: js = json.loads(s or '[]'); g = [str(l)[2:] for rc, l in js if rc == 0 and str(l).startswith('T:')]
+    except (ValueError, TypeError): js, g = [], []
+    try: ran = [] if st == 'notrun' else [str(l)[2:] if str(l).startswith('T:') else str(l) for rc, l in js if isinstance(rc, int) and not isinstance(rc, bool)]
+    except (ValueError, TypeError): ran = []
+    o[t] = [st, g, ran]
+print(json.dumps(o))
+PY
+}
 # cv9 <PR> <h8> <head40>: what the launch records at this head carry, per item (v8's CV reads labels only): "LAB <label>" (every
 # T:<label>| step), "TOK <scripts/... token>" (gaterow tokens), "CRATE <pkg>" (a cargo test step with -p <pkg>), "NCRATE <pkg>" (the
-# same in a -named/-lib step or a named row: cover<PR>g1281, l6one<PR>, l6nr<PR>; item 2), "UNREADABLE <file>".
+# same in a -named/-lib step or a named row: cover<PR>g1281, l6one<PR>, l6nr<PR>; item 2), "UNREADABLE <file>"; with AUTOONE_RSJ set
+# (rowstate) an ended record gives only its green labels and no TOK, and "GLAB <label>" marks a label from a queued/running record.
+# RELOOK v2 (a): "RTOK <scripts/... token>" = a gate token of a record that ENDED (state ended, not notrun) whose gate step ran there
+# (state.db's ran list holds T:<script name> or T:<script name>+..., any rc): v9_plan's carried() counts it. A plain T:<label> step
+# is no gate row form and gives no RTOK (the signer still names the gate after it: #86290 shape).
+# RELOOK v3 (a): RTOK is replaced by "RTOKL <token> <label>": an ENDED record holds the exact token and ran that token's own label
+# (T:<name>, or T:<name>+self-test for a token whose args are exactly --self-test); "TOKC <token>": a queued/running record holds the
+# token with L6_GATEROW_CMDLINE=1 in its env (its step will be labelled T:<name>+self-test).
 cv9() { python3 -I - "$RR/launch" "$2" "$3" "$1" <<'PY' 2>/dev/null
 import glob, json, os, re, shlex, sys
-d, h8, H, p = sys.argv[1:5]
+d, h8, H, p = sys.argv[1:5]; RS = json.loads(os.environ.get('AUTOONE_RSJ') or 'null')
+def tlb(w):   # gaterow's label for token w: basename $g .sh (queue-X-gaterow.sh:340)
+    b = os.path.basename(w.split('+', 1)[0]); return b[:-3] if b.endswith('.sh') else b
 for f in sorted(glob.glob(os.path.join(d, '*-' + h8 + '-*.json'))):
     try: r = json.load(open(f)); toks = shlex.split(r.get('args') or '') if r.get('sha') == H else []
     except Exception: print('UNREADABLE ' + os.path.basename(f)); continue
     if r.get('sha') != H: continue
+    e = RS.get(os.path.basename(f)[:-5]) if RS is not None else None
+    k = None if e is None or e[0] in ('queued', 'running') else set(e[1])   # None = the whole record counts
+    ran = set(e[2]) if e is not None and e[0] == 'ended' and len(e) > 2 else set()
     for t in toks:
         if t.startswith('T:') and '|' in t:
-            lab, cmd = t[2:].split('|', 1); print('LAB ' + lab)
+            lab, cmd = t[2:].split('|', 1)
+            if k is not None and lab not in k: continue
+            print('LAB ' + lab)
+            if k is None: print('GLAB ' + lab)
             if re.search(r'\bcargo\s+(test|nextest)\b', cmd):
                 for c in re.findall(r'(?:^|\s)-p\s+([A-Za-z0-9_.-]+)', cmd):
                     print('CRATE ' + c)
                     b = os.path.basename(f)
                     if lab.endswith(('-named', '-lib')) or b.startswith(('cover' + p + 'g1281-', 'l6one' + p, 'l6nr' + p)): print('NCRATE ' + c)
-        else:
+        elif k is None:
+            ev = r.get('env'); cl = 'L6_GATEROW_CMDLINE=1' in (str(ev) if not isinstance(ev, dict) else ' '.join(f'{a}={b}' for a, b in ev.items()))
             for w in t.split():
-                if w.startswith('scripts/'): print('TOK ' + w)
+                if w.startswith('scripts/'): print('TOK ' + w); cl and print('TOKC ' + w)
+        elif ran:
+            for w in t.split():
+                if not w.startswith('scripts/'): continue
+                need = {tlb(w)} | ({tlb(w) + '+self-test'} if w.split('+', 1)[1:] == ['--self-test'] else set())
+                for x in sorted(ran & need): print('RTOKL ' + w + ' ' + x)
     gl = (r.get('env') or {}).get('L6_GATED_ONLY') if isinstance(r.get('env'), dict) else None
-    if gl: print('LAB ' + re.sub(r'^\^?T:', '', gl).replace('\\', '').rstrip('$'))
+    if gl and k is None: print('LAB ' + re.sub(r'^\^?T:', '', gl).replace('\\', '').rstrip('$'))
 PY
 }
 # v9_plan <PR> <head40> <base-ref> <h8> <whyfile> <carryfile> <stepsfile>: prints "STEP <step>" (the test row, in order), "GATE <token>"
@@ -179,11 +254,15 @@ for l in open(wf).read().split('\n'):
     elif l.startswith('FGM '):
         try: fgm.append(json.loads(l[4:]))
         except ValueError: pass
-lab, tok, crate, ncrate = set(), set(), set(), set()
+lab, tok, crate, ncrate, glab, rtok, tokc, rtokl = set(), set(), set(), set(), set(), set(), set(), set()
 for l in open(cf).read().split('\n'):
     k, _, v = l.partition(' ')
     if k == 'LAB': lab.add(v)
+    elif k == 'GLAB': glab.add(v)
     elif k == 'TOK': tok.add(v)
+    elif k == 'RTOK': rtok.add(v)
+    elif k == 'TOKC': tokc.add(v)   # RELOOK v3 (a)
+    elif k == 'RTOKL': rtokl.add(tuple(v.split(' ', 1)))
     elif k == 'CRATE': crate.add(v)
     elif k == 'NCRATE': ncrate.add(v)
 S = [l for l in open(sf).read().split('\n') if l]
@@ -235,11 +314,43 @@ def lg_token(g):
     a = LG.get(g) or []
     if len(a) != 1: return None, f'{len(a)} local-gates.tsv rows'
     return (g if a[0] in ('-', '') else g + '+' + '+'.join(a[0].split())), None
-def carried(t):
+RSJ = json.loads(E('AUTOONE_RSJ') or 'null')   # RELOOK item 2: with state.db read, a gate is carried by a queued/running record
+def gran(ran, g):   # = cv9's gran: the gate script g's step is in a record's ran list
+    b = os.path.basename(g.split('+', 1)[0]); ns = {b, os.path.splitext(b)[0], b[:-3] if b.endswith('.sh') else b}
+    return any(r == n or r.startswith(n + '+') for r in ran for n in ns)
+EXACT = E('AUTOONE_RELOOK', '1') == '1'   # RELOOK v3 (a); AUTOONE_RELOOK=0 keeps the v2 carried() below byte for byte
+def tlb(t):   # = cv9's tlb: gaterow's label for token t
+    b = os.path.basename(t.split('+', 1)[0]); return b[:-3] if b.endswith('.sh') else b
+def recenv_cmdl(x):   # the launch record x has L6_GATEROW_CMDLINE=1 in its env
+    try: ev = json.load(open(f'{RR}/launch/{x}')).get('env')
+    except Exception: return False
+    return 'L6_GATEROW_CMDLINE=1' in (str(ev) if not isinstance(ev, dict) else ' '.join(f'{a}={b}' for a, b in ev.items()))
+def carried_exact(t):   # RELOOK v3 (a): the exact token, and its own label (T:<name>+self-test when the signer asks a self-test row)
+    need = tlb(t) + '+self-test' if t in CM else tlb(t)
+    if t in tok and (t not in CM or t in tokc): return 'held'
+    if (t, need) in rtokl: return 'ran'
+    if not os.path.isdir(f'{RR}/launch'): return ''
+    for x in sorted(os.listdir(f'{RR}/launch')):
+        if not (x.endswith('.json') and x.startswith(f'cover{p}g' + hashlib.md5(t.encode()).hexdigest()[:4] + f'-{h8}-')): continue
+        e = None if RSJ is None else (RSJ.get(x[:-5]) or ['queued', [], []])   # a record state.db lacks = queued
+        if e is None or e[0] in ('queued', 'running'):
+            if t not in CM or recenv_cmdl(x): return 'held'
+            continue
+        if e[0] == 'ended' and need in (e[2] if len(e) > 2 else []): return 'ran'
+    return ''
+def carried(t):   # '' = not carried; else why (RELOOK v2 (a): an ENDED record whose gate step ran, red or green, carries too)
+    if EXACT: return carried_exact(t)
     g = t.split('+', 1)[0]; st = os.path.splitext(os.path.basename(g))[0]
-    if t in tok or ('+' not in t and st in lab): return True
-    return any(x.startswith(f'cover{p}g' + hashlib.md5(t.encode()).hexdigest()[:4] + f'-{h8}-') for x in os.listdir(f'{RR}/launch')) if os.path.isdir(f'{RR}/launch') else False
-GT, KEEP = [], []
+    if t in tok or ('+' not in t and st in (lab if RSJ is None else glab)): return 'held'
+    if t in rtok: return 'ran'
+    if not os.path.isdir(f'{RR}/launch'): return ''
+    for x in os.listdir(f'{RR}/launch'):
+        if not (x.endswith('.json') and x.startswith(f'cover{p}g' + hashlib.md5(t.encode()).hexdigest()[:4] + f'-{h8}-')): continue
+        e = None if RSJ is None else (RSJ.get(x[:-5]) or ['queued', [], []])   # a record state.db lacks = queued
+        if e is None or e[0] in ('queued', 'running'): return 'held'
+        if e[0] == 'ended' and gran(e[2] if len(e) > 2 else [], g): return 'ran'
+    return ''
+GT, KEEP, CM = [], [], []   # CM: tokens from the signer's "needs a green self-test row" reason (RELOOK item 1: CMDL lines)
 def gate(g, why_, t=None):
     if g not in KEEP: KEEP.append(g)
     if t is None:
@@ -247,51 +358,65 @@ def gate(g, why_, t=None):
         if t is None:
             t, err = lg_token(g)
             if t is None: note(f'{why_}: {g} has {err}: no token (the arm or a hand row places it)'); return
-    if carried(t): note(f'{why_}: {t} is carried at this head'); return
+    c_ = carried(t)
+    if c_: note(f'{why_}: {t} is carried at this head' + (' (its record ended with the step run, red or green: no automatic rerun at an unchanged head)' if c_ == 'ran' else '')); return
     if t not in GT: GT.append(t)
+RSN = {}   # RELOOK v3 (c): piece (T:<label> or gate token) -> the signer reason that put it in the row
+def rsn(k, w): RSN.setdefault(k, w)
 noarm = any(w.startswith('A: no arm result') for w in why)
 for w in why:
-    m = re.match(r'G: gated row (\S+) has no rc-0 step at this head \(missing\)$', w)
-    if m: gated(m.group(1), 'G'); continue
-    m = re.match(r'A: arm (?:bad (\S+) rc=NOT-RUN|CB (\S+) rc=)', w)
-    if m: gate(m.group(1) or m.group(2), 'A'); continue
-    m = re.match(r'N: NOT-ARM gate (\S+) needs ', w)
-    if m: gate(m.group(1), 'N'); continue
-    m = re.search(r' gate=(scripts/\S+)', w)
-    if w.startswith('T: ') and m: gate(m.group(1).split('+', 1)[0], 'T gate', m.group(1)); continue
-    if w.startswith('T: ') and 'FEATURE-GATE' in w: continue   # the FGM rows below
-    m = re.match(r'T: unit (?:backend/crates|tools)/([A-Za-z0-9_.-]+): no green step at this head ran a test of it$', w)
-    if m:
-        c = m.group(1)
-        if crate_tested(c): note(f'T {c}: a cargo test step for it is carried at this head or in this row (no named cover)'); continue
-        add = [l for l in nc_lines() if c in pkgs(l) and not l.startswith('T:clippy-')]
-        if add: S.extend(add)
-        else: note(f'T {c}: named-cover.py printed no line for it (hand row)')
-        continue
-    if re.match(r'T: unit frontend: no green step', w):
-        if not have_lab('frontend-unit'): S.append(E('FEU9'))
-        continue
-    if re.match(r'T: unit chat: no green step', w):
-        if not have_lab('analyze'): S.append(E('CHA9'))
-        S.extend(l for l in nc_lines() if l.startswith('T:chat-named-tests|') and l not in S)
-        continue
-    m = re.match(r'C: CI .*needs a green (T:rustfmt|T:flutter-analyze) step', w)
-    if m:
-        k = m.group(1)[2:]
-        if not have_lab(k):
-            x = 'T:rustfmt|cargo fmt --all -- --check' if k == 'rustfmt' else E('FA9')
-            if x: S.append(x)
-            else: note('C: T:flutter-analyze literal unreadable (hand row)')
-        continue
-    m = re.match(r'R: XO-REQUIRE (.+) green at ', w)
-    if m:
-        for it in m.group(1).split():
-            if it.startswith('scripts/'): gate(it.split('+', 1)[0], 'XO-REQUIRE', it)
-            elif it.startswith('T:') and it[2:] in GR: gated(it[2:], 'XO-REQUIRE')
-            else: note(f'XO-REQUIRE {it}: no row form known (hand row)')
-        continue
-    note('not placeable here: ' + w[:160])
+    n0, g0 = len(S), len(GT)
+    try:
+        m = re.match(r'G: gated row (\S+) has no rc-0 step at this head \(missing\)$', w)
+        if m: gated(m.group(1), 'G'); continue
+        m = re.match(r'A: arm (?:bad (\S+) rc=NOT-RUN|CB (\S+) rc=)', w)
+        if m: gate(m.group(1) or m.group(2), 'A'); continue
+        m = re.match(r'N: NOT-ARM gate (\S+) needs ', w)
+        if m: gate(m.group(1), 'N'); continue
+        m = re.search(r' gate=(scripts/\S+)', w)
+        if w.startswith('T: ') and m:
+            if ' needs a green self-test row ' in w and m.group(1).endswith('+--self-test'): CM.append(m.group(1))
+            gate(m.group(1).split('+', 1)[0], 'T gate', m.group(1)); continue
+        if w.startswith('T: ') and 'FEATURE-GATE' in w: continue   # the FGM rows below
+        m = re.match(r'T: unit (?:backend/crates|tools)/([A-Za-z0-9_.-]+): no green step at this head ran a test of it$', w)
+        if m:
+            c = m.group(1)
+            for s_ in S:
+                if c in pkgs(s_): rsn('T:' + slab(s_), w)   # RELOOK v3 (c): a v8 step of this row answers this reason
+            if crate_tested(c): note(f'T {c}: a cargo test step for it is carried at this head or in this row (no named cover)'); continue
+            add = [l for l in nc_lines() if c in pkgs(l) and not l.startswith('T:clippy-')]
+            if add: S.extend(add)
+            else: note(f'T {c}: named-cover.py printed no line for it (hand row)')
+            continue
+        if re.match(r'T: unit frontend: no green step', w):
+            if not have_lab('frontend-unit'): S.append(E('FEU9'))
+            continue
+        if re.match(r'T: unit chat: no green step', w):
+            if not have_lab('analyze'): S.append(E('CHA9'))
+            S.extend(l for l in nc_lines() if l.startswith('T:chat-named-tests|') and l not in S)
+            continue
+        m = re.match(r'C: CI .*needs a green (T:rustfmt|T:flutter-analyze) step', w)
+        if m:
+            k = m.group(1)[2:]
+            if not have_lab(k):
+                x = 'T:rustfmt|cargo fmt --all -- --check' if k == 'rustfmt' else E('FA9')
+                if x: S.append(x)
+                else: note('C: T:flutter-analyze literal unreadable (hand row)')
+            elif any(slab(s_) == k for s_ in S): rsn('T:' + k, w)   # RELOOK v3 (c): the v8 step answers this reason
+            continue
+        m = re.match(r'R: XO-REQUIRE (.+) green at ', w)
+        if m:
+            for it in m.group(1).split():
+                if it.startswith('scripts/'): gate(it.split('+', 1)[0], 'XO-REQUIRE', it)
+                elif it.startswith('T:') and it[2:] in GR: gated(it[2:], 'XO-REQUIRE')
+                else: note(f'XO-REQUIRE {it}: no row form known (hand row)')
+            continue
+        note('not placeable here: ' + w[:160])
+    finally:
+        for s_ in S[n0:]: rsn('T:' + slab(s_), w)
+        for t_ in GT[g0:]: rsn(t_, w)
 # FEATURE-GATE: the signer's own missing rows -> the gated-rows.tsv label the signer credits (featgate-rows.py --missing)
+n0 = len(S)
 if fgm:
     import tempfile
     fd, tf = tempfile.mkstemp(prefix='autoone-fgm-')
@@ -304,9 +429,12 @@ if fgm:
     for l in o.split('\n'):
         if l.startswith('FG-LABEL '): gated(l[9:].strip(), 'FEATURE-GATE')
         elif l.startswith(('FG-NOROW ', 'FG-NONE ')): note('FEATURE-GATE ' + l)
+for s_ in S[n0:]: rsn('T:' + slab(s_), 'FEATURE-GATE (the signer\'s fgmissing row) ' + json.dumps(fgm, sort_keys=True)[:200])
 # (5) READY: no arm yet: the gates the signer keeps per PR go in now
 if noarm:
-    for g in kept: gate(g, 'KEPT at READY (no arm result)')
+    for g in kept:
+        g0 = len(GT); gate(g, 'KEPT at READY (no arm result)')
+        for t_ in GT[g0:]: rsn(t_, f'A: no arm result; GATE-PER-PR {g} kept: {kept[g]}')
 for g in kept:
     if g not in KEEP: KEEP.append(g)
 # (2) a named-cover / .named step for a crate a launch record at this head already tests is not placed again
@@ -365,7 +493,12 @@ if KEEP:
     except OSError as e: note(f'SAC list not written ({type(e).__name__}): the live list applies')
 for s in S: print('STEP ' + s)
 for t in GT: print('GATE ' + t)
+for t in GT:
+    if t in CM and E('AUTOONE_RELOOK', '1') == '1': print('CMDL ' + t)
 for g in KEEP: print('KEEP ' + g)
+if EXACT:   # RELOOK v3 (c): one reason line per piece ("RSN <piece>\t<reason>"); a piece no reason named = a v8 changed-path step
+    for s in S: print('RSN ' + 'T:' + slab(s) + '\t' + ' '.join(RSN.get('T:' + slab(s), 'the changed paths need it (v8 step, no signer reason names it)').split()))
+    for t in GT: print('RSN ' + t + '\t' + ' '.join(RSN.get(t, '-').split()))
 if sac: print(f'SAC {sac} {nd}')
 for n_ in notes: print('NOTE ' + ' '.join(n_.split()))
 PY
@@ -373,10 +506,36 @@ PY
 # strip_predict <PR> <tag> <head40> rows|gates <item>...: the real strip (rr/headgate.sh), nothing logged; rc 3 = it would empty the row.
 strip_predict() { ( . "${AUTOONE_HEADGATE:-$RR/headgate.sh}" 2>/dev/null || exit 0; declare -F l6_strip_at_cut >/dev/null || exit 0
   L6_SAC_RR=${L6_SAC_RR:-$RR} L6_SAC_LOG=/dev/null l6_strip_at_cut "$@" > /dev/null 2>&1 ) 7>&- 8>&-; }
+# relook_due <PR> <h8>: rc 0 = a marker head may be looked at again (RELOOK header). Read-only except the first look's stamp.
+# headcount <PR> <h8> <head40> (RELOOK v3 (b)): "<launches> <relooks>": launches = launch records rr/launch/*-<h8>-*.json whose "sha" is
+# the head, NOT-RUN ones included (they were launches; an unreadable record counts too); relooks = those among them with a re-look
+# stem, l6one<PR>[r-z] or cover<PR>[r-z]one. rr/overbudget.sh l6_overbudget is the rule-4 budget (state.db, notrun left out, n > 40);
+# this count is the per-head launch budget L6 set for re-looks (records at the current commit, notrun counted).
+headcount() { python3 -I - "$RR/launch" "$1" "$2" "$3" <<'PY' 2>/dev/null
+import glob, json, os, re, sys
+d, p, h8, H = sys.argv[1:5]; n = m = 0; rx = re.compile(r'^(l6one%s[r-z]|cover%s[r-z]one)-%s-' % (p, p, h8))
+for f in glob.glob(os.path.join(d, '*-' + h8 + '-*.json')):
+    try: r = json.load(open(f)); ok = isinstance(r, dict) and r.get('sha') == H
+    except Exception: ok = True
+    if not ok: continue
+    n += 1; m += bool(rx.match(os.path.basename(f)))
+print(n, m)
+PY
+}
+relook_due() { local f="$RR/launch/.autoone-relook-$1-$2" t
+  [ "${AUTOONE_RELOOK:-1}" = 1 ] && [ "${AUTOONE_V9:-1}" = 1 ] || return 1; t=$(cat "$f" 2>/dev/null)
+  [[ "$t" =~ ^[0-9]+$ ]] || { date +%s > "$f"; return 1; }
+  [ $(( $(date +%s) - t )) -ge "${AUTOONE_RELOOK_S:-600}" ]; }
 one() {  # one <PR> <head40> <base-branch> [<mergeable> <mergeStateStatus>]
-  local p=$1 H=$2 bb=$3 h8=${2:0:8} mg=${4:-} ms=${5:-} gv o r S lab bm pm
+  local p=$1 H=$2 bb=$3 h8=${2:0:8} mg=${4:-} ms=${5:-} gv o r S lab bm pm rl=0 rla= rp= st cs= x RSJ= cmdl= cmt= rsl= dfr= rline=
   [[ "$p" =~ ^[0-9]{3,6}$ ]] && [[ "$H" =~ ^[0-9a-f]{40}$ ]] || { lg "SKIP #$p bad args"; return 1; }
-  [ "$DRY" = 1 ] || [ ! -e "$RR/launch/.autoone-$p-$h8" ] || return 0   # placed (or decided) once per head
+  st=l6one$p
+  if [ "$DRY" != 1 ] && [ -e "$RR/launch/.autoone-$p-$h8" ]; then   # placed (or decided) once per head, unless a RELOOK is due
+    relook_due "$p" "$h8" || return 0
+    rl=1; rp="RELOOK-NOTHING: "; rla=$(( $(date +%s) - $(cat "$RR/launch/.autoone-relook-$p-$h8") )); date +%s > "$RR/launch/.autoone-relook-$p-$h8"
+  elif [ "$DRY" = 1 ] && [ "${AUTOONE_DRY_RELOOK:-0}" = 1 ] && [ "${AUTOONE_RELOOK:-1}" = 1 ] && [ "${AUTOONE_V9:-1}" = 1 ] && [ -e "$RR/launch/.autoone-$p-$h8" ]; then
+    rl=1; rp="RELOOK-NOTHING: "; x=$(cat "$RR/launch/.autoone-relook-$p-$h8" 2>/dev/null); [[ "$x" =~ ^[0-9]+$ ]] && rla="$(( $(date +%s) - x ))s ago" || rla="never stamped (the next sweep starts the clock)"
+    lg "DRY #$p $h8 RELOOK preview: marker present, last look ${rla} (due at ${AUTOONE_RELOOK_S:-600} s; age not applied in a dry read)"; x=; fi
   case "$bb" in main|integration/ExampleOrg-agents) ;; *) skip "$p" "$h8" "base '$bb' is not main or integration/ExampleOrg-agents (stacked: hand rows)"; return 1;; esac
   # v11 (L6 12 Dec, XO 09:2xZ lift condition via coordinator): a head that cannot merge gets no row. GitHub's mergeable/mergeStateStatus
   # (from the sweep's one gh pr list; a single-head call asks gh pr view): CONFLICTING or DIRTY = SKIP. UNKNOWN (GitHub still
@@ -388,7 +547,10 @@ one() {  # one <PR> <head40> <base-branch> [<mergeable> <mergeStateStatus>]
   # (a launcher that holds this head may also hold other PRs' rows: only LIVE lines naming THIS PR count)
   o=$(timeout 60 bash "$DUPCHK" "$h8" . 2>/dev/null); lv=$(grep '^LIVE' <<< "$o" | grep -E "(^|[^0-9])$p([^0-9]|$)")
   [ -z "$lv" ] || { skip "$p" "$h8" "live-dup-check: $(head -n 2 <<< "$lv" | tr '\n' ' ' | cut -c1-200)"; return 1; }
-  grep -qE "(^| )l6one${p}[a-z]*-${h8}-" <<< "$o" && { skip "$p" "$h8" "live-dup-check: an l6one$p row is launched at this head"; return 1; }
+  RSJ=$(rowstate "$h8"); if [ -n "$RSJ" ]; then export AUTOONE_RSJ="$RSJ"; else unset AUTOONE_RSJ; fi
+  [ "$rl" != 1 ] && [ -z "$RSJ" ] && grep -qE "(^| )l6one${p}[a-z]*-${h8}-" <<< "$o" && { skip "$p" "$h8" "live-dup-check: an l6one$p row is launched at this head"; return 1; }
+  # RELOOK: an ended record does not block; a row still waiting on this box (its queue-X launcher names the head) does
+  [ "$rl" != 1 ] || ! pgrep -f -- "queue-X-[A-Za-z0-9_.-]+\.sh .*$H" > /dev/null || { skip "$p" "$h8" "RELOOK-BUSY: a queue-X row launcher on this box still waits with this head"; return 1; }
   # COVERAGE (one build per head): what the head's launched rows already carry. A launch record at <h8> whose "sha" is this head
   # and whose args hold a step label counts for that step: T:rustfmt|, T:flutter-analyze|, T:frontend-unit|, T:analyze| (chat);
   # the named tests count when a named row ran (cover<PR>g1281, l6one/l6nr<PR>, or any "-named|" / "-lib|" step). l6one<PR> then
@@ -400,7 +562,7 @@ one() {  # one <PR> <head40> <base-branch> [<mergeable> <mergeStateStatus>]
   # that could place a duplicate). Tested on copies of real records (fixtures-real/: rows-run, gaterow, cover forms).
   CV=$(python3 -I - "$RR/launch" "$h8" "$H" "$p" <<'PY'
 import glob, json, os, shlex, sys
-d, h8, H, p = sys.argv[1:5]; have = set(); bad = []
+d, h8, H, p = sys.argv[1:5]; have = set(); bad = []; RS = json.loads(os.environ.get('AUTOONE_RSJ') or 'null')
 for f in sorted(glob.glob(os.path.join(d, '*-' + h8 + '-*.json'))):
     b = os.path.basename(f)
     try:
@@ -409,7 +571,11 @@ for f in sorted(glob.glob(os.path.join(d, '*-' + h8 + '-*.json'))):
         bad.append(b); continue
     if r.get('sha') != H:
         continue
-    if b.startswith(('cover' + p + 'g1281-', 'l6one' + p, 'l6nr' + p)):
+    k = RS.get(b[:-5]) if RS is not None else None   # RELOOK item 2 (rowstate): an ended record counts for its green steps only
+    k = None if k is None or k[0] in ('queued', 'running') else set(k[1])
+    if k is None: have.add('@busy')
+    if RS is not None and b.startswith('l6one' + p) and (k is None or k): have.add('@l6one')
+    if b.startswith(('cover' + p + 'g1281-', 'l6one' + p, 'l6nr' + p)) and (k is None or k):
         have.add('named')
     try:
         toks = shlex.split(r.get('args') or '')
@@ -418,6 +584,8 @@ for f in sorted(glob.glob(os.path.join(d, '*-' + h8 + '-*.json'))):
     for t in toks:
         if t.startswith('T:') and '|' in t:
             lab = t[2:].split('|', 1)[0]
+            if k is not None and lab not in k:
+                continue
             if lab in ('rustfmt', 'flutter-analyze', 'frontend-unit', 'analyze'):
                 have.add(lab)
             if lab.endswith(('-named', '-lib')):
@@ -430,6 +598,14 @@ PY
 )
   case "$CV" in UNREADABLE*) skip "$p" "$h8" "coverage: launch record(s) at this head could not be read: ${CV#UNREADABLE }"; return 1;; esac
   CV=" $CV"
+  [ "$rl" != 1 ] && [[ "$CV " == *" @l6one "* ]] && { skip "$p" "$h8" "an l6one$p row at this head is queued, running or ran a step green"; return 1; }
+  [ "$rl" = 1 ] && [[ "$CV " == *" @busy "* ]] && { skip "$p" "$h8" "RELOOK-BUSY: a launch record at this head has not ended (state.db)"; return 1; }
+  # RELOOK v3 (b): instead of RELOOK-CAP, a re-look stops at AUTOONE_RELOOK_MANY (10) re-look rows or AUTOONE_HEAD_BUDGET (40) launches at
+  # this head (headcount; unreadable = stop, never a guess that could place one more). Read before the signer is asked.
+  if [ "$rl" = 1 ]; then local hc hn hm; hc=$(headcount "$p" "$h8" "$H"); read -r hn hm <<< "$hc"
+    [[ "$hn" =~ ^[0-9]+$ && "$hm" =~ ^[0-9]+$ ]] || { skip -r "$p" "$h8" "RELOOK-BUDGET #$p $h8: launches unreadable (budget ${AUTOONE_HEAD_BUDGET:-40})"; return 1; }
+    [ "$hm" -lt "${AUTOONE_RELOOK_MANY:-10}" ] || { skip -r "$p" "$h8" "RELOOK-MANY #$p $h8: $hm re-look rows; stopping for this head"; return 1; }
+    [ "$hn" -lt "${AUTOONE_HEAD_BUDGET:-40}" ] || { skip -r "$p" "$h8" "RELOOK-BUDGET #$p $h8: $hn launches (budget ${AUTOONE_HEAD_BUDGET:-40})"; return 1; }; fi
   export AUTOONE_HAVE="$CV "
   git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || { [ "$DRY" = 1 ] || timeout 120 git -C "$G" fetch -q origin "$H" 2>/dev/null; }
   git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || { skip "$p" "$h8" "head not in the clone (fetch failed)"; return 1; }
@@ -449,13 +625,19 @@ PY
   if [ "${AUTOONE_V9:-1}" = 1 ]; then
     v9t=$(mktemp -d "${TMPDIR:-/tmp}/autoone-v9.XXXXXX")
     why_read "$p" "$H" > "$v9t/why"; wl=$(grep -m1 '^LOOK ' "$v9t/why")
+    if [ "$rl" = 1 ]; then o=   # RELOOK: the signer must still refuse, with nothing running or queued at the head
+      [[ "$wl" == "LOOK ok"* ]] || o="RELOOK-NOTHING: the signer's reasons could not be read (${wl:-no answer})"
+      grep -q '^WHY R: still running/queued' "$v9t/why" && o="RELOOK-BUSY: the signer reads a row at this head as running or queued"
+      grep -q '^WHY ' "$v9t/why" || o=${o:-"RELOOK-NOTHING: the signer gives no reason at this head"}
+      [ -z "$o" ] || { rm -rf "$v9t"; skip "$p" "$h8" "$o"; return 1; }; fi
     if [[ "$wl" != "LOOK ok"* ]]; then lg "WHY-UNREAD #$p $h8 ${wl:-no answer from the signer}: v8 steps only, no gate row"
     else
       cv9 "$p" "$h8" "$H" > "$v9t/carry"; printf '%s\n' "${S[@]}" > "$v9t/steps"
       AUTOONE_SAC_DIR=$([ "$DRY" = 1 ] && echo "$v9t" || echo "$RR/launch") v9_plan "$p" "$H" "origin/$bb" "$h8" "$v9t/why" "$v9t/carry" "$v9t/steps" > "$v9t/plan"
-      if [ $? != 0 ] || grep -qvE '^(STEP|GATE|KEEP|SAC|NOTE) ' "$v9t/plan"; then lg "PLAN-ERROR #$p $h8 $(grep -vE '^(STEP|GATE|KEEP|SAC|NOTE) ' "$v9t/plan" | tail -n 1 | cut -c1-200): v8 steps only, no gate row"
+      if [ $? != 0 ] || grep -qvE '^(STEP|GATE|KEEP|SAC|NOTE|CMDL|RSN) ' "$v9t/plan"; then lg "PLAN-ERROR #$p $h8 $(grep -vE '^(STEP|GATE|KEEP|SAC|NOTE|CMDL|RSN) ' "$v9t/plan" | tail -n 1 | cut -c1-200): v8 steps only, no gate row"
+        [ "$rl" != 1 ] || { rm -rf "$v9t"; skip "$p" "$h8" "RELOOK-NOTHING: PLAN-ERROR"; return 1; }
       else
-        mapfile -t S < <(sed -n 's/^STEP //p' "$v9t/plan"); mapfile -t GT < <(sed -n 's/^GATE //p' "$v9t/plan"); SAC=$(sed -n 's/^SAC \([^ ]*\) .*/\1/p' "$v9t/plan" | head -n 1)
+        mapfile -t S < <(sed -n 's/^STEP //p' "$v9t/plan"); mapfile -t GT < <(sed -n 's/^GATE //p' "$v9t/plan"); cmt=$(sed -n 's/^CMDL //p' "$v9t/plan" | tr '\n' ' '); SAC=$(sed -n 's/^SAC \([^ ]*\) .*/\1/p' "$v9t/plan" | head -n 1); rsl=$(grep '^RSN ' "$v9t/plan")
         lg "WHY #$p $h8 ${wl#LOOK ok }: test steps ${#S[@]}, gate tokens ${#GT[@]}; kept per PR: $(sed -n 's/^KEEP //p' "$v9t/plan" | tr '\n' ' ')${SAC:+; strip list $SAC ($(sed -n 's/^SAC [^ ]* //p' "$v9t/plan") rule(s) not applied)}"
         while IFS= read -r wl; do lg "NOTE #$p $h8 ${wl#NOTE }"; done < <(grep '^NOTE ' "$v9t/plan")
       fi
@@ -466,31 +648,50 @@ PY
     if [ ${#GT[@]} -gt 0 ]; then L6_SAC_LIST=${SAC:-${L6_SAC_LIST:-}} strip_predict "$p" "cover${p}one cover${p}one #$p" "$H" gates "${GT[@]}"; [ $? = 3 ] && { ge="cover${p}one (${GT[*]})"; GT=(); }; fi
     rm -rf "$v9t"
     if [ ${#S[@]} = 0 ] && [ ${#GT[@]} = 0 ]; then
-      if [ -n "$pe$ge" ]; then skip "$p" "$h8" "STRIP-EMPTY-PREDICTED: the strip would empty ${pe}${pe:+${ge:+ and }}${ge}: nothing placed"
-      else skip "$p" "$h8" "no step or gate missing (changes need none, or the launched rows carry:${CV:- nothing})"; fi
-      [ "$DRY" = 1 ] || : > "$RR/launch/.autoone-$p-$h8"; return 1; fi
+      if [ -n "$pe$ge" ]; then skip "$p" "$h8" "${rp}STRIP-EMPTY-PREDICTED: the strip would empty ${pe}${pe:+${ge:+ and }}${ge}: nothing placed"
+      else skip "$p" "$h8" "${rp}no step or gate missing (changes need none, or the launched rows carry:${CV:- nothing})"; fi
+      [ "$DRY" = 1 ] || [ "$rl" = 1 ] || : > "$RR/launch/.autoone-$p-$h8"; return 1; fi
     [ -z "$pe$ge" ] || lg "STRIP-EMPTY-PREDICTED #$p $h8 ${pe}${pe:+${ge:+ and }}${ge}: that row is not placed"
   fi
   lab=$(printf '%s ' "${S[@]%%|*}")
+  # RELOOK v3 (b, c) (RELOOK-CAP removed): ONE row per re-look, every missing piece of its kind in it; a test step and a gate cannot
+  # share a row, so with both missing the test row goes now and the gates wait for the next look. A new stem letter after the PR
+  # number (the signer's twin form), unused at this head, per row kind: l6one<PR>r..z, cover<PR>r..zone.
+  if [ "$rl" = 1 ]; then local k_ ks_=()
+    if [ ${#S[@]} -gt 0 ] && [ ${#GT[@]} -gt 0 ]; then dfr="${GT[*]}"; GT=(); fi
+    st=; cs=
+    if [ ${#S[@]} -gt 0 ]; then for x in r s t u v w x y z; do compgen -G "$RR/launch/l6one$p$x-$h8-*" > /dev/null || { st=l6one$p$x; break; }; done
+      [ -n "$st" ] || { skip "$p" "$h8" "RELOOK-NOTHING: stems l6one${p}r..z all used at this head"; return 1; }; ks_=("${S[@]%%|*}")
+    else for x in r s t u v w x y z; do compgen -G "$RR/launch/cover$p${x}one-$h8-*" > /dev/null || { cs=cover$p$x; break; }; done
+      [ -n "$cs" ] || { skip "$p" "$h8" "RELOOK-NOTHING: stems cover${p}r..zone all used at this head"; return 1; }; ks_=("${GT[@]}"); st=l6one$p; fi
+    rline="RELOOK #$p $h8 ${ks_[*]} :: $(for k_ in "${ks_[@]}"; do awk -F'\t' -v k="RSN $k_" '$1 == k {print $2; exit}' <<< "$rsl"; done | awk 'NF && !s[$0]++ {o = o (n++ ? " | " : "") $0} END {print o}' | cut -c1-600)"
+  fi
+  unset AUTOONE_RSJ
   if [ "$DRY" = 1 ]; then
-    [ ${#S[@]} = 0 ] || { lg "DRY #$p $h8 would place l6one$p ($bb): ${lab% }"; printf '  %s\n' "${S[@]}" | cut -c1-2000; }
-    [ ${#GT[@]} = 0 ] || lg "DRY #$p $h8 would place cover${p}one ($bb) gates: ${GT[*]}${SAC:+ (L6_SAC_LIST=$SAC)}"
+    [ -z "$rline" ] || lg "DRY $rline"; [ -z "$dfr" ] || lg "DRY #$p $h8 RELOOK one row per look: gates $dfr wait for the next look"
+    [ ${#S[@]} = 0 ] || { lg "DRY #$p $h8 would place $st ($bb): ${lab% }"; printf '  %s\n' "${S[@]}" | cut -c1-2000; }
+    [ ${#GT[@]} = 0 ] || lg "DRY #$p $h8 would place ${cs:-cover$p}one ($bb) gates: ${GT[*]}${SAC:+ (L6_SAC_LIST=$SAC)}"
     return 0; fi
+  if [ "$rl" = 1 ]; then lg "$rline"; [ -z "$dfr" ] || lg "NOTE #$p $h8 RELOOK one row per look: gates $dfr wait for the next look (a test step and a gate cannot share a row)"; fi
   echo "PLACED $(date +%s) ${lab% }${GT[*]:+ GATES ${GT[*]}}" > "$RR/launch/.autoone-$p-$h8"; rm -f "$RR/launch/.autoone-skip-$p-$h8"   # autocover reads the labels (named-cover skip)
   if [ ${#S[@]} -gt 0 ]; then
-  SLOTPICK_TAGHINT="l6one$p #$p" SLOTPICK_DB=1 L6_ENV_U=1 env ${SAC:+"L6_SAC_LIST=$SAC"} setsid bash "$ROWS" "l6one$p" "$H" "${S[@]}" >> "$RR/launch/.autoone-$p-$h8.out" 2>&1 < /dev/null 7>&- 8>&- &
+  SLOTPICK_TAGHINT="$st #$p" SLOTPICK_DB=1 L6_ENV_U=1 env ${SAC:+"L6_SAC_LIST=$SAC"} setsid bash "$ROWS" "$st" "$H" "${S[@]}" >> "$RR/launch/.autoone-$p-$h8.out" 2>&1 < /dev/null 7>&- 8>&- &
   # v6: 7>&- 8>&-: the row waits hours for a slot; it must not hold the sweep lock (fd 7) or a PR lock (fd 8). v5 left fd 7 open in
   # l6one16313's rows-run (08:48:58Z), so every later sweep's flock -n failed silently.
-  lg "PLACED #$p $h8 l6one$p ($bb, pid $!): ${lab% }"; fi
+  lg "PLACED #$p $h8 $st ($bb, pid $!): ${lab% }"; fi
   # v9 the gate row: autocover's own form (queue-X-coversplit.sh, one row cover<PR>one) under autocover's per-PR lock, held by the
   # waiting row as cover_finish holds it, so no autocover pass covers the same gates while it waits; the held marker makes autocover
   # ask again once it ends (gates the arm adds later). A lock already held = autocover is covering this PR: no second row.
+  # RELOOK item 1: a token from the signer's "needs a green self-test row" reason (v9_plan CMDL) needs its row labelled
+  # T:<name>+self-test with one GATE-CMD line: gaterow does that only with L6_GATEROW_CMDLINE=1 (queue-X-gaterow.sh:341). An arm's
+  # own "+--self-test" token (A: arm CB) is not flagged: the flag would relabel its step away from the T:<name> the arm credits.
+  for x in $cmt; do [[ " ${GT[*]} " == *" $x "* ]] && cmdl=1; done
   if [ ${#GT[@]} -gt 0 ]; then
     o=$( ( exec 8>"$RR/launch/.autocover-$p.lock"; flock -n 8 || { echo BUSY; exit 0; }; : > "$RR/launch/.autocover-held-$p-$h8"
-      L6_TAGSFX="#$p" WCG_CALLER=cover SLOTPICK_HOLD_WAIT_S=${AUTOONE_GATE_WAIT_S:-14400} env ${SAC:+"L6_SAC_LIST=$SAC"} setsid bash "${AUTOONE_COVERSPLIT:-$RR/queue-X-coversplit.sh}" "$p" "$H" "${GT[*]}" >> "$RR/launch/.autoone-gate-$p-$h8.out" 2>&1 < /dev/null 7>&- &
+      L6_TAGSFX="#$p" WCG_CALLER=cover SLOTPICK_HOLD_WAIT_S=${AUTOONE_GATE_WAIT_S:-14400} env ${SAC:+"L6_SAC_LIST=$SAC"} ${cmdl:+"L6_GATEROW_CMDLINE=1"} setsid bash "${AUTOONE_COVERSPLIT:-$RR/queue-X-coversplit.sh}" "$p" "$H" "${GT[*]}" ${cs:+"$cs"} >> "$RR/launch/.autoone-gate-$p-$h8.out" 2>&1 < /dev/null 7>&- &
       echo "pid $!" ) 7>&- )
     if [ "$o" = BUSY ]; then lg "GATE-ROW-SKIP #$p $h8: autocover holds launch/.autocover-$p.lock (a cover is launching): its pass places ${GT[*]}"
-    else lg "PLACED #$p $h8 cover${p}one ($bb, $o) gates: ${GT[*]}${SAC:+ (L6_SAC_LIST=$SAC)}"; fi; fi
+    else lg "PLACED #$p $h8 ${cs:-cover$p}one ($bb, $o) gates: ${GT[*]}${SAC:+ (L6_SAC_LIST=$SAC)}"; fi; fi
   return 0; }
 if [ "${1:-}" = --sweep ]; then
   l=$(timeout 90 gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number,isDraft,baseRefName,headRefOid,mergeable,mergeStateStatus -q '.[] | "\(.number) \(.isDraft) \(.baseRefName) \(.headRefOid) \(.mergeable) \(.mergeStateStatus)"' 2>/dev/null) || { lg "SWEEP could not read the open PR list"; exit 0; }
@@ -502,7 +703,7 @@ if [ "${1:-}" = --sweep ]; then
       l=$(awk -v r=" $rdy" 'index(r, " " $1 " ") {print; next} {o[++n] = $0} END {for (i = 1; i <= n; i++) print o[i]}' <<< "$l"); fi; fi
   n=0; while read -r p d bb H mg ms; do [ -n "$p" ] || continue; [ "$d" = false ] || continue   # drafts get nothing (rule 1)
     [ "$n" -lt "${AUTOONE_MAX_PER_SWEEP:-12}" ] || { lg "SWEEP cap ${AUTOONE_MAX_PER_SWEEP:-12} reached: the rest next sweep"; break; }
-    if [ "$DRY" != 1 ] && [ -e "$RR/launch/.autoone-$p-${H:0:8}" ]; then continue; fi
+    if [ "$DRY" != 1 ] && [ -e "$RR/launch/.autoone-$p-${H:0:8}" ] && ! relook_due "$p" "${H:0:8}"; then continue; fi
     one "$p" "$H" "$bb" "${mg:-}" "${ms:-}" < /dev/null && { [ "$DRY" = 1 ] || n=$((n + 1)); }
   done <<< "$l"; exit 0; fi
 [ $# = 3 ] || [ $# = 5 ] || { echo "usage: auto-one.sh --sweep | <PR> <head40> <base-branch> [<mergeable> <mergeStateStatus>]"; exit 2; }
