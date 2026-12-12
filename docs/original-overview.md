@@ -370,7 +370,7 @@ Class 0 is a union row (its hint starts `queue-X-l9union.sh`). Class 5 is everyt
 
 | File | What it does | How to undo |
 |---|---|---|
-| `rr/CLIPPY-AT-CUT` | Present: the signer no longer needs a clippy step on a change head; planners stop adding `T:clippy-*` to per-change rows. Lint runs in the cut and scheduled rows. Not created yet: only after the whole-workspace baseline is green and the observer has seen it | Remove the file |
+| `rr/CLIPPY-AT-CUT` | Present: the signer no longer needs a clippy step on a change head; planners stop adding `T:clippy-*` to per-change rows (the guest planner `guest_rows.py` since 12 Dec). Lint runs in the cut and scheduled rows. Created 2026-12-12T08:03:59Z on the Captain's option 1 (the file's own line) | Remove the file |
 | `rr/COVER-ONE-ROW` (staged) | Present: autocover launches one gaterow row per head with every gate not yet launched and not green at that head | Remove the file |
 | `rr/PRIO-PRS.txt` | Changes whose queued rows the slot mover re-picks with their own tag hint, so they keep class 1. Written by the optimiser | Remove the line when the change merges |
 | `rr/class-release.txt` | (see Classes) Lane 9 is the only writer, on the optimiser's or the XO's word | Lane 9 removes the line |
@@ -554,7 +554,7 @@ python3 train/tests/test_reaper.py            # 64 rule cases
 python3 train/tests/test_watchdog.py          # 65 cases
 python3 train/tests/test_hungrow.py           # 6 cases: a row's CPU time from the host; the hung-row rule
 python3 train/tests/test_envdeny.py           # 14 cases: gate-weakening variables in a build host's environment
-python3 train/tests/test_collectors.py        # 14 cases
+python3 train/tests/test_collectors.py        # 19 cases
 python3 train/tests/test_sched_guard.py       # 62 cases: who decides, stall, overload, the guard's trip
 python3 train/tests/test_wholecrate_due.py    # 12 cases: is a commit due its one whole-crate run
 python3 train/tests/test_onehost_demand.py    # 12 cases: the one-host test's demand line

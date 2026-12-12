@@ -215,6 +215,12 @@ def parse_tag(tag):
             "pr_guess": int(pm.group(1)) if pm else None}
 
 
+def host_stopped(host):
+    """Is this build host stopped on purpose? Lane 9's flag STAGE89/HOST-STOPPED-<host> (the signer and guest intake read the
+    same flag). 12 Dec 2026: worker_a was stopped for good, and a stopped host is never reached over ssh."""
+    return bool(host) and os.path.exists(os.path.join(STAGE89, "HOST-STOPPED-" + str(host)))
+
+
 def ssh_host(host, script, timeout=90):
     """Run a bash script (text) on a build host through the fleet's own helper (key handling stays in one place).
     -> (rc, stdout, stderr). Never raises."""

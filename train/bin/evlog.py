@@ -41,6 +41,17 @@ def collect_rows(c, ctx):
     # CPU time to within one round, for the census's CPU table (a slot-hour of one kind of row is not another's load)
     c.execute("CREATE TABLE IF NOT EXISTS row_cpu_last (tag TEXT PRIMARY KEY, t INTEGER, cpu_s REAL, procs INTEGER)")
     for host in T.HOSTS:
+        # 12 Dec 2026: worker_a was stopped for good, and this ssh timed out against it every round (60 host.unreachable
+        # events an hour). A host with lane 9's flag STAGE89/HOST-STOPPED-<host> is not reached; one host.stopped event says
+        # so when the flag appears, and the scan starts again by itself when the flag goes.
+        stopped = T.host_stopped(host)
+        if stopped != (T.kv_get(c, f"rowscan.stopped.{host}", "0") == "1"):
+            T.kv_set(c, f"rowscan.stopped.{host}", "1" if stopped else "0")
+            T.emit(c, "host.stopped" if stopped else "host.restarted", host,
+                   flag=os.path.join(T.STAGE89, f"HOST-STOPPED-{host}"))
+            c.commit()
+        if stopped:
+            continue
         since = int(T.kv_get(c, f"rowscan.since.{host}", "0"))
         t0 = T.now()
         script = ("mkdir -p ~/train-v3 && cat > ~/train-v3/rowscan.py <<'TRAIN_V3_PY_EOF'\n" + src +

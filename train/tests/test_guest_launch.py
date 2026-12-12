@@ -478,8 +478,10 @@ eq((by['gfa7001']['script'], by['gfa7001']['argv'], 'L6_FETEST' in by['gfa7001']
 eq((by['a7001r']['script'], by['a7001r']['argv'][:3]), ('queue-X-l1-rows.sh', ['a7001r', H1, STEP_T]), 'the Rust row: queue-X-l1-rows.sh <name> <commit> <steps>, each step ONE word')
 eq((by['gated7001']['script'], by['gated7001']['argv'], by['gated7001']['env']['L6_GATED_ONLY'], by['gated7001']['env']['L6_TAGSFX']),
    ('queue-X-gated.sh', [H1, BASE], '^T:sample_project-api\\[embedded-frontend\\]$', '7001'), 'the gated row: queue-X-gated.sh <commit> <base>, the filter and the name in the environment')
-eq((by['gcb7001']['script'], by['gcb7001']['argv'], by['gcb7001']['env']['SLOTPICK_DB']), ('queue-X-gaterow.sh', [H1, 'gcb7001', 'scripts/governance-safety-battery.sh scripts/check-api-only-build.sh'], '1'),
-   'the gate row: queue-X-gaterow.sh <commit> <name> <the scripts as ONE word>, with a database for the battery')
+eq((by['gcb7001']['script'], by['gcb7001']['argv'], by['gcb7001']['env']['SLOTPICK_DB']), ('queue-X-gaterow.sh', [H1, 'gcb7001', 'scripts/check-api-only-build.sh'], '0'),
+   'the gate row: queue-X-gaterow.sh <commit> <name> <the scripts as ONE word>. The battery moved to the release cut (Captain 12 Dec; the change does not edit it), so no database; '
+   'the api-only build stays, because no clone is here to read feature-gated code (fail closed)')
+check('the Rust row carries its clippy step while rr/CLIPPY-AT-CUT is absent', any('cargo clippy' in w for w in by['a7001r']['argv']))
 check('every call: NO slot is given (lane 6\'s command picks it), the hint is "<row> #<change>", it waits in the picker\'s line only 90 s and then ends "not yet", keeping its place through the first-ask age (11 Dec; was 4 h), the commit is checked again at the slot, and the launch record gets the change and the commit',
       all('L6_SLOT' not in c['env'] and c['env']['SLOTPICK_TAGHINT'].startswith('%s #%s' % (k, c['env']['L6_PLACE_PR'])) and c['env']['SLOTPICK_HOLD_WAIT_S'] == str(GL.HOLD_WAIT_S) == '90' and c['env']['SLOTPICK_WX_RECORD'] == '0'
           and c['env']['L6_HEADCHECK'] == '%s %s' % (c['env']['L6_PLACE_PR'], c['env']['L6_PLACE_HEAD']) and c['env']['L6_ENV_U'] == '1' for k, c in by.items()))
@@ -502,6 +504,20 @@ check('the program runs a command in ONE place, with a list, and never through a
       SRC.count('Popen(') == 1 and 'subprocess.Popen(call[\'argv\']' in SRC and 'subprocess.run(' not in SRC and not any(w in SRC for w in ('shell=True', 'os.system', "'-c'", 'systemd-run', "'ssh'", 'os.popen')))
 check('it writes in three places only: the ledger, the log and the lock', sorted(set(re.findall(r"open\(([^,)]+), 'a'\)", SRC))) == ['LOCK', 'path or LEDGER', 'self.path'] and "'w'" not in SRC)
 check('it does not load the status page, and has no GitHub call of its own', 'live' not in sys.modules and "'gh'" not in SRC and 'import live' not in SRC)
+
+print('# Captain 12 Dec: lint at the release cut while rr/CLIPPY-AT-CUT exists, through the launcher\'s own round')
+reset(); switch(); pin()
+open(os.path.join(RR, 'CLIPPY-AT-CUT'), 'w').write('on: lint at cut\n')
+n, lines, made = rnd(max_per_round=9)
+os.remove(os.path.join(RR, 'CLIPPY-AT-CUT'))
+rr_ = [c for c in made if (c['env'].get('SLOTPICK_TAGHINT') or '').startswith('a7001r ')]
+check('with the flag, the Rust row of a guest change to two crates is launched with NO clippy step; its test program and fmt stay, and every step still passes the launcher\'s own forms',
+      len(rr_) == 1 and not any('clippy' in w for w in rr_[0]['argv']) and any(w.startswith('T:b-fmt-api-db|cargo fmt --check') for w in rr_[0]['argv']) and any(w.startswith('T:a-sample_project-api.t_tests|') for w in rr_[0]['argv']))
+check('and the ledger\'s labels for the row hold no clippy label', [e for e in ledger() if e['row'] == 'a7001r' and e['outcome'] == 'launched'][-1]['labels'] == ['a-sample_project-api.t_tests', 'b-fmt-api-db'])
+reset(); switch(); pin()
+n, lines, made = rnd(max_per_round=9)
+rr_ = [c for c in made if (c['env'].get('SLOTPICK_TAGHINT') or '').startswith('a7001r ')]
+check('the flag deleted: the clippy step is launched again', len(rr_) == 1 and any(w.startswith('T:b-clippy-api-db|cargo clippy --locked') for w in rr_[0]['argv']))
 
 print('# injection: every string that comes from the change is checked against its pattern; a row that fails is skipped, never repaired')
 OK = lambda row, **kw: GL.check_row(row, kw.get('pr', 7001), kw.get('head', H1), kw.get('base', BASE), NLTL)

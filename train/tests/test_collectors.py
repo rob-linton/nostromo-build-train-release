@@ -511,6 +511,34 @@ def evlog_loads_every_plugin():
        "these five plugins are found and load under evlog")
 
 
+def evlog_skips_a_stopped_host():
+    """12 Dec 2026: worker_a was stopped for good and evlog's rowscan ssh timed out against it every round. A host with
+    lane 9's flag STAGE89/HOST-STOPPED-<host> is not reached; one event says so; the flag gone, it is read again."""
+    import evlog
+    b = Box("evlog-stopped-host")
+    calls, old_ssh, old_stage89 = [], T.ssh_host, T.STAGE89
+    T.STAGE89 = b.path("stage89")
+    os.makedirs(T.STAGE89)
+    T.ssh_host = lambda host, script, timeout=90: (calls.append(host), (255, "", "ssh: connect to host x port 22: Connection timed out"))[1]
+    try:
+        eq(T.host_stopped("worker_a"), False, "no flag: not stopped")
+        b.write("stage89/HOST-STOPPED-worker_a", "stopped for good 12 Dec\n")
+        eq((T.host_stopped("worker_a"), T.host_stopped("worker_b"), T.host_stopped("")), (True, False, False), "the flag names one host")
+        evlog.collect_rows(b.c, {})
+        evlog.collect_rows(b.c, {})
+        eq(calls, ["worker_b", "worker_b"], "two rounds: the stopped host is never reached over ssh; the other host is")
+        eq([(e["kind"], e["subject"]) for e in b.events() if e["subject"] == "worker_a"], [("host.stopped", "worker_a")],
+           "one host.stopped event when the flag appears, and no host.unreachable for the stopped host")
+        os.remove(b.path("stage89/HOST-STOPPED-worker_a"))
+        del calls[:]
+        evlog.collect_rows(b.c, {})
+        eq(sorted(calls), ["worker_a", "worker_b"], "the flag gone: the host is read again by itself")
+        eq([e["kind"] for e in b.events() if e["subject"] == "worker_a"], ["host.stopped", "host.restarted", "host.unreachable"],
+           "a host.restarted event, then the ordinary reading")
+    finally:
+        T.ssh_host, T.STAGE89 = old_ssh, old_stage89
+
+
 def report_runs_on_empty_store():
     b = Box("report-empty")
     b.c.commit()
@@ -588,7 +616,7 @@ def main():
                    merge_500_hold_refusals_one_started,
                    merge_refusal_classes, union_pending_pass_pending_three_events, union_launch_and_chain_lines,
                    queue_line_enters_and_leaves, hold_file_present_and_gone, signer_verdict_change_emits_once,
-                   loop_state_only_on_change, collectors_survive_missing_files, evlog_loads_every_plugin,
+                   loop_state_only_on_change, collectors_survive_missing_files, evlog_loads_every_plugin, evlog_skips_a_stopped_host,
                    report_runs_on_empty_store, report_counts_from_a_seeded_store):
             case(fn)
     finally:

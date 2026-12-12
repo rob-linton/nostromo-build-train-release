@@ -205,6 +205,19 @@ The rules behind the rows:
   a shell line on the build host. So a name goes into a row only when it matches a strict pattern (letters, digits,
   `_ . / -`, no `..`, no leading dash). A name that does not is LEFT OUT and named in a note; it is never passed and
   never "fixed". Commands are kept as a list of words and a map of environment words, never as a shell string.
+- **At the release cut, not per change (the Captain's orders of 12 Dec 2026; the same rules as the fleet's signer).**
+  The planner no longer plans these per change: clippy while `rr/CLIPPY-AT-CUT` exists (delete the flag and the clippy
+  step comes back); the gates `check-vector-security-suites`, `check-bin-target-tests`, `governance-safety-battery`,
+  `check-api-only-build`, `check-share-cap-guard`, `check-sampleci-package-manifest`, `check-retrieval-eval`,
+  `check-full-surface-classification`, `check-vector-wire-conformance`, `milvus-pymilvus-e2e`, `test-sampleci-memory-dropin`
+  (`AT_CUT_GATES`); and the feature variants (`crate[feature]` gated rows) unless the change touches feature-gated code
+  (`fgate_touch`, the signer's rules: a `cfg(feature)` in a changed file, a module declared under one, a test with
+  `required-features`, the crate's `Cargo.toml` or `build.rs`). A change that edits a gate's own files keeps that gate
+  per change (the signer's own-file patterns for its five CUT3 gates; the script and its test for the rest), and so does
+  a change listed in `rr/CUT3-KEEP.txt` (the five) or one that edits a test program the vector manifest runs. Anything
+  not read (the clone, the manifest, a Cargo.toml) keeps the check per change. rustfmt, the changed test programs, the
+  lock checks and the Flutter rows are unchanged. The plan's notes say "lint and the moved checks run at the release cut
+  (Captain 12 Dec)" (kind `at-cut`) and why a moved check stayed (kind `per-pr`).
 
 ## What a planned row holds
 

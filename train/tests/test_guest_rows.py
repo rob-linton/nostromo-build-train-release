@@ -678,13 +678,13 @@ check('the real failure is not run again: "failed in the standard checks; for it
 check('the NOT-RUN check is not planned by this rule, and is listed', 'scripts/g.sh' in text(notes, 'arm-not-run') and 'scripts/g.sh' not in json.dumps(rows))
 check('the check that passed with cargo blocked is named and not run again', 'scripts/f.sh' in text(notes, 'arm-passed-blocked') and 'scripts/f.sh' not in json.dumps(rows))
 eq(G.GATE_DB_SCRIPTS, ('governance-safety-battery.sh', 'check-vector-security-suites.sh', 'check-bin-target-tests.sh'), 'the scripts that run cargo tests against PostgreSQL: lane 6\'s list, in one constant')
-for scr in G.GATE_DB_SCRIPTS:
-    rows, notes = plan(['x.txt'], arm=[A('scripts/a.sh', 1, 1), A('scripts/' + scr, 1, 1)])
+for scr in G.GATE_DB_SCRIPTS:      # each moved to the release cut on 12 Dec: kept here by the exception (the change edits the script itself)
+    rows, notes = plan(['x.txt', 'scripts/' + scr], arm=[A('scripts/a.sh', 1, 1), A('scripts/' + scr, 1, 1)])
     r = by(rows, 'gcb7001')
     check('a gate row that holds %s needs a database: pick <tag> <PR> 1 and SLOTPICK_DB=1 (lane 6\'s answer 7)' % scr,
           r['pick'] == {'tag': 'gcb7001', 'pr': 7001, 'db': 1} and r['env'] == {'L6_SLOT': None, 'SLOTPICK_DB': '1', 'L6_ENV_U': '1'} and r['needs_db'] is True
           and 's=$(pick gcb7001 7001 1);' in G.launcher_line(r) and 'SLOTPICK_DB=1 ' in G.launcher_line(r))
-rows, notes = plan(['x.txt'], arm=[A('scripts/g%02d.sh' % i, 1, 1) for i in range(9)] + [A('scripts/governance-safety-battery.sh', 1, 1)])
+rows, notes = plan(['x.txt', 'scripts/governance-safety-battery.sh'], arm=[A('scripts/g%02d.sh' % i, 1, 1) for i in range(9)] + [A('scripts/governance-safety-battery.sh', 1, 1)])
 eq([(r['name'], r['pick']['db']) for r in rows], [('gcb7001', 0), ('gcb7001b', 1)], 'the database is decided row by row: only the row that holds such a script gets one')
 rows, notes = plan(['x.txt'], arm=[A('scripts/x/check.sh', 1, 1), A('deploy/check.sh', 1, 1), A('scripts/other.py', 1, 1), A('scripts/other.sh', 1, 1), A('scripts/check.sh --self-test', 1, 1)])
 eq([r['argv'][6] for r in rows], ['scripts/x/check.sh scripts/other.py scripts/other.sh', 'deploy/check.sh', 'scripts/check.sh+--self-test'],
@@ -721,6 +721,91 @@ rows, notes = plan(['x.txt'], arm=[A('scripts/a.sh', 1, 1)], max_gates=1)
 check('every gate row passes lane 6\'s own allow-list for its three words (commit 40 hex, tag, script list)',
       all(G.SHA40.match(r['argv'][4]) and G.re.match(r'^[A-Za-z0-9_-]{1,64}$', r['argv'][5]) and all(G.GATE_SCRIPT.match(w.split('+')[0]) for w in r['argv'][6].split())
           for rs, _ in ALL for r in rs if r['kind'] == 'gate-cargo-blocked'))
+
+# ---------------------------------------------------------------------------------------------------------------------
+print('# Captain 12 Dec: lint and the moved checks run at the release cut, not per change (the same rules as the fleet)')
+CR = ['backend/crates/sample_project-api/tests/t_tests.rs', 'backend/crates/sample_project-api/src/a.rs']
+rows_on, notes_on = plan(CR, clippy_at_cut=True)
+rows_off, notes_off = plan(CR, clippy_at_cut=False)
+check('a guest change to a crate while rr/CLIPPY-AT-CUT exists: NO clippy step; its test program and fmt stay',
+      labels(by(rows_on, 'a7001r')) == ['T:a-sample_project-api.t_tests', 'T:b-fmt-api'] and not any('cargo clippy' in json.dumps(r) for r in rows_on))
+check('the same change without the flag: the clippy step is back, as before',
+      labels(by(rows_off, 'a7001r')) == ['T:a-sample_project-api.t_tests', 'T:b-clippy-api', 'T:b-fmt-api'] and 'at-cut' not in kinds(notes_off))
+check('the plan says why, in its notes and in the Rust row\'s reason: "%s"' % G.AT_CUT_NOTE,
+      G.AT_CUT_NOTE == 'lint and the moved checks run at the release cut (Captain 12 Dec)'
+      and text(notes_on, 'at-cut').startswith(G.AT_CUT_NOTE + ': not planned per change: clippy for sample_project-api')
+      and G.AT_CUT_NOTE in by(rows_on, 'a7001r')['reason'] and 'clippy' not in by(rows_on, 'a7001r')['reason'].split(';')[1])
+rows, notes = plan(['backend/crates/sample_project-api/src/a.rs'], clippy_at_cut=True, gated=[])
+eq(labels(by(rows, 'a7001r')), ['T:b-fmt-api'], 'a src change with no test while the flag exists: rustfmt alone in the Rust row')
+rows, notes = plan(['backend/fuzz/Cargo.lock', 'frontend/test/a_test.dart'], clippy_at_cut=True)
+check('the lock row (cargo deny, cargo metadata --locked) and the Flutter rows are not touched by the flag',
+      [r['name'] for r in rows] == ['gfe7001', 'glk7001'] and 'at-cut' not in kinds(notes))
+MOVED = ['scripts/check-vector-security-suites.sh', 'scripts/check-bin-target-tests.sh', 'scripts/governance-safety-battery.sh', 'scripts/check-api-only-build.sh',
+         'scripts/check-share-cap-guard.sh', 'scripts/check-sampleci-package-manifest.sh', 'scripts/check-retrieval-eval.sh', 'scripts/check-full-surface-classification.sh',
+         'scripts/check-vector-wire-conformance.sh', 'scripts/milvus-pymilvus-e2e.sh', 'scripts/test-sampleci-memory-dropin.sh']
+eq(sorted(G.AT_CUT_GATES), sorted(MOVED), 'the moved checks are the Captain\'s eleven, in one table')
+MAN = '# crate\tkind\tname\nsample_project-vector\ttest\tvec_suite_tests\n'
+rows, notes = plan(['x.txt'], arm=[A(s, 1, 1) for s in MOVED] + [A('scripts/a.sh', 1, 1)], fgate={}, vector_manifest=MAN)
+eq([r['argv'][6] for r in rows], ['scripts/a.sh'], 'every moved check the arm could not run is left for the release cut; a check that did not move still gets its gate row')
+check('the at-cut note names each moved check', all(s in text(notes, 'at-cut') for s in MOVED) and text(notes, 'at-cut').startswith(G.AT_CUT_NOTE))
+rows, notes = plan(['x.txt'], arm=[A(s, 1, 1) for s in MOVED])
+eq([r['argv'][6] for r in rows], ['scripts/check-vector-security-suites.sh scripts/check-api-only-build.sh'],
+   'fail closed, as the signer: with the vector manifest and the feature-gated code NOT read, the vector suite and the api-only build stay per change')
+check('and a note says why each stayed', 'the manifest scripts/vector-security-suites.tsv at this commit was not read (fail closed)' in text(notes, 'per-pr')
+      and 'feature-gated code was not read here (fail closed)' in text(notes, 'per-pr'))
+for s in MOVED:
+    rows, notes = plan(['x.txt', s], arm=[A(s, 1, 1)], fgate={}, vector_manifest=MAN)
+    check('the exception: a change that edits %s itself still runs it per change, and the note says why' % s,
+          [r['argv'][6] for r in rows] == [s] and ('the change edits its own file ' + s) in text(notes, 'per-pr') and 'at-cut' not in kinds(notes))
+rows, notes = plan(['x.txt', 'scripts/test-check-share-cap-guard.sh', 'scripts/local-gates.tsv'], arm=[A('scripts/check-share-cap-guard.sh', 1, 1), A('scripts/governance-safety-battery.sh', 1, 1)], fgate={})
+eq([r['argv'][6] for r in rows], ['scripts/check-share-cap-guard.sh scripts/governance-safety-battery.sh'], 'a check\'s own test, and a file the signer counts as the battery\'s own (local-gates.tsv), keep it per change too')
+rows, notes = plan(['backend/crates/sample_project-vector/tests/vec_suite_tests.rs'], arm=[A('scripts/check-vector-security-suites.sh', 1, 18)], fgate={}, vector_manifest=MAN, gated=[])
+check('the vector suite stays per change for a change to a test program its manifest runs (the signer\'s exception)',
+      by(rows, 'gcb7001') is not None and 'a test program the suite runs' in text(notes, 'per-pr'))
+rows, notes = plan(['x.txt'], arm=[A(s, 1, 1) for s in MOVED], fgate={}, vector_manifest=MAN, cut_keep='zero-leak fix #9')
+eq(sorted(by(rows, 'gcb7001')['argv'][6].split()), sorted(G.CUT3_GATES), 'a change listed in rr/CUT3-KEEP.txt keeps the signer\'s five per change; the other moved checks still go to the cut')
+check('the five are the signer\'s CUT3 list', G.CUT3_GATES == ('scripts/check-vector-security-suites.sh', 'scripts/check-bin-target-tests.sh', 'scripts/governance-safety-battery.sh',
+                                                             'scripts/check-sampleci-package-manifest.sh', 'scripts/check-retrieval-eval.sh'))
+rows, notes = plan(['x.txt'], arm=[A('scripts/check-share-cap-guard.sh --self-test', 1, 1)], fgate={})
+eq(rows, [], 'a moved check with an argument is the same check: it goes to the cut')
+API = 'backend/crates/sample_project-api/src/a.rs'
+rows, notes = plan([API], arm=[A('scripts/check-api-only-build.sh', 1, 1)], fgate={'dir:backend/crates/sample_project-api': None}, gated=[])
+check('the api-only build goes to the cut when the changed crate touches no feature-gated code', by(rows, 'gcb7001') is None and 'scripts/check-api-only-build.sh' in text(notes, 'at-cut'))
+rows, notes = plan([API], arm=[A('scripts/check-api-only-build.sh', 1, 1)], fgate={'dir:backend/crates/sample_project-api': 'a.rs carries a cfg(feature) gate'}, gated=[])
+check('and stays per change when it does', by(rows, 'gcb7001') is not None and 'a.rs carries a cfg(feature) gate' in text(notes, 'per-pr'))
+rows, notes = plan(['backend/other/x.rs'], arm=[A('scripts/check-api-only-build.sh', 1, 1)], fgate={})
+check('Rust outside a known crate keeps the api-only build per change (fail closed)', by(rows, 'gcb7001') is not None and 'changed Rust outside a known crate' in text(notes, 'per-pr'))
+print('#   feature variants (crate[feature] rows)')
+GL2 = ['sample_project-api[embedded-frontend]', 'sample_project-api[s3]']
+rows, notes = plan([API], gated=GL2, fgate={'dir:backend/crates/sample_project-api': None, GL2[0]: None, GL2[1]: None})
+check('no feature-gated code touched: no gated row; the note names the variants', by(rows, 'gated7001') is None and 'the feature variants sample_project-api[embedded-frontend], sample_project-api[s3]' in text(notes, 'at-cut'))
+rows, notes = plan([API], gated=GL2, fgate={GL2[0]: None, GL2[1]: 'backend/crates/sample_project-api/src/a.rs carries a cfg(feature) gate'})
+eq(by(rows, 'gated7001')['env']['L6_GATED_ONLY'] if by(rows, 'gated7001') else None, '^T:sample_project-api\\[s3\\]$', 'only the variant whose feature-gated code the change touches stays per change')
+rows, notes = plan([API], gated=GL2, fgate={GL2[0]: None})
+eq(by(rows, 'gated7001')['env']['L6_GATED_ONLY'] if by(rows, 'gated7001') else None, '^T:sample_project-api\\[s3\\]$', 'a variant with no answer stays (fail closed)')
+rows, notes = plan([API], gated=GL2)
+eq(by(rows, 'gated7001')['env']['L6_GATED_ONLY'] if by(rows, 'gated7001') else None, '^T:(sample_project-api\\[embedded-frontend\\]|sample_project-api\\[s3\\])$', 'feature-gated code not read at all: every variant stays (fail closed)')
+rows, notes = plan([API], gated=None, fgate={'dir:backend/crates/sample_project-api': None})
+check('no gated read and no feature-gated code touched: no gated-decide row either', by(rows, 'gated7001') is None and 'the feature variants of backend/crates/sample_project-api' in text(notes, 'at-cut'))
+rows, notes = plan([API, 'backend/Cargo.lock'], gated=None, fgate={'dir:backend/crates/sample_project-api': None})
+check('a gated need from the lock file is kept (the signer: a need that is not the crate\'s own files)', by(rows, 'gated7001') is not None and 'backend/Cargo.lock is not a crate\'s own file' in text(notes, 'per-pr'))
+rows, notes = plan([API], gated=None, fgate={'dir:backend/crates/sample_project-api': 'the change edits x'})
+check('no gated read and the crate touches feature-gated code: the gated-decide row stays', by(rows, 'gated7001') is not None)
+print('#   fgate_touch: the signer\'s rules for "touches feature-gated code"')
+D = 'backend/crates/c'
+TX = {D + '/src/a.rs': ('fn a() {}', 'fn a() {}\n'), D + '/src/g.rs': ('', '#[cfg(feature = "x")]\nfn g() {}'), D + '/src/lib.rs': ('#[cfg(feature = "m")]\nmod m;\nmod n;', None),
+      D + '/src/m/inner.rs': ('', 'fn i() {}'), D + '/src/n/inner.rs': ('', 'fn i() {}'), D + '/tests/rf.rs': ('', 'fn t() {}'), D + '/tests/plain.rs': ('', 'fn t() {}')}
+ta = lambda p: TX.get(p)
+CT = '[package]\nname = "c"\n[[test]]\nname = "rf"\nrequired-features = ["x"]\n'
+eq(G.fgate_touch(D, '', [D + '/src/a.rs'], ta, CT), None, 'a plain source change touches no feature-gated code')
+check('a cfg(feature) in the changed file', 'carries a cfg(feature) gate' in G.fgate_touch(D, '', [D + '/src/g.rs'], ta, CT))
+check('a file in a module its parent declares under a cfg(feature)', 'sits in module m' in G.fgate_touch(D, '', [D + '/src/m/inner.rs'], ta, CT) and G.fgate_touch(D, '', [D + '/src/n/inner.rs'], ta, CT) is None)
+check('a test target with required-features', 'required-features' in G.fgate_touch(D, '', [D + '/tests/rf.rs'], ta, CT) and G.fgate_touch(D, '', [D + '/tests/plain.rs'], ta, CT) is None)
+check('the crate\'s Cargo.toml or build.rs, and backend/Cargo.toml', all(G.fgate_touch(D, '', f, ta, CT) for f in ([D + '/Cargo.toml'], [D + '/build.rs'], ['backend/Cargo.toml', D + '/src/a.rs'])))
+check('a path naming the feature', 'own module' in G.fgate_touch(D, 'emb-front', [D + '/src/emb_front.rs'], lambda p: ('', ''), CT))
+check('unreadable is kept (fail closed): a text, the file list, the crate folder',
+      'unreadable' in G.fgate_touch(D, '', [D + '/src/zz.rs'], ta, CT) and 'unreadable' in G.fgate_touch(D, '', None, ta, CT) and 'unknown' in G.fgate_touch(None, '', [D + '/src/a.rs'], ta, CT))
+check('a need from outside the crate\'s files is kept', 'not come from this crate' in G.fgate_touch(D, '', ['backend/Cargo.lock'], ta, CT))
 
 # ---------------------------------------------------------------------------------------------------------------------
 print('# eligibility')
@@ -918,6 +1003,34 @@ with contextlib.redirect_stdout(out):
     G.main(['--pr', '86105', '--cache', CACHE])
 check('the dry output says the cap for the change, from the file', 'the guest cap allows 12 rows running at once across all guests and 8 changes in flight; this plan has 3 rows: they would be launched a few at a time' in out.getvalue())
 
+print('# the flag rr/CLIPPY-AT-CUT and the other cut reads, through the whole dry run (temp folders only)')
+FLAG = os.path.join(RRT, 'CLIPPY-AT-CUT')
+check('clippy_at_cut_now: no flag file, no cut', not os.path.exists(FLAG) and G.clippy_at_cut_now(RRT) is False)
+o_off = io.StringIO()
+with contextlib.redirect_stdout(o_off):
+    G.main(['--pr', '86105', '--cache', CACHE])
+open(FLAG, 'w').write('on 2026-12-12 optimiser: Captain option 1 (lint at cut)\n')
+o_on = io.StringIO()
+with contextlib.redirect_stdout(o_on):
+    G.main(['--pr', '86105', '--cache', CACHE])
+os.remove(FLAG)
+o_back = io.StringIO()
+with contextlib.redirect_stdout(o_back):
+    G.main(['--pr', '86105', '--cache', CACHE])
+check('#86105, a guest change to two crates: WITHOUT the flag its Rust row has the clippy step', "'T:b-clippy-api-db|cargo clippy --locked -p sample_project-api -p sample_project-db" in o_off.getvalue()
+      and 'lint: per change (rr/CLIPPY-AT-CUT is absent)' in o_off.getvalue())
+check('#86105 WITH the flag file in rr/: no clippy step, fmt and the test program stay, and the plan says lint runs at the release cut',
+      'cargo clippy' not in o_on.getvalue() and "'T:b-fmt-api-db|cargo fmt --check" in o_on.getvalue() and "'T:%s|" % T_LIB in o_on.getvalue()
+      and 'lint: at the release cut while rr/CLIPPY-AT-CUT exists' in o_on.getvalue() and G.AT_CUT_NOTE + ': not planned per change: clippy for sample_project-api, sample_project-db' in o_on.getvalue())
+check('deleting the flag brings per-change clippy back, the same plan as before', o_back.getvalue() == o_off.getvalue())
+check('cut_keep_read: no file, or no line for the change, is None', G.cut_keep_read(86105, RRT) is None)
+open(os.path.join(RRT, 'CUT3-KEEP.txt'), 'w').write('# PR # why\n86105 # zero-leak fix of the share path\n861050\n')
+check('cut_keep_read: the change\'s reason, as the signer reads the file; another number is not this change',
+      G.cut_keep_read(86105, RRT) == 'zero-leak fix of the share path' and G.cut_keep_read(861050, RRT) == 'listed' and G.cut_keep_read(1610, RRT) is None)
+os.remove(os.path.join(RRT, 'CUT3-KEEP.txt'))
+check('vector_manifest_read and fgate_read: no clone is None (then the planner keeps the checks per change)',
+      G.vector_manifest_read(H) is None and G.fgate_read(B, H, ['backend/crates/x/src/a.rs'], [], clone=os.path.join(T, 'no-clone')) is None and G.fgate_read(None, H, [], []) is None)
+
 # A made-up product clone: the script on the BASE commit prints a crate's features from its Cargo.toml; the guest's commit
 # changes the Cargo.toml (data) AND swaps the script for one that would leave a mark if it were ever run.
 REPO2 = os.path.join(T, 'product'); os.makedirs(os.path.join(REPO2, 'scripts')); os.makedirs(os.path.join(REPO2, 'backend', 'crates', 'one')); os.makedirs(os.path.join(REPO2, 'backend', 'crates', 'two'))
@@ -945,6 +1058,25 @@ eq(G.crate_features(B2, H2, ['one', 'two'], clone=os.path.join(T, 'no-clone'), c
 check('crate_features: no clone, no base, or a base without the script is "could not be read" (None), never an empty list taken as default features',
       G.crate_features(B2, H2, ['one'], clone=os.path.join(T, 'no-clone')) is None and G.crate_features(None, H2, ['one'], clone=REPO2) is None and G.crate_features('c' * 40, H2, ['one'], clone=REPO2) is None)
 check('crate_features: no crate asked for is nothing to read', G.crate_features(B2, H2, [], clone=REPO2) == {})
+# fgate_read against the same made-up clone: crate "one" gains a cfg(feature) file at the guest's commit, crate "two" a plain one.
+os.makedirs(os.path.join(REPO2, 'backend', 'crates', 'one', 'src')); os.makedirs(os.path.join(REPO2, 'backend', 'crates', 'two', 'src'))
+open(os.path.join(REPO2, 'backend', 'crates', 'one', 'src', 'g.rs'), 'w').write('#[cfg(feature = "head-a")]\npub fn g() {}\n')
+open(os.path.join(REPO2, 'backend', 'crates', 'two', 'src', 'p.rs'), 'w').write('pub fn p() {}\n')
+open(os.path.join(REPO2, 'scripts', 'vector-security-suites.tsv'), 'w').write('one\ttest\tsuite_tests\n')
+git('add', '-A'); git('commit', '-q', '-m', 'guest 2'); H3 = git('rev-parse', 'HEAD')
+FF = ['backend/crates/one/src/g.rs', 'backend/crates/two/src/p.rs']
+fg = G.fgate_read(B2, H3, FF, ['one[head-a]', 'two[z]', 'three[q]'], clone=REPO2, cache=FC, pr=9)
+check('fgate_read: the crate whose changed file carries a cfg(feature) is kept per change, the plain one is not; a variant of a crate the change does not touch is kept',
+      'carries a cfg(feature) gate' in (fg or {}).get('dir:backend/crates/one', '') and fg.get('dir:backend/crates/two', 'x') is None
+      and fg.get('two[z]', 'x') is None and 'unknown' in (fg.get('three[q]') or ''))
+check('fgate_read: a variant whose crate\'s Cargo.toml cannot be parsed (crate one\'s made-up line is not TOML) is kept, as the signer keeps it', 'unknown' in (fg.get('one[head-a]') or ''))
+eq(G.fgate_read(B2, H3, FF, ['one[head-a]', 'two[z]', 'three[q]'], clone=os.path.join(T, 'no-clone'), cache=FC, pr=9), fg, 'fgate_read: kept in the cache for the change, commit and base')
+open(os.path.join(REPO2, 'backend', 'crates', 'one', 'Cargo.toml'), 'w').write('[package]\nname = "one"\n')
+git('add', '-A'); git('commit', '-q', '-m', 'guest 3'); H3 = git('rev-parse', 'HEAD')
+fg = G.fgate_read(B2, H3, FF, ['one[head-a]', 'two[z]'], clone=REPO2)
+check('fgate_read: with a Cargo.toml that parses, the variant one[head-a] is judged by its crate\'s files: kept, it carries a cfg(feature)', 'carries' in (fg.get('one[head-a]') or '') and fg.get('two[z]', 'x') is None)
+check('fgate_read: nothing written into the clone', git('status', '--porcelain') == '' and git('rev-parse', 'HEAD') == H3)
+eq(G.vector_manifest_read(H3, REPO2), 'one\ttest\tsuite_tests\n', 'vector_manifest_read: the manifest at the commit, by git show')
 
 print('# rows already green at the commit: only exact proof skips anything')
 LD = os.path.join(T, 'launch'); os.makedirs(LD)

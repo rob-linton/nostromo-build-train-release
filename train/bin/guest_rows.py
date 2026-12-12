@@ -39,6 +39,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -100,6 +101,34 @@ UNION_ONLY = ('scripts/check-consumer-workspaces-compile.sh', 'scripts/check-con
 # tests against PostgreSQL: governance-safety-battery.sh, check-vector-security-suites.sh, check-bin-target-tests.sh.
 # DB 0 only for static or no-database scripts (route parity, anchors, fips wording, config-key registry)."
 GATE_DB_SCRIPTS = ('governance-safety-battery.sh', 'check-vector-security-suites.sh', 'check-bin-target-tests.sh')
+# The Captain's orders of 12 Dec 2026 (the fewest train hours per change, the same rules for guests as for the fleet):
+# these checks no longer run per change for anyone. They run before a release cut and twice a day. A change that edits a
+# check's own files still runs that check per change. Lint (clippy) moves only while the flag file rr/CLIPPY-AT-CUT exists
+# (the signer reads the same flag): deleting the flag brings per-change clippy back.
+AT_CUT_NOTE = 'lint and the moved checks run at the release cut (Captain 12 Dec)'
+CLIPPY_AT_CUT_FLAG = 'CLIPPY-AT-CUT'       # in RR
+# A moved gate script -> the files that are its own (a change to one keeps the gate per change). The first five are the
+# signer's CUT3 list with its own-file patterns, word for word (lane 9's autosign-l9.py CUT3_OWN, GRADE_VERSION
+# 2026-12-12.15), so a guest is kept per change exactly where the fleet is; the rest are the script, its test and the
+# lane script it runs.
+AT_CUT_GATES = {
+    'scripts/check-vector-security-suites.sh': re.compile(r'scripts/(check-vector-security-suites\.sh|vector-security-suites\.(py|tsv)|check-vector-security-suite-manifest\.py|test-check-vector-security-suites-[A-Za-z0-9_.-]+)'),
+    'scripts/check-bin-target-tests.sh': re.compile(r'scripts/(test-)?check-bin-target-tests[A-Za-z0-9_.-]*|backend/(crates/[^/]+/)?src/(bin/.+|main\.rs)'),
+    'scripts/governance-safety-battery.sh': re.compile(r'scripts/(governance-safety-battery[A-Za-z0-9_.-]*|e2e/both_halves_matrix\.py|local-gates\.tsv|test-lane\.sh|verify-column-seal-runtime\.sh|verify-cross-rack-durability\.py|verify-sampleci-artifacts\.sh)'),
+    'scripts/check-sampleci-package-manifest.sh': re.compile(r'scripts/((test-)?check-sampleci-package-manifest[A-Za-z0-9_.-]*|(test-)?build-sampleci-package[A-Za-z0-9_.-]*|test-sampleci-packages-disc\.sh)|deploy/sampleci/.+|docs/manual/.+'),
+    'scripts/check-retrieval-eval.sh': re.compile(r'(?i)scripts/(check-retrieval-eval\.(sh|py)|retrieval_eval_lib\.py|assert-tests-ran\.py)|.*retrieval.*'),
+    'scripts/check-api-only-build.sh': re.compile(r'scripts/(test-)?check-api-only-build\.sh'),
+    'scripts/check-share-cap-guard.sh': re.compile(r'scripts/(test-)?check-share-cap-guard[A-Za-z0-9_.-]*'),
+    'scripts/check-full-surface-classification.sh': re.compile(r'scripts/((test-)?check-full-surface-classification|full-surface-classification-lane)[A-Za-z0-9_.-]*'),
+    'scripts/check-vector-wire-conformance.sh': re.compile(r'scripts/(test-)?check-vector-wire-conformance[A-Za-z0-9_.-]*'),
+    'scripts/milvus-pymilvus-e2e.sh': re.compile(r'scripts/((test-)?milvus-pymilvus-e2e|check-milvus-pymilvus-e2e-lane)[A-Za-z0-9_.-]*'),
+    'scripts/test-sampleci-memory-dropin.sh': re.compile(r'scripts/test-sampleci-memory-dropin[A-Za-z0-9_.-]*'),
+}
+CUT3_GATES = tuple(list(AT_CUT_GATES)[:5])    # the signer's CUT3 five: rr/CUT3-KEEP.txt ("<PR> # why") keeps them per change
+API_ONLY = 'scripts/check-api-only-build.sh'  # also kept when the change touches feature-gated code (the signer's FGATE-AT-CUT)
+VECTOR_SUITES = 'scripts/check-vector-security-suites.sh'
+# A cfg(feature ...) or cfg_attr(feature ...) at any depth: the signer's FG_CFG_RE, word for word.
+FG_CFG_RE = re.compile(r'cfg(?:_attr)?!?\s*\([^\]\n;{]*?\bfeature\b')
 # Lane 9's signer, 9 Dec 2026 (its E2E_BROWSER_RE): browser specs and helpers get no build-host row, by ruling.
 E2E_BROWSER = re.compile(r'^e2e/(?:standalone|tests|tests-remote)/[^/]+\.spec\.ts$|^e2e/helpers/[^/]+\.ts$')
 # Names the signer has rules of its own for (lane 9): a label this planner derives never begins or ends with them.
@@ -195,6 +224,143 @@ def gate_token(key):
     return '+'.join(parts)
 
 
+def crate_dirs(files):
+    """Pure. The crate folders (backend/crates/<x>, tools/<x>) that a file list touches, in order, each once."""
+    out = []
+    for f in files or []:
+        m = re.match(r'^((?:backend/crates|tools)/[A-Za-z0-9_.-]+)/.', f)
+        if m and m.group(1) not in out:
+            out.append(m.group(1))
+    return out
+
+
+def vector_manifest_tests(tsv):
+    """Pure. The test-file patterns of the vector suite manifest's 'test' rows (scripts/vector-security-suites.tsv at the
+    commit), or None when the text is missing or holds none. The signer's cut3_manifest_tests, word for word."""
+    if not tsv:
+        return None
+    pats = []
+    for ln in tsv.splitlines():
+        if not ln.strip() or ln.startswith('#'):
+            continue
+        c = ln.split('\t')
+        if len(c) >= 3 and c[1] == 'test' and re.fullmatch(r'[A-Za-z0-9_-]+', c[0]) and re.fullmatch(r'[A-Za-z0-9_]+', c[2]):
+            pats.append(re.compile(r'backend/crates/' + re.escape(c[0]) + r'/tests/' + re.escape(c[2]) + r'(\.rs|/.+)'))
+    return pats or None
+
+
+def api_only_kept(files, fgate):
+    """Pure. Why scripts/check-api-only-build.sh stays per change for its feature-gated code, or None when it moves to the
+    cut. fgate: fgate_read()'s answer, or None when it was not read (then it stays: fail closed, as the signer)."""
+    if fgate is None:
+        return 'feature-gated code was not read here (fail closed)'
+    dirs = crate_dirs(files)
+    for d in dirs:
+        r = fgate.get('dir:' + d, 'not read (fail closed)')
+        if r:
+            return '%s: %s' % (d, r)
+    if not dirs and any(f.endswith('.rs') or f.endswith('Cargo.toml') for f in files):
+        return 'changed Rust outside a known crate (fail closed)'
+    return None
+
+
+def gated_unknown_kept(paths, fgate):
+    """Pure. With no gated read (lane 6's command would decide at launch): why the gated row stays per change, or None
+    when every path that asks for it is a crate's own file and no such crate touches feature-gated code."""
+    if fgate is None:
+        return 'feature-gated code was not read here (fail closed)'
+    for f in paths:
+        m = re.match(r'^((?:backend/crates|tools)/[A-Za-z0-9_.-]+)/.', f)
+        if not m:
+            return '%s is not a crate\'s own file (lock or workspace): kept' % show(f)
+        r = fgate.get('dir:' + m.group(1), 'not read (fail closed)')
+        if r:
+            return '%s: %s' % (m.group(1), r)
+    return None
+
+
+def at_cut_kept(script, files, cut_keep=None, vector_manifest=None, fgate=None):
+    """Pure. A moved gate script (a key of AT_CUT_GATES) -> why it stays per change, or None when it runs at the cut.
+    files: every changed path. cut_keep: the change's line in rr/CUT3-KEEP.txt (a zero-leak fix kept per change; the
+    signer's five only). vector_manifest: scripts/vector-security-suites.tsv at the commit, or None (unread: the vector
+    suite then stays, fail closed). fgate: fgate_read()'s answer, for the api-only build."""
+    if script not in AT_CUT_GATES:
+        return 'not a moved check'
+    if files is None:
+        return 'changed files unreadable (fail closed)'
+    if cut_keep and script in CUT3_GATES:
+        return 'a zero-leak fix kept per change (rr/CUT3-KEEP.txt: %s)' % show(cut_keep[:80])
+    own = [f for f in files if AT_CUT_GATES[script].fullmatch(f)]
+    if own:
+        return 'the change edits its own file %s' % show(own[0])
+    if script == VECTOR_SUITES:
+        pats = vector_manifest_tests(vector_manifest)
+        if pats is None:
+            return 'the manifest scripts/vector-security-suites.tsv at this commit was not read (fail closed)'
+        hit = [f for f in files if any(p.fullmatch(f) for p in pats)]
+        if hit:
+            return 'the change edits %s, a test program the suite runs' % show(hit[0])
+    if script == API_ONLY:
+        return api_only_kept(files, fgate)
+    return None
+
+
+def fgate_touch(crate_dir, feat, files, text_at, cargo_toml):
+    """Pure given text_at. None when the crate's changed files touch no feature-gated code; else why its feature variant
+    stays per change. The signer's fgate_touch (lane 9, FGATE-AT-CUT, 12 Dec 2026), the same rules:
+    text_at(path) -> (base text or '', head text or '') or None when unreadable; cargo_toml: the crate's Cargo.toml at the
+    commit, or None. A need that does not come from the crate's own files (a lock file, the workspace) is kept."""
+    if files is None:
+        return 'changed files unreadable (fail closed)'
+    if 'backend/Cargo.toml' in set(files):
+        return 'backend/Cargo.toml changed'
+    if not crate_dir:
+        return 'the crate folder is unknown (fail closed)'
+    own = [f for f in files if f.startswith(crate_dir + '/')]
+    if not own:
+        return 'the need does not come from this crate\'s own files (lock or workspace): kept'
+    fv = {feat, feat.replace('-', '_'), feat.replace('_', '-')} if feat else set()
+    for f in own:
+        rel = f[len(crate_dir) + 1:]
+        if rel in ('Cargo.toml', 'build.rs'):
+            return 'the change edits %s' % show(f)
+        if fv and any(x in fv or x.rsplit('.', 1)[0] in fv for x in rel.split('/')):
+            return '%s is the feature\'s own module' % show(f)
+        if not f.endswith('.rs'):
+            continue
+        t = text_at(f)
+        if t is None:
+            return '%s unreadable (fail closed)' % show(f)
+        if any(FG_CFG_RE.search(x or '') for x in t):
+            return '%s carries a cfg(feature) gate' % show(f)
+        ps = rel.split('/')
+        if ps[0] == 'tests' and len(ps) >= 2:
+            if cargo_toml is None:
+                return 'Cargo.toml unreadable (fail closed)'
+            nm = ps[1][:-3] if ps[1].endswith('.rs') else ps[1]
+            try:
+                tt = tomllib.loads(cargo_toml)
+            except Exception:
+                return 'Cargo.toml unparsable (fail closed)'
+            if any(isinstance(x, dict) and x.get('name') == nm and x.get('required-features') for x in tt.get('test') or []):
+                return '%s is a test target with required-features' % show(f)
+        if ps[0] == 'src' and len(ps) >= 2:      # the module chain: a parent that declares this module under a cfg(feature)
+            mods = [x[:-3] if x.endswith('.rs') else x for x in ps[1:]]
+            if mods[-1] in ('mod', 'lib', 'main'):
+                mods = mods[:-1]
+            for i in range(len(mods)):
+                parent = ps[0] + ('/' + '/'.join(mods[:i]) if i else '')
+                cands = [crate_dir + '/' + parent + '/' + n for n in (('lib.rs', 'main.rs') if i == 0 else ('mod.rs',))] + ([crate_dir + '/' + parent + '.rs'] if i else [])
+                pr_ = re.compile(r'#\[cfg(?:_attr)?\s*\([^\]]*?\bfeature\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+' + re.escape(mods[i]) + r'\b')
+                for c in cands:
+                    t2 = text_at(c)
+                    if t2 is None:
+                        continue
+                    if any(pr_.search(x or '') for x in t2):
+                        return '%s sits in module %s, declared under a cfg(feature) in %s' % (show(f), mods[i], show(c))
+    return None
+
+
 def tl_hint_expected(files):
     """Pure. The pick hint the scoped tests-lane row should get, AS FAR AS A FILE LIST SHOWS: 'tlscope=none' when no
     backend crate, migration, SQL file or workspace manifest is in it, else 'capped'. It is an expectation for a person
@@ -274,7 +440,8 @@ def cap_words(caps, k):
 # The planner.
 
 def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, docs_verdict=None, gated=None, test_tree=None,
-         features=None, tl_step=None, green=None, max_rows=MAX_ROWS, max_fe=MAX_FE, max_tests=MAX_TESTS, max_gates=MAX_GATES):
+         features=None, tl_step=None, green=None, max_rows=MAX_ROWS, max_fe=MAX_FE, max_tests=MAX_TESTS, max_gates=MAX_GATES,
+         clippy_at_cut=False, fgate=None, vector_manifest=None, cut_keep=None):
     """PURE: no input or output. The own rows of one guest change, from the files it changes -> (rows, notes).
 
     files         every changed path, as GitHub lists them (a renamed file under its new name)
@@ -302,7 +469,17 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
                   file or script that a green row at the same commit already covers is not planned again, and a note
                   names the row that covers it. Only exact matches skip anything.
 
-    A row: {'name', 'kind', 'pick', 'env', 'argv', 'cwd', 'stdin', 'needs_db', 'timeout', 'reason', 'files'}.
+    The Captain's orders of 12 Dec 2026 (AT_CUT_NOTE): checks that run at the release cut and twice a day, not per change.
+    clippy_at_cut  True while rr/CLIPPY-AT-CUT exists: no clippy step in the Rust row (fmt stays)
+    fgate          fgate_read()'s answer: {'dir:<crate folder>': why the crate's changed files touch feature-gated code, or
+                   None; '<crate>[<features>]': the same for that variant}, or None when it was not read: then every
+                   feature variant and the api-only build stay per change (fail closed). A variant whose answer is None
+                   is not planned per change.
+    vector_manifest  scripts/vector-security-suites.tsv at the commit (text), or None: see at_cut_kept()
+    cut_keep       the change's reason in rr/CUT3-KEEP.txt, or None
+    The gates of AT_CUT_GATES are never planned per change unless at_cut_kept() names a reason.
+
+    A row:{'name', 'kind', 'pick', 'env', 'argv', 'cwd', 'stdin', 'needs_db', 'timeout', 'reason', 'files'}.
       kind      fe-file | fe-analyze | l1-rows | gated | scoped-tl | gate-cargo-blocked | lock-deny
       pick      None (the command picks its own slot) or {'tag', 'pr', 'db'}: the launcher's `pick` call that comes first
       env       environment words, in lane 6's order. A value of None is the slot the pick gave (L6_SLOT).
@@ -328,6 +505,7 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
     green = green or {}
     g_gate, g_gated, g_fe, g_cargo, g_cmds = (green.get(k) or {} for k in ('gate', 'gated', 'fe', 'cargo', 'cmds'))
     rows, notes, skipped = [], [], []
+    at_cut, per_pr = [], []          # what moved to the release cut, and what stays per change by an exception (with why)
     blocked_by_arm = GU.arm_keys(arm, known)
 
     if docs_verdict is not None and docs_verdict[0]:
@@ -528,6 +706,9 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
         ps = ' '.join('-p ' + c for c in cl)
         lint = ['T:%s|cargo clippy --locked %s%s --all-targets -- -D warnings' % (safe_label('b-clippy-' + sh), ps, ' --features ' + union if union else ''),
                 'T:%s|cargo fmt --check %s && echo FMT-OK' % (safe_label('b-fmt-' + sh), ps)]
+        if clippy_at_cut:                           # Captain 12 Dec, while rr/CLIPPY-AT-CUT exists: lint runs at the release cut
+            lint = [s for s in lint if 'cargo clippy' not in s]
+            at_cut.append('clippy for %s' % ', '.join(cl))
         for s in lint:
             tag = g_cmds.get(s.split('|', 1)[1].strip())
             if tag:
@@ -536,7 +717,9 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
             else:
                 steps.append(s)
         if any('cargo clippy' in s or 'cargo fmt' in s for s in steps):
-            why.append('clippy and fmt for the changed crates (%s)' % ', '.join(cl))
+            why.append('%s for the changed crates (%s)' % ('clippy and fmt' if any('cargo clippy' in s for s in steps) else 'fmt', ', '.join(cl)))
+        if clippy_at_cut:
+            why.append(AT_CUT_NOTE)
         labels = [s.split('|', 1)[0] for s in steps]
         for i, lab in enumerate(labels):                # no two steps of one row may share a label, whatever happens above
             k = 2
@@ -574,7 +757,11 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
                           'EVERY feature-gated row; that needs a person', ['backend/Cargo.toml']))
     elif gated is None and gated_paths and base is None:
         notes.append(note('gated', 'the gated row is left out: it needs the base commit, which is not known here', gated_paths))
+    elif gated is None and gated_paths and gated_unknown_kept(gated_paths, fgate) is None:
+        at_cut.append('the feature variants of %s' % ', '.join(crate_dirs(gated_paths)))
     elif gated is None and gated_paths:
+        if fgate is not None:
+            per_pr.append('the feature variants (gated row): ' + gated_unknown_kept(gated_paths, fgate))
         sfx = str(pr)
         rows.append({'name': 'gated' + sfx, 'kind': 'gated', 'pick': {'tag': 'gated' + sfx, 'pr': pr, 'db': 1},
                      'env': {'L6_TAGSFX': sfx, 'L6_SLOT': None, 'L6_ENV_U': '1'},
@@ -591,6 +778,12 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
         for g in [g for g in good if g_gated.get(g)]:
             skipped.append(note('already-green', 'already green at this commit, so not run again: the gated tests %s (row %s)' % (g, g_gated[g]), []))
         good = [g for g in good if not g_gated.get(g)]
+        if fgate is not None:                       # a variant whose crate's changed files touch no feature-gated code: at the cut
+            moved = [g for g in good if fgate.get(g, 'not read (fail closed)') is None]
+            per_pr.extend('%s: %s' % (g, fgate.get(g, 'not read (fail closed)')) for g in good if g not in moved)
+            if moved:
+                at_cut.append('the feature variants ' + ', '.join(moved))
+            good = [g for g in good if g not in moved]
         if good and base is None:
             notes.append(note('gated', 'the gated row is left out: it needs the base commit, which is not known here', gated_paths))
         elif good:
@@ -649,6 +842,15 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
     for t in [t for t in toks if g_gate.get(t)]:
         skipped.append(note('already-green', 'already green at this commit on a build host, so not run again: %s (row %s)' % (t, g_gate[t]), [t]))
     toks = [t for t in toks if not g_gate.get(t)]
+    for t in list(toks):                            # the moved checks: at the release cut, unless the change edits their own files
+        s = t.split('+', 1)[0]
+        if s in AT_CUT_GATES:
+            kept = at_cut_kept(s, files, cut_keep, vector_manifest, fgate)
+            if kept is None:
+                at_cut.append(t)
+                toks.remove(t)
+            else:
+                per_pr.append('%s: %s' % (t, kept))
     per, parts = max(1, max_gates), []
     for t in toks:
         home = next((p for p in parts if len(p) < per and gate_stem(t) not in [gate_stem(x) for x in p]), None)
@@ -731,6 +933,11 @@ def plan(files, pr, head, base, removed=(), arm=None, known=None, is_doc=None, d
                           'step: ' + names(a['passed_blocked'], 12), a['passed_blocked']))
     if a['unread']:
         notes.append(note('arm-unread', '%d item%s of the arm\'s result could not be read' % (a['unread'], '' if a['unread'] == 1 else 's'), []))
+
+    if at_cut:
+        notes.append(note('at-cut', '%s: not planned per change: %s' % (AT_CUT_NOTE, '; '.join(at_cut)), []))
+    if per_pr:
+        notes.append(note('per-pr', 'kept per change although its check moved to the release cut: ' + '; '.join(per_pr), []))
 
     # --- What gets no row, said out loud.
     notes.extend(skipped)
@@ -956,6 +1163,98 @@ def gated_read(base, head, rr=None, clone=None):
     if not m or int(m.group(1)) != len(labels):
         return None, 'the gated read could not be parsed'
     return labels, 'lane 6\'s gated read gave rows=%d' % len(labels)
+
+
+def clippy_at_cut_now(rr=None):
+    """Read only. Does lane 6's flag rr/CLIPPY-AT-CUT exist (the Captain's order of 12 Dec 2026: lint at the release cut)?"""
+    return os.path.exists(os.path.join(rr or RR, CLIPPY_AT_CUT_FLAG))
+
+
+def cut_keep_read(pr, rr=None):
+    """Read only. The change's reason in rr/CUT3-KEEP.txt ("<PR> # why": a zero-leak fix whose moved gates stay per
+    change), as the signer reads the file, or None (no line, or no file)."""
+    try:
+        with open(os.path.join(rr or RR, 'CUT3-KEEP.txt'), errors='replace') as fh:
+            text = fh.read(65536)
+    except OSError:
+        return None
+    for ln in text.splitlines():
+        m = re.match(r'\s*([0-9]+)\b(.*)$', ln)
+        if m and int(m.group(1)) == int(pr):
+            return m.group(2).strip().lstrip('#').strip() or 'listed'
+    return None
+
+
+def vector_manifest_read(head, clone=None):
+    """Read only. scripts/vector-security-suites.tsv at the commit, from lane 6's clone (git show, never a fetch), or None."""
+    if not SHA40.match(str(head or '')):
+        return None
+    try:
+        r = _git(clone or CLONE, 'show', '%s:scripts/vector-security-suites.tsv' % head)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 and r.stdout else None
+
+
+def fgate_read(base, head, files, labels, clone=None, cache=None, pr=0):
+    """Read only: does each changed crate (and each gated variant) touch feature-gated code? -> {'dir:<crate folder>':
+    why or None, '<crate>[<features>]': why or None}, or None when it could not be read (then the planner keeps every
+    variant per change). The texts come by `git show` of the base and the commit from lane 6's clone; the rules are
+    fgate_touch(), the signer's. Kept in --cache for a commit and base."""
+    if not (SHA40.match(str(base or '')) and SHA40.match(str(head or ''))) or files is None:
+        return None
+    dirs = crate_dirs(files)
+    labels = [g for g in (labels or []) if SAFE_LABEL.match(str(g))]
+    if not dirs and not labels:
+        return {}
+    keep = os.path.join(cache, '%d-%s-%s.fgate' % (int(pr), head[:8], base[:8])) if cache else None
+    if keep and os.path.isfile(keep):
+        try:
+            got = json.load(open(keep))
+            if isinstance(got, dict) and all(('dir:' + d) in got for d in dirs) and all(g in got for g in labels):
+                return got
+        except (OSError, ValueError):
+            pass
+    clone = clone or CLONE
+    seen = {}
+
+    def show_at(rev, path):
+        k = (rev, path)
+        if k not in seen:
+            r = _git(clone, 'show', '%s:%s' % (rev, path))
+            seen[k] = r.stdout if r.returncode == 0 else None
+        return seen[k]
+
+    def text_at(path):
+        b, h = show_at(base, path), show_at(head, path)
+        return (b or '', h or '')
+
+    try:
+        for x in (base, head):
+            if _git(clone, 'cat-file', '-e', x + '^{commit}').returncode != 0:
+                return None
+        out, by_name = {}, {}
+        for d in dirs:
+            ct = show_at(head, d + '/Cargo.toml')
+            try:
+                nm = tomllib.loads(ct).get('package', {}).get('name') if ct else None
+            except Exception:
+                nm = None
+            if isinstance(nm, str):
+                by_name[nm] = d
+            out['dir:' + d] = fgate_touch(d, '', files, text_at, ct)
+        for g in labels:
+            crate, feats = re.fullmatch(r'([A-Za-z0-9_-]+)\[([A-Za-z0-9_,-]+)\]', g).groups()
+            d = by_name.get(crate)
+            out[g] = fgate_touch(d, feats.split(',')[0], files, text_at, show_at(head, d + '/Cargo.toml') if d else None)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if keep:
+        os.makedirs(cache, exist_ok=True)
+        with open(keep + '.tmp', 'w') as fh:
+            json.dump(out, fh)
+        os.replace(keep + '.tmp', keep)
+    return out
 
 
 def load_is_doc(rr=None):
@@ -1259,6 +1558,13 @@ def look(change, cache=None, ask_docs=False, base=None, is_doc=None, rows_at=Non
     out['reads'].append('base commit: ' + (b[:8] + (' (given)' if base else ' (merge base in lane 6\'s clone)') if b else 'not known here'))
     labels, word = gated_read(b, head) if b else (None, 'no base commit')
     out['reads'].append('gated rows: ' + word)
+    lint_at_cut = clippy_at_cut_now()
+    out['reads'].append('lint: ' + ('at the release cut while rr/%s exists (Captain 12 Dec): no clippy step per change' % CLIPPY_AT_CUT_FLAG
+                                    if lint_at_cut else 'per change (rr/%s is absent)' % CLIPPY_AT_CUT_FLAG))
+    fg = fgate_read(b, head, files, labels, cache=cache, pr=pr) if b else None
+    out['reads'].append('feature-gated code: ' + ('read from the commit and its base in lane 6\'s clone' if fg is not None
+                                                  else 'not read here, so the feature variants and the api-only build stay per change'))
+    vman, ckeep = vector_manifest_read(head), cut_keep_read(pr)
     tree = test_tree(head)
     out['reads'].append('test folders: ' + ('read from the commit in lane 6\'s clone' if tree is not None else 'not readable here'))
     crates = sorted({m.group(1) for m in (re.match(r'^backend/crates/([^/]+)/.', f) for f in files) if m and SAFE_CRATE.match(m.group(1))})
@@ -1279,7 +1585,7 @@ def look(change, cache=None, ask_docs=False, base=None, is_doc=None, rows_at=Non
     if res is not None and not res.get('ok'):
         out['reads'].append('the arm\'s result file could not be read (over 200 KB, or not a list)')
     rows, notes = plan(files, pr, head, b, removed=gone, arm=arm, is_doc=is_doc, docs_verdict=verdict, gated=labels, test_tree=tree,
-                       features=feats, tl_step=step, green=green)
+                       features=feats, tl_step=step, green=green, clippy_at_cut=lint_at_cut, fgate=fg, vector_manifest=vman, cut_keep=ckeep)
     out.update(rows=rows, notes=notes, caps=guest_caps())
     out['cap_words'] = cap_words(out['caps'], len(rows))
     return out

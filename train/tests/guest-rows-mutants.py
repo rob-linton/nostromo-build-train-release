@@ -134,6 +134,20 @@ M = {
     "a-definition-of-documentation-of-its-own": ("        elif is_doc is not None and is_doc(f):", "        elif f.startswith(('docs/', 'Documentation/')):"),
     "a-fleet-change-is-listed-as-a-guest": ("        changes = [c for c in changes if GU.author_kind(c.get('author')) == 'guest']", "        pass"),
     "the-arm-folder-setting-is-not-the-one-read": ("    res = GU.read_arm_full(pr, ARM_WORKER, known=GU.read_known())", "    res = GU.read_arm_full(pr, None, known=GU.read_known())"),
+    # Captain 12 Dec: lint and the moved checks at the release cut
+    "clippy-at-cut-flag-is-ignored": ("        if clippy_at_cut:                           # Captain 12 Dec", "        if False:                           # Captain 12 Dec"),
+    "clippy-is-always-at-the-cut": ("        if clippy_at_cut:                           # Captain 12 Dec", "        if True:                           # Captain 12 Dec"),
+    "the-flag-file-is-not-read": ("    return os.path.exists(os.path.join(rr or RR, CLIPPY_AT_CUT_FLAG))", "    return False"),
+    "a-moved-check-still-runs-per-change": ("        if s in AT_CUT_GATES:", "        if False:"),
+    "the-own-file-exception-is-dropped": ("    own = [f for f in files if AT_CUT_GATES[script].fullmatch(f)]\n    if own:", "    own = [f for f in files if AT_CUT_GATES[script].fullmatch(f)]\n    if False:"),
+    "the-cut-keep-list-is-ignored": ("    if cut_keep and script in CUT3_GATES:", "    if False:"),
+    "the-vector-manifest-exception-is-dropped": ("        if hit:\n            return 'the change edits %s, a test program", "        if False:\n            return 'the change edits %s, a test program"),
+    "feature-variants-are-never-moved": ("        if fgate is not None:                       # a variant whose", "        if False:                       # a variant whose"),
+    "an-unread-variant-is-moved": ("            moved = [g for g in good if fgate.get(g, 'not read (fail closed)') is None]", "            moved = [g for g in good if not fgate.get(g)]"),
+    "the-api-only-build-ignores-feature-gated-code": ("    if script == API_ONLY:\n        return api_only_kept(files, fgate)", "    if script == API_ONLY:\n        return None"),
+    "unread-feature-gated-code-moves-the-api-only-build": ("        return 'feature-gated code was not read here (fail closed)'\n    dirs = crate_dirs(files)", "        return None\n    dirs = crate_dirs(files)"),
+    "a-cfg-feature-gate-is-not-seen": ("        if any(FG_CFG_RE.search(x or '') for x in t):", "        if False:"),
+    "the-at-cut-note-is-dropped": ("    if at_cut:\n        notes.append(note('at-cut'", "    if False:\n        notes.append(note('at-cut'"),
     "the-launcher-line-drops-the-tag": ("    return 'TP=%s; s=$(pick %s %d %d); [ -n \"$s\" ] && echo", "    return 'TQ=%s; s=$(pick %s %d %d); [ -n \"$s\" ] && echo"),
 }
 
