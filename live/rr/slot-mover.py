@@ -325,8 +325,41 @@ def cancel_stale(rec, why):
 
 REPEAT_MOVE_S = 1800   # XO 3 Dec anti-churn: a moved row waits 30 min on its new slot before the empty-slot rule moves it again
 HOT_MIN_S = 30   # a row queued on a host over the hold may move after 30 s, not 120 (XO 3 Dec: narrow the already-queued gap)
+RULED_WONT_RUN = re.compile(r"NOT-RUN|superseded|cancel|withdrawn|moot|void|stopped", re.I)
+
+
+def ruled_tags(path=None, counts=None):
+    """Tags whose rr/placements.log RULED line says the row will NOT run (L6 12 Dec, XO; observer's read: the mover
+    twinned l6sr15200a/b and l4sgr16225-v at 23:00-23:02Z on 11 Dec, rows cancelled while queued and RULED NOT-RUN).
+    Only the ruling text after "::" counts, and only these classes: NOT-RUN, superseded, cancel, withdrawn, moot, void,
+    stopped. A "FALSE NOT-LAUNCHED" ruling says the row DID launch, so it is never skipped; nor is any other ruling.
+    counts (a dict) gets one count per class kept, plus "false-not-launched" and "other" for the ones not kept.
+    Unreadable log: an empty set (the log-state rule still applies)."""
+    out = set()
+    try:
+        with open(path or f"{RR}/placements.log", errors="replace") as fh:
+            for line in fh:
+                f = line.split()
+                if len(f) < 3 or f[1] != "RULED":
+                    continue
+                why = line.split("::", 1)[1] if "::" in line else ""
+                if "FALSE NOT-LAUNCHED" in why.upper():
+                    cls = "false-not-launched"
+                else:
+                    m = RULED_WONT_RUN.search(why)
+                    cls = m.group(0).lower() if m else "other"
+                if counts is not None:
+                    counts[cls] = counts.get(cls, 0) + 1
+                if cls not in ("false-not-launched", "other"):
+                    out.add(f[2])
+    except OSError:
+        pass
+    return out
+
+
 def one_round(recs, now, poll=poll_states, pick=pick_empty, mv=move, done=None, norec=(), up=host_up, hc=head_check, cs=cancel_stale,
-              hot=host_hot):
+              hot=host_hot, ruled=None):
+    ruled = ruled_tags() if ruled is None else ruled
     done = set() if done is None else done
     # L6 2 Dec 23:4xZ (L9 finding, XO GO): a row launched outside slotdefault has no rr/launch/<tag>.json, so it can never be
     # relaunched. norec = recently launched tags with no record; a QUEUED one gets one MOVE-SKIP no-record line (visible gap).
@@ -355,6 +388,8 @@ def one_round(recs, now, poll=poll_states, pick=pick_empty, mv=move, done=None, 
             done.add(tag); out.append(("DONE", tag, st)); continue
         if st != "QUEUED":
             out.append(("STAY", tag, f"state {st}")); continue
+        if tag in ruled:   # RULED in rr/placements.log (NOT-RUN, superseded, ...): decided, never moved
+            done.add(tag); out.append(("MOVE-SKIP", tag, "RULED in rr/placements.log: decided, never moved or relaunched")); continue
         if tag.startswith("l9union"):   # XO 3 Dec ~00:5xZ: a moved l9unionc15373 was relaunched by union-chain as a second copy; never move a union row until L9's guard is in
             done.add(tag); out.append(("MOVE-SKIP", tag, "l9union row: never moved (XO 3 Dec, duplicate-union guard)")); continue
         if tag.startswith("l9") and "L6_ENV_U=1" not in str(r.get("env", "")):  # L6 3 Dec: a record with the L6_ENV_U marker keeps U_* (slotdefault.sh), so it may move. XO 1 Dec: L9's launchers take U_* env the launch record does not keep (2 MOVE-LOST)
@@ -544,6 +579,31 @@ def self_test():
                     done=set(), up=lambda s: True, hc=lambda t: head_check(t, head=lambda n: ""), cs=lambda r, w: True)
     ok("head unreadable -> STAY, no move", [k for k, _, _ in so2] == ["STAY"] and sm == [])
     ok("worker_c is terminated: a 3x slot is never up, even with no HOST-STOPPED marker", not host_up("3a", d=tempfile.mkdtemp()) and not host_up("3x", d=tempfile.mkdtemp()) and host_up("u", d=tempfile.mkdtemp()))
+    rmv = []
+    ro = one_round([dict(base, tag="l6sr15200b-e7ca8cef-e", slot="e", t=now - 600, launch_id="31")], now,
+                   poll=lambda ts: {t: "QUEUED" for t in ts}, pick=pick, mv=lambda *a, **k: rmv.append(a) or ("MOVED", "x"), done=set(),
+                   ruled={"l6sr15200b-e7ca8cef-e"})
+    ok("a RULED queued row is never moved (MOVE-SKIP RULED, no move call)", [k for k, _, _ in ro] == ["MOVE-SKIP"] and "RULED" in ro[0][2] and rmv == [])
+    ro2 = one_round([dict(base, tag="l6sr15200b-e7ca8cef-e", slot="e", t=now - 600, launch_id="32")], now,
+                    poll=lambda ts: {t: "QUEUED" for t in ts}, pick=pick, mv=mv, done=set(), ruled=set())
+    ok("the same row with no RULED line is not skipped as RULED", not any("RULED" in w for _, _, w in ro2))
+    import tempfile as _tf
+    _pl = _tf.NamedTemporaryFile("w", delete=False, suffix=".log")
+    _pl.write("2026-12-11T22:52:16Z RULED l6sr15200b-e7ca8cef-e pr=15200 head=e7ca8cef :: L6 (XO 09:5x): NOT-RUN, queued, never started\n2026-12-11T22:49:19Z LAUNCHED l6sr15200b-e7ca8cef 198.51.100.66 e pr=15200\n"); _pl.close()
+    ok("ruled_tags reads RULED lines only", ruled_tags(_pl.name) == {"l6sr15200b-e7ca8cef-e"} and ruled_tags("/nonexistent/x") == set())
+    _pl2 = _tf.NamedTemporaryFile("w", delete=False, suffix=".log")
+    _pl2.write("2026-12-09T09:36:32Z RULED l3nafe-e2edc722 pr=- head=e2edc722 :: FALSE NOT-LAUNCHED (lp.sh res() ...): the row LAUNCHED as l3nafe-file-e2edc722\n"
+               "2026-12-10T01:00:00Z RULED l9x-11111111-a pr=1 head=11111111 :: DOCS-ONLY-NO-ROW by design (Captain order 9 Dec), not an error\n"
+               "2026-12-11T22:55:53Z RULED l4sgr16225-e8667e4c-v pr=16225 head=e8667e4c :: L6 (XO 10:0x: voided by the fold; NOT-RUN): queued\n"
+               "2026-12-12T01:22:40Z RULED l6gw16239-b393b081-6 pr=16239 head=b393b081 :: superseded by the #86227 re-merge\n"
+               "2026-12-12T01:22:41Z RULED lane_six-22222222-b pr=2 head=22222222 :: withdrawn by the owner\n"); _pl2.close()
+    _c2 = {}; _r2 = ruled_tags(_pl2.name, _c2)
+    ok("a FALSE NOT-LAUNCHED ruling is NOT skipped (the row did launch)", "l3nafe-e2edc722" not in _r2)
+    ok("a ruling with no will-not-run word is NOT skipped", "l9x-11111111-a" not in _r2)
+    ok("NOT-RUN / superseded / withdrawn rulings ARE skipped", _r2 == {"l4sgr16225-e8667e4c-v", "l6gw16239-b393b081-6", "lane_six-22222222-b"})
+    ok("counts by class", _c2 == {"false-not-launched": 1, "other": 1, "void": 1, "superseded": 1, "withdrawn": 1})
+    os.unlink(_pl2.name)
+    os.unlink(_pl.name)
     nrq = one_round([], now, poll=lambda ts: {t: "QUEUED" for t in ts}, pick=pick, mv=mv, done=set(), norec=["l1r14148-db886073-j", "l1c14130b-f9cd4ef2-3a"])
     ok("a queued row with no launch record: one MOVE-SKIP no-record line each (j and 3a), never moved",
        sorted((k, t) for k, t, _ in nrq) == [("MOVE-SKIP", "l1c14130b-f9cd4ef2-3a"), ("MOVE-SKIP", "l1r14148-db886073-j")] and all("no rr/launch record" in w for _, _, w in nrq))
@@ -735,6 +795,8 @@ if __name__ == "__main__":
     except OSError:
         done = set()
     t0 = time.time()
+    _rc = {}; _rs = ruled_tags(counts=_rc)
+    log("RULED-SKIP set: %d tag(s); by class: %s" % (len(_rs), " ".join("%s=%d" % kv for kv in sorted(_rc.items())) or "none"))
     while True:
         try:
             recs = load(); bytag = {r["tag"]: r for r in recs}; lost = []

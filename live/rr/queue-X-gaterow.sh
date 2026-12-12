@@ -208,7 +208,7 @@ l6se=; if [ -n "${L6_STEP_ENV:-}" ]; then [[ "$L6_STEP_ENV" =~ ^[A-Z_][A-Z0-9_]*
 # backend/crates/<crate>/tests/<bin>.rs the head lacks (the base's check-tests-lane.sh would exit 2, stale lane-ignored list).
 L6NB_FILES="scripts/check-tests-lane.sh scripts/check-bin-target-tests.sh scripts/check-vector-security-suites.sh scripts/vector-security-suites.py scripts/build-lock.sh scripts/check-lockfile-only-advisories.py scripts/check-tests-lane-readers.py scripts/check-tests-lane-readers.tsv scripts/check-vector-security-suite-manifest.py scripts/ci-isolated-test-runner.sh scripts/lane-ignored-tests.tsv scripts/local-gates.tsv scripts/required-gates.py scripts/test-feature-policy.tsv scripts/test-lane.sh scripts/vector-security-suites.tsv scripts/lane-binary-floor.py scripts/lane-test-durations.tsv scripts/frontend-api-routes.json scripts/vector-security-matrix-exceptions.tsv"
 l6nb_resolve() {
-  local H=$1 C=${L6NB_CLONE:-/home/reviewer/src/sample_project6} M=${L6NB_NARROW_MERGE:-59f9dac61208d83c630e574d513dabdaa1ae64c0} prs n base tip mb ed f e bl hb mo spec= absent= nd=0 na=0
+  local H=$1 C=${L6NB_CLONE:-/home/reviewer/src/sample_project6} M=${L6NB_NARROW_MERGE:-59f9dac61208d83c630e574d513dabdaa1ae64c0} prs n base tip mb ed f e bl hb mo spec= absent= nd=0 na=0 src stip mbm mbi root rt srcnote= IB=${L6NB_INT:-integration/ExampleOrg-agents}
   L6NB_PRE=; L6NB_POST=
   l6nb_say() { local m; m=$(printf '%s' "$1" | tr -cd 'A-Za-z0-9 ._:/,=#()+-'); L6NB_PRE="echo \"NARROW-BASE-SCRIPTS $m\"; "; echo "NARROW-BASE ${H:0:8} $m"; }   # quoted, safe chars only: the step text is shell
   git -C "$C" cat-file -e "$H^{commit}" 2>/dev/null || timeout 120 git -C "$C" fetch -q origin "$H" 2>/dev/null
@@ -219,7 +219,21 @@ l6nb_resolve() {
   { [[ "$base" =~ ^[A-Za-z0-9._/-]+$ ]] && [[ "$base" != *..* ]] && git check-ref-format "refs/heads/$base"; } || { l6nb_say "SKIPPED base name refused: the head scripts run"; return 0; }
   tip=; timeout 60 git -C "$C" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null && tip=$(git -C "$C" rev-parse -q --verify "refs/remotes/origin/$base^{commit}" 2>/dev/null)
   [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || { l6nb_say "SKIPPED fresh fetch of origin/$base FAILED: the head scripts run"; return 0; }
-  git -C "$C" merge-base --is-ancestor "$M" "$tip" 2>/dev/null || { l6nb_say "NOT-NEEDED base=$base tip=${tip:0:10} lacks #86274 (${M:0:10}): the head scripts run"; return 0; }
+  src=$base; stip=$tip
+  # Rev 3 (Captain 13:04 AEDT 12 Dec: "make the narrow tests start working asap"): a STACKED PR (base = another PR's branch) whose base
+  # tip lacks #86274 takes the scripts from the stack's ROOT, main or integration/ExampleOrg-agents: integration when its merge-base
+  # with the head is strictly newer than main's (the stack descends from int-only work), else main, and only when that root's fresh tip contains #86274. The diff base stays
+  # merge-base(PR base tip, head), so the scope is the stacked PR's own; only the scripts' source changes. main and integration are
+  # always on the host mirror (push-refs.sh), so the host blob check holds where a stacked branch's would not.
+  if ! git -C "$C" merge-base --is-ancestor "$M" "$tip" 2>/dev/null; then
+    case "$base" in main|"$IB") l6nb_say "NOT-NEEDED base=$base tip=${tip:0:10} lacks #86274 (${M:0:10}): the head scripts run"; return 0;; esac
+    for rt in main "$IB"; do timeout 60 git -C "$C" fetch -q origin "+refs/heads/$rt:refs/remotes/origin/$rt" 2>/dev/null; done
+    mbm=$(git -C "$C" merge-base refs/remotes/origin/main "$H" 2>/dev/null); mbi=$(git -C "$C" merge-base "refs/remotes/origin/$IB" "$H" 2>/dev/null)
+    [[ "$mbm" =~ ^[0-9a-f]{40}$ && "$mbi" =~ ^[0-9a-f]{40}$ ]] || { l6nb_say "SKIPPED stacked base=$base lacks #86274 and the root merge-bases are unreadable: the head scripts run"; return 0; }
+    if [ "$mbm" != "$mbi" ] && git -C "$C" merge-base --is-ancestor "$mbm" "$mbi" 2>/dev/null; then root=$IB; else root=main; fi   # equal merge-bases: the stack predates the int/main split, main
+    stip=$(git -C "$C" rev-parse -q --verify "refs/remotes/origin/$root^{commit}" 2>/dev/null)
+    { [[ "$stip" =~ ^[0-9a-f]{40}$ ]] && git -C "$C" merge-base --is-ancestor "$M" "$stip" 2>/dev/null; } || { l6nb_say "NOT-NEEDED stacked base=$base and its root $root ${stip:0:10} both lack #86274 (${M:0:10}): the head scripts run"; return 0; }
+    src=$root; srcnote=" src=$root src_tip=${stip:0:10}"; fi
   mb=$(git -C "$C" merge-base "$tip" "$H" 2>/dev/null)
   [[ "$mb" =~ ^[0-9a-f]{40}$ ]] || { l6nb_say "SKIPPED no merge-base of the head and origin/$base ${tip:0:10}: the head scripts run"; return 0; }
   [ "$mb" = "$H" ] && { l6nb_say "SKIPPED the head is already in origin/$base ${tip:0:10}: the head scripts run"; return 0; }
@@ -227,10 +241,10 @@ l6nb_resolve() {
   [ -z "$ed" ] || { l6nb_say "SKIPPED the PR edits closure file(s) $(echo $ed | tr ' ' ','): its own scripts run"; return 0; }
   if [ "${L6NB_HAS_TL:-0}" = 1 ]; then local lc lb lr lmiss=
     while IFS=$'\t' read -r lc lb lr; do case "$lc" in ''|'#'*) continue;; esac; [[ "$lc" =~ ^[A-Za-z0-9_-]+$ && "$lb" =~ ^[A-Za-z0-9_-]+$ ]] || continue
-      git -C "$C" cat-file -e "$H:backend/crates/$lc/tests/$lb.rs" 2>/dev/null || lmiss="$lmiss $lc/$lb"; done < <(git -C "$C" show "$tip:scripts/lane-ignored-tests.tsv" 2>/dev/null)
+      git -C "$C" cat-file -e "$H:backend/crates/$lc/tests/$lb.rs" 2>/dev/null || lmiss="$lmiss $lc/$lb"; done < <(git -C "$C" show "$stip:scripts/lane-ignored-tests.tsv" 2>/dev/null)
     [ -z "$lmiss" ] || { l6nb_say "SKIPPED base lane-ignored list names tests the head lacks: $(echo $lmiss | tr ' ' ','): the head scripts run"; return 0; }; fi
   for f in $L6NB_FILES; do
-    e=$(git -C "$C" ls-tree "$tip" -- "$f" 2>/dev/null); [ -n "$e" ] || continue   # absent at the base tip: the head copy stays
+    e=$(git -C "$C" ls-tree "$stip" -- "$f" 2>/dev/null); [ -n "$e" ] || continue   # absent at the base tip: the head copy stays
     mo=${e%% *}; bl=${e#* blob }; bl=${bl%%$'\t'*}
     [[ "$bl" =~ ^[0-9a-f]{40}$ ]] && [[ "$mo" =~ ^1006[0-9]{2}$|^100755$ ]] || { l6nb_say "SKIPPED unreadable tree entry for $f at ${tip:0:10}: the head scripts run"; return 0; }
     hb=$(git -C "$C" rev-parse -q --verify "$H:$f" 2>/dev/null)
@@ -239,9 +253,9 @@ l6nb_resolve() {
     spec="$spec $f:$bl:$mo"; nd=$((nd+1))
   done
   [ $nd -gt 0 ] || { l6nb_say "NOT-NEEDED the head already has the base scripts (base=$base tip=${tip:0:10})"; return 0; }
-  L6NB_PRE="nbb=; nbt=\$(git rev-parse --show-toplevel); nbi=; nbx=; nbp=; nbok=1; nbs=\"${spec# }\"; nba=\"${absent# }\"; [ $base = main ] || git -c gc.auto=0 fetch -q origin +refs/heads/$base:refs/remotes/origin/$base 2>/dev/null; for s in \$nbs; do b=\${s#*:}; b=\${b%%:*}; git cat-file -e \$b 2>/dev/null || nbok=; done; for s in \$nbs; do f=\${s%%:*}; case \" \$nba \" in *\" \$f \"*) ;; *) nbp=\"\$nbp \$f\";; esac; done; if [ -z \"\$nbok\" ]; then echo NARROW-BASE-SCRIPTS FAILED base=$base tip=${tip:0:10}: the base blobs are not on this host, the head scripts run; else nbi=\$(mktemp); cp \"\$(git rev-parse --absolute-git-dir)/index\" \$nbi || nbok=; for s in \$nbs; do f=\${s%%:*}; r=\${s#*:}; b=\${r%%:*}; m=\${r#*:}; [ -n \"\$nbok\" ] || break; git cat-file blob \$b > \"\$nbt/\$f\" || nbok=; [ \$m = 100755 ] && chmod 755 \"\$nbt/\$f\"; done; [ -n \"\$nbok\" ] && [ -n \"\$nbp\" ] && { GIT_INDEX_FILE=\$nbi git -C \"\$nbt\" update-index --skip-worktree -- \$nbp || nbok=; }; if [ -n \"\$nbok\" ] && [ -n \"\$nba\" ]; then nbx=\$(mktemp); nbg=\$(git config --path core.excludesFile 2>/dev/null || echo \${XDG_CONFIG_HOME:-\$HOME/.config}/git/ignore); [ -r \"\$nbg\" ] && cat \"\$nbg\" > \$nbx; for f in \$nba; do echo /\$f >> \$nbx; done; fi; if [ -n \"\$nbok\" ]; then export GIT_INDEX_FILE=\$nbi; [ -n \"\$nbx\" ] && export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.excludesFile GIT_CONFIG_VALUE_0=\$nbx; nbb=\"--base $mb\"; echo NARROW-BASE-SCRIPTS ON base=$base tip=${tip:0:10} base_mb=${mb:0:10} files=$nd added=$na head=\$(git rev-parse --short=10 HEAD); else unset GIT_INDEX_FILE; [ -n \"\$nbp\" ] && git -C \"\$nbt\" checkout -q HEAD -- \$nbp; for f in \$nba; do rm -f \"\$nbt/\$f\"; done; rm -f \$nbi \$nbx; nbi=; echo NARROW-BASE-SCRIPTS FAILED base=$base tip=${tip:0:10}: the overlay could not be written, the head scripts run; fi; fi; "
+  L6NB_PRE="nbb=; nbt=\$(git rev-parse --show-toplevel); nbi=; nbx=; nbp=; nbok=1; nbs=\"${spec# }\"; nba=\"${absent# }\"; [ $src = main ] || git -c gc.auto=0 fetch -q origin +refs/heads/$src:refs/remotes/origin/$src 2>/dev/null; for s in \$nbs; do b=\${s#*:}; b=\${b%%:*}; git cat-file -e \$b 2>/dev/null || nbok=; done; for s in \$nbs; do f=\${s%%:*}; case \" \$nba \" in *\" \$f \"*) ;; *) nbp=\"\$nbp \$f\";; esac; done; if [ -z \"\$nbok\" ]; then echo NARROW-BASE-SCRIPTS FAILED base=$base tip=${tip:0:10}: the base blobs are not on this host, the head scripts run; else nbi=\$(mktemp); cp \"\$(git rev-parse --absolute-git-dir)/index\" \$nbi || nbok=; for s in \$nbs; do f=\${s%%:*}; r=\${s#*:}; b=\${r%%:*}; m=\${r#*:}; [ -n \"\$nbok\" ] || break; git cat-file blob \$b > \"\$nbt/\$f\" || nbok=; [ \$m = 100755 ] && chmod 755 \"\$nbt/\$f\"; done; [ -n \"\$nbok\" ] && [ -n \"\$nbp\" ] && { GIT_INDEX_FILE=\$nbi git -C \"\$nbt\" update-index --skip-worktree -- \$nbp || nbok=; }; if [ -n \"\$nbok\" ] && [ -n \"\$nba\" ]; then nbx=\$(mktemp); nbg=\$(git config --path core.excludesFile 2>/dev/null || echo \${XDG_CONFIG_HOME:-\$HOME/.config}/git/ignore); [ -r \"\$nbg\" ] && cat \"\$nbg\" > \$nbx; for f in \$nba; do echo /\$f >> \$nbx; done; fi; if [ -n \"\$nbok\" ]; then export GIT_INDEX_FILE=\$nbi; [ -n \"\$nbx\" ] && export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.excludesFile GIT_CONFIG_VALUE_0=\$nbx; nbb=\"--base $mb\"; echo NARROW-BASE-SCRIPTS ON base=$base tip=${tip:0:10}$srcnote base_mb=${mb:0:10} files=$nd added=$na head=\$(git rev-parse --short=10 HEAD); else unset GIT_INDEX_FILE; [ -n \"\$nbp\" ] && git -C \"\$nbt\" checkout -q HEAD -- \$nbp; for f in \$nba; do rm -f \"\$nbt/\$f\"; done; rm -f \$nbi \$nbx; nbi=; echo NARROW-BASE-SCRIPTS FAILED base=$base tip=${tip:0:10}: the overlay could not be written, the head scripts run; fi; fi; "
   L6NB_POST="nbb=; if [ -n \"\$nbi\" ]; then unset GIT_INDEX_FILE GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; [ -n \"\$nbp\" ] && git -C \"\$nbt\" checkout -q HEAD -- \$nbp; for f in \$nba; do rm -f \"\$nbt/\$f\"; done; rm -f \$nbi \$nbx; fi; "
-  echo "NARROW-BASE ${H:0:8} ON-PLANNED base=$base tip=${tip:0:10} files=$nd added=$na"; }
+  echo "NARROW-BASE ${H:0:8} ON-PLANNED base=$base tip=${tip:0:10}$srcnote files=$nd added=$na"; }
 L6NB_PRE=; L6NB_POST=
 l6nbneed=0; L6NB_HAS_TL=0; for l6t in $G; do case "${l6t%%+*}" in scripts/check-tests-lane.sh|scripts/check-bin-target-tests.sh|scripts/check-vector-security-suites.sh) [ "$l6t" != "${l6t%%+*}" ] && [ "${l6t#*+}" = "--self-test" ] || { l6nbneed=1; [ "${l6t%%+*}" = scripts/check-tests-lane.sh ] && L6NB_HAS_TL=1; };; esac; done
 [ $l6nbneed = 1 ] && l6nb_resolve "$H"
