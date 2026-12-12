@@ -221,7 +221,11 @@ if [ -n "$ORD" ]; then
   otag() { _sp_h=" $OHINT0 " awk 'BEGIN {h = ENVIRON["_sp_h"]} NF && $1 ~ /^tag:./ {if (index(h, " " substr($1, 5)) > 0) f = 1} END {exit !f}' "$OCD/$1" 2>/dev/null; }
   # L6 6 Dec 05:2xZ (XO ruling on -54's v3ctl batches 12: chat unions ran ~100 s but waited 18-58 min behind class-1 release
   # rows): a union launch is CLASS 0, ahead of class 1 (it still pays PACE, the start gap and its load points under the hold).
-  if [ "${OHINT0%% *}" = queue-X-l9union.sh ]; then OCLS=0
+  # L6 12 Dec ~18:5xZ (XO panel MAJOR 1, Captain 08:09Z "do all four" item (d)): the CLASS LISTS ARE RETIRED. Every waiter is
+  # class 5, so the waiters rank in plain order (enqueue time). rr/class-release.txt and rr/class-members.txt moved to rr/retired/.
+  # The old chain below runs only while $OCD/CLASS-LISTS-ON exists (the revert switch; absent = retired).
+  if [ ! -e "$OCD/CLASS-LISTS-ON" ]; then OCLS=5
+  elif [ "${OHINT0%% *}" = queue-X-l9union.sh ]; then OCLS=0
   elif oin class-release.txt || otag class-release.txt; then OCLS=1; elif oin class-members.txt || otag class-members.txt; then OCLS=2
   elif oin class-onething.txt || otag class-onething.txt; then OCLS=3
   elif [ -n "$OPR" ]; then

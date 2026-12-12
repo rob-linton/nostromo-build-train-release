@@ -121,9 +121,10 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
     { if (match($0, /RAW=[^ ]+/)) raw=substr($0, RSTART+4, RLENGTH-4); an($0) }' "$f"   # XO 6 Dec routing-eval target-branch evidence: per step, the gate's own "current digests:" line(s) (distinct count + the last)
   awk -v F="$f" 'NR==FNR { if ($0 ~ /^== rc=/) p1++; else if ($0 ~ /^GATE-CMD T:[^ ]+ [^ ]+/) { g=$0; sub(/^GATE-CMD /, "", g); split(g, ga, " "); gx[p1 SUBSEP ga[2]]=gx[p1 SUBSEP ga[2]] "\001" g; if (g == ga[1] " " ga[2] " --self-test") stc[p1 SUBSEP ga[2]]=1 }; next } /GATEEV-VERDICT script=/{ l=$0; sub(/^.*GATEEV-VERDICT /, "", l); sc=l; sub(/^script=/, "", sc); sub(/ .*$/, "", sc); s0=sc; if ((p2 SUBSEP s0) in stc) { sc=s0 "+--self-test"; sub(/^script=[^ ]+/, "script=" sc, l) }; if (!(l in seen)) { seen[l]=1; print "@@G " F " " l; print "@@GF " F " " sc " " prev; vq=0; for (k=0; k<rn && k<30; k++) if (tolower(rg[k]) ~ /skip|partial|not-run|not run|(^|[^0-9])0 tests|running 0([^0-9]|$)|executed=0([^0-9]|$)|executed_tests=0([^0-9]|$)|no-op|nothing to|verdict=fail|verdict=partial/) vq++; print "@@GV " F " " sc " vac=" vq " tail=" tb " rn=" rn; for (k in ct) print "@@GC " F " " sc " " k; n=split(gx[p2 SUBSEP s0], gl, "\001"); for (i=2; i<=n; i++) print "@@GX " F " " sc " " gl[i] }; next } /^== rc=/{ for (k in ct) delete ct[k]; p2++; tb=0; rn=0 } /^-- tail$/{ tb=1; rn=0 } /^GATE-CMD T:[^ ]+ [^ ]+/{ next } /^ *CANNOT-TELL(: |.+ [0-9]+ workspace\(s\) ran a test)/{ c=$0; sub(/^ +/, "", c); ct[c]=1 } /^ *test [^ ]+ \.\.\. CANNOT-TELL: /{ c=$0; sub(/^.* \.\.\. CANNOT-TELL: /, "CANNOT-TELL: ", c); ct[c]=1 } /^GATEEV-STRICT script=/{ g=$0; sub(/^.*GATEEV-STRICT /, "", g); s2=g; sub(/^script=/, "", s2); sub(/ .*$/, "", s2); if ((p2 SUBSEP s2) in stc) sub(/^script=[^ ]+/, "script=" s2 "+--self-test", g); print "@@GS " F " " g; next } !/^GATEEV-BAD / && !/^check-tests-lane: restored [^ ]+ \(a test rewrote this tracked file during the run\)$/ && !/^KEEP-TMP dir=[^ ]+ kept=[0-9]+ rc=[0-9]+$/{ prev=$0; if (tb && $0 != "-- tail") { rg[rn %% 30]=$0; rn++ } }' "$f" "$f"   # XO 2 Dec gate-row evidence rule (L6 2 Dec: also the inline 'test X ... CANNOT-TELL: ' form, normalised); @@GF = the step's final output line (exact success map; XO 3 Dec, #85291: check-tests-lane.sh's trailing 'restored <path> (a test rewrote this tracked file during the run)' lines are skipped, CHANGES #385; XO 4 Dec GO (#85194): a keep-tmp row's trailing 'KEEP-TMP dir=<d> kept=<n> rc=<n>' bookkeeping line is skipped too); @@GC = its CANNOT-TELL: lines (route B)
   awk -v F="$f" 'function an(l,  b, n, k, g, gs, q, r2, m, i, a) { gsub(/\033\[[0-9;]*[A-Za-z]/, "", l)
-      if (l ~ /^ *Doc-tests /) { cur=""; return }
-      if (l ~ /^ *Running [^(]*\(.*\/deps\/[^)]+\)/) { b=l; sub(/^.*\/deps\//, "", b); sub(/\).*$/, "", b); sub(/-[0-9a-f]+$/, "", b); cur=b; return }
-      if (l ~ /^test result: (ok|FAILED)\. [0-9]+ passed/) { n=l; sub(/^test result: [A-Za-z]+\. /, "", n); n=n+0; if (n > 0 && cur != "") ub[cur]+=n; return }
+      if (l ~ /^ *Doc-tests /) { cur=""; fcur=""; return }
+      if (l ~ /^=== fold stem [A-Za-z0-9_]+ [A-Za-z0-9_]+ ===$/) { split(l, fa, " "); if (fst != "") fpois=1; fst=fa[4]; fpg=fa[5]; cur=""; fcur=""; return }   # L9 12 Dec FOLD (api test fold): the stem the next Running run belongs to
+      if (l ~ /^ *Running [^(]*\(.*\/deps\/[^)]+\)/) { b=l; sub(/^.*\/deps\//, "", b); sub(/\).*$/, "", b); sub(/-[0-9a-f]+$/, "", b); cur=b; fcur=""; if (fst != "") { if (b == fpg && !fpois) fcur=fst; fst="" } return }
+      if (l ~ /^test result: (ok|FAILED)\. [0-9]+ passed/) { n=l; sub(/^test result: [A-Za-z]+\. /, "", n); n=n+0; if (n > 0 && cur != "") { ub[cur]+=n; if (fcur != "") ub["FOLD:" fcur]+=n } return }
       if (l ~ /^ *PASS \[ *[0-9.]+s\] /) { k=l; sub(/^ *PASS \[ *[0-9.]+s\] /, "", k); sub(/^\( *[0-9]+\/ *[0-9]+\) /, "", k); sub(/ .*$/, "", k); ub["NX:" k]++; return }
       if (l ~ /^ +[A-Za-z0-9_]+ +ok +passed=[1-9][0-9]* failed=0( |$)/) { split(l, a, " "); n=a[3]; sub(/^passed=/, "", n); ub[a[1]]+=n+0; return }
       if (l ~ /^RESULT [^ ]+ rc=[0-9]+ passed=[1-9]/) { split(l, a, " "); n=a[4]; sub(/^passed=/, "", n); ub[a[2]]+=n+0; return }
@@ -136,7 +137,7 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
       if (l ~ /^CHAT-TESTS VERDICT=PASS .* passed=[1-9][0-9]* failed=0/) { n=l; sub(/^.* passed=/, "", n); ub["FLCHAT"]+=n+0; return }
       if (l ~ /^MOCK-ROW: PASS$/) { ub["MOCK"]++; return }   # L6 2 Dec: L1 chat-mock row (node --check, asset refs, chromium load or drive.js)
       if (l ~ /All tests passed!/) { ub["FL"]++; return } }
-    function out(lab,  k) { for (k in ub) print "@@UB " F " " lab " " k " " ub[k]; for (k in ub) delete ub[k]; for (k in pys) delete pys[k]; cur=""; pyn=0; raw="" }
+    function out(lab,  k) { for (k in ub) print "@@UB " F " " lab " " k " " ub[k]; for (k in ub) delete ub[k]; for (k in pys) delete pys[k]; cur=""; pyn=0; raw=""; fst=""; fpg=""; fcur=""; fpois=0 }
     BEGIN { cur=""; pyn=0; raw="" }
     function ucf(  t, lb, seg, ps, u, pp) { t=hb; while (match(t, /case T:[^ ]+ in /)) { lb=substr(t, RSTART+5, RLENGTH-9); seg=substr(t, 1, RSTART-1); t=substr(t, RSTART+RLENGTH); ps=""; u=seg; while (match(u, /(tools|packages)\/[A-Za-z0-9_.-]+|keyservice\/((cli|admin)([\/ )&;]|$)|Cargo\.toml|crates\/[A-Za-z0-9_.-]+)|(chat|frontend|backend)([\/ )&;]|$)/)) { pp=substr(u, RSTART, RLENGTH); sub(/[ )&;]$/, "/", pp); if (pp ~ /^(chat|frontend|backend)$/) pp=pp "/"; ps=ps " " pp; u=substr(u, RSTART+RLENGTH) } if (seg ~ /(^|[ (;&\/])keyservice([ )&;]|$)/) ps=ps " keyservice/"; print "@@UC " F " " lb ps } hb=""; ucd=1 }
     !ucd && /^== rc=[0-9]+ / { ucf() }
@@ -3196,12 +3197,20 @@ def fg_invocations(cmd):
     for t in toks:
         if t in ('&&', '||', ';', '|', '(', ')', '&', ';;'): inv.append(cur); cur = []
         else: cur.append(t)
-    inv.append(cur); out = []
+    inv.append(cur); out = []; pend_ = None
     for tk in inv:
+        te_ = tk[1:] if tk[:1] == ['{'] else tk   # `{ echo "..."; cargo ...; } > $O`: the group's brace is no command
+        if len(te_) == 2 and te_[0] == 'echo':   # L9 12 Dec FOLD: L6's translator writes the marker before each folded run
+            m_ = re.fullmatch(r'=== fold stem ([A-Za-z0-9_]+) ([A-Za-z0-9_]+) ===', te_[1])
+            if m_: pend_ = (m_.group(1), m_.group(2)); continue
+        fi_ = next((i for i, t in enumerate(tk) if t.endswith('api-fold-ci-run.sh')), None)
+        if fi_ is not None:   # L9 12 Dec FOLD
+            out.append(fg_fold_inv(tk[fi_ + 1:])); continue
         if any(t.endswith('nextest-lanes.sh') for t in tk) and '--' in tk: tk = ['nextest'] + tk[tk.index('--') + 1:]
         if 'cargo' in tk and 'test' in tk[tk.index('cargo'):]: rest = tk[tk.index('test', tk.index('cargo')) + 1:]
         elif 'nextest' in tk: rest = tk[tk.index('nextest') + 1:]; rest = rest[1:] if rest[:1] == ['run'] else rest
         else: continue
+        ftail_ = rest[rest.index('--') + 1:] if '--' in rest else []   # L9 12 Dec FOLD: the libtest args (a folded program's <stem>:: filter)
         if '--' in rest: rest = rest[:rest.index('--')]
         if '--no-run' in rest: continue   # a build: no test claim (NORUN rule)
         d = dict(pkgs=set(), manifest=None, feats=set(), bad=False, all=False, nodef=False, tests=set(), lib=False,
@@ -3229,8 +3238,63 @@ def fg_invocations(cmd):
             elif key in ('--tests', '--all-targets'): d['alltgt'] = True
             if key == '--bin' and val is None and nx is not None and not nx.startswith('-'): k += 1
             k += 1
+        fg_fold_tests(d, ftail_, pend_); pend_ = None
         out.append(d)
     return out
+
+FOLD_PROG_RE = re.compile(r'api_[0-9a-z]+')
+
+def fg_fold_tests(d, tail, pend=None):
+    """Pure, in place. L9 12 Dec FOLD: `cargo test -p sample_project-api --test api_NN -- <stem>:: [--skip <other>::]...` runs one
+    folded test file. An api_NN target of sample_project-api is no test file: it is replaced by the <stem> of each `<stem>::`
+    filter, or, with --exact, any other filter, a $VAR or no filter at all, by every tests/ file (anytest, fail closed)."""
+    if not (d['pkgs'] == {'sample_project-api'} or (not d['pkgs'] and d['manifest'] and 'sample_project-api' in d['manifest'])): return
+    progs = {t for t in d['tests'] if FOLD_PROG_RE.fullmatch(t)}
+    if not progs: return
+    d['tests'] -= progs
+    if pend and progs == {pend[1]}: d['tests'].add(pend[0]); return   # the marker names the one file this run holds (L6's translator)
+    stems = set(); wide = False; k = 0
+    while k < len(tail):
+        t = tail[k]
+        if t in ('--skip', '--test-threads', '--format', '--logfile', '--color', '-Z', '--shuffle-seed'): k += 2; continue
+        if t.startswith('-'):
+            if t == '--exact': wide = True
+            k += 1; continue
+        m = re.fullmatch(r'([A-Za-z0-9_]+)::', t)
+        if m and not FOLD_PROG_RE.fullmatch(m.group(1)): stems.add(m.group(1))
+        else: wide = True
+        k += 1
+    if wide or not stems: d['anytest'] = True
+    else: d['tests'] |= stems
+
+def fg_fold_inv(args):
+    """Pure. L9 12 Dec FOLD: the cargo test that scripts/api-fold-ci-run.sh <args> runs, as an fg_invocations dict. Anything it
+    cannot read fails closed: an unknown flag or a missing value sets bad (and anytest), a $VAR anywhere sets bad/barevar."""
+    d = dict(pkgs={'sample_project-api'}, manifest=None, feats=set(), bad=False, all=False, nodef=False, tests=set(), lib=False,
+             anytest=False, alltgt=False, barevar=False); k = 0; seen = set()
+    while k < len(args):
+        t = args[k]; nx = args[k + 1] if k + 1 < len(args) else None
+        if t.startswith(('$', '`')): d['barevar'] = True; d['bad'] = True; d['anytest'] = True; k += 1; continue
+        if t in ('--features', '--stems', '--programs', '--map', '--manifest-path', '--libtest'):
+            if nx is None: d['bad'] = True; d['anytest'] = True; break
+            seen.add(t)
+            if '$' in nx or '`' in nx: d['bad'] = True
+            if t == '--features':
+                if '$' in nx or '`' in nx: d['barevar'] = True
+                d['feats'] |= {x for x in re.split(r'[ ,]+', nx) if x}
+            elif t == '--stems':
+                ss = nx.split()
+                if ss and all(re.fullmatch(r'[A-Za-z0-9_-]+', x) for x in ss): d['tests'] |= set(ss)
+                else: d['anytest'] = True
+            elif t == '--programs': d['anytest'] = True
+            elif t == '--manifest-path': d['manifest'] = nx
+            k += 2; continue
+        if t == '--lib': d['lib'] = True; k += 1; continue
+        if t == '--locked': k += 1; continue
+        if t in ('>', '>>', '2>', '2>&1', '<', '|', '&>'): break
+        d['bad'] = True; d['anytest'] = True; k += 1   # an argument the script does not take (it exits 2) or cannot be read
+    if not ({'--stems', '--programs'} & seen): d['anytest'] = True
+    return d
 
 def fg_targets(d, unit, pkg):
     """Pure. 'own' when invocation d selects this crate alone (bare --features apply to it), 'shared' when it may include it
@@ -3341,6 +3405,8 @@ def fg_ran(ub_lab, unit, info, p):
         if k.startswith('NX:'):
             a, _, b = k[3:].partition('::')
             if _tnorm(a) == pkg and (_tnorm(b.split('/')[-1]) in want if b else pkg in want): return True
+        elif k.startswith('FOLD:'):   # L9 12 Dec FOLD: the collector's per-file count inside a folded program
+            if p.startswith(unit + '/tests/') and _tnorm(k[5:]) in want: return True
         elif _tnorm(k) in want: return True
     return False
 
@@ -3890,7 +3956,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-12.36v+sec:'   # .36v L9 12 Dec VEC-NARROW (XO panel MAJOR ~18:4xZ): check-vector-security-suites per PR only for CUT3-KEEP.txt (named leak fixes)   # .35 L9 12 Dec DEPADV: a green T:dependency-advisory-new (new=0, this head, the lock scanned) credits the Dependency Review CI-DISABLED reasons   # .34 L9 12 Dec EMPTYDB: a GATE_SUCCESS_MAP_V2 entry for scripts/test-lane-empty-db-test.sh (#86290)   # .33 L9 12 Dec CI-GO: xo_go_apply also runs on the CI-DISABLED reasons   # .32 L9 12 Dec MOVED-TO-CUT: the signer reads rr/moved-to-cut.txt (observer ruling via XO; staged)
+GRADE_VERSION = '2026-12-12.37+sec:'   # .37 L9 12 Dec FOLD (XO YES ~18:4xZ): api-fold-ci-run.sh steps + '=== fold stem' per-file counts   # .36v VEC-NARROW   # .36v L9 12 Dec VEC-NARROW (XO panel MAJOR ~18:4xZ): check-vector-security-suites per PR only for CUT3-KEEP.txt (named leak fixes)   # .35 L9 12 Dec DEPADV: a green T:dependency-advisory-new (new=0, this head, the lock scanned) credits the Dependency Review CI-DISABLED reasons   # .34 L9 12 Dec EMPTYDB: a GATE_SUCCESS_MAP_V2 entry for scripts/test-lane-empty-db-test.sh (#86290)   # .33 L9 12 Dec CI-GO: xo_go_apply also runs on the CI-DISABLED reasons   # .32 L9 12 Dec MOVED-TO-CUT: the signer reads rr/moved-to-cut.txt (observer ruling via XO; staged)
 _GV31 = '2026-12-12.31+sec:'   # .31 L9 12 Dec: emit prints every G: gated-missing and R: running line past the 8-line summary (launch-missing reads them); --gated-decide passes the head's green-step evidence (GATED-NARROW); + SECURITY_GATES_SHA   # .30 L9 12 Dec HERMETIC pin TMPDIR=/tmp (L6: /home/builduser/tmp-s13y does not exist on worker_b); .29 L9 12 Dec HERMETIC (test-secrets-off-argv-s13y credited only from a GATE-ENV=clean env -i row; observer (4)) + API-ONLY-CLOSURE (the api-only-build keep reads only src/build files of crates in sample_project-api's normal+build dependency closure)   # .28 L9 12 Dec GATE-INVERT (observer ruling for the Captain: an ordinary unmapped gate credits on rc 0 + repo script + bare command + end line + clean vacuity screen; security gates (rr/security-gates.txt, missing = all) keep the positive line)
 _GV27 = '2026-12-12.27'   # .27 L9 12 Dec GATED-NARROW (a test file's plain cfg(feature) covered by a green step that ran it; observer YES)   # .26 L9 12 Dec EVIDENCE-EXEMPT (Documentation/**/evidence/** needs no unit test; XO standing minute)   # .25 L9 12 Dec XO-REQUIRE (xo-require.txt: a named reason per PR+head; XO order #86231)   # .18 L9 12 Dec KILLED-NO-STEP: a row ended rc=143/137 with no step is no reason (its labels stay needed; Captain via optimiser); .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
