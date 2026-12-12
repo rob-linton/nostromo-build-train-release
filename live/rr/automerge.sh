@@ -35,6 +35,15 @@ if [ -f $RR/chain-order.txt ]; then
     s=$(gh pr view $a --json state -q .state 2>/dev/null); [ "$s" = OPEN ] && { say "REFUSE #$P chain order: #$a must merge first"; exit 1; }
   done
 fi
+# L6 12 Dec (XO GO 21:4xZ): KEYSTONE FIRST. rr/keystone-first.txt lines "<keystone PR> <target branch> [exempt PRs...]": while the
+# keystone is OPEN, no other PR to that target merges ahead of it (PRs opened later included), except the listed exempt PRs.
+# In plain English: one named PR goes first on its branch; everyone else waits unless named as an exception. No file = no rule.
+if [ -f ${KEYSTONE_FILE:-$RR/keystone-first.txt} ]; then
+  while read -r ks kt kx; do case "$ks" in ''|\#*) continue;; esac; [ "$kt" = "$T" ] && [ "$ks" != "$P" ] || continue
+    case " $kx " in *" $P "*) say "NOTE #$P keystone-first: exempt from #$ks"; continue;; esac
+    s=$(gh pr view $ks --json state -q .state 2>/dev/null); [ "$s" = OPEN ] && { say "REFUSE #$P keystone first: #$ks must merge first on $T"; exit 1; }
+  done < ${KEYSTONE_FILE:-$RR/keystone-first.txt}
+fi
 [ -s /var/tmp/example-lane/gated-ok/$H ] || { say "REFUSE #$P no grading receipt gated-ok/${H:0:12}"; exit 1; }
 # L6 12 Dec (Captain via optimiser ~08:1xZ: UNION-SKIP): main merges no longer wait for a merged-tree compile (union) check.
 # USKIP=1 (target main only) drops, for this merge: the union pre-gate, the union-status wait and the union-check launch on the

@@ -55,6 +55,15 @@ if [ -f $RR/chain-order.txt ]; then
     s=$(gh pr view $a --json state -q .state 2>/dev/null); [ "$s" = OPEN ] && { say "REFUSE #$P chain order: #$a must merge first"; exit 1; }
   done
 fi
+# L6 12 Dec (XO GO 21:4xZ): KEYSTONE FIRST. rr/keystone-first.txt lines "<keystone PR> <target branch> [exempt PRs...]": while the
+# keystone is OPEN, no other PR to that target merges ahead of it (PRs opened later included), except the listed exempt PRs.
+# In plain English: one named PR goes first on its branch; everyone else waits unless named as an exception. No file = no rule.
+if [ -f ${KEYSTONE_FILE:-$RR/keystone-first.txt} ]; then
+  while read -r ks kt kx; do case "$ks" in ''|\#*) continue;; esac; [ "$kt" = "$T" ] && [ "$ks" != "$P" ] || continue
+    case " $kx " in *" $P "*) say "NOTE #$P keystone-first: exempt from #$ks"; continue;; esac
+    s=$(gh pr view $ks --json state -q .state 2>/dev/null); [ "$s" = OPEN ] && { say "REFUSE #$P keystone first: #$ks must merge first on $T"; exit 1; }
+  done < ${KEYSTONE_FILE:-$RR/keystone-first.txt}
+fi
 [ -s /var/tmp/example-lane/gated-ok/$H ] || { say "REFUSE #$P no grading receipt gated-ok/${H:0:12}"; exit 1; }
 if [ -s /var/tmp/example-lane/arm_worker/vecrow/$P ]; then
   vt=$(head -n 1 /var/tmp/example-lane/arm_worker/vecrow/$P | tr -dc 'a-z0-9-'); case "$vt" in *-${H:0:8}-l) ;; *) say "REFUSE #$P vecrow $vt not at ${H:0:8}"; exit 1;; esac
