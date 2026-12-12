@@ -16,7 +16,7 @@
 # At most one guest start per host per pass, only on a host whose guest lock is free now. Guest arms take no fleet arm place.
 # LIMIT (XO/observer 23:14:58Z): a change whose base is another open change (a stack) is NOT listed; only bases main and
 # integration/ExampleOrg-agents are. Right for now: main lands squashed, and a stacked head moves after its parent lands.
-# Bound: at most FREE arm places per pass = ARM_PER_HOST(3) x 2 hosts minus the arm units already active (running or waiting).
+# Bound: at most FREE arm places per pass = ARM_PER_HOST(3) x ARM_HOSTS(1) minus the arm units already active (running or waiting).
 set -u; C=/home/reviewer/src/sample_project6; RR=/var/tmp/example-lane/rr; HA=/var/tmp/example-lane/arm_worker; X=/tmp/lane_six; A=$RR/autoarm; LG=/tmp/lane_six/aa-dry-guest.log   # X: arm-first-seq-noc.sh and the arm .out records stay where the arms write them
 [ -e $A/AUTOARM-OFF ] && { echo "$(date -u +%FT%TZ) OFF ($A/AUTOARM-OFF exists)" >> $LG; exit 0; }
 say() { echo "$(date -u +%FT%TZ) $*" | tee -a $LG; }
@@ -24,7 +24,7 @@ J=$(cd $C && timeout 120 gh pr list --state open --limit 2000 --json number,head
   -q '.[] | select(.isDraft|not) | select(.baseRefName=="main" or .baseRefName=="integration/ExampleOrg-agents") | "\(.number) \(.headRefOid) \(.author.login) ,\([.labels[].name]|join(",")),"' 2>/dev/null) || { say "LIST-FAIL"; exit 2; }
 [ -n "$J" ] || { say "LIST-EMPTY"; exit 2; }
 live=$(systemctl --user list-units --no-legend --state=active 'l6-arm-*' 'l6-aa-*' 2>/dev/null | awk '{print $1}')
-nact=$(grep -c . <<< "$live"); free=$(( ${ARM_PER_HOST:-3} * 2 - nact )); [ $free -lt 0 ] && free=0
+nact=$(grep -c . <<< "$live"); free=$(( ${ARM_PER_HOST:-3} * ${ARM_HOSTS:-1} - nact )); [ $free -lt 0 ] && free=0
 n=0; a=0; s=0; g=0; gused=
 while read -r p H au lb; do n=$((n+1)); h8=${H:0:8}
   [ -e "$RR/HOLD-$p.txt" ] && { s=$((s+1)); say "SKIP #$p $h8 held by name (rr/HOLD-$p.txt)"; continue; }
