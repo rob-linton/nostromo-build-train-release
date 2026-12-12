@@ -9,7 +9,7 @@ echo "-- head vs fresh merge, outside Documentation/verification:"; git --git-di
 echo "-- non-doc files differing from fresh merge:"; git --git-dir=$G diff --name-only $FT $H | grep -vE '^Documentation/|\.md$' | head
 out2=$(git --git-dir=$G merge-tree --write-tree $TIP $H); r2=$?; echo "mt onto tip ${TIP:0:8} rc=$r2"
 MO_GIT=$G bash /var/tmp/lane-nine/check-migration-order.sh $H $TIP 2>&1 | tail -1
-W=/var/tmp/lane-nine/wt-rs-$T; [ -d $W ] || git --git-dir=$G worktree add -q --detach $W $H 2>&1 | tail -1; cd $W && git checkout -q --detach $H
+W=/var/tmp/lane-nine/wt-rs-$T-$$; trap 'cd /; git --git-dir=$G worktree remove --force $W >/dev/null 2>&1; git --git-dir=$G worktree prune' EXIT; git --git-dir=$G worktree add -q --detach $W $H 2>&1 | tail -1; cd $W && git checkout -q --detach $H   # XO 12 Dec disk: removed on EXIT
 timeout 200 python3 Documentation/verification/check-anchors.py > /tmp/l9rs-$T.anc 2>&1; echo "anchors rc=$? $(tail -n1 /tmp/l9rs-$T.anc | cut -c1-80)"
 [ -f scripts/build-api-catalogue.py ] && timeout 60 python3 scripts/build-api-catalogue.py --check 2>&1 | tail -1
 [ -f scripts/check-preview-manual-hold.sh ] && bash scripts/check-preview-manual-hold.sh 2>&1 | tail -1 | cut -c1-100

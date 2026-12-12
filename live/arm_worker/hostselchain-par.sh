@@ -29,10 +29,13 @@ for a in "$@"; do n=${a%%:*}; h=${a#*:}
   case "$gv" in DENY*|UNKNOWN*) echo "$n ARM-REFUSED $gv (relaunch the arm)"; echo "ARM-REFUSED $n head=${hf:0:8} $gv" >&2; continue;;
     GUEST*) [ "${L6_GUEST_ARM:-}" = 1 ] || { echo "$n ARM-REFUSED guest head ${hf:0:8}: a guest arm runs only through arm-guest.sh (guest host lock)"; continue; };; esac
   out=$(bash /var/tmp/lane-fleet/push-refs.sh $HOSTN $h $n 2>&1); mb=$(echo "$out" | grep -oE '^MERGE-BASE [0-9a-f]{40}' | cut -d' ' -f2)
+  # Build-train optimiser 12 Dec (observer-approved plan): the ref push-refs.sh took that merge-base against ("base=<ref>") goes to the
+  # arm as L6_ARM_BASEREF (env, safe chars only; empty when absent): the host selector then reads local-gates.tsv from that base tip.
+  bref=$(echo "$out" | grep -oE '^MERGE-BASE [0-9a-f]{40} base=origin/[A-Za-z0-9._/-]+$' | head -n 1 | sed 's/^.* base=//'); case "$bref" in *..*) bref=;; esac
   [ -n "$mb" ] || { arm_push_fail $n $h $HOSTN "$(echo "$out" | tail -n 2 | tr '\n' ' ')"; continue; }
   vr=; [ -s /var/tmp/example-lane/arm_worker/vecrow/$n ] && vr=$(head -n 1 /var/tmp/example-lane/arm_worker/vecrow/$n | tr -dc 'a-z0-9-')  # XO 1 Dec: vec suite graded by the slot-l row
   case "$vr" in "") ;; *-${h:0:8}-l) ;; *) echo "$n VECROW-IGNORED $vr (not slot l at ${h:0:8}): vec suite stays in the arm" | emit $n; vr=;; esac
-  timeout 7200 $S "bash -s -- $n $mb $vr" < /var/tmp/example-lane/arm_worker/remote-arm-par.sh | sed "s/^/$n /" | emit $n
+  timeout 7200 $S "${bref:+L6_ARM_BASEREF=$bref }bash -s -- $n $mb $vr" < /var/tmp/example-lane/arm_worker/remote-arm-par.sh | sed "s/^/$n /" | emit $n
   $S "cat /tmp/l6-$n-res-par.json" > /var/tmp/example-lane/arm_worker/l6-$n-res-$HOSTN-par.json 2>/dev/null
   # L6 9 Dec (XO + observer 23:40Z): migration ORDER beside the migration uniqueness/safety/immutable gates. L9's read-only
   # check-migration-order.sh runs here on the dev box against the PR's base tip (main -> origin/main, anything else ->

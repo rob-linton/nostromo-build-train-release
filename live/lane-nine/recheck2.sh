@@ -7,6 +7,7 @@ chk() { # pr head src
   git --git-dir=$G merge-tree --write-tree $N $H >/dev/null 2>&1; echo "mt=$?"
   MO_GIT=$G bash check-migration-order.sh $H $N 2>&1 | tail -1 | cut -c1-160
   W=wt-rc-$p; [ -d $W ] || git --git-dir=$G worktree add -q --detach $W $H; (cd $W && git checkout -q --detach $H && timeout 200 python3 Documentation/verification/check-anchors.py 2>&1 | tail -1 | cut -c1-70; timeout 60 python3 scripts/build-api-catalogue.py --check 2>&1 | tail -1 | cut -c1-50)
+  git --git-dir=$G worktree remove --force $W >/dev/null 2>&1   # XO 12 Dec disk: never left behind
   o=$(timeout 200 bash /var/tmp/example-lane/rr/premerge-preview-hold.sh --git-dir $G --base $N --head $H --pr $p --subject recheck --main $MAIN 2>&1); echo "premerge rc=$? $(echo "$o"|tail -1|cut -c1-90)"
   echo "trailers $(git --git-dir=$G log --format=%B $N..$H | grep -ciE '^(co-authored-by|🤖 generated)')"
 }

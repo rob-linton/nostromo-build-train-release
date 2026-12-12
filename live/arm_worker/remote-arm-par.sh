@@ -6,7 +6,13 @@ MB=$2; VR=${3:-}; cd ~/sample_project || exit 2; mkdir -p ~/gatearm
 W=~/gatearm/wt-$n-par
 if [ -d $W ]; then git -C $W checkout -q -f --detach refs/l9/pr-$n && git -C $W clean -fdq; else git worktree add -q --detach $W refs/l9/pr-$n; fi || { echo "ARM-FAIL worktree"; exit 3; }
 echo "ARM $n head=$(git -C $W rev-parse --short=8 HEAD) base=${MB:0:8} host=$(hostname) $(date -u +%TZ)"
-python3 /var/tmp/l6-docsgate-sel.py $W $MB > /tmp/l6-$n-sel0.json || { echo "ARM-FAIL select"; exit 4; }
+# Build-train optimiser 12 Dec (observer-approved plan): L6_ARM_BASEREF (set by hostselchain-par.sh from push-refs.sh's
+# "MERGE-BASE <sha> base=<ref>" line, env only, so this arm's argv and the ARM-WT-KEPT match below are unchanged) is the selector's
+# optional 3rd arg: it reads scripts/local-gates.tsv from that base tip when the tip has #86274's narrowed triggers and the PR
+# leaves the tsv alone. Unset: 2 args, as before. The arm prints exactly ONE "NARROW-BASE-TSV base=<tip10>|head reason=..." line.
+[[ "${L6_ARM_BASEREF:-}" =~ ^origin/[A-Za-z0-9._/-]+$ && "${L6_ARM_BASEREF:-}" != *..* ]] || L6_ARM_BASEREF=   # anything else: no base ref (2 args, today)
+python3 /var/tmp/l6-docsgate-sel.py $W $MB ${L6_ARM_BASEREF:-} > /tmp/l6-$n-sel0.json || { echo "NARROW-BASE-TSV base=head reason=select-failed"; echo "ARM-FAIL select"; exit 4; }
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("narrow_base_tsv") or ("NARROW-BASE-TSV base=head reason=" + ("selector-without-base-tsv" if sys.argv[2] else "no-base-ref")))' /tmp/l6-$n-sel0.json "${L6_ARM_BASEREF:-}" 2>/dev/null || echo "NARROW-BASE-TSV base=head reason=selection-unreadable"
 python3 - "$n" "$VR" <<'PY'
 import json,sys
 n=sys.argv[1]
