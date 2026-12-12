@@ -39,16 +39,26 @@ sys.exit(0 if ok else 1)' "$p" "${OB_DB:-/home/reviewer/train-v3/state.db}" 2>/d
   # the count is state.db's change_launches PLUS this PR's launch records (rr/launch/<tag>.json, written at launch) from the last
   # 15 min whose tag state.db does not hold yet. The PR is read from the tag stem by the same rules as above (cover/gated<PR>g, else
   # the stem's last 5 digits), never by a bare digit match (a sha8 can hold the digits). Unreadable = refused, as before.
+  # CAPTAIN 12 Dec 12:0xZ (via optimiser, verbatim "yes, count launches at the current commit"): n counts only this PR's launches
+  # at its CURRENT head (state.db changes.head; rows with that sha8, not notrun), plus launch records of the last 15 min at that
+  # head not yet in state.db. A new head starts at 0. Head unknown in state.db = the old whole-life count (fail-safe). Limit stays 40.
   n=$(python3 -I -c 'import sqlite3,sys,glob,os,re,time
 pr=int(sys.argv[1]); c=sqlite3.connect("file:"+sys.argv[2]+"?mode=ro",uri=True,timeout=20)
-r=c.execute("select launches from change_launches where pr=?",(pr,)).fetchone(); n=r[0] if r else 0
-known={t for (t,) in c.execute("select tag from rows where pr=?",(pr,))}
+h=(c.execute("select head from changes where pr=?",(pr,)).fetchone() or [None])[0]
+h8=(h or "")[:8]
+if h8:
+    n=c.execute("select count(*) from rows where pr=? and sha8=? and coalesce(state,\"\")<>?",(pr,h8,"notrun")).fetchone()[0]
+    known={t for (t,) in c.execute("select tag from rows where pr=? and sha8=?",(pr,h8))}
+else:
+    r=c.execute("select launches from change_launches where pr=?",(pr,)).fetchone(); n=r[0] if r else 0
+    known={t for (t,) in c.execute("select tag from rows where pr=?",(pr,))}
 def prof(tag):
     st=tag.split("-")[0]; m=re.match(r"^(cover|gated)([0-9]{4,6})g",st) or re.search(r"([0-9]{5})[a-z]*$",st)
     return int(m.group(m.lastindex)) if m else None
 for f in glob.glob(os.path.join(sys.argv[3],"launch","*.json")):
     tag=os.path.basename(f)[:-5]
     if tag in known or prof(tag)!=pr or os.path.getmtime(f)<time.time()-900: continue
+    if h8 and ("-"+h8) not in tag: continue
     n+=1
 print(n)' "$p" "${OB_DB:-/home/reviewer/train-v3/state.db}" "$rr" 2>/dev/null) || n=
   [[ "$n" =~ ^[0-9]+$ ]] || { echo "OVER-BUDGET $p n=?: launch count unreadable (state.db); XO decides"; return 0; }
