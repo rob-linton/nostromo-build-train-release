@@ -13,3 +13,5 @@ for x in "$@"; do IFS=: read p h s b <<<"$x"
  echo "wait"
 done; echo "echo \"$N DONE \$(date -u +%TZ)\""; } > $F
 grep -cE 'BAD|MISSING' $F; grep -E '^(H=|\( gate )' $F | cut -c1-200; bash -n $F && echo SYNTAX-OK
+# budget check (L6 12 Dec 00:1xZ, after 2793 was OVER-BUDGET-refused): print n vs the OVER-BUDGET-ALLOW max per PR
+for x in "$@"; do p=${x%%:*}; n=$(python3 -c "import sqlite3; c=sqlite3.connect('file:/home/reviewer/train-v3/state.db?mode=ro',uri=True); r=c.execute('select launches from change_launches where pr=?',($p,)).fetchone(); print(r[0] if r else 0)"); mx=$(awk -v p=$p '$1==p{m=$2} END{print m+0}' /var/tmp/example-lane/rr/OVER-BUDGET-ALLOW); if [ "$n" -gt 40 ] && [ "$n" -ge "$mx" ]; then echo "BUDGET-STOP #$p n=$n max=$mx: needs an XO line before launch"; else echo "budget #$p n=$n max=$mx ok"; fi; done
