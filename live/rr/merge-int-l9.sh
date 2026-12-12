@@ -16,7 +16,10 @@ for e in "$@"; do p=${e%%:*}; h=${e#*:}
   [ -n "$v" ] || { echo "STOP #$p: could not read the PR facts" | tee -a $LOG; exit 4; }
   set -- $v; [ "$1" = "$h" ] && [ "$2" = False ] && [ "$3" = OPEN ] && { [ "$4" -gt 0 ] || [ -e /var/tmp/example-lane/rr/CI-OFF ]; } && [ "$5" = - ] && [ "$6" = - ] && [ "$7" = - ] || { echo "STOP #$p: bar $v" | tee -a $LOG; exit 4; }
   # XO 1 Dec fix-now: feature-gated rows (gated-rows.py, direct crates) must be GREEN at this exact head before it merges.
-  gr=$(python3 /var/tmp/example-lane/rr/gated-rows.py /home/reviewer/src/sample_project $EXP $h | wc -l)
+  # L9 12 Dec (fold review R1, fail-open): a gated-rows.py failure printed nothing, so gr=0 skipped the receipt STOP. Check its rc.
+  gro=$(python3 ${MI_GATED_ROWS:-/var/tmp/example-lane/rr/gated-rows.py} /home/reviewer/src/sample_project $EXP $h); grc=$?
+  [ "$grc" = 0 ] || { echo "STOP #$p: gated-rows.py failed (rc=$grc): no gated-row answer, not merging" | tee -a $LOG; exit 4; }
+  gr=$(printf '%s\n' "$gro" | grep -c .)
   if [ "$gr" -gt 0 ] && [ ! -s /var/tmp/example-lane/gated-ok/$h ] && [ "${L6_GATED_WAIVE:-}" != "$h" ]; then echo "STOP #$p: $gr feature-gated row(s) apply and no GREEN receipt in gated-ok/${h:0:12} (python3 rr/gated-rows.py <clone> $EXP $h --labels)" | tee -a $LOG; exit 10; fi
   [ "$gr" -gt 0 ] && echo "  gated rows=$gr receipt: $(head -n1 /var/tmp/example-lane/gated-ok/$h 2>/dev/null || echo WAIVED-by-XO)" | tee -a $LOG
   # L9 9 Dec (observer ruling P=A, via XO): a head whose receipt deferred checks to the union merges only when its own union of

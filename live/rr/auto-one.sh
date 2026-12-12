@@ -86,6 +86,8 @@ lg() { echo "$now $*" >> "$LOG"; [ "$DRY" = 1 ] && echo "$*"; return 0; }
 #   head ended NOT-RUN and this look would place the SAME token(s) as the previous RELOOK line, the head is not looked at again
 #   (marker launch/.autoone-stuck-<PR>-<h8>) and one line "RELOOK-STUCK #<PR> <h8> <token(s)> :: <reason>" is logged for the owner.
 #   In plain English: a head gets at most two real builds, and a re-look that keeps not running stops after one repeat.
+# FIRST-LOOK CAP v3.3 (L6 13 Dec, XO 17:1xZ): see the block before "lab=" in one(): a first look counts ran rows too; at the cap the
+#   uncovered steps are logged as CAP-HIT, never placed and never silent.
 skip() { local raw=; [ "$1" = -r ] && { raw=1; shift; }   # -r (RELOOK v2 (b)): the line is logged as given, no "SKIP #<PR> <h8> " prefix
   local p=$1 h8=$2 m; shift 2; m="$RR/launch/.autoone-skip-$p-$h8"
   if [ "$DRY" = 1 ] || [ "$(cat "$m" 2>/dev/null)" != "$*" ]; then if [ -n "$raw" ]; then lg "$*"; else lg "SKIP #$p $h8 $*"; fi; [ "$DRY" = 1 ] || echo "$*" > "$m"; fi; return 1; }
@@ -677,6 +679,20 @@ PY
       [ "$DRY" = 1 ] || [ "$rl" = 1 ] || : > "$RR/launch/.autoone-$p-$h8"; return 1; fi
     [ -z "$pe$ge" ] || lg "STRIP-EMPTY-PREDICTED #$p $h8 ${pe}${pe:+${ge:+ and }}${ge}: that row is not placed"
   fi
+  # FIRST-LOOK CAP (v3.3, L6 13 Dec, XO 17:1xZ under the standing ruling; Captain 12 Dec 07:22Z "one build per PR head"). A first
+  # look (a new head, or a draft turned READY) used to ignore rows that already ran there (#86355 002730f6: a draft row ran, then the
+  # READY first look placed l6one + cover: 3, then a hand row: 4). It now counts them (headrows: launch records at the head whose
+  # state.db state is not notrun; unreadable = at the cap) AFTER the signer's still-uncovered steps are known (S, GT above), so a cap
+  # never strands a PR silently:
+  #   >= AUTOONE_HEAD_CAP (2): nothing placed; the uncovered steps are logged once as "CAP-HIT #<PR> <h8> <steps> :: ..." for the
+  #                            owner and L9.
+  #   cap-1 (1): ONE row: the test row (or, with no test step missing, the gate row); gates that must wait are logged as CAP-HIT.
+  #   0: unchanged (test row + gate row = 2).
+  if [ "$rl" != 1 ]; then local fr fc=${AUTOONE_HEAD_CAP:-2} fm; fr=$(headrows "$h8" "$H"); [[ "$fr" =~ ^[0-9]+$ ]] || fr=$fc
+    if [ "$fr" -ge "$fc" ]; then fm=$(printf '%s ' "${S[@]%%|*}" "${GT[@]}"); unset AUTOONE_RSJ
+      skip -r "$p" "$h8" "CAP-HIT #$p $h8 ${fm% } :: $fr rows ran or wait at this head (cap $fc, Captain: one build per PR head); the owner and L9 decide"; return 1
+    elif [ "$fr" -ge $((fc - 1)) ] && [ ${#S[@]} -gt 0 ] && [ ${#GT[@]} -gt 0 ]; then
+      lg "CAP-HIT #$p $h8 ${GT[*]} :: $fr row ran or waits at this head; the test row takes the last place under the cap $fc (Captain: one build per PR head); the owner and L9 decide on these gates"; GT=(); fi; fi
   lab=$(printf '%s ' "${S[@]%%|*}")
   # RELOOK v3 (b, c) (RELOOK-CAP removed): ONE row per re-look, every missing piece of its kind in it; a test step and a gate cannot
   # share a row, so with both missing the test row goes now and the gates wait for the next look. A new stem letter after the PR

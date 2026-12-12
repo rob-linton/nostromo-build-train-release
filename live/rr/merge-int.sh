@@ -15,7 +15,10 @@ for e in "$@"; do p=${e%%:*}; h=${e#*:}
   [ -n "$v" ] || { echo "STOP #$p: could not read the PR facts" | tee -a $LOG; exit 4; }
   set -- $v; [ "$1" = "$h" ] && [ "$2" = False ] && [ "$3" = OPEN ] && { [ "$4" -gt 0 ] || [ -e /var/tmp/example-lane/rr/CI-OFF ]; } && [ "$5" = - ] && [ "$6" = - ] && [ "$7" = - ] || { echo "STOP #$p: bar $v" | tee -a $LOG; exit 4; }
   # XO 1 Dec fix-now: feature-gated rows (gated-rows.py, direct crates) must be GREEN at this exact head before it merges.
-  gr=$(python3 /var/tmp/example-lane/rr/gated-rows.py /home/reviewer/src/sample_project6 $EXP $h | wc -l)
+  # L6 13 Dec (L9 find): gated-rows.py must SUCCEED. Its rc was never read, so a crash (traceback, bad clone path, a fold_row sys.exit)
+  # gave empty stdout = gr 0 = the "no GREEN receipt" STOP skipped and a merge with no gated receipt. Now a failed run STOPs.
+  gro=$(python3 "${L6_GATED_ROWS_PY:-/var/tmp/example-lane/rr/gated-rows.py}" /home/reviewer/src/sample_project6 $EXP $h) || { echo "STOP #$p: gated-rows.py failed (rc=$?): the feature-gated check could not run, so no merge" | tee -a $LOG; exit 4; }
+  gr=$(printf '%s' "$gro" | grep -c .)
   if [ "$gr" -gt 0 ] && [ ! -s /var/tmp/example-lane/gated-ok/$h ] && [ "${L6_GATED_WAIVE:-}" != "$h" ]; then echo "STOP #$p: $gr feature-gated row(s) apply and no GREEN receipt in gated-ok/${h:0:12} (python3 rr/gated-rows.py <clone> $EXP $h --labels)" | tee -a $LOG; exit 10; fi
   [ "$gr" -gt 0 ] && echo "  gated rows=$gr receipt: $(head -n1 /var/tmp/example-lane/gated-ok/$h 2>/dev/null || echo WAIVED-by-XO)" | tee -a $LOG
   echo "$(date -u +%TZ) MERGE #$p head ${h:0:12} integration ${EXP:0:12} checks=$4" | tee -a $LOG

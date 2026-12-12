@@ -161,6 +161,16 @@ cover_launch() {
   ac_hl=$(awk '$1 == "LIVE" {print $2}' <<< "$ac_hc" | tr '\n' ' '); ac_hl=${ac_hl% }
   if [ -n "$ac_hl" ]; then echo "$now SKIP-GATE-COVER #$p $h8: hand rows at head not finished ($ac_hl); held, asked again each pass: $k" >> "$LOG"
     [ "${AUTOCOVER_DRY:-0}" = 1 ] || : > "$hm"; return; fi
+  # L6 13 Dec (optimiser hourly 17:24Z: all 15 STRIPPED-AT-CUT EMPTY rows that hour were cover<PR>one rows, the same heads every pass,
+  # each a slot pick + pacing charge for nothing): predict the cut strip (rr/headgate.sh l6_strip_at_cut, as auto-one's strip_predict;
+  # nothing logged there) before any slot is asked. An empty prediction logs one STRIP-EMPTY-PREDICTED line, drops the held marker and
+  # writes .autocover-stripempty-<PR>-<h8> holding the gate list; a later pass with the SAME list returns silently, a changed list
+  # (a new arm gate) is predicted again. A helper that cannot load predicts nothing (fail toward launching, today's behaviour).
+  if [ "$(cat "$RR/launch/.autocover-stripempty-$p-$h8" 2>/dev/null)" = "$k" ]; then rm -f "$hm"; return; fi
+  if ( . "${AUTOCOVER_HEADGATE:-$RR/headgate.sh}" 2>/dev/null || exit 0; declare -F l6_strip_at_cut >/dev/null || exit 0
+       L6_SAC_RR=${L6_SAC_RR:-$RR} L6_SAC_LOG=/dev/null l6_strip_at_cut "$p" "cover${p}one cover${p}one #$p" "$H" gates $k > /dev/null 2>&1 ) 7>&- 8>&- </dev/null; [ $? = 3 ]; then
+    echo "$now STRIP-EMPTY-PREDICTED #$p $h8: the cut strip would empty cover${p}one ($k): no slot asked; not asked again for this gate list" >> "$LOG"
+    [ "${AUTOCOVER_DRY:-0}" = 1 ] || { printf '%s' "$k" > "$RR/launch/.autocover-stripempty-$p-$h8"; rm -f "$hm"; }; return; fi
   if [ "${AUTOCOVER_DRY:-0}" = 1 ]; then echo "$now DRY #$p $h8 would launch: $k${ut:+ hint=$ut}" >> "$LOG"; return; fi
   # L6 7 Dec (XO 10:24Z, observer ruling 21:24 AEDT): L6_TAGSFX="#<PR>" puts the change number into the slot hint
   # (slotdefault.sh builds it from L6_TAGSFX), so slotpick classes the cover as its own change: release 1, members 2,
