@@ -90,6 +90,37 @@ def marker_live(path):
     return not (h and host_stopped(h[0]))
 
 
+# L6 12 Dec (guest-arm strand, #86298 9afd0b67 2 h 40 min): a marker older than STALE_S with no live arm unit and no
+# "ARM <PR> head=<h8>" line in arm_worker/run-<PR>-par.log is NOT armed: it is logged, moved to rr/retired/ with a stamp, and
+# the head is armed again. In plain English: a marker left by an arm that never ran no longer blocks the head.
+HA = os.environ.get("GUEST_HA", "/var/tmp/example-lane/arm_worker")
+STALE_S = 600
+
+
+def marker_stale(n, h8, path):
+    try:
+        age = int(time.time() - os.path.getmtime(path))
+    except OSError:
+        return False
+    if age <= STALE_S or unit_active(f"l6-guestarm-{n}-{h8}"):
+        return False
+    try:
+        if re.search(rf"^({n} )?ARM {n} head={h8}", open(f"{HA}/run-{n}-par.log", errors="replace").read(), re.M):
+            return False
+    except OSError:
+        pass
+    dst = f"{RR}/retired/{os.path.basename(path)}.stale-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
+    try:
+        if DRY:
+            dst = f"(DRY: not moved, would be {dst})"
+        else:
+            os.makedirs(f"{RR}/retired", exist_ok=True); os.replace(path, dst)
+    except OSError as e:
+        dst = f"(move failed: {type(e).__name__})"
+    log(f"STALE-MARKER #{n} {h8} (age {age}s, no unit, no ARM line): not armed; marker -> {dst}")
+    return True
+
+
 def host_for_guest():
     """A host whose guest lock is free AND that has a free fleet arm lock (so no fleet arm is waiting there)."""
     try:
@@ -290,7 +321,8 @@ def main():
         if why:
             put(n, head, "refused", why); continue
         ready.append(x)
-    armed = [x for x in ready if marker_live(f"{ST}/armed-{x['number']}-{x['headRefOid'][:8]}")]
+    armed = [x for x in ready if marker_live(f"{ST}/armed-{x['number']}-{x['headRefOid'][:8]}")
+             and not marker_stale(x["number"], x["headRefOid"][:8], f"{ST}/armed-{x['number']}-{x['headRefOid'][:8]}")]
     for x in armed:
         put(x["number"], x["headRefOid"], "armed", "arm launched at this head; covers follow in the guest tier")
     gate_rows(armed)
@@ -313,10 +345,19 @@ def main():
             put(n, head, "waiting", "no host has a free guest arm lock beside a free fleet arm lock", queue_pos=pos); continue
         if DRY:
             log(f"#{n} {head[:8]} DRY would arm on {h}")
-        else:
-            subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit=l6-guestarm-{n}-{head[:8]}",
-                            "bash", f"{HERE}/arm-guest.sh", h, str(n), head], timeout=60, check=True)
-        gg._write(f"{ST}/armed-{n}-{head[:8]}", f"{h}\n")
+        else:   # L6 12 Dec: autoarm's form. The marker goes down BEFORE the start (a busy lock exits 4 in milliseconds, so a
+            # marker written after the start would land after the unit's rm); the unit removes it on rc 4, a failed start here.
+            mk = f"{ST}/armed-{n}-{head[:8]}"; gg._write(mk, f"{h}\n")
+            try:
+                subprocess.run(["systemd-run", "--user", "--quiet", "--collect", f"--unit=l6-guestarm-{n}-{head[:8]}",
+                                "bash", "-c", 'bash "$0" "$1" "$2" "$3"; rc=$?; [ $rc = 4 ] && rm -f -- "$4"; exit $rc',
+                                f"{HERE}/arm-guest.sh", h, str(n), head, mk], timeout=60, check=True)
+            except Exception:
+                if os.path.exists(mk):
+                    os.remove(mk)
+                log(f"#{n} {head[:8]} GUEST-ARM-START-FAIL on {h}: marker removed"); raise
+        if DRY:
+            gg._write(f"{ST}/armed-{n}-{head[:8]}", f"{h}\n")
         put(n, head, "armed", f"arm launched on {h}; covers follow in the guest tier")
         inflight += 1; rows += 1
 
