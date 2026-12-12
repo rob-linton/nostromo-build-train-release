@@ -151,7 +151,7 @@ if S:
     idle = sum(1 for r in rr_ if r < SLOTS / 4)
     print(f"   under a quarter of the slots busy for {100*idle/len(rr_):.0f}% of the window")
     d0, d1 = S[0][1]["disk_free_gb"], S[-1][1]["disk_free_gb"]; rate = (d0 - d1) / max((S[-1][0] - S[0][0]) / 3600, 0.01)
-    print(f"   disk free {d1:.0f} GB, change {-rate:+.0f} GB/h" + (f", {max(d1-1000,0)/rate:.0f} h to 1,000 GB" if rate > 1 else ""))
+    print(f"   disk free {d1:.0f} GB, change {-rate:+.0f} GB/h" + (f", {max(d1-800,0)/rate:.0f} h to 800 GB (observer 12 Dec: clean idle targets under 800)" if rate > 1 else ""))
 # what the machine's hours went on: row wall-hours and CPU core-hours, by purpose
 use = collections.Counter(); cpu = collections.Counter()
 cpul = dict(c.execute("select tag, max(cpu_s) from row_cpu_last where t>=? group by tag", (T0 - 6 * 3600,)))
