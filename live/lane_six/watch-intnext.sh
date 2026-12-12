@@ -1,7 +1,7 @@
 #!/bin/bash
 # Prints INT-MOVED and the first CONFLICTING PR in the XO order on each int tip change.
 cd /home/reviewer/src/sample_project6 || exit 1
-ORDER="14943 15989 15035 15478 15427 15474 16380 15998 15518 15260 15036"
+ORDER="14943 15989 15035 15478 15427 15474 15239 16380 15998 15518 15260 15036"
 last=$(git ls-remote origin refs/heads/integration/ExampleOrg-agents 2>/dev/null | cut -c1-12)
 echo "INT-WATCH start tip=$last"
 while true; do
