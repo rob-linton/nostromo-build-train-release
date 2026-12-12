@@ -158,13 +158,19 @@ if S:
 use = collections.Counter(); cpu = collections.Counter()
 cpul = dict(c.execute("select tag, max(cpu_s) from row_cpu_last where t>=? group by tag", (T0 - 6 * 3600,)))
 cpul.update(dict(c.execute("select tag, max(cpu_s) from row_cpu group by tag")))
+# a pre-push row carries no PR (the headgate refuses a PR number whose live head is not the row's sha), so join by sha:
+# a row whose sha is an open PR's head, or a head merged in the window, belongs to that PR
+sha2pr = {v: k for k, v in head.items()}; sha2pr.update({p["headRefOid"]: p["number"] for p in merged})
+joined = 0
 for tag, pr, sha, sa, ea, state in c.execute("select tag, pr, sha, started_at, ended_at, state from rows where coalesce(ended_at, ?) >= ? and started_at is not null and started_at <= ?", (now, T0, now)):
-    k = ("scheduled or cut run" if re.match(r"(gated)?cr", tag) else "no PR (lane compile checks, other)" if not pr else "merged or closed PR" if pr not in draft
+    if not pr and sha in sha2pr: pr = sha2pr[sha]; joined += 1
+    k = ("scheduled or cut run" if re.match(r"(gated)?cr", tag) else "no PR (pre-push proofs at local commits, other)" if not pr else "merged or closed PR" if pr not in draft
          else "replaced head" if head[pr] != sha else "draft PR" if draft[pr] else "ready PR")
     span = max(min(ea or now, now) - max(sa, T0), 0); full = max((ea or now) - sa, 1)
     use[k] += span; cpu[k] += cpul.get(tag, 0) * span / full
 tw = sum(use.values()) or 1; tc = sum(cpu.values())
 print(f"   machine time in the window: {tw/3600:.1f} row-hours of {SLOTS*W:.0f} slot-hours ({100*tw/3600/(SLOTS*W):.0f}%); CPU {tc/3600:.0f} of {CORES*W:.0f} core-hours ({100*tc/3600/(CORES*W):.0f}%)")
+print(f"   ({joined} row(s) with no PR number attributed to a PR by head sha)")
 print("   by purpose: " + "; ".join(f"{k} {v/3600:.1f} row-h ({100*v/tw:.0f}%), {cpu[k]/3600:.0f} core-h" for k, v in use.most_common()))
 try:
     if S and avg < SLOTS / 2 and stall: print(f"   IDLE WHILE PRs WAIT: {SLOTS-avg:.0f} slots free on average with {len(stall)} ready PRs waiting for rows nothing has launched")
