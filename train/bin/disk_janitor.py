@@ -424,9 +424,22 @@ OFF_AGE=@@OFF_AGE@@
 SIZE_TARGETS=@@SIZE_TARGETS@@
 SIZE_FAMILIES=@@SIZE_FAMILIES@@
 SIZE_KEPT=@@SIZE_KEPT@@
+TMP_SIZES=@@TMP_SIZES@@
 ASK=@@ASK@@
 MSTOP=""
 
+tmp_top() {   # $1 temp folder, dry mode only: the dead entries of the next batch, measured (du, 200 names a call, idle
+              # priority) for as long as the measuring budget lasts, and the 30 largest of those measured
+  local left=$((MEASURE_S - (SECONDS - T0))) why=""
+  [ "$left" -gt 5 ] || why="the measuring budget was used up"
+  [ -n "$why" ] || load_ok || why="load1 $LOAD1 at or over the ceiling $LOADMAX"
+  if [ -n "$why" ]; then
+    printf '{"k":"tmptop","dir":"%s","measured":0,"bytes":0,"top":[],"note":"%s"}\n' "$1" "$why"; return
+  fi
+  tmp_candidates "$1" list | sed "s|^|$1/|" | timeout "$left" "${IDLE[@]}" xargs -d '\n' -r -n 200 du -sx -B1 -- 2>/dev/null | sort -rn |
+    awk -v dir="$1" '{ n++; b += $1; if (n <= 30) { name = $2; sub(/.*\//, "", name); top = top (n > 1 ? "," : "") "[" $1 ",\"" name "\"]" } }
+      END { printf "{\"k\":\"tmptop\",\"dir\":\"%s\",\"measured\":%d,\"bytes\":%.0f,\"top\":[%s],\"note\":\"\"}\n", dir, n, b, top }'
+}
 reclaim_record() {   # $1 a folder a cleaner renamed aside
   local sym=0 m
   [ -d "$1" ] || return 0
@@ -624,6 +637,11 @@ main() {
     while read -r m t; do measure "$t"; done < <(printf '%s\n' "${M_T[@]}" | sort -n)
   fi
   for p in ${M_W[@]+"${M_W[@]}"} ${M_F[@]+"${M_F[@]}"} ${M_K[@]+"${M_K[@]}"}; do measure "$p"; done
+  if [ "$TMP_SIZES" = 1 ]; then      # dry mode, scope tmp: what the next batch holds, largest first
+    for d in $TMP_DIRS; do
+      [ -d "$d" ] && [ ! -L "$d" ] && tmp_top "$d"
+    done
+  fi
   jstr "$MSTOP"
   printf '{"k":"end","secs":%s,"measure_stopped":"%s"}\n' "$((SECONDS - T0))" "$J"
 }
@@ -996,6 +1014,7 @@ def inventory_script(cfg, all_sizes=False, size_families="all", keep_names=None)
         MEASURE_S=cfg["measure_budget_s"], FLOOR_FREE_PCT=100 - cfg["start_used_pct"], OFF_AGE=cfg["offload_idle_h"] * 3600,
         SIZE_TARGETS=shlex.quote("all" if all_sizes else "floor"), SIZE_FAMILIES=shlex.quote(fams),
         SIZE_KEPT=1 if size_families == "all" and "owners" in scopes_on(cfg) else 0,
+        TMP_SIZES=1 if size_families == "all" and "tmp" in scopes_on(cfg) and keep_names is not None else 0,
         ASK=shlex.quote(" ".join(a for a in cfg["ask_owner"].split() if re.fullmatch(r"[A-Za-z0-9._@+=*?/-]+", a) and ".." not in a and not a.startswith("/"))))
 
 
@@ -1068,6 +1087,10 @@ def parse_inventory(text):
             inv["evidence"].append(r)
         elif k == "slotuse":
             built[r.get("dir")] = r.get("built")
+        elif k == "tmptop":
+            for t in inv["tmp"]:
+                if t.get("dir") == r.get("dir"):
+                    t.update(measured=r.get("measured"), measured_bytes=r.get("bytes"), top=r.get("top") or [], top_note=r.get("note") or "")
         elif k == "tmp":
             inv["tmp"].append(r)
         elif k == "size":
@@ -1879,6 +1902,14 @@ def dry_text(host, inventory, config, references, actions, kept, verbose=False):
         out.append("SCOPE %s: %s. WOULD ACT on %d path(s), %s GB measured, %d of unknown size%s" % (
             scope, SCOPE_TITLE[scope], len(mine), gb(known), sum(1 for a in mine if a["bytes"] is None),
             (", and %d more deferred to later passes (%s GB measured)" % (len(later), gb(sum(a["bytes"] or 0 for a in later)))) if later else ""))
+        if scope == "tmp":      # the largest first (the reviewer, 13 Dec 2026)
+            for t in inventory.get("tmp") or []:
+                if "measured" not in t:
+                    continue
+                out.append("  TOP %d BY SIZE in %s, of the %d dead entr%s measured (%s GB together; one pass takes %d at most)%s:" % (
+                    len(t.get("top") or []), t.get("dir"), t.get("measured") or 0, "y" if t.get("measured") == 1 else "ies", gb(t.get("measured_bytes") or 0),
+                    config["tmp_batch"], (" [" + t["top_note"] + "]") if t.get("top_note") else ""))
+                out += ["      %8s GB  %s/%s" % (gb(x[0]), t.get("dir"), x[1]) for x in t.get("top") or []]
         for a in mine:
             n += 1
             if a["action"] == "clean-tmp":
