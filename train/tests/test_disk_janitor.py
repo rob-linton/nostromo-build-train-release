@@ -1801,6 +1801,14 @@ def t_pacing_any_load_and_the_io_brake():
        and first.get("device") and first.get("io_brake_available") is True and first.get("io_avg10") == 1.5 and rec["scheduler"] == first["scheduler"])
     c.close()
 
+    for one in ("reclaim", "offload", "gatearm"):      # each of the three by itself: a pass of only that scope is not skipped for load either
+        root1, P1, _ = build(live_procs=False)
+        conf1, c1, roots1 = setup(root1, P1, scopes=one, load_max=0)
+        r1, _ = apply_pass(conf1, c1, roots1)
+        ok("a pass of scope %s alone, load over the ceiling: it acts (%s)" % (one, r1["by_scope"]), r1["ok"] and r1["result"].startswith("applied") and r1["by_scope"].get(one, 0) >= 3)
+        c1.close()
+    ok("the three scopes that act at any load are named once", J.ANY_LOAD == ("reclaim", "offload", "gatearm"))
+
     # (b) pressure high, then low after one wait: one brake, then the pass goes on
     root, P, mine = build(live_procs=False)
     conf, c, roots = setup(root, P, scopes=J.DEFAULTS["scopes"])
