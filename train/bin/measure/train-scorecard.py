@@ -291,6 +291,17 @@ try:
     rd = [p for p in A if not p["isDraft"]]
     stk = [p["number"] for p in rd if p["baseRefName"] not in BASES]; cf = [p["number"] for p in rd if p["mergeable"] == "CONFLICTING"]
     print(f"11 SUPPLY: drafts {len(dr)} by last activity {dict(ag)}; ready {len(rd)}: stacked on another PR {len(stk)}, conflicting {len(cf)} {cf[:12]}")
+    # arrivals against merges: the train cannot merge faster than work arrives
+    def _iso(x): return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(x))
+    def _opened(a, b):
+        return len(json.loads(gh("pr", "list", "-R", REPO, "--state", "all", "--limit", "300", "--search", f"created:{_iso(a)}..{_iso(b)}", "--json", "number") or "[]"))
+    def _heads(a, b):
+        return len({(pr, sha) for pr, sha in c.execute("select pr, sha from rows where pr is not null and launched_at>=? and launched_at<? "
+                    "and not exists (select 1 from rows r2 where r2.pr=rows.pr and r2.sha=rows.sha and r2.launched_at<?)", (a, b, a))})
+    held = {p["number"] for p in A if any("hold" in (l.get("name") or "") for l in (p.get("labels") or []))}
+    stock = [p["number"] for p in rd if p["baseRefName"] in BASES and p["mergeable"] != "CONFLICTING" and p["number"] not in held]
+    print(f"   ARRIVALS in the window: PRs opened {_opened(T0, now)} (window before: {_opened(T0 - W * 3600, T0)}); new PR commits tested {_heads(T0, now)} (before: {_heads(T0 - W * 3600, T0)})")
+    print(f"   MERGEABLE STOCK (ready, on main or int, not conflicting, not held): {len(stock)} {stock}; everything else open needs its owner first: {len(A) - len(stock)}")
     z = [(tag.rsplit("-", 2)[0], rc) for tag, rc, steps in c.execute("select tag, rc, steps from rows where ended_at>=? and state='ended' and rc!=0", (T0,)) if not json.loads(steps or "[]")]
     mv = c.execute("select count(*) from events where kind='row.notrun' and t>=?", (T0,)).fetchone()[0]
     em = sum(1 for l in open(f"{RR}/strip-at-cut.log", errors="replace").read().splitlines()[-5000:] if "EMPTY" in l and re.match(r"\d{4}-\d\d-\d\dT", l) and ts(l.split()[0]) >= T0) if os.path.exists(f"{RR}/strip-at-cut.log") else 0
