@@ -36,6 +36,8 @@ steps=(); real=0; for s in "$@"; do
   steps+=("$st"); real=$((real+1)); done
 [ "${l6gw:-0}" = 1 ] && [ "${l6pin:-0}" = 1 ] && { echo "ERROR: pinned and GATEEV steps in one row; split them (${T})"; exit 2; }
 [ "${l6gw:-0}" = 1 ] && P="$P|^GATEEV"
+# L6 12 Dec (L9 fold signer): a row with a step that runs scripts/api-fold-ci-run.sh keeps its "=== fold stem/build" marker lines through L6_KEEP_X, read by the slot q() Running-line grep (no head cap); empty for every other row, so their commands stay byte-identical
+L6_KEEP_X=; case "${steps[*]}" in *api-fold-ci-run*) [ "${l6pin:-0}" = 1 ] && { echo "ERROR: pinned and fold steps in one row; split them (${T})"; exit 2; }; L6_KEEP_X='|^=== fold (stem |build: )';; esac
 [ $real -gt 0 ] || { echo "ERROR: no step left to launch for ${T} (only skipped steps)"; exit 2; }
 q ${T}-${H:0:8}-${L6_SLOT} $H "${steps[@]}"
 ) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^SKIPPED |^CLIPPY-ALL-TARGETS |^TL-DUP |^GATEEV-WRAP '
