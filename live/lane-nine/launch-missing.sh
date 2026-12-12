@@ -26,6 +26,7 @@ PG=${LM_PAGE:-/var/tmp/lane-nine/lm-pages.log}   # v4: one line per failed launc
 # moved head or a closed/merged PR prints HEAD-MOVED-NOT-LAUNCHED and exits 6, nothing queued (observer condition (b)).
 LB=${LM_BGLOG:-/var/tmp/lane-nine/lm-bg.log}; ANS=${LM_ANSWERS:-$RR/slotpick-answers.log}
 . "${LM_HANDROWS:-/var/tmp/example-lane/rr/handrows.sh}"   # L6 12 Dec (acgate v4, leak (d)): hand_rows
+. "${LM_AUTOONE:-/var/tmp/lane-nine/lm-autoone.sh}"   # L9 12 Dec (optimiser PR-hour cut): lm_autoone
 lm_bg() {   # lm_bg <RR> <W> <P> <h8> <lab> <sfx> <re> <H> <mb> <PG> <LB> <ANS>: the background waiter (runs under setsid)
   local RR=$1 W=$2 P=$3 h8=$4 lab=$5 sfx=$6 re=$7 H=$8 mb=$9 PG=${10} LB=${11} ANS=${12} o why k2 la ld
   echo $$ > "$W"   # its own pid (the caller also writes $!): the marker names the live waiter
@@ -57,6 +58,7 @@ while read -r P h8 lab; do
   set -- $j; [ "$1" = OPEN ] && [ "$2" = false ] || { echo "SKIP #$P $1 draft=$2"; continue; }; H=$4
   [ "${5:-}" = "${LM_FLEET:-demo-maintainer}" ] || { echo "SKIP #$P author ${5:-unreadable} is not the fleet login (Program C: guest PRs wait for C-A1 intake)"; continue; }
   [ "${H:0:8}" = "$h8" ] || { echo "SKIP #$P head moved ${h8} -> ${H:0:8}"; continue; }
+  lm_autoone "$RR" "$P" "$h8" "$lab" && continue   # L9 12 Dec: auto-one already placed T:<label> here (or marked the head no-row)
   # L6 12 Dec (acgate v4, leak (d); observer option (a)): no gated row for a label a hand L6 row's launch record at this head carries
   # (a T:<label>| step or its L6_GATED_ONLY filter; for good, even after it ends), and none for any label while a hand row at this head is
   # not finished (rr/handrows.sh hand_rows: state.db queued/running, not yet seen, or waiting in a launcher). Every round asks again, so
