@@ -34,6 +34,13 @@ gate_launched() { local p=$1 h8=$2 H=$3 g=$4 f a
     if [ "$g" = scripts/check-tests-lane.sh ]; then case " $a " in *" T:check-tests-lane"['\|']*) return 0;; esac; fi; done; return 1; }
 # L6 12 Dec (STAGED v2): l6one_launched <PR> <h8> <head40>: 0 when a launch record l6one<PR>[letters]-<h8>-<slot>.json carries "sha": "<head40>"
 # (exact head, as gate_launched; a same-h8 other commit does not count). Sets L6ONE_TAG. Records only: a row still waiting for its slot has none.
+# v6 (L6 12 Dec 10:0xZ, XO via coordinator, leak (c)): l6one_waiting: a hand l6one<PR> row WAITING at this head, read the way auto-one
+# reads it (/tmp/lane_six/live-dup-check.sh <h8> l6one<PR>: LIVE lines of active launchers that hold this head). A LIVE line counts only when
+# it names l6one<PR> and either this head's h8 or a variable head ($H/$G rows), so a row for an older head of the PR does not.
+l6one_waiting() { local p=$1 h8=$2 o l
+  o=$(timeout 60 bash "${AUTOCOVER_DUPCHK:-/tmp/lane_six/live-dup-check.sh}" "$h8" "l6one$p" 2>/dev/null </dev/null 8>&-)
+  l=$(grep '^LIVE' <<< "$o" | grep -E "(^|[^0-9A-Za-z])l6one${p}[a-z]*([^0-9A-Za-z]|\$)" | grep -E "${h8}|[$][A-Z]" | head -n 1)
+  [ -n "$l" ] || return 1; L6ONE_LIVE=$(awk '{print $2}' <<< "$l" | tr -d :); return 0; }
 l6one_launched() { local p=$1 h8=$2 H=$3 f b
   for f in "$RR"/launch/l6one"$p"*-"$h8"-*.json; do [ -e "$f" ] || continue; b=${f##*/}; [[ "${b%%-*}" =~ ^l6one${p}[a-z]*$ ]] || continue
     grep -qF "\"sha\": \"$H\"" "$f" && { L6ONE_TAG=${b%.json}; return 0; }; done; return 1; }
@@ -87,6 +94,17 @@ cover_launch() {
     # (a top-up of CI steps only) does not skip it.
     elif grep -qE '^PLACED .*-(named|lib)( |$)' "$RR/launch/.autoone-$p-$h8" 2>/dev/null; then
       echo "$now NAMED-COVER-SKIP #$p $h8: auto-one placed l6one$p with its named tests at this head (one build per head): no cover${p}g1281" >> "$LOG"
+    # v6 (leak (c), #85200 35df3741 and #86231 4e0c974b: the hand l6one was still WAITING in its launcher, so the named cover went too):
+    # (1) a hand l6one<PR> waiting at this head counts like a launched one; (2) XO 12 Dec: while auto-one is live (rr/auto-one.sh, no
+    # rr/AUTO-ONE-OFF) and serves this PR's base (main or integration/ExampleOrg-agents), its l6one carries the named tests when no row
+    # has them, so autocover places no named row. A stacked base, or a base gh cannot read, keeps the named cover (auto-one never
+    # serves those heads).
+    elif [ -e "${AUTOCOVER_ONEROW_SWITCH:-/var/tmp/example-lane/rr/COVER-ONE-ROW}" ] && l6one_waiting "$p" "$h8"; then
+      echo "$now NAMED-COVER-SKIP #$p $h8: a hand l6one$p row waits at this head in launcher $L6ONE_LIVE (one build per head): no cover${p}g1281" >> "$LOG"
+    elif [ ! -e "${AUTOONE_OFF:-$RR/AUTO-ONE-OFF}" ] && [ -e "$RR/auto-one.sh" ] \
+         && aob=$(timeout 30 ${AUTOCOVER_GH:-gh} pr view "$p" -R ExampleOrg/sample_project --json baseRefName -q .baseRefName 2>/dev/null </dev/null 8>&-) \
+         && { [ "$aob" = main ] || [ "$aob" = integration/ExampleOrg-agents ]; }; then
+      echo "$now NAMED-COVER-SKIP #$p $h8: auto-one is live and serves base $aob; its l6one carries the named tests (XO 12 Dec): no cover${p}g1281" >> "$LOG"
     else now="$now" bash $RR/namedcover-launch.sh "$p" "$H" >> "$LOG" 2>&1; fi; fi
   k=$(tlhold_filter "$p" "$k" "$H"); [ -n "$k" ] || { echo "$now NONE #$p $h8 (TL-HOLD-INT left no gate)" >> "$LOG"; rm -f "$hm"; return; }
   # L6 9 Dec (observer P = A, via XO; live only in the SAME minute as L9's signer change): the three workspace-compile checks no

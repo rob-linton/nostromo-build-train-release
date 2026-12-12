@@ -4,6 +4,12 @@
 # CAPTAIN ORDER 12 Dec 02:29 AEDT rule 2 (L6 12 Dec, XO): a lane HAND row on a DRAFT runs only what the change touches (rr/rule2.sh, L9). Above the slot pick, after rule 4. l6_rule2 returns 3 to refuse (|| exit 3); a missing helper refuses too (fail closed). Tokens: rr/rule2-tok.sh.
 . /var/tmp/example-lane/rr/rule2-tok.sh; . /var/tmp/example-lane/rr/rule2.sh; l6_rule2 "$_obp" "${1:-} ${SLOTPICK_TAGHINT:-}" "$(l6_r2tok "${@:3}")" || exit 3
 . /var/tmp/example-lane/rr/slotdefault.sh  # L9 2 Dec (XO): unset L6_SLOT -> slotpick.sh, never a fixed letter; no pick = no launch
+# STRIP AT CUT (L6 12 Dec, leak (b), XO via coordinator; a16309r-0845fe8f-8 launched 09:00Z through this launcher with no strip): after the
+# slot pick, the same l6_strip_at_cut call as /tmp/lane_six/queue-X-l1-rows-run.sh:11 (rr/headgate.sh, list rr/moved-to-cut.txt) takes every
+# moved-to-cut step out of this row (STRIPPED-AT-CUT lines); none left = STRIPPED-AT-CUT EMPTY, exit 3. PR-less rows (cr*, gatedcr*,
+# l6dnsched*, a tag with no PR such as l6cbx base rows), a PR in rr/CUT3-KEEP.txt and rr/headgate-allow.txt stems keep every step (the
+# helper's own rules). rr/STRIP-AT-CUT-OFF = off. headgate.sh unreadable: launches as given, one STRIP-MISSING line.
+if . /var/tmp/example-lane/rr/headgate.sh 2>/dev/null && declare -F l6_strip_at_cut >/dev/null; then _hgp=$(l6_headgate_pr "$_obp" "${1:-} ${SLOTPICK_TAGHINT:-}" "${2:-}"); l6_strip_at_cut "$_hgp" "${1:-} ${SLOTPICK_TAGHINT:-}" "${2:-}" rows "${@:3}" || exit 3; set -- "${1:-}" "${2:-}" "${L6_SAC_STEPS[@]}"; else echo "STRIP-MISSING ${1:-} ${2:0:8}: rr/headgate.sh unreadable; launching as given" >&2; fi
 # L1 generic row: args <tagprefix> <head40> <step>...; a step's literal @TL@ becomes the slot's test-lane wrapper,
 # the database is picked by the slot prelude and L6 RAM cap (XO 2 Dec: no disk-PG pin). DB ROW: launch only in L1's L9 window.
 (
