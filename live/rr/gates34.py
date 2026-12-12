@@ -25,6 +25,8 @@ origin/integration/ExampleOrg-agents (fewest commits from the merge-base to the 
 CLI:  gates34.py filter <PR> <head40> <base-ref|-> <token>...   -> "LOG <line>" lines, then "TOKENS <kept tokens>"
       gates34.py variants <PR> <head40>                         -> "LOG <line>" lines, then "VARIANTS KEEP" or "VARIANTS DROP"
       gates34.py clippy                                         -> exit 0 when CLIPPY-AT-CUT is on, 1 when off
+      gates34.py says <PR> <head40> <label>...                  -> "SAYS <label> yes|no|unknown" per label (signer_says_gated;
+                                                                   L6 12 Dec, for rr/headgate.sh l6_strip_at_cut keep-if-gated)
 In plain English: stop running the slow checks on every pull request, except where the pull request changes those checks."""
 import os, re, subprocess, sys
 
@@ -237,6 +239,9 @@ def main(a):
         k, logs = filter_tokens(a[1], a[2], a[3], a[4:])
         for l in logs: print('LOG', l)
         print('TOKENS', ' '.join(k)); return 0
+    if len(a) >= 4 and a[0] == 'says':   # L6 12 Dec (strip-at-cut keep-if-gated, rr/headgate.sh): ONE signer read, one line per label
+        for lb in a[3:]: print('SAYS', lb, signer_says_gated(a[1], a[2], lb))
+        return 0
     if len(a) == 3 and a[0] == 'variants':
         k, logs = variants_keep(a[1], a[2])
         for l in logs: print('LOG', l)
