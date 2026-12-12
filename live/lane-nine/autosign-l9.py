@@ -119,7 +119,7 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
     function rst(  k) { for (k in sd) delete sd[k]; nd=0; last=""; raw="" }
     BEGIN{ rst() } /^== rc=[0-9]+ /{ if (raw != "") { r=raw; rst(); while ((getline l < r) > 0) an(l); close(r) } if (nd) print "@@RD " F " " $3 " nd=" nd " " last; rst(); next }
     { if (match($0, /RAW=[^ ]+/)) raw=substr($0, RSTART+4, RLENGTH-4); an($0) }' "$f"   # XO 6 Dec routing-eval target-branch evidence: per step, the gate's own "current digests:" line(s) (distinct count + the last)
-  awk -v F="$f" 'NR==FNR { if ($0 ~ /^== rc=/) p1++; else if ($0 ~ /^GATE-CMD T:[^ ]+ [^ ]+/) { g=$0; sub(/^GATE-CMD /, "", g); split(g, ga, " "); gx[p1 SUBSEP ga[2]]=gx[p1 SUBSEP ga[2]] "\001" g; if (g == ga[1] " " ga[2] " --self-test") stc[p1 SUBSEP ga[2]]=1 }; next } /GATEEV-VERDICT script=/{ l=$0; sub(/^.*GATEEV-VERDICT /, "", l); sc=l; sub(/^script=/, "", sc); sub(/ .*$/, "", sc); s0=sc; if ((p2 SUBSEP s0) in stc) { sc=s0 "+--self-test"; sub(/^script=[^ ]+/, "script=" sc, l) }; if (!(l in seen)) { seen[l]=1; print "@@G " F " " l; print "@@GF " F " " sc " " prev; for (k in ct) print "@@GC " F " " sc " " k; n=split(gx[p2 SUBSEP s0], gl, "\001"); for (i=2; i<=n; i++) print "@@GX " F " " sc " " gl[i] }; next } /^== rc=/{ for (k in ct) delete ct[k]; p2++ } /^GATE-CMD T:[^ ]+ [^ ]+/{ next } /^ *CANNOT-TELL(: |.+ [0-9]+ workspace\(s\) ran a test)/{ c=$0; sub(/^ +/, "", c); ct[c]=1 } /^ *test [^ ]+ \.\.\. CANNOT-TELL: /{ c=$0; sub(/^.* \.\.\. CANNOT-TELL: /, "CANNOT-TELL: ", c); ct[c]=1 } /^GATEEV-STRICT script=/{ g=$0; sub(/^.*GATEEV-STRICT /, "", g); s2=g; sub(/^script=/, "", s2); sub(/ .*$/, "", s2); if ((p2 SUBSEP s2) in stc) sub(/^script=[^ ]+/, "script=" s2 "+--self-test", g); print "@@GS " F " " g; next } !/^GATEEV-BAD / && !/^check-tests-lane: restored [^ ]+ \(a test rewrote this tracked file during the run\)$/ && !/^KEEP-TMP dir=[^ ]+ kept=[0-9]+ rc=[0-9]+$/{ prev=$0 }' "$f" "$f"   # XO 2 Dec gate-row evidence rule (L6 2 Dec: also the inline 'test X ... CANNOT-TELL: ' form, normalised); @@GF = the step's final output line (exact success map; XO 3 Dec, #85291: check-tests-lane.sh's trailing 'restored <path> (a test rewrote this tracked file during the run)' lines are skipped, CHANGES #385; XO 4 Dec GO (#85194): a keep-tmp row's trailing 'KEEP-TMP dir=<d> kept=<n> rc=<n>' bookkeeping line is skipped too); @@GC = its CANNOT-TELL: lines (route B)
+  awk -v F="$f" 'NR==FNR { if ($0 ~ /^== rc=/) p1++; else if ($0 ~ /^GATE-CMD T:[^ ]+ [^ ]+/) { g=$0; sub(/^GATE-CMD /, "", g); split(g, ga, " "); gx[p1 SUBSEP ga[2]]=gx[p1 SUBSEP ga[2]] "\001" g; if (g == ga[1] " " ga[2] " --self-test") stc[p1 SUBSEP ga[2]]=1 }; next } /GATEEV-VERDICT script=/{ l=$0; sub(/^.*GATEEV-VERDICT /, "", l); sc=l; sub(/^script=/, "", sc); sub(/ .*$/, "", sc); s0=sc; if ((p2 SUBSEP s0) in stc) { sc=s0 "+--self-test"; sub(/^script=[^ ]+/, "script=" sc, l) }; if (!(l in seen)) { seen[l]=1; print "@@G " F " " l; print "@@GF " F " " sc " " prev; vq=0; for (k=0; k<rn && k<30; k++) if (tolower(rg[k]) ~ /skip|partial|not-run|not run|(^|[^0-9])0 tests|running 0([^0-9]|$)|executed=0([^0-9]|$)|executed_tests=0([^0-9]|$)|no-op|nothing to|verdict=fail|verdict=partial/) vq++; print "@@GV " F " " sc " vac=" vq " tail=" tb " rn=" rn; for (k in ct) print "@@GC " F " " sc " " k; n=split(gx[p2 SUBSEP s0], gl, "\001"); for (i=2; i<=n; i++) print "@@GX " F " " sc " " gl[i] }; next } /^== rc=/{ for (k in ct) delete ct[k]; p2++; tb=0; rn=0 } /^-- tail$/{ tb=1; rn=0 } /^GATE-CMD T:[^ ]+ [^ ]+/{ next } /^ *CANNOT-TELL(: |.+ [0-9]+ workspace\(s\) ran a test)/{ c=$0; sub(/^ +/, "", c); ct[c]=1 } /^ *test [^ ]+ \.\.\. CANNOT-TELL: /{ c=$0; sub(/^.* \.\.\. CANNOT-TELL: /, "CANNOT-TELL: ", c); ct[c]=1 } /^GATEEV-STRICT script=/{ g=$0; sub(/^.*GATEEV-STRICT /, "", g); s2=g; sub(/^script=/, "", s2); sub(/ .*$/, "", s2); if ((p2 SUBSEP s2) in stc) sub(/^script=[^ ]+/, "script=" s2 "+--self-test", g); print "@@GS " F " " g; next } !/^GATEEV-BAD / && !/^check-tests-lane: restored [^ ]+ \(a test rewrote this tracked file during the run\)$/ && !/^KEEP-TMP dir=[^ ]+ kept=[0-9]+ rc=[0-9]+$/{ prev=$0; if (tb && $0 != "-- tail") { rg[rn %% 30]=$0; rn++ } }' "$f" "$f"   # XO 2 Dec gate-row evidence rule (L6 2 Dec: also the inline 'test X ... CANNOT-TELL: ' form, normalised); @@GF = the step's final output line (exact success map; XO 3 Dec, #85291: check-tests-lane.sh's trailing 'restored <path> (a test rewrote this tracked file during the run)' lines are skipped, CHANGES #385; XO 4 Dec GO (#85194): a keep-tmp row's trailing 'KEEP-TMP dir=<d> kept=<n> rc=<n>' bookkeeping line is skipped too); @@GC = its CANNOT-TELL: lines (route B)
   awk -v F="$f" 'function an(l,  b, n, k, g, gs, q, r2, m, i, a) { gsub(/\033\[[0-9;]*[A-Za-z]/, "", l)
       if (l ~ /^ *Doc-tests /) { cur=""; return }
       if (l ~ /^ *Running [^(]*\(.*\/deps\/[^)]+\)/) { b=l; sub(/^.*\/deps\//, "", b); sub(/\).*$/, "", b); sub(/-[0-9a-f]+$/, "", b); cur=b; return }
@@ -616,6 +616,11 @@ _REGEN = 'Documentation/verification/site/regenerate.sh'
 assert _REGEN not in GATE_SUCCESS_MAP_V2 and _REGEN not in GATE_SUCCESS_MAP, 'regen: already mapped'
 GATE_SUCCESS_MAP_V2[_REGEN] = (r'^VERIFICATION-SITE VERDICT=PASS pages=(?P<n>[1-9][0-9]*) sources=(?P=n)$', _n)
 GATE_CMD_V2[_REGEN] = r'(?:env -C \.\. )?bash (?:\.\./)?Documentation/verification/site/regenerate\.sh --check'
+# L9 12 Dec (#86260; observer ruling (3) (delegated; not the Captain's words), via XO): test-packages-apt's own verdict
+# "VERDICT=PASS arms=N floor=F" credits N only when N >= F (fewer arms than its floor counts 0). Bare command only (V2 path).
+_PKAPT = 'scripts/test-packages-apt.sh'
+assert _PKAPT not in GATE_SUCCESS_MAP_V2 and _PKAPT not in GATE_SUCCESS_MAP, 'pkapt: already mapped'
+GATE_SUCCESS_MAP_V2[_PKAPT] = (r'^VERDICT=PASS arms=(?P<n>[1-9][0-9]*) floor=(?P<f>[0-9]+)$', lambda m: _n(m) if _n(m) >= int(m.group('f')) else 0)
 
 # XO 00:0xZ: a mapped gate that EXECUTES tests but whose green line carries no count must also show >= 1 executed test in the
 # same step (the collector's @@V count of that step's 'test result: ok. N passed' / nextest 'Summary ... N passed' lines);
@@ -1373,6 +1378,69 @@ def gate_env_denied(g_, w_):
     return w_ == 'BASH_FUNC_EXPORTED'
 assert not set(GATE_SUCCESS_MAP_V2) & (set(GATE_SUCCESS_MAP) | set(SELFTEST_STRICT) | {RCC_GATE, 'scripts/check-tests-lane.sh'}), 'gate-map v2 overlaps a special path'
 
+# L9 12 Dec GATE-INVERT (observer ruling for the Captain (delegated; not the Captain's words), via XO; on the Captain's 08:09Z
+# order (d), retire hand-kept lists). An ORDINARY gate whose step was refused only for want of a positive PASS line
+# ('last verdict line is not its own PASS' / 'no check line') credits when ALL hold: (a) GATEEV shows the repo's own script at
+# this head, rc 0, bad 0 (v1 reaches these reasons only after rc 0, src=repo and bad 0 passed); (b) the step ran exactly its
+# bare command (one readable @@GI line, the canonical `bash|python3 [../]<gate>`; no denied header word) and printed an end line;
+# (c) the vacuity screen (@@GV: the gate's last 30 lines after the launcher's "-- tail" marker) found none of SKIP, SKIPPED,
+# PARTIAL, NOT-RUN, NOT RUN, "0 tests", "running 0", executed=0, executed_tests=0, no-op, "nothing to", VERDICT=FAIL,
+# VERDICT=PARTIAL (case-insensitive). NEVER credited this way: a security gate (rr/security-gates.txt, or a path naming
+# secret/leak/zero-leak/fail-closed/redact; a missing, unreadable or empty file makes EVERY gate a security gate: fail closed);
+# a gate in GATE_INVERT_DENY (a known vacuous-green mode, with its reason) or GATE_OUT_V3; any gate with a positive entry
+# (GATE_SUCCESS_MAP / _V2 / SELFTEST_STRICT / STRICT_PINNED / GATE_RUNS_TESTS / rcc / check-tests-lane: its exact line, with
+# its floor, still decides); a --self-test run (passed=N failed=0 stays).
+SECURITY_GATES_FILE = RR + '/security-gates.txt'
+SEC_NAME_WORDS = ('secret', 'leak', 'zero-leak', 'fail-closed', 'redact')
+GATE_INVERT_DENY = {}   # '<gate path>': '<its known vacuous-green mode>'; one line per gate, each with its reason
+INVERT_ELIGIBLE = ('last verdict line is not its own PASS', 'no check line')
+VACUITY_TXT = 'SKIP/SKIPPED/PARTIAL/NOT-RUN/NOT RUN/0 tests/running 0/executed=0/executed_tests=0/no-op/nothing to/VERDICT=FAIL/VERDICT=PARTIAL'
+
+def load_security_gates(path=None):
+    """(frozenset or None, sha16). None = fail closed (every gate is a security gate): missing, unreadable, undecodable or empty."""
+    try:
+        with open(path or SECURITY_GATES_FILE, 'rb') as fh: raw = fh.read()
+    except OSError: return None, 'missing'
+    sha = hashlib.sha256(raw).hexdigest()[:16]
+    try: s = frozenset(l.strip() for l in raw.decode('utf-8').splitlines() if l.strip() and not l.lstrip().startswith('#'))
+    except UnicodeDecodeError: return None, sha
+    return (s or None), sha
+SECURITY_GATES, SECURITY_GATES_SHA = load_security_gates()
+
+def is_security_gate(g, sec):
+    """Pure. sec None = fail closed (True)."""
+    if sec is None: return True
+    return g in sec or any(w in g.lower() for w in SEC_NAME_WORDS)
+
+_gate_evidence_v3 = gate_evidence
+def gate_evidence(ev):
+    c, w = _gate_evidence_v3(ev)
+    if c > 0: return c, w
+    g = ev.get('script') or ''
+    if g.endswith(SELFTEST_SUFFIX) or not str(w).startswith(INVERT_ELIGIBLE): return c, w
+    if (g in GATE_SUCCESS_MAP or g in GATE_SUCCESS_MAP_V2 or g in SELFTEST_STRICT or g in STRICT_PINNED or g in GATE_RUNS_TESTS
+            or g == RCC_GATE or g == 'scripts/check-tests-lane.sh'): return c, w
+    if g in GATE_OUT_V3: return 0, '%s; GATE-INVERT: out (%s)' % (w, GATE_OUT_V3[g][:90])
+    if g in GATE_INVERT_DENY: return 0, '%s; GATE-INVERT: deny-listed (%s)' % (w, GATE_INVERT_DENY[g][:90])
+    sec = ev['_sec'] if '_sec' in ev else SECURITY_GATES
+    if is_security_gate(g, sec):
+        return 0, '%s; GATE-INVERT: a security gate keeps its positive PASS line (rr/security-gates.txt %s)' % (w, 'missing: all gates' if sec is None else SECURITY_GATES_SHA)
+    if ev.get('rc') != 0 or ev.get('src') != 'repo' or ev.get('bad', 1) != 0: return c, w
+    inv = ev.get('gi') or []
+    if not inv: return 0, 'GATE-INVERT: the step command for %s is not readable in the row header' % g
+    canon = re.compile(r'(?:env -C \.\. )?(?:bash|python3) (?:\.\./)?' + re.escape(g))
+    if len(inv) != 1 or not canon.fullmatch(inv[0].strip()):
+        return 0, 'GATE-INVERT: the step runs %s as %s: only one bare gate command credits' % (g, ' + '.join('"%s"' % x[:70] for x in inv))
+    if ev.get('gw') is None: return 0, 'GATE-INVERT: the row header words were not read'
+    hit = sorted(w_ for w_ in ev['gw'] if gate_env_denied(g, w_))
+    if hit: return 0, 'GATE-INVERT: the row header names %s, which can change the verdict of %s' % (','.join(hit[:6]), g)
+    fin = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', ev.get('final', '') or '').replace('\r', '').strip()
+    if not fin: return 0, 'GATE-INVERT: no end line read for %s' % g
+    if ev.get('vtail') != 1 or not isinstance(ev.get('vac'), int) or (ev.get('vrn') or 0) < 1:
+        return 0, 'GATE-INVERT: the vacuity screen could not look (no "-- tail" block of %s read)' % g
+    if ev['vac'] > 0: return 0, 'GATE-INVERT: %d of its last 30 lines name %s' % (ev['vac'], VACUITY_TXT)
+    return max(ev.get('checks') or 0, 1), 'ok (GATE-INVERT: rc 0, repo script, bare command, end line "%s", vacuity screen clean)' % fin[:60]
+
 HOST_STOPPED_DIR = '/var/tmp/lane-nine'   # injectable (fixtures set it to their temp dir, so a live HOST-STOPPED file cannot change them)
 
 def collect(h8s):
@@ -1447,6 +1515,11 @@ def collect(h8s):
             elif p[0] == '@@GS' and p[1] in logs and len(p) >= 4:   # XO 3 Dec (#85209): self-test strict bad count ("  FAIL " / "  NO DATA " lines)
                 sm = re.match(r'script=(\S+) sbad=(\d+)$', ' '.join(p[2:]))
                 if sm: logs[p[1]].setdefault('gstrict', {})[sm.group(1)] = int(sm.group(2))
+            elif p[0] == '@@GV' and p[1] in logs and len(p) >= 5:   # L9 12 Dec GATE-INVERT (observer ruling): the vacuity screen of the gate's last 30 lines
+                g = logs[p[1]].get('gateev', {}).get(p[2]); kv = dict(x.split('=', 1) for x in p[3:] if '=' in x)
+                if g is not None and 'vac' not in g:
+                    try: g['vac'] = int(kv['vac']); g['vtail'] = int(kv['tail']); g['vrn'] = int(kv.get('rn', -1))
+                    except (KeyError, ValueError): pass
             elif p[0] == '@@GF' and p[1] in logs and len(p) >= 3:   # XO 2 Dec 23:5xZ: the gate's final output line, read by GATE_SUCCESS_MAP
                 g = logs[p[1]].get('gateev', {}).get(p[2])
                 if g is not None and 'final' not in g: g['final'] = ' '.join(p[3:])
@@ -3740,7 +3813,8 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.27'   # .27 L9 12 Dec GATED-NARROW (a test file's plain cfg(feature) covered by a green step that ran it; observer YES)   # .26 L9 12 Dec EVIDENCE-EXEMPT (Documentation/**/evidence/** needs no unit test; XO standing minute)   # .25 L9 12 Dec XO-REQUIRE (xo-require.txt: a named reason per PR+head; XO order #86231)   # .18 L9 12 Dec KILLED-NO-STEP: a row ended rc=143/137 with no step is no reason (its labels stay needed; Captain via optimiser); .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.28+sec:' + SECURITY_GATES_SHA   # .28 L9 12 Dec GATE-INVERT (observer ruling for the Captain: an ordinary unmapped gate credits on rc 0 + repo script + bare command + end line + clean vacuity screen; security gates (rr/security-gates.txt, missing = all) keep the positive line)
+_GV27 = '2026-12-12.27'   # .27 L9 12 Dec GATED-NARROW (a test file's plain cfg(feature) covered by a green step that ran it; observer YES)   # .26 L9 12 Dec EVIDENCE-EXEMPT (Documentation/**/evidence/** needs no unit test; XO standing minute)   # .25 L9 12 Dec XO-REQUIRE (xo-require.txt: a named reason per PR+head; XO order #86231)   # .18 L9 12 Dec KILLED-NO-STEP: a row ended rc=143/137 with no step is no reason (its labels stay needed; Captain via optimiser); .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
