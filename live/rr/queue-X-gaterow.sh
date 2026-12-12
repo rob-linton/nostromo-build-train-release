@@ -11,6 +11,8 @@
 # CAPTAIN ORDER 12 Dec 02:29 AEDT rule 2 (L6 12 Dec, XO): a lane HAND row on a DRAFT runs only what the change touches (rr/rule2.sh, L9). Above the slot pick, after rule 4. l6_rule2 returns 3 to refuse (|| exit 3); a missing helper refuses too (fail closed). Tokens: rr/rule2-tok.sh.
 . /var/tmp/example-lane/rr/rule2-tok.sh; . /var/tmp/example-lane/rr/rule2.sh; l6_rule2 "$_obp" "${2:-} ${SLOTPICK_TAGHINT:-}" "${3:-}" || exit 3
 . /var/tmp/example-lane/rr/slotdefault.sh  # L9 2 Dec (XO): unset L6_SLOT -> slotpick.sh, never a fixed letter; no pick = no launch
+# HEADGATE (L6 12 Dec, optimiser order): after the slot pick, right before launch, a row whose sha is no longer its PR's GitHub head (or whose PR is merged/closed) is refused, exit 3 (rr/headgate.sh; PR as rule 4 above, cr*/l6dnsched*/lr rows PR-less; allowlist rr/headgate-allow.txt; a failed look launches; rr/HEADGATE-OFF = off). Missing helper: launches.
+if . /var/tmp/example-lane/rr/headgate.sh 2>/dev/null; then l6_headgate "$(l6_headgate_pr "$_obp" "${2:-} ${SLOTPICK_TAGHINT:-}" "${1:-}")" "${1:-}" "${2:-}" || [ $? != 3 ] || exit 3; else echo "HEADGATE-MISSING ${2:-} ${1:0:8}: rr/headgate.sh unreadable; launching as given" >&2; fi
 # L6 2 Dec (XO ruling: a gate that cannot run in the arm runs where it can): run each named gate script with REAL cargo on a
 # slot, one step each, serially, under the slot's own 6 h timeout; LOAD and STEPSECS printed. args: <head40> <tagprefix> "<gate scripts>".
 # Gate scripts are repo paths (scripts/...). vector-wire gets DATABASE_URL on the slot's PG host; governance-safety-battery gets

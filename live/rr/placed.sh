@@ -23,6 +23,7 @@ l6_placed_recent() { local c; c=$(date -u -d "-${L6_PLACED_WINDOW_S:-300} sec" +
 l6_why() { local o=$1
   if grep -qaE 'remote-run:|DETACHED-LAUNCH rc=[1-9]|DETACHED-LAUNCH-ERROR' <<< "$o"; then echo refused
   elif grep -qaE "head now '" <<< "$o"; then echo head-moved
+  elif grep -qaE '^HEADGATE-REFUSED ' <<< "$o"; then echo head-moved   # L6 12 Dec: rr/headgate.sh refusal (runner, after the pick) = head-moved
   elif grep -qaE '^WCG |TL-NOTDUE|NOT-DUE|NOLAUNCH' <<< "$o"; then echo not-due
   elif grep -qaE '^TL-DUP ' <<< "$o"; then echo duplicate
   elif grep -qaE 'GATED-NONE|only skipped' <<< "$o"; then echo nothing-to-run

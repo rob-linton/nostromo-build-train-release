@@ -129,8 +129,21 @@ if ! declare -f pick | grep -q l6_pick_gaveup; then
   if grep -q l6_pick_gaveup <<< "$lp_pick_new"; then eval "$lp_pick_new"; else echo "LP-PICK-INJECT-FAIL: pick() has no final echo \"\" line; this launcher writes no no-pick placement line" >&2; fi
   unset lp_pick_new
 fi
+# HEADGATE slot give-back (L6 12 Dec; ships with rr/headgate.sh, the runners' pre-launch head check). When the runner's output holds
+# a "HEADGATE-REFUSED <tag> <sha8> #<PR>: ..." line and no DETACHED-LAUNCH, the slot this helper picked is given back with lp_slot_release,
+# keyed as the pick was (pick "$TP" "$p": hint "<TP> #<p>"): slot = the helper's $s, tag = $TP, PR = $p (bash dynamic scope; each falls
+# back to the refusal line's own tag/PR; no slot-like $s = no release). One line in rr/headgate.log (L6_HEADGATE_LOG):
+# "<UTC> HEADGATE-SLOT-RELEASE pr=<PR> tag=<tag> slot=<s> release=<released@epoch|no-line|lock-busy|no-ledger|failed|no-slot>".
+# Prints "SLOT-RELEASE=<word>" for res() to append. Output with no HEADGATE-REFUSED line never reaches it (res() unchanged for it).
+lp_hg_release() { local l t q sl rel _x
+  l=$(grep -a -m1 '^HEADGATE-REFUSED ' <<< "$1"); read -r _x t _x q _x <<< "$l"; q=${q#\#}; q=${q%:}
+  [ -n "${TP:-}" ] && t=$TP; [ -n "${p:-}" ] && q=$p; sl=${s:-}
+  if [[ "$sl" =~ ^[0-9a-z]{1,3}$ ]]; then rel=$(lp_slot_release "$sl" "$t" "$q" 2>/dev/null); rel=${rel:-failed}; else rel=no-slot; fi
+  echo "$(date -u +%FT%TZ) HEADGATE-SLOT-RELEASE pr=$q tag=$t slot=${sl:--} release=$rel" >> "${L6_HEADGATE_LOG:-/var/tmp/example-lane/rr/headgate.log}" 2>/dev/null
+  echo "SLOT-RELEASE=$rel"; }
 declare -F lp_res_body >/dev/null || eval "lp_res_body() $(declare -f res | tail -n +2)"
 res() { local o=$1 r tg; r=$(lp_res_body "$o"); tg="${TP:-gated${sfx:-}}-${H:0:8}"
+  grep -qa '^HEADGATE-REFUSED ' <<< "$o" && ! grep -qa 'DETACHED-LAUNCH' <<< "$o" && r="$r $(lp_hg_release "$o")"   # HEADGATE give-back (lp_hg_release above)
   grep -qa 'DETACHED-LAUNCH' <<< "$o" || r="$r WHOLE: $(tr '\n\t' '  ' <<< "$o" | cut -c1-3000)"
   if ! grep -qa 'DETACHED-LAUNCH rc=0' <<< "$o" && ! l6_placed_recent "$tg"; then l6_placed NOT-LAUNCHED "$tg" "${p:-}" "${H:-}" "$(l6_why "$o")" "$(l6_first "$o")" > /dev/null; r="$r NOT-LAUNCHED($(l6_why "$o"))"; fi
   echo "$r"; }
