@@ -154,7 +154,7 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
   awk -v F="$f" '/^== rc=[0-9]+ / || /^LOAD-START / || /^-- tail$/{ exit } { hb=hb " " $0 } END { t=hb; gsub(/[ \t]+/, " ", t); s=t; xf=(t ~ /export -f|declare -[a-z]*f[a-z]*x|declare -[a-z]*x[a-z]*f/)
       gsub(/unset( [A-Za-z_][A-Za-z0-9_]*)+ *;/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_PG_HOST=(127\.0\.0\.(2|12)|\$\{L6_PG_HOST:-127\.0\.0\.12\})([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])NOSTROMO_CARGO_LOCK=(\$l6T\.buildlock|\/home\/builder\/locks\/cargo-[0-9a-z]+\.lock)([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUSTC_WRAPPER=\/home\/builder\/locks\/rustc-sem\.sh([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_INCREMENTAL=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_DEBUG=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_STRIP=symbols([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUST_TEST_THREADS=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANES=10-33([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANE_WAIT=1800([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])L6_RAMPG_OFF=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])PUB_CACHE=\/var\/tmp\/builder-check-chat-tests-pub-cache([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])l6T=\$\{CARGO_TARGET_DIR:-\}([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])\[ "\$SAMPLECI_TEST_PG_HOST" = 127\.0\.0\.12 \]([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])BUILD-LOCK-FILE=\$NOSTROMO_CARGO_LOCK([ ;)]|$)/, " ", t);gsub(/(^|[ ;(])SAMPLECI_TEST_PG_HOST=(127\.0\.0\.(2|12)|\$\{L6_PG_HOST:-127\.0\.0\.12\})([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])NOSTROMO_CARGO_LOCK=(\$l6T\.buildlock|\/home\/builder\/locks\/cargo-[0-9a-z]+\.lock)([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUSTC_WRAPPER=\/home\/builder\/locks\/rustc-sem\.sh([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_INCREMENTAL=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_DEBUG=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_STRIP=symbols([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUST_TEST_THREADS=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANES=10-33([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANE_WAIT=1800([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])L6_RAMPG_OFF=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])PUB_CACHE=\/var\/tmp\/builder-check-chat-tests-pub-cache([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])l6T=\$\{CARGO_TARGET_DIR:-\}([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])\[ "\$SAMPLECI_TEST_PG_HOST" = 127\.0\.0\.12 \]([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])BUILD-LOCK-FILE=\$NOSTROMO_CARGO_LOCK([ ;)]|$)/, " ", t);gsub(/(^|[ ;(])SAMPLECI_TEST_PG_HOST=(127\.0\.0\.(2|12)|\$\{L6_PG_HOST:-127\.0\.0\.12\})([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])NOSTROMO_CARGO_LOCK=(\$l6T\.buildlock|\/home\/builder\/locks\/cargo-[0-9a-z]+\.lock)([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUSTC_WRAPPER=\/home\/builder\/locks\/rustc-sem\.sh([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_INCREMENTAL=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_DEBUG=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_STRIP=symbols([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUST_TEST_THREADS=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANES=10-33([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANE_WAIT=1800([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])L6_RAMPG_OFF=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])PUB_CACHE=\/var\/tmp\/builder-check-chat-tests-pub-cache([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])l6T=\$\{CARGO_TARGET_DIR:-\}([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])\[ "\$SAMPLECI_TEST_PG_HOST" = 127\.0\.0\.12 \]([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])BUILD-LOCK-FILE=\$NOSTROMO_CARGO_LOCK([ ;)]|$)/, " ", t);
       n=split(t, ws, /[^A-Za-z0-9_]+/); o=(xf ? " BASH_FUNC_EXPORTED" : ""); for (i=1; i<=n; i++) if (ws[i] ~ /^[A-Z_][A-Z0-9_]*$/ && !(ws[i] in w)) { w[ws[i]]=1; o=o " " ws[i] }; print "@@GW " F o
-      m=" > $o 2>&1; r=$?; cat $o; G="; while ((i=index(s, "o=$(mktemp); ")) > 0) { s=substr(s, i+13); j=index(s, m); if (!j) continue; inv=substr(s, 1, j-1); if (inv ~ /^echo GATE-CMD /) continue; g=substr(s, j+length(m)); sub(/;.*$/, "", g); print "@@GI " F " " g " " inv } }' "$f"   # observer 12:07 (gate-map v3): the row header's upper-case words (launcher standard text and unset statements stripped) + each gate step's own command
+      m=" > $o 2>&1; r=$?; cat $o; G="; while ((i=index(s, "o=$(mktemp); ")) > 0) { s=substr(s, i+13); j=index(s, m); if (!j) continue; inv=substr(s, 1, j-1); if (inv ~ /^echo GATE-(CMD |ENV=)/) continue; g=substr(s, j+length(m)); sub(/;.*$/, "", g); print "@@GI " F " " g " " inv } }' "$f"   # observer 12:07 (gate-map v3): the row header's upper-case words (launcher standard text and unset statements stripped) + each gate step's own command
   awk -v F="$f" 'BEGIN { q=sprintf("%%c", 39); P0="l6m=0; l6a(){"; C="l6m=0; l6a(){ local m s; m=$(awk " q "\"" q "\"" q "/^MemAvailable:/{print int($2/1048576)}" q "\"" q "\"" q " ${L6_MEMINFO:-/proc/meminfo} 2>/dev/null); [ -n \"$m\" ] || return 0; s=${L6_SHMFREE_G:-$(df --output=avail -BG /dev/shm 2>/dev/null | tail -n 1 | tr -dc 0-9)}; s=${s:-0}; [ \"$s\" -gt ${L6_SHM_RESERVE_G:-32} ] && s=${L6_SHM_RESERVE_G:-32}; echo $((m - s)); }; while [ \"$(l6a)\" -lt ${L6_MEM_FLOOR_G:-20} ] 2>/dev/null && [ $l6m -lt ${L6_MEM_CAP:-1800} ]; do sleep ${L6_MEM_SLEEP:-15}; l6m=$((l6m+${L6_MEM_SLEEP:-15})); done; if [ $l6m -ge ${L6_MEM_CAP:-1800} ] && [ \"$(l6a)\" -lt ${L6_MEM_FLOOR_G:-20} ] 2>/dev/null; then echo \"MEM-WAIT-CAP ${l6m}s avail=$(l6a)G floor=${L6_MEM_FLOOR_G:-20}G: proceeding\"; elif [ $l6m -gt 0 ]; then echo \"MEM-WAIT ${l6m}s avail=$(l6a)G floor=${L6_MEM_FLOOR_G:-20}G\"; fi; (cd .. && bash scripts/build-lakekeeper.sh --arch x86_64 && bash scripts/check-lakekeeper-fips-binary.sh dist/lakekeeper-bin-x86_64) > /tmp/l6o.$$ 2>&1; r=$? grep -E " q "\"" q "\"" q "^RAMPG-CAP" q "\"" q "\"" q " /tmp/l6o.$$; grep -E " q "\"" q "\"" q "^ *Running |^ *Doc-tests |^test result" q "\"" q "\"" q " /tmp/l6o.$$; case T:lk-build in T:*) echo " q "\"" q "\"" q "-- tail" q "\"" q "\"" q "; tail -n 40 /tmp/l6o.$$;; esac; grep -E -A4 " q "\"" q "\"" q "^---- |FAILED|panicked|^error|test-lane\\] ERROR|left:|right:|^warning|^ *--> |^ *Running |^ *Doc-tests |^test result|panicked|FAILED|^warning|^error|^ *--> |^E2E-|passed|failed" q "\"" q "\"" q " /tmp/l6o.$$ | head -n 400; rm -f /tmp/l6o.$$; echo \"== rc=$r T:lk-build\"" }
     /^==> Lakekeeper binary ready: / { rd++ }
     /Cached binary OK/ { ch++ }
@@ -203,6 +203,7 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
     echo "@@PK $f bad_other=$pko has_bin=$pkhb has_test=$pkht gk=$pkgk nf=$pknf name1=$pkn1 found1=$pkfo viol=$pkvn aa121=$pkaa cerr=$pkce fb=$pkfb ft=$pkft nxf=$pknx"
   fi
   # @@PK-END
+  grep -E '^GATE-ENV=clean T:[^ ]+$' "$f" | sort -u | while read -r _ gel; do echo "@@GEC $f $gel"; done   # L9 12 Dec HERMETIC (observer ruling (4)): the GATE-ENV=clean label of a hermetic gate row
   awk -v F="$f" 'function em(k, v) { if (n < 1500) b[++n]=k " " v; else ov=1 }
     function an(l,  x) { gsub(/\033\[[0-9;]*[A-Za-z]/, "", l); sub(/\r$/, "", l)
       if (l ~ /^-- tail$/) { em("K", "-"); return }
@@ -1412,11 +1413,41 @@ def is_security_gate(g, sec):
     if sec is None: return True
     return g in sec or any(w in g.lower() for w in SEC_NAME_WORDS)
 
+# L9 12 Dec HERMETIC (observer ruling (4) (delegated; not the Captain's words), via XO): a security gate whose green depends on the
+# row environment (GATE_OUT_V3 env census) credits ONLY from a hermetic row: a "GATE-ENV=clean T:<label>" line in the log, exactly
+# ONE step command equal to the pinned `env -i <fixed exports> bash ../<gate>` (env -i: nothing else in the row header reaches it,
+# so header words are not read), rc 0, src=repo, bad 0, GATEEV-STRICT sbad present and 0, its exact success line with N >= 1, and a
+# clean vacuity screen. Anything else refuses (OUT stays for a non-hermetic row).
+HERMETIC_PINS = {
+    'scripts/test-secrets-off-argv-s13y.sh': (
+        r'env -i HOME=/home/builduser PATH=/usr/local/bin:/usr/bin:/bin LANG=C\.UTF-8 TMPDIR=/tmp bash \.\./scripts/test-secrets-off-argv-s13y\.sh',
+        r'test-secrets-off-argv-s13y: (?P<n>[1-9][0-9]*) passed, 0 failed'),
+}
+def hermetic_evidence(ev, w0=''):
+    """Pure. (count, reason) for a HERMETIC_PINS gate."""
+    g = ev['script']; pin, ok_line = HERMETIC_PINS[g]; lab = 'T:' + gate_row_label(g)
+    if lab not in (ev.get('gec') or ()): return 0, '%s; HERMETIC: no "GATE-ENV=clean %s" row (a green from the row environment is not proof)' % (w0, lab)
+    inv = [x.strip() for x in (ev.get('gi') or [])]
+    pre_ = 'echo "GATE-ENV=clean %s"; ' % lab   # L9 12 Dec: the launcher's own label echo, EXACTLY this, may lead the step (a builtin echo cannot reach env -i's child)
+    inv = [x[len(pre_):] if x.startswith(pre_) else x for x in inv]
+    if len(inv) != 1 or not re.fullmatch(pin, inv[0]): return 0, 'HERMETIC: the step runs %s as %s: only the pinned env -i command credits' % (g, ' + '.join('"%s"' % x[:90] for x in inv) or 'nothing readable')
+    if ev.get('rc') != 0: return 0, 'rc %s' % ev.get('rc')
+    if ev.get('src') != 'repo': return 0, 'not the repo script at this head (src=%s)' % ev.get('src')
+    if ev.get('bad', 1) != 0: return 0, '%s FAIL/NO DATA/SKIP/HARNESS/COULD-NOT-LOOK line(s)' % ev.get('bad')
+    if ev.get('sbad') != 0: return 0, 'HERMETIC: GATEEV-STRICT sbad must be present and 0 (%s)' % ev.get('sbad')
+    fin = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', ev.get('final', '') or '').replace('\r', '').strip()
+    m = re.fullmatch(ok_line, fin)
+    if not m: return 0, 'HERMETIC: final line is not the exact success line (%s)' % (fin[:90] or 'none')
+    if ev.get('vtail') != 1 or not isinstance(ev.get('vac'), int) or (ev.get('vrn') or 0) < 1 or ev['vac'] > 0:
+        return 0, 'HERMETIC: vacuity screen not clean (vac=%s tail=%s)' % (ev.get('vac'), ev.get('vtail'))
+    return int(m.group('n')), 'ok (HERMETIC: GATE-ENV=clean row, pinned env -i command, exact success line)'
+
 _gate_evidence_v3 = gate_evidence
 def gate_evidence(ev):
     c, w = _gate_evidence_v3(ev)
     if c > 0: return c, w
     g = ev.get('script') or ''
+    if g in HERMETIC_PINS: return hermetic_evidence(ev, w)
     if g.endswith(SELFTEST_SUFFIX) or not str(w).startswith(INVERT_ELIGIBLE): return c, w
     if (g in GATE_SUCCESS_MAP or g in GATE_SUCCESS_MAP_V2 or g in SELFTEST_STRICT or g in STRICT_PINNED or g in GATE_RUNS_TESTS
             or g == RCC_GATE or g == 'scripts/check-tests-lane.sh'): return c, w
@@ -1480,6 +1511,7 @@ def collect(h8s):
                 ev = parse_gateev(' '.join(p[2:]))
                 if ev:   # XO 2 Dec 00:0xZ: the step's executed-test count (@@V tot, cargo/nextest summaries in that step) rides along
                     ev['tests'] = logs[p[1]].get('tc', {}).get('T:' + gate_row_label(ev['script']), {}).get('tot')
+                    if 'gec' in logs[p[1]]: ev['gec'] = logs[p[1]]['gec']
                     ev['nis'] = logs[p[1]].get('tc', {}).get('T:' + gate_row_label(ev['script']), {}).get('nis')   # build-train optimiser 12 Dec
                     ev['sbad'] = logs[p[1]].get('gstrict', {}).get(ev['script'])   # GATEEV-STRICT precedes GATEEV-VERDICT in the log
                     rcd = logs[p[1]].get('rcc', {}).get('T:' + gate_row_label(ev['script']))   # XO 6 Dec rcc per-gate credit (@@RC precedes @@G)
@@ -1515,6 +1547,9 @@ def collect(h8s):
             elif p[0] == '@@GS' and p[1] in logs and len(p) >= 4:   # XO 3 Dec (#85209): self-test strict bad count ("  FAIL " / "  NO DATA " lines)
                 sm = re.match(r'script=(\S+) sbad=(\d+)$', ' '.join(p[2:]))
                 if sm: logs[p[1]].setdefault('gstrict', {})[sm.group(1)] = int(sm.group(2))
+            elif p[0] == '@@GEC' and p[1] in logs and len(p) == 3:   # L9 12 Dec HERMETIC: a GATE-ENV=clean label line (any position; the pinned command is the proof)
+                logs[p[1]].setdefault('gec', set()).add(p[2])
+                for g in logs[p[1]].get('gateev', {}).values(): g['gec'] = logs[p[1]]['gec']
             elif p[0] == '@@GV' and p[1] in logs and len(p) >= 5:   # L9 12 Dec GATE-INVERT (observer ruling): the vacuity screen of the gate's last 30 lines
                 g = logs[p[1]].get('gateev', {}).get(p[2]); kv = dict(x.split('=', 1) for x in p[3:] if '=' in x)
                 if g is not None and 'vac' not in g:
@@ -3813,7 +3848,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.28+sec:' + SECURITY_GATES_SHA   # .28 L9 12 Dec GATE-INVERT (observer ruling for the Captain: an ordinary unmapped gate credits on rc 0 + repo script + bare command + end line + clean vacuity screen; security gates (rr/security-gates.txt, missing = all) keep the positive line)
+GRADE_VERSION = '2026-12-12.31+sec:'   # .31 L9 12 Dec: emit prints every G: gated-missing and R: running line past the 8-line summary (launch-missing reads them); --gated-decide passes the head's green-step evidence (GATED-NARROW); + SECURITY_GATES_SHA   # .30 L9 12 Dec HERMETIC pin TMPDIR=/tmp (L6: /home/builduser/tmp-s13y does not exist on worker_b); .29 L9 12 Dec HERMETIC (test-secrets-off-argv-s13y credited only from a GATE-ENV=clean env -i row; observer (4)) + API-ONLY-CLOSURE (the api-only-build keep reads only src/build files of crates in sample_project-api's normal+build dependency closure)   # .28 L9 12 Dec GATE-INVERT (observer ruling for the Captain: an ordinary unmapped gate credits on rc 0 + repo script + bare command + end line + clean vacuity screen; security gates (rr/security-gates.txt, missing = all) keep the positive line)
 _GV27 = '2026-12-12.27'   # .27 L9 12 Dec GATED-NARROW (a test file's plain cfg(feature) covered by a green step that ran it; observer YES)   # .26 L9 12 Dec EVIDENCE-EXEMPT (Documentation/**/evidence/** needs no unit test; XO standing minute)   # .25 L9 12 Dec XO-REQUIRE (xo-require.txt: a named reason per PR+head; XO order #86231)   # .18 L9 12 Dec KILLED-NO-STEP: a row ended rc=143/137 with no step is no reason (its labels stay needed; Captain via optimiser); .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
@@ -4867,9 +4902,13 @@ def fgate_keep_fn(p, H, frc, mb, cover=None, gn_notes=None):
         if k == FG_API_ONLY:
             if fbf_ is None: return 'changed files unreadable (fail closed)'
             if FG_API_ONLY in fbf_ or 'scripts/test-check-api-only-build.sh' in fbf_: return 'the PR edits the gate itself'
+            clo_ = api_only_closure(lambda pth: sh(['git', '-C', G, 'show', f'{H}:{pth}']))   # L9 12 Dec API-ONLY-CLOSURE
             for n_, d_ in fbdirs_.items():
+                if clo_ is not None and n_ not in clo_: continue   # not built by cargo check -p sample_project-api --no-default-features
+                fsrc_ = [f_ for f_ in fbf_ if not re.match(re.escape(d_) + r'/(?:tests|benches|examples)/', f_)]   # lib + bins only: no test target
+                if not any(f_.startswith(d_ + '/') for f_ in fsrc_): continue
                 ct_ = sh(['git', '-C', G, 'show', f'{H}:{d_}/Cargo.toml'])
-                r_ = fgate_touch(d_, '', fbf_, fbtxt_, ct_[1] if ct_[0] == 0 else None)
+                r_ = fgate_touch(d_, '', fsrc_, fbtxt_, ct_[1] if ct_[0] == 0 else None)
                 if r_: return f'{n_}: {r_}'
             return None if fbdirs_ or not any(f_.endswith('.rs') or f_.endswith('Cargo.toml') for f_ in fbf_) else 'changed Rust outside a known crate (fail closed)'
         cr_, ft_ = re.fullmatch(r'([A-Za-z0-9_.-]+)\[([^\]]+)\]', k).groups()
@@ -4877,6 +4916,33 @@ def fgate_keep_fn(p, H, frc, mb, cover=None, gn_notes=None):
         ct_ = sh(['git', '-C', G, 'show', f'{H}:{d_}/Cargo.toml']) if d_ else (1, '')
         return fgate_touch(d_, ft_.split(',')[0], fbf_, fbtxt_, ct_[1] if ct_[0] == 0 else None, crate=cr_, vfeats=ft_.split(','), cover=cover, gn_notes=gn_notes)
     return fbkeep_, fbf_
+
+def api_only_closure(show, root='backend/crates/sample_project-api'):
+    """L9 12 Dec API-ONLY-CLOSURE. Package names that `cargo check -p sample_project-api --no-default-features` can compile: the
+    root plus every path dependency (normal + build, target tables too, optional ones included; workspace = true resolved
+    through backend/Cargo.toml), transitively. show(path) -> (rc, text) at the head. None on ANY read/parse failure (fail
+    closed: the caller then narrows nothing)."""
+    try:
+        ws = show('backend/Cargo.toml')
+        if ws[0] != 0: return None
+        wsd = tomllib.loads(ws[1]).get('workspace', {}).get('dependencies', {})
+        seen, todo = {}, [root]
+        while todo:
+            d = todo.pop()
+            r = show(d + '/Cargo.toml')
+            if r[0] != 0: return None
+            t = tomllib.loads(r[1]); nm = t['package']['name']
+            if nm in seen: continue
+            seen[nm] = d
+            tabs = [t.get('dependencies', {}), t.get('build-dependencies', {})]
+            for tv in (t.get('target', {}) or {}).values(): tabs += [tv.get('dependencies', {}), tv.get('build-dependencies', {})]
+            for tab in tabs:
+                for dn, spec in tab.items():
+                    base = d
+                    if isinstance(spec, dict) and spec.get('workspace'): spec = wsd.get(dn); base = 'backend'
+                    if isinstance(spec, dict) and 'path' in spec: todo.append(os.path.normpath(os.path.join(base, spec['path'])))
+        return frozenset(seen)
+    except Exception: return None
 
 def fgate_filter(why, keep_of):
     """Pure. keep_of(label) -> reason or None (None = moved to the cut). Drops only 'G: gated row <crate[feat]> ... (missing)' and the
@@ -5220,7 +5286,9 @@ def main():
             mrc, mb = sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H]); mb = mb.strip(); assert mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb), 'no merge-base'
             grc, gr = sh(['python3', RR + '/gated-rows.py', G, mb, H, '--labels']); assert grc == 0 and gr.startswith('GATED '), 'gated-rows failed'
             need = [l.strip() for l in gr.splitlines()[1:] if l.startswith(' ') and l.strip()]
-            keep_of, _ = fgate_keep_fn(p, H, frc, mb)
+            gdl_ = {f: v for f, v in collect([H[:8]]).items() if f'-{H[:8]}-' in f}   # L9 12 Dec (observer, L6 finding): GATED-NARROW needs the head's evidence
+            gdn_ = []; keep_of, _ = fgate_keep_fn(p, H, frc, mb, cover=(None if COLLECT_FAIL else fg_cover_fn(gdl_, step_cmd)), gn_notes=gdn_)
+            for x_ in sorted(set(gdn_)): print('NOTE ' + x_[:220])
             for lab in [x for x in need if re.fullmatch(r'[A-Za-z0-9_.-]+\[[A-Za-z0-9_,.-]+\]', x)] + [FG_API_ONLY]:
                 r_ = keep_of(lab); print(f'KEEP {lab} {r_}' if r_ else f'DROP {lab}')
             print('GATED-DECIDE OK'); sys.exit(0)
@@ -5666,7 +5734,10 @@ def main():
 
 def emit(p, r):
         print(f"#{p} {r.get('head','')[:8]} base={r.get('base','')} {r['verdict']}" + (' SIGNED' if r.get('signed') else '') + (' QUEUED' if r.get('queued') else '') + (' NOT-QUEUED: ' + r['not_queued'] if r.get('not_queued') else '') + (' HOLD: ' + r['hold'] if r.get('hold') else '') + (' ' + r['withdrawn'] if r.get('withdrawn') else '') + (' SKIPPED-' + r['skipped'] if r.get('skipped') else ''))
+        rest_ = r['why'][8:]   # L9 12 Dec (observer, L6 acgate finding): launch-missing reads these lines; the 8-line cut is for people only
+        for w in [x for x in rest_ if x.startswith('R: still running')]: print('   ' + w[:220])   # before any G: line, so a busy head is never launched past
         for w in r['why'][:8]: print('   ' + w[:220])
+        for w in [x for x in rest_ if FG_G_RE.fullmatch(x)]: print('   ' + w[:220])   # every missing gated label, not only the first 8 reasons'
         for w in r.get('ignored', [])[:4]: print('   ' + w[:220])
         for i_, w in enumerate(r['why'][:8], 1):   # r37 item 5 (L6 #85888): the rest of a reason the 220-char cut hides
             for k_ in range(220, min(len(w), 4000), 400): print(f'   (cont. reason {i_}) ' + w[k_:k_ + 400])
