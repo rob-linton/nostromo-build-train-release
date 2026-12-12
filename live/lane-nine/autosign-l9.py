@@ -2050,13 +2050,47 @@ CI_SUB_STEPS = {
     'T:flutter-analyze': '(set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | grep 3.44.2 > /dev/null || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../frontend/ && flutter pub get > /dev/null || exit 9; flutter analyze --no-fatal-infos)',
 }
 CI_LOCKONLY_GATE = 'scripts/check-lockfile-only-advisories.py'
+# L9 12 Dec follow-up (observer read 14:12 AEDT; optimiser ruling 03:1xZ): tools-desktop.yml runs on a pull_request for these
+# paths (its on.pull_request.paths); no train step stands in for its flutter test/build: refuse.
+CI_TOOLS_DESKTOP_RE = re.compile(r'^(tools/policy_pulse/|tools/demo/alice_coi_injector/|packages/policy_stream_client/|\.github/workflows/tools-desktop\.yml$)')
+# A Cargo.lock with a manifest: (a) INTERNAL-ONLY when the PR's own lock diff adds, removes or changes no [[package]] block
+# that has a `source =` line (registry/git) and no checksum (Dependency Review judges external packages only); else (b) for
+# backend/Cargo.lock only, a green T:cargo-deny step whose command is EXACTLY security.yml's backend leg (repo-root cwd).
+CI_DENY_STEP = ('T:cargo-deny', 'cargo deny --manifest-path backend/Cargo.toml check advisories licenses bans')
+# Other dependency locks Dependency Review reads (npm, Python): no train substitute, refuse.
+CI_OTHER_LOCK_RE = re.compile(r'(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|requirements[^/]*\.txt|go\.sum|poetry\.lock|Pipfile\.lock|uv\.lock)$')
 
-def ci_disabled_decide(files, newest, logs, step_cmd_fn, has_manifest, gate_fn):
+def cargo_lock_external(text):
+    """Pure. frozenset of (name, version, source, checksum) for every [[package]] block with a `source =` line, or None when
+    the text has no [[package]] block (unreadable: fail closed)."""
+    if not text or '[[package]]' not in text: return None
+    out = set()
+    for blk in text.split('[[package]]')[1:]:
+        kv = {}
+        for l in blk.splitlines():
+            m_ = re.match(r'^(name|version|source|checksum)\s*=\s*"([^"]*)"\s*$', l.strip())
+            if m_: kv[m_.group(1)] = m_.group(2)
+            if l.startswith('['): break
+        if 'source' in kv: out.add((kv.get('name'), kv.get('version'), kv['source'], kv.get('checksum')))
+    return frozenset(out)
+
+def ci_lock_pair(G_, base_ref, H, path):
+    """(merge-base text, head text) of path, '' for a side where it is absent; None when the merge-base cannot be read."""
+    r1, mb_ = sh(['git', '-C', G_, 'merge-base', base_ref, H]); mb_ = mb_.strip()
+    if r1 != 0 or not re.fullmatch(r'[0-9a-f]{40}', mb_): return None
+    ro, old = sh(['git', '-C', G_, 'show', f'{mb_}:{path}']); rn, new = sh(['git', '-C', G_, 'show', f'{H}:{path}'])
+    return (old if ro == 0 else '', new if rn == 0 else '')
+
+def ci_disabled_decide(files, newest, logs, step_cmd_fn, has_manifest, gate_fn, lock_pair=None):
     """Pure given its inputs. (need, notes) that REPLACE 'C: CI NONE' while CI-DISABLED is set. files None = unreadable."""
     if files is None: return ['C: CI NONE (CI-DISABLED: the PR\'s own changed files could not be read; fail closed)'], []
     need, notes = [], []
     if any(CI_IMDS_RE.search(f) for f in files):
         need.append('C: CI NONE (CI-DISABLED: an IMDS guard input changed; that test needs a CI runner, the train host cannot run it)')
+    if any(CI_TOOLS_DESKTOP_RE.search(f) for f in files):
+        need.append('C: CI NONE (CI-DISABLED: a tools-desktop app changed; its flutter test/build needs CI or a ruling)')
+    for lk in sorted(f for f in files if CI_OTHER_LOCK_RE.search(f)):
+        need.append(f'C: CI NONE (CI-DISABLED: {lk} changed (Dependency Review); no train advisory gate covers it, so it waits for CI or a ruling)')
     for lab, pat, what in (('T:rustfmt', CI_RUST_RE, 'Rust'), ('T:flutter-analyze', CI_DART_RE, 'Dart')):
         if not any(pat.search(f) for f in files): continue
         n = newest.get(lab) if isinstance(newest, dict) else None
@@ -2070,6 +2104,23 @@ def ci_disabled_decide(files, newest, logs, step_cmd_fn, has_manifest, gate_fn):
         if os.path.basename(lk) == 'Cargo.lock' and has_manifest(d) is False:
             if gate_fn(CI_LOCKONLY_GATE): notes.append(f'CI-DISABLED: {lk} (lock-only) credited by the green T:{gate_row_label(CI_LOCKONLY_GATE)} gate row')
             else: need.append(f'C: CI NONE (CI-DISABLED: {lk} changed (Dependency Review); needs a green T:{gate_row_label(CI_LOCKONLY_GATE)} gate row at this head)')
+        elif os.path.basename(lk) == 'Cargo.lock':
+            pr_ = lock_pair(lk) if lock_pair else None
+            eo_, en_ = (cargo_lock_external(pr_[0]), cargo_lock_external(pr_[1])) if pr_ else (None, None)
+            if eo_ is not None and en_ is not None and eo_ == en_:
+                notes.append(f'CI-DISABLED: {lk} INTERNAL-ONLY (Dependency Review has nothing to judge): the PR\'s own lock diff leaves all {len(en_)} external [[package]] blocks (source + checksum) unchanged; only path/workspace crates move')
+                continue
+            ext_ = ('the lock could not be read at the merge-base or head' if eo_ is None or en_ is None else
+                    f'external packages added {sorted(n for n, *_ in en_ - eo_)[:5]} removed {sorted(n for n, *_ in eo_ - en_)[:5]}')
+            lab, lit = CI_DENY_STEP
+            n = newest.get(lab) if (lk == 'backend/Cargo.lock' and isinstance(newest, dict)) else None
+            cmd = step_cmd_fn(n[1], lab) if n else None
+            if n and n[0] == 0 and cmd is not None and ' '.join(cmd.split()) == ' '.join(lit.split()):
+                notes.append(f'CI-DISABLED: {lk} changes external packages ({ext_}); credited by green {lab} ({n[1]})')
+            elif lk == 'backend/Cargo.lock':
+                need.append(f'C: CI NONE (CI-DISABLED: {lk} changed (Dependency Review): {ext_}; needs a green {lab} step at this head, repo-root cwd: {lit})' + (f' [newest {n[1]} rc={n[0]}{"" if n[0] or cmd is None else ", command not the pinned one"}]' if n else ''))
+            else:
+                need.append(f'C: CI NONE (CI-DISABLED: {lk} changed (Dependency Review): {ext_}; no train advisory gate covers this workspace, so it waits for CI or a ruling)')
         else:
             need.append(f'C: CI NONE (CI-DISABLED: {lk} changed (Dependency Review); no train advisory gate covers it, so it waits for CI or a ruling)')
     return need, notes
@@ -3529,7 +3580,7 @@ def _st(fn):
     except OSError: return '-'
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
-GRADE_VERSION = '2026-12-12.8'   # .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
+GRADE_VERSION = '2026-12-12.9'   # .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
 # cache by itself and GRADE_VERSION covers only this file's code. In-tree files (readers TSV, local-gates.tsv) are read at the head,
 # which H already keys. Not keyed (as before; bounded by SKIP_MAXAGE): union records (one per merged tree) and the base tip.
@@ -4416,7 +4467,8 @@ def main():
             if ci.strip() == 'NONE' and os.path.exists(f'{HOST_STOPPED_DIR}/{CI_DISABLED_FLAG_NAME}'):   # L9 12 Dec CI-DISABLED (see ci_disabled_decide)
                 cdn_, cdo_ = ci_disabled_decide(e2e_changed_files(G, f'refs/l9s/base-{p}', H), newest, logs, step_cmd,
                                                 lambda d: sh(['git', '-C', G, 'cat-file', '-e', f'{H}:{d}/Cargo.toml'])[0] == 0,
-                                                lambda k: arm_notrun_covered(k, newest, logs))
+                                                lambda k: arm_notrun_covered(k, newest, logs),
+                                                lambda f_: ci_lock_pair(G, f'refs/l9s/base-{p}', H, f_))
                 why += cdn_; ignored += cdo_; ci = 'GREEN'
             if ci.strip() != 'GREEN': why.append('C: CI ' + ci.strip())
             green = sorted(f for f, v in logs.items() if v['end'] == 'DETACHED-END rc=0')
