@@ -79,6 +79,13 @@ set -u; RR=${AUTOONE_RR:-/var/tmp/example-lane/rr}; G=${AUTOONE_GIT:-/home/revie
 ROWS=${AUTOONE_ROWS:-/tmp/lane_six/queue-X-l1-rows-run.sh}; DUPCHK=${AUTOONE_DUPCHK:-/tmp/lane_six/live-dup-check.sh}; RS=${AUTOONE_ROWSETS:-/var/tmp/lane-nine/rowsets-1937}
 SIGNER=${AUTOONE_SIGNER:-/var/tmp/lane-nine/autosign-l9.py}; DRY=${AUTO_ONE_DRY:-0}; now=$(date -u +%FT%TZ)
 lg() { echo "$now $*" >> "$LOG"; [ "$DRY" = 1 ] && echo "$*"; return 0; }
+# RELOOK v3.2 (L6 13 Dec, XO 16:2xZ fix-forward + observer review): (1) RELOOK-CAP restored per the Captain's 12 Dec 07:22Z order
+#   "one build per PR head": a re-look places only while the head has fewer than AUTOONE_HEAD_CAP (2) rows that RAN, re-looks included
+#   (headrows: launch records at the head whose state.db state is not notrun; a record state.db lacks counts, so an unreadable read
+#   never places a third). RELOOK-BUDGET 40 / RELOOK-MANY 10 stay as outer stops. (2) RELOOK-STUCK: when the newest re-look row at the
+#   head ended NOT-RUN and this look would place the SAME token(s) as the previous RELOOK line, the head is not looked at again
+#   (marker launch/.autoone-stuck-<PR>-<h8>) and one line "RELOOK-STUCK #<PR> <h8> <token(s)> :: <reason>" is logged for the owner.
+#   In plain English: a head gets at most two real builds, and a re-look that keeps not running stops after one repeat.
 skip() { local raw=; [ "$1" = -r ] && { raw=1; shift; }   # -r (RELOOK v2 (b)): the line is logged as given, no "SKIP #<PR> <h8> " prefix
   local p=$1 h8=$2 m; shift 2; m="$RR/launch/.autoone-skip-$p-$h8"
   if [ "$DRY" = 1 ] || [ "$(cat "$m" 2>/dev/null)" != "$*" ]; then if [ -n "$raw" ]; then lg "$*"; else lg "SKIP #$p $h8 $*"; fi; [ "$DRY" = 1 ] || echo "$*" > "$m"; fi; return 1; }
@@ -522,6 +529,20 @@ for f in glob.glob(os.path.join(d, '*-' + h8 + '-*.json')):
 print(n, m)
 PY
 }
+headrows() { python3 -I - "$RR/launch" "$1" "$2" <<'PY' 2>/dev/null
+import glob, json, os, sys
+d, h8, H = sys.argv[1:4]; RS = json.loads(os.environ.get('AUTOONE_RSJ') or 'null') or {}; n = 0
+for f in glob.glob(os.path.join(d, '*-' + h8 + '-*.json')):
+    try: r = json.load(open(f))
+    except Exception: n += 1; continue
+    if not isinstance(r, dict) or r.get('sha') != H: continue
+    n += (RS.get(os.path.basename(f)[:-5]) or ['absent'])[0] != 'notrun'
+print(n)
+PY
+}
+# lastrelook_notrun <PR> <h8>: rc 0 = the newest re-look record at the head (l6one<PR>[r-z] / cover<PR>[r-z]one) is notrun in state.db.
+lastrelook_notrun() { local f; f=$(ls -t "$RR/launch/l6one$1"[r-z]"-$2-"*.json "$RR/launch/cover$1"[r-z]"one-$2-"*.json 2>/dev/null | head -n 1)
+  [ -n "$f" ] || return 1; f=${f##*/}; python3 -I -c 'import json,os,sys; RS=json.loads(os.environ.get("AUTOONE_RSJ") or "null") or {}; sys.exit(0 if (RS.get(sys.argv[1]) or ["absent"])[0] == "notrun" else 1)' "${f%.json}"; }
 relook_due() { local f="$RR/launch/.autoone-relook-$1-$2" t
   [ "${AUTOONE_RELOOK:-1}" = 1 ] && [ "${AUTOONE_V9:-1}" = 1 ] || return 1; t=$(cat "$f" 2>/dev/null)
   [[ "$t" =~ ^[0-9]+$ ]] || { date +%s > "$f"; return 1; }
@@ -532,6 +553,7 @@ one() {  # one <PR> <head40> <base-branch> [<mergeable> <mergeStateStatus>]
   st=l6one$p
   if [ "$DRY" != 1 ] && [ -e "$RR/launch/.autoone-$p-$h8" ]; then   # placed (or decided) once per head, unless a RELOOK is due
     relook_due "$p" "$h8" || return 0
+    [ ! -e "$RR/launch/.autoone-stuck-$p-$h8" ] || return 0   # RELOOK v3.2 (2): RELOOK-STUCK was logged once; the owner has it
     rl=1; rp="RELOOK-NOTHING: "; rla=$(( $(date +%s) - $(cat "$RR/launch/.autoone-relook-$p-$h8") )); date +%s > "$RR/launch/.autoone-relook-$p-$h8"
   elif [ "$DRY" = 1 ] && [ "${AUTOONE_DRY_RELOOK:-0}" = 1 ] && [ "${AUTOONE_RELOOK:-1}" = 1 ] && [ "${AUTOONE_V9:-1}" = 1 ] && [ -e "$RR/launch/.autoone-$p-$h8" ]; then
     rl=1; rp="RELOOK-NOTHING: "; x=$(cat "$RR/launch/.autoone-relook-$p-$h8" 2>/dev/null); [[ "$x" =~ ^[0-9]+$ ]] && rla="$(( $(date +%s) - x ))s ago" || rla="never stamped (the next sweep starts the clock)"
@@ -605,7 +627,9 @@ PY
   if [ "$rl" = 1 ]; then local hc hn hm; hc=$(headcount "$p" "$h8" "$H"); read -r hn hm <<< "$hc"
     [[ "$hn" =~ ^[0-9]+$ && "$hm" =~ ^[0-9]+$ ]] || { skip -r "$p" "$h8" "RELOOK-BUDGET #$p $h8: launches unreadable (budget ${AUTOONE_HEAD_BUDGET:-40})"; return 1; }
     [ "$hm" -lt "${AUTOONE_RELOOK_MANY:-10}" ] || { skip -r "$p" "$h8" "RELOOK-MANY #$p $h8: $hm re-look rows; stopping for this head"; return 1; }
-    [ "$hn" -lt "${AUTOONE_HEAD_BUDGET:-40}" ] || { skip -r "$p" "$h8" "RELOOK-BUDGET #$p $h8: $hn launches (budget ${AUTOONE_HEAD_BUDGET:-40})"; return 1; }; fi
+    [ "$hn" -lt "${AUTOONE_HEAD_BUDGET:-40}" ] || { skip -r "$p" "$h8" "RELOOK-BUDGET #$p $h8: $hn launches (budget ${AUTOONE_HEAD_BUDGET:-40})"; return 1; }
+    local hr hc2=${AUTOONE_HEAD_CAP:-2}; hr=$(headrows "$h8" "$H"); [[ "$hr" =~ ^[0-9]+$ ]] || hr=$hc2   # RELOOK v3.2 (1); unreadable = at the cap
+    [ "$hr" -lt "$hc2" ] || { skip -r "$p" "$h8" "RELOOK-CAP #$p $h8: $hr rows ran at this head (cap $hc2, Captain: one build per PR head)"; return 1; }; fi
   export AUTOONE_HAVE="$CV "
   git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || { [ "$DRY" = 1 ] || timeout 120 git -C "$G" fetch -q origin "$H" 2>/dev/null; }
   git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || { skip "$p" "$h8" "head not in the clone (fetch failed)"; return 1; }
@@ -666,6 +690,11 @@ PY
       [ -n "$cs" ] || { skip "$p" "$h8" "RELOOK-NOTHING: stems cover${p}r..zone all used at this head"; return 1; }; ks_=("${GT[@]}"); st=l6one$p; fi
     rline="RELOOK #$p $h8 ${ks_[*]} :: $(for k_ in "${ks_[@]}"; do awk -F'\t' -v k="RSN $k_" '$1 == k {print $2; exit}' <<< "$rsl"; done | awk 'NF && !s[$0]++ {o = o (n++ ? " | " : "") $0} END {print o}' | cut -c1-600)"
   fi
+  if [ "$rl" = 1 ] && [ -n "$rline" ]; then local prv_   # RELOOK v3.2 (2) RELOOK-STUCK
+    prv_=$(grep -F " RELOOK #$p $h8 " "$LOG" 2>/dev/null | tail -n 1 | sed -E 's/^[^ ]+ RELOOK #[0-9]+ [0-9a-f]+ //; s/ :: .*//')
+    if [ -n "$prv_" ] && [ "$prv_" = "${ks_[*]}" ] && lastrelook_notrun "$p" "$h8"; then
+      [ "$DRY" = 1 ] || : > "$RR/launch/.autoone-stuck-$p-$h8"; unset AUTOONE_RSJ
+      skip -r "$p" "$h8" "RELOOK-STUCK #$p $h8 ${ks_[*]} :: ${rline#* :: }"; return 1; fi; fi
   unset AUTOONE_RSJ
   if [ "$DRY" = 1 ]; then
     [ -z "$rline" ] || lg "DRY $rline"; [ -z "$dfr" ] || lg "DRY #$p $h8 RELOOK one row per look: gates $dfr wait for the next look"

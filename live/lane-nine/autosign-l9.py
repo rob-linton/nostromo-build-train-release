@@ -165,6 +165,7 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
           ok=(n1 == 1 && index(t, "case T:") == p + index(C, "case T:") - 1 && h !~ /(^|[^A-Za-z0-9_.\/-])(cd|pushd|popd|alias|unalias|function|enable|source|exec|eval|trap|shopt|set|hash|builtin|command)([ \t";(]|$)/ && h !~ /[A-Za-z0-9_.:-]+ *\( *\)/ && h !~ /(^|[ ;(])\. /) } }
       if ($3 == "T:lk-build") print "@@LK " F " " ok " " sp+0 " " sn+0 " " substr($2, 4) " " rd+0 " " ch+0; sp=0; sn=0; rd=0; ch=0 }' "$f"   # r37 item 4 (XO 6 Dec): the lk-build step's pinned command + its dist PASS line
   awk -v F="$f" '/^(DENY|AUDIT)-OK [A-Za-z0-9_.\/-]+$/ { k[++n]=$0 } /^== rc=[0-9]+ / { for (i=1; i<=n; i++) print "@@DL " F " " $3 " " k[i]; n=0 }' "$f"   # XO 9 Dec lockfile proof (#86108)
+  awk -v F="$f" '/^DEPADV (file=[A-Za-z0-9_.\/-]+ head=[0-9]+ base=[0-9]+ new=[0-9]+|verdict=[A-Z]+ lockfiles=[0-9]+ .*)$/ { k[++n]=$0 } /^== rc=[0-9]+ / { for (i=1; i<=n; i++) print "@@DA " F " " $3 " " k[i]; n=0 }' "$f"   # L9 12 Dec DEPADV: the dependency-advisory step's own lines, bound to its label
   awk -v F="$f" 'function an(l) { gsub(/\033\[[0-9;]*[A-Za-z]/, "", l); gsub(/\r/, "", l); sub(/^ +/, "", l)
       if (l ~ /^GATE-CMD T:schema-equality( |$)/) { gcn++; gc=l; sub(/^GATE-CMD /, "", gc) } else if (l ~ /^SCHEMA-EQ VERDICT=/) { sen++; sv=l } }
     function rst() { gcn=0; sen=0; gc=""; sv=""; raw="" }
@@ -606,6 +607,16 @@ _RACE = 'scripts/test-lane-claim-race-test.sh'
 assert _RACE not in GATE_SUCCESS_MAP_V2 and _RACE not in GATE_SUCCESS_MAP, 'race: already mapped'
 GATE_SUCCESS_MAP_V2[_RACE] = (r'^== (?P<n>[1-9][0-9]*) passed, 0 failed, 0 no data ==$', lambda m: _n(m) if _n(m) >= 9 else 0)
 GATE_ENV_DENY_V2[_RACE] = ['C8_ROUNDS', 'SAMPLECI_TEST_LANE*']
+# L9 12 Dec (XO 16:2xZ: #86290 refused although 4 green rows ran it; install-first ruling, fixture pos+neg): the test-lane
+# empty-DB test, the race test's sibling. Without an entry it fell to GATE-INVERT, whose vacuity screen hit its own PASS case
+# "E7 SAMPLECI_TEST_LANE_EMPTY_DB=1 skips the migrator (0 tables)" (SKIP, 0 tables). Its last line (:175 at 47beae52) is printf
+# '== %d passed, %d failed, %d no data ==' after E1-E7; :176 exits 1 on any FAIL, :177 exits 2 on any NO DATA (E3/E4 are NO DATA
+# when PostgreSQL is unreachable). The entry needs 0 failed AND 0 no data AND at least the 7 checks. Denied header words:
+# TEST_LANE_SCRIPT (:36 swaps the script under test) and SAMPLECI_TEST_LANE_EMPTY_DB (the switch E3/E7 set per run themselves).
+_EMPTYDB = 'scripts/test-lane-empty-db-test.sh'
+assert _EMPTYDB not in GATE_SUCCESS_MAP_V2 and _EMPTYDB not in GATE_SUCCESS_MAP, 'emptydb: already mapped'
+GATE_SUCCESS_MAP_V2[_EMPTYDB] = (r'^== (?P<n>[1-9][0-9]*) passed, 0 failed, 0 no data ==$', lambda m: _n(m) if _n(m) >= 7 else 0)
+GATE_ENV_DENY_V2[_EMPTYDB] = ['TEST_LANE_SCRIPT', 'SAMPLECI_TEST_LANE_EMPTY_DB']
 # L9 12 Dec (#86247; observer YES <placeholder> (delegated; not the Captain's words), via XO): the verification-site build check.
 # rr/script-serves.txt maps build.py and regenerate.sh to it (T:regenerate). Its only success line (regenerate.sh :76 at 43eed2aa)
 # is printed after every check passed: build.py exit 0 (:61-63), a page count reported and index.html written (:66-70), and
@@ -1566,6 +1577,8 @@ def collect(h8s):
             elif p[0] == '@@CL' and p[1] in logs and len(p) >= 7:   # XO 5 Dec clippy rule: "@@CL <log> <label> <n calls> <cd 0|1> <wired 0|1> <cmd>"
                 try: logs[p[1]].setdefault('cl', {})[p[2]] = (int(p[3]), p[4] == '1', p[5] == '1', ' '.join(p[6:]))
                 except ValueError: pass
+            elif p[0] == '@@DA' and p[1] in logs and len(p) >= 4:   # L9 12 Dec DEPADV: "@@DA <log> <label> DEPADV ..."
+                logs[p[1]].setdefault('da', {}).setdefault(p[2], set()).add(' '.join(p[3:]))
             elif p[0] == '@@DL' and p[1] in logs and len(p) == 5:   # XO 9 Dec lockfile proof: "@@DL <log> <label> DENY-OK <dir>" (and AUDIT-OK, deny-config rule)
                 logs[p[1]].setdefault('dl', {}).setdefault(p[2], set()).add((p[3], p[4]))
             elif p[0] == '@@SE':   # RENAME-CREDIT row (2): "@@SE <log> <rc> gcn=<n> sen=<n>\t<GATE-CMD args>\t<verdict line>" (last step wins)
@@ -2232,7 +2245,25 @@ def ci_pin_norm(c):
     if t.startswith('(') and t.endswith(')'): t = ' '.join(t[1:-1].split())
     return t
 
-def ci_disabled_decide(files, newest, logs, step_cmd_fn, has_manifest, gate_fn, lock_pair=None):
+DEPADV_LABEL = 'T:dependency-advisory-new'
+def depadv_credit(lk, h8, newest, logs):
+    """Pure. L9 12 Dec DEPADV (L6 rr/depadv-step.py, osv-scanner): a Dependency Review lock is credited ONLY when the NEWEST
+    T:dependency-advisory-new step at this head is rc 0, and its own lines show every verdict PASS with new=0, lockfiles>=1 and
+    head=<this head's 8>, and a 'DEPADV file=<this lock> ... new=0' line. Anything else (red, rc 2, no lines, another head, the
+    lock not scanned, lockfiles=0) returns None (no credit). Returns the crediting log's name."""
+    n = newest.get(DEPADV_LABEL) if isinstance(newest, dict) else None
+    if not n or n[0] != 0 or not isinstance(logs, dict): return None
+    da = (logs.get(n[1]) or {}).get('da', {}).get(DEPADV_LABEL) or set()
+    vs = [l for l in da if l.startswith('DEPADV verdict=')]
+    if not vs: return None
+    for v in vs:
+        m = re.fullmatch(r'DEPADV verdict=PASS lockfiles=(\d+) new=0 head=([0-9a-f]{8}) base=[0-9a-f]{8}', v)
+        if not m or int(m.group(1)) < 1 or m.group(2) != h8: return None
+    if not any(re.fullmatch(r'DEPADV file=' + re.escape(lk) + r' head=\d+ base=\d+ new=0', l) for l in da): return None
+    if any(re.fullmatch(r'DEPADV file=' + re.escape(lk) + r' head=\d+ base=\d+ new=[1-9]\d*', l) for l in da): return None
+    return n[1]
+
+def ci_disabled_decide(files, newest, logs, step_cmd_fn, has_manifest, gate_fn, lock_pair=None, h8=None):
     """Pure given its inputs. (need, notes) that REPLACE 'C: CI NONE' while CI-DISABLED is set. files None = unreadable."""
     if files is None: return ['C: CI NONE (CI-DISABLED: the PR\'s own changed files could not be read; fail closed)'], []
     need, notes = [], []
@@ -2241,6 +2272,8 @@ def ci_disabled_decide(files, newest, logs, step_cmd_fn, has_manifest, gate_fn, 
     if any(CI_TOOLS_DESKTOP_RE.search(f) for f in files):
         need.append('C: CI NONE (CI-DISABLED: a tools-desktop app changed; its flutter test/build needs CI or a ruling)')
     for lk in sorted(f for f in files if CI_OTHER_LOCK_RE.search(f)):
+        da_ = depadv_credit(lk, h8, newest, logs) if h8 else None
+        if da_: notes.append(f'CI-DISABLED: {lk} (Dependency Review) credited by green {DEPADV_LABEL} ({da_}): new=0 at this head'); continue
         need.append(f'C: CI NONE (CI-DISABLED: {lk} changed (Dependency Review); no train advisory gate covers it, so it waits for CI or a ruling)')
     for lab, pat, what in (('T:rustfmt', CI_RUST_RE, 'Rust'), ('T:flutter-analyze', CI_DART_RE, 'Dart')):
         if not any(pat.search(f) for f in files): continue
@@ -2275,10 +2308,16 @@ def ci_disabled_decide(files, newest, logs, step_cmd_fn, has_manifest, gate_fn, 
             cmd = step_cmd_fn(n[1], lab) if n else None
             if n and n[0] == 0 and cmd is not None and ' '.join(cmd.split()) == ' '.join(lit.split()):
                 notes.append(f'CI-DISABLED: {lk} changes external packages ({ext_}); credited by green {lab} ({n[1]})')
+            elif lk == 'backend/Cargo.lock' and h8 and depadv_credit(lk, h8, newest, logs):
+                notes.append(f'CI-DISABLED: {lk} changes external packages ({ext_}); credited by green {DEPADV_LABEL} ({depadv_credit(lk, h8, newest, logs)}): new=0 at this head')
             elif lk == 'backend/Cargo.lock':
                 need.append(f'C: CI NONE (CI-DISABLED: {lk} changed (Dependency Review): {ext_}; needs a green {lab} step at this head, repo-root cwd: {lit})' + (f' [newest {n[1]} rc={n[0]}{"" if n[0] or cmd is None else ", command not the pinned one"}]' if n else ''))
+            elif h8 and depadv_credit(lk, h8, newest, logs):
+                notes.append(f'CI-DISABLED: {lk} changes external packages ({ext_}); credited by green {DEPADV_LABEL} ({depadv_credit(lk, h8, newest, logs)}): new=0 at this head')
             else:
                 need.append(f'C: CI NONE (CI-DISABLED: {lk} changed (Dependency Review): {ext_}; no train advisory gate covers this workspace, so it waits for CI or a ruling)')
+        elif h8 and depadv_credit(lk, h8, newest, logs):
+            notes.append(f'CI-DISABLED: {lk} (Dependency Review) credited by green {DEPADV_LABEL} ({depadv_credit(lk, h8, newest, logs)}): new=0 at this head')
         else:
             need.append(f'C: CI NONE (CI-DISABLED: {lk} changed (Dependency Review); no train advisory gate covers it, so it waits for CI or a ruling)')
     return need, notes
@@ -3849,7 +3888,9 @@ def _st(fn):
 # L9 9 Dec (XO + observer): the skip cache is keyed on GRADE_VERSION, not on this file's stat, so a swap that cannot change a
 # verdict (a comment, a log line) keeps the cache. BUMP IT in every change that can alter a verdict (a grading rule, a map, a reason).
 _GV32 = '2026-12-12.32+sec:'
-GRADE_VERSION = '2026-12-12.33+sec:'   # .33 L9 12 Dec CI-GO: xo_go_apply also runs on the CI-DISABLED reasons   # .32 L9 12 Dec MOVED-TO-CUT: the signer reads rr/moved-to-cut.txt (observer ruling via XO; staged)
+_GV33 = '2026-12-12.33+sec:'
+_GV34 = '2026-12-12.34+sec:'
+GRADE_VERSION = '2026-12-12.35+sec:'   # .35 L9 12 Dec DEPADV: a green T:dependency-advisory-new (new=0, this head, the lock scanned) credits the Dependency Review CI-DISABLED reasons   # .34 L9 12 Dec EMPTYDB: a GATE_SUCCESS_MAP_V2 entry for scripts/test-lane-empty-db-test.sh (#86290)   # .33 L9 12 Dec CI-GO: xo_go_apply also runs on the CI-DISABLED reasons   # .32 L9 12 Dec MOVED-TO-CUT: the signer reads rr/moved-to-cut.txt (observer ruling via XO; staged)
 _GV31 = '2026-12-12.31+sec:'   # .31 L9 12 Dec: emit prints every G: gated-missing and R: running line past the 8-line summary (launch-missing reads them); --gated-decide passes the head's green-step evidence (GATED-NARROW); + SECURITY_GATES_SHA   # .30 L9 12 Dec HERMETIC pin TMPDIR=/tmp (L6: /home/builduser/tmp-s13y does not exist on worker_b); .29 L9 12 Dec HERMETIC (test-secrets-off-argv-s13y credited only from a GATE-ENV=clean env -i row; observer (4)) + API-ONLY-CLOSURE (the api-only-build keep reads only src/build files of crates in sample_project-api's normal+build dependency closure)   # .28 L9 12 Dec GATE-INVERT (observer ruling for the Captain: an ordinary unmapped gate credits on rc 0 + repo script + bare command + end line + clean vacuity screen; security gates (rr/security-gates.txt, missing = all) keep the positive line)
 _GV27 = '2026-12-12.27'   # .27 L9 12 Dec GATED-NARROW (a test file's plain cfg(feature) covered by a green step that ran it; observer YES)   # .26 L9 12 Dec EVIDENCE-EXEMPT (Documentation/**/evidence/** needs no unit test; XO standing minute)   # .25 L9 12 Dec XO-REQUIRE (xo-require.txt: a named reason per PR+head; XO order #86231)   # .18 L9 12 Dec KILLED-NO-STEP: a row ended rc=143/137 with no step is no reason (its labels stay needed; Captain via optimiser); .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
@@ -5710,7 +5751,7 @@ def main():
                 cdn_, cdo_ = ci_disabled_decide(e2e_changed_files(G, f'refs/l9s/base-{p}', H), newest, logs, step_cmd,
                                                 lambda d: sh(['git', '-C', G, 'cat-file', '-e', f'{H}:{d}/Cargo.toml'])[0] == 0,
                                                 lambda k: arm_notrun_covered(k, newest, logs),
-                                                lambda f_: ci_lock_pair(G, f'refs/l9s/base-{p}', H, f_))
+                                                lambda f_: ci_lock_pair(G, f'refs/l9s/base-{p}', H, f_), h8=H[:8])
                 cdn_, cxg_ = xo_go_apply(p, H, cdn_); ignored += cxg_   # L9 12 Dec CI-GO: the XO's head-bound one-offs also reach the CI-DISABLED reasons (graded after the main one-off pass)
                 why += cdn_; ignored += cdo_; ci = 'GREEN'
             if ci.strip() != 'GREEN': why.append('C: CI ' + ci.strip())
