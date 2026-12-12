@@ -1,0 +1,11 @@
+[Unit]
+Description=L6 idle-slot reclaim loop (worker_b remote-target-l6 of idle slots >= 40 GB; XO minute 12 Dec under observer direction and Captain 12:27Z order; retires when the optimiser's janitor lands)
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/bash /var/tmp/example-lane/rr/l6-reclaim-loop.sh
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target
