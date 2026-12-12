@@ -7,9 +7,11 @@ Written 9 Dec 2026. Every statement here was read from a file in this repo, or f
 box that day. The state of the pacing files on 9 Dec is from `rr/CHANGES.md` and from the coordinating session's read
 of the live files. Where something could not be checked it says "not verified".
 
-**Since 12 Dec 2026 read `docs/STATE-2026-12-12.md` first.** The train runs on one host (`worker_b`), GitHub CI is off,
-the merge loops are stopped and the optimiser session merges by hand, lint moves to the cut, and each change head
-gets one build. Where this file disagrees with that one, that one is current.
+**Read `docs/STATE-2026-12-12.md` first.** Since 12 Dec 2026 the train runs on one host (`worker_b`), GitHub CI is
+off and the train posts main's required checks, both merge loops merge automatically with no union check, each ready
+change head gets one test row and one gate row, and clippy, the slow gates, the feature variants and the citation
+checks run twice a day and before a release cut, not per change. Where this file disagrees with that one, that one
+is current.
 
 ## Contents
 
@@ -46,11 +48,9 @@ It is not:
   `live/` is their history (`docs/RUNBOOK.md`, "Version control").
 - **The product.** The gates a row runs (`scripts/check-tests-lane.sh` and the rest) live in the product repo.
 - **A complete copy of the live state.** The recorder skips secrets, binaries, logs and files over 1 MB
-  (`live/SKIPPED.txt`). It also does not copy the rule files `rr/SCHED-V3-*`, `rr/PICK-CHARGE-BY-KIND`, `rr/PICK-GAP`,
-  `rr/class-*.txt` or `rr/WHOLECRATE-WHEN-READY`: they are not on its list of control names
-  (`train/bin/snapshot.py`, `CONTROL_NAMES`). Their history is in `rr/CHANGES.md` (copied here as
-  `live/rr/CHANGES.md`) and their state today is on the status page. Nothing under `~/train-v3/` is copied either.
-  Section 12, "Known gaps", has the line numbers.
+  (`live/SKIPPED.txt`). It copies only the top level of `rr/`, and only names on its list (`train/bin/snapshot.py`,
+  `EXT_OK` and `CONTROL_NAMES`). So the switch files of 12 Dec 2026, `rr/moved-to-cut.txt`, the folder `rr/lintcut/`
+  and lane 6's change log `rr/CHANGES` are not copied. Section 12, "Known gaps", lists them.
 
 The installed checkout is never edited by hand. Work happens in a side worktree and reaches `main` as section 9
 describes.
@@ -58,8 +58,9 @@ describes.
 ## 2. The train in one page
 
 A lane pushes a commit to an open change (a pull request). The train tests that commit as **slot rows** on the build
-host (one since 12 Dec 2026: `worker_b`), a **signer** judges the results once a round, and **merge loops** merge what the signer signed. Nothing in the
-train lowers the merge bar: no test is skipped, retried or quarantined by these scripts.
+host (one since 12 Dec 2026: `worker_b`), a **signer** judges the results once a round, and **merge loops** merge what
+the signer signed. Since 12 Dec 2026 the slow checks run twice a day at both branch tips and before a release cut,
+not per change, and a cut is refused while one of them is red or missing (`docs/STATE-2026-12-12.md`, section 6).
 
 ```
   a lane pushes a commit to a change on GitHub (ExampleOrg/sample_project)
@@ -70,9 +71,10 @@ train lowers the merge bar: no test is skipped, retried or quarantined by these 
         |
         v
   LAUNCHERS
-        autocover loop (lane 6: rr/autocover-loop.sh): one row per gate the arm could not run
-        lane launchers (lane 6: /tmp/lane_six/postcut-rows-*.sh and others): rows a lane asks for
-        union chain (lane 9: /var/tmp/lane-nine): rows that check the merged result
+        auto-one (lane 6: rr/auto-one.sh, a sweep every 300 s): one test row, l6one<PR>, per ready head
+        autocover loop (lane 6: rr/autocover-loop.sh): one gate row per head, cover<PR>one
+        lane launchers (lane 6: /tmp/lane_six/postcut-rows-*.sh and others): rows a lane or the XO asks for
+        every row passes the head guard and the strip-at-cut filter (rr/headgate.sh, rr/moved-to-cut.txt)
         |
         |   every launcher asks: "may this row start now, and on which slot?"
         v
@@ -82,7 +84,7 @@ train lowers the merge bar: no test is skipped, retried or quarantined by these 
         answer: a slot, or HOLD (ask again later)
         |
         v
-  SLOT ROW on worker_b (32 slots, 28 in use; worker_a stopped since 12 Dec 2026)
+  SLOT ROW on worker_b (32 slots; worker_a stopped since 12 Dec 2026)
         log on the host: ~/review_lane/detached/<tag>.log and <tag>.raw
         |
         v
@@ -93,8 +95,12 @@ train lowers the merge bar: no test is skipped, retried or quarantined by these 
   MERGE QUEUES  rr/automerge-queue.txt (main)   rr/automerge-queue-int.txt (integration)
         |
         v
-  UNION CHECK (lane 9) on the tree the merge would produce, then the MERGE LOOP merges
-        main: rr/automerge-loop2.sh          integration: /var/tmp/lane-nine amrun.sh
+  MERGE LOOPS (no union check since 12 Dec 2026): signer recheck, merge-tree build, migration order, then merge
+        main: rr/automerge-loop2.sh (unit train-merge-main; posts the 3 required checks with train/bin/ci-status-post.py)
+        integration: /var/tmp/lane-nine/amrun.sh (started by the signer timer; exits when its queue is empty)
+
+  TWICE A DAY (00:00 and 12:00 UTC, l6-sched-wholesuite.timer) and BEFORE A CUT (rr/lintcut/)
+        the whole suite, clippy, the moved gates, the feature variants, check-anchors, at main's and integration's tips
 
   Beside all of it, from this repo:
     train-evlog        reads rows, changes, queues, signer rounds every minute  ->  ~/train-v3/state.db
@@ -107,10 +113,10 @@ train lowers the merge bar: no test is skipped, retried or quarantined by these 
 
 | Question | Answer | Owner |
 |---|---|---|
-| Who launches a row? | The check arm, the autocover loop, a lane launcher or the union chain | Lane 6 (arm, autocover, launchers), lane 9 (union chain) |
-| Who picks a slot? | The picker `rr/slotpick.sh`. While `rr/SCHED-V3-ON` exists the v3 engine decides; otherwise the bash picker does | Lane 6 owns the picker file. The build-train session owns the engine and the `SCHED-V3-*` files |
+| Who launches a row? | The check arm, auto-one (one test row per ready head), the autocover loop (one gate row per head), a lane launcher, and the twice-daily timer | Lane 6 |
+| Who picks a slot? | The picker `rr/slotpick.sh`. While `rr/SCHED-V3-ON` exists the v3 engine decides; otherwise the bash picker does. On 12 Dec 2026 the bash picker decides | Lane 6 owns the picker file. The build-train session owns the engine and the `SCHED-V3-*` files |
 | Who judges? | The signer, once a round, from each row's steps at the change's current head | Lane 9 |
-| Who merges? | Since 12 Dec 2026: the optimiser (build-train) session, by hand, on the signer's SIGN 0 at the exact head, the posted checks and GitHub `CLEAN` (`docs/STATE-2026-12-12.md`, section 4). The merge loops are stopped. Before: the main merge loop and the integration merge runner, after the union check | The optimiser session (lanes 6 and 9 owned the loops) |
+| Who merges? | The merge loops, automatically: the main merge loop and the integration merge runner, on the signer's recheck at the exact head. No union check runs first. Nobody merges by hand (`docs/STATE-2026-12-12.md`, section 4) | Lane 6 (main loop), lane 9 (integration runner) |
 | Who watches? | The watchdog (status page and alerts). It never acts | The build-train session |
 | Who ends a row early? | The reaper, and a lane's own stop of its row | The build-train session (reaper) |
 | Who names the minute for a live change? | The XO, the orchestrating session | The XO |
@@ -119,11 +125,13 @@ train lowers the merge bar: no test is skipped, retried or quarantined by these 
 
 How a change gets through (`docs/skill-drafts/V3Train.md`):
 
-1. The lane pushes. The arm runs the cheap gates at that commit.
-2. When the arm at the current head is done, the cover loop launches one row per gate the arm could not run.
-3. The signer signs a head when every needed check is green at that head, and puts the change in its branch's merge
-   queue.
-4. The merge loop checks the merged result (the union check) and merges.
+1. The lane pushes. A draft head gets one quick row. For a ready head the arm runs the cheap gates at that commit,
+   auto-one places one test row (`l6one<PR>`) and the cover loop places one gate row (`cover<PR>one`).
+2. The signer signs a head when every check it needs per change is green at that head, and puts the change in its
+   branch's merge queue. Checks that moved to the cut, and reds the base branch also has, are not needed.
+3. The merge loop rechecks the signer, builds the merge tree, checks migration order and merges. For main it posts
+   the three required checks first.
+4. The checks that left the per-change rows run twice a day at both branch tips and before a release cut.
 
 What holds a change: the hold LABEL on the pull request, and the whole-queue files `rr/HOLD-ALL`, `rr/HOLD-MAIN` and
 `rr/HOLD-INTEGRATION`. A file named `rr/HOLD-<PR>.txt` holds nothing: no merge or signing script reads it.
@@ -142,7 +150,7 @@ use exact lists (`hold`, `train-hold`, ...). So:
 | Machine | What it is | Notes |
 |---|---|---|
 | `worker_a` | AWS build host, c7i.24xlarge: 96 cores, 185 GB, 7,935 GiB root disk | STOPPED since 02:26:56Z on 12 Dec 2026 on the operator's order (in `rr/SLOTPICK-AVOID`; flag `/var/tmp/lane-nine/HOST-STOPPED-worker_a`). Not terminated. Do not start it |
-| `worker_b` | The same size | The only host since 12 Dec 2026. 32 picker slots (`I2`; `2h`-`2o` added 12 Dec), 28 in use while `2l`-`2o` are rolled back on memory |
+| `worker_b` | The same size | The only host since 12 Dec 2026. 32 picker slots (`I2`; `2h`-`2o` added 12 Dec), all 32 in the picker's lists since 08:06:18Z on 12 Dec |
 | `worker_c` | Terminated on 2 Dec 2026 on the operator's order | Never started. The picker, `bh.sh` and `interim-stop.sh` all refuse its name |
 | Fleet box | Runs every control script as the user `developer` | The docs call it node_c (`train/services/OBSERVER-RUNBOOK.md`) |
 
@@ -153,9 +161,9 @@ Live folders on the fleet box:
 
 | Folder | Owner | Holds |
 |---|---|---|
-| `/var/tmp/example-lane/rr/` (written `rr/`) | Lane 6 | Launchers, autocover, the picker and its hand-over lines, pacing and class files, the change log `rr/CHANGES.md` |
+| `/var/tmp/example-lane/rr/` (written `rr/`) | Lane 6 | Launchers, autocover, auto-one, the picker and its hand-over lines, pacing, class and switch files, the cut and scheduled-run scripts (`rr/lintcut/`), the change log (`rr/CHANGES` on 12 Dec 2026; `rr/CHANGES.md` until 11 Dec) |
 | `/var/tmp/example-lane/arm_worker/` | Lane 6 | The check arm's host scripts |
-| `/var/tmp/lane-nine/` | Lane 9 | The signer `autosign-l9.py`, the merge loops, the union chain, the ruling files |
+| `/var/tmp/lane-nine/` | Lane 9 | The signer `autosign-l9.py`, the integration merge runner, the ruling files, the lane's change log `CHANGES.md` |
 | `/var/tmp/lane-fleet/` | Lane 9 | The host access helper `bh.sh`, `interim-start.sh`, `interim-stop.sh`, the build ssh agent's files |
 | `/tmp/lane_six/` | Lane 6 | Working scripts (arms, row launchers, placers) |
 | `~/.config/systemd/user/` | Each unit's owner | Unit files |
@@ -173,7 +181,7 @@ Top level:
 |---|---|
 | `README.md` | This file |
 | `CLAUDE.md` | The rules every agent session in this repo follows, and the skills index |
-| `.claude/skills/` | Agent skills: operate, scheduler, diagnose, set up |
+| `.claude/skills/` | Agent skills: operate, scheduler, diagnose, optimise, set up |
 | `docs/` | Plan, runbook, scheduler design, rule designs, measurements (section 11) |
 | `live/` | The live scripts as recorded from the fleet box. History only: not edited here |
 | `train/` | v3's own code |
@@ -197,7 +205,7 @@ Top level:
 | Path | What it is |
 |---|---|
 | `train/bin/` | The services and the tools a person runs |
-| `train/bin/measure/` | Read-only measure tools, one question each (36 files) |
+| `train/bin/measure/` | Read-only measure tools, one question each (62 files; `docs/MEASURE-TOOLS.md`) |
 | `train/host/` | Scripts that run ON a build host |
 | `train/lib/` | Shared code: paths, the store, the collectors |
 | `train/patches/` | Proposed changes to lane-owned live files, each with a README, a diff and tests |
@@ -222,6 +230,8 @@ Important files:
 | `train/bin/live.py` | The build servers' live page: both hosts, the queue and the open changes, as text or as `~/train-v3/live.html` (unit `train-live-page`; `docs/LIVE-PAGE.md`) |
 | `train/bin/live_serve.py` | Serves that one page, and nothing else, at `https://service.invalid/reference` for a browser on the office network or the VPN (unit `train-live-serve`) |
 | `train/bin/install-v3.sh` | Installs v3's own unit files. `--enable <name>`, `--status` |
+| `train/bin/ci-status-post.py` | Posts main's three required checks for one change, or refuses. The main merge loop runs it while GitHub CI is off |
+| `train/bin/measure/train-scorecard.py` | The hourly whole-train scorecard: merges per hour, build-hours per merge, each merged change's journey, rows, ready changes, switches |
 | `train/bin/cutover.sh`, `cutover-at.sh` | Move one loop from a hand-started process to its unit (`docs/CUTOVER.md`) |
 | `train/bin/measure/load-sampler.sh` | Every 30 s reads each host's load, threads by program and by slot. Appends to `~/train-v3/load-spikes.log` |
 | `train/host/rowscan.py` | Runs on a build host: reads the row logs, prints one JSON line per changed row |
@@ -277,14 +287,14 @@ loop is moved from a hand-started process to its unit one at a time (`docs/CUTOV
 
 | Loop | Script | What it does | Runs on 9 Dec 2026 as |
 |---|---|---|---|
-| merge-main | `rr/automerge-loop2.sh` | Merges signed changes into main | unit `train-merge-main`: STOPPED since 12 Dec 2026 (merges by hand, `docs/STATE-2026-12-12.md`) |
+| merge-main | `rr/automerge-loop2.sh` | Merges signed changes into main, posting the three required checks first | unit `train-merge-main`, active on 12 Dec 2026 |
 | guest-intake | `rr/guest-intake-loop.sh` | Takes in changes from outside authors | unit `train-guest-intake`, active |
-| autocover | `rr/autocover-loop.sh` | Launches the test rows a change still needs | transient unit `l6-autocover`, active |
+| autocover | `rr/autocover-loop.sh` | Launches the gate row a change head still needs, and starts auto-one's sweep (one test row per ready head) every 300 s | transient unit `l6-autocover`, active |
 | slot-mover | `rr/slot-mover.py` | Moves waiting rows to empty build slots | transient unit `l6-slot-mover`, active |
 | rampg-avoid-sync | `rr/rampg-avoid-sync.sh` | Copies each host's "database memory is tight" flag to the picker | transient unit `l6-rampg-avoid-sync`, active |
-| signer | `/var/tmp/lane-nine/autosign-timer.sh` | Every 10 minutes signs changes that passed every check | not a unit in the list: not verified (`docs/CUTOVER.md` lists it as a shell in the harness scope) |
-| merge-int | `/var/tmp/lane-nine/amrun.sh` | Merges signed changes into the integration branch | not a unit in the list: not verified |
-| union-prune | `/var/tmp/lane-nine` `union-prune-loop.sh` | Keeps the merged-result checks in step with the branch tips | not a unit in the list: not verified |
+| signer | `/var/tmp/lane-nine/autosign-timer.sh` | Every 10 minutes signs changes that passed every check, and starts the integration merge runner when its queue has a line | a bare process, running on 12 Dec 2026; not a unit |
+| merge-int | `/var/tmp/lane-nine/amrun.sh` | Merges signed changes into the integration branch, then exits when the queue is empty | a bare process started by the signer timer |
+| union-prune | `/var/tmp/lane-nine` `union-prune-loop.sh` | Kept the merged-result checks in step with the branch tips | stopped at 08:29:05Z on 12 Dec 2026 and archived in `rr/retired/`: no union check runs |
 | build-agent | `ssh-agent` on `/run/user/1000/nostromo-build.agent` | Holds the key every loop uses to reach the hosts | unit `train-build-agent` shows `failed`. `docs/CUTOVER.md` (log, 6 Dec) explains this: the hand-started agent already answers on the socket and the unit's start check refuses |
 
 See every loop, its unit, restarts, lock holder and any copy outside the unit:
@@ -297,15 +307,17 @@ systemctl --user list-units 'train-*' --no-pager
 The status page's "Loops" section says the same in one place. A loop that stops on purpose (exit 2 tree difference,
 6 move lost, 7 foreign commit on main) does not restart: a person reads why first.
 
-Also live on 9 Dec 2026 and not in `train/`: `train-autoarm.timer` (lane 6's, started on 9 Dec 2026: an auto-arm
-pass every 5 minutes; it has no unit file in this repo yet), `l6-yield-governor`, `l6-tlcap-guard2`,
-`l6-waiter-guard`, and one transient unit per arm (`l6-arm-*`, `l6-aa-*`) and per row launcher (`l6-rows-*`). They
-are lane 6's.
+Also live and not in `train/`, all lane 6's: `train-autoarm.timer` (an auto-arm pass every 5 minutes; no unit file
+in this repo yet), `l6-sched-wholesuite.timer` (00:00 and 12:00 UTC: the whole suite, lint, the moved gates and the
+feature variants at both branch tips), `l6-sched-grade.timer` (every 10 minutes: grades those rows), and one
+transient unit per arm (`l6-arm-*`, `l6-aa-*`) and per row launcher (`l6-rows-*`). On 12 Dec 2026 `l6-yield-governor`,
+`l6-tlcap-guard2`, `l6-waiter-guard` and `train-charge-watch` are inactive; `yield-governor.sh`, `rr/TL-CAP` and the
+charge file were retired at 08:17:24Z.
 
 ## 6. The files that switch behaviour
 
 Every file below is read at each ask or each round. None needs a restart. Each change gets a backup beside the file
-and a line in `rr/CHANGES.md` (section 9). "The tool" means the script writes the file and the CHANGES line for you.
+and a line in lane 6's change log (section 9). "The tool" means the script writes the file and the CHANGES line for you.
 
 ### Who decides
 
@@ -314,8 +326,8 @@ and a line in `rr/CHANGES.md` (section 9). "The tool" means the script writes th
 | `rr/SCHED-V3-ON` | Present: the v3 engine decides row starts. It holds the pinned engine's sha256. Created only by `bash train/sched/install-engine.sh --switch-on '<reason>'` | `rm rr/SCHED-V3-ON`, or `bash train/sched/install-engine.sh --switch-off`. The next ask is answered by the bash picker. Nothing restarts |
 | `rr/SCHED-V3-ON.tripped-<UTC>` | The flag as set aside by the engine's own fault path or by the guard. The reason is in `rr/sched-v3-fallback.log` | Read the reason first. Then `mv rr/SCHED-V3-ON.tripped-<UTC> rr/SCHED-V3-ON` |
 | `rr/SCHED-V3-SHADOW` | Present, and the engine not deciding: one picker call in N (the first line) is also put to the engine, which writes nothing. Pairs go to `~/train-v3/sched-shadow.jsonl` | `bash train/sched/shadow.sh off '<why>'` |
-| `~/train-v3/SCHED-GUARD-OFF` | Present: `train-sched-guard` reports and never sets the engine aside. `--switch-on` and `--swap-equal` refuse while it exists. In since 23:01:17Z on 8 Dec 2026, temporarily. Until 9 Dec the stall rule counted launcher units and not rows waiting at the picker; since 00:17:31Z on 9 Dec 2026 (main `revision-e139b95b3`) it counts rows waiting at the picker. The file is still in: it comes out, on the observer's word, after the guard has run fifteen minutes on the new count without a false trip | Remove the file |
-| `rr/PICKER-ORDERED` | Present: the ordered picker is on (classes and the waiter list) | Lane 6's file: not changed from this repo |
+| `~/train-v3/SCHED-GUARD-OFF` | Present: `train-sched-guard` reports and never sets the engine aside. `--switch-on` and `--swap-equal` refuse while it exists. Absent on 12 Dec 2026 | Remove the file |
+| `rr/PICKER-ORDERED` | Present: the ordered picker is on (classes and the waiter list). Retired at 08:17:24Z on 12 Dec 2026 | Lane 6's file: restore it from `rr/retired/guards-20261212T081724Z` |
 
 ### The engine's own rules (`rr/SCHED-V3-*`; each is read by the pinned engine only)
 
@@ -332,14 +344,14 @@ and a line in `rr/CHANGES.md` (section 9). "The tool" means the script writes th
 
 | File | What it does | How to undo |
 |---|---|---|
-| `rr/LOAD-HOLD` | No start on a host whose 5-minute load, plus the charges of rows started in the last 300 s, is over this. 90 on 9 Dec 2026 | Copy the backup back |
-| `rr/TL-CAP` | At most this many whole-suite rows (`check-tests-lane.sh`) a host. 6 since 23:58:22Z on 8 Dec 2026 (5 until 23:42:04Z on 8 Dec; 7 from then to 23:58:22Z, stepped back to 6 after both hosts ran over 96: worker_a 105 s, peak 108.0; worker_b 112 s, peak 122.0) | Copy the backup back |
-| `rr/PICK-CHARGE-BY-KIND` | Present: a start reserves its kind's points against the hold for 300 s. Absent: every start reserves a flat 10. Lines are `<points> <pattern>`. On 9 Dec 2026 it is last night's file (sha256 starting `revision-1fe3c3333`; charges of 6, 7 and 10 by kind), back in since 00:45:40Z. The values change: the file is the source | Copy the backup back, or `mv` it to `PICK-CHARGE-BY-KIND.withdrawn-<UTC>` (the flat 10 applies). The watch `train-charge-watch` does the second on its bar |
-| `rr/PICK-GAP` | Lines `gap <seconds>` and `above <load>`: a shorter start gap for a host between a 5-minute load of 48 and `above`. A `revert-over` line would set the ENGINE aside under v3, so the file carries none. `--switch-on` refuses while this file exists. In since 23:11:04Z on 8 Dec 2026: `gap 30`, `above 80` | Remove the file |
-| `rr/PICK-LOAD-WEIGHT` | The load weight for a heavy pick (`docs/SCHEDULER.md`). Not verified in use on 9 Dec 2026 | Remove the file |
-| `rr/SLOTPICK-AVOID` | One host name a line: a host named takes no row of any class. Written by `interim-stop.sh` when a host is stopping | Remove the host's line |
-| `rr/SLOTPICK-AVOID-DB`, `rr/SLOTPICK-AVOID-DB.d/*` | More avoided hosts, read unless the caller sets `SLOTPICK_DB=0`. The `.d` folder is the rampg-avoid-sync loop's (`docs/CUTOVER.md`) | The loop owns them |
-| `rr/SLOT-EXCLUSIVE` | Slot names (first word of each line): those slots are offered to no caller of the picker | Remove the slot's line |
+| `rr/LOAD-HOLD` | No start on a host whose 5-minute load, plus the charges of rows started in the last 300 s, is over this. 90 on 12 Dec 2026 | Copy the backup back |
+| `rr/TL-CAP` | At most this many whole-suite rows (`check-tests-lane.sh`) a host. Retired at 08:17:24Z on 12 Dec 2026: no cap file exists | Restore it from `rr/retired/guards-20261212T081724Z` |
+| `rr/PICK-CHARGE-BY-KIND` | Present: a start reserves its kind's points against the hold for 300 s. Absent: every start reserves a flat 10. Lines are `<points> <pattern>`. Absent on 12 Dec 2026 (the flat 10 applies); its leftovers were archived at 08:17:24Z | Restore it from `rr/retired/guards-20261212T081724Z` |
+| `rr/PICK-GAP` | Lines `gap <seconds>` and `above <load>`: a shorter start gap for a host between a 5-minute load of 48 and `above`. A `revert-over` line would set the ENGINE aside under v3, so the file carries none. `--switch-on` refuses while this file exists. On 12 Dec 2026: `gap 20` (since 05:45:34Z on 10 Dec), `above 80` | Remove the file |
+| `rr/PICK-LOAD-WEIGHT` | The load weight for a heavy pick (`docs/SCHEDULER.md`). Retired at 08:17:24Z on 12 Dec 2026 | Restore it from `rr/retired/guards-20261212T081724Z` |
+| `rr/SLOTPICK-AVOID` | One host name a line: a host named takes no row of any class. Written by `interim-stop.sh` when a host is stopping. On 12 Dec 2026: `worker_c`, `worker_a` | Remove the host's line |
+| `rr/SLOTPICK-AVOID-DB`, `rr/SLOTPICK-AVOID-DB.d/*` | More avoided hosts, read unless the caller sets `SLOTPICK_DB=0`. Retired at 08:17:24Z on 12 Dec 2026 | Restore them from `rr/retired/guards-20261212T081724Z` |
+| `rr/SLOT-EXCLUSIVE` | Slot names (first word of each line): those slots are offered to no caller of the picker. Retired at 08:17:24Z on 12 Dec 2026 | Restore it from `rr/retired/guards-20261212T081724Z` |
 | `rr/SLOTPICK-PAUSE` | Present: every ask is answered `PAUSED` (exit 3). The picker's message is `PAUSED: disk (<the file's text>)` | Remove the file. Who writes it is not verified |
 
 Built in, with no file: the start gap is 120 s after a start on a host at a 5-minute load of 48 or more, and 20 s
@@ -349,8 +361,8 @@ below that. A charge lasts 300 s.
 measurements by the observer session with the build-train session. Each change has a backup, a CHANGES line, a
 stated brake and a before-and-after. This is the operator's order of
 10:37 AEDT on 9 Dec 2026, to decide pacing from throughput ("Disregard what i have said previously"); until then
-the hold of 90 and a cap of 5 were his own rulings. The values in the table are those of 9 Dec 2026 and they change:
-the file is the source, and `rr/CHANGES.md` says who changed it, why, and what the brake is. A brake is the condition
+the hold of 90 and a cap of 5 were his own rulings. The values in the table change:
+the file is the source, and lane 6's change log says who changed it, why, and what the brake is. A brake is the condition
 on which the change is taken back, written before the change is made (for the charge change of 23:38:07Z on 8 Dec,
 "the backup goes back on the first run over 96 of 60 s or more"; it went back on it at 23:45:35Z). For the before-and-after:
 `python3 train/bin/window.py <UTC switch time, YYYY-MM-DDTHH:MM:SS> [minutes=30]`.
@@ -368,12 +380,28 @@ Class 0 is a union row (its hint starts `queue-X-l9union.sh`). Class 5 is everyt
 
 ### Switches added on 12 Dec 2026
 
+State at 11:45Z on 12 Dec 2026. What each one changes, in full: `docs/STATE-2026-12-12.md`, sections 4 to 11.
+
 | File | What it does | How to undo |
 |---|---|---|
-| `rr/CLIPPY-AT-CUT` | Present: the signer no longer needs a clippy step on a change head; planners stop adding `T:clippy-*` to per-change rows (the guest planner `guest_rows.py` since 12 Dec). Lint runs in the cut and scheduled rows. Created 2026-12-12T08:03:59Z on the Captain's option 1 (the file's own line) | Remove the file |
-| `rr/COVER-ONE-ROW` (staged) | Present: autocover launches one gaterow row per head with every gate not yet launched and not green at that head | Remove the file |
-| `rr/PRIO-PRS.txt` | Changes whose queued rows the slot mover re-picks with their own tag hint, so they keep class 1. Written by the optimiser | Remove the line when the change merges |
-| `rr/class-release.txt` | (see Classes) Lane 9 is the only writer, on the optimiser's or the XO's word | Lane 9 removes the line |
+| `rr/CI-OFF` (present) | The merge scripts skip the GitHub CI grade; the main merge loop posts the three required checks; the integration merge bar accepts 0 GitHub checks | Remove the file |
+| `rr/CLIPPY-AT-CUT` (present) | The signer does not need a clippy step on a change head, and every row drops its `T:*clippy*` steps. Lint runs twice a day and before a cut | Remove the file |
+| `rr/COVER-ONE-ROW` (present) | Autocover launches one gate row per head, `cover<PR>one`, with every gate not yet launched and not green at that head | Remove the file |
+| `rr/GATES34-SCHEDULED` (present) | The gates in `G34_DB` and `G34_ND` (`rr/lintcut/gates34-sched.sh`) are not run per change | Remove the file |
+| `rr/GATESC-SCHEDULED` (present) | Feature variants and the API-only build are not run per change unless the signer says KEEP | Remove the file |
+| `rr/UNION-STEPS-OFF` (present, main only) | Main's union rows are not built | Remove the file |
+| `rr/UNION-SKIP-OFF`, `rr/UNION-SKIP-INT-OFF` (absent) | Present: the union check runs again before a merge into main, or into integration | Absent is the live state: no union check |
+| `rr/AUTO-ONE-OFF` (absent) | Present: auto-one stops placing the one test row per ready head | Absent is the live state |
+| `rr/STRIP-AT-CUT-OFF` (absent) | Present: rows keep the steps that `rr/moved-to-cut.txt` names | Absent is the live state |
+| `rr/DRAFT-ONE-OFF` (absent) | Present: a draft may get more than its one quick row | Absent is the live state |
+| `rr/KEPT-WT-OFF` (absent) | Present: the kept-worktree trial on slot `n` ends at the next launch | Absent is the live state |
+| `rr/moved-to-cut.txt` | The checks every row strips: one rule a line, with `keep-if-edits`, `keep-if-gated` and `when:<switch>` columns | Remove the rule's line |
+| `rr/CUT3-KEEP.txt` | Changes that keep the three zero-leak gates per change | Remove the line |
+| `rr/headgate-allow.txt` | Row tags the head guard and the strip filter let through, for one row each | Remove the line when the row ends |
+| `rr/OVER-BUDGET-ALLOW` | A higher launch budget for one change | Remove the line |
+| `rr/anchors-baseline.txt` | The commits doc citations last held at; the cut's `fix-anchors.py --since` reads it | Written at each cut |
+| `rr/PRIO-PRS.txt` | Changes whose queued rows the slot mover re-picks with their own tag hint. Empty since 08:17:24Z on 12 Dec 2026 | |
+| `rr/class-release.txt` | (see Classes) Lane 9 is the only writer. Since 08:12:35Z on 12 Dec 2026 it no longer orders the signer's round | Lane 9 removes the line |
 
 ### Tests, the reaper and merges
 
@@ -386,30 +414,17 @@ Class 0 is a union row (its hint starts `queue-X-l9union.sh`). Class 5 is everyt
 | `rr/HOLD-ALL`, `rr/HOLD-MAIN`, `rr/HOLD-INTEGRATION` | Stop merges for every queue, main, or the integration branch | Remove the file when its reason ends |
 | `/var/tmp/lane-nine/AMRUN-STOPPED` | Merges into the integration branch are blocked until a person reads it | Lane 9 or the XO removes it, not you |
 
-State on 9 Dec 2026, first read at about 10:45 AEDT (23:45Z on 8 Dec). The placement, cap, charge and guard lines
-are as of 00:47Z on 9 Dec. The rule files themselves are not recorded, so this
-is from `rr/CHANGES.md`, the units, and the coordinating session's own read of the live files:
+State at 11:45Z on 12 Dec 2026, from the status page, the live files and lane 6's change log:
 
-- The engine decides. The pinned engine is `revision-3df6e8065`, the same sha256 as `train/sched/pick.py` on main.
-- The head rule and the floor are on. The lean read is on.
-- The placement rule (`rr/SCHED-V3-PLACE`) is out since 00:19:30Z on 9 Dec: the engine set its own file aside (a
-  host's 5-minute load passed the file's revert level) and it is left out on the observer's word. The rule was
-  measured and not taken.
-- `rr/SCHED-V3-CAPHEAD` and `rr/SCHED-V3-NEXT` do not exist.
-- `rr/LOAD-HOLD` is 90. `rr/TL-CAP` is 6 since 23:58:22Z on 8 Dec (5 until 23:42:04Z; 7 from then to 23:58:22Z,
-  stepped back after both hosts ran over 96).
-- `rr/PICK-CHARGE-BY-KIND` is in: last night's file (sha256 starting `revision-1fe3c3333`; charges of 6, 7 and 10 by
-  kind). Two tries at lower charges on 8 Dec (23:10:35Z, withdrawn by the charge watch at 23:19:04Z; 23:38:07Z,
-  taken back at 23:45:35Z) both ended with a host over its cores: lowering charges does not buy throughput on a
-  host near its cores. On 9 Dec the watch withdrew the file at 00:22:34Z because of a load made by a disk survey on
-  the host, not by the file. It went back at 00:45:40Z.
-- `rr/PICK-GAP` is in since 23:11:04Z on 8 Dec: `gap 30`, `above 80`, no `revert-over` line.
-- `~/train-v3/SCHED-GUARD-OFF` is in since 23:01:17Z on 8 Dec: the guard reports and does not trip. It is temporary.
-  Until 9 Dec the stall rule counted launcher units and not rows waiting at the picker, so it paged at 22:57Z on
-  8 Dec with 21 launcher units and no row at the picker. Since 00:17:31Z on 9 Dec (main `revision-e139b95b3`) `train-evlog`
-  records `admission.picker_waiting` (the picker's own waiter list, each waiter seen in the last 3 minutes), and
-  the guard and the `SCHED-V3-STALL` page count that. The file comes out, on the observer's word, after the guard
-  has run fifteen minutes on the new count without a false trip.
+- The bash picker decides. `rr/SCHED-V3-ON` is absent: the guard set it aside at 10:48:33Z on 9 Dec 2026
+  (`rr/SCHED-V3-ON.tripped-20261209T104833Z-guard`; `worker_a` was at a 5-minute load of 98). With the flag gone the
+  `SCHED-V3-*` rule files do nothing.
+- `rr/LOAD-HOLD` is 90. `rr/PICK-GAP` is `gap 20`, `above 80`. Every start reserves a flat 10.
+- `rr/TL-CAP`, `rr/PICKER-ORDERED`, `rr/PICK-LOAD-WEIGHT`, `rr/SLOTPICK-AVOID-DB`, `rr/SLOT-EXCLUSIVE` and the
+  `rr/PICK-CHARGE-BY-KIND` leftovers were retired at 08:17:24Z on 12 Dec 2026 and are archived in
+  `rr/retired/guards-20261212T081724Z`.
+- `~/train-v3/SCHED-GUARD-OFF` is absent.
+- `~/train-v3/REAPER-MODE` is `all`.
 
 These values change. Read the status page and the files for today's state.
 
@@ -517,9 +532,13 @@ These are standing rules. They apply to every person and every agent.
    After changing v3 code a service loads it only on `systemctl --user restart <unit>`. The engine is different: the
    picker runs the pinned copy, so a commit changes nothing live until `install-engine.sh` is run.
 2. **One live change at a time, at a minute the XO names.**
-3. **A backup beside the file and a line in `rr/CHANGES.md`**: what was done, on whose word, the sha256 before and
-   after, the backup's name, the undo. Then read the file back.
-4. **A change to a train script is read by the observer session before use.**
+3. **A backup beside the file and a line in the change log** (lane 6: `rr/CHANGES`; the signer lane:
+   `/var/tmp/lane-nine/CHANGES.md`): what was done, on whose word, the sha256 before and after, the backup's name, the
+   undo. Then read the file back.
+4. **A change to a train script is read by the observer session before use.** The exception is a change that cuts
+   PR hours (the operator, 08:03:35Z on 12 Dec 2026): install it with a syntax check, one smoke read, a `.bak` and a
+   change-log line, and the observer reviews it afterwards. The exception does not cover the sign bar itself, cuts,
+   prod, machines, secrets, sudo, GitHub settings or deletion.
 5. **A whole-file swap is rebuilt on the file that is live at the swap minute**, and the live-against-new diff is
    read before the swap. A copy staged earlier may sit on an old base.
 6. **Restart v3 services one at a time, five seconds apart**, reading each one's first journal lines. Two restarted
@@ -610,7 +629,8 @@ bash train/patches/main-batch-trial/test-main-batch-paths.sh <script dir>   # fa
 | File | What it is |
 |---|---|
 | `docs/SETUP-FROM-SCRATCH.md` | Setting up a new build train from nothing (with the skill `build-train-setup`) |
-| `docs/STATE-2026-12-12.md` | **Current state since 12 Dec 2026**: one host, CI off and the status poster, merging by hand, the signer changes, lint at the cut, one build per head, the waste cuts, the profile and the red split |
+| `docs/STATE-2026-12-12.md` | **Current state since 12 Dec 2026**: one host, CI off and the status poster, automatic merges with no union check, what runs per PR and what runs twice a day and at the cut, citations at the cut, the launcher, the signer's credits and waivers, the kept-worktree trial, the switch files, the measured results, the approval route for a PR-hour cut |
+| `docs/MEASURE-TOOLS.md` | The read-only measure tools: the hourly scorecard, the profile, the red split and the pacing tools |
 | `docs/RUNBOOK.md` | What runs, where to look, how to switch each part off, the views and the tests |
 | `docs/PLAN.md` | The v3 plan of 6 Dec 2026: the order, the constraints, the work packages, the operator's rulings, the night of 6 to 7 Dec |
 | `docs/SCHEDULER.md` | The engine: design, proof before switch-on, switching on and off, and a dated log of each pacing step |
@@ -671,12 +691,11 @@ recent line: `systemctl --user status train-load-sampler`.
 
 ### Known gaps
 
-Found on 9 Dec 2026 while writing this README. None is fixed here.
+Found on 9 and 12 Dec 2026. None is fixed here.
 
 | Gap | Where | What it means |
 |---|---|---|
-| The recorder does not copy the rule and class files | `train/bin/snapshot.py`: a file is copied only if its name ends in one of `EXT_OK` (line 31) or matches `CONTROL_NAMES` (lines 32 to 35), by `wanted()` (line 46). `SCHED-V3-*`, `PICK-CHARGE-BY-KIND`, `PICK-GAP`, `PICK-LOAD-WEIGHT`, `WHOLECRATE-WHEN-READY` and `class-*.txt` are in neither (`LOAD-HOLD`, `TL-CAP`, `SLOTPICK-*` and `SLOT-EXCLUSIVE` are) | The files that switch the scheduler's behaviour have no history in `live/`. Their only record is the lines people write in `rr/CHANGES.md`. A rebuilt train cannot take them from this repo |
-| The recorder copies nothing under `~/train-v3/` | `train/bin/snapshot.py`, `SOURCES` (lines 21 to 29): seven folders, none of them `~/train-v3` | `REAPER-MODE`, `REAPER-NEVER`, `SCHED-GUARD-OFF` and the pinned engine's `PINNED` line are not recorded. The pinned engine itself can be rebuilt from `train/sched/pick.py` at the commit `PINNED` names |
+| The recorder does not copy the switch files of 12 Dec 2026, the cut scripts or lane 6's change log (found 12 Dec 2026) | `train/bin/snapshot.py`: only the top level of `rr/` is read (`SOURCES`), and a file is copied only if its name ends in one of `EXT_OK` or matches `CONTROL_NAMES`. `CI-OFF`, `CLIPPY-AT-CUT`, `COVER-ONE-ROW`, `GATES34-SCHEDULED`, `GATESC-SCHEDULED`, `UNION-STEPS-OFF`, the `*-OFF` kill switches, `moved-to-cut.txt`, `anchors-baseline.txt`, `CUT3-KEEP.txt`, `headgate-allow.txt`, `OVER-BUDGET-ALLOW`, the log `rr/CHANGES` and everything under `rr/lintcut/` match neither | The files that decide what runs per change and at the cut have no history in `live/`. Their only record is the lines in `rr/CHANGES`, which is itself not copied |
 | `charge-at-v4.sh` pins an old engine | `train/sched/charges/charge-at-v4.sh`: `ENG=revision-bed9f7bf0` (line 11), and it aborts unless the pinned engine and `rr/SCHED-V3-ON` both name it (lines 17 and 18). The pinned engine since 06:20:30Z on 8 Dec is `revision-3df6e8065` | The script cannot put the charge file in as written. The charge file changes of 8 Dec were made by hand with a backup and a CHANGES line |
 | `train-autoarm.timer` has no unit file here | Lane 6's, started on 9 Dec 2026 | It is not in `train/services/`, so `train/services/install.sh` does not install it |
 
@@ -686,7 +705,9 @@ Found on 9 Dec 2026 while writing this README. None is fixed here.
 |---|---|
 | Day-to-day: read the page, answer an alert, restart a service, keep a row through a head move, make a live change, stop a host | `.claude/skills/build-train-operate/SKILL.md` |
 | Why a row has not started; a pacing limit; adding a rule; swapping the engine; falling back to the bash picker | `.claude/skills/build-train-scheduler/SKILL.md` |
-| Something looks wrong: empty hosts, a host over its cores, disk falling, long signer rounds, a row that ended early, a red that may be load | `.claude/skills/build-train-diagnose/SKILL.md` |
+| Something looks wrong: a ready change not merging, empty hosts, a host over its cores, disk falling, long signer rounds, a row that ended early, a red that may be load | `.claude/skills/build-train-diagnose/SKILL.md` |
+| Speed the train up or cut its cost; the hourly cost check | `.claude/skills/build-train-optimise/SKILL.md` and `docs/MEASURE-TOOLS.md` (the scorecard) |
+| How the train runs today | `docs/STATE-2026-12-12.md` |
 | Set a new train up from nothing | `docs/SETUP-FROM-SCRATCH.md` and `.claude/skills/build-train-setup/SKILL.md` |
 | The rules for any agent session here | `CLAUDE.md` |
 | Why the train is built this way | `docs/PLAN.md`, then `docs/whitepaper-2026-12-06/build-train-white-paper.md` |
@@ -702,10 +723,12 @@ Found on 9 Dec 2026 while writing this README. None is fixed here.
 | Step | One gate script inside a row. The row's result is its worst step |
 | Slot | A named seat on a build host (a letter or a short code such as `k` or `2c`). One row runs in a slot at a time; others queue behind it |
 | Arm | The check arm: the run of the cheap gates for a change's head, before any cover row. One arm at a time per host |
-| Cover | A row the autocover loop launches for one gate the arm could not run |
+| Cover | The gate row the autocover loop launches for a head: since 12 Dec 2026 one row, `cover<PR>one`, with every gate the head still needs |
+| auto-one | Lane 6's launcher that places one test row, `l6one<PR>`, per ready head |
+| Moved check | A check that no longer runs per change: it runs twice a day at both branch tips and before a release cut (`rr/moved-to-cut.txt`) |
 | Gate | One check a change must pass, as a script in the product repo. A gate row runs gates |
-| Union | The merged-result check: the tree a merge would produce is built and checked before the merge. A union row is class 0 |
-| Whole-suite row | A row that runs `scripts/check-tests-lane.sh` over the big crate (also "whole-crate" and "full test-suite row"). About 105 to 115 minutes. Capped per host by `rr/TL-CAP` (6 since 23:58:22Z on 8 Dec 2026) |
+| Union | The merged-result check: the tree a merge would produce is built and checked before the merge. Not run since 12 Dec 2026 |
+| Whole-suite row | A row that runs `scripts/check-tests-lane.sh` over the big crate (also "whole-crate" and "full test-suite row"). About 105 to 115 minutes. Since 12 Dec 2026 only the twice-daily and pre-cut rows run it |
 | Signer round | One pass of the signer over every open change. An unchanged round takes five to nine minutes; the limit is 25 |
 | Class | A row's place in the picker's order: 0 union, 1 release, 2 members, 3 one-thing, 4 ready, 5 the rest. Lower starts first |
 | Launcher | The script that asks the picker for a slot and then queues the row. It asks again every 30 or 60 s while held |
@@ -714,7 +737,7 @@ Found on 9 Dec 2026 while writing this README. None is fixed here.
 | Pinned engine | `~/train-v3/sched/pick.py`: the copy the picker runs. Changed only by `install-engine.sh` |
 | Hand-over lines | The lines in lane 6's picker that pass an ask to the engine and fall back to bash on any fault |
 | Charge | The points one start reserves against the load hold for 300 s |
-| Load hold | The 5-minute load above which a host takes no start (`rr/LOAD-HOLD`, 90 on 9 Dec 2026, on 96 cores) |
+| Load hold | The 5-minute load above which a host takes no start (`rr/LOAD-HOLD`, 90 on 12 Dec 2026, on 96 cores) |
 | Ledger | `rr/slotpick-recent.txt`: the picker's memory of recent starts and holds |
 | Waiter | A launcher waiting in the ordered list, one line in `rr/slotpick-waiters.tsv` |
 | Shadow | The engine asked beside the bash picker, deciding only, to compare answers |

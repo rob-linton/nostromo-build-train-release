@@ -6,10 +6,46 @@ Every script here only reads: the v3 store
 sampler's log (`~/train-v3/load-spikes.log`) and the picker's files under `/var/tmp/example-lane/rr`. Run each with
 `python3 -B train/bin/measure/<name>` from the checkout.
 
+## The hourly scorecard: `train-scorecard.py`
+
+One read-only pass over the whole train, stage by stage, scored against the goal: the most PRs merged, as fast as
+possible, for the fewest build-train hours per PR. Added 12 Dec 2026. Run it each hour and before and after any
+change meant to cut PR hours:
+
+```
+cd /tmp && python3 /example/review/src/build-train/train/bin/measure/train-scorecard.py 1
+```
+
+The argument is the window in hours (default 1). Run it from `/tmp`, not from a checkout. It reads the store
+(`~/train-v3/state.db`, read-only), GitHub through `gh` (merged and open PRs of `ExampleOrg/sample_project`, each merged PR's
+timeline and head commit), the signer's timer log (`/var/tmp/lane-nine/autosign-timer.log`), the signer's receipts
+(`/var/tmp/example-lane/gated-ok/<head40>`), the `rr` switch files and the process list. It writes nothing.
+
+| Section | What it reports |
+|---|---|
+| `1 MERGES` | PRs merged in the window, on `main` and on integration, and the rate per hour; build-hours used by rows launched in the window; build-hours per merge |
+| `2 JOURNEY` | For the last 12 merged PRs, minutes per stage: ready or last push to the first row launch, waiting for a slot, first start to last row end, last end to signed, signed to merged, and the total. `?` means the stage has no record |
+| `LAUNCH SPREAD` (under 2) | Over merged heads with two or more rows in the last 8 h: the median minutes from the first row launch to the last, from the first launch to the last end, and the longest single row. The spread should be near the longest row; a larger one is serial placement |
+| `3 ROWS` | Rows launched in the window by kind; rows per head, the largest count, and heads with more than 2 rows; rows and hours by PR state (ready, draft, replaced head, closed or merged, no PR); moved checks that still ran per PR |
+| `4 READY` | Ready PRs of all open ones, how many are on `main` or integration and how many stacked, and those with no row at the current head. Then, from the signer's last finished round, per branch: signed of judged, signed but conflicting, and the six commonest refusal reasons |
+| `LAUNCHER GAP` (under 4) | Ready PRs the signer refuses only for rows that never ran, with nothing running or queued for them: a launcher gap, by PR number |
+| `5 MACHINE` | Rows running and queued, the oldest queued row, and the median and 90th-percentile wait for a slot in the window |
+| `6 SWITCHES` | Which switch files are present in `rr/`, and whether the main merge loop, the integration merge runner and the signer timer are up, and whether the integration stop marker exists |
+
+Reading it:
+
+- Build-hours per merge is the cost figure. Merges per hour is the speed figure. Quote both with the run's time.
+- A journey minus sign means the row was launched before the PR was marked ready or before its last push.
+- `int merge idle, queue empty` is normal: the signer round restarts the runner. `DOWN WITH A QUEUE` is a fault.
+- The list of moved checks in section 3 is the script's own pattern (`MOVED`), not `rr/moved-to-cut.txt`: update the
+  pattern when a check moves.
+
+## The other tools
+
 | Script | Call | What it prints |
 |---|---|---|
 | `fill_read.py` | `fill_read.py [minutes]` (default 10) | The reading: slots and rows per host, 5-minute loads, whole-suite rows, free disk, picker asks, starts and holds by reason in the window, rows waiting and the oldest wait. Its whole-suite count can read one under the picker's own; use `head_read.py` for the picker's count. |
-| `head_read.py` | `head_read.py` | The queue head and the picker's own answers about the whole-suite cap (`rr/TL-CAP`). |
+| `head_read.py` | `head_read.py` | The queue head and the picker's own answers about the whole-suite cap (`rr/TL-CAP`; retired on 12 Dec 2026, archived in `rr/retired/guards-20261212T081724Z`). |
 | `starts_since.py` | `starts_since.py 2026-12-08T23:42:30Z` | Every row start since that time: host, class, whole-suite or not, loads and charges at the start. |
 | `reds_through.py` | `reds_through.py <from UTC> <to UTC>` | Every row running at some moment in the window, judged by STEP results: green, red, stopped (a deliberate stop is NOT-RUN, never red), running. Checked against a known red (cover15020-revision-0f3fb8d46-t, 8 Dec 23:01Z) and known greens. A cause is not read: read the row's verdict lines in `~/review_lane/detached/<tag>.raw` on its host. |
 | `place_last.py` | `place_last.py 500 2026-12-08T23:00:00Z` | Each start since a time: where it went, what the host-choice rule in observe would have done, whether the other host was admissible. |
@@ -20,7 +56,7 @@ sampler's log (`~/train-v3/load-spikes.log`) and the picker's files under `/var/
 
 | `profile.py` | `profile.py [hours] [steps.tsv]` | Where machine time goes (12 Dec 2026): row-hours by row type, rows per PR head, re-runs of steps already green at that head, rows launched for a PR's old head, red rows, slot use; with a steps file from `step-scope-remote.sh`, cargo build time by step type (lint, named, wide, gate) and dependency rebuilds. |
 | `step-scope-remote.sh` | run on the host through lane 6's read-only runner, base64-piped: `L6CMD="echo $(base64 -w0 train/bin/measure/step-scope-remote.sh) \| base64 -d \| nice -n 19 bash" bash /var/tmp/example-lane/rr/rcmd-l6.sh <live-tag> > steps.tsv` | Per step of every row log from the last 26 h: tag, label, tests passed, failed, filtered, cargo build seconds, crates compiled (the log's repeated lines removed). |
-| `red-steps-remote.sh` and `red-split.py` | the same way, then `red-split.py red-steps.tsv` | Red rows split into real, inherited (the failure also fails at the base branch's tip, or on 3 or more PRs of that base), mixed and PR-less; the inherited signatures to give one owner each; real reds re-run at the same commit. Method in `docs/STATE-2026-12-12.md`, section 10. |
+| `red-steps-remote.sh` and `red-split.py` | the same way, then `red-split.py red-steps.tsv` | Red rows split into real, inherited (the failure also fails at the base branch's tip, or on 3 or more PRs of that base), mixed and PR-less; the inherited signatures to give one owner each; real reds re-run at the same commit. Method in `docs/STATE-2026-12-12.md`, section 14. |
 Times are UTC. A load run over 96 is reported by the charge watch (`journalctl --user -u train-charge-watch`), and the
 sampler line of that minute (`~/train-v3/load-spikes.log`) gives niced against other threads and CPU busy: quote both
 before naming a cause.
@@ -33,6 +69,7 @@ before naming a cause.
 
 ## Which to run first
 
+- Each hour, and before and after a change meant to cut PR hours: `train-scorecard.py 1`.
 - Before any change meant to cut the train's cost: `profile.py` with a fresh steps file. Compile, not test, was 12 Dec's cost.
 - Red rows: `red-split.py` before charging a red to a change.
 

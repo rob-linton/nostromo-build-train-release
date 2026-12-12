@@ -1,8 +1,9 @@
 # Build train v3: runbook
 
 What runs, where to look, and how to switch each part off. Written 6 Dec 2026; the unit list, the scheduler section
-and the tests were brought up to date on 9 Dec 2026. The plan is `docs/PLAN.md`; the service cut-over is
-`docs/CUTOVER.md`.
+and the tests were brought up to date on 9 Dec 2026, and the reaper, merging and "what runs per PR" sections on
+12 Dec 2026 (11:45Z). The plan is `docs/PLAN.md`; the service cut-over is `docs/CUTOVER.md`; how the train runs now
+is `docs/STATE-2026-12-12.md`.
 
 ## The one page to read
 
@@ -20,7 +21,7 @@ is what `bash train/bin/install-v3.sh --status` printed on 9 Dec 2026.
 
 | Unit | What it does | Writes | Switch off | On 9 Dec 2026 |
 |---|---|---|---|---|
-| `train-evlog` | every minute: rows from both hosts, changes from GitHub, merge logs, signer rounds, queues, holds, unions, loops, admission | `~/train-v3/state.db`, `~/train-v3/events/YYYY-MM-DD.jsonl` | `systemctl --user disable --now train-evlog` | installed, enabled, active |
+| `train-evlog` | every minute: rows from each build host that has no `HOST-STOPPED-<host>` marker, changes from GitHub, merge logs, signer rounds, queues, holds, unions, loops, admission | `~/train-v3/state.db`, `~/train-v3/events/YYYY-MM-DD.jsonl` | `systemctl --user disable --now train-evlog` | installed, enabled, active |
 | `train-watchdog` | every minute: the rules in `train/bin/watchdog.py`; alerts only | `STATUS.md`, `ALERTS.jsonl` | same, `train-watchdog` | installed, enabled, active |
 | `train-reaper` | every minute: finds rows at a replaced head or of a merged/closed change; ends them only in mode `queued` or `all` | events `reaper.*` | `touch ~/train-v3/REAPER-OFF`, or `echo dry > ~/train-v3/REAPER-MODE` | installed, enabled, active |
 | `train-sched-guard` | every minute while `rr/SCHED-V3-ON` exists: sets the v3 engine aside if it stops starting rows or a host passes its cores | `rr/sched-v3-fallback.log`, event `sched.guard.tripped` | `touch ~/train-v3/SCHED-GUARD-OFF` | installed, enabled, active; `~/train-v3/SCHED-GUARD-OFF` is in since 23:01:17Z 8 Dec, so it reports and does not trip (temporary) |
@@ -29,6 +30,10 @@ is what `bash train/bin/install-v3.sh --status` printed on 9 Dec 2026.
 | `train-floor-watch` | under `train/sched/watch-run.sh`: puts `rr/SCHED-V3-FLOOR` back to observe on its pulls; waits armed while the rule is not on | one CHANGES line on a pull | same, `train-floor-watch` | installed, enabled, active |
 | `train-caphead-watch` | under `train/sched/watch-run.sh`: puts `rr/SCHED-V3-CAPHEAD` back to observe on its pulls | one CHANGES line on a pull | same, `train-caphead-watch` | in the repo, NOT installed (the rule file does not exist) |
 | `train-next-watch` | under `train/sched/watch-run.sh`: steps `rr/SCHED-V3-NEXT` down to two rows, then back to observe | one CHANGES line on a step or a pull | same, `train-next-watch` | in the repo, NOT installed (the rule file does not exist) |
+
+On 12 Dec 2026 at 11:45Z: `train-evlog`, `train-watchdog`, `train-reaper`, `train-sched-guard` and
+`train-floor-watch` are active; `train-charge-watch` is inactive (its file `rr/PICK-CHARGE-BY-KIND` is retired);
+`~/train-v3/SCHED-GUARD-OFF` is absent.
 
 On each build host: `~/train-v3/rowscan.py` and its state file, run by the event log over ssh once a minute. It only
 reads `~/review_lane/detached/*.log`. Remove with `rm -r ~/train-v3` on the host.
@@ -50,6 +55,9 @@ python3 train/bin/census.py 24               # where row time goes, by the row's
 python3 train/bin/callers.py                 # every live call of the slot picker, by call form (docs/CALLERS.md)
 python3 train/bin/report.py --since 24       # the white paper's tables from the store (merges, lead times, unions,
                                              # signer rounds, rows and slot-hours, what was tested, cost per merge)
+cd /tmp && python3 /example/review/src/build-train/train/bin/measure/train-scorecard.py 1
+                                             # the hourly scorecard: merges per hour, build-hours per merge, each merged
+                                             # change's journey, rows, ready changes, switches (docs/MEASURE-TOOLS.md)
 ```
 
 ## The reaper
@@ -57,17 +65,29 @@ python3 train/bin/report.py --since 24       # the white paper's tables from the
 Mode file `~/train-v3/REAPER-MODE`: `dry` (default when absent), `queued`, `all`. No restart is needed.
 **Live stage: `all`, since 6 Dec 01:38Z** (`cat ~/train-v3/REAPER-MODE`; the CHANGES line "REAPER LIVE mode all").
 A row is ended only when its change merged or closed, or its commit was that change's head and no longer is; never a
-union, proof, cut, sync, solo or sim row, a `pp-protect.txt` row, a head pinned in a merge queue, or another open
-change's head. Three minutes' grace after a head move; a fresh `gh pr view` before each act; at most six acts a
-round; any stale read means no action. It uses `rr/ec2-cancel-queued.sh` (queued) and `rr/ec2-stop-started.sh`
-(started: TERM, 180 s grace, log stamped `NOT-RUN stopped-superseded`, which graders read as void, never red).
-If a change is force-pushed back to an old head, rows the reaper stopped at that head must be re-run (lane 9).
+union, proof, cut, sync, solo or sim row, a `pp-protect.txt` row, a `~/train-v3/REAPER-NEVER` row, a head pinned in a
+merge queue, or another open change's head. A fresh `gh pr view` before each act; at most six acts a round; any
+stale read means no action.
+
+- **A row at a replaced head of an open change is ended at once** (since 09:04:16Z on 12 Dec 2026, `reaper.py`
+  revision-6b771af7c): no grace after the head move, and no exemption for a row near its end, because the signer reads only
+  current-head rows.
+- A row of a merged or closed change is ended after three minutes' grace.
+- It uses `rr/ec2-cancel-queued.sh` (queued) and `rr/ec2-stop-started.sh` (started: TERM, 180 s grace, log stamped
+  `NOT-RUN stopped-superseded`, which graders read as void, never red). When those find no process of the expected
+  shape it uses `rr/reap-pgid.sh`, which ends the row's own process group and stamps the log the same way.
+- If a change is force-pushed back to an old head, rows the reaper stopped at that head must be re-run (lane 9).
 
 ## The scheduler (which row starts, where, when)
 
 Design and switch-on conditions: `docs/SCHEDULER.md`. The first lines of `STATUS.md` say which engine decides.
 
-- **The v3 engine decides row starts, since 06:32:13Z on 7 Dec 2026** (`docs/SCHEDULER.md`, "The switch-on"). Every
+- **The bash picker decides row starts on 12 Dec 2026.** `rr/SCHED-V3-ON` is absent: the guard set the engine aside
+  at 10:48:33Z on 9 Dec 2026 (`rr/SCHED-V3-ON.tripped-20261209T104833Z-guard`). The first line of `STATUS.md` says
+  so. In force: `rr/LOAD-HOLD` 90, `rr/PICK-GAP` `gap 20` `above 80`, a flat charge of 10. `rr/TL-CAP`,
+  `rr/PICKER-ORDERED`, `rr/PICK-LOAD-WEIGHT`, `rr/SLOT-EXCLUSIVE` and `rr/SLOTPICK-AVOID-DB` were retired at
+  08:17:24Z on 12 Dec 2026 (`rr/retired/guards-20261212T081724Z`).
+- **The v3 engine decided row starts from 06:32:13Z on 7 Dec 2026 to 10:48:33Z on 9 Dec 2026** (`docs/SCHEDULER.md`, "The switch-on"). Every
   launcher still calls `rr/slotpick.sh` (bash, lane 6's file); while `rr/SCHED-V3-ON` exists its hand-over lines pass
   each call to the engine. The pinned engine on 9 Dec 2026 is revision-3df6e8065, swapped in at 06:20:30Z on 8 Dec
   (`install-engine.sh --swap-equal`: the way to replace an engine while it decides; `docs/HOST-READ.md`).
@@ -108,24 +128,39 @@ Design and switch-on conditions: `docs/SCHEDULER.md`. The first lines of `STATUS
 - `train/host/sshd-maxstartups.sh apply|status|undo`: the ssh server's connection limit (raised to 200:30:400 on both
   hosts on 6 Dec; `status` prints connections dropped in the last hour).
 
-## Since 12 Dec 2026: one host, CI off, merging by hand
+## Since 12 Dec 2026: one host, CI off, automatic merges, slow checks at the cut
 
-Current state and the reasons are in `docs/STATE-2026-12-12.md`. The operating facts:
+Current state and the reasons are in `docs/STATE-2026-12-12.md`. The operating facts, with each switch:
 
-- `worker_a` is stopped and `worker_b` is the only host. Do not start `worker_a`; terminating it is the operator's
-  call.
-- The merge loops are stopped (`train-merge-main` inactive). The optimiser session merges by hand. A merge needs:
-  1. the signer's live dry read says SIGN with 0 reasons at the exact head;
-  2. for main, `python3 train/bin/ci-status-post.py <PR> --post` has posted the three required checks;
-  3. GitHub reads `CLEAN`;
-  4. the merge uses `gh pr merge <PR> -R ExampleOrg/sample_project --squash --match-head-commit <head40>`, or `--merge` for
-     a sync PR.
-- The poster refuses without SIGN 0 or a green train step at that exact sha. Every post is logged in
-  `~/train-v3/ci-status-posts.jsonl`. Switch it off by not running it: nothing calls it but the merger.
-- Lint at the cut: the scheduled unit `l6-sched-wholesuite` (12:00Z) and the pre-cut template run the lint from
-  `rr/lintcut/`. Per-change lint stops when `rr/CLIPPY-AT-CUT` exists. Remove that file to bring per-change lint back.
-- One build per head: per-change rows are folded into `l6one<PR>` (all `T:` steps) and `l6ong<PR>` (all gates).
-  Autocover's one-row mode is `rr/COVER-ONE-ROW`; remove the file for the old one-row-per-gate behaviour.
+- **One host.** `worker_a` is stopped (`/var/tmp/lane-nine/HOST-STOPPED-worker_a`) and `worker_b` is the only host. Do
+  not start `worker_a`; terminating it is the operator's call.
+- **Merges are automatic. Never merge by hand.**
+  - main: the unit `train-merge-main` runs `rr/automerge-loop2.sh`. Stop: `systemctl --user stop train-merge-main`,
+    or `rr/HOLD-MAIN`.
+  - integration: the signer timer starts `/var/tmp/lane-nine/amrun.sh` when `rr/automerge-queue-int.txt` has a line; it
+    exits when the queue is empty. Stop: `rr/HOLD-INTEGRATION`. An exit 2 leaves `/var/tmp/lane-nine/AMRUN-STOPPED`,
+    which lane 9 or the XO removes.
+- **GitHub CI is off** (`rr/CI-OFF`). The main loop posts the three required checks with
+  `python3 train/bin/ci-status-post.py <PR> --post`, which refuses without SIGN 0 or a green train step at that exact
+  sha. Every post is logged in `~/train-v3/ci-status-posts.jsonl`. Remove `rr/CI-OFF` to bring the CI grade back.
+- **No union check before a merge.** Bring it back with `touch rr/UNION-SKIP-OFF` (main) or
+  `touch rr/UNION-SKIP-INT-OFF` (integration), and restart the chain from `rr/retired/`.
+- **One test row and one gate row per ready head.** `rr/auto-one.sh` places `l6one<PR>` (a sweep every 300 s, at most
+  4 placements; off: `touch rr/AUTO-ONE-OFF`). Autocover places `cover<PR>one` (`rr/COVER-ONE-ROW`; remove the file
+  for one row per gate). A draft gets one quick row (off: `touch rr/DRAFT-ONE-OFF`).
+- **Checks moved off the per-PR rows**: clippy (`rr/CLIPPY-AT-CUT`), the gates in `G34_DB` and `G34_ND`
+  (`rr/GATES34-SCHEDULED`), the feature variants and the API-only build (`rr/GATESC-SCHEDULED`), `check-anchors` and
+  `regenerate.sh --check`. Every row strips the steps `rr/moved-to-cut.txt` names (off: put `rr/STRIP-AT-CUT-OFF`
+  back). Remove a switch file to bring its checks back per PR.
+- **Where the moved checks run**: `l6-sched-wholesuite.timer` at 00:00 and 12:00 UTC, at main's and integration's
+  tips, graded every 10 minutes by `l6-sched-grade.timer`; and the pre-cut set (`rr/lintcut/precut-tags.sh`), graded
+  by `rr/lintcut/precut-grade.sh`, which refuses the cut on any red, missing or not-run row.
+- **A PR that needs a moved check** (it edits the check's own files, or the signer keeps it per PR) still runs it. If
+  the strip removed it, lane 6 adds the row's tag to `rr/headgate-allow.txt` and removes the line when the row ends.
+- **Before a cut**: run `fix-anchors.py --since=<rr/anchors-baseline.txt> --apply`, open it as its own docs PR, let
+  the train merge it, then choose the cut sha, then start the pre-cut rows.
+- **The kept-worktree trial** is on for slot `n` (`BUILD_TRAIN_KEPT_WT=1` in `rr/slotn-q.sh`). Off:
+  `touch rr/KEPT-WT-OFF`.
 
 ## The loops (the train itself)
 
@@ -150,7 +185,8 @@ and their sha256 in the message (`git log -- live/`). `live/SKIPPED.txt` lists w
 Only when `v3ctl.py gate` says MET and the XO has been told the minute. Then, with the fleet's own tool:
 `bash /var/tmp/lane-fleet/interim-stop.sh <worker_a|worker_b> --dry-run`, twice, minutes apart, both showing no live
 row; then without `--dry-run`. It marks the host avoided, waits for its rows, and stops the instance. Never terminate.
-On one host the watchdog's CAPACITY alert means: start the second host (the XO's action).
+Since 12 Dec 2026 `worker_b` is the only host and `worker_a` is stopped for good on the operator's order: a CAPACITY
+alert goes to the XO and the operator, and no agent starts a host.
 
 ## Running a train program by hand: its dry mode still writes
 

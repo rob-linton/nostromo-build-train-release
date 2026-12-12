@@ -49,8 +49,25 @@ Option A's selection is in use: a narrow step ran a median of 9 tests (p90 65) o
 did not cut the cost much, because a selected run still compiles the crate's test binaries. One narrow row ran 4
 tests in 21 minutes: about 9.5 minutes compiling `sample_project-api` and about 8 minutes of clippy. Cargo build time
 split: whole-crate and feature builds 43%, named-test builds 28%, clippy 27%, gate checks 3%. Steps that recompiled
-30 or more crates held 59% of build time; the cause is unproven and being measured.
+30 or more crates held 59% of build time. The cause: a fresh worktree stamps every file with the checkout time and
+cargo judges freshness by file times, so each row's first cargo step rebuilt about 77 crates in a median 8.2 minutes.
 
-What followed on the operator's word (`docs/STATE-2026-12-12.md`): clippy moves to the cut and the scheduled runs,
-each change head gets one build (`l6one`/`l6ong`) instead of about six rows, and already-green steps are not re-run.
-The next measure is test-hours per merged change by row type, compile against test (`train/bin/measure/profile.py`).
+## What a PR runs since 12 Dec 2026
+
+Current state: `docs/STATE-2026-12-12.md`, sections 6 to 10. In short:
+
+- **Per PR**: `rustfmt`, `flutter analyze`, the named tests of the changed crates, the gates the change's paths
+  select and the arm's small gates. One test row (`l6one<PR>`) and one gate row per ready head; one quick row per
+  draft head.
+- **Twice a day at both branch tips (00:00 and 12:00 UTC) and before a release cut**: the whole test suite, clippy,
+  the gates in `G34_DB` and `G34_ND` (`rr/lintcut/gates34-sched.sh`), every feature variant, the API-only build,
+  `check-anchors` and `regenerate.sh --check`.
+- **The exception**: a PR that edits a moved check's own files, or whose signer verdict keeps the check per PR
+  (`GATE-PER-PR`, or a KEEP for a feature variant), still runs it.
+- **The only whole-suite runs** are the twice-daily rows and the pre-cut rows. No lane launches a full-suite or
+  whole-crate run (lane rule 6).
+- **A red at a branch tip** goes to its owner from `rr/lintcut/sched-owners.tsv` and is fixed forward the same day.
+  A cut is refused while any moved check is red or missing.
+- The kept worktree, which removes the first-step rebuild, is on trial on slot `n`.
+
+The measure is build-hours per merged PR and merges per hour, from `train/bin/measure/train-scorecard.py`.
