@@ -2,6 +2,12 @@
 # ec2-cancel-queued.sh <tag>: TERM the ONE queue waiter whose fd1 is ~/review_lane/detached/<tag>.log, only while the
 # log has no "REMOTE-RUN START" (a running job keeps the lock: never kill it this way). Exact pid, ppid!=1, printed first.
 set -eu; tag=$1
+# L6 12 Dec (optimiser ask 05:5xZ): the started-check ran only BEFORE the TERM, so a waiter that took its lock in between
+# (l6nr16242-50297347-w, 05:44:42Z) got a false NOT-RUN stamp and the script said success; slot-mover then kept a twin.
+# Now, after the TERM, it polls every 1 s for up to 30 s: REMOTE-RUN START in the log -> REFUSE, exit 1, no stamp (the
+# mover's _finish then cancels the COPY); the waiter gone with no START -> stamp NOT-RUN, exit 0; still alive at 30 s ->
+# KILL it, re-check START once (none -> stamp, exit 0; START -> REFUSE, exit 1). In plain English: it waits to see whether
+# the stopped row really stopped or had already started, and says which.
 # L6 2 Dec (XO: a row that never ran is NOT-RUN, never red): after the TERM, stamp the job's own log with a NOT-RUN line
 # (reason from L6_CANCEL_REASON, e.g. "moved-to-<newtag>"), so any reader of a DETACHED-END rc=1 with 0 steps sees why.
 R=$(printf %s "${L6_CANCEL_REASON:-cancelled}" | tr -cd 'a-zA-Z0-9._:-')
@@ -12,4 +18,4 @@ timeout 90 ssh -i $D/k -o UserKnownHostsFile=$KH -o StrictHostKeyChecking=yes -o
 grep -q 'REMOTE-RUN START' \$L && { echo 'REFUSE: $tag already started'; exit 1; }
 p=''; for f in /proc/[0-9]*/fd/1; do [ \"\$(readlink \$f 2>/dev/null)\" = \"\$L\" ] || continue; q=\${f#/proc/}; q=\${q%%/*}; pp=\$(awk '{print \$4}' /proc/\$q/stat); a=\$(tr '\0' ' ' < /proc/\$q/cmdline | cut -c1-90); echo \"cand \$q ppid=\$pp \$a\"; case \"\$a\" in *build-vm-queue*) [ \"\$pp\" != 1 ] && p=\"\$p \$q\";; esac; done
 set -- \$p; [ \$# -eq 1 ] || { echo \"REFUSE: \$# queue candidates\"; exit 1; }
-kill -TERM \$1 && sleep 3; echo \"NOT-RUN cancelled-while-queued utc=\$(date -u +%FT%TZ) reason=$R\" >> \$L; echo \"TERMed \$1\"; tail -n 3 \$L | cut -c1-150"
+kill -TERM \$1; i=0; while [ \$i -lt 30 ]; do grep -q 'REMOTE-RUN START' \$L && { echo \"REFUSE: $tag started during cancel (REMOTE-RUN START after the TERM): no NOT-RUN stamp\"; exit 1; }; kill -0 \$1 2>/dev/null || break; sleep 1; i=\$((i+1)); done; kill -0 \$1 2>/dev/null && { kill -KILL \$1; sleep 1; echo \"KILLed \$1 (alive 30 s after TERM)\"; }; grep -q 'REMOTE-RUN START' \$L && { echo \"REFUSE: $tag started during cancel (REMOTE-RUN START after the TERM): no NOT-RUN stamp\"; exit 1; }; echo \"NOT-RUN cancelled-while-queued utc=\$(date -u +%FT%TZ) reason=$R\" >> \$L; echo \"TERMed \$1\"; tail -n 3 \$L | cut -c1-150"
