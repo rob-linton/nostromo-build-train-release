@@ -27,9 +27,12 @@ if [ "${L6_GATED_SWEEP:-0}" != 1 ]; then EXC=" $(sed -n "s/^PER_PR_EXCLUDE = {\(
 eval "$(declare -f q | sed 's/head -n 40/head -n 6000/; s/grep -E -A4/grep -E -A12/; s/tail -n 8/tail -n 12/')"; L6_NEED=80; L6_CAP=260
 . /var/tmp/example-lane/rr/q-faildetail.sh   # FD (L7 draft): a failing step keeps its panic/assert lines and every [test-lane] line
 APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
+# L6 13 Dec (XO fold ruling): at a fold sha a sample_project-api row naming --test <stem> stays a serial cargo test (not nextest-lanes), so
+# the fold translator (l6_fold_wrap_q below) rewrites it into one run per stem; l6fold=1 only at a fold sha (one git cat-file)
+. "${L6_FOLD_TX_SH:-/var/tmp/example-lane/rr/fold-translate.sh}" || { echo "ERROR: fold translator (fold-translate.sh) missing; nothing launched"; exit 2; }; l6_fold_kind "$H"; [ $? = 0 ] && l6fold=1 || l6fold=0
 NX="SAMPLECI_TEST_PG_HOST=${L6_NX_PG:-127.0.0.12} ../scripts/nextest-lanes.sh --slots ${L6_NX_SLOTS:-12} --"
 X=(); for r in "${R[@]}"; do r=${r//\$APIF/$APIF}; lab=${r%%|*}; cmd=${r#*|}
- if [[ "$cmd" == *'$TL cargo test --locked '* ]] && ! { [ -n "${L6_NX_EXCLUDE:-}" ] && [[ "$lab" =~ $L6_NX_EXCLUDE ]]; }; then args=${cmd#*'$TL cargo test --locked '}; pre=${cmd%%'$TL cargo test --locked '*}; args=${args% -- --test-threads=1}
+ if [[ "$cmd" == *'$TL cargo test --locked '* ]] && ! { [ -n "${L6_NX_EXCLUDE:-}" ] && [[ "$lab" =~ $L6_NX_EXCLUDE ]]; } && ! { [ "$l6fold" = 1 ] && [[ "$cmd" == *sample_project-api* ]] && [[ "$cmd" =~ --test[=\ ] ]]; }; then args=${cmd#*'$TL cargo test --locked '}; pre=${cmd%%'$TL cargo test --locked '*}; args=${args% -- --test-threads=1}
   r="$lab|${pre}$NX --locked $args"
   # L6 8 Dec (XO 16:06 AEDT item 3): the -doc step only when the crate has a doctest, decided from the crate's source AT $H (a doc
   # comment line opening a ``` fence, or a doc = include_str!). No fence = the step would run 0 doctests = NO DATA, so it is dropped
@@ -43,6 +46,7 @@ X=(); for r in "${R[@]}"; do r=${r//\$APIF/$APIF}; lab=${r%%|*}; cmd=${r#*|}
    else echo "DOC-DROPPED ${lab%]}-doc] crate=$dc has no doctest at ${H:0:8} (no doc-comment fence under ${dm%/Cargo.toml}/src)" >&2; fi; fi
  fi; r=${r//\$TL/$TL}; c0=${r#*|}; r="${r%%|*}|( l6t0=\$(date +%s); $c0; l6r=\$?; echo STEPSECS=\$(( \$(date +%s)-l6t0 )); exit \$l6r )"; case "$r" in *'$TL'*|*'$APIF'*) echo "ERROR unexpanded $r"; exit 9;; esac; X+=("$r"); done
 [ -n "${L6_GATED_SHOW:-}" ] && printf '%s\n' "${X[@]}" | cut -c1-160 >&2
+. "${L6_FOLD_TX_SH:-/var/tmp/example-lane/rr/fold-translate.sh}" && l6_fold_wrap_q || { echo "ERROR: fold translator (fold-translate.sh) missing or no q(); nothing launched"; exit 2; }   # L6 13 Dec (XO ruling): q translates `cargo test -p sample_project-api --test <stem>` at a fold sha (FOLD-TX), sets L6_KEEP_X for fold markers, refuses = ERROR, no launch; pre-fold: byte-identical
 q ${L6_NX_TAGPFX:-gatednx}${L6_TAGSFX:-}-${H:0:8}-${L6_SLOT} $H "${X[@]}"
-) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|DOC-DROPPED|DOC-KEPT-UNSURE'
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^FOLD-TX|DOC-DROPPED|DOC-KEPT-UNSURE'
 )

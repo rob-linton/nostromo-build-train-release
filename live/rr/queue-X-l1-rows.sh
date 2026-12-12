@@ -29,6 +29,7 @@ steps=(); real=0; for s in "$@"; do
     steps+=("T:node-fingerprint-SKIPPED|echo SKIPPED T:node-fingerprint, the fingerprint scan did NOT run: cluster-mode is off by the Captain order, gated-rows.py PER_PR_EXCLUDE, observer 08:39"); continue; fi
   steps+=("${s//@TL@/$TL}"); real=$((real+1)); done
 [ $real -gt 0 ] || { echo "ERROR: no step left to launch for ${T} (only skipped steps)"; exit 2; }
+. "${L6_FOLD_TX_SH:-/var/tmp/example-lane/rr/fold-translate.sh}" && l6_fold_wrap_q || { echo "ERROR: fold translator (fold-translate.sh) missing or no q(); nothing launched"; exit 2; }   # L6 13 Dec (XO ruling): q translates `cargo test -p sample_project-api --test <stem>` at a fold sha (FOLD-TX), sets L6_KEEP_X for fold markers, refuses = ERROR, no launch; pre-fold: byte-identical
 q ${T}-${H:0:8}-${L6_SLOT} $H "${steps[@]}"
-) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^SKIPPED '
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^SKIPPED |^FOLD-TX'
 )

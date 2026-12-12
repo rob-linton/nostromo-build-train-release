@@ -352,7 +352,8 @@ print(base64.b64encode(json.dumps(d).encode()).decode())' 2>/dev/null) || l6rcb=
   l6st=; case "$(basename "$g")" in test-*) l6st="unset CHECK_TESTS_LANE_BATCH RUST_TEST_THREADS LC_DB_PREFIX CARGO_TARGET_DIR; ";; esac   # L6 2 Dec 09:3xZ (XO): +LC_DB_PREFIX CARGO_TARGET_DIR (test-ci-isolated-test-runner failed 10+1 arms on the slot values). L6 2 Dec: a self-test asserts the gate DEFAULTS (test-check-tests-lane wants --batch 25); the slot-wide batch-100 export must not reach it
   A+=("T:$lb|( export SAMPLECI_TEST_LANES=10-33 SAMPLECI_TEST_LANE_WAIT=1800; ${l6lk}${l6mon}${l6st}${l6se}echo LOAD-START \$(cut -d' ' -f1-3 /proc/loadavg); t0=\$(date +%s); o=\$(mktemp); ${l6rc}${l6gc}${l6mf}${l6nb}${l6tlx}${pre}$gx > \$o 2>&1; r=\$?; ${l6nbr}${l6tly} cat \$o; G=$g; $(cat /var/tmp/example-lane/rr/l6-gateev.snip); mkdir -p \$HOME/review_lane/raw/gate-logs; cp \$o \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh)-\$(date -u +%H%M%S).log 2>/dev/null; echo GATE-LOG-KEPT \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh); rm -f \$o; echo STEPSECS=\$(( \$(date +%s)-t0 )) LOAD-END \$(cut -d' ' -f1-3 /proc/loadavg); exit \$r )")
 done
-q ${TP}-${H:0:8}-${L6_SLOT} $H "${A[@]}"
+. "${L6_FOLD_TX_SH:-/var/tmp/example-lane/rr/fold-translate.sh}" && l6_fold_wrap_q || { echo "ERROR: fold translator (fold-translate.sh) missing or no q(); nothing launched"; exit 2; }   # L6 13 Dec (XO ruling): q translates `cargo test -p sample_project-api --test <stem>` at a fold sha (FOLD-TX), sets L6_KEEP_X for fold markers, refuses = ERROR, no launch; pre-fold: byte-identical
+q ${TP}-${H:0:8}-${L6_SLOT} $H "${A[@]}" || exit $?   # L6 13 Dec: a fold refusal (rc 2) skips the WCG report
 [ "$l6wcg_mode" != off ] && declare -F l6wcg_report >/dev/null && l6wcg_report   # TEST-SCOPE-B guard: report the launch (switch on only)
-) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^TL-DUP |^TL-BASE |^WCG |^TL-NOTDUE|^NARROW-BASE |^GATEROW-LAUNCH '
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^FOLD-TX|^TL-DUP |^TL-BASE |^WCG |^TL-NOTDUE|^NARROW-BASE |^GATEROW-LAUNCH '
 )

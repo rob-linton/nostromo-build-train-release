@@ -29,10 +29,11 @@ NXR() { # label, output name, nextest args: run, keep the full log on the host, 
 # steps to this row after sampleci-doc, so R1 and a PR's other test steps share ONE row. Unset (every existing caller) = no change.
 PPX=(); [ -z "${L6_PP_EXTRA_FILE:-}" ] || { [ -r "$L6_PP_EXTRA_FILE" ] && mapfile -t PPX < <(grep -E "^T:[^|]+\|" "$L6_PP_EXTRA_FILE") && [ ${#PPX[@]} -gt 0 ] || { echo "ERROR L6_PP_EXTRA_FILE $L6_PP_EXTRA_FILE unreadable or holds no T: step"; exit 2; }; PPX=("${PPX[@]//@TL@/$TL}"); }   # @TL@ = the slot lane wrapper, as rows-run expands it
 API_STEP="$(NXR T:api-full api "-p sample_project-api --features $APIF")"; [ -n "${L6_PP_SKIP_API:-}" ] && API_STEP="T:api-skipped|echo API-STEP-SKIPPED L6_PP_SKIP_API: the api leg ran in an earlier row at this sha"
+. "${L6_FOLD_TX_SH:-/var/tmp/example-lane/rr/fold-translate.sh}" && l6_fold_wrap_q || { echo "ERROR: fold translator (fold-translate.sh) missing or no q(); nothing launched"; exit 2; }   # L6 13 Dec (XO ruling): q translates `cargo test -p sample_project-api --test <stem>` at a fold sha (FOLD-TX), sets L6_KEEP_X for fold markers, refuses = ERROR, no launch; pre-fold: byte-identical
 q ${L6_PPTAG:-cut33pp}${L6_TAGSFX:-}-$S-${L6_SLOT} $H \
  "$API_STEP" \
  "$(NXR T:sampleci-nx sampleci "$HP")" \
  "T:sampleci-inference-serial|mkdir -p $D; R=$D/$S-hinf.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked -p sampleci-inference --features inference-engine,test-license-injection --no-fail-fast > \$R 2>&1; l6r=\$?; grep -E '^test .* FAILED|^test result|panicked' \$R | head -n 60; (exit \$l6r)" \
  "T:sampleci-doc|mkdir -p $D; R=$D/$S-hdoc.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked $HP -p sampleci-inference --doc > \$R 2>&1; l6r=\$?; grep -E 'FAILED|^test result: FAILED|^error' \$R | head -n 60; grep -c '^test result: ok' \$R; (exit \$l6r)" "${PPX[@]}"
-) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error'
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^FOLD-TX'
 )
