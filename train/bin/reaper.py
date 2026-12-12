@@ -41,17 +41,28 @@ ROUND = int(os.environ.get("TRAIN_REAPER_ROUND", "60"))
 GRACE_S = int(os.environ.get("TRAIN_REAPER_GRACE_S", "180"))          # wait this long after a head move
 MIN_AGE_S = int(os.environ.get("TRAIN_REAPER_MIN_AGE_S", "90"))       # never act on a row younger than this
 MAX_ACTS = int(os.environ.get("TRAIN_REAPER_MAX_ACTS", "6"))          # rows ended per round, at most
-NEAR_DONE = float(os.environ.get("TRAIN_REAPER_NEAR_DONE", "0.85"))   # leave a row past this share of its kind's p90 run
+# L6 12 Dec (Captain 08:09Z (a) / optimiser (A)): 0 = off. The signer reads only current-head rows, so a row at a replaced head is void
+# however far it got; 72 h of the store had 18 rows / 6.7 row-hours kept by the old 0.85 after their head moved.
+NEAR_DONE = float(os.environ.get("TRAIN_REAPER_NEAR_DONE", "0"))      # leave a row past this share of its kind's p90 run (0 = never)
+# L6 12 Dec (observer YES ~09:00Z to points 1-5; the 6 Dec red-reproduction exemption withdrawn; v2: never-list from REAPER-NEVER only).
+# L6 12 Dec (Captain 08:09Z (a) / optimiser (A)): a replaced head of an OPEN change is ended AT ONCE (the confirm() GitHub read just
+# before acting is the guard). The 180 s grace plus the 60 s round held every such row 188-305 s after the move (72 h: 124 rows ended,
+# median 213 s late). GRACE_S and MIN_AGE_S still apply to MERGED/CLOSED changes.
+REPLACED_GRACE_S = int(os.environ.get("TRAIN_REAPER_REPLACED_GRACE_S", "0"))
+REPLACED_MIN_AGE_S = int(os.environ.get("TRAIN_REAPER_REPLACED_MIN_AGE_S", "0"))
+MAX_WAITER_ACTS = int(os.environ.get("TRAIN_REAPER_MAX_WAITER_ACTS", "10"))   # local slot waiters cancelled per round, at most
 RULE = os.environ.get("TRAIN_REAPER_RULE", "head")
 STALE_FACTS_S = 300
 # usual 90th-percentile run in minutes by kind (white paper table 8); the store's own history replaces these when it has 30 rows
 P90_MIN = {"cover": 22, "gate": 22, "gated": 38, "lane": 40, "vector": 88, "tests-lane": 149, "other": 63, "sim": 40}
 
 NEVER = re.compile(
-    r"^(l9union|l6-union|syncmo|l\d+smo|cr[a-z0-9]|gatedr\d|cut\d|l1sl|l6vbc|rc\d|pre-|intpp|c\d+dry|l\d+so\d|sim)")
+    r"^(l9|l6-union|syncmo|l\d+smo|cr[a-z0-9]|gatedr\d|cut\d|l1sl|l6vbc|rc\d|pre-|intpp|c\d+dry|l\d+so\d|sim)")
 NEVER_KINDS = {"union", "release", "sim"}
 LANE_LEFT = "lane row launched after its commit stopped being the head, or the move time is not on record: left"
-BY_CONSTRUCTION = re.compile(r"^(cover|gatefsc|gatecfsc|gate|gated)\d")
+# L6 12 Dec (Captain 08:09Z (a) / optimiser (A)): gatedw/gatedx/gatednx/gatedwb rows (queue-X-gated-nx.sh) are launched at the head too;
+# the old "^(cover|gatefsc|gatecfsc|gate|gated)\d" missed them, so they fell to the lane rule and were "left".
+BY_CONSTRUCTION = re.compile(r"^(cover|gate[a-z]{0,4})\d")
 CLONES = [os.path.expanduser(p) for p in ("~/src/sample_project6", "~/src/sample_project")]
 _contains_cache = {}
 
@@ -151,6 +162,26 @@ def load_never(path=None):
     return out
 
 
+def load_allow(path=None):
+    """rr/headgate-allow.txt (L6 12 Dec (Captain 08:09Z (a) / optimiser (A))): the stems (one regex a line, '#' comments) the fleet has
+    named as rows that run at a commit that is not the head on purpose (diagnostics, red-before). Since rr/headgate.sh (12 Dec) refuses
+    any other launch at a non-head commit, this list replaces the old "lane row launched after the move" rule. Unreadable = None
+    (the old rule applies)."""
+    try:
+        lines = open(path or os.path.join(T.RR, "headgate-allow.txt")).read().splitlines()
+    except OSError:
+        return None
+    out = []
+    for line in lines:
+        v = re.split(r"\s#", line, 1)[0].strip()
+        if v and not v.startswith("#"):
+            try:
+                out.append(re.compile(v))
+            except re.error:
+                pass
+    return out
+
+
 def never_reason(row, protect, named=None):
     if row["tag"] in protect:
         return "pp-protect.txt"
@@ -205,7 +236,7 @@ def decide(row, f, now):
         was_head = inside is False
     ev.update(twin=twin, was_head=was_head)
     age = now - (row["started_at"] or row["queued_at"] or now)
-    if age < MIN_AGE_S:
+    if age < (REPLACED_MIN_AGE_S if ch["state"] == "OPEN" else MIN_AGE_S):   # L6 12 Dec (Captain 08:09Z (a) / optimiser (A))
         return "wait", f"row is {age} s old", ev
     def lane_left():
         # Observer, 6 Dec: a lane launches rows by hand at a commit that is not the head ON PURPOSE (a red reproduction
@@ -214,6 +245,14 @@ def decide(row, f, now):
         # the change merged or closed). Launched after, or the time of the move is not on record: left alone, listed as left.
         if BY_CONSTRUCTION.match(row["stem"]):
             return False
+        # L6 12 Dec (Captain 08:09Z (a) / optimiser (A)): with rr/headgate.sh refusing every launch at a non-head commit, a lane row at
+        # a replaced head is left only when its stem is on rr/headgate-allow.txt (72 h: 8 rows / 7.0 row-hours were "left" by the old
+        # rule). No allowlist read (None) = the old rule below.
+        allow = f.get("allow")
+        if allow is not None:
+            hit = next((rx.pattern for rx in allow if rx.search(row["stem"])), None)
+            ev.update(allowlist=hit)
+            return hit is not None
         launched = row.get("launched_at") or row.get("queued_at") or row.get("started_at")
         left = (ch["closed_seen"] if ch["state"] in ("MERGED", "CLOSED") else f.get("left_at", {}).get((row["pr"], sha)))
         ev.update(launched_at=launched, head_left_at=left)
@@ -238,7 +277,7 @@ def decide(row, f, now):
     if same is None:
         return "unknown", TREE_UNREAD, ev
     moved = f["moved_at"].get((row["pr"], ch["head"]))
-    if moved is not None and now - moved < GRACE_S:
+    if moved is not None and now - moved < REPLACED_GRACE_S:   # L6 12 Dec (Captain 08:09Z (a) / optimiser (A)): 0 = at once
         return "wait", "head moved less than the grace ago", ev
     if row["state"] == "running" and row["started_at"]:
         p90 = f["p90"].get(row["kind"], P90_MIN.get(row["kind"], 60) * 60)
@@ -297,7 +336,10 @@ def gather(c):
     except Exception:   # noqa: BLE001  (table not there yet)
         pass
     f["live"] = live
+    # L6 12 Dec (observer YES ~09:00Z, condition (a)): the release-cut members, the main-red fix and the cut-path rows are lines of
+    # <STATE>/REAPER-NEVER (copied there from rr/class-release.txt, which is being retired); the reaper reads no other list for them.
     f["never"] = load_never()
+    f["allow"] = load_allow()
     f["contains"] = contains
     f["same_tree"] = same_tree
     return f, None
@@ -360,7 +402,144 @@ def end_row(row, ev):
         tool = "stop"
     last = ((out or "") + (err or "")).strip().splitlines()[-1:] or [""]
     ok = (tool == "cancel" and "TERMed" in last[0]) or (tool == "stop" and last[0].startswith("STOPPED"))
+    # L6 12 Dec (Captain 08:09Z (a) / optimiser (A)): when the fleet tool finds no process of the shape it expects (an orphaned queue
+    # record: 161 "REFUSE: 0 queue candidates" for one row, l4sgr16225-e8667e4c-v, 11-12 Dec; or no single timeout group), the row is
+    # stopped the fleet's pgroup way: rr/reap-pgid.sh TERMs the literal process group of `bash <tag>.sh` on the host, reads it back,
+    # and appends the NOT-RUN and "DETACHED-END rc=143 ... (reaper: head replaced by <new8>)" lines if absent, so the mover and the
+    # signer never read RUNNING. Any other refusal (already started / ended / protected) is final, as before.
+    if not ok and re.search(r"\b0 queue candidates|\b0 timeout candidates|not its own group leader", last[0]) and row.get("host"):
+        new8 = (ev.get("head") or "none")[:8] if ev.get("change_state") == "OPEN" else str(ev.get("change_state")).lower()
+        rc, out, err = T.run(["bash", os.path.join(T.RR, "reap-pgid.sh"), row["host"], row["tag"], new8], timeout=330)
+        last = ((out or "") + (err or "")).strip().splitlines()[-1:] or [""]
+        tool += "+pgid"
+        ok = last[0].startswith(("STOPPED-PGID", "GONE-STAMPED"))
     return ok, tool, rc, last[0][:200]
+
+
+WAITER_SHA = re.compile(r"\b([0-9a-f]{40})\b")
+
+
+def waiter_pr(hint):
+    """The PR a slot waiter's hint names: "#<PR>", else a cover/gated<PR> or a lane stem's last 5 digits on any word."""
+    m = re.search(r"#(\d{4,6})\b", hint)
+    if m:
+        return int(m.group(1)), None
+    for w in hint.split():
+        m = re.match(r"^(cover|gated)(nx)?(\d{4,6})", w) or re.fullmatch(r"[a-z][a-z0-9]*?(\d{5})[a-z]*", w)
+        if m:
+            return int(m.group(m.lastindex)), w
+    return None, None
+
+
+def read_waiters(path=None):
+    """rr/slotpick-waiters.tsv: id class enq seen pid lastwait hint (tab-separated, the ordered picker's list). -> [dict]."""
+    out = []
+    try:
+        lines = open(path or os.path.join(T.RR, "slotpick-waiters.tsv"), errors="replace").read().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        c = line.split("\t")
+        if len(c) < 7 or not c[4].isdigit():
+            continue
+        hint = c[6] or c[0].split("|", 1)[0]
+        m = WAITER_SHA.search(hint)
+        if not m:
+            continue   # a hint with no commit (lp.sh's "<tag> #<PR>"): lp_postpick re-checks that head after its pick
+        pr, word = waiter_pr(hint)
+        words = [w for w in hint.split() if w != m.group(1)]
+        tag = next((w for w in words if re.fullmatch(r"[a-z][a-z0-9_]*\d{4,6}[a-z0-9_]*", w)), word or "")
+        out.append({"pid": int(c[4]), "sha": m.group(1), "pr": pr, "tag": tag, "hint": hint})
+    return out
+
+
+def kill_waiter(pid, sha):
+    """TERM one local slot waiter by its literal pid (and its own slotpick.sh children), only when /proc shows that pid's command
+    line still carries the row's commit (a reused pid is never touched). Read back for 5 s. -> (ok, said)."""
+    try:
+        cmd = open(f"/proc/{pid}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace")
+    except OSError:
+        return False, "gone before the stop"
+    if sha not in cmd:
+        return False, f"pid {pid} no longer runs this row ({cmd[:80]})"
+    kids = []
+    for d in os.listdir("/proc"):
+        if d.isdigit():
+            try:
+                st = open(f"/proc/{d}/stat").read().rsplit(")", 1)[1].split()
+                if int(st[1]) == pid and b"slotpick.sh" in open(f"/proc/{d}/cmdline", "rb").read():
+                    kids.append(int(d))
+            except (OSError, IndexError, ValueError):
+                pass
+    for k in [pid] + kids:
+        try:
+            os.kill(k, 15)
+        except OSError:
+            pass
+    for _ in range(50):
+        if not any(os.path.exists(f"/proc/{k}") for k in [pid] + kids):
+            return True, f"TERMed waiter pid {pid}" + (f" and slotpick {kids}" if kids else "")
+        time.sleep(0.1)
+    return False, f"pid {pid} still alive 5 s after TERM"
+
+
+def reap_waiters(c, f, m, now, told):
+    """L6 12 Dec (Captain 08:09Z (a) / optimiser (A)): a LOCAL slot waiter (rr/slotpick-waiters.tsv) whose hint names a commit of an
+    OPEN change that is no longer its head (rule "head": that commit was seen as the change's head), or a MERGED/CLOSED change, is
+    cancelled at once by killing its listed pick pid, after the same confirm() GitHub read. One NOT-LAUNCHED placement line is written
+    first (why=head-moved), so the launcher's res() finds it and writes no "error" line. Never-list rows are left. 72 h: 11 rows /
+    7.1 row-hours were launched after their head moved, from a wait like this."""
+    out, acts = [], 0
+    for w in read_waiters():
+        if w["pr"] is None or w["pr"] not in f["changes"]:
+            continue
+        ch = f["changes"][w["pr"]]
+        row = {"tag": w["tag"] or f"waiter{w['pr']}", "stem": (w["tag"] or "").split("-")[0], "kind": "waiter", "pr": w["pr"],
+               "sha": w["sha"], "sha8": w["sha"][:8]}
+        if never_reason(row, f["protect"], f.get("never")) or ch["head"] == w["sha"]:
+            continue
+        if w["sha"] in f["pinned"] or w["sha"] in f["open_heads"]:
+            continue
+        closed = ch["state"] in ("MERGED", "CLOSED")
+        was_head = w["sha"] in f["heads_seen"].get(w["pr"], set()) or w["sha"][:8] in f.get("heads8", {}).get(w["pr"], ())
+        if not closed and not was_head:
+            continue
+        allow = f.get("allow") or []
+        if any(rx.search(row["stem"]) for rx in allow):
+            continue
+        key = f"waiter:{w['pid']}:{w['sha'][:8]}"
+        ev = dict(pr=w["pr"], row_sha=w["sha"], head=ch["head"], change_state=ch["state"], pid=w["pid"], hint=w["hint"][:160])
+        if not (m == "all" or m == "queued"):
+            if told.get(key) != "would":
+                T.emit(c, "reaper.would_cancel_waiter", row["tag"], mode=m, **ev)
+                told[key] = "would"
+            continue
+        if acts >= MAX_WAITER_ACTS:
+            break
+        ok, how = confirm(w["pr"], ev)
+        if not ok:
+            if told.get(key) != "unconfirmed":
+                T.emit(c, "reaper.waiter_unconfirmed", row["tag"], detail=how, **ev)
+                told[key] = "unconfirmed"
+            continue
+        new8 = (ch["head"] or "")[:8] if not closed else ch["state"].lower()
+        line = (f"{T.iso(now)} NOT-LAUNCHED {row['tag']}-{w['sha'][:8]} pr={w['pr']} head={w['sha'][:8]} why=head-moved :: "
+                f"reaper: head replaced by {new8}; slot waiter pid {w['pid']} cancelled before its pick")
+        try:
+            fd = os.open(os.path.join(T.RR, "placements.log"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o664)
+            try:
+                os.write(fd, (line[:4000] + "\n").encode())
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+        done, said = kill_waiter(w["pid"], w["sha"])
+        acts += 1
+        T.emit(c, "reaper.waiter_cancelled" if done else "reaper.waiter_refused", row["tag"], said=said, confirmed=how, **ev)
+        told[key] = "cancelled" if done else "refused"
+        out.append(("waiter-cancelled" if done else "waiter-refused", row["tag"], said))
+        c.commit()
+    return out
 
 
 def mode(force_dry):
@@ -393,7 +572,7 @@ def one_round(c, force_dry=False):
         return []
     now = T.now()
     told = json.loads(T.kv_get(c, "reaper.told", "{}"))       # tag -> verdict already recorded, so each row is logged once
-    told = {t: v for t, v in told.items() if any(r["tag"] == t for r in f["live"])}
+    told = {t: v for t, v in told.items() if t.startswith("waiter:") or any(r["tag"] == t for r in f["live"])}
     out, acts, unread, unread_ev = [], 0, [], {}
     for row in sorted(f["live"], key=lambda r: r["started_at"] or r["queued_at"] or 0):
         verdict, why, ev = decide(row, f, now)
@@ -436,6 +615,12 @@ def one_round(c, force_dry=False):
         told[row["tag"]] = "ended" if done else "refused"
         out.append(("ended" if done else "refused", row["tag"], last))
         c.commit()
+    try:   # L6 12 Dec (Captain 08:09Z (a) / optimiser (A)): local slot waiters at a replaced head
+        out += reap_waiters(c, f, m, now, told)
+    except Exception as e:   # noqa: BLE001  (a waiter read never stops the row reaping above)
+        T.emit(c, "reaper.error", "waiters", err=f"{type(e).__name__}: {e}")
+    if len(told) > 2000:
+        told = dict(list(told.items())[-2000:])
     try:
         ust = json.loads(T.kv_get(c, "reaper.tree_unread", "{}"))
     except ValueError:

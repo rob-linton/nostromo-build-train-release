@@ -48,8 +48,10 @@ tw = row("cover15000g1a2b-bbbbbbbb-w", sha=NEW)
 ok("never seen as a head but the same gate runs at the current head (twin) -> end",
    R.decide(r, facts(seen=(NEW,), twins=[tw]), NOW)[0] == "end")
 ok("a twin with a different stem does not count", R.decide(r, facts(seen=(NEW,), twins=[row("cover15000g9999-bbbbbbbb-w", sha=NEW)]), NOW)[0] == "unknown")
-ok("head moved less than the grace ago -> wait", R.decide(r, facts(moved=NOW - 60), NOW)[0] == "wait")
-ok("row younger than the minimum age -> wait", R.decide(row("cover15000g1a2b-aaaaaaaa-q", started=NOW - 30), facts(), NOW)[0] == "wait")
+# L6 12 Dec (Captain 08:09Z (a) / optimiser (A)): a replaced head of an OPEN change is ended at once (no grace, no minimum age)
+ok("head moved 60 s ago -> end at once (replaced-head grace 0)", R.decide(r, facts(moved=NOW - 60), NOW)[0] == "end")
+ok("row 30 s old at a replaced head -> end at once (replaced-head minimum age 0)", R.decide(row("cover15000g1a2b-aaaaaaaa-q", started=NOW - 30), facts(), NOW)[0] == "end")
+ok("MERGED change, row 30 s old -> wait (MIN_AGE_S still applies to merged/closed)", R.decide(row("cover15000g1a2b-aaaaaaaa-q", started=NOW - 30), facts(state="MERGED", head=OTHER, closed_seen=NOW - 900), NOW)[0] == "wait")
 ok("commit pinned in a merge queue -> keep", R.decide(r, facts(pinned=[OLD]), NOW)[0] == "keep")
 ok("commit is another open change's head -> keep", R.decide(r, facts(open_heads=[NEW, OLD]), NOW)[0] == "keep")
 ok("pp-protect tag -> keep", R.decide(r, facts(protect=[r["tag"]]), NOW)[0] == "keep")
@@ -96,7 +98,10 @@ ok("change CLOSED -> end", R.decide(r, facts(state="CLOSED", head=OLD[:0] or OTH
 ok("change ended inside the grace -> wait", R.decide(r, facts(state="MERGED", head=OTHER, closed_seen=NOW - 30), NOW)[0] == "wait")
 ok("merged at the row's own commit -> keep (current head rule comes first)", R.decide(r, facts(state="MERGED", head=OLD, closed_seen=NOW - 900), NOW)[0] == "keep")
 long_run = row("cover15000g1a2b-aaaaaaaa-q", started=NOW - 21 * 60)
-ok("running past 85% of its kind's usual length -> keep", R.decide(long_run, facts(), NOW)[0] == "keep")
+ok("running past 85% of its kind's usual length -> end (NEAR_DONE off: a replaced head is void however far it got)", R.decide(long_run, facts(), NOW)[0] == "end")
+R.NEAR_DONE = 0.85
+ok("NEAR_DONE set back to 0.85 by env -> keep, as before", R.decide(long_run, facts(), NOW)[0] == "keep")
+R.NEAR_DONE = 0.0
 ok("a queued row is never 'nearly done' -> end", R.decide(row("cover15000g1a2b-aaaaaaaa-q", state="queued", started=NOW - 3 * 3600), facts(), NOW)[0] == "end")
 ok("queued row: sha unknown but the 8-hex matches one seen head -> end",
    R.decide(row("cover15000g1a2b-aaaaaaaa-q", state="queued", sha=None), facts(), NOW)[0] == "end")
@@ -112,7 +117,7 @@ ok("lane row for a merged change, launched before the merge -> end", R.decide(ro
 ok("lane row launched after the merge -> keep", R.decide(row("l3t15000-aaaaaaaa-w", started=NOW - 600), fm, NOW)[0] == "keep")
 fh = facts(seen=(NEW,)); fh["heads8"] = {15000: {"aaaaaaaa"}}
 ok("head known only from the signer's log (8-hex) -> end", R.decide(r, fh, NOW)[0] == "end")
-fh["heads8"] = {15001: {"aaaaaaaa"}}
+fh["heads8"] = {85001: {"aaaaaaaa"}}
 ok("the signer saw that 8-hex on a different change -> unknown", R.decide(r, fh, NOW)[0] == "unknown")
 fc = facts(seen=(NEW,)); fc["contains"] = lambda h, s8: False
 ok("cover row, head history unknown, commit does not contain the current head -> end", R.decide(r, fc, NOW)[0] == "end")
@@ -123,9 +128,9 @@ ok("cover row, containment cannot be told -> unknown", R.decide(r, fc, NOW)[0] =
 fc["contains"] = lambda h, s8: False
 ok("a lane row gets no by-construction credit -> unknown", R.decide(row("l1hr15000-aaaaaaaa-w"), fc, NOW)[0] == "unknown")
 nf = os.path.join(T.STATE, "REAPER-NEVER"); os.makedirs(T.STATE, exist_ok=True)
-open(nf, "w").write("# fixture\ntag:^l5gs13\nsha:aaaaaaaa\npr:15001\ntag:([bad\nnonsense line\n")
+open(nf, "w").write("# fixture\ntag:^l5gs13\nsha:aaaaaaaa\npr:85001\ntag:([bad\nnonsense line\n")
 nv = R.load_never(nf)
-ok("REAPER-NEVER: a bad regex and a nonsense line are ignored, the rest load", len(nv["tag"]) == 1 and nv["sha"] == ["aaaaaaaa"] and nv["pr"] == {15001})
+ok("REAPER-NEVER: a bad regex and a nonsense line are ignored, the rest load", len(nv["tag"]) == 1 and nv["sha"] == ["aaaaaaaa"] and nv["pr"] == {85001})
 fn = facts(); fn["never"] = nv
 ok("REAPER-NEVER sha: a row at a named commit -> keep", R.decide(r, fn, NOW)[0] == "keep")
 fn["never"] = R.load_never("/nonexistent")
@@ -135,6 +140,26 @@ ok("REAPER-NEVER tag: l5gs13lab row -> keep", R.decide(row("l5gs13lab-aaaaaaaa-q
 ok("REAPER-NEVER tag does not catch other rows -> end", R.decide(r, fn, NOW)[0] == "end")
 fn["never"] = {"tag": [], "sha": [], "pr": {15000}}
 ok("REAPER-NEVER pr: every row of a named change -> keep", R.decide(r, fn, NOW)[0] == "keep")
+# L6 12 Dec (Captain 08:09Z (a) / optimiser (A)): never-list additions and the allowlist that replaces the lane-left rule
+fa = facts(); fa["left_at"] = {(15000, OLD): NOW - 300}
+fa["allow"] = [__import__("re").compile("^l6tb"), __import__("re").compile("fk$")]
+ok("allowlist loaded: lane row launched after the move, stem not listed -> end", R.decide(row("l3t15000-aaaaaaaa-w", started=NOW - 200), fa, NOW)[0] == "end")
+ok("allowlist loaded: lane row move time unknown, not listed -> end", R.decide(row("l3t15000-aaaaaaaa-w", started=NOW - 600), dict(fa, left_at={}), NOW)[0] == "end")
+ok("allowlist loaded: a red-before stem on the list -> keep (left)", R.decide(row("l6tb15000-aaaaaaaa-w", started=NOW - 200), fa, NOW)[:2] == ("keep", R.LANE_LEFT))
+ok("gatedw row is by construction (launched at the head) -> end even with the old lane rule", R.decide(row("gatedw15000-aaaaaaaa-w", started=NOW - 200), fl, NOW)[0] == "end")
+for t_ in ("l9vs15000-aaaaaaaa-q", "l9tl15000-aaaaaaaa-q", "l9rdd-aaaaaaaa-q"):
+    ok(f"l9 base-tip row {t_} -> keep (never list)", R.decide(row(t_), facts(), NOW)[0] == "keep")
+# v2 (observer condition (a)): the class-release entries now live in REAPER-NEVER as pr:<N> and tag:^<stem>
+nf2 = os.path.join(T.STATE, "REAPER-NEVER2"); open(nf2, "w").write("pr:85000  # class-release.txt: member\ntag:^l6msd  # class-release.txt: pre-cut\n")
+fr = facts(); fr["never"] = R.load_never(nf2)
+ok("REAPER-NEVER pr line copied from class-release -> keep", R.decide(r, fr, NOW)[0] == "keep")
+fr["never"] = {"tag": fr["never"]["tag"], "sha": [], "pr": set()}
+ok("REAPER-NEVER tag:^<stem> copied from class-release -> keep", R.decide(row("l6msd85001-aaaaaaaa-q"), fr, NOW)[0] == "keep")
+ok("REAPER-NEVER tag:^<stem> does not catch another stem -> end", R.decide(row("l6msx15000-aaaaaaaa-q", started=NOW - 600), dict(fr, left_at={(15000, OLD): NOW - 300}, allow=[]), NOW)[0] == "end")
+ok("the reaper no longer reads rr/class-release.txt", not hasattr(R, "load_release"))
+ok("allowlist unreadable -> None (old lane rule)", R.load_allow("/nonexistent/x") is None)
+ok("waiter_pr: #PR in the hint", R.waiter_pr("queue-X-gaterow.sh " + OLD + " cover15000one scripts/x.sh #85000") == (15000, None))
+ok("waiter_pr: from a cover tag", R.waiter_pr("x " + OLD + " cover85001g1a2b scripts/x.sh")[0] == 85001)
 R.RULE = "twin"
 ok("rule twin: a replaced head with no twin -> unknown", R.decide(r, facts(), NOW)[0] == "unknown")
 ok("rule twin: with a twin -> end", R.decide(r, facts(twins=[tw]), NOW)[0] == "end")
