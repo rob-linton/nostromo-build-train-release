@@ -5,7 +5,9 @@ The goal it scores: the most PRs merged, as fast as possible, for the fewest bui
 Reads ~/train-v3/state.db (read-only), GitHub (gh), the signer's timer log and the rr switch files. Changes nothing.
 Sections: 1 merges and hours per merge; 2 a merged PR's journey by stage; 3 rows launched (per head, replaced heads,
 drafts, moved checks that leaked back); 4 ready PRs and what each waits on; 5 machine use (slots and cores busy, what the
-hours went on, idle while PRs wait, disk); 6 switches.
+hours went on, idle while PRs wait, disk); 6 switches; 7 outside authors (arm, rows, stranded heads); 8 the watchdog's
+alerts and failed units; 9 holds and merge refusals; 10 the scheduled run; 11 supply (drafts, stacked, conflicting), row
+faults and signer rounds.
 """
 import calendar, collections, json, os, re, sqlite3, subprocess, sys, time
 
@@ -176,3 +178,102 @@ print("6 SWITCHES present: " + " ".join(s for s in sw if os.path.exists(f"{RR}/{
 ps = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
 print("   loops: main merge " + ("UP" if "automerge-loop2.sh" in ps else "DOWN") + "; int merge " + ("UP" if "automerge-loop-l9.sh" in ps else ("idle, queue empty (the signer round restarts it)" if not open(f"{RR}/automerge-queue-int.txt").read().strip() else "DOWN WITH A QUEUE"))
       + "; signer timer " + ("UP" if "autosign-timer" in ps else "DOWN") + "; int stop marker " + ("PRESENT" if os.path.exists("/var/tmp/lane-nine/AMRUN-STOPPED") else "absent"))
+
+# 7 outside authors (guests): the arm that runs their standard checks, then their own rows. A guest head whose arm never
+#   ran gets no rows and cannot sign (12 Dec: #86298 sat 2 h 40 min behind a marker left by a start that exited 4).
+try:
+    GS = f"{RR}/guest-state"; HA = "/var/tmp/example-lane/arm_worker"
+    G = set(l.split("#")[0].strip() for l in open(f"{RR}/GUESTS") if l.split("#")[0].strip())
+    A = json.loads(gh("pr", "list", "-R", REPO, "--state", "open", "--limit", "500", "--json", "number,author,isDraft,headRefOid,labels,updatedAt,mergeable,baseRefName") or "[]")
+    isg = lambda p: p["author"]["login"] in G or ("app/" + p["author"]["login"]) in G or p["author"]["login"].startswith("dependabot")
+    gp = [p for p in A if isg(p)]; caps = " ".join(l.strip() for l in open(f"{RR}/GUEST-CAPS") if l.strip() and not l.startswith("#"))
+    print(f"7 OUTSIDE AUTHORS: {len(gp)} open ({sum(1 for p in gp if not p['isDraft'])} ready); caps: {caps}")
+    for p in sorted(gp, key=lambda x: x["number"]):
+        if p["isDraft"]: continue
+        n, H = p["number"], p["headRefOid"]; h8 = H[:8]; mk = f"{GS}/armed-{n}-{h8}"
+        hs = (c.execute("select head_since from changes where pr=?", (n,)).fetchone() or [0])[0] or 0
+        live = subprocess.run(["systemctl", "--user", "is-active", "-q", f"l6-guestarm-{n}-{h8}.service"]).returncode == 0
+        try: ran = any(re.search(rf"(^|\s)ARM {n} head={h8}", l) for l in open(f"{HA}/run-{n}-par.log", errors="replace"))
+        except OSError: ran = False
+        nrows = c.execute("select count(*) from rows where sha=?", (H,)).fetchone()[0]
+        nlive = c.execute("select count(*) from rows where sha=? and state in ('running','queued','waiting')", (H,)).fetchone()[0]
+        sv = c.execute("select verdict, classes from signer_last where pr=? and head like ?", (n, h8 + "%")).fetchone() or ("not read", "")
+        arm = "arm running" if live else "arm ran" if ran else (f"MARKER ONLY, {int((now-os.path.getmtime(mk))/60)} min old: no arm ran" if os.path.exists(mk) else "NOT ARMED")
+        flag = "  <-- STRANDED" if (not live and not ran and hs and now - hs > 900) else ""
+        print(f"   #{n} {h8} head {int((now-hs)/60) if hs else '?'} min old: {arm}; rows at head {nrows} ({nlive} live); signer {sv[0]} {sv[1]}{flag}")
+except Exception as e:
+    print("7 OUTSIDE AUTHORS: read failed:", e)
+
+# 8 the watchdog's own alerts in the window: it already watches for most stalls; read it before looking by hand
+try:
+    last = {}; cnt = collections.Counter()
+    for t, kind, subj, d in c.execute("select t, kind, subject, data from events where kind in ('watchdog.alert','watchdog.clear') and t>=? order by t", (T0 - 3600,)):
+        if kind == "watchdog.alert" and t >= T0: cnt[subj.split(" ")[0]] += 1
+        last[subj] = (kind, t, d)
+    stand = [(s, t, d) for s, (k, t, d) in last.items() if k == "watchdog.alert"]
+    print(f"8 WATCHDOG: alerts in the window by kind {dict(cnt)}; standing now: {len(stand)}")
+    for s, t, d in sorted(stand, key=lambda x: -x[1])[:8]:
+        print(f"   {time.strftime('%H:%M', time.gmtime(t))} {s}: {json.loads(d).get('message', '')[:170]}")
+    fu = subprocess.run(["systemctl", "--user", "--failed", "--no-legend", "--plain"], capture_output=True, text=True).stdout.split("\n")
+    fu = [l.split()[0] for l in fu if l.strip() and re.match(r"(train|l6-sched|l9)", l.strip())]
+    print("   failed train units: " + (", ".join(fu) or "none"))
+except Exception as e:
+    print("8 WATCHDOG: read failed:", e)
+
+# 9 holds and merge refusals: a signed PR can still be stopped by a label, a hold file or the merge step
+try:
+    hl = [(p["number"], ",".join(l["name"] for l in p["labels"] if re.search(r"hold", l["name"], re.I))) for p in A if not p["isDraft"] and any(re.search(r"hold", l["name"], re.I) for l in p["labels"])]
+    hf = sorted(f for f in os.listdir(RR) if re.fullmatch(r"HOLD-(\d+\.txt|ALL|MAIN|INTEGRATION)", f))
+    hi = sum(1 for l in open(f"{RR}/hold-int.txt") if l.strip() and not l.lstrip().startswith("#")) if os.path.exists(f"{RR}/hold-int.txt") else 0
+    hd8 = {p["number"]: p["headRefOid"][:8] for p in A}
+    sg = {r[0] for r in c.execute("select pr, head from signer_last where verdict='SIGN'") if hd8.get(r[0]) and r[1].startswith(hd8[r[0]])}
+    print(f"9 HOLDS: hold labels on ready PRs {hl}; hold files {hf}; integration hold list {hi} lines; SIGNED AND HELD: {[n for n, _ in hl if n in sg]}")
+    ref = collections.Counter(); ex = {}
+    for log in (f"{RR}/automerge.log", f"{RR}/automerge-l9.log"):
+        for l in open(log, errors="replace").read().splitlines()[-4000:]:
+            m = re.match(r"(\S+) REFUSE #(\d+) (.*)", l)
+            if m and re.match(r"\d{4}-\d\d-\d\dT", m.group(1)) and ts(m.group(1)) >= T0:
+                k = re.sub(r"#?\d{4,}|[0-9a-f]{8,}", "", m.group(3))[:60]; ref[(os.path.basename(log)[10:-4] or "main", k)] += 1; ex.setdefault((os.path.basename(log)[10:-4] or "main", k), set()).add(m.group(2))
+    print("   merge refusals in the window: " + ("; ".join(f"{k[0] or 'main'}: '{k[1]}' x{v} on #{', #'.join(sorted(ex[k])[:5])}" for k, v in ref.most_common(6)) or "none"))
+except Exception as e:
+    print("9 HOLDS: read failed:", e)
+
+# 10 the scheduled and pre-cut runs: every check moved off per PR must have run here; "listed" is not "ran"
+try:
+    sr = list(c.execute("select tag, sha, launched_at, state, rc, steps from rows where (tag like 'crsched%' or tag like 'crapisched%' or tag like 'crlint%' or tag like 'gatedcrsched%') and launched_at>=? order by launched_at", (now - 13 * 3600,)))
+    by = collections.defaultdict(list)
+    for tag, sha, la, st, rc, steps in sr:
+        s = json.loads(steps or "[]"); red = [l for r, l in s if r != 0]
+        by[(sha or tag.split("-")[1])[:8]].append((tag.split("-")[0], st, rc, len(s), red))
+    print(f"10 SCHEDULED RUN (last 13 h): {len(sr)} rows on {len(by)} commits" + ("" if sr else ": NONE LAUNCHED, so no moved check has run"))
+    for sha, rows_ in by.items():
+        st_ = collections.Counter("running" if s in ("running", "queued", "waiting") else "moved or not run" if s == "notrun" or (rc and n == 0) else "ended green" if rc == 0 and not red else "ENDED RED" for _, s, rc, n, red in rows_)
+        print(f"   {sha}: {dict(st_)}" + "".join(f"; RED {t}: {', '.join(red)[:120]}" for t, s, rc, n, red in rows_ if red))
+    tm = subprocess.run(["systemctl", "--user", "list-timers", "l6-sched-wholesuite.timer", "--no-legend"], capture_output=True, text=True).stdout.strip()[:60]
+    print(f"   next fire: {tm or 'TIMER NOT FOUND'}")
+except Exception as e:
+    print("10 SCHEDULED RUN: read failed:", e)
+
+# 11 supply and row faults: what the train cannot merge however fast it runs, and rows that produced nothing
+try:
+    dr = [p for p in A if p["isDraft"]]; ag = collections.Counter()
+    for p in dr:
+        a = (now - ts(p["updatedAt"])) / 3600; ag["under 6 h" if a < 6 else "6-24 h" if a < 24 else "over a day"] += 1
+    rd = [p for p in A if not p["isDraft"]]
+    stk = [p["number"] for p in rd if p["baseRefName"] not in BASES]; cf = [p["number"] for p in rd if p["mergeable"] == "CONFLICTING"]
+    print(f"11 SUPPLY: drafts {len(dr)} by last activity {dict(ag)}; ready {len(rd)}: stacked on another PR {len(stk)}, conflicting {len(cf)} {cf[:12]}")
+    z = [(tag.rsplit("-", 2)[0], rc) for tag, rc, steps in c.execute("select tag, rc, steps from rows where ended_at>=? and state='ended' and rc!=0", (T0,)) if not json.loads(steps or "[]")]
+    mv = c.execute("select count(*) from events where kind='row.notrun' and t>=?", (T0,)).fetchone()[0]
+    em = sum(1 for l in open(f"{RR}/strip-at-cut.log", errors="replace").read().splitlines()[-5000:] if "EMPTY" in l and re.match(r"\d{4}-\d\d-\d\dT", l) and ts(l.split()[0]) >= T0) if os.path.exists(f"{RR}/strip-at-cut.log") else 0
+    bs = sum(1 for l in open(f"{RR}/auto-one.log", errors="replace").read().splitlines()[-3000:] if "OVER-BUDGET" in l and re.match(r"\d{4}-\d\d-\d\dT", l) and ts(l.split()[0]) >= T0)
+    dup = collections.Counter()
+    for sha, steps in c.execute("select sha, steps from rows where launched_at>=? and pr is not null", (T0,)):
+        for lab in {l for r, l in json.loads(steps or "[]") if r == 0}: dup[(sha[:8], lab)] += 1
+    dd = [(k, v) for k, v in dup.items() if v > 1]
+    print(f"   ROW FAULTS: ended with an error and no step {len(z)} {z[:6]}; cancelled or moved before starting {mv}; rows emptied by the strip {em}; launch-budget stops {bs}; the same green step run twice at one head {len(dd)} {[f'{k[0]} {k[1]} x{v}' for k, v in dd[:4]]}")
+    rs = [(t, json.loads(d)) for t, d in c.execute("select t, data from events where kind='signer.round' and t>=? order by t", (T0,))]
+    if len(rs) > 1:
+        gaps = sorted((b[1]["started"] - a[0]) / 60 for a, b in zip(rs, rs[1:])); secs = sorted(x["secs"] for _, x in rs)
+        print(f"   SIGNER: {len(rs)} rounds; round median {secs[len(secs)//2]} s, longest {secs[-1]} s; idle between rounds median {gaps[len(gaps)//2]:.1f} min, longest {gaps[-1]:.1f} min")
+except Exception as e:
+    print("11 SUPPLY: read failed:", e)
