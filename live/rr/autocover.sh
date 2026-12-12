@@ -265,13 +265,13 @@ for wm in $(ls -tr "$RR"/launch/.wholecrate-held-* 2>/dev/null); do
   cover_launch "$p" "$H" "$h8"
 done
 rm -f "$RR/launch/.wholecrate-spent-$$"
-# L6 12 Dec (Captain #3/#4 via optimiser: GATES34); AUTO-ONE, optimiser + Captain throughput order via L6): once every AUTOONE_EVERY_S (300 s) a pass starts
+# L6 12 Dec (Captain #3/#4 via optimiser: GATES34); AUTO-ONE, optimiser + Captain throughput order via L6): once every AUTOONE_EVERY_S (60 s; was 300, optimiser PR-hour cut 12 Dec 12:0xZ) a pass starts
 # rr/auto-one.sh --sweep, detached and alone (flock on launch/.autoone.lock; a sweep still running is left to finish): every open
 # ready PR head on main or integration/ExampleOrg-agents gets l6one<PR> with the CI/named steps its launched rows lack (auto-one.sh
 # header: guards, coverage, kill switch rr/AUTO-ONE-OFF, log rr/auto-one.log). The gate row stays this script's cover<PR>one.
 if [ ! -e "${AUTOONE_OFF:-$RR/AUTO-ONE-OFF}" ] && [ -e "$RR/auto-one.sh" ] && [ "${AUTOCOVER_DRY:-0}" != 1 ]; then
   aos="$RR/launch/.autoone-sweep.stamp"
-  if [ ! -e "$aos" ] || [ $(( $(date +%s) - $(stat -c %Y "$aos") )) -ge "${AUTOONE_EVERY_S:-300}" ]; then touch "$aos"
+  if [ ! -e "$aos" ] || [ $(( $(date +%s) - $(stat -c %Y "$aos") )) -ge "${AUTOONE_EVERY_S:-60}" ]; then touch "$aos"
     # v5 (L6 12 Dec 08:5xZ): new lock name .autoone-sweep.lock (a v5 auto-one row still holds the old .autoone.lock on fd 7); a busy lock
     # is one line in rr/auto-one.log, so a stalled sweep shows.
     setsid bash -c 'exec 7>"$1/launch/.autoone-sweep.lock"; flock -n 7 || { echo "$(date -u +%FT%TZ) SWEEP-BUSY: launch/.autoone-sweep.lock held (a sweep still running, or a holder: fuser it); no sweep this pass" >> "${AUTOONE_LOG:-$1/auto-one.log}"; exit 0; }; timeout 1500 bash "$1/auto-one.sh" --sweep 7>&-' _ "$RR" </dev/null >/dev/null 2>&1 8>&- & fi; fi   # 8>&-: never hold a PR's lock

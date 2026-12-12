@@ -19,5 +19,5 @@ for ((i = 0; i < N; i++)); do
   if [ -e $D/AMRUN-STOPPED ]; then echo "$(date -u +%TZ) runner STOPPED ($(head -c 200 $D/AMRUN-STOPPED)); NOT restarting until a human removes $D/AMRUN-STOPPED" >> $LOG
   elif grep -qE '^[0-9]' /var/tmp/example-lane/rr/automerge-queue-int.txt && ! pgrep -f 'bash /var/tmp/lane-nine/amrun.sh' >/dev/null; then
     setsid nohup bash $D/amrun.sh >/dev/null 2>&1 < /dev/null 7>&- & echo "$(date -u +%TZ) started amrun.sh" >> $LOG; fi
-  [ $((i + 1)) -lt "$N" ] && sleep $(( 600 - ($(date +%s) - t0) > 60 ? 600 - ($(date +%s) - t0) : 60 ))
+  [ $((i + 1)) -lt "$N" ] && sleep 60   # L9 12 Dec (optimiser PR-hour cut, Captain: build server idle): rounds back to back, 60 s after each ends (was a 600 s period)
 done

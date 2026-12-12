@@ -2,7 +2,7 @@
 # auto-one.sh (NEW; installs as rr/auto-one.sh). L6 12 Dec (optimiser and Captain throughput order via L6: AUTO l6one for every
 # ready PR head, no hand step; Captain ONE BUILD PER PR HEAD). Usage:
 #   auto-one.sh --sweep                 every open, ready (non-draft) FLEET PR on main or integration/ExampleOrg-agents, at its current
-#                                       head (one gh pr list); at most AUTOONE_MAX_PER_SWEEP (4) new placements per sweep
+#                                       head (one gh pr list); at most AUTOONE_MAX_PER_SWEEP (12; was 4, optimiser PR-hour cut 12 Dec) new placements per sweep
 #   auto-one.sh <PR> <head40> <base>    one head
 # Called by autocover.sh at the end of each pass (detached, one at a time, every AUTOONE_EVERY_S, 300 s). Kill switch rr/AUTO-ONE-OFF.
 # AUTO_ONE_DRY=1: decide and print the row, place nothing, write no marker.
@@ -166,7 +166,7 @@ PY
 if [ "${1:-}" = --sweep ]; then
   l=$(timeout 90 gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number,isDraft,baseRefName,headRefOid,mergeable,mergeStateStatus -q '.[] | "\(.number) \(.isDraft) \(.baseRefName) \(.headRefOid) \(.mergeable) \(.mergeStateStatus)"' 2>/dev/null) || { lg "SWEEP could not read the open PR list"; exit 0; }
   n=0; while read -r p d bb H mg ms; do [ -n "$p" ] || continue; [ "$d" = false ] || continue   # drafts get nothing (rule 1)
-    [ "$n" -lt "${AUTOONE_MAX_PER_SWEEP:-4}" ] || { lg "SWEEP cap ${AUTOONE_MAX_PER_SWEEP:-4} reached: the rest next sweep"; break; }
+    [ "$n" -lt "${AUTOONE_MAX_PER_SWEEP:-12}" ] || { lg "SWEEP cap ${AUTOONE_MAX_PER_SWEEP:-12} reached: the rest next sweep"; break; }
     if [ "$DRY" != 1 ] && [ -e "$RR/launch/.autoone-$p-${H:0:8}" ]; then continue; fi
     one "$p" "$H" "$bb" "${mg:-}" "${ms:-}" < /dev/null && { [ "$DRY" = 1 ] || n=$((n + 1)); }
   done <<< "$l"; exit 0; fi
