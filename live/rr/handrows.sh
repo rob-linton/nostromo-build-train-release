@@ -4,8 +4,12 @@
 # (gated<PR>g<h4> rows). v2 (XO): hand rows only, auto-one being live is no reason. v4 (observer option (a)): a hand row holds the head
 # only while it is NOT FINISHED (launched and not ended, or waiting in a launcher); once every hand row has finished the hold lapses and
 # the placer places what is still missing. A gate a hand row CARRIES stays covered by it even after it ends (v3's reads).
+# v5 (L9, after v4 went live 11:43:46Z): a carry ends with its row unless the row log shows the step ran ("== rc=" line); a notrun or
+# lost carrier (reaper-stopped, killed with no step: the signer still counts the label as needed) no longer strands it (#86099 shape).
 #   hand_rows <PR> <h8> <head40> gates|gated <item>...: one line per finding:
-#     "CARRIED <item> <tag>"  a hand row's launch record carries the item (any state);
+#     "CARRIED <item> <tag>"  a hand row's launch record carries the item AND (v5) that row is live (queued, running, not yet seen)
+#                             or ENDED with an "== rc=" line for the item's step in its row log (state.db rows.steps);
+#     "CARRY-DROPPED <item> <tag> <why>"  (v5) the carrier ended notrun or lost, or ended with no rc line for that step: no carry;
 #     "LIVE <tag> <why>"      a hand row is launched and not finished, or waits in a launcher (tag waiting:<launcher>/<stem>);
 #     "DONE <tag> <state>"    a hand row that has finished (shown, holds nothing);
 #     "UNREADABLE <tag>"      a hand record that cannot be read (carries nothing, holds nothing);
@@ -44,7 +48,12 @@ try:
             own.add(mm.group(1))
 except OSError:
     pass
-recs = []
+recs = []; carry = []   # v5: (item, tag, step labels that would prove it ran)
+def step_labs(it):   # the row log's "== rc=N T:<label>" labels for this item (gaterow: basename $g .sh, queue-X-gaterow.sh:337)
+    if m != 'gates':
+        return {'T:' + it}
+    b = os.path.basename(it.split('+', 1)[0])
+    return {'T:' + (b[:-3] if b.endswith('.sh') else b), 'T:' + os.path.splitext(b)[0]}
 for f in sorted(glob.glob(os.path.join(d, '*-' + h8 + '-*.json'))):
     tag = os.path.basename(f)[:-5]
     if not stem.match(tag.split('-')[0]) or tag in own:
@@ -66,30 +75,51 @@ for f in sorted(glob.glob(os.path.join(d, '*-' + h8 + '-*.json'))):
         else:
             c = it in labs or any(rx_hit(rx, 'T:' + it) for rx in rxs)
         if c:
-            print('CARRIED %s %s' % (it, tag))
+            carry.append((it, tag, step_labs(it)))
 if recs:
     try:
         if not os.path.exists(db):
             raise OSError('no file ' + db)
         c = sqlite3.connect('file:' + db + '?mode=ro', uri=True, timeout=20)
-        st = {t: s for (t, s) in c.execute('select tag, state from rows where tag in (%s)' % ','.join('?' * len(recs)), [t for t, _ in recs])}
+        st = {t: (s, sp) for (t, s, sp) in c.execute('select tag, state, steps from rows where tag in (%s)' % ','.join('?' * len(recs)), [t for t, _ in recs])}
     except Exception as e:
         print('DBDOWN %s' % str(e)[:80].replace('\n', ' '))
+        for it, t, _ in carry:   # state unknown: a carrier counts as live (a hold, asked again next pass)
+            print('CARRIED %s %s' % (it, t))
         for t, _ in recs:
             print('LIVE %s state.db-unreadable' % t)
         sys.exit(0)
+    live = set()
     for t, lt in recs:
-        s = st.get(t)
+        s = (st.get(t) or (None, None))[0]
         if s in ('ended', 'notrun', 'lost'):
             print('DONE %s %s' % (t, s))
         elif s in ('queued', 'running'):
-            print('LIVE %s %s' % (t, s))
+            print('LIVE %s %s' % (t, s)); live.add(t)
         else:
             try:
                 age = now - float(lt)
             except (TypeError, ValueError):
                 age = float('inf')
+            if age < float(unseen):
+                live.add(t)
             print(('LIVE %s unseen-%ds' if age < float(unseen) else 'DONE %s unseen-%ds') % (t, min(age, 10**9)))
+    # v5 (L9's strand finding after v4 went live 11:43:46Z): a carry holds only while its row is live, or when the row ENDED and its
+    # row log has an "== rc=" line for that item's step (state.db rows.steps, evlog's copy of those lines; any rc: the row ran it).
+    # A notrun or lost carrier, an ended carrier with no rc line for the step, or an unseen-old one carries nothing: CARRY-DROPPED.
+    for it, t, sl in carry:
+        s, sp = st.get(t) or (None, None)
+        try:
+            done = {str(x[1]): x[0] for x in json.loads(sp or '[]') if isinstance(x, list) and len(x) >= 2}
+        except ValueError:
+            done = {}
+        hit = [x for x in sorted(sl) if x in done]
+        if t in live:
+            print('CARRIED %s %s' % (it, t))
+        elif s == 'ended' and hit:
+            print('CARRIED %s %s' % (it, t))
+        else:
+            print('CARRY-DROPPED %s %s %s' % (it, t, s or 'unseen') + ('' if s != 'ended' else ' no-rc-line-for-' + '/'.join(sorted(sl))))
 PY
   o=$(timeout 60 bash "${HANDROWS_DUPCHK:-${AUTOCOVER_DUPCHK:-/tmp/lane_six/live-dup-check.sh}}" "$h8" "l6[a-z]*$p|w$p|lc[a-z]*" 2>/dev/null </dev/null 8>&-)
   while IFS= read -r l; do

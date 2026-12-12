@@ -150,9 +150,13 @@ cover_launch() {
   ac_hc=$(hand_rows "$p" "$h8" "$H" gates $k); ac_hk=; k2=
   for g in $k; do ac_ht=$(awk -v g="$g" '$1 == "CARRIED" && $2 == g {print $3; exit}' <<< "$ac_hc"); if [ -n "$ac_ht" ]; then ac_hk="$ac_hk $g=$ac_ht"; else k2="$k2 $g"; fi; done
   grep -q '^UNREADABLE ' <<< "$ac_hc" && echo "$now HAND-RECORD-UNREADABLE #$p $h8: $(sed -n 's/^UNREADABLE //p' <<< "$ac_hc" | tr '\n' ' ')(carries and holds nothing)" >> "$LOG"
+  grep -q '^CARRY-DROPPED ' <<< "$ac_hc" && echo "$now HAND-CARRY-DROPPED #$p $h8: $(sed -n 's/^CARRY-DROPPED //p' <<< "$ac_hc" | tr '\n' ';')(v5: the gate goes back on the list)" >> "$LOG"
   grep -q '^DBDOWN ' <<< "$ac_hc" && echo "$now HAND-STATE-UNREADABLE #$p $h8: $(sed -n 's/^DBDOWN //p' <<< "$ac_hc" | head -n 1) (hand rows count as not finished; asked again next pass)" >> "$LOG"
   if [ -n "$ac_hk" ]; then k=${k2# }
-    if [ -z "$k" ]; then echo "$now SKIP-GATE-COVER #$p $h8: hand rows at head carry every gate (${ac_hk# })" >> "$LOG"; rm -f "$hm"; return; fi
+    # v5 (L9 strand finding): while a hand row is still live its carry may yet end notrun/lost, so the held marker stays and the next pass
+    # asks again; only when every hand row has finished (each carry proven by an "== rc=" line) does the marker go.
+    if [ -z "$k" ]; then echo "$now SKIP-GATE-COVER #$p $h8: hand rows at head carry every gate (${ac_hk# })" >> "$LOG"
+      if grep -q '^LIVE ' <<< "$ac_hc"; then [ "${AUTOCOVER_DRY:-0}" = 1 ] || : > "$hm"; else rm -f "$hm"; fi; return; fi
     echo "$now GATE-COVER-PARTIAL #$p $h8: hand rows carry ${ac_hk# }; the cover keeps: $k" >> "$LOG"; fi
   ac_hl=$(awk '$1 == "LIVE" {print $2}' <<< "$ac_hc" | tr '\n' ' '); ac_hl=${ac_hl% }
   if [ -n "$ac_hl" ]; then echo "$now SKIP-GATE-COVER #$p $h8: hand rows at head not finished ($ac_hl); held, asked again each pass: $k" >> "$LOG"
