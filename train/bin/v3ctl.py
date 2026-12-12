@@ -425,7 +425,7 @@ def shadow_condition(rows, t_pair, now):
 
 
 SLOT_HOSTS = {"worker_a": "h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e".split(),
-              "worker_b": "l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g".split()}     # rr/slotpick.sh host_of()
+              "worker_b": "l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o".split()}     # rr/slotpick.sh host_of()
 EXPLAINED = os.environ.get("SCHED_V3_SHADOW_EXPLAINED", os.path.join(T.STATE, "sched-shadow-explained.jsonl"))
 
 

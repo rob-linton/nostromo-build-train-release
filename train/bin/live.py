@@ -64,7 +64,7 @@ DOCS_ERE = os.environ.get('TRAIN_DOCS_ERE', os.path.join(RR, 'docs-at-once.ere')
 CACHE = os.environ.get('TRAIN_V3_CACHE', STATE)      # where the GitHub cache (pr-changes.json) is kept; a trial points it at a scratch folder
 CORES = 96
 SLOTS = {'worker_a': 'h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e'.split(),
-         'worker_b': 'l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g'.split()}   # train/sched/pick.py I1, I2
+         'worker_b': 'l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o'.split()}   # train/sched/pick.py I1, I2
 
 
 def last_decision(path, back=400000):

@@ -89,7 +89,7 @@ mem_lines() {   # <host> <stamp> <pass seconds> <the host's whole answer>: the m
 }
 PRE=${LOAD_SAMPLER_PICKREAD_EVERY:-0}; PRD=${LOAD_SAMPLER_PICKREAD_DIR:-$(dirname "$OUT")}
 PRS1=${LOAD_SAMPLER_SLOTS_worker_a:-h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e}
-PRS2=${LOAD_SAMPLER_SLOTS_worker_b:-l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g}
+PRS2=${LOAD_SAMPLER_SLOTS_worker_b:-l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o}
 # the picker's read, from its slot loop's end on, character for character (train/tests/test-load-sampler.sh checks it
 # against pick.py RCMD)
 PRT='if [ -r ~/.slotpick-hostload ]; then cat ~/.slotpick-hostload; else echo HOSTLOAD $(cut -d'"' '"' -f1 /proc/loadavg) $(nproc) $(vmstat 1 2 | tail -n 1 | awk '"'"'{print $16}'"'"') $(cut -d'"' '"' -f2 /proc/loadavg); fi; n=0; for f in $(find ~/review_lane/detached -maxdepth 1 -name '"'"'*.sh'"'"' -mmin -${TLWIN:-300} 2>/dev/null); do grep -q check-tests-lane $f || continue; grep -q DETACHED-END ${f%.sh}.log 2>/dev/null || n=$((n+1)); done; echo TLCOUNT $n; echo SLOTPICK-READ-OK'
