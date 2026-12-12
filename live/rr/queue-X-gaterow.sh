@@ -190,7 +190,11 @@ if [ "${L6_GATEROW_CMDLINE:-0}" = 1 ]; then eval "$(declare -f q | sed 's#tail -
 # (detached-rr.py --stdin-input -> ~/review_lane/detached/<tag>.in, sha256-checked) and the row runs `bash <that file>`, so no
 # size limit applies. A slot whose q() launches any other way keeps today's argv launch, said in one GATEROW-LAUNCH line.
 l6qd=$(declare -f q); l6qo='-- "$c" > "$tag.launch.out" 2>&1 < /dev/null'
-l6qn='--stdin-input -- "bash \"\$HOME/review_lane/detached/$tag.in\"" > "$tag.launch.out" 2>&1 <<< "$c"'
+# L6 12 Dec (L9: l6ogc16299-065feb0e-3 uncredited, gate-map v2 reads no step command): since the stdin launch above (02:45:57Z) every
+# gate row's log header held only `bash <tag>.in`, so the signer's @@GI collector found no `o=$(mktemp); <invocation> > $o ...`
+# (about 200 rows on worker_b, 02:45Z-09:14Z, all 0). The row now first cats the .in into its log, unprefixed, then runs it: the
+# same command detached-rr.py's auto .in path uses (L9 ruling, shape (a), 07:56Z). A .in holding a "== rc=N " line is not catted.
+l6qn='--stdin-input -- "if grep -qE \"^== rc=[0-9]+ \" \"\$HOME/review_lane/detached/$tag.in\"; then echo \"DETACHED-IN-HEADER-SKIPPED tag=$tag: the input has a step-result line\"; else cat \"\$HOME/review_lane/detached/$tag.in\"; echo; fi; bash \"\$HOME/review_lane/detached/$tag.in\"" > "$tag.launch.out" 2>&1 <<< "$c"'
 if [[ "$l6qd" == *"$l6qo"* ]]; then eval "${l6qd/"$l6qo"/"$l6qn"}"; echo "GATEROW-LAUNCH stdin-input (slot ${L6_SLOT})"; else echo "GATEROW-LAUNCH argv (slot ${L6_SLOT}: unknown q() launch line)"; fi
 . /var/tmp/example-lane/rr/q-faildetail.sh   # FD (L7 draft): a failing step keeps its panic/assert lines and every [test-lane] line
 # L6 3 Dec (XO/observer, tests-lane batch trial): L6_STEP_ENV="K=V ..." is exported at the start of every step of this row
