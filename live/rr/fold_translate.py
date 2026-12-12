@@ -304,8 +304,21 @@ def lookup(script, root, all_stems, names):
     return stems, mp
 
 
+# L6 13 Dec (first fold-sha row, l6one16374 at 2cccd187, FOLD-TX-REFUSED): auto-one's gated steps carry the shell word
+# `$APIF,<feature>` from rr/gated-rows.tsv. On the build host nothing sets APIF for these rows (the remote input of
+# l6one16058-16393937-o names $APIF once and defines it nowhere), so bash runs them with `--features ,<feature>`. The
+# translator expands exactly this one variable the way that shell does (empty; L6_FOLD_TX_APIF overrides, for tests), so the
+# folded command gets the same features the unfolded one would have. Any other $ word is still refused. In plain English:
+# one known placeholder is filled in the same way the build machine fills it; anything else unusual still stops the row.
+APIF_RX = re.compile(r"\$(?:APIF(?![A-Za-z0-9_])|\{APIF\})")
+
+
+def expand_apif(w):
+    return APIF_RX.sub(lambda m: os.environ.get("L6_FOLD_TX_APIF", ""), w)
+
+
 def translate_command(cand, script, root, all_stems, info):
-    args = cand["args"]
+    args = [expand_apif(w) for w in cand["args"]]
     for w in args:
         if not SAFE_WORD.fullmatch(w):
             raise Refuse(f"cargo argument {w!r} is not a plain word (quotes, $ or globs); cannot rewrite it safely")
