@@ -500,7 +500,8 @@ main() {
       jstr "${LINE2[$name]:-}"; jl=$J
       lock_of "${BASH_REMATCH[1]}"; m=$(stat -c %Y -- "$LOCKF" 2>/dev/null); num "$m"; lm=$N
     fi
-    NEWEST=""; [ "$sym" = 0 ] && newest "$d"
+    NEWEST=""      # the offload folder and a worktree folder are read entry by entry below: no walk of their hundreds of trees here
+    if [ "$sym" = 0 ] && [ "$name" != "$OFFDIR" ] && [[ " $CONTAINERS " != *" $name "* ]]; then newest "$d"; fi
     num "$NEWEST"; n=$N
     hits "$d" all; sall=$NHIT
     [ "$isslot" = 0 ] || hits "$d" noself      # a slot's test leaves out open files; any other folder's counts them
@@ -2175,6 +2176,7 @@ def main(argv=None):
         ap.error(str(e))
     if a.measure_budget:
         cfg["measure_budget_s"] = a.measure_budget
+        cfg["du_timeout_s"] = max(cfg["du_timeout_s"], a.measure_budget // 3)      # one 171 GB leftover takes more than 120 s
         cfg["inventory_timeout_s"] = max(cfg["inventory_timeout_s"], a.measure_budget + 120)
     hosts = a.host or list(T.HOSTS)
     if a.print_inventory_script:
