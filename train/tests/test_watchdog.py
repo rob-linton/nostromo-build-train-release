@@ -1753,7 +1753,7 @@ def units_have_the_agreed_settings():
         assert os.path.exists(os.path.join(REPO, ex_end.split()[0])), f"{n}: its script is not in the repo"
         if len(ex_end.split()) == 3:     # the wrapper's two arguments: the watch script must be beside it
             assert os.path.exists(os.path.join(REPO, "train", "sched", ex_end.split()[2])), f"{n}: its watch script is not in the repo"
-    eq(sorted(os.listdir(UNITS)), ["train-caphead-watch.service", "train-charge-watch.service", "train-drift.service", "train-drift.timer", "train-evlog.service",
+    eq(sorted(os.listdir(UNITS)), ["train-caphead-watch.service", "train-charge-watch.service", "train-disk-janitor.service", "train-disk-janitor.timer", "train-drift.service", "train-drift.timer", "train-evlog.service",
                                    "train-floor-watch.service", "train-live-page.service", "train-live-serve.service", "train-load-sampler.service", "train-next-watch.service", "train-reaper.service",
                                    "train-sched-guard.service", "train-watchdog.service"])
 

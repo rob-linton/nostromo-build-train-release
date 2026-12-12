@@ -1001,6 +1001,18 @@ def wholecrate_line(f):
     said = {None: "off (no switch file: today's behaviour, the whole-crate run launches beside the others)",
             "record": "RECORD (today's behaviour, and every commit's due answer is recorded)",
             "on": "ON (a commit's whole-crate run waits until the signer would sign it but for that run)"}.get(sw, f"switch file says {sw!r}: read as off")
+    # L6 12 Dec (XO panel MINOR 3): the Captain's 12 Dec order "no whole-crate run per change" is a code rule in rr/queue-X-gaterow.sh
+    # (CAPTAIN-NO-WHOLECRATE drops every per-change check-tests-lane gate; only crall/crsched keep +--all), not a switch file, so the
+    # line reads that rule first; the WHOLECRATE-WHEN-READY switch only matters when the rule is gone.
+    try:
+        cap = "no whole-crate run per change (Captain 12 Dec)" in open(os.path.join(T.RR, "queue-X-gaterow.sh"), errors="replace").read()
+    except OSError:
+        cap = None
+    if cap:
+        said = ("OFF by the Captain's order (12 Dec): rr/queue-X-gaterow.sh drops every per-change whole-crate gate (CAPTAIN-NO-WHOLECRATE); "
+                f"only the release pre-cut and scheduled main rows run it (switch file {sw!r} is moot)")
+    elif cap is None:
+        said = "UNKNOWN: rr/queue-X-gaterow.sh cannot be read, so the Captain's no-whole-crate rule cannot be checked; " + said
     if L is None:
         lst = "the signer's ready list is not there"
     elif L == "unreadable":
