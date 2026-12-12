@@ -17,6 +17,9 @@ set -u; cd /var/tmp/example-lane/rr
 H=${1:?sha}; [ ${#H} = 40 ] || { echo NEED-FULL-SHA; exit 2; }
 ( . ./slot${L6_SLOT:?slot}-q.sh; P="$P|^test result|panicked|FAILED|^error|STEPSECS|Summary \\[|^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT) \\["
 eval "$(declare -f q | sed 's/head -n 40/head -n 6000/; s/grep -E -A4/grep -E -A2/; s/tail -n 8/tail -n 12/')"; L6_NEED=150; L6_CAP=${L6_CAP:-320}
+# L6 12 Dec (XO minute 12:2xZ, disk mid-row; STAGED): the row starts the DISK-MIDROW watcher (rr/l6-diskmid.snip) right after
+# its start guard: one line in the row log when host free falls under L6_MIDROW_FLOOR (500G); it never stops the row.
+eval "$(declare -f q | sed 's#after clean; exit 3; }"#after clean; exit 3; }; l6dmF=${L6_MIDROW_FLOOR:-500}; l6dmtag=$tag; $(cat /var/tmp/example-lane/rr/l6-diskmid.snip)"#')"
 APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
 HP=""; for c in $(git -C /home/reviewer/src/sample_project6 ls-tree --name-only $H backend/crates/ | sed "s#backend/crates/##" | grep -E "^sampleci-" | grep -vx sampleci-inference); do HP="$HP -p $c"; done; [ -n "$HP" ] || { echo "ERROR no sampleci crates at ${H:0:8}"; exit 2; }
 S=${H:0:8}; D='$HOME/review_lane/raw/'${L6_PPTAG:-cut33pp}

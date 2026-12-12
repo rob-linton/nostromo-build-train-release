@@ -181,6 +181,9 @@ case " $G " in *test-lakekeeper-fips-runtime*) case " ${L6_STEP_ENV:-} " in *" L
 [ "${L6_GATEROW_CMDLINE:-0}" = 1 ] && P="$P|^GATE-CMD "   # L6 5 Dec (c): the row log keeps the GATE-CMD line (flag only)
 # L6 5 Dec 01:0xZ (XO OK, L9 row-evidence fix; evidence only): the per-step result grep also keeps cargo's 'Running'/'Doc-tests' lines, so the signer can tie each 'test result' to its binary and crate (a green --all row then credits db/audit/iceberg). No test selection or verdict change.
 eval "$(declare -f q | sed 's/head -n 40/head -n 400/; s/grep -E -A4/grep -E -A6/; s/tail -n 8/tail -n 30/; s#grep -E '\''^test result'\'' /tmp/l6o#grep -E '\''^ *Running |^ *Doc-tests |^test result'\'' /tmp/l6o#')"
+# L6 12 Dec (XO minute 12:2xZ, disk mid-row; STAGED): a whole-suite row (check-tests-lane.sh +--all) starts the DISK-MIDROW watcher (rr/l6-diskmid.snip) right after
+# its start guard: one line in the row log when host free falls under L6_MIDROW_FLOOR (500G); it never stops the row.
+case " $G " in *" scripts/check-tests-lane.sh+--all "*) eval "$(declare -f q | sed 's#after clean; exit 3; }"#after clean; exit 3; }; l6dmF=${L6_MIDROW_FLOOR:-500}; l6dmtag=$tag; $(cat /var/tmp/example-lane/rr/l6-diskmid.snip)"#')";; esac
 # L6 5 Dec (c; L9: exactly ONE GATE-CMD line per script per row): with the flag, the T: tail section of q() skips GATE-CMD
 # lines (the P grep keeps the one line); without the flag q() is untouched.
 if [ "${L6_GATEROW_CMDLINE:-0}" = 1 ]; then eval "$(declare -f q | sed 's#tail -n 30 \(/tmp/l6o[^;]*\);;#grep -av ^GATE-CMD \1 | tail -n 30;;#')"; fi

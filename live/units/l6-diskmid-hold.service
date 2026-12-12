@@ -1,0 +1,9 @@
+[Unit]
+Description=L6 mid-row disk hold (rr/diskmid-hold-sync.sh): under 500 GB free on worker_b write SLOTPICK-AVOID-DB.d/diskmid-worker_b (new DB placements only), lift at 700 GB, never touch a running row; XO minute 12:2xZ 12 Dec, observer YES with conditions
+[Service]
+Type=simple
+ExecStart=/usr/bin/bash /var/tmp/example-lane/rr/diskmid-hold-sync.sh
+Restart=always
+RestartSec=30
+[Install]
+WantedBy=default.target
