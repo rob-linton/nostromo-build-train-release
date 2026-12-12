@@ -70,7 +70,7 @@ if sp:
     print(f"   LAUNCH SPREAD (n={len(sp)}): first->last row launched median {med(0):.0f} min; first launch->last end {med(1):.0f} min; longest single row {med(2):.0f} min")
 
 # 3 rows launched in the window
-O = json.loads(gh("pr", "list", "-R", REPO, "--state", "open", "--limit", "500", "--json", "number,isDraft,baseRefName,headRefOid") or "[]")
+O = json.loads(gh("pr", "list", "-R", REPO, "--state", "open", "--limit", "500", "--json", "number,isDraft,baseRefName,headRefOid,mergeable") or "[]")
 draft = {p["number"]: p["isDraft"] for p in O}; head = {p["number"]: p["headRefOid"] for p in O}
 cls = collections.Counter(); clsh = collections.Counter(); perhead = collections.Counter(); leak = collections.Counter(); kinds = collections.Counter()
 for tag, kind, pr, sha, steps, secs, la, state in c.execute(
@@ -132,7 +132,10 @@ try:
         w = [x for x in lastr.get((p["number"], p["headRefOid"][:8]), []) if not x.startswith("S:")]
         live = c.execute("select count(*) from rows where sha=? and state in ('running','queued','waiting')", (p["headRefOid"],)).fetchone()[0]
         if w and not live and all(NEED.search(x) for x in w if re.match(r"[RTGAC]: ", x)): stall.append(p["number"])
+    conf_ = {p["number"] for p in onbase if p.get("mergeable") == "CONFLICTING"}
+    waitreb = [n for n in stall if n in conf_]; stall = [n for n in stall if n not in conf_]
     print(f"   LAUNCHER GAP: {len(stall)} ready PRs refused only for rows that never ran, nothing running for them: {stall}")
+    print(f"   WAITING ON A REBASE (conflicting, so the launcher places nothing): {len(waitreb)} {waitreb}")
 except Exception as e:
     print("   launcher-gap read failed:", e)
 
