@@ -19,6 +19,12 @@ import sqlite3
 import subprocess
 import sys
 
+# Path overrides are for the fixtures only. Any of them set without CUTWATCH_TEST=1 is refused
+# (exit 2), so a stale export (say CUTWATCH_TSV at an empty file) can never pass a real cut.
+OVERRIDES = ("CUTWATCH_TSV", "CUTWATCH_DB", "CUTWATCH_REPO", "CUTWATCH_LOG_DIR", "CUTWATCH_GH", "CUTWATCH_BH")
+SET_OVERRIDES = [k for k in OVERRIDES if k in os.environ]
+TEST_MODE = os.environ.get("CUTWATCH_TEST") == "1"
+
 TSV = os.environ.get("CUTWATCH_TSV", "/var/tmp/example-lane/rr/cut-watch.tsv")
 DB = os.environ.get("CUTWATCH_DB", "/home/reviewer/train-v3/state.db")
 REPO = os.environ.get("CUTWATCH_REPO", "/var/tmp/cutwatch-repo.git")   # bare clone: a cut-time fetch never touches a working clone
@@ -411,6 +417,11 @@ def main(argv):
         print("usage: cut-watch-check.sh <cut-head40>", file=sys.stderr)
         return 2
     cut = argv[1].strip().lower()
+    if SET_OVERRIDES and not TEST_MODE:
+        print("CUT-WATCH-CANNOT-LOOK override(s) set without CUTWATCH_TEST=1: %s" % " ".join(SET_OVERRIDES))
+        return 2
+    if TEST_MODE:
+        print("CUT-WATCH-TEST-MODE overrides: %s" % (" ".join(SET_OVERRIDES) or "none"))
     try:
         if git("rev-parse", "--git-dir").returncode != 0:
             raise CannotLook("not a git repo: %s" % REPO)
