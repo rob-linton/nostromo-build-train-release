@@ -8,7 +8,7 @@ if [ "$p" != - ]; then r=$(git ls-remote origin refs/pull/$p/head | cut -f1); el
 b=$(git ls-remote origin refs/heads/$B | cut -f1); git cat-file -e $b^{commit} 2>/dev/null || git fetch -q origin $b
 echo "== #$p ${H:0:8} remote ${r:0:8} lease ${L:0:8} $([ "$r" = "$L" ] || { [ "$L" = new ] && [ -z "$r" ]; } && echo MATCH || echo MISMATCH) base $B ${b:0:8} base-in-head=$(git merge-base --is-ancestor $b $H && echo yes || echo no)"
 git merge-tree --write-tree $b $H >/dev/null; echo "merge-tree onto base rc=$?"; MB=$(git merge-base $b $H)
-echo "own commits $(git rev-list --count $H ^$b) ai=$(git log --format=%B $H ^$b | grep -ciE 'co-authored|generated with') migrations=$(git diff --name-only $MB $H | grep -c '^backend/migrations/') 4d78=$(git merge-base --is-ancestor 6842ad3a $H && echo y || echo n)"
+echo "own commits $(git rev-list --count $H ^$b) ai=$(git log --format=%B $H ^$b | grep -ciE '^co-authored-by|generated with \[?claude|claude code|anthropic\.com') migrations=$(git diff --name-only $MB $H | grep -c '^backend/migrations/') 4d78=$(git merge-base --is-ancestor 6842ad3a $H && echo y || echo n)"
 [ "$L" != new ] && git cat-file -e $L^{commit} 2>/dev/null && echo "ff-from-lease=$(git merge-base --is-ancestor $L $H && echo yes || echo no)"
 for f in $(git diff --name-only $MB $H); do x=$(git show $MB:$f 2>/dev/null | grep -o '—' | wc -l); y=$(git show $H:$f 2>/dev/null | grep -o '—' | wc -l); [ $y -gt $x ] && echo "EMDASH+ $f $x->$y"; done
 # L6 12 Dec: migration order (L9 caught #86242 c3f1fb56: PR stamp below the base max after #86230 landed)
