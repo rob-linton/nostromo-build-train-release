@@ -7,7 +7,7 @@ CR=/var/tmp/example-lane/rr/class-release.txt; CH=/var/tmp/example-lane/rr/CHANG
 while :; do
   out=$(python3 $R $P --all-heads 2>/dev/null); res=""; all=1
   for s in $STEMS; do row=$(grep -E "^$s-$H8-" <<<"$out" | head -1)
-    st=$(row_state "$row"); if [ "$st" != PENDING ]; then res="$res $(awk '{print $1}' <<<"$row")=$st"; else all=0; fi; done
+    st=$(row_state_v "$row"); if [ "$st" != PENDING ]; then res="$res $(awk '{print $1}' <<<"$row")=$st"; else all=0; fi; done
   [ $all = 1 ] && break
   row_wait_expired && { echo "$(date -u +%H:%M:%SZ) TIMEOUT after ${ROWWAIT_MAX:-21600}s: decided:$res; others PENDING (line KEPT; report to XO)" | tee -a "$LOG"; exit 2; }
   sleep 60

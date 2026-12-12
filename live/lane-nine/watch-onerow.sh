@@ -6,7 +6,7 @@ T0=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 while :; do
   hits=""
   for p in $PRS; do
-    hits+=$(python3 /home/reviewer/src/build-train/train/bin/rows.py $p 2>/dev/null </dev/null | while read -r l; do st=$(row_state "$l"); [ "$st" = PENDING ] && continue; e=$(grep -oE 'ended 20[0-9T:-]+Z' <<<"$l" | head -1); [[ "${e#ended }" > "$T0" ]] && printf '#%s %s %s %s\n' "$p" "$(awk '{print $1}' <<<"$l")" "$st" "$e"; done)
+    hits+=$(python3 /home/reviewer/src/build-train/train/bin/rows.py $p 2>/dev/null </dev/null | while read -r l; do st=$(row_state_v "$l"); [ "$st" = PENDING ] && continue; e=$(grep -oE 'ended 20[0-9T:-]+Z' <<<"$l" | head -1); [[ "${e#ended }" > "$T0" ]] && printf '#%s %s %s %s\n' "$p" "$(awk '{print $1}' <<<"$l")" "$st" "$e"; done)
   done
   [ -n "$hits" ] && { date -u +%TZ; printf '%s' "$hits"; exit 0; }
   row_wait_expired && { date -u +%TZ; echo "TIMEOUT after ${ROWWAIT_MAX:-21600}s: no row ended"; exit 2; }

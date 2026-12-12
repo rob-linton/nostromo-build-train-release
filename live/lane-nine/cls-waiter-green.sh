@@ -15,7 +15,7 @@ while [ -n "$left" ]; do
   nl=""
   for s in $left; do
     row=$(grep -E "^$s-$H8-" <<<"$out" | head -1)
-    st=$(row_state "$row")
+    st=$(row_state_v "$row")
     if [ "$st" != PENDING ]; then
       rt=$(awk '{print $1}' <<<"$row")
       if [ "$st" = GREEN ]; then
