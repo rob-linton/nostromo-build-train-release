@@ -290,7 +290,9 @@ for s in steps:
     if k == 'gates': cands = [s, s.split('+', 1)[0]]
     else:
         lab, cmd = (s.split('|', 1) if '|' in s else (s if s.startswith('T:') else '', s))
-        cands = ([lab.strip()] if lab.strip() else []) + SCR.findall(cmd)
+        # L6 12 Dec: drop the GATEEV snip's own comparison ([ "$G" = scripts/check-bin-target-tests.sh ]) before the scan, or every
+        # row-form gate step reads as check-bin-target-tests and is falsely stripped (l6cm16348 g065, 14:26Z)
+        cands = ([lab.strip()] if lab.strip() else []) + SCR.findall(re.sub(r'"\$G" = \S+', '', cmd))
     hit = gl = None
     for rx, keep, name, g in rules:
         x = next((c for c in cands if rx.search(c)), None)
