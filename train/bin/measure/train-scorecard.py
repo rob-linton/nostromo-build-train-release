@@ -126,7 +126,7 @@ try:
             else: cur = cur[:2]
             why = []; continue
         if cur and re.match(r"\s+[A-Z]: ", l): why.append(l.strip())
-    NEED = re.compile(r"no green step at this head|NOT-RUN|no rc-0 step|CI NONE|needs a green|FEATURE-GATE|cargo blocked|no job log")
+    NEED = re.compile(r"no green step at this head|NOT-RUN|no rc-0 step|CI NONE|needs a green|FEATURE-GATE|cargo blocked|no job log|not a finished arm")
     stall = []
     for p in onbase:
         w = [x for x in lastr.get((p["number"], p["headRefOid"][:8]), []) if not x.startswith("S:")]
@@ -138,6 +138,26 @@ try:
     print(f"   WAITING ON A REBASE (conflicting, so the launcher places nothing): {len(waitreb)} {waitreb}")
 except Exception as e:
     print("   launcher-gap read failed:", e)
+
+# 4c ready PRs on main or int that have sat on the same signer verdict for over 3 h with nothing running: someone must act
+try:
+    stuck = []
+    for p in onbase:
+        h8 = p["headRefOid"][:8]
+        r = c.execute("select verdict,flags,classes,note,changed_at from signer_last where pr=? and head=?", (str(p["number"]), h8)).fetchone() \
+            or c.execute("select verdict,flags,classes,note,changed_at from signer_last where pr=? and head=?", (p["number"], h8)).fetchone()
+        if not r: continue
+        live = c.execute("select count(*) from rows where sha=? and state in ('running','queued','waiting')", (p["headRefOid"],)).fetchone()[0]
+        age = (time.time() - float(r[4])) / 3600
+        if live or age < 3: continue
+        if r[0] == "SIGN" and "QUEUED" in (r[1] or "") and "NOT-QUEUED" not in (r[1] or "") and p.get("mergeable") != "CONFLICTING": continue
+        what = "signed, not merged" if r[0] == "SIGN" else "refused " + "".join(json.loads(r[2] or "[]"))
+        if p.get("mergeable") == "CONFLICTING": what += ", conflicting"
+        stuck.append((age, f"#{p['number']} {p['baseRefName'][:4]} {age:.0f} h {what}"))
+    stuck.sort(reverse=True)
+    print(f"   STUCK OVER 3 h (ready, same verdict, nothing running): {len(stuck)}" + ("" if not stuck else ": " + "; ".join(x[1] for x in stuck)))
+except Exception as e:
+    print("   stuck read failed:", e)
 
 # 5 machine use: is the build machine working, and on what (Captain 12 Dec: "make sure the build train end to end includes the build machine usage")
 CORES = int(os.environ.get("TRAIN_CORES", "96")); SLOTS = int(os.environ.get("TRAIN_SLOTS", "32")); HOST = os.environ.get("TRAIN_HOST", "worker_b")
