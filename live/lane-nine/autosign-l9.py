@@ -4269,6 +4269,39 @@ def fgate_touch(crate_dir, feat, files, text_at, cargo_toml):
 FG_G_RE = re.compile(r'G: gated row (\S+) has no rc-0 step at this head \(missing\)')   # FX: a red gated row blocks (unless INHERITED)
 FG_R_RE = re.compile(r'(?!)')   # FX: a red variant / api-only-build row blocks (unless INHERITED)
 FG_A_RE = re.compile(r'A: arm (?:bad scripts/check-api-only-build\.sh rc=NOT-RUN|CB scripts/check-api-only-build\.sh rc=)', re.S)   # FX: NOT-RUN and CB only; a red arm run blocks
+def fgate_keep_fn(p, H, frc, mb):
+    """L9 12 Dec GATED-DECIDE: (keep_of(label) -> reason or None, changed files). The FGATE-AT-CUT decision, shared by the
+    per-PR grade and the read-only --gated-decide CLI (rr/gates34.py signer_says_gated). Needs refs/l9s/base-<p> fetched."""
+    fbf_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H) if frc == 0 else None
+    fbmb_ = mb if isinstance(mb, str) and re.fullmatch(r'[0-9a-f]{40}', mb) else (lambda r: r[1].strip() if r[0] == 0 else '')(sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H]))
+    def fbtxt_(pth, _mb=fbmb_):
+        if not re.fullmatch(r'[0-9a-f]{40}', _mb): return None
+        rb = sh(['git', '-C', G, 'show', f'{_mb}:{pth}']); rh = sh(['git', '-C', G, 'show', f'{H}:{pth}'])
+        if rb[0] != 0 and rh[0] != 0: return None if sh(['git', '-C', G, 'cat-file', '-e', f'{H}^{{commit}}'])[0] != 0 else ('', '')
+        return (rb[1] if rb[0] == 0 else '', rh[1] if rh[0] == 0 else '')
+    fbdirs_ = {}
+    for f_ in (fbf_ or []):
+        mm_ = re.match(r'((?:backend/crates|tools)/[^/]+)/', f_)
+        if mm_ and mm_.group(1) not in fbdirs_.values():
+            ct_ = sh(['git', '-C', G, 'show', f'{H}:{mm_.group(1)}/Cargo.toml'])
+            try: nm_ = tomllib.loads(ct_[1]).get('package', {}).get('name') if ct_[0] == 0 else None
+            except Exception: nm_ = None
+            if nm_: fbdirs_[nm_] = mm_.group(1)
+    def fbkeep_(k):
+        if k == FG_API_ONLY:
+            if fbf_ is None: return 'changed files unreadable (fail closed)'
+            if FG_API_ONLY in fbf_ or 'scripts/test-check-api-only-build.sh' in fbf_: return 'the PR edits the gate itself'
+            for n_, d_ in fbdirs_.items():
+                ct_ = sh(['git', '-C', G, 'show', f'{H}:{d_}/Cargo.toml'])
+                r_ = fgate_touch(d_, '', fbf_, fbtxt_, ct_[1] if ct_[0] == 0 else None)
+                if r_: return f'{n_}: {r_}'
+            return None if fbdirs_ or not any(f_.endswith('.rs') or f_.endswith('Cargo.toml') for f_ in fbf_) else 'changed Rust outside a known crate (fail closed)'
+        cr_, ft_ = re.fullmatch(r'([A-Za-z0-9_.-]+)\[([^\]]+)\]', k).groups()
+        d_ = fbdirs_.get(cr_)
+        ct_ = sh(['git', '-C', G, 'show', f'{H}:{d_}/Cargo.toml']) if d_ else (1, '')
+        return fgate_touch(d_, ft_.split(',')[0], fbf_, fbtxt_, ct_[1] if ct_[0] == 0 else None)
+    return fbkeep_, fbf_
+
 def fgate_filter(why, keep_of):
     """Pure. keep_of(label) -> reason or None (None = moved to the cut). Drops only 'G: gated row <crate[feat]> ... (missing)' and the
     api-only-build arm NOT-RUN / CB lines (keep_of(FG_API_ONLY)). A label without [feature] is never dropped."""
@@ -4597,6 +4630,21 @@ def grade_gateev_cli(h8s, collect_fn=None):
 
 def main():
     a = sys.argv[1:]; sign = '--sign' in a; queue = '--queue' in a; js = '--json' in a
+    if sys.argv[1:2] == ['--gated-decide']:   # L9 12 Dec: read-only; for rr/gates34.py signer_says_gated(). Prints one line per gated row
+        try:   # and for check-api-only-build: 'KEEP <label> <why>' or 'DROP <label>'; then 'GATED-DECIDE OK'. Any failure: 'GATED-DECIDE UNKNOWN <why>', exit 2.
+            p, H = sys.argv[2].split(':'); assert re.fullmatch(r'[0-9]+', p) and re.fullmatch(r'[0-9a-f]{40}', H)
+            rc_, o_ = sh(['gh', 'pr', 'view', p, '-R', REPO, '--json', 'baseRefName,headRefName,isCrossRepository,headRefOid'])
+            m = json.loads(o_) if rc_ == 0 else None; assert m and m.get('headRefOid') == H, 'the PR head is not ' + H[:8]
+            frc = fetch_head(p, m, H); assert frc == 0, 'fetch failed'
+            mrc, mb = sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H]); mb = mb.strip(); assert mrc == 0 and re.fullmatch(r'[0-9a-f]{40}', mb), 'no merge-base'
+            grc, gr = sh(['python3', RR + '/gated-rows.py', G, mb, H, '--labels']); assert grc == 0 and gr.startswith('GATED '), 'gated-rows failed'
+            need = [l.strip() for l in gr.splitlines()[1:] if l.startswith(' ') and l.strip()]
+            keep_of, _ = fgate_keep_fn(p, H, frc, mb)
+            for lab in [x for x in need if re.fullmatch(r'[A-Za-z0-9_.-]+\[[A-Za-z0-9_,.-]+\]', x)] + [FG_API_ONLY]:
+                r_ = keep_of(lab); print(f'KEEP {lab} {r_}' if r_ else f'DROP {lab}')
+            print('GATED-DECIDE OK'); sys.exit(0)
+        except SystemExit: raise
+        except Exception as e_: print(f'GATED-DECIDE UNKNOWN {type(e_).__name__}: {str(e_)[:120]}'); sys.exit(2)
     if a[:1] == ['--grade-gateev']: sys.exit(grade_gateev_cli(a[1:]))   # read-only net (observer YES 10 Dec); writes nothing
     # --recheck <PR> <H40>: the runner asks just before merging (MED-3). Exit 0 = still OK to merge H; 1 = not (reason printed).
     recheck = a[a.index('--recheck') + 2] if '--recheck' in a and len(a) > a.index('--recheck') + 2 else None
@@ -4897,34 +4945,7 @@ def main():
             except Exception as e_: ignored.append(f'CUT3: not applied ({type(e_).__name__}): the three gates stay per PR')
             try:   # FGATE-AT-CUT (Captain ~08:2xZ (b)): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched
                 if any(FG_G_RE.fullmatch(w) or FG_A_RE.match(w) or FG_R_RE.fullmatch(w) for w in why):
-                    fbf_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H) if frc == 0 else None
-                    fbmb_ = mb if isinstance(mb, str) and re.fullmatch(r'[0-9a-f]{40}', mb) else (lambda r: r[1].strip() if r[0] == 0 else '')(sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H]))
-                    def fbtxt_(pth, _mb=fbmb_):
-                        if not re.fullmatch(r'[0-9a-f]{40}', _mb): return None
-                        rb = sh(['git', '-C', G, 'show', f'{_mb}:{pth}']); rh = sh(['git', '-C', G, 'show', f'{H}:{pth}'])
-                        if rb[0] != 0 and rh[0] != 0: return None if sh(['git', '-C', G, 'cat-file', '-e', f'{H}^{{commit}}'])[0] != 0 else ('', '')
-                        return (rb[1] if rb[0] == 0 else '', rh[1] if rh[0] == 0 else '')
-                    fbdirs_ = {}
-                    for f_ in (fbf_ or []):
-                        mm_ = re.match(r'((?:backend/crates|tools)/[^/]+)/', f_)
-                        if mm_ and mm_.group(1) not in fbdirs_.values():
-                            ct_ = sh(['git', '-C', G, 'show', f'{H}:{mm_.group(1)}/Cargo.toml'])
-                            try: nm_ = tomllib.loads(ct_[1]).get('package', {}).get('name') if ct_[0] == 0 else None
-                            except Exception: nm_ = None
-                            if nm_: fbdirs_[nm_] = mm_.group(1)
-                    def fbkeep_(k):
-                        if k == FG_API_ONLY:
-                            if fbf_ is None: return 'changed files unreadable (fail closed)'
-                            if FG_API_ONLY in fbf_ or 'scripts/test-check-api-only-build.sh' in fbf_: return 'the PR edits the gate itself'
-                            for n_, d_ in fbdirs_.items():
-                                ct_ = sh(['git', '-C', G, 'show', f'{H}:{d_}/Cargo.toml'])
-                                r_ = fgate_touch(d_, '', fbf_, fbtxt_, ct_[1] if ct_[0] == 0 else None)
-                                if r_: return f'{n_}: {r_}'
-                            return None if fbdirs_ or not any(f_.endswith('.rs') or f_.endswith('Cargo.toml') for f_ in fbf_) else 'changed Rust outside a known crate (fail closed)'
-                        cr_, ft_ = re.fullmatch(r'([A-Za-z0-9_.-]+)\[([^\]]+)\]', k).groups()
-                        d_ = fbdirs_.get(cr_)
-                        ct_ = sh(['git', '-C', G, 'show', f'{H}:{d_}/Cargo.toml']) if d_ else (1, '')
-                        return fgate_touch(d_, ft_.split(',')[0], fbf_, fbtxt_, ct_[1] if ct_[0] == 0 else None)
+                    fbkeep_, fbf_ = fgate_keep_fn(p, H, frc, mb)
                     why, fbn_ = fgate_filter(why, fbkeep_); ignored += fbn_
             except Exception as e_: ignored.append(f'FGATE-AT-CUT: not applied ({type(e_).__name__}): feature variants stay per PR')
             why, xg = xo_go_apply(p, H, why); ignored += xg

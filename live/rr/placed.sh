@@ -2,7 +2,8 @@
 # line in rr/placements.log, either
 #   <UTC> LAUNCHED <tag> <host> <slot> pr=<n|-> head=<h8>
 #   <UTC> NOT-LAUNCHED <tag> pr=<n|-> head=<h8> why=<word> :: <first refusing line verbatim, tabs/newlines -> spaces, <=300 chars>
-# why: no-pick | refused | error (owed: the watchdog pages) ; head-moved | not-due | duplicate | nothing-to-run (counted only).
+# why: no-pick | refused | error (owed: the watchdog pages) ; head-moved | not-due | duplicate | nothing-to-run | draft-one | stripped-at-cut (counted only;
+#   draft-one: L6 12 Dec (Captain 08:09Z (a) / optimiser (A)), a REFUSE-DRAFT line from rr/headgate.sh l6_draftone).
 # One printf >> of < 4,096 bytes per line, so two launchers never interleave. Each line is also echoed as "PLACEMENT <line>".
 # Sourced by lp.sh. Layer 1 (detached-rr.py) writes the same format for every call that reaches it.
 L6_PLACEMENTS=${L6_PLACEMENTS:-/var/tmp/example-lane/rr/placements.log}
@@ -24,11 +25,13 @@ l6_why() { local o=$1
   if grep -qaE 'remote-run:|DETACHED-LAUNCH rc=[1-9]|DETACHED-LAUNCH-ERROR' <<< "$o"; then echo refused
   elif grep -qaE "head now '" <<< "$o"; then echo head-moved
   elif grep -qaE '^HEADGATE-REFUSED ' <<< "$o"; then echo head-moved   # L6 12 Dec: rr/headgate.sh refusal (runner, after the pick) = head-moved
+  elif grep -qaE '^STRIPPED-AT-CUT EMPTY ' <<< "$o"; then echo stripped-at-cut   # L6 12 Dec (Captain via the optimiser): every step moved to the cut (counted, not owed)
+  elif grep -qaE '^REFUSE-DRAFT ' <<< "$o"; then echo draft-one   # L6 12 Dec (Captain 08:09Z (a) / optimiser (A)): rr/headgate.sh l6_draftone refusal (counted, not owed)
   elif grep -qaE '^WCG |TL-NOTDUE|NOT-DUE|NOLAUNCH' <<< "$o"; then echo not-due
   elif grep -qaE '^TL-DUP ' <<< "$o"; then echo duplicate
   elif grep -qaE 'GATED-NONE|only skipped' <<< "$o"; then echo nothing-to-run
   else echo error; fi; }
 # l6_first <output>: the first refusing line verbatim, else the first non-empty line, else a fixed text.
 l6_first() { local o=$1 l
-  l=$(grep -aE -m1 'remote-run:|DETACHED-LAUNCH-ERROR|DETACHED-LAUNCH rc=[1-9]|ERROR|Error|^WCG |TL-NOTDUE|NOT-DUE|NOLAUNCH|^TL-DUP |GATED-NONE|only skipped|^SKIP ' <<< "$o")
+  l=$(grep -aE -m1 'remote-run:|DETACHED-LAUNCH-ERROR|DETACHED-LAUNCH rc=[1-9]|ERROR|Error|^WCG |TL-NOTDUE|NOT-DUE|NOLAUNCH|^TL-DUP |GATED-NONE|only skipped|^SKIP |^REFUSE-DRAFT |^STRIPPED-AT-CUT EMPTY ' <<< "$o")
   [ -n "$l" ] || l=$(grep -a -m1 . <<< "$o"); [ -n "$l" ] || l="launcher ended with no placement line"; echo "$l"; }

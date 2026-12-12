@@ -82,6 +82,11 @@ cover_launch() {
   if [[ " $k " == *" scripts/check-tests-lane.sh "* ]]; then
     if [ -e "${AUTOCOVER_ONEROW_SWITCH:-/var/tmp/example-lane/rr/COVER-ONE-ROW}" ] && l6one_launched "$p" "$h8" "$H"; then
       echo "$now NAMED-COVER-SKIP #$p $h8: $L6ONE_TAG is launched at this head (one build per head): no cover${p}g1281" >> "$LOG"
+    # AUTO-ONE (L6 12 Dec, optimiser + Captain throughput via L6): rr/auto-one.sh placed l6one<PR> at this head WITH its named tests
+    # (marker launch/.autoone-<PR>-<h8> "PLACED <epoch> <labels>"): no second named row. A marker whose labels hold no -named/-lib step
+    # (a top-up of CI steps only) does not skip it.
+    elif grep -qE '^PLACED .*-(named|lib)( |$)' "$RR/launch/.autoone-$p-$h8" 2>/dev/null; then
+      echo "$now NAMED-COVER-SKIP #$p $h8: auto-one placed l6one$p with its named tests at this head (one build per head): no cover${p}g1281" >> "$LOG"
     else now="$now" bash $RR/namedcover-launch.sh "$p" "$H" >> "$LOG" 2>&1; fi; fi
   k=$(tlhold_filter "$p" "$k" "$H"); [ -n "$k" ] || { echo "$now NONE #$p $h8 (TL-HOLD-INT left no gate)" >> "$LOG"; rm -f "$hm"; return; }
   # L6 9 Dec (observer P = A, via XO; live only in the SAME minute as L9's signer change): the three workspace-compile checks no
@@ -225,3 +230,11 @@ for wm in $(ls -tr "$RR"/launch/.wholecrate-held-* 2>/dev/null); do
   cover_launch "$p" "$H" "$h8"
 done
 rm -f "$RR/launch/.wholecrate-spent-$$"
+# L6 12 Dec (Captain #3/#4 via optimiser: GATES34); AUTO-ONE, optimiser + Captain throughput order via L6): once every AUTOONE_EVERY_S (300 s) a pass starts
+# rr/auto-one.sh --sweep, detached and alone (flock on launch/.autoone.lock; a sweep still running is left to finish): every open
+# ready PR head on main or integration/ExampleOrg-agents gets l6one<PR> with the CI/named steps its launched rows lack (auto-one.sh
+# header: guards, coverage, kill switch rr/AUTO-ONE-OFF, log rr/auto-one.log). The gate row stays this script's cover<PR>one.
+if [ ! -e "${AUTOONE_OFF:-$RR/AUTO-ONE-OFF}" ] && [ -e "$RR/auto-one.sh" ] && [ "${AUTOCOVER_DRY:-0}" != 1 ]; then
+  aos="$RR/launch/.autoone-sweep.stamp"
+  if [ ! -e "$aos" ] || [ $(( $(date +%s) - $(stat -c %Y "$aos") )) -ge "${AUTOONE_EVERY_S:-300}" ]; then touch "$aos"
+    setsid bash -c 'exec 7>"$1/launch/.autoone.lock"; flock -n 7 || exit 0; timeout 1500 bash "$1/auto-one.sh" --sweep' _ "$RR" </dev/null >/dev/null 2>&1 8>&- & fi; fi   # 8>&-: never hold a PR's lock

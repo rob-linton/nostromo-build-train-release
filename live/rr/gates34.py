@@ -66,10 +66,47 @@ def keep_list():
     return {m.group(1) for l in txt.splitlines() for m in [re.match(r'^\s*(\d{3,6})\b', l)] if m}
 
 
-def signer_says_gated(pr, head):
-    """Hook (Part C (b)): does the signer say this PR at this head touches feature-gated code? "yes" / "no" / "unknown".
-    Asks nothing of L9 yet: "unknown" always, which keeps today's behaviour (api-only-build and the variants stay per PR)."""
-    return 'unknown'
+_GD = {}
+
+
+def gated_decide(pr, head):
+    """L9's signer_says_gated() via its read-only CLI (signer 578f0de7, 12 Dec 08:45Z): {label: 'KEEP'|'DROP'}, or None when it
+    cannot decide (rc != 0, GATED-DECIDE UNKNOWN, no OK line, bad head). Cached per PR:head for this process."""
+    k = f'{pr}:{head}'
+    if k in _GD:
+        return _GD[k]
+    d = None
+    if re.fullmatch(r'[0-9a-f]{40}', head or '') and re.fullmatch(r'[0-9]{4,6}', str(pr)):
+        try:
+            r = subprocess.run(['python3', os.environ.get('L9_AUTOSIGN', '/var/tmp/lane-nine/autosign-l9.py'), '--gated-decide', k],
+                               capture_output=True, text=True, timeout=180)
+            lines = r.stdout.splitlines()
+            if r.returncode == 0 and 'GATED-DECIDE OK' in lines:
+                d = {}
+                for ln in lines:
+                    w = ln.split()
+                    if len(w) >= 2 and w[0] in ('KEEP', 'DROP'):
+                        d[w[1]] = w[0]
+        except Exception:
+            d = None
+    _GD[k] = d
+    return d
+
+
+def signer_says_gated(pr, head, label=None):
+    """Hook (Part C (b)): "yes" (keep per PR) / "no" (scheduled) / "unknown" (keep). L6 12 Dec: asks L9's signer, the same function
+    the per-PR grade uses, so the planner and the signer agree. label = one gate (scripts/check-api-only-build.sh); None = the
+    feature-variant rows as a set: "no" only when the signer DROPs every variant label it lists."""
+    d = gated_decide(pr, head)
+    if d is None:
+        return 'unknown'
+    if label is not None:
+        v = d.get(label)
+        return 'yes' if v == 'KEEP' else 'no' if v == 'DROP' else 'unknown'
+    var = {k: v for k, v in d.items() if not k.startswith('scripts/')}
+    if not var:
+        return 'unknown'
+    return 'yes' if any(v == 'KEEP' for v in var.values()) else 'no'
 
 
 def git(*a, check=False):
@@ -163,7 +200,7 @@ def filter_tokens(pr, head, base, toks):
             keep.append(t); continue
         tag = 'GATES34' if s in G34 else 'GATESC'
         if s in GC_HOOKED:
-            v = signer_says_gated(pr, head)
+            v = signer_says_gated(pr, head, s)
             if v != 'no':
                 logs.append(f'{tag}-KEPT {s} #{pr} (signer_says_gated={v}: per PR as today)'); keep.append(t); continue
         if kl is None:

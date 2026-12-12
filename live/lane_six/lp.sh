@@ -141,9 +141,21 @@ lp_hg_release() { local l t q sl rel _x
   if [[ "$sl" =~ ^[0-9a-z]{1,3}$ ]]; then rel=$(lp_slot_release "$sl" "$t" "$q" 2>/dev/null); rel=${rel:-failed}; else rel=no-slot; fi
   echo "$(date -u +%FT%TZ) HEADGATE-SLOT-RELEASE pr=$q tag=$t slot=${sl:--} release=$rel" >> "${L6_HEADGATE_LOG:-/var/tmp/example-lane/rr/headgate.log}" 2>/dev/null
   echo "SLOT-RELEASE=$rel"; }
+# DRAFT ONE-ROW / STRIP AT CUT slot give-back (L6 12 Dec (Captain 08:09Z (a) / optimiser (A)); STRIP AT CUT: Captain via the optimiser): the
+# same give-back for a "REFUSE-DRAFT <tag> #<PR> <head8>: <why>" or "STRIPPED-AT-CUT EMPTY <tag> #<PR> ..." line (rr/headgate.sh, printed by a
+# runner before or after its own pick; either way this helper's pick $s is unused). One line "<UTC> DRAFTONE-SLOT-RELEASE ..." in
+# rr/draft-one.log (L6_DRAFTONE_LOG) or "<UTC> STRIP-SLOT-RELEASE ..." in rr/strip-at-cut.log (L6_SAC_LOG). Prints "SLOT-RELEASE=<word>".
+lp_dr_release() { local l t q sl rel _x w=DRAFTONE-SLOT-RELEASE lg=${L6_DRAFTONE_LOG:-/var/tmp/example-lane/rr/draft-one.log}
+  l=$(grep -a -m1 -E '^REFUSE-DRAFT |^STRIPPED-AT-CUT EMPTY ' <<< "$1")
+  case "$l" in STRIPPED-AT-CUT*) read -r _x _x t q _x <<< "$l"; w=STRIP-SLOT-RELEASE; lg=${L6_SAC_LOG:-/var/tmp/example-lane/rr/strip-at-cut.log};; *) read -r _x t q _x <<< "$l";; esac; q=${q#\#}
+  [ -n "${TP:-}" ] && t=$TP; [ -n "${p:-}" ] && q=$p; sl=${s:-}
+  if [[ "$sl" =~ ^[0-9a-z]{1,3}$ ]]; then rel=$(lp_slot_release "$sl" "$t" "$q" 2>/dev/null); rel=${rel:-failed}; else rel=no-slot; fi
+  echo "$(date -u +%FT%TZ) $w pr=$q tag=$t slot=${sl:--} release=$rel" >> "$lg" 2>/dev/null
+  echo "SLOT-RELEASE=$rel"; }
 declare -F lp_res_body >/dev/null || eval "lp_res_body() $(declare -f res | tail -n +2)"
 res() { local o=$1 r tg; r=$(lp_res_body "$o"); tg="${TP:-gated${sfx:-}}-${H:0:8}"
   grep -qa '^HEADGATE-REFUSED ' <<< "$o" && ! grep -qa 'DETACHED-LAUNCH' <<< "$o" && r="$r $(lp_hg_release "$o")"   # HEADGATE give-back (lp_hg_release above)
+  grep -qaE '^REFUSE-DRAFT |^STRIPPED-AT-CUT EMPTY ' <<< "$o" && ! grep -qaE '^HEADGATE-REFUSED |DETACHED-LAUNCH' <<< "$o" && r="$r $(lp_dr_release "$o")"   # DRAFT ONE-ROW / STRIP AT CUT give-back (lp_dr_release above)
   grep -qa 'DETACHED-LAUNCH' <<< "$o" || r="$r WHOLE: $(tr '\n\t' '  ' <<< "$o" | cut -c1-3000)"
   if ! grep -qa 'DETACHED-LAUNCH rc=0' <<< "$o" && ! l6_placed_recent "$tg"; then l6_placed NOT-LAUNCHED "$tg" "${p:-}" "${H:-}" "$(l6_why "$o")" "$(l6_first "$o")" > /dev/null; r="$r NOT-LAUNCHED($(l6_why "$o"))"; fi
   echo "$r"; }
