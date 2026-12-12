@@ -237,4 +237,6 @@ rm -f "$RR/launch/.wholecrate-spent-$$"
 if [ ! -e "${AUTOONE_OFF:-$RR/AUTO-ONE-OFF}" ] && [ -e "$RR/auto-one.sh" ] && [ "${AUTOCOVER_DRY:-0}" != 1 ]; then
   aos="$RR/launch/.autoone-sweep.stamp"
   if [ ! -e "$aos" ] || [ $(( $(date +%s) - $(stat -c %Y "$aos") )) -ge "${AUTOONE_EVERY_S:-300}" ]; then touch "$aos"
-    setsid bash -c 'exec 7>"$1/launch/.autoone.lock"; flock -n 7 || exit 0; timeout 1500 bash "$1/auto-one.sh" --sweep' _ "$RR" </dev/null >/dev/null 2>&1 8>&- & fi; fi   # 8>&-: never hold a PR's lock
+    # v5 (L6 12 Dec 08:5xZ): new lock name .autoone-sweep.lock (a v5 auto-one row still holds the old .autoone.lock on fd 7); a busy lock
+    # is one line in rr/auto-one.log, so a stalled sweep shows.
+    setsid bash -c 'exec 7>"$1/launch/.autoone-sweep.lock"; flock -n 7 || { echo "$(date -u +%FT%TZ) SWEEP-BUSY: launch/.autoone-sweep.lock held (a sweep still running, or a holder: fuser it); no sweep this pass" >> "${AUTOONE_LOG:-$1/auto-one.log}"; exit 0; }; timeout 1500 bash "$1/auto-one.sh" --sweep 7>&-' _ "$RR" </dev/null >/dev/null 2>&1 8>&- & fi; fi   # 8>&-: never hold a PR's lock

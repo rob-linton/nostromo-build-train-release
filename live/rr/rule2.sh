@@ -22,6 +22,17 @@
 l6_rule2() {
   local p=${1:-} t=${2:-} s=${3:-} rr=${RULE2_RR:-/var/tmp/example-lane/rr} out rc tag
   tag=${t%%[ ]*}
+  # L6 12 Dec (Captain 08:09Z (a) / optimiser (A)): the DRAFT ONE-ROW guard (l6_draftone in rr/headgate.sh) runs first, at every
+  # rule-2 seam and for every tag (hand or automatic): a draft gets one narrow row per head, and no cover, gated, arm or gate row.
+  # Its kill switch is rr/DRAFT-ONE-OFF. headgate.sh unreadable = this guard is skipped and logged (rule 2 below is unchanged).
+  # L9 review: the token list is split only, never globbed, with a pinned IFS ($s holds * ? [ in some steps).
+  declare -F l6_draftone >/dev/null || . "${L6_DRAFTONE_SRC:-/var/tmp/example-lane/rr/headgate.sh}" 2>/dev/null
+  if declare -F l6_draftone >/dev/null; then
+    # shellcheck disable=SC2086   # $s is a space-separated token list on purpose
+    ( set -f; IFS=$' \t\n'; l6_draftone "$(l6_headgate_pr "$p" "$t" "")" "$t" "" pre $s ) || return 3
+  else
+    echo "$(date -u +%FT%TZ) DRAFTONE-SKIPPED headgate.sh unreadable ($tag)" >> "$rr/draft-one.log" 2>/dev/null
+  fi
   case "$tag" in cr*) return 0;; esac
   [[ "$tag" =~ ^l[0-9][a-z]+([0-9]{4,6}) ]] || return 0          # not a lane hand row: automatic rows pass
   local tp=${BASH_REMATCH[1]}                                      # taken BEFORE the next =~ (it resets BASH_REMATCH; set -u callers)

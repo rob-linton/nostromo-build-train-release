@@ -7,6 +7,7 @@ git cat-file -e $H^{commit} 2>/dev/null || git fetch -q "$W" $H:refs/l2sim/pc-${
 if [ "$p" != - ]; then r=$(git ls-remote origin refs/pull/$p/head | cut -f1); else r=$(git ls-remote origin refs/heads/$NB | cut -f1); fi
 b=$(git ls-remote origin refs/heads/$B | cut -f1); git cat-file -e $b^{commit} 2>/dev/null || git fetch -q origin $b
 echo "== #$p ${H:0:8} remote ${r:0:8} lease ${L:0:8} $([ "$r" = "$L" ] || { [ "$L" = new ] && [ -z "$r" ]; } && echo MATCH || echo MISMATCH) base $B ${b:0:8} base-in-head=$(git merge-base --is-ancestor $b $H && echo yes || echo no)"
+git merge-base --is-ancestor $b $H 2>/dev/null && [ "$(git rev-list --merges --count $b..$H 2>/dev/null)" -gt 0 ] && echo "COMPILE-UNPROVEN: merge head (a merge of the base is in the head); merge-tree rc=0 proves no text conflict only, L9 CLEAN's cargo check is the compile proof"
 git merge-tree --write-tree $b $H >/dev/null; echo "merge-tree onto base rc=$?"; MB=$(git merge-base $b $H)
 echo "own commits $(git rev-list --count $H ^$b) ai=$(git log --format=%B $H ^$b | grep -ciE '^co-authored-by|generated with \[?claude|claude code|anthropic\.com') migrations=$(git diff --name-only $MB $H | grep -c '^backend/migrations/') 4d78=$(git merge-base --is-ancestor 6842ad3a $H && echo y || echo n)"
 [ "$L" != new ] && git cat-file -e $L^{commit} 2>/dev/null && echo "ff-from-lease=$(git merge-base --is-ancestor $L $H && echo yes || echo no)"

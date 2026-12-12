@@ -28,6 +28,10 @@ lg() { echo "$now $*" >> "$LOG"; [ "$DRY" = 1 ] && echo "$*"; return 0; }
 skip() { local p=$1 h8=$2 m; shift 2; m="$RR/launch/.autoone-skip-$p-$h8"
   if [ "$DRY" = 1 ] || [ "$(cat "$m" 2>/dev/null)" != "$*" ]; then lg "SKIP #$p $h8 $*"; [ "$DRY" = 1 ] || echo "$*" > "$m"; fi; return 1; }
 [ -e "${AUTOONE_OFF:-$RR/AUTO-ONE-OFF}" ] && { lg "AUTO-ONE-OFF: nothing placed (rr/AUTO-ONE-OFF exists)"; exit 0; }
+# L6 12 Dec (coordinator 08:5xZ, AUTO-ONE v6): T:frontend-unit is read at run time from /tmp/lane_six/s-feu.txt (AUTOONE_FEU_FILE), the one
+# source of truth: L6's form prints the failing test names ([E] lines + 25 lines after each) and exits with flutter's rc, where a bare
+# "| tail -n 60" hid them. A missing file, or one with no T:frontend-unit| line, falls back to the old literal below. Label kept (coverage).
+FEU=$(grep -a -m1 '^T:frontend-unit|' "${AUTOONE_FEU_FILE:-/tmp/lane_six/s-feu.txt}" 2>/dev/null) || \
 FEU="T:frontend-unit|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; cd ../frontend && flutter pub get > /dev/null || exit 9; flutter test 2>&1 | tail -n 60'"
 CHA="T:analyze|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null && flutter analyze --no-fatal-infos lib test 2>&1 | tail -n 15'"
 # (b) the signer's own literal, read from its source (no copy to drift)
@@ -80,9 +84,11 @@ one() {  # one <PR> <head40> <base-branch>
   if printf '%s\n' "${S[@]}" | grep -q '^AUTOONE-ERROR'; then skip "$p" "$h8" "$(printf '%s\n' "${S[@]}" | grep -m1 '^AUTOONE-ERROR')"; return 1; fi
   . "$RR/overbudget.sh"; if ob=$(l6_overbudget "$p" "l6one$p" 2>&1); then skip "$p" "$h8" "budget: $(tr '\n' ' ' <<< "$ob" | cut -c1-200)"; return 1; fi
   lab=$(printf '%s ' "${S[@]%%|*}")
-  if [ "$DRY" = 1 ]; then lg "DRY #$p $h8 would place l6one$p ($bb): ${lab% }"; printf '  %s\n' "${S[@]}" | cut -c1-400; return 0; fi
+  if [ "$DRY" = 1 ]; then lg "DRY #$p $h8 would place l6one$p ($bb): ${lab% }"; printf '  %s\n' "${S[@]}" | cut -c1-2000; return 0; fi
   echo "PLACED $(date +%s) ${lab% }" > "$RR/launch/.autoone-$p-$h8"; rm -f "$RR/launch/.autoone-skip-$p-$h8"   # autocover reads the labels (named-cover skip)
-  SLOTPICK_TAGHINT="l6one$p #$p" SLOTPICK_DB=1 L6_ENV_U=1 setsid bash "$ROWS" "l6one$p" "$H" "${S[@]}" >> "$RR/launch/.autoone-$p-$h8.out" 2>&1 < /dev/null &
+  SLOTPICK_TAGHINT="l6one$p #$p" SLOTPICK_DB=1 L6_ENV_U=1 setsid bash "$ROWS" "l6one$p" "$H" "${S[@]}" >> "$RR/launch/.autoone-$p-$h8.out" 2>&1 < /dev/null 7>&- 8>&- &
+  # v6: 7>&- 8>&-: the row waits hours for a slot; it must not hold the sweep lock (fd 7) or a PR lock (fd 8). v5 left fd 7 open in
+  # l6one16313's rows-run (08:48:58Z), so every later sweep's flock -n failed silently.
   lg "PLACED #$p $h8 l6one$p ($bb, pid $!): ${lab% }"; return 0; }
 if [ "${1:-}" = --sweep ]; then
   l=$(timeout 90 gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number,isDraft,baseRefName,headRefOid -q '.[] | "\(.number) \(.isDraft) \(.baseRefName) \(.headRefOid)"' 2>/dev/null) || { lg "SWEEP could not read the open PR list"; exit 0; }
