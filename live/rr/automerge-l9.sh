@@ -17,8 +17,21 @@ P=${1:?pr} H=${2:?head} T=${3:?target}; RR=/var/tmp/example-lane/rr; G=/home/rev
 LOG=$RR/automerge-l9.log; say(){ echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" | tee -a $LOG; }
 [ ${#H} = 40 ] || { say "REFUSE #$P need full head"; exit 1; }
 case $T in main|integration/ExampleOrg-agents) ;; *) say "REFUSE #$P bad target $T"; exit 1;; esac
+# L6 12 Dec (Captain: cuts apply to both branches; UNION-SKIP int): integration merges no longer wait for a merged-tree compile (union)
+# check, as main (automerge.sh USKIP, Captain via optimiser ~08:1xZ). USKIP=1 (target integration only) drops, for this pass:
+# union-post-poll.sh (no tip grade, so no union red writes HOLD-INTEGRATION) and the new-tip union launch after a merge (one
+# "UNION-SKIPPED (Captain 12 Dec) new-tip check" line per pass), the SYNC-FIRST chain-conflict hold, turn_int, the union-status
+# wait, the per-change and chain-row union launch/wait, and the DEFERRED-TO-UNION (P=A) defer gate. Every merge that would have
+# needed the union logs "UNION-SKIPPED (Captain 12 Dec)" with its PR and head8. Kept: hold files (an existing HOLD-INTEGRATION
+# still refuses), PR state, chain-order.txt, receipt, vec row, CI (CI-OFF as now), signer --recheck, premerge-sim (merge-tree
+# rc 0, anchors, regen), the migration-order guard, stack carry, held-dropped and the pinned merge. Revert: touch
+# rr/UNION-SKIP-INT-OFF (path from env UNION_SKIP_INT_OFF_FILE for tests), separate from main's UNION-SKIP-OFF so each branch
+# reverts on its own: with that file present this script behaves as the live 0449e118 did.
+USKIP=0; [ "$T" != main ] && [ ! -e "${UNION_SKIP_INT_OFF_FILE:-$RR/UNION-SKIP-INT-OFF}" ] && USKIP=1
+ntskip() { [ -n "${NTS:-}" ] || { NTS=1; say "UNION-SKIPPED (Captain 12 Dec) new-tip check #$P ${H:0:8}: $1"; }; }
 # XO merge-bar order (4): grade the post-merge tip checks first; a red one writes HOLD-INTEGRATION, refused just below.
-[ "$T" != main ] && bash /var/tmp/lane-nine/union-post-poll.sh 2>&1 | while read -r l; do say "$l"; done
+[ $USKIP = 1 ] && ntskip "union-post-poll not run (no tip grade; a union red writes no HOLD)"   # L6 12 Dec (Captain: cuts apply to both branches; UNION-SKIP int)
+[ $USKIP = 0 ] && [ "$T" != main ] && bash /var/tmp/lane-nine/union-post-poll.sh 2>&1 | while read -r l; do say "$l"; done
 [ -e $RR/HOLD-ALL ] && { say "REFUSE #$P HOLD-ALL: $(head -c 120 $RR/HOLD-ALL)"; exit 1; }
 [ "$T" = main ] && [ -e $RR/HOLD-MAIN ] && { say "REFUSE #$P HOLD-MAIN: $(head -c 120 $RR/HOLD-MAIN)"; exit 1; }
 # L9 6 Dec (XO GO; observer 15:45 AEDT integration hold for the #85810 sync): a line "EXEMPT <PR>" in the hold file lets THAT PR
@@ -75,7 +88,9 @@ pl=$(awk -v p=$P -v h=$H '$1 == p && $2 == h {print $3}' /var/tmp/lane-nine/unio
 [ -n "$pl" ] && [ "$pl" = "$CT" ] && echo "$(date -u +%FT%TZ) CHAIN-MATCH #$P ${H:0:8} tree ${CT:0:12} base ${BF:0:8}" >> /var/tmp/lane-nine/union/chain-mismatch.log
 # XO 2 Dec 08:25 (1) SYNC-FIRST: a change the chain left out because it CONFLICTS neither merges nor launches while the chain
 # head's union is PENDING (the head is the sync #85170 now); it goes after the head lands.
-if grep -qx "$P $H" /var/tmp/lane-nine/union/chain-conflict.txt 2>/dev/null; then
+# L6 12 Dec (Captain: cuts apply to both branches; UNION-SKIP int): no sync-first hold while USKIP=1 (logged when it would have applied)
+[ $USKIP = 1 ] && grep -qx "$P $H" /var/tmp/lane-nine/union/chain-conflict.txt 2>/dev/null && say "UNION-SKIPPED (Captain 12 Dec) #$P ${H:0:8} on union/chain-conflict.txt: the sync-first hold on the chain head's union is not applied"
+if [ $USKIP = 0 ] && grep -qx "$P $H" /var/tmp/lane-nine/union/chain-conflict.txt 2>/dev/null; then
   # (review M2, XO ruling) hold while the head's union is not final: PENDING, NONE (cleared/not yet relaunched) or CANCELLED (a
   # dead row being relaunched). Fail closed when the chain file cannot be read.
   ch=$(awk 'NR == 1 {print $1, $3}' /var/tmp/lane-nine/union/chain-integration.txt 2>/dev/null)
@@ -121,8 +136,11 @@ turn_int() { local a cm=${AUTOMERGE_CHAIN_INT:-${UNION_DIR:-/var/tmp/lane-nine/u
     $1 == p {exit} (all || (($1 " " $2) in m)) {print $1; exit}' "$cm" "${AM_QUEUE:-$RR/automerge-queue-int.txt}" 2>/dev/null)
   [ -z "$a" ] || { say "REFUSE #$P not its turn: #$a is ahead in the integration queue and in the chain (a no-union merge would void the chained unions ahead)"; exit 1; }; }
 if [ $DMD = 1 ] && [ $DEF = 0 ] && [ "$HT" != "$CT" ]; then
-  turn_int; say "DOCS-ONLY-NO-UNION #$P every file docs-only ($dere), docs-path receipt: no union needed (nothing to compile; XO docs-only (2)) merged tree ${CT:0:8}"
+  [ $USKIP = 1 ] || turn_int; say "DOCS-ONLY-NO-UNION #$P every file docs-only ($dere), docs-path receipt: no union needed (nothing to compile; XO docs-only (2)) merged tree ${CT:0:8}"
 elif [ "$HT" != "$CT" ] || [ $SYN = 1 ] || [ $DEF = 1 ]; then
+  # L6 12 Dec (Captain: cuts apply to both branches; UNION-SKIP int): no union-status read, no union launch, no defer gate; log and go on
+  if [ $USKIP = 1 ]; then say "UNION-SKIPPED (Captain 12 Dec) #$P ${H:0:8} merged tree ${CT:0:8} ($([ "$HT" != "$CT" ] && echo "head tree ${HT:0:8} != merge result" || echo "TREE-EQ")$([ $SYN = 1 ] && echo ", SYNC receipt")$([ $DEF = 1 ] && echo ", DEFERRED-TO-UNION checks not gated")$([ -n "$pl" ] && echo ", chain row ${pl:0:8} not waited"))"
+  else
   us=$(UNION_FOR=$P bash /var/tmp/lane-nine/union-status.sh "$CT")   # L9 4 Dec (XO GO, #85378): a PASS another PR's row wrote is FOREIGN here
   case "$us" in
     # XO 3 Dec batched train (review HIGH 1/2): a PASS-BATCH prefix lands only as part of its whole batch. Before the batch's
@@ -147,6 +165,7 @@ elif [ "$HT" != "$CT" ] || [ $SYN = 1 ] || [ $DEF = 1 ]; then
     *) [ -n "$pl" ] && { say "REFUSE #$P union of this change is the chain's row (chained tree ${pl:0:8}, real ${CT:0:8}): no per-change launch, waiting"; exit 1; }
        uo=$(UNION_BRANCH=$T bash /var/tmp/lane-nine/union-check.sh "$(git rev-parse "$C")" "$BF" "$H" "$P" 2>&1 | tail -n 1); say "REFUSE #$P union check launched on merged tree ${CT:0:8}: $uo"; exit 1;;
   esac
+  fi   # L6 12 Dec (Captain: cuts apply to both branches; UNION-SKIP int): end of the USKIP=0 union path
 else say "TREE-EQ #$P head tree = merge result ${CT:0:8} (tested tree)"; fi
 # L9 2 Dec (XO ruling 02:53, Captain): a stacked child lands at its UNMOVED head once its parent (chain-order "A P") has
 # merged: merge-tree rc 0 on the new tip (above) AND its own code diff unchanged, i.e. the code patch-id of parent-head..head
@@ -176,5 +195,6 @@ git fetch -q origin "$T"; MT=$(git rev-parse "$m^{tree}")
 # XO merge-bar order (4): a cheap union check of the NEW TIP (the files that moved); union-post-poll.sh grades it, red -> HOLD.
 [ -n "${BATCH_TAIL:-}" ] && { rm -f "$BATCH_TAIL"; say "BATCH-LANDED #$P: tail tree ${CT:0:8} is the tip (the tested tree)"; }
 if [ -n "${BATCH_PREFIX:-}" ]; then touch "$BATCH_PREFIX"; say "TIP-CHECK #$P skipped: batch prefix (the batch tail's tip gets the check)"
+elif [ "$T" != main ] && [ $USKIP = 1 ]; then ntskip "no union launched on the new tip ${m:0:8}"   # L6 12 Dec (Captain: cuts apply to both branches; UNION-SKIP int)
 elif [ "$T" != main ]; then po=$(UNION_BRANCH=$T bash /var/tmp/lane-nine/union-check.sh "$m" "$BF" "$H" "tip$P" 2>&1 | tail -n 1)
   echo "$m $MT $P $BF $H" >> /var/tmp/lane-nine/union/post-int.txt; say "TIP-CHECK #$P tip ${m:0:8}: $po"; fi

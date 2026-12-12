@@ -6,6 +6,11 @@
 RR=${AML_RR:-/var/tmp/example-lane/rr}; Q=$RR/automerge-queue-int.txt; end=$(( $(date +%s) + ${AML_SECS:-6900} )); UD=${UNION_DIR:-/var/tmp/lane-nine/union}
 AM=${AML_AUTOMERGE:-$RR/automerge-l9.sh}
 while [ $(date +%s) -lt $end ]; do
+  # L6 12 Dec (Captain: cuts apply to both branches; UNION-SKIP int): with the int union skip on (rr/UNION-SKIP-INT-OFF absent; env
+  # UNION_SKIP_INT_OFF_FILE for tests; read each round) this loop tries every line each round as main's automerge-loop2.sh does: a
+  # REFUSE keeps its in-order-wait record and timeout as before but never breaks the round, so one stuck PR no longer holds every
+  # int PR behind it. A merge still exits 0 (amrun re-arms) and STOP/TREE-DIFF still exit 2. Flag present = the live 847be440.
+  USKIP=0; [ ! -e "${UNION_SKIP_INT_OFF_FILE:-$RR/UNION-SKIP-INT-OFF}" ] && USKIP=1
   [ -e $RR/HOLD-ALL ] && { echo "HOLD-ALL present: $(head -c 100 $RR/HOLD-ALL)"; }
   while read -u 3 p h t; do [ -z "$p" ] && continue; case "$p" in \#*) continue;; esac
     oa=$(bash $AM $p $h $t 2>&1 </dev/null); o=$(tail -n 1 <<< "$oa"); echo "$o"
@@ -32,6 +37,7 @@ while [ $(date +%s) -lt $end ]; do
         if [ $(( $(date +%s) - w0 )) -gt $wm ]; then echo "$p $h $(date +%s) IN-ORDER-TIMEOUT after $(( ($(date +%s) - w0) / 60 )) min: ${o:0:120}" >> $UD/chain-skip.txt
           grep -v "^$p $h " $UD/inorder-wait.txt > $UD/inorder-wait.txt.n 2>/dev/null; mv $UD/inorder-wait.txt.n $UD/inorder-wait.txt
           echo "IN-ORDER-TIMEOUT #$p (waited over $(( wm / 60 )) min): left out of the chain, the loop goes on"
+        elif [ $USKIP = 1 ]; then echo "NEXT-LINE #$p refused, the loop goes on (UNION-SKIP int: no in-order wait): ${o:0:100}"   # L6 12 Dec (Captain: cuts apply to both branches; UNION-SKIP int)
         else echo "IN-ORDER-WAIT #$p: ${o:0:100}"; break; fi;; esac
   done 3< $Q
   sleep ${AML_SLEEP:-120}; done; echo AUTOMERGE-LOOP-CAP; exit 5

@@ -1,0 +1,7 @@
+[Unit]
+Description=L6 GATES34 grade tick: grade the scheduled rows at main and int tips, owner lines for reds within one tick (Captain #3/#4 via optimiser)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /var/tmp/example-lane/rr/lintcut/sched-grade-tick.sh
+TimeoutStartSec=1800

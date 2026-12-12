@@ -29,7 +29,10 @@ H=${1:?sha}; TP=${2:?tagprefix}; G=${3:?gate scripts}; [ ${#H} = 40 ] || { echo 
 # Logged per gate; a row left with no gate is not launched.
 G2=; for g in $G; do case "$g" in
   scripts/check-tests-lane.sh+--self-test) G2="$G2 $g";;
-  scripts/check-tests-lane.sh+--all) case "$TP" in crall|crsched) G2="$G2 $g";; *) echo "CAPTAIN-NO-WHOLECRATE ${H:0:8} $g dropped for $TP: +--all is the release pre-cut run (crall) and the scheduled main run (crsched) only";; esac;;
+  # L6 12 Dec (Captain #3/#4 via optimiser: GATES34; Captain via XO "make sure everything applies to both branches"): + crschedi, the
+  # SAME scheduled whole-suite row at integration/ExampleOrg-agents' tip (sched-wholesuite-v2.sh via gates34-sched.sh g34_whole). Named
+  # here as observer condition iv asks; no other cr* tag gets +--all.
+  scripts/check-tests-lane.sh+--all) case "$TP" in crall|crsched|crschedi) G2="$G2 $g";; *) echo "CAPTAIN-NO-WHOLECRATE ${H:0:8} $g dropped for $TP: +--all is the release pre-cut run (crall) and the scheduled main and int runs (crsched, crschedi) only";; esac;;
   scripts/check-tests-lane.sh|scripts/check-tests-lane.sh+*) echo "CAPTAIN-NO-WHOLECRATE ${H:0:8} $g dropped for $TP: no whole-crate run per change (Captain 12 Dec)";;
   *) G2="$G2 $g";; esac; done; G=${G2# }
 [ -n "$G" ] || { echo "CAPTAIN-NO-WHOLECRATE NOLAUNCH ${H:0:8} $TP: no gate left, nothing launched"; exit 0; }

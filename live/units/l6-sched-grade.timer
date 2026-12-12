@@ -1,0 +1,11 @@
+[Unit]
+Description=L6 GATES34 grade tick every 10 min (Captain #3/#4 via optimiser)
+
+[Timer]
+OnCalendar=*-*-* *:00/10:00 UTC
+AccuracySec=1s
+Persistent=false
+Unit=l6-sched-grade.service
+
+[Install]
+WantedBy=timers.target
