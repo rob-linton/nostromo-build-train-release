@@ -62,6 +62,53 @@ def boom(host, cmd): raise OSError("x")
 ok("host logs: a host that cannot be read is said", R.host_logs([{"tag": "t1", "host": "worker_a"}], run=boom) == {"t1": ["(log not read: OSError)"]})
 os.environ["TRAIN_V3_STATE"] = d
 ok("main: exit 0 with rows, 1 with none, 2 on a bad argument", (R.main(["aa2dd422"]), R.main(["16999"]), R.main(["$(id)"])) == (0, 1, 2) if (setattr(R, "STATE", d) or True) else False)
+
+# --- false-green fix (L6 12 Dec, XO): GREEN only with row rc 0 AND recorded steps == planned steps ---
+ld = os.path.join(d, "launch"); os.makedirs(ld)
+G17 = " ".join("scripts/g%d.sh" % i for i in range(17))
+json.dump({"tag": "l6rw86058-e8e4f50b-2c", "script": "/var/tmp/example-lane/rr/queue-X-gaterow.sh",
+           "args": "6a733183f45e94b0027f8d43beb67879f4397d6f l6rw86058 '%s'" % G17}, open(os.path.join(ld, "l6rw86058-e8e4f50b-2c.json"), "w"))
+json.dump({"tag": "l6cv86058-a1c27178-j", "script": "/tmp/lane_six/queue-X-l1-rows-run.sh",
+           "args": ["l6cv86058", "a1c27178" + "0" * 32, "T:a|(x)", "T:b|(y)", "T:c|(z)"]}, open(os.path.join(ld, "l6cv86058-a1c27178-j.json"), "w"))
+json.dump({"tag": "gatedw1-aaaaaaaa-m", "script": "/var/tmp/example-lane/rr/queue-X-gated-nx.sh", "args": "a b"}, open(os.path.join(ld, "gatedw1-aaaaaaaa-m.json"), "w"))
+ok("planned: a gate row plans one step per gate (17)", R.planned_count("l6rw86058-e8e4f50b-2c", d) == 17)
+ok("planned: a named row plans one step per T: argument (3)", R.planned_count("l6cv86058-a1c27178-j", d) == 3)
+ok("planned: a gated row's record does not say (None)", R.planned_count("gatedw1-aaaaaaaa-m", d) is None)
+ok("planned: no record, or a bad tag, is None", R.planned_count("nosuch-11111111-x", d) is None and R.planned_count("$(id)", d) is None)
+st = lambda n, rc=0: json.dumps([[rc, "T:g%d" % i] for i in range(n)])
+w = R.row_word({"state": "ended", "rc": 143, "steps": st(5)}, 17)
+ok("THE row: 5 of 17 gates, killed rc 143 -> STOPPED 5/17, not green (got %s)" % w, w.startswith("STOPPED 5/17") and "GREEN" not in w)
+w = R.row_word({"state": "ended", "rc": 0, "steps": st(17)}, 17)
+ok("a full rc 0 row: 17 of 17 steps rc 0 -> GREEN 17/17 (got %s)" % w, w == "GREEN 17/17")
+w = R.row_word({"state": "ended", "rc": 0, "steps": st(5)}, 17)
+ok("a truncated log: ended rc 0 but 5 of 17 steps -> INCOMPLETE 5/17, not green (got %s)" % w, w == "INCOMPLETE 5/17")
+w = R.row_word({"state": "ended", "rc": 0, "steps": st(1)}, None)
+ok("no planned count -> UNVERIFIED, not green (got %s)" % w, w.startswith("UNVERIFIED 1/?") and "GREEN" not in w)
+w = R.row_word({"state": "ended", "rc": 1, "steps": st(3)}, 3)
+ok("all steps rc 0 but row rc 1 -> RED (row rc=1) (got %s)" % w, w == "RED 3/3 (row rc=1)")
+w = R.row_word({"state": "ended", "rc": None, "steps": st(3)}, 3)
+ok("ended with no row rc -> UNVERIFIED (got %s)" % w, w.startswith("UNVERIFIED 3/3"))
+w = R.row_word({"state": "ended", "rc": 0, "steps": json.dumps([[0, "a"], [101, "b"]])}, 2)
+ok("a red step -> RED 2/2 (got %s)" % w, w == "RED 2/2")
+w = R.row_word({"state": "ended", "rc": 0, "steps": st(4)}, 3)
+ok("more steps than planned -> UNVERIFIED, not green (got %s)" % w, w.startswith("UNVERIFIED 4/3"))
+w = R.row_word({"state": "running", "rc": None, "steps": json.dumps([[0, "a"], [101, "b"]])}, 8)
+ok("running with a red step says so (got %s)" % w, w == "RUNNING 2/8, RED STEP")
+ok("not-run and queued rows", R.row_word({"state": "notrun", "rc": 1, "steps": "[]"}, None) == "NOT-RUN 0/?" and R.row_word({"state": "queued", "steps": "[]"}, 3) == "QUEUED")
+def fake2(host, cmd):
+    return "gatedw1-aaaaaaaa-m == rc=0 T:x\ngatedw1-aaaaaaaa-m DETACHED-END rc=0\ngatedw1-aaaaaaaa-m PLANNED 1\n"
+g2 = R.host_logs([{"tag": "gatedw1-aaaaaaaa-m", "host": "worker_a"}], run=fake2)
+ok("host logs: the PLANNED line comes back with the tag", g2 == {"gatedw1-aaaaaaaa-m": ["== rc=0 T:x", "DETACHED-END rc=0", "PLANNED 1"]})
+seen = []
+R.host_logs([{"tag": "gatedw1-aaaaaaaa-m", "host": "worker_a"}], run=lambda h, cmd: seen.append(cmd) or "")
+ok("host logs: the planned count reads <tag>.in first, then <tag>.sh", "p=$t.in" in seen[0] and "p=$t.sh" in seen[0] and "sort -u | wc -l" in seen[0])
+# main end to end: the stopped row prints STOPPED 5/17 and no GREEN, the full row GREEN 17/17
+c.execute("INSERT INTO rows VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", ("l6rw86058-e8e4f50b-2c", "worker_b", "2c", "e8e4f50b", "e8e4f50b" + "d" * 32, "l6rw86058", "lane", 86058, 100, 100, 200, "ended", 143, st(5), 600)); c.commit()
+import io, contextlib
+R.RR = d; buf = io.StringIO()
+with contextlib.redirect_stdout(buf): R.main(["l6rw86058-e8e4f50b-2c"])
+o = buf.getvalue()
+ok("main: the killed row prints STOPPED 5/17 and never GREEN", "STOPPED 5/17" in o and "GREEN" not in o)
 print("%d passed, %d failed" % (ok_n, fail_n))
 import shutil; shutil.rmtree(d, ignore_errors=True)
 sys.exit(1 if fail_n else 0)
