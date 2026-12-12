@@ -167,7 +167,7 @@ set -- $G; case " $G " in *check-tests-lane*|*check-vector-security-suites*) l6l
 # script fix is on main, a row running test-lakekeeper-fips-runtime gets LK_RT_PG_PORT in 61000-65499 (it also uses +1, +2) via
 # L6_STEP_ENV, env only. A caller's own LK_RT_PG_PORT wins. A mover relaunch re-runs this and draws a fresh port.
 case " $G " in *test-lakekeeper-fips-runtime*) case " ${L6_STEP_ENV:-} " in *" LK_RT_PG_PORT="*) ;; *) L6_STEP_ENV="${L6_STEP_ENV:+$L6_STEP_ENV }LK_RT_PG_PORT=$((61000 + RANDOM % 4500))"; echo "GATEROW-LKPORT $L6_STEP_ENV";; esac;; esac
-( . ./slot${L6_SLOT}-q.sh; P="$P|STEPSECS|LOAD|VERDICT|FAILED|COULD NOT LOOK|floor|^test result|PASS|FAIL|^GATEEV|^RCC-CONTEXTS-SHIPPED|^L6-LAKEKEEPER-BIN|^CHECK-TESTS-LANE-BASE|^TL-BASE-PRIOR|^TL-BASE-RESTORED|^NARROW-BASE-SCRIPTS "
+( . ./slot${L6_SLOT}-q.sh; P="$P|STEPSECS|LOAD|VERDICT|FAILED|COULD NOT LOOK|floor|^test result|PASS|FAIL|^GATEEV|^RCC-CONTEXTS-SHIPPED|^L6-LAKEKEEPER-BIN|^CHECK-TESTS-LANE-BASE|^TL-BASE-PRIOR|^TL-BASE-RESTORED"
 [ "${L6_GATEROW_CMDLINE:-0}" = 1 ] && P="$P|^GATE-CMD "   # L6 5 Dec (c): the row log keeps the GATE-CMD line (flag only)
 # L6 5 Dec 01:0xZ (XO OK, L9 row-evidence fix; evidence only): the per-step result grep also keeps cargo's 'Running'/'Doc-tests' lines, so the signer can tie each 'test result' to its binary and crate (a green --all row then credits db/audit/iceberg). No test selection or verdict change.
 eval "$(declare -f q | sed 's/head -n 40/head -n 400/; s/grep -E -A4/grep -E -A6/; s/tail -n 8/tail -n 30/; s#grep -E '\''^test result'\'' /tmp/l6o#grep -E '\''^ *Running |^ *Doc-tests |^test result'\'' /tmp/l6o#')"
@@ -186,65 +186,6 @@ case " ${L6_STEP_ENV:-} ${GATEROW_PRE:-}" in *CHECK_TESTS_LANE_BASE*) echo "ERRO
 l6tlb=; l6tlc=; case " $G " in *" scripts/check-tests-lane.sh "*|*" scripts/check-tests-lane.sh+"*) . ./tl-base.sh; l6tlbo=$(mktemp); l6_tl_base "$H" > "$l6tlbo" 2>&1; cat "$l6tlbo"; sed "s|^|$(date -u +%FT%TZ) tag=$TP |" "$l6tlbo" >> /var/tmp/example-lane/rr/tl-base.log; rm -f "$l6tlbo"; l6tlb=$L6_TLB_PRE; l6tlc=$L6_TLB_POST; case " $G " in *" scripts/check-tests-lane.sh "*) [ -n "${L6_TLB_BASE:-}" ] && { L6_LAUNCH_ENV="${L6_LAUNCH_ENV:-}L6_TLB_BASE=$L6_TLB_BASE "; export L6_LAUNCH_ENV; };; esac;; esac
 l6se=; if [ -n "${L6_STEP_ENV:-}" ]; then [[ "$L6_STEP_ENV" =~ ^[A-Z_][A-Z0-9_]*=[A-Za-z0-9._/:-]*(\ [A-Z_][A-Z0-9_]*=[A-Za-z0-9._/:-]*)*$ ]] || { echo "ERROR L6_STEP_ENV refused: $L6_STEP_ENV"; exit 2; }
   l6se="export $L6_STEP_ENV; echo L6-STEP-ENV $L6_STEP_ENV; "; fi
-# Build-train optimiser 12 Dec (Captain 11:54 AEDT: "make the narrow test change work for every PR, even outstanding ones in the
-# queue"; observer + XO: base-tip closure overlay). A row runs the gate scripts IN THE PR'S OWN CHECKOUT, so a head that predates
-# #86274 ran the old whole-scope scripts. For the three narrowed gates (never their --self-test) the step now runs the scripts of
-# the PR's BASE BRANCH TIP: all 20 files of their run-time closure (L6NB_FILES, read from the code), when that tip contains
-# #86274 and the PR edits none of the 20 since merge-base(head, tip). Resolved HERE at launch, once per row, like tl-base.sh: the
-# PR's base from GitHub (exactly one open PR for the head), a fresh fetch of origin/<base> into the fleet clone, the tip's blob
-# sha per file. The step text carries only path:blob:mode triples; on the host the step fetches origin/<base> from the host
-# mirror, checks every blob is present (else FAILED, the head's scripts run), writes them, and hides them from git through a
-# THROWAWAY index copy (GIT_INDEX_FILE, skip-worktree only there) plus, for a file the head lacks, a throwaway excludes file
-# (GIT_CONFIG_COUNT core.excludesFile, env only). The real index and config are never touched: a killed step leaves only
-# modified/untracked files that the next row's checkout -f + clean -ffdx removes. After the gate the head's copies come back.
-# Each narrowed step prints exactly ONE "NARROW-BASE-SCRIPTS ON|SKIPPED|NOT-NEEDED|FAILED ..." line (kept in the row log).
-# Rev 2 (observer read, 12 Dec): with the overlay ON, check-bin-target-tests.sh and check-vector-security-suites.sh also get
-# --base <mb> (mb = merge-base(head, base tip), resolved at launch; merge-base(HEAD, mb) = mb), so an integration PR is measured
-# from its own base, not from origin/main. The step sets nbb only in its ON branch, so SKIPPED / NOT-NEEDED / FAILED add nothing
-# (the head's own older scripts may not take --base). Never added to a token that already carries --all, --files, --base or
-# --plan. check-tests-lane.sh gets NO base change: it takes only a branch name (CHECK_TESTS_LANE_BASE, tl-base.sh), and the XO
-# ruled the tl base stays off until the signer's base guard is live; it keeps today's origin/main default, which is wider, so safe.
-# Rev 2 also SKIPs the overlay, on a row with a tests-lane gate, when the base tip's lane-ignored-tests.tsv names a
-# backend/crates/<crate>/tests/<bin>.rs the head lacks (the base's check-tests-lane.sh would exit 2, stale lane-ignored list).
-L6NB_FILES="scripts/check-tests-lane.sh scripts/check-bin-target-tests.sh scripts/check-vector-security-suites.sh scripts/vector-security-suites.py scripts/build-lock.sh scripts/check-lockfile-only-advisories.py scripts/check-tests-lane-readers.py scripts/check-tests-lane-readers.tsv scripts/check-vector-security-suite-manifest.py scripts/ci-isolated-test-runner.sh scripts/lane-ignored-tests.tsv scripts/local-gates.tsv scripts/required-gates.py scripts/test-feature-policy.tsv scripts/test-lane.sh scripts/vector-security-suites.tsv scripts/lane-binary-floor.py scripts/lane-test-durations.tsv scripts/frontend-api-routes.json scripts/vector-security-matrix-exceptions.tsv"
-l6nb_resolve() {
-  local H=$1 C=${L6NB_CLONE:-/home/reviewer/src/sample_project6} M=${L6NB_NARROW_MERGE:-59f9dac61208d83c630e574d513dabdaa1ae64c0} prs n base tip mb ed f e bl hb mo spec= absent= nd=0 na=0
-  L6NB_PRE=; L6NB_POST=
-  l6nb_say() { local m; m=$(printf '%s' "$1" | tr -cd 'A-Za-z0-9 ._:/,=#()+-'); L6NB_PRE="echo \"NARROW-BASE-SCRIPTS $m\"; "; echo "NARROW-BASE ${H:0:8} $m"; }   # quoted, safe chars only: the step text is shell
-  git -C "$C" cat-file -e "$H^{commit}" 2>/dev/null || timeout 120 git -C "$C" fetch -q origin "$H" 2>/dev/null
-  prs=$(timeout 30 ${L6NB_GH:-gh} api "repos/ExampleOrg/sample_project/commits/$H/pulls" -q "[.[]|select(.state==\"open\" and .head.sha==\"$H\")|.base.ref]|unique|.[]" 2>/dev/null)
-  n=$(printf '%s\n' "$prs" | grep -c .)
-  [ "$n" = 1 ] || { l6nb_say "SKIPPED $n open PR bases for this head (need exactly 1): the head scripts run"; return 0; }
-  base=$prs
-  { [[ "$base" =~ ^[A-Za-z0-9._/-]+$ ]] && [[ "$base" != *..* ]] && git check-ref-format "refs/heads/$base"; } || { l6nb_say "SKIPPED base name refused: the head scripts run"; return 0; }
-  tip=; timeout 60 git -C "$C" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null && tip=$(git -C "$C" rev-parse -q --verify "refs/remotes/origin/$base^{commit}" 2>/dev/null)
-  [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || { l6nb_say "SKIPPED fresh fetch of origin/$base FAILED: the head scripts run"; return 0; }
-  git -C "$C" merge-base --is-ancestor "$M" "$tip" 2>/dev/null || { l6nb_say "NOT-NEEDED base=$base tip=${tip:0:10} lacks #86274 (${M:0:10}): the head scripts run"; return 0; }
-  mb=$(git -C "$C" merge-base "$tip" "$H" 2>/dev/null)
-  [[ "$mb" =~ ^[0-9a-f]{40}$ ]] || { l6nb_say "SKIPPED no merge-base of the head and origin/$base ${tip:0:10}: the head scripts run"; return 0; }
-  [ "$mb" = "$H" ] && { l6nb_say "SKIPPED the head is already in origin/$base ${tip:0:10}: the head scripts run"; return 0; }
-  ed=$(git -C "$C" diff --name-only --no-renames "$mb" "$H" -- $L6NB_FILES 2>/dev/null) || { l6nb_say "SKIPPED could not diff the head against its merge-base ${mb:0:10}: the head scripts run"; return 0; }
-  [ -z "$ed" ] || { l6nb_say "SKIPPED the PR edits closure file(s) $(echo $ed | tr ' ' ','): its own scripts run"; return 0; }
-  if [ "${L6NB_HAS_TL:-0}" = 1 ]; then local lc lb lr lmiss=
-    while IFS=$'\t' read -r lc lb lr; do case "$lc" in ''|'#'*) continue;; esac; [[ "$lc" =~ ^[A-Za-z0-9_-]+$ && "$lb" =~ ^[A-Za-z0-9_-]+$ ]] || continue
-      git -C "$C" cat-file -e "$H:backend/crates/$lc/tests/$lb.rs" 2>/dev/null || lmiss="$lmiss $lc/$lb"; done < <(git -C "$C" show "$tip:scripts/lane-ignored-tests.tsv" 2>/dev/null)
-    [ -z "$lmiss" ] || { l6nb_say "SKIPPED base lane-ignored list names tests the head lacks: $(echo $lmiss | tr ' ' ','): the head scripts run"; return 0; }; fi
-  for f in $L6NB_FILES; do
-    e=$(git -C "$C" ls-tree "$tip" -- "$f" 2>/dev/null); [ -n "$e" ] || continue   # absent at the base tip: the head copy stays
-    mo=${e%% *}; bl=${e#* blob }; bl=${bl%%$'\t'*}
-    [[ "$bl" =~ ^[0-9a-f]{40}$ ]] && [[ "$mo" =~ ^1006[0-9]{2}$|^100755$ ]] || { l6nb_say "SKIPPED unreadable tree entry for $f at ${tip:0:10}: the head scripts run"; return 0; }
-    hb=$(git -C "$C" rev-parse -q --verify "$H:$f" 2>/dev/null)
-    [ "$hb" = "$bl" ] && continue
-    [ -z "$hb" ] && { absent="$absent $f"; na=$((na+1)); }
-    spec="$spec $f:$bl:$mo"; nd=$((nd+1))
-  done
-  [ $nd -gt 0 ] || { l6nb_say "NOT-NEEDED the head already has the base scripts (base=$base tip=${tip:0:10})"; return 0; }
-  L6NB_PRE="nbb=; nbt=\$(git rev-parse --show-toplevel); nbi=; nbx=; nbp=; nbok=1; nbs=\"${spec# }\"; nba=\"${absent# }\"; [ $base = main ] || git -c gc.auto=0 fetch -q origin +refs/heads/$base:refs/remotes/origin/$base 2>/dev/null; for s in \$nbs; do b=\${s#*:}; b=\${b%%:*}; git cat-file -e \$b 2>/dev/null || nbok=; done; for s in \$nbs; do f=\${s%%:*}; case \" \$nba \" in *\" \$f \"*) ;; *) nbp=\"\$nbp \$f\";; esac; done; if [ -z \"\$nbok\" ]; then echo NARROW-BASE-SCRIPTS FAILED base=$base tip=${tip:0:10}: the base blobs are not on this host, the head scripts run; else nbi=\$(mktemp); cp \"\$(git rev-parse --absolute-git-dir)/index\" \$nbi || nbok=; for s in \$nbs; do f=\${s%%:*}; r=\${s#*:}; b=\${r%%:*}; m=\${r#*:}; [ -n \"\$nbok\" ] || break; git cat-file blob \$b > \"\$nbt/\$f\" || nbok=; [ \$m = 100755 ] && chmod 755 \"\$nbt/\$f\"; done; [ -n \"\$nbok\" ] && [ -n \"\$nbp\" ] && { GIT_INDEX_FILE=\$nbi git -C \"\$nbt\" update-index --skip-worktree -- \$nbp || nbok=; }; if [ -n \"\$nbok\" ] && [ -n \"\$nba\" ]; then nbx=\$(mktemp); nbg=\$(git config --path core.excludesFile 2>/dev/null || echo \${XDG_CONFIG_HOME:-\$HOME/.config}/git/ignore); [ -r \"\$nbg\" ] && cat \"\$nbg\" > \$nbx; for f in \$nba; do echo /\$f >> \$nbx; done; fi; if [ -n \"\$nbok\" ]; then export GIT_INDEX_FILE=\$nbi; [ -n \"\$nbx\" ] && export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.excludesFile GIT_CONFIG_VALUE_0=\$nbx; nbb=\"--base $mb\"; echo NARROW-BASE-SCRIPTS ON base=$base tip=${tip:0:10} base_mb=${mb:0:10} files=$nd added=$na head=\$(git rev-parse --short=10 HEAD); else unset GIT_INDEX_FILE; [ -n \"\$nbp\" ] && git -C \"\$nbt\" checkout -q HEAD -- \$nbp; for f in \$nba; do rm -f \"\$nbt/\$f\"; done; rm -f \$nbi \$nbx; nbi=; echo NARROW-BASE-SCRIPTS FAILED base=$base tip=${tip:0:10}: the overlay could not be written, the head scripts run; fi; fi; "
-  L6NB_POST="nbb=; if [ -n \"\$nbi\" ]; then unset GIT_INDEX_FILE GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; [ -n \"\$nbp\" ] && git -C \"\$nbt\" checkout -q HEAD -- \$nbp; for f in \$nba; do rm -f \"\$nbt/\$f\"; done; rm -f \$nbi \$nbx; fi; "
-  echo "NARROW-BASE ${H:0:8} ON-PLANNED base=$base tip=${tip:0:10} files=$nd added=$na"; }
-L6NB_PRE=; L6NB_POST=
-l6nbneed=0; L6NB_HAS_TL=0; for l6t in $G; do case "${l6t%%+*}" in scripts/check-tests-lane.sh|scripts/check-bin-target-tests.sh|scripts/check-vector-security-suites.sh) [ "$l6t" != "${l6t%%+*}" ] && [ "${l6t#*+}" = "--self-test" ] || { l6nbneed=1; [ "${l6t%%+*}" = scripts/check-tests-lane.sh ] && L6NB_HAS_TL=1; };; esac; done
-[ $l6nbneed = 1 ] && l6nb_resolve "$H"
 A=(); for g in $G; do
   # L6 3 Dec 00:1xZ (XO: tests-lane --all on main): a token "scripts/x.sh+--a+--b" runs x.sh with args "--a --b"; the label
   # and GATEEV script stay x.sh. Args ride in the gate list (arg 3), so the launch record and a slot-mover relaunch keep them.
@@ -278,7 +219,6 @@ print(base64.b64encode(json.dumps(d).encode()).decode())' 2>/dev/null) || l6rcb=
   # L6 4 Dec (XO item (3)): L6_GATEROW_ROOT_CWD=1 runs the gate itself from the repo root (env -C .., coreutils 9.4 on both hosts);
   # its wrappers (GATEROW_PRE, pre) and the GATEEV snippet still run from backend/. Unset or 0: the step text is byte-identical.
   gx="$run ../$g$ga"; [ "${L6_GATEROW_ROOT_CWD:-0}" = 1 ] && gx="env -C .. $run $g$ga"
-  l6nbx=; case "$g" in scripts/check-bin-target-tests.sh|scripts/check-vector-security-suites.sh) [ -n "$L6NB_PRE" ] && case " $ga " in *" --all "*|*" --files "*|*" --base "*|*" --plan "*|*" --self-test "*) ;; *) l6nbx=' ${nbb:-}';; esac;; esac; gx="$gx$l6nbx"   # rev 2: --base <mb> only when the step's overlay is ON (nbb set there); tl: none (comment above)
   # L6 6 Dec (XO MAJOR, #85912): a tests-lane step diffs from the slot clone's origin/main, which only moved when something pushed it
   # (56 of 58 slot clones sat at 47a10ee9, 5 Dec 18:03Z; 14 tl rows since 06:00Z ran on a stale base, 4 of them WHOLE-backend only
   # because of it). Each slot clone's origin IS the host mirror ~/sample_project, which push-refs keeps at main: one local fetch of main
@@ -301,12 +241,11 @@ print(base64.b64encode(json.dumps(d).encode()).decode())' 2>/dev/null) || l6rcb=
   # deploy/sampleci/monitoring pins) first on PATH, ONLY when both files hash to -54's verified sha256; otherwise the step prints COULD NOT LOOK
   # and exits 3 (NO DATA) without running the gate. Nothing fetched or written on the host. Every other gate: l6mon empty, step text unchanged.
   l6mon=; [ "$g" = scripts/test-monitoring-vector-targets.sh ] && l6mon="M=\$HOME/review_lane/tools/monitoring-bin; if [ \"\$(sha256sum < \$M/promtool 2>/dev/null | cut -c1-64)\" = 0000000000000000000000000000000000000000000000000000000000000000 ] && [ \"\$(sha256sum < \$M/amtool 2>/dev/null | cut -c1-64)\" = 0000000000000000000000000000000000000000000000000000000000000000 ]; then export PATH=\"\$M:\$PATH\"; echo L6-MONITORING-BIN LOADED \$M promtool+amtool sha256 match; else echo L6-MONITORING-BIN NOT LOADED: COULD NOT LOOK, promtool/amtool sha256 mismatch or missing in \$M: NO DATA; exit 3; fi; "
-  l6nb=; l6nbr=; case "$g" in scripts/check-tests-lane.sh|scripts/check-bin-target-tests.sh|scripts/check-vector-security-suites.sh) [ "$ga" = " --self-test" ] || { l6nb=$L6NB_PRE; l6nbr=$L6NB_POST; };; esac   # build-train optimiser 12 Dec: base-tip closure overlay (above)
   l6tlx=; l6tly=; case "$g" in scripts/check-tests-lane.sh) l6tlx=$l6tlb; l6tly=$l6tlc;; esac   # L6 6 Dec: tl-base prefix, the tests-lane gate only (not its self-test)
   l6st=; case "$(basename "$g")" in test-*) l6st="unset CHECK_TESTS_LANE_BATCH RUST_TEST_THREADS LC_DB_PREFIX CARGO_TARGET_DIR; ";; esac   # L6 2 Dec 09:3xZ (XO): +LC_DB_PREFIX CARGO_TARGET_DIR (test-ci-isolated-test-runner failed 10+1 arms on the slot values). L6 2 Dec: a self-test asserts the gate DEFAULTS (test-check-tests-lane wants --batch 25); the slot-wide batch-100 export must not reach it
-  A+=("T:$lb|( export SAMPLECI_TEST_LANES=10-33 SAMPLECI_TEST_LANE_WAIT=1800; ${l6lk}${l6mon}${l6st}${l6se}echo LOAD-START \$(cut -d' ' -f1-3 /proc/loadavg); t0=\$(date +%s); o=\$(mktemp); ${l6rc}${l6gc}${l6mf}${l6nb}${l6tlx}${pre}$gx > \$o 2>&1; r=\$?; ${l6nbr}${l6tly} cat \$o; G=$g; $(cat /var/tmp/example-lane/rr/l6-gateev.snip); mkdir -p \$HOME/review_lane/raw/gate-logs; cp \$o \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh)-\$(date -u +%H%M%S).log 2>/dev/null; echo GATE-LOG-KEPT \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh); rm -f \$o; echo STEPSECS=\$(( \$(date +%s)-t0 )) LOAD-END \$(cut -d' ' -f1-3 /proc/loadavg); exit \$r )")
+  A+=("T:$lb|( export SAMPLECI_TEST_LANES=10-33 SAMPLECI_TEST_LANE_WAIT=1800; ${l6lk}${l6mon}${l6st}${l6se}echo LOAD-START \$(cut -d' ' -f1-3 /proc/loadavg); t0=\$(date +%s); o=\$(mktemp); ${l6rc}${l6gc}${l6mf}${l6tlx}${pre}$gx > \$o 2>&1; r=\$?; ${l6tly} cat \$o; G=$g; $(cat /var/tmp/example-lane/rr/l6-gateev.snip); mkdir -p \$HOME/review_lane/raw/gate-logs; cp \$o \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh)-\$(date -u +%H%M%S).log 2>/dev/null; echo GATE-LOG-KEPT \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh); rm -f \$o; echo STEPSECS=\$(( \$(date +%s)-t0 )) LOAD-END \$(cut -d' ' -f1-3 /proc/loadavg); exit \$r )")
 done
 q ${TP}-${H:0:8}-${L6_SLOT} $H "${A[@]}"
 [ "$l6wcg_mode" != off ] && declare -F l6wcg_report >/dev/null && l6wcg_report   # TEST-SCOPE-B guard: report the launch (switch on only)
-) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^TL-DUP |^TL-BASE |^WCG |^TL-NOTDUE|^NARROW-BASE '
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^TL-DUP |^TL-BASE |^WCG |^TL-NOTDUE'
 )
