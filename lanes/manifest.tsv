@@ -34,3 +34,4 @@ rr/lintcut/sched-grade-tick.sh	/var/tmp/example-lane/rr/lintcut/sched-grade-tick
 rr/lintcut/sched-a5int.sh	/var/tmp/example-lane/rr/lintcut/sched-a5int.sh	l6	/var/tmp/example-lane/rr/CHANGES
 rr/lintcut/sched-wholesuite-grade.sh	/var/tmp/example-lane/rr/lintcut/sched-wholesuite-grade.sh	l6	/var/tmp/example-lane/rr/CHANGES
 rr/lintcut/buildcheck-steps.txt	/var/tmp/example-lane/rr/lintcut/buildcheck-steps.txt	l6	/var/tmp/example-lane/rr/CHANGES
+rr/queue-X-cut33pp.sh	/var/tmp/example-lane/rr/queue-X-cut33pp.sh	l6	/var/tmp/example-lane/rr/CHANGES
