@@ -774,11 +774,15 @@ PY
     return 0; fi
   if [ "$rl" = 1 ]; then lg "$rline"; [ -z "$dfr" ] || lg "NOTE #$p $h8 RELOOK one row per look: gates $dfr wait for the next look (a test step and a gate cannot share a row)"; fi
   echo "PLACED $(date +%s) ${lab% }${GT[*]:+ GATES ${GT[*]}}" > "$RR/launch/.autoone-$p-$h8"; rm -f "$RR/launch/.autoone-skip-$p-$h8"   # autocover reads the labels (named-cover skip)
+  # L6 13 Dec (Captain 22:45 AEDT 'Yes, build it', XO): critical-row start order. Both rows placed for a PR whose base is main
+  # carry SLOTPICK_CRIT=1 in their env (slotdefault records SLOTPICK_* in the launch record, so a mover relaunch keeps it):
+  # slotpick ranks the row ahead of ordinary waiters (order only; PACE, the gap, the charge and LOAD-HOLD apply unchanged).
+  local cr=; [ "$bb" = main ] && cr=1
   if [ ${#S[@]} -gt 0 ]; then
-  SLOTPICK_TAGHINT="$st #$p" SLOTPICK_DB=1 L6_ENV_U=1 env ${SAC:+"L6_SAC_LIST=$SAC"} setsid bash "$ROWS" "$st" "$H" "${S[@]}" >> "$RR/launch/.autoone-$p-$h8.out" 2>&1 < /dev/null 7>&- 8>&- &
+  SLOTPICK_TAGHINT="$st #$p" SLOTPICK_DB=1 L6_ENV_U=1 env ${SAC:+"L6_SAC_LIST=$SAC"} ${cr:+"SLOTPICK_CRIT=1"} setsid bash "$ROWS" "$st" "$H" "${S[@]}" >> "$RR/launch/.autoone-$p-$h8.out" 2>&1 < /dev/null 7>&- 8>&- &
   # v6: 7>&- 8>&-: the row waits hours for a slot; it must not hold the sweep lock (fd 7) or a PR lock (fd 8). v5 left fd 7 open in
   # l6one16313's rows-run (08:48:58Z), so every later sweep's flock -n failed silently.
-  lg "PLACED #$p $h8 $st ($bb, pid $!): ${lab% }"; fi
+  lg "PLACED #$p $h8 $st ($bb, pid $!${cr:+, critical}): ${lab% }"; fi
   # v9 the gate row: autocover's own form (queue-X-coversplit.sh, one row cover<PR>one) under autocover's per-PR lock, held by the
   # waiting row as cover_finish holds it, so no autocover pass covers the same gates while it waits; the held marker makes autocover
   # ask again once it ends (gates the arm adds later). A lock already held = autocover is covering this PR: no second row.
@@ -788,10 +792,10 @@ PY
   for x in $cmt; do [[ " ${GT[*]} " == *" $x "* ]] && cmdl=1; done
   if [ ${#GT[@]} -gt 0 ]; then
     o=$( ( exec 8>"$RR/launch/.autocover-$p.lock"; flock -n 8 || { echo BUSY; exit 0; }; : > "$RR/launch/.autocover-held-$p-$h8"
-      L6_TAGSFX="#$p" WCG_CALLER=cover SLOTPICK_HOLD_WAIT_S=${AUTOONE_GATE_WAIT_S:-14400} env ${SAC:+"L6_SAC_LIST=$SAC"} ${cmdl:+"L6_GATEROW_CMDLINE=1"} setsid bash "${AUTOONE_COVERSPLIT:-$RR/queue-X-coversplit.sh}" "$p" "$H" "${GT[*]}" ${cs:+"$cs"} >> "$RR/launch/.autoone-gate-$p-$h8.out" 2>&1 < /dev/null 7>&- &
+      L6_TAGSFX="#$p" WCG_CALLER=cover SLOTPICK_HOLD_WAIT_S=${AUTOONE_GATE_WAIT_S:-14400} env ${SAC:+"L6_SAC_LIST=$SAC"} ${cmdl:+"L6_GATEROW_CMDLINE=1"} ${cr:+"SLOTPICK_CRIT=1"} setsid bash "${AUTOONE_COVERSPLIT:-$RR/queue-X-coversplit.sh}" "$p" "$H" "${GT[*]}" ${cs:+"$cs"} >> "$RR/launch/.autoone-gate-$p-$h8.out" 2>&1 < /dev/null 7>&- &
       echo "pid $!" ) 7>&- )
     if [ "$o" = BUSY ]; then lg "GATE-ROW-SKIP #$p $h8: autocover holds launch/.autocover-$p.lock (a cover is launching): its pass places ${GT[*]}"
-    else lg "PLACED #$p $h8 ${cs:-cover$p}one ($bb, $o) gates: ${GT[*]}${SAC:+ (L6_SAC_LIST=$SAC)}"; fi; fi
+    else lg "PLACED #$p $h8 ${cs:-cover$p}one ($bb, $o${cr:+, critical}) gates: ${GT[*]}${SAC:+ (L6_SAC_LIST=$SAC)}"; fi; fi
   return 0; }
 if [ "${1:-}" = --sweep ]; then
   l=$(timeout 90 gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number,isDraft,baseRefName,headRefOid,mergeable,mergeStateStatus -q '.[] | "\(.number) \(.isDraft) \(.baseRefName) \(.headRefOid) \(.mergeable) \(.mergeStateStatus)"' 2>/dev/null) || { lg "SWEEP could not read the open PR list"; exit 0; }
