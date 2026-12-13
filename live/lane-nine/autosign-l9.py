@@ -127,7 +127,8 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
       if (l ~ /^=== fold stem [A-Za-z0-9_]+ [A-Za-z0-9_]+ ===$/) { split(l, fa, " "); if (fst != "") fpois=1; fst=fa[4]; fpg=fa[5]; cur=""; fcur=""; return }   # L9 12 Dec FOLD (api test fold): the stem the next Running run belongs to
       if (l ~ /^ *Running [^(]*\(.*\/deps\/[^)]+\)/) { b=l; sub(/^.*\/deps\//, "", b); sub(/\).*$/, "", b); sub(/-[0-9a-f]+$/, "", b); cur=b; fcur=""; if (fst != "") { if (b == fpg && !fpois) fcur=fst; fst="" } return }
       if (l ~ /^test result: (ok|FAILED)\. [0-9]+ passed/) { n=l; sub(/^test result: [A-Za-z]+\. /, "", n); n=n+0; if (n > 0 && cur != "") { ub[cur]+=n; if (fcur != "") ub["FOLD:" fcur]+=n } return }
-      if (l ~ /^ *PASS \[ *[0-9.]+s\] /) { k=l; sub(/^ *PASS \[ *[0-9.]+s\] /, "", k); sub(/^\( *[0-9]+\/ *[0-9]+\) /, "", k); sub(/ .*$/, "", k); ub["NX:" k]++; return }
+      if (l ~ /^ *PASS \[ *[0-9.]+s\] /) { k=l; sub(/^ *PASS \[ *[0-9.]+s\] /, "", k); sub(/^\( *[0-9]+\/ *[0-9]+\) /, "", k); t=k; sub(/ .*$/, "", k); ub["NX:" k]++; g=nxs(k, t); if (g != "") nxp[g]++; return }
+      if (l ~ /^ *(TRY [0-9]+ )?[A-Z][A-Z-]* +\[ *[0-9.]+s\] / && l !~ /^ *SKIP /) { k=l; sub(/^ *(TRY [0-9]+ )?[A-Z][A-Z-]* +\[ *[0-9.]+s\] /, "", k); sub(/^\( *[0-9]+\/ *[0-9]+\) /, "", k); t=k; sub(/ .*$/, "", k); g=nxs(k, t); if (g != "") nxf[g]=1; return }   # L9 14 Dec NXFOLD: any other nextest status (FAIL, TRY n ..., SIGSEGV, TIMEOUT, LEAK...) of a fold test voids its stem
       if (l ~ /^ +[A-Za-z0-9_]+ +ok +passed=[1-9][0-9]* failed=0( |$)/) { split(l, a, " "); n=a[3]; sub(/^passed=/, "", n); ub[a[1]]+=n+0; return }
       if (l ~ /^RESULT [^ ]+ rc=[0-9]+ passed=[1-9]/) { split(l, a, " "); n=a[4]; sub(/^passed=/, "", n); ub[a[2]]+=n+0; return }
       if (l ~ /^FULL-SURFACE VERDICT=/ && l ~ / groups=/) { g=l; sub(/^.* groups=/, "", g); sub(/ .*$/, "", g); m=split(g, gs, ";"); for (i=1; i<=m; i++) { if (split(gs[i], q, ":") == 2 && split(q[2], r2, "/") == 2 && r2[1]+0 > 0) ub["CR:" q[1]]+=r2[1]+0 } return }
@@ -139,7 +140,8 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
       if (l ~ /^CHAT-TESTS VERDICT=PASS .* passed=[1-9][0-9]* failed=0/) { n=l; sub(/^.* passed=/, "", n); ub["FLCHAT"]+=n+0; return }
       if (l ~ /^MOCK-ROW: PASS$/) { ub["MOCK"]++; return }   # L6 2 Dec: L1 chat-mock row (node --check, asset refs, chromium load or drive.js)
       if (l ~ /All tests passed!/) { ub["FL"]++; return } }
-    function out(lab,  k) { for (k in ub) print "@@UB " F " " lab " " k " " ub[k]; for (k in ub) delete ub[k]; for (k in pys) delete pys[k]; cur=""; pyn=0; raw=""; fst=""; fpg=""; fcur=""; fpois=0 }
+    function nxs(k, t,  s) { if (k !~ /^sample_project-api::api_[0-9a-z]+$/) return ""; sub(/^[^ ]+ /, "", t); sub(/ .*$/, "", t); if (!match(t, /^[A-Za-z0-9_]+::/)) return ""; s=substr(t, 1, RLENGTH-2); return (s ~ /^api_[0-9a-z]+$/) ? "" : s }   # L9 14 Dec NXFOLD (L6 nextest recipe; observer conditions; FOLD:<stem> only says the tests of that file RAN: the step must still be green by its rc, so a row killed part-way is never credited as passed): a nextest id "sample_project-api::api_NN <stem>::<test>" of a fold program (FOLD_PROG_RE) names its file stem (one #[path] mod <stem> per file)
+    function out(lab,  k) { for (k in nxp) if (!(k in nxf)) ub["FOLD:" k]+=nxp[k]; for (k in nxp) delete nxp[k]; for (k in nxf) delete nxf[k]; for (k in ub) print "@@UB " F " " lab " " k " " ub[k]; for (k in ub) delete ub[k]; for (k in pys) delete pys[k]; cur=""; pyn=0; raw=""; fst=""; fpg=""; fcur=""; fpois=0 }
     BEGIN { cur=""; pyn=0; raw="" }
     function ucf(  t, lb, seg, ps, u, pp) { t=hb; while (match(t, /case T:[^ ]+ in /)) { lb=substr(t, RSTART+5, RLENGTH-9); seg=substr(t, 1, RSTART-1); t=substr(t, RSTART+RLENGTH); ps=""; u=seg; while (match(u, /(tools|packages)\/[A-Za-z0-9_.-]+|keyservice\/((cli|admin)([\/ )&;]|$)|Cargo\.toml|crates\/[A-Za-z0-9_.-]+)|(chat|frontend|backend)([\/ )&;]|$)/)) { pp=substr(u, RSTART, RLENGTH); sub(/[ )&;]$/, "/", pp); if (pp ~ /^(chat|frontend|backend)$/) pp=pp "/"; ps=ps " " pp; u=substr(u, RSTART+RLENGTH) } if (seg ~ /(^|[ (;&\/])keyservice([ )&;]|$)/) ps=ps " keyservice/"; print "@@UC " F " " lb ps } hb=""; ucd=1 }
     !ucd && /^== rc=[0-9]+ / { ucf() }
@@ -2039,40 +2041,6 @@ def held(p, base, title):
     # L9 9 Dec (observer CLEARED, delegated, via XO ~00:40Z; the Captain's 09:46 order: no class holds): the S14.x/S15.x title
     # rule ("HELD: Stage 14/15 after G-S13") and its rr/hold-exempt.txt branch are deleted. Only by-name holds remain (above).
     return None
-
-_held_int = held
-def held(p, base, title, H=None):
-    """held() for int (above), plus BOUNDED-ORDER for a main PR at head H (L9 14 Dec, self-expiring)."""
-    return _held_int(p, base, title) or (bounded_order(p, base, H) if H else None)
-
-# L9 14 Dec BOUNDED-ORDER (XO order ~19:4xZ, observer direction 06:44 delegated; install-first, observer reviews): from W1 N5's push
-# (window/1-38 = e8f55f2c, pushed 2026-12-13T19:43:47Z per GitHub's branch activity) until W1 (#86058) merges OR 45 minutes
-# pass (BO_EXPIRE_UTC 2026-12-13T20:28:47Z), whichever is first, a MAIN PR whose merge with N5 conflicts (git merge-tree, no
-# merge drivers, as GitHub merges) is HELD: signed, never queued, withdrawn if queued, and the runner's --recheck refuses it,
-# so it merges right after W1. Every other main PR is untouched. The rule removes itself: at or after BO_EXPIRE_UTC, and once
-# main (this PR's fetched base refs/l9s/base-<p>) contains N5, bounded_order() returns None whatever the inputs. A look that
-# fails (N5 not in the clone, merge-tree neither clean nor conflicting) holds, fail closed, until the expiry at most.
-BO_W1_PR = '16058'
-BO_N5 = '41ec23ee1989865b292cb6ce9bc2964dd7571cc0'
-BO_EXPIRE_UTC = '2026-12-13T20:28:47Z'
-def bounded_order(p, base, H, sh_fn=None, now=None):
-    """Returns a 'HELD: BOUNDED-ORDER ...' reason or None (see the block comment above)."""
-    now = time.time() if now is None else now
-    if now >= calendar.timegm(time.strptime(BO_EXPIRE_UTC, '%Y-%m-%dT%H:%M:%SZ')): return None
-    if base != 'main' or str(p) == BO_W1_PR or not H or not re.fullmatch(r'[0-9a-f]{40}', str(H)): return None
-    sh_fn = sh_fn or sh
-    tag = f'HELD: BOUNDED-ORDER (XO order: a main PR that conflicts with W1 N5 {BO_N5[:8]} merges right after W1; expires {BO_EXPIRE_UTC})'
-    rc, _ = sh_fn(['git', '-C', G, 'cat-file', '-e', BO_N5 + '^{commit}'])
-    if rc != 0: return tag + ': N5 is not in the signer clone, so the conflict could not be read (fail closed)'
-    rc, _ = sh_fn(['git', '-C', G, 'merge-base', '--is-ancestor', BO_N5, f'refs/l9s/base-{p}'])
-    if rc == 0: return None   # W1 merged: main contains N5
-    rc, o = sh_fn(['git', '--attr-source=' + EMPTY_TREE, '-C', G, 'merge-tree', '--write-tree', '--name-only', BO_N5, H])
-    lines = [l.strip() for l in (o or '').splitlines()]
-    if rc == 0 and lines and re.fullmatch(r'[0-9a-f]{40}', lines[0]): return None   # merges clean with N5: merges as normal
-    if rc == 1 and lines and re.fullmatch(r'[0-9a-f]{40}', lines[0]):
-        files = [l for l in lines[1:] if l and not l.startswith(('Auto-merging', 'CONFLICT'))]
-        return tag + f': conflicts with N5 in {len(files)} file(s): ' + ', '.join(files[:4])
-    return tag + f': merge-tree with N5 could not be read (rc {rc}) (fail closed)'
 
 # XO one-off GO (3 Dec, runner PRs #85202/#85203 under the Captain's 12:09 order): a line in XO_GO_FILE
 # "<PR> <head40> <reason prefix> # <ruling>" drops ONLY reasons starting with that prefix, for that PR at EXACTLY that head
@@ -4078,7 +4046,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-13.54+sec:'   # .54 L9 13 Dec SERIAL-TAIL guard (XO; observer KEEPs the tail): green T:api-full with the tail exclusion and no T:api-full-serial-tail in its row = NOT-RUN   # .53 L9 13 Dec CATCREDIT (XO standing A: + observer conditions; expires 15 Dec 01:00Z)   # .52 L9 13 Dec GC3 (XO (B), observer review of .50): an args key is credited by the newest exact-args GATE-CMD record at the head (green step + gate_evidence); bare/other-args records are not evidence   # .51 L9 13 Dec MUTK (L7 #86319; XO: install-first, observer reviews): an exact 'MUTANT-KILLED Mn rc=N (k/k killers red)' line counts as the step red-once proof like RED-SHOWN (still needs a FAILED. 0 passed; N failed line)   # .50 L9 13 Dec GC2 (XO item 3, L6 gaterow stage2): the GATEEV re-file to +--self-test needs a +self-test label and takes the four spellings; selftest_run takes the four; an args arm key needs a GATE-CMD args match where one exists   # .49 L9 13 Dec VMQ+STV (XO, observer direction): test-build-vm-queue.sh credits only its pinned --mutants run ('mutants: all caught'); the self-test spellings --selftest/self-test/selftest take only the self-test route like --self-test   # .48 L9 13 Dec STX (L6 fixture: over-credit): an arm "<script> --self-test" key is credited only by its +self-test row, never by a plain T:<script> run   # .47 L9 13 Dec RESTACK-READ (found on #86374; XO YES install-first): RESTACK-CREDIT reads the crate from each `READ <crate> ...` line of readers --select, not the word READ; any other line shape fails closed   # .46 L9 13 Dec MAIN-POSTER (observer finding via XO, install-first): on a main PR no one-off drops the Rust/Dart CI-DISABLED reasons ci-status-post.py enforces   # .45 L9 13 Dec CTBG-STRICT (XO ask #86374; observer + XO first): SELFTEST_STRICT credits ci-test-baseline-grade.py --self-test only on its exact "SELF-TEST PASS" line, floor 13   # .44 L9 13 Dec SIGNED-SKIP (optimiser ask; observer + XO first): a SIGN that could not be queued is not re-graded while its inputs are unchanged; only its queue conditions are re-read   # .43 L9 13 Dec VLT-STRICT (XO minute ~23:5xZ + observer YES): SELFTEST_STRICT credits check-vector-live-tiers-selftest.sh only on its exact "SELF-TEST PASS (N arms)" line   # .42 L9 12 Dec PKG-NARROW (observer ruling via XO ~21:3xZ): check-sampleci-package-manifest per PR only for its own scripts / package-manifest.tsv   # .41 L9 12 Dec FGATE-CARGO (XO minute ~20:5xZ): a crate Cargo.toml edit is gated only for [features] / optional or feature-gated deps   # .40 L9 12 Dec BIN-NARROW (XO direct minute ~20:3xZ, install-first): check-bin-target-tests kept per PR only for its own files or CUT3-KEEP   # .39 L9 12 Dec BODY-KW (optimiser ask): the merge bar's closing-keyword refusal shown at sign time   # .38 L9 12 Dec CUT-RED (XO direct minute ~19:1xZ): moved-to-cut gates not graded per PR whatever rc; ran reds -> rr/cut-watch.tsv   # .37 L9 12 Dec FOLD (XO YES ~18:4xZ): api-fold-ci-run.sh steps + '=== fold stem' per-file counts   # .36v VEC-NARROW   # .36v L9 12 Dec VEC-NARROW (XO panel MAJOR ~18:4xZ): check-vector-security-suites per PR only for CUT3-KEEP.txt (named leak fixes)   # .35 L9 12 Dec DEPADV: a green T:dependency-advisory-new (new=0, this head, the lock scanned) credits the Dependency Review CI-DISABLED reasons   # .34 L9 12 Dec EMPTYDB: a GATE_SUCCESS_MAP_V2 entry for scripts/test-lane-empty-db-test.sh (#86290)   # .33 L9 12 Dec CI-GO: xo_go_apply also runs on the CI-DISABLED reasons   # .32 L9 12 Dec MOVED-TO-CUT: the signer reads rr/moved-to-cut.txt (observer ruling via XO; staged)
+GRADE_VERSION = '2026-12-14.56+sec:'   # .56 L9 14 Dec GENPAGES (XO panel MAJOR; observer reviews): a citation-line-number-only file under Documentation/verification/, or a catalogue doc in a feature PR, refuses (strip it, the cut regenerates); window/ heads and the main-into-int sync PR exempt   # .55 L9 14 Dec NXFOLD (L6 nextest recipe; observer conditions): a nextest PASS id 'sample_project-api::api_NN <stem>::<test>' credits FOLD:<stem> (>=1 own PASS, no other status line for the stem); AC_EXTRA_LABELS adds T:check-chat-design-citations-plain to ANCHORS-AT-CUT; BOUNDED-ORDER (expired 20:28:47Z 13 Dec) removed   # .54 L9 13 Dec SERIAL-TAIL guard (XO; observer KEEPs the tail): green T:api-full with the tail exclusion and no T:api-full-serial-tail in its row = NOT-RUN   # .53 L9 13 Dec CATCREDIT (XO standing A: + observer conditions; expires 15 Dec 01:00Z)   # .52 L9 13 Dec GC3 (XO (B), observer review of .50): an args key is credited by the newest exact-args GATE-CMD record at the head (green step + gate_evidence); bare/other-args records are not evidence   # .51 L9 13 Dec MUTK (L7 #86319; XO: install-first, observer reviews): an exact 'MUTANT-KILLED Mn rc=N (k/k killers red)' line counts as the step red-once proof like RED-SHOWN (still needs a FAILED. 0 passed; N failed line)   # .50 L9 13 Dec GC2 (XO item 3, L6 gaterow stage2): the GATEEV re-file to +--self-test needs a +self-test label and takes the four spellings; selftest_run takes the four; an args arm key needs a GATE-CMD args match where one exists   # .49 L9 13 Dec VMQ+STV (XO, observer direction): test-build-vm-queue.sh credits only its pinned --mutants run ('mutants: all caught'); the self-test spellings --selftest/self-test/selftest take only the self-test route like --self-test   # .48 L9 13 Dec STX (L6 fixture: over-credit): an arm "<script> --self-test" key is credited only by its +self-test row, never by a plain T:<script> run   # .47 L9 13 Dec RESTACK-READ (found on #86374; XO YES install-first): RESTACK-CREDIT reads the crate from each `READ <crate> ...` line of readers --select, not the word READ; any other line shape fails closed   # .46 L9 13 Dec MAIN-POSTER (observer finding via XO, install-first): on a main PR no one-off drops the Rust/Dart CI-DISABLED reasons ci-status-post.py enforces   # .45 L9 13 Dec CTBG-STRICT (XO ask #86374; observer + XO first): SELFTEST_STRICT credits ci-test-baseline-grade.py --self-test only on its exact "SELF-TEST PASS" line, floor 13   # .44 L9 13 Dec SIGNED-SKIP (optimiser ask; observer + XO first): a SIGN that could not be queued is not re-graded while its inputs are unchanged; only its queue conditions are re-read   # .43 L9 13 Dec VLT-STRICT (XO minute ~23:5xZ + observer YES): SELFTEST_STRICT credits check-vector-live-tiers-selftest.sh only on its exact "SELF-TEST PASS (N arms)" line   # .42 L9 12 Dec PKG-NARROW (observer ruling via XO ~21:3xZ): check-sampleci-package-manifest per PR only for its own scripts / package-manifest.tsv   # .41 L9 12 Dec FGATE-CARGO (XO minute ~20:5xZ): a crate Cargo.toml edit is gated only for [features] / optional or feature-gated deps   # .40 L9 12 Dec BIN-NARROW (XO direct minute ~20:3xZ, install-first): check-bin-target-tests kept per PR only for its own files or CUT3-KEEP   # .39 L9 12 Dec BODY-KW (optimiser ask): the merge bar's closing-keyword refusal shown at sign time   # .38 L9 12 Dec CUT-RED (XO direct minute ~19:1xZ): moved-to-cut gates not graded per PR whatever rc; ran reds -> rr/cut-watch.tsv   # .37 L9 12 Dec FOLD (XO YES ~18:4xZ): api-fold-ci-run.sh steps + '=== fold stem' per-file counts   # .36v VEC-NARROW   # .36v L9 12 Dec VEC-NARROW (XO panel MAJOR ~18:4xZ): check-vector-security-suites per PR only for CUT3-KEEP.txt (named leak fixes)   # .35 L9 12 Dec DEPADV: a green T:dependency-advisory-new (new=0, this head, the lock scanned) credits the Dependency Review CI-DISABLED reasons   # .34 L9 12 Dec EMPTYDB: a GATE_SUCCESS_MAP_V2 entry for scripts/test-lane-empty-db-test.sh (#86290)   # .33 L9 12 Dec CI-GO: xo_go_apply also runs on the CI-DISABLED reasons   # .32 L9 12 Dec MOVED-TO-CUT: the signer reads rr/moved-to-cut.txt (observer ruling via XO; staged)
 _GV31 = '2026-12-12.31+sec:'   # .31 L9 12 Dec: emit prints every G: gated-missing and R: running line past the 8-line summary (launch-missing reads them); --gated-decide passes the head's green-step evidence (GATED-NARROW); + SECURITY_GATES_SHA   # .30 L9 12 Dec HERMETIC pin TMPDIR=/tmp (L6: /home/builduser/tmp-s13y does not exist on worker_b); .29 L9 12 Dec HERMETIC (test-secrets-off-argv-s13y credited only from a GATE-ENV=clean env -i row; observer (4)) + API-ONLY-CLOSURE (the api-only-build keep reads only src/build files of crates in sample_project-api's normal+build dependency closure)   # .28 L9 12 Dec GATE-INVERT (observer ruling for the Captain: an ordinary unmapped gate credits on rc 0 + repo script + bare command + end line + clean vacuity screen; security gates (rr/security-gates.txt, missing = all) keep the positive line)
 _GV27 = '2026-12-12.27'   # .27 L9 12 Dec GATED-NARROW (a test file's plain cfg(feature) covered by a green step that ran it; observer YES)   # .26 L9 12 Dec EVIDENCE-EXEMPT (Documentation/**/evidence/** needs no unit test; XO standing minute)   # .25 L9 12 Dec XO-REQUIRE (xo-require.txt: a named reason per PR+head; XO order #86231)   # .18 L9 12 Dec KILLED-NO-STEP: a row ended rc=143/137 with no step is no reason (its labels stay needed; Captain via optimiser); .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
@@ -4733,6 +4701,7 @@ AC_GATES = {
     'scripts/check-chat-design-citations.py': re.compile(r'scripts/(test-)?check-chat-design-citations[A-Za-z0-9_.-]*|chat/design/.+\.md'),
     'scripts/check-mcp-dart-citations.py': re.compile(r'scripts/(test-)?check-mcp-dart-citations[A-Za-z0-9_.-]*'),
 }
+AC_EXTRA_LABELS = {'scripts/check-chat-design-citations.py': ('T:check-chat-design-citations-plain',)}   # L9 14 Dec (observer follow-up on #86490): L6's plain row of the same check, from the repo root
 AC_NOTE = "Captain 09:06:40Z: generated pages and line-number checks run at the cut, not per PR"
 
 def ac_kept(files):
@@ -4744,6 +4713,70 @@ def ac_kept(files):
         out[g] = f'the PR edits {own[0]}' if own else None
     return out
 
+# GENPAGES (XO panel MAJOR 14 Dec 08:3x AEDT; the Captain's 12 Dec order "stop committing generated pages in PRs"):
+# (1) a file under Documentation/verification/ whose every changed line pair differs only in citation line numbers
+# (<name>.<ext>:NNN, #LNNN: a re-point) and (2) a catalogue doc (EndpointReference.md, SchemaDesign.md) edited in a feature PR (one that changes
+# a path outside Documentation/, .claude/, docs/, release/ that is not *.md) both refuse: strip it, the cut regenerates. A window PR (head branch
+# window/...) and the main-into-int sync PR (PR/l1-sync-main-into-int) are exempt: they carry other PRs' merged content. Read on the PR diff vs its merge-base, renames off. Only an XO one-off drops it.
+GP_VER = 'Documentation/verification/'
+GP_CAT = ('.claude/skills/sample_projectApi/EndpointReference.md', '.claude/skills/DatabaseIntegration/SchemaDesign.md')
+GP_FREE = ('Documentation/', '.claude/', 'docs/', 'release/')   # docs/release paths and any *.md are not feature paths (a collate or claim PR is not refused)
+GP_EXT = ('rs', 'dart', 'py', 'sh', 'sql', 'toml', 'md', 'ts', 'tsx', 'js', 'json', 'yml', 'yaml', 'tf', 'html', 'css', 'proto',
+          'service', 'timer', 'conf', 'txt', 'lock', 'tsv')   # observer 08:46: source-file extensions only (an IP or host:port is not a citation)
+GP_CITE = re.compile(r'([A-Za-z0-9_][A-Za-z0-9_./-]*\.(?:' + '|'.join(GP_EXT) + r'):)[0-9]+(?:-[0-9]+)?(?:,[0-9]+(?:-[0-9]+)?)*(?::[0-9]+)?(?![0-9A-Za-z_])')   # <file>.<ext>:NNN[-NNN][,NNN[-NNN]]*[:col]
+GP_LANCH = re.compile(r'#L[0-9]+(?:-L?[0-9]+)?')   # #LNNN[-LNNN]
+def gp_mask(x):
+    """Mask ONLY citation line numbers (observer 08:40): <name>.<ext>:NNN (with an optional -NNN range or :col) and #LNNN."""
+    return GP_LANCH.sub('#L#', GP_CITE.sub(lambda m_: m_.group(1) + '#', x))
+GP_EXEMPT_HEAD = re.compile(r'(window/|PR/l1-sync-main-into-int$)')   # a window, or the main-into-int sync PR: both carry other PRs' merged content
+
+def gp_digit_only(diff_text):
+    """One file's `git diff -U0` text. True only when it has at least one hunk, the file is neither added nor deleted
+    nor binary, and every hunk is n '-' lines then n '+' lines whose pairs are equal once their CITATION line numbers
+    are masked (gp_mask) and differ before: a test count, a date, a release or control number is a real edit. Anything else (a pure add or remove, an uneven hunk, a word change) is False."""
+    if not diff_text or re.search(r'^(new file mode|deleted file mode|Binary files )', diff_text, re.M): return False
+    hunks, cur = [], None
+    for ln in diff_text.split('\n'):
+        if ln.startswith('@@'):
+            cur = ([], []); hunks.append(cur); continue
+        if cur is None or ln.startswith('\\'): continue
+        if ln.startswith('-'):
+            if cur[1]: return False   # a '-' after a '+' in one hunk: not a plain pair list
+            cur[0].append(ln[1:])
+        elif ln.startswith('+'): cur[1].append(ln[1:])
+    if not hunks: return False
+    for a, b in hunks:
+        if not a or len(a) != len(b): return False
+        for x, y in zip(a, b):
+            if x == y or gp_mask(x) != gp_mask(y): return False
+    return True
+
+def genpages_reasons(G_, base_ref, H, head_ref, sh_fn=None):
+    """The GENPAGES refusal lines for this head (empty list = nothing to strip). Raises when git cannot be read."""
+    run = sh_fn or sh
+    if GP_EXEMPT_HEAD.match(head_ref or ''): return []
+    rc, mb = run(['git', '-C', G_, 'merge-base', base_ref, H]); mb = mb.strip()
+    if rc != 0 or not re.fullmatch(r'[0-9a-f]{40}', mb): raise RuntimeError('merge-base unreadable')
+    rc, fo = run(['git', '-C', G_, 'diff', '--no-renames', '--name-only', mb, H])
+    if rc != 0: raise RuntimeError('diff --name-only failed')
+    files = [f for f in fo.split('\n') if f.strip()]
+    out = []
+    dig = []
+    for f in files:
+        if not f.startswith(GP_VER): continue
+        rc, d = run(['git', '-C', G_, 'diff', '--no-renames', '-U0', mb, H, '--', f])
+        if rc != 0: raise RuntimeError(f'diff failed for {f}')
+        if gp_digit_only(d): dig.append(f)
+    if dig:
+        out.append(f'P: GENPAGES: {len(dig)} file(s) under {GP_VER} change only line numbers ({", ".join(dig[:3])}'
+                   f'{" ..." if len(dig) > 3 else ""}): strip it, the cut regenerates (Captain 12 Dec order; XO 14 Dec)')
+    cat = [f for f in files if f in GP_CAT]
+    feat = [f for f in files if not (f.startswith(GP_FREE) or f.endswith('.md'))]
+    if cat and feat:
+        out.append(f'P: GENPAGES: a feature PR ({len(feat)} non-doc path(s), e.g. {feat[0]}) '
+                   f'edits the catalogue doc(s) {", ".join(cat)}: strip it, the cut regenerates (observer catalogue ruling; XO 14 Dec)')
+    return out
+
 def anchors_cut_filter(why, kept):
     """Pure. (why, notes): drops the A:/R:/D:/N: reasons of AC_GATES that ac_kept moved to the cut."""
     out, notes = [], []
@@ -4753,6 +4786,7 @@ def anchors_cut_filter(why, kept):
             sc = g_.split()[0]; lab = 'T:' + gate_row_label(g_)
             if (w.startswith(f'A: arm bad {sc} ') or w.startswith(f'A: arm bad {sc}\t') or w.startswith(f'A: arm CB {sc} ')
                     or w.startswith(f'R: {lab} newest rc=') or w.startswith(f'N: NOT-ARM gate {sc} ')
+                    or any(w.startswith(f'R: {x} newest rc=') for x in AC_EXTRA_LABELS.get(g_, ()))
                     or (g_ == REGEN_KEY and w.startswith('D: regenerate.sh --check not rc 0'))):
                 g = g_; break
         if g is None: out.append(w); continue
@@ -6247,6 +6281,10 @@ def main():
                     acf_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H) if frc == 0 else None
                     why, acn_ = anchors_cut_filter(why, ac_kept(acf_)); ignored += acn_
             except Exception as e_: ignored.append(f'ANCHORS-AT-CUT: not applied ({type(e_).__name__}): line-number checks stay per PR')
+            try:   # GENPAGES (XO panel MAJOR 14 Dec): generated pages are stripped from PRs, the cut regenerates
+                if frc == 0: why += genpages_reasons(G, f'refs/l9s/base-{p}', H, m.get('headRefName') or '')
+                else: why.append(f'P: GENPAGES-COULD-NOT-LOOK: the head could not be fetched, so the generated-page check could not look: fail closed (a P: GENPAGES: one-off never drops this)')
+            except Exception as e_: why.append(f'P: GENPAGES-COULD-NOT-LOOK: the generated-page check could not run ({type(e_).__name__}: {str(e_)[:80]}): fail closed (a P: GENPAGES: one-off never drops this)')
             why, xg = xo_go_apply(p, H, why); ignored += xg
             why = why + xo_require(p, H)   # L9 12 Dec XO-REQUIRE (after the one-offs: nothing drops it)
             if p in AT and AT[p] != CUR.get(p):   # a PAST head: its own check runs (GREEN = >=1, all completed, none failed); the current head uses ci-grade as live
@@ -6269,7 +6307,7 @@ def main():
             green = sorted(f for f, v in logs.items() if v['end'] == 'DETACHED-END rc=0')
             lf_ = look_failed(why, bool(COLLECT_FAIL) or frc != 0)   # landing review HIGH 1: from the failure state, not only the wording
             if recheck:
-                hd = held(p, m['baseRefName'], m.get('title'), H)
+                hd = held(p, m['baseRefName'], m.get('title'))
                 ok = H == recheck and keep_signed(H, why) and not hd
                 if not ok and H == recheck and not hd and os.path.exists(os.path.join(OK, H)) and lf_:
                     print(f'RECHECK-COULD-NOT-LOOK #{p} {recheck[:8]} :: ' + '; '.join(why)[:300]); sys.exit(2)   # rr/automerge.sh:45 keeps the line
@@ -6446,7 +6484,7 @@ def whole_crate_view(pr, head40):
     try: meta = json.loads(o) if rc == 0 else None
     except ValueError: meta = None
     if meta:   # review HIGH-2: the signer's own holds
-        hr = held(pr, meta.get('baseRefName'), meta.get('title'), meta.get('headRefOid'))
+        hr = held(pr, meta.get('baseRefName'), meta.get('title'))
         if not hr and os.path.exists(f'{RR}/HOLD-{pr}.txt'): hr = f'rr/HOLD-{pr}.txt is set'
         meta['hold'] = hr or ''
     res, buf, argv, real, refused, reused = None, io.StringIO(), sys.argv, sh, [], []
@@ -6495,7 +6533,7 @@ def queue_tail(p, m, H, r, why, queue, qf, stop):
     SIGNED-UNCHANGED skip read the same ones): a STOPPED head, held(), mergeability, then the queue with its hold check."""
     stopped = any(f' {p} {H} ' in l for f in ('automerge-stopped.txt', 'automerge-stopped-int.txt') if os.path.exists(RR + '/' + f) for l in open(RR + '/' + f))
     if not why and queue and stopped: r['not_queued'] = 'a runner STOPPED this head (rr/automerge-stopped*.txt): a human re-queues it'   # review HIGH 2
-    hd = held(p, m['baseRefName'], m.get('title'), H)
+    hd = held(p, m['baseRefName'], m.get('title'))
     if not why and queue and hd: r['not_queued'] = hd; stopped = True   # XO sequencing ruling: signed, never queued
     if queue and hd and withdraw(RR + '/' + qf, p, H): r['withdrawn'] = 'WITHDRAWN (' + hd + ')'
     if not why and queue and not stopped and not stop and m['baseRefName'] in QUEUES:   # LANDING-38-SIGNER: never queue a CONFLICTING head
