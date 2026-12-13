@@ -60,9 +60,17 @@ feasibility on node_d asked of the XO.
 - **Where:** the idle node_d build VMs (buildnode_a/2/3 in `scripts/build-vm-pool.tsv`, VMIDs 9300/9400/9600, 8 cores each) under
   the `BUILD-VM-IN-USE.lock` queue (`scripts/build-vm-queue.sh bvm run`), not worker_b: it then costs PR rows nothing and needs
   no load rule. Fallback, if that is infeasible within a few hours: one worker_b slot as above.
+- **Two tiers** (observer, 14 Dec ~00:0x AEDT): FAST, every new tip: cargo check --workspace --all-targets (F14), flutter
+  analyze (chat, frontend), the fast gates; bar median under 10 min. SLOW, the newest tip only (intermediate tips skipped
+  while one runs): clippy on the workspace and the three contract binaries (after the fold: the fold group that holds each);
+  bar median under 30 min. On a red: walk the first-parent merges since THAT check's own last green, re-running only the
+  failing check.
+- **Owner: lane 9** (the vmrun offload), lane 6 on the row kind (XO, 13 Dec ~13:0xZ); L9's feasibility answer within 2 h.
+- Trial measure over 4 h: for each red it flags, minutes from the merge to the flag, against when a hand oracle or A5 found it.
 - It is advisory: no merge bar or signer input changes; a red goes to the XO with the suspect merge.
 - A5 (`l6-sched-a5int`, the 4-hourly advisory int suite) runs today on worker_b slot 0 (first run 09:42Z, RED api-full); the
-  observer decides whether it moves to node_d with this.
+  observer ruled it STAYS: it moves to an node_d VM with the tip check if one is free, else lane 6 adds a skip-while-API4H-running
+  guard on worker_b.
 
 ## 4. Part 3: the breakage rate as a number
 
