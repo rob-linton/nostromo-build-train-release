@@ -2171,9 +2171,12 @@ def rule_stale_hold(f):
     out = []
     for h in f.get("stale_holds") or []:
         age = f["now"] - h["receipt_t"]
-        if age <= STALE_HOLD_S:
-            continue
         after = (f.get("hold_after") or {}).get(h["pr"])
+        # the observer, 14 Dec 2026: a released or CLOSED merge order must not wait for the receipt-age filter below (a change
+        # signed 10 min before its release would otherwise stay quiet for 30); only the plain and the still-waiting cases wait
+        if age <= STALE_HOLD_S and not (after and any((f.get("after_state") or {}).get(n, (None, None))[0] in ("MERGED", "CLOSED")
+                                                       for n in after)):
+            continue
         if after is not None:   # a written merge order (13 Dec 2026): information while it waits, a warning once it is released
             path = os.path.join(T.RR, f"HOLD-{h['pr']}.txt")
             if not after:
@@ -2202,6 +2205,8 @@ def rule_stale_hold(f):
                                  + (f" ({dur(since)} ago)" if since is not None else "") + f". Its release event has happened: whoever placed "
                                  f"the hold lifts the label and {path} now.",
                                  {"pr": h["pr"], "head": h["head"], "merge_after": after, "released_s": since}))
+                continue
+            if age <= STALE_HOLD_S:   # still waiting and the receipt is young: no line yet, as before
                 continue
             waiting = [n for n in after if n not in merged]
             out.append(Alert(f"STALE-HOLD #{h['pr']}", "info",

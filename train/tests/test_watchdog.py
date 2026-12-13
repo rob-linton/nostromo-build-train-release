@@ -664,6 +664,15 @@ def f_stale_hold_a_merge_after_order_is_information():
     f["after_state"] = {86460: ("CLOSED", NOW - 600), 86469: ("OPEN", None)}
     a = W.rule_stale_hold(f)
     assert a[0].severity == "warn" and "CLOSED without merging" in a[0].message and "needs a person" in a[0].message, a[0].message
+    # the observer, 14 Dec: signed only 10 min ago (receipt younger than STALE_HOLD_S) and released 6 min ago: warns at once;
+    # closed: warns at once; still waiting with a young receipt: nothing yet
+    young = dict(f); young["stale_holds"] = [dict(f["stale_holds"][0], receipt_t=NOW - 600)]
+    young["after_state"] = {86460: ("MERGED", NOW - 9000), 86469: ("MERGED", NOW - 360)}
+    eq([x.severity for x in W.rule_stale_hold(young)], ["warn"])
+    young["after_state"] = {86460: ("CLOSED", NOW - 60), 86469: ("OPEN", None)}
+    eq([x.severity for x in W.rule_stale_hold(young)], ["warn"])
+    young["after_state"] = {86460: ("OPEN", None), 86469: ("OPEN", None)}
+    eq(W.rule_stale_hold(young), [])
     # a merge order naming no other change: information, with no release claimed
     f["hold_after"] = {86492: []}
     a = W.rule_stale_hold(f)
