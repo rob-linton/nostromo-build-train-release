@@ -4,14 +4,14 @@ rr/slotpick-answers.log, with what the row is for. Made 13 Dec 2026 for the obse
 behind ordinary ones?) and the Captain's decision on a critical start order (observer: decide after W1 with 24 h of numbers).
 Kinds: main-PR (a PR whose base is main: the window and main fixes), hand (an l6 row with no PR number: int-red fix rows,
 oracles and credits are of this kind, along with other hand rows; read rr/CHANGES for which), int-PR (a PR on integration or
-stacked), other. A row with no pick yet is 'open' and its wait so far is shown. Base comes from ~/train-v3/state.db changes.
+stacked), other. A row with no pick yet is 'open' (wait so far shown) while it asked in the last 10 min; after that it is left out (its launcher was stopped). Base comes from ~/train-v3/state.db changes.
 --append writes "utc<TAB>tag<TAB>first_ask<TAB>wait_s<TAB>state<TAB>pr<TAB>kind" for picked rows not already in FILE."""
 import os, re, sqlite3, statistics, sys, time
 mins = int(sys.argv[1]) if len(sys.argv) > 1 else 60
 app = sys.argv[sys.argv.index('--append') + 1] if '--append' in sys.argv else None
 now = int(time.time()); t0 = now - mins * 60
 HOLDS = re.compile(r'^(HOLD|WAIT|WAIT-UNLOCKED|HOLD-FASTPOLL):?$')
-first, pick = {}, {}
+first, pick, last = {}, {}, {}
 with open('/var/tmp/example-lane/rr/slotpick-answers.log', errors='replace') as fh:
     for ln in fh:
         f = ln.split()
@@ -21,12 +21,12 @@ with open('/var/tmp/example-lane/rr/slotpick-answers.log', errors='replace') as 
         tag = f[1]
         if tag.endswith('.sh'):   # queue-X-*.sh <sha> <tag> ...: the row's tag is the third word
             tag = f[3] if len(f) > 3 else tag
-        first.setdefault(tag, t)
+        first.setdefault(tag, t); last[tag] = t
         if not HOLDS.match(f[-1]) and tag not in pick: pick[tag] = t
 c = sqlite3.connect('file:' + os.path.expanduser('~/train-v3/state.db') + '?mode=ro', uri=True)
 base = dict(c.execute('select pr, base from changes'))
 def kind(tag):
-    m = re.match(r'^[a-z]+?(\d{4,6})', tag); pr = int(m.group(1)) if m else None
+    m = re.search(r'(\d{4,6})', tag.split('-')[0]); pr = int(m.group(1)) if m else None   # l6one16058, cover15192one, l6ns16428
     if pr and pr in base: return pr, ('main-PR' if base[pr] == 'main' else 'int-PR')
     if tag.startswith('l6') and not pr: return None, 'hand'
     return pr, 'other'
@@ -35,7 +35,9 @@ for tag, ft in first.items():
     pt = pick.get(tag)
     if (pt or now) < t0: continue
     pr, k = kind(tag)
-    out.append((tag, ft, (pt or now) - ft, 'picked' if pt else 'open', pr, k))
+    st = 'picked' if pt else ('open' if now - last[tag] <= 600 else 'gone')   # gone: no ask for 10 min (launcher stopped)
+    if st == 'gone': continue
+    out.append((tag, ft, (pt or now) - ft, st, pr, k))
 iso = lambda t: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t))
 by = {}
 for o in out:
