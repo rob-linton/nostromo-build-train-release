@@ -34,7 +34,11 @@ try:
     for tag, state, steps in rows:
         try: st = json.loads(steps or '[]')
         except ValueError: st = []
-        if state == 'ended' and any(s[1] == 'T:api-full' and s[0] == 0 for s in st if isinstance(s, list) and len(s) > 1): print(f'SKIP green {tag}'); sys.exit(0)
+        # L6 13 Dec (XO YES, serial tail; install-first, observer reviews after; L6 decision Q1): green = T:api-full rc 0 AND every
+        # T:api-full-serial-tail step of that row rc 0 (queue-X-cut33pp.sh adds it when rr/serial-tail-tests.txt lists tests). A row
+        # with no tail step is judged as before. In plain English: a red serial tail means the sha is not green, so the next fire runs.
+        sv = [s for s in st if isinstance(s, list) and len(s) > 1]
+        if state == 'ended' and any(s[1] == 'T:api-full' and s[0] == 0 for s in sv) and all(s[0] == 0 for s in sv if s[1] == 'T:api-full-serial-tail'): print(f'SKIP green {tag}'); sys.exit(0)
     free = None
     for (d,) in c.execute("select data from events where kind = 'host.sample' order by t desc limit 5"):
         try: free = json.loads(d).get('disk_free_gb')

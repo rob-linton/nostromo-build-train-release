@@ -41,14 +41,84 @@ if git -C /home/reviewer/src/sample_project6 show "$H:backend/crates/sample_proj
   TWS=("T:w1-tripwire-f14|mkdir -p $D; R=$D/$S-w1f14.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked --no-fail-fast -p sample_project-api --features $APIF,cluster-mode --test $TWB -- --test-threads=1 > \$R 2>&1; l6r=\$?; grep -E '^test .* FAILED|^test result|panicked' \$R | head -n 60; (exit \$l6r)")
 fi
 API_STEP="$(NXR T:api-full api "-p sample_project-api --features $APIF$TWX")"; [ -n "${L6_PP_ONLY_API:-}" ] && { TWS=(); PPX=(); }; [ -n "${L6_PP_SKIP_API:-}" ] && { API_STEP="T:api-skipped|echo API-STEP-SKIPPED L6_PP_SKIP_API: the api leg ran in an earlier row at this sha"; TWS=(); }
+# >>> SERIAL-TAIL. L6 13 Dec (XO YES, serial tail; install-first, observer reviews after).
+# rr/serial-tail-tests.txt (L6_SERIAL_TAIL_LIST overrides) names sample_project-api tests that go red under the parallel api-full
+# pass and pass alone (wall-clock bars; evidence per line in the file). It is read HERE, on the dev box, when the row is built:
+# the row runs on the build host from a command string, and rr/ is not on that host, so the names go into the string (and so into
+# the row's launch record). When the list holds tests: T:api-full leaves them out with a nextest filterset (combined with the
+# tripwire filter above, if any, in ONE -E, because two -E options are OR-ed), and the step T:api-full-serial-tail runs right
+# after it: those tests once, serially (nextest-lanes --slots 1 --fresh test), whatever the parallel pass did. The tail then
+# checks with `cargo nextest list` (the step's full filter) that parallel + tail = every test, that the tail ran exactly the
+# listed tests, and that each listed name exists; any miss, a red tail or a tail of 0 tests makes the tail step non-zero, with
+# one SERIAL-TAIL line saying why. A red parallel pass stays on T:api-full only (L6 decision Q3; the tail prints an informational
+# PARALLEL-RED line). Its full log is raw/<tag>/<sha8>-api-serial-tail.out, which the graders' raw/<tag>/<sha8>-*.out read
+# (baseline grade, zero-leak floor) picks up with the api log. Last line: "SERIAL-TAIL n=<tests run> secs=<tail wall> rc=<tail rc>"
+# (the 24 h tail-minutes count). A malformed list line = one "SERIAL-TAIL LIST-MALFORMED <file>:<line> <text> (ERROR ...)" line,
+# nothing launched (L6 decision Q4: fail-closed). An empty or missing list = the old row, byte for byte (STS stays empty, P and API_STEP are untouched).
+# In plain English: a few timing-sensitive tests run alone at the end of the api suite, once, and still count.
+STL=${L6_SERIAL_TAIL_LIST:-/var/tmp/example-lane/rr/serial-tail-tests.txt}; STN=(); STS=()
+if [ -r "$STL" ]; then
+  l6ln=0; while IFS= read -r lane_six || [ -n "$lane_six" ]; do l6ln=$((l6ln+1)); read -r l6n l6h l6f l6p l6b <<< "$lane_six"
+    case "$l6n" in ''|'#'*) continue;; esac
+    # L6 13 Dec (L6 decision Q4): fail-closed, with one line naming the file, line number and text (it carries "ERROR", so the
+    # launchers' DETACHED-LAUNCH|ERROR filter shows it)
+    [[ "$l6n" =~ ^api_[a-z0-9_]+::[a-z0-9_]+::[a-z0-9_]+$ ]] && [[ "$l6h" =~ ^[0-9a-f]{40}$ ]] && [ -n "$l6f" ] && [ -n "$l6p" ] && [ -n "$l6b" ] \
+      || { echo "SERIAL-TAIL LIST-MALFORMED $STL:$l6ln ${lane_six:0:160} (ERROR: want <api_NN>::<stem>::<test> <sha40> <load-fail row> <serial-pass row> <bar>; nothing launched)"; exit 2; }
+    case " ${STN[*]} " in *" $l6n "*) ;; *) STN+=("$l6n");; esac
+  done < "$STL"
+fi
+if [ ${#STN[@]} -gt 0 ] && [ -z "${L6_PP_SKIP_API:-}" ]; then
+  # at a fold sha nextest names a test "<stem>::<test>" inside program api_NN (matched by name, so a regrouped stem still runs);
+  # before the fold the stem is its own binary
+  l6sf=0; git -C /home/reviewer/src/sample_project6 cat-file -e "$H:backend/crates/sample_project-api/tests/fold/groups.tsv" 2>/dev/null && l6sf=1
+  STE=""; STK=""
+  for l6n in "${STN[@]}"; do l6g=${l6n%%::*}; l6sx=${l6n#*::}; l6st=${l6sx%%::*}; l6t=${l6sx#*::}
+    if [ $l6sf = 1 ]; then STE="${STE:+$STE | }test(=$l6st::$l6t)"; STK="$STK '$l6g||$l6st::$l6t'"
+    else STE="${STE:+$STE | }(binary(=$l6st) & test(=$l6t))"; STK="$STK '$l6g|$l6st|$l6t'"; fi
+  done
+  BX=""; if [ -n "$TWX" ]; then BX=${TWX#" -E '"}; BX=${BX%"'"}; [ " -E '$BX'" = "$TWX" ] || { echo "ERROR serial-tail: tripwire filter '$TWX' is not one -E '<expr>'; nothing launched"; exit 2; }; fi
+  if [ -n "$BX" ]; then PXE="($BX) & not ($STE)"; TXE="($BX) & ($STE)"; LXE=" -E '$BX'"; else PXE="not ($STE)"; TXE="$STE"; LXE=""; fi
+  API_STEP="$(NXR T:api-full api "-p sample_project-api --features $APIF -E '$PXE'")"
+  P="$P|^SERIAL-TAIL"
+  # The tail step as it runs on the host (one line: the template lines are joined with a space). @X@ = filled in here.
+  read -r -d '' STT <<'L6ST'
+mkdir -p @D@; l6sR=@D@/@contact-67358d@example.invalid; l6sJ=@D@/@contact-33a2fa@example.invalid; l6sA=@D@/@contact-a5e8c9@example.invalid; l6st0=$(date +%s);
+SAMPLECI_TEST_PG_HOST=127.0.0.12 ../scripts/nextest-lanes.sh --slots 1 --fresh test -- --locked -p sample_project-api --features @APIF@ -E '@TXE@' --no-fail-fast > $l6sR 2>&1; l6sr=$?; l6ss=$(( $(date +%s)-l6st0 ));
+cargo nextest list --profile lanes --locked -p sample_project-api --features @APIF@@LXE@ --message-format json > $l6sJ 2> $l6sJ.err; l6sl=$?;
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); m=[(s.get("binary-name",""),t) for s in d["rust-suites"].values() for t,c in s["testcases"].items() if c["filter-match"]["status"]=="matches"]; print("L", len(m)); ks=[k.split("|") for k in sys.argv[2:]]; [print("MISSING", "::".join([g,b,t] if b else [g,t])) for g,b,t in ks if not any(x==t and b in ("",y) for y,x in m)]; [print("MOVED", g+"::"+t, "is in", y) for g,b,t in ks for y,x in m if x==t and not b and y!=g]' $l6sJ@KEYS@ > $l6sJ.chk 2>&1; l6sc=$?;
+grep -E '^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT) \[' $l6sR | sed -E 's/\[[^]]*\]//' | sort -u;
+grep -E '^ *(PASS|FAIL|SIGSEGV|SIGABRT|TIMEOUT) \[' $l6sR | sed -E 's/^ */SERIAL-TAIL RESULT /';
+grep -E 'Summary \[|^error' $l6sR | tail -n 5;
+l6sT=$(sed -nE 's/.*Summary \[[^]]*\] +([0-9]+)(\/[0-9]+)? tests? run.*/\1/p' $l6sR | tail -n 1);
+l6sP=$(sed -nE 's/.*Summary \[[^]]*\] +([0-9]+)(\/[0-9]+)? tests? run.*/\1/p' $l6sA 2>/dev/null | tail -n 1);
+l6sPR=$(sed -nE 's/^nextest-lanes: cargo nextest exit=([0-9]+).*/\1/p' $l6sA 2>/dev/null | tail -n 1);
+l6sL=$(sed -n 's/^L //p' $l6sJ.chk); l6sm=$(grep -c '^MISSING ' $l6sJ.chk); l6sn=@N@; l6se=$(( l6sn - l6sm )); l6sbad=0;
+echo "STEPSECS=$(( $(date +%s)-l6st0 )) RAW=$l6sR";
+if [ "$l6sl" != 0 ] || [ "$l6sc" != 0 ] || [ -z "$l6sL" ]; then echo "SERIAL-TAIL COUNT NOT-CHECKED: cargo nextest list rc=$l6sl check rc=$l6sc ($(tail -q -n 2 $l6sJ.err $l6sJ.chk 2>/dev/null | tr '\n' ' ' | cut -c1-300))"; l6sbad=1; fi;
+sed -n 's#^MISSING \(.*\)#SERIAL-TAIL NAME-MISSING \1 matches no test in cargo nextest list at @S8@: fix or remove its line in rr/serial-tail-tests.txt#p' $l6sJ.chk; [ "$l6sm" = 0 ] || l6sbad=1;
+sed -n 's#^MOVED #SERIAL-TAIL GROUP-MOVED #p' $l6sJ.chk;
+if [ -z "$l6sT" ] || [ "$l6sT" = 0 ]; then echo "SERIAL-TAIL NOT-RUN ran=${l6sT:-none} rc=$l6sr: the serial tail ran no test, so this step proves nothing (the signer refuses it)"; l6sbad=1; fi;
+[ "$l6sr" = 0 ] || l6sbad=1;
+[ "${l6sPR:-none}" = 0 ] || echo "SERIAL-TAIL PARALLEL-RED par_rc=${l6sPR:-none}: informational, the parallel T:api-full step carries that red (this step grades only the tail)";
+if [ -n "$l6sL" ] && [ -n "$l6sP" ] && [ -n "$l6sT" ] && [ $(( l6sP + l6sT )) = "$l6sL" ] && [ "$l6sT" = "$l6se" ]; then echo "SERIAL-TAIL COUNT OK par=$l6sP tail=$l6sT list=$l6sL listed=$l6sn"; else echo "SERIAL-TAIL COUNT MISMATCH par=${l6sP:-none} tail=${l6sT:-none} list=${l6sL:-none} listed=$l6sn found=$l6se: parallel + tail must equal cargo nextest list, and the tail must run exactly the listed tests found"; l6sbad=1; fi;
+echo "SERIAL-TAIL n=${l6sT:-0} secs=$l6ss rc=$l6sr";
+(exit $(( l6sbad == 0 ? 0 : (l6sr != 0 ? l6sr : 1) )))
+L6ST
+  STT=${STT//$'\n'/ }; STT=${STT//@D@/"$D"}; STT=${STT//@S8@/"${H:0:8}"}; STT=${STT//@S@/"$S"}; STT=${STT//@APIF@/"$APIF"}; STT=${STT//@TXE@/"$TXE"}
+  STT=${STT//@LXE@/"$LXE"}; STT=${STT//@KEYS@/"$STK"}; STT=${STT//@N@/"${#STN[@]}"}
+  case "$STT" in *@[A-Z]*@*) echo "ERROR serial-tail: unfilled placeholder in the tail step; nothing launched"; exit 2;; esac
+  STS=("T:api-full-serial-tail|$STT")
+fi
+# <<< SERIAL-TAIL
 . "${L6_FOLD_TX_SH:-/var/tmp/example-lane/rr/fold-translate.sh}" && l6_fold_wrap_q || { echo "ERROR: fold translator (fold-translate.sh) missing or no q(); nothing launched"; exit 2; }   # L6 13 Dec (XO ruling): q translates `cargo test -p sample_project-api --test <stem>` at a fold sha (FOLD-TX), sets L6_KEEP_X for fold markers, refuses = ERROR, no launch; pre-fold: byte-identical
 OTH=( "$(NXR T:sampleci-nx sampleci "$HP")"
   "T:sampleci-inference-serial|mkdir -p $D; R=$D/$S-hinf.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked -p sampleci-inference --features inference-engine,test-license-injection --no-fail-fast > \$R 2>&1; l6r=\$?; grep -E '^test .* FAILED|^test result|panicked' \$R | head -n 60; (exit \$l6r)"
   "T:sampleci-doc|mkdir -p $D; R=$D/$S-hdoc.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked $HP -p sampleci-inference --doc > \$R 2>&1; l6r=\$?; grep -E 'FAILED|^test result: FAILED|^error' \$R | head -n 60; grep -c '^test result: ok' \$R; (exit \$l6r)" )
 [ -n "${L6_PP_ONLY_API:-}" ] && OTH=()   # L6 13 Dec: L6_PP_ONLY_API=1 = the api-full step alone (re-place after a recipe fault; the other steps credit from the first row)
 [ -z "${L6_PP_SKIP_API:-}" ] && ( f=${L6_APIFULL_STAMP:-/var/tmp/example-lane/rr/lintcut/state/apifull-starts.log}; flock 8; g=${L6_APIFULL_GAP_S:-600}; l=$(tail -n 1 "$f" 2>/dev/null | cut -d' ' -f1); w=0; [[ "$l" =~ ^[0-9]+$ ]] && w=$(( l + g - $(date +%s) )); [ $w -gt $g ] && w=$g; [ $w -gt 0 ] && sleep $w || w=0; echo "$(date +%s) $(date -u +%FT%TZ) ${L6_PPTAG:-cut33pp}${L6_TAGSFX:-}-$S waited=${w}s" >> "$f" ) 8>>"${L6_APIFULL_STAMP:-/var/tmp/example-lane/rr/lintcut/state/apifull-starts.log}"   # L6 13 Dec (XO + observer): never start two api-full rows within the same 10 minutes; the lock is held only inside this subshell (no fd reaches the detached row)
+# L6 13 Dec (XO YES, serial tail; install-first, observer reviews after): "${STS[@]}" = the T:api-full-serial-tail step right after api-full (empty list: nothing)
 q ${L6_PPTAG:-cut33pp}${L6_TAGSFX:-}-$S-${L6_SLOT} $H \
- "$API_STEP" "${TWS[@]}" \
+ "$API_STEP" "${STS[@]}" "${TWS[@]}" \
  "${OTH[@]}" "${PPX[@]}"
 ) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^FOLD-TX'
 )
