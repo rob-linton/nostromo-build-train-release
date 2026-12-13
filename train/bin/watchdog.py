@@ -157,6 +157,9 @@ LOOPS = (
      r"^(?:\S*/)?ssh-agent (?:-D )?-a " + re.escape(AGENT_SOCK) + r"(?: |$)", ("train-build-agent",),
      f"SSH_AUTH_SOCK={AGENT_SOCK} ssh-add -l (0 = a key is loaded)"),
 )
+# Loops retired on purpose: never LOOP-DOWN. union-prune: the union pre-gate is skipped on both branches (UNION-SKIP,
+# Captain's PR-hour cut 12 Dec 2026 08:03Z; rr/automerge.sh and automerge-l9.sh), so its prune loop has no work (XO 13 Dec 22:5xZ).
+LOOPS_RETIRED = {"union-prune": "UNION-SKIP (Captain 12 Dec 2026)"}
 HEARTBEATS = (   # v3's own services: judged by the heartbeat they write, so a hung process counts as down
     ("train-evlog", "event recorder (evlog)", "records rows, changes and hosts into the state store", "evlog.heartbeat", True),
     ("train-reaper", "reaper", "stops rows whose commit was replaced", "reaper.heartbeat", False),   # optional until deployed
@@ -1727,7 +1730,7 @@ def gather(c, now=None, inject=None, dry=False):
 def rule_loop_down(f):
     out = []
     for name, L in f["loops"].items():
-        if L["up"] or L.get("state") == "not-deployed":
+        if L["up"] or L.get("state") == "not-deployed" or name in LOOPS_RETIRED:
             continue
         if L["kind"] == "heartbeat":
             age = L.get("age")

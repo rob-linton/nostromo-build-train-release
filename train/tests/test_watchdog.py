@@ -176,6 +176,14 @@ def a_loop_down_fires_after_grace_and_not_before():
 
 
 @case
+def a_retired_union_prune_never_pages_but_signer_still_does():
+    # XO 13 Dec 2026: union-prune is retired by UNION-SKIP (Captain 12 Dec); 38 h absent paged LOOP-DOWN for nothing.
+    f = healthy(without=("union-prune", "signer"), queues={"main": [], "integration": [qline(15295, "integration/ExampleOrg-agents")]})
+    f["held"] = {"loop-absent:union-prune": 140000, "loop-absent:signer": 60}
+    eq(ids(W.rule_loop_down(f)), ["LOOP-DOWN signer"], "retired loop silent; a live loop still pages")
+
+
+@case
 def a_integration_runner_silent_on_empty_queue():
     f = healthy(without=("merge-int",))
     f["held"] = {"loop-absent:merge-int": 99999}
