@@ -1896,8 +1896,10 @@ _NX_FLAG_OK = {'--locked', '--no-fail-fast', '--all-features', '--no-default-fea
 def nx_step_units(cmd):
     """Pure. [(crate, units)] for each nextest invocation of cmd (nextest-lanes.sh normalised as in named_tests) that has
     exactly -p <crate>, one or more -E filtersets all readable by nx_filter_units, and nothing else that could narrow or split
-    the run (a bare name filter, --test/--bin/--lib, --partition, --skip, --exact, --run-ignored, any unlisted flag): such an
-    invocation contributes nothing (fail closed)."""
+    the run (a bare name filter, --bin/--lib, --partition, --skip, --exact, --run-ignored, any unlisted flag): such an
+    invocation contributes nothing (fail closed).
+    .59 (XO order, observer 10:28 delegated, 14 Dec): `--test X` / `--test=X` is accepted only when EVERY --test value is a
+    program the invocation's own -E filters name (X of ('bin', X), P of ('stem', S, P)); any other --test gives nothing."""
     import shlex
     try:
         lx = shlex.shlex(cmd or '', posix=True, punctuation_chars=True); lx.whitespace_split = True; toks = list(lx)
@@ -1912,16 +1914,17 @@ def nx_step_units(cmd):
         elif 'nextest' in tk: tk = tk[tk.index('nextest'):]
         else: continue
         rest = tk[1:]; rest = rest[1:] if rest[:1] == ['run'] else rest
-        crates, exprs, ok, k = [], [], True, 0
+        crates, exprs, tests, ok, k = [], [], [], True, 0
         while k < len(rest):
             t = rest[k]
             if re.fullmatch(r'[0-9]*[<>&]+.*', t): break   # a redirect ends the invocation's arguments
             if '=' in t and t.startswith('--'): kk, v = t.split('=', 1); k += 1
-            elif t in _NX_VAL_OK:
+            elif t in _NX_VAL_OK or t == '--test':
                 if k + 1 >= len(rest): ok = False; break
                 kk, v = t, rest[k + 1]; k += 2
             elif t in _NX_FLAG_OK: k += 1; continue
             else: ok = False; break
+            if kk == '--test': tests.append(v); continue
             if kk not in _NX_VAL_OK: ok = False; break
             if kk in ('-p', '--package'): crates.append(v)
             elif kk in ('-E', '--filter-expr'): exprs.append(v)
@@ -1931,6 +1934,9 @@ def nx_step_units(cmd):
             u = nx_filter_units(e)
             if u is None: ok = False; break
             us |= u
+        if ok and tests:   # .59: every --test must be a program the -E filters name, else the invocation gives nothing
+            progs = {x[1] for x in us if x[0] == 'bin'} | {x[2] for x in us if x[0] == 'stem'}
+            ok = all(re.fullmatch(r'[A-Za-z0-9_]+', v) and v in progs for v in tests)
         if ok: out.append((crates[0], us))
     return out
 
@@ -4207,7 +4213,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-14.58+sec:'   # .58 L9 14 Dec NXONLY (observer ruling via XO): a sample_project-api test program file is credited only by its own nextest PASS (NX:/NXFOLD:)
+GRADE_VERSION = '2026-12-14.59+sec:'   # .59 L9 14 Dec NXTEST (XO order, observer 10:28 delegated): a named nextest step's --test X credits only when every X is a program its own -E names
 _GV57 = '2026-12-14.57+sec:'   # .57 L9 14 Dec NXNAMED (XO: NEXTEST-V1 item 5): TLF + docs-reader credit read nextest -E units (nx_filter_units; exact named-cover shapes; >=1 own PASS per unit)
 _GV56 = '2026-12-14.56+sec:'   # .56 L9 14 Dec GENPAGES (XO panel MAJOR; observer reviews): a citation-line-number-only file under Documentation/verification/, or a catalogue doc in a feature PR, refuses (strip it, the cut regenerates); window/ heads and the main-into-int sync PR exempt   # .55 L9 14 Dec NXFOLD (L6 nextest recipe; observer conditions): a nextest PASS id 'sample_project-api::api_NN <stem>::<test>' credits FOLD:<stem> (>=1 own PASS, no other status line for the stem); AC_EXTRA_LABELS adds T:check-chat-design-citations-plain to ANCHORS-AT-CUT; BOUNDED-ORDER (expired 20:28:47Z 13 Dec) removed   # .54 L9 13 Dec SERIAL-TAIL guard (XO; observer KEEPs the tail): green T:api-full with the tail exclusion and no T:api-full-serial-tail in its row = NOT-RUN   # .53 L9 13 Dec CATCREDIT (XO standing A: + observer conditions; expires 15 Dec 01:00Z)   # .52 L9 13 Dec GC3 (XO (B), observer review of .50): an args key is credited by the newest exact-args GATE-CMD record at the head (green step + gate_evidence); bare/other-args records are not evidence   # .51 L9 13 Dec MUTK (L7 #86319; XO: install-first, observer reviews): an exact 'MUTANT-KILLED Mn rc=N (k/k killers red)' line counts as the step red-once proof like RED-SHOWN (still needs a FAILED. 0 passed; N failed line)   # .50 L9 13 Dec GC2 (XO item 3, L6 gaterow stage2): the GATEEV re-file to +--self-test needs a +self-test label and takes the four spellings; selftest_run takes the four; an args arm key needs a GATE-CMD args match where one exists   # .49 L9 13 Dec VMQ+STV (XO, observer direction): test-build-vm-queue.sh credits only its pinned --mutants run ('mutants: all caught'); the self-test spellings --selftest/self-test/selftest take only the self-test route like --self-test   # .48 L9 13 Dec STX (L6 fixture: over-credit): an arm "<script> --self-test" key is credited only by its +self-test row, never by a plain T:<script> run   # .47 L9 13 Dec RESTACK-READ (found on #86374; XO YES install-first): RESTACK-CREDIT reads the crate from each `READ <crate> ...` line of readers --select, not the word READ; any other line shape fails closed   # .46 L9 13 Dec MAIN-POSTER (observer finding via XO, install-first): on a main PR no one-off drops the Rust/Dart CI-DISABLED reasons ci-status-post.py enforces   # .45 L9 13 Dec CTBG-STRICT (XO ask #86374; observer + XO first): SELFTEST_STRICT credits ci-test-baseline-grade.py --self-test only on its exact "SELF-TEST PASS" line, floor 13   # .44 L9 13 Dec SIGNED-SKIP (optimiser ask; observer + XO first): a SIGN that could not be queued is not re-graded while its inputs are unchanged; only its queue conditions are re-read   # .43 L9 13 Dec VLT-STRICT (XO minute ~23:5xZ + observer YES): SELFTEST_STRICT credits check-vector-live-tiers-selftest.sh only on its exact "SELF-TEST PASS (N arms)" line   # .42 L9 12 Dec PKG-NARROW (observer ruling via XO ~21:3xZ): check-sampleci-package-manifest per PR only for its own scripts / package-manifest.tsv   # .41 L9 12 Dec FGATE-CARGO (XO minute ~20:5xZ): a crate Cargo.toml edit is gated only for [features] / optional or feature-gated deps   # .40 L9 12 Dec BIN-NARROW (XO direct minute ~20:3xZ, install-first): check-bin-target-tests kept per PR only for its own files or CUT3-KEEP   # .39 L9 12 Dec BODY-KW (optimiser ask): the merge bar's closing-keyword refusal shown at sign time   # .38 L9 12 Dec CUT-RED (XO direct minute ~19:1xZ): moved-to-cut gates not graded per PR whatever rc; ran reds -> rr/cut-watch.tsv   # .37 L9 12 Dec FOLD (XO YES ~18:4xZ): api-fold-ci-run.sh steps + '=== fold stem' per-file counts   # .36v VEC-NARROW   # .36v L9 12 Dec VEC-NARROW (XO panel MAJOR ~18:4xZ): check-vector-security-suites per PR only for CUT3-KEEP.txt (named leak fixes)   # .35 L9 12 Dec DEPADV: a green T:dependency-advisory-new (new=0, this head, the lock scanned) credits the Dependency Review CI-DISABLED reasons   # .34 L9 12 Dec EMPTYDB: a GATE_SUCCESS_MAP_V2 entry for scripts/test-lane-empty-db-test.sh (#86290)   # .33 L9 12 Dec CI-GO: xo_go_apply also runs on the CI-DISABLED reasons   # .32 L9 12 Dec MOVED-TO-CUT: the signer reads rr/moved-to-cut.txt (observer ruling via XO; staged)
 _GV31 = '2026-12-12.31+sec:'   # .31 L9 12 Dec: emit prints every G: gated-missing and R: running line past the 8-line summary (launch-missing reads them); --gated-decide passes the head's green-step evidence (GATED-NARROW); + SECURITY_GATES_SHA   # .30 L9 12 Dec HERMETIC pin TMPDIR=/tmp (L6: /home/builduser/tmp-s13y does not exist on worker_b); .29 L9 12 Dec HERMETIC (test-secrets-off-argv-s13y credited only from a GATE-ENV=clean env -i row; observer (4)) + API-ONLY-CLOSURE (the api-only-build keep reads only src/build files of crates in sample_project-api's normal+build dependency closure)   # .28 L9 12 Dec GATE-INVERT (observer ruling for the Captain: an ordinary unmapped gate credits on rc 0 + repo script + bare command + end line + clean vacuity screen; security gates (rr/security-gates.txt, missing = all) keep the positive line)
