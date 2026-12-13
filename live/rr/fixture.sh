@@ -5,7 +5,11 @@ ok() { echo "PASS $*"; }; no() { echo "FAIL $*"; fails=$((fails+1)); }
 defq() {  # q with the slot q() launch line (slot0-q.sh) and q_faildetail.py's anchor
 q(){ tag=$1 sha=$2; shift 2; c="cd backend"; for s in "$@"; do lbl=${s%%|*}; c="$c; ( ${s#*|} ) > /tmp/l6o.\$\$ 2>&1; r=\$?; grep -E -A4 '$P' /tmp/l6o.\$\$ | head -n 40; rm -f /tmp/l6o.\$\$; echo \"== rc=\$r $lbl\""; done; BUILD_TRAIN_KEPT_WT=$([ -e "/nonexistent-kept-off" ] && echo 0 || echo 1) nohup python3 detached-rr.py "$tag" remote-run --lane l6 --sha "$sha" -- "$c" > "$tag.launch.out" 2>&1 < /dev/null; echo "$tag $(tail -n 1 $tag.launch.out | cut -c1-40)"; }
 }
-mk() { local d; d=$(mktemp -d); cp "$here/stub-detached-rr.py" "$d/detached-rr.py"; cp "$here/q_faildetail.py" "$d/"; cp "$FD" "$d/q-faildetail.sh"; mkdir -p "$d/home"; echo "$d"; }
+# q_faildetail.py: next to the tested file, else next to this fixture, else the build-train repo's lanes/rr (observer 13 Dec (1))
+QFP=; for c in "$(dirname "$FD")/q_faildetail.py" "$here/q_faildetail.py" "$here/../../../lanes/rr/q_faildetail.py" /var/tmp/example-lane/rr/q_faildetail.py; do [ -f "$c" ] && { QFP=$c; break; }; done
+[ -n "$QFP" ] || { echo "FAIL 0 q_faildetail.py not found"; exit 99; }
+mk() { local d; d=$(mktemp -d); cp "$here/stub-detached-rr.py" "$d/detached-rr.py"; cp "$QFP" "$d/q_faildetail.py"; cp "$FD" "$d/q-faildetail.sh"; mkdir -p "$d/home"; echo "$d"; }
+export L6_PLACEMENTS_LOG L6_QSTDIN_ALERT_LOG L6_QSTDIN_CHANGES
 big=(); pad=$(head -c 2900 /dev/zero | tr '\0' x); for i in $(seq 1 46); do big+=("T:step$i|echo $pad$i"); done
 small=("T:a|echo a" "T:b|echo b")
 SHA=9d570c945c765a2b2c5a5339a0c9f88d151556b8
@@ -29,7 +33,7 @@ d2=$(mk); ( cd "$d2"; export HOME=$d2/home; defq; eval "$(declare -f q | python3
 ( cd "$d2"; export HOME=$d2/home; defq; . ./q-faildetail.sh; q ts $SHA "${small[@]}" >/dev/null 2>&1 )
 if cmp -s "$d2/argv.json" "$d2/argv.plain.json"; then ok "3 small row: argv byte-identical to the plain q launch"; else no "3 small row argv differs"; fi
 # 4. launch that prints no DETACHED-LAUNCH stamps a DETACHED-END
-d3=$(mk); ( cd "$d3"; export HOME=$d3/home STUB_DIE=1; defq; . ./q-faildetail.sh; q tdie $SHA "${small[@]}" >/dev/null 2>&1 )
+d3=$(mk); L6_PLACEMENTS_LOG=$d3/placements.log; ( cd "$d3"; export HOME=$d3/home STUB_DIE=1; defq; . ./q-faildetail.sh; q tdie $SHA "${small[@]}" >/dev/null 2>&1 )
 if grep -q '^DETACHED-END rc=9 utc=.* reason=launch-failed' "$d3/home/demo/detached/tdie.log" 2>/dev/null; then ok "4 failed launch stamps DETACHED-END rc=9 launch-failed"; else no "4 no DETACHED-END stamp for a failed launch"; fi
 # 5. a good launch writes no stamp
 if [ ! -e "$d2/home/demo/detached/ts.log" ]; then ok "5 good launch: no stamp"; else no "5 good launch stamped"; fi
@@ -39,4 +43,9 @@ if python3 -c "import json,sys; a=json.load(open('$d4/argv.json')); assert a['ar
 # 7. q's last echo still reads the launch.out last line (the launcher interface)
 out=$( cd "$(mk)"; export HOME=$PWD/home; defq; . ./q-faildetail.sh; q tbig2 $SHA "${big[@]}" 2>/dev/null )
 case "$out" in "tbig2 DETACHED-LAUNCH rc=0"*) ok "7 q prints '<tag> DETACHED-LAUNCH rc=0...' (launch.out last line)";; *) no "7 q echo: $out";; esac
+# 8. a failed launch writes ONE placements.log NOT-LAUNCHED why=error line (the watchdog pages on it)
+if [ "$(grep -c '^20[0-9-]*T[0-9:]*Z NOT-LAUNCHED tdie pr=- head=01234567 why=error :: q launch failed rc=9' "$d3/placements.log" 2>/dev/null)" = 1 ]; then ok "8 failed launch: one placements NOT-LAUNCHED why=error line"; else no "8 no placements line: $(cat "$d3/placements.log" 2>/dev/null | head -c 200)"; fi
+# 9. a q with another launch shape: NOT-APPLIED goes to the alert log and ONE CHANGES line, not stderr only
+d5=$(mk); L6_QSTDIN_ALERT_LOG=$d5/na.log; L6_QSTDIN_CHANGES=$d5/CHANGES; ( cd "$d5"; export HOME=$d5/home; q(){ echo "no launch here"; }; . ./q-faildetail.sh 2>/dev/null; . ./q-faildetail.sh 2>/dev/null )
+if [ "$(wc -l < "$d5/na.log" 2>/dev/null)" = 2 ] && [ "$(grep -c 'ALERT Q-STDIN-NOT-APPLIED' "$d5/CHANGES" 2>/dev/null)" = 1 ]; then ok "9 NOT-APPLIED: 2 alert-log lines, 1 CHANGES line (hourly gate)"; else no "9 NOT-APPLIED not loud: na=$(wc -l < "$d5/na.log" 2>/dev/null) changes=$(grep -c ALERT "$d5/CHANGES" 2>/dev/null)"; fi
 echo "FAILS=$fails"; exit $fails
