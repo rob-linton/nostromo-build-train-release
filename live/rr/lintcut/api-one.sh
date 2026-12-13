@@ -12,6 +12,8 @@
 # running the cut33pp api-full step form, "nextest-lanes.sh ... --fresh test -- ... -p sample_project-api --features ", whatever the
 # row's tag; sampleci-nx (-p sampleci-*) and the gated variant rows (nextest-lanes --slots 12 --, no --fresh test) do not match. It must
 # print "APIFULL n=<N>"; anything else is a failed probe, read as busy (the ceiling still bounds the wait).
+# L6 13 Dec 22:3xZ (XO urgent, observer 09:29 finding): a filtered run (-E or --filter-expr anywhere in its arguments: the
+# NEXTEST-V1 named steps, hand red/green rows) is NOT a whole-suite run and is not counted.
 # In plain English: the big scheduled API runs take turns, and never pile onto a host already running one.
 # Env (every path and timing, so a fixture can drive it in seconds): API_ONE_STATE_DIR (state/api-one), API_ONE_LOG
 # (state/api-one.log), API_ONE_POLL_S (60), API_ONE_CEILING_S (2700), API_ONE_PROBE_CMD (a shell command printing APIFULL n=<N>),
@@ -32,7 +34,7 @@ case "$TAG" in crapi4h) PR=1;; crapisched) PR=2;; crapischedi) PR=3;; cra5int) P
 mkdir -p "$ST/wait" "$ST/admit" 2>/dev/null
 if [ $REL = 1 ]; then rm -f "$ST/admit/$TAG.$S8"; say "$(date -u +%FT%TZ) API-ONE RELEASE $TAG $S8"; exit 0; fi
 probe() { if [ -n "${API_ONE_PROBE_CMD:-}" ]; then bash -c "$API_ONE_PROBE_CMD" </dev/null 2>/dev/null | tail -n 1; return; fi
-  timeout 60 bash "${API_ONE_BH:-/var/tmp/lane-fleet/bh.sh}" worker_b run 'ps -eo pid=,ppid=,args= | awk '"'"'($3 ~ /nextest-lanes\.sh$/ || ($3 == "bash" && $4 ~ /nextest-lanes\.sh$/)) && / --fresh test -- .*-p sample_project-api --features / {m[$1] = $2} END {for (p in m) if (!(m[p] in m)) n++; print "APIFULL n=" n+0}'"'" </dev/null 2>/dev/null | tail -n 1; }
+  timeout 60 bash "${API_ONE_BH:-/var/tmp/lane-fleet/bh.sh}" worker_b run 'ps -eo pid=,ppid=,args= | awk '"'"'($3 ~ /nextest-lanes\.sh$/ || ($3 == "bash" && $4 ~ /nextest-lanes\.sh$/)) && / --fresh test -- .*-p sample_project-api --features / && !/ -E / && !/--filter-expr/ {m[$1] = $2} END {for (p in m) if (!(m[p] in m)) n++; print "APIFULL n=" n+0}'"'" </dev/null 2>/dev/null | tail -n 1; }
 # admit_live <file>: 0 while that admission still counts as a running api-full: younger than TTL and its row (<tag>-<sha8>-*) has
 # neither ended nor been running for SETTLE s (from then on the probe sees it). An unreadable store keeps it live until the TTL.
 admit_live() { local f=$1 t tg s8 n st; read -r t tg s8 < "$f" 2>/dev/null || return 1; n=$(now)
