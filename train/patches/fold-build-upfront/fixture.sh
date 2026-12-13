@@ -20,9 +20,10 @@ bp=$(grep -oE '=== fold build: [^=]*===' <<<"$n" | sed 's/=== fold build: //; s/
 # 5 pre-fold sha: byte-identical
 [ "$(tx $REF $PS "$S2")" = "$(tx $NEW $PS "$S2")" ] && [ "$(tx $NEW $PS "$S2")" = "$S2" ] && ok "c5 pre-fold unchanged" || no c5 prefold
 # 6-8 runtime: fake cargo; build fails -> stems still run, rc = build rc; build ok + stem2 red -> rc of stem2; all ok -> 0
-run(){ local c; c=$(tx $NEW $FS "$S2" | sed 's/^T:x|//; s/@TL@ //g'); FAKE_LOG=$(mktemp); export FAKE_LOG; ( cd /tmp && PATH=/tmp/lane_six/foldtx-stage/bin:$PATH bash -c "$c" >/dev/null 2>&1 ); echo "rc=$? runs=$(grep -c -v -- --no-run $FAKE_LOG) builds=$(grep -c -- --no-run $FAKE_LOG)"; rm -f $FAKE_LOG; }
-o=$(FAKE_RC_BUILD=101 run); [ "$o" = "rc=101 runs=2 builds=1" ] && ok "c6 failed build: stems still run, rc 101" || no c6 "$o"
-o=$(FAKE_RC_api_07=0 run); [ "$o" = "rc=0 runs=2 builds=1" ] && ok "c7 all green rc 0" || no c7 "$o"
+run(){ local c; c=$(tx $NEW $FS "$S2" | sed 's/^T:x|//; s/@TL@ //g'); FAKE_LOG=$(mktemp); export FAKE_LOG; ( cd /tmp && PATH=/tmp/lane_six/foldtx-stage/bin:$PATH bash -c "$c" >$FAKE_LOG.out 2>&1 ); echo "rc=$? brc=$(sed -n 's/^FOLD-BUILD-RC //p' $FAKE_LOG.out) runs=$(grep -c -v -- --no-run $FAKE_LOG) builds=$(grep -c -- --no-run $FAKE_LOG)"; rm -f $FAKE_LOG $FAKE_LOG.out; }
+o=$(FAKE_RC_BUILD=101 run); [ "$o" = "rc=0 brc=101 runs=2 builds=1" ] && ok "c6 failed build only (L4 MED): stems still run, FOLD-BUILD-RC 101 printed, step rc 0" || no c6 "$o"
+o=$(FAKE_RC_api_07=0 run); [ "$o" = "rc=0 brc=0 runs=2 builds=1" ] && ok "c7 all green rc 0, FOLD-BUILD-RC 0" || no c7 "$o"
+o=$(FAKE_RC_BUILD=101 FAKE_RC_api_07=101 run); [ "$o" = "rc=101 brc=101 runs=2 builds=1" ] && ok "c10 real compile error: build and stems red, step rc 101" || no c10 "$o"
 c=$(tx $NEW $FS "$SM" | sed 's/^T:x|//; s/^T:sample_project-api-named|//; s/@TL@ //g'); FAKE_LOG=$(mktemp); export FAKE_LOG; ( cd /tmp && FAKE_RC_api_25=7 PATH=/tmp/lane_six/foldtx-stage/bin:$PATH bash -c "$c" >/dev/null 2>&1 ); rc=$?; nr=$(grep -c -v -- --no-run $FAKE_LOG); nb=$(grep -c -- --no-run $FAKE_LOG); first=$(head -1 $FAKE_LOG | grep -c -- --no-run); rm -f $FAKE_LOG
 [ "$rc" = 7 ] && [ "$nr" = 34 ] && [ "$nb" = 1 ] && [ "$first" = 1 ] && ok "c8 34 stems: build first, 34 runs, red stem rc 7" || no c8 "rc=$rc runs=$nr builds=$nb first=$first"
 # 9 refuse when common args differ: simulate by checking the refusal text exists in the new core

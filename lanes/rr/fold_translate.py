@@ -15,8 +15,8 @@ purpose: an unexpected exception is caught and reported as a refusal.
 
 Shape of one rewritten command (L9 signer constraint, 13 Dec): every marker is its own command, directly followed by
 `;` and then the original prefix (@TL@ / env assignments / wrapper words) and the cargo call; one marker per call:
-  { echo "=== fold build: P1 P2 ==="; <prefix>cargo test <common> --no-run --test P1 --test P2; l6fxr=$?; \
-    echo "=== fold stem S1 P1 ==="; <prefix>cargo test <args1>; l6fxx=$?; [ $l6fxr -ne 0 ] || l6fxr=$l6fxx; \
+  { echo "=== fold build: P1 P2 ==="; <prefix>cargo test <common> --no-run --test P1 --test P2; echo "FOLD-BUILD-RC $?"; \
+    echo "=== fold stem S1 P1 ==="; <prefix>cargo test <args1>; l6fxr=$?; \
     echo "=== fold stem S2 P2 ==="; <prefix>cargo test <args2>; l6fxx=$?; [ $l6fxr -ne 0 ] || l6fxr=$l6fxx; \
     (exit $l6fxr); } <original redirections>
   (L6 13 Dec: the leading build links every program once, in parallel, before the per-stem runs; <common> = a stem's
@@ -357,8 +357,8 @@ def translate_command(cand, script, root, all_stems, info):
         # ONE up-front build of every program the stems use, so cargo links them in parallel; each stem then runs as
         # before (one process per stem, same command, same marker). The common args are each stem line minus its
         # `--test X` and everything from `--`; they must be identical across stems, else refuse. The build's rc is folded
-        # into the step rc (first non-zero wins) and the stems still run after a failed build, so each stem's own
-        # compile error stays in its block. Marker `=== fold build: <programs> ===` (the form L6_KEEP_X keeps).
+        # printed as FOLD-BUILD-RC (not folded into the step rc, see below) and the stems still run after a failed
+        # build, so each stem's own compile error stays in its block. Marker `=== fold build: <programs> ===` (the form L6_KEEP_X keeps).
         commons, progs = [], []
         for st, prog, line in out:
             lw = line.split()
@@ -373,13 +373,20 @@ def translate_command(cand, script, root, all_stems, info):
         tl = " ".join(f"--test {p}" for p in progs)
         parts.append(f'echo "=== fold build: {" ".join(progs)} ==="')
         parts.append(f"{pre}cargo test {' '.join(commons[0])} --no-run {tl}")
-        parts.append("l6fxr=$?")
+        # L4 review MED (L6 choice, 13 Dec): the build's rc is PRINTED, never folded into the step rc. A real compile
+        # error fails every stem that needs it (each stem still compiles its own program), so the step stays red; a
+        # build that fails only for itself (say an OOM-killed parallel link) while every stem compiles and passes must
+        # not turn a green step red.
+        parts.append('echo "FOLD-BUILD-RC $?"')
     for k, (st, prog, line) in enumerate(out):
         parts.append(f'echo "=== fold stem {st} {prog} ==="')
         parts.append(f"{pre}cargo test {line}")
         if len(out) > 1:
-            parts.append("l6fxx=$?")
-            parts.append("[ $l6fxr -ne 0 ] || l6fxr=$l6fxx")
+            if k == 0:
+                parts.append("l6fxr=$?")
+            else:
+                parts.append("l6fxx=$?")
+                parts.append("[ $l6fxr -ne 0 ] || l6fxr=$l6fxx")
     if len(out) > 1:
         parts.append("(exit $l6fxr)")
     return "{ " + "; ".join(parts) + "; }"
