@@ -34,6 +34,10 @@ try:
     rows = c.execute("select tag, state, steps from rows where sha = ? and tag like 'cra5int%'", (sha,)).fetchall()
     for tag, state, steps in rows:
         if state in ('queued', 'waiting', 'running'): print(f'SKIP running {tag}'); sys.exit(0)
+    # XO 13 Dec 2026 (L6): A5 stacking with the main API4H row drove worker_b's load past 100 tonight; skip while any API4H
+    # row (tag crapi4h*, any sha) is still queued, waiting or running. One log line per skip, as for the other skips.
+    for (tag,) in c.execute("select tag from rows where tag like 'crapi4h%' and state in ('queued', 'waiting', 'running') limit 1"):
+        print(f'SKIP api4h-running {tag}'); sys.exit(0)
     for tag, state, steps in rows:
         try: st = json.loads(steps or '[]')
         except ValueError: st = []
