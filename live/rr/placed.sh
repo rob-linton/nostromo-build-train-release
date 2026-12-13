@@ -29,9 +29,10 @@ l6_why() { local o=$1
   elif grep -qaE '^REFUSE-DRAFT ' <<< "$o"; then echo draft-one   # L6 12 Dec (Captain 08:09Z (a) / optimiser (A)): rr/headgate.sh l6_draftone refusal (counted, not owed)
   elif grep -qaE '^WCG |TL-NOTDUE|NOT-DUE|NOLAUNCH' <<< "$o"; then echo not-due
   elif grep -qaE '^TL-DUP ' <<< "$o"; then echo duplicate
+  elif grep -qaE '(^| )DUP-NOT-LAUNCHED ' <<< "$o"; then echo duplicate   # L6 13 Dec (XO 22:5xZ): dup guard, every test already green/running at the head (#86420 false page)
   elif grep -qaE 'GATED-NONE|only skipped' <<< "$o"; then echo nothing-to-run
   else echo error; fi; }
 # l6_first <output>: the first refusing line verbatim, else the first non-empty line, else a fixed text.
 l6_first() { local o=$1 l
-  l=$(grep -aE -m1 'remote-run:|DETACHED-LAUNCH-ERROR|DETACHED-LAUNCH rc=[1-9]|ERROR|Error|^WCG |TL-NOTDUE|NOT-DUE|NOLAUNCH|^TL-DUP |GATED-NONE|only skipped|^SKIP |^REFUSE-DRAFT |^STRIPPED-AT-CUT EMPTY ' <<< "$o")
+  l=$(grep -aE -m1 'remote-run:|DETACHED-LAUNCH-ERROR|DETACHED-LAUNCH rc=[1-9]|ERROR|Error|^WCG |TL-NOTDUE|NOT-DUE|NOLAUNCH|^TL-DUP |DUP-NOT-LAUNCHED |GATED-NONE|only skipped|^SKIP |^REFUSE-DRAFT |^STRIPPED-AT-CUT EMPTY ' <<< "$o")
   [ -n "$l" ] || l=$(grep -a -m1 . <<< "$o"); [ -n "$l" ] || l="launcher ended with no placement line"; echo "$l"; }
