@@ -1,0 +1,20 @@
+--- live/sched-api4h.sh	2026-12-14 01:25:30.837839049 +1100
++++ sched-api4h.sh	2026-12-14 03:17:35.278241569 +1100
+@@ -58,11 +58,16 @@
+   *)     echo "$now API4H-RUN main ${S:0:8} decision unreadable: running";;
+ esac
+ [ "$DRY" = 1 ] && { echo "API4H-DRY would pick a tests-lane slot (slotpick.sh, hint \"$TAG-${S:0:8} $S\") and launch: L6_PPTAG=$TAG L6_SLOT=<slot> bash queue-X-cut33pp.sh $S -> row $TAG-${S:0:8}-<slot>; then wait for its end and write state/api4h-runs.log (+ state/owners.log when red). Nothing launched."; exit 0; }
++# Optimiser spec 13 Dec 2026 (observer YES), staged by L6: SCHEDULED API SUITES ONE AT A TIME. Before the slot pick the row asks
++# rr/lintcut/api-one.sh, which blocks while another api-full row runs on worker_b or a higher scheduled suite waits (crapi4h >
++# crapisched > crapischedi > cra5int) and lets it go after 45 min anyway. crapi4h heads that queue.
++# A pick that fails releases the admission. In plain English: the 4-hourly main suite never piles onto another API run.
++API1=${API_ONE_SH:-$RR/lintcut/api-one.sh}; bash "$API1" "$TAG" "$S" || echo "$(date -u +%FT%TZ) API-ONE-ERROR $TAG ${S:0:8}: helper failed; launching anyway"
+ # the slot pick and the launch: the same call as sched-wholesuite-v2.sh's pickrun for crapisched, without the twin-slot files
+ s=; for i in $(seq 1 "${API4H_PICK_TRIES:-120}"); do
+   s=$(SLOTPICK_KIND=tests-lane SLOTPICK_HOLD_OK=1 SLOTPICK_TAGHINT="$TAG-${S:0:8} $S" bash slotpick.sh </dev/null 2>/dev/null)
+   [ -n "$s" ] && [ "$s" != HOLD ] && break; s=; sleep 30; done
+-[ -n "$s" ] || { echo "$(date -u +%FT%TZ) API4H-NO-PICK main ${S:0:8}: no tests-lane slot in the wait; nothing launched"; echo "$(date -u +%FT%TZ) OWNER L6 main ${S:0:8}: $TAG NOT-RUN (no slot picked; 4-hourly API run, Captain 13 Dec)" >> "$ST/owners.log"; exit 4; }
++[ -n "$s" ] || { echo "$(date -u +%FT%TZ) API4H-NO-PICK main ${S:0:8}: no tests-lane slot in the wait; nothing launched"; echo "$(date -u +%FT%TZ) OWNER L6 main ${S:0:8}: $TAG NOT-RUN (no slot picked; 4-hourly API run, Captain 13 Dec)" >> "$ST/owners.log"; bash "$API1" --release "$TAG" "$S" >/dev/null 2>&1; exit 4; }
+ echo "$(date -u +%TZ) PICK $TAG $s"
+ L6_SLOT=$s L6_PPTAG=$TAG bash queue-X-cut33pp.sh "$S" 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|could not|HELD|NEED-|NOFULL|CAPTAIN-NO-WHOLECRATE|FOLD-TX' | cut -c1-200
+ echo "$(date -u +%FT%TZ) L6 launched $TAG-${S:0:8}-$s (4-hourly API suite at main; Captain YES $L6_SCHED_GO)" >> CHANGES

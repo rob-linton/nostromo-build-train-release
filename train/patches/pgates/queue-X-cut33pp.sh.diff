@@ -1,0 +1,29 @@
+--- live/queue-X-cut33pp.sh	2026-12-14 01:25:30.822654511 +1100
++++ queue-X-cut33pp.sh	2026-12-14 03:17:47.362756721 +1100
+@@ -115,7 +115,25 @@
+   "T:sampleci-inference-serial|mkdir -p $D; R=$D/$S-hinf.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked -p sampleci-inference --features inference-engine,test-license-injection --no-fail-fast > \$R 2>&1; l6r=\$?; grep -E '^test .* FAILED|^test result|panicked' \$R | head -n 60; (exit \$l6r)"
+   "T:sampleci-doc|mkdir -p $D; R=$D/$S-hdoc.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked $HP -p sampleci-inference --doc > \$R 2>&1; l6r=\$?; grep -E 'FAILED|^test result: FAILED|^error' \$R | head -n 60; grep -c '^test result: ok' \$R; (exit \$l6r)" )
+ [ -n "${L6_PP_ONLY_API:-}" ] && OTH=()   # L6 13 Dec: L6_PP_ONLY_API=1 = the api-full step alone (re-place after a recipe fault; the other steps credit from the first row)
+-[ -z "${L6_PP_SKIP_API:-}" ] && ( f=${L6_APIFULL_STAMP:-/var/tmp/example-lane/rr/lintcut/state/apifull-starts.log}; flock 8; g=${L6_APIFULL_GAP_S:-600}; l=$(tail -n 1 "$f" 2>/dev/null | cut -d' ' -f1); w=0; [[ "$l" =~ ^[0-9]+$ ]] && w=$(( l + g - $(date +%s) )); [ $w -gt $g ] && w=$g; [ $w -gt 0 ] && sleep $w || w=0; echo "$(date +%s) $(date -u +%FT%TZ) ${L6_PPTAG:-cut33pp}${L6_TAGSFX:-}-$S waited=${w}s" >> "$f" ) 8>>"${L6_APIFULL_STAMP:-/var/tmp/example-lane/rr/lintcut/state/apifull-starts.log}"   # L6 13 Dec (XO + observer): never start two api-full rows within the same 10 minutes; the lock is held only inside this subshell (no fd reaches the detached row)
++# >>> APIFULL-GAP. Optimiser spec 13 Dec 2026 (observer YES), staged by L6, with the XO + observer ruling on item 3: the 10-min gap
++# below stays as the floor for NON-scheduled full-suite rows (hand, W1, sync, any other L6_PPTAG, the default cut33pp). It is skipped
++# entirely for the four scheduled suites (L6_PPTAG crapi4h|crapisched|crapischedi|cra5int: rr/lintcut/api-one.sh gates them, one at a
++# time, in order, 45-min ceiling) and for L6_PP_SKIP_API (no api leg). A CRIT row (SLOTPICK_CRIT=1, or its PR listed in
++# rr/crit-prs.txt, "<PR> # note") never waits but still stamps, so a later non-crit row still spaces from it. Its PR comes from
++# L6_PPTAG (letters then the PR number, an optional l<N> lane prefix allowed: l6wf16058 -> 16058), else from the sha through
++# rr/pr-heads.tsv (PR<TAB>head40, open PRs). Each hold writes exactly one "APIFULL-GAP HOLD <tag> <secs>" line to the sibling log
++# state/apifull-gap.log (L6_APIFULL_GAP_LOG); the stamp log keeps one line per start, field 1 = epoch, as its reader expects.
++# In plain English: hand and PR full suites still start 10 min apart; red-fix rows skip the wait; the scheduled ones take turns.
++l6gap_crit() { local p="" t=${L6_PPTAG:-cut33pp}; [ "${SLOTPICK_CRIT:-0}" = 1 ] && { echo SLOTPICK_CRIT=1; return 0; }
++  [[ "$t" =~ ^(l[0-9])?[a-z]+([0-9]{4,6})([^0-9]|$) ]] && p=${BASH_REMATCH[2]}
++  [ -n "$p" ] || p=$(awk -F'\t' -v h="$H" '$2 == h {print $1; exit}' "${L6_PR_HEADS:-/var/tmp/example-lane/rr/pr-heads.tsv}" 2>/dev/null)
++  [[ "$p" =~ ^[0-9]+$ ]] && grep -qE "^$p([^0-9]|$)" "${L6_CRIT_PRS:-/var/tmp/example-lane/rr/crit-prs.txt}" 2>/dev/null && echo "crit-prs:$p"; return 0; }
++case "${L6_PPTAG:-cut33pp}" in crapi4h|crapisched|crapischedi|cra5int) L6GS=1;; *) L6GS=0;; esac
++[ -z "${L6_PP_SKIP_API:-}" ] && [ $L6GS = 0 ] && ( f=${L6_APIFULL_STAMP:-/var/tmp/example-lane/rr/lintcut/state/apifull-starts.log}; flock 8; g=${L6_APIFULL_GAP_S:-600}; c=$(l6gap_crit); w=0
++  if [ -z "$c" ]; then l=$(tail -n 1 "$f" 2>/dev/null | cut -d' ' -f1); [[ "$l" =~ ^[0-9]+$ ]] && w=$(( l + g - $(date +%s) )); [ $w -gt $g ] && w=$g; [ $w -gt 0 ] || w=0
++    [ $w -gt 0 ] && { echo "APIFULL-GAP HOLD ${L6_PPTAG:-cut33pp}${L6_TAGSFX:-}-$S $w" >> "${L6_APIFULL_GAP_LOG:-/var/tmp/example-lane/rr/lintcut/state/apifull-gap.log}"; sleep $w; }; fi
++  echo "$(date +%s) $(date -u +%FT%TZ) ${L6_PPTAG:-cut33pp}${L6_TAGSFX:-}-$S waited=${w}s${c:+ crit=$c}" >> "$f" ) 8>>"${L6_APIFULL_STAMP:-/var/tmp/example-lane/rr/lintcut/state/apifull-starts.log}"   # L6 13 Dec (XO + observer): never start two api-full rows within the same 10 minutes; the lock is held only inside this subshell (no fd reaches the detached row)
++# <<< APIFULL-GAP
+ # L6 13 Dec (XO YES, serial tail; install-first, observer reviews after): "${STS[@]}" = the T:api-full-serial-tail step right after api-full (empty list: nothing)
+ q ${L6_PPTAG:-cut33pp}${L6_TAGSFX:-}-$S-${L6_SLOT} $H \
+  "$API_STEP" "${STS[@]}" "${TWS[@]}" \

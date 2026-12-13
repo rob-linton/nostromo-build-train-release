@@ -1,0 +1,31 @@
+--- live/sched-a5int.sh	2026-12-14 01:25:30.851123062 +1100
++++ sched-a5int.sh	2026-12-14 03:17:35.277294346 +1100
+@@ -34,10 +34,6 @@
+     rows = c.execute("select tag, state, steps from rows where sha = ? and tag like 'cra5int%'", (sha,)).fetchall()
+     for tag, state, steps in rows:
+         if state in ('queued', 'waiting', 'running'): print(f'SKIP running {tag}'); sys.exit(0)
+-    # XO 13 Dec 2026 (L6): A5 stacking with the main API4H row drove worker_b's load past 100 tonight; skip while any API4H
+-    # row (tag crapi4h*, any sha) is still queued, waiting or running. One log line per skip, as for the other skips.
+-    for (tag,) in c.execute("select tag from rows where tag like 'crapi4h%' and state in ('queued', 'waiting', 'running') limit 1"):
+-        print(f'SKIP api4h-running {tag}'); sys.exit(0)
+     for tag, state, steps in rows:
+         try: st = json.loads(steps or '[]')
+         except ValueError: st = []
+@@ -65,11 +61,16 @@
+   *)     echo "$now A5INT-RUN int ${S:0:8} decision unreadable: running";;
+ esac
+ [ "$DRY" = 1 ] && { echo "API4H-DRY would pick a tests-lane slot (slotpick.sh, hint \"$TAG-${S:0:8} $S\") and launch: L6_PPTAG=$TAG L6_SLOT=<slot> bash queue-X-cut33pp.sh $S -> row $TAG-${S:0:8}-<slot>; then wait for its end and write state/api4h-runs.log (+ state/owners.log when red). Nothing launched."; exit 0; }
++# Optimiser spec 13 Dec 2026 (observer YES), staged by L6: SCHEDULED API SUITES ONE AT A TIME. Before the slot pick the row asks
++# rr/lintcut/api-one.sh, which blocks while another api-full row runs on worker_b or a higher scheduled suite waits (crapi4h >
++# crapisched > crapischedi > cra5int) and lets it go after 45 min anyway. It REPLACES the api4h-running skip: A5 now waits, never skips.
++# A pick that fails releases the admission. In plain English: the int suite queues behind the other API runs instead of dropping out.
++API1=${API_ONE_SH:-$RR/lintcut/api-one.sh}; bash "$API1" "$TAG" "$S" || echo "$(date -u +%FT%TZ) API-ONE-ERROR $TAG ${S:0:8}: helper failed; launching anyway"
+ # the slot pick and the launch: the same call as sched-wholesuite-v2.sh's pickrun for crapisched, without the twin-slot files
+ s=; for i in $(seq 1 "${API4H_PICK_TRIES:-120}"); do
+   s=$(SLOTPICK_KIND=tests-lane SLOTPICK_HOLD_OK=1 SLOTPICK_TAGHINT="$TAG-${S:0:8} $S" bash slotpick.sh </dev/null 2>/dev/null)
+   [ -n "$s" ] && [ "$s" != HOLD ] && break; s=; sleep 30; done
+-[ -n "$s" ] || { echo "$(date -u +%FT%TZ) A5INT-NO-PICK int ${S:0:8}: no tests-lane slot in the wait; nothing launched"; echo "$(date -u +%FT%TZ) OWNER L6 int ${S:0:8}: $TAG NOT-RUN (no slot picked; A5 advisory int suite, XO 13 Dec; never blocks)" >> "$ST/owners.log"; exit 4; }
++[ -n "$s" ] || { echo "$(date -u +%FT%TZ) A5INT-NO-PICK int ${S:0:8}: no tests-lane slot in the wait; nothing launched"; echo "$(date -u +%FT%TZ) OWNER L6 int ${S:0:8}: $TAG NOT-RUN (no slot picked; A5 advisory int suite, XO 13 Dec; never blocks)" >> "$ST/owners.log"; bash "$API1" --release "$TAG" "$S" >/dev/null 2>&1; exit 4; }
+ echo "$(date -u +%TZ) PICK $TAG $s"
+ L6_SLOT=$s L6_PPTAG=$TAG bash queue-X-cut33pp.sh "$S" 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|could not|HELD|NEED-|NOFULL|CAPTAIN-NO-WHOLECRATE|FOLD-TX' | cut -c1-200
+ echo "$(date -u +%FT%TZ) L6 launched $TAG-${S:0:8}-$s (A5 advisory 4-hourly full int suite, shipped features F14, never blocks; GO $L6_SCHED_GO)" >> CHANGES
