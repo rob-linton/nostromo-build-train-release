@@ -28,10 +28,19 @@ NXR() { # label, output name, nextest args: run, keep the full log on the host, 
 # L6 13 Dec (XO 17:4xZ #86058 FOLD, one build per head): L6_PP_EXTRA_FILE=<step file> (one "T:<label>|<cmd>" per line) appends those
 # steps to this row after sampleci-doc, so R1 and a PR's other test steps share ONE row. Unset (every existing caller) = no change.
 PPX=(); [ -z "${L6_PP_EXTRA_FILE:-}" ] || { [ -r "$L6_PP_EXTRA_FILE" ] && mapfile -t PPX < <(grep -E "^T:[^|]+\|" "$L6_PP_EXTRA_FILE") && [ ${#PPX[@]} -gt 0 ] || { echo "ERROR L6_PP_EXTRA_FILE $L6_PP_EXTRA_FILE unreadable or holds no T: step"; exit 2; }; PPX=("${PPX[@]//@TL@/$TL}"); }   # @TL@ = the slot lane wrapper, as rows-run expands it
-API_STEP="$(NXR T:api-full api "-p sample_project-api --features $APIF")"; [ -n "${L6_PP_SKIP_API:-}" ] && API_STEP="T:api-skipped|echo API-STEP-SKIPPED L6_PP_SKIP_API: the api leg ran in an earlier row at this sha"
+# L6 13 Dec (XO ruling 3, W1 golden re-recorded under the shipped set, #86424; before window 1 carries it to main): when the
+# tripwire file at THIS sha names cluster-mode in its //! header (the F14 golden), api-full leaves that one binary out (nextest
+# filterset, every other binary as before) and one T:w1-tripwire-f14 step runs it under APIF plus cluster-mode. A sha with the old
+# F13 golden gets exactly the old row. In plain English: the tripwire runs under the set its golden was recorded with.
+TWB=pr_2026_12_08_w1_off_is_main_tripwire_tests; TWX=""; TWS=()
+if git -C /home/reviewer/src/sample_project6 show "$H:backend/crates/sample_project-api/tests/$TWB.rs" 2>/dev/null | grep -qE '^//!.*cluster-mode'; then
+  TWX=" -E 'not binary(=$TWB)'"
+  TWS=("T:w1-tripwire-f14|mkdir -p $D; R=$D/$S-w1f14.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked --no-fail-fast -p sample_project-api --features $APIF,cluster-mode --test $TWB -- --test-threads=1 > \$R 2>&1; l6r=\$?; grep -E '^test .* FAILED|^test result|panicked' \$R | head -n 60; (exit \$l6r)")
+fi
+API_STEP="$(NXR T:api-full api "-p sample_project-api --features $APIF$TWX")"; [ -n "${L6_PP_SKIP_API:-}" ] && { API_STEP="T:api-skipped|echo API-STEP-SKIPPED L6_PP_SKIP_API: the api leg ran in an earlier row at this sha"; TWS=(); }
 . "${L6_FOLD_TX_SH:-/var/tmp/example-lane/rr/fold-translate.sh}" && l6_fold_wrap_q || { echo "ERROR: fold translator (fold-translate.sh) missing or no q(); nothing launched"; exit 2; }   # L6 13 Dec (XO ruling): q translates `cargo test -p sample_project-api --test <stem>` at a fold sha (FOLD-TX), sets L6_KEEP_X for fold markers, refuses = ERROR, no launch; pre-fold: byte-identical
 q ${L6_PPTAG:-cut33pp}${L6_TAGSFX:-}-$S-${L6_SLOT} $H \
- "$API_STEP" \
+ "$API_STEP" "${TWS[@]}" \
  "$(NXR T:sampleci-nx sampleci "$HP")" \
  "T:sampleci-inference-serial|mkdir -p $D; R=$D/$S-hinf.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked -p sampleci-inference --features inference-engine,test-license-injection --no-fail-fast > \$R 2>&1; l6r=\$?; grep -E '^test .* FAILED|^test result|panicked' \$R | head -n 60; (exit \$l6r)" \
  "T:sampleci-doc|mkdir -p $D; R=$D/$S-hdoc.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked $HP -p sampleci-inference --doc > \$R 2>&1; l6r=\$?; grep -E 'FAILED|^test result: FAILED|^error' \$R | head -n 60; grep -c '^test result: ok' \$R; (exit \$l6r)" "${PPX[@]}"

@@ -97,7 +97,19 @@ for cd, rel in sorted(crates.items()):
     # (the signer credits -p and ../tools/<x>/Cargo.toml: autosign-l9.py clippy_covers; hand rows' form, queue-B-l2-c3b.sh:6).
     mp = f'--manifest-path ../{cd}/Cargo.toml ' if cd.startswith('tools/') else ''
     if progs:
-        out.append(f'T:{pkg}-named|( @TL@ cargo test --locked --no-fail-fast {mp}-p {pkg}{fa} ' + ' '.join('--test ' + p for p in progs) + ' -- --test-threads=1 )')
+        # XO 13 Dec ~05:5xZ (ruling 2, W1 golden re-recorded under the shipped set, #86424): a CI_SUITE_PROGS program whose file at
+        # THIS head names cluster-mode in its //! header (the F14 golden) runs in its OWN step under ci.yml's FEATURES plus
+        # cluster-mode; the other programs keep exactly the step and features they had (feats above, unchanged). A head whose file is
+        # the old F13 golden keeps the old single step, so the switch follows the golden per head. In plain English: the tripwire
+        # runs under the set its golden was recorded with, and nothing else moves.
+        tw = [p for p in progs if p in CI_SUITE_PROGS and 'cluster-mode' in declared(cd)
+              and re.search(r'^//!.*\bcluster-mode\b', show(f'{cd}/tests/{p}.rs'), re.M)]
+        rest = [p for p in progs if p not in tw]
+        if rest:
+            out.append(f'T:{pkg}-named|( @TL@ cargo test --locked --no-fail-fast {mp}-p {pkg}{fa} ' + ' '.join('--test ' + p for p in rest) + ' -- --test-threads=1 )')
+        for p in tw:
+            f14 = sorted(needs(f'{cd}/tests/{p}.rs') | ((ci_api_features() | {'cluster-mode'}) & declared(cd)))
+            out.append(f'T:{pkg}-w1-tripwire-f14-named|( @TL@ cargo test --locked --no-fail-fast {mp}-p {pkg} --features {",".join(f14)} --test {p} -- --test-threads=1 )')
     elif srcs:
         # L7 12 Dec: a bin-only crate (tools/sampleci-ctl: src/main.rs, no lib target) fails --lib ('no library targets found');
         # its unit tests are in the binary, so --bins (the signer credits the unittests binaries that ran: t_unit_tested).
