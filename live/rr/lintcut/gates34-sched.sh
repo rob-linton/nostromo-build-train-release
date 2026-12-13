@@ -263,6 +263,23 @@ g34_var_excluded() { printf '%s\t%s\n' 'sample_project-inference[live-cc]' 'EXCL
 #   runs these labels as plain serial cargo through queue-X-gated.sh's own L6_NX_EXCLUDE hook; the row log keeps cargo's
 #   "Running tests/<bin>.rs" and "test result:" lines. A named binary with no Running line in its step is NOT-RUN; one whose
 #   result line says 0 passed and 0 failed is RAN-0-TESTS. Both are reds. Lines after a step's "-- tail" marker repeat and are skipped.
+# L6 13 Dec (MAIN RED #6): at a fold sha the fold translator runs each named stem inside its folded program, so the step log reads
+#   "=== fold stem <stem> <program> ===" then "Running tests/fold/<program>.rs" and that stem's "test result:" line; there is no
+#   "Running tests/<stem>.rs" line at all. g34_vbins only knew the old shape, so on main 6f4383d9 it called all 87 cluster-mode
+#   stems NOT-RUN although every one ran (gatedcrschedv-6f4383d9-o). It now credits a stem from its marker when the next Running
+#   line is the marker's own folded program, and counts that stem's result line as before (0 passed and 0 failed is still
+#   RAN-0-TESTS; a stem with no marker is still NOT-RUN). A pre-fold log has no marker, so its grade is unchanged.
+#   In plain English: a test file that ran inside a combined test program now counts as having run.
+# L6 13 Dec (MAIN RED #6): a gated-rows.tsv label none of whose crates exists at the row's sha (sampleci-agent on main 6f4383d9: no
+#   backend/crates/sampleci-agent there; it lives only on integration) cannot have a step, and queue-X-gated-nx.sh rightly leaves it
+#   out (gated-rows.py never selects it). g34_vgrade called that MISSING-STEP, a red. g34_var_notatsha <sha40> <crates,csv> is
+#   true only when the sha is in the clone and no Cargo.toml at that sha names any of the crates; such a label is moved to
+#   "[not counted: ... NOT-AT-SHA]". The sha is read from the log's own "REMOTE-RUN START ... sha=" line (g34_var_sha).
+#   Fail closed: no sha line, a sha missing from the clone or a git error keeps the old MISSING-STEP red.
+g34_var_sha() { sed -nE '1,40{s/^REMOTE-RUN START .* sha=([0-9a-f]{40})( .*)?$/\1/p}' "$1" 2>/dev/null | head -n 1; }
+g34_var_notatsha() { local sha=$1 c g=${G34_GIT:-/home/reviewer/src/sample_project6}
+  [ ${#sha} = 40 ] && git -C "$g" cat-file -e "$sha^{commit}" 2>/dev/null || return 1
+  for c in ${2//,/ }; do git -C "$g" grep -q -E "^name *= *\"$c\"" "$sha" -- '*Cargo.toml' 2>/dev/null; case $? in 1) ;; *) return 1;; esac; done; return 0; }
 G34_VAR_SERIAL=${G34_VAR_SERIAL:-sample_project-api[cluster-mode]}
 g34_var_serial_ere() { local l e o=; for l in $G34_VAR_SERIAL; do e=${l//[/\\[}; e=${e//]/\\]}; e=${e//./\\.}; o="${o:+$o|}$e"; done; echo "$o"; }
 g34_vbins() { local lg=$1 l bins   # g34_vbins <row log>: one "T:<label> <bin> NOT-RUN|RAN-0-TESTS" line per bad binary (labels with a step line only)
@@ -271,29 +288,34 @@ g34_vbins() { local lg=$1 l bins   # g34_vbins <row log>: one "T:<label> <bin> N
     bins=$(awk -F'\t' -v l="$l" '$2 == l {print $3}' "${G34_GATED_ROWS:-/var/tmp/example-lane/rr/gated-rows.tsv}" | grep -oE -- '--test [A-Za-z0-9_]+' | awk '{print $2}' | sort -u | paste -sd' ')
     [ -n "$bins" ] || continue
     awk -v t="T:$l" -v bins="$bins" '
-      /^== rc=[0-9]+ T:/ { if ($3 == t) { done = 1; exit } ; delete run; delete cnt; cur = ""; tl = 0; next }
+      /^== rc=[0-9]+ T:/ { if ($3 == t) { done = 1; exit } ; delete run; delete cnt; cur = ""; tl = 0; fs = ""; next }
       /^-- tail$/ { tl = 1; next }
       tl { next }
+      /^=== fold stem [A-Za-z0-9_]+ [A-Za-z0-9_]+ ===$/ { fs = $4; fp = $5; next }
+      /^ *Running tests\/fold\// && fs != "" { if ($2 == "tests/fold/" fp ".rs") { cur = fs; run[fs] = 1 }; fs = ""; next }
       /^ *Running tests\// { b = $2; sub(/^tests\//, "", b); sub(/\.rs$/, "", b); cur = b; run[b] = 1; next }
       /^test result:/ && cur != "" { x = $0; if (match(x, /[0-9]+ passed/)) cnt[cur] += substr(x, RSTART, RLENGTH) + 0
         if (match(x, /[0-9]+ failed/)) cnt[cur] += substr(x, RSTART, RLENGTH) + 0; cur = ""; next }
       END { if (!done) exit; n = split(bins, q, " "); for (i = 1; i <= n; i++) { b = q[i]
         if (!(b in run)) print t " " b " NOT-RUN"; else if (cnt[b] + 0 == 0) print t " " b " RAN-0-TESTS" } }' "$lg"
   done; }
-g34_vgrade() { local lg=$1 tag=$2 s8=$3 n r z miss l x xn
+g34_vgrade() { local lg=$1 tag=$2 s8=$3 n r z miss l x xn cr na= vs
   n=$(grep -acE '^== rc=[0-9]+ T:' "$lg" 2>/dev/null); r=$(grep -aE '^== rc=[1-9][0-9]* T:' "$lg" 2>/dev/null | awk '{print $3 " " $2}' | paste -sd',' | sed 's/,/, /g')
   z=$(g34_stepscan "$lg" 2>/dev/null | awk '$2 == 0 && $3 == 1 && $1 !~ /-doc\]$/ {print $1 " RAN-0-TESTS"}' | paste -sd',' | sed 's/,/, /g')
   [ -n "$z" ] && r="${r:+$r, }$z"
-  if grep -q '^DETACHED-END ' "$lg" 2>/dev/null && [ "${n:-0}" != 0 ]; then miss=
-    while IFS=$'\t' read -r _ l _; do [ -n "$l" ] || continue
-      awk -v t="T:$l" '$1 == "==" && $3 == t {f = 1} END {exit !f}' "$lg" || miss="${miss:+$miss, }MISSING-STEP T:$l"
+  if grep -q '^DETACHED-END ' "$lg" 2>/dev/null && [ "${n:-0}" != 0 ]; then miss=; vs=$(g34_var_sha "$lg")
+    while IFS=$'\t' read -r cr l _; do [ -n "$l" ] || continue
+      # L6 13 Dec (MAIN RED #6): a label with no crate at the sha is not counted (g34_var_notatsha above); any other gap stays MISSING-STEP
+      awk -v t="T:$l" '$1 == "==" && $3 == t {f = 1} END {exit !f}' "$lg" && continue
+      if g34_var_notatsha "$vs" "$cr"; then na="${na:+$na; }T:$l NOT-AT-SHA (no crate $cr at ${vs:0:8})"; else miss="${miss:+$miss, }MISSING-STEP T:$l"; fi
     done < <(grep -v '^#' "${G34_GATED_ROWS:-/var/tmp/example-lane/rr/gated-rows.tsv}")
     [ -n "$miss" ] && r="${r:+$r, }$miss"
     miss=$(g34_vbins "$lg" | paste -sd',' | sed 's/,/, /g'); [ -n "$miss" ] && r="${r:+$r, }$miss"; fi
-  x=; xn=; if [ -n "$r" ]; then while IFS=$'\t' read -r l xr; do   # move the excluded labels' items out of the reds
+  # L6 13 Dec (MAIN RED #6): the NOT-AT-SHA notes join the not-counted list; with none the line reads exactly as before
+  x=; xn=$na; if [ -n "$r" ]; then while IFS=$'\t' read -r l xr; do   # move the excluded labels' items out of the reds
       xi=$(tr ',' '\n' <<< "$r" | sed 's/^ *//' | grep -F "T:$l" | paste -sd',' | sed 's/,/, /g')
       [ -n "$xi" ] || continue; xn="${xn:+$xn; }$xi: $xr"; r=$(tr ',' '\n' <<< "$r" | sed 's/^ *//' | grep -vF "T:$l" | paste -sd',' | sed 's/,/, /g')
-    done < <(g34_var_excluded); [ -n "$xn" ] && x=" [not counted: $xn]"; fi
+    done < <(g34_var_excluded); fi; [ -n "$xn" ] && x=" [not counted: $xn]"
   if ! grep -q '^DETACHED-END ' "$lg" 2>/dev/null; then [ -n "$r" ] && echo "GRADE VAR $tag-$s8 RED ($r; row still running)$x" || echo "GRADE VAR $tag-$s8 PENDING$x"
   elif [ -n "$r" ]; then echo "GRADE VAR $tag-$s8 RED ($r)$x"
   elif [ "${n:-0}" = 0 ]; then echo "GRADE VAR $tag-$s8 MISSING (row ended, no step line)"
