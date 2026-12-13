@@ -275,7 +275,11 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
   # an ordinary waiter is listed; with none listed the critical waiters keep their own order. So while ordinary rows wait, at most
   # every second start is critical. Missing/unreadable file = 0 (no demotion). Lists on (OCRON empty): never read, never applied.
   OLCF=${SLOTPICK_LASTCRIT:-$(dirname "$LED")/slotpick-last-crit}
-  ord_lc_read() { local _t _c=; OCDEM=; [ -n "$OCRON" ] || return 0; { read -r _t _c _ < "$OLCF"; } 2>/dev/null; [ "${_c:-}" = 1 ] && OCDEM=1; return 0; }
+  # L6 13 Dec (XO, observer reads CHANGES): the demotion EXPIRES. Only a critical start within SLOTPICK_LASTCRIT_TTL s (180) demotes the
+  # critical waiters; an older one does not. Tonight (17:02-17:16Z) last-crit=1 demoted the CRIT rows behind an ordinary head that
+  # LOAD-HOLD 90 refused while the trial's CRIT bar (100) would have let them go: nothing started for ~15 min. A non-numeric stamp = 0 (old).
+  ord_lc_read() { local _t _c=; OCDEM=; [ -n "$OCRON" ] || return 0; { read -r _t _c _ < "$OLCF"; } 2>/dev/null; [[ "${_t:-}" =~ ^[0-9]+$ ]] || _t=0
+    [ "${_c:-}" = 1 ] && [ $(( $(date +%s) - _t )) -lt "${SLOTPICK_LASTCRIT_TTL:-180}" ] && OCDEM=1; return 0; }
   ord_lc_write() { printf '%s %s %s\n' "$now" "$([ -n "$OCRIT" ] && echo 1 || echo 0)" "${OHINT:-nohint}" > "$OLCF.tmp.$$" 2>/dev/null && mv "$OLCF.tmp.$$" "$OLCF"; return 0; }
   ord_upsert() { local t id c e sn pd lw h out=() me= gone=() fa; t=$(date +%s); OUPT=$t
     ord_lc_read
