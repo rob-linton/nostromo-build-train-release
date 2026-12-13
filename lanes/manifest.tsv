@@ -30,3 +30,4 @@ rr/premerge-sim-l9.sh	/var/tmp/example-lane/rr/premerge-sim-l9.sh	l6	/var/tmp/ex
 lane-nine/autosign-timer.sh	/var/tmp/lane-nine/autosign-timer.sh	l9	/var/tmp/lane-nine/CHANGES.md
 lane-nine/amrun.sh	/var/tmp/lane-nine/amrun.sh	l9	/var/tmp/lane-nine/CHANGES.md
 lane-nine/autosign-l9.py	/var/tmp/lane-nine/autosign-l9.py	l9	/var/tmp/lane-nine/CHANGES.md
+rr/lintcut/sched-grade-tick.sh	/var/tmp/example-lane/rr/lintcut/sched-grade-tick.sh	l6	/var/tmp/example-lane/rr/CHANGES
