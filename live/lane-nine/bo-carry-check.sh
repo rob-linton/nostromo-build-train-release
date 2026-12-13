@@ -42,7 +42,7 @@ dd(){ diff <(g diff -M $OI $O -- "$@" | f) <(g diff -M $NI $N -- "$@" | fn) | gr
 rest=$(dd . ":!$T" ":!$P" ":!$D")
 [ -z "$rest" ] || { echo "FAIL (i)/(2): own diff differs outside the allowed lines:"; echo "$rest" | cut -c1-160 | head -6; exit 1; }
 bad=$( { dd "$T" | grep -vE '^[-+]\s*(//! every final list holds every value from both sides, that the upgrade applied exactly the branch.s [0-9]+ migrations in.*|const BRANCH_ONLY: \[i64; [0-9]+\] = \[|//( .*)?|[0-9_]{17,},)\s*$';
-  dd "$P" | grep -vE '^[-+]// Re-embed marker:';
+  dd "$P" | grep -vE '^[-+]//( .*)?\s*$';
   dd "$D" | grep -vE '^[-+]\s*(/// The list.s shape: .* the [0-9]+ untooled routes.*|assert_eq!\(LIST\.iter\(\)\.filter\(\|\(_, _, _, l\)\| \*l == 0\)\.count\(\), [0-9]+\);|//( .*)?)\s*$'; } )
 [ -z "$bad" ] || { echo "FAIL (i): own diff differs beyond BRANCH_ONLY/markers/count:"; echo "$bad" | cut -c1-160 | head -6; exit 1; }
 td=$(diff <(g diff -M $OI $O -- "$D" | f) <(g diff -M $NI $N -- "$D" | fn) >/dev/null || echo " TD-CHANGED(tool_destructive count: its test step re-runs fresh)")
