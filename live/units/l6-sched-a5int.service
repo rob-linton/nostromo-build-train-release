@@ -1,0 +1,9 @@
+[Unit]
+Description=L6 A5: advisory full int suite at the int tip (cra5int, F14); XO 13 Dec; never blocks
+
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity
+RuntimeMaxSec=infinity
+Environment=L6_SCHED_GO=XO-20261213T094xZ-A5-advisory-int-4h
+ExecStart=/usr/bin/bash -c 'L=/var/tmp/example-lane/rr/lintcut/state/a5int-runs.log; { echo "== START $(date -u +%%FT%%TZ)"; bash /var/tmp/example-lane/rr/lintcut/sched-a5int.sh </dev/null; echo "== END rc=$? $(date -u +%%FT%%TZ)"; } >> $L 2>&1'

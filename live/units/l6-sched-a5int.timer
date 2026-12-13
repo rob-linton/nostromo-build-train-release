@@ -1,0 +1,11 @@
+[Unit]
+Description=L6 A5: advisory full int suite every 4 h at the int tip under the shipped features (F14), cra5int; XO 13 Dec (MASTER_PLAN 2A A5); reports, never blocks
+
+[Timer]
+OnCalendar=*-*-* 02,06,10,14,18,22:00:00 UTC
+AccuracySec=1s
+Persistent=false
+Unit=l6-sched-a5int.service
+
+[Install]
+WantedBy=timers.target
