@@ -1,0 +1,62 @@
+--- /var/tmp/example-lane/rr/lintcut/gates34-sched.sh	2026-12-14 02:22:28.140400292 +1100
++++ gates34-sched.sh	2026-12-14 02:49:34.419700335 +1100
+@@ -285,6 +285,7 @@
+ g34_vbins() { local lg=$1 l bins   # g34_vbins <row log>: one "T:<label> <bin> NOT-RUN|RAN-0-TESTS" line per bad binary (labels with a step line only)
+   for l in $G34_VAR_SERIAL; do
+     awk -v t="T:$l" '$1 == "==" && $3 == t {f = 1} END {exit !f}' "$lg" 2>/dev/null || continue   # no step: MISSING-STEP says so
++    [ "$l" = "${G34_CLUSTER_KEEP_LABEL:-sample_project-api[cluster-mode]}" ] && { g34_vkeep "$lg" "$l"; continue; }   # L6 14 Dec: keep list, g34_vkeep
+     bins=$(awk -F'\t' -v l="$l" '$2 == l {print $3}' "${G34_GATED_ROWS:-/var/tmp/example-lane/rr/gated-rows.tsv}" | grep -oE -- '--test [A-Za-z0-9_]+' | awk '{print $2}' | sort -u | paste -sd' ')
+     [ -n "$bins" ] || continue
+     awk -v t="T:$l" -v bins="$bins" '
+@@ -299,6 +300,51 @@
+       END { if (!done) exit; n = split(bins, q, " "); for (i = 1; i <= n; i++) { b = q[i]
+         if (!(b in run)) print t " " b " NOT-RUN"; else if (cnt[b] + 0 == 0) print t " " b " RAN-0-TESTS" } }' "$lg"
+   done; }
++# L6 14 Dec (XO order, observer-accepted ONE SERVER PRODUCT split): sample_project-api[cluster-mode] runs only L4's keep list (rr/cluster-keep.tsv;
++#   G34_CLUSTER_KEEP overrides; queue-X-gated-nx.sh builds the command from it with rr/cluster_keep.py), so its expected stems come from
++#   that list, not from gated-rows.tsv. g34_vkeep <row log> <label> (called by g34_vbins for that label only; every other label is graded
++#   exactly as before) prints one "T:<label> <stem> <REASON>" line per red, from the same per-stem credit and count as g34_vbins:
++#   B stem: NOT-RUN, or RAN-0-TESTS (0 passed and 0 failed). ARM stem: NOT-RUN; passed+failed below the number of its ARM rows is
++#   ARM-DROPPED (a listed test did not run), above it ARM-EXTRA (an unlisted test ran). A credited stem that is neither B nor ARM is
++#   A-GRADED (an excluded cluster file ran). A keep file cluster_keep.py refuses is one CLUSTER-KEEP-INVALID red (fail closed).
++#   The row log keeps Running and test result lines, not one line per passing test, so the grade is by counts.
++#   In plain English: the cluster label is green only if exactly the listed tests ran, and nothing else from the cluster files.
++g34_vkeep() { local lg=$1 l=$2 sp
++  sp=$(python3 -I "${G34_CLUSTER_KEEP_PY:-/var/tmp/example-lane/rr/cluster_keep.py}" spec --keep "${G34_CLUSTER_KEEP:-/var/tmp/example-lane/rr/cluster-keep.tsv}" 2>&1) \
++    || { echo "T:$l CLUSTER-KEEP-INVALID $(tail -n 1 <<< "$sp" | sed 's/^CLUSTER-KEEP-REFUSED //' | tr ',()' ';[]' | cut -c1-200)"; return 0; }
++  awk -v t="T:$l" -v spec="$(grep -E '^(B|ARM) ' <<< "$sp" | paste -sd'|')" '
++    BEGIN { n = split(spec, q, "|"); for (i = 1; i <= n; i++) { split(q[i], w, " "); ord[i] = w[2]; if (w[1] == "B") kb[w[2]] = 1; else ka[w[2]] = w[3] + 0 } }
++    function credit(b) { if (!(b in run)) ro[++nr] = b; run[b] = 1; cur = b }
++    /^== rc=[0-9]+ T:/ { if ($3 == t) { done = 1; exit } ; delete run; delete cnt; delete ro; nr = 0; cur = ""; tl = 0; fs = ""; next }
++    /^-- tail$/ { tl = 1; next }
++    tl { next }
++    /^=== fold stem [A-Za-z0-9_]+ [A-Za-z0-9_]+ ===$/ { fs = $4; fp = $5; next }
++    /^ *Running tests\/fold\// && fs != "" { if ($2 == "tests/fold/" fp ".rs") credit(fs); fs = ""; next }
++    /^ *Running tests\// { b = $2; sub(/^tests\//, "", b); sub(/\.rs$/, "", b); credit(b); next }
++    /^test result:/ && cur != "" { x = $0; if (match(x, /[0-9]+ passed/)) cnt[cur] += substr(x, RSTART, RLENGTH) + 0
++      if (match(x, /[0-9]+ failed/)) cnt[cur] += substr(x, RSTART, RLENGTH) + 0; cur = ""; next }
++    END { if (!done) exit; for (i = 1; i <= n; i++) { s = ord[i]; c = cnt[s] + 0
++        if (!(s in run)) print t " " s " NOT-RUN"
++        else if (s in kb) { if (c == 0) print t " " s " RAN-0-TESTS" }
++        else if (c < ka[s]) print t " " s " ARM-DROPPED ran=" c " listed=" ka[s]
++        else if (c > ka[s]) print t " " s " ARM-EXTRA ran=" c " listed=" ka[s] }
++      for (i = 1; i <= nr; i++) { s = ro[i]; if (!(s in kb) && !(s in ka)) print t " " s " A-GRADED" } }' "$lg"; }
++# g34_vkeepnotes <row log>: the observer's guard (informational; the grade above already counts). In the keep label's step, every
++#   failed test (a "test <name> ... FAILED" or "---- <name> stdout ----" line, anywhere in the step, tail included) of an ARM stem whose
++#   name is not one of that stem's ARM paths prints one "CLUSTER-KEEP-UNLISTED-FAIL <stem> <name>" line, once. A folded name starts
++#   with "<stem>::"; a pre-fold name has no prefix and belongs to the stem of the last "Running tests/<stem>.rs" line. Prints nothing
++#   for a log without that step or with an unreadable keep file (g34_vkeep already reds that). Callers print it after the GRADE line.
++g34_vkeepnotes() { local lg=$1 l=${G34_CLUSTER_KEEP_LABEL:-sample_project-api[cluster-mode]} sp
++  sp=$(python3 -I "${G34_CLUSTER_KEEP_PY:-/var/tmp/example-lane/rr/cluster_keep.py}" spec --keep "${G34_CLUSTER_KEEP:-/var/tmp/example-lane/rr/cluster-keep.tsv}" 2>/dev/null) || return 0
++  awk -v t="T:$l" -v spec="$(grep -E '^(ARM|PATH) ' <<< "$sp" | paste -sd'|')" '
++    BEGIN { n = split(spec, q, "|"); for (i = 1; i <= n; i++) { split(q[i], w, " "); if (w[1] == "ARM") ka[w[2]] = 1; else kp[w[3]] = 1 } }
++    /^== rc=[0-9]+ T:/ { if ($3 == t) { done = 1; exit } ; delete hit; delete seen; nh = 0; pre = ""; next }
++    /^ *Running tests\/fold\// { pre = ""; next }
++    /^ *Running tests\// { b = $2; sub(/^tests\//, "", b); sub(/\.rs$/, "", b); pre = b; next }
++    /^test [^ ]+ \.\.\. FAILED/ || /^---- [^ ]+ stdout ----$/ { nm = $2; s = nm; sub(/::.*/, "", s)
++      if (!(s in ka) || index(nm, "::") == 0) { if (pre == "" || !(pre in ka)) next; s = pre; nm = pre "::" nm }
++      if (!(nm in kp) && !((s " " nm) in seen)) { seen[s " " nm] = 1; hit[++nh] = s " " nm } }
++    END { if (!done) exit; for (i = 1; i <= nh; i++) print "CLUSTER-KEEP-UNLISTED-FAIL " hit[i] }' "$lg"; }
+ g34_vgrade() { local lg=$1 tag=$2 s8=$3 n r z miss l x xn cr na= vs
+   n=$(grep -acE '^== rc=[0-9]+ T:' "$lg" 2>/dev/null); r=$(grep -aE '^== rc=[1-9][0-9]* T:' "$lg" 2>/dev/null | awk '{print $3 " " $2}' | paste -sd',' | sed 's/,/, /g')
+   z=$(g34_stepscan "$lg" 2>/dev/null | awk '$2 == 0 && $3 == 1 && $1 !~ /-doc\]$/ {print $1 " RAN-0-TESTS"}' | paste -sd',' | sed 's/,/, /g')

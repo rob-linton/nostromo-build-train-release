@@ -1,0 +1,11 @@
+--- /var/tmp/example-lane/rr/lintcut/sched-wholesuite-grade.sh	2026-12-14 01:25:30.864073385 +1100
++++ sched-wholesuite-grade.sh	2026-12-14 02:49:43.778735922 +1100
+@@ -297,6 +297,8 @@
+ # feature variants (every gated-rows.tsv row): a red step or MISSING is a red; part of the skip rule and the green file
+ if [ -n "$VT" ]; then
+ fetch $VT $O/$VT.log; vl=$(g34_vgrade $O/$VT.log $VT $s8); echo "$vl"; set -- $vl
++# L6 14 Dec (ONE SERVER PRODUCT keep list): the observer's CLUSTER-KEEP-UNLISTED-FAIL lines, informational, after the GRADE line (never in REDS)
++declare -F g34_vkeepnotes >/dev/null && g34_vkeepnotes $O/$VT.log
+ case "$4" in GREEN) ;; PENDING) pend=1;; *) rc=$(( rc == 0 ? 1 : rc )); printf '%s %s\tgate\t-\n' "$VT" "${vl#GRADE VAR $VT-$s8 }" >> $REDS;; esac
+ fi
+ # lint rows: a red step is a red (owner line); not part of the skip rule (as before)

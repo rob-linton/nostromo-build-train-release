@@ -42,3 +42,7 @@ rr/serial-tail-tests.txt	/var/tmp/example-lane/rr/serial-tail-tests.txt	l6	/var/
 rr/fold_translate.py	/var/tmp/example-lane/rr/fold_translate.py	l6	/var/tmp/example-lane/rr/CHANGES
 rr/named-cover.py	/var/tmp/example-lane/rr/named-cover.py	l6	/var/tmp/example-lane/rr/CHANGES
 rr/lintcut/gates34-sched.sh	/var/tmp/example-lane/rr/lintcut/gates34-sched.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/cluster_keep.py	/var/tmp/example-lane/rr/cluster_keep.py	l6	/var/tmp/example-lane/rr/CHANGES
+rr/cluster-keep.tsv	/var/tmp/example-lane/rr/cluster-keep.tsv	l4	/var/tmp/example-lane/rr/CHANGES
+rr/queue-X-gated-nx.sh	/var/tmp/example-lane/rr/queue-X-gated-nx.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/lintcut/precut-grade.sh	/var/tmp/example-lane/rr/lintcut/precut-grade.sh	l6	/var/tmp/example-lane/rr/CHANGES
