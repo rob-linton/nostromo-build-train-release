@@ -23,6 +23,10 @@ eval "$(declare -f q | sed 's#after clean; exit 3; }"#after clean; exit 3; }; l6
 APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
 HP=""; for c in $(git -C /home/reviewer/src/sample_project6 ls-tree --name-only $H backend/crates/ | sed "s#backend/crates/##" | grep -E "^sampleci-" | grep -vx sampleci-inference); do HP="$HP -p $c"; done; [ -n "$HP" ] || { echo "ERROR no sampleci crates at ${H:0:8}"; exit 2; }
 S=${H:0:8}; D='$HOME/review_lane/raw/'${L6_PPTAG:-cut33pp}
+# L6 13 Dec (observer ruling, Captain-delegated, via XO 19:1xZ; install-first): the four scheduled suites (L6_PPTAG
+# crapi4h|crapisched|crapischedi|cra5int) run nextest at --slots 40; PR, W1, sync and hand api-full rows stay at 80. An explicit
+# L6_PP_SLOTS in the caller still wins. In plain English: the timed whole-suite runs take half the test lanes, so PR rows keep room.
+case "${L6_PPTAG:-cut33pp}" in crapi4h|crapisched|crapischedi|cra5int) : "${L6_PP_SLOTS:=40}";; esac   # PP-SLOTS-SCHED
 NXR() { # label, output name, nextest args: run, keep the full log on the host, print FAIL lines + Summary
  echo "$1|mkdir -p $D; R=$D/$S-$2.out; l6t0=\$(date +%s); SAMPLECI_TEST_PG_HOST=127.0.0.12 ../scripts/nextest-lanes.sh --slots ${L6_PP_SLOTS:-80} --fresh test -- --locked $3 --no-fail-fast > \$R 2>&1; l6r=\$?; echo STEPSECS=\$(( \$(date +%s)-l6t0 )) RAW=\$R; grep -E '^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT) \\[' \$R | sed -E 's/\\[[^]]*\\]//' | sort -u; grep -E 'Summary \\[|^error' \$R | tail -n 5; (exit \$l6r)"; }
 # L6 13 Dec (XO 17:4xZ #86058 FOLD, one build per head): L6_PP_EXTRA_FILE=<step file> (one "T:<label>|<cmd>" per line) appends those
