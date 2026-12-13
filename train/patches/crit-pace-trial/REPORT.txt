@@ -1,0 +1,86 @@
+CRIT PACING TRIAL: staged change to rr/slotpick.sh (NOT installed)
+L6 13 Dec (XO, observer YES, Captain 'Yes, build it'; 4-h trial). Staged 14 Dec.
+
+FILES (all in /tmp/lane_six/critpace-stage/)
+  slotpick.sh.live   copy of the live file, sha256 e80144a68bcccd4fe6813f6daf54832fb9f50b32efce9d26a50dcd475876234f (659 lines; matches live at staging time)
+  slotpick.sh.new    the change, sha256 06432f06bdad8cd67b0fc1bc1d5ea2ef025ce3552f9043164f22e61801dd4305 (701 lines)
+  slotpick.sh.diff   diff -u live new (5 hunks: 43 lines added, 1 of them replacing live :493)
+  fixture.sh         fixture.sh <slotpick file> [reference, default slotpick.sh.live]; exit 0 = all PASS
+  fixture-live.out, fixture-new.out
+bash -n: both files OK. shellcheck -S error on the new file: clean.
+
+HOW IT WORKS
+  A pick is CRIT when OCRIT is set: SLOTPICK_CRIT=1 under the ordered picker (rr/PICKER-ORDERED) with the class lists retired
+  (no rr/CLASS-LISTS-ON), the same condition that writes the word CRIT in the pick line today. The trial is on while
+  rr/CRIT-PACE-TRIAL's first non-comment line is "until <epoch>" with the epoch in the future. Install-time example:
+    echo "until $(( $(date +%s) + 4*3600 ))" > rr/CRIT-PACE-TRIAL
+  For a CRIT pick in the trial: an unlocked first look at the count; if under 4, the pick takes the ledger lock (fd 9) BEFORE the
+  load hold and keeps it to its exit, recounts under the lock, and if still under 4 it is "exempt-eligible" (CPX): load hold 100,
+  and the PACE loop does not refuse a host for the gap or the charge sum but records why it would have (CPWHY). At the pick,
+  if the picked host was one the normal rules would have refused, the start is EXEMPT: one epoch is appended to the state file
+  and one log line written, both still under the lock.
+
+CHANGES (file:line in slotpick.sh.new)
+  1. :450-475  new block after the LOAD-HOLD value (LH). Comment block + LHN (normal hold), CPX/CPLK/_cplw/CPN, CPWHY map,
+               CPS state file ($(dirname $LED)/slotpick-crit-pace, SLOTPICK_CRITPACE_STATE), CPL log (rr/crit-pace.log,
+               SLOTPICK_CRITPACE_LOG), trial file (rr/CRIT-PACE-TRIAL, SLOTPICK_CRITPACE_FILE), cp_count (entries newer than
+               600 s; an existing but unreadable state file counts as full), the early lock, and LH=100 for a CPX pick
+               (only raised: if rr/LOAD-HOLD is ever over 100 the CRIT hold stays at rr/LOAD-HOLD).
+  2. :490-492  after the LOAD-HOLD block: LH goes back to the normal value for a CPX pick, so the PACE loop and the summary line
+               compare and print the normal hold.
+  3. :522-524  the main lock line: skipped when the early lock is held (CPLK); if the early take timed out, it tries once
+               with -w 0 (_cplw=0) and then gives today's LOCKBUSY HOLD (same message, same side file).
+               Live :493 changed from  exec 9>>"$LED.lock"; _sptf main -w "${SLOTPICK_LOCK_WAIT:-90}" 9 || {
+               to  [ -n "$CPLK" ] || { exec 9>>"$LED.lock"; _sptf main -w "${_cplw:-${SLOTPICK_LOCK_WAIT:-90}}" 9; } || {
+  4. :615-617  PACE loop: for a CPX pick, a host's gap/charge reason moves to CPWHY[host] and the host stays a candidate.
+  5. :683-690  after the ledger pick line and ord_lc_write: for an exempt start, state file rewritten (window entries + now),
+               one line to crit-pace.log "<UTC ISO> CRIT-PACE-EXEMPT <hint> host=<h> load5=<v> n10=<n>", and one
+               "# <epoch> CRIT-PACE-EXEMPT: ..." say line (stderr + ledger comment) before the usual summary say line.
+  Untouched: ordering, classes, herd cut, TL-CAP, PICK-GAP and CHARGE-BY-KIND revert logic, the CHARGE line and pick line
+  formats, the CRIT word in the answers log, exit codes, HOLD/HOLD-FALLBACK/PACE-FALLBACK messages.
+
+FIXTURE RESULTS
+  new:  pass=20 fail=0
+  live: pass=8 fail=12 (fails exactly the trial cases: a c j d1 d2 d3 d4 d6 f f2 g g2; passes b d5 e1 e2 d7 g3 h i)
+  Cases: a CRIT 95/95 picks; b non-CRIT 95/95 HOLDs; c CRIT inside the 120 s gap picks, non-CRIT held by PACE; j the exempt
+  pick's ledger line still counts against the next non-CRIT pick; d1-d3 four exempt picks at 95, 5th HOLD (LOAD-HOLD 90),
+  n10=1..4; d4/d5 rolling 600 s window (601 s old entry dropped / 590 s old entry counted); d6 two concurrent CRIT pickers with
+  3 places used: one picks (n10=4), one HOLDs; e1 trial absent/past/malformed/unreadable HOLDs, no log/state; e2 CRIT with the
+  trial absent or past byte-identical to live (12/12 states: stdout, rc, stderr, ledger, answers log, waiters, last-crit);
+  d7 the 5th CRIT pick (4 places used) byte-identical to live (4/4); f log line format; f2 env overrides; g CRIT 101/101 HOLDs
+  (LOAD-HOLD 100); g2 101/95 picks on the 95 host; g3 a CRIT pick the normal rules allow uses no place, no line;
+  h non-CRIT byte-identical to live, trial on and off (16/16); i CRIT pick in the trial needing no exemption identical (2/2).
+  Oracle check: a one-character mutation of a HOLD message in a copy of the new file was caught by e2 and h (then deleted).
+  Hosts are stubbed as in rr/test-slotpick-ordered2.sh (SLOTPICK_BH stub running the read with HOME=<fixture host>, load from
+  ~/.slotpick-hostload); everything runs under /tmp/lane_six/critpace-stage/fx.XXXX, removed on exit. No ssh.
+  Not run: the existing rr/test-slotpick*.sh suites (they write temp dirs under /tmp outside the stage dir). Suggest L6 runs
+  rr/test-slotpick-ordered2.sh /tmp/lane_six/critpace-stage/slotpick.sh.new before install.
+
+RISKS
+  R1 Lock held longer for CRIT picks in the trial: from just after the host reads (through LOAD-HOLD and TL-CAP, a few awk
+     calls) to exit. Milliseconds; no ssh under the lock. Non-CRIT picks are unchanged.
+  R2 Lock busy for a CRIT pick in the trial: the early take waits up to SLOTPICK_LOCK_WAIT (90 s), then one -w 0 retry, then the
+     usual LOCKBUSY HOLD. Same worst-case wait as today. But it now happens BEFORE the load hold, so a CRIT pick at a load over
+     100 on a busy lock answers LOCKBUSY rather than LOAD-HOLD (both exit 4, stdout HOLD).
+  R3 Race when the unlocked first look sees under 4 but the locked count is 4: the pick holds the lock early and then follows
+     the normal rules. Same decisions as today; only the lock timing differs (stderr text the same).
+  R4 The load hold for an exempt pick is 100 for the HOLD decision; the LOAD-HOLD and HOLD messages print "LOAD-HOLD 100" for
+     that pick, the final summary prints the normal hold.
+  R5 With rr/SCHED-V3-ON (the v3 engine answering) none of this runs; the engine decides. Currently tripped/off.
+  R6 Up to 4 extra starts per 10 min onto hosts at load5 90-100 or inside the gap; the hold 100 is the only ceiling. Charges of
+     those picks still count for others, so ordinary rows wait longer right after a CRIT burst (intended).
+  R7 The state file grows by one line per exempt start and is trimmed to the window on each write; no cleanup needed after the
+     trial (it is only read while the trial file is on).
+
+OPEN QUESTIONS
+  Q1 "Exempted start" is counted only when the picked host needed the exemption (over hold 90, inside the gap, or over with the
+     charges). A CRIT pick the normal rules allow anyway uses no place and writes no log line. If the XO wants every CRIT pick in
+     the trial counted and logged, drop the CPWHY test at :686 (one condition).
+  Q2 CRIT is keyed on OCRIT (ordered picker on, class lists retired), not on bare SLOTPICK_CRIT=1. With rr/PICKER-ORDERED absent
+     or rr/CLASS-LISTS-ON present the trial does nothing. Confirm that is wanted.
+  Q3 Capped picks (5th in the window) log nothing, so the trial log shows no count of how often the cap bit. Add a
+     "CRIT-PACE-CAPPED" line (would repeat on every re-poll) or count from the answers log afterwards?
+  Q4 Cap 4, window 600 s and hold 100 are fixed constants (no env override, so nothing can widen them by accident). Say if
+     tests or the trial want overrides.
+  Q5 The extra "# <epoch> CRIT-PACE-EXEMPT: ..." ledger comment line: readers skip "#" lines except "# <t> CHARGE ..."; field 3
+     here is "CRIT-PACE-EXEMPT:". Drop it if the watchdog or lp.sh read comment text.

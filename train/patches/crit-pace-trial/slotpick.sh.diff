@@ -1,0 +1,81 @@
+--- slotpick.sh.live	2026-12-14 00:57:20.470775936 +1100
++++ slotpick.sh.new	2026-12-14 01:01:09.411975649 +1100
+@@ -447,6 +447,32 @@
+ # review M2: the first non-comment field, a number (a decimal is allowed); anything else -> 90; never below 1
+ LH=$(awk 'NF && $1 !~ /^#/ {print $1; exit}' "$(dirname "$0")/LOAD-HOLD" 2>/dev/null); [[ "${LH:-}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || LH=90
+ awk -v l="$LH" 'BEGIN {exit !(l < 1)}' && LH=1
++# L6 13 Dec (XO, observer YES, Captain 'Yes, build it'; 4-h trial): CRIT PACING TRIAL. While rr/CRIT-PACE-TRIAL
++# (SLOTPICK_CRITPACE_FILE overrides) holds a future epoch on its first non-comment line ("until <epoch>"), a critical pick (OCRIT:
++# SLOTPICK_CRIT=1 under the ordered picker with the class lists retired, above) is EXEMPT from the start gap and the pick charge
++# (the PACE loop below skips its test) and its load hold is 100 instead of rr/LOAD-HOLD (never lower than rr/LOAD-HOLD), for at
++# most 4 exempt starts per rolling 600 s across both hosts. The count lives in $(dirname $LED)/slotpick-crit-pace
++# (SLOTPICK_CRITPACE_STATE overrides; one epoch per exempt start), read for the decision and written only under the ledger lock
++# (fd 9): a critical pick in the trial takes that lock HERE, before the load hold, and keeps it to its exit (the lock line below
++# sees it held), so two pickers can never both take the 4th place. An exempt START is a critical pick whose host would have been
++# refused by the normal rules (over rr/LOAD-HOLD, inside its start gap, or over the hold with its charges); it is counted and logged
++# at the pick, one line to rr/crit-pace.log (SLOTPICK_CRITPACE_LOG overrides). A critical pick the normal rules allow anyway uses
++# no place and writes no line. Its pick line is written to the ledger as always (with its CHARGE line when charge by kind is on),
++# so it still counts against every later pick. The 5th inside the window, and every critical pick while the file is missing,
++# unreadable, malformed or past, get the normal rules exactly as before (an unlocked first look at the count skips the early lock);
++# a non-critical pick reads none of this. Undo: rm rr/CRIT-PACE-TRIAL (or let its epoch pass).
++# In plain English: for 4 hours, up to 4 urgent rows per 10 minutes may start on a busy host where others would wait.
++LHN=$LH; CPX=; CPLK=; _cplw=; CPN=0; declare -A CPWHY
++CPS=${SLOTPICK_CRITPACE_STATE:-$(dirname "$LED")/slotpick-crit-pace}; CPL=${SLOTPICK_CRITPACE_LOG:-$(dirname "$0")/crit-pace.log}
++cp_count() { CPN=$(awk -v t=$(( EPOCHSECONDS - 600 )) '$1 ~ /^[0-9]+$/ && $1 > t {n++} END {print n + 0}' "$CPS" 2>/dev/null); [[ "${CPN:-}" =~ ^[0-9]+$ ]] || CPN=0
++  [ -e "$CPS" ] && ! [ -r "$CPS" ] && CPN=4; return 0; }   # a state file that exists but cannot be read: no place left (fail closed)
++if [ -n "${OCRIT:-}" ]; then _cpw=; _cpe=
++  read -r _cpw _cpe _ <<< "$(awk 'NF && $1 !~ /^#/ {print $1, $2; exit}' "${SLOTPICK_CRITPACE_FILE:-$(dirname "$0")/CRIT-PACE-TRIAL}" 2>/dev/null)"
++  if [ "${_cpw:-}" = until ] && [[ "${_cpe:-}" =~ ^[0-9]{1,11}$ ]] && [ $(( 10#$_cpe )) -gt "$EPOCHSECONDS" ]; then
++    cp_count; if [ "$CPN" -lt 4 ]; then exec 9>>"$LED.lock"
++      if _sptf main -w "${SLOTPICK_LOCK_WAIT:-90}" 9; then CPLK=1; cp_count; [ "$CPN" -lt 4 ] && CPX=1
++      else _cplw=0; fi; fi; fi; fi   # lock busy: the lock line below tries once more without waiting, then answers HOLD as before
++[ -n "$CPX" ] && awk -v l="$LH" 'BEGIN {exit !(l < 100)}' && LH=100   # the critical hold for this pick (restored after the load hold)
+ LO=; for h in "${!L5[@]}"; do { [ -z "$LO" ] || awk -v a="${L5[$h]}" -v b="${L5[$LO]}" 'BEGIN {exit !(a < b)}'; } && LO=$h; done
+ OVER=; KEEP=; for h in "${!L5[@]}"; do if awk -v a="${L5[$h]}" -v t="$LH" 'BEGIN {exit !(a > t)}'; then OVER="$OVER $h"; else KEEP=1; fi; done
+ LOADS=; for h in worker_a worker_b; do LOADS="$LOADS $h=${L5[$h]:-?}"; done
+@@ -461,6 +487,9 @@
+     _sptw=LOAD-HOLD; alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
+   else for x in "${L[@]}"; do hx=$(host_of "$x"); [[ " $OVER " == *" $hx "* ]] && unset "N[$x]"; done
+     say "LOAD-HOLD $LH: load5${LOADS}; over:${OVER}"; fi; fi
++# L6 13 Dec (XO, observer YES, Captain 'Yes, build it'; 4-h trial): an exempt critical pick had the hold 100 above; from here it
++# compares the normal hold again, so the PACE loop can record what the pick is exempt from (CPWHY) instead of refusing the host.
++[ -n "$CPX" ] && LH=$LHN
+ # L6 5 Dec 22:2xZ (STAGED, measurement A/B: check-tests-lane rows peak 51-59 min after their pick, which the 300 s charge never sees;
+ # the hosts that went over tonight ran 8 at once). rr/TL-CAP holds N (first number; absent, 0 or unreadable = off, which is today).
+ # A check-tests-lane-class launch (SLOTPICK_KIND=tests-lane, or a hint naming check-tests-lane or an l<N>tl<PR> tag) is not started
+@@ -490,7 +519,9 @@
+ # L6 9 Dec 11:5xZ (observer YES via XO, part (b) of the ledger-lock convoy fix): on a lock timeout never pick unlocked: HOLD,
+ # exit 4, no pick, no ledger write. The reason (with the caller's hint, for -54's head-timeout count) goes to stderr and to the
+ # side file $LED.lockbusy, not the ledger: nothing is written to the ledger without its lock.
+-exec 9>>"$LED.lock"; _sptf main -w "${SLOTPICK_LOCK_WAIT:-90}" 9 || { _lbh=${SLOTPICK_TAGHINT:-nohint}; _lbh=${_lbh//[$'\t\n']/ }
++# L6 13 Dec (XO, observer YES, Captain 'Yes, build it'; 4-h trial): a critical pick in the CRIT pacing trial already holds the lock
++# (CPLK, taken before the load hold); if that early take timed out, this one tries once without waiting (_cplw=0).
++[ -n "$CPLK" ] || { exec 9>>"$LED.lock"; _sptf main -w "${_cplw:-${SLOTPICK_LOCK_WAIT:-90}}" 9; } || { _lbh=${SLOTPICK_TAGHINT:-nohint}; _lbh=${_lbh//[$'\t\n']/ }
+   _lbm="HOLD: lock busy ${SLOTPICK_LOCK_WAIT:-90} s; no pick, no ledger write (exit 4; retry next round): $_lbh"
+   echo "slotpick: $_lbm" >&2; echo "# $(date +%s) $_lbm" >> "$LED.lockbusy" 2>/dev/null
+   _sptw=LOCKBUSY; alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; }
+@@ -581,6 +612,9 @@
+     if [ -n "$CBKON" ]; then eff=$(awk -v a="${L5[$h]}" -v s="$cs" 'BEGIN {printf "%.2f", a + s}'); cht="$rc pick(s) charged $cs by kind"
+     else eff=$(awk -v a="${L5[$h]}" -v n=$rc -v c="$PCHG" 'BEGIN {printf "%.2f", a + n * c}'); cht="$rc pick(s) x $PCHG"; fi
+     awk -v e="$eff" -v t="$LH" 'BEGIN {exit !(e > t)}' && why="${why:+$why; }load5 ${L5[$h]} + $cht = $eff over hold $LH"; fi
++  # L6 13 Dec (XO, observer YES, Captain 'Yes, build it'; 4-h trial): an exempt critical pick ignores the gap and the charge sum;
++  # the reason the normal rules would refuse the host is kept (CPWHY) to count and log the start if this host is picked.
++  [ -n "$CPX" ] && [ -n "$why" ] && { CPWHY[$h]=$why; why=; }
+   if [ -n "$why" ]; then PACE="$PACE $h($why)"; else PKEEP=1; fi
+ done
+ if [ -n "$PACE" ]; then
+@@ -646,6 +680,14 @@
+ echo "$best $now" >> "$LED"
+ [ -n "$ORD" ] && ord_drop
+ [ -n "$ORD" ] && [ -n "$OCRON" ] && ord_lc_write   # L6 13 Dec critical-row start order: was this start critical (still under the ledger lock, fd 9)
++# L6 13 Dec (XO, observer YES, Captain 'Yes, build it'; 4-h trial): CRIT pacing trial (above). An exempt start takes one place in
++# the 600 s window (state file, still under the ledger lock) and writes one line to rr/crit-pace.log:
++# "<UTC ISO> CRIT-PACE-EXEMPT <hint> host=<host> load5=<load5> n10=<exempt starts in the window, this one included>".
++if [ -n "$CPX" ]; then hof "$best"; if [ -n "${CPWHY[$_hv]:-}" ]; then cp_count; CPN=$(( CPN + 1 ))
++    { awk -v t=$(( EPOCHSECONDS - 600 )) '$1 ~ /^[0-9]+$/ && $1 > t' "$CPS" 2>/dev/null; echo "$EPOCHSECONDS"; } > "$CPS.tmp.$$" && mv "$CPS.tmp.$$" "$CPS"
++    _cph=${SLOTPICK_TAGHINT:-nohint}; _cph=${_cph//[$'\t\n']/ }
++    echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) CRIT-PACE-EXEMPT $_cph host=$_hv load5=${L5[$_hv]:-?} n10=$CPN" >> "$CPL" 2>/dev/null
++    say "CRIT-PACE-EXEMPT: $best on $_hv, exempt from: ${CPWHY[$_hv]}; $CPN of 4 in 600 s (4-h trial, rr/CRIT-PACE-TRIAL)"; fi; fi
+ # L6 7 Dec post-cut ledger fix (XO + observer): trim by AGE, not line count. A 600-line tail let WAIT/PACE chatter
+ # (~2 lines/s) push pick and CHARGE lines out of the PACE window (PWIN 300 s), so a host's charge sum could read short.
+ # Keep every line (pick, CHARGE or "#" chatter: field 2 is the epoch in each) newer than SLOTPICK_LEDGER_KEEP_S (1800 s,
