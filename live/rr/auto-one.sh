@@ -546,9 +546,16 @@ for f in glob.glob(os.path.join(d, '*-' + h8 + '-*.json')):
 print(n, m)
 PY
 }
-headrows() { python3 -I - "$RR/launch" "$1" "$2" <<'PY' 2>/dev/null
-import glob, json, os, sys
+headrows() { python3 -I - "$RR/launch" "$1" "$2" "${3:-}" <<'PY' 2>/dev/null
+import glob, json, os, re, sys
 d, h8, H = sys.argv[1:4]; RS = json.loads(os.environ.get('AUTOONE_RSJ') or 'null') or {}; n = 0; tags = []
+# optimiser 13 Dec (XO MINUTE 03:3xZ, counting only, not the ceiling; #86384 5d092e99 sat 45 min with no row because L1's two
+# pre-push rows filled the cap): when the caller gives the PR number (argv 4), a row counts only if its tag carries that number
+# as a whole number (l6one<PR>, cover<PR>one, cover<PR>g..., gated<PR>g..., a hand row named for the PR). A row whose tag has no
+# PR number is an owner's pre-push row at the same sha: it does not count. No PR number given = every row counts, as before.
+# An unreadable record still counts (unchanged).
+P = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4].isdigit() else ''
+PRX = re.compile(r'(?<![0-9])' + P + r'(?![0-9])') if P else None
 # L6 12 Dec (L9 ruling 21:3xZ, #86374): tags in rr/autoone-cap-ignore.txt (one tag per line, '#' comments) are an owner's
 # pre-push measurement rows at the same sha, not the PR's verification rows: they never count toward the per-head cap.
 try: IGN = {l.split('#')[0].strip() for l in open(os.environ.get('AUTOONE_CAP_IGNORE') or os.path.join(os.path.dirname(d), 'autoone-cap-ignore.txt'))} - {''}
@@ -562,6 +569,7 @@ for f in glob.glob(os.path.join(d, '*-' + h8 + '-*.json')):
     # rowstate's "ran"); a notrun row never counts; queued, running and not-yet-recorded rows count (they will run).
     if st[0] == 'notrun' or (st[0] == 'ended' and len(st) > 2 and not st[2]): continue
     if t in IGN: continue
+    if PRX is not None and not PRX.search(t.split('-' + h8 + '-')[0]): continue   # the tag's stem, before -<h8>-<slot>
     n += 1; tags.append(t)
 print(n, ','.join(sorted(tags)) or '-')
 PY
@@ -654,7 +662,7 @@ PY
     [[ "$hn" =~ ^[0-9]+$ && "$hm" =~ ^[0-9]+$ ]] || { skip -r "$p" "$h8" "RELOOK-BUDGET #$p $h8: launches unreadable (budget ${AUTOONE_HEAD_BUDGET:-40})"; return 1; }
     [ "$hm" -lt "${AUTOONE_RELOOK_MANY:-10}" ] || { skip -r "$p" "$h8" "RELOOK-MANY #$p $h8: $hm re-look rows; stopping for this head"; return 1; }
     [ "$hn" -lt "${AUTOONE_HEAD_BUDGET:-40}" ] || { skip -r "$p" "$h8" "RELOOK-BUDGET #$p $h8: $hn launches (budget ${AUTOONE_HEAD_BUDGET:-40})"; return 1; }
-    local hr htg hc2=${AUTOONE_HEAD_CAP:-2}; read -r hr htg <<< "$(headrows "$h8" "$H")"; [[ "$hr" =~ ^[0-9]+$ ]] || { hr=$hc2; htg=unreadable; }   # RELOOK v3.2 (1); unreadable = at the cap
+    local hr htg hc2=${AUTOONE_HEAD_CAP:-2}; read -r hr htg <<< "$(headrows "$h8" "$H" "$p")"; [[ "$hr" =~ ^[0-9]+$ ]] || { hr=$hc2; htg=unreadable; }   # RELOOK v3.2 (1); unreadable = at the cap
     [ "$hr" -lt "$hc2" ] || { skip -r "$p" "$h8" "RELOOK-CAP #$p $h8: $hr rows ran at this head (cap $hc2, Captain: one build per PR head; counted: ${htg:--})"; return 1; }; fi
   export AUTOONE_HAVE="$CV "
   git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || { [ "$DRY" = 1 ] || timeout 120 git -C "$G" fetch -q origin "$H" 2>/dev/null; }
@@ -718,7 +726,7 @@ PY
   #                            owner and L9.
   #   cap-1 (1): ONE row: the test row (or, with no test step missing, the gate row); gates that must wait are logged as CAP-HIT.
   #   0: unchanged (test row + gate row = 2).
-  if [ "$rl" != 1 ]; then local fr ftg fc=${AUTOONE_HEAD_CAP:-2} fm; read -r fr ftg <<< "$(headrows "$h8" "$H")"; [[ "$fr" =~ ^[0-9]+$ ]] || { fr=$fc; ftg=unreadable; }
+  if [ "$rl" != 1 ]; then local fr ftg fc=${AUTOONE_HEAD_CAP:-2} fm; read -r fr ftg <<< "$(headrows "$h8" "$H" "$p")"; [[ "$fr" =~ ^[0-9]+$ ]] || { fr=$fc; ftg=unreadable; }
     if [ "$fr" -ge "$fc" ]; then fm=$(printf '%s ' "${S[@]%%|*}" "${GT[@]}"); unset AUTOONE_RSJ
       skip -r "$p" "$h8" "CAP-HIT #$p $h8 ${fm% } :: $fr rows ran or wait at this head (cap $fc, Captain: one build per PR head; counted: ${ftg:--}); the owner and L9 decide"; return 1
     elif [ "$fr" -ge $((fc - 1)) ] && [ ${#S[@]} -gt 0 ] && [ ${#GT[@]} -gt 0 ]; then
