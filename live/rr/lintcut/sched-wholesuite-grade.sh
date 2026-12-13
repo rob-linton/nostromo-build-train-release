@@ -22,6 +22,8 @@
 # INT_LAST_GREEN_FILE override). When one is RED, the grade runs rr/main-red-owner.sh <sha40> (main; MAIN_RED_OWNER overrides) or
 # rr/branch-red-owner.sh --branch int <sha40> (int: merges from rr/automerge-l9.log; INT_RED_OWNER overrides), each reading the
 # green from its file, and its MAIN-RED-OWNER / INT-RED-OWNER line joins the owner output (stdout and state/owners.log).
+# Optimiser spec 13 Dec 2026, staged by L6: the net and the OWNER suspects now count from each red check's OWN last green
+#   (lastgreen.py's $LASTGREEN_DIR/<br>.tsv; lgof below), one owner call per distinct last green; no per-check green = as above.
 # Exit: 0 GREEN, 1 RED, 2 NO DATA, 3 PENDING (a row still running; reds already final are owned anyway).
 # Test hooks: SCHED_LOG_DIR=<dir> reads <dir>/<tag>-<sha8>-*.log instead of bh.sh; SCHED_STATE_DIR, SCHED_OWNERS override paths.
 # L6 12 Dec (schedpath, host paths checked 08:4xZ): every row log on the host is ~/review_lane/detached/<tag>-<sha8>-<slot>.log
@@ -320,6 +322,20 @@ if [ "$BR" = main ] && [ "${SCHED_COV:-1}" != 0 ]; then cf=$W/coverage-$s8
     esac
   elif [ $mf = 1 ]; then echo "GRADE COVERAGE $s8 MISSING (no inventory rc for this fire)"; rc=$(( rc == 0 ? 1 : rc )); printf 'COVERAGE MISSING\tgate\t-\n' >> $REDS
   else echo "GRADE COVERAGE $s8 PENDING (the inventory is still running)"; pend=1; fi; fi
+# Optimiser spec 13 Dec 2026, staged by L6: per-check last greens. lastgreen.py (run by the grade tick before each grade) writes
+#   $LASTGREEN_DIR/<br>.tsv (default /home/reviewer/train-v3/lastgreen): "check, last green sha40 or -, its tick, newest sha40,
+#   newest verdict, merges". lgof maps one reds.txt line to its check key, as lastgreen.py names checks from this grade's own
+#   GRADE lines: a gate item "<script> <V> at <tag>" (gate column = the script) is "G34 <script>"; a lint item "<T:step> rc=N at
+#   <tag>" is "LINT <T:step>"; any other gate item whose first word is a row tag "<tag> ..." is "VAR|STEPS|BUILDCHECK <tag>". Whole-suite
+#   test reds, ZERO-LEAK/FLOOR, COVERAGE and PRIOR-ATTEMPT-FAIL have no check key: they keep the old behaviour. A last green equal
+#   to <sha> (the check was graded green here on an earlier tick, red now) counts as none. Prints "<sha40>\t<key>" or nothing.
+LGD=${LASTGREEN_DIR:-/home/reviewer/train-v3/lastgreen}
+lgof() {  # lgof <item> <kind> <gate-or-->
+  awk -F'\t' -v it="$1" -v k="$2" -v g="$3" -v s="$S" 'BEGIN { split(it, w, " "); t = w[1]
+      if (k == "lint") c["LINT " t] = 1
+      else if (k == "gate") { if (g != "-" && index(it, g " ") == 1) c["G34 " g] = 1
+        else if (t ~ /^[a-z][a-z0-9]*$/) { c["VAR " t] = 1; c["STEPS " t] = 1; c["BUILDCHECK " t] = 1 } } }
+    !/^#/ && ($1 in c) && $2 ~ /^[0-9a-f]{40}$/ && $2 != s { print $2 "\t" $1; exit }' "$LGD/$BR.tsv" 2>/dev/null; }
 # red-owner net, both branches: gates + variants + lint, all final
 mro=; if true; then
   gred=$(cut -f2 $REDS | grep -c gate)
@@ -327,7 +343,18 @@ mro=; if true; then
   else MLG=${INT_LAST_GREEN_FILE:-/var/tmp/example-lane/rr/int-last-green.txt}; ROC=(env INT_LAST_GREEN_FILE=$MLG bash "${INT_RED_OWNER:-/var/tmp/example-lane/rr/branch-red-owner.sh}" --branch int); RTAG=INT-RED-OWNER; fi
   if [ -n "$PROOF" ]; then echo "PROOF-MODE no green file written, no red-owner run"
   elif [ "$gred" = 0 ] && [ $lred = 0 ] && [ $pend = 0 ]; then grep -qxF "$S" "$MLG" 2>/dev/null || echo "$S" >> "$MLG"; echo "${RTAG%%-*}-GREEN $s8 appended to $(basename "$MLG") (gates + variants + lint green)"
-  elif [ "$gred" != 0 ] || [ $lred = 1 ]; then mro=$(timeout 180 "${ROC[@]}" "$S" 2>&1 | grep -m1 "^$RTAG"); mro=${mro:-$RTAG COULD-NOT-LOOK the owner script printed no line}; fi; fi
+  elif [ "$gred" != 0 ] || [ $lred = 1 ]; then
+    # Optimiser spec 13 Dec 2026, staged by L6: one owner call per DISTINCT per-check last green, "<sha40> <that green>", so the
+    #   suspects are the merges since THAT check last passed; its line ends "(last green of: <check>, ...)". Any gate or lint red
+    #   with no last green (no key, "-", missing from the tsv, tsv unreadable) adds the old call (green from the file) once.
+    : > $O/lgnet.tsv; fb=0
+    while IFS=$'\t' read -r it k g; do case "$k" in gate|lint) ;; *) continue;; esac
+      x=$(lgof "$it" "$k" "$g"); if [ -n "$x" ]; then echo "$x" >> $O/lgnet.tsv; else fb=1; fi; done < $REDS
+    for lg in $(cut -f1 $O/lgnet.tsv | awk '!s[$0]++'); do
+      ks=$(awk -F'\t' -v s="$lg" '$1 == s && !d[$2]++ {n++; if (n <= 4) o = o (o ? ", " : "") $2} END {print o (n > 4 ? " +" (n - 4) " more" : "")}' $O/lgnet.tsv)
+      l=$(timeout 180 "${ROC[@]}" "$S" "$lg" 2>&1 | grep -m1 "^$RTAG"); mro+="${mro:+$'\n'}${l:-$RTAG COULD-NOT-LOOK the owner script printed no line} (last green of: $ks)"; done
+    if [ $fb = 1 ] || [ -z "$mro" ]; then l=$(timeout 180 "${ROC[@]}" "$S" 2>&1 | grep -m1 "^$RTAG"); mro+="${mro:+$'\n'}${l:-$RTAG COULD-NOT-LOOK the owner script printed no line}"; fi
+  fi; fi
 # OWNER lines
 ZL=${ZEROLEAK_RE:-'zero.?leak|vector-security-suites'}; OWN=${SCHED_OWNERS:-/var/tmp/example-lane/rr/lintcut/sched-owners.tsv}
 LGF=$W/last-green-wholesuite.sha; [ "$BR" = int ] && LGF=$W/last-green-int.sha; LG=$(cat $LGF 2>/dev/null)
@@ -335,21 +362,26 @@ gin() {  # the inputs of a gate (for suspects): the script, plus its suite or ba
   case "$1" in scripts/check-vector-security-suites.sh) echo "$1 scripts/vector-security-suites.py scripts/vector-security-suites.tsv scripts/check-vector-security-suite-manifest.py backend/crates/sample_project-ann backend/crates/sample_project-vector backend/crates/vectordrop-api backend/crates/vectordrop-core";;
     scripts/governance-safety-battery.sh) echo "$1 scripts/verify-column-seal-runtime.sh scripts/verify-cross-rack-durability.py scripts/verify-sampleci-artifacts.sh chat/scripts/e2e/both_halves_matrix.py backend/crates/sample_project-iceberg";;
     *) echo "$1";; esac; }
-sus() { [[ "$LG" =~ ^[0-9a-f]{40}$ ]] || { echo "no last green sha"; return; }
+# Optimiser spec 13 Dec 2026, staged by L6: sus <gate-or-> [<base sha40>]: the base is the red item's per-check last green (lgof),
+#   else LG as before (LG needs everything green, so it was almost never set).
+sus() { local b=${2:-$LG}; [[ "$b" =~ ^[0-9a-f]{40}$ ]] || { echo "no last green sha"; return; }
   local p; if [ "$1" = - ]; then p=; else p="-- $(gin $1)"; fi
-  git -C $C log --first-parent --format=%s "$LG..$S" $p 2>/dev/null | grep -oE '#[0-9]+' | awk '!s[$0]++' | head -n 8 | tr '\n' ' ' | sed 's/ $//'; }
+  git -C $C log --first-parent --format=%s "$b..$S" $p 2>/dev/null | grep -oE '#[0-9]+' | awk '!s[$0]++' | head -n 8 | tr '\n' ' ' | sed 's/ $//'; }
 if [ -s $REDS ]; then
   awk -F'\t' -v of="$OWN" 'BEGIN { while ((getline l < of) > 0) { if (l ~ /^#/ || l !~ /\t/) continue; split(l, a, "\t"); n++; re[n] = a[1]; ln[n] = a[2] } }
     { o = "XO"; for (i = 1; i <= n; i++) if ($1 ~ re[i]) { o = ln[i]; break }; print o "\t" $0 }' $REDS > $O/owned.tsv
   for lane in $(cut -f1 $O/owned.tsv | awk '!s[$0]++'); do
     items=$( { awk -F'\t' -v l="$lane" -v z="$ZL" '$1 == l && tolower($2) ~ z {print "ZERO-LEAK " $2}' $O/owned.tsv
                awk -F'\t' -v l="$lane" -v z="$ZL" '$1 == l && tolower($2) !~ z {print $2}' $O/owned.tsv; } | paste -sd';' | sed 's/;/; /g')
-    su=$(for g in $(awk -F'\t' -v l="$lane" '$1 == l {print $4}' $O/owned.tsv | sort -u); do sus $g; echo; done | tr ' ' '\n' | grep -E '^#' | awk '!s[$0]++' | head -n 8 | tr '\n' ' ' | sed 's/ $//')
+    # Optimiser spec 13 Dec 2026, staged by L6: one sus per distinct (gate, per-check last green) pair of the lane's items
+    su=$(awk -F'\t' -v l="$lane" '$1 == l' $O/owned.tsv | while IFS=$'\t' read -r _ it k g; do x=$(lgof "$it" "$k" "$g"); echo "$g ${x%%$'\t'*}"; done |
+      sort -u | while read -r g b; do sus $g $b < /dev/null; echo; done | tr ' ' '\n' | grep -E '^#' | awk '!s[$0]++' | head -n 8 | tr '\n' ' ' | sed 's/ $//')
     ol="OWNER $lane $BR $s8: $items (suspects: ${su:-none found})"; echo "$ol"
     cut -d' ' -f2- $W/owners.log 2>/dev/null | grep -qxF "$ol" || echo "$(date -u +%FT%TZ) $ol" >> $W/owners.log
   done
 fi
-if [ -n "$mro" ]; then echo "$mro"; grep -qF "$mro" $W/owners.log 2>/dev/null || echo "$(date -u +%FT%TZ) $mro" >> $W/owners.log; fi
+# Optimiser spec 13 Dec 2026, staged by L6: mro may now hold several lines (one per distinct last green): log each once
+if [ -n "$mro" ]; then while IFS= read -r m; do echo "$m"; grep -qF -- "$m" $W/owners.log 2>/dev/null || echo "$(date -u +%FT%TZ) $m" >> $W/owners.log; done <<< "$mro"; fi
 [ $pend = 1 ] && [ $rc != 1 ] && rc=3   # schedpend: was rc = 0 only, so a NO DATA (2) beside a running row was final
 if [ $rc = 0 ] && [ -z "$PROOF" ]; then echo $S > $LGF; fi
 echo "GRADE-END $BR $s8 rc=$rc"; exit $rc
