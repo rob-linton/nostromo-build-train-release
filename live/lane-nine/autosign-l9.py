@@ -2799,13 +2799,23 @@ def arm_notrun_covered(key, newest, logs, backend_touched=None, readers_block=NT
     # L9 13 Dec STV (XO yes, item 2): the five spellings of a self-test run (--self-test, --selftest, self-test, selftest) all take ONLY this route
     if len(key.split()) == 2 and key.split()[1] in SELFTEST_ARG_SPELLINGS: return selftest_row_covered(key.split()[0], newest, logs)   # L9 13 Dec STX (L6 fixture, over-credit): a "<script> --self-test" key is credited ONLY by its +self-test row, never by the plain T:<script> route below (a bare run is not a self-test run)
     # was: L9 6 Dec (XO GO, #85810 gd): an arm "<script> --self-test" step is covered by its green T:<stem>+self-test row (selftest_row_covered: one exact launcher line, gate_evidence); else as before
-    n = newest.get('T:' + gate_row_label(key)) if isinstance(newest, dict) else None
+    sc = os.path.basename(key.split()[0]); ka = ' '.join(key.split()[1:]); lab_ = 'T:' + gate_row_label(key)
+    # L9 13 Dec GC3 (XO (B) + observer review of .50 GC2): an args key, where any record at this head carries GATE-CMD lines,
+    # is credited ONLY by the NEWEST record (any row at this head) whose GATE-CMD names exactly the key args: that row's own
+    # newest step of the label rc 0 and its GATEEV passes gate_evidence. A bare or other-args record is simply not evidence
+    # for this key (it no longer refuses, and never credits). No GATE-CMD anywhere = as before (step 3 makes it required).
+    if ka and isinstance(logs, dict) and any(ev.get('gcmd') for v_ in logs.values() for s_, ev in ((v_ or {}).get('gateev') or {}).items() if os.path.basename(s_) == sc):
+        cands = sorted(((v_.get('mtime', 0), f_, ev, [rc_ for l_, rc_ in v_.get('steps', []) if l_ == lab_])
+                        for f_, v_ in logs.items() for s_, ev in ((v_ or {}).get('gateev') or {}).items()
+                        if os.path.basename(s_) == sc and ev.get('gcmd') and all(g_[2] == ka for g_ in ev['gcmd'])), key=lambda x: (x[0], x[1]))
+        if not cands: return False
+        _, _, ev, rcs = cands[-1]
+        if not rcs or rcs[-1] != 0: return False
+        return gate_evidence(dict(ev, backend_touched=backend_touched, readers_block=readers_block, lock_only=lock_only))[0] > 0
+    n = newest.get(lab_) if isinstance(newest, dict) else None
     if not n: return False
-    sc = os.path.basename(key.split()[0])
     evs = [ev for s_, ev in (logs.get(n[1], {}).get('gateev', {}) or {}).items() if os.path.basename(s_) == sc]
     if not evs: return False
-    ka = ' '.join(key.split()[1:])   # L9 13 Dec GC2 (XO item 3 step 2): an args key is credited only by a step whose GATE-CMD names the same args; a step with no GATE-CMD line grades as before (step 3 makes it required)
-    if ka and any(ev.get('gcmd') and any(g_[2] != ka for g_ in ev['gcmd']) for ev in evs): return False
     res = [gate_evidence(dict(ev, backend_touched=backend_touched, readers_block=readers_block, lock_only=lock_only)) for ev in evs]
     if n[0] != 0:   # XO 3 Dec: a non-zero row covers ONLY as an accepted check-tests-lane NOTHING-TO-RUN (independent scope read)
         return all(c > 0 and r.startswith('ok (NOTHING-TO-RUN') for c, r in res)
@@ -4006,7 +4016,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-13.51+sec:'   # .51 L9 13 Dec MUTK (L7 #86319; XO: install-first, observer reviews): an exact 'MUTANT-KILLED Mn rc=N (k/k killers red)' line counts as the step red-once proof like RED-SHOWN (still needs a FAILED. 0 passed; N failed line)   # .50 L9 13 Dec GC2 (XO item 3, L6 gaterow stage2): the GATEEV re-file to +--self-test needs a +self-test label and takes the four spellings; selftest_run takes the four; an args arm key needs a GATE-CMD args match where one exists   # .49 L9 13 Dec VMQ+STV (XO, observer direction): test-build-vm-queue.sh credits only its pinned --mutants run ('mutants: all caught'); the self-test spellings --selftest/self-test/selftest take only the self-test route like --self-test   # .48 L9 13 Dec STX (L6 fixture: over-credit): an arm "<script> --self-test" key is credited only by its +self-test row, never by a plain T:<script> run   # .47 L9 13 Dec RESTACK-READ (found on #86374; XO YES install-first): RESTACK-CREDIT reads the crate from each `READ <crate> ...` line of readers --select, not the word READ; any other line shape fails closed   # .46 L9 13 Dec MAIN-POSTER (observer finding via XO, install-first): on a main PR no one-off drops the Rust/Dart CI-DISABLED reasons ci-status-post.py enforces   # .45 L9 13 Dec CTBG-STRICT (XO ask #86374; observer + XO first): SELFTEST_STRICT credits ci-test-baseline-grade.py --self-test only on its exact "SELF-TEST PASS" line, floor 13   # .44 L9 13 Dec SIGNED-SKIP (optimiser ask; observer + XO first): a SIGN that could not be queued is not re-graded while its inputs are unchanged; only its queue conditions are re-read   # .43 L9 13 Dec VLT-STRICT (XO minute ~23:5xZ + observer YES): SELFTEST_STRICT credits check-vector-live-tiers-selftest.sh only on its exact "SELF-TEST PASS (N arms)" line   # .42 L9 12 Dec PKG-NARROW (observer ruling via XO ~21:3xZ): check-sampleci-package-manifest per PR only for its own scripts / package-manifest.tsv   # .41 L9 12 Dec FGATE-CARGO (XO minute ~20:5xZ): a crate Cargo.toml edit is gated only for [features] / optional or feature-gated deps   # .40 L9 12 Dec BIN-NARROW (XO direct minute ~20:3xZ, install-first): check-bin-target-tests kept per PR only for its own files or CUT3-KEEP   # .39 L9 12 Dec BODY-KW (optimiser ask): the merge bar's closing-keyword refusal shown at sign time   # .38 L9 12 Dec CUT-RED (XO direct minute ~19:1xZ): moved-to-cut gates not graded per PR whatever rc; ran reds -> rr/cut-watch.tsv   # .37 L9 12 Dec FOLD (XO YES ~18:4xZ): api-fold-ci-run.sh steps + '=== fold stem' per-file counts   # .36v VEC-NARROW   # .36v L9 12 Dec VEC-NARROW (XO panel MAJOR ~18:4xZ): check-vector-security-suites per PR only for CUT3-KEEP.txt (named leak fixes)   # .35 L9 12 Dec DEPADV: a green T:dependency-advisory-new (new=0, this head, the lock scanned) credits the Dependency Review CI-DISABLED reasons   # .34 L9 12 Dec EMPTYDB: a GATE_SUCCESS_MAP_V2 entry for scripts/test-lane-empty-db-test.sh (#86290)   # .33 L9 12 Dec CI-GO: xo_go_apply also runs on the CI-DISABLED reasons   # .32 L9 12 Dec MOVED-TO-CUT: the signer reads rr/moved-to-cut.txt (observer ruling via XO; staged)
+GRADE_VERSION = '2026-12-13.53+sec:'   # .53 L9 13 Dec CATCREDIT (XO standing A: + observer conditions; expires 15 Dec 01:00Z)   # .52 L9 13 Dec GC3 (XO (B), observer review of .50): an args key is credited by the newest exact-args GATE-CMD record at the head (green step + gate_evidence); bare/other-args records are not evidence   # .51 L9 13 Dec MUTK (L7 #86319; XO: install-first, observer reviews): an exact 'MUTANT-KILLED Mn rc=N (k/k killers red)' line counts as the step red-once proof like RED-SHOWN (still needs a FAILED. 0 passed; N failed line)   # .50 L9 13 Dec GC2 (XO item 3, L6 gaterow stage2): the GATEEV re-file to +--self-test needs a +self-test label and takes the four spellings; selftest_run takes the four; an args arm key needs a GATE-CMD args match where one exists   # .49 L9 13 Dec VMQ+STV (XO, observer direction): test-build-vm-queue.sh credits only its pinned --mutants run ('mutants: all caught'); the self-test spellings --selftest/self-test/selftest take only the self-test route like --self-test   # .48 L9 13 Dec STX (L6 fixture: over-credit): an arm "<script> --self-test" key is credited only by its +self-test row, never by a plain T:<script> run   # .47 L9 13 Dec RESTACK-READ (found on #86374; XO YES install-first): RESTACK-CREDIT reads the crate from each `READ <crate> ...` line of readers --select, not the word READ; any other line shape fails closed   # .46 L9 13 Dec MAIN-POSTER (observer finding via XO, install-first): on a main PR no one-off drops the Rust/Dart CI-DISABLED reasons ci-status-post.py enforces   # .45 L9 13 Dec CTBG-STRICT (XO ask #86374; observer + XO first): SELFTEST_STRICT credits ci-test-baseline-grade.py --self-test only on its exact "SELF-TEST PASS" line, floor 13   # .44 L9 13 Dec SIGNED-SKIP (optimiser ask; observer + XO first): a SIGN that could not be queued is not re-graded while its inputs are unchanged; only its queue conditions are re-read   # .43 L9 13 Dec VLT-STRICT (XO minute ~23:5xZ + observer YES): SELFTEST_STRICT credits check-vector-live-tiers-selftest.sh only on its exact "SELF-TEST PASS (N arms)" line   # .42 L9 12 Dec PKG-NARROW (observer ruling via XO ~21:3xZ): check-sampleci-package-manifest per PR only for its own scripts / package-manifest.tsv   # .41 L9 12 Dec FGATE-CARGO (XO minute ~20:5xZ): a crate Cargo.toml edit is gated only for [features] / optional or feature-gated deps   # .40 L9 12 Dec BIN-NARROW (XO direct minute ~20:3xZ, install-first): check-bin-target-tests kept per PR only for its own files or CUT3-KEEP   # .39 L9 12 Dec BODY-KW (optimiser ask): the merge bar's closing-keyword refusal shown at sign time   # .38 L9 12 Dec CUT-RED (XO direct minute ~19:1xZ): moved-to-cut gates not graded per PR whatever rc; ran reds -> rr/cut-watch.tsv   # .37 L9 12 Dec FOLD (XO YES ~18:4xZ): api-fold-ci-run.sh steps + '=== fold stem' per-file counts   # .36v VEC-NARROW   # .36v L9 12 Dec VEC-NARROW (XO panel MAJOR ~18:4xZ): check-vector-security-suites per PR only for CUT3-KEEP.txt (named leak fixes)   # .35 L9 12 Dec DEPADV: a green T:dependency-advisory-new (new=0, this head, the lock scanned) credits the Dependency Review CI-DISABLED reasons   # .34 L9 12 Dec EMPTYDB: a GATE_SUCCESS_MAP_V2 entry for scripts/test-lane-empty-db-test.sh (#86290)   # .33 L9 12 Dec CI-GO: xo_go_apply also runs on the CI-DISABLED reasons   # .32 L9 12 Dec MOVED-TO-CUT: the signer reads rr/moved-to-cut.txt (observer ruling via XO; staged)
 _GV31 = '2026-12-12.31+sec:'   # .31 L9 12 Dec: emit prints every G: gated-missing and R: running line past the 8-line summary (launch-missing reads them); --gated-decide passes the head's green-step evidence (GATED-NARROW); + SECURITY_GATES_SHA   # .30 L9 12 Dec HERMETIC pin TMPDIR=/tmp (L6: /home/builduser/tmp-s13y does not exist on worker_b); .29 L9 12 Dec HERMETIC (test-secrets-off-argv-s13y credited only from a GATE-ENV=clean env -i row; observer (4)) + API-ONLY-CLOSURE (the api-only-build keep reads only src/build files of crates in sample_project-api's normal+build dependency closure)   # .28 L9 12 Dec GATE-INVERT (observer ruling for the Captain: an ordinary unmapped gate credits on rc 0 + repo script + bare command + end line + clean vacuity screen; security gates (rr/security-gates.txt, missing = all) keep the positive line)
 _GV27 = '2026-12-12.27'   # .27 L9 12 Dec GATED-NARROW (a test file's plain cfg(feature) covered by a green step that ran it; observer YES)   # .26 L9 12 Dec EVIDENCE-EXEMPT (Documentation/**/evidence/** needs no unit test; XO standing minute)   # .25 L9 12 Dec XO-REQUIRE (xo-require.txt: a named reason per PR+head; XO order #86231)   # .18 L9 12 Dec KILLED-NO-STEP: a row ended rc=143/137 with no step is no reason (its labels stay needed; Captain via optimiser); .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the
@@ -5538,6 +5548,58 @@ def inh_apply(why, logs, newest, base_idx, base_ok):
         out2.append(w)
     return out2, notes
 
+# --- CATCREDIT (L9 13 Dec; XO standing A: credit, observer conditions; install-first). The int red #10 wave: a PR based before
+# 3a09c936 (#85253, int's own api-catalogue fix) shows "A: arm bad scripts/build-api-catalogue.py --check rc=1" from its stale
+# base. That ONE arm red is credited only when ALL hold: it is the only arm red; the credit is not retired (CAT_RETIRED file, or
+# CAT_EXPIRE_UTC = 15 Dec 12:00 AEDT); the target tip contains CAT_FIX and the head does not; the PR touches neither the checker
+# (CAT_CHECKER: build-api-catalogue.py and the extractor it loads) since the merge-base; merge-tree(head, tip) is clean; and
+# int's OWN checker (the tip's copies, written over the merged tree) prints "VERDICT=PASS ... stale=0" with rc 0 on that tree.
+# The receipt note names the tip and tree it was computed on; a moved tip is recomputed every round (the base ref is re-read).
+CAT_ARM_RE = re.compile(r'A: arm bad scripts/build-api-catalogue\.py --check rc=1 \([^()\s]+\)')
+CAT_FIX = '5019eccfdb8b23ddc3efe4b2e5c57ab6eccf51ce'
+CAT_EXPIRE_UTC = '2026-12-15T01:00:00Z'
+CAT_RETIRED = '/var/tmp/lane-nine/CATCREDIT-RETIRED'
+CAT_CHECKER = ('scripts/build-api-catalogue.py', 'scripts/check-frontend-api-route-parity.py')
+
+def cat_credit(G_, base_ref, H, why, now=None, cat_fix=None, retired=None, sh_fn=None):
+    """(credited, why, note). Fixture: stage-catc/prove-catc.sh (a scratch repo, six XO/observer cases + expiry + fixed base)."""
+    import tempfile, shutil, datetime
+    sh_fn = sh_fn or sh; cat_fix = cat_fix or CAT_FIX; retired = CAT_RETIRED if retired is None else retired
+    no = lambda w: (False, why, f'CATCREDIT-NO: {w}')
+    arms = [w for w in why if w.startswith('A: arm ')]
+    if len(arms) != 1 or not CAT_ARM_RE.fullmatch(arms[0]): return no(f'{len(arms)} arm red(s); the credit needs the catalogue arm red ALONE')
+    now = now or datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    if os.path.exists(retired) or now >= CAT_EXPIRE_UTC: return no(f'RETIRED ({retired if os.path.exists(retired) else "expired " + CAT_EXPIRE_UTC})')
+    trc, tip = sh_fn(['git', '-C', G_, 'rev-parse', f'{base_ref}^{{commit}}']); tip = tip.strip()
+    if trc != 0 or not re.fullmatch(r'[0-9a-f]{40}', tip): return no('the target tip could not be read')
+    if sh_fn(['git', '-C', G_, 'merge-base', '--is-ancestor', cat_fix, tip])[0] != 0: return no(f'the target tip {tip[:12]} does not carry the catalogue fix {cat_fix[:12]}')
+    if sh_fn(['git', '-C', G_, 'merge-base', '--is-ancestor', cat_fix, H])[0] == 0: return no(f'the head already carries the fix {cat_fix[:12]}: this red is its own')
+    mrc, mb = sh_fn(['git', '-C', G_, 'merge-base', tip, H]); mb = mb.strip()
+    if mrc != 0 or not re.fullmatch(r'[0-9a-f]{40}', mb): return no('the merge-base could not be read')
+    drc, dd = sh_fn(['git', '-C', G_, 'diff', '--name-only', mb, H, '--', *CAT_CHECKER])
+    if drc != 0: return no('the checker diff could not be read')
+    if dd.strip(): return no('the PR changes the catalogue checker: ' + ' '.join(dd.split()))
+    xrc, tree = sh_fn(['git', '-C', G_, 'merge-tree', '--write-tree', H, tip]); tree = (tree.split() or [''])[0]
+    if xrc != 0 or not re.fullmatch(r'[0-9a-f]{40}', tree): return no(f'merge-tree(head, {tip[:12]}) is not clean (rc={xrc})')
+    T_ = tempfile.mkdtemp(prefix='l9-catc-')
+    try:
+        arc = subprocess.run(f'git -C "{G_}" archive {tree} | tar -x -C "{T_}"', shell=True, capture_output=True, timeout=120).returncode
+        if arc != 0: return no('the merged tree could not be extracted')
+        for c_ in CAT_CHECKER:
+            src_rc, src = sh_fn(['git', '-C', G_, 'show', f'{tip}:{c_}'])
+            if src_rc != 0: return no(f'the tip copy of {c_} could not be read')
+            os.makedirs(os.path.dirname(os.path.join(T_, c_)), exist_ok=True); open(os.path.join(T_, c_), 'w').write(src)
+        r_ = subprocess.run(['python3', '-I', os.path.join(T_, CAT_CHECKER[0]), '--check'], cwd=T_, capture_output=True, text=True, timeout=180)
+        vl = [l for l in (r_.stdout + r_.stderr).splitlines() if 'VERDICT=' in l]
+        if r_.returncode != 0 or not vl or 'VERDICT=PASS' not in vl[-1] or not re.search(r'\bstale=0\b', vl[-1]):
+            return no(f'int\'s checker on merge-tree(head, {tip[:12]}) = {tree[:12]}: rc={r_.returncode} {(vl[-1] if vl else "no VERDICT line")[:120]}')
+    except (OSError, subprocess.SubprocessError) as e_:
+        return no(f'the check could not run ({type(e_).__name__})')
+    finally:
+        shutil.rmtree(T_, ignore_errors=True)
+    return True, [w for w in why if w is not arms[0]], (f'CATCREDIT-ARM: dropped "{arms[0][:110]}": int red #10 inherited from a base before {cat_fix[:12]}; '
+                                                       f'int\'s checker PASS stale=0 on merge-tree(head, tip {tip}) = {tree} (XO standing A:, expires {CAT_EXPIRE_UTC})')
+
 _INH_BASE = {}
 def inh_base_logs(shas):
     """The collected rows at these shas (cached per process)."""
@@ -6054,6 +6116,9 @@ def main():
                     efs_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H)
                     if efs_ is not None and e2e_browser_only(efs_):
                         why = docs_drop(why); ignored.append(f'E2E-BROWSER-ONLY: all {len(efs_)} changed file(s) are e2e browser specs or helpers, e2e notes, docs, or MCP-chrome-testing/reports evidence: no row can run them, so no job log ({E2E_RULING}); the arm, CI and every other reason still apply')
+            if frc == 0 and any(CAT_ARM_RE.fullmatch(w) for w in why):   # L9 13 Dec CATCREDIT (XO standing A:, observer conditions)
+                try: _ok, why, _txt = cat_credit(G, f'refs/l9s/base-{p}', H, why); ignored.append(_txt)
+                except Exception as e_: ignored.append(f'CATCREDIT-NO: not applied ({type(e_).__name__}: {str(e_)[:80]})')
             try:   # INHERITED (Captain 08:01:41Z #1): a red whose every failing item is red in a PR-less row at the merge-base or base tip
                 if any(INH_R_RE.fullmatch(w) or INH_G_RE.fullmatch(w) for w in why):
                     ib_ok_ = None; ib_idx_ = {}
