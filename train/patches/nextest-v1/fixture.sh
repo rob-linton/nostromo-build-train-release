@@ -4,7 +4,8 @@
 # byte-identical). Per case: old vs new output, one step per line (mapfile), bash -n on every step body, and the fold
 # translator leaves each new nextest step unchanged (l6_fold_tx at the same sha).
 set -u
-ST=/var/tmp/l6-stage/nextest-named; RR=/var/tmp/example-lane/rr; C=/home/reviewer/src/sample_project6
+# usage: fixture.sh [<reference named-cover.py>]; default = the pre-install snapshot beside this file, so it still runs after install.
+ST=/var/tmp/l6-stage/nextest-named; OLD=${1:-$ST/named-cover.py.live-snapshot}; RR=/var/tmp/example-lane/rr; C=/home/reviewer/src/sample_project6
 OUT=$ST/fixture-out; mkdir -p "$OUT"
 export L6_FOLD_FETCH=0 L6_FOLD_GIT=$C NAMED_COVER_LOG=$OUT/autocover.log CLIPPY_AT_CUT_FILE=$RR/CLIPPY-AT-CUT
 : > "$OUT/autocover.log"
@@ -13,7 +14,7 @@ ck() { if [ "$2" = 0 ]; then echo "  PASS $1"; else echo "  FAIL $1"; fails=$((f
 run_case() {   # name PR head base expect(changed|same)
   local n=$1 p=$2 h=$3 b=$4 want=$5 o nw rc1 rc2 i bad=0 tx=0 st body
   echo "== case $n: #$p ${h:0:8} base ${b:0:12} (expect $want)"
-  python3 -I "$RR/named-cover.py" "$p" "$h" "$b" > "$OUT/$n.old" 2> "$OUT/$n.old.err"; rc1=$?
+  python3 -I "$OLD" "$p" "$h" "$b" > "$OUT/$n.old" 2> "$OUT/$n.old.err"; rc1=$?
   python3 -I "$ST/named-cover.py.nextest-v1" "$p" "$h" "$b" > "$OUT/$n.new" 2> "$OUT/$n.new.err"; rc2=$?
   echo "  rc old=$rc1 new=$rc2"; ck "same exit code" $([ $rc1 = $rc2 ] && echo 0 || echo 1)
   if cmp -s "$OUT/$n.old" "$OUT/$n.new"; then o=same; else o=changed; fi
