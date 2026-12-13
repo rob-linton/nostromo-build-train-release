@@ -60,11 +60,20 @@ def declared(cd):
     except Exception: return set()
     opt = {k for sec in ('dependencies', 'dev-dependencies') for k, v in d.get(sec, {}).items() if isinstance(v, dict) and v.get('optional')}
     return set(d.get('features', {})) | opt
+# XO 13 Dec ~01:4xZ (L1's W1 tripwire group table: 71 of the window's 81 lines were a ROW feature gap, not code): a golden
+# recorded with the whole API suite's features (dev-mock-storage, provenance-topology, ...) runs with the head's ci.yml
+# sample_project-api FEATURES line, the set crall and check-tests-lane --all use, so a row-config gap never reads as a code red.
+CI_SUITE_PROGS = {'pr_2026_12_08_w1_off_is_main_tripwire_tests'}
+def ci_api_features():
+    m = re.search(r'- name: cargo test -p sample_project-api [^\n]*\n(?:(?![ \t]*- name:)[^\n]*\n)*?[ \t]*FEATURES="([^"]+)"',
+                  show('.github/workflows/ci.yml'))
+    return set(m.group(1).split(',')) if m else set()
 def needs(path):
     t = show(path); m = re.search(r'^#!\[cfg\(feature\s*=\s*"([^"]+)"\)\]', t, re.M)
     fs = {m.group(1)} if m else set()
     cd = path.split('/tests/')[0]; fs |= cfg_feats(t) & declared(cd)
     if LICENSE_USE.search(t): fs.add('test-license-injection')
+    if os.path.basename(path)[:-3] in CI_SUITE_PROGS: fs |= ci_api_features() & declared(cd)
     return fs
 out = []
 crates = {}

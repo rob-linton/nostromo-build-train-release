@@ -413,6 +413,21 @@ for w in why:
                 else: note('C: T:flutter-analyze literal unreadable (hand row)')
             elif any(slab(s_) == k for s_ in S): rsn('T:' + k, w)   # RELOOK v3 (c): the v8 step answers this reason
             continue
+        # optimiser 13 Dec (observer ruling B 12:3x AEDT for the Captain; XO minute 01:3xZ): a lock-file change (Dependency Review, CI
+        # off) is credited by the signer from a green T:dependency-advisory-new step at the head (its depadv_credit: PASS, new=0 for
+        # that lock). The step existed (rr/depadv-step.py, L6 12 Dec) and nothing placed it, so each case waited for a person
+        # (#86347, #86393). It compares the head's lock files with the merge-base's; a NEW advisory fails it (rc 1), a scanner or
+        # read fault fails it closed (rc 2). An unreadable merge-base or generator places nothing: the reason stands (hand row).
+        m = re.match(r'C: CI NONE \(CI-DISABLED: (\S+) changed \(Dependency Review\).*no train advisory gate covers', w)
+        if m:
+            k = 'dependency-advisory-new'
+            if not have_lab(k):
+                mb = run(['git', '-C', G, 'merge-base', B, H], 60).strip()
+                x = run(['python3', '-I', f'{RR}/depadv-step.py', H, mb], 60).strip() if re.fullmatch(r'[0-9a-f]{40}', mb) else ''
+                if x.startswith('T:' + k + '|') and '\n' not in x: S.append(x)
+                else: note(f'C: T:{k} not placed for {m.group(1)}: merge-base or generator unreadable (hand row)')
+            elif any(slab(s_) == k for s_ in S): rsn('T:' + k, w)
+            continue
         m = re.match(r'R: XO-REQUIRE (.+) green at ', w)
         if m:
             for it in m.group(1).split():
