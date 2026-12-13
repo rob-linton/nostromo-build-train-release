@@ -36,5 +36,6 @@ sample::tests::case_011	3fbdbe6969d1bfd0a98bb689e9e8d1d7de2d8281	crapisched-6f43
 # W1 a4740b88: load-fail l6wf16058-a4740b88-7 (api-full rc=100), serial-pass l6w5-a4740b88-2n (T:w1-five-serial rc=0)
 api_02::pr_2026_10_28_revoc_devmode_bruteforce_tests::r2_login_tier_redis_error_still_refuses_past_the_limit	7e138e77a0716667d42165424b96a0b1703a0323	l6wf16058-a4740b88-7	l6w5-a4740b88-2n	the failed-login loop must stay inside one limiter window (ceiling attempts within loop_elapsed)
 
-# TODO (L5 to confirm): a ZERO-LEAK test, no serial-green run at the same sha yet; stays OUT of the tail until it has one.
-# api_03::pr_2026_08_29_abac_label_zero_leak_byte_timing_tests::labeled_deny_vs_absent_timing_indistinguishable	<sha40>	<load-fail row>	<serial-pass row>	deny vs absent response timing must be indistinguishable
+# main f9fc4ba2: load-fail crapisched-f9fc4ba2-5 (api-full rc=100: FAIL [27.882s] (4916/9591) ...labeled_deny_vs_absent_timing_indistinguishable),
+# serial-pass l6zu-f9fc4ba2-5 (3 serial runs, each 1 passed / 0 failed; load 37.7 -> 41.2). XO rule 13 Dec: on the list only after 3x serial green.
+api_03::pr_2026_08_29_abac_label_zero_leak_byte_timing_tests::labeled_deny_vs_absent_timing_indistinguishable	3be96f80e39af9b0ae90ad4b6fb02f9522fe13fc	crapisched-f9fc4ba2-5	l6zu-f9fc4ba2-5	deny vs absent response timing must be indistinguishable
