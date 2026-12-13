@@ -777,7 +777,11 @@ PY
   # L6 13 Dec (Captain 22:45 AEDT 'Yes, build it', XO): critical-row start order. Both rows placed for a PR whose base is main
   # carry SLOTPICK_CRIT=1 in their env (slotdefault records SLOTPICK_* in the launch record, so a mover relaunch keeps it):
   # slotpick ranks the row ahead of ordinary waiters (order only; PACE, the gap, the charge and LOAD-HOLD apply unchanged).
+  # L6 13 Dec 12:3xZ (XO YES, within the Captain's start order: rows for NUMBERED int/main reds): a PR listed in rr/crit-prs.txt
+  # (one "<PR> # int red #N" per line; the entry comes off when its red closes) is critical too, whatever its base. Missing,
+  # empty or unreadable file = no PR listed; a line whose first word is not exactly the PR number never matches.
   local cr=; [ "$bb" = main ] && cr=1
+  [ -z "$cr" ] && [ -r "$RR/crit-prs.txt" ] && awk -v p="$p" '$1 == p {f = 1} END {exit !f}' "$RR/crit-prs.txt" 2>/dev/null && cr=1
   if [ ${#S[@]} -gt 0 ]; then
   SLOTPICK_TAGHINT="$st #$p" SLOTPICK_DB=1 L6_ENV_U=1 env ${SAC:+"L6_SAC_LIST=$SAC"} ${cr:+"SLOTPICK_CRIT=1"} setsid bash "$ROWS" "$st" "$H" "${S[@]}" >> "$RR/launch/.autoone-$p-$h8.out" 2>&1 < /dev/null 7>&- 8>&- &
   # v6: 7>&- 8>&-: the row waits hours for a slot; it must not hold the sweep lock (fd 7) or a PR lock (fd 8). v5 left fd 7 open in
