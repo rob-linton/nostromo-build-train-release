@@ -32,7 +32,7 @@ for n in ("LOAD-HOLD", "TL-CAP", "SLOTPICK-AVOID", "chain-order.txt", "void-rows
 ASIDE = ["SCHED-V3-ON.tripped-20261207T010000Z", "SCHED-V3-PLACE.reverted-20261209T001930Z", "PICK-CHARGE-BY-KIND.withdrawn-20261209T002234Z",
          "PICK-CHARGE-BY-KIND.middle-braked-20261208T234535Z", "PICK-CHARGE-BY-KIND.before-20261206T052920Z", "SCHED-V3-NEXT.off-20261209T004016Z",
          "TL-CAP.bak-54-20261208T234204Z", "class-members.txt.bak-54-20261208T161652Z", "HOLD-MAIN.released-cut37-20261206T205435Z",
-         "HOLD-INTEGRATION.lifted-20261206T094433Z", "PICK-LOAD-WEIGHT.new-r37", "SCHED-V3-LOAD1.tmp-54", "class-other.txt", "SCHED-V3-XYZ"]
+         "HOLD-INTEGRATION.lifted-20261206T094433Z", "PICK-LOAD-WEIGHT.new-r37", "SCHED-V3-LOAD1.tmp-54", "class-other.txt"]
 for n in ASIDE:
     check("not copied: rr/%s" % n, not S.wanted(n, "rr"))
 # state, not configuration: the picker rewrites its waiter list on every ask
@@ -207,3 +207,16 @@ shutil.rmtree(T)
 
 print("%d failed" % len(fails) if fails else "SNAPSHOT-TEST: PASS")
 sys.exit(1 if fails else 0)
+
+# 13 Dec 2026: switch files, lane 6's change log and the control lists of rr/ are copied; FLEET-LOGINS and set-aside copies never
+for n in ("CI-OFF", "CLIPPY-AT-CUT", "COVER-ONE-ROW", "GATES34-SCHEDULED", "UNION-STEPS-OFF", "KEPT-WT-OFF", "OVER-BUDGET-ALLOW",
+          "CHANGES", "CUT3-KEEP.txt", "HOLD-15502.txt", "moved-to-cut.txt", "anchors-baseline.txt", "headgate-allow.txt",
+          "security-gates.txt"):
+    check("switch/control copied: rr/%s" % n, S.wanted(n, "rr"))
+for n in ("FLEET-LOGINS", "CI-OFF.bak-l6-20261212T000000Z", "HOLD-16411.released-20261213T072443Z.txt", "slotpick-recent.txt",
+          "tags-interim.txt", "automerge-merged.txt"):
+    check("not copied: rr/%s" % n, not S.wanted(n, "rr"))
+check("13 Dec 2026: a NEW all-capitals switch in rr/ is copied too (was refused when only exact names were copied)", S.wanted("SCHED-V3-XYZ", "rr"))
+check("switch names only in rr: lane-nine/CI-OFF not copied", not S.wanted("CI-OFF", "lane-nine"))
+check("rr subfolders include lintcut, autoarm, lane_six-durable",
+      all(x in [e for e in S.SOURCES if e[0] == "rr"][0][2] for x in ("lintcut", "autoarm", "lane_six-durable")))
