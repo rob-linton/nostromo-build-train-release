@@ -1,0 +1,38 @@
+# rr/serial-tail-tests.txt: the api-full SERIAL TAIL list. L6 13 Dec (XO YES, serial tail; install-first, observer reviews after).
+#
+# What it is: sample_project-api tests with a wall-clock bar that go red under the parallel api-full pass (nextest-lanes --slots 80)
+# and pass when run alone. queue-X-cut33pp.sh reads this file on the dev box when it BUILDS a row: every test named here is left
+# out of the parallel T:api-full step (a nextest filterset) and runs once, serially (nextest-lanes --slots 1), in the step
+# T:api-full-serial-tail right after it. In plain English: these few tests run alone at the end instead of in the crowd.
+#
+# Format: one test per line, whitespace-separated:
+#   <api_NN>::<stem>::<test>  <sha40>  <load-fail row>  <serial-pass row>  <the bar, rest of line>
+#   - <api_NN> is the folded program at the sha (scripts/api-test-fold.py map <stem>); the filter matches <stem>::<test> by name,
+#     so a stem that moves to another program still runs (the tail prints a SERIAL-TAIL GROUP-MOVED line for this file to be fixed).
+#   - <sha40>, the two row tags and the bar are the EVIDENCE: the row where the test failed under load and the row at the SAME sha
+#     where it passed serially. The builder refuses (ERROR, nothing launched) a line with a bad name, a sha that is not 40 hex,
+#     or fewer than five fields.
+#   - '#' starts a comment line; blank lines are ignored. An empty or missing file = the old api-full step, byte for byte.
+#
+# ADDING A TEST (XO + observer rule 7): additions are install-first WITH their evidence line. Add a line only when both rows
+# exist at one sha (load-fail and serial-pass), write the line in the format above, note it in rr/CHANGES, and tell the XO and
+# the observer after. A test with no serial-green run at the same sha stays out (as a commented TODO line). Remove a line once
+# the bar is fixed on main (the fix PR merged and a parallel api-full at a later main sha is green for it).
+#
+# A listed name that matches no test in `cargo nextest list` at the row's sha fails the tail step (SERIAL-TAIL NAME-MISSING).
+
+# main 6f4383d9: load-fail crapisched-6f4383d9-2f (api-full rc=100), serial-pass l6m4-6f4383d9-n (T:mainred4-seven-serial rc=0)
+api_06::pr_2026_10_07_container_label_rise_dcc_tests::folder_label_set_by_a_non_cascading_writer_evicts_inheriting_files	3fbdbe6969d1bfd0a98bb689e9e8d1d7de2d8281	crapisched-6f4383d9-2f	l6m4-6f4383d9-n	the evicted inheriting file must be denied within 3 s (denied_within_3s)
+api_12::lg_integration_keys_tests::t4_expired_key_is_refused	3fbdbe6969d1bfd0a98bb689e9e8d1d7de2d8281	crapisched-6f4383d9-2f	l6m4-6f4383d9-n	a key set to expire in 3 s must read as refused inside a 15 s wait_for
+sample::tests::case_009	3fbdbe6969d1bfd0a98bb689e9e8d1d7de2d8281	crapisched-6f4383d9-2f	l6m4-6f4383d9-n	whole retrieval eval under load (no explicit Duration bar found in the source; red only under parallel load, see the failing row)
+api_16::throttle_counts_only_failed_auth_tests::t12_api_key_downloads_while_the_audit_chain_is_locked_all_answer_200_and_every_row_is_written	3fbdbe6969d1bfd0a98bb689e9e8d1d7de2d8281	crapisched-6f4383d9-2f	l6m4-6f4383d9-n	all 50 audit rows must be written inside a 60 s deadline after a 15 s chain lock
+sample::tests::case_010	3fbdbe6969d1bfd0a98bb689e9e8d1d7de2d8281	crapisched-6f4383d9-2f	l6m4-6f4383d9-n	the 1 Dec lab shapes must finish in under 60 s (took < 60 s)
+# od01: fixed by #86456 (cff70698, merged to main); remove this line on the next main sha whose parallel api-full is green for it.
+api_26::pr_2026_06_13_c7_vector_models_tests::od01_same_model_id_replacement_with_a_dependent_collection	3fbdbe6969d1bfd0a98bb689e9e8d1d7de2d8281	crapisched-6f4383d9-2f	l6m4-6f4383d9-n	a search right after the embed client first health poll (main red 4)
+sample::tests::case_011	3fbdbe6969d1bfd0a98bb689e9e8d1d7de2d8281	crapisched-6f4383d9-2f	l6m4-6f4383d9-n	sustained load inside a client deadline built from the product outbound budgets (threads-required 16 in the lanes profile)
+
+# W1 a4740b88: load-fail l6wf16058-a4740b88-7 (api-full rc=100), serial-pass l6w5-a4740b88-2n (T:w1-five-serial rc=0)
+api_02::pr_2026_10_28_revoc_devmode_bruteforce_tests::r2_login_tier_redis_error_still_refuses_past_the_limit	7e138e77a0716667d42165424b96a0b1703a0323	l6wf16058-a4740b88-7	l6w5-a4740b88-2n	the failed-login loop must stay inside one limiter window (ceiling attempts within loop_elapsed)
+
+# TODO (L5 to confirm): a ZERO-LEAK test, no serial-green run at the same sha yet; stays OUT of the tail until it has one.
+# api_03::pr_2026_08_29_abac_label_zero_leak_byte_timing_tests::labeled_deny_vs_absent_timing_indistinguishable	<sha40>	<load-fail row>	<serial-pass row>	deny vs absent response timing must be indistinguishable

@@ -38,3 +38,4 @@ rr/queue-X-cut33pp.sh	/var/tmp/example-lane/rr/queue-X-cut33pp.sh	l6	/var/tmp/ex
 rr/q-faildetail.sh	/var/tmp/example-lane/rr/q-faildetail.sh	l6	/var/tmp/example-lane/rr/CHANGES
 rr/q_faildetail.py	/var/tmp/example-lane/rr/q_faildetail.py	l6	/var/tmp/example-lane/rr/CHANGES
 rr/lintcut/sched-api4h.sh	/var/tmp/example-lane/rr/lintcut/sched-api4h.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/serial-tail-tests.txt	/var/tmp/example-lane/rr/serial-tail-tests.txt	l6	/var/tmp/example-lane/rr/CHANGES
