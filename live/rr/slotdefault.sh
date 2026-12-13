@@ -76,6 +76,28 @@ if [ -z "${L6_SLOT:-}" ]; then
   esac
   export L6_SLOT
 fi
+# DUPCHECK (optimiser 13 Dec 2026, Captain "get the duplicate test fix installed now"; install first, observer reviews after):
+# at the moment a lane-row or gated launch has its slot, rr/dupcheck.py drops each test label that, at the SAME head, is already
+# green in an ended row or named by a running row's launch record (exact label only). A gated launch whose label is covered, or
+# a lane row left with no step, launches nothing: ONE fixed line DUP-NOT-LAUNCHED, exit 3. Any error or no answer = launch as
+# given. Cut/scheduled stems are never touched. Off: rr/DUPCHECK-OFF or L6_DUPCHECK=0. Log: rr/dupcheck.log (DUPCHECK_LOG).
+case "$(basename "$0")" in queue-X-l1-rows-run.sh|queue-X-gated*.sh)
+  _dc_rr=$(dirname "${BASH_SOURCE[0]}")
+  if [ "${L6_DUPCHECK:-1}" = 1 ] && [ ! -e "$_dc_rr/DUPCHECK-OFF" ] && [ -r "$_dc_rr/dupcheck.py" ]; then
+    _dc_out=$(timeout 30 python3 -I "$_dc_rr/dupcheck.py" "$(basename "$0")" "${L6_NX_TAGPFX:-gated}${L6_TAGSFX:-}" "${L6_GATED_ONLY:-}" "$@" 2>/dev/null </dev/null)
+    _dc_tag="${1:-}"; case "$(basename "$0")" in queue-X-gated*) _dc_tag="${L6_NX_TAGPFX:-gated}${L6_TAGSFX:-}";; esac
+    _dc_h=; for _dc_a in "$@"; do [[ "$_dc_a" =~ ^[0-9a-f]{40}$ ]] && { _dc_h=${_dc_a:0:8}; break; }; done
+    _dc_drops=$(grep '^DROP ' <<< "$_dc_out" | cut -d' ' -f2- | tr '\n' ';')
+    [ -n "$_dc_drops" ] && echo "$(date -u +%FT%TZ) $_dc_tag ${_dc_h:-nohead} $(grep -qx SKIPALL <<< "$_dc_out" && echo SKIPALL || echo PARTIAL) $_dc_drops" >> "${DUPCHECK_LOG:-$_dc_rr/dupcheck.log}" 2>/dev/null
+    if grep -qx SKIPALL <<< "$_dc_out"; then
+      echo "DUP-NOT-LAUNCHED $_dc_tag ${_dc_h:-nohead}: every test is already green or running at this head ($_dc_drops); nothing queued" | tee /dev/stderr; exit 3
+    elif _dc_idx=$(grep -m1 '^KEEPIDX' <<< "$_dc_out") && [ -n "$_dc_drops" ]; then
+      _dc_new=(); for _dc_i in ${_dc_idx#KEEPIDX}; do _dc_new+=("${@:$((_dc_i + 1)):1}"); done
+      echo "DUP-DROPPED $_dc_tag ${_dc_h:-nohead}: $_dc_drops (already green or running at this head)" >&2
+      set -- "${_dc_new[@]}"
+    elif ! grep -q '^KEEPIDX' <<< "$_dc_out"; then echo "DUPCHECK-UNREAD $_dc_tag: no answer (${_dc_out:0:80}); launching as given" >&2; fi
+  fi ;;
+esac
 # L9 2 Dec 23:3xZ (XO): a slot in rr/SLOT-EXCLUSIVE runs its owner row ALONE; any other launch pinned to it is refused (exit 3)
 # instead of queueing behind it. Its owner launches with SLOT_EXCLUSIVE_OWNER=<slot>.
 if [ -n "${L6_SLOT:-}" ] && [ "${SLOT_EXCLUSIVE_OWNER:-}" != "$L6_SLOT" ] && awk -v s="$L6_SLOT" 'NF && $1 == s {f=1} END {exit !f}' "$(dirname "${BASH_SOURCE[0]}")/SLOT-EXCLUSIVE" 2>/dev/null; then
