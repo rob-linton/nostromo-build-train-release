@@ -11,5 +11,14 @@ for br in main int; do
   [ "$(cat $W/graded-$br.sha 2>/dev/null)" = "$s" ] && continue
   o=$(timeout 900 bash $GR "$s" $br 2>&1); r=$?
   { echo "== $(date -u +%FT%TZ) $br ${s:0:8} rc=$r"; echo "$o" | grep -E '^(GRADE|OWNER|MAIN-RED-OWNER|MAIN-GREEN)' ; } >> $W/grade-tick.log
-  case $r in 0|1|2) echo "$s" > $W/graded-$br.sha;; esac
+  # Optimiser 13 Dec 2026 (staged for L6): a RED grade is FINAL only when nothing is still running. The 12:10Z ticks of 13 Dec
+  # froze main 6f4383d9 and int bcebbdab as RED on a clippy step while 185 gate verdicts were PENDING and step rows read
+  # "RED ( rc=; row still running)", so those results were never graded or owned. Now rc 1 with any PENDING / still running /
+  # not ended line grades again next tick, until SCHED_FINAL_AFTER_S (default 21600 = 6 h) after the fire (fired-<br>.sha's
+  # mtime); past that it is final as before. OWNER lines are deduplicated in state/owners.log, so a re-grade adds no duplicates.
+  fin=; case $r in 0|2) fin=1;; 1) fin=1
+      if echo "$o" | grep -qE 'PENDING|still running|not ended'; then
+        age=$(( $(date +%s) - $(stat -c %Y $W/fired-$br.sha 2>/dev/null || echo 0) ))
+        [ $age -ge ${SCHED_FINAL_AFTER_S:-21600} ] || fin=; fi;; esac
+  [ -n "$fin" ] && echo "$s" > $W/graded-$br.sha
 done
