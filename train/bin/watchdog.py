@@ -2109,6 +2109,10 @@ def label_times(holds, now, path=None, limit=12, max_age=6 * 3600, keep=True, bu
 REASON_LINE = re.compile(r"^\s*(Reason now|Reason)\s*:\s*(.*)$", re.M)
 
 
+STALE_HOLD_RELEASED_S = 300   # the observer, 14 Dec 2026: once a merge order's release event has happened, the hold files say
+                              # "lift label and file in the same minute": 5 min of grace, not STALE_HOLD_S's 30
+
+
 def merge_after_of(text, pr):
     """The changes a held change waits on, from its hold file's text -> list of PR numbers, or None if its reason is not a
     MERGE-AFTER order. 'Reason now:' wins over 'Reason:' (L9's converted files keep the original reason above it). Only
@@ -2178,11 +2182,19 @@ def rule_stale_hold(f):
                                  f"named in its hold file ({path}).", {"pr": h["pr"], "head": h["head"], "merge_after": [], "age_s": age}))
                 continue
             st = (f.get("after_state") or {})
+            closed = [n for n in after if (st.get(n) or (None, None))[0] == "CLOSED"]
+            if closed:   # closed without merging: the order can never release by itself
+                out.append(Alert(f"STALE-HOLD #{h['pr']}", "warn",
+                                 f"Change #{h['pr']} is signed at {h['head'][:8]} and held by a written merge order on "
+                                 + " and ".join(f"#{n}" for n in after) + ", but " + " and ".join(f"#{n}" for n in closed)
+                                 + f" {'was' if len(closed) == 1 else 'were'} CLOSED without merging, so the order can never release: "
+                                 f"it needs a person ({path}).", {"pr": h["pr"], "head": h["head"], "merge_after": after, "closed": closed}))
+                continue
             merged = [n for n in after if (st.get(n) or (None, None))[0] == "MERGED"]
             if len(merged) == len(after):
                 mt = [st[n][1] for n in merged if st[n][1]]
                 since = f["now"] - max(mt) if mt else None
-                if since is not None and since <= STALE_HOLD_S:
+                if since is not None and since <= STALE_HOLD_RELEASED_S:
                     continue
                 out.append(Alert(f"STALE-HOLD #{h['pr']}", "warn",
                                  f"Change #{h['pr']} is signed at {h['head'][:8]} and its hold is still on, but the change(s) it waited on "
