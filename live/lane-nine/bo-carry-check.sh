@@ -47,6 +47,18 @@ bad=$( { dd "$T" | grep -vE '^[-+]\s*(//! every final list holds every value fro
 [ -z "$bad" ] || { echo "FAIL (i): own diff differs beyond BRANCH_ONLY/markers/count:"; echo "$bad" | cut -c1-160 | head -6; exit 1; }
 td=$(diff <(g diff -M $OI $O -- "$D" | f) <(g diff -M $NI $N -- "$D" | fn) >/dev/null || echo " TD-CHANGED(tool_destructive count: its test step re-runs fresh)")
 AT=$(g merge-tree --write-tree $M^1 $NI | head -1)
-extra=$(g diff --name-only $AT $M | grep -vxF -e "$T" -e "$P" -e "$D")
-[ -z "$extra" ] || { echo "FAIL (ii): the int merge differs from git's auto merge in: $extra"; exit 1; }
+# A re-stamp made INSIDE the merge commit (L4 #84943 2dc0e631): the migration's R100 rename between the re-stamped
+# names, and lines that differ only by naming either stamp, are the re-stamp itself and allowed here too.
+extra=""
+while IFS=$'\t' read -r st a b; do
+  case "$st" in
+    R100) oa=$(basename "$a" | grep -oE '^[0-9]{14}'); ob=$(basename "$b" | grep -oE '^[0-9]{14}')
+          case " $rs " in *" $oa->$ob "*) continue;; esac; extra="$extra $b";;
+    M) [ "$a" = "$T" ] || [ "$a" = "$P" ] || [ "$a" = "$D" ] && continue
+       [ -n "$rs" ] && [ -z "$(g diff $AT $M -- "$a" | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ' | grep -vE "$ALLOW")" ] && continue
+       extra="$extra $a";;
+    *) extra="$extra ${b:-$a}";;
+  esac
+done < <(g diff -M --name-status $AT $M)
+[ -z "$extra" ] || { echo "FAIL (ii): the int merge differs from git's auto merge in:$extra"; exit 1; }
 echo "PASS: old ${O:0:8} -> new ${N:0:8} (old int ${OI:0:8}, new int ${NI:0:8}); only allowed lines differ${td:-}${rs:+ RE-STAMP:$rs}"
