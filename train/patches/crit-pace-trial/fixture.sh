@@ -3,9 +3,9 @@
 # Stub test of the CRIT pacing trial. Temp dirs only; a stub bh.sh runs the picker's host read against fixture homes (the
 # test-slotpick-ordered2.sh approach: HOME=<fixture>/<host>, a .slotpick-hostload file gives the 5-min load), so no ssh, nothing
 # launched. The picker runs with the ordered picker ON (rr/PICKER-ORDERED in the temp dir) and the class lists retired, as live.
-# Reference (default slotpick.sh.live beside this script) is used by the identity cases (e2, h, i). Exit 0 = every case PASS.
+# Reference (REQUIRED second argument: the pre-trial slotpick) is used by the identity cases (e2, h, i). Exit 0 = every case PASS.
 set -u
-SP=${1:?usage: fixture.sh <slotpick file> [reference]}; HERE=$(cd "$(dirname "$0")" && pwd); REF=${2:-$HERE/slotpick.sh.live}
+SP=${1:?usage: fixture.sh <slotpick file> [reference]}; HERE=$(cd "$(dirname "$0")" && pwd); REF=${2:?usage: fixture.sh <slotpick file> <reference = the pre-trial slotpick, e.g. rr/slotpick.sh.bak-l6-critpace-20261213T141641Z> (required, observer 13 Dec)}
 T=$(mktemp -d /tmp/lane_six/critpace-stage/fx.XXXX); ALIVE=; trap '[ -n "$ALIVE" ] && kill $ALIVE 2>/dev/null; rm -rf "${T:?}"' EXIT
 sleep 900 & ALIVE=$!
 pass=0; fail=0; FAILED=
