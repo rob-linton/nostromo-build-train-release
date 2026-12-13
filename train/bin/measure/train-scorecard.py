@@ -308,7 +308,11 @@ try:
     stock = [p["number"] for p in rd if p["baseRefName"] in BASES and p["mergeable"] != "CONFLICTING" and p["number"] not in held]
     print(f"   ARRIVALS in the window: PRs opened {_opened(T0, now)} (window before: {_opened(T0 - W * 3600, T0)}); new PR commits tested {_heads(T0, now)} (before: {_heads(T0 - W * 3600, T0)})")
     print(f"   MERGEABLE STOCK (ready, on main or int, not conflicting, not held): {len(stock)} {stock}; everything else open needs its owner first: {len(A) - len(stock)}")
-    z = [(tag.rsplit("-", 2)[0], rc) for tag, rc, steps in c.execute("select tag, rc, steps from rows where ended_at>=? and state='ended' and rc!=0", (T0,)) if not json.loads(steps or "[]")]
+    z0 = [(tag, rc) for tag, rc, steps in c.execute("select tag, rc, steps from rows where ended_at>=? and state='ended' and rc!=0", (T0,)) if not json.loads(steps or "[]")]
+    # a row stopped because its commit was superseded is not a fault: the reaper logs reaper.ended; a hand or lane stop ends rc 143
+    reaped = {r[0] for r in c.execute("select subject from events where kind='reaper.ended' and t>=?", (T0 - 600,))}
+    sup = [t for t, rc in z0 if t in reaped or rc == 143]
+    z = [(t.rsplit("-", 2)[0], rc) for t, rc in z0 if t not in sup]
     mv = c.execute("select count(*) from events where kind='row.notrun' and t>=?", (T0,)).fetchone()[0]
     em = sum(1 for l in open(f"{RR}/strip-at-cut.log", errors="replace").read().splitlines()[-5000:] if "EMPTY" in l and re.match(r"\d{4}-\d\d-\d\dT", l) and ts(l.split()[0]) >= T0) if os.path.exists(f"{RR}/strip-at-cut.log") else 0
     bs = sum(1 for l in open(f"{RR}/auto-one.log", errors="replace").read().splitlines()[-3000:] if "OVER-BUDGET" in l and re.match(r"\d{4}-\d\d-\d\dT", l) and ts(l.split()[0]) >= T0)
@@ -316,7 +320,7 @@ try:
     for sha, steps in c.execute("select sha, steps from rows where launched_at>=? and pr is not null", (T0,)):
         for lab in {l for r, l in json.loads(steps or "[]") if r == 0}: dup[(sha[:8], lab)] += 1
     dd = [(k, v) for k, v in dup.items() if v > 1]
-    print(f"   ROW FAULTS: ended with an error and no step {len(z)} {z[:6]}; cancelled or moved before starting {mv}; rows emptied by the strip {em}; launch-budget stops {bs}; the same green step run twice at one head {len(dd)} {[f'{k[0]} {k[1]} x{v}' for k, v in dd[:4]]}")
+    print(f"   ROW FAULTS: ended with an error and no step {len(z)} {z[:6]} (not counted: {len(sup)} stopped at a superseded commit or by hand, rc 143 or reaper); cancelled or moved before starting {mv}; rows emptied by the strip {em}; launch-budget stops {bs}; the same green step run twice at one head {len(dd)} {[f'{k[0]} {k[1]} x{v}' for k, v in dd[:4]]}")
     rs = [(t, json.loads(d)) for t, d in c.execute("select t, data from events where kind='signer.round' and t>=? order by t", (T0,))]
     if len(rs) > 1:
         gaps = sorted((b[1]["started"] - a[0]) / 60 for a, b in zip(rs, rs[1:])); secs = sorted(x["secs"] for _, x in rs)
