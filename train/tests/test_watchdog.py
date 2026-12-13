@@ -624,6 +624,47 @@ def label_dates_keep_nothing_in_a_dry_pass_and_stop_at_their_time_budget():
 
 
 @case
+def f_stale_hold_a_merge_after_order_is_information():
+    # 13 Dec 2026 (the XO, L9, the observer): holds written as merge orders in rr/HOLD-<pr>.txt. Texts from the real files.
+    M = W.merge_after_of
+    eq(M("HOLD #86478\nReason: MERGE-AFTER: #86478 edits reset_test_database (common/harness.rs), where the W1 shard-3 MFA bleed "
+         "lives; it must not cross L2's harness isolation PR.\n", 86478), [])            # names only itself: no release change
+    eq(M("Reason: MERGE-AFTER: this PR merges only after #86460 AND #86469 (the order lived only in messages).\n", 86492), [86460, 86469])
+    eq(M("Reason: MERGE-AFTER: W1 #86058. #86496 cherry-picks int's #86444 (26851930) onto W1 e8f55f2c.\n", 86496), [86058])
+    eq(M("HOLD #86460\nOriginal reason (secret-shaped PEM literal) is CLEARED.\nReason: a secret literal\n"
+         "Reason now: MERGE-AFTER W1 #86058. #86460 conflicts with W1 e8f55f2c.\n", 86460), [86058])   # 'Reason now' wins
+    eq(M("Reason: migration order. The fold #84993 must merge BEFORE #86379.\n", 86379), None)        # not a MERGE-AFTER order
+    import tempfile
+    d = tempfile.mkdtemp()
+    open(os.path.join(d, "HOLD-86492.txt"), "w").write("HOLD #86492\nReason: MERGE-AFTER: this PR merges only after #86460 AND #86469 (x).\n")
+    eq(W.hold_file_reasons([86492, 16999], rr=d), {86492: [86460, 86469]})
+    q = [{"pr": 86492, "head": "a" * 40, "target": "integration/ExampleOrg-agents"}, {"pr": 16470, "head": "b" * 40, "target": "integration/ExampleOrg-agents"}]
+    f = healthy(queues={"main": [], "integration": q}, held={"queue-head:integration": 3000})
+    f["stale_holds"] = [{"pr": 86492, "head": "a" * 40, "base": "integration/ExampleOrg-agents", "labels": ["train-hold"], "receipt_t": NOW - 3000}]
+    # waiting on both: information, naming both
+    f["hold_after"] = {86492: [86460, 86469]}; f["after_state"] = {86460: ("OPEN", None), 86469: ("OPEN", None)}
+    a = W.rule_stale_hold(f)
+    eq([(x.id, x.severity) for x in a], [("STALE-HOLD #86492", "info")])
+    assert "#86460 and #86469" in a[0].message and "releases when #86460 and #86469 merge" in a[0].message, a[0].message
+    # one merged: still information, waiting on the other only
+    f["after_state"] = {86460: ("MERGED", NOW - 900), 86469: ("OPEN", None)}
+    a = W.rule_stale_hold(f)
+    assert a[0].severity == "info" and "releases when #86469 merges" in a[0].message, a[0].message
+    # both merged and the hold still on 2 h later: a WARNING, age from the last merge
+    f["after_state"] = {86460: ("MERGED", NOW - 9000), 86469: ("MERGED", NOW - 7200)}
+    a = W.rule_stale_hold(f)
+    eq([(x.id, x.severity) for x in a], [("STALE-HOLD #86492", "warn")])
+    assert "have merged" in a[0].message and "lifts the label" in a[0].message, a[0].message
+    # a merge order naming no other change: information, with no release claimed
+    f["hold_after"] = {86492: []}
+    a = W.rule_stale_hold(f)
+    assert a[0].severity == "info" and "no release change is named" in a[0].message, a[0].message
+    # no merge order in its file: the old warning at the head of a head-first queue
+    f["hold_after"] = {}
+    eq([x.severity for x in W.rule_stale_hold(f)], ["warn"])
+
+
+@case
 def f_stale_hold_a_label_still_on_after_the_receipt():
     # 7 Dec (the XO): #85892's train-hold stayed on 4.4 h after its receipt at the same head, first in the chat queue with six
     # signed changes behind it; the alert of the day said "no hold in force" and fired only after the label came off

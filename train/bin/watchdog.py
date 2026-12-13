@@ -1553,6 +1553,10 @@ def read_store(c, now, dry=False, inject=None):
         h["label_t"] = times.get(h["pr"])
         h["label_read_t"] = read_at.get(h["pr"])
     f["hold_answers"] = hold_answers()
+    f["hold_after"] = hold_file_reasons([h["pr"] for h in f["stale_holds"]])
+    named = sorted({n for v in f["hold_after"].values() for n in v})
+    f["after_state"] = {r["pr"]: (r["state"], r["closed_seen"]) for r in
+                        c.execute("SELECT pr, state, closed_seen FROM changes WHERE pr IN (%s)" % ",".join("?" * len(named)), named)} if named else {}
     # when each change's hold last ENDED (its hold label came off, or the merge loop stopped refusing it for a hold label):
     # a change that was held is not "signed and not merging" for the time it was held (7 Dec 07:33 AEDT: #85892 was warned
     # as stuck for 3 h 43 min one minute after its train-hold label was removed)
@@ -2102,6 +2106,46 @@ def label_times(holds, now, path=None, limit=12, max_age=6 * 3600, keep=True, bu
     return out, read_at
 
 
+REASON_LINE = re.compile(r"^\s*(Reason now|Reason)\s*:\s*(.*)$", re.M)
+
+
+def merge_after_of(text, pr):
+    """The changes a held change waits on, from its hold file's text -> list of PR numbers, or None if its reason is not a
+    MERGE-AFTER order. 'Reason now:' wins over 'Reason:' (L9's converted files keep the original reason above it). Only
+    the MERGE-AFTER clause counts: the text after 'MERGE-AFTER', cut at the first '. ' or '(' (#86496's line goes on to name a
+    cherry-picked #86444 that is no condition). The held change's own number is never a condition (#86478's names itself).
+    Holds written another way ('Reason: merge order ... must merge AFTER #N') are not read: L9 is asked to write every
+    merge order as 'MERGE-AFTER: #A #B'."""
+    lines = {m.group(1): m.group(2) for m in REASON_LINE.finditer(text)}
+    line = lines.get("Reason now") or lines.get("Reason") or ""
+    k = line.find("MERGE-AFTER")
+    if k < 0:
+        return None
+    clause = line[k + len("MERGE-AFTER"):]
+    cut = min([x for x in (clause.find(". "), clause.find("(")) if x >= 0] or [len(clause)])
+    out = []
+    for n in re.findall(r"#(\d+)", clause[:cut]):
+        if int(n) != pr and int(n) not in out:
+            out.append(int(n))
+    return out
+
+
+def hold_file_reasons(prs, rr=None):
+    """13 Dec 2026 (the XO, L9, the observer): most holds on signed changes are deliberate ORDERS written in
+    <rr>/HOLD-<pr>.txt ('Reason now: MERGE-AFTER W1 #86058'). STALE-HOLD read only the label's age and called them stale.
+    -> {pr: [the changes it waits on]} for the held changes whose reason is a MERGE-AFTER order ([] = none named)."""
+    out = {}
+    for pr in prs:
+        try:
+            t = open(os.path.join(rr or T.RR, f"HOLD-{pr}.txt"), errors="replace").read(20000)
+        except OSError:
+            continue
+        a = merge_after_of(t, pr)
+        if a is not None:
+            out[pr] = a
+    return out
+
+
 def hold_answers(path=None):
     """<STATE>/stale-hold-answers.txt: one line a change, '<number> <why the hold stands, who, when>'; '#' starts a comment.
     An answered hold is shown as information with its answer. -> {pr: text}"""
@@ -2124,6 +2168,35 @@ def rule_stale_hold(f):
     for h in f.get("stale_holds") or []:
         age = f["now"] - h["receipt_t"]
         if age <= STALE_HOLD_S:
+            continue
+        after = (f.get("hold_after") or {}).get(h["pr"])
+        if after is not None:   # a written merge order (13 Dec 2026): information while it waits, a warning once it is released
+            path = os.path.join(T.RR, f"HOLD-{h['pr']}.txt")
+            if not after:
+                out.append(Alert(f"STALE-HOLD #{h['pr']}", "info",
+                                 f"Change #{h['pr']} is signed at {h['head'][:8]} and held by a written merge order; no release change is "
+                                 f"named in its hold file ({path}).", {"pr": h["pr"], "head": h["head"], "merge_after": [], "age_s": age}))
+                continue
+            st = (f.get("after_state") or {})
+            merged = [n for n in after if (st.get(n) or (None, None))[0] == "MERGED"]
+            if len(merged) == len(after):
+                mt = [st[n][1] for n in merged if st[n][1]]
+                since = f["now"] - max(mt) if mt else None
+                if since is not None and since <= STALE_HOLD_S:
+                    continue
+                out.append(Alert(f"STALE-HOLD #{h['pr']}", "warn",
+                                 f"Change #{h['pr']} is signed at {h['head'][:8]} and its hold is still on, but the change(s) it waited on "
+                                 f"have merged: " + ", ".join(f"#{n}" + (f" at {clock(st[n][1])}" if st[n][1] else "") for n in merged)
+                                 + (f" ({dur(since)} ago)" if since is not None else "") + f". Its release event has happened: whoever placed "
+                                 f"the hold lifts the label and {path} now.",
+                                 {"pr": h["pr"], "head": h["head"], "merge_after": after, "released_s": since}))
+                continue
+            waiting = [n for n in after if n not in merged]
+            out.append(Alert(f"STALE-HOLD #{h['pr']}", "info",
+                             f"Change #{h['pr']} is signed at {h['head'][:8]} and held on purpose: its hold file says MERGE-AFTER "
+                             + " and ".join(f"#{n}" for n in after) + ". It releases when " + " and ".join(f"#{n}" for n in waiting)
+                             + (" merge" if len(waiting) > 1 else " merges") + "; the merge loop refusing it meanwhile is the hold working.",
+                             {"pr": h["pr"], "head": h["head"], "merge_after": after, "waiting_on": waiting, "age_s": age}))
             continue
         behind, qname = 0, None
         for q, _, _hold in QUEUES:
