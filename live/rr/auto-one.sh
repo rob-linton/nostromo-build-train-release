@@ -662,8 +662,11 @@ PY
     [[ "$hn" =~ ^[0-9]+$ && "$hm" =~ ^[0-9]+$ ]] || { skip -r "$p" "$h8" "RELOOK-BUDGET #$p $h8: launches unreadable (budget ${AUTOONE_HEAD_BUDGET:-40})"; return 1; }
     [ "$hm" -lt "${AUTOONE_RELOOK_MANY:-10}" ] || { skip -r "$p" "$h8" "RELOOK-MANY #$p $h8: $hm re-look rows; stopping for this head"; return 1; }
     [ "$hn" -lt "${AUTOONE_HEAD_BUDGET:-40}" ] || { skip -r "$p" "$h8" "RELOOK-BUDGET #$p $h8: $hn launches (budget ${AUTOONE_HEAD_BUDGET:-40})"; return 1; }
-    local hr htg hc2=${AUTOONE_HEAD_CAP:-2}; read -r hr htg <<< "$(headrows "$h8" "$H" "$p")"; [[ "$hr" =~ ^[0-9]+$ ]] || { hr=$hc2; htg=unreadable; }   # RELOOK v3.2 (1); unreadable = at the cap
-    [ "$hr" -lt "$hc2" ] || { skip -r "$p" "$h8" "RELOOK-CAP #$p $h8: $hr rows ran at this head (cap $hc2, Captain: one build per PR head; counted: ${htg:--})"; return 1; }; fi
+    # Captain 13 Dec 04:49Z (/blockers, "Remove the ceiling"): the per-head row ceiling is OFF by default (0 = no ceiling). What
+    # still stops a head: RELOOK-MANY (10 automatic re-look rows) and the 40-launch budget just above, and rr/overbudget.sh (40).
+    # AUTOONE_HEAD_CAP=<n> in the environment brings a ceiling of n back; the .bak restores the old default of 2.
+    local hr htg hc2=${AUTOONE_HEAD_CAP:-0}; read -r hr htg <<< "$(headrows "$h8" "$H" "$p")"; [[ "$hr" =~ ^[0-9]+$ ]] || { hr=$hc2; htg=unreadable; }   # RELOOK v3.2 (1); unreadable = at the cap
+    [ "$hc2" -le 0 ] || [ "$hr" -lt "$hc2" ] || { skip -r "$p" "$h8" "RELOOK-CAP #$p $h8: $hr rows ran at this head (cap $hc2, Captain: one build per PR head; counted: ${htg:--})"; return 1; }; fi
   export AUTOONE_HAVE="$CV "
   git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || { [ "$DRY" = 1 ] || timeout 120 git -C "$G" fetch -q origin "$H" 2>/dev/null; }
   git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || { skip "$p" "$h8" "head not in the clone (fetch failed)"; return 1; }
@@ -726,10 +729,10 @@ PY
   #                            owner and L9.
   #   cap-1 (1): ONE row: the test row (or, with no test step missing, the gate row); gates that must wait are logged as CAP-HIT.
   #   0: unchanged (test row + gate row = 2).
-  if [ "$rl" != 1 ]; then local fr ftg fc=${AUTOONE_HEAD_CAP:-2} fm; read -r fr ftg <<< "$(headrows "$h8" "$H" "$p")"; [[ "$fr" =~ ^[0-9]+$ ]] || { fr=$fc; ftg=unreadable; }
-    if [ "$fr" -ge "$fc" ]; then fm=$(printf '%s ' "${S[@]%%|*}" "${GT[@]}"); unset AUTOONE_RSJ
+  if [ "$rl" != 1 ]; then local fr ftg fc=${AUTOONE_HEAD_CAP:-0} fm; read -r fr ftg <<< "$(headrows "$h8" "$H" "$p")"; [[ "$fr" =~ ^[0-9]+$ ]] || { fr=$fc; ftg=unreadable; }
+    if [ "$fc" -gt 0 ] && [ "$fr" -ge "$fc" ]; then fm=$(printf '%s ' "${S[@]%%|*}" "${GT[@]}"); unset AUTOONE_RSJ
       skip -r "$p" "$h8" "CAP-HIT #$p $h8 ${fm% } :: $fr rows ran or wait at this head (cap $fc, Captain: one build per PR head; counted: ${ftg:--}); the owner and L9 decide"; return 1
-    elif [ "$fr" -ge $((fc - 1)) ] && [ ${#S[@]} -gt 0 ] && [ ${#GT[@]} -gt 0 ]; then
+    elif [ "$fc" -gt 0 ] && [ "$fr" -ge $((fc - 1)) ] && [ ${#S[@]} -gt 0 ] && [ ${#GT[@]} -gt 0 ]; then
       lg "CAP-HIT #$p $h8 ${GT[*]} :: $fr row ran or waits at this head; the test row takes the last place under the cap $fc (Captain: one build per PR head); the owner and L9 decide on these gates"; GT=(); fi; fi
   lab=$(printf '%s ' "${S[@]%%|*}")
   # RELOOK v3 (b, c) (RELOOK-CAP removed): ONE row per re-look, every missing piece of its kind in it; a test step and a gate cannot
