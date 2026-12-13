@@ -4,7 +4,7 @@
 # each with optional "+arg" parts of [A-Za-z0-9._=:,/-], one space apart, no "..". Anything else: ERROR ... refused, exit 2.
 [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR gate key refused: head is not 40 hex"; exit 2; }
 [[ "${2:-}" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || { echo "ERROR gate key refused: tagprefix outside [A-Za-z0-9_-]"; exit 2; }
-[[ "${3:-}" =~ ^(scripts|Documentation|deploy|docs|\.claude|keyservice)/[A-Za-z0-9._/-]+\.(sh|py)(\+[A-Za-z0-9._=:,/-]+)*(\ (scripts|Documentation|deploy|docs|\.claude|keyservice)/[A-Za-z0-9._/-]+\.(sh|py)(\+[A-Za-z0-9._=:,/-]+)*)*$ ]] && [[ "${3:-}" != *..* ]] \
+[[ "${3:-}" =~ ^(scripts|Documentation|deploy|docs|\.claude|keyservice|bench)/[A-Za-z0-9._/-]+\.(sh|py)(\+[A-Za-z0-9._=:,/-]+)*(\ (scripts|Documentation|deploy|docs|\.claude|keyservice|bench)/[A-Za-z0-9._/-]+\.(sh|py)(\+[A-Za-z0-9._=:,/-]+)*)*$ ]] && [[ "${3:-}" != *..* ]] \
   || { echo "ERROR gate key refused: the gate list is not scripts/, Documentation/, deploy/, docs/, .claude/ or keyservice/<path>.sh|.py tokens (allowed: letters, digits . _ / - and +args of . _ = : , / -)"; exit 2; }
 # CAPTAIN ORDER 12 Dec 01:13 AEDT rule 4 (L6 12 Dec, XO B second finding: moved ABOVE the slot pick, so an over-budget row never takes a pick or a PACE start). PR = L6_PLACE_PR, else L6_HEADCHECK word 1, else from the tag/hint.
 . /var/tmp/example-lane/rr/overbudget.sh; _obp=${L6_HEADCHECK:-}; _obp=${L6_PLACE_PR:-${_obp%% *}}; if l6_overbudget "$_obp" "${2:-} ${SLOTPICK_TAGHINT:-}"; then exit 3; fi
@@ -179,6 +179,10 @@ set -- $G; case " $G " in *check-tests-lane*|*check-vector-security-suites*) l6l
 case " $G " in *test-lakekeeper-fips-runtime*) case " ${L6_STEP_ENV:-} " in *" LK_RT_PG_PORT="*) ;; *) L6_STEP_ENV="${L6_STEP_ENV:+$L6_STEP_ENV }LK_RT_PG_PORT=$((61000 + RANDOM % 4500))"; echo "GATEROW-LKPORT $L6_STEP_ENV";; esac;; esac
 ( . ./slot${L6_SLOT}-q.sh; P="$P|STEPSECS|LOAD|VERDICT|FAILED|COULD NOT LOOK|floor|^test result|PASS|FAIL|^GATEEV|^RCC-CONTEXTS-SHIPPED|^L6-LAKEKEEPER-BIN|^CHECK-TESTS-LANE-BASE|^TL-BASE-PRIOR|^TL-BASE-RESTORED|^NARROW-BASE-SCRIPTS "
 [ "${L6_GATEROW_CMDLINE:-0}" = 1 ] && P="$P|^GATE-CMD "   # L6 5 Dec (c): the row log keeps the GATE-CMD line (flag only)
+# L6 13 Dec (XO install-first, observer on signer .49 STV): a row holding a self-test token in one of the other spellings
+# (+--selftest, +self-test, +selftest; local-gates.tsv uses them for 6 scripts) keeps its GATE-CMD line too, flag or not.
+case " $G " in *"+--selftest "*|*"+self-test "*|*"+selftest "*) l6stv=1;; *) l6stv=0;; esac
+[ "${L6_GATEROW_CMDLINE:-0}" != 1 ] && [ $l6stv = 1 ] && P="$P|^GATE-CMD "
 # L6 5 Dec 01:0xZ (XO OK, L9 row-evidence fix; evidence only): the per-step result grep also keeps cargo's 'Running'/'Doc-tests' lines, so the signer can tie each 'test result' to its binary and crate (a green --all row then credits db/audit/iceberg). No test selection or verdict change.
 eval "$(declare -f q | sed 's/head -n 40/head -n 400/; s/grep -E -A4/grep -E -A6/; s/tail -n 8/tail -n 30/; s#grep -E '\''^test result'\'' /tmp/l6o#grep -E '\''^ *Running |^ *Doc-tests |^test result'\'' /tmp/l6o#')"
 # L6 12 Dec (XO minute 12:2xZ, disk mid-row; STAGED): a whole-suite row (check-tests-lane.sh +--all) starts the DISK-MIDROW watcher (rr/l6-diskmid.snip) right after
@@ -186,7 +190,7 @@ eval "$(declare -f q | sed 's/head -n 40/head -n 400/; s/grep -E -A4/grep -E -A6
 case " $G " in *" scripts/check-tests-lane.sh+--all "*) eval "$(declare -f q | sed 's#after clean; exit 3; }"#after clean; exit 3; }; l6dmF=${L6_MIDROW_FLOOR:-500}; l6dmtag=$tag; $(cat /var/tmp/example-lane/rr/l6-diskmid.snip)"#')";; esac
 # L6 5 Dec (c; L9: exactly ONE GATE-CMD line per script per row): with the flag, the T: tail section of q() skips GATE-CMD
 # lines (the P grep keeps the one line); without the flag q() is untouched.
-if [ "${L6_GATEROW_CMDLINE:-0}" = 1 ]; then eval "$(declare -f q | sed 's#tail -n 30 \(/tmp/l6o[^;]*\);;#grep -av ^GATE-CMD \1 | tail -n 30;;#')"; fi
+if [ "${L6_GATEROW_CMDLINE:-0}" = 1 ] || [ "${l6stv:-0}" = 1 ]; then eval "$(declare -f q | sed 's#tail -n 30 \(/tmp/l6o[^;]*\);;#grep -av ^GATE-CMD \1 | tail -n 30;;#')"; fi
 # Build-train optimiser 12 Dec (Captain's train; L6 defect 02:44Z: a 7-gate gaterow for #86239 was refused before launch, 132,425
 # bytes over one ssh argument, MAX_ARG_STRLEN 131,071, after the base-tip overlay and the GATEEV snippet grew each step). As
 # queue-X-l9union.sh has done since 4 Dec (L9, #85378), the row's command goes to the host on STDIN as its input file
@@ -339,6 +343,9 @@ print(base64.b64encode(json.dumps(d).encode()).decode())' 2>/dev/null) || l6rcb=
   # other step, flag or not (plain gates, a legacy +--self-test under its plain label, other args), is byte-identical.
   lb=$(basename $g .sh); l6gc=
   if [ "${L6_GATEROW_CMDLINE:-0}" = 1 ] && [ "$ga" = " --self-test" ]; then lb="$lb+self-test"; l6gc="echo GATE-CMD T:$lb $g$ga; "; fi
+  # L6 13 Dec (XO install-first, signer .49 STV): the other self-test spellings (exactly one arg: --selftest, self-test, selftest)
+  # are labelled T:<name>+self-test with their one GATE-CMD line (the real args), flag or not; the gate command is unchanged.
+  case "$ga" in " --selftest"|" self-test"|" selftest") lb="$lb+self-test"; l6gc="echo GATE-CMD T:$lb $g$ga; ";; esac
   # L6 5 Dec 20:2xZ (XO, no root): the pinned FIPS Lakekeeper lives at ~/review_lane/tools/lakekeeper-0.13.8 on each build host. Every
   # gate step exports LAKEKEEPER_BIN to it ONLY when that file is executable there and the caller set none; otherwise nothing changes.
   l6lk="if [ -z \"\${LAKEKEEPER_BIN:-}\" ] && [ -x \$HOME/review_lane/tools/lakekeeper-0.13.8 ]; then export LAKEKEEPER_BIN=\$HOME/review_lane/tools/lakekeeper-0.13.8; echo L6-LAKEKEEPER-BIN \$LAKEKEEPER_BIN; fi; "
