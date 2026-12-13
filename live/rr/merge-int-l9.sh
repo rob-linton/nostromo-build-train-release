@@ -39,11 +39,16 @@ for e in "$@"; do p=${e%%:*}; h=${e#*:}
   echo "$(date -u +%TZ) MERGE #$p head ${h:0:12} integration ${EXP:0:12} checks=$4" | tee -a $LOG
   # XO 2 Dec: a sync FROM main lands as a MERGE COMMIT (so the merge-base moves; the next sync carries only new commits);
   # feature PRs stay squash. A sync = title "merge: main <sha> into integration/ExampleOrg-agents" AND that sha is in the head's
-  # history AND on origin/main. Anything else (or an unreadable check) = squash.
-  how=--squash; t=$(gh pr view $p --json title -q .title 2>/dev/null)
+  # history AND on origin/main. Anything else = squash, EXCEPT (L6 14 Dec; observer OK 09:02 AEDT; XO yes): a head branch
+  # PR/l1-sync-* that did not qualify, or a PR whose title/branch could not be read (one gh call), = STOP exit 15, never squash.
+  # Known and NOT covered by the guard (old behaviour, observer 09:03 AEDT): a non-sync branch whose title is the sync form and
+  # whose sha is in its history and on main lands with --merge (fixture case feature-with-sync-title).
+  how=--squash; pj=$(gh pr view $p --json title,headRefName -q '.headRefName+" "+.title' 2>/dev/null); hb=${pj%% *}; t=${pj#"$hb"}; t=${t# }
   if [[ "$t" =~ ^merge:\ main\ ([0-9a-f]{7,40})\ into\ integration/ExampleOrg-agents ]]; then ms=${BASH_REMATCH[1]}
     git fetch -q origin main "+refs/pull/$p/head:refs/l9m/pr$p" 2>/dev/null
     git merge-base --is-ancestor "$ms" "refs/l9m/pr$p" 2>/dev/null && git merge-base --is-ancestor "$ms" origin/main 2>/dev/null && how=--merge; fi
+  if [ "$how" = --squash ] && { [ -z "$hb" ] || [[ "$hb" == PR/l1-sync-* ]]; }; then
+    echo "STOP #$p: sync branch '${hb:-UNREADABLE}' would squash (title '$t' did not qualify for --merge); retitle 'merge: main <sha> into integration/ExampleOrg-agents'" | tee -a $LOG; exit 15; fi
   echo "  method $how" | tee -a $LOG
   # XO 11 Dec (no-AI-trailer rule; observer YES 12 Dec 09:2x AEDT, delegated, via XO): a SQUASH composes its own message (squash-msg.py: subject "<title> (#N)",
   # body = the PR's commit messages with Co-Authored-By / Generated-with lines stripped; rc 1 if one survives) instead of

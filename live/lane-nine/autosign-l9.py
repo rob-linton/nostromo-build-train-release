@@ -914,10 +914,13 @@ def tlf_decision(d_, logs, newest, p, H):
                 cmd = step_cmd(g, labnode_b)
                 if not cmd: continue
                 _n, _m, targets = named_tests(cmd)
-                if prog not in (targets or ()): continue
+                nxn = 0
+                if prog not in (targets or ()):
+                    nxn, nxu = nx_credit(prog, None, cmd, (logs[g].get('ub') or {}).get(labnode_b))   # L9 14 Dec NXNAMED: an -E step
+                    if not nxn: continue
                 if vacuous(cmd, logs[g].get('tc', {}).get(labnode_b)): continue
             except Exception: continue
-            cred = f'{labnode_b} in {g}'; break
+            cred = f'{labnode_b} in {g}' + (f' (nextest -E {nxu[0]} {nxu[1]}: {nxn} ran)' if nxn else ''); break
         lines.append(f'TLF: {prog} n={n} {cls}: ' + (f'green named row {cred}' if cred else 'NO green named row at this head'))
         if not cred: missing.append(prog)
     if missing:
@@ -1836,6 +1839,120 @@ def vacuous(cmd, tc):
     if tc['tot'] > 0: return None
     return 'names ' + (' '.join('--test ' + t for t in sorted(targets)) if targets else 'a test filter') + ' but ran 0 tests'
 
+# L9 14 Dec NXNAMED (XO: L6 NEXTEST-V1 item 5; observer reviews): a named step may now be `nextest-lanes.sh ... -- -p <crate>
+# -E '<filterset>'` instead of `cargo test --test <program>`. nx_filter_units() reads ONLY the exact filterset shapes L6's
+# named-cover.py writes, and returns the units the filter runs WHOLE: ('bin', X) for binary(=X) alone (a whole test program),
+# ('stem', S, P) for binary(=P) & test(/^S::/) (one folded test file inside program P). Anything else (test(=name), a regex
+# other than /^S::/, not/-/and words, a $VAR) is None: no unit, so nothing is credited from it (fail closed).
+_NX_STEM_T = r'test\(/\^([A-Za-z0-9_]+)::/\)'
+
+
+def _nx_split_or(e):
+    """Pure. Top-level ' | ' parts of filterset e, or None on unbalanced parentheses."""
+    parts, d, cur = [], 0, ''
+    for ch in e:
+        if ch == '(': d += 1
+        elif ch == ')':
+            d -= 1
+            if d < 0: return None
+        if ch == '|' and d == 0: parts.append(cur); cur = ''
+        else: cur += ch
+    if d != 0: return None
+    parts.append(cur); return [x.strip() for x in parts]
+
+def _nx_unwrap(t):
+    """Pure. t without ONE outer pair of parentheses that wraps all of it."""
+    if not (t.startswith('(') and t.endswith(')')): return t
+    d = 0
+    for i, ch in enumerate(t):
+        d += ch == '('; d -= ch == ')'
+        if d == 0 and i < len(t) - 1: return t
+    return t[1:-1].strip()
+
+def nx_filter_units(e):
+    """Pure. The set of units filterset e runs whole, or None when any part is not an exact named-cover.py shape."""
+    if not isinstance(e, str) or not e.strip() or '$' in e or '`' in e: return None
+    parts = _nx_split_or(e.strip())
+    if not parts: return None
+    units = set()
+    for t in parts:
+        t = _nx_unwrap(t)
+        m = re.fullmatch(r'binary\(=([A-Za-z0-9_]+)\)', t)
+        if m: units.add(('bin', m.group(1))); continue
+        m = re.fullmatch(r'binary\(=([A-Za-z0-9_]+)\)\s*&\s*(.+)', t)
+        if not m: return None
+        prog, rest = m.group(1), _nx_unwrap(m.group(2).strip())
+        ss = _nx_split_or(rest)
+        if not ss: return None
+        for x in ss:
+            mm = re.fullmatch(_NX_STEM_T, x)
+            if not mm or mm.group(1) == prog: return None
+            units.add(('stem', mm.group(1), prog))
+    return units or None
+
+_NX_VAL_OK = {'-p', '--package', '--features', '-F', '-E', '--filter-expr', '--test-threads', '--retries'}
+_NX_FLAG_OK = {'--locked', '--no-fail-fast', '--all-features', '--no-default-features'}
+
+def nx_step_units(cmd):
+    """Pure. [(crate, units)] for each nextest invocation of cmd (nextest-lanes.sh normalised as in named_tests) that has
+    exactly -p <crate>, one or more -E filtersets all readable by nx_filter_units, and nothing else that could narrow or split
+    the run (a bare name filter, --test/--bin/--lib, --partition, --skip, --exact, --run-ignored, any unlisted flag): such an
+    invocation contributes nothing (fail closed)."""
+    import shlex
+    try:
+        lx = shlex.shlex(cmd or '', posix=True, punctuation_chars=True); lx.whitespace_split = True; toks = list(lx)
+    except ValueError: return []
+    inv, cur = [], []
+    for t in toks:
+        if t in ('&&', '||', ';', '|', '(', ')', '&', ';;'): inv.append(cur); cur = []
+        else: cur.append(t)
+    inv.append(cur); out = []
+    for tk in inv:
+        if any(t.endswith('nextest-lanes.sh') for t in tk) and '--' in tk: tk = ['nextest'] + tk[tk.index('--') + 1:]
+        elif 'nextest' in tk: tk = tk[tk.index('nextest'):]
+        else: continue
+        rest = tk[1:]; rest = rest[1:] if rest[:1] == ['run'] else rest
+        crates, exprs, ok, k = [], [], True, 0
+        while k < len(rest):
+            t = rest[k]
+            if re.fullmatch(r'[0-9]*[<>&]+.*', t): break   # a redirect ends the invocation's arguments
+            if '=' in t and t.startswith('--'): kk, v = t.split('=', 1); k += 1
+            elif t in _NX_VAL_OK:
+                if k + 1 >= len(rest): ok = False; break
+                kk, v = t, rest[k + 1]; k += 2
+            elif t in _NX_FLAG_OK: k += 1; continue
+            else: ok = False; break
+            if kk not in _NX_VAL_OK: ok = False; break
+            if kk in ('-p', '--package'): crates.append(v)
+            elif kk in ('-E', '--filter-expr'): exprs.append(v)
+        if not ok or len(crates) != 1 or not exprs: continue
+        us = set()
+        for e in exprs:
+            u = nx_filter_units(e)
+            if u is None: ok = False; break
+            us |= u
+        if ok: out.append((crates[0], us))
+    return out
+
+def nx_unit_ran(ub_lab, crate, unit):
+    """Pure. >= 1 test of this unit ran in the step (collector @@UB): ('bin', X) -> NX:<crate>::X PASS ids; ('stem', S, P) ->
+    FOLD:S (NXFOLD: own PASS ids under P's api_NN program, no other status for S)."""
+    ub_lab = ub_lab or {}
+    if unit[0] == 'bin': return sum(n for k, n in ub_lab.items() if k.startswith('NX:') and _tnorm(k[3:].partition('::')[0]) == _tnorm(crate)
+                                    and _tnorm(k[3:].partition('::')[2]) == _tnorm(unit[1]))
+    return ub_lab.get('FOLD:' + unit[1], 0)
+
+def nx_credit(name, crate, cmd, ub_lab):
+    """Pure. (count, unit) when a nextest -E invocation of cmd (for crate, or any crate when crate is None) runs program or
+    folded file `name` WHOLE and >= 1 of its tests ran in this step; else (0, None)."""
+    for c, us in nx_step_units(cmd):
+        if crate is not None and _tnorm(c) != _tnorm(crate): continue
+        for u in sorted(us):
+            if _tnorm(u[1]) != _tnorm(name): continue
+            n = nx_unit_ran(ub_lab, c, u)
+            if n >= 1: return n, u
+    return 0, None
+
 LAST_IGN = []
 
 # XO ruling 3 Dec (interim until L8's ETXTBSY fix is on main): a RED sampleci-ctl parallel step pairs with a SERIAL green at the
@@ -2702,7 +2819,10 @@ def docs_reader_credit(need, newest, logs, cmd_fn=None):
             except Exception: cmd = ''
             if not re.search(rf'(?:^|\s)(?:-p|--package)(?:\s+|=){re.escape(crate)}(?:\s|$)', cmd): continue
             _, _, targets = named_tests(cmd)
-            if binary not in targets: continue
+            if binary not in targets:
+                nxn, nxu = nx_credit(binary, crate, cmd, (logs.get(f, {}).get('ub') or {}).get(lab))   # L9 14 Dec NXNAMED: an -E step
+                if nxn >= 1: ok_ = f'{lab} in {os.path.basename(f)} ran {nxn} (nextest -E {nxu[0]} {nxu[1]})'; break
+                continue
             tc = logs.get(f, {}).get('tc', {}).get(lab) or {}
             keys = tc.get('keys') or {}
             kn = [k for k in keys if fnmatch.fnmatch(k, f'tests/{binary}.rs') or fnmatch.fnmatch(k, f'tests/{binary}/main.rs')]
@@ -4046,7 +4166,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-14.56+sec:'   # .56 L9 14 Dec GENPAGES (XO panel MAJOR; observer reviews): a citation-line-number-only file under Documentation/verification/, or a catalogue doc in a feature PR, refuses (strip it, the cut regenerates); window/ heads and the main-into-int sync PR exempt   # .55 L9 14 Dec NXFOLD (L6 nextest recipe; observer conditions): a nextest PASS id 'sample_project-api::api_NN <stem>::<test>' credits FOLD:<stem> (>=1 own PASS, no other status line for the stem); AC_EXTRA_LABELS adds T:check-chat-design-citations-plain to ANCHORS-AT-CUT; BOUNDED-ORDER (expired 20:28:47Z 13 Dec) removed   # .54 L9 13 Dec SERIAL-TAIL guard (XO; observer KEEPs the tail): green T:api-full with the tail exclusion and no T:api-full-serial-tail in its row = NOT-RUN   # .53 L9 13 Dec CATCREDIT (XO standing A: + observer conditions; expires 15 Dec 01:00Z)   # .52 L9 13 Dec GC3 (XO (B), observer review of .50): an args key is credited by the newest exact-args GATE-CMD record at the head (green step + gate_evidence); bare/other-args records are not evidence   # .51 L9 13 Dec MUTK (L7 #86319; XO: install-first, observer reviews): an exact 'MUTANT-KILLED Mn rc=N (k/k killers red)' line counts as the step red-once proof like RED-SHOWN (still needs a FAILED. 0 passed; N failed line)   # .50 L9 13 Dec GC2 (XO item 3, L6 gaterow stage2): the GATEEV re-file to +--self-test needs a +self-test label and takes the four spellings; selftest_run takes the four; an args arm key needs a GATE-CMD args match where one exists   # .49 L9 13 Dec VMQ+STV (XO, observer direction): test-build-vm-queue.sh credits only its pinned --mutants run ('mutants: all caught'); the self-test spellings --selftest/self-test/selftest take only the self-test route like --self-test   # .48 L9 13 Dec STX (L6 fixture: over-credit): an arm "<script> --self-test" key is credited only by its +self-test row, never by a plain T:<script> run   # .47 L9 13 Dec RESTACK-READ (found on #86374; XO YES install-first): RESTACK-CREDIT reads the crate from each `READ <crate> ...` line of readers --select, not the word READ; any other line shape fails closed   # .46 L9 13 Dec MAIN-POSTER (observer finding via XO, install-first): on a main PR no one-off drops the Rust/Dart CI-DISABLED reasons ci-status-post.py enforces   # .45 L9 13 Dec CTBG-STRICT (XO ask #86374; observer + XO first): SELFTEST_STRICT credits ci-test-baseline-grade.py --self-test only on its exact "SELF-TEST PASS" line, floor 13   # .44 L9 13 Dec SIGNED-SKIP (optimiser ask; observer + XO first): a SIGN that could not be queued is not re-graded while its inputs are unchanged; only its queue conditions are re-read   # .43 L9 13 Dec VLT-STRICT (XO minute ~23:5xZ + observer YES): SELFTEST_STRICT credits check-vector-live-tiers-selftest.sh only on its exact "SELF-TEST PASS (N arms)" line   # .42 L9 12 Dec PKG-NARROW (observer ruling via XO ~21:3xZ): check-sampleci-package-manifest per PR only for its own scripts / package-manifest.tsv   # .41 L9 12 Dec FGATE-CARGO (XO minute ~20:5xZ): a crate Cargo.toml edit is gated only for [features] / optional or feature-gated deps   # .40 L9 12 Dec BIN-NARROW (XO direct minute ~20:3xZ, install-first): check-bin-target-tests kept per PR only for its own files or CUT3-KEEP   # .39 L9 12 Dec BODY-KW (optimiser ask): the merge bar's closing-keyword refusal shown at sign time   # .38 L9 12 Dec CUT-RED (XO direct minute ~19:1xZ): moved-to-cut gates not graded per PR whatever rc; ran reds -> rr/cut-watch.tsv   # .37 L9 12 Dec FOLD (XO YES ~18:4xZ): api-fold-ci-run.sh steps + '=== fold stem' per-file counts   # .36v VEC-NARROW   # .36v L9 12 Dec VEC-NARROW (XO panel MAJOR ~18:4xZ): check-vector-security-suites per PR only for CUT3-KEEP.txt (named leak fixes)   # .35 L9 12 Dec DEPADV: a green T:dependency-advisory-new (new=0, this head, the lock scanned) credits the Dependency Review CI-DISABLED reasons   # .34 L9 12 Dec EMPTYDB: a GATE_SUCCESS_MAP_V2 entry for scripts/test-lane-empty-db-test.sh (#86290)   # .33 L9 12 Dec CI-GO: xo_go_apply also runs on the CI-DISABLED reasons   # .32 L9 12 Dec MOVED-TO-CUT: the signer reads rr/moved-to-cut.txt (observer ruling via XO; staged)
+GRADE_VERSION = '2026-12-14.57+sec:'   # .57 L9 14 Dec NXNAMED (XO: NEXTEST-V1 item 5): TLF + docs-reader credit read nextest -E units (nx_filter_units; exact named-cover shapes; >=1 own PASS per unit)
+_GV56 = '2026-12-14.56+sec:'   # .56 L9 14 Dec GENPAGES (XO panel MAJOR; observer reviews): a citation-line-number-only file under Documentation/verification/, or a catalogue doc in a feature PR, refuses (strip it, the cut regenerates); window/ heads and the main-into-int sync PR exempt   # .55 L9 14 Dec NXFOLD (L6 nextest recipe; observer conditions): a nextest PASS id 'sample_project-api::api_NN <stem>::<test>' credits FOLD:<stem> (>=1 own PASS, no other status line for the stem); AC_EXTRA_LABELS adds T:check-chat-design-citations-plain to ANCHORS-AT-CUT; BOUNDED-ORDER (expired 20:28:47Z 13 Dec) removed   # .54 L9 13 Dec SERIAL-TAIL guard (XO; observer KEEPs the tail): green T:api-full with the tail exclusion and no T:api-full-serial-tail in its row = NOT-RUN   # .53 L9 13 Dec CATCREDIT (XO standing A: + observer conditions; expires 15 Dec 01:00Z)   # .52 L9 13 Dec GC3 (XO (B), observer review of .50): an args key is credited by the newest exact-args GATE-CMD record at the head (green step + gate_evidence); bare/other-args records are not evidence   # .51 L9 13 Dec MUTK (L7 #86319; XO: install-first, observer reviews): an exact 'MUTANT-KILLED Mn rc=N (k/k killers red)' line counts as the step red-once proof like RED-SHOWN (still needs a FAILED. 0 passed; N failed line)   # .50 L9 13 Dec GC2 (XO item 3, L6 gaterow stage2): the GATEEV re-file to +--self-test needs a +self-test label and takes the four spellings; selftest_run takes the four; an args arm key needs a GATE-CMD args match where one exists   # .49 L9 13 Dec VMQ+STV (XO, observer direction): test-build-vm-queue.sh credits only its pinned --mutants run ('mutants: all caught'); the self-test spellings --selftest/self-test/selftest take only the self-test route like --self-test   # .48 L9 13 Dec STX (L6 fixture: over-credit): an arm "<script> --self-test" key is credited only by its +self-test row, never by a plain T:<script> run   # .47 L9 13 Dec RESTACK-READ (found on #86374; XO YES install-first): RESTACK-CREDIT reads the crate from each `READ <crate> ...` line of readers --select, not the word READ; any other line shape fails closed   # .46 L9 13 Dec MAIN-POSTER (observer finding via XO, install-first): on a main PR no one-off drops the Rust/Dart CI-DISABLED reasons ci-status-post.py enforces   # .45 L9 13 Dec CTBG-STRICT (XO ask #86374; observer + XO first): SELFTEST_STRICT credits ci-test-baseline-grade.py --self-test only on its exact "SELF-TEST PASS" line, floor 13   # .44 L9 13 Dec SIGNED-SKIP (optimiser ask; observer + XO first): a SIGN that could not be queued is not re-graded while its inputs are unchanged; only its queue conditions are re-read   # .43 L9 13 Dec VLT-STRICT (XO minute ~23:5xZ + observer YES): SELFTEST_STRICT credits check-vector-live-tiers-selftest.sh only on its exact "SELF-TEST PASS (N arms)" line   # .42 L9 12 Dec PKG-NARROW (observer ruling via XO ~21:3xZ): check-sampleci-package-manifest per PR only for its own scripts / package-manifest.tsv   # .41 L9 12 Dec FGATE-CARGO (XO minute ~20:5xZ): a crate Cargo.toml edit is gated only for [features] / optional or feature-gated deps   # .40 L9 12 Dec BIN-NARROW (XO direct minute ~20:3xZ, install-first): check-bin-target-tests kept per PR only for its own files or CUT3-KEEP   # .39 L9 12 Dec BODY-KW (optimiser ask): the merge bar's closing-keyword refusal shown at sign time   # .38 L9 12 Dec CUT-RED (XO direct minute ~19:1xZ): moved-to-cut gates not graded per PR whatever rc; ran reds -> rr/cut-watch.tsv   # .37 L9 12 Dec FOLD (XO YES ~18:4xZ): api-fold-ci-run.sh steps + '=== fold stem' per-file counts   # .36v VEC-NARROW   # .36v L9 12 Dec VEC-NARROW (XO panel MAJOR ~18:4xZ): check-vector-security-suites per PR only for CUT3-KEEP.txt (named leak fixes)   # .35 L9 12 Dec DEPADV: a green T:dependency-advisory-new (new=0, this head, the lock scanned) credits the Dependency Review CI-DISABLED reasons   # .34 L9 12 Dec EMPTYDB: a GATE_SUCCESS_MAP_V2 entry for scripts/test-lane-empty-db-test.sh (#86290)   # .33 L9 12 Dec CI-GO: xo_go_apply also runs on the CI-DISABLED reasons   # .32 L9 12 Dec MOVED-TO-CUT: the signer reads rr/moved-to-cut.txt (observer ruling via XO; staged)
 _GV31 = '2026-12-12.31+sec:'   # .31 L9 12 Dec: emit prints every G: gated-missing and R: running line past the 8-line summary (launch-missing reads them); --gated-decide passes the head's green-step evidence (GATED-NARROW); + SECURITY_GATES_SHA   # .30 L9 12 Dec HERMETIC pin TMPDIR=/tmp (L6: /home/builduser/tmp-s13y does not exist on worker_b); .29 L9 12 Dec HERMETIC (test-secrets-off-argv-s13y credited only from a GATE-ENV=clean env -i row; observer (4)) + API-ONLY-CLOSURE (the api-only-build keep reads only src/build files of crates in sample_project-api's normal+build dependency closure)   # .28 L9 12 Dec GATE-INVERT (observer ruling for the Captain: an ordinary unmapped gate credits on rc 0 + repo script + bare command + end line + clean vacuity screen; security gates (rr/security-gates.txt, missing = all) keep the positive line)
 _GV27 = '2026-12-12.27'   # .27 L9 12 Dec GATED-NARROW (a test file's plain cfg(feature) covered by a green step that ran it; observer YES)   # .26 L9 12 Dec EVIDENCE-EXEMPT (Documentation/**/evidence/** needs no unit test; XO standing minute)   # .25 L9 12 Dec XO-REQUIRE (xo-require.txt: a named reason per PR+head; XO order #86231)   # .18 L9 12 Dec KILLED-NO-STEP: a row ended rc=143/137 with no step is no reason (its labels stay needed; Captain via optimiser); .17 L9 12 Dec FX (observer review after MB): a RED at the head of a moved gate / variant / api-only build blocks again (unless INHERITED); only missing / NOT-RUN / CB / N: need is dropped; lint-only clippy red stays a note; .16 L9 12 Dec MB: share-cap + 4 NOT-ARM gates join CUT3 (N: dropped, option (i)); red moved variants / api-only-build dropped; red lint-only clippy steps dropped under CLIPPY-AT-CUT; docs path asks no check-anchors and no union (Captain 08:3xZ; standing ruling); .15 L9 12 Dec INHERITED (#1): a red whose every failing item is red in a PR-less row at the merge-base or base tip no longer blocks (Captain 08:01:41Z; observer conditions; standing ruling); .14 L9 12 Dec FGATE-AT-CUT (b): feature variants + check-api-only-build off the per-PR need unless feature-gated code is touched (Captain ~08:2xZ; standing ruling); .13 L9 12 Dec CUT3 (c): +check-sampleci-package-manifest, +check-retrieval-eval off the per-PR need; (d) class-release.txt no longer orders the round (Captain ~08:2xZ); .12 L9 12 Dec CUT3: vector-suites, bin-target-tests, governance battery off the per-PR need (Captain 08:01:41Z #3/#4; observer exception (b); XO standing ruling, installed on build); .11 L9 12 Dec CLIPPY-AT-CUT flag (t_clippy_at_cut; Captain option 1 via optimiser; observer read pending); .10 L9 12 Dec LANE-OWN accepts a reason-only scripts/test-feature-policy.tsv edit (optimiser (b), observer; #86304); .9 L9 12 Dec CI-DISABLED follow-up: tools-desktop refuse, other dependency locks refuse, Cargo.lock INTERNAL-ONLY / T:cargo-deny (observer read pending); .8 L9 12 Dec CI-DISABLED (ci_disabled_decide; optimiser YES + observer read); .7 L9 12 Dec V2 map += Documentation/verification/site/regenerate.sh --check (#86247; observer YES); .6 L9 12 Dec V2 map += test-lane-claim-race-test (#86290; XO: map entry; observer YES); .5 L9 12 Dec strict map += the 3 test-check-vector-security-suites-* tests (#86274; XO route (a); observer YES); .4 L9 12 Dec success map += deploy/test-connection-egress-classify.sh (L4 #85440; observer YES); .3 L9 12 Dec @@PK kept-log line may carry STEPSECS= (bug fix to the MAIN-INHERITED credit; XO YES + observer conditions); .2 L9 12 Dec TLF (a red tests-lane row judged per failed program; XO+observer reconciled ruling); .1 L9 12 Dec TL-NOT-REQUIRED (arm tests-lane NOT-RUN/CB no longer refuses; Captain order via XO, piece 3); .1 L9 11 Dec MAIN-INHERITED-RED (pk_inherit_decision; XO minute + observer YES, expires 48 h after #86234); .12 L9 10 Dec NOT-ARM row credit (notarm_row_credit; XO + observer (a)); L9 11 Dec: test-quiet-console strict + MIN 11 (#85669); .9 LANE-OWN (a lane-own-files PR: the green strict T:test-check-tests-lane row credits the lane)
 # Observer (via XO, 9 Dec): every DATA or helper file the grading reads is keyed by its own stat, so a data edit clears the

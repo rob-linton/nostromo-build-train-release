@@ -86,6 +86,50 @@ def needs(path):
     if LICENSE_USE.search(t): fs.add('test-license-injection')
     if os.path.basename(path)[:-3] in CI_SUITE_PROGS: fs |= ci_api_features() & declared(cd)
     return fs
+# L6 14 Dec (XO 07:44 URGENT, staged nextest-v1; install-first, observer reviews): sample_project-api's named step runs under
+# nextest-lanes, as the suite does (one process and one fresh lane per test), so a green or red no longer depends on which
+# other tests shared the process or ran before it. Pre-fold sha: -E 'binary(=<stem>) | ...'. Fold sha (tests/fold/groups.tsv):
+# the stem is a module inside an api_NN program, so -E '(binary(=api_NN) & (test(/^<stem>::/) | ...)) | ...', mapped by
+# rr/fold-translate.sh map at THIS sha (L6_FOLD_TX_SH overrides). The full log stays on the host (RAW=, the signer's collector
+# reads it for nextest PASS ids); the row log gets FAIL lines, Starting and Summary. A map refusal (or any error) falls back
+# to the old cargo step, which the placement-time fold translator then rewrites or refuses as before (NEXTEST-FALLBACK in
+# autocover.log). The W1 F14 tripwire step and every other crate are unchanged. NAMED_NX_SLOTS overrides the slot count
+# (default: one per stem, at most 4). In plain English: the API's named tests now run the way the full suite runs them.
+FTX = os.environ.get('L6_FOLD_TX_SH') or '/var/tmp/example-lane/rr/fold-translate.sh'
+def nx_log(msg):
+    try:
+        import time; open(os.environ.get('NAMED_COVER_LOG') or '/var/tmp/example-lane/rr/autocover.log', 'a').write(
+            time.strftime('%H:%M:%SZ', time.gmtime()) + f' {msg} #{pr} {H[:8]}\n')
+    except OSError: pass
+def nx_filter(stems):
+    """The -E filterset for these stems at H, or None (fold map refused or unreadable: fail back to the cargo form)."""
+    try:
+        r = subprocess.run(['bash', FTX, 'map', H] + list(stems), capture_output=True, text=True, timeout=240,
+                           env=dict(os.environ, L6_FOLD_GIT=C), stdin=subprocess.DEVNULL)
+    except Exception as e: nx_log(f'NEXTEST-FALLBACK fold map raised {type(e).__name__}'); return None
+    ln = [l.split() for l in r.stdout.splitlines() if l.startswith('FOLD-MAP')]
+    if r.returncode == 0 and len(ln) == 1 and ln[0][:2] == ['FOLD-MAP', 'PRE-FOLD']:
+        return ' | '.join(f'binary(={s})' for s in stems)
+    mp_ = {l[1]: l[2] for l in ln if len(l) == 3 and l[0] == 'FOLD-MAP'}
+    if r.returncode != 0 or set(mp_) != set(stems) or not all(re.fullmatch(r'[A-Za-z0-9_]+', x) for x in list(mp_) + list(mp_.values())):
+        nx_log(f'NEXTEST-FALLBACK fold map rc={r.returncode}: ' + ' '.join(' '.join(l) for l in ln)[:200]); return None
+    grp = {}
+    for s in stems: grp.setdefault(mp_[s], []).append(s)
+    parts = []
+    for prog, ss in sorted(grp.items()):
+        if ss == [prog]: parts.append(f'binary(={prog})'); continue   # a stem the fold left as its own program
+        t = ' | '.join(f'test(/^{s}::/)' for s in ss)
+        parts.append(f'binary(={prog}) & ' + (t if len(ss) == 1 else f'({t})'))
+    return parts[0] if len(parts) == 1 else ' | '.join(f'({p})' for p in parts)
+def nx_named(pkg, fa, stems):
+    fs = nx_filter(stems)
+    if fs is None: return None
+    k = os.environ.get('NAMED_NX_SLOTS') or str(min(4, len(stems)))
+    if not re.fullmatch(r'[1-9][0-9]?', k): return None
+    return (f'T:{pkg}-named|( D=$HOME/review_lane/raw/named; mkdir -p $D; R=$(mktemp -p $D {H[:8]}-api-XXXXXX.out) || exit 2; '
+            f'../scripts/nextest-lanes.sh --slots {k} --fresh test -- --locked -p {pkg}{fa} -E \'{fs}\' --no-fail-fast > $R 2>&1; l6r=$?; '
+            "echo RAW=$R; grep -aE '^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT) \\[' $R | sed -E 's/\\[[^]]*\\]//' | sort -u; "
+            "grep -aE '^ *Starting [0-9]+ tests? |^ *Summary \\[|^nextest-lanes: |^error' $R | tail -n 8; (exit $l6r) )")
 out = []
 crates = {}
 for f in files:
@@ -117,7 +161,8 @@ for cd, rel in sorted(crates.items()):
               and re.search(r'^//!.*\bcluster-mode\b', show(f'{cd}/tests/{p}.rs'), re.M)]
         rest = [p for p in progs if p not in tw]
         if rest:
-            out.append(f'T:{pkg}-named|( @TL@ cargo test --locked --no-fail-fast {mp}-p {pkg}{fa} ' + ' '.join('--test ' + p for p in rest) + ' -- --test-threads=1 )')
+            nx = nx_named(pkg, fa, rest) if pkg == 'sample_project-api' and not mp else None
+            out.append(nx or f'T:{pkg}-named|( @TL@ cargo test --locked --no-fail-fast {mp}-p {pkg}{fa} ' + ' '.join('--test ' + p for p in rest) + ' -- --test-threads=1 )')
         for p in tw:
             f14 = sorted(needs(f'{cd}/tests/{p}.rs') | ((ci_api_features() | {'cluster-mode'}) & declared(cd)))
             out.append(f'T:{pkg}-w1-tripwire-f14-named|( @TL@ cargo test --locked --no-fail-fast {mp}-p {pkg} --features {",".join(f14)} --test {p} -- --test-threads=1 )')
