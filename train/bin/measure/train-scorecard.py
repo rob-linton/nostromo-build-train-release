@@ -72,12 +72,14 @@ if sp:
 # 3 rows launched in the window
 O = json.loads(gh("pr", "list", "-R", REPO, "--state", "open", "--limit", "500", "--json", "number,isDraft,baseRefName,headRefOid,mergeable") or "[]")
 draft = {p["number"]: p["isDraft"] for p in O}; head = {p["number"]: p["headRefOid"] for p in O}
+mhead = {p["number"]: p["headRefOid"] for p in merged}
 cls = collections.Counter(); clsh = collections.Counter(); perhead = collections.Counter(); leak = collections.Counter(); kinds = collections.Counter()
 for tag, kind, pr, sha, steps, secs, la, state in c.execute(
         "select tag,kind,pr,sha,steps,coalesce(secs,0),launched_at,state from rows where launched_at>=?", (T0,)):
     kinds[kind] += 1
-    k = ("no PR" if not pr else "closed or merged PR" if pr not in draft else "replaced head" if head[pr] != sha
-         else "draft" if draft[pr] else "ready")
+    # a row at the head that merged in the window was the merge's own evidence: count it with ready rows (13 Dec)
+    k = ("no PR" if not pr else "ready" if mhead.get(pr) == sha else "closed or merged PR" if pr not in draft
+         else "replaced head" if head[pr] != sha else "draft" if draft[pr] else "ready")
     cls[k] += 1; clsh[k] += secs or (now - la if state == "running" else 0)
     if pr: perhead[(pr, sha)] += 1
     if not re.match(r"cr|l6bt|l6cl", tag):
@@ -187,7 +189,8 @@ sha2pr = {v: k for k, v in head.items()}; sha2pr.update({p["headRefOid"]: p["num
 joined = 0
 for tag, pr, sha, sa, ea, state in c.execute("select tag, pr, sha, started_at, ended_at, state from rows where coalesce(ended_at, ?) >= ? and started_at is not null and started_at <= ?", (now, T0, now)):
     if not pr and sha in sha2pr: pr = sha2pr[sha]; joined += 1
-    k = ("scheduled or cut run" if re.match(r"(gated)?cr", tag) else "no PR (pre-push proofs at local commits, other)" if not pr else "merged or closed PR" if pr not in draft
+    k = ("scheduled or cut run" if re.match(r"(gated)?cr", tag) else "no PR (pre-push proofs at local commits, other)" if not pr
+         else "ready PR, since merged at this head" if mhead.get(pr) == sha else "merged or closed PR, other head" if pr not in draft
          else "replaced head" if head[pr] != sha else "draft PR" if draft[pr] else "ready PR")
     span = max(min(ea or now, now) - max(sa, T0), 0); full = max((ea or now) - sa, 1)
     use[k] += span; cpu[k] += cpul.get(tag, 0) * span / full
