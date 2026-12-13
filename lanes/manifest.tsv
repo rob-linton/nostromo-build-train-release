@@ -48,3 +48,4 @@ rr/queue-X-gated-nx.sh	/var/tmp/example-lane/rr/queue-X-gated-nx.sh	l6	/var/tmp/
 rr/lintcut/precut-grade.sh	/var/tmp/example-lane/rr/lintcut/precut-grade.sh	l6	/var/tmp/example-lane/rr/CHANGES
 rr/lintcut/api-one.sh	/var/tmp/example-lane/rr/lintcut/api-one.sh	l6	/var/tmp/example-lane/rr/CHANGES
 rr/lintcut/sched-wholesuite-v2.sh	/var/tmp/example-lane/rr/lintcut/sched-wholesuite-v2.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/steps/check-workspace-union.txt	/var/tmp/example-lane/rr/steps/check-workspace-union.txt	l6	/var/tmp/example-lane/rr/CHANGES

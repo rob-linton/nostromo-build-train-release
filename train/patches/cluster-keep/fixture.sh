@@ -10,7 +10,10 @@
 # Prints one PASS/FAIL line per check and "FIXTURE PASS=n FAIL=m (<mode>)"; exit 0 only when FAIL=0.
 set -u
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); RR=/var/tmp/example-lane/rr; FX=$D/fixtures; GR=/home/reviewer/src/sample_project6
-MODE=${1:-staged}
+# Mode default: staged when the staged copies sit beside this script (the staging dir), else live (the installed rr/ files), so
+# `bash train/patches/cluster-keep/fixture.sh` runs from the repo. Pass staged|live to choose.
+MODE=${1:-}; [ -n "$MODE" ] || { [ -f "$D/queue-X-gated-nx.sh" ] && [ -f "$D/cluster_keep.py" ] && MODE=staged || MODE=live; }
+if [ "$MODE" = staged ] && ! [ -f "$D/queue-X-gated-nx.sh" ]; then echo "FIXTURE: no staged copies beside this script; run: fixture.sh live"; exit 2; fi
 case "$MODE" in
   staged) LAU=$D/queue-X-gated-nx.sh; GRD=$D/gates34-sched.sh; HLP=$D/cluster_keep.py; PCG=$D/precut-grade.sh; SWG=$D/sched-wholesuite-grade.sh;;
   live) LAU=$RR/queue-X-gated-nx.sh; GRD=$RR/lintcut/gates34-sched.sh; HLP=$RR/cluster_keep.py; PCG=$RR/lintcut/precut-grade.sh; SWG=$RR/lintcut/sched-wholesuite-grade.sh;;

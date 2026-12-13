@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# fixture-xarm.sh [staged|live]: the XARM guard in cluster_keep.py (XO 13 Dec 16:3xZ). An XARM path is accepted only if the test
+# fixture-xarm.sh [staged|live] (default: staged if ./cluster_keep.py is beside it, else live): the XARM guard in cluster_keep.py (XO 13 Dec 16:3xZ). An XARM path is accepted only if the test
 # sits under a cfg(feature = "cluster-mode") gate at the sha. Real-tree cases at main 34fed2fe plus a scratch git repo for the
 # edge shapes (not/any/all, comment, string, doc comment, nested module, same fn name in two modules). Exit 0 only when FAIL=0.
 set -u
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); GR=/home/reviewer/src/sample_project6; LIVE=/var/tmp/example-lane/rr/cluster-keep.tsv
-case "${1:-staged}" in staged) HLP=$D/cluster_keep.py;; live) HLP=/var/tmp/example-lane/rr/cluster_keep.py;; *) exit 2;; esac
+# Mode: staged = ./cluster_keep.py beside this script; live = the installed /var/tmp/example-lane/rr/cluster_keep.py. With no argument it
+# runs staged when a staged copy sits beside it, else live (so `bash train/patches/cluster-keep/fixture-xarm.sh` works from the repo).
+MODE=${1:-}; [ -n "$MODE" ] || { [ -f "$D/cluster_keep.py" ] && MODE=staged || MODE=live; }
+case "$MODE" in staged) HLP=$D/cluster_keep.py; [ -f "$HLP" ] || { echo "FIXTURE-XARM: no staged $HLP beside this script; run: fixture-xarm.sh live"; exit 2; };; live) HLP=/var/tmp/example-lane/rr/cluster_keep.py;; *) echo "usage: fixture-xarm.sh [staged|live]"; exit 2;; esac
 M=70e2b92d3867aa2f825d6455163b7222f68633d9
 W=$(mktemp -d /tmp/lane_six/ckx.XXXXXX); trap 'rm -rf "$W"' EXIT
 P=0; F=0; ok() { P=$((P+1)); echo "PASS $*"; }; bad() { F=$((F+1)); echo "FAIL $*"; }
@@ -74,4 +77,4 @@ run s10-twin-open-refused 3 "not under a cfg" "$(sk s10 open::twin)" $S $SS
 run s11-module-doc-comment-not-a-gate 3 "not under a cfg" "$(sk s11 b_whole)" $S $SS
 run s13-gated-helper-not-a-test 3 "has no test attribute" "$(sk s13 helper)" $S $SS
 run s12-all-bad-listed 3 "2 XARM path(s)" "$(sk s12 under_not open::twin under_all)" $S $SS
-echo "FIXTURE-XARM PASS=$P FAIL=$F (${1:-staged})"; [ $F -eq 0 ]
+echo "FIXTURE-XARM PASS=$P FAIL=$F ($MODE)"; [ $F -eq 0 ]

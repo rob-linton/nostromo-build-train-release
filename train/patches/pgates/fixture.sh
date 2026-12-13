@@ -7,6 +7,8 @@
 # network. Cases a..h are the API-ONE + WAVES fixture (/tmp/lane_six/apione-stage/fixture.sh, unchanged); p*, o*, n* are new.
 # Prints PASS/FAIL per case, then "N failed"; exit 0 only when every case passes.
 set -u
+# Runs from the repo as `bash train/patches/pgates/fixture.sh [staged|live]`: the staged copies (= the installed bytes of 13 Dec 16:55Z)
+# sit beside it and the pre-install snapshots in ./live, as in the staging dir.
 D=$(cd "$(dirname "$0")" && pwd); M=${1:-staged}; case "$M" in staged|live) ;; *) echo "usage: fixture.sh staged|live"; exit 2;; esac
 T=$(mktemp -d /tmp/lane_six/pgates-fx.XXXXXX); FAILN=0; PASSN=0
 if [ "$M" = staged ]; then API1=$D/api-one.sh; else API1=$D/live/api-one.sh; fi   # there is no live helper: live cases that need it fail
