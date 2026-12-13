@@ -65,9 +65,20 @@ def declared(cd):
 # sample_project-api FEATURES line, the set crall and check-tests-lane --all use, so a row-config gap never reads as a code red.
 CI_SUITE_PROGS = {'pr_2026_12_08_w1_off_is_main_tripwire_tests'}
 def ci_api_features():
-    m = re.search(r'- name: cargo test -p sample_project-api [^\n]*\n(?:(?![ \t]*- name:)[^\n]*\n)*?[ \t]*FEATURES="([^"]+)"',
-                  show('.github/workflows/ci.yml'))
-    return set(m.group(1).split(',')) if m else set()
+    y = show('.github/workflows/ci.yml')
+    m = re.search(r'- name: cargo test -p sample_project-api [^\n]*\n(?:(?![ \t]*- name:)[^\n]*\n)*?[ \t]*FEATURES="([^"]+)"', y)
+    if m: return set(m.group(1).split(','))
+    # L6 13 Dec (XO INT RED #20, recipe owner L6): at a fold head ci.yml sets FEATURES as the JOB's env key
+    # (`      FEATURES: s3,azure,...`, before the `- name: cargo test -p sample_project-api` step), not as FEATURES="..." inside the
+    # step, so the regex above found nothing and the W1 tripwire step built with cluster-mode,test-license-injection only
+    # (l6w1016058 at c7692a97: no dev-mock-storage -> NoDaemonClient -> 503 -> 71 "<varies>" diffs). Read the nearest
+    # FEATURES env key above that step inside the same job (a job header is a 2-space-indented `name:` line).
+    st = re.search(r'^[ \t]*- name: cargo test -p sample_project-api\b', y, re.M)
+    if not st: return set()
+    hdrs = [h.end() for h in re.finditer(r'^  [A-Za-z0-9_-]+:[ \t]*$', y[:st.start()], re.M)]
+    job = y[(hdrs[-1] if hdrs else 0):st.start()]
+    envs = re.findall(r'^[ \t]+FEATURES:[ \t]*["\']?([A-Za-z0-9_,-]+)["\']?[ \t]*$', job, re.M)
+    return set(envs[-1].split(',')) if envs else set()
 def needs(path):
     t = show(path); m = re.search(r'^#!\[cfg\(feature\s*=\s*"([^"]+)"\)\]', t, re.M)
     fs = {m.group(1)} if m else set()
