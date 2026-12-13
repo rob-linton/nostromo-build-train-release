@@ -225,6 +225,19 @@ for t in $BT; do
     ft=$(grep -oE '^test [^ ]+ \.\.\. FAILED' $O/$t.log | awk '{print $2}' | sort -u | head -n 20)
     [ -n "$ft" ] || ft="$t baseline grade rc=$g"
     while read -r x; do printf '%s: %s\ttest\t-\n' "$t" "$x" >> $REDS; done <<< "$ft"; fi
+  # L6 13 Dec (XO YES, serial tail; install-first, observer reviews after; L6 decision Q2): a row with a T:api-full-serial-tail step
+  # (queue-X-cut33pp.sh, when rr/serial-tail-tests.txt lists tests) is graded on that step too. Its "== rc=N" line with N != 0, or
+  # any SERIAL-TAIL NOT-RUN / NAME-MISSING / COUNT MISMATCH / LIST-MALFORMED line, is RED with the line quoted as the reason: those
+  # leave no FAIL line, so the baseline grade above cannot see them. One "GRADE TAIL <row> GREEN|RED ..." line either way. A row with
+  # no tail step is graded exactly as before. In plain English: the serial tail's verdict counts in the scheduled grade.
+  trc=$(grep -aE '^== rc=[0-9]+ T:api-full-serial-tail$' $O/$t.log | tail -n 1 | sed -E 's/^== rc=([0-9]+) .*/\1/')
+  tbad=$(grep -aE '^SERIAL-TAIL (NOT-RUN|NAME-MISSING|COUNT MISMATCH|LIST-MALFORMED)' $O/$t.log | cut -c1-240)
+  if [ -n "$trc$tbad" ]; then
+    if [ "${trc:-0}" = 0 ] && [ -z "$tbad" ]; then echo "GRADE TAIL $t-$s8 GREEN rc=0 :: $(grep -aE '^SERIAL-TAIL (COUNT OK|n=)' $O/$t.log | tail -n 2 | paste -sd';' | sed 's/;/; /g')"
+    else rc=$(( rc == 0 ? 1 : rc )); twhy=${tbad:-"T:api-full-serial-tail rc=$trc (no SERIAL-TAIL verdict line: a tail test failed, see its FAIL lines)"}
+      echo "GRADE TAIL $t-$s8 RED rc=${trc:-none} :: $(head -n 4 <<< "$twhy" | paste -sd';' | sed 's/;/; /g')"
+      while IFS= read -r x; do printf '%s: T:api-full-serial-tail rc=%s: %s\ttest\t-\n' "$t" "${trc:-none}" "$x" >> $REDS; done <<< "$twhy"; fi
+  fi
 done
 # zlfloor v3 (observer MUST-FIX): the per-binary floor over the ENDED whole-suite rows (rr/lintcut/zl-floor.py, lists at <sha>): a
 # zero-leak binary that failed or ran 0 tests, or a listed security binary that ran 0 tests, is a red (zero-leak owned first).

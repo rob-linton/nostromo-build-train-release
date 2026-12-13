@@ -37,3 +37,4 @@ rr/lintcut/buildcheck-steps.txt	/var/tmp/example-lane/rr/lintcut/buildcheck-step
 rr/queue-X-cut33pp.sh	/var/tmp/example-lane/rr/queue-X-cut33pp.sh	l6	/var/tmp/example-lane/rr/CHANGES
 rr/q-faildetail.sh	/var/tmp/example-lane/rr/q-faildetail.sh	l6	/var/tmp/example-lane/rr/CHANGES
 rr/q_faildetail.py	/var/tmp/example-lane/rr/q_faildetail.py	l6	/var/tmp/example-lane/rr/CHANGES
+rr/lintcut/sched-api4h.sh	/var/tmp/example-lane/rr/lintcut/sched-api4h.sh	l6	/var/tmp/example-lane/rr/CHANGES

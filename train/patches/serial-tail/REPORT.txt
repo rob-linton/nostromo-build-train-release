@@ -1,0 +1,136 @@
+SERIAL TAIL for the api-full rows: staging report, v2 with L6's decisions Q1-Q4 (L6, 13 Dec 2026; XO YES, install-first, observer
+reviews after). STAGED ONLY. Nothing under /var/tmp/example-lane/ was written, no unit touched, no ssh, no row launched.
+Disclosure: early on I ran `git -C /home/reviewer/src/sample_project6 fetch -q origin main`, which updates that clone's .git remote ref and
+objects (no working-tree file). Everything else there was read-only (git show / cat-file / ls-tree / archive into foldcheck/).
+
+0. FILES (all in /tmp/lane_six/serialtail-stage/). Each .new is built on a byte copy of its base, kept beside it (.live / .apione-base).
+ file (installs as)                              base                                   new                              sha256 of new
+[Private command or file digest omitted]
+   (API-ONE has no grade file, so one base only)
+ A unified diff per .new: <name>.diff (live base) and <name>.apione.diff (API-ONE base).
+ Inputs that built them: block-serialtail.txt + apply.py (cut33pp), apply-sched.py (Q1), apply-grade.py (Q2).
+ Fixtures: fixture/fixture.sh (+ nxstub.py, fxcheck.py), fixture/fixture-sched.sh, fixture/fixture-grade.sh; outputs fixture-*.out;
+ scenario dirs fx.*/ fxs.*/ fxg.*/. tail-step-sample-a4740b88-real-list.txt = T:api-full + the tail step as built at W1 with the real list.
+ bash -n: every .new and every fixture .sh OK; python -m py_compile: nxstub.py, fxcheck.py, apply*.py OK.
+ sched-grade-tick.sh: NOT changed. It runs the grade and copies its ^GRADE / ^OWNER lines; it reads no step result itself. The new
+ "GRADE TAIL ..." lines start with GRADE, so they reach state/grade-tick.log unchanged.
+
+1. WHERE THE api-full STEP IS BUILT
+ queue-X-cut33pp.sh is the only builder (NXR T:api-full, live line 43). Its callers: sched-wholesuite-v2.sh:82 (crapisched),
+ gates34-sched.sh:118 (crapischedi), sched-api4h.sh:63 (crapi4h), sched-a5int.sh:70 (cra5int) and the W1/window rows (l6wf16058 was
+ `L6_PPTAG=l6wf16058 L6_PP_EXTRA_FILE=... bash queue-X-cut33pp.sh ...`). queue-X-gated-nx.sh runs no whole-suite api row (every
+ sample_project-api gated row names --test); the other nextest-lanes hits are 1-3 Dec probes or comments. The launchers need no edit.
+ Readers of T:api-full as "green": grep over rr/ and rr/lintcut/ finds sched-api4h.sh:37 and sched-a5int.sh:44 (decide, changed for
+ Q1) and their grade at :80/:87, which already requires EVERY step rc 0 (so a red tail is RED there with no change).
+ check-coverage-inventory.py:308 only names the step in a description string. api-one.sh judges no green.
+
+2. queue-X-cut33pp.sh CHANGES (same block in both new files)
+ .new:          block :44-112 ("# >>> SERIAL-TAIL ... # <<< SERIAL-TAIL", dated), comment :119, q args :121
+ .apione.new:   block :44-112, comment :137, q args :139 (API-ONE's APIFULL-GAP block untouched, ends :136)
+ q args: ` "$API_STEP" "${TWS[@]}" \` -> ` "$API_STEP" "${STS[@]}" "${TWS[@]}" \` (STS empty = no word = old args).
+ v2 changes: Q3, the tail step's rc is now the tail's own result only (its tests, NOT-RUN, NAME-MISSING, COUNT MISMATCH, COUNT
+ NOT-CHECKED); a red parallel pass stays on T:api-full and the tail prints an informational "SERIAL-TAIL PARALLEL-RED par_rc=N:
+ informational ..." line. Q4, a malformed list line prints ONE line
+   SERIAL-TAIL LIST-MALFORMED <file>:<line> <text> (ERROR: want <api_NN>::<stem>::<test> <sha40> <load-fail row> <serial-pass row> <bar>; nothing launched)
+ and exits 2 (fail-closed). It carries "ERROR" so it passes queue-X-cut33pp.sh's own output filter (line 53 of live) and the
+ launchers' DETACHED-LAUNCH|ERROR greps (sched-api4h.sh:63 etc.); a line-start match would not.
+
+3. HOW THE LIST IS READ, AND WHY THERE
+ On the DEV BOX when queue-X-cut33pp.sh builds the row (L6_SERIAL_TAIL_LIST overrides the path). The row runs on worker_b from a
+ command string (q -> detached-rr.py remote-run -> ~/review_lane/detached/<tag>.in) and rr/ is not on that host; the names go into
+ the string, so a list edit never changes a row already placed, and the launch input shows the exact filter. Reader: per line,
+ blank and '#' lines skipped (indented '#' too); a name ^api_[a-z0-9_]+::[a-z0-9_]+::[a-z0-9_]+$, a 40-hex sha and three more fields
+ are required, else LIST-MALFORMED (above). Duplicates dropped. Empty or missing list = q() gets exactly the old arguments.
+
+4. THE STEPS AS BUILT (full text in tail-step-sample-a4740b88-real-list.txt)
+ Per name: fold sha `test(=<stem>::<test>)` (the l6m4/l6w5 shape); pre-fold `(binary(=<stem>) & test(=<test>))`; joined " | " = T.
+ T:api-full: ONE -E (nextest OR-s several): `(B) & not (T)` with the tripwire expression B, else `not (T)`.
+ T:api-full-serial-tail, right after it: nextest-lanes.sh --slots 1 --fresh test ... -E '(B) & (T)' > raw/<tag>/<sha8>-api-serial-tail.out;
+ then `cargo nextest list --profile lanes --locked -p sample_project-api --features $APIF [-E 'B'] --message-format json` (the fields
+ nextest_libtest.py uses on 0.9.149) and a python3 -I one-liner: L = matching tests, MISSING per name, MOVED when a stem changed
+ program. Output: NXR-form FAIL lines, "SERIAL-TAIL RESULT PASS|FAIL [...] ..." per test, Summary, STEPSECS, verdict lines, last
+ "SERIAL-TAIL n=<run> secs=<tail wall> rc=<tail rc>". Non-zero when: tail rc != 0; 0 tests or no Summary (NOT-RUN); a name matches
+ nothing (NAME-MISSING); list failed (COUNT NOT-CHECKED); parallel + tail != L or tail != names found (COUNT MISMATCH).
+ Row log: P gains "|^SERIAL-TAIL" only with a non-empty list. Zero-leak floor and baseline grade read raw/<tag>/<sha8>-*.out, which
+ includes the tail's raw log; the row-log "SERIAL-TAIL RESULT" copies do not match their line-start regexes (no double count).
+
+5. Q1: SCHEDULER SKIP CHECK (sched-api4h.sh :37-41 in .new and .apione.new; sched-a5int.sh :44-48 .new, :40-44 .apione.new)
+ Was: SKIP green when an ended row has T:api-full rc 0. Now: T:api-full rc 0 AND every T:api-full-serial-tail step of that row rc 0;
+ a row with no tail step is judged as before.
+
+6. Q2: WHOLE-SUITE GRADE (sched-wholesuite-grade.sh.new :228-240, inside the whole-suite loop, after the baseline grade)
+ For each ended whole-suite row: the last "^== rc=N T:api-full-serial-tail$" line and every "^SERIAL-TAIL (NOT-RUN|NAME-MISSING|COUNT
+ MISMATCH|LIST-MALFORMED)" line. N != 0 or any such line = RED (grade rc 1 unless already 2/3), one "GRADE TAIL <row> RED rc=N ::
+ <the lines, quoted>" line, and each line becomes a reds.txt item "<row>: T:api-full-serial-tail rc=N: <line>" (kind test), so it
+ is in the OWNER line. A tail red with no verdict line (its tests failed) is quoted as "T:api-full-serial-tail rc=N (no SERIAL-TAIL
+ verdict line: a tail test failed, see its FAIL lines)". Tail green = "GRADE TAIL <row> GREEN rc=0 :: <COUNT OK; n= line>". No tail
+ step = no GRADE TAIL line, graded exactly as before. Anchored at line start because detached-rr can copy the row's command text into
+ the log, and that text contains these phrases mid-line.
+
+7. FIXTURE COUNTS (re-run after Q1-Q4)
+ cut33pp fixture.sh (66 checks: 3 shas, fold, fold+tripwire, pre-fold)
+   live                        pass=12 fail=54   rc=1   fixture-live-on-live-base.out
+   .new (base live)            pass=66 fail=0    rc=0   fixture-new-on-live-base.out
+   API-ONE .new                pass=12 fail=54   rc=1   fixture-apionebase-on-apione-base.out
+   .apione.new (base API-ONE)  pass=66 fail=0    rc=0   fixture-apionenew-on-apione-base.out
+   v2 checks: 6b = parallel red leaves the tail rc 0 with the informational PARALLEL-RED line (Q3); 3c = the LIST-MALFORMED line with
+   <file>:3 (the bad line is line 3 of the fixture file) and nothing launched (Q4). The 12 live passes are regression guards.
+ fixture-sched.sh (6 cases each, API4H_DRY=1 against a fake read-only state.db)
+   sched-api4h.sh   live 4/2 rc=1   .new 6/0 rc=0   API-ONE base 4/2 rc=1   .apione.new 6/0 rc=0
+   sched-a5int.sh   live 4/2 rc=1   .new 6/0 rc=0   API-ONE base 4/2 rc=1   .apione.new 6/0 rc=0
+   The two that fail on the bases: api rc 0 + tail rc 1, and api rc 0 + tail rc 100 (bases say SKIP green; new say RUN).
+   Kept as before (pass on all): both green = SKIP, no tail step green = SKIP, api red = RUN either way.
+ fixture-grade.sh (14 checks, proof mode, fake crapisched logs at 6f4383d9, zero-leak floor stubbed)
+   live  pass=1 fail=13 rc=1     .new  pass=14 fail=0 rc=0
+   Cases: tail green, tail red on a baselined test, tail red on a new test, NOT-RUN, NAME-MISSING, COUNT MISMATCH, LIST-MALFORMED,
+   no tail step (same GRADE lines and rc as the live file: the one live pass).
+ Limit: nxstub emulates nextest; the real `cargo nextest list` on worker_b is NOT run here (no nextest on the dev box, no ssh). The
+ SMOKE row below is the proof.
+
+8. SMOKE PLAN (after install; one non-critical row; L6 places it)
+ Install order: install queue-X-cut33pp.sh.new (and the scheduler/grade files) FIRST WITHOUT rr/serial-tail-tests.txt: an absent list
+ = the old rows byte for byte. Run the smoke. Only when it reads as below, install rr/serial-tail-tests.txt.
+ a) one-line list (not in rr/):
+[Private command or file digest omitted]
+ c) PROOF, in ~/review_lane/detached/l6sts-<sha8>-<slot>.log (read through bh.sh):
+    - the T:api-full step's Summary, and "== rc=N T:api-full" (N as main's known reds allow; the tail does not depend on it)
+    - "SERIAL-TAIL RESULT PASS [ ... ] (1/1) sample_project-api::api_12 lg_integration_keys_tests::t4_expired_key_is_refused"
+    - "Summary [ ... ] 1 test run: 1 passed, <K> skipped"
+    - "SERIAL-TAIL COUNT OK par=<P> tail=1 list=<L> listed=1", with P + 1 = L and L plausible (thousands; L about equal to the parallel
+      Summary count + 1, and K + 1 = L plus any ignored tests). This line is the proof that the real `cargo nextest list` call and the
+      JSON one-liner work on worker_b (it prints only when list rc=0, the check rc=0 and L was read).
+    - NO "SERIAL-TAIL COUNT NOT-CHECKED", "NAME-MISSING", "NOT-RUN" or "GROUP-MOVED" line
+    - last: "SERIAL-TAIL n=1 secs=<s> rc=0", then "== rc=0 T:api-full-serial-tail"
+    - on the host: raw/l6sts/<sha8>-api-serial-tail.out holds that PASS line; raw/l6sts/<sha8>-api-serial-tail.list.json is JSON;
+      raw/l6sts/<sha8>-api-serial-tail.list.json.chk reads "L <n>" and nothing else
+    Reading a failure: "COUNT NOT-CHECKED: cargo nextest list rc=<x> ..." quotes the list's stderr (a flag nextest 0.9.149 refuses, a
+    rebuild error); "NAME-MISSING" means the filter shape does not match nextest's names there. Either: do NOT install the list; fix.
+ Optional cheaper pre-check (no api-full pass): a rows-run hand row with one step that runs only the list call and the one-liner,
+[Private command or file digest omitted]
+   proof: "L 1" and no MISSING line, step rc 0. It still builds the api test programs (warm slot target: minutes; cold: a full build).
+
+9. RISKS
+ R1 Wall time: l6m4 (7 tests, --slots 1) ended in 1972 s and l6w5 (5 tests) in 1946 s, each with its own build and lane setup, so
+    up to roughly 30 min per api-full row (a hypothesis until the SERIAL-TAIL lines are counted; L6 measures it).
+ R2 API-ONE's probe matches the tail's nextest-lanes process (--fresh test ... -p sample_project-api --features), so a row in its tail
+    still counts as a running api-full for the scheduled suites: one more wait, not a hole.
+ R3 raw/<tag>/<sha8>-api.out is shared by two rows with the same L6_PPTAG and sha at once (true today); the tail reads its parallel
+    count there, so such a pair could cross-read. The gap and api-one logic keep them apart in practice.
+ R4 A malformed list line stops EVERY api-full row, scheduled ones included, until fixed (fail-closed, Q4); the LIST-MALFORMED line
+    says where.
+ R5 nextest caps threads-required (16 for governed_retrieval in the lanes profile) at --test-threads 1; l6m4 ran it so, rc 0.
+ R6 Baseline: governed_retrieval_is_never_throttled... is in scripts/ci-baselines/sample_project-api-failing.tsv (line 31 at b1a335aa,
+    "failed in both runs"). Q2 makes ANY tail rc != 0 red, so its failure in the tail is red even though it is baselined. In
+    practice this changes nothing today: see F1.
+
+10. FINDING OUTSIDE THE SCOPE (from the grade fixture; a hypothesis until checked on a real row)
+ F1 At a fold sha the baseline grade does not excuse baselined api failures. In the fixture, the LIVE grade on a FAIL line for the
+    baselined governed_retrieval test (nextest id sample_project-api::api_tli_1) printed "FAIL: 1 failure(s) not in the baseline": nx2cargo
+    names the target api_tli_1, while the baseline entry's target is the stem (pr_2026_09_24_mcp_governed_retrieval_load_tests).
+    If true on real rows, every baselined api failure at a folded main is graded red today. Worth one look by whoever owns the grade.
+
+11. STILL OPEN / NOT DONE
+ - The real `cargo nextest list` on worker_b is unproven until the smoke row (section 8).
+ - precut-grade.sh grades crapi<rel> rows by FAIL lines like the whole-suite grade did; it was not named in Q2 and is not changed, so
+   a tail NOT-RUN / NAME-MISSING / COUNT MISMATCH would not turn a pre-cut grade red. Same 13-line block would fit there if wanted.
+ - check-coverage-inventory.py:308 (a description string naming T:api-full) not changed.
