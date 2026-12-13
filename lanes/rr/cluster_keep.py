@@ -26,6 +26,15 @@ Subcommands (no cargo, no network; git only with --git/--sha, read-only):
       tests/<stem>.rs at that sha, else refused. One "CLUSTER-KEEP ..." summary line on stderr.
   spec --keep F
       What the grader expects: "B <stem>", "ARM <stem> <n listed>", "PATH <stem> <path>" lines (file order).
+  nextest --keep F [--bins api_cluster_0,api_cluster_1] [--git DIR --sha SHA40]
+      Window 2's filterset (CI13 + cluster-mode at a FOLDED sha, one nextest run): one cargo-nextest -E expression, no
+      trailing newline. In the cluster-mode binaries (--bins, default api_cluster_0,api_cluster_1) only B stems (every test
+      under <stem>::) and ARM paths (exact names) run; every other binary runs whole; XARM paths are excluded everywhere:
+        ((not (binary(=c0) | binary(=c1))) | ((binary(=c0) | binary(=c1)) & (test(/^(b1|b2)::/) | test(=a1) | ...)))
+          & not (test(=x1) | ...)
+      With --git/--sha: every stem must be a file tests/<stem>.rs AND every --bins name a [[test]] name in the crate's
+      Cargo.toml at that sha (a pre-fold sha has no api_cluster_N, so it is refused). One "CLUSTER-KEEP-NEXTEST ..." line on
+      stderr.
 """
 import os
 import re
@@ -198,6 +207,38 @@ def build_cmd(rows, cmd, fold):
     return "{ " + "; ".join(parts) + "; }", bs, arms
 
 
+BIN = re.compile(r"[a-z][a-z0-9_]*")
+
+
+def check_bins(git, sha, bins):
+    """Every bin is a [[test]] name = "<bin>" in sample_project-api's Cargo.toml at sha, or Refuse."""
+    if not sha or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise Refuse(f"--sha must be a 40-hex sha, not {sha!r}")
+    try:
+        toml = subprocess.run(["git", "-C", git, "show", f"{sha}:backend/crates/sample_project-api/Cargo.toml"],
+                              capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError) as e:
+        raise Refuse(f"cannot read sample_project-api Cargo.toml at {sha[:8]} ({e.__class__.__name__})")
+    names = set(re.findall(r'^name\s*=\s*"([^"]+)"', toml, re.M))
+    missing = [b for b in bins if b not in names]
+    if missing:
+        raise Refuse(f"no [[test]] {' '.join(missing)} in sample_project-api at {sha[:8]} (a pre-fold sha has no cluster binaries)")
+
+
+def build_nextest(rows, bins):
+    bs, arms = grouped(rows)
+    xarms = [p for k, _, p in rows if k == "XARM"]
+    cl = " | ".join(f"binary(={b})" for b in bins)
+    keep = []
+    if bs:
+        keep.append("test(/^(" + "|".join(bs) + ")::/)")
+    keep += [f"test(={p})" for ps in arms.values() for p in ps]
+    expr = f"((not ({cl})) | (({cl}) & ({' | '.join(keep)})))"   # explicit parens: no reliance on & over | precedence
+    if xarms:
+        expr += " & not (" + " | ".join(f"test(={p})" for p in xarms) + ")"
+    return expr, bs, arms, xarms
+
+
 def opt(argv, name, need=True):
     if name in argv:
         i = argv.index(name)
@@ -210,8 +251,8 @@ def opt(argv, name, need=True):
 
 def main(argv):
     try:
-        if not argv or argv[0] not in ("cmd", "spec"):
-            raise Refuse("usage: cluster_keep.py cmd|spec --keep <file> [...]")
+        if not argv or argv[0] not in ("cmd", "spec", "nextest"):
+            raise Refuse("usage: cluster_keep.py cmd|spec|nextest --keep <file> [...]")
         keep = opt(argv, "--keep")
         rows = parse(keep)
         if argv[0] == "spec":
@@ -219,6 +260,19 @@ def main(argv):
             out = [f"B {s}" for s in bs] + [f"ARM {s} {len(ps)}" for s, ps in arms.items()]
             out += [f"PATH {s} {p}" for s, ps in arms.items() for p in ps]
             print("\n".join(out))
+            return 0
+        if argv[0] == "nextest":
+            bins = (opt(argv, "--bins", False) or "api_cluster_0,api_cluster_1").split(",")
+            if not all(BIN.fullmatch(b) for b in bins) or len(set(bins)) != len(bins):
+                raise Refuse(f"--bins must be distinct comma-separated [a-z0-9_] names, not {','.join(bins)!r}")
+            expr, bs, arms, xarms = build_nextest(rows, bins)
+            git, sha = opt(argv, "--git", False), opt(argv, "--sha", False)
+            if git or sha:
+                check_stems(git or ".", sha, bs + list(arms) + sorted({p.split("::")[0] for p in xarms}))
+                check_bins(git or ".", sha, bins)
+            print(f"CLUSTER-KEEP-NEXTEST {os.path.basename(keep)} bins={','.join(bins)} b={len(bs)} arm_tests="
+                  f"{sum(map(len, arms.values()))} xarm={len(xarms)}" + (f" sha={sha[:8]}" if sha else ""), file=sys.stderr)
+            sys.stdout.write(expr)
             return 0
         fold = opt(argv, "--fold")
         if fold not in ("0", "1"):
