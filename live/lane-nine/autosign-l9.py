@@ -4496,7 +4496,9 @@ def restack_credit(G_, p, H, old, logs, logs_all, fetched, ok_dir=None, sh_fn=No
     is added as a copy of its log holding only the carried steps. Never raises past the caller's try."""
     o8, n8 = old[:8], H[:8]
     if not fetched: return logs, [f'RESTACK-NO: vs {o8}: the head could not be fetched']
-    if not os.path.exists(os.path.join(ok_dir or OK, old)): return logs, [f'RESTACK-NO: {o8} was never signed (no receipt)']
+    if not os.path.exists(os.path.join(ok_dir or OK, old)):
+        rs_trial(G_, p, H, old, logs, logs_all, fetched, sh_fn, cmd_fn, readers_fn, facts)   # RS-TRIAL: record only, never raises
+        return logs, [f'RESTACK-NO: {o8} was never signed (no receipt)']
     sh_fn = sh_fn or sh; cmd_fn = cmd_fn or step_cmd
     fx_, w_ = facts if facts is not None else rs_git_facts(G_, old, H, f'refs/l9s/base-{p}', sh_fn)
     if fx_ is None: return logs, [f'RESTACK-NO: vs {o8}: {w_}']
@@ -4542,6 +4544,84 @@ def restack_credit(G_, p, H, old, logs, logs_all, fetched, ok_dir=None, sh_fn=No
         merged[f] = c_
     return merged, notes
 
+
+# --- RS-TRIAL (L9 13 Dec; observer YES 15:4x AEDT (delegated; not the Captain's words), via the Optimiser; XO YES ~05:0xZ).
+# A 24-hour RECORD-ONLY trial: when RESTACK-CREDIT refuses only because the old head was never signed (no receipt), log what
+# would have carried under rules 1-3 unchanged. It grants nothing and changes no grade, note or verdict: it reads, appends one
+# JSON line per (PR, old head, new head) to RS_TRIAL_FILE, and swallows every error (logged to the same file). Per step it
+# records the decision and the scope rule that decided it; scripts/rs-trial-oracle.py later adds each would-carry step's rc and
+# seconds at the new head from the train store (the false-carry oracle).
+RS_TRIAL_FILE = os.environ.get('AUTOSIGN_RS_TRIAL_FILE') or '/var/tmp/lane-nine/rs-trial.jsonl'
+RS_TRIAL_UNTIL = os.environ.get('AUTOSIGN_RS_TRIAL_UNTIL') or '2026-12-14T05:30:00Z'
+
+def rs_trial_seen(path, key):
+    try:
+        with open(path) as f_:
+            return any(f'"key": "{key}"' in l_ for l_ in f_)
+    except FileNotFoundError:
+        return False
+
+def rs_trial_decide(G_, H, old, logs, logs_all, sh_fn, cmd_fn, readers_fn, facts, base_ref):
+    """Pure but for git/readers. (record, None) or (None, why): rule 1 and every per-step rule of restack_credit, the receipt
+    rule aside. Each step: (label, 'carry'|'rerun', rule)."""
+    o8, n8 = old[:8], H[:8]
+    fx_, w_ = facts if facts is not None else rs_git_facts(G_, old, H, base_ref, sh_fn)
+    if fx_ is None: return None, f'rule1: {w_}'
+    dir2pkg, deps = rs_crate_graph(fx_['tomls'])
+    rf_ = readers_fn or rs_readers_fn(G_, H, sh_fn)
+    scope, sw = rs_base_scope(fx_['files'], dir2pkg, fx_['db'], rf_)
+    rrd = set()
+    for d_ in (fx_.get('restored') or []):
+        r_ = rf_([d_])
+        if r_ is None: return None, f'readers could not read the restored page {d_}'
+        rrd |= set(r_)
+    olds = {f: v for f, v in logs_all.items() if f'-{o8}-' in f}
+    newest = {}
+    for f, v in sorted(olds.items(), key=lambda kv: kv[1].get('mtime', 0)):
+        for lab, rc in v.get('steps', []): newest[lab] = (rc, f)
+    here = {lab for v in logs.values() for lab, _ in v.get('steps', [])} | {lab for v in logs.values() for lab in v.get('notrun', [])}
+    steps = []
+    for lab, (rc, f) in sorted(newest.items()):
+        v = olds[f]
+        if lab in here: steps.append((lab, 'rerun', 'ran-at-new-head')); continue
+        if rc != 0: steps.append((lab, 'rerun', f'red rc={rc}')); continue
+        if v.get('end') != 'DETACHED-END rc=0': steps.append((lab, 'rerun', 'log-not-ended-rc0')); continue
+        if lab in v.get('notrun', []): steps.append((lab, 'rerun', 'notrun')); continue
+        cr = rs_step_crates(cmd_fn(f, lab))
+        if not cr: steps.append((lab, 'rerun', 'not-plain-cargo-test-p')); continue
+        if not cr <= set(dir2pkg.values()): steps.append((lab, 'rerun', 'crate-unknown')); continue
+        if scope == 'ALL': steps.append((lab, 'rerun', f'scope-ALL: {sw}')); continue
+        cl = rs_closure(cr, deps)
+        hit = cl & scope
+        if hit: steps.append((lab, 'rerun', f'closure-hit: {",".join(sorted(hit)[:4])}')); continue
+        rh_ = cl & rrd
+        if rh_: steps.append((lab, 'rerun', f'restored-page-reader: {",".join(sorted(rh_)[:4])}')); continue
+        steps.append((lab, 'carry', f'closure-clear: crates {",".join(sorted(cr))} closure {len(cl)} vs scope {",".join(sorted(scope)) or "none"}'))
+    return dict(mbo=fx_['mbo'], X=fx_['X'], base_files=len(fx_['files']),
+                scope='ALL' if scope == 'ALL' else sorted(scope), scope_why=sw, old_logs=sorted(olds), steps=steps), None
+
+def rs_trial(G_, p, H, old, logs, logs_all, fetched, sh_fn=None, cmd_fn=None, readers_fn=None, facts=None, path=None, now=None):
+    """Record only (RS-TRIAL). Never raises, never touches logs; returns None."""
+    path = path or RS_TRIAL_FILE
+    try:
+        now_ = now or time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        if now_ >= RS_TRIAL_UNTIL: return None
+        key = f'{p}:{old}:{H}'
+        if rs_trial_seen(path, key): return None
+        t0 = time.time()
+        if not fetched: rec, why = None, 'the head could not be fetched'
+        else: rec, why = rs_trial_decide(G_, H, old, logs, logs_all, sh_fn or sh, cmd_fn or step_cmd, readers_fn, facts, f'refs/l9s/base-{p}')
+        line = dict(key=key, utc=now_, pr=p, old=old, new=H, ms=int((time.time() - t0) * 1000), grade=GRADE_VERSION)
+        if rec is None: line.update(evaluated=False, why=why)
+        else:
+            line.update(evaluated=True, **rec)
+            line['would_carry'] = [s_[0] for s_ in rec['steps'] if s_[1] == 'carry']
+        with open(path, 'a') as f_: f_.write(json.dumps(line) + '\n')
+    except Exception as e_:
+        try:
+            with open(path, 'a') as f_: f_.write(json.dumps(dict(key=f'{p}:{old}:{H}', error=f'{type(e_).__name__}: {e_}'[:300])) + '\n')
+        except Exception: pass
+    return None
 
 # --- ANCHORS-AT-CUT (L9 12 Dec): CAPTAIN'S ORDER 09:06:40Z (verified by the XO as typed by him): "stop committing generated pages
 # in PRs, generate them at the cut". Line-number checks leave the per-PR bar on BOTH branches: check-anchors (and fix-anchors),

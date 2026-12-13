@@ -1,0 +1,9 @@
+[Unit]
+Description=L6 4-hourly API suite at main tip (crapi4h); Captain /blockers 13 Dec 04:49Z "Every 4 hours"
+
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity
+RuntimeMaxSec=infinity
+Environment=L6_SCHED_GO=CAPTAIN-YES-20261213T0449Z-blockers-api-4h
+ExecStart=/usr/bin/bash -c 'L=/var/tmp/example-lane/rr/lintcut/state/api4h-runs.log; { echo "== START $(date -u +%%FT%%TZ)"; bash /var/tmp/example-lane/rr/lintcut/sched-api4h.sh </dev/null; echo "== END rc=$? $(date -u +%%FT%%TZ)"; } >> $L 2>&1'
