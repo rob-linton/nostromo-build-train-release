@@ -187,6 +187,14 @@ for a in $(awk -v p=$P '$2==p{print $1}' $RR/chain-order.txt 2>/dev/null); do
   ah=$(gh pr view $a --json headRefOid -q .headRefOid 2>/dev/null) || continue
   git cat-file -e "$ah^{commit}" 2>/dev/null || git fetch -q origin "+pull/$a/head:refs/l9/pr$a" 2>/dev/null
   git merge-base --is-ancestor "$ah" "$H" 2>/dev/null || continue
+  # optimiser 13 Dec (observer ruling 12:3x AEDT for the Captain, NARROW form; XO minute; signed #85989 was refused 4 rounds on
+  # "15942 15989"): the comparison assumes the child is exactly parent + own change. When the child's head already holds base-branch
+  # commits that the parent's head lacks (its owner re-merged the base), parent-head..head also carries those commits and cannot
+  # match: the check is skipped. A pure stack keeps the check. Only an exact "not an ancestor" (rc 1) skips; an unreadable
+  # merge-base or any other rc falls through to the check as before.
+  mbh=$(git merge-base "$H" "$BF" 2>/dev/null); scr=0
+  if [ -n "$mbh" ]; then git merge-base --is-ancestor "$mbh" "$ah" 2>/dev/null; scr=$?; fi
+  [ "$scr" = 1 ] && { say "STACK-CARRY-SKIP (child re-merged base) #$P after #$a: head holds base commit ${mbh:0:8} that #$a's head lacks; merge-tree rc=0 on tip ${BF:0:8}"; continue; }
   sc=$(bash $RR/stack-carry.sh "$ah" "$H" "$BF" "$C") || { say "REFUSE #$P stack carry: own code patch-id ${sc% *} on #$a head != ${sc#* } on tip ${BF:0:8} (merge-tree rc=0); owner rebases"; exit 1; }
   say "STACK-CARRY #$P after #$a: merge-tree rc=0 on tip ${BF:0:8}, own code patch-id ${sc% *} unchanged"
 done
