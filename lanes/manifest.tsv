@@ -41,3 +41,4 @@ rr/lintcut/sched-api4h.sh	/var/tmp/example-lane/rr/lintcut/sched-api4h.sh	l6	/va
 rr/serial-tail-tests.txt	/var/tmp/example-lane/rr/serial-tail-tests.txt	l6	/var/tmp/example-lane/rr/CHANGES
 rr/fold_translate.py	/var/tmp/example-lane/rr/fold_translate.py	l6	/var/tmp/example-lane/rr/CHANGES
 rr/named-cover.py	/var/tmp/example-lane/rr/named-cover.py	l6	/var/tmp/example-lane/rr/CHANGES
+rr/lintcut/gates34-sched.sh	/var/tmp/example-lane/rr/lintcut/gates34-sched.sh	l6	/var/tmp/example-lane/rr/CHANGES
