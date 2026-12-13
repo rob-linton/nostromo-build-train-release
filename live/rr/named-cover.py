@@ -101,15 +101,17 @@ def nx_log(msg):
         import time; open(os.environ.get('NAMED_COVER_LOG') or '/var/tmp/example-lane/rr/autocover.log', 'a').write(
             time.strftime('%H:%M:%SZ', time.gmtime()) + f' {msg} #{pr} {H[:8]}\n')
     except OSError: pass
+NX_PROGS = []   # NEXTEST-TESTSEL: the test programs the last nx_filter() named, in its own -E order (every unit is binary(=<prog>)...)
 def nx_filter(stems):
     """The -E filterset for these stems at H, or None (fold map refused or unreadable: fail back to the cargo form)."""
+    NX_PROGS.clear()
     try:
         r = subprocess.run(['bash', FTX, 'map', H] + list(stems), capture_output=True, text=True, timeout=240,
                            env=dict(os.environ, L6_FOLD_GIT=C), stdin=subprocess.DEVNULL)
     except Exception as e: nx_log(f'NEXTEST-FALLBACK fold map raised {type(e).__name__}'); return None
     ln = [l.split() for l in r.stdout.splitlines() if l.startswith('FOLD-MAP')]
     if r.returncode == 0 and len(ln) == 1 and ln[0][:2] == ['FOLD-MAP', 'PRE-FOLD']:
-        return ' | '.join(f'binary(={s})' for s in stems)
+        NX_PROGS.extend(dict.fromkeys(stems)); return ' | '.join(f'binary(={s})' for s in stems)
     mp_ = {l[1]: l[2] for l in ln if len(l) == 3 and l[0] == 'FOLD-MAP'}
     if r.returncode != 0 or set(mp_) != set(stems) or not all(re.fullmatch(r'[A-Za-z0-9_]+', x) for x in list(mp_) + list(mp_.values())):
         nx_log(f'NEXTEST-FALLBACK fold map rc={r.returncode}: ' + ' '.join(' '.join(l) for l in ln)[:200]); return None
@@ -120,14 +122,26 @@ def nx_filter(stems):
         if ss == [prog]: parts.append(f'binary(={prog})'); continue   # a stem the fold left as its own program
         t = ' | '.join(f'test(/^{s}::/)' for s in ss)
         parts.append(f'binary(={prog}) & ' + (t if len(ss) == 1 else f'({t})'))
-    return parts[0] if len(parts) == 1 else ' | '.join(f'({p})' for p in parts)
+    NX_PROGS.extend(sorted(grp)); return parts[0] if len(parts) == 1 else ' | '.join(f'({p})' for p in parts)
+def nx_testsel():
+    """NEXTEST-TESTSEL (optimiser 13 Dec; XO/observer order: install only after signer .59 is live): cargo target selection
+    for exactly the programs the -E names (every -E unit is binary(=<prog>) or binary(=<prog>) & test(...)), so cargo builds
+    and links only those test programs; -E alone filters what RUNS, after building every test program in the package.
+    ' --test <prog>' per program when there are 1..NAMED_NX_TESTSEL_MAX of them (default 32; observer 10:39 AEDT + L9: live .59 credits any number of --test when every one is a program the same -E names);
+    more, or NAMED_NX_TESTSEL=0: '' (today's form). The -E and the step label are never changed: the signer credits by them."""
+    if os.environ.get('NAMED_NX_TESTSEL', '1') != '1': return ''
+    mx = os.environ.get('NAMED_NX_TESTSEL_MAX') or '32'
+    if not re.fullmatch(r'[1-9][0-9]?', mx) or not NX_PROGS or len(NX_PROGS) > int(mx): return ''
+    if not all(re.fullmatch(r'[A-Za-z0-9_]+', x) for x in NX_PROGS): return ''
+    return ''.join(f' --test {x}' for x in NX_PROGS)
 def nx_named(pkg, fa, stems):
     fs = nx_filter(stems)
     if fs is None: return None
+    ts = nx_testsel()
     k = os.environ.get('NAMED_NX_SLOTS') or str(min(4, len(stems)))
     if not re.fullmatch(r'[1-9][0-9]?', k): return None
     return (f'T:{pkg}-named|( D=$HOME/review_lane/raw/named; mkdir -p $D; R=$(mktemp -p $D {H[:8]}-api-XXXXXX.out) || exit 2; '
-            f'../scripts/nextest-lanes.sh --slots {k} --fresh test -- --locked -p {pkg}{fa} -E \'{fs}\' --no-fail-fast > $R 2>&1; l6r=$?; '
+            f'../scripts/nextest-lanes.sh --slots {k} --fresh test -- --locked -p {pkg}{fa}{ts} -E \'{fs}\' --no-fail-fast > $R 2>&1; l6r=$?; '
             "echo RAW=$R; grep -aE '^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT) \\[' $R | sed -E 's/\\[[^]]*\\]//' | sort -u; "
             "grep -aE '^ *Starting [0-9]+ tests? |^ *Summary \\[|^nextest-lanes: |^error' $R | tail -n 8; (exit $l6r) )")
 out = []

@@ -62,6 +62,18 @@ l6_fold_root() {   # $1 = fold sha40; prints the per-sha cache dir (groups.tsv +
   printf '%s' "$d"
 }
 
+l6_ftx_nx_ok() {   # $1 = sha40, $2 = command: 0 when every --test value is named binary(=x) in the same -E and a [[test]] name=x in sample_project-api/Cargo.toml at $1
+  local h=$1 c=$2 e x n=0
+  c=${c#*nextest-lanes.sh }; c=${c%% > *}   # only the nextest-lanes.sh invocation itself (up to its output redirect)
+  e=$(grep -oE -- "-E '[^']*'" <<< "$c" | head -n 1); [ -n "$e" ] || return 1
+  [ "$(grep -oE -- "-E '" <<< "$c" | wc -l)" = 1 ] || return 1
+  for x in $(grep -oE -- '--test[= ][A-Za-z0-9_]+' <<< "$c" | sed -E 's/^--test[= ]//'); do
+    n=$((n + 1)); grep -qF "binary(=$x)" <<< "$e" || return 1
+    git -C "${L6_FOLD_GIT:-/home/reviewer/src/sample_project6}" show "$h:backend/crates/sample_project-api/Cargo.toml" 2>/dev/null | awk -v x="$x" '/^\[\[test\]\]/ {t = 1; next} /^\[/ {t = 0} t && $0 ~ "^name *= *\"" x "\"" {f = 1} END {exit !f}' || return 1
+  done
+  [ $n -ge 1 ] && [ "$(grep -cE -- '--test[= ]' <<< "$c")" -ge 1 ] && ! grep -qE -- '--test([^= A-Za-z0-9_]|$)' <<< "$c"
+}
+
 l6_fold_tx() {   # $1 = sha40, $2 = one step "T:<label>|<cmd>"; sets L6_FTX_STEP; rc 0 or 3
   local h=$1 s=$2 lb c d n rc e
   L6_FTX_STEP=$s
@@ -72,6 +84,10 @@ l6_fold_tx() {   # $1 = sha40, $2 = one step "T:<label>|<cmd>"; sets L6_FTX_STEP
   l6_fold_kind "$h"; rc=$?
   [ $rc = 1 ] && return 0
   [[ "$s" == T:*'|'* ]] && { lb=${s%%|*}; c=${s#*|}; } || { lb=T:?; c=$s; }
+  # 2b. NEXTEST-TESTSEL (L6, staged 13 Dec; installs with signer .59): a nextest-lanes.sh step whose every `--test <x>` is a
+  # binary(=<x>) of its own -E and a [[test]] this fold sha's sample_project-api Cargo.toml declares is already in this sha's form
+  # (named-cover.py built it from this sha's fold map): unchanged. Anything else falls through to the refusal below.
+  if [ $rc = 0 ] && [[ "$c" == *nextest-lanes.sh* ]] && l6_ftx_nx_ok "$h" "$c"; then return 0; fi
   [ $rc = 0 ] || { echo "FOLD-TX-REFUSED $lb: sha ${h:0:12} is not in the local clone ${L6_FOLD_GIT:-/home/reviewer/src/sample_project6}; cannot tell fold from pre-fold" >&2; return 3; }
   # 3. fold sha: translate with the sha's own rewriter
   d=$(l6_fold_root "$h") || { echo "FOLD-TX-REFUSED $lb: could not extract groups.tsv, tests/*.rs and api-test-fold.py at ${h:0:12}" >&2; return 3; }
