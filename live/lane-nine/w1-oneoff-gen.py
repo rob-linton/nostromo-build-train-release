@@ -21,19 +21,20 @@ G = {
  'H': "XO 08:1x 14 Dec: sampleci-package-manifest --build (CB, cargo-blocked) CARRIES at e8f55f2c: inputs (deploy/sampleci/package-manifest.tsv, scripts/build-sampleci-package.sh, the checker) untouched by 3f9acb8a..e8f55f2c; owned at the cut",
  'I': "XO 08:1x 14 Dec (observer wording): CARRIES the 3f9acb8a evidence (L3's 53/62 live run) under the evidence-gap reason (the live eval needs a GPU host); at e8f55f2c the gate is NO-DATA (l6we16058-e8f55f2c-t rc=2, reason=no-evidence-matches-current-digests, evidence_files=45; --self-test 25/25): NOT a pass at e8f55f2c",
  'J': "carried as at c7692a97 (same reason): the IMDS guard test needs a CI runner; the train host cannot run it",
- 'M': "XO 08:1x 14 Dec (observer 08:14, delegated): INT RED #13, the named gap: api_07 s14_8a fails at :747 (payload AGENT_STOPPED, not agent_paused; the safety asserts pass), deterministic, int-origin. Fixed on int by #86444 (26851930), which postdates W1's cut; it lands on main as L4's cherry-pick PR #<n> right after this merge (HOLD after #86058). The l6wz16058-e8f55f2c-w row is cited raw: <l6wz line>",
+ 'M': "XO 08:1x 14 Dec (observer 08:14, delegated): INT RED #13, the named gap: api_07 s14_8a fails at :747 (payload AGENT_STOPPED, not agent_paused; the safety asserts pass), deterministic, int-origin. Fixed on int by #86444 (26851930), which postdates W1's cut; it lands on main as L4's cherry-pick PR #86496 right after this merge (HOLD after #86058). The l6wz16058-e8f55f2c-w row is cited raw: '4 tests run: 3 passed, 1 failed, 226 skipped', FAIL s14_8a_a_run_whose_agent_is_paused_while_it_sleeps_wakes_stopped panicked at :747:5, left Null right Bool(true), finished payload {'error': 'AGENT_STOPPED'}, == rc=100 T:s148a-agent-wake-nextest; the asserts before :747 (Finished/Stopped, one model call, no tool result) pass",
  'K': "XO 08:2x 14 Dec K: CARRY by paths from 3f9acb8a (hop 3f9acb8a..e8f55f2c: 57 files = 38 byte-equal to main c5665846, tested by their main PRs, + 19 W1-own covered at e8f55f2c; lock package set identical to 3f9acb8a's); rows l6one16058-3f9acb8a-m 43/43, cover16058one-3f9acb8a-l, l6wv16058-3f9acb8a, l6n4, l6w1g, l6w1t, l6wr; gated compiles at e8f55f2c (l6wg + l6wk, l6wna); no in-process row cited for a feed/list/count test",
 }
 def group(w):
     if re.match(r'R: T:(w1-n5-c-api-tli-0|tli0-trio) newest rc=', w): return 'A'
     if w.startswith('R: T:test-sampleci-agent-package-dark newest rc='): return 'C'
     if w.startswith('R: T:check-sampleci-gss[test-support] newest rc='): return 'D'
-    if w.startswith('R: T:w1-zl-export-activity-nextest newest rc='): return 'E'
+    if re.match(r'R: T:w1-zl-export-activity-nextest(-nff)? newest rc=', w): return 'E'
     if re.match(r'R: T:\S*s148a\S* newest rc=', w): return 'M'
     if w.startswith('A: arm bad L9:check-migration-order.sh'): return 'F'
     if w.startswith('A: arm bad scripts/check-chat-design-citations.py'): return 'G'
     if w.startswith('A: arm CB scripts/check-sampleci-package-manifest.sh'): return 'H'
     if w.startswith('A: arm bad scripts/check-routing-eval-evidence.sh'): return 'I'
+    if w.startswith('R: T:check-routing-eval-evidence newest rc=2 (l6we16058-e8f55f2c-t.log): routing-eval NO-DATA'): return 'I'
     if w.startswith('C: CI NONE (CI-DISABLED: an IMDS guard input changed'): return 'J'
     if w.startswith(('T: unit ', 'T: scripts-only PR: ', 'G: gated row ')): return 'K'
     return None

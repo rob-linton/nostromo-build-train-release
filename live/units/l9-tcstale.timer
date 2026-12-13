@@ -1,0 +1,11 @@
+# L9 (XO yes 14 Dec 08:3x AEDT): every ten minutes, one stale.log write (starts l9-tcstale.service).
+[Unit]
+Description=L9: tip-check staleness, every ten minutes (starts l9-tcstale.service)
+
+[Timer]
+OnCalendar=*:0/10
+AccuracySec=10s
+Unit=l9-tcstale.service
+
+[Install]
+WantedBy=timers.target

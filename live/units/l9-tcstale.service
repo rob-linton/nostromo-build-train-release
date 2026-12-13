@@ -1,0 +1,11 @@
+# L9 (XO yes 14 Dec 08:3x AEDT): one write of /var/tmp/lane-nine/tipcheck/stale.log (tip-check staleness), started by
+# l9-tcstale.timer every ten minutes. Read-only on dryG; appends one stamped line. One-shot: enable the timer, not this.
+[Unit]
+Description=L9: append one tip-check staleness line to stale.log
+
+[Service]
+Type=oneshot
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/bash /var/tmp/lane-nine/tipcheck/tcstale-log.sh
+TimeoutStartSec=120
