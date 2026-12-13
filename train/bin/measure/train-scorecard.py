@@ -201,6 +201,25 @@ print(f"   machine time in the window: {tw/3600:.1f} row-hours of {SLOTS*W:.0f} 
 print("   (uncharged load: the shared test PostgreSQL and API-suite test processes are in no row's CPU; read core-hours as a floor)")
 print(f"   ({joined} row(s) with no PR number attributed to a PR by head sha)")
 print("   by purpose: " + "; ".join(f"{k} {v/3600:.1f} row-h ({100*v/tw:.0f}%), {cpu[k]/3600:.0f} core-h" for k, v in use.most_common()))
+# 13 Dec 2026, the XO's push-first ruling (12:33Z) and the observer: pre-push proof rows (no PR, at a commit that is no PR's head,
+# old or new, not a scheduled cr* row) in the window, and inside them the train's OWN evidence rows (serial-tail evidence, smoke,
+# measurements the XO or observer ordered) counted apart, so neither grows unseen. Evidence rows: a tag stem listed in
+# rr/train-evidence-tags.txt (one stem per line, kept by lane 6 as it places them; absent file = none). Baseline 13 Dec
+# 06:47-12:35Z: 5.0 row-h/h; after the ruling (12:35-16:05Z): 2.1 row-h/h.
+try:
+    allheads = set(h for (h,) in c.execute("select head from changes where head is not null"))
+    allheads |= set(h for (h,) in c.execute("select new_head from head_moves")) | set(h for (h,) in c.execute("select old_head from head_moves"))
+    evf = "/var/tmp/example-lane/rr/train-evidence-tags.txt"
+    evs = [l.split()[0] for l in open(evf) if l.strip() and not l.startswith("#")] if os.path.exists(evf) else []
+    pp = ev = 0.0; ppn = evn = 0
+    for tag, sha, sa, ea in c.execute("select tag, sha, started_at, ended_at from rows where pr is null and started_at is not null and coalesce(ended_at, ?) >= ? and started_at <= ?", (now, T0, now)):
+        if re.match(r"(gated)?cr", tag or "") or not sha or sha in allheads: continue
+        span = max(min(ea or now, now) - max(sa, T0), 0)
+        if any((tag or "").startswith(e) for e in evs): ev += span; evn += 1
+        else: pp += span; ppn += 1
+    print(f"   PRE-PUSH rows (push first, XO 13 Dec; exceptions a-d): {ppn} rows {pp/3600/W:.1f} row-h/h; train evidence (rr/train-evidence-tags.txt): {evn} rows {ev/3600/W:.1f} row-h/h")
+except Exception as e:
+    print(f"   PRE-PUSH rows: could not read ({e})")
 try:
     if S and avg < SLOTS / 2 and stall: print(f"   IDLE WHILE PRs WAIT: {SLOTS-avg:.0f} slots free on average with {len(stall)} ready PRs waiting for rows nothing has launched")
 except NameError:
