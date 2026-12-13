@@ -2040,6 +2040,40 @@ def held(p, base, title):
     # rule ("HELD: Stage 14/15 after G-S13") and its rr/hold-exempt.txt branch are deleted. Only by-name holds remain (above).
     return None
 
+_held_int = held
+def held(p, base, title, H=None):
+    """held() for int (above), plus BOUNDED-ORDER for a main PR at head H (L9 14 Dec, self-expiring)."""
+    return _held_int(p, base, title) or (bounded_order(p, base, H) if H else None)
+
+# L9 14 Dec BOUNDED-ORDER (XO order ~19:4xZ, observer direction 06:44 delegated; install-first, observer reviews): from W1 N5's push
+# (window/1-38 = e8f55f2c, pushed 2026-12-13T19:43:47Z per GitHub's branch activity) until W1 (#86058) merges OR 45 minutes
+# pass (BO_EXPIRE_UTC 2026-12-13T20:28:47Z), whichever is first, a MAIN PR whose merge with N5 conflicts (git merge-tree, no
+# merge drivers, as GitHub merges) is HELD: signed, never queued, withdrawn if queued, and the runner's --recheck refuses it,
+# so it merges right after W1. Every other main PR is untouched. The rule removes itself: at or after BO_EXPIRE_UTC, and once
+# main (this PR's fetched base refs/l9s/base-<p>) contains N5, bounded_order() returns None whatever the inputs. A look that
+# fails (N5 not in the clone, merge-tree neither clean nor conflicting) holds, fail closed, until the expiry at most.
+BO_W1_PR = '16058'
+BO_N5 = '41ec23ee1989865b292cb6ce9bc2964dd7571cc0'
+BO_EXPIRE_UTC = '2026-12-13T20:28:47Z'
+def bounded_order(p, base, H, sh_fn=None, now=None):
+    """Returns a 'HELD: BOUNDED-ORDER ...' reason or None (see the block comment above)."""
+    now = time.time() if now is None else now
+    if now >= calendar.timegm(time.strptime(BO_EXPIRE_UTC, '%Y-%m-%dT%H:%M:%SZ')): return None
+    if base != 'main' or str(p) == BO_W1_PR or not H or not re.fullmatch(r'[0-9a-f]{40}', str(H)): return None
+    sh_fn = sh_fn or sh
+    tag = f'HELD: BOUNDED-ORDER (XO order: a main PR that conflicts with W1 N5 {BO_N5[:8]} merges right after W1; expires {BO_EXPIRE_UTC})'
+    rc, _ = sh_fn(['git', '-C', G, 'cat-file', '-e', BO_N5 + '^{commit}'])
+    if rc != 0: return tag + ': N5 is not in the signer clone, so the conflict could not be read (fail closed)'
+    rc, _ = sh_fn(['git', '-C', G, 'merge-base', '--is-ancestor', BO_N5, f'refs/l9s/base-{p}'])
+    if rc == 0: return None   # W1 merged: main contains N5
+    rc, o = sh_fn(['git', '--attr-source=' + EMPTY_TREE, '-C', G, 'merge-tree', '--write-tree', '--name-only', BO_N5, H])
+    lines = [l.strip() for l in (o or '').splitlines()]
+    if rc == 0 and lines and re.fullmatch(r'[0-9a-f]{40}', lines[0]): return None   # merges clean with N5: merges as normal
+    if rc == 1 and lines and re.fullmatch(r'[0-9a-f]{40}', lines[0]):
+        files = [l for l in lines[1:] if l and not l.startswith(('Auto-merging', 'CONFLICT'))]
+        return tag + f': conflicts with N5 in {len(files)} file(s): ' + ', '.join(files[:4])
+    return tag + f': merge-tree with N5 could not be read (rc {rc}) (fail closed)'
+
 # XO one-off GO (3 Dec, runner PRs #85202/#85203 under the Captain's 12:09 order): a line in XO_GO_FILE
 # "<PR> <head40> <reason prefix> # <ruling>" drops ONLY reasons starting with that prefix, for that PR at EXACTLY that head
 # (any push voids it), and records "XO-GO one-off: ..." in the receipt. Never a pattern, never another head or reason.
@@ -6235,7 +6269,7 @@ def main():
             green = sorted(f for f, v in logs.items() if v['end'] == 'DETACHED-END rc=0')
             lf_ = look_failed(why, bool(COLLECT_FAIL) or frc != 0)   # landing review HIGH 1: from the failure state, not only the wording
             if recheck:
-                hd = held(p, m['baseRefName'], m.get('title'))
+                hd = held(p, m['baseRefName'], m.get('title'), H)
                 ok = H == recheck and keep_signed(H, why) and not hd
                 if not ok and H == recheck and not hd and os.path.exists(os.path.join(OK, H)) and lf_:
                     print(f'RECHECK-COULD-NOT-LOOK #{p} {recheck[:8]} :: ' + '; '.join(why)[:300]); sys.exit(2)   # rr/automerge.sh:45 keeps the line
@@ -6412,7 +6446,7 @@ def whole_crate_view(pr, head40):
     try: meta = json.loads(o) if rc == 0 else None
     except ValueError: meta = None
     if meta:   # review HIGH-2: the signer's own holds
-        hr = held(pr, meta.get('baseRefName'), meta.get('title'))
+        hr = held(pr, meta.get('baseRefName'), meta.get('title'), meta.get('headRefOid'))
         if not hr and os.path.exists(f'{RR}/HOLD-{pr}.txt'): hr = f'rr/HOLD-{pr}.txt is set'
         meta['hold'] = hr or ''
     res, buf, argv, real, refused, reused = None, io.StringIO(), sys.argv, sh, [], []
@@ -6461,7 +6495,7 @@ def queue_tail(p, m, H, r, why, queue, qf, stop):
     SIGNED-UNCHANGED skip read the same ones): a STOPPED head, held(), mergeability, then the queue with its hold check."""
     stopped = any(f' {p} {H} ' in l for f in ('automerge-stopped.txt', 'automerge-stopped-int.txt') if os.path.exists(RR + '/' + f) for l in open(RR + '/' + f))
     if not why and queue and stopped: r['not_queued'] = 'a runner STOPPED this head (rr/automerge-stopped*.txt): a human re-queues it'   # review HIGH 2
-    hd = held(p, m['baseRefName'], m.get('title'))
+    hd = held(p, m['baseRefName'], m.get('title'), H)
     if not why and queue and hd: r['not_queued'] = hd; stopped = True   # XO sequencing ruling: signed, never queued
     if queue and hd and withdraw(RR + '/' + qf, p, H): r['withdrawn'] = 'WITHDRAWN (' + hd + ')'
     if not why and queue and not stopped and not stop and m['baseRefName'] in QUEUES:   # LANDING-38-SIGNER: never queue a CONFLICTING head
