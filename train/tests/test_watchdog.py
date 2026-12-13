@@ -624,6 +624,26 @@ def label_dates_keep_nothing_in_a_dry_pass_and_stop_at_their_time_budget():
 
 
 @case
+def f_stale_hold_a_merge_after_order_is_information():
+    # 13 Dec 2026 (the XO, L9): #86460 was signed and held on purpose, MERGE-AFTER W1 #86058, written in its hold file; the
+    # alert called it stale and the optimiser asked L9 to lift it. A hold file whose reason is MERGE-AFTER #N is information.
+    import tempfile
+    d = tempfile.mkdtemp()
+    open(os.path.join(d, "HOLD-86460.txt"), "w").write("HOLD #86460 placed by L9\nReason now: MERGE-AFTER W1 #86058. conflicts.\n")
+    open(os.path.join(d, "HOLD-86461.txt"), "w").write("HOLD #86461\nReason: a secret-shaped literal\n")
+    eq(W.hold_file_reasons([86460, 86461, 16462], rr=d), {86460: 86058})
+    q = [{"pr": 86460, "head": "a" * 40, "target": "integration/ExampleOrg-agents"}, {"pr": 16470, "head": "b" * 40, "target": "integration/ExampleOrg-agents"}]
+    f = healthy(queues={"main": [], "integration": q}, held={"queue-head:integration": 3000})
+    f["stale_holds"] = [{"pr": 86460, "head": "a" * 40, "base": "integration/ExampleOrg-agents", "labels": ["train-hold"], "receipt_t": NOW - 3000}]
+    f["hold_after"] = {86460: 86058}
+    a = W.rule_stale_hold(f)
+    eq([(x.id, x.severity) for x in a], [("STALE-HOLD #86460", "info")])
+    assert "MERGE-AFTER #86058" in a[0].message and "releases when #86058 merges" in a[0].message, a[0].message
+    f["hold_after"] = {}
+    eq([x.severity for x in W.rule_stale_hold(f)], ["warn"])   # without the reason it still warns at the head of a head-first queue
+
+
+@case
 def f_stale_hold_a_label_still_on_after_the_receipt():
     # 7 Dec (the XO): #85892's train-hold stayed on 4.4 h after its receipt at the same head, first in the chat queue with six
     # signed changes behind it; the alert of the day said "no hold in force" and fired only after the label came off

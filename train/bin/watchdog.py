@@ -1553,6 +1553,7 @@ def read_store(c, now, dry=False, inject=None):
         h["label_t"] = times.get(h["pr"])
         h["label_read_t"] = read_at.get(h["pr"])
     f["hold_answers"] = hold_answers()
+    f["hold_after"] = hold_file_reasons([h["pr"] for h in f["stale_holds"]])
     # when each change's hold last ENDED (its hold label came off, or the merge loop stopped refusing it for a hold label):
     # a change that was held is not "signed and not merging" for the time it was held (7 Dec 07:33 AEDT: #85892 was warned
     # as stuck for 3 h 43 min one minute after its train-hold label was removed)
@@ -2102,6 +2103,24 @@ def label_times(holds, now, path=None, limit=12, max_age=6 * 3600, keep=True, bu
     return out, read_at
 
 
+MERGE_AFTER = re.compile(r"(?:Reason now|Reason)\s*:\s*MERGE-AFTER\b[^#\n]*#(\d+)")
+
+
+def hold_file_reasons(prs, rr=None):
+    """13 Dec 2026 (the XO, L9): most holds on signed changes are deliberate ORDERS ('MERGE-AFTER W1 #86058'), written in
+    <rr>/HOLD-<pr>.txt as 'Reason now: MERGE-AFTER ... #N' (or 'Reason: MERGE-AFTER: ... #N'). STALE-HOLD read only the
+    label's age and called them stale (#86460: 39 refusals an hour were the hold working). -> {pr: N}, the change it waits on."""
+    out = {}
+    for pr in prs:
+        try:
+            m = MERGE_AFTER.search(open(os.path.join(rr or T.RR, f"HOLD-{pr}.txt"), errors="replace").read(20000))
+        except OSError:
+            continue
+        if m:
+            out[pr] = int(m.group(1))
+    return out
+
+
 def hold_answers(path=None):
     """<STATE>/stale-hold-answers.txt: one line a change, '<number> <why the hold stands, who, when>'; '#' starts a comment.
     An answered hold is shown as information with its answer. -> {pr: text}"""
@@ -2124,6 +2143,13 @@ def rule_stale_hold(f):
     for h in f.get("stale_holds") or []:
         age = f["now"] - h["receipt_t"]
         if age <= STALE_HOLD_S:
+            continue
+        after = (f.get("hold_after") or {}).get(h["pr"])
+        if after:   # a deliberate merge order, written in its hold file: information, never a warning
+            out.append(Alert(f"STALE-HOLD #{h['pr']}", "info",
+                             f"Change #{h['pr']} is signed at {h['head'][:8]} and held on purpose: its hold file says MERGE-AFTER #{after}. "
+                             f"It releases when #{after} merges; the merge loop refusing it meanwhile is the hold working.",
+                             {"pr": h["pr"], "head": h["head"], "merge_after": after, "age_s": age}))
             continue
         behind, qname = 0, None
         for q, _, _hold in QUEUES:
