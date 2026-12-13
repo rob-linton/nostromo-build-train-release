@@ -26,7 +26,10 @@ S=${H:0:8}; D='$HOME/review_lane/raw/'${L6_PPTAG:-cut33pp}
 # L6 13 Dec (observer ruling, Captain-delegated, via XO 19:1xZ; install-first): the four scheduled suites (L6_PPTAG
 # crapi4h|crapisched|crapischedi|cra5int) run nextest at --slots 40; PR, W1, sync and hand api-full rows stay at 80. An explicit
 # L6_PP_SLOTS in the caller still wins. In plain English: the timed whole-suite runs take half the test lanes, so PR rows keep room.
-case "${L6_PPTAG:-cut33pp}" in crapi4h|crapisched|crapischedi|cra5int) : "${L6_PP_SLOTS:=40}";; esac   # PP-SLOTS-SCHED
+# L6 14 Dec (optimiser via XO, observer YES; install-first): EVERY api-full tag now defaults to --slots 40 (PR, W1, sync, hand
+# and the four scheduled suites alike). An explicit L6_PP_SLOTS in the caller still wins; the serial tail stays --slots 1 with its
+# count check. Revert to 80 if the bars break. No 32-lane trial until the next 4 api-full rows at 40 are read.
+: "${L6_PP_SLOTS:=40}"   # PP-SLOTS-40 (was PP-SLOTS-SCHED: 40 only for crapi4h|crapisched|crapischedi|cra5int)
 NXR() { # label, output name, nextest args: run, keep the full log on the host, print FAIL lines + Summary
  echo "$1|mkdir -p $D; R=$D/$S-$2.out; l6t0=\$(date +%s); SAMPLECI_TEST_PG_HOST=127.0.0.12 ../scripts/nextest-lanes.sh --slots ${L6_PP_SLOTS:-80} --fresh test -- --locked $3 --no-fail-fast > \$R 2>&1; l6r=\$?; echo STEPSECS=\$(( \$(date +%s)-l6t0 )) RAW=\$R; grep -E '^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT) \\[' \$R | sed -E 's/\\[[^]]*\\]//' | sort -u; grep -E 'Summary \\[|^error' \$R | tail -n 5; (exit \$l6r)"; }
 # L6 13 Dec (XO 17:4xZ #86058 FOLD, one build per head): L6_PP_EXTRA_FILE=<step file> (one "T:<label>|<cmd>" per line) appends those
