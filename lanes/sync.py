@@ -4,9 +4,11 @@
   sync.py status [--json]          read-only: each manifest file, repo copy against live file
   sync.py import <repo_path>       copy the LIVE file into the repo copy (a lane adopting a file, or taking an in-place
                                    edit into the repo). Writes only inside this checkout; commit it afterwards
-  sync.py install <repo_path> [--apply] [--adopt-live-edit]
+  sync.py install <repo_path> [--apply] [--adopt-live-edit] [--unpushed-ok]
                                    put the committed repo copy at the live path. Dry unless --apply. Refuses when the repo
-                                   copy has uncommitted changes, when the live file differs from the last install record
+                                   copy has uncommitted changes or its commit is on no remote branch (observer 13 Dec:
+                                   the repo must stay the record; --unpushed-ok overrides and is logged UNPUSHED), when
+                                   the live file differs from the last install record
                                    (an edit made in place: take it into the repo with `import` first, or pass
                                    --adopt-live-edit to overwrite it knowingly), or when a shell or Python syntax check fails.
                                    On --apply: a .bak-lanes-<UTC> beside the live file, an atomic replace keeping the live
@@ -115,7 +117,7 @@ def cmd_import(repo_path):
     print(f"IMPORTED {m['live']} -> lanes/{m['repo']} sha256 {sha(rp)[:16]}: commit it, with the reason")
 
 
-def cmd_install(repo_path, apply, adopt):
+def cmd_install(repo_path, apply, adopt, unpushed_ok=False):
     m = find(repo_path); rp = os.path.join(HERE, m["repo"]); live = m["live"]
     rs = sha(rp)
     if rs is None:
@@ -123,6 +125,11 @@ def cmd_install(repo_path, apply, adopt):
     if git("status", "--porcelain", "--", rp).stdout.strip():
         raise SystemExit(f"REFUSE: lanes/{m['repo']} has uncommitted changes: commit (and have it read) first")
     commit = git("log", "-1", "--format=%h", "--", rp).stdout.strip() or "?"
+    full = git("log", "-1", "--format=%H", "--", rp).stdout.strip()
+    pushed = bool(full) and bool(git("branch", "-r", "--contains", full).stdout.strip())
+    if not pushed and not unpushed_ok:
+        raise SystemExit(f"REFUSE: lanes/{m['repo']} at {commit} is not on any remote branch: push it first (the repo is the "
+                         f"record), or pass --unpushed-ok, which is logged as UNPUSHED")
     ok, err = syntax_ok(rp)
     if not ok:
         raise SystemExit(f"REFUSE: syntax check failed on lanes/{m['repo']}: {err}")
@@ -147,7 +154,7 @@ def cmd_install(repo_path, apply, adopt):
     back = sha(live)
     if back != rs:
         raise SystemExit(f"READ-BACK FAILED: {live} is {back} not {rs}; restore from {bak}")
-    who = os.environ.get("LANES_WHO", "unknown")
+    who = os.environ.get("LANES_WHO", "unknown") + ("" if pushed else "; UNPUSHED commit, --unpushed-ok")
     line = (f"{utc()} lanes/sync.py install ({who}): {live} {(ls or 'absent')[:16]} -> {rs[:16]} from build-train "
             f"lanes/{m['repo']} {commit}; bak {bak or 'none'}; undo: cp -p {bak} {live}" if bak else
             f"{utc()} lanes/sync.py install ({who}): {live} new, {rs[:16]} from build-train lanes/{m['repo']} {commit}")
@@ -175,7 +182,7 @@ def main(a):
     if a[0] == "import" and len(a) == 2:
         cmd_import(a[1]); return 0
     if a[0] == "install" and len(a) >= 2:
-        return cmd_install(a[1], "--apply" in a, "--adopt-live-edit" in a)
+        return cmd_install(a[1], "--apply" in a, "--adopt-live-edit" in a, "--unpushed-ok" in a)
     print(__doc__); return 2
 
 

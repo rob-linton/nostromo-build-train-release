@@ -8,7 +8,7 @@ The operator, 13 Dec 2026: "not all of the build train is under source control .
 - `sync.py status`: read-only, repo copy against live file. DRIFT means an in-place edit not taken into the repo, or a
   repo change not yet installed. It never stops a merge.
 - `sync.py import <file>`: take the live file into the repo (adopting a file, or taking an in-place edit); then commit.
-- `sync.py install <file> [--apply]`: put the committed copy live, with a `.bak-lanes-<UTC>`, a sha read-back, a line
+- `sync.py install <file> [--apply]`: put the committed and PUSHED copy live (observer 13 Dec: a commit on no remote branch is refused unless `--unpushed-ok`, logged UNPUSHED), with a `.bak-lanes-<UTC>`, a sha read-back, a line
   in the owner's change log and the install record `~/train-v3/lanes-installed.tsv`. It refuses an uncommitted copy, a
   failed `bash -n` or Python parse, and a live file edited in place since the last install.
 - `tests/test_sync.py`: run it before changing `sync.py`.
