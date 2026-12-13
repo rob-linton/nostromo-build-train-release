@@ -20,7 +20,9 @@ HOME = os.path.expanduser("~")
 # (name in live/, source dir, recursive subdirs to include besides the top level[, ONLY: a pattern the file's name must
 # match in full; without it the allow-list below decides])
 SOURCES = [
-    ("rr", "/var/tmp/example-lane/rr", []),
+    # 13 Dec 2026 (operator: "not all of the build train is under source control ... fix it"): the live units run scripts in
+    # rr/lintcut/ (the scheduled runs, CodeQL upload) and rr/autoarm/, and rr/lane_six-durable/ is what restores /tmp/lane_six
+    ("rr", "/var/tmp/example-lane/rr", ["lintcut", "autoarm", "lane_six-durable"]),
     ("arm_worker", "/var/tmp/example-lane/arm_worker", []),
     ("lane-nine", "/var/tmp/lane-nine", ["ca2"]),
     ("lane-fleet", "/var/tmp/lane-fleet", []),
@@ -55,9 +57,21 @@ SECRET = re.compile(
     rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-ant-[A-Za-z0-9-]{10,}|aws_secret_access_key\s*=\s*\S{20,})")
 
 
+# 13 Dec 2026: the switch files decide what runs per change and at the cut (CI-OFF, CLIPPY-AT-CUT, GATES34-SCHEDULED, the *-OFF
+# kill switches, HOLD-<PR>.txt ...) and had no history. In rr/ every all-capitals name (optionally .txt) is a switch or control
+# file; plus lane 6's change log CHANGES and the lower-case control lists by exact name. FLEET-LOGINS is never copied.
+SWITCH = re.compile(r"^[A-Z][A-Z0-9]*(-[A-Z0-9]+)*(\.txt)?$")
+CONTROL_TXT = re.compile(r"^(moved-to-cut|anchors-baseline|headgate-allow|security-gates|sign-first|keystone-first|"
+                         r"autoone-cap-ignore|prior-fail-explained|cutready-heal-keep-step|window-migexempt-edits|"
+                         r"gated-rows|moved-to-cut-keep)\.(txt|tsv)$")
+NEVER = re.compile(r"^FLEET-LOGINS$")
+
+
 def wanted(name, live_name, only=None):
-    if SKIP_NAME.search(name):
+    if SKIP_NAME.search(name) or NEVER.match(name):
         return False
+    if live_name == "rr" and only is None and (SWITCH.match(name) or CONTROL_TXT.match(name)):
+        return True
     if only is not None:
         return bool(re.match(r"^(?:%s)$" % only, name))
     if live_name == "units":
