@@ -156,7 +156,10 @@ is_heavy_ok() { local h; for h in "${HEAVY_OK[@]}"; do [ "$h" = "$1" ] && return
 # pick; HOLD:, WAIT:, WARN:, PAUSED or NONE otherwise), appended without the lock like $LED.lockbusy (one short O_APPEND write).
 # slotpick-recent.txt's line format is untouched: PACE, the start gap, fill-read and the watchdog parse it.
 ALOG=${SLOTPICK_ANSWERS_LOG:-$(dirname "$0")/slotpick-answers.log}
-alog() { _spt_o=$1; local h=${SLOTPICK_TAGHINT:-nohint}; h=${h//[$'\t\n']/ }; echo "$(date +%s) $h $1" >> "$ALOG" 2>/dev/null; }
+# L6 13 Dec (Captain 22:45 AEDT 'Yes, build it', XO): critical-row start order. A critical caller's PICK line carries the word CRIT
+# between the hint and the slot ("<epoch> <hint> CRIT <slot>"; only the pick line, never a HOLD/WAIT line), so the slot stays the
+# last word for the readers that take $NF / w[-1] (watchdog.py picked_stems, lp.sh) and start_waits.py finds 'CRIT' in the words.
+alog() { _spt_o=$1; local h=${SLOTPICK_TAGHINT:-nohint}; h=${h//[$'\t\n']/ }; echo "$(date +%s) $h${2:+ $2} $1" >> "$ALOG" 2>/dev/null; }
 if [ -e "$(dirname "$0")/SLOTPICK-PAUSE" ]; then alog PAUSED; echo "slotpick: PAUSED: disk ($(head -c 120 "$(dirname "$0")/SLOTPICK-PAUSE"))" >&2; echo PAUSED; exit 3; fi
 # L9 2 Dec (XO URGENT disk): a host named in rr/SLOTPICK-AVOID (one host per line: worker_a|worker_b) is never picked,
 # letters passed explicitly included, unless every candidate is avoided (then nothing is printed, as for no slot).
@@ -224,7 +227,15 @@ if [ -n "$ORD" ]; then
   # L6 12 Dec ~18:5xZ (XO panel MAJOR 1, Captain 08:09Z "do all four" item (d)): the CLASS LISTS ARE RETIRED. Every waiter is
   # class 5, so the waiters rank in plain order (enqueue time). rr/class-release.txt and rr/class-members.txt moved to rr/retired/.
   # The old chain below runs only while $OCD/CLASS-LISTS-ON exists (the revert switch; absent = retired).
-  if [ ! -e "$OCD/CLASS-LISTS-ON" ]; then OCLS=5
+  # L6 13 Dec (Captain 22:45 AEDT 'Yes, build it', XO): critical-row start order. With the lists retired, a caller whose launch env
+  # has SLOTPICK_CRIT=1 (auto-one sets it on rows for a PR whose base is main) is class 1. Its waiter line records that class, so
+  # it is a critical waiter exactly while its line exists (it ends at its pick, ord_drop, or when its pid dies, the prune). No
+  # ordinary row reaches class 1 (aging stops at SLOTPICK_AGE_FLOOR, 2), so a critical waiter ranks ahead of every ordinary one;
+  # the sort (class, enq, id) is unchanged. ORDER ONLY: nothing in the gate path (LOAD-HOLD, TL-CAP, PACE, the start gap, the
+  # charge, the lock) reads OCRIT; a critical pick is held by each exactly as any pick. Anti-starvation: ord_lc_read (below).
+  # With CLASS-LISTS-ON (the revert switch) the flag does nothing: class 1 is the release class there.
+  OCRIT=; OCRON=; OCDEM=
+  if [ ! -e "$OCD/CLASS-LISTS-ON" ]; then OCLS=5; OCRON=1; [ "${SLOTPICK_CRIT:-0}" = 1 ] && { OCLS=1; OCRIT=1; }
   elif [ "${OHINT0%% *}" = queue-X-l9union.sh ]; then OCLS=0
   elif oin class-release.txt || otag class-release.txt; then OCLS=1; elif oin class-members.txt || otag class-members.txt; then OCLS=2
   elif oin class-onething.txt || otag class-onething.txt; then OCLS=3
@@ -256,7 +267,18 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
   ORDK=; ORDR1=; { read -r ORDK _ < "$(dirname "$0")/ORDERED-K"; } 2>/dev/null
   if [[ "${ORDK:-}" =~ ^[0-9]{1,6}$ ]] && [ $(( 10#$ORDK )) -ge 1 ]; then ORDK=$(( 10#$ORDK )); ORDR1=1; [ "$ORDK" -le 10 ] || ORDK=10; else ORDK=1; fi
   # prune (seen older than OSTALE s, or a pid that is gone), upsert this caller (enq kept, seen and pid refreshed), rank
+  # L6 13 Dec (Captain 22:45 AEDT 'Yes, build it', XO): critical-row start order, ANTI-STARVATION. $(dirname $LED)/slotpick-last-crit
+  # (SLOTPICK_LASTCRIT overrides) holds one line "<epoch> <0|1> <hint>": was the LAST start a critical one. It is read and written
+  # only under the ledger lock (fd 9): read at the top of ord_upsert (every caller of ord_upsert holds the lock), written at the pick
+  # (ord_lc_write, after the ledger line). When the last start was critical, this call ranks every class-1 (critical) waiter as
+  # class 9, behind every ordinary waiter (dm=1 in the rank awks; no aging for it): the next start goes to the ordinary head when
+  # an ordinary waiter is listed; with none listed the critical waiters keep their own order. So while ordinary rows wait, at most
+  # every second start is critical. Missing/unreadable file = 0 (no demotion). Lists on (OCRON empty): never read, never applied.
+  OLCF=${SLOTPICK_LASTCRIT:-$(dirname "$LED")/slotpick-last-crit}
+  ord_lc_read() { local _t _c=; OCDEM=; [ -n "$OCRON" ] || return 0; { read -r _t _c _ < "$OLCF"; } 2>/dev/null; [ "${_c:-}" = 1 ] && OCDEM=1; return 0; }
+  ord_lc_write() { printf '%s %s %s\n' "$now" "$([ -n "$OCRIT" ] && echo 1 || echo 0)" "${OHINT:-nohint}" > "$OLCF.tmp.$$" 2>/dev/null && mv "$OLCF.tmp.$$" "$OLCF"; return 0; }
   ord_upsert() { local t id c e sn pd lw h out=() me= gone=() fa; t=$(date +%s); OUPT=$t
+    ord_lc_read
     [ -n "${_v3sh:-}" ] && { _v3ut=$t; _v3wr=; _v3wa=(); [ -r "$OWF" ] && { _v3wr=1; mapfile _v3wa < "$OWF"; }; }   # v3 shadow, sampled calls only: the list before this update, kept in memory (a builtin: no process is started under the lock)
     if [ -r "$OWF" ]; then while IFS=$'\t' read -r id c e sn pd lw h; do [ -n "$id" ] || continue
         [[ "$c$e$sn$pd" =~ ^[0-9]+$ ]] || continue; { [ "$sn" -ge $(( t - OSTALE )) ] && [ -d "/proc/$pd" ]; } || { [ "$id" != "$OID" ] && [ -n "$h" ] && gone+=("$h"); continue; }
@@ -271,7 +293,7 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
     # (not pruned: it keeps its line, and its next ask puts it back in its place), so a silent head no longer holds the line for the
     # 600 s prune. 0 = off (the old ranking). The caller itself is never left out. In plain English: a queue head that stopped
     # asking steps aside until it asks again.
-    local r; r=$(_sp_me=$OID awk -F'\t' -v t="$t" -v st="$OAGESTEP" -v fl="$OAGEFL" -v hs="$OHSIL" 'BEGIN {me = ENVIRON["_sp_me"]} hs > 0 && $1 != me && t - $4 > hs {next} {c = $2; if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; print c "\t" $3 "\t" $1}' "$OWF" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 \
+    local r; r=$(_sp_me=$OID awk -F'\t' -v t="$t" -v st="$OAGESTEP" -v fl="$OAGEFL" -v dm="${OCDEM:-0}" -v hs="$OHSIL" 'BEGIN {me = ENVIRON["_sp_me"]} hs > 0 && $1 != me && t - $4 > hs {next} {c = $2; if (dm == 1 && c == 1) c = 9; else if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; print c "\t" $3 "\t" $1}' "$OWF" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 \
       | _sp_me=$OID awk -F'\t' -v t="$t" 'BEGIN {me = ENVIRON["_sp_me"]} NR == 1 {hd = $3; hc = $1; hw = t - $2} $3 == me {rk = NR; mc = $1} END {print hc "\037" hw "\037" rk "\037" mc "\037" hd}')
     IFS=$'\037' read -r OHEADC OHEADW ORANK OMEC OHEAD <<< "$r"; }
   ord_is_head() { [ "$OHEAD" = "$OID" ]; }
@@ -285,7 +307,7 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
       if [ "$id" = "$OID" ]; then [ -n "$hc" ] || hc=$c; [ $(( n + 1 )) -le "$ORDK" ] && [ "$c" = "$hc" ]; return; fi
       ord_tlhint "$h" && continue
       n=$(( n + 1 )); [ -n "$hc" ] || hc=$c; [ "$n" -ge "$ORDK" ] && return 1
-    done < <(_sp_me=$OID awk -F'\t' -v t="$OUPT" -v st="$OAGESTEP" -v fl="$OAGEFL" -v hs="$OHSIL" 'BEGIN {me = ENVIRON["_sp_me"]} hs > 0 && $1 != me && t - $4 > hs {next} {c = $2; if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; print c "\037" $3 "\037" $1 "\037" $7}' "$OWF" | LC_ALL=C sort -t$'\037' -k1,1n -k2,2n -k3,3)
+    done < <(_sp_me=$OID awk -F'\t' -v t="$OUPT" -v st="$OAGESTEP" -v fl="$OAGEFL" -v dm="${OCDEM:-0}" -v hs="$OHSIL" 'BEGIN {me = ENVIRON["_sp_me"]} hs > 0 && $1 != me && t - $4 > hs {next} {c = $2; if (dm == 1 && c == 1) c = 9; else if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; print c "\037" $3 "\037" $1 "\037" $7}' "$OWF" | LC_ALL=C sort -t$'\037' -k1,1n -k2,2n -k3,3)
     return 1; }
   ord_may_pick() { ord_is_head && return 0; [ -n "$ORDR1" ] && ord_tlfull && { ord_r1; return; }
     [ "$ORDK" -gt 1 ] && [[ "${ORANK:-}" =~ ^[0-9]+$ ]] && [ "$ORANK" -le "$ORDK" ] && [ -n "${OHEADC:-}" ] && [ "${OMEC:-}" = "$OHEADC" ]; }   # the pick-or-WAIT gate only
@@ -302,7 +324,7 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
   ord_fa_left() { local t=$1; shift; [ -r "$OFAF" ] || return 0
     printf '%s\n' "$@" | awk -F'\t' -v t="$t" -v OFS='\t' 'NR == FNR {g[$0] = 1; next} ($1 in g) {$3 = t} 1' - "$OFAF" > "$OFAF.tmp.$$" && mv "$OFAF.tmp.$$" "$OFAF"; }
   ord_wait() { local t; t=$(date +%s); [ $(( t - OLW )) -ge "$OWLOG" ] || return 0
-    say "WAIT: head is $OHEAD (class $OHEADC, waiting ${OHEADW}s); you are $OID (class $OMEC), ${ORANK}th (ordered picker)"
+    say "WAIT: head is $OHEAD (class $OHEADC, waiting ${OHEADW}s); you are $OID (class $OMEC), ${ORANK}th (ordered picker)${OCRIT:+; critical}${OCDEM:+; the last start was critical: an ordinary row goes next}"
     _sp_me=$OID awk -F'\t' -v OFS='\t' -v t="$t" 'BEGIN {me = ENVIRON["_sp_me"]} $1 == me {$6 = t} 1' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"; }
 fi
 # L6 9 Dec 12:4xZ (observer ruling via XO, step B, the herd cut; -54 12:20-12:30Z: about 1,250 WAIT answers and 7 picks in 10 min,
@@ -320,17 +342,28 @@ if [ -n "$ORD" ] && [ -r "$OWF" ]; then
   # refused itself; if not, no waiter is skipped).
   _hx=; if [ -n "$ORDR1" ]; then [ "$ORDK" -gt 1 ] && [ "$OHR" -le "$ORDK" ] && OHR=$(( ORDK + 1 )); _hx=1; [ "${SLOTPICK_KIND:-}" = tests-lane ] && _hx=
     [[ " ${SLOTPICK_TAGHINT:-} " =~ check-tests-lane|[[:space:]]l[0-9]tl[0-9]{4,6}[a-z]?[[:space:]] ]] && ! [[ " ${SLOTPICK_TAGHINT:-} " =~ [[:space:]]tlscope=none[[:space:]] ]] && _hx=; fi
-  _ht=$(date +%s); _hl=(); _hmc=; _hms=
+  _ht=$(date +%s); _hl=(); _hmc=; _hms=; _hld=(); _hcr=
   while IFS=$'\t' read -r id c e sn pd lw h; do [ -n "$id" ] || continue
     [[ "$c$e$sn$pd" =~ ^[0-9]+$ ]] || continue; [ "$sn" -ge $(( _ht - OSTALE )) ] || continue; [ -d "/proc/$pd" ] || continue
     [ "$id" = "$OID" ] && { _hmc=$c; _hms=$sn; }
     cc=$c; if [ "$c" -gt "$OAGEFL" ]; then cc=$(( c - (_ht - e) / OAGESTEP )); [ "$cc" -ge "$OAGEFL" ] || cc=$OAGEFL; fi; _hl+=("$cc"$'\t'"$e"$'\t'"$id")
-    [ -n "$_hx" ] && [ "$id" != "$OID" ] && ord_tlhint "$h" && _hl[-1]+=$'\tT'   # rr/ORDERED-K: a tests-lane waiter, left out of the herd rank below
+    [ -n "$OCRON" ] && { [ "$c" = 1 ] && { cc=9; _hcr=1; }; _hld+=("$cc"$'\t'"$e"$'\t'"$id"); }   # critical order: the same list with the anti-starvation demotion
+    [ -n "$_hx" ] && [ "$id" != "$OID" ] && ord_tlhint "$h" && { _hl[-1]+=$'\tT'; [ -n "$OCRON" ] && _hld[-1]+=$'\tT'; }   # rr/ORDERED-K: a tests-lane waiter, left out of the herd rank below
   done < "$OWF"
+  # L6 13 Dec (Captain 22:45 AEDT 'Yes, build it', XO): critical-row start order. The herd cut reads no lock, so it cannot know
+  # for sure whether the next start is demoted (ord_lc_read): with a critical waiter listed, the rank is taken in BOTH orders
+  # (plain, and critical rows demoted) and the better one decides. So it never answers WAIT-UNLOCKED to a caller that would be
+  # the head (or among the first K) in either order: the critical head, and the ordinary head that takes the start after a
+  # critical one, always reach the lock.
+  [ -n "$_hcr" ] || _hld=()
   if [ -n "$_hmc" ] && [ "$_hmc" = "$OCLS" ] && [ $(( _ht - _hms )) -lt "$OHS" ]; then
     if [ -n "$_hx" ]; then _hrn=; IFS=$'\037' read -r _hrk _hrn <<< "$(printf '%s\n' "${_hl[@]}" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 | _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $4 != "T" {n++} $3 == me {print NR "\037" n; exit}')"
+      if [ ${#_hld[@]} -gt 0 ]; then IFS=$'\037' read -r _hrk2 _hrn2 <<< "$(printf '%s\n' "${_hld[@]}" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 | _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $4 != "T" {n++} $3 == me {print NR "\037" n; exit}')"
+        [ "${_hrn2:-0}" -lt "${_hrn:-0}" ] && _hrn=$_hrn2; fi   # the better rank in either order decides (the text keeps the plain rank)
     else _hrn=
-    _hrk=$(printf '%s\n' "${_hl[@]}" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 | _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $3 == me {print NR; exit}'); fi
+    _hrk=$(printf '%s\n' "${_hl[@]}" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 | _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $3 == me {print NR; exit}')
+      if [ ${#_hld[@]} -gt 0 ]; then _hrk2=$(printf '%s\n' "${_hld[@]}" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 | _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $3 == me {print NR; exit}')
+        _hrn=$_hrk; [ "${_hrk2:-0}" -lt "${_hrk:-0}" ] && _hrn=$_hrk2; fi; fi   # the better rank in either order decides (the text keeps the plain rank)
     if [ "${_hrn:-${_hrk:-0}}" -ge "$OHR" ]; then   # rr/ORDERED-K: _hrn, the rank without the tests-lane waiters, decides; the text keeps the plain rank
       echo "slotpick: WAIT-UNLOCKED: you are $OID (class $OCLS), ${_hrk}th, seen $(( _ht - _hms ))s ago: no lock, no pick, no write (herd cut; retry next round)" >&2
       alog WAIT-UNLOCKED:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi; fi
@@ -612,6 +645,7 @@ if [ -z "$best" ]; then say "WARN: could not read any queue for: ${L[*]}; printi
 [ -n "$CBKON" ] && echo "# $now CHARGE $best $MYCHG" >> "$LED"   # v3 6 Dec: this pick's charge by kind, read back by the PACE sum above
 echo "$best $now" >> "$LED"
 [ -n "$ORD" ] && ord_drop
+[ -n "$ORD" ] && [ -n "$OCRON" ] && ord_lc_write   # L6 13 Dec critical-row start order: was this start critical (still under the ledger lock, fd 9)
 # L6 7 Dec post-cut ledger fix (XO + observer): trim by AGE, not line count. A 600-line tail let WAIT/PACE chatter
 # (~2 lines/s) push pick and CHARGE lines out of the PACE window (PWIN 300 s), so a host's charge sum could read short.
 # Keep every line (pick, CHARGE or "#" chatter: field 2 is the epoch in each) newer than SLOTPICK_LEDGER_KEEP_S (1800 s,
@@ -621,5 +655,5 @@ awk -v t=$((now - LKEEP)) '$2 !~ /^[0-9]+$/ || $2 > t' "$LED" 2>/dev/null | tail
 summary=""; for x in "${L[@]}"; do summary+="$x=${N[$x]:-?}/${W[$x]:-?} "; done
 for h in "${!HOT[@]}"; do [ "${SLOTPICK_DB:-1}" = 1 ] && say "HOT host $h (${HOT[$h]}): DB rows +${SLOTPICK_HOT_MIN:-600} min there"; done
 say "$best (score ${bestn} min) [load5${LOADS} hold $LH] of queue/deps ${summary% }$([ "$I3PREF" = 1 ] && echo " [worker_c DB preference: $i3busy/$I3CAP busy]")"
-alog "$best"
+if [ -n "${OCRIT:-}" ]; then alog "$best" CRIT; else alog "$best"; fi   # L6 13 Dec: a critical pick line carries CRIT (alog, above)
 echo "$best"
