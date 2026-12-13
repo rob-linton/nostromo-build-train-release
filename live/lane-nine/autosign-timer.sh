@@ -21,6 +21,6 @@ for ((i = 0; i < N; i++)); do
     # L9 12 Dec (XO DECISION 1 via L6, review H1): amrun runs in ITS OWN unit train-merge-int.service, never setsid from here (a
     # setsid child sits in this unit's cgroup and a signer restart, KillMode=mixed, would SIGKILL an integration merge mid-round).
     if timeout 60 systemctl --user start train-merge-int 7>&- </dev/null >/dev/null 2>&1; then echo "$(date -u +%TZ) started amrun.sh (systemctl --user start train-merge-int)" >> $LOG
-    else amrc=$?; echo "$(date -u +%TZ) FAILED to start amrun.sh: systemctl --user start train-merge-int rc=$amrc" >> $LOG; fi; fi
+    else amrc=$?; amres=$(timeout 10 systemctl --user show -p Result --value train-merge-int 2>/dev/null </dev/null); echo "$(date -u +%TZ) FAILED to start amrun.sh: systemctl --user start train-merge-int rc=$amrc result=${amres:-unknown}" >> $LOG; fi; fi   # L9 13 Dec (optimiser): result=start-limit-hit names the cause without the journal
   [ $((i + 1)) -lt "$N" ] && sleep 60   # L9 12 Dec (optimiser PR-hour cut, Captain: build server idle): rounds back to back, 60 s after each ends (was a 600 s period)
 done
