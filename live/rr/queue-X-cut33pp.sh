@@ -46,6 +46,7 @@ OTH=( "$(NXR T:sampleci-nx sampleci "$HP")"
   "T:sampleci-inference-serial|mkdir -p $D; R=$D/$S-hinf.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked -p sampleci-inference --features inference-engine,test-license-injection --no-fail-fast > \$R 2>&1; l6r=\$?; grep -E '^test .* FAILED|^test result|panicked' \$R | head -n 60; (exit \$l6r)"
   "T:sampleci-doc|mkdir -p $D; R=$D/$S-hdoc.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked $HP -p sampleci-inference --doc > \$R 2>&1; l6r=\$?; grep -E 'FAILED|^test result: FAILED|^error' \$R | head -n 60; grep -c '^test result: ok' \$R; (exit \$l6r)" )
 [ -n "${L6_PP_ONLY_API:-}" ] && OTH=()   # L6 13 Dec: L6_PP_ONLY_API=1 = the api-full step alone (re-place after a recipe fault; the other steps credit from the first row)
+[ -z "${L6_PP_SKIP_API:-}" ] && ( f=${L6_APIFULL_STAMP:-/var/tmp/example-lane/rr/lintcut/state/apifull-starts.log}; flock 8; g=${L6_APIFULL_GAP_S:-600}; l=$(tail -n 1 "$f" 2>/dev/null | cut -d' ' -f1); w=0; [[ "$l" =~ ^[0-9]+$ ]] && w=$(( l + g - $(date +%s) )); [ $w -gt $g ] && w=$g; [ $w -gt 0 ] && sleep $w || w=0; echo "$(date +%s) $(date -u +%FT%TZ) ${L6_PPTAG:-cut33pp}${L6_TAGSFX:-}-$S waited=${w}s" >> "$f" ) 8>>"${L6_APIFULL_STAMP:-/var/tmp/example-lane/rr/lintcut/state/apifull-starts.log}"   # L6 13 Dec (XO + observer): never start two api-full rows within the same 10 minutes; the lock is held only inside this subshell (no fd reaches the detached row)
 q ${L6_PPTAG:-cut33pp}${L6_TAGSFX:-}-$S-${L6_SLOT} $H \
  "$API_STEP" "${TWS[@]}" \
  "${OTH[@]}" "${PPX[@]}"
