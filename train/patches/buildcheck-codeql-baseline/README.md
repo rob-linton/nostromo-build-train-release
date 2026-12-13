@@ -1,0 +1,1 @@
+buildcheck bundle 00392ada19bc7acc (worker_b ~/opt/buildcheck/lib/00392ada19bc7acc): buildcheck.sh unchanged from 51fccefb; codeql-baseline.tsv adds CodeQL #593 (XO 2026-12-12T22:45Z) and INT RED #17 x7 (XO 2026-12-13T13:3xZ, observer agrees) as waived false positives, each with its reason. Proof in rr/CHANGES 13 Dec.
