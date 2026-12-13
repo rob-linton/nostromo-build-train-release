@@ -32,7 +32,15 @@ APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-licens
 . "${L6_FOLD_TX_SH:-/var/tmp/example-lane/rr/fold-translate.sh}" || { echo "ERROR: fold translator (fold-translate.sh) missing; nothing launched"; exit 2; }; l6_fold_kind "$H"; [ $? = 0 ] && l6fold=1 || l6fold=0
 NX="SAMPLECI_TEST_PG_HOST=${L6_NX_PG:-127.0.0.12} ../scripts/nextest-lanes.sh --slots ${L6_NX_SLOTS:-12} --"
 X=(); for r in "${R[@]}"; do r=${r//\$APIF/$APIF}; lab=${r%%|*}; cmd=${r#*|}
- if [[ "$cmd" == *'$TL cargo test --locked '* ]] && ! { [ -n "${L6_NX_EXCLUDE:-}" ] && [[ "$lab" =~ $L6_NX_EXCLUDE ]]; } && ! { [ "$l6fold" = 1 ] && [[ "$cmd" == *sample_project-api* ]] && [[ "$cmd" =~ --test[=\ ] ]]; }; then args=${cmd#*'$TL cargo test --locked '}; pre=${cmd%%'$TL cargo test --locked '*}; args=${args% -- --test-threads=1}
+# L6 14 Dec (XO order, observer-accepted ONE SERVER PRODUCT split): the label sample_project-api[cluster-mode] runs only L4's keep list
+# (rr/cluster-keep.tsv; G34_CLUSTER_KEEP overrides). rr/cluster_keep.py rebuilds its command from the row's own prefix and flags: every
+# B stem in one cargo test, then one cargo test per ARM stem with `-- --exact <its paths>` (the fold translator applies one libtest tail
+# to every stem of a command, so each ARM stem needs its own); at a pre-fold sha (l6fold=0) the "<stem>::" path prefix is stripped.
+# kx=1 keeps it serial cargo test, never nextest-lanes, so the row log has per-stem Running and test result lines for the grader
+# (lintcut/gates34-sched.sh g34_vkeep). A malformed keep file or a keep stem with no tests/<stem>.rs at $H refuses the launch
+# (CLUSTER-KEEP-REFUSED <why>, then ERROR; nothing launched). In plain English: the cluster label runs only the tests L4 listed.
+ kx=0; if [ "$lab" = "T:${G34_CLUSTER_KEEP_LABEL:-sample_project-api[cluster-mode]}" ]; then cmd=$(python3 -I "${G34_CLUSTER_KEEP_PY:-/var/tmp/example-lane/rr/cluster_keep.py}" cmd --keep "${G34_CLUSTER_KEEP:-/var/tmp/example-lane/rr/cluster-keep.tsv}" --fold "$l6fold" --git "$GR" --sha "$H" <<< "$cmd") || { echo "ERROR: CLUSTER-KEEP refused for $lab at ${H:0:8} (CLUSTER-KEEP-REFUSED above); nothing launched"; exit 2; }; r="$lab|$cmd"; kx=1; fi
+ if [ "$kx" = 0 ] && [[ "$cmd" == *'$TL cargo test --locked '* ]] && ! { [ -n "${L6_NX_EXCLUDE:-}" ] && [[ "$lab" =~ $L6_NX_EXCLUDE ]]; } && ! { [ "$l6fold" = 1 ] && [[ "$cmd" == *sample_project-api* ]] && [[ "$cmd" =~ --test[=\ ] ]]; }; then args=${cmd#*'$TL cargo test --locked '}; pre=${cmd%%'$TL cargo test --locked '*}; args=${args% -- --test-threads=1}
   r="$lab|${pre}$NX --locked $args"
   # L6 8 Dec (XO 16:06 AEDT item 3): the -doc step only when the crate has a doctest, decided from the crate's source AT $H (a doc
   # comment line opening a ``` fence, or a doc = include_str!). No fence = the step would run 0 doctests = NO DATA, so it is dropped
@@ -48,5 +56,5 @@ X=(); for r in "${R[@]}"; do r=${r//\$APIF/$APIF}; lab=${r%%|*}; cmd=${r#*|}
 [ -n "${L6_GATED_SHOW:-}" ] && printf '%s\n' "${X[@]}" | cut -c1-160 >&2
 . "${L6_FOLD_TX_SH:-/var/tmp/example-lane/rr/fold-translate.sh}" && l6_fold_wrap_q || { echo "ERROR: fold translator (fold-translate.sh) missing or no q(); nothing launched"; exit 2; }   # L6 13 Dec (XO ruling): q translates `cargo test -p sample_project-api --test <stem>` at a fold sha (FOLD-TX), sets L6_KEEP_X for fold markers, refuses = ERROR, no launch; pre-fold: byte-identical
 q ${L6_NX_TAGPFX:-gatednx}${L6_TAGSFX:-}-${H:0:8}-${L6_SLOT} $H "${X[@]}"
-) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^FOLD-TX|DOC-DROPPED|DOC-KEPT-UNSURE'
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^FOLD-TX|DOC-DROPPED|DOC-KEPT-UNSURE|^CLUSTER-KEEP'
 )

@@ -87,7 +87,9 @@ grade_g34() {  # grade_g34 <tag> <db|nd>: the gates of that row
   done < <(if [ "$2" = db ]; then G34_ALL="$G34_DB" g34_grade $O/$t.log /dev/null $t $s8; else G34_ALL="$G34_ND" g34_grade /dev/null $O/$t.log $t $s8; fi)
   [ $any = 1 ] || { echo "PRECUT-GRADE $t-$s8 NO-GATES (empty gate list)"; RED+=("$t NO-GATES"); return; }
   [ $r = 0 ] && ended "$t" && GREEN+=("$t"); return 0; }
-grade_variants() { local t=$1 vl; vl=$(g34_vgrade $O/$t.log $t $s8); echo "PRECUT-GRADE $vl"; set -- $vl
+grade_variants() { local t=$1 vl; vl=$(g34_vgrade $O/$t.log $t $s8); echo "PRECUT-GRADE $vl"
+  # L6 14 Dec (ONE SERVER PRODUCT keep list): the observer's CLUSTER-KEEP-UNLISTED-FAIL lines, informational (never in RED)
+  declare -F g34_vkeepnotes >/dev/null && g34_vkeepnotes $O/$t.log | sed 's/^/PRECUT-GRADE /'; set -- $vl
   case "$4" in GREEN) GREEN+=("$t");; PENDING) ;; *) RED+=("$t $4");; esac; }
 grade_steps() {  # every "== rc=N T:<label>" closes a step; its section is the lines since the previous step line
   local t=$1 lb rc z n=0 bad=0
