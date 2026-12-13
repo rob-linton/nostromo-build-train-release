@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Tests for lanes/sync.py. Everything runs in a temp git repo with temp 'live' files: the live train is never touched.
+Run: python3 lanes/tests/test_sync.py"""
+import os, subprocess, sys, tempfile
+SYNC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "sync.py")
+fails = []
+def check(name, cond):
+    print(("PASS " if cond else "FAIL ") + name)
+    if not cond: fails.append(name)
+T = tempfile.mkdtemp(); L = os.path.join(T, "lanes"); LIVE = os.path.join(T, "live"); os.makedirs(os.path.join(L, "rr")); os.makedirs(LIVE)
+logf = os.path.join(T, "CHANGES"); state = os.path.join(T, "installed.tsv")
+open(os.path.join(L, "manifest.tsv"), "w").write(
+    "# test\n" f"rr/a.sh\t{LIVE}/a.sh\tl6\t{logf}\n" f"rr/b.py\t{LIVE}/b.py\tl9\t{logf}\n" f"rr/c.sh\t{LIVE}/c.sh\tl6\t{logf}\n")
+open(f"{LIVE}/a.sh", "w").write("echo one\n"); os.chmod(f"{LIVE}/a.sh", 0o750)
+open(f"{LIVE}/b.py", "w").write("print(1)\n")
+env = dict(os.environ, LANES_DIR=L, LANES_STATE=state, LANES_WHO="test")
+def run(*a): r = subprocess.run([sys.executable, SYNC, *a], env=env, capture_output=True, text=True); return r.returncode, r.stdout + r.stderr
+def git(*a): subprocess.run(["git", "-C", L, *a], capture_output=True, text=True, check=True)
+git("init", "-q"); git("config", "user.email", "t@t"); git("config", "user.name", "t")
+rc, o = run("status"); check("status before import: NO-REPO for a.sh", any(l.startswith("NO-REPO") and "rr/a.sh" in l for l in o.splitlines()))
+rc, o = run("import", "rr/a.sh"); check("import copies the live file into the repo", rc == 0 and open(f"{L}/rr/a.sh").read() == "echo one\n")
+rc, o = run("status"); check("after import: a.sh SAME", any(l.startswith("SAME") and "rr/a.sh" in l for l in o.splitlines()))
+rc, o = run("install", "rr/a.sh", "--apply"); check("install of an uncommitted repo copy is refused", rc != 0 and "uncommitted" in o)
+git("add", "-A"); git("commit", "-qm", "import a")
+rc, o = run("install", "rr/a.sh", "--apply"); check("install when live already equals the repo: SAME, nothing done", rc == 0 and "SAME" in o and not os.path.exists(logf))
+open(f"{L}/rr/a.sh", "w").write("echo two\n"); git("commit", "-qam", "two")
+rc, o = run("install", "rr/a.sh", "--apply"); check("no install record and live differs: refused (import first)", rc != 0 and "no install record" in o)
+rc, o = run("install", "rr/a.sh"); check("dry is the default even with --adopt off: refusal comes first", rc != 0)
+rc, o = run("install", "rr/a.sh", "--adopt-live-edit"); check("dry with --adopt-live-edit: DRY, live untouched", rc == 0 and "DRY" in o and open(f"{LIVE}/a.sh").read() == "echo one\n")
+rc, o = run("install", "rr/a.sh", "--apply", "--adopt-live-edit")
+check("apply: live replaced, read back", rc == 0 and "INSTALLED" in o and open(f"{LIVE}/a.sh").read() == "echo two\n")
+check("apply: mode of the live file kept (0750)", oct(os.stat(f"{LIVE}/a.sh").st_mode & 0o777) == "0o750")
+baks = [n for n in os.listdir(LIVE) if n.startswith("a.sh.bak-lanes-")]
+check("apply: a .bak-lanes-<UTC> holds the old file", len(baks) == 1 and open(f"{LIVE}/{baks[0]}").read() == "echo one\n")
+check("apply: a change-log line with the undo", os.path.exists(logf) and "undo: cp -p" in open(logf).read())
+check("apply: an install record", os.path.exists(state) and "rr/a.sh" in open(state).read())
+open(f"{LIVE}/a.sh", "w").write("echo hand edit\n")
+rc, o = run("status"); check("an in-place edit after an install: DRIFT 'edited in place'", "live edited in place" in o)
+open(f"{L}/rr/a.sh", "w").write("echo three\n"); git("commit", "-qam", "three")
+rc, o = run("install", "rr/a.sh", "--apply"); check("install over an in-place edit is refused", rc != 0 and "edited in place" in o and open(f"{LIVE}/a.sh").read() == "echo hand edit\n")
+rc, o = run("import", "rr/a.sh"); git("commit", "-qam", "take the hand edit")
+rc, o = run("status"); check("after importing the hand edit: SAME", any(l.startswith("SAME") and "rr/a.sh" in l for l in o.splitlines()))
+rc, o = run("import", "rr/b.py"); git("add", "-A"); git("commit", "-qm", "b")
+open(f"{L}/rr/b.py", "w").write("print(\n"); git("commit", "-qam", "broken")
+rc, o = run("install", "rr/b.py", "--apply", "--adopt-live-edit"); check("a Python syntax error is refused, live untouched", rc != 0 and "syntax" in o and open(f"{LIVE}/b.py").read() == "print(1)\n")
+open(f"{L}/rr/a.sh", "w").write("if then fi(\n"); git("commit", "-qam", "bad sh")
+rc, o = run("install", "rr/a.sh", "--apply", "--adopt-live-edit"); check("a shell syntax error is refused", rc != 0 and "syntax" in o)
+rc, o = run("install", "rr/zzz.sh"); check("a file not in the manifest is refused", rc != 0 and "not in" in o)
+open(f"{L}/rr/c.sh", "w").write("echo c\n")
+rc, o = run("status"); check("a repo copy with no live file: NO-LIVE", any(l.startswith("NO-LIVE") and "rr/c.sh" in l for l in o.splitlines()))
+rc, o = run("status", "--json"); check("status --json parses", rc == 0 and o.strip().startswith("["))
+print(f"{len(fails)} failed" if fails else "all passed"); sys.exit(1 if fails else 0)

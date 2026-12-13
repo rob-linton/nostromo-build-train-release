@@ -1,0 +1,32 @@
+# lanes/manifest.tsv: the merge path's source files. This repo is their source; lanes/sync.py installs them to the live path.
+# repo_path	live_path	owner	change_log
+# The operator, 13 Dec 2026: "not all of the build train is under source control ... fix it" (docs/SOURCE-CONTROL.md, part C2).
+# Imported as they ran on 13 Dec 2026 ~12:35Z. A lane ADOPTS a file when it starts editing it here and installing it with
+# sync.py (one lane at a time, through the XO, never during a W1 row). Until then the repo copy is the baseline and an
+# in-place edit shows as DRIFT in `sync.py status`.
+rr/automerge-loop2.sh	/var/tmp/example-lane/rr/automerge-loop2.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/automerge.sh	/var/tmp/example-lane/rr/automerge.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/merge-pinned.sh	/var/tmp/example-lane/rr/merge-pinned.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/merge_bar.py	/var/tmp/example-lane/rr/merge_bar.py	l6	/var/tmp/example-lane/rr/CHANGES
+rr/premerge-sim.sh	/var/tmp/example-lane/rr/premerge-sim.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/slotpick.sh	/var/tmp/example-lane/rr/slotpick.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/slotdefault.sh	/var/tmp/example-lane/rr/slotdefault.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/auto-one.sh	/var/tmp/example-lane/rr/auto-one.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/autocover.sh	/var/tmp/example-lane/rr/autocover.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/autocover-loop.sh	/var/tmp/example-lane/rr/autocover-loop.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/headgate.sh	/var/tmp/example-lane/rr/headgate.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/rule2.sh	/var/tmp/example-lane/rr/rule2.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/queue-X-gaterow.sh	/var/tmp/example-lane/rr/queue-X-gaterow.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/one-copy.sh	/var/tmp/example-lane/rr/one-copy.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/dupcheck.py	/var/tmp/example-lane/rr/dupcheck.py	l6	/var/tmp/example-lane/rr/CHANGES
+rr/gates34.py	/var/tmp/example-lane/rr/gates34.py	l6	/var/tmp/example-lane/rr/CHANGES
+lane_six/lp.sh	/tmp/lane_six/lp.sh	l6	/var/tmp/example-lane/rr/CHANGES
+lane_six/queue-X-l1-rows-run.sh	/tmp/lane_six/queue-X-l1-rows-run.sh	l6	/var/tmp/example-lane/rr/CHANGES
+lane_six/headcache-writer.sh	/tmp/lane_six/headcache-writer.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/automerge-loop-l9.sh	/var/tmp/example-lane/rr/automerge-loop-l9.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/automerge-l9.sh	/var/tmp/example-lane/rr/automerge-l9.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/merge-int-l9.sh	/var/tmp/example-lane/rr/merge-int-l9.sh	l6	/var/tmp/example-lane/rr/CHANGES
+rr/premerge-sim-l9.sh	/var/tmp/example-lane/rr/premerge-sim-l9.sh	l6	/var/tmp/example-lane/rr/CHANGES
+lane-nine/autosign-timer.sh	/var/tmp/lane-nine/autosign-timer.sh	l9	/var/tmp/lane-nine/CHANGES.md
+lane-nine/amrun.sh	/var/tmp/lane-nine/amrun.sh	l9	/var/tmp/lane-nine/CHANGES.md
+lane-nine/autosign-l9.py	/var/tmp/lane-nine/autosign-l9.py	l9	/var/tmp/lane-nine/CHANGES.md

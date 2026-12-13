@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# merge-pinned.sh <PR> <full head> <expected main sha> <file1,file2,...>: hand squash under the usual bar. DRY=1 stops before the merge.
+# Bar: OPEN, not draft, base main, head unmoved, MERGEABLE, every check SUCCESS/SKIPPED/NEUTRAL, the diff vs main is EXACTLY the file list,
+# merge-tree rc 0, no closing keyword or OPERATOR line in the body, ls-remote main == expected. Then gh pr merge --squash --match-head-commit.
+set -euo pipefail
+cd /home/reviewer/src/sample_project6
+PR=${1:?pr}; HEAD=${2:?head}; MAIN=${3:?expected main}; FILES=${4:?files}
+[ ${#HEAD} = 40 ] && [ ${#MAIN} = 40 ] || { echo "STOP need full shas"; exit 2; }
+JF=$(mktemp); gh pr view "$PR" --json state,isDraft,baseRefName,headRefOid,mergeable,body,statusCheckRollup > "$JF"
+python3 -I - "$HEAD" "$JF" <<'PY'
+import json,sys,re
+d=json.load(open(sys.argv[2])); h=sys.argv[1]; bad=[]
+if d["state"]!="OPEN": bad.append("state "+d["state"])
+if d["isDraft"]: bad.append("draft")
+if d["baseRefName"]!="main": bad.append("base "+d["baseRefName"])
+if d["headRefOid"]!=h: bad.append("head moved to "+d["headRefOid"])
+if d["mergeable"]!="MERGEABLE": bad.append("mergeable "+d["mergeable"])
+if re.search(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b\s*:?\s*#\d+|must-fix #\d+",d["body"] or "",re.I): bad.append("closing keyword in body")
+if re.search(r"^[ \t]*OPERATOR-(HOLD|GATE):",d["body"] or "",re.M): bad.append("operator line")
+roll=d["statusCheckRollup"] or []
+if not roll: bad.append("no checks")
+sys.path.insert(0,"/var/tmp/example-lane/rr"); from merge_bar import live_checks; roll=live_checks(roll)  # L6 1 Dec: drop cancelled duplicates
+if d["statusCheckRollup"] and not roll: bad.append("no checks after filter")  # L6 12 Dec: the sampleci-train drop must not leave an empty bar passing
+for c in roll:
+    k=c.get("conclusion") or c.get("state")
+    if k not in ("SUCCESS","SKIPPED","NEUTRAL"): bad.append(f"check {c.get('name') or c.get('context')}={k}")
+print("checks:",len(roll)); print("BAR-FAIL: "+"; ".join(bad) if bad else "BAR-PASS"); sys.exit(1 if bad else 0)
+PY
+git fetch -q origin main "+refs/pull/$PR/head:refs/l6/pr$PR"
+[ "$(git rev-parse refs/l6/pr$PR)" = "$HEAD" ] || { echo "STOP fetched head differs"; exit 1; }
+want=$(echo "$FILES" | tr ',' '\n' | sort); got=$(git diff --name-only origin/main..."$HEAD" | sort)
+[ "$want" = "$got" ] || { echo "STOP files differ:"; diff <(echo "$want") <(echo "$got") || true; exit 1; }
+git merge-tree --write-tree origin/main "$HEAD" >/dev/null || { echo "STOP merge-tree conflict"; exit 1; }
+M=$(git ls-remote origin refs/heads/main | cut -f1); [ "$M" = "$MAIN" ] || { echo "STOP main $M != expected $MAIN"; exit 3; }
+# XO 1 Dec fix-now (main too): feature-gated rows must be GREEN at this exact head before it merges.
+gr=$(python3 /var/tmp/example-lane/rr/gated-rows.py /home/reviewer/src/sample_project6 "$MAIN" "$HEAD" | wc -l)
+if [ "$gr" -gt 0 ] && [ ! -s /var/tmp/example-lane/gated-ok/$HEAD ] && [ "${L6_GATED_WAIVE:-}" != "$HEAD" ]; then echo "STOP $gr feature-gated row(s) apply and no GREEN receipt in gated-ok/${HEAD:0:12}"; exit 10; fi
+# XO 11 Dec (no-AI-trailer rule; observer YES 12 Dec 09:2x AEDT, delegated, via XO): compose the squash message ourselves instead of GitHub's COMMIT_MESSAGES
+# default, which copies every commit's Co-Authored-By / Generated-with lines onto main. squash-msg.py strips them and
+# refuses (rc 1) if one survives; test: test-squash-msg.sh. Composed BEFORE the hold re-read so nothing slow runs after it.
+TITLE=$(gh pr view "$PR" --json title -q .title); SQS=$(mktemp); SQB=$(mktemp)
+python3 -I /var/tmp/example-lane/rr/squash-msg.py --git-dir "$(git rev-parse --git-dir)" --base origin/main --head "$HEAD" \
+  --pr "$PR" --title "$TITLE" --subject-out "$SQS" --body-out "$SQB" || { echo "STOP squash message not composed"; exit 7; }
+# XO 12 Dec (#86276 preview-hold red; observer YES 12 Dec 09:28, delegated, via XO): a squash touching docs/preview-hold.tsv, a
+# preview sidecar or a held page runs check-preview-manual-hold.sh on the TRIAL squash (merge-tree of main + head, parent main,
+# the composed subject: the gate reads "(#N)" subjects) and stops on rc!=0. 12 = refused, 13 = could not look (fail closed).
+# ~7 s when triggered, ~0.03 s when not. Test: test-premerge-preview-hold.sh.
+bash /var/tmp/example-lane/rr/premerge-preview-hold.sh --git-dir "$(git rev-parse --absolute-git-dir)" --base origin/main --head "$HEAD" \
+  --pr "$PR" --subject "$(head -n 1 "$SQS")" --main origin/main; ph=$?
+[ "$ph" = 0 ] || { echo "STOP preview-hold refused on the trial squash (rc=$ph)"; exit $([ "$ph" = 12 ] && echo 12 || echo 13); }
+# L6 13 Dec (XO order, observer ruling): Dart-overlap analyze. #86292 + #86307 each added excludeSemantics to the same
+# Semantics widgets; each analyzed clean alone, main broke ("Duplicated named argument"). When this PR and the branch
+# both changed a .dart file since their merge-base, dart-overlap.sh analyzes the merged tree and the tip on worker_b;
+# an error only the merged tree has = STOP (rc 11); could not run = STOP (rc 12, fail closed); no overlap / rr/DART-OVERLAP-OFF
+# = rc 0. One line per verdict in rr/dart-overlap.log. Its run takes ~1 min, so the tip is re-read after it.
+# set -e here: the rc is read with && / || so a STOP verdict cannot end this script before its STOP line.
+dov=$(bash ${MP_DART_OVERLAP:-/var/tmp/example-lane/rr/dart-overlap.sh} "$PR" main "$MAIN" "$HEAD" </dev/null 2>&1) && drc=0 || drc=$?
+printf '%s\n' "$dov"
+[ "$drc" = 0 ] || { echo "STOP dart-overlap rc=$drc: $(printf '%s\n' "$dov" | tail -n 1)"; exit 14; }
+M=$(git ls-remote origin refs/heads/main | cut -f1 || true); [ "$M" = "$MAIN" ] || { echo "STOP main $M != expected $MAIN (moved during the dart-overlap check)"; exit 3; }
+# XO 1 Dec (review M4, MAJOR): re-read the holds IMMEDIATELY before the squash (nothing slow runs after this line), so a
+# HOLD-MAIN or HOLD-ALL written while this merge was being checked refuses it.
+for hf in HOLD-ALL HOLD-MAIN; do [ -e /var/tmp/example-lane/rr/$hf ] && { echo "STOP $hf present at squash time: $(head -c 120 /var/tmp/example-lane/rr/$hf)"; exit 6; }; done
+echo "main == $MAIN; files OK; merge-tree rc0; squash subject: $(head -n 1 "$SQS")"; [ "${DRY:-0}" = 1 ] && { echo "DRY: all guards pass, not merging"; exit 0; }
+gh pr merge "$PR" --squash --match-head-commit "$HEAD" --subject "$(head -n 1 "$SQS")" --body-file "$SQB"
+sleep 3; B=$(gh pr view "$PR" --json mergeCommit -q .mergeCommit.oid); git fetch -q origin main
+echo "MERGED b=$B first-parent=$(git rev-parse "$B^") files=$(git diff --name-only "$B^" "$B" | tr '\n' ' ')"
