@@ -41,6 +41,14 @@
 #   anything is pending is rc 3 (grade again next tick); NO DATA is final only for a row that ended with 0 result lines.
 # L6 12 Dec (zlfloor v3; observer MUST-FIX): + the per-binary floor (rr/lintcut/zl-floor.py) over the ended whole-suite rows: a
 #   zero-leak or listed security binary that ran 0 tests is red, passing zero-leak nextest binaries count, none at all = MISSING.
+# PARALLEL GATES (XO order 14 Dec 2026, observer YES on the optimiser's measurement), staged by L6: a fire now places ONE row per gate
+#   (gates34-sched.sh g34_gate_waverows: stem <GT>g<k>, k = g34_gkey <script>). Each gate is graded from ITS OWN row's log with the
+#   same g34_grade rules (GREEN/RED/MISSING/PENDING/NOT-RUN per gate unchanged; the line still names <GT>-<sha8>). Its row never
+#   launched (no log and no state.db row for the stem at the sha): NOT-RUN at once when the gate ledger (state/g34-gates.log) says
+#   NOROW, NOTOKENS, NO-PICK or REFUSED for it; otherwise PENDING until SCHED_G34_NOTRUN_AFTER_S (21600 s, the tick's final clock;
+#   waves + the 4 h pick loop end before it) past the fire, then NOT-RUN. A row that launched and has not ended stays PENDING; one that
+#   ended without GATEEV stays MISSING. A fire launched before the install (rows <GT> and <GT>c, no per-gate ledger line) grades
+#   exactly as before (g34m below). The zero-leak floor reads the per-gate rows' gate logs the same way.
 # In plain English: check the twice-daily results, and name who fixes each failure, worst (a data leak) first.
 set -u; S=${1:?sha40}; BR=${2:-main}; [[ "$S" =~ ^[0-9a-f]{40}$ ]] || exit 2; case "$BR" in main|int) ;; *) echo "GRADE-ERROR branch '$BR' is not main or int"; exit 2;; esac
 # proof mode (any SCHED_TAG_* set): needs its own SCHED_STATE_DIR, and never writes a green or last-green file
@@ -251,6 +259,26 @@ GT=${SCHED_TAG_G-$GT}; LT=${SCHED_TAG_L-$LT}; VT=${SCHED_TAG_V-$VT}   # proof ho
 CP=crsched; [ "$BR" = int ] && CP=crschedi; CRT=${SCHED_TAG_CR-$(cutready_tags $CP | paste -sd' ') ${CP}sec}   # + L4's CI security jobs row
 FA=; [ "$(cat $W/fired-$BR.sha 2>/dev/null)" = "$S" ] && FA=$(stat -c %Y $W/fired-$BR.sha); FA=${SCHED_FIRED_AT:-$FA}
 mf=1; [ -n "$FA" ] && [ $(( $(date +%s) - FA )) -lt ${SCHED_MISSING_AFTER_S:-18000} ] && mf=0
+# PARALLEL GATES (header): the gate definitions are sourced here now (were sourced at the GATES34 grade below; definitions only), as the
+# floor below already needs the per-gate stems. g34m: the gate form at this sha, "pergate" or "two" (the old <GT>/<GT>c rows).
+. "${SCHED_G34_DEF:-/var/tmp/example-lane/rr/lintcut/gates34-sched.sh}"
+g34m() { g34_gled_any "$GT" "$s8" && { echo pergate; return; }
+  { [ "$(attempt $GT | head -n 1)" != ALL ] || [ "$(attempt ${GT}c | head -n 1)" != ALL ]; } && { echo two; return; }
+  [ -f "${SCHED_STATE_DB:-/home/reviewer/train-v3/state.db}" ] && { echo pergate; return; }
+  if [ -n "${SCHED_LOG_DIR:-}" ]; then ls "$SCHED_LOG_DIR"/$GT-$s8-*.log "$SCHED_LOG_DIR"/${GT}c-$s8-*.log > /dev/null 2>&1 && echo two || echo pergate
+  elif [ -n "${SCHED_HOST_ROOT:-}" ]; then ls "$SCHED_HOST_ROOT"/detached/$GT-$s8-*.log "$SCHED_HOST_ROOT"/detached/${GT}c-$s8-*.log > /dev/null 2>&1 && echo two || echo pergate
+  else echo two; fi; }   # no state.db at all: as before
+G34M=two; [ -n "$GT" ] && G34M=$(g34m)
+gnr=1; [ -n "$FA" ] && [ $(( $(date +%s) - FA )) -lt ${SCHED_G34_NOTRUN_AFTER_S:-21600} ] && gnr=0   # 1 = past the never-launched clock
+declare -A G34F=()
+g34pf() { [ -n "${G34F[$1]:-}" ] && return 0; G34F[$1]=1; fetch $1 $O/$1.log; }   # g34pf <stem>: fetch a per-gate row once per grade
+g34pw() { local w; w=$(g34_gled_last "$1-$s8"); echo "${w%% *}"; }   # g34pw <stem>: its newest ledger word
+g34pnr() { [ -s $O/$1.log ] && return 1; case "$(g34pw $1)" in NOROW|NOTOKENS|NO-PICK|REFUSED) return 0;; esac; [ $gnr = 1 ]; }   # 0 = never launched, final
+g34pv() { local g=$1 st=$2 w; w=$(g34pw $st)   # g34pv <gate> <stem>: the GRADE G34 line of one per-gate row
+  if [ -s $O/$st.log ]; then G34_ALL="$g" g34_grade $O/$st.log $O/$st.log $GT $s8; return; fi
+  case "$w" in NOROW|NOTOKENS|NO-PICK|REFUSED) echo "GRADE G34 $g $GT-$s8 NOT-RUN (row never launched: $w for $st-$s8 in the gate ledger)"; return;; esac
+  if [ $gnr = 1 ]; then echo "GRADE G34 $g $GT-$s8 NOT-RUN (row never launched: no row or log for $st-$s8${w:+, ledger $w}, ${SCHED_G34_NOTRUN_AFTER_S:-21600} s after the fire)"
+  else echo "GRADE G34 $g $GT-$s8 PENDING (row $st-$s8 not launched yet${w:+, ledger $w})"; fi; }
 for t in $CRT; do fetch $t $O/$t.log; done; [ -n "$VT" ] && fetch $VT $O/$VT.log
 # zlfloor v3.1 (observer ruling 1c): + the full gate logs (raw/gate-logs/<tag>-<sha8>-*.log) of the ended whole-suite rows (their own
 # check-tests-lane log) and the ended gates34 rows <GT>/<GT>c: a row log keeps only a tail of a gaterow step. They only resolve what
@@ -262,8 +290,10 @@ if [ ${#zfl[@]} -gt 0 ]; then
   # v3.1: the ended cut-ready and variants row logs too (RESULT lines: crs3/<CP>s3 runs the sample_storage-api test-hooks binaries)
   for t in $CRT $VT; do if grep -q '^DETACHED-END ' $O/$t.log 2>/dev/null; then zfl+=(--gatelog "$t-row=$O/$t.log"); else allend=0; fi; done
   for t in $CRT; do grep -q '^DETACHED-END ' $O/$t.log 2>/dev/null && zfl+=(--log "$t-row=$O/$t.log"); done   # cargo sections (crks: keyservice)
-  if [ -n "$GT" ]; then for t in $GT ${GT}c; do fetch $t $O/$t.rowfl
-    if grep -q '^DETACHED-END ' $O/$t.rowfl; then fetchgl $t $O/$t.gl; [ -s $O/$t.gl ] && zfl+=(--gatelog "$t=$O/$t.gl"); else allend=0; fi; done; fi
+  if [ -n "$GT" ] && [ "$G34M" = two ]; then for t in $GT ${GT}c; do fetch $t $O/$t.rowfl
+    if grep -q '^DETACHED-END ' $O/$t.rowfl; then fetchgl $t $O/$t.gl; [ -s $O/$t.gl ] && zfl+=(--gatelog "$t=$O/$t.gl"); else allend=0; fi; done
+  elif [ -n "$GT" ]; then for g in $G34_ALL; do t=$(g34_gstem $GT $g); g34pf $t   # PARALLEL GATES: each per-gate row; a never-launched one is final
+    if grep -q '^DETACHED-END ' $O/$t.log; then fetchgl $t $O/$t.gl; [ -s $O/$t.gl ] && zfl+=(--gatelog "$t=$O/$t.gl"); elif ! g34pnr $t; then allend=0; fi; done; fi
   python3 -I "${ZL_FLOOR:-/var/tmp/example-lane/rr/lintcut/zl-floor.py}" --git $C --sha $S "${zfl[@]}" > $O/floor.out 2>&1; fr=$?
   [ -s $O/floor.out ] || echo "FLOOR-ERROR no output (rc=$fr)" > $O/floor.out
   grep -E '^(ZERO-LEAK|FLOOR)' $O/floor.out | sed 's/^/GRADE /'
@@ -277,9 +307,10 @@ if [ ${#zfl[@]} -gt 0 ]; then
 fi
 fi
 # GATES34: every scheduled gate, from its two rows <GT> (DB) and <GT>c (non-DB); a gate's row has ended when its log has DETACHED-END
-. "${SCHED_G34_DEF:-/var/tmp/example-lane/rr/lintcut/gates34-sched.sh}"
+# (PARALLEL GATES: gates34-sched.sh is sourced above now; G34M=pergate grades each gate from its own row <GT>g<k>, g34pv above)
 if [ -n "$GT" ]; then
-fetch $GT $O/$GT.db.log; fetch ${GT}c $O/$GT.nd.log; cat $O/$GT.db.log $O/$GT.nd.log > $O/$GT.log
+if [ "$G34M" = two ]; then fetch $GT $O/$GT.db.log; fetch ${GT}c $O/$GT.nd.log; cat $O/$GT.db.log $O/$GT.nd.log > $O/$GT.log; ANL=$O/$GT.nd.log
+else for g in $G34_ALL; do g34pf "$(g34_gstem $GT $g)"; done; ANL=$O/$(g34_gstem $GT Documentation/verification/check-anchors.py).log; fi
 while read -r l; do set -- $l; g=$3; v=$5
   # L6 13 Dec (XO MINUTE 13:2xZ): check-anchors is n/a on INT scheduled grades, as on main's local-gates.tsv (triggered only by its
   #   own files). Int's anchor reds come from code merges and are cut-owned (Captain 09:06Z order; #86328: the cut runs fix-anchors
@@ -288,11 +319,11 @@ while read -r l; do set -- $l; g=$3; v=$5
   # L6 13 Dec (XO MINUTE 13:3xZ, optimiser): on MAIN scheduled grades check-anchors reports a DRIFT COUNT (its "GATEEV-BAD FAILED : N"
   #   line), never a red; PENDING still waits. It stays a HARD gate in the pre-cut set after the fix-anchors PR (#86328), not here.
   if [ "$BR" = main ] && [ "$g" = Documentation/verification/check-anchors.py ] && [ "$v" != GREEN ] && [ "$v" != PENDING ]; then
-    adc=$(grep -aE '^GATEEV-BAD +FAILED +: *[0-9]+' $O/$GT.nd.log 2>/dev/null | grep -oE '[0-9]+ *$' | tr -d ' ' | sort -nu | tail -n 1)
+    adc=$(grep -aE '^GATEEV-BAD +FAILED +: *[0-9]+' $ANL 2>/dev/null | grep -oE '[0-9]+ *$' | tr -d ' ' | sort -nu | tail -n 1)
     echo "$l [DRIFT on main: ${adc:-?} anchor(s), reported not red; hard at the pre-cut set, XO 13:3xZ]"; continue; fi
   echo "$l"
   case "$v" in GREEN) ;; PENDING) pend=1;; *) rc=$(( rc == 0 ? 1 : rc )); printf '%s %s at %s\tgate\t%s\n' "$g" "$v" "$GT" "$g" >> $REDS;; esac
-done < <(g34_grade $O/$GT.db.log $O/$GT.nd.log $GT $s8)
+done < <(if [ "$G34M" = two ]; then g34_grade $O/$GT.db.log $O/$GT.nd.log $GT $s8; else for g in $G34_ALL; do g34pv "$g" "$(g34_gstem $GT $g)"; done; fi)
 fi
 # feature variants (every gated-rows.tsv row): a red step or MISSING is a red; part of the skip rule and the green file
 if [ -n "$VT" ]; then

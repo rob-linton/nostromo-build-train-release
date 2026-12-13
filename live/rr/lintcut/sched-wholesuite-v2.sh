@@ -5,6 +5,7 @@
 #     with the SAME whole suite as main (crschedi = check-tests-lane.sh +--all, crapischedi = cut33pp; Captain via XO: "make sure
 #     everything applies to both branches") and the feature variants (gatedcrschedvi: every gated-rows.tsv row)
 #   crschedg  + crschedgc  at main's tip, below the main skip, like crsched, + the feature variants (gatedcrschedv)
+#   (PARALLEL GATES, 14 Dec: one row per gate instead, crschedgig<k> at int, crschedgg<k> at main: see g34_waverows below)
 # Each fired sha goes to state/fired-<main|int>.sha for the grade tick (sched-grade-tick.sh: owner lines within one tick).
 # The tags begin cr: headgate, rule2 and overbudget pass them as PR-less rows; no tests-lane token, so CAPTAIN-NO-WHOLECRATE
 # is not involved. In plain English: the slow checks that left the pull-request rows run here twice a day on each branch.
@@ -24,6 +25,12 @@
 # state/coverage-baseline.tsv, results state/coverage-<sha8>.{tsv,out,rc}; sched-wholesuite-grade.sh reads the rc (1 = a NEW
 # NOWHERE row = RED; 2 = could not look = RED).
 # Grade after both DETACHED-ENDs: /var/tmp/example-lane/rr/lintcut/sched-wholesuite-grade.sh <sha40> (ci-test-baseline-grade.py, both baselines).
+# Optimiser spec 13 Dec 2026 (observer YES), staged by L6: (1) main's API suite (crapisched) asks rr/lintcut/api-one.sh before its pick
+# (scheduled API suites one at a time; int's crapischedi asks in gates34-sched.sh g34_whole after its main twin ENDS, so it follows
+# main's). (2) THE FIRE IN WAVES: every other row of the fire, at both tips, is queued with g34_wave_add and launched by g34_wave_go
+# (gates34-sched.sh) in waves of at most G34_WAVE_SIZE rows (8) every G34_WAVE_INTERVAL_S (600), longest first; the int-only fire
+# launches its waves before the main skip. crschedi/crapischedi (g34_whole, the twin rule) and the two CodeQL upload units are
+# unchanged. In plain English: the API runs take turns and the other forty rows start a few at a time, the long ones first.
 set -u; [ -n "${L6_SCHED_GO:-}" ] || { echo "SCHED-NOGO: staged only, needs the Captain's YES (L6_SCHED_GO)"; exit 3; }
 C=/home/reviewer/src/sample_project6; ST=/var/tmp/example-lane/rr/lintcut/state/last-green-wholesuite.sha; cd /var/tmp/example-lane/rr
 S=$(git -C $C ls-remote origin refs/heads/main | cut -f1); [[ "$S" =~ ^[0-9a-f]{40}$ ]] || { echo "SCHED-ERROR no main tip"; exit 2; }
@@ -50,41 +57,54 @@ fi
 # + every gated-rows.tsv feature set + tools/* (sched-lint.sh, steps from gen-lint-steps.py at the sha) at int's tip (crlinti/crlintit)
 # and main's tip (crlint/crlintt) on every fire. A red is fixed forward by one PR the same day. The int lint sits above the main
 # skip so it runs when only int moved; the skip waits for it (a oneshot unit kills leftover children when its main process exits).
+. /var/tmp/example-lane/rr/lintcut/gates34-sched.sh   # (waves) sourced before the first queued row; definitions only
+. /var/tmp/example-lane/rr/lintcut/precut-tags.sh   # zlfloor v3.1: CUTREADY_GROUPS
+lint_sched() { bash /var/tmp/example-lane/rr/lintcut/sched-lint.sh $1 $2 2>&1 | grep -E "LINT-|DETACHED-LAUNCH|ERROR|SKIP" | cut -c1-200; }   # (waves) one item = 2 rows
 IT=$(git -C $C ls-remote origin refs/heads/integration/ExampleOrg-agents | cut -f1); LI=/var/tmp/example-lane/rr/lintcut/state/last-lint-int.sha
 if [[ "$IT" =~ ^[0-9a-f]{40}$ ]] && [ "$(cat $LI 2>/dev/null)" != "$IT" ]; then echo $IT > $LI
-  ( bash /var/tmp/example-lane/rr/lintcut/sched-lint.sh $IT crlinti 2>&1 | grep -E "LINT-|DETACHED-LAUNCH|ERROR|SKIP" | cut -c1-200 ) &
+  g34_wave_add 2 crlinti lint_sched $IT crlinti
 else echo "SCHED-LINT-INT-SKIP int ${IT:0:12} already linted or unreadable"; fi
 # L6 12 Dec (Captain #3/#4 via optimiser: GATES34): the gates at int's tip, once per int sha (own skip file; the main skip below does not stop it).
-. /var/tmp/example-lane/rr/lintcut/gates34-sched.sh
-. /var/tmp/example-lane/rr/lintcut/precut-tags.sh   # zlfloor v3.1: CUTREADY_GROUPS
-cutready_sched() {  # cutready_sched <prefix> <sha40>: the cut-ready rows at that sha, in the background of the caller (it waits)
-  ( CUTREADY_PFX=$1 CUTREADY_GROUPS="$CUTREADY_GROUPS" bash /var/tmp/example-lane/rr/cutready-nonbackend.sh $2 2>&1 | cut -c1-200
-    echo "$(date -u +%FT%TZ) L6 cut-ready rows $1 at ${2:0:8} (scheduled; Captain YES $L6_SCHED_GO; zlfloor v3.1)" >> CHANGES ) & }
+# (waves) cutready-nonbackend.sh pins each row to the first FREE i2 letter it reads; one-group calls started in the same wave would all
+# read the same letter, so they take turns on a local lock (fd 7, closed for the launcher's children so no detached row keeps it;
+# 600 s at most, then it goes on) and each call reads the letters after the previous row took one.
+cutready_sched() {  # cutready_sched <prefix> <sha40> [<groups>]: the cut-ready rows at that sha (default all CUTREADY_GROUPS), in the background of the caller (it waits)
+  ( exec 7>>"${CUTREADY_SCHED_LOCK:-/var/tmp/example-lane/rr/lintcut/state/cutready-sched.lock}"; flock -w 600 7 || echo "CUTREADY-LOCK-WAIT $1 [${3:-all}]: 600 s, going on"
+    CUTREADY_PFX=$1 CUTREADY_GROUPS="${3:-$CUTREADY_GROUPS}" bash /var/tmp/example-lane/rr/cutready-nonbackend.sh $2 7>&- 2>&1 | cut -c1-200; exec 7>&-
+    echo "$(date -u +%FT%TZ) L6 cut-ready rows $1 [${3:-all}] at ${2:0:8} (scheduled; Captain YES $L6_SCHED_GO; zlfloor v3.1)" >> CHANGES ) & }
+cutready_waves() { local g; for g in $CUTREADY_GROUPS; do g34_wave_add 1 "$(cutready_tag $1 $g)" cutready_sched $1 $2 $g; done; }   # (waves) one item per group
+# PARALLEL GATES (XO order 14 Dec 2026, observer YES on the optimiser's measurement), staged by L6: one row per gate, each its own wave
+# item and slot pick (gates34-sched.sh g34_gate_waverows; tags <tag>g<k>, long gates head wave 1). G34_PERGATE=0 = the two serial
+# rows of before (<tag> DB, <tag>c non-DB) as two items; the grade reads either form.
+g34_waverows() { local tag=$1 sha=$2 note=$3   # (waves) the gates as wave items
+  [ "${G34_PERGATE:-1}" = 0 ] || { g34_gate_waverows "$tag" "$sha" "$note"; return; }
+  g34_wave_add 1 "$tag" g34_pick "$tag" "$sha" 1 "$(g34_tokens "$sha" $G34_DB)" "$note"
+  g34_wave_add 1 "${tag}c" g34_pick "${tag}c" "$sha" 0 "$(g34_tokens "$sha" $G34_ND)" "$note"; }
 LG=/var/tmp/example-lane/rr/lintcut/state/last-g34-int.sha
 if [[ "$IT" =~ ^[0-9a-f]{40}$ ]] && [ "$(cat $LG 2>/dev/null)" != "$IT" ]; then
   git -C $C cat-file -e "$IT^{commit}" 2>/dev/null || timeout 120 git -C $C fetch -q origin "$IT" 2>/dev/null
   echo $IT > $LG; echo $IT > /var/tmp/example-lane/rr/lintcut/state/fired-int.sha; IF=1
-  g34_rows crschedgi $IT "scheduled gates at int; Captain YES $L6_SCHED_GO"
+  g34_waverows crschedgi $IT "scheduled gates at int; Captain YES $L6_SCHED_GO"
   g34_whole crschedi $IT "scheduled whole suite at int; Captain YES $L6_SCHED_GO" "$([ $MF = 1 ] && echo $S)"
-  g34_variants crschedvi $IT "scheduled variants at int; Captain YES $L6_SCHED_GO"
-  cutready_sched crschedi $IT
-  buildcheck_launch crschedisec $IT "scheduled CI security jobs at int; Captain YES $L6_SCHED_GO"
+  g34_wave_add 1 gatedcrschedvi g34_variants crschedvi $IT "scheduled variants at int; Captain YES $L6_SCHED_GO"
+  cutready_waves crschedi $IT
+  g34_wave_add 1 crschedisec buildcheck_launch crschedisec $IT "scheduled CI security jobs at int; Captain YES $L6_SCHED_GO"
   systemd-run --user -q --collect --unit l6-cqup-crschedisec-${IT:0:8} /usr/bin/bash /var/tmp/example-lane/rr/lintcut/codeql-upload.sh --prefix crschedisec --sha $IT --ref refs/heads/integration/ExampleOrg-agents --wait </dev/null >/dev/null 2>&1 || true   # L7 13 Dec (Captain 09:37, XO GO): CodeQL SARIF to code scanning; own unit so it outlives this launcher
 else echo "SCHED-G34-INT-SKIP int ${IT:0:12} already gated or unreadable"; fi
-[ $MF = 0 ] && { echo "SCHED-SKIP main ${S:0:12} already graded green"; wait; exit 0; }
+[ $MF = 0 ] && { echo "SCHED-SKIP main ${S:0:12} already graded green"; g34_wave_go; wait; exit 0; }
 pickrun() { local tag=$1 i s; shift; for i in $(seq 1 480); do
   s=$(SLOTPICK_KIND=tests-lane SLOTPICK_HOLD_OK=1 SLOTPICK_TAGHINT="$tag-${S:0:8} $S" bash slotpick.sh </dev/null 2>/dev/null)
   if [ -n "$s" ] && [ "$s" != HOLD ]; then echo "$(date -u +%TZ) PICK $tag $s"; L6_SLOT=$s "$@" 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|could not|HELD|NEED-|NOFULL|CAPTAIN-NO-WHOLECRATE' | cut -c1-200
     echo "$(date -u +%FT%TZ) L6 launched $tag-${S:0:8}-$s (scheduled whole suite at main; Captain YES $L6_SCHED_GO)" >> CHANGES
     echo $s > $TW/.$tag.$$ && mv $TW/.$tag.$$ $TW/$tag-${S:0:8}.slot; [ "${IF:-0}" = 1 ] && g34_reusehold set "$tag-${S:0:8}-$s" "$s"; return 0; fi
-  sleep 30; done; echo "$tag NO-PICK"; echo NO-PICK > $TW/$tag-${S:0:8}.slot; }
-( pickrun crsched bash queue-X-gaterow.sh $S crsched scripts/check-tests-lane.sh+--all ) &
-( L6_PPTAG=crapisched pickrun crapisched env L6_PPTAG=crapisched bash queue-X-cut33pp.sh $S ) &
+  sleep 30; done; echo "$tag NO-PICK"; echo NO-PICK > $TW/$tag-${S:0:8}.slot; bash "${API_ONE_SH:-/var/tmp/example-lane/rr/lintcut/api-one.sh}" --release "$tag" "$S" >/dev/null 2>&1; }
+g34_wave_add 1 crsched pickrun crsched bash queue-X-gaterow.sh $S crsched scripts/check-tests-lane.sh+--all
+( g34_api1 crapisched $S; L6_PPTAG=crapisched pickrun crapisched env L6_PPTAG=crapisched bash queue-X-cut33pp.sh $S ) &
 # L6 12 Dec (Captain #3/#4 via optimiser: GATES34): the gates at main's tip (graded with crsched/crapisched by sched-wholesuite-grade.sh <sha> main).
-echo $S > /var/tmp/example-lane/rr/lintcut/state/fired-main.sha; g34_rows crschedg $S "scheduled gates at main; Captain YES $L6_SCHED_GO"
-g34_variants crschedv $S "scheduled variants at main; Captain YES $L6_SCHED_GO"
-cutready_sched crsched $S
-buildcheck_launch crschedsec $S "scheduled CI security jobs at main; Captain YES $L6_SCHED_GO"
+echo $S > /var/tmp/example-lane/rr/lintcut/state/fired-main.sha; g34_waverows crschedg $S "scheduled gates at main; Captain YES $L6_SCHED_GO"
+g34_wave_add 1 gatedcrschedv g34_variants crschedv $S "scheduled variants at main; Captain YES $L6_SCHED_GO"
+cutready_waves crsched $S
+g34_wave_add 1 crschedsec buildcheck_launch crschedsec $S "scheduled CI security jobs at main; Captain YES $L6_SCHED_GO"
 systemd-run --user -q --collect --unit l6-cqup-crschedsec-${S:0:8} /usr/bin/bash /var/tmp/example-lane/rr/lintcut/codeql-upload.sh --prefix crschedsec --sha $S --ref refs/heads/main --wait </dev/null >/dev/null 2>&1 || true   # L7 13 Dec (Captain 09:37, XO GO): CodeQL SARIF to code scanning; own unit so it outlives this launcher
 # (e) the coverage inventory at this main sha (+ int's tip), once per fire, in the background (the grade waits for its rc file)
 # Bare shas in position order (main first, int second): L4's generator fix (d) of 12 Dec names them main and int by
@@ -99,5 +119,6 @@ elif [ "$cg" != $COVPIN ]; then echo "NOT-RUN sha $cg != $COVPIN" > $CO.notrun; 
 else ( timeout ${COV_TIMEOUT_S:-3600} python3 $COVGEN --git $C --out $CO.tsv --refs "$CR" \
     --rr /var/tmp/example-lane/rr --lane_six /var/tmp/example-lane/rr --worktrees $CW/cov-wt --baseline $CW/coverage-baseline.tsv > $CO.out 2>&1
   echo $? > $CO.rc; echo $cg > $CO.gen; echo "$(date -u +%FT%TZ) L6 coverage inventory ${S:0:8} rc=$(cat $CO.rc) (scheduled; zlfloor v3.1)" >> CHANGES ) & fi
-( bash /var/tmp/example-lane/rr/lintcut/sched-lint.sh $S crlint 2>&1 | grep -E "LINT-|DETACHED-LAUNCH|ERROR|SKIP" | cut -c1-200 ) &
+g34_wave_add 2 crlint lint_sched $S crlint
+g34_wave_go
 wait; echo "SCHED-WHOLESUITE DONE $(date -u +%TZ) main=$S"
