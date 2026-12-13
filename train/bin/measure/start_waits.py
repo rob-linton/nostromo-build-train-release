@@ -2,7 +2,7 @@
 """start_waits.py <minutes back> [--append FILE]: read-only. Each row's start wait, from its first slot ask to its pick, in
 rr/slotpick-answers.log, with what the row is for. Made 13 Dec 2026 for the observer's question (do critical-path rows wait
 behind ordinary ones?) and the Captain's decision on a critical start order (observer: decide after W1 with 24 h of numbers).
-Kinds: main-PR (a PR whose base is main: the window and main fixes), hand (an l6 row with no PR number: int-red fix rows,
+Kinds: CRIT (the pick line carries L6's CRIT word: the critical start order, from 13 Dec 2026), main-PR (a PR whose base is main: the window and main fixes), hand (an l6 row with no PR number: int-red fix rows,
 oracles and credits are of this kind, along with other hand rows; read rr/CHANGES for which), int-PR (a PR on integration or
 stacked), other. A row with no pick yet is 'open' (wait so far shown) while it asked in the last 10 min; after that it is left out (its launcher was stopped). Base comes from ~/train-v3/state.db changes.
 --append writes "utc<TAB>tag<TAB>first_ask<TAB>wait_s<TAB>state<TAB>pr<TAB>kind" for picked rows not already in FILE."""
@@ -11,7 +11,7 @@ mins = int(sys.argv[1]) if len(sys.argv) > 1 else 60
 app = sys.argv[sys.argv.index('--append') + 1] if '--append' in sys.argv else None
 now = int(time.time()); t0 = now - mins * 60
 HOLDS = re.compile(r'^(HOLD|WAIT|WAIT-UNLOCKED|HOLD-FASTPOLL):?$')
-first, pick, last = {}, {}, {}
+first, pick, last, crit = {}, {}, {}, set()
 with open('/var/tmp/example-lane/rr/slotpick-answers.log', errors='replace') as fh:
     for ln in fh:
         f = ln.split()
@@ -22,7 +22,9 @@ with open('/var/tmp/example-lane/rr/slotpick-answers.log', errors='replace') as 
         if tag.endswith('.sh'):   # queue-X-*.sh <sha> <tag> ...: the row's tag is the third word
             tag = f[3] if len(f) > 3 else tag
         first.setdefault(tag, t); last[tag] = t
-        if not HOLDS.match(f[-1]) and tag not in pick: pick[tag] = t
+        if not HOLDS.match(f[-1]) and tag not in pick:
+            pick[tag] = t
+            if 'CRIT' in f: crit.add(tag)   # L6's critical start order (13 Dec): a CRIT word on a critical waiter's pick line
 c = sqlite3.connect('file:' + os.path.expanduser('~/train-v3/state.db') + '?mode=ro', uri=True)
 base = dict(c.execute('select pr, base from changes'))
 def kind(tag):
@@ -35,6 +37,7 @@ for tag, ft in first.items():
     pt = pick.get(tag)
     if (pt or now) < t0: continue
     pr, k = kind(tag)
+    if tag in crit: k = 'CRIT'
     st = 'picked' if pt else ('open' if now - last[tag] <= 600 else 'gone')   # gone: no ask for 10 min (launcher stopped)
     if st == 'gone': continue
     out.append((tag, ft, (pt or now) - ft, st, pr, k))
