@@ -1,0 +1,11 @@
+nextest-v1: the other changes that must go in with it (not made; staged notes only)
+1. rr/auto-one.sh:238 and :288  r'\bcargo\s+(test|nextest)\b'  ->  r'\bcargo\s+(test|nextest)\b|nextest-lanes\.sh'
+   Without this, pkgs() is empty for the nextest step: the RELOOK path (:399-402) prints "named-cover.py printed no line"
+   and drops it, and NCRATE/CRATE carry (:241, :472) never sees sample_project-api as tested.
+2. rr/headgate.sh:147 WRAP add 'scripts/nextest-lanes.sh'; named() :155-168 accept a nextest-lanes.sh segment whose args
+   after '--' hold -E with binary(/test(. Today a draft head refuses it ("gate in a draft row").
+3. L9 signer autosign-l9.py:129 (collector): also credit FOLD:<stem> from a nextest PASS id
+   "sample_project-api::api_NN <stem>::<test>". Otherwise fg_ran :3465-3467 gets NX key b=api_NN != stem, so at a FOLD head
+   MUST-RUN does not credit a changed gated tests/<stem>.rs. Pre-fold: NX b=<stem> already credits.
+4. L9's <PR>-<h4>.named rowsets (auto-one.sh:147-148 prefer them over named-cover.py): same change on L9's side.
+5. Signer docs_reader_credit :2674 and TLF :913 read --test targets from named_tests(); an -E step gives none (binary(=X) not parsed).
