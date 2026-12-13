@@ -11,7 +11,9 @@ mins = int(sys.argv[1]) if len(sys.argv) > 1 else 60
 app = sys.argv[sys.argv.index('--append') + 1] if '--append' in sys.argv else None
 now = int(time.time()); t0 = now - mins * 60
 HOLDS = re.compile(r'^(HOLD|WAIT|WAIT-UNLOCKED|HOLD-FASTPOLL):?$')
-first, pick, last, crit = {}, {}, {}, set()
+# one episode per ask-to-pick: a tag comes back for every new head (cover<PR>one, l6one<PR>), so a pick closes the episode
+# and the tag's next ask opens a new one
+openq, last, eps = {}, {}, []   # eps: (tag, first, pick, crit)
 with open('/var/tmp/example-lane/rr/slotpick-answers.log', errors='replace') as fh:
     for ln in fh:
         f = ln.split()
@@ -21,10 +23,9 @@ with open('/var/tmp/example-lane/rr/slotpick-answers.log', errors='replace') as 
         tag = f[1]
         if tag.endswith('.sh'):   # queue-X-*.sh <sha> <tag> ...: the row's tag is the third word
             tag = f[3] if len(f) > 3 else tag
-        first.setdefault(tag, t); last[tag] = t
-        if not HOLDS.match(f[-1]) and tag not in pick:
-            pick[tag] = t
-            if 'CRIT' in f: crit.add(tag)   # L6's critical start order (13 Dec): a CRIT word on a critical waiter's pick line
+        openq.setdefault(tag, t); last[tag] = t
+        if not HOLDS.match(f[-1]):
+            eps.append((tag, openq.pop(tag), t, 'CRIT' in f))   # L6's critical start order (13 Dec): CRIT on a critical pick line
 c = sqlite3.connect('file:' + os.path.expanduser('~/train-v3/state.db') + '?mode=ro', uri=True)
 base = dict(c.execute('select pr, base from changes'))
 def kind(tag):
@@ -33,14 +34,14 @@ def kind(tag):
     if tag.startswith('l6') and not pr: return None, 'hand'
     return pr, 'other'
 out = []
-for tag, ft in first.items():
-    pt = pick.get(tag)
-    if (pt or now) < t0: continue
+for tag, ft, pt, cr in eps:
+    if pt < t0: continue
     pr, k = kind(tag)
-    if tag in crit: k = 'CRIT'
-    st = 'picked' if pt else ('open' if now - last[tag] <= 600 else 'gone')   # gone: no ask for 10 min (launcher stopped)
-    if st == 'gone': continue
-    out.append((tag, ft, (pt or now) - ft, st, pr, k))
+    out.append((tag, ft, pt - ft, 'picked', pr, 'CRIT' if cr else k))
+for tag, ft in openq.items():
+    if now - last[tag] > 600: continue   # gone: no ask for 10 min (launcher stopped)
+    pr, k = kind(tag)
+    out.append((tag, ft, now - ft, 'open', pr, k))
 iso = lambda t: time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t))
 by = {}
 for o in out:
