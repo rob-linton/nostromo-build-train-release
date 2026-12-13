@@ -1,0 +1,5 @@
+#!/bin/bash
+# fake cargo for the fixture: logs its argv; rc from FAKE_RC_<program> or FAKE_RC_BUILD for --no-run
+echo "FAKECARGO $*" >> "$FAKE_LOG"
+if [[ " $* " == *" --no-run "* ]]; then exit ${FAKE_RC_BUILD:-0}; fi
+p=$(echo " $* " | grep -oE ' --test [a-z0-9_]+' | head -1 | awk '{print $2}'); v=FAKE_RC_$p; exit ${!v:-0}
