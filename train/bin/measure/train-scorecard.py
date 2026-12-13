@@ -196,6 +196,9 @@ for tag, pr, sha, sa, ea, state in c.execute("select tag, pr, sha, started_at, e
     use[k] += span; cpu[k] += cpul.get(tag, 0) * span / full
 tw = sum(use.values()) or 1; tc = sum(cpu.values())
 print(f"   machine time in the window: {tw/3600:.1f} row-hours of {SLOTS*W:.0f} slot-hours ({100*tw/3600/(SLOTS*W):.0f}%); CPU {tc/3600:.0f} of {CORES*W:.0f} core-hours ({100*tc/3600/(CORES*W):.0f}%)")
+# observer 13 Dec 2026: the shared RAM PostgreSQL (127.0.0.12) and the nextest test processes of the API suites are load no row is
+# charged for (13 Dec 12:00Z: the fire's rows recorded 30 core-h while load5 sat near 100), so core-hours per merge is a floor
+print("   (uncharged load: the shared test PostgreSQL and API-suite test processes are in no row's CPU; read core-hours as a floor)")
 print(f"   ({joined} row(s) with no PR number attributed to a PR by head sha)")
 print("   by purpose: " + "; ".join(f"{k} {v/3600:.1f} row-h ({100*v/tw:.0f}%), {cpu[k]/3600:.0f} core-h" for k, v in use.most_common()))
 try:
