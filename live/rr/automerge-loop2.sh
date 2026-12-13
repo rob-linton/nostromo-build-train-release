@@ -15,8 +15,16 @@ while [ $(date +%s) -lt $end ]; do
   bash $RR/qprune-merged.sh $Q   # L6 3 Dec (XO GO (b)): every round, before the hold checks
   [ -e $RR/HOLD-ALL ] && { echo "HOLD-ALL present: $(head -c 100 $RR/HOLD-ALL)"; sleep 60; continue; }
   [ -e $RR/HOLD-MAIN ] && { echo "HOLD-MAIN present: $(head -c 100 $RR/HOLD-MAIN)"; sleep 60; continue; }
+  # L6 13 Dec (XO ~21:3xZ, install-first, observer reviews): a PR held by a hold label is polled once, then skipped until its
+  # label, its rr/HOLD-<PR>.txt or a release PR named there changes (rr/merge-hold-skip.py: one gh list + one graphql per round;
+  # any read failure = nothing skipped). The skip still refreshes its chain-skip line. In plain English: stop asking about a
+  # held PR every minute; ask again when something about its hold changes.
+  python3 $RR/merge-hold-skip.py round </dev/null 2>&1 | tail -n 1
   merged=0
   while read -u 3 p h t; do [ -z "$p" ] && continue; case "$p" in \#*) continue;; esac
+    if [ "$(python3 $RR/merge-hold-skip.py check $p 2>/dev/null </dev/null)" = SKIP ]; then
+      echo "$p $h $(date +%s) HOLD-SKIP: hold label, hold file and release PRs unchanged since its last hold refusal" >> $UD/chain-skip-main.txt
+      echo "HOLD-SKIP #$p (hold unchanged since its last refusal: not polled)"; continue; fi
     o=$(bash $RR/automerge.sh $p $h $t 2>&1 </dev/null | tail -n 1); echo "$o"
     case "$o" in
       *" AUTOMERGED #"*) python3 /var/tmp/lane-nine/qedit.py $Q drop $p $h >/dev/null; echo "$o" >> $M; grep -v "^$p " $UD/inorder-wait-main.txt > $UD/inorder-wait-main.txt.n 2>/dev/null; mv $UD/inorder-wait-main.txt.n $UD/inorder-wait-main.txt 2>/dev/null; merged=1; break;;
@@ -33,7 +41,8 @@ while [ $(date +%s) -lt $end ]; do
       # gh/CI blips) is timed: past AML_WAIT_MAX (90 min; AML_WAIT_MAX_CHAIN 4 h for a pending union) it is written as an
       # IN-ORDER-TIMEOUT skip. This loop still tries every line each round (it never stops at the first refusal).
       *"union check launched"*UNION-ERROR*|*"no grading receipt"*|*"REFUSE #$p CI RED"*|*"REFUSE #$p CI FAILURE"*|*"anchors on result"*|*"regen on result"*|*"chain order"*|*"stack carry"*|*"vec row"*|*vecrow*|*"signer recheck: RECHECK-"*|*"sim: merge-tree rc=1"*|*"REFUSE #$p hold label"*|*"REFUSE #$p"*draft*|*"(stacked or wrong target)"*|*"REFUSE #$p"*"head moved"*|*"NOT-ARM gate"*|*"REFUSE #$p state CLOSED"*)
-        echo "$p $h $(date +%s) ${o:0:160}" >> $UD/chain-skip-main.txt; echo "SKIP-ITEM #$p (item-specific refusal: left out of the main chain 15 min)";;
+        echo "$p $h $(date +%s) ${o:0:160}" >> $UD/chain-skip-main.txt; echo "SKIP-ITEM #$p (item-specific refusal: left out of the main chain 15 min)"
+        case "$o" in *"REFUSE #$p hold label"*) python3 $RR/merge-hold-skip.py record $p </dev/null >/dev/null 2>&1;; esac;;
       *"union check RED"*|*"union HELD"*) ;;
       *REFUSE*) w0=$(awk -v p=$p -v h=$h '$1 == p && $2 == h {print $3; exit}' $UD/inorder-wait-main.txt 2>/dev/null)
         [ -n "$w0" ] || { w0=$(date +%s); echo "$p $h $w0" >> $UD/inorder-wait-main.txt; }
