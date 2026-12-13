@@ -1967,6 +1967,23 @@ def mergeable_refusal(p, m, H, sh_fn, retry_s=5):
     if rc == 0 and re.fullmatch(r'[0-9a-f]{40}', first): return None, 'M?: GitHub mergeable UNKNOWN; local merge-tree (no merge drivers) clean: queued'
     return f'M: could not read mergeability (GitHub UNKNOWN, merge-tree rc {rc}): not queued this round', None
 
+MIGCHECK = os.environ.get('AUTOSIGN_MIGCHECK', '/var/tmp/lane-nine/check-migration-order.sh')
+def migration_order_refusal(p, m, H, sh_fn):
+    """MIGQ (.48; optimiser ask for #85036, XO minute 13 Dec ~06:3xZ): at queue time, run the SAME check the int merge loop
+    runs (automerge-l9.sh: check-migration-order.sh <head> <base>) against this PR's signer base refs/l9s/base-<p>. BAD ->
+    'M: migration ... not above the tip's max ...: re-stamp (restack)', so the head is not queued round after round into
+    the merge loop's MIGRATION-ORDER refusal. OK / NONE / WINDOW-EXEMPT -> None. Integration only (the loop that refuses).
+    FAIL-OPEN by design (optimiser's term): COULD-NOT-LOOK or anything unreadable queues as before, and the merge loop keeps
+    its own check, so this never lets a bad stamp merge; it only stops a known-bad one from being queued."""
+    if (m or {}).get('baseRefName') != TARGET: return None
+    rc, o = sh_fn(['env', f'MO_GIT={G}', 'bash', MIGCHECK, H, f'refs/l9s/base-{p}'], t=60)
+    line = ([l for l in (o or '').splitlines() if l.startswith('MIGRATION-ORDER ')] or [''])[-1]
+    if rc == 1 and line.startswith('MIGRATION-ORDER BAD '):
+        mm = re.search(r': (.+?) not above tip max (\d{14}) \(([0-9a-f]+)\)', line)
+        if mm: return f"M: migration {mm.group(1)} is not above the tip's max {mm.group(2)} ({mm.group(3)}): not queued (re-stamp at restack)"
+        return f"M: {line[len('MIGRATION-ORDER '):]}: not queued (re-stamp at restack)"
+    return None
+
 def look_failed(why, failed=False):
     """(LANDING-38-SIGNER, DAYLIST-38-SIGNER 1; #86006 19:34:59Z) True when there is at least one reason and this grade rests on
     a look that could not be made: `failed` (the caller's own state: the job logs could not be collected, or the head could not
@@ -6352,6 +6369,11 @@ def queue_tail(p, m, H, r, why, queue, qf, stop):
             r['not_queued'] = mr_; stopped = True
             if mr_.startswith('M: GitHub says CONFLICTING') or 'conflicts in' in mr_:
                 if withdraw(RR + '/' + qf, p, H): r['withdrawn'] = 'WITHDRAWN (' + mr_ + ')'
+    if not why and queue and not stopped and not stop and m['baseRefName'] in QUEUES:   # MIGQ (.48): never queue a known-bad stamp
+        mo_ = migration_order_refusal(p, m, H, sh)
+        if mo_:
+            r['not_queued'] = mo_; stopped = True
+            if withdraw(RR + '/' + qf, p, H): r['withdrawn'] = 'WITHDRAWN (' + mo_ + ')'
     if not why and queue and not stopped and m['baseRefName'] in QUEUES:
         q = RR + '/' + QUEUES[m['baseRefName']]; line = f"{p} {H} {m['baseRefName']}"
         try: rtxt = open(os.path.join(OK, H)).read()
