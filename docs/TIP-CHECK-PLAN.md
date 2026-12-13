@@ -2,7 +2,9 @@
 
 The operator, 13 Dec 2026 (~12:55Z): [private quotation omitted], on the proposal to run a compile check at the branch tips continuously and
 keep a verified last-green commit per branch. This page is the measured case, what is built, the trial, and its bars.
-Times are UTC. State: **part 1 built and staged; parts 2-3 waiting for the observer's ruling and the Captain's word.**
+Times are UTC. State (13 Dec 13:00Z): **part 1 LIVE** (the grade-tick fix installed by lane 6 at 12:59:05Z, revision-845b5eb1e, fixture 8/8; lastgreen.py
+running; lane 6 wiring it into the red-owner net). **Part 2: observer YES to a 4-h trial** with two changes (below); owner and
+feasibility on node_d asked of the XO.
 
 ## 1. Why (measured 13 Dec 2026, 12:53Z)
 
@@ -47,6 +49,20 @@ Times are UTC. State: **part 1 built and staged; parts 2-3 waiting for the obser
 - **What it writes:** a compile-green level beside the suite-green level of part 1:
   `~/train-v3/lastgreen/<branch>-compile.sha` (newest last).
 - **Who builds it:** lane 6 (a row kind on its launcher) after the ruling; this repo holds the design and the measures.
+
+### The observer's changes (13 Dec ~12:59Z)
+
+- **What:** sized to what broke the tips. Of the 12 numbered reds on 13 Dec, the cheapest check that would have caught each:
+  flutter analyze 1 (the merge skew), clippy 1 (main red #3), fast gates 2 (INT #7 `test-ci-shard-assign.py`, INT #10
+  `build-api-catalogue.py --check`), API tests 8. Six of the eight are three contract binaries (the W1 tripwire F13/F14 for
+  INT #6, #9 and #14; s13_14 authz for #11 and #12; s13_10 catalogues for #8). So the tip check runs cargo check, clippy,
+  flutter analyze, the fast gates and those three binaries: 10 of 12. INT #13 and MAIN #2 stay with the API runs.
+- **Where:** the idle node_d build VMs (buildnode_a/2/3 in `scripts/build-vm-pool.tsv`, VMIDs 9300/9400/9600, 8 cores each) under
+  the `BUILD-VM-IN-USE.lock` queue (`scripts/build-vm-queue.sh bvm run`), not worker_b: it then costs PR rows nothing and needs
+  no load rule. Fallback, if that is infeasible within a few hours: one worker_b slot as above.
+- It is advisory: no merge bar or signer input changes; a red goes to the XO with the suspect merge.
+- A5 (`l6-sched-a5int`, the 4-hourly advisory int suite) runs today on worker_b slot 0 (first run 09:42Z, RED api-full); the
+  observer decides whether it moves to node_d with this.
 
 ## 4. Part 3: the breakage rate as a number
 
