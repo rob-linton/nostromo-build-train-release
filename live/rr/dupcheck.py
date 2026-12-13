@@ -1,22 +1,30 @@
 #!/usr/bin/env python3
-"""dupcheck.py (optimiser 13 Dec 2026, Captain: "get the duplicate test fix installed now"). Called by rr/slotdefault.sh at the
-moment a waiting launch has its slot, for queue-X-l1-rows-run.sh and queue-X-gated*.sh only. A test label is dropped from this
-launch when, at the SAME 40-hex head, (1) an ENDED row in the store has that exact step at rc 0, or (2) a RUNNING row's launch
-record (rr/launch/<tag>.json) names that exact label. Exact label only, never a prefix. Cut and scheduled stems (cr*, gatedcr*,
-l6dnsched*) are never touched. Any read error = keep everything (fail toward running).
-In plain English: don't start a test that has already passed, or is already running, at this exact commit.
-CLI: dupcheck.py <script-basename> <gated-tag> <gated-only-regex> <args...>
-Out:  "KEEPIDX <i>..."  (indices into args to keep; the caller rebuilds "$@")  or  "SKIPALL"  plus "DROP <label> <by>" lines."""
-import json, os, re, shlex, sqlite3, sys, time
+"""dupcheck.py v2 (optimiser 13 Dec 2026; v1 Captain "get the duplicate test fix installed now"; v2 narrowing on the observer's
+direction 21:41 AEDT after L9's review). Called by rr/slotdefault.sh when a queue-X-l1-rows-run.sh or queue-X-gated*.sh launch
+has its slot. A test step is dropped only when THE SAME TEST already ran or is running at the SAME 40-hex head:
+  same test = same label AND same whitespace-normalised command (the T:<label>|<cmd> token in the row's rr/launch/<tag>.json);
+              a gated-rows.tsv label (one fixed command per label; the signer credits G: by label) matches by label alone.
+  ENDED cover: a row at the head whose record holds that test and whose steps hold that label only at rc 0.
+  RUNNING cover: a running row at the head whose record holds that test and whose steps have NO entry yet for that label.
+A step dropped for a RUNNING cover gets a FOLLOW line: rr/dupcheck-follow.sh waits for the covering rows to end and relaunches
+the step unless the same test then has a step (any rc) at the head. Cut/scheduled stems untouched. Any error = keep everything.
+In plain English: don't start a test whose exact command has already passed, or is running now, at this exact commit; and if the
+running one dies before it gets to that test, start it then.
+CLI  check:   dupcheck.py <script-basename> <gated-tag> <gated-only-regex> <args...>
+       out:   DROP <label> <by> lines, FOLLOW <idx> <tag,...> lines, then KEEPIDX <i>... or SKIPALL
+     settled: dupcheck.py --settled <tag,...> <script-basename> <gated-tag> <gated-only-regex> <args...>
+       out:   PENDING (a covering row still runs) | KEEPIDX <i>... (steps that never ran) | SKIPALL (every step ran)"""
+import json, os, re, shlex, sqlite3, sys
 
 DB = os.environ.get('DUPCHECK_DB', os.path.expanduser('~/train-v3/state.db'))
-LAUNCH = os.environ.get('DUPCHECK_LAUNCH', '/var/tmp/example-lane/rr/launch')
+RR = os.environ.get('DUPCHECK_RR', '/var/tmp/example-lane/rr')
+LAUNCH = os.environ.get('DUPCHECK_LAUNCH', RR + '/launch')
+GATED_TSV = os.environ.get('DUPCHECK_GATED_TSV', RR + '/gated-rows.tsv')
 SKIP_STEMS = re.compile(r'^(cr|gatedcr|l6dnsched)')
 META = set('.^$*+?{}[]()|\\')
 
 
 def literal_from_regex(rx):
-    """'^T:sampleci-gss\\[test-support\\]' -> 'T:sampleci-gss[test-support]'; None unless it is one escaped literal."""
     if not rx or not rx.startswith('^'): return None
     s = rx[1:]; s = s[:-1] if s.endswith('$') and not s.endswith('\\$') else s
     out, i = [], 0
@@ -31,69 +39,128 @@ def literal_from_regex(rx):
     return lab if lab.startswith('T:') else None
 
 
-def record_labels(tag):
-    """Exact labels a running row will run, from its launch record. Unreadable = empty set (covers nothing)."""
+def norm(cmd):
+    c = ' '.join((cmd or '').split())
+    while c.startswith('(') and c.endswith(')'): c = c[1:-1].strip()
+    return c
+
+
+def gated_labels():
+    labs = set()
+    try:
+        for ln in open(GATED_TSV):
+            if ln.startswith('#'): continue
+            cols = ln.rstrip('\n').split('\t')
+            if len(cols) >= 2 and cols[1].strip(): labs.add('T:' + cols[1].strip())
+    except OSError:
+        pass
+    return labs
+
+
+def key_of(token, gl):
+    """test identity of a T:<label>|<cmd> token"""
+    lab, _, cmd = token.partition('|')
+    return (lab, '') if lab in gl else (lab, norm(cmd))
+
+
+def record_keys(tag, gl):
+    """Test identities a row runs, from its launch record. Unreadable = empty (covers nothing)."""
     try:
         d = json.load(open(os.path.join(LAUNCH, tag + '.json')))
     except (OSError, ValueError):
         return set()
-    labs = set()
+    keys = set()
     try:
         for tok in shlex.split(d.get('args') or ''):
-            if tok.startswith('T:'): labs.add(tok.split('|', 1)[0])
+            if tok.startswith('T:'): keys.add(key_of(tok, gl))
     except ValueError:
         pass
     try:
         for kv in shlex.split(d.get('env') or ''):
             if kv.startswith('L6_GATED_ONLY='):
                 lab = literal_from_regex(kv[len('L6_GATED_ONLY='):])
-                if lab: labs.add(lab)
+                if lab and lab in gl: keys.add((lab, ''))
     except ValueError:
         pass
-    return labs
+    return keys
 
 
-def main(a):
+def parse(a):
+    """(script, stem, head, want {idx: key}) or None when this launch is out of scope."""
     script, gtag, gonly, args = a[0], a[1], a[2], a[3:]
-    keep_all = 'KEEPIDX ' + ' '.join(str(i) for i in range(len(args)))
+    gl = gated_labels()
     if script == 'queue-X-l1-rows-run.sh':
-        if len(args) < 3: return print(keep_all)
+        if len(args) < 3: return None
         stem, head = args[0], args[1]
-        want = {i: args[i].split('|', 1)[0] for i in range(2, len(args)) if args[i].startswith('T:')}
+        want = {i: key_of(args[i], gl) for i in range(2, len(args)) if args[i].startswith('T:')}
     elif script.startswith('queue-X-gated'):
         stem = gtag; head = next((x for x in args if re.fullmatch(r'[0-9a-f]{40}', x)), '')
         lab = literal_from_regex(gonly)
-        if not lab: return print(keep_all)
-        want = {-1: lab}
+        if not lab or lab not in gl: return None
+        want = {-1: (lab, '')}
     else:
-        return print(keep_all)
-    if not re.fullmatch(r'[0-9a-f]{40}', head or '') or not stem or SKIP_STEMS.match(stem) or not want:
-        return print(keep_all)
+        return None
+    if not re.fullmatch(r'[0-9a-f]{40}', head or '') or not stem or SKIP_STEMS.match(stem) or not want: return None
+    return script, stem, head, args, want, gl
+
+
+def rows_at(head, gl):
     c = sqlite3.connect(f'file:{DB}?mode=ro', uri=True, timeout=10)
-    green, running = {}, {}
+    out = []
     for tag, state, steps in c.execute("select tag, state, steps from rows where sha = ? and state in ('ended', 'running')", (head,)):
-        if state == 'ended':
-            try:
-                for st in json.loads(steps or '[]'):
-                    if isinstance(st, list) and len(st) >= 2 and str(st[0]) == '0': green.setdefault(st[1], tag)
-            except ValueError:
-                pass
-        else:
-            for lab in record_labels(tag): running.setdefault(lab, tag)
-    drop = {}
-    for i, lab in want.items():
-        if lab in green: drop[i] = f'ended-green:{green[lab]}'
-        elif lab in running: drop[i] = f'running:{running[lab]}'
-    for i, by in drop.items(): print('DROP', want[i], by)
+        rcs = {}
+        try:
+            for st in json.loads(steps or '[]'):
+                if isinstance(st, list) and len(st) >= 2: rcs.setdefault(st[1], []).append(str(st[0]))
+        except ValueError:
+            pass
+        out.append((tag, state, rcs, record_keys(tag, gl)))
+    return out
+
+
+def emit(script, args, drop):
     if script.startswith('queue-X-gated'):
-        return print('SKIPALL' if drop else keep_all)
+        print('SKIPALL' if drop else 'KEEPIDX ' + ' '.join(str(i) for i in range(len(args)))); return
     kept = [i for i in range(len(args)) if i not in drop]
-    if not any(args[i].startswith('T:') for i in kept if i >= 2): return print('SKIPALL')
-    print('KEEPIDX ' + ' '.join(str(i) for i in kept))
+    print('KEEPIDX ' + ' '.join(str(i) for i in kept) if any(args[i].startswith('T:') for i in kept if i >= 2) else 'SKIPALL')
+
+
+def check(a):
+    p = parse(a)
+    if not p: return print('KEEPIDX ' + ' '.join(str(i) for i in range(len(a) - 3)))
+    script, stem, head, args, want, gl = p
+    rows = rows_at(head, gl)
+    follow_ok = os.environ.get('L6_DUPCHECK_FOLLOWUP') != '1'   # a follow-up relaunch is never held back by a running row again
+    drop = {}
+    for i, k in want.items():
+        lab = k[0]
+        for tag, state, rcs, keys in rows:
+            if k not in keys: continue
+            if state == 'ended' and rcs.get(lab) and all(r == '0' for r in rcs[lab]):
+                drop[i] = ('ended-green', [tag]); break
+        if i in drop: continue
+        if not follow_ok: continue
+        run = [tag for tag, state, rcs, keys in rows if state == 'running' and k in keys and lab not in rcs]
+        if run: drop[i] = ('running', run)
+    for i, (why, tags) in drop.items():
+        print('DROP', want[i][0], f'{why}:{",".join(tags)}')
+        if why == 'running': print('FOLLOW', i, ','.join(tags))
+    emit(script, args, drop)
+
+
+def settled(a):
+    tags, rest = a[0].split(','), a[1:]
+    p = parse(rest)
+    if not p: return print('KEEPIDX ' + ' '.join(str(i) for i in range(len(rest) - 3)))
+    script, stem, head, args, want, gl = p
+    rows = rows_at(head, gl)
+    if any(t == tag and state == 'running' for tag, state, _, _ in rows for t in tags): return print('PENDING')
+    ran = {i for i, k in want.items() for tag, state, rcs, keys in rows if k in keys and rcs.get(k[0])}
+    emit(script, args, ran)
 
 
 if __name__ == '__main__':
     try:
-        main(sys.argv[1:])
-    except Exception as e:   # fail toward running: the caller sees no KEEPIDX/SKIPALL line and launches unchanged
+        settled(sys.argv[2:]) if sys.argv[1:2] == ['--settled'] else check(sys.argv[1:])
+    except Exception as e:   # fail toward running: no KEEPIDX/SKIPALL line = the caller launches unchanged
         print('ERROR', type(e).__name__, str(e)[:120]); sys.exit(2)

@@ -76,11 +76,13 @@ if [ -z "${L6_SLOT:-}" ]; then
   esac
   export L6_SLOT
 fi
-# DUPCHECK (optimiser 13 Dec 2026, Captain "get the duplicate test fix installed now"; install first, observer reviews after):
-# at the moment a lane-row or gated launch has its slot, rr/dupcheck.py drops each test label that, at the SAME head, is already
-# green in an ended row or named by a running row's launch record (exact label only). A gated launch whose label is covered, or
-# a lane row left with no step, launches nothing: ONE fixed line DUP-NOT-LAUNCHED, exit 3. Any error or no answer = launch as
-# given. Cut/scheduled stems are never touched. Off: rr/DUPCHECK-OFF or L6_DUPCHECK=0. Log: rr/dupcheck.log (DUPCHECK_LOG).
+# DUPCHECK v2/v3 (optimiser 13 Dec 2026; v1 Captain "get the duplicate test fix installed now"; v2 narrowing on the observer's
+# direction 21:41 AEDT after L9's review; install first): at the moment a lane-row or gated launch has its slot, rr/dupcheck.py
+# drops a test step only when THE SAME TEST (label + normalised command; a gated-rows.tsv label by label) already ended green, or
+# is running and not yet reached, in another row at the SAME head. A step held back for a RUNNING row is handed to
+# rr/dupcheck-follow.sh (detached), which relaunches it if the running row ends without running it. A launch left with nothing
+# prints DUP-NOT-LAUNCHED and exits 3. Any error or no answer = launch as given. Cut/scheduled stems are never touched.
+# Off: rr/DUPCHECK-OFF or L6_DUPCHECK=0. Log: rr/dupcheck.log (DUPCHECK_LOG).
 case "$(basename "$0")" in queue-X-l1-rows-run.sh|queue-X-gated*.sh)
   _dc_rr=$(dirname "${BASH_SOURCE[0]}")
   if [ "${L6_DUPCHECK:-1}" = 1 ] && [ ! -e "$_dc_rr/DUPCHECK-OFF" ] && [ -r "$_dc_rr/dupcheck.py" ]; then
@@ -88,6 +90,22 @@ case "$(basename "$0")" in queue-X-l1-rows-run.sh|queue-X-gated*.sh)
     _dc_tag="${1:-}"; case "$(basename "$0")" in queue-X-gated*) _dc_tag="${L6_NX_TAGPFX:-gated}${L6_TAGSFX:-}";; esac
     _dc_h=; for _dc_a in "$@"; do [[ "$_dc_a" =~ ^[0-9a-f]{40}$ ]] && { _dc_h=${_dc_a:0:8}; break; }; done
     _dc_drops=$(grep '^DROP ' <<< "$_dc_out" | cut -d' ' -f2- | tr '\n' ';')
+    if grep -qE '^(KEEPIDX|SKIPALL)' <<< "$_dc_out" && grep -q '^FOLLOW ' <<< "$_dc_out"; then
+      _dc_ft=$(grep '^FOLLOW ' <<< "$_dc_out" | cut -d' ' -f3 | tr ',' '\n' | sort -u | paste -sd, -)
+      case "$(basename "$0")" in queue-X-gated*) _dc_fa=("$@");;
+        *) _dc_fa=("${1:-}" "${2:-}"); for _dc_i in $(grep '^FOLLOW ' <<< "$_dc_out" | cut -d' ' -f2); do _dc_fa+=("${@:$((_dc_i + 1)):1}"); done;; esac
+      # v3 (observer review 21:5x AEDT): journal the held steps (tags, script, cwd, args, this launch's L6_/SLOTPICK_/U_/DUPCHECK_
+      # environment and PATH) to rr/dupcheck-pending/<id>.pending, then start the follower as its own transient user unit
+      # (dupcheck-spawn.sh); rr/dupcheck-rescan.sh restarts any whose unit is gone (every 10 min, so also after a reboot).
+      _dc_pd=${DUPCHECK_PENDING_DIR:-$_dc_rr/dupcheck-pending}; mkdir -p "$_dc_pd" 2>/dev/null
+      _dc_id=$(printf '%s' "$_dc_tag-${_dc_h:-nohead}-$(date +%s)-$$" | tr -c 'A-Za-z0-9_.-' '_')
+      { echo "DCP_UNIT=dupfollow-$_dc_id"; printf 'DCP_TAGS=%q\nDCP_SCRIPT=%q\nDCP_CWD=%q\nDCP_T0=%q\n' "$_dc_ft" "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")" "$PWD" "$(date +%s)"
+        printf 'DCP_ARGS=('; printf ' %q' "${_dc_fa[@]}"; printf ' )\n'; printf 'export PATH=%q\n' "$PATH"
+        for _dc_v in $(compgen -e | grep -E '^(L6_|SLOTPICK_|U_|DUPCHECK_)' | grep -vE '^(L6_SLOT|L6_LAUNCH_[A-Z_]*|L6_DUPCHECK_FOLLOWUP)$'); do printf 'export %s=%q\n' "$_dc_v" "${!_dc_v}"; done
+      } > "$_dc_pd/.$_dc_id.tmp" 2>/dev/null && mv -f "$_dc_pd/.$_dc_id.tmp" "$_dc_pd/$_dc_id.pending" && bash "$_dc_rr/dupcheck-spawn.sh" "$_dc_pd/$_dc_id.pending" </dev/null >/dev/null 2>&1
+      if [ -e "$_dc_pd/$_dc_id.pending" ] || grep -q "FOLLOW-[A-Z]* .*${_dc_h:-nohead}" "${DUPCHECK_LOG:-$_dc_rr/dupcheck.log}" 2>/dev/null; then _dc_drops="$_dc_drops follow-up dupfollow-$_dc_id waits on $_dc_ft;"
+      else echo "DUPCHECK-NO-FOLLOW $_dc_tag: could not journal the held steps; launching as given" >&2; _dc_out="KEEPIDX-NONE"; _dc_drops=; fi
+    fi
     [ -n "$_dc_drops" ] && echo "$(date -u +%FT%TZ) $_dc_tag ${_dc_h:-nohead} $(grep -qx SKIPALL <<< "$_dc_out" && echo SKIPALL || echo PARTIAL) $_dc_drops" >> "${DUPCHECK_LOG:-$_dc_rr/dupcheck.log}" 2>/dev/null
     if grep -qx SKIPALL <<< "$_dc_out"; then
       echo "DUP-NOT-LAUNCHED $_dc_tag ${_dc_h:-nohead}: every test is already green or running at this head ($_dc_drops); nothing queued" | tee /dev/stderr; exit 3
