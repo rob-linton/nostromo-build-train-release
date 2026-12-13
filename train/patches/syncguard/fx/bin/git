@@ -1,0 +1,4 @@
+#!/bin/bash
+echo "git $*" >> "$FX_CALLS"
+case "$1 $2" in "merge-base --is-ancestor") exit ${FX_ANC:-1};; fetch*) exit 0;; esac
+exit 0

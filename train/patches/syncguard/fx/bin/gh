@@ -1,0 +1,5 @@
+#!/bin/bash
+echo "gh $*" >> "$FX_CALLS"
+[ -n "${FX_GH_FAIL:-}" ] && exit 1
+# emulate -q '.headRefName+" "+.title'
+printf '%s %s\n' "$FX_BR" "$FX_TITLE"
