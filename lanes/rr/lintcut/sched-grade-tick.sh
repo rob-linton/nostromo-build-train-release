@@ -6,9 +6,15 @@
 # again next tick; a red already final is owned on the first tick that sees it (the grade's OWNER lines, deduplicated in
 # state/owners.log). Output: state/grade-tick.log. In plain English: every ten minutes, check the scheduled results and name owners.
 set -u; err=; W=${SCHED_STATE_DIR:-/var/tmp/example-lane/rr/lintcut/state}; GR=${SCHED_GRADE:-/var/tmp/example-lane/rr/lintcut/sched-wholesuite-grade.sh}
+# Optimiser spec 13 Dec 2026, staged by L6: before each branch's grade, refresh the per-check last greens
+#   (~/train-v3/lastgreen/<main|int>.tsv, written by build-train lastgreen.py from this tick's own log; it changes nothing in the
+#   train), so the grade's red-owner net and OWNER suspects count from when THAT check last passed. SCHED_LASTGREEN overrides
+#   the path; set it empty to skip. A failure or a hang (120 s cap) never stops the grade: the grade then reads the older tsv.
+LGP=${SCHED_LASTGREEN-/home/reviewer/src/build-train/train/bin/lastgreen.py}
 for br in main int; do
   s=$(cat $W/fired-$br.sha 2>/dev/null); [[ "$s" =~ ^[0-9a-f]{40}$ ]] || continue
   [ "$(cat $W/graded-$br.sha 2>/dev/null)" = "$s" ] && continue
+  [ -n "$LGP" ] && timeout 120 python3 -I "$LGP" >/dev/null 2>&1
   o=$(timeout 900 bash $GR "$s" $br 2>&1); r=$?
   case $r in 0|1|2|3) ;; *) err=1;; esac   # L6 13 Dec: a grader crash or timeout is a real error (non-zero exit below)
   { echo "== $(date -u +%FT%TZ) $br ${s:0:8} rc=$r"; echo "$o" | grep -E '^(GRADE|OWNER|MAIN-RED-OWNER|MAIN-GREEN)' ; true; } >> $W/grade-tick.log || err=1
