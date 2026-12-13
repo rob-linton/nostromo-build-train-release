@@ -230,7 +230,9 @@ for f in sorted(glob.glob(os.path.join(d, '*-' + h8 + '-*.json'))):
     for t in toks:
         if t.startswith('T:') and '|' in t:
             lab, cmd = t[2:].split('|', 1)
-            if k is not None and lab not in k: continue
+            if k is not None and lab not in k:
+                if lab in ran: print('RLAB ' + lab)   # optimiser 13 Dec RED-AT-HEAD: the step ran in an ended record and is not green
+                continue
             print('LAB ' + lab)
             if k is None: print('GLAB ' + lab)
             if re.search(r'\bcargo\s+(test|nextest)\b', cmd):
@@ -264,6 +266,7 @@ for l in open(wf).read().split('\n'):
         try: fgm.append(json.loads(l[4:]))
         except ValueError: pass
 lab, tok, crate, ncrate, glab, rtok, tokc, rtokl = set(), set(), set(), set(), set(), set(), set(), set()
+rlab = set()
 for l in open(cf).read().split('\n'):
     k, _, v = l.partition(' ')
     if k == 'LAB': lab.add(v)
@@ -272,6 +275,7 @@ for l in open(cf).read().split('\n'):
     elif k == 'RTOK': rtok.add(v)
     elif k == 'TOKC': tokc.add(v)   # RELOOK v3 (a)
     elif k == 'RTOKL': rtokl.add(tuple(v.split(' ', 1)))
+    elif k == 'RLAB': rlab.add(v)   # optimiser 13 Dec RED-AT-HEAD
     elif k == 'CRATE': crate.add(v)
     elif k == 'NCRATE': ncrate.add(v)
 S = [l for l in open(sf).read().split('\n') if l]
@@ -515,6 +519,16 @@ if KEEP:
             with open(sac + '.new', 'w') as fh: fh.write('\n'.join(keepf) + '\n')
             os.replace(sac + '.new', sac)
     except OSError as e: note(f'SAC list not written ({type(e).__name__}): the live list applies')
+# optimiser 13 Dec RED-AT-HEAD (XO ask 05:1xZ, install-first; waste seen right after the Captain's no-ceiling order: #86374 8be4b5c3
+# had T:flutter-analyze re-placed at 04:56Z and 05:06Z and red both times): a test step whose label already ran RED at this head
+# (an ended record, not green anywhere at the head, none queued or running) is not placed again. The head has not changed, so the
+# result cannot; it is the owner's to fix or push. Gates already behave this way (RAN = CARRIED). AUTOONE_RED_REPLACE=1 turns
+# this off. One NOTE a step, so it is never silent.
+if E('AUTOONE_RED_REPLACE', '0') != '1':
+    red_ = [s for s in S if slab(s) and slab(s) in rlab and slab(s) not in lab]
+    if red_:
+        S = [s for s in S if s not in red_]
+        for s in red_: note(f'RED-AT-HEAD T:{slab(s)}: it already ran red at this head and the head has not changed; not placed again (the owner fixes it or pushes)')
 for s in S: print('STEP ' + s)
 for t in GT: print('GATE ' + t)
 for t in GT:
