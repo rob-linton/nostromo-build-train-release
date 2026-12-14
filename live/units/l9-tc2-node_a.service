@@ -2,5 +2,5 @@
 Description=L9 tip check pass (node_a main + slow)
 [Service]
 Type=oneshot
-TimeoutStartSec=3300
+TimeoutStartSec=11700
 ExecStart=/bin/bash /var/tmp/lane-nine/tipcheck/tc-once.sh node_a
