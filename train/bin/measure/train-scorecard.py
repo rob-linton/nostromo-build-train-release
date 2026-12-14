@@ -73,7 +73,15 @@ if sp:
 O = json.loads(gh("pr", "list", "-R", REPO, "--state", "open", "--limit", "500", "--json", "number,isDraft,baseRefName,headRefOid,mergeable") or "[]")
 draft = {p["number"]: p["isDraft"] for p in O}; head = {p["number"]: p["headRefOid"] for p in O}
 mhead = {p["number"]: p["headRefOid"] for p in merged}
-cls = collections.Counter(); clsh = collections.Counter(); perhead = collections.Counter(); leak = collections.Counter(); kinds = collections.Counter()
+KEPT = set()
+try:
+    for _l in open(f"{RR}/auto-one.log", errors="replace"):
+        _m = re.search(r"WHY #(\d+) ([0-9a-f]{8}) .*kept per PR: ([^;]*)", _l)
+        if _m:
+            for _g in re.findall(r"scripts/([\w.-]+?)\.(?:sh|py)\b", _m.group(3)): KEPT.add((int(_m.group(1)), _m.group(2), _g))
+except OSError:
+    pass
+cls = collections.Counter(); clsh = collections.Counter(); perhead = collections.Counter(); leak = collections.Counter(); kept = collections.Counter(); kinds = collections.Counter()
 for tag, kind, pr, sha, steps, secs, la, state in c.execute(
         "select tag,kind,pr,sha,steps,coalesce(secs,0),launched_at,state from rows where launched_at>=?", (T0,)):
     kinds[kind] += 1
@@ -84,12 +92,18 @@ for tag, kind, pr, sha, steps, secs, la, state in c.execute(
     if pr: perhead[(pr, sha)] += 1
     if not re.match(r"cr|l6bt|l6cl", tag):
         for s in json.loads(steps or "[]"):
-            if MOVED.search(s[1]): leak[s[1][:38]] += 1
+            if MOVED.search(s[1]):
+                # 14 Dec 2026: a moved check the signer still requires at this head (its cut3_kept rule, e.g.
+                # check-share-cap-guard on an acl edit) is kept on purpose: auto-one's plan line in rr/auto-one.log says
+                # "WHY #<PR> <head8> ... kept per PR: scripts/<gate>". Count it apart, not as a leak.
+                g = re.sub(r"^T:", "", s[1]).split("[")[0].split()[0]
+                (kept if (pr, (sha or "")[:8], g) in KEPT else leak)[s[1][:38]] += 1
 n = sum(cls.values())
 print(f"3 ROWS: {n} launched, kinds {dict(kinds)}; per head {n/max(len(perhead),1):.1f} (max {max(perhead.values() or [0])});"
       f" heads with more than 2 rows: {sum(1 for v in perhead.values() if v > 2)}")
 print("   by PR state: " + "; ".join(f"{k} {cls[k]} rows {clsh[k]/3600:.1f} h" for k in cls))
-print("   moved checks that still ran per PR: " + (", ".join(f"{k} x{v}" for k, v in leak.most_common(8)) or "none"))
+print("   moved checks that still ran per PR: " + (", ".join(f"{k} x{v}" for k, v in leak.most_common(8)) or "none")
+      + ("; kept per PR by the signer's rule (not a leak): " + ", ".join(f"{k} x{v}" for k, v in kept.most_common(8)) if kept else ""))
 
 # 4 ready PRs and what they wait on (the signer's last finished round)
 ready_prs = [p for p in O if not p["isDraft"]]
