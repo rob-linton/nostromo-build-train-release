@@ -80,9 +80,15 @@ mapfile -t CT < <(bash $CS $M | grep -v '^STEPS '); CTN=$(bash $CS $M | sed -n '
 if want tools && { [ "${#CT[@]}" = 0 ] || [ "${#CT[@]}" != "$CTN" ]; }; then NOLAUNCH=crtools; echo "CUTREADY-ERROR crtools steps: read ${#CT[@]}, the file says ${CTN:-nothing}: ${PFX}tools NOT launched"; fi
 run crtools bash queue-X-l1-rows.sh ${PFX}tools $M "${CT[@]}"
 # L6 8 Dec 18:2xZ (XO staging; L1 not-run draft 09059380): three rows that run what 39 changed and no cut row ran.
-# crchat: the two changed chat/ Dart test files on Flutter 3.44.2 (CI's pin). No ci.yml line runs chat/ tests (ci.yml:273: chat/ is out of the Flutter job's scope); the local gate is scripts/check-chat-tests.py (local-gates.tsv:74).
+# crchat: step 1 the two changed chat/ Dart test files, step 2 (T:chat-tests) the full chat suite, on Flutter 3.44.2 (CI's pin). No ci.yml line runs chat/ tests (ci.yml:273: chat/ is out of the Flutter job's scope); the local gate is scripts/check-chat-tests.py (local-gates.tsv:74).
+# L6 15 Dec (optimiser, on the observer's ask): crchat now also runs the FULL chat suite, step T:chat-tests (about 5-7 min more): the
+# whole `flutter test` in chat/, its output filtered to the per-test [E] lines, EXCEPTION/Expected:/Actual: and the "+N:" summary, so
+# the final "All tests passed" / "Some tests failed" line is the LAST line the step prints (the row log keeps a step's last lines;
+# g34_stepscan reads the "+N:" count, so a run of 0 tests is RAN-0-TESTS). Both labels are REQUIRED steps of every *chat row
+# (gates34-sched.sh g34_required_steps): an ended row without one of them grades RED MISSING-STEP.
 run crchat bash queue-X-l1-rows.sh ${PFX}chat $M \
-  'T:chat-llm-budget-and-language|(set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null && flutter test --reporter expanded test/llm/governed_chat_budget_test.dart test/llm/sampleci_system_prompt_language_test.dart 2>&1 | tail -n 80)'
+  'T:chat-llm-budget-and-language|(set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null && flutter test --reporter expanded test/llm/governed_chat_budget_test.dart test/llm/sampleci_system_prompt_language_test.dart 2>&1 | tail -n 80)' \
+  'T:chat-tests|(set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null || exit 9; flutter test --reporter expanded 2>&1 | grep -aE '"'"'^[0-9:]+ \+[0-9]+.*(All tests passed|Some tests failed|\[E\])|EXCEPTION|Expected:|Actual:'"'"' | tail -n 60)'
 # crssf: lg_ssf_receiver_tests is #![cfg(feature = "test-hooks")]; CI runs it in the sample_project-api shards with test-hooks in FEATURES (ci.yml:803). It reads REDIS_URL for a stream and a lock key (no pub/sub), so the lane's own Redis db is enough: no private-Redis wrapper.
 run crssf bash queue-X-l1-rows.sh ${PFX}ssf $M \
   "T:api-lg_ssf_receiver_tests|@TL@ cargo test --locked -p sample_project-api --features s3,azure,test-license-injection,dev-mock-storage,test-hooks --test lg_ssf_receiver_tests --no-fail-fast -- --test-threads=1"
