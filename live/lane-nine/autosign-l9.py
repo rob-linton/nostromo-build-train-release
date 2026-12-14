@@ -2226,9 +2226,11 @@ REGEN_KEY = 'Documentation/verification/site/regenerate.sh --check'
 # build-host row can run them. A changed file that is one of them, or one of their top-level helpers, is "no row by ruling":
 # recorded as an E2E-BROWSER note, never a T: "no rule maps it" reason. Scoped to the current tree (main da143157): the Playwright
 # spec files at the top of e2e/standalone, e2e/tests and e2e/tests-remote, and the .ts files at the top of e2e/helpers. Every
-# other path (e2e configs, package files, screenplay/, scripts/, nested helpers) keeps its normal rules. A change whose EVERY
+# other path (e2e configs, package files, scripts/, nested helpers) keeps its normal rules. XO ruling 14 Dec (a), #86543: every .ts
+# under e2e/screenplay/ (its questions, tasks and the rest, at any depth) is the same Playwright support code as e2e/helpers, so it is
+# treated the same way: an E2E-BROWSER note, no row (a per-PR tsc row would be a new per-PR check, ruled out by the 12 Dec cut). A change whose EVERY
 # path matches also drops the two job-log reasons (no row can exist); the arm, CI, gated rows and all other reasons still apply.
-E2E_BROWSER_RE = re.compile(r'^e2e/(?:standalone|tests|tests-remote)/[^/]+\.spec\.ts$|^e2e/helpers/[^/]+\.ts$')
+E2E_BROWSER_RE = re.compile(r'^e2e/(?:standalone|tests|tests-remote)/[^/]+\.spec\.ts$|^e2e/helpers/[^/]+\.ts$|^e2e/screenplay/(?:[^/]+/)*[^/]+\.ts$')
 E2E_RULING = 'XO 9 Dec: e2e browser specs need a browser, so no build-host row'
 
 # XO 9 Dec + observer ruling 06:10Z (delegated; not the Captain's words), #86108 MAJOR supply-chain red: a unit whose only change
@@ -4313,7 +4315,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-14.66+sec:'   # .66 L9 14 Dec RAW-ABS (optimiser find, XO install-first): a step RAW= path counts only when absolute and readable, so the echoed script text RAW=$R; no longer blanks the first step   # .65 L9 14 Dec ARM-INHERITED v3 (observer 18:39 AEDT): merge-base bound at definition, both-capped tails drop their first line, base arm files in the skip signature. .64 L9 14 Dec ARM-INHERITED (XO 18:02 AEDT (a), observer shape-OK 18:07): an arm red matched line for line on a PR-less base arm at the merge-base / base tip / (sync) main tip is credited
+GRADE_VERSION = '2026-12-14.67+sec:'   # .67 L9 14 Dec SCREENPLAY (XO ruling (a), #86543): every .ts under e2e/screenplay/ is an E2E-BROWSER note like e2e/helpers, no row   # .66 L9 14 Dec RAW-ABS (optimiser find, XO install-first): a step RAW= path counts only when absolute and readable, so the echoed script text RAW=$R; no longer blanks the first step   # .65 L9 14 Dec ARM-INHERITED v3 (observer 18:39 AEDT): merge-base bound at definition, both-capped tails drop their first line, base arm files in the skip signature. .64 L9 14 Dec ARM-INHERITED (XO 18:02 AEDT (a), observer shape-OK 18:07): an arm red matched line for line on a PR-less base arm at the merge-base / base tip / (sync) main tip is credited
 _GV63 = '2026-12-14.63+sec:'   # .63 L9 14 Dec VACOK (XO MINUTE 16:06 AEDT (2)): the gate-row vacuity screen does not count a passing libtest line "test <name> ... ok" (a name may say skip); "... ignored", FAILED and every other line still count
 _GV62 = '2026-12-14.62+sec:'   # .62 L9 14 Dec SMOCARRY (XO 16:0x AEDT): an exact XO line may clear the 'no green sync migration-order row' reason by a named row the signer reads as PASS on the merged tree (smo_carry)
 _GV61 = '2026-12-14.61+sec:'   # .61 L9 14 Dec NXTLI: the nextest collector and FOLD_PROG_RE read ONLY the groups.tsv fold targets (api_NN, api_tli_N, api_cluster_N, api_frontend, api_harness, api_hooks, api_topology) as fold programs, so a file folded into one is credited by its own nextest PASS ids
