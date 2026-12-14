@@ -235,7 +235,9 @@ if [ -n "$ORD" ]; then
   # charge, the lock) reads OCRIT; a critical pick is held by each exactly as any pick. Anti-starvation: ord_lc_read (below).
   # With CLASS-LISTS-ON (the revert switch) the flag does nothing: class 1 is the release class there.
   OCRIT=; OCRON=; OCDEM=
-  if [ ! -e "$OCD/CLASS-LISTS-ON" ]; then OCLS=5; OCRON=1; [ "${SLOTPICK_CRIT:-0}" = 1 ] && { OCLS=1; OCRIT=1; }
+  # L6 14 Dec (XO GO 09:4xZ; optimiser spec; observer withdrew both KEEPs 20:37 AEDT): CRIT ORDER REVERTED under the Captain's clause
+  # 'reverted if ordinary runs wait 25% longer' (broken 03-07Z 14 Dec). OCRIT kept for the CRIT answers word only; class stays 5.
+  if [ ! -e "$OCD/CLASS-LISTS-ON" ]; then OCLS=5; OCRON=1; [ "${SLOTPICK_CRIT:-0}" = 1 ] && { OCRIT=1; }
   elif [ "${OHINT0%% *}" = queue-X-l9union.sh ]; then OCLS=0
   elif oin class-release.txt || otag class-release.txt; then OCLS=1; elif oin class-members.txt || otag class-members.txt; then OCLS=2
   elif oin class-onething.txt || otag class-onething.txt; then OCLS=3
