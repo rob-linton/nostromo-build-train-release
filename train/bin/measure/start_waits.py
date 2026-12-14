@@ -2,7 +2,8 @@
 """start_waits.py <minutes back> [--append FILE]: read-only. Each row's start wait, from its first slot ask to its pick, in
 rr/slotpick-answers.log, with what the row is for. Made 13 Dec 2026 for the observer's question (do critical-path rows wait
 behind ordinary ones?) and the Captain's decision on a critical start order (observer: decide after W1 with 24 h of numbers).
-Kinds: CRIT (the pick line carries L6's CRIT word: the critical start order, from 13 Dec 2026), main-PR (a PR whose base is main: the window and main fixes), hand (an l6 row with no PR number: int-red fix rows,
+Kinds: NCRIT (the pick line carries NCRIT: the NARROW critical order, Captain 14 Dec 21:28 AEDT, class 1 for crit=window|crit=redfix
+list PRs), CRIT (the pick line carries L6's CRIT word only: flagged critical; first-in-class 13-14 Dec 09:39Z, arrival order after), main-PR (a PR whose base is main: the window and main fixes), hand (an l6 row with no PR number: int-red fix rows,
 oracles and credits are of this kind, along with other hand rows; read rr/CHANGES for which), int-PR (a PR on integration or
 stacked), other. A row with no pick yet is 'open' (wait so far shown) while it asked in the last 10 min; after that it is left out (its launcher was stopped). Base comes from ~/train-v3/state.db changes.
 --append writes "utc<TAB>tag<TAB>first_ask<TAB>wait_s<TAB>state<TAB>pr<TAB>kind" for picked rows not already in FILE."""
@@ -25,7 +26,7 @@ with open('/var/tmp/example-lane/rr/slotpick-answers.log', errors='replace') as 
             tag = f[3] if len(f) > 3 else tag
         openq.setdefault(tag, t); last[tag] = t
         if not HOLDS.match(f[-1]):
-            eps.append((tag, openq.pop(tag), t, 'CRIT' in f))   # L6's critical start order (13 Dec): CRIT on a critical pick line
+            eps.append((tag, openq.pop(tag), t, 'NCRIT' if 'NCRIT' in f else 'CRIT' if 'CRIT' in f else None))   # L6's CRIT word; NCRIT = narrow (14 Dec)
 c = sqlite3.connect('file:' + os.path.expanduser('~/train-v3/state.db') + '?mode=ro', uri=True)
 base = dict(c.execute('select pr, base from changes'))
 def kind(tag):
@@ -37,7 +38,7 @@ out = []
 for tag, ft, pt, cr in eps:
     if pt < t0: continue
     pr, k = kind(tag)
-    out.append((tag, ft, pt - ft, 'picked', pr, 'CRIT' if cr else k))
+    out.append((tag, ft, pt - ft, 'picked', pr, cr or k))
 for tag, ft in openq.items():
     if now - last[tag] > 600: continue   # gone: no ask for 10 min (launcher stopped)
     pr, k = kind(tag)
@@ -49,6 +50,8 @@ for o in out:
 print(f'start waits, first ask to pick, picks in the last {mins} min (to {iso(now)}):')
 for k, v in sorted(by.items()):
     v.sort(); print(f'  {k:8s} n={len(v):3d} median {statistics.median(v)/60:5.1f} min  p90 {v[min(len(v)-1, int(.9*len(v)))]/60:5.1f} min  over 5 min {sum(x > 300 for x in v)}')
+ordv = sorted(x for k, v in by.items() if k != 'NCRIT' for x in v)   # the narrow order's bar: every pick but NCRIT ('ordinary')
+if ordv: print(f'  {"ordinary":8s} n={len(ordv):3d} median {statistics.median(ordv)/60:5.1f} min  p90 {ordv[min(len(ordv)-1, int(.9*len(ordv)))]/60:5.1f} min  (all but NCRIT)')
 for o in sorted(out, key=lambda o: -o[2])[:15]:
     print(f'  {o[2]:5d} s {o[3]:6s} {o[5]:8s} {o[0]} first {iso(o[1])}')
 if app:
