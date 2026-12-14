@@ -1,0 +1,11 @@
+#!/bin/bash
+# L9 14 Dec: exit when any awaited row ends (DETACHED-END on worker_b) or a new row for the watched PRs ends.
+pat='^(l6cel16447|l6sdp|l6yg16447|l6arl|l6ctub|l4dtq16039|l4dtr16039|l4dtpg16039-02fbf1e1|l6one16039-02fbf1e1|cover16039one-02fbf1e1|l6yh16447|l6yc16447|l6yf16447|l5lrg|l6ya16447|l6yb16447|l7thi16680|l7thd16680|l6sui16674|gated86679ag|l3fmt16679|gated86660ar|l4card16664|l1bid|l6w1t)'
+echo "start $(date -u +%TZ)"
+seen=""; first=1
+while :; do
+  ended=$(timeout 90 bash /var/tmp/lane-fleet/bh.sh worker_b run "cd ~/review_lane/detached && for f in \$(ls | grep -E '$pat' | grep '\.log\$'); do grep -q '^DETACHED-END' \$f && echo \$f; done" 2>/dev/null </dev/null | sort | tr '\n' ' ')
+  if [ "$first" = 1 ]; then seen="$ended"; first=0; echo "already-ended: $ended"; fi
+  [ "$ended" != "$seen" ] && { echo "$(date -u +%TZ) NEW-ENDED: $(comm -13 <(echo $seen | tr ' ' '\n' | sort) <(echo $ended | tr ' ' '\n' | sort) | tr '\n' ' ')"; exit 0; }
+  sleep 120
+done
