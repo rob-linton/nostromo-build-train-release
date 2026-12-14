@@ -692,11 +692,11 @@ recent line: `systemctl --user status train-load-sampler`.
 
 ### Known gaps
 
-Found on 9 and 12 Dec 2026. None is fixed here.
+Found on 9 and 12 Dec 2026; the recorder's coverage was fixed on 13 and 14 Dec.
 
 | Gap | Where | What it means |
 |---|---|---|
-| The recorder does not copy the switch files of 12 Dec 2026, the cut scripts or lane 6's change log (found 12 Dec 2026) | `train/bin/snapshot.py`: only the top level of `rr/` is read (`SOURCES`), and a file is copied only if its name ends in one of `EXT_OK` or matches `CONTROL_NAMES`. `CI-OFF`, `CLIPPY-AT-CUT`, `COVER-ONE-ROW`, `GATES34-SCHEDULED`, `GATESC-SCHEDULED`, `UNION-STEPS-OFF`, the `*-OFF` kill switches, `moved-to-cut.txt`, `anchors-baseline.txt`, `CUT3-KEEP.txt`, `headgate-allow.txt`, `OVER-BUDGET-ALLOW`, the log `rr/CHANGES` and everything under `rr/lintcut/` match neither | The files that decide what runs per change and at the cut have no history in `live/`. Their only record is the lines in `rr/CHANGES`, which is itself not copied |
+| The recorder's coverage (found 12 Dec 2026; **fixed** 13 and 14 Dec) | `train/bin/snapshot.py` `SOURCES` | 13 Dec: the switch files, `rr/lintcut/`, `rr/autoarm/`, `rr/lane_six-durable/` and `rr/CHANGES` are copied. 14 Dec: lane 9's tip check, `/var/tmp/lane-nine/tipcheck/` (9 scripts run by `l9-tc-main`, `l9-tc-int`, `l9-tc2-node_a`, `l9-tcstale`), is copied. A check that day of every script the user units, the running processes and the crontab name found no other train script outside `live/`. Not checked: scripts kept on the build hosts themselves (`worker_b`, `node_a`). Not train scripts and not copied: the lanes' WIP checkpoint tools (`/var/tmp/poc-l6-ckpt-tools/`, `/var/tmp/poc-l1-ckpt.sh`) and lanes' product work under `/var/tmp/l4-*`, `/var/tmp/l7-scripts`, `/var/tmp/l8-*` |
 | `charge-at-v4.sh` pins an old engine | `train/sched/charges/charge-at-v4.sh`: `ENG=revision-bed9f7bf0` (line 11), and it aborts unless the pinned engine and `rr/SCHED-V3-ON` both name it (lines 17 and 18). The pinned engine since 06:20:30Z on 8 Dec is `revision-3df6e8065` | The script cannot put the charge file in as written. The charge file changes of 8 Dec were made by hand with a backup and a CHANGES line |
 | `train-autoarm.timer` has no unit file here | Lane 6's, started on 9 Dec 2026 | It is not in `train/services/`, so `train/services/install.sh` does not install it |
 | Some load is charged to no row (observer, 13 Dec 2026) | The shared RAM PostgreSQL on `worker_b` (`127.0.0.12`) that every API suite's 80 lanes use, and those suites' nextest test processes | Row CPU and the scorecard's core-hours and build-hours per merge undercount the real cost; at the 12:00Z fire of 13 Dec the rows recorded 30 core-hours while load5 sat near 100 |

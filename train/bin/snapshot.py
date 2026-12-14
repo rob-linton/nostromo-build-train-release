@@ -24,7 +24,9 @@ SOURCES = [
     # rr/lintcut/ (the scheduled runs, CodeQL upload) and rr/autoarm/, and rr/lane_six-durable/ is what restores /tmp/lane_six
     ("rr", "/var/tmp/example-lane/rr", ["lintcut", "autoarm", "lane_six-durable"]),
     ("arm_worker", "/var/tmp/example-lane/arm_worker", []),
-    ("lane-nine", "/var/tmp/lane-nine", ["ca2"]),
+    # 14 Dec 2026 (the Captain: "are all of the build train scripts now in the repo?"): the tip check that guards main and
+    # integration (units l9-tc-main, l9-tc-int, l9-tc2-node_a, l9-tcstale) runs the scripts in lane-nine/tipcheck/
+    ("lane-nine", "/var/tmp/lane-nine", ["ca2", "tipcheck"]),
     ("lane-fleet", "/var/tmp/lane-fleet", []),
     ("lane_six", "/tmp/lane_six", []),
     ("units", os.path.join(HOME, ".config/systemd/user"), []),
