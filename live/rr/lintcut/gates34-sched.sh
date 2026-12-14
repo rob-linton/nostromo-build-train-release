@@ -264,13 +264,25 @@ g34_stepscan() { awk 'function num(s, w,   m) { if (match(s, "[0-9]+ " w)) { m =
     /^RESULT [^ ]+ rc=[0-9]+ passed=0( |$)/ { rz = 1; next }
     /Summary \[ *[0-9.]+s\] +[0-9]+ tests? run/ { nx = 1; if (match($0, /\] +[0-9]+ test/)) { m = substr($0, RSTART, RLENGTH); gsub(/[^0-9]/, "", m); nxn += m + 0 }; next }
     /^== rc=[0-9]+ T:/ { rc = $2; sub(/^rc=/, "", rc); z = ((nr > 0 && run == 0) || (fs && fr == 0) || (ft && fn == 0) || rz || (nx && nxn == 0)) ? 1 : 0; print $3, rc, z; nr = 0; run = 0; fs = 0; fr = 0; ft = 0; fn = 0; rz = 0; nx = 0; nxn = 0 }' "$1"; }
+# L6 15 Dec (chatfull; optimiser, on the observer's ask): g34_required_steps <tag>: the step labels a row MUST have, one per line,
+#   from the tag's stem (the part before the first "-": crchat, crschedchat, crschedichat, crcchat, ...). A stem ending in "chat" needs
+#   T:chat-llm-budget-and-language and T:chat-tests (cutready-nonbackend.sh crchat); any other stem needs nothing. Shared by
+#   g34_sgrade and precut-grade.sh grade_steps: an ENDED row with steps but without a required label is RED "MISSING-STEP <label>",
+#   so a row launched without the full chat suite can never grade GREEN. In plain English: the chat row must run both chat steps.
+g34_required_steps() { local st=${1%%-*}; case "$st" in *chat) printf '%s\n' T:chat-llm-budget-and-language T:chat-tests;; esac; }
+# g34_missing_steps <tag> <stepscan output>: one "<label>" per required label with no "== rc=N <label>" line in the scan.
+g34_missing_steps() { local l; while read -r l; do [ -n "$l" ] || continue; awk -v l="$l" '$1 == l {f = 1} END {exit !f}' <<< "$2" || echo "$l"; done < <(g34_required_steps "$1"); }
 # g34_sgrade <log> <tag> <sha8> <missing-final 0|1>: a steps row (the scheduled cut-ready rows). One "GRADE STEPS <tag>-<sha8> <V> (...)"
 #   line: GREEN (ended, >= 1 step, every step rc 0 and none ran 0 tests) / RED (each red or RAN-0-TESTS step named; also while running)
 #   / MISSING (no row log and <missing-final>=1, or ended with no step line) / PENDING (no log yet, or not ended).
-g34_sgrade() { local lg=$1 tag=$2 s8=$3 mf=$4 sc n bad
+#   chatfull (15 Dec): an ENDED row with >= 1 step line that lacks a g34_required_steps label is RED "MISSING-STEP <label>" (with any
+#   other reds); while the row runs a missing label is not a red yet (PENDING, or the running RED it already has).
+g34_sgrade() { local lg=$1 tag=$2 s8=$3 mf=$4 sc n bad ms
   if [ ! -s "$lg" ]; then [ "$mf" = 1 ] && echo "GRADE STEPS $tag-$s8 MISSING (no row log detached/$tag-$s8-*.log)" || echo "GRADE STEPS $tag-$s8 PENDING (no row log yet)"; return; fi
   sc=$(g34_stepscan "$lg"); n=$(grep -c . <<< "$sc")
   bad=$(awk '$2 != 0 {print $1 " rc=" $2; next} $3 == 1 {print $1 " RAN-0-TESTS"}' <<< "$sc" | paste -sd',' | sed 's/,/, /g')
+  if [ -n "$sc" ] && grep -q '^DETACHED-END ' "$lg"; then ms=$(g34_missing_steps "$tag" "$sc" | sed 's/^/MISSING-STEP /' | paste -sd',' | sed 's/,/, /g')
+    [ -n "$ms" ] && bad="${bad:+$bad, }$ms"; fi
   if [ -n "$bad" ]; then grep -q '^DETACHED-END ' "$lg" && echo "GRADE STEPS $tag-$s8 RED ($bad)" || echo "GRADE STEPS $tag-$s8 RED ($bad; row still running)"
   elif ! grep -q '^DETACHED-END ' "$lg"; then echo "GRADE STEPS $tag-$s8 PENDING"
   elif [ -z "$sc" ]; then echo "GRADE STEPS $tag-$s8 MISSING (row ended, no step line)"

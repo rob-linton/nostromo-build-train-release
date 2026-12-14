@@ -12,7 +12,9 @@
 #   g34nd     (crg34c): every G34_ND gate (g34_grade)
 #   variants  (gatedcrcutv): g34_vgrade
 #   steps     (crfi, crlintc, crlintct): at least one "== rc=N T:" step, every step rc 0, no step that ran 0 tests (its "test
-#             result:" lines sum to 0 passed + failed, or its FEIT-SUMMARY says pass=0 fail=0); a clippy step with warnings only is rc 0
+#             result:" lines sum to 0 passed + failed, or its FEIT-SUMMARY says pass=0 fail=0); a clippy step with warnings only is rc 0;
+#             chatfull (15 Dec): an ended row missing a gates34-sched.sh g34_required_steps label (every *chat row: T:chat-llm-budget-
+#             and-language and T:chat-tests) is RED "<tag> <label> MISSING-STEP"
 #   anchors   (cranch, check-anchors; Captain 12 Dec 09:06:40Z): GREEN = every "GATEEV-VERDICT script=Documentation/verification/
 #             check-anchors.py" line rc=0 src=repo, a GATEEV-STRICT line and every one sbad=0, every "GATEEV-BAD FAILED : N" N=0 (at
 #             least one), the step line "== rc=0 T:check-anchors.py", and "verification doc anchors: N citation(s)" with N>0 (no such
@@ -98,6 +100,12 @@ grade_steps() {  # every "== rc=N T:<label>" closes a step; its section is the l
     elif [ "$z" = 1 ]; then echo "PRECUT-GRADE STEP $t-$s8 $lb RAN-0-TESTS (no data)"; RED+=("$t $lb RAN-0-TESTS"); bad=1; fi
   done < <(g34_stepscan $O/$t.log)   # zlfloor v3.1: the shared scan (gates34-sched.sh; + flutter "+N:" counts)
   if [ $n = 0 ]; then ended "$t" && { echo "PRECUT-GRADE STEPS $t-$s8 MISSING (row ended, no step line)"; RED+=("$t NO-STEP"); }; return; fi
+  # L6 15 Dec (chatfull): an ENDED row without a required step label (gates34-sched.sh g34_required_steps: every *chat row needs
+  # T:chat-llm-budget-and-language and T:chat-tests) is red, never GREEN; while it runs, NOT-ENDED already refuses the cut.
+  # A gates34-sched.sh without g34_missing_steps (installed apart from this file) cannot look: red, never a quiet pass.
+  if ended "$t" && ! declare -F g34_missing_steps >/dev/null; then echo "PRECUT-GRADE STEP $t-$s8 REQUIRED-STEPS COULD-NOT-LOOK (gates34-sched.sh has no g34_missing_steps)"; RED+=("$t REQUIRED-STEPS COULD-NOT-LOOK"); bad=1
+  elif ended "$t"; then while read -r lb; do [ -n "$lb" ] || continue; echo "PRECUT-GRADE STEP $t-$s8 $lb MISSING-STEP"; RED+=("$t $lb MISSING-STEP"); bad=1
+    done < <(g34_missing_steps "$t" "$(g34_stepscan $O/$t.log)"); fi
   [ $bad = 0 ] && ended "$t" && { echo "PRECUT-GRADE STEPS $t-$s8 GREEN ($n steps)"; GREEN+=("$t"); }; return 0; }
 grade_buildcheck() {  # zlfloor v3.1 (XO buildcheck items): L4's CI security row, graded by its BUILDCHECK-VERDICT lines (gates34-sched.sh g34_buildcheck):
   # every failing step is its own refusal item; the BUILDCHECK-REPORT counts are printed and never gate. No log was already MISSING (prelude).
