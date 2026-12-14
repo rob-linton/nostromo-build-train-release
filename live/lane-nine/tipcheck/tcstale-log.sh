@@ -32,32 +32,32 @@ node_a_only_reds() {
   for s in $reds; do grep -qxF -- "$s" <<< "${have:-}" || out="${out:+$out }$s"; done
   printf '%s' "$out"
 }
+# L9 14 Dec (XO MAJOR, 00:1x AEDT 15 Dec: a false red at 23:21 and a false green at 00:10 came from "newest file wins"):
+#  TIER-RED rule, which replaces the newest-file pick and rules (2) SPLIT and (3) step-scoped above:
+#  each evidence tier (checker) keeps its OWN word from its own last-run vs last-green; a tier's RED stands until THAT tier
+#  runs green (its own last-run = its own last-green), and no other tier's green clears it. The branch word is RED when any
+#  evidence tier is RED, else LINT-ONLY when any is LINT-ONLY, else GREEN. The line names the deciding tier [c] (the newest
+#  red tier; else the newest tier) and then every other evidence tier's own word in {c: word}. Rule (1) stays: while
+#  $D/node_a-not-evidence exists an node_a tier is shown "not evidence" and never decides.
 verdicts() {
-  local out= key checkers c best bt f t v b1 f2 fv bv only
+  local out= key checkers c f t w r br best bt word others fv
   for row in "main|node_a-main main" "int|node_a-slow int"; do
-    key=${row%%|*}; checkers=${row#*|}; best=; bt=0; b1=; f2=
+    key=${row%%|*}; checkers=${row#*|}; best=; bt=0; word=; others=; fv=
     for c in $checkers; do f="$D/last-run-$c"; [ -f "$f" ] || continue
-      case $c in node_a-*) f2=$c ;; *) b1=$c ;; esac
-      [ -f "$D/node_a-not-evidence" ] && [ "$c" = "$f2" ] && continue
-      t=$(stat -c %Y "$f"); [ "$t" -gt "$bt" ] && { best=$c; bt=$t; }; done
+      case $c in node_a-*) [ -f "$D/node_a-not-evidence" ] && { fv="$c: $(vof "$c"), not evidence"; continue; } ;; esac
+      w=$(vof "$c"); w=${w%% *}; t=$(stat -c %Y "$f")
+      # rank: RED 3 > LINT-ONLY 2 > GREEN 1; ties go to the newer last-run file
+      case $w in RED) r=3 ;; LINT-ONLY) r=2 ;; *) r=1 ;; esac
+      if [ -z "$best" ] || [ "$r" -gt "$br" ] || { [ "$r" -eq "$br" ] && [ "$t" -gt "$bt" ]; }; then best=$c; br=$r; bt=$t; fi
+    done
     if [ -z "$best" ]; then v="$key NO-VERDICT"; else
-      v="$key $(vof "$best")"
-      # (2) symmetric (observer 14:47 AEDT): when buildnode_a and node_a last ran the SAME tip and disagree, either way round,
-      # buildnode_a's word is the verdict and the line says SPLIT with node_a's word beside it.
-      if [ -n "$b1" ] && [ -n "$f2" ] && [ "$(cut -c1-40 "$D/last-run-$f2")" = "$(cut -c1-40 "$D/last-run-$b1")" ]; then
-        fv=$(vof "$f2"); bv=$(vof "$b1")
-        if [ "${fv%% *}" != "${bv%% *}" ]; then
-          only=; [ "${fv%% *}" = RED ] && only=$(node_a_only_reds "$f2" "$(cut -c1-40 "$D/last-run-$f2")")
-          if [ -n "$only" ]; then
-            best=$f2; v="$key RED $(cut -c1-8 "$D/last-run-$f2") (slow tier, node_a): $only; buildnode_a ${bv%% *} on its own steps"
-          else
-            best=$b1; v="$key $bv SPLIT (node_a ${fv%% *} same tip: read both by hand)"
-          fi
-        fi
-      fi
-      v="$v [$best]"
+      v="$key $(vof "$best") [$best]"
+      for c in $checkers; do [ "$c" = "$best" ] && continue; [ -f "$D/last-run-$c" ] || continue
+        case $c in node_a-*) [ -f "$D/node_a-not-evidence" ] && continue ;; esac
+        others="${others:+$others; }$c: $(vof "$c")"; done
+      [ -n "$others" ] && v="$v {$others}"
     fi
-    if [ -f "$D/node_a-not-evidence" ] && [ -n "$f2" ]; then v="$v [$f2: $(vof "$f2"), not evidence]"; fi
+    [ -n "$fv" ] && v="$v [$fv]"
     out="${out:+$out / }$v"
   done
   printf '%s' "$out"
