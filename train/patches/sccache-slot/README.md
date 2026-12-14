@@ -77,8 +77,13 @@ guard (45 GB) is unaffected.
 
 No grader can tell that a green came from a stale cached object. The tests above prove the inputs we know about; the trial must
 prove the rest. **Phase 1 (shadow, about 24 h):** the trial slot runs a copy of rows that also run on other slots, at the same
-head and with the same steps. The copies are tagged with a stem listed in `rr/train-evidence-tags.txt`, so they feed no
-signature; L9 confirms the signer gives them no credit before the shadow phase starts. Compare each pair's per-step rc. Any
+head and with the same steps. The copies must feed no signature. **A tag stem does not do that** (L9, 14 Dec ~17:1xZ): the signer
+never reads `rr/train-evidence-tags.txt`. Its COLLECT step (autosign-l9.py:49-50) globs `~/review_lane/detached/*-<head8>-*.log`
+on every host and grades the newest step for each label, whatever the stem. A shadow green could override a real red; a shadow
+red could refuse the PR. `rr/void-rows.txt` is not for this: it is for runs that never ran, and each edit re-grades every PR. So
+the shadow rows **write their logs outside `detached/`**, in `~/review_lane/shadow/`, on the trial host. Nothing that globs
+`detached/` sees them: not the signer, the arm finder or the rows tools. Proof before the phase counts: dry-read one PR
+(`autosign-l9.py <PR> --json`) before and after a shadow row at its head ends. The `why` lines must be identical. Compare each pair's per-step rc. Any
 mismatch that is not a known flaky or machine red stops the trial; then rebuild that head on the trial slot with
 `SCCACHE_RECACHE=1` (sccache ignores the cache and rewrites it) to see if the cache caused it. **Phase 2 (credited):**
 the observer's YES on phase 1's pairs, then the slot's own rows count.
