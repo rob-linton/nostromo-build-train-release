@@ -31,10 +31,34 @@ SOURCES = [
     ("lane_six", "/tmp/lane_six", []),
     ("units", os.path.join(HOME, ".config/systemd/user"), []),
     ("build-train-gen1", "/var/tmp/build-train", []),
+    # 14 Dec 2026: the lanes' WIP checkpoint units (l6-checkpoint, l1-ckpt) run these two scripts
+    ("checkpoint-a", "/var/tmp/poc-l6-ckpt-tools", []),
+    ("checkpoint-b", "/var/tmp", [], r"poc-l1-ckpt\.sh"),
     # v3's own state folder holds logs, the store and the status page (rewritten every minute): only its control files, by
     # exact name. 9 Dec 2026: the reaper's never-list and mode, the guard's off switch and the engine's pin had no history.
     ("train-v3", os.path.join(HOME, "train-v3"), ["sched"], r"REAPER-NEVER|REAPER-MODE|SCHED-GUARD-OFF|HUNG-ROW-KNOWN-SLOW|PINNED"),
 ]
+
+
+def host_sources(conf=os.path.join(os.path.dirname(os.path.abspath(__file__)), "host-mirror.conf"),
+                 mirror=os.environ.get("HOST_MIRROR", "/var/tmp/bt-host-mirror")):
+    """14 Dec 2026 (the Captain: the scripts on worker_b, node_a and node_b under version control too): host-mirror.sh copies
+    the host-side train scripts named in host-mirror.conf to <mirror>/<host>/<subdir>/; each host is a source here,
+    recorded in live/host-<host>/. -> [(live name, mirror dir, [subdirs])]"""
+    hosts = {}
+    try:
+        for line in open(conf):
+            f = line.split()
+            if len(f) >= 5 and not line.startswith("#"):
+                hosts.setdefault(f[0], [])
+                if f[4] not in hosts[f[0]]:
+                    hosts[f[0]].append(f[4])
+    except OSError:
+        return []
+    return [("host-" + h, os.path.join(mirror, h), subs) for h, subs in sorted(hosts.items())]
+
+
+SOURCES += host_sources()
 # what counts as a script or a control file
 EXT_OK = (".sh", ".py", ".md", ".service", ".timer", ".awk", ".tsv")
 CONTROL_NAMES = re.compile(

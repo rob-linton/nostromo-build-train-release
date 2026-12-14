@@ -193,11 +193,13 @@ Top level:
 |---|---|
 | `live/rr/` | `/var/tmp/example-lane/rr` |
 | `live/arm_worker/` | `/var/tmp/example-lane/arm_worker` |
-| `live/lane-nine/` | `/var/tmp/lane-nine` (and its `ca2` folder) |
+| `live/lane-nine/` | `/var/tmp/lane-nine` (and its `ca2` and `tipcheck` folders) |
 | `live/lane-fleet/` | `/var/tmp/lane-fleet` |
 | `live/lane_six/` | `/tmp/lane_six` |
 | `live/units/` | `~/.config/systemd/user` (unit files named `train-*`, `l6-*`, `l9-*`, `l8-*`) |
 | `live/build-train-gen1/` | `/var/tmp/build-train` (the first-generation train's scripts) |
+| `live/checkpoint-a/`, `live/checkpoint-b/` | The lanes' WIP checkpoint scripts (`/var/tmp/poc-l6-ckpt-tools`, `/var/tmp/poc-l1-ckpt.sh`) |
+| `live/host-<host>/` | The train scripts kept on the hosts themselves (`worker_b`, `node_a`, `node_b-1`, `node_b-2`): `train/bin/host-mirror.sh` copies the folders in `train/bin/host-mirror.conf` to `/var/tmp/bt-host-mirror/` once an hour, read-only, and the recorder takes them from there (14 Dec 2026) |
 | `live/SKIPPED.txt` | What the recorder saw and did not copy, with the reason. Rewritten each pass. `.gitignore` names it, yet a copy is tracked and was last committed on 8 Dec 2026 |
 
 `train/`:
@@ -225,6 +227,7 @@ Important files:
 | `train/bin/reaper.py` | Ends rows nobody can use. Mode from `~/train-v3/REAPER-MODE` |
 | `train/bin/sched_guard.py` | Sets `rr/SCHED-V3-ON` aside when the engine stalls or a host passes its cores |
 | `train/bin/snapshot.py`, `drift.sh` | The recorder: copies the live folders into `live/`, commits, pushes |
+| `train/bin/host-mirror.sh`, `host-mirror.conf` | The host mirror: the host-side train scripts, copied to the fleet box once an hour for the recorder |
 | `train/bin/v3ctl.py` | Read-only views over the store: `reaper-list`, `gate`, `admission`, `slots`, `shadow`, `shadowdiff`, `shadowcost`, `place`, `head`, `wholecrate` |
 | `train/bin/report.py`, `census.py`, `window.py`, `callers.py` | Reports: the white paper's tables, where row time goes, before and after one change, who calls the picker |
 | `train/bin/live.py` | The build servers' live page: both hosts, the queue and the open changes, as text or as `~/train-v3/live.html` (unit `train-live-page`; `docs/LIVE-PAGE.md`) |
@@ -266,7 +269,7 @@ State read on 9 Dec 2026 with `bash train/bin/install-v3.sh --status`.
 | `train-watchdog.service` | `train/bin/watchdog.py` | The alert rules, `STATUS.md`, `ALERTS.jsonl`, every minute. Never acts | active, enabled | `systemctl --user status train-watchdog --no-pager` |
 | `train-reaper.service` | `train/bin/reaper.py` | Ends rows at a replaced head or of a merged or closed change, by its mode | active, enabled | `systemctl --user status train-reaper --no-pager` |
 | `train-sched-guard.service` | `train/bin/sched_guard.py` | Sets the engine aside on a stall or an overload. Does nothing while `rr/SCHED-V3-ON` is absent | active, enabled | `systemctl --user status train-sched-guard --no-pager` |
-| `train-drift.timer` and `train-drift.service` | `train/bin/drift.sh` | Every 10 minutes: copy the live scripts into `live/`, commit, push | timer active, enabled | `systemctl --user list-timers train-drift.timer --no-pager` |
+| `train-drift.timer` and `train-drift.service` | `train/bin/drift.sh` | Every 10 minutes: copy the live scripts into `live/`, commit, push; once an hour first mirror the host-side scripts (`host-mirror.sh`) | timer active, enabled | `systemctl --user list-timers train-drift.timer --no-pager` |
 | `train-charge-watch.service` | `train/sched/charges/charge-watch-run.sh` | Takes `rr/PICK-CHARGE-BY-KIND` out on its bar. Waits armed while the file is absent | active, enabled | `systemctl --user status train-charge-watch --no-pager` |
 | `train-floor-watch.service` | `train/sched/watch-run.sh SCHED-V3-FLOOR floor-watch.py` | Puts `rr/SCHED-V3-FLOOR` back to observe on its pulls | active, enabled | `systemctl --user status train-floor-watch --no-pager` |
 | `train-caphead-watch.service` | `train/sched/watch-run.sh SCHED-V3-CAPHEAD caphead-watch.py` | Puts `rr/SCHED-V3-CAPHEAD` back to observe on its pulls | unit file not installed | `bash train/bin/install-v3.sh --status` |
@@ -696,7 +699,7 @@ Found on 9 and 12 Dec 2026; the recorder's coverage was fixed on 13 and 14 Dec.
 
 | Gap | Where | What it means |
 |---|---|---|
-| The recorder's coverage (found 12 Dec 2026; **fixed** 13 and 14 Dec) | `train/bin/snapshot.py` `SOURCES` | 13 Dec: the switch files, `rr/lintcut/`, `rr/autoarm/`, `rr/lane_six-durable/` and `rr/CHANGES` are copied. 14 Dec: lane 9's tip check, `/var/tmp/lane-nine/tipcheck/` (9 scripts run by `l9-tc-main`, `l9-tc-int`, `l9-tc2-node_a`, `l9-tcstale`), is copied. A check that day of every script the user units, the running processes and the crontab name found no other train script outside `live/`. Not checked: scripts kept on the build hosts themselves (`worker_b`, `node_a`). Not train scripts and not copied: the lanes' WIP checkpoint tools (`/var/tmp/poc-l6-ckpt-tools/`, `/var/tmp/poc-l1-ckpt.sh`) and lanes' product work under `/var/tmp/l4-*`, `/var/tmp/l7-scripts`, `/var/tmp/l8-*` |
+| The recorder's coverage (found 12 Dec 2026; **fixed** 13 and 14 Dec) | `train/bin/snapshot.py` `SOURCES`, `train/bin/host-mirror.conf` | 13 Dec: the switch files, `rr/lintcut/`, `rr/autoarm/`, `rr/lane_six-durable/` and `rr/CHANGES`. 14 Dec: lane 9's tip check (`/var/tmp/lane-nine/tipcheck/`), the lanes' checkpoint scripts, and the scripts kept on the hosts (`worker_b`: the slot locks, lane 6's tools and RAM PostgreSQL guard, the docs-gate executors, the CodeQL bundles with their waiver baselines; `node_a`: the tip check's copies; `node_b-1`: the nightly full-surface unit and its installed script). `train/bin/measure/script_coverage.py --hosts` checks every script the units, processes and crontabs name on the fleet box and each host, and the optimiser runs it every pass. Not copied, by design: generated row scripts, the product's own scripts in a worktree, cargo build output, temp files, the lanes' scratch work (`/var/tmp/l<N>-*`), staging areas (a staged change is versioned in `train/patches/` when proposed) and files the secret scan refuses |
 | `charge-at-v4.sh` pins an old engine | `train/sched/charges/charge-at-v4.sh`: `ENG=revision-bed9f7bf0` (line 11), and it aborts unless the pinned engine and `rr/SCHED-V3-ON` both name it (lines 17 and 18). The pinned engine since 06:20:30Z on 8 Dec is `revision-3df6e8065` | The script cannot put the charge file in as written. The charge file changes of 8 Dec were made by hand with a backup and a CHANGES line |
 | `train-autoarm.timer` has no unit file here | Lane 6's, started on 9 Dec 2026 | It is not in `train/services/`, so `train/services/install.sh` does not install it |
 | Some load is charged to no row (observer, 13 Dec 2026) | The shared RAM PostgreSQL on `worker_b` (`127.0.0.12`) that every API suite's 80 lanes use, and those suites' nextest test processes | Row CPU and the scorecard's core-hours and build-hours per merge undercount the real cost; at the 12:00Z fire of 13 Dec the rows recorded 30 core-hours while load5 sat near 100 |

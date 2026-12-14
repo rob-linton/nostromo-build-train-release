@@ -179,6 +179,12 @@ and their sha256 in the message (`git log -- live/`). `live/SKIPPED.txt` lists w
 `live/` is edited here yet. v3's own code is under `train/`, deployed from this checkout
 (`/example/review/src/build-train`).
 
+The scripts kept on the hosts (`worker_b`, `node_a`, `node_b`) are mirrored to `/var/tmp/bt-host-mirror/` once an hour by
+`train/bin/host-mirror.sh` (read-only on each host; the folders are in `train/bin/host-mirror.conf`) and recorded in
+`live/host-<host>/`. To check that every script the train runs is recorded: `python3 train/bin/measure/script_coverage.py
+--hosts` (exit 1 on any MISSING or DIFFERS). A new place a lane keeps a train script goes into `snapshot.py` `SOURCES` or
+`host-mirror.conf` in the same change (14 Dec 2026).
+
 ## Stopping a build host
 
 (`worker_a` was stopped this way at 02:26:56Z on 12 Dec 2026, on the operator's order.)

@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""test_script_coverage.py: train/bin/measure/script_coverage.py and the host sources in snapshot.py. Temp folders only:
+no host is read, nothing is copied. Made 14 Dec 2026 (the Captain: every train script in the repo, under version control)."""
+import os, sys, tempfile, time
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "bin", "measure")); sys.path.insert(0, os.path.join(HERE, "..", "bin"))
+sys.argv = [sys.argv[0]]
+import script_coverage as C  # noqa: E402
+import snapshot as S  # noqa: E402
+fails = 0
+def check(name, ok):
+    global fails
+    print(("PASS " if ok else "FAIL ") + name); fails += 0 if ok else 1
+
+T = tempfile.mkdtemp(prefix="scov-"); src = os.path.join(T, "rr"); live = os.path.join(T, "live")
+os.makedirs(os.path.join(src, "lintcut")); os.makedirs(os.path.join(src, "deep", "x")); os.makedirs(os.path.join(live, "rr"))
+def put(p, body, age=0):
+    os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w").write(body); t = time.time() - age; os.utime(p, (t, t))
+srcs = [("rr", src, ["lintcut"])]
+now = time.time()
+put(os.path.join(src, "a.sh"), "echo a\n", 3600); put(os.path.join(live, "rr", "a.sh"), "echo a\n")
+put(os.path.join(src, "b.sh"), "echo b2\n", 3600); put(os.path.join(live, "rr", "b.sh"), "echo b1\n")
+put(os.path.join(src, "c.sh"), "echo c\n", 60)
+put(os.path.join(src, "d.sh"), "echo d\n", 3600)
+put(os.path.join(src, "lintcut", "e.sh"), "echo e\n", 3600); put(os.path.join(live, "rr", "lintcut", "e.sh"), "echo e\n")
+put(os.path.join(src, "deep", "x", "f.sh"), "echo f\n", 3600)
+put(os.path.join(src, "other", "g.sh"), "echo g\n", 3600)
+k = lambda p: C.classify(p, srcs, now, live)[0]
+check("same bytes in live/: RECORDED", k(os.path.join(src, "a.sh")) == "RECORDED")
+check("other bytes, older than 20 min: DIFFERS", k(os.path.join(src, "b.sh")) == "DIFFERS")
+check("new file not yet copied, under 20 min old: LAG", k(os.path.join(src, "c.sh")) == "LAG")
+check("in a recorded place, never copied, old: MISSING", k(os.path.join(src, "d.sh")) == "MISSING")
+check("an included subfolder: RECORDED", k(os.path.join(src, "lintcut", "e.sh")) == "RECORDED")
+check("a folder the recorder does not read: MISSING", k(os.path.join(src, "other", "g.sh")) == "MISSING" and k(os.path.join(src, "deep", "x", "f.sh")) == "MISSING")
+check("generated row scripts, product worktrees, cargo output, temp files: ELSEWHERE",
+      all(C.classify(p, srcs, now, live)[0] == "ELSEWHERE" for p in ("/home/builduser/review_lane/detached/lane_six-1.sh", "/home/builduser/review_lane-4/remote-wt/abc/scripts/t.sh",
+          "/home/builduser/review_lane-6/remote-target-l6/debug/build/x/out/w.sh", "/tmp/tmpab12cd.sh", "/home/reviewer/src/example-observer/bin/x.py")))
+check("lane scratch: LANE", C.classify("/var/tmp/l10-runkeys.sh", srcs, now, live)[0] == "LANE" and C.classify("/tmp/l4-gatesel.py", srcs, now, live)[0] == "LANE")
+check("staging areas: STAGED", C.classify("/var/tmp/bt-narrow-stage/x/slotpick.sh", srcs, now, live)[0] == "STAGED")
+check("a train folder is not mistaken for lane scratch (/tmp/lane_six is not l<N>-)", C.LANE.search("/tmp/lane_six/postcut-rows-1.sh") is None)
+# remote
+mir = os.path.join(T, "mirror"); C.MIRROR = mir
+lines = [["worker_b", "rcmd:u", "/home/builduser/locks", "*.sh", "locks"], ["worker_b", "rcmd:u", "/home/builduser/opt/buildcheck/lib", "*/*", "buildcheck-lib"]]
+put(os.path.join(mir, "worker_b", "locks", "slot-redis.sh"), "x"); put(os.path.join(mir, "worker_b", "buildcheck-lib", "50f4--buildcheck.sh"), "x")
+rk = lambda p: C.remote_kind("worker_b", p, lines)[0]
+check("host: a mirrored conf file: RECORDED", rk("/home/builduser/locks/slot-redis.sh") == "RECORDED")
+check("host: a conf glob not mirrored yet: LAG", rk("/home/builduser/locks/rustc-sem.sh") == "LAG")
+check("host: a bundle folder glob (*/*) maps to <dir>--<file>", rk("/home/builduser/opt/buildcheck/lib/50f4/buildcheck.sh") == "RECORDED")
+check("host: a deeper file under a one-level glob is not covered", rk("/home/builduser/locks/sub/x.sh") == "MISSING")
+check("host: a script in no conf line: MISSING", rk("/home/builduser/new-tool.sh") == "MISSING")
+check("host: another host's line does not cover it", C.remote_kind("node_a", "/home/builduser/locks/slot-redis.sh", lines)[0] == "MISSING")
+# snapshot host sources
+conf = os.path.join(T, "hm.conf"); open(conf, "w").write("# c\nworker_b rcmd:u /a *.sh locks\nworker_b rcmd:u /b * tools\nnode_a ssh:x@y /c *.sh l9tc\n")
+hs = S.host_sources(conf, "/m")
+check("snapshot: one source per host, live/host-<name>, its subfolders in order", hs == [("host-node_a", "/m/node_a", ["l9tc"]), ("host-worker_b", "/m/worker_b", ["locks", "tools"])])
+check("snapshot: no conf file, no host sources", S.host_sources(os.path.join(T, "none"), "/m") == [])
+check("snapshot: the real conf names worker_b, node_a and both node_b hosts", {e[0] for e in S.host_sources()} >= {"host-worker_b", "host-node_a", "host-node_b-1", "host-node_b-2"})
+check("snapshot: the checkpoint scripts are sources", {"checkpoint-a", "checkpoint-b"} <= {e[0] for e in S.SOURCES})
+print("SCRIPT-COVERAGE-TEST:", "PASS" if not fails else "FAIL %d" % fails); sys.exit(1 if fails else 0)

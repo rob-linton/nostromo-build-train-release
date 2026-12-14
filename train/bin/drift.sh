@@ -8,6 +8,9 @@ set -u
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$REPO" || { echo "DRIFT cannot enter $REPO"; exit 0; }
 
+# 14 Dec 2026: the host-side train scripts (worker_b, node_a, node_b) are mirrored here first, at most once an hour
+timeout 150 bash train/bin/host-mirror.sh || echo "DRIFT host-mirror failed or timed out (the last mirror is kept)"
+
 python3 train/bin/snapshot.py --commit --push; snap_rc=$?
 
 # snapshot.py pushes only when it has just committed: a commit whose push failed earlier is pushed here, after
