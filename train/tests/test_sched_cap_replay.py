@@ -21,5 +21,14 @@ check('waitN 0: no scheduled row starts while a PR row waits', all(not (rs[i]['s
 g, use, _ = R.replay(rs, t0, t1, 'fifo', 0)
 check('fifo: the PR rows wait behind the scheduled rows asked first', min(g[i] for i, r in enumerate(rs) if r['pr']) >= 3600)
 check('the scheduled stems are recognised', all(R.SCHED.match(s) for s in ('crsched', 'crschedgg2d4f', 'crapischedi', 'crlintit', 'gatedcrschedv')) and not R.SCHED.match('cover86638one'))
+import tempfile
+d = tempfile.mkdtemp(prefix='scr-'); f = os.path.join(d, 'answers.log')
+open(f, 'w').write('100 crschedggca56-e862d793 64bb626499dfbf83b376a82cac5c86af2681ea4c WAIT-UNLOCKED:\n'
+                   '160 crschedggca56-e862d793 64bb626499dfbf83b376a82cac5c86af2681ea4c 2\n')
+check('a scheduled row asking as <stem>-<sha8> is matched to its store stem', R.episodes(f, 0, 1000) == [('crschedggca56', 100, 160)])
+g, use, _ = R.replay_starts(rs, t0, t1, 'fifo', 0)
+check('start-cadence model: only the real start instants are given out', set(g.values()) <= {r['st'] for r in rs if r['st'] is not None})
+g8, _, _ = R.replay_starts(rs, t0, t1, 'cap', 2)
+check('start-cadence model, cap 2: a PR row gets an earlier start than under fifo', min(g8[i] for i, r in enumerate(rs) if r['pr']) <= min(g[i] for i, r in enumerate(rs) if r['pr']))
 print('SCHED-CAP-REPLAY-TEST: ' + ('PASS' if not fails else f'FAIL ({fails})'))
 sys.exit(1 if fails else 0)

@@ -48,6 +48,7 @@ def episodes(path, t0, t1):
             if t < t0 - 6 * 3600 or t > t1:
                 continue
             tag = f[3] if f[1].endswith('.sh') and len(f) > 3 else f[1]
+            tag = re.sub(r'-[0-9a-f]{8}$', '', tag)   # the scheduled rows ask as <stem>-<sha8>; the store keeps <stem>
             openq.setdefault(tag, t); last[tag] = t
             if not HOLDS.match(f[-1]):
                 eps.append((tag, openq.pop(tag), t))
@@ -119,6 +120,30 @@ def replay(rs, t0, t1, policy, arg):
     return grant, sched_use, dur
 
 
+def replay_starts(rs, t0, t1, policy, arg):
+    """The start-cadence model (14 Dec, second form): the window's real start instants are the supply, and a policy
+    only chooses who gets each one. The picker's PACE, the load hold and every refusal stay in the real start times, so
+    the order is the only thing that changes. Returns {index: replay start}, the scheduled slots in use, the duration rule."""
+    _, _, dur = replay(rs, t0, t0 + STEP, 'fifo', 0)
+    tokens = sorted(r['st'] for r in rs if r['st'] is not None and t0 <= r['st'] <= t1)
+    run = {i: r['end'] for i, r in enumerate(rs) if r['st'] is not None and r['st'] < t0}
+    grant, sched_use = {}, []
+    order = sorted((i for i in range(len(rs)) if i not in run), key=lambda i: rs[i]['ask'])
+    for t in tokens:
+        run = {i: e for i, e in run.items() if e > t}
+        ready = [i for i in order if rs[i]['ask'] <= t and i not in grant]
+        if not ready:
+            continue
+        nsch = sum(1 for i in run if rs[i]['sched'])
+        oldest_other = max((t - rs[i]['ask'] for i in ready if not rs[i]['sched']), default=0)
+        for i in ready:
+            if rs[i]['sched'] and ((policy == 'cap' and nsch >= arg) or (policy == 'waitN' and oldest_other > arg * 60)):
+                continue
+            grant[i] = t; run[i] = t + dur(rs[i]); break
+        sched_use.append(sum(1 for i in run if rs[i]['sched']))
+    return grant, sched_use, dur
+
+
 def q(v):
     v = sorted(v)
     return (statistics.median(v) / 60, v[min(len(v) - 1, int(.9 * len(v)))] / 60) if v else (0, 0)
@@ -156,6 +181,13 @@ def main():
     _, _, dur = replay(rs, t0, t0 + STEP, 'fifo', 0)
     report('real', rs, {}, real_use, dur, t0, t1, real=True)
     g, u, d = replay(rs, t0, t1, 'fifo', 0); report('fifo', rs, g, u, d, t0, t1)
+    print('-- the start-cadence model: the real start instants, given out in another order')
+    g, u, d = replay_starts(rs, t0, t1, 'fifo', 0); report('S fifo', rs, g, u, d, t0, t1)
+    for k in opt('--caps', [8, 12]):
+        g, u, d = replay_starts(rs, t0, t1, 'cap', k); report(f'S cap {k}', rs, g, u, d, t0, t1)
+    for n in opt('--waitn', [10, 0]):
+        g, u, d = replay_starts(rs, t0, t1, 'waitN', n); report(f'S waitN {n}', rs, g, u, d, t0, t1)
+    print('-- the capacity model: the real number of busy slots, given out in another order')
     for k in opt('--caps', [8, 12]):
         g, u, d = replay(rs, t0, t1, 'cap', k); report(f'cap {k}', rs, g, u, d, t0, t1)
     for n in opt('--waitn', [10, 0]):
