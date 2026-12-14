@@ -113,8 +113,13 @@ if [ $USKIP = 0 ] && grep -qx "$P $H" /var/tmp/lane-nine/union/chain-conflict.tx
 # section (review HIGH: a refusal after batch-inflight is written would hold integration); batch-preflight.sh checks later members. BAD/COULD-NOT-LOOK: refuse, drop
 # its queue line (the owner renumbers at restack and re-queues), never merge.
 if [ "$T" != main ]; then
-  mo=$(MO_GIT=$G bash ${AM_MIGCHECK:-/var/tmp/lane-nine/check-migration-order.sh} "$H" "$BF" 2>&1 | tail -n 1)
-  case "$mo" in "MIGRATION-ORDER OK"*|"MIGRATION-ORDER NONE"*) ;;
+  mo=$(MO_GIT=$G bash ${AM_MIGCHECK:-/var/tmp/lane-nine/check-migration-order.sh} "$H" "$BF" 2>&1); morc=$?; mo=$(printf '%s\n' "$mo" | tail -n 1)
+  # L9 14 Dec (XO minute + observer, 20:4xZ): a sync pinned in sync-exempt.txt passes ONLY when the checker exits 0 and its
+  # line names THIS head and THIS PR ("SYNC-EXEMPT head <head8> (#<P>): "). Any other SYNC-EXEMPT line, a -REFUSED line, or a
+  # nonzero rc still refuses and drops. The 13 Dec SYNC-EXEMPT install missed this reader (#86447 dropped 20:40:43Z).
+  sx="MIGRATION-ORDER SYNC-EXEMPT head ${H:0:8} (#$P): "
+  case "$mo" in "$sx"*) [ "$morc" = 0 ] || mo="MIGRATION-ORDER SYNC-EXEMPT-RC-$morc $mo" ;; esac
+  case "$mo" in "MIGRATION-ORDER OK"*|"MIGRATION-ORDER NONE"*|"$sx"*) ;;
     *) python3 ${AM_QEDIT:-/var/tmp/lane-nine/qedit.py} ${AM_QUEUE:-$RR/automerge-queue-int.txt} drop "$P" "$H" >/dev/null 2>&1
        say "REFUSE #$P $mo -> dropped from the queue (send back to its owner)"; exit 1;; esac
 fi
