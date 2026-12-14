@@ -67,4 +67,6 @@ check("snapshot: the slot env files in /var/tmp/build-train/ec2 are recorded", a
 check("a Python mkdtemp folder /tmp/<prefix>-<8> is generated (14 Dec: mn1-mutant-j3u7bla8)", C.GENERATED.search("/tmp/mn1-mutant-j3u7bla8/S14.4-M/mock_mn1.py") is not None)
 check("a Python mkdtemp lane arm folder is generated (14 Dec: /tmp/l6arm-on7su2j_/tmpt45gf9hi.sh)", C.GENERATED.search("/tmp/l6arm-on7su2j_/tmpt45gf9hi.sh") is not None)
 check("a lane folder without the 8-character suffix is NOT generated (/tmp/lane_six/)", C.GENERATED.search("/tmp/lane_six/postcut-rows-4262.sh") is None)
+check("lane 6's per-run package command /tmp/l6pkgcmd.<pid>.sh is generated (from s-l6pkm*.txt, 14 Dec)", C.GENERATED.search("/tmp/l6pkgcmd.670207.sh") is not None and C.GENERATED.search("/tmp/l6pkgcmd.$$.sh") is not None)
+check("a script beside it in /tmp is not generated (/tmp/l6pkgcmd-run.sh)", C.GENERATED.search("/tmp/l6pkgcmd-run.sh") is None)
 print("SCRIPT-COVERAGE-TEST:", "PASS" if not fails else "FAIL %d" % fails); sys.exit(1 if fails else 0)
