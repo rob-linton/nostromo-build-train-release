@@ -97,7 +97,9 @@ skip() { local raw=; [ "$1" = -r ] && { raw=1; shift; }   # -r (RELOOK v2 (b)): 
 # "| tail -n 60" hid them. A missing file, or one with no T:frontend-unit| line, falls back to the old literal below. Label kept (coverage).
 FEU=$(grep -a -m1 '^T:frontend-unit|' "${AUTOONE_FEU_FILE:-/tmp/lane_six/s-feu.txt}" 2>/dev/null) || \
 FEU="T:frontend-unit|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; cd ../frontend && flutter pub get > /dev/null || exit 9; flutter test 2>&1 | tail -n 60'"
-CHA="T:analyze|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null && flutter analyze --no-fatal-infos lib test 2>&1 | tail -n 15'"
+# L6 15 Dec (XO MAIN RED MAJOR, observer repeat-preventer): chat analyze now runs as the tip check flutter-analyze-chat does
+# (tipcheck/run.sh:68: cd chat && flutter analyze --no-pub, infos FATAL, whole package); was --no-fatal-infos lib test (#86576 info slipped).
+CHA="T:analyze|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null && flutter analyze --no-pub 2>&1 | tail -n 60'"
 # (b) the signer's own literal, read from its source (no copy to drift)
 # v10 (L6 12 Dec, optimiser via coordinator): T:flutter-analyze is /tmp/lane_six/s-ci-rffa.txt line 2 (AUTOONE_RFFA_FILE), and it must equal
 # "T:flutter-analyze|" + the signer's CI_SUB_STEPS literal; any difference or a missing file prints nothing (the head then SKIPs).

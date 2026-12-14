@@ -2462,7 +2462,7 @@ CI_DART_RE = re.compile(r'(\.dart$|(^|/)pubspec\.(yaml|lock)$|^frontend/|^packag
 CI_IMDS_RE = re.compile(r'(^deploy/cloudformation/(sampleci-cluster\.yaml|node-provision\.sh|deploy\.sh|tests/imds-guard-test\.py)$|^\.github/workflows/ci\.yml$)')
 CI_SUB_STEPS = {
     'T:rustfmt': 'cargo fmt --all -- --check',
-    'T:flutter-analyze': '(set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | grep 3.44.2 > /dev/null || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../frontend/ && flutter pub get > /dev/null || exit 9; flutter analyze --no-fatal-infos)',
+    'T:flutter-analyze': '(set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | grep 3.44.2 > /dev/null || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../frontend/ && flutter pub get > /dev/null || exit 9; flutter analyze --no-pub)',   # .74 L9 15 Dec (XO order after main red e3af03be #86576): infos fatal, as tipcheck/run.sh:71 flutter-analyze-frontend (flutter analyze --no-pub); was --no-fatal-infos
 }
 CI_LOCKONLY_GATE = 'scripts/check-lockfile-only-advisories.py'
 # L9 12 Dec follow-up (observer read 14:12 AEDT; optimiser ruling 03:1xZ): tools-desktop.yml runs on a pull_request for these
@@ -4501,7 +4501,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-15.73+sec:'   # .73 L9 15 Dec SUCCESSMAP2 (XO minute + observer): GATE_SUCCESS_MAP entries for scripts/test-demo-procurement-seed.py (its success-only PASS line, n >= 30) and scripts/test-license-mint-verify.sh (TEST-MINT: PASS)
+GRADE_VERSION = '2026-12-15.74+sec:'   # .74 L9 15 Dec ANALYZE-FATAL (XO order, install first: stricter only): the pinned T:flutter-analyze literal runs flutter analyze --no-pub (infos fatal, the tip check form), not --no-fatal-infos
+_GV73 = '2026-12-15.73+sec:'   # .73 L9 15 Dec SUCCESSMAP2 (XO minute + observer): GATE_SUCCESS_MAP entries for scripts/test-demo-procurement-seed.py (its success-only PASS line, n >= 30) and scripts/test-license-mint-verify.sh (TEST-MINT: PASS)
 _GV72 = '2026-12-15.72+sec:'   # .72 L9 15 Dec SYNC1B (observer 01:21 follow-ups): a SYNC1 could-not-check is not queued that round but leaves no lasting hold (only rc 1 with named files holds); a spent gate prints every sync-1 hold still in hold-int each --queue round
 _GV71 = '2026-12-15.71+sec:'   # .71 L9 15 Dec NODE_DSOFT (observer 01:26 via XO): an unreadable node_d runner (VM, config, script shape) is skipped for the round with a loud stderr line, never COLLECT_FAIL; interims unchanged
 _GV70 = '2026-12-15.70+sec:'   # .70 L9 15 Dec NODE_DCOLLECT (XO order, Captain 01:00 AEDT node_d order): the node_d runner VM (name + root from build-train train/bin/node_d-runner.conf) is a collect host with the same COLLECT script and grading; config/VM failures refuse (COLLECT_FAIL) unless HOST-STOPPED; a log name on two hosts reads as running
