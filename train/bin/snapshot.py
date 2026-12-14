@@ -31,7 +31,8 @@ SOURCES = [
     ("lane-fleet", "/var/tmp/lane-fleet", []),
     ("lane_six", "/tmp/lane_six", []),
     ("units", os.path.join(HOME, ".config/systemd/user"), []),
-    ("build-train-gen1", "/var/tmp/build-train", []),
+    # 14 Dec 2026: every slot q() sources ec2/env-<host>.sh (host, key name in SSM, pool, known_hosts); they had no history
+    ("build-train-gen1", "/var/tmp/build-train", ["ec2"]),
     # 14 Dec 2026: the lanes' WIP checkpoint units (l6-checkpoint, l1-ckpt) run these two scripts
     ("checkpoint-a", "/var/tmp/poc-l6-ckpt-tools", []),
     ("checkpoint-b", "/var/tmp", [], r"poc-l1-ckpt\.sh"),

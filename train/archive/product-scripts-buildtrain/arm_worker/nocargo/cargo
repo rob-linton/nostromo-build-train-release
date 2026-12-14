@@ -1,0 +1,3 @@
+#!/bin/sh
+# source: /var/tmp/l6-nocargo/cargo sha 56d2b12955b1: the PATH stub the check arm puts first so no gate builds Rust (installed on each build host at /var/tmp/l6-nocargo/cargo)
+echo "L6-CARGO-BLOCKED: $*" >&2; exit 97
