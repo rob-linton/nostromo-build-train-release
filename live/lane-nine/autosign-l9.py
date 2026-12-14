@@ -317,6 +317,13 @@ GATE_SUCCESS_MAP = {
     # .73 L9 15 Dec (XO minute pending; observer): TEST-MINT: PASS names its own gate under another word, so the generic stem form refuses it
     # (head 7ae70dd4 :133 and main :124: printed only when fail = 0 and pass >= floor (15 head, 12 main); else TEST-MINT: FAIL, exit 1)
     'scripts/test-license-mint-verify.sh': (r'TEST-MINT: PASS', lambda m: 1),
+    # .76 L9 15 Dec EC2SEND-MAP (#86668 92292a7b; observer YES 05:4x AEDT on the shape + XO minute): two security gates on the
+    # licence-host deploy sender. The wrapper (rr/security-gates.txt, added with this entry) runs binary, web and docs always, counts a
+    # SKIP as a failure, exits 1 on any failure, and prints this exact last line only when all three pass (test-deploy-ec2-send.sh :36).
+    'keyservice/scripts/test-deploy-ec2-send.sh': (r'test-deploy-ec2-send: PASS binary web docs', lambda m: 3),
+    # The binary test (listed at security-gates.txt:35) prints its success-only line only when fail is 0 (:102-103 at 92292a7b);
+    # it has 12 check() arms, so fewer than 12 counted is a run that lost arms: 0.
+    'keyservice/scripts/test-deploy-ec2-send-binary.sh': (r'test-deploy-ec2-send-binary: PASS (?P<n>[0-9]+) arms', lambda m: int(m.group('n')) if int(m.group('n')) >= 12 else 0),
 }
 
 # XO 6 Dec GO (L4 #85764 finding; comprehensive form) + observer 11:17: one entry per gate whose green row ends on its own
@@ -4506,7 +4513,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)
+GRADE_VERSION = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
+_GV75 = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)
 _GV74 = '2026-12-15.74+sec:'   # .74 L9 15 Dec ANALYZE-FATAL (XO order, install first: stricter only): the pinned T:flutter-analyze literal runs flutter analyze --no-pub (infos fatal, the tip check form), not --no-fatal-infos
 _GV73 = '2026-12-15.73+sec:'   # .73 L9 15 Dec SUCCESSMAP2 (XO minute + observer): GATE_SUCCESS_MAP entries for scripts/test-demo-procurement-seed.py (its success-only PASS line, n >= 30) and scripts/test-license-mint-verify.sh (TEST-MINT: PASS)
 _GV72 = '2026-12-15.72+sec:'   # .72 L9 15 Dec SYNC1B (observer 01:21 follow-ups): a SYNC1 could-not-check is not queued that round but leaves no lasting hold (only rc 1 with named files holds); a spent gate prints every sync-1 hold still in hold-int each --queue round

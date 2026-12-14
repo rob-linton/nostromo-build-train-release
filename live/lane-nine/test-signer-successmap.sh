@@ -42,7 +42,8 @@ spec = importlib.util.spec_from_file_location('a', sys.argv[1]); m = importlib.u
 bad = 0
 def ok(n, c):
     global bad; print(('PASS ' if c else 'FAIL ') + n); bad += not c
-G = lambda script, final, **kw: m.gate_evidence(dict(dict(script='scripts/' + script, rc=0, src='repo', checks=0, bad=0, last='', final=final), **kw))[0] > 0
+P = lambda g: g if g.startswith('keyservice/') else 'scripts/' + g   # .76: a gate outside scripts/ (keyservice/scripts/...) is written in full
+G = lambda script, final, **kw: m.gate_evidence(dict(dict(script=P(script), rc=0, src='repo', checks=0, bad=0, last='', final=final), **kw))[0] > 0
 GREEN = {
  'check-bin-target-tests.sh': 'OK: every bin-target test passed.',
  'check-integration-targets-compile.sh': 'OK: every integration target type-checks.',
@@ -75,6 +76,8 @@ GREEN = {
  # L9 15 Dec .73: the two new entries
  'test-demo-procurement-seed.py': 'test-demo-procurement-seed: PASS tests=104 floor=30',
  'test-license-mint-verify.sh': 'TEST-MINT: PASS',
+ 'keyservice/scripts/test-deploy-ec2-send.sh': 'test-deploy-ec2-send: PASS binary web docs',   # .76 (#86668 92292a7b :36)
+ 'keyservice/scripts/test-deploy-ec2-send-binary.sh': 'test-deploy-ec2-send-binary: PASS 12 arms',   # .76 (#86668 92292a7b :102-103)
 }
 RUNS = {'check-tests-lane.sh', 'check-bin-target-tests.sh', 'check-vector-wire-conformance.sh', 'check-vector-security-suites.sh'}
 for g, line in GREEN.items(): ok(f'green line passes: {g}', G(g, line, tests=(7 if g in RUNS else None)))
@@ -98,7 +101,7 @@ ok('.73: mint COULD NOT LOOK refuses', not G('test-license-mint-verify.sh', 'TES
 ok('.73: mint rc 1 with a PASS line refuses', not G('test-license-mint-verify.sh', 'TEST-MINT: PASS', rc=1))
 ok('.73: mint PASS plus extra text refuses', not G('test-license-mint-verify.sh', 'TEST-MINT: PASS extra'))
 ok('.73: mint empty final line refuses', not G('test-license-mint-verify.sh', ''))
-ok('every mapped gate has a green case here', set('scripts/' + g for g in GREEN) == set(m.GATE_SUCCESS_MAP))
+ok('every mapped gate has a green case here', set(P(g) for g in GREEN) == set(m.GATE_SUCCESS_MAP))
 ok('L6: vss table header as the final line (no all-clear) refuses', not G('check-vector-security-suites.sh', 'vector-security-suites: 31 run row(s), 2 excluded', tests=7))
 ok('L6: vss all-clear with rc 1 refuses', not G('check-vector-security-suites.sh', GREEN['check-vector-security-suites.sh'], rc=1, tests=7))
 ok('L6: vss all-clear plus extra text refuses (full match)', not G('check-vector-security-suites.sh', GREEN['check-vector-security-suites.sh'] + ' (2 skipped)', tests=7))
