@@ -1,5 +1,13 @@
 # kmip-cut: the S19 KMIP tests in the cut's whole-test set and the twice-daily rows (STAGED; waits for the server)
 
+> **Observer YES, 14 Dec 2026 ~18:21Z, in a smaller form (relayed by the XO):** a Cosmian KMS binary runs as the builder user
+> under a `systemd --user` unit, with no root and no container runtime. Its certificates are self-generated in a 0700
+> folder (no SSM) and it listens on loopback only. The preflight prints `COULD-NOT-LOOK` and exits non-zero when the server
+> is down, and that grades RED. `T:kmip-interop` is REQUIRED in the cut's set and the scheduled set, and a missing step
+> grades RED, before the RC. worker_b first; the script reads the host from its environment, so it moves to node_d if the
+> Captain moves the rows. Lane 10's PR body says which form it took; the step follows it, so `KMIP_INTEROP_PKI` may be
+> that local folder, not SSM. Where the text below says SSM or container, this form replaces it.
+
 Plan item S19.7, ordered by the XO on 14 Dec 2026 (observer 05:12 AEDT, directive 3). The S19 KMIP tests print `OPT-IN` on our
 hosts, so no cut has ever run them. Lane 10 is standing up a Cosmian KMS container on node_a, due Fri 18 Dec. This is the
 same shape as the chat-suite change (A130): a named step, its environment, and a missing or `OPT-IN` step graded RED. It
@@ -51,6 +59,7 @@ own key names; check that in lane 10's tests before install.
   these row kinds).
 - A `T:kmip-interop` step whose output has any `OPT-IN:` line: RED `OPT-IN-NOT-RUN`.
 - A step with `test result: ok. 0 passed`: RED `RAN-0-TESTS`.
+- A preflight that prints `COULD-NOT-LOOK` or exits non-zero (the server is down): RED `COULD-NOT-LOOK`, never a skip.
 
 ## When
 
