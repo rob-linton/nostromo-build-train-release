@@ -144,7 +144,14 @@ try:
         if cur and re.match(r"\s+[A-Z]: ", l): why.append(l.strip())
     NEED = re.compile(r"no green step at this head|NOT-RUN|no rc-0 step|CI NONE|needs a green|FEATURE-GATE|cargo blocked|no job log|not a finished arm")
     stall = []
+    # 14 Dec: a launch held by slotpick before it queues has no row yet but is alive in the waiter list (#86652 and the
+    # int-red fix #86672 were named as gaps while their launchers waited 25 min under LOAD-HOLD): a waiter is not a gap
+    try:
+        wpr = {int(x) for l in open(os.path.join(RR, "slotpick-waiters.tsv"), errors="replace") for x in re.findall(r"#(\d{4,6})\b", l.split("\t")[0])}
+    except OSError:
+        wpr = set()
     for p in onbase:
+        if p["number"] in wpr: continue
         w = [x for x in lastr.get((p["number"], p["headRefOid"][:8]), []) if not x.startswith("S:")]
         live = c.execute("select count(*) from rows where sha=? and state in ('running','queued','waiting')", (p["headRefOid"],)).fetchone()[0]
         if w and not live and all(NEED.search(x) for x in w if re.match(r"[RTGAC]: ", x)): stall.append(p["number"])
