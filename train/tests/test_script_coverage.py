@@ -12,7 +12,8 @@ def check(name, ok):
     global fails
     print(("PASS " if ok else "FAIL ") + name); fails += 0 if ok else 1
 
-T = tempfile.mkdtemp(prefix="scov-"); src = os.path.join(T, "rr"); live = os.path.join(T, "live")
+# "scov_", not "scov-": a /tmp/<prefix>-<8 chars>/ folder is a generated path
+T = tempfile.mkdtemp(prefix="scov_"); src = os.path.join(T, "rr"); live = os.path.join(T, "live")
 os.makedirs(os.path.join(src, "lintcut")); os.makedirs(os.path.join(src, "deep", "x")); os.makedirs(os.path.join(live, "rr"))
 def put(p, body, age=0):
     os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w").write(body); t = time.time() - age; os.utime(p, (t, t))
