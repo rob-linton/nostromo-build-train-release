@@ -30,13 +30,20 @@ print `KMIP-NONE` and pass; main before the first file is the only such case.
 
 Its environment:
 
-- `KMIP_INTEROP_ADDR=<lane 10's node_a host:port>`.
-- `KMIP_INTEROP_PKI=<a 0700 folder made at the start of the step>`. Its files are fetched from SSM under `/nottracked/`
-  (names from lane 10) by `/nonexistent/review/credential-helper-disabled get ... --out <file>` at mode 0600. They are never put on a command line, never
+- `KMIP_INTEROP_ADDR=127.0.0.1:5696`. **Changed 14 Dec (lane 10 via the XO):** worker_b has no route to node_a (route table
+  rtb-00000000 is local plus the internet gateway only). So Cosmian KMS 5.30.0 runs as a container ON each test host, on
+  loopback, started by `scripts/kmip-test-server/start.sh` (lane 10's PR to main). Lane 6 runs that script on the hosts
+  below after the PR merges.
+- `KMIP_INTEROP_PKI=<a 0700 folder made at the start of the step>`. Its files are fetched from SSM under
+  `/nottracked/sampleci-kmip-test-pki/` by `/nonexistent/review/credential-helper-disabled get ... --out <file>` at mode 0600. They are never put on a command line, never
   printed, and removed when the step ends (trap).
-- The server's certificate names `localhost`, so the step reaches node_a through an SSH local forward or a TLS
-  server-name override. Lane 10 says which. Not verified: whether worker_b (AWS) can reach node_a's port at all. That is
-  the first thing to check when the server is up.
+- On loopback, the server certificate's `localhost` name matches, with no forward.
+
+Hosts: the cut's `crall` and every `crsched*` row ran on **worker_b** only over the 3 days to 14 Dec (state.db `host`). A
+container on worker_b is new software on a build host, so it goes by the machine route (an XO minute and the observer's
+YES), not install-first. **node_d-buildnode_a** joins only if the whole-suite rows move there (the Captain's choice between split
+and loop, still open). worker_a runs no train rows. Several rows on one host share one server, so each test must use its
+own key names; check that in lane 10's tests before install.
 
 ## Grading (RED, never a pass)
 
