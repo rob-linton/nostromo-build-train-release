@@ -78,6 +78,25 @@ before naming a cause.
 | `lock_occupancy.py` | `lock_occupancy.py [seconds]` | How busy the picker's lock is, from the kernel's lock table (it takes no lock): the share of the time held, each hold's length, and whether anyone waited. 9 Dec 2026: held 5.3% of the time, a median 46 ms a hold; a decision's 3.9 s is the host reads, outside the lock. |
 | `load1_whatif.py` | `load1_whatif.py <since UTC> [until] [--window S ...]` | The same question as `load1_raw_whatif.py`, from the 1-minute rule's own observe record once it exists. |
 
+### Green to merged: `g2m/` (lane 1, S8.9, 14 Dec 2026)
+
+`train/bin/measure/g2m/` measures how long a merged PR waited after its last green row. Run each script from a folder that holds its
+inputs; `README.txt` lists each input and the command that makes it.
+
+- `g2m.py`: for each merged head, the last rc-0 row end on `worker_b` before the merge. It prints green to merge, first row to last
+  green, and first row to merge, each as median, count under 60 min, and N.
+- `g2m_mark.py`: marks the outliers.
+  - STACKED: the base is another PR's branch.
+  - HELD: a hold label was on during the wait, from GitHub label events.
+  - HELD-FILE: an integration hold file overlapped the wait. Only the overlap is subtracted, and a merge with 60 min or more left stays a
+    train delay (NET-Nm-TRAIN).
+  - The hold periods are typed in by hand from lane 9's `CHANGES.md` and `~/train-v3/ALERTS.jsonl` (ids `HOLD-FILE HOLD-INTEGRATION`
+    and `HOLD-FILE HOLD-MAIN`). Add new periods before a re-run.
+- `m2.py`: a GitHub-only cross-check (open to merge, ready to merge).
+- Limits: rows are read from `worker_b` only, and the first row's log birth time stands in for the push.
+- 14 Dec 00:00-22:00Z: train-only median 3 min, 196 of 197 under 60. The one train delay was change-revision-81fe85cfb: a docs-only PR waited 148 min
+  net on an arm whose migration-order check exited 2.
+
 ## Which to run first
 
 - Each hour, and before and after a change meant to cut PR hours: `train-scorecard.py 1`.
