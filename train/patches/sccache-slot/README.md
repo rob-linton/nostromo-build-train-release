@@ -23,6 +23,24 @@ if it works for node_d, then implement it onto the build train"). Lane 6 owns th
 puts new software on a build host and edits a shared host file and train code, so it needs an XO minute and the observer's YES
 first; lane 6 then stages the fixture and a `.bak` of each file.
 
+## Fixed-path form: measured on buildnode_a (14 Dec 2026, `~/sccx/fixed.tsv`)
+
+The form: sccache with no basedirs, and every build at one path (`~/sccx/wt/F`), deleted and re-extracted each time, so cargo
+sees every file as new. **Test 5 passes:** after an all-hit build, `libhaos_gss` holds 29 copies of `.../wt/F/backend/crates/sampleci-gss`
+and no other path.
+
+| Build (same box, interleaved A/B, 17:22-17:50Z) | Today's train: new path, no cache | Fixed path, sccache |
+|---|---|---|
+| Y->X | 573 s | 290 s (all hits) |
+| X->Y | 445 s | 362 s (all hits) |
+| Mean | 509 s | 326 s (**36% less**) |
+
+These are the case where the slot has already built that commit. A NEW commit at the fixed path (F2, X->Y with crypto and api
+changed, 70 hit / 24 miss) took 458 s under heavier load: about 10% less than the 509 s mean. On the train, the gain per row
+falls between those two cases, depending on how many crates differ from the slot's previous row. A PR that touches only a
+leaf crate is near the 36% case; one that changes a crate many others depend on is near the 10% case. The cache is shared only
+within a slot.
+
 ## Why
 
 Every row builds in a new worktree, `<base>/$sha-$(date +%s)`. Cargo judges freshness by file times, so a row's first cargo
