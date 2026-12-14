@@ -10,10 +10,17 @@ SSM=$/nonexistent/review/credential-helper-disabled
 # offload runner (build-train train/bin/node_d-runner.conf: contact-489077@example.invalid, key ssh-node_d-buildnode_a, pinned known_hosts). No pin
 # step: the IP and host key come from the pinned offload file; a missing or second 192.0.2.13 line STOPs. Its own key, so a
 # per-call agent (the shared agent holds the node_c key), fed by a pipe, never a file. Unreachable = ssh rc 255 (fail closed).
-F5=0; if [ "$H" = node_d-buildnode_a ]; then F5=1; KEY_SSM=/nottracked/example-observer/ssh-node_d-buildnode_a-0720c8b.txt
-  [ "${2:-}" = run ] || { echo "STOP: node_d-buildnode_a has no pin step (pinned from /var/tmp/lane-nine/offload/known_hosts)"; exit 2; }
-  grep -E '^10\.0\.5\.40 ssh-0720c8b ' /var/tmp/lane-nine/offload/known_hosts > $KH.new 2>/dev/null; [ "$(wc -l < $KH.new)" = 1 ] || { rm -f $KH.new; echo "STOP: expected one pinned 192.0.2.13 0720c8b line"; exit 1; }
-  mv -f $KH.new $KH; echo 192.0.2.13 > $IPF; fi
+F5=0; F5U=builder; if [ "$H" = node_d-buildnode_a ]; then F5=1
+  # L6 15 Dec (L9 ask, XO "one list"): host, user, key name and known_hosts come from build-train train/bin/node_d-runner.conf
+  # (NODE_D_SSH, NODE_D_KEY_SSM, NODE_D_KNOWN_HOSTS), read as text (never sourced); a missing or malformed value STOPs.
+  CF=${NODE_D_CONF:-/home/reviewer/src/build-train/train/bin/node_d-runner.conf}
+  cv() { sed -n "s/^$1=\([^[:space:]#]*\).*/\1/p" "$CF" 2>/dev/null | head -n 1; }
+  F5S=$(cv NODE_D_SSH); KEY_SSM=$(cv NODE_D_KEY_SSM); F5K=$(cv NODE_D_KNOWN_HOSTS); F5U=${F5S%@*}; F5IP=${F5S#*@}
+  [[ "$F5U" =~ ^[a-z][a-z0-9_-]*$ ]] && [[ "$F5IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$KEY_SSM" =~ ^/nottracked/[A-Za-z0-9/._-]+$ ]] && [ -r "$F5K" ] \
+    || { echo "STOP: node_d-runner.conf ($CF) lacks a valid NODE_D_SSH / NODE_D_KEY_SSM / NODE_D_KNOWN_HOSTS"; exit 1; }
+  [ "${2:-}" = run ] || { echo "STOP: node_d-buildnode_a has no pin step (pinned in NODE_D_KNOWN_HOSTS)"; exit 2; }
+  grep -F "$F5IP ssh-0720c8b " "$F5K" | grep -E "^${F5IP//./\\.} ssh-0720c8b " > $KH.new 2>/dev/null; [ "$(wc -l < $KH.new)" = 1 ] || { rm -f $KH.new; echo "STOP: expected one pinned $F5IP 0720c8b line in $F5K"; exit 1; }
+  mv -f $KH.new $KH; echo "$F5IP" > $IPF; fi
 case "${2:-}" in
 pin)
   P="${3:?profile}"; I="${4:?instance id}"
@@ -35,6 +42,6 @@ run)
   eval "$(ssh-agent -s)" >/dev/null; trap 'ssh-agent -k >/dev/null 2>&1' EXIT
   python3 -I $SSM get $KEY_SSM --out - 2>/dev/null | ssh-add -q - 2>/dev/null || { echo "STOP: key not loaded from SSM"; exit 1; }
   fi
-  ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KH -o BatchMode=yes -o ConnectTimeout=20 builder@"$(cat $IPF)" "${3:?remote command}" ;;
+  ssh -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KH -o BatchMode=yes -o ConnectTimeout=20 "$F5U"@"$(cat $IPF)" "${3:?remote command}" ;;
 *) echo "<host> pin <profile> <instance-id> | <host> run '<cmd>'"; exit 2 ;;
 esac
