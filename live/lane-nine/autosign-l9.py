@@ -121,7 +121,7 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
     function rst(  k) { for (k in sd) delete sd[k]; nd=0; last=""; raw="" }
     BEGIN{ rst() } /^== rc=[0-9]+ /{ if (raw != "") { r=raw; rst(); while ((getline l < r) > 0) an(l); close(r) } if (nd) print "@@RD " F " " $3 " nd=" nd " " last; rst(); next }
     { if (match($0, /RAW=[^ ]+/)) raw=substr($0, RSTART+4, RLENGTH-4); an($0) }' "$f"   # XO 6 Dec routing-eval target-branch evidence: per step, the gate's own "current digests:" line(s) (distinct count + the last)
-  awk -v F="$f" 'NR==FNR { if ($0 ~ /^== rc=/) p1++; else if ($0 ~ /^GATE-CMD T:[^ ]+ [^ ]+/) { g=$0; sub(/^GATE-CMD /, "", g); split(g, ga, " "); gx[p1 SUBSEP ga[2]]=gx[p1 SUBSEP ga[2]] "\001" g; if (ga[1] ~ /\+self-test$/ && (g == ga[1] " " ga[2] " --self-test" || g == ga[1] " " ga[2] " --selftest" || g == ga[1] " " ga[2] " self-test" || g == ga[1] " " ga[2] " selftest")) stc[p1 SUBSEP ga[2]]=1 }; next } /GATEEV-VERDICT script=/{ l=$0; sub(/^.*GATEEV-VERDICT /, "", l); sc=l; sub(/^script=/, "", sc); sub(/ .*$/, "", sc); s0=sc; if ((p2 SUBSEP s0) in stc) { sc=s0 "+--self-test"; sub(/^script=[^ ]+/, "script=" sc, l) }; if (!(l in seen)) { seen[l]=1; print "@@G " F " " l; print "@@GF " F " " sc " " prev; vq=0; for (k=0; k<rn && k<30; k++) if (tolower(rg[k]) ~ /skip|partial|not-run|not run|(^|[^0-9])0 tests|running 0([^0-9]|$)|executed=0([^0-9]|$)|executed_tests=0([^0-9]|$)|no-op|nothing to|verdict=fail|verdict=partial/) vq++; print "@@GV " F " " sc " vac=" vq " tail=" tb " rn=" rn; for (k in ct) print "@@GC " F " " sc " " k; n=split(gx[p2 SUBSEP s0], gl, "\001"); for (i=2; i<=n; i++) print "@@GX " F " " sc " " gl[i] }; next } /^== rc=/{ for (k in ct) delete ct[k]; p2++; tb=0; rn=0 } /^-- tail$/{ tb=1; rn=0 } /^GATE-CMD T:[^ ]+ [^ ]+/{ next } /^ *CANNOT-TELL(: |.+ [0-9]+ workspace\(s\) ran a test)/{ c=$0; sub(/^ +/, "", c); ct[c]=1 } /^ *test [^ ]+ \.\.\. CANNOT-TELL: /{ c=$0; sub(/^.* \.\.\. CANNOT-TELL: /, "CANNOT-TELL: ", c); ct[c]=1 } /^GATEEV-STRICT script=/{ g=$0; sub(/^.*GATEEV-STRICT /, "", g); s2=g; sub(/^script=/, "", s2); sub(/ .*$/, "", s2); if ((p2 SUBSEP s2) in stc) sub(/^script=[^ ]+/, "script=" s2 "+--self-test", g); print "@@GS " F " " g; next } !/^GATEEV-BAD / && !/^check-tests-lane: restored [^ ]+ \(a test rewrote this tracked file during the run\)$/ && !/^KEEP-TMP dir=[^ ]+ kept=[0-9]+ rc=[0-9]+$/{ prev=$0; if (tb && $0 != "-- tail") { rg[rn %% 30]=$0; rn++ } }' "$f" "$f"   # XO 2 Dec gate-row evidence rule (L6 2 Dec: also the inline 'test X ... CANNOT-TELL: ' form, normalised); @@GF = the step's final output line (exact success map; XO 3 Dec, #85291: check-tests-lane.sh's trailing 'restored <path> (a test rewrote this tracked file during the run)' lines are skipped, CHANGES #385; XO 4 Dec GO (#85194): a keep-tmp row's trailing 'KEEP-TMP dir=<d> kept=<n> rc=<n>' bookkeeping line is skipped too); @@GC = its CANNOT-TELL: lines (route B)
+  awk -v F="$f" 'NR==FNR { if ($0 ~ /^== rc=/) p1++; else if ($0 ~ /^GATE-CMD T:[^ ]+ [^ ]+/) { g=$0; sub(/^GATE-CMD /, "", g); split(g, ga, " "); gx[p1 SUBSEP ga[2]]=gx[p1 SUBSEP ga[2]] "\001" g; if (ga[1] ~ /\+self-test$/ && (g == ga[1] " " ga[2] " --self-test" || g == ga[1] " " ga[2] " --selftest" || g == ga[1] " " ga[2] " self-test" || g == ga[1] " " ga[2] " selftest")) stc[p1 SUBSEP ga[2]]=1 }; next } /GATEEV-VERDICT script=/{ l=$0; sub(/^.*GATEEV-VERDICT /, "", l); sc=l; sub(/^script=/, "", sc); sub(/ .*$/, "", sc); s0=sc; if ((p2 SUBSEP s0) in stc) { sc=s0 "+--self-test"; sub(/^script=[^ ]+/, "script=" sc, l) }; if (!(l in seen)) { seen[l]=1; print "@@G " F " " l; print "@@GF " F " " sc " " prev; vq=0; for (k=0; k<rn && k<30; k++) if (rg[k] !~ /^test [^ ]+ \.\.\. ok$/ && tolower(rg[k]) ~ /skip|partial|not-run|not run|(^|[^0-9])0 tests|running 0([^0-9]|$)|executed=0([^0-9]|$)|executed_tests=0([^0-9]|$)|no-op|nothing to|verdict=fail|verdict=partial/) vq++; print "@@GV " F " " sc " vac=" vq " tail=" tb " rn=" rn; for (k in ct) print "@@GC " F " " sc " " k; n=split(gx[p2 SUBSEP s0], gl, "\001"); for (i=2; i<=n; i++) print "@@GX " F " " sc " " gl[i] }; next } /^== rc=/{ for (k in ct) delete ct[k]; p2++; tb=0; rn=0 } /^-- tail$/{ tb=1; rn=0 } /^GATE-CMD T:[^ ]+ [^ ]+/{ next } /^ *CANNOT-TELL(: |.+ [0-9]+ workspace\(s\) ran a test)/{ c=$0; sub(/^ +/, "", c); ct[c]=1 } /^ *test [^ ]+ \.\.\. CANNOT-TELL: /{ c=$0; sub(/^.* \.\.\. CANNOT-TELL: /, "CANNOT-TELL: ", c); ct[c]=1 } /^GATEEV-STRICT script=/{ g=$0; sub(/^.*GATEEV-STRICT /, "", g); s2=g; sub(/^script=/, "", s2); sub(/ .*$/, "", s2); if ((p2 SUBSEP s2) in stc) sub(/^script=[^ ]+/, "script=" s2 "+--self-test", g); print "@@GS " F " " g; next } !/^GATEEV-BAD / && !/^check-tests-lane: restored [^ ]+ \(a test rewrote this tracked file during the run\)$/ && !/^KEEP-TMP dir=[^ ]+ kept=[0-9]+ rc=[0-9]+$/{ prev=$0; if (tb && $0 != "-- tail") { rg[rn %% 30]=$0; rn++ } }' "$f" "$f"   # XO 2 Dec gate-row evidence rule (L6 2 Dec: also the inline 'test X ... CANNOT-TELL: ' form, normalised); @@GF = the step's final output line (exact success map; XO 3 Dec, #85291: check-tests-lane.sh's trailing 'restored <path> (a test rewrote this tracked file during the run)' lines are skipped, CHANGES #385; XO 4 Dec GO (#85194): a keep-tmp row's trailing 'KEEP-TMP dir=<d> kept=<n> rc=<n>' bookkeeping line is skipped too); @@GC = its CANNOT-TELL: lines (route B)
   awk -v F="$f" 'function an(l,  b, n, k, g, gs, q, r2, m, i, a) { gsub(/\033\[[0-9;]*[A-Za-z]/, "", l)
       if (l ~ /^ *Doc-tests /) { cur=""; fcur=""; return }
       if (l ~ /^=== fold stem [A-Za-z0-9_]+ [A-Za-z0-9_]+ ===$/) { split(l, fa, " "); if (fst != "") fpois=1; fst=fa[4]; fpg=fa[5]; cur=""; fcur=""; return }   # L9 12 Dec FOLD (api test fold): the stem the next Running run belongs to
@@ -4313,7 +4313,9 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-14.61+sec:'   # .61 L9 14 Dec NXTLI: the nextest collector and FOLD_PROG_RE read ONLY the groups.tsv fold targets (api_NN, api_tli_N, api_cluster_N, api_frontend, api_harness, api_hooks, api_topology) as fold programs, so a file folded into one is credited by its own nextest PASS ids
+GRADE_VERSION = '2026-12-14.63+sec:'   # .63 L9 14 Dec VACOK (XO MINUTE 16:06 AEDT (2)): the gate-row vacuity screen does not count a passing libtest line "test <name> ... ok" (a name may say skip); "... ignored", FAILED and every other line still count
+_GV62 = '2026-12-14.62+sec:'   # .62 L9 14 Dec SMOCARRY (XO 16:0x AEDT): an exact XO line may clear the 'no green sync migration-order row' reason by a named row the signer reads as PASS on the merged tree (smo_carry)
+_GV61 = '2026-12-14.61+sec:'   # .61 L9 14 Dec NXTLI: the nextest collector and FOLD_PROG_RE read ONLY the groups.tsv fold targets (api_NN, api_tli_N, api_cluster_N, api_frontend, api_harness, api_hooks, api_topology) as fold programs, so a file folded into one is credited by its own nextest PASS ids
 _GV60 = '2026-12-14.60+sec:'   # .60 L9 14 Dec FGSCOPE (observer ruling 13:03 AEDT): a nextest step's FEATURE-GATE scope is the files its -E units run (stems; a fold program's files by groups.tsv); unreadable -E / $VAR stays every gated file
 _GV59 = '2026-12-14.59+sec:'   # .59 L9 14 Dec NXTEST (XO order, observer 10:28 delegated): a named nextest step's --test X credits only when every X is a program its own -E names
 _GV57 = '2026-12-14.57+sec:'   # .57 L9 14 Dec NXNAMED (XO: NEXTEST-V1 item 5): TLF + docs-reader credit read nextest -E units (nx_filter_units; exact named-cover shapes; >=1 own PASS per unit)
@@ -6035,7 +6037,76 @@ def smo_want(G_, sh_fn):
     if rc == 0 and len(f_) >= 3 and re.fullmatch(r'[0-9a-f]{40}', f_[2]): return (f_[2], f'#{SMO_SCRIPT_PR} head')
     return (None, f'{SMO_SCRIPT} not readable at #{SMO_SCRIPT_PR} head (rc={rc})')
 
-def smo_gate(G_, p, H, logs, sh_fn=None):
+# .62 L9 14 Dec SMOCARRY (XO 15:55 + 16:0x AEDT 14 Dec, #86447; revisits observer 10:28 for ONE reason only): a line in XO_GO_FILE
+# "<PR> <head40> <the full 'no green sync migration-order row' reason> CARRY-ROW <row log name> # <ruling>" clears THAT reason only
+# when the signer itself reads the named row as: ended, every step rc=0, no NOT-RUN step; every sync-migration-order step in it rc=0
+# with an exact PASS line (diff_lines=0), none red/NO-DATA; the script blob = the one this head needs; data_changing=0 and its
+# DATA-CHANGING line (when present) "none"; added = out_of_order = this PR's own added count; the row's start migration file NAMES
+# = the integration tip's (contents may differ: that is why the row exists); the row's head_mig tree = the merged tree's
+# (git merge-tree of this head into refs/l9s/base-<p>) backend/migrations; and the names it adds = this PR's added files. Exact PR,
+# head, start_mig, head_mig (all inside the reason text). xo_go_apply still never drops an SMO: reason. Anything else refuses, named.
+SMO_CARRY_LOGS = {}   # set by main() after collect(): {row log name: its collected evidence}
+SMO_CARRY_RE = re.compile(r'(SMO: sync adds [0-9]+ migration\(s\): no green sync migration-order row for head [0-9a-f]{8} on start_mig [0-9a-f]{12} head_mig [0-9a-f]{12}) CARRY-ROW ([A-Za-z0-9][A-Za-z0-9._-]*\.log)')
+SMO_CARRY_LABELS = ('T:check-sync-migration-order',)   # plus every T:sync-mo* label (the gate's own)
+def smo_carry_lines(path=None):
+    """[(pr, head40, reason, row log name, ruling)] from XO_GO_FILE; unreadable -> []."""
+    try: lines = open(path or XO_GO_FILE).read().splitlines()
+    except OSError: return []
+    out = []
+    for l in lines:
+        body, _, ruling = l.partition('#'); f = body.split(None, 2)
+        if len(f) < 3 or not re.fullmatch(r'[0-9]+', f[0]) or not re.fullmatch(r'[0-9a-f]{40}', f[1]): continue
+        m_ = SMO_CARRY_RE.fullmatch(f[2].strip())
+        if m_: out.append((f[0], f[1], m_.group(1), m_.group(2), ruling.strip()))
+    return out
+
+def smo_carry_h8s(path=None):
+    """Every 8-hex segment of each carry row's log name, so collect() reads the named rows."""
+    return {x for c in smo_carry_lines(path) for x in re.findall(r'(?<=-)[0-9a-f]{8}(?=-)', c[3])}
+
+def smo_carry(G_, p, H, rsn0, added, tr, want, sh_fn, carry_logs=None, path=None):
+    """(True, notes) when an exact carry line and its named row pass every check; else (False, [why]) ([] = no line)."""
+    cl = [c for c in smo_carry_lines(path) if c[0] == str(p) and c[1] == H and c[2] == rsn0]
+    if not cl: return (False, [])
+    _, _, _, fn, ruling = cl[-1]
+    row = (SMO_CARRY_LOGS if carry_logs is None else carry_logs).get(fn)
+    if not row: return (False, [f'named row {fn} not found'])
+    if not str(row.get('end', '')).startswith('DETACHED-END rc=0'): return (False, [f'{fn} has not ended green ({row.get("end")})'])
+    if not row.get('steps') or any(rc_ != 0 for _, rc_ in row['steps']) or row.get('notrun'):
+        return (False, [f'{fn} has a red, NOT-RUN or no step'])
+    ents = [e for e in row.get('smo', []) if e[0].startswith('T:sync-mo') or e[0] in SMO_CARRY_LABELS]
+    if not ents: return (False, [f'{fn} has no sync-migration-order step'])
+    bad = [e for e in ents if e[1] != 0 or not SMO_RE.fullmatch(e[3])]
+    if bad: return (False, [f'{fn} has a red/NO-DATA sync-migration-order step: {bad[0][0]} rc={bad[0][1]} {bad[0][3][:120]}'])
+    lab, _, blob, line = ents[-1]; pm = SMO_RE.fullmatch(line)
+    if blob != want: return (False, [f'{fn} ran script blob {blob[:12]}, not {want[:12]}'])
+    if int(pm.group(7)) != 0: return (False, [f'{fn} data_changing={pm.group(7)}'])
+    dl = row.get('smod', {}).get(lab)
+    if dl is not None and dl.strip() != 'DATA-CHANGING: none': return (False, [f'{fn} DATA-CHANGING line is not none'])
+    n = len(added)
+    if int(pm.group(5)) != n or int(pm.group(6)) != n: return (False, [f'{fn} added={pm.group(5)} out_of_order={pm.group(6)}, not this PR\'s {n}'])
+    base = f'refs/l9s/base-{p}'
+    def names(ref):
+        rc_, o_ = sh_fn(['git', '-C', G_, 'ls-tree', '--name-only', ref])
+        return set(o_.split()) if rc_ == 0 and o_.strip() else None
+    st = names(pm.group(3)); bs = names(f'{base}:backend/migrations')
+    if st is None or bs is None: return (False, [f'could not list {fn} start_mig {pm.group(3)} or the base migrations'])
+    if st != bs: return (False, [f'{fn} start_mig {pm.group(3)} names differ from the base ({len(st ^ bs)} name(s))'])
+    mrc, mt = sh_fn(['git', '-C', G_, 'merge-tree', '--write-tree', base, H]); mt = (mt.splitlines() or [''])[0].strip()
+    if mrc != 0 or not re.fullmatch(r'[0-9a-f]{40}', mt): return (False, [f'merge-tree of {H[:8]} into the base is not clean (rc={mrc})'])
+    rc_, mm = sh_fn(['git', '-C', G_, 'rev-parse', '--verify', '-q', f'{mt}:backend/migrations']); mm = mm.strip()
+    if rc_ != 0 or mm[:12] != pm.group(4): return (False, [f'{fn} head_mig {pm.group(4)} is not the merged tree\'s {mm[:12] or "?"}'])
+    hs = names(mm)
+    if hs is None or hs - st != {a.rsplit('/', 1)[-1] for a in added}: return (False, [f'{fn} adds names other than this PR\'s {n}'])
+    # observer 16:03 AEDT (i): the row's start must be EXACTLY the merged migrations minus this PR's added files (any M or D refuses)
+    rc_, ns_ = sh_fn(['git', '-C', G_, 'diff', '--no-renames', '--name-status', pm.group(3), mm])
+    dl_ = [l_.split('\t') for l_ in ns_.splitlines() if l_.strip()]
+    if rc_ != 0 or len(dl_) != n or any(len(x) != 2 or x[0] != 'A' for x in dl_) or {x[1] for x in dl_} != {a.rsplit('/', 1)[-1] for a in added}:
+        return (False, [f'{fn} start_mig {pm.group(3)} is not the merged migrations minus this PR\'s {n} added file(s): {" ".join(chr(32).join(x) for x in dl_ if x[0] != "A")[:200] or f"rc={rc_} lines={len(dl_)}"}'])
+    return (True, [f'SMO: CARRY {fn} PASS start_mig={pm.group(3)} head_mig={pm.group(4)} added={n} out_of_order={n} data_changing=0 script={want[:12]}',
+                   f'XO-GO one-off (SMO carry, exact head/reason/row): {ruling or "no ruling text"}'])
+
+def smo_gate(G_, p, H, logs, sh_fn=None, carry_logs=None):
     """(reasons, notes) for a SYNC (sync_gate calls it only then)."""
     sh_fn = sh_fn or sh; base = f'refs/l9s/base-{p}'; h8 = H[:8]
     rc, mb = sh_fn(['git', '-C', G_, 'merge-base', base, H]); mb = mb.strip()
@@ -6070,8 +6141,10 @@ def smo_gate(G_, p, H, logs, sh_fn=None):
             reds.append(f'{f} {lab} VERDICT={vd} rc={rc_}')
     if reds: return ([f'SMO: sync adds {n} migration(s): a red/NO-DATA sync migration-order step at the same inputs: {"; ".join(reds)[:300]}: refuse'], [])
     if not good:
-        return ([f'SMO: sync adds {n} migration(s): no green sync migration-order row for head {h8} on start_mig {tr["start"]} head_mig {tr["head"]}'
-                 + (f' ({"; ".join(other)[:240]})' if other else '')], [])
+        rsn0 = f'SMO: sync adds {n} migration(s): no green sync migration-order row for head {h8} on start_mig {tr["start"]} head_mig {tr["head"]}'
+        ok_c, cw = smo_carry(G_, p, H, rsn0, added, tr, want, sh_fn, carry_logs)   # .62 SMOCARRY (XO MINUTE 16:0x AEDT 14 Dec)
+        if ok_c: return ([], cw)
+        return ([rsn0 + (f' ({"; ".join(other)[:240]})' if other else '') + (f' [carry refused: {cw[0][:300]}]' if cw else '')], [])
     f, pm = good[-1]
     dc = int(pm.group(7))
     if dc > 0:
@@ -6229,7 +6302,8 @@ def main():
         try: o3_ = docs_delta_candidate(p_, m_['headRefOid'], _mv) if m_ else None
         except Exception: o3_ = None
         if o3_: DD_CAND[p_] = o3_
-    logs_all = collect(sorted({m['headRefOid'][:8] for m in meta.values() if m} | {o_[:8] for o_ in RNC_CAND.values()} | {o_[:8] for o_ in RSC_CAND.values()} | {o_[:8] for o_ in DD_CAND.values()}))
+    logs_all = collect(sorted({m['headRefOid'][:8] for m in meta.values() if m} | {o_[:8] for o_ in RNC_CAND.values()} | {o_[:8] for o_ in RSC_CAND.values()} | {o_[:8] for o_ in DD_CAND.values()} | smo_carry_h8s()))
+    SMO_CARRY_LOGS.clear(); SMO_CARRY_LOGS.update({c[3]: logs_all[c[3]] for c in smo_carry_lines() if c[3] in logs_all})   # .62 SMOCARRY
     res = {}; FGM = {}   # FGM: XO 6 Dec FEATURE-GATE-MISSING (read-only output)
     # L9 6 Dec (XO MAJOR, observer 17:54: rounds 160-162 hit the 1500 s timeout and printed NOTHING; the skip cache, written only
     # after the loop, was never saved, so every later round graded all ~200 in full again). In the timer's mode (SKIPMODE):
