@@ -36,16 +36,20 @@ On 10 Dec it was installed as 161db20a (`rr/CHANGES` :1123, :1218, :1225, :1310)
 Port `/tmp/lane_six/test-slotpick-fastpoll.sh` F1-F8 and add the following. Five ordered waiters sit under a PACE hold. Ranks 2 and 3 get
 HOLD-FASTPOLL and rank 4 gets HOLD. Rank 2 never gets a slot while rank 1 is the head. With TOPN=1 the output matches today's file.
 
-### Fixture case from the record (observer, 14 Dec 2026 ~19:1xZ)
+### The l6nxp/l6nxq case (14 Dec 2026, 18:57-19:13Z): NOT a fixture for this change (read from the ledger)
 
-`l6nxp16447` and `l6nxq16447`, two of the sync's rows, were placed at 18:57:26Z and started at 19:12:35Z and 19:12:52Z.
-That is about 15 min of waiting with 16 of 32 slots busy and load5 58, against a hold of 90. All 219 of their HOLD lines say
-`PACE: worker_b(1 start(s) in the last 20s)`. They asked about every 33 s (answers-log epochs 1797275432, 465, 498) while
-about nine other rows started. Each ask that landed inside another row's 20 s window was refused.
+The observer asked why two of the sync's rows waited about 15 min with 16 slots free. The ledger (`rr/slotpick-answers.log`,
+`rr/slotpick-recent.txt`) says:
 
-The case to replay: the row first in arrival order takes the first gap that opens, and never waits more than 3 gaps while
-slots are free. Unverified: lane 6 says 18 higher-class rows took starts ahead of them, but the waiters file showed every
-waiter in class 5.
+- Both were ordinary class-5 rows, not burst rows; no burst was live. They were 7th and 8th in the order when placed.
+- 18 rows started before them in that window. All of them were older class-5 rows at the head in turn, or class-lower CRIT
+  rows (`l6one16731`, `l6one16684`). Every head in the window had waited about as long: 817 s, 941 s, 955 s and 1,116 s.
+- Nothing started out of order. The pair waited their first-in, first-out turn: 36 WAIT-UNLOCKED answers, then 23 HOLD,
+  then a start within about 30 s of reaching the head.
+- What set the queue's pace in that window was the start gap (20 s at load5 48-80) and the charge: one HOLD read
+  `load5 79.49 + 4 pick(s) x 3 = 91.49 over hold 90`. The status page's load5 58 was a moment outside that peak.
+
+This change shortens the time from a gap opening to the next row asking. It does not help a window where the charge binds.
 
 ## Guards (auto-undo; any one trips it)
 
