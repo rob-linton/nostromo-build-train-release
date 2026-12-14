@@ -220,4 +220,4 @@ check("13 Dec 2026: a NEW all-capitals switch in rr/ is copied too (was refused 
 check("switch names only in rr: lane-nine/CI-OFF not copied", not S.wanted("CI-OFF", "lane-nine"))
 check("rr subfolders include lintcut, autoarm, lane_six-durable",
       all(x in [e for e in S.SOURCES if e[0] == "rr"][0][2] for x in ("lintcut", "autoarm", "lane_six-durable")))
-check("the tip check's folder is recorded (lane-nine/tipcheck, 14 Dec)", "tipcheck" in [e for e in S.SOURCES if e[0] == "lane-nine"][0][2])
+check("the tip check's and the offload folders are recorded (lane-nine/tipcheck, offload, 14 Dec)", all(x in [e for e in S.SOURCES if e[0] == "lane-nine"][0][2] for x in ("tipcheck", "offload")))
