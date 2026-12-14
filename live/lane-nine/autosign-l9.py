@@ -3073,6 +3073,92 @@ def queue_with_hold(q, line, p, sh_fn):
     QEDIT.edit(q, 'append', line)   # XO 2 Dec 07:52: every queue write takes the queue lock (qedit.py)
     return True, note
 
+# .69 L9 14 Dec SYNC1 (XO order ~14:2xZ, after #86662 merged unchecked at 14:06Z and made the sync #86447 conflict with int):
+# until the main-into-int sync is in int, the signer QUEUES an int PR only if, in that same round, merge-tree(int tip + this
+# head, then the CURRENT sync head read by ls-remote) is rc 0. rc 1, or anything that cannot be checked, is a by-name hold:
+# a hold-int line, the train-hold label and HOLD-<PR>.txt in both rr dirs, fail closed. L9 lifts it by hand after the sync
+# merges. Spent by itself once the sync head is an ancestor of the int tip. Never drops a reason; it only stops a queue write.
+SYNC1_PR = os.environ.get('AUTOSIGN_SYNC1_PR', '16447')
+SYNC1_URL = 'https://github.com/' + REPO + '.git'
+SYNC1_HOLD_DIRS = (RR, '/home/reviewer/src/build-train/live/rr')
+
+def _sync1_git(g, args, env):
+    try:
+        r = subprocess.run(['git', '-C', g] + args, capture_output=True, text=True, env=env, timeout=120)
+        return r.returncode, r.stdout
+    except Exception:
+        return 255, ''
+
+def sync1_refusal(p, H, sh_fn, g=None, url=None, tmpdir=None):
+    """None = queue. Otherwise the hold reason (str). Pure but for sh_fn (ls-remote, fetch) and git in a PRIVATE object dir
+    (merge-tree --write-tree and commit-tree write only there; G gets refs/l9s/sync1-* from the fetch, nothing else)."""
+    import tempfile, shutil
+    g = g or G; url = url or SYNC1_URL
+    if str(p) == SYNC1_PR: return None
+    cnc = 'sync-1: could not check against the #%s sync head (%%s): held, fail closed' % SYNC1_PR
+    try:
+        rc, o = sh_fn(['git', 'ls-remote', url, f'refs/pull/{SYNC1_PR}/head', 'refs/heads/' + TARGET], t=60)
+        refs = {}
+        for l in (o or '').splitlines():
+            f = l.split('\t')
+            if len(f) == 2: refs[f[1].strip()] = f[0].strip()
+        sh_, it_ = refs.get(f'refs/pull/{SYNC1_PR}/head', ''), refs.get('refs/heads/' + TARGET, '')
+        if rc != 0 or not re.fullmatch(r'[0-9a-f]{40}', sh_) or not re.fullmatch(r'[0-9a-f]{40}', it_):
+            return cnc % f'ls-remote rc {rc}, sync head {sh_[:8] or "unread"}, int tip {it_[:8] or "unread"}'
+        if not re.fullmatch(r'[0-9a-f]{40}', str(H)): return cnc % 'no head40'
+        fr, _ = sh_fn(['git', '-C', g, 'fetch', '-q', url, f'+{sh_}:refs/l9s/sync1-head', f'+{it_}:refs/l9s/sync1-int'], t=120)
+        if fr != 0: return cnc % f'fetch rc {fr}'
+        env0 = dict(os.environ, GIT_OPTIONAL_LOCKS='0')
+        ar, _ = _sync1_git(g, ['merge-base', '--is-ancestor', sh_, it_], env0)
+        if ar == 0: return None   # the sync is in int: SYNC1 is spent
+        if ar != 1: return cnc % f'is-ancestor rc {ar}'
+        tmp = tempfile.mkdtemp(prefix='sync1.', dir=tmpdir)
+        try:
+            env = dict(env0, GIT_OBJECT_DIRECTORY=tmp, GIT_ALTERNATE_OBJECT_DIRECTORIES=os.path.join(g, '.git', 'objects') if os.path.isdir(os.path.join(g, '.git')) else os.path.join(g, 'objects'),
+                       GIT_AUTHOR_NAME='l9-sync1', GIT_AUTHOR_EMAIL='l9-sync1@invalid', GIT_COMMITTER_NAME='l9-sync1', GIT_COMMITTER_EMAIL='l9-sync1@invalid',
+                       GIT_AUTHOR_DATE='2000-01-01T00:00:00Z', GIT_COMMITTER_DATE='2000-01-01T00:00:00Z')
+            r1, o1 = _sync1_git(g, ['merge-tree', '--write-tree', '--name-only', it_, H], env)
+            if r1 == 1:
+                fl = [x for x in o1.split('\n\n')[0].splitlines()[1:] if x.strip()]
+                return f'sync-1: #{p} {H[:8]} conflicts with int {it_[:8]} itself (CONFLICT {",".join(fl[:4]) or "?"}): held, fail closed'
+            t1 = o1.splitlines()[0].strip() if r1 == 0 and o1.strip() else ''
+            if not re.fullmatch(r'[0-9a-f]{40}', t1): return cnc % f'merge-tree(int, PR) rc {r1}'
+            cr, co = _sync1_git(g, ['commit-tree', t1, '-p', it_, '-p', H, '-m', 'l9 sync1 sim'], env)
+            c1 = co.strip()
+            if cr != 0 or not re.fullmatch(r'[0-9a-f]{40}', c1): return cnc % f'commit-tree rc {cr}'
+            r2, o2 = _sync1_git(g, ['merge-tree', '--write-tree', '--name-only', c1, sh_], env)
+            if r2 == 0 and re.fullmatch(r'[0-9a-f]{40}', (o2.splitlines() or [''])[0].strip()): return None
+            if r2 == 1:
+                fl = [x for x in o2.split('\n\n')[0].splitlines()[1:] if x.strip()]
+                return (f'sync-1: merge-tree(int {it_[:8]} + #{p} {H[:8]}, then #{SYNC1_PR} {sh_[:8]}) rc=1, CONFLICT {",".join(fl[:4]) or "?"}: '
+                        f'held until #{SYNC1_PR} merges, then the owner restacks (signer .69 SYNC1)')
+            return cnc % f'merge-tree(sim, sync) rc {r2}'
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    except Exception as e:
+        return cnc % ('error ' + type(e).__name__)
+
+def sync1_hold(p, H, reason, sh_fn, dirs=None, now=None):
+    """The by-name hold for a SYNC1 refusal: hold-int line (via QEDIT), train-hold label, HOLD-<PR>.txt in both rr dirs.
+    Returns the notes (each step that failed is named; the hold-int line is written first, so the queue stays shut)."""
+    dirs = dirs or SYNC1_HOLD_DIRS; ts = now or time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()); notes = []
+    line = f'{p} {reason} [signer .69 SYNC1 {ts} at {H[:8]}; L9 lifts by hand after #{SYNC1_PR} merges]'
+    hf = dirs[0] + '/hold-int.txt'
+    try:
+        have = any((l.split(None, 1) or [''])[0] == str(p) for l in open(hf)) if os.path.exists(hf) else False
+        if not have: QEDIT.edit(hf, 'append', line)
+    except Exception as e: notes.append('hold-int line NOT written: ' + type(e).__name__)
+    rc, o = sh_fn(['gh', 'pr', 'edit', str(p), '-R', REPO, '--add-label', 'train-hold'], t=30)
+    if rc != 0: notes.append('train-hold label NOT added (rc %s)' % rc)
+    for d in dirs:
+        try:
+            hp = os.path.join(d, f'HOLD-{p}.txt')
+            if not os.path.exists(hp):
+                with open(hp + '.new', 'w') as fh: fh.write(line + '\n')
+                os.replace(hp + '.new', hp)
+        except Exception as e: notes.append(f'HOLD file NOT written in {d}: ' + type(e).__name__)
+    return notes
+
 SCRIPTS_ONLY_ZERO = 'T: zero tests reported at this head'
 SELF_CASE_RE = re.compile(r'(?m)^[ \t]*(?:[^\s|()#]+\|)*["\']?--self-test["\']?(?:\|[^\s|()]+)*\)')
 
@@ -4317,7 +4403,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-14.68+sec:'   # .68 L9 14 Dec SMOREDYIELD (XO route (a), observer read): for #86447 only, the SMO red-step refusal yields to an exact CARRY-ROW line when every red sync-mo step is a sole step-A2 checksum refusal on the PR own M migrations and an exact R line exists (smo_red_yield)   # .67 L9 14 Dec SCREENPLAY (XO ruling (a), #86543): every .ts under e2e/screenplay/ is an E2E-BROWSER note like e2e/helpers, no row   # .66 L9 14 Dec RAW-ABS (optimiser find, XO install-first): a step RAW= path counts only when absolute and readable, so the echoed script text RAW=$R; no longer blanks the first step   # .65 L9 14 Dec ARM-INHERITED v3 (observer 18:39 AEDT): merge-base bound at definition, both-capped tails drop their first line, base arm files in the skip signature. .64 L9 14 Dec ARM-INHERITED (XO 18:02 AEDT (a), observer shape-OK 18:07): an arm red matched line for line on a PR-less base arm at the merge-base / base tip / (sync) main tip is credited
+GRADE_VERSION = '2026-12-14.69+sec:'   # .69 L9 14 Dec SYNC1 (XO order ~14:2xZ): no int PR is queued unless merge-tree(int tip + PR, then the CURRENT #86447 head) is rc 0 in that round; else hold-int + label + HOLD files, fail closed
+_GV68 = '2026-12-14.68+sec:'   # .68 L9 14 Dec SMOREDYIELD (XO route (a), observer read): for #86447 only, the SMO red-step refusal yields to an exact CARRY-ROW line when every red sync-mo step is a sole step-A2 checksum refusal on the PR own M migrations and an exact R line exists (smo_red_yield)   # .67 L9 14 Dec SCREENPLAY (XO ruling (a), #86543): every .ts under e2e/screenplay/ is an E2E-BROWSER note like e2e/helpers, no row   # .66 L9 14 Dec RAW-ABS (optimiser find, XO install-first): a step RAW= path counts only when absolute and readable, so the echoed script text RAW=$R; no longer blanks the first step   # .65 L9 14 Dec ARM-INHERITED v3 (observer 18:39 AEDT): merge-base bound at definition, both-capped tails drop their first line, base arm files in the skip signature. .64 L9 14 Dec ARM-INHERITED (XO 18:02 AEDT (a), observer shape-OK 18:07): an arm red matched line for line on a PR-less base arm at the merge-base / base tip / (sync) main tip is credited
 _GV63 = '2026-12-14.63+sec:'   # .63 L9 14 Dec VACOK (XO MINUTE 16:06 AEDT (2)): the gate-row vacuity screen does not count a passing libtest line "test <name> ... ok" (a name may say skip); "... ignored", FAILED and every other line still count
 _GV62 = '2026-12-14.62+sec:'   # .62 L9 14 Dec SMOCARRY (XO 16:0x AEDT): an exact XO line may clear the 'no green sync migration-order row' reason by a named row the signer reads as PASS on the merged tree (smo_carry)
 _GV61 = '2026-12-14.61+sec:'   # .61 L9 14 Dec NXTLI: the nextest collector and FOLD_PROG_RE read ONLY the groups.tsv fold targets (api_NN, api_tli_N, api_cluster_N, api_frontend, api_harness, api_hooks, api_topology) as fold programs, so a file folded into one is credited by its own nextest PASS ids
@@ -7087,6 +7174,13 @@ def queue_tail(p, m, H, r, why, queue, qf, stop):
         if mo_:
             r['not_queued'] = mo_; stopped = True
             if withdraw(RR + '/' + qf, p, H): r['withdrawn'] = 'WITHDRAWN (' + mo_ + ')'
+    if not why and queue and not stopped and not stop and m['baseRefName'] == TARGET:   # .69 SYNC1: never queue an int PR that breaks the sync
+        s1_ = sync1_refusal(p, H, sh)
+        if s1_:
+            r['not_queued'] = s1_; stopped = True
+            n1_ = sync1_hold(p, H, s1_, sh)
+            if n1_: r['hold'] = '; '.join(n1_)
+            if withdraw(RR + '/' + qf, p, H): r['withdrawn'] = 'WITHDRAWN (' + s1_ + ')'
     if not why and queue and not stopped and m['baseRefName'] in QUEUES:
         q = RR + '/' + QUEUES[m['baseRefName']]; line = f"{p} {H} {m['baseRefName']}"
         try: rtxt = open(os.path.join(OK, H)).read()

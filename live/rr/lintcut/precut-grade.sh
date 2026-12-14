@@ -46,15 +46,15 @@ s8=${S:0:8}; H=${L6_SCHED_HOST:-worker_b}; C=/home/reviewer/src/sample_project6;
 fetch() {  # fetch <tag> <outfile>: the row log(s) detached/<tag>-<sha8>-*.log, read-only
   if [ -n "${PRECUT_LOG_DIR:-}" ]; then cat "$PRECUT_LOG_DIR"/$1-$s8-*.log > $2 2>/dev/null
   elif [ -n "${PRECUT_HOST_ROOT:-}" ]; then cat "$PRECUT_HOST_ROOT"/detached/$1-$s8-*.log > $2 2>/dev/null
-  else bash /var/tmp/lane-fleet/bh.sh $H run "cat ~/review_lane/detached/$1-$s8-*.log 2>/dev/null" < /dev/null > $2 2>/dev/null; fi; }   # < /dev/null: ssh reads stdin and would eat the grade loop
+  else bash /var/tmp/lane-fleet/bh.sh $H run "cat ~/review_lane/detached/$1-$s8-*.log 2>/dev/null" < /dev/null > $2 2>/dev/null || : > $2; fi; }   # < /dev/null: ssh reads stdin and would eat the grade loop
 fetchout() {  # fetchout <pptag> <outfile>: a cut33pp row's step outputs raw/<pptag>/<sha8>-*.out, read-only
   if [ -n "${PRECUT_LOG_DIR:-}" ]; then cat "$PRECUT_LOG_DIR"/$1/$s8-*.out > $2 2>/dev/null
   elif [ -n "${PRECUT_HOST_ROOT:-}" ]; then cat "$PRECUT_HOST_ROOT"/raw/$1/$s8-*.out > $2 2>/dev/null
-  else bash /var/tmp/lane-fleet/bh.sh $H run "cat ~/review_lane/raw/$1/$s8-*.out 2>/dev/null" < /dev/null > $2 2>/dev/null; fi; }   # < /dev/null: ssh reads stdin and would eat the grade loop
+  else bash /var/tmp/lane-fleet/bh.sh $H run "cat ~/review_lane/raw/$1/$s8-*.out 2>/dev/null" < /dev/null > $2 2>/dev/null || : > $2; fi; }   # < /dev/null: ssh reads stdin and would eat the grade loop
 fetchgl() {  # fetchgl <tag> <outfile>: the row's full gate logs raw/gate-logs/<tag>-<sha8>-*.log, read-only (zlfloor v3.1)
   if [ -n "${PRECUT_LOG_DIR:-}" ]; then cat "$PRECUT_LOG_DIR"/gate-logs/$1-$s8-*.log > $2 2>/dev/null
   elif [ -n "${PRECUT_HOST_ROOT:-}" ]; then cat "$PRECUT_HOST_ROOT"/raw/gate-logs/$1-$s8-*.log > $2 2>/dev/null
-  else bash /var/tmp/lane-fleet/bh.sh $H run "cat ~/review_lane/raw/gate-logs/$1-$s8-*.log 2>/dev/null" < /dev/null > $2 2>/dev/null; fi; }
+  else bash /var/tmp/lane-fleet/bh.sh $H run "cat ~/review_lane/raw/gate-logs/$1-$s8-*.log 2>/dev/null" < /dev/null > $2 2>/dev/null || : > $2; fi; }
 nx2cargo() {  # nx2cargo <log>: each nextest "FAIL [ 1.0s] (i/n) <crate>::<bin> <test>" line once, in cargo form (as sched-wholesuite-grade.sh)
   awk 'match($0, /^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT) +\[ *[0-9.]+s\] +(\([0-9]+\/[0-9]+\) +)?/) { r = substr($0, RLENGTH + 1); n = split(r, a, / +/)
     if (n < 2) next; b = a[1]; t = a[2]; if (b ~ /::/) { sub(/^[^:]*::/, "", b); sub(/^(bin|test|bench|example)\//, "", b) } else gsub(/-/, "_", b)
