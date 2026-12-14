@@ -5,7 +5,7 @@ Usage: cut_watch_check.py <cut-head40>   (run with python3 -I; stdlib only)
 
 A record APPLIES to the cut only when the PR's merge commit is an ancestor of the cut head.
 An applicable record CLEARS only on evidence: an ended row in state.db whose sha contains the
-merge commit, where the record's step ran with rc 0 (and, for named items, every named test shows
+merge commit and is the cut head or a commit the cut contains (CUT-HEAD, XO 14 Dec), where the record's step ran with rc 0 (and, for named items, every named test shows
 `test ... ok` in that row's log). There is no override flag.
 
 Exit: 0 no OPEN; 1 any OPEN or UNKNOWN; 2 cannot look.
@@ -83,6 +83,14 @@ def is_ancestor(a, b):
             rc = git("merge-base", "--is-ancestor", a, b).returncode
             _anc[key] = True if rc == 0 else False if rc == 1 else None
     return _anc[key]
+
+
+def in_cut(sha, cut):
+    """True only if sha is a local commit that the cut contains (the cut itself included). Never fetches: a commit
+    the cut contains is local wherever the cut is, so a commit that is not local is not in the cut."""
+    if git("cat-file", "-e", sha + "^{commit}").returncode != 0:
+        return False
+    return git("merge-base", "--is-ancestor", sha, cut).returncode == 0
 
 
 def commit_time(sha):
@@ -341,22 +349,37 @@ def item_state(con, rec, label, text, it):
     return "absent (suite summary passed=%d < N=%d of the red run)" % (best, n)
 
 
+# LABEL-ALIAS (XO 14 Dec): a record step -> the other exact step labels whose run also decides it. One way only, and
+# only where the alias is the stricter run: scripts/check-full-surface-classification.sh is a wrapper that runs
+# scripts/full-surface-classification-lane.sh --debug-only, so a full lane run (both arms) decides a check record,
+# but a check (debug-only) green never decides a lane record. Exact names only; no prefix or pattern match.
+LABEL_ALIASES = {
+    "T:check-full-surface-classification": ("T:full-surface-classification-lane",),
+}
+
+
 def candidate_rows(con, label):
-    """Ended rows whose steps ran `label`, every entry of it rc 0; newest first."""
+    """Ended rows whose steps ran `label` (or an exact LABEL_ALIASES alias of it), every such entry rc 0; newest first."""
     out = []
     q = ("SELECT tag, sha, steps, started_at, ended_at, host FROM rows WHERE state = 'ended' "
          "AND sha IS NOT NULL AND steps LIKE ? ESCAPE '\\' ORDER BY ended_at DESC")
-    like = "%" + label.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-    for tag, sha, steps, t0, t1, host in con.execute(q, (like,)):
-        try:
-            st = json.loads(steps)
-            rcs = [e[0] for e in st if isinstance(e, list) and len(e) == 2 and e[1] == label]
-        except (ValueError, TypeError):
-            continue
-        if not rcs:
-            continue
-        out.append({"tag": tag, "sha": (sha or "").lower(), "green": all(rc == 0 for rc in rcs),
-                    "rcs": rcs, "started_at": t0, "ended_at": t1, "host": host})
+    labels = (label,) + tuple(LABEL_ALIASES.get(label, ()))
+    seen = set()
+    for lab in labels:
+        like = "%" + lab.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        for tag, sha, steps, t0, t1, host in con.execute(q, (like,)):
+            if tag in seen:
+                continue
+            try:
+                st = json.loads(steps)
+                rcs = [e[0] for e in st if isinstance(e, list) and len(e) == 2 and e[1] in labels]
+            except (ValueError, TypeError):
+                continue
+            if not rcs:
+                continue
+            seen.add(tag)
+            out.append({"tag": tag, "sha": (sha or "").lower(), "green": all(rc == 0 for rc in rcs),
+                        "rcs": rcs, "started_at": t0, "ended_at": t1, "host": host})
     # MED-2 newest wins: newest first by ended_at, then started_at, then tag
     out.sort(key=lambda r: (r["ended_at"] or 0, r["started_at"] or 0, r["tag"]), reverse=True)
     return out
@@ -378,14 +401,22 @@ def judge(con, cut, rec):
         return "NOT-APPLICABLE", "merge %s not in cut head" % m[:8]
     label, names, rule = requirement(rec)
     mt = commit_time(m)
-    # MED-2: walk contained ended rows newest first. A red step or a FAILED named item decides OPEN
+    # MED-2: walk contained ended rows (at the cut or a commit it contains) newest first. A red step or a FAILED named item decides OPEN
     # (anything older, green or not, is outranked); a fully green row decides CLEARED; a green row
     # with no evidence either way is passed over to the next older row.
-    contained, short = 0, []
+    contained, short, outside = 0, [], 0
     for row in candidate_rows(con, label):
         if mt is not None and isinstance(row["started_at"], int) and row["started_at"] < mt - MERGE_SLACK:
             continue
-        if not HEX40.match(row["sha"]) or is_ancestor(m, row["sha"]) is not True:
+        if not HEX40.match(row["sha"]):
+            continue
+        # CUT-HEAD (XO MAJOR 14 Dec): only a row at the cut, or at a commit the cut contains, decides. A row on
+        # another head (a side branch that also contains the merge) neither reopens nor clears the record. Checked
+        # first and without a fetch: every commit the (local, full-history) cut contains is already local.
+        if not in_cut(row["sha"], cut):
+            outside += 1
+            continue
+        if is_ancestor(m, row["sha"]) is not True:
             continue
         contained += 1
         at = "%s@%s" % (row["tag"], row["sha"][:8])
@@ -408,7 +439,8 @@ def judge(con, cut, rec):
             return "CLEARED", "by " + at
         short.append("%s %s rc 0 but %s" % (at, label, "; ".join("%s %s" % (n[:80], st) for n, st in missing[:3])))
     if contained == 0:
-        return "OPEN", "no ended row at a head containing merge %s ran %s" % (m[:8], label)
+        return "OPEN", "no ended row at a head containing merge %s ran %s%s" % (
+            m[:8], label, " (%d row(s) at heads outside the cut not counted)" % outside if outside else "")
     return "OPEN", "named test(s) not shown ok: " + short[0] + (" (+%d more rows)" % (len(short) - 1) if len(short) > 1 else "")
 
 
