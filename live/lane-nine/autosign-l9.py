@@ -153,8 +153,8 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
       while (match(u, /cargo clippy/)) { pre=substr(u, 1, RSTART-1); rest=substr(u, RSTART); ra=ub+RSTART-1; ub=ub+RSTART+11; u=substr(u, RSTART+12); n++; s=index(rest, ";"); x=(s ? substr(rest, 1, s-1) : rest); aft=(s ? substr(rest, s+1) : ""); w=1
         pw=((pre ~ /(; |&& |then |do )$/) ? 1 : ((pre ~ /(; |&& |then |do )\( $/) ? 2 : 0)); if (!pw) w=0; gsub(/ [0-9]*>&[0-9]+/, "", x); gsub(/ [0-9]*>>? *[^ ;|&<>]+/, "", x); sub(/ && echo [A-Za-z0-9_.:=-]+( [A-Za-z0-9_.:=-]+)* *$/, "", x); if (pw == 2) { if (x ~ /^[^()]* \)$/ && !index(substr(hs, ra - 2, 2 + (s ? s - 1 : length(rest))), "\036")) sub(/ \)$/, "", x); else w=0 } if (x ~ /[|&<>`]/ || aft !~ /^ *r=\$\?/) w=0; c=x }
       k=acc; sub(/cd backend;/, "", k); if (n) print "@@CL " F " " lb " " n " " ((k ~ /(^|[^A-Za-z0-9_.\/-])(cd|pushd)([ \t";]|$)/) ? 1 : 0) " " w " " c } }' "$f"   # L9 6 Dec (L3 report #85887; GO pending): a clippy call may also be the ONLY command of a subshell "( cargo clippy ... ) > f 2>&1; r=$?" opened right after ; && then do (its rc is clippy's), with no line break anywhere from "(" to the ";" after ")" (observer 17:29; hs = the header joined with \036, same offsets as hb). XO 5 Dec clippy rule: each step's cargo clippy call(s) from the row's own launch header; w=1 only when the call sits at a command position and its rc is the step's (redirections only, then "; r=$?"); cd=1 when any cd/pushd other than the launcher's first "cd backend;" precedes it
-  awk -v F="$f" 'function an(l) { gsub(/\r/, "", l); if (l ~ /^SYNC-MIGRATION-ORDER SCRIPT blob=[0-9a-f]+$/) { b=l; sub(/^SYNC-MIGRATION-ORDER SCRIPT blob=/, "", b) } else if (l ~ /^SYNC-MIGRATION-ORDER VERDICT=/) v=l; else if (l ~ /^DATA-CHANGING: /) dcl=l }
-    /^== rc=[0-9]+ / { if (raw != "") { r=raw; while ((getline x < r) > 0) an(x); close(r) } if (v != "") { if (dcl != "") print "@@SMOD " F " " $3 " " dcl; print "@@SMO " F " " $2 " " $3 " blob=" (b == "" ? "-" : b) " " v }; v=""; b=""; dcl=""; raw=""; next }
+  awk -v F="$f" 'function an(l) { gsub(/\r/, "", l); if (l ~ /^SYNC-MIGRATION-ORDER SCRIPT blob=[0-9a-f]+$/) { b=l; sub(/^SYNC-MIGRATION-ORDER SCRIPT blob=/, "", b) } else if (l ~ /^SYNC-MIGRATION-ORDER VERDICT=/) v=l; else if (l ~ /^DATA-CHANGING: /) dcl=l; else if (l ~ /^\[[A-Za-z0-9_-]+\] /) { if (!(l in sst)) { sst[l]=1; nst++; if (l ~ /^\[[A-Za-z0-9_-]+\] [A-Za-z-]+: the sync head.s migrations do not apply on top of the tip/) a2s++ } } else if (match(l, /migration [0-9]+ was previously applied but has been modified/)) { mv=substr(l, RSTART+10); sub(/ .*/, "", mv); if (!(mv in smv)) { smv[mv]=1; mods=mods (mods == "" ? "" : ",") mv } } }
+    /^== rc=[0-9]+ / { if (raw != "") { r=raw; while ((getline x < r) > 0) an(x); close(r) } if (v != "") { if (dcl != "") print "@@SMOD " F " " $3 " " dcl; print "@@SMO " F " " $2 " " $3 " blob=" (b == "" ? "-" : b) " " v; print "@@SMOX " F " " $3 " nst=" (nst+0) " a2=" (a2s+0) " mods=" (mods == "" ? "-" : mods) }; v=""; b=""; dcl=""; raw=""; delete sst; delete smv; nst=0; a2s=0; mods=""; next }
     { if (match($0, /RAW=\/[^ ;]+/)) { rp=substr($0, RSTART+4, RLENGTH-4); if ((getline rpl < rp) >= 0) { close(rp); raw=rp } }; an($0) }' "$f"   # XO 6 Dec SMO layer: L3's sync migration-order verdict + script blob, per step
   awk -v F="$f" '/^== rc=[0-9]+ / || /^LOAD-START / || /^-- tail$/{ exit } { hb=hb " " $0 } END { t=hb; gsub(/[ \t]+/, " ", t); s=t; xf=(t ~ /export -f|declare -[a-z]*f[a-z]*x|declare -[a-z]*x[a-z]*f/)
       gsub(/unset( [A-Za-z_][A-Za-z0-9_]*)+ *;/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_PG_HOST=(127\.0\.0\.(2|12)|\$\{L6_PG_HOST:-127\.0\.0\.12\})([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])NOSTROMO_CARGO_LOCK=(\$l6T\.buildlock|\/home\/builder\/locks\/cargo-[0-9a-z]+\.lock)([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUSTC_WRAPPER=\/home\/builder\/locks\/rustc-sem\.sh([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_INCREMENTAL=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_DEBUG=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_STRIP=symbols([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUST_TEST_THREADS=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANES=10-33([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANE_WAIT=1800([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])L6_RAMPG_OFF=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])PUB_CACHE=\/var\/tmp\/builder-check-chat-tests-pub-cache([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])l6T=\$\{CARGO_TARGET_DIR:-\}([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])\[ "\$SAMPLECI_TEST_PG_HOST" = 127\.0\.0\.12 \]([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])BUILD-LOCK-FILE=\$NOSTROMO_CARGO_LOCK([ ;)]|$)/, " ", t);gsub(/(^|[ ;(])SAMPLECI_TEST_PG_HOST=(127\.0\.0\.(2|12)|\$\{L6_PG_HOST:-127\.0\.0\.12\})([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])NOSTROMO_CARGO_LOCK=(\$l6T\.buildlock|\/home\/builder\/locks\/cargo-[0-9a-z]+\.lock)([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUSTC_WRAPPER=\/home\/builder\/locks\/rustc-sem\.sh([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_INCREMENTAL=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_DEBUG=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_STRIP=symbols([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUST_TEST_THREADS=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANES=10-33([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANE_WAIT=1800([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])L6_RAMPG_OFF=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])PUB_CACHE=\/var\/tmp\/builder-check-chat-tests-pub-cache([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])l6T=\$\{CARGO_TARGET_DIR:-\}([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])\[ "\$SAMPLECI_TEST_PG_HOST" = 127\.0\.0\.12 \]([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])BUILD-LOCK-FILE=\$NOSTROMO_CARGO_LOCK([ ;)]|$)/, " ", t);gsub(/(^|[ ;(])SAMPLECI_TEST_PG_HOST=(127\.0\.0\.(2|12)|\$\{L6_PG_HOST:-127\.0\.0\.12\})([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])NOSTROMO_CARGO_LOCK=(\$l6T\.buildlock|\/home\/builder\/locks\/cargo-[0-9a-z]+\.lock)([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUSTC_WRAPPER=\/home\/builder\/locks\/rustc-sem\.sh([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_INCREMENTAL=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_DEBUG=0([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])CARGO_PROFILE_(DEV|TEST)_STRIP=symbols([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])RUST_TEST_THREADS=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANES=10-33([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])SAMPLECI_TEST_LANE_WAIT=1800([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])L6_RAMPG_OFF=1([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])PUB_CACHE=\/var\/tmp\/builder-check-chat-tests-pub-cache([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])l6T=\$\{CARGO_TARGET_DIR:-\}([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])\[ "\$SAMPLECI_TEST_PG_HOST" = 127\.0\.0\.12 \]([ ;)]|$)/, " ", t); gsub(/(^|[ ;(])BUILD-LOCK-FILE=\$NOSTROMO_CARGO_LOCK([ ;)]|$)/, " ", t);
@@ -1554,6 +1554,8 @@ def collect(h8s):
                     logs[p[1]].setdefault('gateev', {})[ev['script']] = ev
             elif p[0] == '@@SMO' and p[1] in logs and len(p) >= 6 and re.fullmatch(r'rc=\d+', p[2]) and p[4].startswith('blob='):   # XO 6 Dec SMO layer
                 logs[p[1]].setdefault('smo', []).append((p[3], int(p[2][3:]), p[4][5:], ' '.join(p[5:])))
+            elif p[0] == '@@SMOX' and p[1] in logs and len(p) == 6 and re.fullmatch(r'nst=[0-9]+', p[3]) and re.fullmatch(r'a2=[0-9]+', p[4]) and p[5].startswith('mods='):   # .68 SMOREDYIELD: per SMO step, its distinct [label] stop lines and checksum-refused versions
+                logs[p[1]].setdefault('smox', {}).setdefault(p[2], []).append({'nst': int(p[3][4:]), 'a2': int(p[4][3:]), 'mods': [] if p[5] == 'mods=-' else p[5][5:].split(',')})
             elif p[0] == '@@SMOD' and p[1] in logs and len(p) >= 4:   # observer 10:28 variant: the step's DATA-CHANGING line
                 logs[p[1]].setdefault('smod', {})[p[2]] = ' '.join(p[3:])
             elif p[0] == '@@RC' and p[1] in logs and len(p) >= 8:   # XO 6 Dec: "@@RC <log> <label> shipped=<n> shipped_before_ok=<n> ok=<n> n=<N> sn=<shipped entries>"
@@ -4315,7 +4317,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-14.67+sec:'   # .67 L9 14 Dec SCREENPLAY (XO ruling (a), #86543): every .ts under e2e/screenplay/ is an E2E-BROWSER note like e2e/helpers, no row   # .66 L9 14 Dec RAW-ABS (optimiser find, XO install-first): a step RAW= path counts only when absolute and readable, so the echoed script text RAW=$R; no longer blanks the first step   # .65 L9 14 Dec ARM-INHERITED v3 (observer 18:39 AEDT): merge-base bound at definition, both-capped tails drop their first line, base arm files in the skip signature. .64 L9 14 Dec ARM-INHERITED (XO 18:02 AEDT (a), observer shape-OK 18:07): an arm red matched line for line on a PR-less base arm at the merge-base / base tip / (sync) main tip is credited
+GRADE_VERSION = '2026-12-14.68+sec:'   # .68 L9 14 Dec SMOREDYIELD (XO route (a), observer read): for #86447 only, the SMO red-step refusal yields to an exact CARRY-ROW line when every red sync-mo step is a sole step-A2 checksum refusal on the PR own M migrations and an exact R line exists (smo_red_yield)   # .67 L9 14 Dec SCREENPLAY (XO ruling (a), #86543): every .ts under e2e/screenplay/ is an E2E-BROWSER note like e2e/helpers, no row   # .66 L9 14 Dec RAW-ABS (optimiser find, XO install-first): a step RAW= path counts only when absolute and readable, so the echoed script text RAW=$R; no longer blanks the first step   # .65 L9 14 Dec ARM-INHERITED v3 (observer 18:39 AEDT): merge-base bound at definition, both-capped tails drop their first line, base arm files in the skip signature. .64 L9 14 Dec ARM-INHERITED (XO 18:02 AEDT (a), observer shape-OK 18:07): an arm red matched line for line on a PR-less base arm at the merge-base / base tip / (sync) main tip is credited
 _GV63 = '2026-12-14.63+sec:'   # .63 L9 14 Dec VACOK (XO MINUTE 16:06 AEDT (2)): the gate-row vacuity screen does not count a passing libtest line "test <name> ... ok" (a name may say skip); "... ignored", FAILED and every other line still count
 _GV62 = '2026-12-14.62+sec:'   # .62 L9 14 Dec SMOCARRY (XO 16:0x AEDT): an exact XO line may clear the 'no green sync migration-order row' reason by a named row the signer reads as PASS on the merged tree (smo_carry)
 _GV61 = '2026-12-14.61+sec:'   # .61 L9 14 Dec NXTLI: the nextest collector and FOLD_PROG_RE read ONLY the groups.tsv fold targets (api_NN, api_tli_N, api_cluster_N, api_frontend, api_harness, api_hooks, api_topology) as fold programs, so a file folded into one is credited by its own nextest PASS ids
@@ -6215,6 +6217,53 @@ def smo_carry(G_, p, H, rsn0, added, tr, want, sh_fn, carry_logs=None, path=None
     return (True, [f'SMO: CARRY {fn} PASS start_mig={pm.group(3)} head_mig={pm.group(4)} added={n} out_of_order={n} data_changing=0 script={want[:12]}',
                    f'XO-GO one-off (SMO carry, exact head/reason/row): {ruling or "no ruling text"}'])
 
+# .68 SMOREDYIELD (XO route (a) 14 Dec, observer read first): THIS PATH EXISTS FOR #86447 ONLY. After #86447 lands, int carries the
+# Option A text of the two notification migrations and plain-int sync migration-order rows pass by themselves. Ask the XO and the
+# observer before reusing it (or widening SMO_RED_YIELD_PRS). The red return in smo_gate ("a red/NO-DATA sync migration-order step
+# at the same inputs") yields ONLY when ALL hold: the PR is in SMO_RED_YIELD_PRS; (i) an exact CARRY-ROW line for this PR, head and
+# no-green-row reason exists and smo_carry passes it with every existing check unchanged (smo_gate runs it); (ii) EVERY red
+# sync-migration-order step at this head and these inputs is VERDICT=FAIL rc!=0 (NO-DATA refuses) whose log shows exactly ONE
+# distinct "[label] ..." stop line, the step-A2 "the sync head.s migrations do not apply on top of the tip", and whose migrator
+# error names only versions "migration N was previously applied but has been modified" that are this PR's own M files in
+# backend/migrations (M from the merge-base AND from the integration tip); (iii) an exact head-bound line
+# "<PR> <head40> R: T:<label> newest rc=<rc>" (optionally "(<log>)") in XO_GO_FILE for each such red step.
+# xo_go_apply still never drops an SMO: reason (line "observer 10:28" there stays as is).
+SMO_RED_YIELD_PRS = {'16447'}
+SMO_A2_FILES_RE = re.compile(r'backend/migrations/([0-9]{8,})_[^/]+\.sql')
+def smo_red_yield(G_, p, H, mb, base, rsn0, reds_s, logs, sh_fn, path=None):
+    """(True, notes) when the red return may yield to the carry; else (False, [why]) ([] = no carry line: the red reason stays as it was)."""
+    if not [c for c in smo_carry_lines(path) if c[0] == str(p) and c[1] == H and c[2] == rsn0]: return (False, [])
+    if str(p) not in SMO_RED_YIELD_PRS: return (False, [f'#{p} is not in SMO_RED_YIELD_PRS (this path is for #86447 only)'])
+    if not reds_s: return (False, ['no red step'])
+    def mset(a, b):
+        rc_, o_ = sh_fn(['git', '-C', G_, 'diff', '--no-renames', '--name-status', a, b, '--', 'backend/migrations'])
+        if rc_ != 0: return None
+        return {m_.group(1) for x in o_.splitlines() if x.startswith('M\t') for m_ in [SMO_A2_FILES_RE.fullmatch(x[2:].strip())] if m_}
+    m1, m2 = mset(mb, H), mset(base, H)
+    if m1 is None or m2 is None: return (False, ['could not list the PR M files in backend/migrations'])
+    mv = m1 & m2
+    if not mv: return (False, ['this PR modifies no migration (no M file from both the merge-base and the tip)'])
+    try: lines = open(path or XO_GO_FILE).read().splitlines()
+    except OSError: return (False, ['XO_GO_FILE unreadable'])
+    rl = set()
+    for l in lines:
+        body = l.partition('#')[0]; f_ = body.split(None, 2)
+        if len(f_) == 3 and f_[0] == str(p) and f_[1] == H: rl.add(f_[2].strip())
+    notes = []
+    for f, lab, vd, rc_ in reds_s:
+        if vd != 'FAIL' or rc_ == 0: return (False, [f'{f} {lab} VERDICT={vd} rc={rc_} is not a FAIL'])
+        xs = (logs.get(f) or {}).get('smox', {}).get(lab) or []
+        if not xs: return (False, [f'{f} {lab}: its stop line was not read'])
+        for x in xs:
+            if x['nst'] != 1 or x['a2'] != 1: return (False, [f'{f} {lab}: not a sole step-A2 stop ({x["nst"]} stop line(s), A2={x["a2"]})'])
+            if not x['mods']: return (False, [f'{f} {lab}: no checksum refusal named'])
+            bad = [v for v in x['mods'] if v not in mv]
+            if bad: return (False, [f'{f} {lab}: checksum refusal on {",".join(bad)}, not among this PR M files {",".join(sorted(mv))}'])
+        if not ({f'R: T:{lab.removeprefix("T:")} newest rc={rc_}', f'R: T:{lab.removeprefix("T:")} newest rc={rc_} ({f})'} & rl):
+            return (False, [f'no exact head-bound line "{p} {H} R: T:{lab.removeprefix("T:")} newest rc={rc_}"'])
+        notes.append(f'SMO: RED-YIELD {f} {lab} FAIL rc={rc_}: sole step-A2 stop, checksum refusal on {",".join(sorted({v for x in xs for v in x["mods"]}))} (this PR M files {",".join(sorted(mv))}), exact R line present')
+    return (True, notes)
+
 def smo_gate(G_, p, H, logs, sh_fn=None, carry_logs=None):
     """(reasons, notes) for a SYNC (sync_gate calls it only then)."""
     sh_fn = sh_fn or sh; base = f'refs/l9s/base-{p}'; h8 = H[:8]
@@ -6231,7 +6280,7 @@ def smo_gate(G_, p, H, logs, sh_fn=None, carry_logs=None):
         tr[k] = o[:12]
     want, src = smo_want(G_, sh_fn)
     if not want: return ([f'SMO: sync migration-order check could not look ({src}): refuse'], [])
-    n = len(added); good = []; reds = []; other = []
+    n = len(added); good = []; reds = []; other = []; reds_s = []
     for f in sorted(logs):
         for lab, rc_, blob, line in logs[f].get('smo', []):
             if not lab.startswith('T:sync-mo'): continue
@@ -6247,8 +6296,16 @@ def smo_gate(G_, p, H, logs, sh_fn=None, carry_logs=None):
             # a red / NO-DATA / malformed line at this head: stale only when it NAMES other trees; otherwise it counts (fail closed)
             if (kv.get('start_mig') not in (None, tr['start'])) or (kv.get('head_mig') not in (None, tr['head'])):
                 other.append(f'{f} {lab} {vd} rc={rc_} on other trees'); continue
-            reds.append(f'{f} {lab} VERDICT={vd} rc={rc_}')
-    if reds: return ([f'SMO: sync adds {n} migration(s): a red/NO-DATA sync migration-order step at the same inputs: {"; ".join(reds)[:300]}: refuse'], [])
+            reds.append(f'{f} {lab} VERDICT={vd} rc={rc_}'); reds_s.append((f, lab, vd, rc_))
+    if reds:
+        rsn_red = f'SMO: sync adds {n} migration(s): a red/NO-DATA sync migration-order step at the same inputs: {"; ".join(reds)[:300]}: refuse'
+        rsn0 = f'SMO: sync adds {n} migration(s): no green sync migration-order row for head {h8} on start_mig {tr["start"]} head_mig {tr["head"]}'
+        ok_y, yn = smo_red_yield(G_, p, H, mb, base, rsn0, reds_s, logs, sh_fn)   # .68 SMOREDYIELD (XO route (a), observer read): #86447 only
+        if ok_y:
+            ok_c, cw = smo_carry(G_, p, H, rsn0, added, tr, want, sh_fn, carry_logs)   # (i) the existing carry, every check unchanged
+            if ok_c: return ([], yn + cw)
+            return ([rsn_red + f' [red-yield: the carry refused: {(cw or ["no exact CARRY-ROW line"])[0][:240]}]'], [])
+        return ([rsn_red + (f' [red-yield refused: {yn[0][:240]}]' if yn else '')], [])
     if not good:
         rsn0 = f'SMO: sync adds {n} migration(s): no green sync migration-order row for head {h8} on start_mig {tr["start"]} head_mig {tr["head"]}'
         ok_c, cw = smo_carry(G_, p, H, rsn0, added, tr, want, sh_fn, carry_logs)   # .62 SMOCARRY (XO MINUTE 16:0x AEDT 14 Dec)
