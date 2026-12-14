@@ -328,6 +328,10 @@ print(base64.b64encode(json.dumps(d).encode()).decode())' 2>/dev/null) || l6rcb=
   # L6 4 Dec (XO item (3)): L6_GATEROW_ROOT_CWD=1 runs the gate itself from the repo root (env -C .., coreutils 9.4 on both hosts);
   # its wrappers (GATEROW_PRE, pre) and the GATEEV snippet still run from backend/. Unset or 0: the step text is byte-identical.
   gx="$run ../$g$ga"; [ "${L6_GATEROW_ROOT_CWD:-0}" = 1 ] && gx="env -C .. $run $g$ga"
+  # L6 15 Dec (XO order 18:4xZ, L1 measured): gates that read repo-relative paths run from the repo root whatever the flag:
+  # check-sampleci-mcp-confinement.sh opens deploy/sampleci/sampleci-mcp.service and failed rc=1 from backend/ on every head (main too).
+  # The signer credits `env -C .. bash scripts/<gate>` for an unpinned gate (autosign-l9.py:1393). Other gates: unchanged.
+  case "$g" in scripts/check-sampleci-mcp-confinement.sh) gx="env -C .. $run $g$ga";; esac
   l6nbx=; case "$g" in scripts/check-bin-target-tests.sh|scripts/check-vector-security-suites.sh) [ -n "$L6NB_PRE" ] && case " $ga " in *" --all "*|*" --files "*|*" --base "*|*" --plan "*|*" --self-test "*) ;; *) l6nbx=' ${nbb:-}';; esac;; esac; gx="$gx$l6nbx"   # rev 2: --base <mb> only when the step's overlay is ON (nbb set there); tl: none (comment above)
   # L6 6 Dec (XO MAJOR, #85912): a tests-lane step diffs from the slot clone's origin/main, which only moved when something pushed it
   # (56 of 58 slot clones sat at 47a10ee9, 5 Dec 18:03Z; 14 tl rows since 06:00Z ran on a stale base, 4 of them WHOLE-backend only

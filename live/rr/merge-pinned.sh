@@ -62,6 +62,13 @@ M=$(git ls-remote origin refs/heads/main | cut -f1 || true); [ "$M" = "$MAIN" ] 
 # HOLD-MAIN or HOLD-ALL written while this merge was being checked refuses it.
 for hf in HOLD-ALL HOLD-MAIN; do [ -e /var/tmp/example-lane/rr/$hf ] && { echo "STOP $hf present at squash time: $(head -c 120 /var/tmp/example-lane/rr/$hf)"; exit 6; }; done
 echo "main == $MAIN; files OK; merge-tree rc0; squash subject: $(head -n 1 "$SQS")"; [ "${DRY:-0}" = 1 ] && { echo "DRY: all guards pass, not merging"; exit 0; }
+# L6 15 Dec (XO YES 18:3xZ, diagnostic only; 3rd post-merge exit: #86271, #86542, #86729): from here on, any failing command
+# writes one MP-TRACE ERR line (line, rc, command) to stdout and to rr/merge-pinned-trace.log, and stderr is copied there too.
+# automerge.sh shows only tail -n 3 | cut -c1-240, which cut the cause off all three times. Exit codes and merges are unchanged.
+MPT=/var/tmp/example-lane/rr/merge-pinned-trace.log; echo "MP-TRACE $(date -u +%FT%TZ) #$PR ${HEAD:0:8} main ${MAIN:0:8} gh-pr-merge start" >> "$MPT" || true
+exec 2> >(tee -a "$MPT" >&2)
+trap 'mprc=$?; echo "MP-TRACE $(date -u +%FT%TZ) #$PR ERR line=$LINENO rc=$mprc cmd=${BASH_COMMAND:0:200}" | tee -a "$MPT"' ERR
 gh pr merge "$PR" --squash --match-head-commit "$HEAD" --subject "$(head -n 1 "$SQS")" --body-file "$SQB"
 sleep 3; B=$(gh pr view "$PR" --json mergeCommit -q .mergeCommit.oid); git fetch -q origin main
 echo "MERGED b=$B first-parent=$(git rev-parse "$B^") files=$(git diff --name-only "$B^" "$B" | tr '\n' ' ')"
+echo "MP-TRACE $(date -u +%FT%TZ) #$PR MERGED b=$B" >> "$MPT" || true

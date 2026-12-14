@@ -1080,6 +1080,11 @@ SELFTEST_STRICT = {
     # Its PASSING case lines name FAILED ("  ok   a coloured FAILED not in the baseline -> fail ..."), so the generic count reads bad=4
     # on a green run; its own failures print "  FAIL " (sbad). Keyed "+--self-test" (selftest_run: one exact launcher line); floor 13 below.
     'scripts/ci-test-baseline-grade.py+--self-test': r'SELF-TEST PASS',
+    # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): g065-t3-value-level-both-halves.sh --self-test ends on
+    # "SELFTEST passed=$pass failed=$fail" (:693 at main blob ec73ea43) and returns 0 only when fail is 0 AND pass >= 52 (:694); its passing
+    # arms print nothing, so checks=0 and a SELFTEST_STRICT_MIN floor would refuse every green run. The floor of 52 is IN the pattern
+    # (52-59, 60-99, or 3+ digits not starting 0) and must equal the script floor at :694: if that floor moves, change both together.
+    'scripts/g065-t3-value-level-both-halves.sh+--self-test': r'SELFTEST passed=(?:5[2-9]|[6-9][0-9]|[1-9][0-9]{2,}) failed=0',
     'scripts/check-issue-citations.py+--self-test': r'SELF-TEST PASSED \u2014 the predicate flags live residuals, ignores historical prose, scopes to present-tense surfaces, and the floor catches a dried-up scan',
     # L9 8 Dec (after-tag text; the observer's 05:09/05:10 one-off for #85846 0f4b7082 is the bridge): verify-post-deploy-readiness'
     # --self-test ends on a line with no counts ("\u2705 SELF-TEST GREEN ...", printed only with exit 0: :1513 at 0f4b7082; the
@@ -4501,7 +4506,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-15.74+sec:'   # .74 L9 15 Dec ANALYZE-FATAL (XO order, install first: stricter only): the pinned T:flutter-analyze literal runs flutter analyze --no-pub (infos fatal, the tip check form), not --no-fatal-infos
+GRADE_VERSION = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)
+_GV74 = '2026-12-15.74+sec:'   # .74 L9 15 Dec ANALYZE-FATAL (XO order, install first: stricter only): the pinned T:flutter-analyze literal runs flutter analyze --no-pub (infos fatal, the tip check form), not --no-fatal-infos
 _GV73 = '2026-12-15.73+sec:'   # .73 L9 15 Dec SUCCESSMAP2 (XO minute + observer): GATE_SUCCESS_MAP entries for scripts/test-demo-procurement-seed.py (its success-only PASS line, n >= 30) and scripts/test-license-mint-verify.sh (TEST-MINT: PASS)
 _GV72 = '2026-12-15.72+sec:'   # .72 L9 15 Dec SYNC1B (observer 01:21 follow-ups): a SYNC1 could-not-check is not queued that round but leaves no lasting hold (only rc 1 with named files holds); a spent gate prints every sync-1 hold still in hold-int each --queue round
 _GV71 = '2026-12-15.71+sec:'   # .71 L9 15 Dec NODE_DSOFT (observer 01:26 via XO): an unreadable node_d runner (VM, config, script shape) is skipped for the round with a loud stderr line, never COLLECT_FAIL; interims unchanged
