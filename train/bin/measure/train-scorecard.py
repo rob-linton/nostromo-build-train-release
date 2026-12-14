@@ -223,6 +223,28 @@ try:
     print(f"   PRE-PUSH rows (push first, XO 13 Dec; exceptions a-d): {ppn} rows {pp/3600/W:.1f} row-h/h; train evidence (rr/train-evidence-tags.txt): {evn} rows {ev/3600/W:.1f} row-h/h")
 except Exception as e:
     print(f"   PRE-PUSH rows: could not read ({e})")
+# observer 14 Dec 2026 (~12:42 AEDT): the critical class's width, read every hour. A CRIT pick is a slotpick-answers.log line
+# "<epoch> <hint> CRIT <slot>" (the hint may hold spaces). Route: main-base (its PR's base is main, from the store's changes),
+# list (its PR on rr/crit-prs.txt), else self-marked (a launch script set SLOTPICK_CRIT=1 itself). 14 Dec 00:25-01:25Z, before
+# the observer's ruling: 37 CRIT picks, of which 26 self-marked, and CRIT rows waited a median 27 min behind other CRIT rows.
+try:
+    crl = set(l.split()[0] for l in open(f"{RR}/crit-prs.txt") if l.strip() and l[0].isdigit()) if os.path.exists(f"{RR}/crit-prs.txt") else set()
+    cbase = dict(c.execute("select pr, base from changes"))
+    route = collections.Counter(); allpk = 0
+    with open(f"{RR}/slotpick-answers.log", "rb") as fh:
+        fh.seek(0, 2); fh.seek(max(0, fh.tell() - 64 * 1024 * 1024)); fh.readline()
+        for raw in fh:
+            p = raw.decode("utf-8", "replace").split()
+            if len(p) < 3 or not p[0].isdigit() or int(p[0]) < T0 or p[-1].endswith(":") or p[-1] in ("PAUSED", "NONE"): continue
+            allpk += 1
+            if not (len(p) >= 4 and p[-2] == "CRIT"): continue
+            m = re.search(r"(?<!\d)(1\d{4})(?!\d)", " ".join(p[1:-2])); pr = m.group(1) if m else None
+            route["list" if pr in crl else "main-base" if pr and cbase.get(int(pr)) == "main" else "self-marked"] += 1
+    n = sum(route.values())
+    print(f"   CRIT picks by route: {n} of {allpk} picks/{W:g}h: main-base {route['main-base']}, list {route['list']}, self-marked {route['self-marked']}"
+          + ("   (CRIT WIDE: self-marked rows queue the critical class behind itself)" if route["self-marked"] > max(3, n // 3) else ""))
+except Exception as e:
+    print(f"   CRIT picks by route: could not read ({e})")
 try:
     if S and avg < SLOTS / 2 and stall: print(f"   IDLE WHILE PRs WAIT: {SLOTS-avg:.0f} slots free on average with {len(stall)} ready PRs waiting for rows nothing has launched")
 except NameError:
