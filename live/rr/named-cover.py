@@ -141,7 +141,7 @@ def nx_named(pkg, fa, stems):
     k = os.environ.get('NAMED_NX_SLOTS') or str(min(4, len(stems)))
     if not re.fullmatch(r'[1-9][0-9]?', k): return None
     return (f'T:{pkg}-named|( D=$HOME/review_lane/raw/named; mkdir -p $D; R=$(mktemp -p $D {H[:8]}-api-XXXXXX.out) || exit 2; '
-            f'../scripts/nextest-lanes.sh --slots {k} --fresh test -- --locked -p {pkg}{fa}{ts} -E \'{fs}\' --no-fail-fast > $R 2>&1; l6r=$?; '
+            f'( ../scripts/nextest-lanes.sh --slots {k} --fresh test -- --locked -p {pkg}{fa}{ts} -E \'{fs}\' --no-fail-fast ) > $R 2>&1; l6r=$?; '
             "echo RAW=$R; grep -aE '^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT) \\[' $R | sed -E 's/\\[[^]]*\\]//' | sort -u; "
             "grep -aE '^ *Starting [0-9]+ tests? |^ *Summary \\[|^nextest-lanes: |^error' $R | tail -n 8; (exit $l6r) )")
 out = []
