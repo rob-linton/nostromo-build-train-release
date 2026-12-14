@@ -2,7 +2,7 @@
 # SERIAL gates (shared lane pool / build lock / live backend / fixed /tmp paths, per the 1 Dec read of all 47 arm
 # scripts) run one at a time in the normal environment; every other gate runs up to L6_ARM_PAR (default 4) at a time,
 # each with its own TMPDIR. Cargo stays blocked via the PATH stub, exactly as in the serial exec.
-import json, os, subprocess, sys, tempfile, threading, time, shutil, fcntl
+import json, os, re, subprocess, sys, tempfile, threading, time, shutil, fcntl
 NOLANE = "[test-lane] ERROR: no free lane"   # L6 3 Dec: a gate that never got a test lane did not run
 from concurrent.futures import ThreadPoolExecutor
 wt, selp, out = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -152,6 +152,12 @@ def run(i, private_tmp):
         res[i] = {"key": g["key"], "rc": "NOT-RUN", "secs": 0, "cargo_blocked": 0, "tail": why}
         with plock: print(f"GATE rc=NOT-RUN 0s {g['key']} ({why})", flush=True)
         return
+    # L6 15 Dec (L9, #86676): preview-hold at a PR head needs --pr N (the PR's own rows have no "(#N)" commit until the squash) and
+    # --pr-base (the PR's merge-base, from remote-arm-par.sh). Only when the manifest gives no args and both values are well formed.
+    if s == "scripts/check-preview-manual-hold.sh" and not args:
+        _pr, _mb = os.environ.get("L6_ARM_PR", ""), os.environ.get("L6_ARM_MB", "")
+        if re.fullmatch(r"[0-9]+", _pr) and re.fullmatch(r"[0-9a-f]{40}", _mb):
+            args = ["--pr", _pr, "--pr-base", _mb]
     cmd = (["python3", s] if s.endswith(".py") else ["bash", s]) + args
     env = dict(base_env); td = None
     if private_tmp:
