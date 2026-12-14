@@ -42,8 +42,13 @@ node_a_only_reds() {
 verdicts() {
   local out= key checkers c f t w r br best bt word others fv
   for row in "main|node_a-main main" "int|node_a-slow int"; do
-    key=${row%%|*}; checkers=${row#*|}; best=; bt=0; word=; others=; fv=
+    key=${row%%|*}; checkers=${row#*|}; best=; bt=0; word=; others=; fv=; pv=
     for c in $checkers; do f="$D/last-run-$c"; [ -f "$f" ] || continue
+      # L9 14 Dec (XO 20:3xZ, K-run): while $D/paused-<checker> exists that tier is PAUSED: the line shows its reason and its
+      # last word, and its GREEN never decides (a paused tier cannot read as a fresh green). Its RED or LINT-ONLY still
+      # stands and still decides (TIER-RED rule: only that tier running green clears it).
+      if [ -f "$D/paused-$c" ]; then pv="${pv:+$pv; }$c: PAUSED ($(head -c 100 "$D/paused-$c" | tr -d '\n')), last $(vof "$c")"
+        case $(vof "$c") in GREEN*) continue ;; esac; fi
       case $c in node_a-*) [ -f "$D/node_a-not-evidence" ] && { fv="$c: $(vof "$c"), not evidence"; continue; } ;; esac
       w=$(vof "$c"); w=${w%% *}; t=$(stat -c %Y "$f")
       # rank: RED 3 > LINT-ONLY 2 > GREEN 1; ties go to the newer last-run file
@@ -54,10 +59,12 @@ verdicts() {
       v="$key $(vof "$best") [$best]"
       for c in $checkers; do [ "$c" = "$best" ] && continue; [ -f "$D/last-run-$c" ] || continue
         case $c in node_a-*) [ -f "$D/node_a-not-evidence" ] && continue ;; esac
+        [ -f "$D/paused-$c" ] && continue
         others="${others:+$others; }$c: $(vof "$c")"; done
       [ -n "$others" ] && v="$v {$others}"
     fi
     [ -n "$fv" ] && v="$v [$fv]"
+    [ -n "$pv" ] && v="$v [$pv]"
     out="${out:+$out / }$v"
   done
   printf '%s' "$out"
