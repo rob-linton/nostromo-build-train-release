@@ -1,4 +1,13 @@
-# sccache-slot: a shared compile cache for the train's slots (BLOCKED in the basedirs form; fixed-path form under test)
+# sccache-slot: a shared compile cache for the train's slots (fixed-path form: observer YES for a shadow trial; basedirs form BLOCKED)
+
+> **Observer YES, 14 Dec 2026 ~17:44Z, for the fixed-path form**, with this bar set in advance: widen to worker_b's slots only
+> on ZERO unexplained verdict or test-count mismatches over the trial AND at least 15% less cargo time for the same row
+> kinds. Below that, remove it and put the effort into the test-program fold. Nothing whose output ships is ever built
+> through the cache. Route chosen by the optimiser: an worker_b shadow slot after window 2's rows are done, not the node_d
+> runner. That runner already builds in one kept worktree (`remote-wt/kept-aa8c0108b7ae`) with a shared warm target, so a
+> cache there would see little traffic and its gain would not carry to worker_b's new-path rows; M3 keeps one variable,
+> the host. Needs the XO minute (new software on the host, `bt-main.py` fixed worktree path per slot, `rustc-sem.sh`).
+
 
 > **14 Dec 2026, about 16:5xZ: the per-row `SCCACHE_BASEDIRS` form below FAILS the observer's test 5.** A cache hit returns the
 > object of the first worktree that compiled it, with that worktree's absolute paths. Library code that uses
