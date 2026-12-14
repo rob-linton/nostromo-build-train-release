@@ -35,7 +35,7 @@ GROUPS_ON=" ${CUTREADY_GROUPS:-con 3bin ctl ks img scr lkh tools chat ssf hooks 
 CS=/var/tmp/l1-rel39/crtools-steps.sh; CSH=$(sha256sum < $CS 2>/dev/null | cut -c1-8); [ "$CSH" = 840f5a75 ] || { echo "FAIL crtools steps file $CS sha=${CSH:-unreadable}, want 840f5a75: cut launch STOPPED, nothing launched $(date -u +%TZ)"; exit 3; }
 F="--features s3,azure,test-hooks,test-license-injection,dev-mock-storage,test-harness"
 I2FREE=""; I2LOAD=""
-i2state() { local o; o=$(timeout 60 bash ssh-interim.sh worker_b < $RR/cutready-free-i2.sh 2>/dev/null); I2LOAD=$(echo "$o" | head -n 1); I2FREE=$(echo "$o" | tail -n 1); }
+i2state() { local o; o=$(timeout 60 bash ssh-interim.sh worker_b < $RR/cutready-free-i2.sh 2>/dev/null); I2LOAD=$(echo "$o" | head -n 1); I2FREE=$(echo "$o" | sed -n 2p); }
 pick() {   # sets PS to a free i2 letter (consumed from I2FREE) while i2 load5 < 90, else empty; runs in THIS shell
   PS=""; awk -v l="$I2LOAD" 'BEGIN{exit !(l+0>0 && l+0<90)}' || return 0
   PS=$(echo $I2FREE | awk '{print $1}'); [ -n "$PS" ] || return 0
@@ -45,7 +45,9 @@ run() {   # run cr<group> <cmd...>: launch (or print in DRY) with an i2 pin if o
   local g=${1#cr}; want "$g" || return 0; case " ${NOLAUNCH:-} " in *" $1 "*) return 0;; esac
   local pfx=$PFX$g; shift; pick; local s=$PS
   if [ "$DRY" = 1 ]; then echo "DRY $pfx-$M8-${s:-<slotpick>}  L6_SLOT=${s:-unset} :: $*" | cut -c1-260; return 0; fi
-  ( [ -n "$s" ] && export L6_SLOT=$s || unset L6_SLOT; "$@" 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|HELD-NOT-LAUNCHED|NOFULL' | cut -c1-140 ) }
+  ( [ -n "$s" ] && export L6_SLOT=$s || unset L6_SLOT; o=$("$@" 2>&1); r=$?; echo "$o" | grep -E 'DETACHED-LAUNCH|ERROR|HELD-NOT-LAUNCHED|NOFULL' | cut -c1-140
+    # L6 14 Dec (observer 14:14 AEDT): a launch that printed no DETACHED-LAUNCH says so in one plain line (the grade reads a missing row with a reason)
+    echo "$o" | grep -q 'DETACHED-LAUNCH' || echo "LAUNCH-FAILED $pfx $M8 rc=$r slot=${s:-picker} $(date -u +%TZ) last: $(echo "$o" | tail -n 1 | cut -c1-120)" ) }
 if [ "$DRY" = 1 ]; then for f in scripts/test-sampleci-console.sh scripts/test-bake-nas-provision.sh scripts/test-first-start-console.sh scripts/test-check-nas-appliance-image.sh scripts/test-console-banner-no-login.sh scripts/test-sampleci-appliance-arm.sh scripts/test-appliance-image-vmware.sh scripts/test-postinst-catalog-account-adopt.sh scripts/test-build-nocloud-iso-site-options.sh scripts/test-pipe-grep-sweep.sh scripts/test-bootstrap-lakekeeper-sa-clearance.sh scripts/test-lakekeeper-warehouse-heal.sh scripts/build-lakekeeper.sh backend/crates/sample_project-api/tests/pr_2026_11_21_in_product_doc_links_tests.rs backend/crates/sample_project-api/tests/pr_2026_11_21_preflight_doc_links_tests.rs backend/crates/sample_project-api/tests/pr_2026_07_27_node_fingerprint_single_implementation_tests.rs keyservice/Cargo.toml tools/sampleci-ctl/Cargo.toml; do git -C /home/reviewer/src/sample_project6 cat-file -e $M:$f 2>/dev/null || echo "DRY-ABSENT-AT-${M8} $f"; done; fi
 i2state; echo "CUTREADY-NB main $M8 i2 load5=$I2LOAD free=[$I2FREE] dry=$DRY prefix=$PFX groups=[${GROUPS_ON# }] $(date -u +%TZ)"
 run crcon bash queue-X-gaterow.sh $M ${PFX}con scripts/test-sampleci-console.sh

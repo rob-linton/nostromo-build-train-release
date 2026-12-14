@@ -10,4 +10,8 @@ for u in $(systemctl --user list-units --type=service --state=active --no-legend
   grep -nE "$st" "$f" | grep -E '^[0-9]+:\( ' | while read -r l; do echo "LIVE $k: ${l:0:160}"; done
 done | tee /tmp/lane_six/.ldc.$$; n=$(grep -c . /tmp/lane_six/.ldc.$$); rm -f /tmp/lane_six/.ldc.$$
 r=$(ls /var/tmp/example-lane/rr/launch | grep -- "-$h-" | grep -E "$st" | tr '\n' ' '); [ -n "$r" ] && echo "LAUNCHED $r"
-[ "$n" = 0 ] && [ -z "$r" ] && echo DUP-NONE
+# L6 14 Dec (observer 14:19 AEDT): a row the picker holds (SCHED-HOLD) or that still waits has no unit row line and no launch record
+# yet, only a first-ask entry: list entries naming this head, and (stem given) hints that start with the stem and carry no sha
+fa=$(awk -F'\t' -v h="$h" -v st="$st" '{ hint=$1; if (index(hint,h)>0) print "FIRSTASK " substr(hint,1,150); else if (st!="." && hint ~ ("^" st) && hint !~ /[0-9a-f]{40}/) print "FIRSTASK(no-sha) " substr(hint,1,150) }' /var/tmp/example-lane/rr/slotpick-first-ask.tsv 2>/dev/null)
+[ -n "$fa" ] && echo "$fa"
+[ "$n" = 0 ] && [ -z "$r" ] && [ -z "$fa" ] && echo DUP-NONE
