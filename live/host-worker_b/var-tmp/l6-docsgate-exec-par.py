@@ -6,6 +6,10 @@ import json, os, subprocess, sys, tempfile, threading, time, shutil, fcntl
 NOLANE = "[test-lane] ERROR: no free lane"   # L6 3 Dec: a gate that never got a test lane did not run
 from concurrent.futures import ThreadPoolExecutor
 wt, selp, out = sys.argv[1], sys.argv[2], sys.argv[3]
+# L6 15 Dec (diagnostic; observer ruling via L9/XO on #86447 train2-daemon --self-test): every gate's WHOLE output also goes to
+# <out>.full/<key>.log (the json keeps its 1500-char tail as before), so a red case is never cut off. Cleared at each arm start.
+FULLD = out + ".full"
+shutil.rmtree(FULLD, ignore_errors=True)
 # L6 14 Dec (L9 via observer 18:36 AEDT): a gate's output names this arm's worktree (~/gatearm/wt-<id>-par, a different length
 # for a PR arm and its base arm) and its private TMPDIR (random). Both become fixed tokens BEFORE any tail slice, so the kept
 # last-N chars start at the same place in a PR arm and its base arm. keep_logs, rc and the cargo-blocked count are unchanged.
@@ -183,6 +187,10 @@ def run(i, private_tmp):
         res[i] = {"key": g["key"], "rc": "NOT-RUN", "rc_raw": rc, "secs": round(time.time() - t, 1), "cargo_blocked": cb, "tail": "NOT RUN: test-lane found no free lane; counts only beside a green gate row at this head\n" + o[-1400:]}
     else:
         res[i] = {"key": g["key"], "rc": rc, "secs": round(time.time() - t, 1), "cargo_blocked": cb, "tail": o[-1500:]}
+        try:
+            os.makedirs(FULLD, exist_ok=True)
+            with open(os.path.join(FULLD, "".join(c if c.isalnum() or c in "._+-" else "_" for c in g["key"]) + ".log"), "w") as _fh: _fh.write(str(o))
+        except OSError: pass
     if lp or lx: res[i]["log_file"] = lp; res[i]["log_excerpt"] = lx[-KEEP_EXCERPT:]
     with plock:
         print(f"GATE rc={res[i]['rc']} {round(time.time()-t,1)}s cargo_blocked={cb} {g['key']} [{'par' if private_tmp else 'serial'}]", flush=True)
