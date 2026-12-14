@@ -1,0 +1,9 @@
+[Unit]
+Description=L6 S13.19 agent eval, twice daily after the scheduled CI slots (00:00 and 12:00 UTC)
+
+[Timer]
+OnCalendar=*-*-* 00,12:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

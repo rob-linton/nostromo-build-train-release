@@ -6,6 +6,6 @@
 set -u; S=${1:?sha40}; [ ${#S} = 40 ] || { echo NEED-FULL-SHA; exit 2; }; S8=${S:0:8}
 git -C /home/reviewer/src/sample_project6 cat-file -e "$S^{commit}" 2>/dev/null || git -C /home/reviewer/src/sample_project6 fetch -q origin "$S" 2>/dev/null
 echo "FINAL $S tree=$(git -C /home/reviewer/src/sample_project6 rev-parse "$S^{tree}" 2>/dev/null)"
-systemd-run --user --unit=l6-cr-$S8 -p RuntimeMaxSec=3600 /usr/bin/bash -c "bash /tmp/lane_six/cutready-nonbackend.sh $S > /tmp/lane_six/cr-$S8.out 2>&1" 2>&1 | tail -n 1
+systemd-run --user --unit=l6-cr-$S8 -p RuntimeMaxSec=3600 /usr/bin/bash -c "bash /var/tmp/example-lane/rr/cutready-nonbackend.sh $S > /tmp/lane_six/cr-$S8.out 2>&1" 2>&1 | tail -n 1
 systemd-run --user --unit=l6-crall-$S8 -p RuntimeMaxSec=7200 /usr/bin/bash -c "bash /tmp/lane_six/crall-when-settled2.sh $S worker_a 'g a c b d h i p x' > /tmp/lane_six/crall-$S8.out 2>&1" 2>&1 | tail -n 1
 echo "$(date -u +%FT%TZ) L6 launched FINAL cut-ready set on $S (observer 08:41): units l6-cr-$S8 (8 groups, i2 pins) + l6-crall-$S8 (crall, i1 heavy)" >> /var/tmp/example-lane/rr/CHANGES.md

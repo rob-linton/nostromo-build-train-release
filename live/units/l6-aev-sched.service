@@ -1,0 +1,8 @@
+[Unit]
+Description=L6 S13.19 scheduled Bedrock agent eval (int tip; main after a window) when AEV paths changed
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /var/tmp/l6-aev/aev-sched.sh
+TimeoutStartSec=4h
+Nice=10

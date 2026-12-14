@@ -45,7 +45,8 @@ if git -C /home/reviewer/src/sample_project6 show "$H:backend/crates/sample_proj
   # L6 13 Dec (L2 #86058 rc=94): at a folded sha (tests/fold/groups.tsv) the stem is a module inside an api_NN program, so nextest
   # refuses a binary() filter naming it; exclude the stem's tests by name instead (same tests ci.yml drops from the fold map).
   git -C /home/reviewer/src/sample_project6 cat-file -e "$H:backend/crates/sample_project-api/tests/fold/groups.tsv" 2>/dev/null && TWX=" -E 'not test(/^$TWB::/)'"
-  TWS=("T:w1-tripwire-f14|mkdir -p $D; R=$D/$S-w1f14.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked --no-fail-fast -p sample_project-api --features $APIF,cluster-mode --test $TWB -- --test-threads=1 > \$R 2>&1; l6r=\$?; grep -E '^test .* FAILED|^test result|panicked' \$R | head -n 60; (exit \$l6r)")
+  # L6 15 Dec (fold audit): the extract carries ^ *Running so the translator adds ^=== fold stem | and its marker reaches the row log at a fold sha (was FOLD-TX-NOMARK: no signer credit).
+  TWS=("T:w1-tripwire-f14|mkdir -p $D; R=$D/$S-w1f14.out; SAMPLECI_TEST_PG_HOST=127.0.0.12 $TL cargo test --locked --no-fail-fast -p sample_project-api --features $APIF,cluster-mode --test $TWB -- --test-threads=1 > \$R 2>&1; l6r=\$?; grep -E '^ *Running |^test .* FAILED|^test result|panicked' \$R | head -n 60; (exit \$l6r)")
 fi
 API_STEP="$(NXR T:api-full api "-p sample_project-api --features $APIF$TWX")"; [ -n "${L6_PP_ONLY_API:-}" ] && { TWS=(); PPX=(); }; [ -n "${L6_PP_SKIP_API:-}" ] && { API_STEP="T:api-skipped|echo API-STEP-SKIPPED L6_PP_SKIP_API: the api leg ran in an earlier row at this sha"; TWS=(); }
 # >>> SERIAL-TAIL. L6 13 Dec (XO YES, serial tail; install-first, observer reviews after).
