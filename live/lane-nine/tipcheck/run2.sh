@@ -47,7 +47,12 @@ fi
 if [ ! -d "$W" ]; then
   git -C "$R" worktree add -q --detach "$W" "$TIP" || { echo "TC-VERDICT WORKTREE-FAIL"; exit 5; }
 else
-  ( cd "$W" && git merge -q --ff-only "$TIP" ) || { echo "TC-VERDICT NON-FF (worktree at $(git -C "$W" rev-parse HEAD))"; exit 6; }
+  # L9 14 Dec (21:5xZ): a step's own `flutter pub get` rewrites pubspec.lock in this scratch worktree, and a dirty tree
+  # fails the fast-forward (main tier NON-FF since 21:15Z). Drop local edits to tracked files first; --ff-only still
+  # refuses a tip that is not a descendant of the worktree's commit.
+  dirty=$(git -C "$W" status --porcelain --untracked-files=no | head -c 300 | tr '\n' ' ')
+  [ -n "$dirty" ] && echo "TC-WT-RESET dropped local edits: $dirty"
+  ( cd "$W" && git reset -q --hard HEAD && git merge -q --ff-only "$TIP" ) || { echo "TC-VERDICT NON-FF (worktree at $(git -C "$W" rev-parse HEAD))"; exit 6; }
 fi
 cd "$W" || exit 5
 [ "$(git rev-parse HEAD)" = "$TIP" ] || { echo "TC-VERDICT HEAD-MISMATCH"; exit 6; }
@@ -81,6 +86,27 @@ step() {   # step <tier> <name> <command...>
   case $rc in 0) ;; DISK-GUARD) REDS="$REDS $name(disk)" ;; *) if [ "$name" = clippy-workspace ]; then REDS="$REDS $(clippy_red_name "$L/$M-$name.out")"; else REDS="$REDS $name"; fi ;; esac   # L9 14 Dec: a mid-run disk-guard stop is could-not-look, not red
 }
 
+# L9 14 Dec (XO + observer, 21:4xZ): since the test fold (Captain 12 Dec) `--test <stem>` names no target ("no test target
+# named ..."), so these steps went red having run nothing. fold_step translates with the TIP's own scripts/api-test-fold.py
+# `args` (the same rewrite L6's fold-translate.sh uses; a pre-fold tip comes back unchanged) and runs the one line it
+# gives. A step that ran 0 tests is red ("(zero-tests)"): an empty filter must never pass green. A refused or multi-line
+# translation is red too ("(fold-tx)"), never skipped.
+fold_step() {   # fold_step <tier> <name> <features> <stem>
+  local tier=$1 name=$2 feats=$3 stem=$4 a arc c
+  a=$(python3 -I scripts/api-test-fold.py args "-p sample_project-api --features $feats --no-fail-fast --test $stem -- --test-threads=1" 2>&1); arc=$?
+  if [ $arc != 0 ] || [ "$(printf '%s\n' "$a" | grep -c .)" != 1 ] || ! printf '%s\n' "$a" | grep -qE -- "--test [A-Za-z0-9_]+ "; then
+    echo "FOLD-TX-REFUSED T:$name rc=$arc out=$(printf '%s' "$a" | head -c 300 | tr '\n' ' ')"
+    echo "== rc=FOLD-TX T:$name tier=$tier secs=0"; REDS="$REDS $name(fold-tx)"; return
+  fi
+  echo "FOLD-TX T:$name $stem -> $(printf '%s\n' "$a" | grep -oE -- '--test [A-Za-z0-9_]+' | cut -d' ' -f2)"
+  step "$tier" "$name" bash -c "cd backend && ../scripts/test-lane.sh cargo test --locked $a"
+  c=$(grep -aE '^test result: ' "$L/$M-$name.out" | sed -nE 's/.* ([0-9]+) passed; ([0-9]+) failed.*/\1 \2/p' | awk '{s+=$1+$2} END{print s+0}')
+  echo "TC-COUNT T:$name tests=$c"
+  if [ "$c" -eq 0 ]; then
+    case " $REDS " in *" $name "*|*" $name(disk) "*) ;; *) echo "== rc=ZERO-TESTS T:$name"; REDS="$REDS $name(zero-tests)" ;; esac
+  fi
+}
+
 F=s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness
 if [ "$M" = main ]; then
   [ -f scripts/build-api-catalogue.py ] && step fast api-catalogue python3 scripts/build-api-catalogue.py --check
@@ -102,8 +128,8 @@ if [ "$M" = main ]; then
 else
   # The slow tier: the three contract binaries, each as CI runs it (ci.yml: the tripwire alone with cluster-mode added).
   export SAMPLECI_TEST_LANE_WAIT=1800
-  step slow w1-tripwire bash -c "cd backend && ../scripts/test-lane.sh cargo test --locked -p sample_project-api --features '$F,cluster-mode' --no-fail-fast --test pr_2026_12_08_w1_off_is_main_tripwire_tests -- --test-threads=1"
-  step slow s13-14-route-authz bash -c "cd backend && ../scripts/test-lane.sh cargo test --locked -p sample_project-api --features '$F' --no-fail-fast --test pr_2026_12_01_s13_14_phase1_route_authz_tests -- --test-threads=1"
+  fold_step slow w1-tripwire "$F,cluster-mode" pr_2026_12_08_w1_off_is_main_tripwire_tests
+  fold_step slow s13-14-route-authz "$F" pr_2026_12_01_s13_14_phase1_route_authz_tests
   step slow s13-10-every-tool-titled bash -c 'cd chat && flutter pub get >/dev/null && flutter test test/chat/s13_10_every_tool_titled_test.dart'
 fi
 echo "TC-DISK target=$(du -sb "$TD" 2>/dev/null | cut -f1) free=$(free_b) yielded=$YIELD"
