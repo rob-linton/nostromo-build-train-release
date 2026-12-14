@@ -4313,7 +4313,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-14.64+sec:'   # .64 L9 14 Dec ARM-INHERITED (XO 18:02 AEDT (a), observer shape-OK 18:07): an arm red matched line for line on a PR-less base arm at the merge-base / base tip / (sync) main tip is credited
+GRADE_VERSION = '2026-12-14.65+sec:'   # .65 L9 14 Dec ARM-INHERITED v3 (observer 18:39 AEDT): merge-base bound at definition, both-capped tails drop their first line, base arm files in the skip signature. .64 L9 14 Dec ARM-INHERITED (XO 18:02 AEDT (a), observer shape-OK 18:07): an arm red matched line for line on a PR-less base arm at the merge-base / base tip / (sync) main tip is credited
 _GV63 = '2026-12-14.63+sec:'   # .63 L9 14 Dec VACOK (XO MINUTE 16:06 AEDT (2)): the gate-row vacuity screen does not count a passing libtest line "test <name> ... ok" (a name may say skip); "... ignored", FAILED and every other line still count
 _GV62 = '2026-12-14.62+sec:'   # .62 L9 14 Dec SMOCARRY (XO 16:0x AEDT): an exact XO line may clear the 'no green sync migration-order row' reason by a named row the signer reads as PASS on the merged tree (smo_carry)
 _GV61 = '2026-12-14.61+sec:'   # .61 L9 14 Dec NXTLI: the nextest collector and FOLD_PROG_RE read ONLY the groups.tsv fold targets (api_NN, api_tli_N, api_cluster_N, api_frontend, api_harness, api_hooks, api_topology) as fold programs, so a file folded into one is credited by its own nextest PASS ids
@@ -4333,7 +4333,8 @@ def sig_data_files(H):
             f'{HOST_STOPPED_DIR}/HOST-STOPPED-worker_a', f'{HOST_STOPPED_DIR}/HOST-STOPPED-worker_b', f'{HOST_STOPPED_DIR}/CI-DISABLED', os.path.join(SMO_DC_READ_DIR, H), INPROD_PY, CLIPPY_AT_CUT_FLAG]
 def skip_sig(p, m, H, logs):
     roll = sorted(f"{c.get('name') or c.get('context')}={c.get('status') or ''}/{c.get('conclusion') or c.get('state') or ''}" for c in (m.get('statusCheckRollup') or []))
-    arms = sorted(f'{y}={_st(os.path.join(HA, y))}' for y in os.listdir(HA) if armlog(p, os.path.join(HA, y)) or re.fullmatch(rf'l6-{p}-res-[A-Za-z0-9-]+\.json', y))
+    arms = sorted(f'{y}={_st(os.path.join(HA, y))}' for y in os.listdir(HA) if armlog(p, os.path.join(HA, y)) or re.fullmatch(rf'l6-{p}-res-[A-Za-z0-9-]+\.json', y)
+                  or ARMINH_BASEFILE_RE.fullmatch(y))   # v3 (observer 18:36): a new base arm (ARM-INHERITED) re-grades every PR
     rows = sorted(f"{os.path.basename(f)}={v['mtime']}={v['end']}" for f, v in logs.items())
     glob = [_st(x) for x in (RR + '/void-rows.txt', RR + '/required-rows.txt', XO_GO_FILE, ETX_PAIR_FILE, RR + '/hold-int.txt', RR + '/hold-exempt.txt',
                              RR + '/automerge-stopped.txt', RR + '/automerge-stopped-int.txt', RR + '/receipt-notes/' + H, f'{RR}/HOLD-{p}.txt', os.path.join(OK, H))]
@@ -5932,6 +5933,8 @@ def inh_apply(why, logs, newest, base_idx, base_ok):
 # "ARM-INHERITED <key> rc=N base <sha8> <arm file>: ..."; each miss as an ARM-INHERITED-NO note beside the kept reason.
 ARMINH_FAIL_RE = re.compile(r'FAIL|BROKEN|ERROR|[Ee]rror:')
 ARMINH_NOLOOK_RE = re.compile(r'(?i:could[ -]not[ -]look)|NO[ -]DATA|NOT[ -]RUN|L6-CARGO-BLOCKED|no free lane')
+ARMINH_BASEFILE_RE = re.compile(r'run-base-[0-9a-f]{8}(?:-par)?\.log|l6-base-[0-9a-f]{8}-res-[A-Za-z0-9-]+\.json')
+ARMINH_CAP = 1490   # v3 (observer 18:36): the arm writer keeps the last 1500 chars; >= 1490 is a cut tail (as rr/cut_watch_check.py TRUNC_AT)
 ARMINH_HOST_RE = re.compile(r'/usr/lib/python3[^/\s]*/dist-packages/|/site-packages/|No module named|command not found')   # host-made: never credited (observer 18:07)
 
 def arminh_norm(line):
@@ -5965,6 +5968,15 @@ def arminh_other_new(head_tail, base_tail):
     return sorted({arminh_masked(l) for l in (head_tail or '').splitlines()
                    if l.strip() and arminh_norm(l) not in (fl or frozenset())} - base)
 
+def arminh_uncap(head_tail, base_tail):
+    """Pure. v3 (observer 18:36 AEDT): when BOTH tails are at the cap, the 1500-char windows start at different points
+    (worktree paths of different lengths), so each first line is a fragment cut at a different place: drop the first line
+    on BOTH sides. (head, base, dropped). A drift of a whole line or more still leaves an extra head line, so it refuses."""
+    h, b = head_tail or '', base_tail or ''
+    if len(h) >= ARMINH_CAP and len(b) >= ARMINH_CAP:
+        return h.split('\n', 1)[1] if '\n' in h else '', b.split('\n', 1)[1] if '\n' in b else '', True
+    return h, b, False
+
 def arminh_decide(key, rc, head_tail, bases):
     """Pure. bases [(sha8, file, rows)] in preference order. (True, receipt note) or (False, why)."""
     if not str(rc).lstrip('-').isdigit() or int(rc) == 0: return False, f'rc={rc} is not a non-zero exit'
@@ -5978,11 +5990,16 @@ def arminh_decide(key, rc, head_tail, bases):
         if str(b.get('rc')) != str(rc): why.append(f'{s8}: base rc={b.get("rc")}, head rc={rc}'); continue
         bl, berr = arminh_lines(b.get('tail', ''))
         if berr: why.append(f'{s8}: base: {berr}'); continue
-        extra = sorted(hl - bl)
-        if extra: why.append(f'{s8}: {len(extra)} failure line(s) at the head not on the base, e.g. {extra[0][:100]}'); continue
-        onew = arminh_other_new(head_tail, b.get('tail', ''))
-        if onew: why.append(f'{s8}: {len(onew)} other head line(s) the base never printed (digits masked), e.g. {onew[0][:100]}'); continue
-        return True, f'ARM-INHERITED {key} rc={rc} base {s8} {fn}: {len(hl)} failure line(s) at the head, all on the base ({len(bl)})'
+        ht_, bt_, cut_ = arminh_uncap(head_tail, b.get('tail', ''))
+        hl_, herr_ = arminh_lines(ht_) if cut_ else (hl, None)
+        bl, berr = arminh_lines(bt_) if cut_ else (bl, None)
+        if herr_ or berr: why.append(f'{s8}: both tails at the cap, first line dropped: {"head: " + herr_ if herr_ else "base: " + berr}'); continue
+        cutn = '; both tails at the cap (>= {} chars): first line dropped on both'.format(ARMINH_CAP) if cut_ else ''
+        extra = sorted(hl_ - bl)
+        if extra: why.append(f'{s8}: {len(extra)} failure line(s) at the head not on the base, e.g. {extra[0][:100]}{cutn}'); continue
+        onew = arminh_other_new(ht_, bt_)
+        if onew: why.append(f'{s8}: {len(onew)} other head line(s) the base never printed (digits masked), e.g. {onew[0][:100]}{cutn}'); continue
+        return True, f'ARM-INHERITED {key} rc={rc} base {s8} {fn}: {len(hl_)} failure line(s) at the head, all on the base ({len(bl)}){cutn}'
     return False, '; '.join(why)
 
 def arminh_shas(merge_base, base_tip, is_sync, main_tip):
@@ -6081,7 +6098,7 @@ def receipt_notes(ignored):
     return ''.join(f'   {x}\n' for x in ignored)
 
 # L9 14 Dec (observer 17:46 AEDT): automerge-l9.sh's own switch (its line 30: USKIP=0 only while this file exists; same env override)
-SYNC_UNION_SKIP_OFF = os.environ.get('UNION_SKIP_INT_OFF_FILE', '/var/tmp/example-lane/rr/UNION-SKIP-INT-OFF')
+SYNC_UNION_SKIP_OFF = os.environ.get('UNION_SKIP_INT_OFF_FILE') or '/var/tmp/example-lane/rr/UNION-SKIP-INT-OFF'
 def sync_union_waits(path=None):
     """True when the integration merge waits on a union (the UNION-SKIP-INT-OFF file exists), as automerge-l9.sh reads it."""
     return os.path.exists(path or SYNC_UNION_SKIP_OFF)
@@ -6598,13 +6615,13 @@ def main():
             elif not rows: why.append(f'A: arm NOT-RUN (empty result) {os.path.basename(arm)}')
             else:
                 _ai_ = {}   # ARM-INHERITED (L9 14 Dec): base arms read once, on the first numeric arm red
-                def _arminh_b():
+                def _arminh_b(_mb_=(mb if mrc == 0 and isinstance(mb, str) else '')):   # v3 (observer 18:39): bound NOW; `mb` is reused below for grade-arm's bad= match
                     if 'b' not in _ai_:
                         r_ = sh(['git', '-C', G, 'rev-parse', f'refs/l9s/base-{p}']); bt_ = r_[1].strip() if r_[0] == 0 else ''
                         mt_ = ''
                         if p in SYNC_INFO:
                             r_ = sh(['git', '-C', G, 'rev-parse', 'refs/l9s/main']); mt_ = r_[1].strip() if r_[0] == 0 else ''
-                        _ai_['b'] = arminh_bases(arminh_shas(mb if mrc == 0 else '', bt_, p in SYNC_INFO, mt_))
+                        _ai_['b'] = arminh_bases(arminh_shas(_mb_, bt_, p in SYNC_INFO, mt_))
                     return _ai_['b']
                 _, go = sh(['python3', RR + '/grade-arm.py', BASEARM, arm])
                 tails = {x['key']: (x['rc'], x.get('tail', '')) for x in rows}
