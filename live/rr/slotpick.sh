@@ -184,6 +184,71 @@ say() { echo "slotpick: $*" >&2; echo "# $(date +%s) $*" >> "$LED" 2>/dev/null; 
 declare -A N W A HOT L5 TLC; JM=${SLOTPICK_JOB_MIN:-15}; CM=${SLOTPICK_COLD_MIN:-0}  # L9 2 Dec (XO): worker_a cold penalty 0 until its slots are warm again (was 30)
 [[ "$JM" =~ ^[0-9]+$ ]] || JM=15; [[ "$CM" =~ ^[0-9]+$ ]] || CM=30
 CM2=${SLOTPICK_COLD_MIN_WORKER_B:-0}; [[ "$CM2" =~ ^[0-9]+$ ]] || CM2=0
+# L6 14 Dec (Captain 23:33 AEDT DAILY SYNC "Burst + 25 min pause (Recommended)"; XO): CRIT-WINDOW BURST, ONE mechanism. While
+# rr/CRIT-WINDOW-BURST (SLOTPICK_BURST_FILE overrides, for tests) is LIVE, rows of the PR it names go to the head of the order and
+# are exempt from the start gap, the pick charge and the anti-starvation alternation, for at most CWMAX (6) starts per rolling
+# CWWIN (60) s across both hosts. Format, first non-comment line, in this order: "pr=<4-6 digits> until=<10-digit epoch>
+# who=<word> why=<text>". LIVE = that line parses, now < until <= now + 1800 + CWSLACK (120) (the switch ends with the int-merge
+# pause: at the PR's merge (rm the file, or its crit=window token leaves rr/crit-prs.txt) or 30 min after its push, whichever
+# first), and the PR's rr/crit-prs.txt line (no override) carries the token crit=window (crit=redfix and crit=release lift
+# nothing; the list is the one the red-fix rule reads, SLOTPICK_CRITLIST overrides). A row "of the PR" = its tag hint's first
+# "#<digits>" equals pr. Independent of the red-fix order (crit=redfix + until=, class 1, 3-row cap): neither reads the other's
+# switch or count; a burst row ranks class 0, so while the burst is live and under its cap it goes ahead of a red-fix row too. Anything else (missing, unreadable, malformed,
+# expired, too long, another PR, not crit=window, a state file that cannot be read or written) lifts NOTHING: plain arrival
+# order. Unchanged for every row: LOAD-HOLD (a burst row never starts on a host whose load5 is over rr/LOAD-HOLD), TL-CAP,
+# SCHED-HOLD, the ledger line and its charge (a burst pick still counts against every later pick). How: the rank awks give a
+# waiter of the PR class 0 (ahead of every class-5 row; the alternation demotes only class 1, so a burst row is never demoted);
+# a burst caller skips the unlocked herd cut and the head test (any burst row may start, not only the first); the PACE loop
+# keeps its refusal reason (CWEX) instead of refusing the host; the 13 Dec CRIT trial (hold 100) is skipped for it. The count
+# (state file $(dirname $LED)/slotpick-burst-state, SLOTPICK_BURST_STATE overrides: "session <pr> <until> <t0> <who>" then one
+# "S <epoch> <slot> <hint>" per burst start) is re-read and written only under the ledger lock (fd 9). Each use is logged to
+# rr/crit-window-burst.log (SLOTPICK_BURST_LOG): the switch's start and lift minutes (also one line each to rr/CHANGES,
+# SLOTPICK_BURST_CHANGES overrides) and every burst start; a burst pick's answers-log line carries the word BURST (after CRIT
+# when both), so start_waits.py can tell ordinary waits from burst ones. With no switch file and no state file this block reads
+# two names and changes no answer, exit, stderr byte, ledger line or file. Undo: rm rr/CRIT-WINDOW-BURST (or let until pass).
+# In plain English: for up to 30 minutes, the window's sync PR may start up to 6 rows a minute ahead of the queue and without
+# the per-host spacing, but never on a host already over the load limit.
+CWMAX=6; CWWIN=60; CWSLACK=120
+CWF=${SLOTPICK_BURST_FILE:-$(dirname "$0")/CRIT-WINDOW-BURST}; CWS=${SLOTPICK_BURST_STATE:-$(dirname "$LED")/slotpick-burst-state}
+CWL=${SLOTPICK_BURST_LOG:-$(dirname "$0")/crit-window-burst.log}; CWC=${SLOTPICK_BURST_CHANGES:-$(dirname "$0")/CHANGES}
+CWPR=; CWUN=; CWWHO=; CWWHY=; CWST=absent; CWP0=; CWU0=; CWME=; CWBP=; CWX=; CWBS=; CWN=0; declare -A CWEX
+cw_iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "@$1"; }
+cw_read() { local l; CWPR=; CWUN=; CWWHO=; CWWHY=; CWST=absent; CWP0=; CWU0=
+  [ -e "$CWF" ] || return 0; CWST=invalid; [ -f "$CWF" ] && [ -r "$CWF" ] || return 0
+  l=$(awk 'NF && $1 !~ /^#/ {print; exit}' "$CWF" 2>/dev/null); l=${l%"${l##*[![:space:]]}"}
+  [[ "$l" =~ ^pr=([0-9]{4,6})[[:space:]]+until=([0-9]{10})[[:space:]]+who=([^[:space:]]+)[[:space:]]+why=([^[:space:]].*)$ ]] || return 0
+  CWP0=${BASH_REMATCH[1]}; CWU0=${BASH_REMATCH[2]}
+  [ "$CWU0" -gt "$EPOCHSECONDS" ] || { CWST=expired; return 0; }
+  [ "$CWU0" -le $(( EPOCHSECONDS + 1800 + CWSLACK )) ] || { CWST=toolong; return 0; }
+  awk -v p="$CWP0" '$1 == p && /[ \t]crit=window([ \t]|$)/ {f = 1} END {exit !f}' "${SLOTPICK_CRITLIST:-$(dirname "$0")/crit-prs.txt}" 2>/dev/null || { CWST=unlisted; return 0; }
+  CWST=live; CWPR=$CWP0; CWUN=$CWU0; CWWHO=${BASH_REMATCH[3]}; CWWHY=${BASH_REMATCH[4]}; return 0; }
+# the burst starts in the last CWWIN s; fail closed (CWMAX, no place) when the state cannot be read or written
+cw_count() { CWN=$CWMAX; [ -w "$(dirname "$CWS")" ] || return 0; [ -e "$CWS" ] || { CWN=0; return 0; }; [ -r "$CWS" ] && [ -w "$CWS" ] || return 0
+  CWN=$(awk -v t=$(( EPOCHSECONDS - CWWIN )) '$1 == "S" && $2 ~ /^[0-9]+$/ && $2 > t {n++} END {print n + 0}' "$CWS" 2>/dev/null); [[ "${CWN:-}" =~ ^[0-9]+$ ]] || CWN=$CWMAX; return 0; }
+cw_read
+if [ -n "$CWPR" ]; then cw_count; [ "$CWN" -lt "$CWMAX" ] && CWBP=$CWPR
+  [[ "${SLOTPICK_TAGHINT:-}" =~ \#([0-9]+) ]] && [ "${BASH_REMATCH[1]}" = "$CWPR" ] && CWME=1; fi
+# under the ledger lock (fd 9; called at each place the lock is taken): close a session whose switch is no longer live (one LIFT
+# line to the log and to CHANGES; lifted = until when it expired, else the minute this call saw it gone), open one for a newly
+# live switch (one START line to each), then re-count: CWBP (the PR whose waiters rank first) and CWX (this caller may burst).
+cw_lk() { local h= hp= hu= ht= hw= why lt n; CWBP=; CWX=
+  [ -e "$CWS" ] || [ -n "$CWPR" ] || return 0
+  if [ -e "$CWS" ]; then [ -r "$CWS" ] || return 0; read -r h hp hu ht hw _ < "$CWS" 2>/dev/null
+    [ "$h" = session ] && [[ "$hp$hu$ht" =~ ^[0-9]+$ ]] || return 0   # a state file without its header: fail closed (no lift; rm it by hand)
+    if [ "$hp:$hu" != "$CWPR:$CWUN" ]; then lt=$EPOCHSECONDS; why=$CWST
+      if [ "$hu" -le "$EPOCHSECONDS" ]; then why=expired; lt=$hu; elif [ "$CWST" = live ]; then why=replaced
+      elif [ "$CWST" = absent ]; then why=removed; fi
+      n=$(awk '$1 == "S"' "$CWS" 2>/dev/null | wc -l)
+      rm -f "$CWS" 2>/dev/null || return 0
+      echo "$(cw_iso "$EPOCHSECONDS") BURST-LIFT pr=$hp until=$(cw_iso "$hu") started=$(cw_iso "$ht") lifted=$(cw_iso "$lt") reason=$why starts=$n who=$hw" >> "$CWL" 2>/dev/null
+      echo "$(cw_iso "$EPOCHSECONDS") L6 slotpick CRIT-WINDOW-BURST lift: pr=#$hp at $(cw_iso "$lt") ($why; $n burst starts since $(cw_iso "$ht"); switch who=$hw)" >> "$CWC" 2>/dev/null
+      h=; fi; fi
+  [ -n "$CWPR" ] || return 0
+  if [ "$h" != session ]; then [ -w "$(dirname "$CWS")" ] || return 0
+    printf 'session %s %s %s %s\n' "$CWPR" "$CWUN" "$EPOCHSECONDS" "$CWWHO" > "$CWS.tmp.$$" 2>/dev/null && mv "$CWS.tmp.$$" "$CWS" 2>/dev/null || return 0
+    echo "$(cw_iso "$EPOCHSECONDS") BURST-START pr=$CWPR until=$(cw_iso "$CWUN") who=$CWWHO why=$CWWHY cap=$CWMAX/${CWWIN}s" >> "$CWL" 2>/dev/null
+    echo "$(cw_iso "$EPOCHSECONDS") L6 slotpick CRIT-WINDOW-BURST start: pr=#$CWPR until $(cw_iso "$CWUN") (who=$CWWHO; why=$CWWHY; up to $CWMAX starts per ${CWWIN}s)" >> "$CWC" 2>/dev/null; fi
+  cw_count; [ "$CWN" -lt "$CWMAX" ] && { CWBP=$CWPR; [ -n "$CWME" ] && CWX=1; }; return 0; }
 # L6 5 Dec 20:4xZ (XO GO: stage + stub test + flag-off install; flag ON only on the XO's word): ORDERED PICKER, design
 # /var/tmp/lane_six/PICKER-DESIGN.md. Everything below is inert unless the flag file exists (SLOTPICK_ORDERED_FLAG, default
 # rr/PICKER-ORDERED): with it absent no variable, file, line or exit differs from the file without this block. With it, each
@@ -314,7 +379,7 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
     # (not pruned: it keeps its line, and its next ask puts it back in its place), so a silent head no longer holds the line for the
     # 600 s prune. 0 = off (the old ranking). The caller itself is never left out. In plain English: a queue head that stopped
     # asking steps aside until it asks again.
-    local r; r=$(_sp_me=$OID awk -F'\t' -v t="$t" -v st="$OAGESTEP" -v fl="$OAGEFL" -v dm="${OCDEM:-0}" -v hs="$OHSIL" 'BEGIN {me = ENVIRON["_sp_me"]} hs > 0 && $1 != me && t - $4 > hs {next} {c = $2; if (dm == 1 && c == 1) c = 9; else if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; print c "\t" $3 "\t" $1}' "$OWF" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 \
+    local r; r=$(_sp_me=$OID awk -F'\t' -v t="$t" -v st="$OAGESTEP" -v fl="$OAGEFL" -v dm="${OCDEM:-0}" -v hs="$OHSIL" -v bp="$CWBP" 'BEGIN {me = ENVIRON["_sp_me"]} hs > 0 && $1 != me && t - $4 > hs {next} {c = $2; if (dm == 1 && c == 1) c = 9; else if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; if (bp != "" && match($7, /#[0-9]+/) && substr($7, RSTART + 1, RLENGTH - 1) == bp) c = 0; print c "\t" $3 "\t" $1}' "$OWF" | LC_ALL=C sort -t$'\t' -k1,1n -k2,2n -k3,3 \
       | _sp_me=$OID awk -F'\t' -v t="$t" 'BEGIN {me = ENVIRON["_sp_me"]} NR == 1 {hd = $3; hc = $1; hw = t - $2} $3 == me {rk = NR; mc = $1} END {print hc "\037" hw "\037" rk "\037" mc "\037" hd}')
     IFS=$'\037' read -r OHEADC OHEADW ORANK OMEC OHEAD <<< "$r"; }
   ord_is_head() { [ "$OHEAD" = "$OID" ]; }
@@ -328,9 +393,9 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
       if [ "$id" = "$OID" ]; then [ -n "$hc" ] || hc=$c; [ $(( n + 1 )) -le "$ORDK" ] && [ "$c" = "$hc" ]; return; fi
       ord_tlhint "$h" && continue
       n=$(( n + 1 )); [ -n "$hc" ] || hc=$c; [ "$n" -ge "$ORDK" ] && return 1
-    done < <(_sp_me=$OID awk -F'\t' -v t="$OUPT" -v st="$OAGESTEP" -v fl="$OAGEFL" -v dm="${OCDEM:-0}" -v hs="$OHSIL" 'BEGIN {me = ENVIRON["_sp_me"]} hs > 0 && $1 != me && t - $4 > hs {next} {c = $2; if (dm == 1 && c == 1) c = 9; else if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; print c "\037" $3 "\037" $1 "\037" $7}' "$OWF" | LC_ALL=C sort -t$'\037' -k1,1n -k2,2n -k3,3)
+    done < <(_sp_me=$OID awk -F'\t' -v t="$OUPT" -v st="$OAGESTEP" -v fl="$OAGEFL" -v dm="${OCDEM:-0}" -v hs="$OHSIL" -v bp="$CWBP" 'BEGIN {me = ENVIRON["_sp_me"]} hs > 0 && $1 != me && t - $4 > hs {next} {c = $2; if (dm == 1 && c == 1) c = 9; else if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; if (bp != "" && match($7, /#[0-9]+/) && substr($7, RSTART + 1, RLENGTH - 1) == bp) c = 0; print c "\037" $3 "\037" $1 "\037" $7}' "$OWF" | LC_ALL=C sort -t$'\037' -k1,1n -k2,2n -k3,3)
     return 1; }
-  ord_may_pick() { ord_is_head && return 0; [ -n "$ORDR1" ] && ord_tlfull && { ord_r1; return; }
+  ord_may_pick() { [ -n "$CWX" ] && return 0; ord_is_head && return 0; [ -n "$ORDR1" ] && ord_tlfull && { ord_r1; return; }
     [ "$ORDK" -gt 1 ] && [[ "${ORANK:-}" =~ ^[0-9]+$ ]] && [ "$ORANK" -le "$ORDK" ] && [ -n "${OHEADC:-}" ] && [ "${OMEC:-}" = "$OHEADC" ]; }   # the pick-or-WAIT gate only
   ord_drop() { [ -r "$OWF" ] || return 0; _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $1 != me' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"
     [ -n "$OHINT" ] && [ -r "$OFAF" ] && { _sp_k=$OHINT awk -F'\t' 'BEGIN {k = ENVIRON["_sp_k"]} $1 != k' "$OFAF" > "$OFAF.tmp.$$" && mv "$OFAF.tmp.$$" "$OFAF"; }; return 0; }
@@ -355,7 +420,7 @@ fi
 # answers-log line). Anyone else (not listed, rank 1-10, seen 300 s or older, class changed) goes on to the lock and upserts as
 # before, so a waiter's "seen" is refreshed at least every 300 s and the 600 s prune never drops a live waiter. The rank is the one
 # ord_upsert computes (the same prune rule, the class-4/5 age-up, the same sort). PACE and LOAD-HOLD are unchanged.
-if [ -n "$ORD" ] && [ -r "$OWF" ]; then
+if [ -n "$ORD" ] && [ -r "$OWF" ] && { [ -z "$CWME" ] || [ -z "$CWBP" ]; }; then   # CRIT-WINDOW BURST: a burst caller (CWME, under its cap) skips the herd cut
   OHS=${SLOTPICK_HERD_SEEN_S:-$(( OSTALE / 2 ))}; [[ "$OHS" =~ ^[0-9]+$ ]] || OHS=300; OHR=${SLOTPICK_HERD_RANK:-11}; [[ "$OHR" =~ ^[0-9]+$ ]] || OHR=11
   # rr/ORDERED-K: ranks 1..K always reach the gate under the lock; and for a caller that is not a tests-lane row the rank here
   # leaves out the tests-lane waiters (rule 1 may skip them once the hosts are read), so it never answers unlocked a caller
@@ -487,7 +552,7 @@ LHN=$LH; CPX=; CPLK=; _cplw=; CPN=0; declare -A CPWHY
 CPS=${SLOTPICK_CRITPACE_STATE:-$(dirname "$LED")/slotpick-crit-pace}; CPL=${SLOTPICK_CRITPACE_LOG:-$(dirname "$0")/crit-pace.log}
 cp_count() { CPN=$(awk -v t=$(( EPOCHSECONDS - 600 )) '$1 ~ /^[0-9]+$/ && $1 > t {n++} END {print n + 0}' "$CPS" 2>/dev/null); [[ "${CPN:-}" =~ ^[0-9]+$ ]] || CPN=0
   [ -e "$CPS" ] && ! [ -r "$CPS" ] && CPN=4; return 0; }   # a state file that exists but cannot be read: no place left (fail closed)
-if [ -n "${OCRIT:-}" ]; then _cpw=; _cpe=
+if [ -n "${OCRIT:-}" ] && { [ -z "$CWME" ] || [ -z "$CWBP" ]; }; then _cpw=; _cpe=   # CRIT-WINDOW BURST: a burst caller keeps rr/LOAD-HOLD
   read -r _cpw _cpe _ <<< "$(awk 'NF && $1 !~ /^#/ {print $1, $2; exit}' "${SLOTPICK_CRITPACE_FILE:-$(dirname "$0")/CRIT-PACE-TRIAL}" 2>/dev/null)"
   if [ "${_cpw:-}" = until ] && [[ "${_cpe:-}" =~ ^[0-9]{1,11}$ ]] && [ $(( 10#$_cpe )) -gt "$EPOCHSECONDS" ]; then
     cp_count; if [ "$CPN" -lt 4 ]; then exec 9>>"$LED.lock"
@@ -504,7 +569,7 @@ if [ -n "$OVER" ]; then
   elif [ -z "$KEEP" ]; then say "HOLD: LOAD-HOLD $LH: load5${LOADS}; every read host is over: no start anywhere (exit 4; retry next round)"
     # review HIGH: only a caller that handles HOLD gets the word (slotdefault.sh, slot-mover.py: SLOTPICK_HOLD_OK=1); a direct caller
     # (pp-loop2.sh, wcmd lines: L6_SLOT=$(slotpick)) gets EMPTY stdout + exit 4 = "no pick, retry", never a slot named HOLD
-    [ -n "$ORD" ] && { exec 9>>"$LED.lock"; _sptf load -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && ord_upsert; }
+    [ -n "$ORD" ] && { exec 9>>"$LED.lock"; _sptf load -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && { cw_lk; ord_upsert; }; }
     _sptw=LOAD-HOLD; alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
   else for x in "${L[@]}"; do hx=$(host_of "$x"); [[ " $OVER " == *" $hx "* ]] && unset "N[$x]"; done
     say "LOAD-HOLD $LH: load5${LOADS}; over:${OVER}"; fi; fi
@@ -527,7 +592,7 @@ if [ "$TLCAP" -gt 0 ] && [ -n "$TLKIND" ]; then TLOVER=; TLKEEP=
     if [ -z "${TLC[$h]:-}" ] || [ "${TLC[$h]}" -ge "$TLCAP" ]; then TLOVER="$TLOVER $h(${TLC[$h]:-unread}/$TLCAP)"
       for x in "${L[@]}"; do [ "$(host_of "$x")" = "$h" ] && unset "N[$x]"; done; else TLKEEP=1; fi; done
   if [ -n "$TLOVER" ] && [ -z "$TLKEEP" ]; then say "HOLD: TL-CAP:$TLOVER: every host already runs its check-tests-lane rows; no start (exit 4; retry next round)"
-    [ -n "$ORD" ] && { exec 9>>"$LED.lock"; _sptf tl -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && ord_upsert; }
+    [ -n "$ORD" ] && { exec 9>>"$LED.lock"; _sptf tl -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && { cw_lk; ord_upsert; }; }
     _sptw=TL-CAP; alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
   elif [ -n "$TLOVER" ]; then say "TL-CAP:$TLOVER: no more check-tests-lane rows there"; fi; fi
 # Build-train session 10 Dec (performance only; the decisions are unchanged): host_of's answer for every default slot and
@@ -618,6 +683,7 @@ sched_gate() { local t=$EPOCHSECONDS fa h hs x over= keep= lo= lsp why= txt
   echo "slotpick: $_lbm" >&2; echo "# $(date +%s) $_lbm" >> "$LED.lockbusy" 2>/dev/null
   _sptw=LOCKBUSY; alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; }
 [ -n "$SHS" ] && sched_gate   # L6 14 Dec SCHED-HOLD (above): under the ledger lock, before the waiter upsert
+cw_lk   # CRIT-WINDOW BURST (above): session lines and the locked recount, under the ledger lock, before the waiter upsert
 [ -n "$ORD" ] && ord_upsert
 # L9 4 Dec (XO order; L6's measurement: worker_b admitted 4 rows in 58 s at 23:11Z and worker_a 10 in 65 s at 23:16Z, each
 # on a dip of the lagging 5-min load just under the hold, ledger rr/slotpick-recent.txt). PACE, read UNDER the ledger lock so
@@ -708,6 +774,7 @@ for h in worker_a worker_b; do
   # L6 13 Dec (XO, observer YES, Captain 'Yes, build it'; 4-h trial): an exempt critical pick ignores the gap and the charge sum;
   # the reason the normal rules would refuse the host is kept (CPWHY) to count and log the start if this host is picked.
   [ -n "$CPX" ] && [ -n "$why" ] && { CPWHY[$h]=$why; why=; }
+  [ -n "$CWX" ] && [ -n "$why" ] && { CWEX[$h]=$why; why=; }   # CRIT-WINDOW BURST (above): exempt from the start gap and the pick charge
   if [ -n "$why" ]; then PACE="$PACE $h($why)"; else PKEEP=1; fi
 done
 if [ -n "$PACE" ]; then
@@ -778,6 +845,12 @@ echo "$best $now" >> "$LED"
   [ -r "$SHFA" ] && _sp_k=$SHK awk -F'\t' 'BEGIN {k = ENVIRON["_sp_k"]} $1 != k' "$SHFA" > "$SHFA.tmp.$$" && mv "$SHFA.tmp.$$" "$SHFA"; }
 [ -n "$ORD" ] && ord_drop
 [ -n "$ORD" ] && [ -n "$OCRON" ] && ord_lc_write   # L6 13 Dec critical-row start order: was this start critical (still under the ledger lock, fd 9)
+# CRIT-WINDOW BURST (above): every pick by a burst caller (CWX) is a burst start: one "S" line in the state file (still under the
+# ledger lock), one BURST-PICK line in the log (exempt=none when the normal rules allowed the host anyway), one say line.
+if [ -n "$CWX" ]; then hof "$best"; _cwh=${SLOTPICK_TAGHINT:-nohint}; _cwh=${_cwh//[$'\t\n']/ }
+  echo "S $EPOCHSECONDS $best $_cwh" >> "$CWS" 2>/dev/null; cw_count; CWBS=1
+  echo "$(cw_iso "$EPOCHSECONDS") BURST-PICK pr=$CWPR $_cwh slot=$best host=$_hv load5=${L5[$_hv]:-?} n=$CWN of $CWMAX in ${CWWIN}s exempt=${CWEX[$_hv]:-none}" >> "$CWL" 2>/dev/null
+  say "CRIT-WINDOW-BURST: $best on $_hv (load5 ${L5[$_hv]:-?}, hold $LH), exempt from: ${CWEX[$_hv]:-nothing needed}; $CWN of $CWMAX in ${CWWIN}s (rr/CRIT-WINDOW-BURST pr=$CWPR)"; fi
 # L6 13 Dec (XO, observer YES, Captain 'Yes, build it'; 4-h trial): CRIT pacing trial (above). An exempt start takes one place in
 # the 600 s window (state file, still under the ledger lock) and writes one line to rr/crit-pace.log:
 # "<UTC ISO> CRIT-PACE-EXEMPT <hint> host=<host> load5=<load5> n10=<exempt starts in the window, this one included>".
@@ -795,5 +868,6 @@ awk -v t=$((now - LKEEP)) '$2 !~ /^[0-9]+$/ || $2 > t' "$LED" 2>/dev/null | tail
 summary=""; for x in "${L[@]}"; do summary+="$x=${N[$x]:-?}/${W[$x]:-?} "; done
 for h in "${!HOT[@]}"; do [ "${SLOTPICK_DB:-1}" = 1 ] && say "HOT host $h (${HOT[$h]}): DB rows +${SLOTPICK_HOT_MIN:-600} min there"; done
 say "$best (score ${bestn} min) [load5${LOADS} hold $LH] of queue/deps ${summary% }$([ "$I3PREF" = 1 ] && echo " [worker_c DB preference: $i3busy/$I3CAP busy]")"
-if [ -n "${OCRITR:-}" ]; then alog "$best" "CRIT RFIX"; elif [ -n "${OCRIT:-}" ]; then alog "$best" CRIT; else alog "$best"; fi   # L6 13 Dec: a critical pick line carries CRIT (alog, above)
+_cwa=; if [ -n "${OCRITR:-}" ]; then _cwa="CRIT RFIX"; elif [ -n "${OCRIT:-}" ]; then _cwa=CRIT; fi; [ -n "$CWBS" ] && _cwa="${_cwa:+$_cwa }BURST"   # CRIT-WINDOW BURST: a burst pick line carries BURST last ("<hint> [CRIT [RFIX ]]BURST <slot>")
+if [ -n "$_cwa" ]; then alog "$best" "$_cwa"; else alog "$best"; fi   # L6 13 Dec: a critical pick line carries CRIT (alog, above); optimiser 14 Dec: a red-fix pick CRIT RFIX
 echo "$best"
