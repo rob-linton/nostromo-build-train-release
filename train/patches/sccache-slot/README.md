@@ -2,7 +2,9 @@
 
 Specified by the optimiser on 14 Dec 2026, after a trial on node_d buildnode_a (the Captain: "try sccache on node_d first ... then
 if it works for node_d, then implement it onto the build train"). Lane 6 owns the files it touches: `rr/slot<id>-q.sh`,
-`bt-main.py` and the host's `~/locks/rustc-sem.sh`. It cuts PR hours, so it installs first and the observer reads it after.
+`bt-main.py` and the host's `~/locks/rustc-sem.sh`. **Route (lane 6, 14 Dec ~17:0xZ, agreed):** NOT install-first. It
+puts new software on a build host and edits a shared host file and train code, so it needs an XO minute and the observer's YES
+first; lane 6 then stages the fixture and a `.bak` of each file.
 
 ## Why
 
@@ -64,6 +66,22 @@ Test 4 (embedded-frontend) is still owed before gated `[embedded-frontend]` rows
 
 Install sccache 0.21.0 on worker_b with `cargo install --locked sccache --version 0.21.0 --root ~/.local`, the same build as
 on buildnode_a.
+
+## Disk
+
+worker_b has one filesystem, `/dev/root` on `/`: 7.8 TB, with 5.0 TB free on 14 Dec. `SCCACHE_DIR=/home/builduser/sccache-train`
+sits on it, and its 100 GB cap is 2% of the free space. sccache evicts the least-recently-used entries at the cap. The slot's disk
+guard (45 GB) is unaffected.
+
+## A stale object must fail closed: shadow phase first
+
+No grader can tell that a green came from a stale cached object. The tests above prove the inputs we know about; the trial must
+prove the rest. **Phase 1 (shadow, about 24 h):** the trial slot runs a copy of rows that also run on other slots, at the same
+head and with the same steps. The copies are tagged with a stem listed in `rr/train-evidence-tags.txt`, so they feed no
+signature; L9 confirms the signer gives them no credit before the shadow phase starts. Compare each pair's per-step rc. Any
+mismatch that is not a known flaky or machine red stops the trial; then rebuild that head on the trial slot with
+`SCCACHE_RECACHE=1` (sccache ignores the cache and rewrites it) to see if the cache caused it. **Phase 2 (credited):**
+the observer's YES on phase 1's pairs, then the slot's own rows count.
 
 ## Trial and measure
 
