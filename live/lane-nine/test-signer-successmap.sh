@@ -65,13 +65,16 @@ GREEN = {
  'test-sampleci-console.sh': 'VERDICT=PASS tests=12',
  'buildtrain/rr/test-stack-carry.sh': 'TEST-STACK-CARRY PASS',
  'check-full-surface-classification.sh': 'FULL-SURFACE VERDICT=PARTIAL arms=debug:pass,release:skipped scanned=207 targets=207 executed_binaries=207 executed_tests=3931 failed_targets=[] release_targets=0 reason=debug-only',   # L6 2 Dec
- 'test-build-vm-queue.sh': 'test-build-vm-queue: 54 passed, 0 failed',
+ # 'test-build-vm-queue.sh' left this map on 13 Dec (VMQ, signer :292): its --mutants line is in _SMAP_V2 now
  'check-vector-security-suites.sh': 'every run row ran, passed, kept its ignored count and reported its named proofs',
  # L9 12 Dec (XO MINOR): the four map entries added 5 Dec had no green case here (signer :254-266).
  'check-tests-lane-readers.py': 'TL-READERS VERDICT=PASS readers=9 unresolved=0 paths=40 rows=12 problems=0',
  'check-gate-trigger-coverage.py': 'GATE-TRIGGER-COVERAGE rows=31 paths=12 not_triggered=0',
  'test-sampleci-appliance-arm.sh': 'VERDICT=PASS arms=14 floor=12',
  'test-sampleci-day1-leader.sh': 'test-sampleci-day1-leader: 22/22 passed',
+ # L9 15 Dec .73: the two new entries
+ 'test-demo-procurement-seed.py': 'test-demo-procurement-seed: PASS tests=104 floor=30',
+ 'test-license-mint-verify.sh': 'TEST-MINT: PASS',
 }
 RUNS = {'check-tests-lane.sh', 'check-bin-target-tests.sh', 'check-vector-wire-conformance.sh', 'check-vector-security-suites.sh'}
 for g, line in GREEN.items(): ok(f'green line passes: {g}', G(g, line, tests=(7 if g in RUNS else None)))
@@ -83,6 +86,18 @@ ok('L9 12 Dec: appliance arms below floor refuses', not G('test-sampleci-applian
 ok('L9 12 Dec: day1-leader n != t refuses', not G('test-sampleci-day1-leader.sh', 'test-sampleci-day1-leader: 21/22 passed'))
 ok('L9 12 Dec: gate-trigger not_triggered=1 refuses', not G('check-gate-trigger-coverage.py', 'GATE-TRIGGER-COVERAGE rows=31 paths=12 not_triggered=1'))
 ok('L9 12 Dec: tl-readers unresolved=1 refuses', not G('check-tests-lane-readers.py', 'TL-READERS VERDICT=PASS readers=9 unresolved=1 paths=40 rows=12 problems=0'))
+ok('.73: demo-seed PASS with 29 tests refuses', not G('test-demo-procurement-seed.py', 'test-demo-procurement-seed: PASS tests=29 floor=30'))
+ok('.73: demo-seed old tests run line alone refuses', not G('test-demo-procurement-seed.py', 'tests run: 104 (floor 30)'))
+ok('.73: demo-seed FAIL line refuses', not G('test-demo-procurement-seed.py', 'test-demo-procurement-seed: FAIL failures=1 errors=0'))
+ok('.73: demo-seed rc 1 with a PASS line refuses', not G('test-demo-procurement-seed.py', GREEN['test-demo-procurement-seed.py'], rc=1))
+ok('.73: demo-seed empty final line refuses', not G('test-demo-procurement-seed.py', ''))
+ok('.73: demo-seed other floor refuses', not G('test-demo-procurement-seed.py', 'test-demo-procurement-seed: PASS tests=104 floor=3'))
+ok('.73: mint FAIL line refuses', not G('test-license-mint-verify.sh', 'TEST-MINT: FAIL'))
+ok('.73: mint count line alone refuses', not G('test-license-mint-verify.sh', 'TEST-MINT: 15 passed, 0 failed'))
+ok('.73: mint COULD NOT LOOK refuses', not G('test-license-mint-verify.sh', 'TEST-MINT: COULD NOT LOOK (openssl keygen failed)'))
+ok('.73: mint rc 1 with a PASS line refuses', not G('test-license-mint-verify.sh', 'TEST-MINT: PASS', rc=1))
+ok('.73: mint PASS plus extra text refuses', not G('test-license-mint-verify.sh', 'TEST-MINT: PASS extra'))
+ok('.73: mint empty final line refuses', not G('test-license-mint-verify.sh', ''))
 ok('every mapped gate has a green case here', set('scripts/' + g for g in GREEN) == set(m.GATE_SUCCESS_MAP))
 ok('L6: vss table header as the final line (no all-clear) refuses', not G('check-vector-security-suites.sh', 'vector-security-suites: 31 run row(s), 2 excluded', tests=7))
 ok('L6: vss all-clear with rc 1 refuses', not G('check-vector-security-suites.sh', GREEN['check-vector-security-suites.sh'], rc=1, tests=7))

@@ -311,6 +311,12 @@ GATE_SUCCESS_MAP = {
     # failed_targets=[], executed_tests >= 1 and no vacuous-target anywhere on the line (a "FLOOR FAIL vacuous-target" line
     # elsewhere in the step is a FAIL word, so bad > 0 refuses before this map is read). [live] gatefsc15187d-ca72fd6f-o
     'scripts/check-full-surface-classification.sh': (r'(?!.*vacuous-target)FULL-SURFACE VERDICT=(?:PASS|PARTIAL) arms=debug:pass,release:(?:pass|skipped) .*\bexecuted_tests=(?P<n>[0-9]+) failed_targets=\[\] .*', _n),
+    # .73 L9 15 Dec (XO minute 04:3x AEDT; observer 04:31 shape): a security gate (rr/security-gates.txt:132). Its own success-only last line
+    # (#86713 1bb59a25: printed only after the floor (MIN_TESTS = 30) and wasSuccessful both pass; a failed run prints a FAIL line and exits 1)
+    'scripts/test-demo-procurement-seed.py': (r'test-demo-procurement-seed: PASS tests=(?P<n>[0-9]+) floor=30', lambda m: int(m.group('n')) if int(m.group('n')) >= 30 else 0),
+    # .73 L9 15 Dec (XO minute pending; observer): TEST-MINT: PASS names its own gate under another word, so the generic stem form refuses it
+    # (head 7ae70dd4 :133 and main :124: printed only when fail = 0 and pass >= floor (15 head, 12 main); else TEST-MINT: FAIL, exit 1)
+    'scripts/test-license-mint-verify.sh': (r'TEST-MINT: PASS', lambda m: 1),
 }
 
 # XO 6 Dec GO (L4 #85764 finding; comprehensive form) + observer 11:17: one entry per gate whose green row ends on its own
@@ -4495,7 +4501,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-15.72+sec:'   # .72 L9 15 Dec SYNC1B (observer 01:21 follow-ups): a SYNC1 could-not-check is not queued that round but leaves no lasting hold (only rc 1 with named files holds); a spent gate prints every sync-1 hold still in hold-int each --queue round
+GRADE_VERSION = '2026-12-15.73+sec:'   # .73 L9 15 Dec SUCCESSMAP2 (XO minute + observer): GATE_SUCCESS_MAP entries for scripts/test-demo-procurement-seed.py (its success-only PASS line, n >= 30) and scripts/test-license-mint-verify.sh (TEST-MINT: PASS)
+_GV72 = '2026-12-15.72+sec:'   # .72 L9 15 Dec SYNC1B (observer 01:21 follow-ups): a SYNC1 could-not-check is not queued that round but leaves no lasting hold (only rc 1 with named files holds); a spent gate prints every sync-1 hold still in hold-int each --queue round
 _GV71 = '2026-12-15.71+sec:'   # .71 L9 15 Dec NODE_DSOFT (observer 01:26 via XO): an unreadable node_d runner (VM, config, script shape) is skipped for the round with a loud stderr line, never COLLECT_FAIL; interims unchanged
 _GV70 = '2026-12-15.70+sec:'   # .70 L9 15 Dec NODE_DCOLLECT (XO order, Captain 01:00 AEDT node_d order): the node_d runner VM (name + root from build-train train/bin/node_d-runner.conf) is a collect host with the same COLLECT script and grading; config/VM failures refuse (COLLECT_FAIL) unless HOST-STOPPED; a log name on two hosts reads as running
 _GV69 = '2026-12-14.69+sec:'   # .69 L9 14 Dec SYNC1 (XO order ~14:2xZ): no int PR is queued unless merge-tree(int tip + PR, then the CURRENT #86447 head) is rc 0 in that round; else hold-int + label + HOLD files, fail closed
