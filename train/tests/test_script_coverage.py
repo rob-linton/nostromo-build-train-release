@@ -59,4 +59,7 @@ check("snapshot: one source per host, live/host-<name>, its subfolders in order"
 check("snapshot: no conf file, no host sources", S.host_sources(os.path.join(T, "none"), "/m") == [])
 check("snapshot: the real conf names worker_b, node_a and both node_b hosts", {e[0] for e in S.host_sources()} >= {"host-worker_b", "host-node_a", "host-node_b-1", "host-node_b-2"})
 check("snapshot: the checkpoint scripts are sources", {"checkpoint-a", "checkpoint-b"} <= {e[0] for e in S.SOURCES})
+check("a product worktree under gatearm/wt-<x>/ is generated (14 Dec: wt-16447-par)", C.GENERATED.search("/home/builduser/gatearm/wt-16447-par/scripts/test-lane.sh") is not None)
+check("a mktemp tree nested in a lane arm folder is generated (/tmp/l6arm-x/tmp.s58radiGBi/)", C.GENERATED.search("/tmp/l6arm-m91jkarj/tmp.s58radiGBi/scripts/ci-isolated-test-runner.sh") is not None)
+check("a host script under /opt is not generated (/opt/azurite-standin)", C.GENERATED.search("/opt/azurite-standin/azure-gated-row.sh") is None)
 print("SCRIPT-COVERAGE-TEST:", "PASS" if not fails else "FAIL %d" % fails); sys.exit(1 if fails else 0)
