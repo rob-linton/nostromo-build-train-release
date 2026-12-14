@@ -520,6 +520,77 @@ if [ "$TLCAP" -gt 0 ] && [ -n "$TLKIND" ]; then TLOVER=; TLKEEP=
 # stderr line is as before.
 declare -A _HM _PR _LG; while read -r _hk _hh; do _HM[$_hk]=$_hh; done < <(for _hk in b c d e f g h i j k l m n o p q r s t u v w x y z a 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 1b 1c 1d 1e "${L[@]}"; do case $_hk in 3[a-x]) continue;; esac; printf '%s ' "$_hk"; host_of "$_hk"; done)
 hof() { if [[ "$1" =~ ^[a-z0-9]{1,2}$ ]] && [ -n "${_HM[$1]+set}" ]; then _hv=${_HM[$1]}; else _hv=$(host_of "$1"); fi; return 0; }
+# L6 14 Dec (observer YES 13:52 AEDT, optimiser spec): SCHED-HOLD, a load band and a burst gap for SCHEDULED rows. Inert unless
+# rr/SCHED-HOLD exists beside this script: absent, this block makes one file test, and no answer, exit code, stderr byte, ledger
+# line or file differs. Its first non-comment word: "live" holds; "record" never holds and logs one "SCHED-HOLD record: would hold
+# <hint> (<reason>)" line (say: stderr and ledger) where live would hold; anything else is treated as absent, with one warning line
+# (scheduled rows only). A SCHEDULED row (sched_class) has a tag that starts "cr" and contains "sched" (crsched-..., crschedi-...,
+# crschedgg2d4f-...) or starts "gatedcrsched" (the tag is the hint's first word, or its second after a "queue-X-<kind>.sh" word).
+# v2: a tag starting "crapisched" is NOT scheduled: lc/api-one.sh already paces the API suites, and a held crapisched* row would
+# keep api-one's admission for up to 2 h.
+# Never scheduled: a PR row (a "#<digits>" in the hint), or a row whose PR number (a bare 4-6 digit word, or a 4-6 digit run in
+# the tag before its first "-") or tag prefix (a non-numeric first field, "tag:" optional) is listed in rr/crit-prs.txt: release
+# evidence is never held (a crit-prs.txt that exists but cannot be read holds nothing). SLOTPICK_CRIT=1 does NOT exempt
+# (observer 14 Dec 12:42 AEDT: a launcher could set it on its own scheduled row). Live, under the ledger lock (fd 9), before the
+# waiter upsert (sched_gate):
+#  band: a scheduled row is offered only the hosts whose load5 (the L5 read LOAD-HOLD uses) is under SLOTPICK_SCHED_LOAD (55); an
+#   unread load counts as over. Once its first ask (<first> of its rr/slotpick-first-ask.tsv entry) is SLOTPICK_SCHED_DEADLINE_S
+#   (7200) old, neither the band nor the burst gap holds it (v2): it is treated exactly as an unscheduled row (no hold, no
+#   record line, but it still writes the SCHED-START marker (v2b, observer 14:27 AEDT: a late heavy start still spaces the rows behind it); its first-ask entry is still deleted at its pick, as ord_drop does).
+#  burst: at most ONE scheduled start per SLOTPICK_SCHED_GAP_S (300) across both hosts, read from the ledger's "# <t> SCHED-START
+#   <slot> <hint>" lines (written, record or live, after the unchanged pick line of each scheduled pick, before or past its deadline).
+# A held row gets the LOAD-HOLD answer (exit 4; stdout HOLD for SLOTPICK_HOLD_OK=1). It is taken OFF the waiter list, so a held
+# scheduled head never makes every other row WAIT, and its first-ask entry is kept with <last> stamped now, so the deadline and
+# the aging (ord_fa_take) still count from its first ask; a pick deletes the entry. LOAD-HOLD, TL-CAP (both above), the start
+# gap, the pick charge and the ordered gate (below) apply exactly as before, deadline or not. The environment may only make the
+# three numbers stricter (lower load, longer deadline, longer gap), and the switch, crit-prs.txt and first-ask paths have no
+# override, so a launcher cannot loosen its own hold. Undo: rm rr/SCHED-HOLD.
+# In plain English: scheduled suites start only on a quiet host, at most one every 5 minutes, and after 2 hours of waiting they
+# start like any other row.
+SHM=; SHS=; SHK=; SHP=
+sched_class() { local w p h=" $1 " f=$2 s
+  read -r w p _ <<< "$1"; case $w in queue-X-*.sh) w=${p:-};; esac
+  case $w in crapisched*) return 1;; gatedcrsched*|cr*sched*) ;; *) return 1;; esac   # v2: crapisched* is not scheduled (above)
+  [[ "$h" =~ \#[0-9]+ ]] && return 1
+  [ -e "$f" ] || return 0
+  [ -r "$f" ] || return 1
+  s=${w%%-*}; p=$( { grep -oE '[0-9]+' <<< "$s"; tr ' ' '\n' <<< "$1"; } | grep -xE '[0-9]{4,6}' | tr '\n' ' ')
+  _sc_w=$w _sc_p=" $p " awk 'BEGIN {w = ENVIRON["_sc_w"]; p = ENVIRON["_sc_p"]} NF && $1 !~ /^#/ {e = $1; sub(/^tag:/, "", e); if (e == "") next
+    if (e ~ /^[0-9]+$/) {if (index(p, " " e " ") > 0) f = 1} else if (index(w, e) == 1) f = 1} END {exit !f}' "$f" 2>/dev/null && return 1
+  return 0; }
+if [ -e "$(dirname "$0")/SCHED-HOLD" ]; then
+  SHK=${SLOTPICK_TAGHINT:-}; SHK=${SHK//[$'\t\n']/ }
+  if sched_class "$SHK" "$(dirname "$0")/crit-prs.txt"; then
+    _shw=$(awk 'NF && $1 !~ /^#/ {print $1; exit}' "$(dirname "$0")/SCHED-HOLD" 2>/dev/null)
+    case "$_shw" in live|record) SHM=$_shw; SHS=1;; *) say "WARN: rr/SCHED-HOLD says '${_shw:0:20}', not live or record: treated as absent";; esac
+  fi
+  SHL=55; [[ "${SLOTPICK_SCHED_LOAD:-}" =~ ^[0-9]{1,4}(\.[0-9]+)?$ ]] && awk -v a="$SLOTPICK_SCHED_LOAD" 'BEGIN {exit !(a < 55)}' && SHL=$SLOTPICK_SCHED_LOAD
+  SHD=7200; [[ "${SLOTPICK_SCHED_DEADLINE_S:-}" =~ ^[0-9]{1,9}$ ]] && [ $(( 10#$SLOTPICK_SCHED_DEADLINE_S )) -gt 7200 ] && SHD=$(( 10#$SLOTPICK_SCHED_DEADLINE_S ))
+  SHG=300; [[ "${SLOTPICK_SCHED_GAP_S:-}" =~ ^[0-9]{1,9}$ ]] && [ $(( 10#$SLOTPICK_SCHED_GAP_S )) -gt 300 ] && SHG=$(( 10#$SLOTPICK_SCHED_GAP_S ))
+  SHFA=$(dirname "$0")/slotpick-first-ask.tsv
+fi
+sched_gate() { local t=$EPOCHSECONDS fa h hs x over= keep= lo= lsp why= txt
+  fa=$( [ -r "$SHFA" ] && _sp_k=$SHK awk -F'\t' -v t="$t" 'BEGIN {k = ENVIRON["_sp_k"]} $1 == k && $2 ~ /^[0-9]+$/ && $2 <= t {print $2; exit}' "$SHFA"); [[ "${fa:-}" =~ ^[0-9]+$ ]] || fa=$t
+  [ $(( t - fa )) -ge "$SHD" ] && { SHP=1; return 0; }   # v2: past the deadline, no band, no burst, no record line (above)
+  if [ $(( t - fa )) -lt "$SHD" ]; then
+    for h in worker_a worker_b; do hs=0; for x in "${L[@]}"; do [ -n "${N[$x]:-}" ] && hof "$x" && [ "$_hv" = "$h" ] && { hs=1; break; }; done; [ $hs = 1 ] || continue
+      if [ -n "${L5[$h]:-}" ] && awk -v a="${L5[$h]}" -v b="$SHL" 'BEGIN {exit !(a < b)}'; then keep=1
+      else over="$over $h(${L5[$h]:-unread})"
+        [ -n "${L5[$h]:-}" ] && { [ -z "$lo" ] || awk -v a="${L5[$h]}" -v b="$lo" 'BEGIN {exit !(a < b)}'; } && lo=${L5[$h]}; fi; done
+    if [ -n "$over" ] && [ -z "$keep" ]; then why=band
+      if [ -z "$lo" ]; then txt="load5 unread"; elif awk -v a="$lo" -v b="$SHL" 'BEGIN {exit !(a > b)}'; then txt="load5 $lo > $SHL"; else txt="load5 $lo >= $SHL"; fi
+    elif [ -n "$over" ] && [ "$SHM" = live ]; then
+      for x in "${L[@]}"; do hof "$x"; [[ "$over" == *" $_hv("* ]] && unset "N[$x]"; done
+      say "SCHED-HOLD $SHL: scheduled row $SHK: over:$over: those hosts are not candidates"; fi; fi
+  if [ -z "$why" ]; then lsp=$(awk '$1 == "#" && $3 == "SCHED-START" && $2 ~ /^[0-9]+$/ && $2 + 0 > m {m = $2 + 0} END {print m + 0}' "$LED" 2>/dev/null)
+    [[ "${lsp:-}" =~ ^[0-9]+$ ]] || lsp=0
+    [ "$lsp" -gt 0 ] && [ $(( t - lsp )) -lt "$SHG" ] && { why=burst; txt="last scheduled start $(( t - lsp ))s ago < $SHG"; }; fi
+  [ -n "$why" ] || return 0
+  [ "$SHM" = record ] && { say "SCHED-HOLD record: would hold $SHK ($txt)"; return 0; }
+  [ -n "$ORD" ] && [ -r "$OWF" ] && _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $1 != me' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"
+  { [ -r "$SHFA" ] && _sp_k=$SHK awk -F'\t' -v t="$t" 'BEGIN {k = ENVIRON["_sp_k"]} $1 != k && $3 ~ /^[0-9]+$/ && t - $3 < 86400' "$SHFA"; printf '%s\t%s\t%s\n' "$SHK" "$fa" "$t"; } > "$SHFA.tmp.$$" && mv "$SHFA.tmp.$$" "$SHFA"
+  say "HOLD: SCHED-HOLD: $SHK ($txt): no start (exit 4; retry next round)"
+  _sptw=SCHED-HOLD; alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; }
 # L6 9 Dec 11:5xZ (observer YES via XO, part (b) of the ledger-lock convoy fix): on a lock timeout never pick unlocked: HOLD,
 # exit 4, no pick, no ledger write. The reason (with the caller's hint, for -54's head-timeout count) goes to stderr and to the
 # side file $LED.lockbusy, not the ledger: nothing is written to the ledger without its lock.
@@ -529,6 +600,7 @@ hof() { if [[ "$1" =~ ^[a-z0-9]{1,2}$ ]] && [ -n "${_HM[$1]+set}" ]; then _hv=${
   _lbm="HOLD: lock busy ${SLOTPICK_LOCK_WAIT:-90} s; no pick, no ledger write (exit 4; retry next round): $_lbh"
   echo "slotpick: $_lbm" >&2; echo "# $(date +%s) $_lbm" >> "$LED.lockbusy" 2>/dev/null
   _sptw=LOCKBUSY; alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; }
+[ -n "$SHS" ] && sched_gate   # L6 14 Dec SCHED-HOLD (above): under the ledger lock, before the waiter upsert
 [ -n "$ORD" ] && ord_upsert
 # L9 4 Dec (XO order; L6's measurement: worker_b admitted 4 rows in 58 s at 23:11Z and worker_a 10 in 65 s at 23:16Z, each
 # on a dip of the lagging 5-min load just under the hold, ledger rr/slotpick-recent.txt). PACE, read UNDER the ledger lock so
@@ -682,6 +754,11 @@ done
 if [ -z "$best" ]; then say "WARN: could not read any queue for: ${L[*]}; printing NO slot (no fixed-letter fallback, XO 2 Dec)"; alog WARN:; exit 3; fi
 [ -n "$CBKON" ] && echo "# $now CHARGE $best $MYCHG" >> "$LED"   # v3 6 Dec: this pick's charge by kind, read back by the PACE sum above
 echo "$best $now" >> "$LED"
+# L6 14 Dec SCHED-HOLD (above): a scheduled pick, record or live, leaves its burst marker (a "#" line: PACE, the trim and the
+# watchdog read the pick line above unchanged) and deletes its first-ask entry (ord_drop does the same under the ordered picker).
+# v2b: a pick past the deadline (SHP) is not held, but it still writes the marker (a late heavy start is still a heavy start); it still deletes the entry.
+[ -n "$SHS" ] && { echo "# $now SCHED-START $best $SHK" >> "$LED"
+  [ -r "$SHFA" ] && _sp_k=$SHK awk -F'\t' 'BEGIN {k = ENVIRON["_sp_k"]} $1 != k' "$SHFA" > "$SHFA.tmp.$$" && mv "$SHFA.tmp.$$" "$SHFA"; }
 [ -n "$ORD" ] && ord_drop
 [ -n "$ORD" ] && [ -n "$OCRON" ] && ord_lc_write   # L6 13 Dec critical-row start order: was this start critical (still under the ledger lock, fd 9)
 # L6 13 Dec (XO, observer YES, Captain 'Yes, build it'; 4-h trial): CRIT pacing trial (above). An exempt start takes one place in
