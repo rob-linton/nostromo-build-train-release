@@ -38,6 +38,9 @@ check("generated row scripts, product worktrees, cargo output, temp files: ELSEW
 check("lane scratch: LANE", C.classify("/var/tmp/l10-runkeys.sh", srcs, now, live)[0] == "LANE" and C.classify("/tmp/l4-gatesel.py", srcs, now, live)[0] == "LANE")
 check("staging areas: STAGED", C.classify("/var/tmp/bt-narrow-stage/x/slotpick.sh", srcs, now, live)[0] == "STAGED")
 check("a train folder is not mistaken for lane scratch (/tmp/lane_six is not l<N>-)", C.LANE.search("/tmp/lane_six/postcut-rows-1.sh") is None)
+check("a lane folder named l<N>/ is lane work (14 Dec: /var/tmp/l7/show-gates.sh)", C.classify("/var/tmp/l7/show-gates.sh", srcs, now, live)[0] == "LANE")
+check("a mktemp test folder is generated (14 Dec: /var/tmp/test-tp-remedy.FY7uZ7/wdrive.sh)", C.classify("/var/tmp/test-tp-remedy.FY7uZ7/wdrive.sh", srcs, now, live)[0] == "ELSEWHERE")
+check("a train folder ending in a 6-letter word is not taken for mktemp (/var/tmp/lane-nine/tipcheck/)", C.GENERATED.search("/var/tmp/lane-nine/tipcheck/run2.sh") is None and C.GENERATED.search("/var/tmp/example-lane/rr/x.sh") is None)
 # remote
 mir = os.path.join(T, "mirror"); C.MIRROR = mir
 lines = [["worker_b", "rcmd:u", "/home/builduser/locks", "*.sh", "locks"], ["worker_b", "rcmd:u", "/home/builduser/opt/buildcheck/lib", "*/*", "buildcheck-lib"]]
