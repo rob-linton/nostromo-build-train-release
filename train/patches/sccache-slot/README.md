@@ -1,4 +1,21 @@
-# sccache-slot: a shared compile cache for the train's slots (STAGED, one-slot trial first)
+# sccache-slot: a shared compile cache for the train's slots (BLOCKED in the basedirs form; fixed-path form under test)
+
+> **14 Dec 2026, about 16:5xZ: the per-row `SCCACHE_BASEDIRS` form below FAILS the observer's test 5.** A cache hit returns the
+> object of the first worktree that compiled it, with that worktree's absolute paths. Library code that uses
+> `env!("CARGO_MANIFEST_DIR")` then points at another row's tree. On buildnode_a, the rlibs written by the tw2 build held only
+> X5 or Y5 paths: sampleci-gss (29), sample_project-ann (37), sampleci-adh-control (9), sampleci-install-privilege (6). None held tw2's own path.
+> `SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR` did not prevent the hits. Test binaries are safe (sccache does not
+> cache bin or test-harness crates; every api test binary held only its own path), but non-test library code is not. This form
+> is not proposed.
+>
+> **Under test instead:** sccache with no basedirs, and each slot always building at ONE fixed worktree path, removed and
+> re-added for each row. The hash includes the path, so a hit can only return an object compiled at that same path.
+> Results go in the section below when they land. The observer's conditions for any form (14 Dec): compare pairs by step
+> AND by test count; L9 confirms from the signer's side that shadow rows earn no credit; never on rows whose output ships
+> (release-kind rows, package builds, the cut's build); test 4 before any embedded-frontend row; rustc-sem.sh unset case
+> shown byte-identical with one row's Finished line and the semaphore count; a note on the wedged-server tell (cargo and
+> sccache at 0% CPU) whose undo is unsetting `RUSTC_SEM_INNER` and stopping the server; not while the sync's or window 2's
+> rows run on the slot.
 
 Specified by the optimiser on 14 Dec 2026, after a trial on node_d buildnode_a (the Captain: "try sccache on node_d first ... then
 if it works for node_d, then implement it onto the build train"). Lane 6 owns the files it touches: `rr/slot<id>-q.sh`,
