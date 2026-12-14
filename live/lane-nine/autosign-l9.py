@@ -3455,6 +3455,9 @@ def fg_invocations(cmd):
             if key == '--bin' and val is None and nx is not None and not nx.startswith('-'): k += 1
             k += 1
         fg_fold_tests(d, ftail_, pend_); pend_ = None
+        if 'nextest' in tk and not (d['bad'] or d['barevar']):   # .60 FGSCOPE (observer 13:03 AEDT 14 Dec): the -E units scope it
+            nxu_ = nx_step_units(shlex.join(tk[tk.index('nextest'):]))
+            if len(nxu_) == 1 and nxu_[0][0] in d['pkgs'] and nxu_[0][1]: d['nxunits'] = frozenset(nxu_[0][1])
         out.append(d)
     return out
 
@@ -3543,8 +3546,102 @@ def fg_missing(unit, info, files):
     if any(g == 'UNREADABLE' for g in scope): return info['pkg'], ['ALL'], tests
     return info['pkg'], sorted(set().union(*[((set() if fg_eval(g.ast, dc, True) else {f for f, w in fg_feats(g.ast) if w}) if isinstance(g, FGX) else g) - dc for g in scope]) if scope else set()), tests
 
-def _fg_scope(d, unit, files):
+# .60 FGSCOPE (observer ruling 13:03 AEDT 14 Dec, L9): a nextest invocation whose -E nx_step_units reads is scoped to the
+# files its units run: ('stem', S, P) -> tests/S.rs; ('bin', X) -> every file of program X (a sample_project-api fold program
+# by tests/fold/groups.tsv at the head; any other X, tests/X.rs). A file whose program cannot be told (an FGX or unreadable
+# gate, no groups row, no groups file) is in every ('bin', fold program) scope (fail closed). No readable -E, a $VAR features
+# value, a bare $VAR or any flag nx_step_units refuses: no units, the scope stays every gated file (as before).
+FOLD_GROUPS_REL = 'tests/fold/groups.tsv'
+
+def fg_itemf_at(G_, H_):
+    """A memoised reader of a file's text at H_ (None when it cannot be read), for the item-level gates (.60 FGSCOPE)."""
+    memo = {}
+    def rd(pth):
+        if pth not in memo: memo[pth] = (lambda r: r[1] if r[0] == 0 else None)(sh(['git', '-C', G_, 'show', f'{H_}:{pth}']))
+        return memo[pth]
+    return rd
+
+def fold_groups_parse(text):
+    """Pure. groups.tsv text -> (default feature set, {key: (prefix, shards)}), or None when any row cannot be read."""
+    if not isinstance(text, str): return None
+    dflt, rows = None, {}
+    for ln in text.splitlines():
+        if not ln.strip() or ln.startswith('#'): continue
+        c = ln.split('\t')
+        if c[0] == 'default':
+            if len(c) != 2 or dflt is not None: return None
+            dflt = frozenset(x for x in c[1].split(',') if x); continue
+        if len(c) != 4 or c[3] != 'fnv1a32' or not re.fullmatch(r'[1-9][0-9]*', c[2]) or not re.fullmatch(r'[A-Za-z0-9_]+', c[1]) or c[0] in rows: return None
+        rows[c[0]] = (c[1], int(c[2]))
+    return (dflt, rows) if dflt is not None and rows else None
+
+def _fnv1a32(s):
+    h = 0x811c9dc5
+    for b in s.encode('utf-8'): h = ((h ^ b) * 0x01000193) & 0xffffffff
+    return h
+
+def fold_program(stem, g, fold):
+    """Pure. The fold program tests/<stem>.rs compiles into, given its gate g (a frozenset; an FGX / 'UNREADABLE' -> None) and
+    the parsed groups (None -> None). The key is g's non-default features, sorted and comma-joined, or '-'."""
+    if fold is None or not isinstance(g, frozenset): return None
+    dflt, rows = fold
+    r = rows.get(','.join(sorted(g - dflt)) or '-')
+    if r is None: return None
+    pre, n = r
+    return pre if n == 1 else f'{pre}_{_fnv1a32(stem) % n:0{len(str(n - 1))}d}'
+
+# .60 FGSCOPE part 2 (observer 13:11 AEDT 14 Dec): the ITEM-level gates of every file the units select, read as rr/named-cover.py
+# needs() reads them: each feature named in a #[cfg(...)] attribute anywhere in the file (not under not(...); only one the
+# crate declares), plus test-license-injection when the file uses the licence harness (LICENSE_USE). They are added to the
+# file's gate for this step. A selected file it cannot read is 'UNREADABLE' (only --all-features covers it).
+FG_LICENSE_USE = re.compile(r'\bapply_full_license_and_assert\b|\barchiving_harness\b|\bseed_archiving_env\b|\barchiving_env\b|\bretrieval_eval_common\b')
+
+def fg_item_feats(t):
+    """Pure. named-cover.py cfg_feats(): features named in #[cfg(...)] attributes of text t, except under not(...)."""
+    t = re.sub(r'//[^\n]*', '', t); fs = set()
+    for m in re.finditer(r'#\[cfg\(', t):
+        i, st, word, depth = m.end(), [], '', 1
+        while i < len(t) and depth:
+            ch = t[i]
+            if ch == '(': st.append(word.strip()); word = ''; depth += 1
+            elif ch == ')': depth -= 1; st and st.pop(); word = ''
+            elif ch == '"':
+                j = t.find('"', i + 1); lit = t[i + 1:j] if j > i else ''
+                if re.search(r'\bfeature\s*=\s*$', word) and 'not' not in st: fs.add(lit)
+                i = j if j > i else len(t); word = ''
+            elif ch == ',': word = ''
+            else: word += ch
+            i += 1
+    return fs
+
+def _fg_with_items(p, g, info):
+    """Pure given info['itemf']. Gate g of selected file p with its item-level features added ('UNREADABLE' when unread)."""
+    t = info['itemf'](p)
+    if t is None: return 'UNREADABLE'
+    extra = (fg_item_feats(t) | ({'test-license-injection'} if FG_LICENSE_USE.search(t) else set())) & set(info['table'])
+    if g is None: return frozenset(extra) if extra else None
+    if g == 'UNREADABLE' or not extra: return g
+    if isinstance(g, FGX): return FGX('all(' + g.expr + ', ' + ', '.join(f'feature = "{x}"' for x in sorted(extra)) + ')', ('all', [g.ast] + [('f', x) for x in sorted(extra)]))
+    return g | frozenset(extra)
+
+def _fg_scope(d, unit, files, fold=None, info=None):
     """Pure. The gated files in one invocation's scope (review HIGH-1: the UNION of what it selects; no selector = all)."""
+    if d.get('nxunits') and isinstance(info, dict) and callable(info.get('itemf')) and isinstance(info.get('tpaths'), (list, tuple, set, frozenset)):
+        # .60 FGSCOPE: the files the -E units run (every top-level tests/ file of the crate, gated or not), each with its item gates
+        out = {}
+        for p in sorted(set(info['tpaths']) | set(files)):
+            if not p.startswith(unit + '/tests/') or p.count('/') != unit.count('/') + 2 or not p.endswith('.rs'): continue
+            st = p.rsplit('/', 1)[1][:-3]; g = files.get(p)
+            for u in d['nxunits']:
+                if u[0] == 'stem': hit = _tnorm(u[1]) == _tnorm(st)
+                elif FOLD_PROG_RE.fullmatch(u[1]) and d['pkgs'] == {'sample_project-api'}:
+                    fp_ = fold_program(st, g if g is not None else frozenset(), fold); hit = fp_ is None or fp_ == u[1]
+                else: hit = _tnorm(u[1]) == _tnorm(st)
+                if hit:
+                    gi = _fg_with_items(p, g, info)
+                    if gi is not None: out[p] = gi
+                    break
+        return out
     if d['alltgt'] or not (d['tests'] or d['anytest'] or d['lib']): return dict(files)
     tn = {x.replace('-', '_') for x in d['tests']}
     return {p: g for p, g in files.items() if
@@ -3571,7 +3668,7 @@ def fg_why(cmd, unit, info):
         if how is None: continue
         hit = True
         if d['all'] and not any(isinstance(g, FGX) for g in info['files'].values()): continue
-        scope = _fg_scope(d, unit, info['files'])
+        scope = _fg_scope(d, unit, info['files'], info.get('fold'), info)
         if not scope: continue
         on = fg_closure(list(info['table']), info['table']) if d['all'] else _fg_on(d, how, info)
         for p, g in sorted(scope.items()):
@@ -3600,10 +3697,13 @@ def fg_must(unit, info, files):
 def fg_file_ok(cmd, unit, info, p):
     """Pure. True when some invocation of the step targets the crate with gated file p in its scope and p's features on."""
     if not isinstance(info, dict) or cmd is None: return False
-    g = info['files'].get(p)
+    g0 = info['files'].get(p)
     for d in fg_invocations(cmd):
+        g = g0
         how = fg_targets(d, unit, info['pkg'])
-        if how is None or p not in _fg_scope(d, unit, info['files']): continue
+        sc_ = _fg_scope(d, unit, info['files'], info.get('fold'), info)
+        if how is None or p not in sc_: continue
+        g = sc_.get(p, g)   # .60 FGSCOPE: with its item gates
         if isinstance(g, FGX):
             if fg_eval(g.ast, fg_closure(list(info['table']), info['table']) if d['all'] else _fg_on(d, how, info), fg_test_ctx(d, unit, p)): return True
             continue
@@ -4213,7 +4313,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-14.59+sec:'   # .59 L9 14 Dec NXTEST (XO order, observer 10:28 delegated): a named nextest step's --test X credits only when every X is a program its own -E names
+GRADE_VERSION = '2026-12-14.60+sec:'   # .60 L9 14 Dec FGSCOPE (observer ruling 13:03 AEDT): a nextest step's FEATURE-GATE scope is the files its -E units run (stems; a fold program's files by groups.tsv); unreadable -E / $VAR stays every gated file
+_GV59 = '2026-12-14.59+sec:'   # .59 L9 14 Dec NXTEST (XO order, observer 10:28 delegated): a named nextest step's --test X credits only when every X is a program its own -E names
 _GV57 = '2026-12-14.57+sec:'   # .57 L9 14 Dec NXNAMED (XO: NEXTEST-V1 item 5): TLF + docs-reader credit read nextest -E units (nx_filter_units; exact named-cover shapes; >=1 own PASS per unit)
 _GV56 = '2026-12-14.56+sec:'   # .56 L9 14 Dec GENPAGES (XO panel MAJOR; observer reviews): a citation-line-number-only file under Documentation/verification/, or a catalogue doc in a feature PR, refuses (strip it, the cut regenerates); window/ heads and the main-into-int sync PR exempt   # .55 L9 14 Dec NXFOLD (L6 nextest recipe; observer conditions): a nextest PASS id 'sample_project-api::api_NN <stem>::<test>' credits FOLD:<stem> (>=1 own PASS, no other status line for the stem); AC_EXTRA_LABELS adds T:check-chat-design-citations-plain to ANCHORS-AT-CUT; BOUNDED-ORDER (expired 20:28:47Z 13 Dec) removed   # .54 L9 13 Dec SERIAL-TAIL guard (XO; observer KEEPs the tail): green T:api-full with the tail exclusion and no T:api-full-serial-tail in its row = NOT-RUN   # .53 L9 13 Dec CATCREDIT (XO standing A: + observer conditions; expires 15 Dec 01:00Z)   # .52 L9 13 Dec GC3 (XO (B), observer review of .50): an args key is credited by the newest exact-args GATE-CMD record at the head (green step + gate_evidence); bare/other-args records are not evidence   # .51 L9 13 Dec MUTK (L7 #86319; XO: install-first, observer reviews): an exact 'MUTANT-KILLED Mn rc=N (k/k killers red)' line counts as the step red-once proof like RED-SHOWN (still needs a FAILED. 0 passed; N failed line)   # .50 L9 13 Dec GC2 (XO item 3, L6 gaterow stage2): the GATEEV re-file to +--self-test needs a +self-test label and takes the four spellings; selftest_run takes the four; an args arm key needs a GATE-CMD args match where one exists   # .49 L9 13 Dec VMQ+STV (XO, observer direction): test-build-vm-queue.sh credits only its pinned --mutants run ('mutants: all caught'); the self-test spellings --selftest/self-test/selftest take only the self-test route like --self-test   # .48 L9 13 Dec STX (L6 fixture: over-credit): an arm "<script> --self-test" key is credited only by its +self-test row, never by a plain T:<script> run   # .47 L9 13 Dec RESTACK-READ (found on #86374; XO YES install-first): RESTACK-CREDIT reads the crate from each `READ <crate> ...` line of readers --select, not the word READ; any other line shape fails closed   # .46 L9 13 Dec MAIN-POSTER (observer finding via XO, install-first): on a main PR no one-off drops the Rust/Dart CI-DISABLED reasons ci-status-post.py enforces   # .45 L9 13 Dec CTBG-STRICT (XO ask #86374; observer + XO first): SELFTEST_STRICT credits ci-test-baseline-grade.py --self-test only on its exact "SELF-TEST PASS" line, floor 13   # .44 L9 13 Dec SIGNED-SKIP (optimiser ask; observer + XO first): a SIGN that could not be queued is not re-graded while its inputs are unchanged; only its queue conditions are re-read   # .43 L9 13 Dec VLT-STRICT (XO minute ~23:5xZ + observer YES): SELFTEST_STRICT credits check-vector-live-tiers-selftest.sh only on its exact "SELF-TEST PASS (N arms)" line   # .42 L9 12 Dec PKG-NARROW (observer ruling via XO ~21:3xZ): check-sampleci-package-manifest per PR only for its own scripts / package-manifest.tsv   # .41 L9 12 Dec FGATE-CARGO (XO minute ~20:5xZ): a crate Cargo.toml edit is gated only for [features] / optional or feature-gated deps   # .40 L9 12 Dec BIN-NARROW (XO direct minute ~20:3xZ, install-first): check-bin-target-tests kept per PR only for its own files or CUT3-KEEP   # .39 L9 12 Dec BODY-KW (optimiser ask): the merge bar's closing-keyword refusal shown at sign time   # .38 L9 12 Dec CUT-RED (XO direct minute ~19:1xZ): moved-to-cut gates not graded per PR whatever rc; ran reds -> rr/cut-watch.tsv   # .37 L9 12 Dec FOLD (XO YES ~18:4xZ): api-fold-ci-run.sh steps + '=== fold stem' per-file counts   # .36v VEC-NARROW   # .36v L9 12 Dec VEC-NARROW (XO panel MAJOR ~18:4xZ): check-vector-security-suites per PR only for CUT3-KEEP.txt (named leak fixes)   # .35 L9 12 Dec DEPADV: a green T:dependency-advisory-new (new=0, this head, the lock scanned) credits the Dependency Review CI-DISABLED reasons   # .34 L9 12 Dec EMPTYDB: a GATE_SUCCESS_MAP_V2 entry for scripts/test-lane-empty-db-test.sh (#86290)   # .33 L9 12 Dec CI-GO: xo_go_apply also runs on the CI-DISABLED reasons   # .32 L9 12 Dec MOVED-TO-CUT: the signer reads rr/moved-to-cut.txt (observer ruling via XO; staged)
 _GV31 = '2026-12-12.31+sec:'   # .31 L9 12 Dec: emit prints every G: gated-missing and R: running line past the 8-line summary (launch-missing reads them); --gated-decide passes the head's green-step evidence (GATED-NARROW); + SECURITY_GATES_SHA   # .30 L9 12 Dec HERMETIC pin TMPDIR=/tmp (L6: /home/builduser/tmp-s13y does not exist on worker_b); .29 L9 12 Dec HERMETIC (test-secrets-off-argv-s13y credited only from a GATE-ENV=clean env -i row; observer (4)) + API-ONLY-CLOSURE (the api-only-build keep reads only src/build files of crates in sample_project-api's normal+build dependency closure)   # .28 L9 12 Dec GATE-INVERT (observer ruling for the Captain: an ordinary unmapped gate credits on rc 0 + repo script + bare command + end line + clean vacuity screen; security gates (rr/security-gates.txt, missing = all) keep the positive line)
@@ -6279,6 +6380,9 @@ def main():
                     else:
                         b2u, p2u, hasd = t_index(thi[1], thi[0])
                         freq = {u: i for u in sorted(set(thi[3]) | {x for x, k in tun.items() if k in ('crate', 'tool')}) for i in [fg_crate(u, thi[3].get(u, {}), thi[1].get(u + '/Cargo.toml'))] if i is not None}   # MED-2: every crate unit ([[test]] required-features)
+                        for u_, i_ in freq.items():   # .60 FGSCOPE: the fold programs of sample_project-api's gated test files
+                            if isinstance(i_, dict) and i_.get('pkg') == 'sample_project-api': i_['fold'] = fold_groups_parse((lambda r: r[1] if r[0] == 0 else None)(sh(['git', '-C', G, 'show', f'{H}:{u_}/{FOLD_GROUPS_REL}'])))
+                            if isinstance(i_, dict): i_['tpaths'] = [x for x in thi[0] if x.startswith(u_ + '/tests/') and x.endswith('.rs') and x.count('/') == u_.count('/') + 2]; i_['itemf'] = fg_itemf_at(G, H)
                         feat = dict(req=freq, near={}, missing=[], ok=lambda f, lab, u: fg_why(step_cmd(f, lab), u, freq[u]),
                                     okfile=lambda f, lab, u, q: fg_file_ok(step_cmd(f, lab), u, freq[u], q)); FGM[p] = feat['missing']   # XO 6 Dec FEATURE-GATE (+ its read-only MISSING output, filled by t_own)
                         tn, tnotes = t_own(tfl, logs, newest, b2u, p2u, hasd, thi[0], thi[2],
