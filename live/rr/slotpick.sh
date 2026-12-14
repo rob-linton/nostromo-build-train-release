@@ -232,6 +232,10 @@ if [ -n "$CWPR" ]; then cw_count; [ "$CWN" -lt "$CWMAX" ] && CWBP=$CWPR
 # line to the log and to CHANGES; lifted = until when it expired, else the minute this call saw it gone), open one for a newly
 # live switch (one START line to each), then re-count: CWBP (the PR whose waiters rank first) and CWX (this caller may burst).
 cw_lk() { local h= hp= hu= ht= hw= why lt n; CWBP=; CWX=
+  # L6 15 Dec (observer 01:08 AEDT, MINOR at 14:05:54Z): re-read the switch HERE, under the lock, before judging the session. A
+  # caller whose cw_read (top of file) predates the switch saw "absent" and, once it held the lock, lifted the live session
+  # (a stray LIFT/START pair and a reset count). CWME is NOT recomputed: such a caller still does not burst this call.
+  cw_read
   [ -e "$CWS" ] || [ -n "$CWPR" ] || return 0
   if [ -e "$CWS" ]; then [ -r "$CWS" ] || return 0; read -r h hp hu ht hw _ < "$CWS" 2>/dev/null
     [ "$h" = session ] && [[ "$hp$hu$ht" =~ ^[0-9]+$ ]] || return 0   # a state file without its header: fail closed (no lift; rm it by hand)
