@@ -1,0 +1,69 @@
+# sccache-slot: a shared compile cache for the train's slots (STAGED, one-slot trial first)
+
+Specified by the optimiser on 14 Dec 2026, after a trial on node_d buildnode_a (the Captain: "try sccache on node_d first ... then
+if it works for node_d, then implement it onto the build train"). Lane 6 owns the files it touches: `rr/slot<id>-q.sh`,
+`bt-main.py` and the host's `~/locks/rustc-sem.sh`. It cuts PR hours, so it installs first and the observer reads it after.
+
+## Why
+
+Every row builds in a new worktree, `<base>/$sha-$(date +%s)`. Cargo judges freshness by file times, so a row's first cargo
+step rebuilds every crate whose files it stamps newer, even when their content is unchanged. On worker_b, the first cargo
+step held 42% of 26 h of build time. Lane 6's three measuring rows on 14 Dec (`cargo test -p sample_project-api --no-run`) took
+13.6, 32.9 and 32.6 min, with 33 and 26 crates rebuilt for `StaleItem(ChangedFile)` and 72 and 41 dependants.
+
+sccache 0.21.0 caches each crate's compile by a hash of its content and arguments. The worktree path is in those arguments, so
+without help every row misses. `SCCACHE_BASEDIRS=<the row's worktree>` strips that path from the hash, and
+`SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR` does the same for the manifest directory.
+
+## Measured on node_d buildnode_a (`cargo test --locked -p sample_project-api --no-run -j 10`, nice 19, a new path for each build)
+
+| Build | Without sccache | With sccache |
+|---|---|---|
+| Round 2, next commit (crypto + api changed), warm target | 520 s | 343 s (70 hit / 24 miss; the misses are the changed crates) |
+| Round 2, same commit again, warm target | (not run) | 218 s (all 94 hits; the floor is linking) |
+| Round 2, next commit, EMPTY target (a fresh slot) | 443-488 s | 448 s (no gain: the serial chain of our own crates) |
+| Round 3, interleaved A/B, Y->X | 428 s | 328 s (94 hits) |
+| Round 3, interleaved A/B, X->Y | 544 s | 303 s (94 hits) |
+
+Round 3 means 486 s against 316 s: 35% less on a same-commit-seen-before build. A first build at a new commit saved about a third
+in round 2. Linking is not cached.
+
+## Stale-cache tests (must pass before the trial)
+
+Each one is a fresh copy in a new path, one input changed with a unique marker, then a sccache build. PASS means the marker is
+in the newest rlib of the crate that reads that input. Script: `~/sccx/twin.sh` on buildnode_a; results in `~/sccx/twin.tsv`.
+
+1. A migration file only (`sqlx::migrate!("../../migrations")` in sample_project-db; that crate's build.rs has
+   `rerun-if-changed=../../migrations`). The proc macro reads files that may not be in rustc's dep-info.
+2. A build-script environment value only (`SAMPLECI_BUILD_VERSION`, read by sample_project-api's build.rs into `rustc-env`).
+3. Not needed: `.sqlx` offline query data. The tree has no `.sqlx` directory and no `query!` macro in sample_project-api.
+4. embedded-frontend (rust-embed, `#[folder = "../../../frontend/build/web"]`): it is read at compile time only with the
+   feature. Test it on the gated row's feature set before that row kind joins the trial.
+
+Results: see the section added below when they land.
+
+## The change (three small pieces)
+
+1. **`~/locks/rustc-sem.sh` on the host:** every `exec "$@"` after the version-probe line becomes
+   `exec ${RUSTC_SEM_INNER:+"$RUSTC_SEM_INNER"} "$@"`. With `RUSTC_SEM_INNER` unset it is byte-for-byte today's behaviour.
+   The semaphore token is held by the sccache client for the whole compile, and the MemAvailable floor check runs before it,
+   as now.
+2. **`bt-main.py` `remote_run_script`:** next to `export CARGO_TARGET_DIR=...`, add `export SCCACHE_BASEDIRS="$wt"`. Do the
+   same in the KEPT-WT script. Only sccache reads this variable, so it is safe on every slot.
+3. **The trial slot's `rr/slot<id>-q.sh`** exports `RUSTC_SEM_INNER=/home/builduser/.local/bin/sccache`,
+   `SCCACHE_DIR=/home/builduser/sccache-train`, `SCCACHE_CACHE_SIZE=100G` and
+   `SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR`. worker_b has 5.4 TB free. One sccache server per host is shared
+   by the slots; basedirs is read per compile from the client's environment.
+
+Install sccache 0.21.0 on worker_b with `cargo install --locked sccache --version 0.21.0 --root ~/.local`, the same build as
+on buildnode_a.
+
+## Trial and measure
+
+- Use one worker_b slot for 24 h. Compare its rows' cargo "Finished in" per step with the other slots', for the same row
+  kinds (STATE section 10).
+- Record `sccache --show-stats` every hour.
+- Verdict parity: no row on the trial slot is green where the same head is red elsewhere, or the reverse, with the reds split
+  by kind.
+- Undo: unset `RUSTC_SEM_INNER` in the slot file. The other two pieces are inert without it.
+- Widen to every slot only with the observer's read and the measured saving.
