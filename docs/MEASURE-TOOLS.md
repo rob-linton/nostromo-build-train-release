@@ -94,8 +94,12 @@ inputs; `README.txt` lists each input and the command that makes it.
     and `HOLD-FILE HOLD-MAIN`). Add new periods before a re-run.
 - `m2.py`: a GitHub-only cross-check (open to merge, ready to merge).
 - Limits: rows are read from `worker_b` only, and the first row's log birth time stands in for the push.
-- 14 Dec 00:00-22:00Z: train-only median 3 min, 196 of 197 under 60. The one train delay was change-revision-81fe85cfb: a docs-only PR waited 148 min
-  net on an arm whose migration-order check exited 2.
+- STACKED is read from the base the PR has NOW. A PR that GitHub re-pointed at main or integration when its base PR merged
+  (`automatic_base_change_succeeded`) reads as not stacked, so its time stacked counts as train delay. Until the script reads that
+  event, check each train delay's timeline by hand.
+- 14 Dec 00:00-22:00Z: train-only median 3 min. The script's one train delay, change-revision-81fe85cfb (174 min), was stacked on change-revision-82bd4b3f5 until
+  20:46:33Z, and it merged 10 min 23 s after that (lane 9's timeline, about 6 min of it a re-arm). So there were no train delays
+  over 60 min.
 
 ## Which to run first
 
