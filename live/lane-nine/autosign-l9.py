@@ -3157,7 +3157,7 @@ def sync1_refusal(p, H, sh_fn, g=None, url=None, tmpdir=None):
     import tempfile, shutil
     g = g or G; url = url or SYNC1_URL
     if str(p) == SYNC1_PR: return None
-    cnc = 'sync-1: could not check against the #%s sync head (%%s): held, fail closed' % SYNC1_PR
+    cnc = 'sync-1: could not check against the #%s sync head (%%s): not queued this round, fail closed (re-checked next round)' % SYNC1_PR
     try:
         rc, o = sh_fn(['git', 'ls-remote', url, f'refs/pull/{SYNC1_PR}/head', 'refs/heads/' + TARGET], t=60)
         refs = {}
@@ -3199,6 +3199,36 @@ def sync1_refusal(p, H, sh_fn, g=None, url=None, tmpdir=None):
             shutil.rmtree(tmp, ignore_errors=True)
     except Exception as e:
         return cnc % ('error ' + type(e).__name__)
+
+def sync1_is_conflict(reason):
+    """.72 (observer 01:21): only a real conflict (merge-tree rc 1 with named files) becomes a by-name hold. A could-not-check
+    is not queued in that round (fail closed) and is re-checked the next round, with no lasting hold."""
+    return bool(re.search(r'\) rc=1, CONFLICT \S|conflicts with int [0-9a-f]{8} itself \(CONFLICT \S', reason or ''))
+
+def sync1_spent_report(sh_fn, g=None, url=None, hf=None):
+    """.72 (observer 01:21): once per --queue round. When the sync head is in int (the gate is spent), print every sync-1 hold
+    still in rr/hold-int.txt so each is lifted or restacked that hour. Returns that PR list, [] when spent with none, or None
+    (not spent, or it could not tell: then it says nothing)."""
+    g = g or G; url = url or SYNC1_URL; hf = hf or RR + '/hold-int.txt'
+    try:
+        hl = [f[0] for f in (l.split(None, 1) for l in open(hf)) if len(f) == 2 and f[1].startswith('sync-1')]
+    except OSError:
+        hl = []
+    try:
+        rc, o = sh_fn(['git', 'ls-remote', url, f'refs/pull/{SYNC1_PR}/head', 'refs/heads/' + TARGET], t=60)
+        refs = {x.split('\t')[1].strip(): x.split('\t')[0].strip() for x in (o or '').splitlines() if len(x.split('\t')) == 2}
+        sh_, it_ = refs.get(f'refs/pull/{SYNC1_PR}/head', ''), refs.get('refs/heads/' + TARGET, '')
+        if rc != 0 or not re.fullmatch(r'[0-9a-f]{40}', sh_) or not re.fullmatch(r'[0-9a-f]{40}', it_): return None
+        fr, _ = sh_fn(['git', '-C', g, 'fetch', '-q', url, f'+{sh_}:refs/l9s/sync1-head', f'+{it_}:refs/l9s/sync1-int'], t=120)
+        if fr != 0: return None
+        ar, _ = _sync1_git(g, ['merge-base', '--is-ancestor', sh_, it_], dict(os.environ, GIT_OPTIONAL_LOCKS='0'))
+        if ar != 0: return None
+    except Exception:
+        return None
+    if hl:
+        print(f'SYNC1 SPENT: #{SYNC1_PR} {sh_[:8]} is in int {it_[:8]}; sync-1 holds still in rr/hold-int.txt: '
+              + ' '.join('#' + x for x in hl) + ' (lift or restack each this hour)', file=sys.stderr, flush=True)
+    return hl
 
 def sync1_hold(p, H, reason, sh_fn, dirs=None, now=None):
     """The by-name hold for a SYNC1 refusal: hold-int line (via QEDIT), train-hold label, HOLD-<PR>.txt in both rr dirs.
@@ -4465,7 +4495,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-15.71+sec:'   # .71 L9 15 Dec NODE_DSOFT (observer 01:26 via XO): an unreadable node_d runner (VM, config, script shape) is skipped for the round with a loud stderr line, never COLLECT_FAIL; interims unchanged
+GRADE_VERSION = '2026-12-15.72+sec:'   # .72 L9 15 Dec SYNC1B (observer 01:21 follow-ups): a SYNC1 could-not-check is not queued that round but leaves no lasting hold (only rc 1 with named files holds); a spent gate prints every sync-1 hold still in hold-int each --queue round
+_GV71 = '2026-12-15.71+sec:'   # .71 L9 15 Dec NODE_DSOFT (observer 01:26 via XO): an unreadable node_d runner (VM, config, script shape) is skipped for the round with a loud stderr line, never COLLECT_FAIL; interims unchanged
 _GV70 = '2026-12-15.70+sec:'   # .70 L9 15 Dec NODE_DCOLLECT (XO order, Captain 01:00 AEDT node_d order): the node_d runner VM (name + root from build-train train/bin/node_d-runner.conf) is a collect host with the same COLLECT script and grading; config/VM failures refuse (COLLECT_FAIL) unless HOST-STOPPED; a log name on two hosts reads as running
 _GV69 = '2026-12-14.69+sec:'   # .69 L9 14 Dec SYNC1 (XO order ~14:2xZ): no int PR is queued unless merge-tree(int tip + PR, then the CURRENT #86447 head) is rc 0 in that round; else hold-int + label + HOLD files, fail closed
 _GV68 = '2026-12-14.68+sec:'   # .68 L9 14 Dec SMOREDYIELD (XO route (a), observer read): for #86447 only, the SMO red-step refusal yields to an exact CARRY-ROW line when every red sync-mo step is a sole step-A2 checksum refusal on the PR own M migrations and an exact R line exists (smo_red_yield)   # .67 L9 14 Dec SCREENPLAY (XO ruling (a), #86543): every .ts under e2e/screenplay/ is an E2E-BROWSER note like e2e/helpers, no row   # .66 L9 14 Dec RAW-ABS (optimiser find, XO install-first): a step RAW= path counts only when absolute and readable, so the echoed script text RAW=$R; no longer blanks the first step   # .65 L9 14 Dec ARM-INHERITED v3 (observer 18:39 AEDT): merge-base bound at definition, both-capped tails drop their first line, base arm files in the skip signature. .64 L9 14 Dec ARM-INHERITED (XO 18:02 AEDT (a), observer shape-OK 18:07): an arm red matched line for line on a PR-less base arm at the merge-base / base tip / (sync) main tip is credited
@@ -6594,6 +6625,9 @@ def main():
     if AT and (sign or queue): sys.exit('autosign: PR:HEAD (back-test) is read-only')
     meta = {}; CUR = {}
     SKIPMODE = sign and queue and not recheck and not AT and os.environ.get('AUTOSIGN_NOSKIP') != '1'
+    if queue and not AT:   # .72 SYNC1: a spent gate names the sync-1 holds still in place, every round until each is lifted
+        try: sync1_spent_report(sh)
+        except Exception: pass
     BATCH = {}; CACHE = {}; NOW = time.time()
     if SKIPMODE: wc_helpers_begin()   # observer 11:39: record the two writer helpers' results for whole_crate_view (never raises)
     if SKIPMODE:   # one gh call for every PR's head/state/rollup instead of one per PR (same GraphQL fields as gh pr view)
@@ -7242,8 +7276,9 @@ def queue_tail(p, m, H, r, why, queue, qf, stop):
         s1_ = sync1_refusal(p, H, sh)
         if s1_:
             r['not_queued'] = s1_; stopped = True
-            n1_ = sync1_hold(p, H, s1_, sh)
-            if n1_: r['hold'] = '; '.join(n1_)
+            if sync1_is_conflict(s1_):   # .72: only a named conflict is a lasting by-name hold
+                n1_ = sync1_hold(p, H, s1_, sh)
+                if n1_: r['hold'] = '; '.join(n1_)
             if withdraw(RR + '/' + qf, p, H): r['withdrawn'] = 'WITHDRAWN (' + s1_ + ')'
     if not why and queue and not stopped and m['baseRefName'] in QUEUES:
         q = RR + '/' + QUEUES[m['baseRefName']]; line = f"{p} {H} {m['baseRefName']}"
