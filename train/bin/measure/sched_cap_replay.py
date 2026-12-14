@@ -26,6 +26,7 @@ DB = os.environ.get('SCR_DB', os.path.expanduser('~/train-v3/state.db'))
 HOLDS = re.compile(r'^(HOLD|WAIT|WAIT-UNLOCKED|HOLD-FASTPOLL):?$')
 SCHED = re.compile(r'^(?:gated)?cr(?:api)?(?:sched|lint)')   # crsched*, crapisched*, crlint*, gatedcrsched* (section 6's row names)
 STEP = 30
+CRITP = set()   # (stem, pick) of picks the picker answered as class 1 (CRIT, NCRIT, RFIX): the order in force then
 
 
 def utc(s):
@@ -51,6 +52,8 @@ def episodes(path, t0, t1):
             tag = re.sub(r'-[0-9a-f]{8}$', '', tag)   # the scheduled rows ask as <stem>-<sha8>; the store keeps <stem>
             openq.setdefault(tag, t); last[tag] = t
             if not HOLDS.match(f[-1]):
+                if {'CRIT', 'NCRIT', 'RFIX'} & set(f):
+                    CRITP.add((tag, t))
                 eps.append((tag, openq.pop(tag), t))
     for tag, a in openq.items():
         if t1 - last[tag] <= 600:
@@ -73,11 +76,15 @@ def slot_times(db, t0, t1, eps, host='worker_b'):
                                      'and coalesce(ended_at, ?) > ? and coalesce(queued_at, started_at) < ?', (host, t1, t0, t1)):
         q = q or st
         m = [x for x in byst.get(stem, []) if abs(x[0] - q) <= 300]
+        if not m:   # a caller that asked under its hint (#86447) and not its stem: match by the change number (14 Dec)
+            pm = re.search(r'(\d{4,6})', stem)
+            m = [x + (k,) for k in (['#' + pm.group(1)] if pm else []) for x in byst.get(k, []) if abs(x[0] - q) <= 300 and (k, x[0]) not in seen]
         a = min(m)[1] if m else q
+        crit = bool(m) and ((m[0][2] if len(m[0]) > 2 else stem), min(m)[0]) in CRITP
         if m:
-            seen.add((stem, min(m)[0]))
+            seen.add((m[0][2] if len(m[0]) > 2 else stem, min(m)[0]))
         cens = en is None or en > t1
-        out.append(dict(stem=stem, ask=min(a, q), st=st, end=(t1 if cens else en), cens=cens, sched=bool(SCHED.match(stem)), pr=pr_of(stem, base)))
+        out.append(dict(stem=stem, ask=min(a, q), st=st, end=(t1 if cens else en), cens=cens, sched=bool(SCHED.match(stem)), pr=pr_of(stem, base), crit=crit))
     for stem, a, p in eps:   # still asking at the end: demand the store has no row for yet
         if p is None and a < t1:
             out.append(dict(stem=stem, ask=a, st=None, end=None, cens=False, sched=bool(SCHED.match(stem)), pr=pr_of(stem, base)))
@@ -127,8 +134,9 @@ def replay_starts(rs, t0, t1, policy, arg):
     _, _, dur = replay(rs, t0, t0 + STEP, 'fifo', 0)
     tokens = sorted(r['st'] for r in rs if r['st'] is not None and t0 <= r['st'] <= t1)
     run = {i: r['end'] for i, r in enumerate(rs) if r['st'] is not None and r['st'] < t0}
-    grant, sched_use = {}, []
-    order = sorted((i for i in range(len(rs)) if i not in run), key=lambda i: rs[i]['ask'])
+    grant, sched_use, last_crit = {}, [], False
+    # the class-1 rows the picker really served first (the narrow order 12:03-13:01Z 14 Dec, red-fix after) keep their place
+    order = sorted((i for i in range(len(rs)) if i not in run), key=lambda i: (not rs[i].get('crit'), rs[i]['ask']))
     for t in tokens:
         run = {i: e for i, e in run.items() if e > t}
         ready = [i for i in order if rs[i]['ask'] <= t and i not in grant]
@@ -136,10 +144,12 @@ def replay_starts(rs, t0, t1, policy, arg):
             continue
         nsch = sum(1 for i in run if rs[i]['sched'])
         oldest_other = max((t - rs[i]['ask'] for i in ready if not rs[i]['sched']), default=0)
+        if last_crit:   # the picker's anti-starvation: after a class-1 start the next goes to the ordinary head (OCRITR)
+            ready = [i for i in ready if not rs[i].get('crit')] + [i for i in ready if rs[i].get('crit')]
         for i in ready:
             if rs[i]['sched'] and ((policy == 'cap' and nsch >= arg) or (policy == 'waitN' and oldest_other > arg * 60)):
                 continue
-            grant[i] = t; run[i] = t + dur(rs[i]); break
+            grant[i] = t; run[i] = t + dur(rs[i]); last_crit = bool(rs[i].get('crit')); break
         sched_use.append(sum(1 for i in run if rs[i]['sched']))
     return grant, sched_use, dur
 

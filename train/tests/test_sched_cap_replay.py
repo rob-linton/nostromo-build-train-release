@@ -30,5 +30,9 @@ g, use, _ = R.replay_starts(rs, t0, t1, 'fifo', 0)
 check('start-cadence model: only the real start instants are given out', set(g.values()) <= {r['st'] for r in rs if r['st'] is not None})
 g8, _, _ = R.replay_starts(rs, t0, t1, 'cap', 2)
 check('start-cadence model, cap 2: a PR row gets an earlier start than under fifo', min(g8[i] for i, r in enumerate(rs) if r['pr']) <= min(g[i] for i, r in enumerate(rs) if r['pr']))
+rc = [dict(stem=f'l6one1661{i}', ask=0, st=100 * (i + 1), end=9000, cens=False, sched=False, pr=16610 + i, crit=i < 3) for i in range(6)]
+gc, _, _ = R.replay_starts(rc, 0, 7200, 'fifo', 0)
+seq = [rc[i]['crit'] for i in sorted(gc, key=gc.get)]
+check('class-1 rows go first but alternate with the ordinary head (the picker\'s OCRITR)', seq[:4] == [True, False, True, False])
 print('SCHED-CAP-REPLAY-TEST: ' + ('PASS' if not fails else f'FAIL ({fails})'))
 sys.exit(1 if fails else 0)
