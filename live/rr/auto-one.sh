@@ -99,6 +99,9 @@ FEU=$(grep -a -m1 '^T:frontend-unit|' "${AUTOONE_FEU_FILE:-/tmp/lane_six/s-feu.t
 FEU="T:frontend-unit|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; cd ../frontend && flutter pub get > /dev/null || exit 9; flutter test 2>&1 | tail -n 60'"
 # L6 15 Dec (XO MAIN RED MAJOR, observer repeat-preventer): chat analyze now runs as the tip check flutter-analyze-chat does
 # (tipcheck/run.sh:68: cd chat && flutter analyze --no-pub, infos FATAL, whole package); was --no-fatal-infos lib test (#86576 info slipped).
+# S13.19 (L6 14 Dec): the paths that trigger T:agent-eval-py (step (f)); the step itself is rr/aev-step.txt (@H8@ = head8).
+AEV_RE='^(backend/crates/sampleci-agent/src/(engine|runner|instructions|effort|contract)\.rs|backend/crates/sampleci-agent/src/bin/|backend/crates/sample_project-inference/src/adapters/common\.rs|backend/crates/sampleci-mcp/skills/|tools/agent-eval/)'
+AEV_FILE=${AUTOONE_AEV_FILE:-$RR/aev-step.txt}
 CHA="T:analyze|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null && flutter analyze --no-pub 2>&1 | tail -n 60'"
 # (b) the signer's own literal, read from its source (no copy to drift)
 # v10 (L6 12 Dec, optimiser via coordinator): T:flutter-analyze is /tmp/lane_six/s-ci-rffa.txt line 2 (AUTOONE_RFFA_FILE), and it must equal
@@ -151,6 +154,11 @@ steps() {  # steps <PR> <head40> <base-ref>: the l6one steps, one per line (empt
   elif [ -s "$nf" ]; then grep -E '^T:' "$nf" | { if [ -e "${CLIPPY_AT_CUT_FILE:-$RR/CLIPPY-AT-CUT}" ]; then grep -v '^T:clippy-'; else cat; fi; } | grep -vE '^T:(frontend|chat)-named-tests\|'
   else grep -E '^T:' <<< "$nc" | grep -vE '^T:(frontend|chat)-named-tests\|'; fi
   if grep -q '^chat/' <<< "$fl"; then hv analyze || echo "$CHA"; grep -E '^T:chat-named-tests\|' <<< "$nc"; fi
+  # (f) S13.19 (L6 14 Dec, XO order): the agent eval set runs when the PR edits the engine, the instructions (system prompt),
+  # the runner, or a file the eval itself reads (effort.rs, contract.rs, the inference adapters' common.rs, sampleci-mcp skills,
+  # tools/agent-eval/). rr/moved-to-cut.txt strips the same step from any row whose PR edits none of them (same globs).
+  if grep -qE "$AEV_RE" <<< "$fl" && ! hv agent-eval-py; then
+    if [ -s "$AEV_FILE" ]; then sed "s/@H8@/${H:0:8}/" "$AEV_FILE" | grep -m1 '^T:agent-eval-py|'; else echo "AUTOONE-ERROR T:agent-eval-py: $AEV_FILE missing"; fi; fi
   return 0; }
 # ---- v9 (STAGED) ------------------------------------------------------------------------------------------------------------
 # why_read <PR> <head40>: the signer's own grade of this head, every reason. Lines: "LOOK ok|fail <why>", "WHY <reason>" (all of
