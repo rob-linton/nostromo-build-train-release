@@ -23,8 +23,12 @@ show = lambda p: g('show', f'{H}:{p}').stdout
 ls = lambda d: [l for l in g('ls-tree', '--name-only', f'{H}:{d}').stdout.split('\n') if l]
 FL = ('set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | '
       'grep 3.44.2 > /dev/null || { echo NO-FLUTTER-3.44.2; exit 7; }')
+# L6 14 Dec (L9: #86546 s1323_5d is #![cfg(all(feature = "iceberg", feature = "test-license-injection"))]; the single-feature
+# regex read it as ungated and needs() gave tli only, so its nextest binary compiled empty): any file-level cfg naming a feature is a gate.
 def gate(path):
-    m = re.search(r'^#!\[cfg\(feature\s*=\s*"([^"]+)"\)\]', show(path), re.M); return m.group(1) if m else None
+    t = show(path); m = re.search(r'^#!\[cfg\(feature\s*=\s*"([^"]+)"\)\]', t, re.M)
+    if m: return m.group(1)
+    m = re.search(r'^#!\[cfg\(([^\n]*)\)\]', t, re.M); return m.group(1) if m and re.search(r'\bfeature\s*=', m.group(1)) else None
 # Optimiser 12 Dec (XO, false REDs fleet-wide: cover16191g1281 #86191 11e42582 T:sample_project-api-named rc=101, 14 of 15 "DIRECTIVE #3:
 # the full-features license must apply ... Run with --features test-license-injection"; same file, same head, GREEN under L4's
 # [test-hooks,tli]): a named program that uses the archiving harness or calls apply_full_license_and_assert needs the
@@ -40,7 +44,7 @@ LICENSE_USE = re.compile(r'\bapply_full_license_and_assert\b|\barchiving_harness
 # undeclared one can never be on. The file-level #![cfg(feature)] gate keeps its old unconditional reading.
 def cfg_feats(t):
     t = re.sub(r'//[^\n]*', '', t); fs = set()
-    for m in re.finditer(r'#\[cfg\(', t):
+    for m in re.finditer(r'#!?\[cfg\(', t):   # L6 14 Dec: the file-level #![cfg(all(...))] too (see gate())
         i, st, word, depth = m.end(), [], '', 1
         while i < len(t) and depth:
             ch = t[i]
