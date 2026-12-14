@@ -41,6 +41,7 @@ WAITS = os.path.join(STATE, 'pr-track', 'waits-on.tsv')
 # showing its old lane, and a fleet branch with no lane in its name read 'unowned'. OWNERS overrides it: one line
 # "<PR>\t<owner>\t<who ruled and when>", all three required; the owner is L<N>, 'guest:<login>' or 'unowned'.
 OWNERS = os.path.join(STATE, 'pr-track', 'owners.tsv')
+LANE_MAX = 12                  # lanes L1-L12 (14 Dec 2026); a higher number in a branch name is not a lane
 KEEP_S = 7 * 86400
 HIST_S = 86400                 # every 10-min run kept this long in pr-track/hist/ (the observer, 10 Dec: name a STUCK change by PR)
 SIGNED_CONFLICT_MIN = 60        # XO 10 Dec 06:1xZ: a signed PR that conflicts with its base is STUCK after this, 'signed; needs a rebase onto <base>'
@@ -55,10 +56,12 @@ def gts(s):
 
 def owner_of(head_ref, author):
     """Pure. The lane from the branch name (l<N>/..., PR/agents-l<N>-..., ...-l<N>-...), else 'guest:<login>' for an
-    outside author, else 'unowned' (a fleet branch with no lane in its name)."""
-    m = re.search(r'(?:^|[/-])l(\d)(?:[/-]|$)', head_ref or '') or re.search(r'agents-l(\d)', head_ref or '')
-    if m:
-        return 'L' + m.group(1)
+    outside author, else 'unowned' (a fleet branch with no lane in its name). N is 1 to LANE_MAX, one or two digits
+    (14 Dec, XO: a single-digit match read PR/l10-*, l11-* and l12-* as 'unowned'). A branch with no lane in its name
+    (PR/s165-*) is owned through owners.tsv."""
+    m = re.search(r'(?:^|[/-])l(\d{1,2})(?:[/-]|$)', head_ref or '') or re.search(r'agents-l(\d{1,2})(?!\d)', head_ref or '')
+    if m and 1 <= int(m.group(1)) <= LANE_MAX:
+        return 'L' + str(int(m.group(1)))
     return 'unowned' if (author or '') in ('', 'demo-maintainer') else 'guest:' + author
 
 
