@@ -4313,7 +4313,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-14.63+sec:'   # .63 L9 14 Dec VACOK (XO MINUTE 16:06 AEDT (2)): the gate-row vacuity screen does not count a passing libtest line "test <name> ... ok" (a name may say skip); "... ignored", FAILED and every other line still count
+GRADE_VERSION = '2026-12-14.64+sec:'   # .64 L9 14 Dec ARM-INHERITED (XO 18:02 AEDT (a), observer shape-OK 18:07): an arm red matched line for line on a PR-less base arm at the merge-base / base tip / (sync) main tip is credited
+_GV63 = '2026-12-14.63+sec:'   # .63 L9 14 Dec VACOK (XO MINUTE 16:06 AEDT (2)): the gate-row vacuity screen does not count a passing libtest line "test <name> ... ok" (a name may say skip); "... ignored", FAILED and every other line still count
 _GV62 = '2026-12-14.62+sec:'   # .62 L9 14 Dec SMOCARRY (XO 16:0x AEDT): an exact XO line may clear the 'no green sync migration-order row' reason by a named row the signer reads as PASS on the merged tree (smo_carry)
 _GV61 = '2026-12-14.61+sec:'   # .61 L9 14 Dec NXTLI: the nextest collector and FOLD_PROG_RE read ONLY the groups.tsv fold targets (api_NN, api_tli_N, api_cluster_N, api_frontend, api_harness, api_hooks, api_topology) as fold programs, so a file folded into one is credited by its own nextest PASS ids
 _GV60 = '2026-12-14.60+sec:'   # .60 L9 14 Dec FGSCOPE (observer ruling 13:03 AEDT): a nextest step's FEATURE-GATE scope is the files its -E units run (stems; a fold program's files by groups.tsv); unreadable -E / $VAR stays every gated file
@@ -5917,6 +5918,89 @@ def inh_apply(why, logs, newest, base_idx, base_ok):
         out2.append(w)
     return out2, notes
 
+# --- ARM-INHERITED (L9 14 Dec; XO 18:02 AEDT (a), observer shape-OK 18:07 AEDT, via XO). An arm red "A: arm bad <key> rc=N"
+# no longer blocks when a PR-LESS base arm (L6 runs it once per base sha, as PR id base-<sha8>; bound like any arm by
+# find_arm: its newest finished arm on that host is that sha) at the PR's merge-base, its base branch's current tip, or, for a
+# sync, main's tip, has the SAME key with the SAME non-zero rc, and every failure line at the head is also a failure line on
+# that base after one normalisation: the worktree prefix and tmp.XXXX names are dropped and only the digits right after a
+# path (file.ext:123 or file.ext:12-34) are masked. Fewer lines at the head credits (the PR fixed some); any extra line at the
+# head refuses (the PR added a failure under an existing red). Second condition (observer 18:15 AEDT): every OTHER non-blank head
+# line, all digits masked, must be a line of the base tail under the same masking, so a new failure in any words refuses. Fail closed: no base arm, an unreadable one, a key absent or
+# with another rc on the base, a could-not-look / NO DATA / NOT-RUN / cargo-blocked tail on either side, or no failure line
+# to compare. A failure line is one naming FAIL / BROKEN / ERROR / error:, plus every indented line right under it (the files
+# a FAIL header lists), so a different file under the same header never matches. Host-made reds are not code reds and are never credited here. Each credit goes to the receipt as
+# "ARM-INHERITED <key> rc=N base <sha8> <arm file>: ..."; each miss as an ARM-INHERITED-NO note beside the kept reason.
+ARMINH_FAIL_RE = re.compile(r'FAIL|BROKEN|ERROR|[Ee]rror:')
+ARMINH_NOLOOK_RE = re.compile(r'(?i:could[ -]not[ -]look)|NO[ -]DATA|NOT[ -]RUN|L6-CARGO-BLOCKED|no free lane')
+ARMINH_HOST_RE = re.compile(r'/usr/lib/python3[^/\s]*/dist-packages/|/site-packages/|No module named|command not found')   # host-made: never credited (observer 18:07)
+
+def arminh_norm(line):
+    """Pure. One tail line as compared: no worktree prefix, tmp names masked, digits after a path masked, spaces squeezed."""
+    s = re.sub(r'(?:/[^\s/:]+)*/wt-[^/\s]+/', '', line)
+    s = re.sub(r'\btmp\.[A-Za-z0-9]{6,}\b', 'tmp.X', s)
+    s = re.sub(r'(\S\.[A-Za-z0-9]+):[0-9]+(?:-[0-9]+)?', r'\1:#', s)
+    return re.sub(r'\s+', ' ', s).strip()
+
+def arminh_lines(tail):
+    """Pure. (frozenset of normalised failure lines, None) or (None, why)."""
+    if ARMINH_NOLOOK_RE.search(tail or ''): return None, 'the tail says could-not-look / NO DATA / NOT-RUN / cargo blocked'
+    if ARMINH_HOST_RE.search(tail or ''): return None, 'the tail names a host package or a missing host command (host-made, not inherited code)'
+    ls, inblk = set(), False   # a failure line AND the indented detail lines under it (the files a FAIL header lists)
+    for l in (tail or '').splitlines():
+        if ARMINH_FAIL_RE.search(l): ls.add(arminh_norm(l)); inblk = True
+        elif inblk and l[:1] in (' ', '\t') and l.strip(): ls.add(arminh_norm(l))
+        else: inblk = False
+    ls.discard('')
+    return (frozenset(ls), None) if ls else (None, 'no failure line in the tail to compare')
+
+def arminh_masked(line):
+    """Pure. A tail line for the second condition: arminh_norm, then EVERY digit run masked (timings, counters)."""
+    return re.sub(r'[0-9]+', '#', arminh_norm(line))
+
+def arminh_other_new(head_tail, base_tail):
+    """Pure. (observer 18:15 AEDT) the head's non-blank lines that are NOT failure lines and, all digits masked, are not lines
+    of the base tail under the same masking: a new failure announced in any words (panicked, Traceback, Killed) shows here."""
+    fl, _ = arminh_lines(head_tail)
+    base = {arminh_masked(l) for l in (base_tail or '').splitlines() if l.strip()}
+    return sorted({arminh_masked(l) for l in (head_tail or '').splitlines()
+                   if l.strip() and arminh_norm(l) not in (fl or frozenset())} - base)
+
+def arminh_decide(key, rc, head_tail, bases):
+    """Pure. bases [(sha8, file, rows)] in preference order. (True, receipt note) or (False, why)."""
+    if not str(rc).lstrip('-').isdigit() or int(rc) == 0: return False, f'rc={rc} is not a non-zero exit'
+    hl, err = arminh_lines(head_tail)
+    if err: return False, 'head: ' + err
+    if not bases: return False, 'no base arm at the merge-base or the base tip'
+    why = []
+    for s8, fn, rows in bases:
+        b = next((r for r in rows if isinstance(r, dict) and r.get('key') == key), None)
+        if b is None: why.append(f'{s8}: key not in the base arm'); continue
+        if str(b.get('rc')) != str(rc): why.append(f'{s8}: base rc={b.get("rc")}, head rc={rc}'); continue
+        bl, berr = arminh_lines(b.get('tail', ''))
+        if berr: why.append(f'{s8}: base: {berr}'); continue
+        extra = sorted(hl - bl)
+        if extra: why.append(f'{s8}: {len(extra)} failure line(s) at the head not on the base, e.g. {extra[0][:100]}'); continue
+        onew = arminh_other_new(head_tail, b.get('tail', ''))
+        if onew: why.append(f'{s8}: {len(onew)} other head line(s) the base never printed (digits masked), e.g. {onew[0][:100]}'); continue
+        return True, f'ARM-INHERITED {key} rc={rc} base {s8} {fn}: {len(hl)} failure line(s) at the head, all on the base ({len(bl)})'
+    return False, '; '.join(why)
+
+def arminh_shas(merge_base, base_tip, is_sync, main_tip):
+    """Pure. The base shas whose arm may credit, in order: the merge-base, the base branch tip, and main's tip ONLY for a sync."""
+    return [x for x in (merge_base, base_tip, main_tip if is_sync else '') if isinstance(x, str) and re.fullmatch(r'[0-9a-f]{40}', x)]
+
+def arminh_bases(shas, find=None, load=None):
+    """[(sha8, file, rows)] for the bound, readable base arms at shas (in order, each once)."""
+    find = find or find_arm; load = load or load_arm; out = []; seen = set()
+    for s in shas:
+        if not (isinstance(s, str) and re.fullmatch(r'[0-9a-f]{40}', s)) or s[:8] in seen: continue
+        seen.add(s[:8]); tmp = []
+        f = find('base-' + s[:8], s[:8], tmp)
+        if not f or f == 'BOUND-FAIL': continue
+        rows = load(f)
+        if rows: out.append((s[:8], os.path.basename(f), rows))
+    return out
+
 # --- CATCREDIT (L9 13 Dec; XO standing A: credit, observer conditions; install-first). The int red #10 wave: a PR based before
 # 3a09c936 (#85253, int's own api-catalogue fix) shows "A: arm bad scripts/build-api-catalogue.py --check rc=1" from its stale
 # base. That ONE arm red is credited only when ALL hold: it is the only arm red; the credit is not retired (CAT_RETIRED file, or
@@ -6513,6 +6597,15 @@ def main():
             elif not arm: why.append(f'A: no arm result at head {h8}')
             elif not rows: why.append(f'A: arm NOT-RUN (empty result) {os.path.basename(arm)}')
             else:
+                _ai_ = {}   # ARM-INHERITED (L9 14 Dec): base arms read once, on the first numeric arm red
+                def _arminh_b():
+                    if 'b' not in _ai_:
+                        r_ = sh(['git', '-C', G, 'rev-parse', f'refs/l9s/base-{p}']); bt_ = r_[1].strip() if r_[0] == 0 else ''
+                        mt_ = ''
+                        if p in SYNC_INFO:
+                            r_ = sh(['git', '-C', G, 'rev-parse', 'refs/l9s/main']); mt_ = r_[1].strip() if r_[0] == 0 else ''
+                        _ai_['b'] = arminh_bases(arminh_shas(mb if mrc == 0 else '', bt_, p in SYNC_INFO, mt_))
+                    return _ai_['b']
                 _, go = sh(['python3', RR + '/grade-arm.py', BASEARM, arm])
                 tails = {x['key']: (x['rc'], x.get('tail', '')) for x in rows}
                 news = [(k, rc, c) for k, rc, c in re.findall(r"\('([^']+)', '?([A-Za-z0-9_-]+)'?, '([A-Z][A-Z-]*)'\)", go)]   # every bad category (NEW, BASE-NZ-DIFF-TAIL, ...); rc may be 'TIMEOUT'
@@ -6537,7 +6630,12 @@ def main():
                     ok = any(k == s and int(rc) == r and t in tails.get(k, (0, ''))[1] for s, r, t in st)
                     if k == 'scripts/milvus-pymilvus-e2e.sh' and any('milvus' in f and v['end'] == 'DETACHED-END rc=0' and all(r == 0 for _, r in v['steps']) for f, v in logs.items()):
                         ok = True
-                    if not ok: why.append(f'A: arm bad {k} rc={rc} ({os.path.basename(arm)})')
+                    if not ok:
+                        ai_ok, ai_txt = arminh_decide(k, rc, tails.get(k, (0, ''))[1], _arminh_b())
+                        if ai_ok: ignored.append(ai_txt)
+                        else:
+                            ignored.append(f'ARM-INHERITED-NO: {k}: {ai_txt}')
+                            why.append(f'A: arm bad {k} rc={rc} ({os.path.basename(arm)})')
             # route B (observer ruling 3 Dec): the newest T:check-consumer-workspaces-test step at this head is EXACTLY the euid-0
             # CANNOT-TELL (rows_verdict parked it). Defer it to the union only when #85195 is in the PR's base; the receipt line
             # makes rr/automerge.sh demand "== rc=0 T:check-consumer-workspaces-test" in this PR's union log. Otherwise refuse.
