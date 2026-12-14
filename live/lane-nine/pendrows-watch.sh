@@ -1,6 +1,6 @@
 #!/bin/bash
 # L9 14 Dec: exit when any awaited row ends (DETACHED-END on worker_b) or a new row for the watched PRs ends.
-pat='^(l6cel16447|l6sdp|l6yg16447|l6arl|l6ctub|l4dtq16039|l4dtr16039|l4dtpg16039-02fbf1e1|l6one16039-02fbf1e1|cover16039one-02fbf1e1|l6yh16447|l6yc16447|l6yf16447|l5lrg|l6ya16447|l6yb16447|l7thi16680|l7thd16680|l6sui16674|gated86679ag|l3fmt16679|gated86660ar|l4card16664|l1bid|l6w1t)'
+pat='^(l6cel16447|l6sdp|l6yg16447|l6arl|l6ctub|l2tw[a-z]16687-13a2e284|l6one16687-13a2e284|l5mog16708|l5mor|l4dtq16039|l4dtr16039|l4dtpg16039-02fbf1e1|l6one16039-02fbf1e1|cover16039one-02fbf1e1|l6yh16447|l6yc16447|l6yf16447|l5lrg|l6ya16447|l6yb16447|l7th[a-z]16680-f436b435|l7thi16680|l7thd16680|l6sui16674|gated86679ag|l3fmt16679|gated86660ar|l4card16664|l1bid|l6w1t)'
 echo "start $(date -u +%TZ)"
 seen=""; first=1
 while :; do
