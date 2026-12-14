@@ -15,7 +15,7 @@ if [ -n "${UNION_FOR:-}" ]; then o=$(UNION_FOR= bash "$0" "$@"); case "$o" in PA
   NONE*|PENDING*) if [[ "${UNION_CARRY_HEAD:-}" =~ ^[0-9a-f]{40}$ ]] && c=$(bash "$(dirname "$0")/union-carry.sh" "$UNION_FOR" "$1" "$UNION_CARRY_HEAD" 2>/dev/null </dev/null) && [[ "$c" == "PASS l9union"*" CARRY from "* ]]; then echo "$c"; exit 0; fi;; esac; echo "$o"; exit 0; fi
 st=$(cat "$U/$T" 2>/dev/null) || { echo NONE; exit 0; }
 case "$st" in
-  PENDING*) tag=$(echo "$st" | awk '{print $2}'); o=$(bash "$POLL" "$tag" 6000 2>/dev/null </dev/null)
+  PENDING*) tag=$(echo "$st" | awk '{print $2}'); o=$(bash "$POLL" "$tag" "${UNION_POLL_LINES:-1000000}" 2>/dev/null </dev/null)   # L9 14 Dec (XO minute, observer first): the WHOLE log, not a 6000-line tail (#86447 union: 6816 lines, 2 early step lines lost, false "incomplete 24/26")
     echo "$o" | grep -q '^DETACHED-END' || { echo "$st"; exit 0; }
     steps=$(echo "$o" | grep -E '^== rc=')
     [ -n "$steps" ] || { rm -f "$U/$T"; echo NONE; exit 0; }

@@ -5996,6 +5996,12 @@ def receipt_notes(ignored):
     the SYNC note from them (observer 09:32: test-syncunion.sh runs the runner's own grep on this output, never a copy)."""
     return ''.join(f'   {x}\n' for x in ignored)
 
+# L9 14 Dec (observer 17:46 AEDT): automerge-l9.sh's own switch (its line 30: USKIP=0 only while this file exists; same env override)
+SYNC_UNION_SKIP_OFF = os.environ.get('UNION_SKIP_INT_OFF_FILE', '/var/tmp/example-lane/rr/UNION-SKIP-INT-OFF')
+def sync_union_waits(path=None):
+    """True when the integration merge waits on a union (the UNION-SKIP-INT-OFF file exists), as automerge-l9.sh reads it."""
+    return os.path.exists(path or SYNC_UNION_SKIP_OFF)
+
 def sync_union(G_, base_ref, H, p, sh_fn=None, udir=None, us_script=None):
     """None when the merged tree has a PASS union record; else the refusal reason."""
     sh_fn = sh_fn or sh; udir = udir or UNION_DIR
@@ -6216,8 +6222,15 @@ def sync_gate(p, m, H, frc, sh_fn=None, G_=None, udir=None, us_script=None, logs
         # queued (signed) changes, so a U reason here could never clear. Its merge waits on the union for its merged tree
         # instead: automerge-l9.sh takes the union path for a receipt with a SYNC note even when the head tree equals the
         # merged tree (never TREE-EQ), and the chain / runner launch that union like any queued change's.
-        un = (f"SYNC-UNION: signed without U (observer 08:53, option 2); the merge waits on the union for its merged tree: "
-              + (uw[2:].strip() if uw else 'PASS already recorded'))
+        # L9 14 Dec (observer 17:46 AEDT, via XO): the note follows the SAME switch automerge-l9.sh reads (USKIP, L6 12 Dec, Captain
+        # cut): with no UNION-SKIP-INT-OFF file the int merge waits on no union, a sync included; with the file it waits as before.
+        us_ = uw[2:].strip() if uw else 'PASS already recorded'
+        if sync_union_waits():
+            un = f"SYNC-UNION: signed without U (observer 08:53, option 2); the merge waits on the union for its merged tree: " + us_
+        else:
+            un = (f"SYNC-UNION: signed without U (observer 08:53, option 2); the merge does NOT wait on a union: automerge-l9.sh "
+                  f"UNION-SKIP-INT is on ({SYNC_UNION_SKIP_OFF} absent; Captain 12 Dec), so it merges on its merge-tree check and "
+                  f"migration guard; union for the record: " + us_)
         sr_, sn_ = smo_gate(G_, p, H, logs or {}, sh_fn)   # XO 6 Dec SMO layer
         return (ss[1], sr_, [note, un] + sn_)
     if title.startswith('sync:'):
