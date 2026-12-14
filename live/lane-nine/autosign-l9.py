@@ -324,6 +324,10 @@ GATE_SUCCESS_MAP = {
     # The binary test (listed at security-gates.txt:35) prints its success-only line only when fail is 0 (:102-103 at 92292a7b);
     # it has 12 check() arms, so fewer than 12 counted is a run that lost arms: 0.
     'keyservice/scripts/test-deploy-ec2-send-binary.sh': (r'test-deploy-ec2-send-binary: PASS (?P<n>[0-9]+) arms', lambda m: int(m.group('n')) if int(m.group('n')) >= 12 else 0),
+    # .77 L9 15 Dec SHARDMAP (#86765 int red-fix 1641cb93): a security gate (rr/security-gates.txt:130). Its own success-only last line
+    # (test-ci-shard-assign.py :237 at 1641cb93: printed only when fails is empty; FAIL prints VERDICT=FAIL and exits 1, NO-DATA exits 2).
+    # Only the full form with arm E (the self-proof mutants, run only on the real assigner) credits; arms=A,B,C,D (--assigner given) is 0.
+    'scripts/test-ci-shard-assign.py': (r'CI-SHARD-ASSIGN-TEST VERDICT=PASS arms=A,B,C,D,E$', lambda m: 5),
 }
 
 # XO 6 Dec GO (L4 #85764 finding; comprehensive form) + observer 11:17: one entry per gate whose green row ends on its own
@@ -4513,7 +4517,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
+GRADE_VERSION = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
+_GV76 = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
 _GV75 = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)
 _GV74 = '2026-12-15.74+sec:'   # .74 L9 15 Dec ANALYZE-FATAL (XO order, install first: stricter only): the pinned T:flutter-analyze literal runs flutter analyze --no-pub (infos fatal, the tip check form), not --no-fatal-infos
 _GV73 = '2026-12-15.73+sec:'   # .73 L9 15 Dec SUCCESSMAP2 (XO minute + observer): GATE_SUCCESS_MAP entries for scripts/test-demo-procurement-seed.py (its success-only PASS line, n >= 30) and scripts/test-license-mint-verify.sh (TEST-MINT: PASS)

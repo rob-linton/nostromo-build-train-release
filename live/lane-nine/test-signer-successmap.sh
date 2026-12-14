@@ -78,6 +78,7 @@ GREEN = {
  'test-license-mint-verify.sh': 'TEST-MINT: PASS',
  'keyservice/scripts/test-deploy-ec2-send.sh': 'test-deploy-ec2-send: PASS binary web docs',   # .76 (#86668 92292a7b :36)
  'keyservice/scripts/test-deploy-ec2-send-binary.sh': 'test-deploy-ec2-send-binary: PASS 12 arms',   # .76 (#86668 92292a7b :102-103)
+ 'test-ci-shard-assign.py': 'CI-SHARD-ASSIGN-TEST VERDICT=PASS arms=A,B,C,D,E',   # .77 (#86765 1641cb93 :237; live l6sb16765-1641cb93-4)
 }
 RUNS = {'check-tests-lane.sh', 'check-bin-target-tests.sh', 'check-vector-wire-conformance.sh', 'check-vector-security-suites.sh'}
 for g, line in GREEN.items(): ok(f'green line passes: {g}', G(g, line, tests=(7 if g in RUNS else None)))

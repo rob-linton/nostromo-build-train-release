@@ -75,7 +75,9 @@ redis-cli -p $AP ping >/dev/null 2>&1 || { echo "ARM-FAIL private redis $AP did 
   exit 5; }
 export REDIS_URL=redis://localhost:$AP; echo "ARM-REDIS $n port=$AP"
 export NOSTROMO_CARGO_LOCK=/tmp/l6-arm-$n-cargo.lock  # L6 1 Dec: cargo is stubbed in the arm; a private lock stops the vec suite waiting 900 s on the host lock a slot-l vec row holds
-t0=$(date +%s); python3 /var/tmp/l6-docsgate-exec-par.py $W /tmp/l6-$n-sel.json /tmp/l6-$n-res-par.json > /tmp/l6-$n-exec-par.log 2>&1
+# L6 15 Dec (L9, #86676): the PR number and the merge-base go to the executor so check-preview-manual-hold.sh runs as --pr <n> --pr-base <MB>
+# (its own PR range; without --pr a PR head has no "(#N)" commit yet and the gate says NO DATA).
+t0=$(date +%s); L6_ARM_PR=$n L6_ARM_MB=$MB python3 /var/tmp/l6-docsgate-exec-par.py $W /tmp/l6-$n-sel.json /tmp/l6-$n-res-par.json > /tmp/l6-$n-exec-par.log 2>&1
 echo "ARM-DONE $n secs=$(( $(date +%s)-t0 ))"; grep -E "GATE rc=|SUMMARY" /tmp/l6-$n-exec-par.log
 # L6 9 Dec (XO/observer DISK order): the arm removes its own worktree when it ends. Results live in /tmp/l6-$n-*.json/log, not in
 # $W, and the next arm of this PR re-adds the worktree (line 5). Only this arm's own $W; a failure to remove is logged, never fatal.
