@@ -6,11 +6,12 @@ Kinds: NCRIT (the pick line carries NCRIT: the NARROW critical order, Captain 14
 list PRs), CRIT (the pick line carries L6's CRIT word only: flagged critical; first-in-class 13-14 Dec 09:39Z, arrival order after), main-PR (a PR whose base is main: the window and main fixes), hand (an l6 row with no PR number: int-red fix rows,
 oracles and credits are of this kind, along with other hand rows; read rr/CHANGES for which), int-PR (a PR on integration or
 stacked), other. A row with no pick yet is 'open' (wait so far shown) while it asked in the last 10 min; after that it is left out (its launcher was stopped). Base comes from ~/train-v3/state.db changes.
+SW_NOW=<epoch> ends the window at that time (a past hour, e.g. the revert clause's baseline).
 --append writes "utc<TAB>tag<TAB>first_ask<TAB>wait_s<TAB>state<TAB>pr<TAB>kind" for picked rows not already in FILE."""
 import os, re, sqlite3, statistics, sys, time
 mins = int(sys.argv[1]) if len(sys.argv) > 1 else 60
 app = sys.argv[sys.argv.index('--append') + 1] if '--append' in sys.argv else None
-now = int(time.time()); t0 = now - mins * 60
+now = int(os.environ.get("SW_NOW") or time.time()); t0 = now - mins * 60   # SW_NOW=<epoch>: a past window ends there
 HOLDS = re.compile(r'^(HOLD|WAIT|WAIT-UNLOCKED|HOLD-FASTPOLL):?$')
 # one episode per ask-to-pick: a tag comes back for every new head (cover<PR>one, l6one<PR>), so a pick closes the episode
 # and the tag's next ask opens a new one
@@ -36,7 +37,7 @@ def kind(tag):
     return pr, 'other'
 out = []
 for tag, ft, pt, cr in eps:
-    if pt < t0: continue
+    if pt < t0 or pt > now: continue   # picks after the window end are not in it (SW_NOW, 14 Dec)
     pr, k = kind(tag)
     out.append((tag, ft, pt - ft, 'picked', pr, cr or k))
 for tag, ft in openq.items():
