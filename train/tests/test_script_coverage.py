@@ -63,4 +63,7 @@ check("a product worktree under gatearm/wt-<x>/ is generated (14 Dec: wt-16447-p
 check("a mktemp tree nested in a lane arm folder is generated (/tmp/l6arm-x/tmp.s58radiGBi/)", C.GENERATED.search("/tmp/l6arm-m91jkarj/tmp.s58radiGBi/scripts/ci-isolated-test-runner.sh") is not None)
 check("a host script under /opt is not generated (/opt/azurite-standin)", C.GENERATED.search("/opt/azurite-standin/azure-gated-row.sh") is None)
 check("snapshot: the slot env files in /var/tmp/build-train/ec2 are recorded", any(e[0] == "build-train-gen1" and "ec2" in e[2] for e in S.SOURCES))
+check("a Python mkdtemp folder /tmp/<prefix>-<8> is generated (14 Dec: mn1-mutant-j3u7bla8)", C.GENERATED.search("/tmp/mn1-mutant-j3u7bla8/S14.4-M/mock_mn1.py") is not None)
+check("a Python mkdtemp lane arm folder is generated (14 Dec: /tmp/l6arm-on7su2j_/tmpt45gf9hi.sh)", C.GENERATED.search("/tmp/l6arm-on7su2j_/tmpt45gf9hi.sh") is not None)
+check("a lane folder without the 8-character suffix is NOT generated (/tmp/lane_six/)", C.GENERATED.search("/tmp/lane_six/postcut-rows-4262.sh") is None)
 print("SCRIPT-COVERAGE-TEST:", "PASS" if not fails else "FAIL %d" % fails); sys.exit(1 if fails else 0)
