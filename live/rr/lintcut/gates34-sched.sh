@@ -30,6 +30,10 @@ G34_ND="scripts/check-bin-target-tests.sh scripts/check-integration-targets-comp
 # PARTIAL. worker_b ran exactly this through gaterow on 6 Dec (l4cls15888-6e33be98: PASS both arms, STEPSECS=9314, about 2.6 h).
 G34_DB="$G34_DB scripts/full-surface-classification-lane.sh scripts/check-vector-wire-conformance.sh scripts/milvus-pymilvus-e2e.sh scripts/test-sampleci-memory-dropin.sh"
 G34_ND="$G34_ND Documentation/verification/check-anchors.py"
+# L6 15 Dec (XO 23:1xZ: the Captain's 12 Dec "generate them at the cut" order covers line-number citations; check-chat-design-citations
+# is the same class as check-anchors): it left the per-PR arm and rows (arm_worker/remote-arm-par.sh, rr/moved-to-cut.txt; kept per PR only when
+# the PR edits chat/design/ or the checker) and runs here, at the branch tips and the cut. It reads the tree, so G34_ND.
+G34_ND="$G34_ND scripts/check-chat-design-citations.py"
 G34_ALL="$G34_DB $G34_ND"
 # g34_tokens <sha40> <script>...: the gaterow tokens, one line, space separated; G34-NOROW lines on stderr
 g34_tokens() { local sha=$1 g a out=; shift
@@ -38,6 +42,11 @@ g34_tokens() { local sha=$1 g a out=; shift
     case "$g" in scripts/check-vector-security-suites.sh|scripts/check-bin-target-tests.sh) out="$out $g+--all"; continue;; esac
     # v5: the lane's only local-gates.tsv row is --self-test (stubs, no cargo); the real both-arms run is the bare script
     case "$g" in scripts/full-surface-classification-lane.sh) out="$out $g"; continue;; esac
+    # L6 15 Dec: the citations checker opens its DOC args from its cwd, and gaterow runs a gate from backend/, so its local-gates.tsv
+    # doc paths (repo-relative) get a ../ prefix here; it resolves the citations themselves from the repo root (its own REPO).
+    case "$g" in scripts/check-chat-design-citations.py) a=$(awk -F'\t' -v g="$g" '$1 == g && $4 != "--self-test" {print $4; exit}' <<< "$tsv")
+      if [ -z "$a" ] || [ "$a" = - ]; then echo "G34-NOROW $g ${sha:0:8}" >&2; continue; fi
+      out="$out $g+$(tr ' ' '\n' <<< "$a" | sed 's#^#../#' | paste -sd+)"; continue;; esac
     a=$(awk -F'\t' -v g="$g" '$1 == g && $4 != "--self-test" {print $4; exit}' <<< "$tsv")
     # v2: a gate whose ONLY row is --self-test (check-vector-ux-acceptance.py) runs that row's args
     [ -n "$a" ] || a=$(awk -F'\t' -v g="$g" '$1 == g && $4 == "--self-test" {print $4; exit}' <<< "$tsv")
@@ -128,6 +137,8 @@ g34_grade() { local dl=$1 nl=$2 tag=$3 s8=$4 g st vs ss why v sl ended lg vre fl
       scripts/check-vector-wire-conformance.sh) grep -aqE '^ *VECTOR-WIRE-CONFORMANCE VERDICT=PASS' "$lg" || pr="no 'VECTOR-WIRE-CONFORMANCE VERDICT=PASS' line";;
       scripts/milvus-pymilvus-e2e.sh) grep -aqF '=== pymilvus e2e exit code: 0 ===' "$lg" || pr="no '=== pymilvus e2e exit code: 0 ===' line (a real pymilvus client never ran)";;
       scripts/test-sampleci-memory-dropin.sh) grep -aqE '^test-sampleci-memory-dropin: ALL PASS' "$lg" || pr="no 'test-sampleci-memory-dropin: ALL PASS' line";;
+      # L6 15 Dec: the citations checker must have read its docs and found citations (docs>0, citations>0); then its rc/verdict decide GREEN or RED
+      scripts/check-chat-design-citations.py) grep -aqE '^CHECK_CHAT_DESIGN_CITATIONS VERDICT=(PASS|FAIL) docs=[1-9][0-9]* citations=[1-9][0-9]*( |$)' "$lg" || pr="no 'CHECK_CHAT_DESIGN_CITATIONS VERDICT=... docs=N citations=M' line, N,M>0 (a FAIL that read its docs is RED, not NOT-RUN)";;
       Documentation/verification/check-anchors.py) nc=$(grep -aoE 'verification doc anchors: [0-9]+ citation' "$lg" | tail -n 1 | grep -oE '[0-9]+')
         { [ -n "$nc" ] && [ "$nc" != 0 ]; } || pr="want 'verification doc anchors: N citation(s)', N>0; got ${nc:-no such line}";;
     esac
@@ -179,7 +190,7 @@ G34_WAVE_ORDER="gate:scripts/full-surface-classification-lane.sh gate:scripts/ch
   crschedictl crschedctl crschediscr crschedscr crschedilkh crschedlkh crschediks crschedks crscheditools crschedtools
   gate:scripts/config-safety-battery.sh gate:scripts/test-sampleci-memory-dropin.sh gate:scripts/check-api-only-build.sh gate:scripts/check-consumer-workspaces-compile.sh
   gate:scripts/check-gate-nonvacuity-floors.sh gate:scripts/check-vector-ux-acceptance.py gate:scripts/check-share-cap-guard.sh gate:scripts/test-secrets-off-argv-s13y.sh
-  gate:Documentation/verification/check-anchors.py crschedichat crschedchat crschediimg crschedimg crschedicon crschedcon"
+  gate:Documentation/verification/check-anchors.py gate:scripts/check-chat-design-citations.py crschedichat crschedchat crschediimg crschedimg crschedicon crschedcon"
 G34_WAVE=()
 g34_wave_rank() { local t i=0; for t in $G34_WAVE_ORDER; do i=$((i + 1)); [ "$t" = "$1" ] && { echo $i; return; }; done; echo 999; }
 g34_wave_add() { g34_wave_addk "$2" "$@"; }   # g34_wave_add <rows> <tag> <cmd...>: ranked by the tag

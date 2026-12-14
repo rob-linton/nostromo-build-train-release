@@ -40,4 +40,5 @@ precut_tags() { local rel=${1:?release tag}
 # precut_required_gates: one "<gate script> <db|nd>" line per gate that must run in the crg34 (db) or crg34c (nd) row at the cut
 precut_required_gates() {
   printf '%s\n' "scripts/full-surface-classification-lane.sh db" "scripts/check-vector-wire-conformance.sh db" "scripts/milvus-pymilvus-e2e.sh db" \
-    "scripts/test-sampleci-memory-dropin.sh db" "Documentation/verification/check-anchors.py nd"; }
+    "scripts/test-sampleci-memory-dropin.sh db" "Documentation/verification/check-anchors.py nd" \
+    "scripts/check-chat-design-citations.py nd"; }   # L6 15 Dec (XO): citations moved to the cut like check-anchors

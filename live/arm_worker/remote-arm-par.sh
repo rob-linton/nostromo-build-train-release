@@ -41,10 +41,18 @@ else:
         try: t = open(os.path.join(W, sc), errors='replace').read()
         except OSError: t = ''
         return {sc} | (set(re.findall(r'(?:scripts|Documentation|deploy|docs|\.claude|chat|frontend|backend|tools|reports)/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+', t)) - {'scripts/local-gates.tsv', 'scripts/test-lane.sh'})
+    # L6 15 Dec (XO 23:1xZ, Captain 12 Dec 'generate them at the cut'): check-chat-design-citations is a line-number citation check like
+    # check-anchors; it runs at the cut (gates34-sched.sh G34_ND) and stays per PR only when the PR edits chat/design/ or the checker itself.
+    CITE = 'scripts/check-chat-design-citations.py'
+    def cite_own(f): return f.startswith('chat/design/') or f.startswith('scripts/check-chat-design-citations') or f.startswith('scripts/test-check-chat-design-citations')
     g2 = []
     for x in g:
         sc = x.get('script') or x['key'].split()[0]
         if sc == a: print(f'GATES34-SCHEDULED skip {sc} #{n} (arm: premerge-sim checks the anchors on the merge result)'); continue
+        if sc == CITE:
+            if files is None: print(f'GATES34-KEPT {sc} #{n} (arm: changed files unreadable)'); g2.append(x); continue
+            if any(cite_own(f) for f in files): print(f'GATES34-KEPT {sc} #{n} (arm: edits chat/design/ or the checker)'); g2.append(x); continue
+            print(f'GATES34-SCHEDULED skip {sc} #{n} (arm: line-number citations run at the cut)'); continue
         if sc in OFF:
             if files is None: print(f'GATES34-KEPT {sc} #{n} (arm: changed files unreadable)'); g2.append(x); continue
             if files & own(sc): print(f'GATES34-KEPT {sc} #{n} (arm: edits its own files)'); g2.append(x); continue
