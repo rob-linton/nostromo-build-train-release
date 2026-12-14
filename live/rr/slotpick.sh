@@ -234,19 +234,25 @@ if [ -n "$ORD" ]; then
   # the sort (class, enq, id) is unchanged. ORDER ONLY: nothing in the gate path (LOAD-HOLD, TL-CAP, PACE, the start gap, the
   # charge, the lock) reads OCRIT; a critical pick is held by each exactly as any pick. Anti-starvation: ord_lc_read (below).
   # With CLASS-LISTS-ON (the revert switch) the flag does nothing: class 1 is the release class there.
-  OCRIT=; OCRITN=; OCRON=; OCDEM=
+  OCRIT=; OCRITR=; OCRON=; OCDEM=
   # L6 14 Dec (XO GO 09:4xZ; optimiser spec; observer withdrew both KEEPs 20:37 AEDT): CRIT ORDER REVERTED under the Captain's clause
   # 'reverted if ordinary runs wait 25% longer' (broken 03-07Z 14 Dec). OCRIT kept for the CRIT answers word only; class stays 5.
-  # L6 14 Dec (Captain 21:28 AEDT on -ask, "Go with what the observer recommends" = KEEP NARROW; XO): NARROW critical start order.
-  # A caller is class 1 (ahead of ordinary waiters) only when it is flagged (SLOTPICK_CRIT=1) AND the PR of its hint (the first
-  # "#<digits>" in SLOTPICK_TAGHINT) is the first word of a line of rr/crit-prs.txt (SLOTPICK_CRITLIST overrides) that carries the
-  # token crit=window (the window's int-to-main sync PR), crit=redfix (a PR fixing a red at the main or int base tip) or
-  # crit=release (the release claim PR's own rows only; observer 21:44 AEDT, quoting its 02:48Z recommendation: "numbered reds, the release claim's rows and rr/crit-prs.txt only"). Every other
-  # flagged caller (main base, other list lines, self-marked rows) stays class 5 in arrival order and keeps only the CRIT word.
-  # Missing or unreadable list, no #PR in the hint, no token: not narrow (class 5). Order only, as before: no gate reads OCRITN.
-  if [ ! -e "$OCD/CLASS-LISTS-ON" ]; then OCLS=5; OCRON=1; [ "${SLOTPICK_CRIT:-0}" = 1 ] && { OCRIT=1; _ncp=
-      [[ "${SLOTPICK_TAGHINT:-}" =~ \#([0-9]+) ]] && _ncp=${BASH_REMATCH[1]}
-      [ -n "$_ncp" ] && awk -v p="$_ncp" '$1 == p && / crit=(window|redfix|release)([ \t]|$)/ {f = 1} END {exit !f}' "${SLOTPICK_CRITLIST:-$(dirname "$0")/crit-prs.txt}" 2>/dev/null && { OCLS=1; OCRITN=1; }; }
+  # Optimiser 14 Dec (the Captain in the optimiser session, ~12:5xZ: "yes, send lane 6 the redfix spec with the 3-row cap"):
+  # RED-FIX start order, the only class-1 route. A caller is class 1 (ahead of ordinary waiters) only when ALL hold:
+  #  (a) it is flagged (SLOTPICK_CRIT=1);
+  #  (b) the PR of its hint (the first "#<digits>" in SLOTPICK_TAGHINT) is the first word of a line of rr/crit-prs.txt
+  #      (SLOTPICK_CRITLIST overrides) carrying the token crit=redfix AND a token until=<epoch> still in the future (no until=,
+  #      a non-number or a past one: not class 1; the line's writer removes it when the fix merges or the base is green, and
+  #      until= is the backstop);
+  #  (c) fewer than SLOTPICK_RFIX_CAP (3) picks for that PR carried RFIX in the last SLOTPICK_RFIX_WIN (7200) s of the answers
+  #      log (its last 40000 lines). Past the cap its rows wait in arrival order (class 5) with the CRIT word only.
+  # crit=window and crit=release give nothing (the Captain 23:33 AEDT: arrival order for everything; the daily sync's burst is
+  # separate). Missing or unreadable list, no #PR in the hint: not class 1. ORDER ONLY: no gate reads OCRITR.
+  if [ ! -e "$OCD/CLASS-LISTS-ON" ]; then OCLS=5; OCRON=1; [ "${SLOTPICK_CRIT:-0}" = 1 ] && { OCRIT=1; _rfp=
+      [[ "${SLOTPICK_TAGHINT:-}" =~ \#([0-9]+) ]] && _rfp=${BASH_REMATCH[1]}
+      [ -n "$_rfp" ] && awk -v p="$_rfp" -v now="$(date +%s)" '$1 == p && / crit=redfix([ \t]|$)/ { for (i = 2; i <= NF; i++) if ($i ~ /^until=[0-9]+$/ && substr($i, 7) + 0 > now) f = 1 } END {exit !f}' "${SLOTPICK_CRITLIST:-$(dirname "$0")/crit-prs.txt}" 2>/dev/null \
+        && [ "$(tail -n 40000 "$ALOG" 2>/dev/null | awk -v p="#$_rfp" -v t0="$(( $(date +%s) - ${SLOTPICK_RFIX_WIN:-7200} ))" '$1 >= t0 && / RFIX / { for (i = 2; i < NF; i++) if ($i == p) { n++; break } } END {print n + 0}')" -lt "${SLOTPICK_RFIX_CAP:-3}" ] \
+        && { OCLS=1; OCRITR=1; }; }
   elif [ "${OHINT0%% *}" = queue-X-l9union.sh ]; then OCLS=0
   elif oin class-release.txt || otag class-release.txt; then OCLS=1; elif oin class-members.txt || otag class-members.txt; then OCLS=2
   elif oin class-onething.txt || otag class-onething.txt; then OCLS=3
@@ -291,7 +297,7 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
   # LOAD-HOLD 90 refused while the trial's CRIT bar (100) would have let them go: nothing started for ~15 min. A non-numeric stamp = 0 (old).
   ord_lc_read() { local _t _c=; OCDEM=; [ -n "$OCRON" ] || return 0; { read -r _t _c _ < "$OLCF"; } 2>/dev/null; [[ "${_t:-}" =~ ^[0-9]+$ ]] || _t=0
     [ "${_c:-}" = 1 ] && [ $(( $(date +%s) - _t )) -lt "${SLOTPICK_LASTCRIT_TTL:-180}" ] && OCDEM=1; return 0; }
-  ord_lc_write() { printf '%s %s %s\n' "$now" "$([ -n "$OCRITN" ] && echo 1 || echo 0)" "${OHINT:-nohint}" > "$OLCF.tmp.$$" 2>/dev/null && mv "$OLCF.tmp.$$" "$OLCF"; return 0; }
+  ord_lc_write() { printf '%s %s %s\n' "$now" "$([ -n "$OCRITR" ] && echo 1 || echo 0)" "${OHINT:-nohint}" > "$OLCF.tmp.$$" 2>/dev/null && mv "$OLCF.tmp.$$" "$OLCF"; return 0; }
   ord_upsert() { local t id c e sn pd lw h out=() me= gone=() fa; t=$(date +%s); OUPT=$t
     ord_lc_read
     [ -n "${_v3sh:-}" ] && { _v3ut=$t; _v3wr=; _v3wa=(); [ -r "$OWF" ] && { _v3wr=1; mapfile _v3wa < "$OWF"; }; }   # v3 shadow, sampled calls only: the list before this update, kept in memory (a builtin: no process is started under the lock)
@@ -789,5 +795,5 @@ awk -v t=$((now - LKEEP)) '$2 !~ /^[0-9]+$/ || $2 > t' "$LED" 2>/dev/null | tail
 summary=""; for x in "${L[@]}"; do summary+="$x=${N[$x]:-?}/${W[$x]:-?} "; done
 for h in "${!HOT[@]}"; do [ "${SLOTPICK_DB:-1}" = 1 ] && say "HOT host $h (${HOT[$h]}): DB rows +${SLOTPICK_HOT_MIN:-600} min there"; done
 say "$best (score ${bestn} min) [load5${LOADS} hold $LH] of queue/deps ${summary% }$([ "$I3PREF" = 1 ] && echo " [worker_c DB preference: $i3busy/$I3CAP busy]")"
-if [ -n "${OCRITN:-}" ]; then alog "$best" "CRIT NCRIT"; elif [ -n "${OCRIT:-}" ]; then alog "$best" CRIT; else alog "$best"; fi   # L6 13 Dec: a critical pick line carries CRIT (alog, above)
+if [ -n "${OCRITR:-}" ]; then alog "$best" "CRIT RFIX"; elif [ -n "${OCRIT:-}" ]; then alog "$best" CRIT; else alog "$best"; fi   # L6 13 Dec: a critical pick line carries CRIT (alog, above)
 echo "$best"
