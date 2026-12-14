@@ -40,7 +40,14 @@ in the newest rlib of the crate that reads that input. Script: `~/sccx/twin.sh` 
 4. embedded-frontend (rust-embed, `#[folder = "../../../frontend/build/web"]`): it is read at compile time only with the
    feature. Test it on the gated row's feature set before that row kind joins the trial.
 
-Results: see the section added below when they land.
+Results (14 Dec 2026, `~/sccx/twin.tsv`):
+
+| Test | Build | Rust hit / miss | Verdict |
+|---|---|---|---|
+| 1, a SQL comment marker added to the newest migration (`20261213142850_purged_item_labels.sql`) | 339 s | 79 / 15 (sample_project-db and its dependants missed) | **PASS**: the marker is in the new `libsample_project_db` rlib |
+| 2, `SAMPLECI_BUILD_VERSION=<marker>` | 336 s | 93 / 1 (sample_project-api missed) | **PASS**: the marker is in the new `libsample_project_api` rlib |
+
+Test 4 (embedded-frontend) is still owed before gated `[embedded-frontend]` rows join the trial.
 
 ## The change (three small pieces)
 
