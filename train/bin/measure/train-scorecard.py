@@ -248,8 +248,10 @@ except Exception as e:
 # observer 14 Dec 2026: a waiter named head for 10+ min with no pick and no HOLD of its own (14 Dec: slot-mover's hintless probe).
 try:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import stuck_head
-    for s_ in stuck_head.find(f"{RR}/slotpick-recent.txt", f"{RR}/slotpick-answers.log", now - 1800, now):
-        print(f"   STUCK HEAD: {s_['head']} named head {s_['named']}x {iso(s_['first'])[11:16]}-{iso(s_['last'])[11:16]}Z, 0 picks, own answers {s_['own'] or 'none'}; {s_['others_picks']} picks to others meanwhile (ledger holds ~30 min)")
+    _sh = stuck_head.find(f"{RR}/slotpick-recent.txt", f"{RR}/slotpick-answers.log", now - 1800, now)
+    if not _sh: print("   stuck head: none in the last 30 min (this check sees only the last 30 min: the ledger keeps no more)")
+    for s_ in _sh:
+        print(f"   STUCK HEAD: {s_['head']} named head {s_['named']}x {iso(s_['first'])[11:16]}-{iso(s_['last'])[11:16]}Z, 0 picks, own answers {s_['own'] or 'none'}; {s_['others_picks']} picks to others meanwhile (this check sees only the last 30 min: the ledger keeps no more)")
 except Exception as e:
     print(f"   STUCK HEAD: could not read ({e})")
 try:
