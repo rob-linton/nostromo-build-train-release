@@ -79,6 +79,11 @@ FROZEN_ROW_S = _env("FROZEN_ROW_S", 2700)
 # So a row still in its first step gets this longer limit (set it to 2700 for one flat 45-min limit).
 FROZEN_ROW_FIRST_STEP_S = _env("FROZEN_ROW_FIRST_STEP_S", 10800)
 FROZEN_ROW_MAX = _env("FROZEN_ROW_MAX", 10)
+# A row kind whose clean runs are longer than the flat limit (14 Dec 2026: the scheduled full-surface classification gate,
+# one silent step of 188-210 min, alerted at 3 h on every fire) gets FROZEN_ROW_USUAL_X times its longest rc-0 run of the
+# last FROZEN_ROW_USUAL_DAYS days. HUNG-ROW still watches its CPU, so a truly hung long row is still caught.
+FROZEN_ROW_USUAL_X = float(os.environ.get("TRAIN_WD_FROZEN_ROW_USUAL_X", "1.25"))
+FROZEN_ROW_USUAL_DAYS = _env("FROZEN_ROW_USUAL_DAYS", 14)
 # HUNG-ROW reads CPU time, not the log: on 6 Dec row l4g62x15499-b8135bf7-4 sat for 15 min with its test binary at 57 s of
 # CPU and every thread waiting, and its log age said nothing (a log is written only at a row's start and each step's end).
 # A row is flat when its process tree's CPU time grew by less than HUNG_ROW_FLAT_S (CPU seconds) and never dropped by
@@ -1517,8 +1522,18 @@ def read_store(c, now, dry=False, inject=None):
     f["hosts"] = [dict(r) for r in c.execute(
         "SELECT host, reachable, load5, running, queued, disk_free_gb, updated_at FROM hosts ORDER BY host")]
     f["rows"] = [dict(r) for r in c.execute(
-        "SELECT tag, host, kind, pr, state, queued_at, launched_at, started_at, log_mtime, steps FROM rows "
+        "SELECT tag, host, kind, pr, state, queued_at, launched_at, started_at, log_mtime, steps, stem FROM rows "
         "WHERE state IN ('queued','running')")]
+    usual = {}
+    for stem, secs in c.execute("SELECT stem, MAX(ended_at - started_at) FROM rows WHERE state = 'ended' AND rc = 0 "
+                                "AND ended_at > ? AND started_at IS NOT NULL AND stem IS NOT NULL GROUP BY stem",
+                                (now - FROZEN_ROW_USUAL_DAYS * 86400,)):
+        k = usual_key(stem)
+        if secs and secs > usual.get(k, 0):
+            usual[k] = int(secs)
+    for r in f["rows"]:
+        if r["state"] == "running" and usual.get(usual_key(r.get("stem"))):
+            r["usual_s"] = usual[usual_key(r.get("stem"))]
     f["waits"] = [r[0] for r in c.execute(
         "SELECT started_at - queued_at FROM rows WHERE started_at >= ? AND queued_at IS NOT NULL", (now - CAP_WINDOW_S,))]
     f["row_cpu"] = {}   # tag -> [[t, cpu_s, procs], ...] oldest first: evlog's one sample per running row per round
@@ -3217,8 +3232,18 @@ def rule_github_quota(f):
                   {k: g.get(k) for k in ("core", "graphql", "core_reset", "graphql_reset")})]
 
 
-def _frozen_limit(r):
+def usual_key(stem):
+    """The history a row's length is judged by: its stem, with a scheduled gate row's int twin (crschedgig<x>) read as
+    its main twin (crschedgg<x>), the same gate at the other tip."""
+    return re.sub(r"^crschedgig([0-9a-f]+)$", r"crschedgg\1", stem or "")
+
+
+def _base_frozen_limit(r):
     return FROZEN_ROW_S if r.get("steps") not in (None, "", "[]") else FROZEN_ROW_FIRST_STEP_S
+
+
+def _frozen_limit(r):
+    return max(_base_frozen_limit(r), int(FROZEN_ROW_USUAL_X * r["usual_s"])) if r.get("usual_s") else _base_frozen_limit(r)
 
 
 def rule_frozen_row(f):
@@ -3227,7 +3252,8 @@ def rule_frozen_row(f):
     return [Alert(f"FROZEN-ROW {r['tag']}", "warn",
                   f"Row {r['tag']} on {r.get('host') or 'an unknown host'} is marked running but its log has not grown for "
                   f"{dur(f['now'] - r['log_mtime'])} (limit {dur(_frozen_limit(r))} for a row "
-                  f"{'that has finished a step' if _frozen_limit(r) == FROZEN_ROW_S else 'still in its first step'}): "
+                  f"{'that has finished a step' if _base_frozen_limit(r) == FROZEN_ROW_S else 'still in its first step'}"
+                  + (f"; its longest clean run is {dur(r['usual_s'])}" if r.get("usual_s") else "") + "): "
                   f"it may be hung and is holding a build slot.",
                   {"host": r.get("host"), "pr": r.get("pr"), "silent_s": f["now"] - r["log_mtime"], "limit_s": _frozen_limit(r),
                    "frozen_total": len(frozen)})

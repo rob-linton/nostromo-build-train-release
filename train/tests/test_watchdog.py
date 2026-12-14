@@ -1083,6 +1083,20 @@ def m_frozen_row():
     a = W.rule_frozen_row(healthy(rows=first))
     eq(ids(a), ["FROZEN-ROW cover1-00000001-a"], "over 3 h in the first step")
     assert "still in its first step" in a[0].message
+    # 14 Dec: the scheduled classification gate runs one silent step of 188-210 min; its kind's longest clean run x 1.25
+    gate = [row("crschedgig2d4f-6ebdf0ce-9", state="running", log_mtime=NOW - 12500, steps=None, stem="crschedgig2d4f",
+                usual_s=12600)]
+    eq(ids(W.rule_frozen_row(healthy(rows=gate))), [], "208 min in a gate whose clean runs take 210 min")
+    gate[0]["log_mtime"] = NOW - 15751
+    a = W.rule_frozen_row(healthy(rows=gate))
+    eq(ids(a), ["FROZEN-ROW crschedgig2d4f-6ebdf0ce-9"], "over 1.25 x its longest clean run")
+    assert "longest clean run is" in a[0].message
+    # a short usual run never lowers the flat limit
+    short = [row("cover1-00000001-a", state="running", log_mtime=NOW - 9000, steps=None, usual_s=600)]
+    eq(ids(W.rule_frozen_row(healthy(rows=short))), [], "a 10-min usual run does not lower the 3-h first-step limit")
+    eq(W.usual_key("crschedgig2d4f"), "crschedgg2d4f")
+    eq(W.usual_key("crschedgg2d4f"), "crschedgg2d4f")
+    eq(W.usual_key(None), "")
 
 
 @case
