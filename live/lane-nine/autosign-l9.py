@@ -1510,9 +1510,13 @@ HOST_STOPPED_DIR = '/var/tmp/lane-nine'   # injectable (fixtures set it to their
 # .70 L9 15 Dec NODE_DCOLLECT (XO order, the Captain's 01:00 AEDT node_d order; route (a), install first, observer review after):
 # the node_d build VM that runs the scheduled rows is a collect host. Its name and runner root come ONLY from the optimiser's
 # runner config (one list, no copy here); bh.sh reaches it by that name. Same COLLECT script and the same '== rc=N T:label'
-# grading: only its first line changes, to cd into $NODE_D_ROOT/detached. Fail closed: a missing or unreadable config, a bad
-# name or root, or an unreachable VM refuses every head (COLLECT_FAIL), unless HOST-STOPPED-node_d (or HOST-STOPPED-<name>)
-# says the host is off on purpose. A log name seen on two hosts is never graded: it reads as still running (refuse).
+# grading: only its first line changes, to cd into $NODE_D_ROOT/detached. A log name seen on two hosts is never graded: it
+# reads as still running (refuse).
+# .71 L9 15 Dec NODE_DSOFT (observer 01:26 via XO; the Captain's never-pause-PRs order): for the node_d runner ONLY, could-not-read
+# (VM unreachable, config missing or bad, collect-script shape) SKIPS that host for the round with one loud line on stderr
+# ("<host> not read: <why>; scheduled rows there are not credited this round") and does NOT touch COLLECT_FAIL: a lab box that
+# holds no PR row must not stop PR signing. Rows there are simply not seen, so nothing there is credited. worker_a/worker_b keep
+# refuse-every-head unchanged. REVISIT THIS FIRST if a PR-head row is ever placed on node_d (a skipped host would hide its red).
 NODE_D_CONF = os.environ.get('AUTOSIGN_NODE_D_CONF', '/home/reviewer/src/build-train/train/bin/node_d-runner.conf')
 COLLECT_CD = 'cd ~/review_lane/detached 2>/dev/null || exit 0'
 
@@ -1531,19 +1535,26 @@ def node_d_conf(path=None):
     if not re.fullmatch(r'/[A-Za-z0-9._/-]{1,200}', root) or '..' in root.split('/'): return f'runner config: bad NODE_D_ROOT {root[:60]!r}'
     return name, root.rstrip('/')
 
+NODE_D_SKIPPED = []   # .71: this round's node_d not-read reasons (also printed); never COLLECT_FAIL
+
+def node_d_skip(name, why):
+    NODE_D_SKIPPED.append(f'{name}: {why}')
+    print(f'{name} not read: {why}; scheduled rows there are not credited this round', file=sys.stderr, flush=True)
+
 def collect_hosts():
-    """[(host, COLLECT script)] to read, in order: worker_a, worker_b, then the node_d runner from its config."""
-    hs = [(h, COLLECT) for h in ('worker_a', 'worker_b') if not os.path.exists(f'{HOST_STOPPED_DIR}/HOST-STOPPED-{h}')]
+    """[(host, COLLECT script, soft)] to read, in order: worker_a, worker_b (soft=False: unreadable refuses every head), then
+    the node_d runner from its config (soft=True: unreadable skips the host for the round, .71)."""
+    hs = [(h, COLLECT, False) for h in ('worker_a', 'worker_b') if not os.path.exists(f'{HOST_STOPPED_DIR}/HOST-STOPPED-{h}')]
     off = os.path.exists(f'{HOST_STOPPED_DIR}/HOST-STOPPED-node_d')
     f5 = node_d_conf()
     if isinstance(f5, str):
-        if not off: COLLECT_FAIL.append('node_d ' + f5)
+        if not off: node_d_skip('node_d', f5)
         return hs
     name, root = f5
     if off or os.path.exists(f'{HOST_STOPPED_DIR}/HOST-STOPPED-{name}'): return hs
     if COLLECT.count(COLLECT_CD) != 1:
-        COLLECT_FAIL.append(f'{name} collect script shape (the cd line is not there exactly once)'); return hs
-    hs.append((name, COLLECT.replace(COLLECT_CD, f'cd {root}/detached 2>/dev/null || exit 0', 1)))
+        node_d_skip(name, 'collect script shape (the cd line is not there exactly once)'); return hs
+    hs.append((name, COLLECT.replace(COLLECT_CD, f'cd {root}/detached 2>/dev/null || exit 0', 1), True))
     return hs
 
 def collect(h8s):
@@ -1552,9 +1563,11 @@ def collect(h8s):
     # on purpose) is not collected, so its unreachable ssh no longer refuses every PR. Rows that ran there cannot be credited.
     # .70 NODE_DCOLLECT: the hosts come from collect_hosts() (worker_a, worker_b, the node_d runner); each host parses into its
     # own dict, merged below, so a log name on two hosts can never mix their lines.
-    for host, cscript in collect_hosts():   # worker_c TERMINATED (Captain 2 Dec 21:36 AEDT)
+    for host, cscript, soft in collect_hosts():   # worker_c TERMINATED (Captain 2 Dec 21:36 AEDT)
         logs = {}
         rc, out = sh([BH, host, 'run', 'bash -s'], inp=cscript % ' '.join(h8s))
+        if rc != 0 and soft:   # .71: the node_d runner unreadable: skip it (nothing there is read or credited), no COLLECT_FAIL
+            node_d_skip(host, f'rc={rc}'); continue
         if rc != 0: COLLECT_FAIL.append(f'{host} rc={rc}')
         for l in out.splitlines():
             p = l.split(' ')
@@ -4452,7 +4465,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-15.70+sec:'   # .70 L9 15 Dec NODE_DCOLLECT (XO order, Captain 01:00 AEDT node_d order): the node_d runner VM (name + root from build-train train/bin/node_d-runner.conf) is a collect host with the same COLLECT script and grading; config/VM failures refuse (COLLECT_FAIL) unless HOST-STOPPED; a log name on two hosts reads as running
+GRADE_VERSION = '2026-12-15.71+sec:'   # .71 L9 15 Dec NODE_DSOFT (observer 01:26 via XO): an unreadable node_d runner (VM, config, script shape) is skipped for the round with a loud stderr line, never COLLECT_FAIL; interims unchanged
+_GV70 = '2026-12-15.70+sec:'   # .70 L9 15 Dec NODE_DCOLLECT (XO order, Captain 01:00 AEDT node_d order): the node_d runner VM (name + root from build-train train/bin/node_d-runner.conf) is a collect host with the same COLLECT script and grading; config/VM failures refuse (COLLECT_FAIL) unless HOST-STOPPED; a log name on two hosts reads as running
 _GV69 = '2026-12-14.69+sec:'   # .69 L9 14 Dec SYNC1 (XO order ~14:2xZ): no int PR is queued unless merge-tree(int tip + PR, then the CURRENT #86447 head) is rc 0 in that round; else hold-int + label + HOLD files, fail closed
 _GV68 = '2026-12-14.68+sec:'   # .68 L9 14 Dec SMOREDYIELD (XO route (a), observer read): for #86447 only, the SMO red-step refusal yields to an exact CARRY-ROW line when every red sync-mo step is a sole step-A2 checksum refusal on the PR own M migrations and an exact R line exists (smo_red_yield)   # .67 L9 14 Dec SCREENPLAY (XO ruling (a), #86543): every .ts under e2e/screenplay/ is an E2E-BROWSER note like e2e/helpers, no row   # .66 L9 14 Dec RAW-ABS (optimiser find, XO install-first): a step RAW= path counts only when absolute and readable, so the echoed script text RAW=$R; no longer blanks the first step   # .65 L9 14 Dec ARM-INHERITED v3 (observer 18:39 AEDT): merge-base bound at definition, both-capped tails drop their first line, base arm files in the skip signature. .64 L9 14 Dec ARM-INHERITED (XO 18:02 AEDT (a), observer shape-OK 18:07): an arm red matched line for line on a PR-less base arm at the merge-base / base tip / (sync) main tip is credited
 _GV63 = '2026-12-14.63+sec:'   # .63 L9 14 Dec VACOK (XO MINUTE 16:06 AEDT (2)): the gate-row vacuity screen does not count a passing libtest line "test <name> ... ok" (a name may say skip); "... ignored", FAILED and every other line still count
