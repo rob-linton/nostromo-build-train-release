@@ -216,6 +216,16 @@ Before running any train program by hand, with or without a dry flag, read what 
 under `train/bin/measure/` only reads. The picker's rule tools (`head.sh`, `place.sh`, `floor.sh`, `next.sh`) write a
 live rule file and a CHANGES line on every form except `status`; their tests point `*_RR` at a temporary folder.
 
+## Re-running a step under an existing name
+
+The signer takes the newest run of a step NAME and does not compare commands. On 15 Dec 2026 lane 6 re-ran
+T:sampleci-ner-sidecar-named at change-revision-a442b85ed by hand with a bare `cargo test`: no gliner-onnx feature, 0 gliner tests. It ended
+rc 0 and the change merged two minutes later, with the red it replaced never really re-tested.
+
+The rule (the observer, 16 Dec 2026, 10:33 AEDT): a re-run under an existing step name uses the generator's own line
+(`rr/named-cover.py <PR> <head> <base sha>`, or the step as it stands in the red row's script), compared with `diff`
+before launch. If the command has to differ, the step gets a different name. Grade the result by test name, not rc.
+
 ## Tests
 
 ```
