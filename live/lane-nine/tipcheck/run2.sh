@@ -11,6 +11,8 @@
 set -u
 M=$1; TIP=$2
 case $M in main|int) FAST=1 ;; *) FAST= ;; esac
+# L9 15 Dec (observer 14:33 AEDT): "noyield" (tc-once's overdue slow run) never stops for other builds (nice/ionice kept).
+NOYIELD=; [ "${3:-}" = noyield ] && NOYIELD=1
 T=$HOME/l9tc; R=$T/repo.git; W=$T/wt-$M; TD=$T/target-$M; L=$T/logs
 FLOOR=$((120 * 1024 * 1024 * 1024))   # XO 14 Dec: on node_a stop under 120 GB free
 export PATH=$HOME/.cargo/bin:$PATH CARGO_TARGET_DIR=$TD CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=never
@@ -68,7 +70,7 @@ REDS=""
 step() {   # step <tier> <name> <command...>
   local tier=$1 name=$2; shift 2
   local s w0; s=$(date +%s); w0=$YIELD
-  [ -n "$FAST" ] || while others_busy; do sleep 20; YIELD=$((YIELD + 20)); ylog; done
+  [ -n "$FAST" ] || [ -n "$NOYIELD" ] || while others_busy; do sleep 20; YIELD=$((YIELD + 20)); ylog; done
   if [ "$(free_b)" -lt $FLOOR ]; then echo "== rc=DISK-GUARD T:$name tier=$tier secs=0"; REDS="$REDS $name(disk)"; return; fi
   if [ -n "$FAST" ]; then setsid "$@" > "$L/$M-$name.out" 2>&1 & else setsid nice -n 19 ionice -c3 "$@" > "$L/$M-$name.out" 2>&1 & fi
   local p=$! g=0 stopped=0
@@ -76,7 +78,7 @@ step() {   # step <tier> <name> <command...>
   while kill -0 $p 2>/dev/null; do
     sleep 10
     if [ $g = 0 ] && [ "$(free_b)" -lt $FLOOR ]; then g=1; echo "DISK-GUARD-STOP T:$name free=$(free_b)"; kill -CONT -- -$p 2>/dev/null; kill -TERM -- -$p 2>/dev/null; fi
-    if [ -z "$FAST" ] && others_busy; then
+    if [ -z "$FAST" ] && [ -z "$NOYIELD" ] && others_busy; then
       [ $stopped = 0 ] && { kill -STOP -- -$p 2>/dev/null; stopped=1; }
       YIELD=$((YIELD + 10)); ylog
     elif [ $stopped = 1 ]; then kill -CONT -- -$p 2>/dev/null; stopped=0; fi

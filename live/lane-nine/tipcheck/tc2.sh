@@ -6,7 +6,7 @@
 set -u
 . "${TC_CLASS:-/var/tmp/lane-nine/tipcheck/tcclass.sh}"   # L9 14 Dec (observer 14:09 AEDT): LINT-ONLY vs RED
 MODE=${1:?usage: tc2.sh main|int|slow}
-D=${TC_D:-/var/tmp/lane-nine/tipcheck}; G=/var/tmp/lane-nine/dryG.git   # TC_D, TC_CLASS: the fixture only
+D=${TC_D:-/var/tmp/lane-nine/tipcheck}; G=${TC2_G:-/var/tmp/lane-nine/dryG.git}   # TC_D, TC_CLASS, TC2_G: the fixture only
 export GIT_OPTIONAL_LOCKS=0
 export GIT_ALTERNATE_OBJECT_DIRECTORIES=/home/reviewer/src/sample_project/.git/objects:/home/reviewer/src/sample_project2/.git/objects:/home/reviewer/src/sample_project3/.git/objects:/home/reviewer/src/sample_project4/.git/objects:/home/reviewer/src/sample_project5/.git/objects
 case $MODE in main) REF=main ;; int|slow) REF=integration/ExampleOrg-agents ;; *) exit 2 ;; esac   # L9 15 Dec (observer 12:44 AEDT): int = the main mode's tiers at int's tip
@@ -32,7 +32,12 @@ OWN_CAP=${TC2_OWN_CAP:-1500}; YMAX=${TC2_YIELD_MAX:-3600}; POLL=${TC2_POLL:-15}
 # L9 15 Dec (observer 12:44 AEDT): a fast mode (main, int) no longer yields, and its pass time is reported, not hidden by a
 # tight cap: only a 5400 s safety stop (a hung run), under tc-once's 5700 s timeout. The slow tier keeps 1500 s + yield.
 case $MODE in main|int) OWN_CAP=${TC2_OWN_CAP:-5400} ;; esac
-ssh -n "${SSHO[@]}" "$HOST" "bash ~/l9tc/run2.sh $MODE $tip" > "$log" 2>&1 &
+# L9 15 Dec (observer 14:33 AEDT): a slow pass gives up its turn once it has yielded more than TC2_SLOW_YIELD_OUT
+# (600 s) in total: it ends "TC-VERDICT YIELDED-OUT ... not a verdict" (last-run unchanged), the firing ends and the
+# lock is free, so the next firing runs the fast tiers first. TC2_NOYIELD=1 (tc-once's 180-min overdue run) runs slow
+# without yielding at all (run2.sh "noyield"), so the label gates still get their run.
+SLOW_YOUT=${TC2_SLOW_YIELD_OUT:-600}; yout=
+ssh -n "${SSHO[@]}" "$HOST" "bash ~/l9tc/run2.sh $MODE $tip${TC2_NOYIELD:+ noyield}" > "$log" 2>&1 &
 sp=$!; capped=""
 while kill -0 "$sp" 2>/dev/null; do
   sleep "$POLL"
@@ -40,6 +45,12 @@ while kill -0 "$sp" 2>/dev/null; do
   el=$(( $(date +%s) - s0 ))
   y=$(grep -aoE '^TC-YIELD total=[0-9]+' "$log" | tail -n 1 | grep -oE '[0-9]+$'); y=${y:-0}
   yc=$y; [ "$yc" -gt "$YMAX" ] && yc=$YMAX
+  if [ "$MODE" = slow ] && [ -z "${TC2_NOYIELD:-}" ] && [ "$y" -gt "$SLOW_YOUT" ]; then
+    capped=1; yout="yielded ${y}s, over the ${SLOW_YOUT}s slow budget: the fast tiers go first"
+    ssh -n "${SSHO[@]}" "$HOST" "pkill -TERM -f '^bash /home/reviewer/l9tc/run2.sh $MODE '" >/dev/null 2>&1
+    sleep 2; kill "$sp" 2>/dev/null
+    break
+  fi
   if [ "$el" -gt $((OWN_CAP + yc)) ]; then
     if [ "$y" -ge "$YMAX" ]; then capped="yielded ${y}s reached the ${YMAX}s yield cap; own $((el - yc))s"; else capped="own run time $((el - yc))s over the ${OWN_CAP}s cap; yielded ${y}s not counted"; fi
     ssh -n "${SSHO[@]}" "$HOST" "pkill -TERM -f '^bash /home/reviewer/l9tc/run2.sh $MODE '" >/dev/null 2>&1
@@ -48,7 +59,8 @@ while kill -0 "$sp" 2>/dev/null; do
   fi
 done
 wait "$sp"; rc=$?
-[ -n "$capped" ] && echo "TC-VERDICT CAPPED ($capped) mode=$MODE tip=$tip" >> "$log"
+if [ -n "$yout" ]; then echo "TC-VERDICT YIELDED-OUT ($yout; not a verdict) mode=$MODE tip=$tip" >> "$log"
+elif [ -n "$capped" ]; then echo "TC-VERDICT CAPPED ($capped) mode=$MODE tip=$tip" >> "$log"; fi
 secs=$(( $(date +%s) - s0 ))
 v=$(grep -aE '^TC-VERDICT ' "$log" | tail -n 1)
 case $v in "TC-VERDICT GREEN"*|"TC-VERDICT RED"*) echo "$tip" > "$D/last-run-node_a-$MODE" ;; esac
