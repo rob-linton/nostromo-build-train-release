@@ -10,6 +10,10 @@ APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-licens
 export PATH="$HOME/.cargo/bin:$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH" SAMPLECI_AGENT_TEST_NODE="$HOME/opt/node-v24.22.3/bin/node"
 export APIF
 export CARGO_BUILD_JOBS=${FSCHED_JOBS:-10} CARGO_INCREMENTAL=0
+# The Captain, 15 Dec 2026: the test programs need no debug info, and are kept built between passes so only the ones
+# whose code changed recompile. No debug info and no symbols (737 MB a program measured -> about 382 MB), and the
+# whole step keeps its binaries (CHECK_TESTS_LANE_BATCH=0, built once, never deleted) while the disk has room.
+export CARGO_PROFILE_DEV_DEBUG=false CARGO_PROFILE_DEV_STRIP=symbols CARGO_PROFILE_TEST_DEBUG=false CARGO_PROFILE_TEST_STRIP=symbols
 # Parts of the scheduled set not run by this loop (report-only uploads and the inventory, which read the fleet box) (each is written NOT-RUN in every result file until it joins):
 NOTYET="codeql-upload coverage-inventory"
 mkdir -p "$R/res" "$R/logs"
@@ -83,6 +87,9 @@ while :; do
       ( cd "$R/$b" && timeout 900 bash scripts/kmip-test-server/start.sh start ) > "$L/kmip-start.log" 2>&1 9>&-; krc=$?
       echo "$(date -u +%FT%TZ) KMIP start rc=$krc $(grep -oE 'KMIP-TEST-SERVER OK.*|COULD-NOT-LOOK.*' "$L/kmip-start.log" | tail -n 1 | cut -c1-140)" >> "$R/loop.log"
     fi
+    # keep the test binaries while over 150G is free, else build-run-delete in batches of 25 (the lane's default)
+    if [ "$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)" -gt 150 ]; then export CHECK_TESTS_LANE_BATCH=0; else export CHECK_TESTS_LANE_BATCH=25; fi
+    echo "$(date -u +%FT%TZ) WHOLE keep-binaries batch=$CHECK_TESTS_LANE_BATCH free=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$R/loop.log"
     step whole "$L/whole.log" bash ../scripts/check-tests-lane.sh --all
     step api-full "$L/api.log" ../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF" -E "not test(/^pr_2026_12_08_w1_off_is_main_tripwire_tests::/)" --no-fail-fast
     mkdir -p "$HOME/review_lane/raw" "$HOME/review_lane/keep"
