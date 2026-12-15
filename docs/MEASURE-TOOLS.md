@@ -111,3 +111,7 @@ inputs; `README.txt` lists each input and the command that makes it.
 - A host over its cores: the sampler's line for that minute, then `starts_since.py` for the starts before it.
 - Reds after a bad stretch on a host: `reds_through.py`, then each row's own verdict lines on its host.
 - Before building a pacing rule: replay it on the hour it is meant to fix (`load1_raw_whatif.py` is the pattern).
+
+### `hold_gate_shadow.py` (16 Dec 2026, observe-only trial; observer YES)
+
+Read-only. Joins every slot-picker answer (`rr/slotpick-answers.log`) to the nearest worker_b sample in `~/train-v3/load-spikes.log` (within 60 s) and says, per hour, what a candidate start gate would have answered beside the live hold: release when cpu pressure some avg60 < `--psi` (5) and load5 < `--ceil` (75), the pick charge kept. Prints live holds, would-go, waiter-minutes spent under a hold at low pressure (the Captain's comparison figure), and for picks made above `--base` (56) at low pressure the pressure 5 and 10 min later and the row's end code and red steps from state.db. Changes nothing. `python3 train/bin/measure/hold_gate_shadow.py --from 2026-12-15T13:00Z`. First read 15 Dec 13:00-21:35Z: 5164 holds, 2058 would-go, 1371 waiter-minutes under a hold at pressure < 5. Tests: `train/tests/test_hold_gate_shadow.py`.
