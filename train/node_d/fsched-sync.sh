@@ -33,8 +33,8 @@ scp -q $O "$S/sched-loop.sh" $H:fsched/sched-loop.sh.new || unreach
 # the step list, and lane 6's live lint generator and buildcheck step file (read by each new pass)
 # (into fsched/.in/ and then moved: a source file that is read-only arrives read-only, and scp cannot overwrite it in place)
 ssh $O $H 'mkdir -p ~/fsched/.in && chmod -R u+w ~/fsched/.in' || unreach
-scp -q $O "$S/steps.txt" /var/tmp/example-lane/rr/lintcut/gen-lint-steps.py /var/tmp/example-lane/rr/lintcut/buildcheck-steps.txt $H:fsched/.in/ || unreach
-ssh $O $H 'cd ~/fsched && mv sched-loop.sh.new sched-loop.sh && mv -f .in/steps.txt .in/gen-lint-steps.py .in/buildcheck-steps.txt . && if flock -n loop.lock true; then setsid nohup bash sched-loop.sh >> loop.out 2>&1 < /dev/null & echo "LOOP-STARTED $(date -u +%FT%TZ)"; fi; tail -n 2 loop.log 2>/dev/null; sleep 2; r=0; pgrep -f "^bash sched-loop.sh" >/dev/null && r=1; n=$(find logs heartbeat -type f -printf "%T@\n" 2>/dev/null | sort -n | tail -n 1 | cut -d. -f1); echo "HEALTH running=$r age=$(( $(date +%s) - ${n:-0} )) pgdown2=$(tail -n 2 loop.log | grep -c PG-DOWN) ranzero=$(grep " END " loop.log | tail -n 1 | grep -c " ran=0$")"' > "$K/h" || unreach
+scp -q $O "$S/steps.txt" "$S/api-tick.sh" /var/tmp/example-lane/rr/lintcut/gen-lint-steps.py /var/tmp/example-lane/rr/lintcut/buildcheck-steps.txt $H:fsched/.in/ || unreach
+ssh $O $H 'cd ~/fsched && mv sched-loop.sh.new sched-loop.sh && mv -f .in/steps.txt .in/api-tick.sh .in/gen-lint-steps.py .in/buildcheck-steps.txt . && if flock -n loop.lock true; then setsid nohup bash sched-loop.sh >> loop.out 2>&1 < /dev/null & echo "LOOP-STARTED $(date -u +%FT%TZ)"; fi; tail -n 2 loop.log 2>/dev/null; sleep 2; r=0; pgrep -f "^bash sched-loop.sh" >/dev/null && r=1; n=$(find logs heartbeat -type f -printf "%T@\n" 2>/dev/null | sort -n | tail -n 1 | cut -d. -f1); echo "HEALTH running=$r age=$(( $(date +%s) - ${n:-0} )) pgdown2=$(tail -n 2 loop.log | grep -c PG-DOWN) ranzero=$(grep " END " loop.log | tail -n 1 | grep -c " ran=0$")"' > "$K/h" || unreach
 cat "$K/h"; rm -f "$PF"
 read -r _ run age pg2 rz < <(grep '^HEALTH ' "$K/h" | tr '=' ' ' | awk '{print $1, $3, $5, $7, $9}')
 why=""; [ "${run:-0}" = 1 ] || why="no loop process on buildnode_a after a start"
@@ -49,4 +49,19 @@ rsync -a -e "ssh $O" $H:fsched/res/ "$OUT/"
 for r in "$OUT"/fsched-*.res; do
   [ -e "$r" ] || continue; grep -qx "$(basename "$r" .res)" "$OUT/post.done" 2>/dev/null && continue
   systemd-run --user --quiet --collect --unit="fsched-post-$(basename "$r" .res)" /usr/bin/bash "$(dirname "$(readlink -f "$0")")/fsched-post.sh" "$r" 2>/dev/null || true
+done
+# main's 4-hourly API tick (api-tick.sh): a red gets its owner within the tick. One OWNER XO line in owners.log (the file the
+# scheduled grade writes) naming main's merges since the last green tick, once per result file (own ledger).
+OWN=/var/tmp/example-lane/rr/lintcut/state/owners.log; G=/home/reviewer/src/sample_project6
+for r in "$OUT"/apitick-main-*.res; do
+  [ -e "$r" ] || continue; n=$(basename "$r" .res); grep -qx "$n" "$OUT/apitick.done" 2>/dev/null && continue
+  sha=$(grep -oE 'sha=[0-9a-f]{40}' "$r" | tail -n 1 | cut -d= -f2); line=$(grep -P '^\S+\tT:whole\t' "$r" | tail -n 1)
+  rc=$(echo "$line" | cut -f1); tests=$(echo "$line" | cut -f3); failed=$(echo "$line" | cut -f4)
+  if [ "$rc" = 0 ] && [ "${tests:-0}" -gt 0 ]; then echo "$sha" > "$OUT/apitick-green"
+  else
+    last=$(cat "$OUT/apitick-green" 2>/dev/null); git -C "$G" fetch -q origin main 2>/dev/null
+    m=$( [ -n "$last" ] && git -C "$G" log --first-parent --format='%h %s' "$last..$sha" 2>/dev/null | head -n 30 | cut -c1-100 | paste -sd';' )
+    echo "$(date -u +%FT%TZ) OWNER XO main ${sha:0:8}: apitick T:whole rc=$rc tests=$tests failed=$failed (4-hourly API run on node_d buildnode_a, Captain 13 Dec; log buildnode_a:~/fsched/logs/apitick-${sha:0:8}/whole.log); main merges since the last green ${last:0:8}: ${m:-none recorded}" >> "$OWN"
+  fi
+  echo "$n" >> "$OUT/apitick.done"
 done
