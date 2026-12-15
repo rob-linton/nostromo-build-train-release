@@ -36,18 +36,21 @@ CS=/var/tmp/l1-rel39/crtools-steps.sh; CSH=$(sha256sum < $CS 2>/dev/null | cut -
 F="--features s3,azure,test-hooks,test-license-injection,dev-mock-storage,test-harness"
 I2FREE=""; I2LOAD=""
 i2state() { local o; o=$(timeout 60 bash ssh-interim.sh worker_b < $RR/cutready-free-i2.sh 2>/dev/null); I2LOAD=$(echo "$o" | head -n 1); I2FREE=$(echo "$o" | sed -n 2p); }
-pick() {   # sets PS to a free i2 letter (consumed from I2FREE) while i2 load5 < 90, else empty; runs in THIS shell
-  PS=""; awk -v l="$I2LOAD" 'BEGIN{exit !(l+0>0 && l+0<90)}' || return 0
-  PS=$(echo $I2FREE | awk '{print $1}'); [ -n "$PS" ] || return 0
-  I2FREE=$(echo " $I2FREE " | sed "s/ $PS / /"); }
+pick() {   # L6 16 Dec (observer direction 06:24 AEDT, optimiser trace): NO PIN. Every cut row goes through slotpick (slotdefault.sh),
+  # so rr/SLOTS-RETIRED, rr/LOAD-HOLD and PACE bind cut rows like any row; the picker ranks release rows first. The old pin chose a
+  # letter from cutready-free-i2.sh (a fixed 22-letter list that never read SLOTS-RETIRED, gated at load5 < 90 on a 48-core host)
+  # and put r43's crchat/crssf/crhooks/crs3 on retired slots 8, 9, 2b and 2d. PS stays empty; I2LOAD/I2FREE are logged only.
+  PS=""; return 0; }
 run() {   # run cr<group> <cmd...>: launch (or print in DRY) with an i2 pin if one is free; v3.1: only a CUTREADY_GROUPS group, named
   # ${PFX}<group> (the literal "run cr<group>" line start is what L4's check-coverage-inventory.py reads, so keep it)
   local g=${1#cr}; want "$g" || return 0; case " ${NOLAUNCH:-} " in *" $1 "*) return 0;; esac
   local pfx=$PFX$g; shift; pick; local s=$PS
   if [ "$DRY" = 1 ]; then echo "DRY $pfx-$M8-${s:-<slotpick>}  L6_SLOT=${s:-unset} :: $*" | cut -c1-260; return 0; fi
+  # L6 16 Dec: each launch waits in slotpick's queue in the BACKGROUND (all groups queue at once, ranked by the picker), so an
+  # unpinned group no longer holds the groups after it; the script waits for every launch before its end line.
   ( [ -n "$s" ] && export L6_SLOT=$s || unset L6_SLOT; o=$("$@" 2>&1); r=$?; echo "$o" | grep -E 'DETACHED-LAUNCH|ERROR|HELD-NOT-LAUNCHED|NOFULL' | cut -c1-140
     # L6 14 Dec (observer 14:14 AEDT): a launch that printed no DETACHED-LAUNCH says so in one plain line (the grade reads a missing row with a reason)
-    echo "$o" | grep -q 'DETACHED-LAUNCH' || echo "LAUNCH-FAILED $pfx $M8 rc=$r slot=${s:-picker} $(date -u +%TZ) last: $(echo "$o" | tail -n 1 | cut -c1-120)" ) }
+    echo "$o" | grep -q 'DETACHED-LAUNCH' || echo "LAUNCH-FAILED $pfx $M8 rc=$r slot=${s:-picker} $(date -u +%TZ) last: $(echo "$o" | tail -n 1 | cut -c1-120)" ) & }
 if [ "$DRY" = 1 ]; then for f in scripts/test-sampleci-console.sh scripts/test-bake-nas-provision.sh scripts/test-first-start-console.sh scripts/test-check-nas-appliance-image.sh scripts/test-console-banner-no-login.sh scripts/test-sampleci-appliance-arm.sh scripts/test-appliance-image-vmware.sh scripts/test-postinst-catalog-account-adopt.sh scripts/test-build-nocloud-iso-site-options.sh scripts/test-pipe-grep-sweep.sh scripts/test-bootstrap-lakekeeper-sa-clearance.sh scripts/test-lakekeeper-warehouse-heal.sh scripts/build-lakekeeper.sh backend/crates/sample_project-api/tests/pr_2026_11_21_in_product_doc_links_tests.rs backend/crates/sample_project-api/tests/pr_2026_11_21_preflight_doc_links_tests.rs backend/crates/sample_project-api/tests/pr_2026_07_27_node_fingerprint_single_implementation_tests.rs keyservice/Cargo.toml tools/sampleci-ctl/Cargo.toml; do git -C /home/reviewer/src/sample_project6 cat-file -e $M:$f 2>/dev/null || echo "DRY-ABSENT-AT-${M8} $f"; done; fi
 i2state; echo "CUTREADY-NB main $M8 i2 load5=$I2LOAD free=[$I2FREE] dry=$DRY prefix=$PFX groups=[${GROUPS_ON# }] $(date -u +%TZ)"
 run crcon bash queue-X-gaterow.sh $M ${PFX}con scripts/test-sampleci-console.sh
@@ -107,5 +110,6 @@ run crs3 bash queue-X-l1-rows.sh ${PFX}s3 $M \
   'T:sample_storage-api[test-hooks]|(cd .. && R=$HOME/review_lane/raw/'"${PFX}s3-$M8"'.raw; export DATABASE_URL="${DATABASE_URL:-postgresql://localhost/sample_project}"; RUST_TEST_THREADS=1 bash scripts/ci-isolated-test-runner.sh --select "-p sample_storage-api" --features "s3,azure,monoio-storage,block_compression_zstd,parquet-select,test-hooks" --only "^(pr_2026_10_09_s3_cache_generation_tests|pr_2026_10_12_post_object_folder_lookup_fail_closed_tests|pr_2026_10_12_s3_wal_pending_write_gate_tests)$" --test-args "" --min-passed-per-binary 1 --redis-per-slot > $R 2>&1; r=$?; echo "CRS3-RAW-SHA $(sha256sum < $R | cut -c1-16) lines=$(wc -l < $R) rc=$r"; grep -aE "^RESULT |VACUOUS|NOT-COVERED|could-not" $R | tail -n 20; n=$(grep -acE "^RESULT .* rc=0 .*passed=[1-9]" $R); echo "CRS3 binaries-green=$n of 3"; [ "$n" = 3 ] || r=1; exit $r)'
 run crfe env L6_CUT_FULL=1 L6_FETAG=${PFX}fe L6_TAGSFX=${PFX}fe bash queue-X-fe.sh full $M   # L6 7 Dec (XO): NOFULL's own pre-cut exemption + crfe in the picker hint (tag:crfe); R37 needed a hand relaunch
 run crfi env L6_CUT_FULL=1 bash queue-X-feit.sh $M ${PFX}fi   # Captain's order 2 (15:37 AEDT 10 Dec): frontend/integration_test per file, cut only (tag:crfi)
+wait   # L6 16 Dec: every backgrounded launch (no pin) has printed its DETACHED-LAUNCH or LAUNCH-FAILED line
 [ "$DRY" = 1 ] || echo "$(date -u +%FT%TZ) L6 CUT-READY non-backend rows launched at $M8, prefix $PFX, groups [${GROUPS_ON# }] (observer 04:20 AEDT; zlfloor v3.1)" >> $RR/CHANGES.md
 echo "CUTREADY-NB-END $(date -u +%TZ)"
