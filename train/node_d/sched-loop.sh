@@ -8,9 +8,10 @@ set -u
 R=$HOME/fsched
 APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
 export PATH="$HOME/.cargo/bin:$HOME/flutter/bin:$PATH"
+export APIF
 export CARGO_BUILD_JOBS=${FSCHED_JOBS:-10} CARGO_INCREMENTAL=0
-# Families of the scheduled set not yet in this loop (each is written NOT-RUN in every result file until it joins):
-NOTYET="serial-tail cluster-tripwire buildcheck fe-chat-full lint gates34 feature-variants cutready-nonbackend codeql coverage-inventory"
+# Parts of the scheduled set not run by this loop (report-only uploads and the inventory, which read the fleet box) (each is written NOT-RUN in every result file until it joins):
+NOTYET="codeql-upload coverage-inventory"
 mkdir -p "$R/res" "$R/logs"
 ME=$(md5sum "$R/sched-loop.sh" | cut -c1-32)
 exec 9>"$R/loop.lock"; flock -n 9 || { echo "another loop holds $R/loop.lock"; exit 0; }
@@ -18,12 +19,13 @@ exec 9>"$R/loop.lock"; flock -n 9 || { echo "another loop holds $R/loop.lock"; e
 counts() { # tests-run and failed from one log: nextest's Summary line, else the sum of cargo's "test result" lines
   local s; s=$(grep -aE '^ *Summary \[' "$1" | tail -n 1)
   if [ -n "$s" ]; then echo "$s" | awk '{for(i=1;i<=NF;i++){if($(i+1)=="tests"&&$(i+2)=="run:")r=$i; if($(i+1)~/^failed/)f=$i}} END{print r+0, f+0}'
-  else grep -aE '^test result:' "$1" | awk '{for(i=1;i<=NF;i++){if($(i+1)~/^passed/)p+=$i; if($(i+1)~/^failed/)f+=$i}} END{print p+f+0, f+0}'; fi
+  elif grep -qaE '^test result:' "$1"; then grep -aE '^test result:' "$1" | awk '{for(i=1;i<=NF;i++){if($(i+1)~/^passed/)p+=$i; if($(i+1)~/^failed/)f+=$i}} END{print p+f+0, f+0}'
+  else grep -aoE '^[0-9:]+ \+[0-9]+( ~[0-9]+)?( -[0-9]+)?:' "$1" | tail -n 1 | sed -E 's/^[0-9:]+ \+([0-9]+)( ~[0-9]+)?( -([0-9]+))?:/\1 \4/' | awk '{print $1+$2+0, $2+0}' | grep . || echo "0 0"; fi
 }
 
 step() { # name, log, command...: run one step, append its line to the result file
   local n=$1 log=$2 t0 rc c; shift 2; t0=$(date +%s)
-  ( cd "$R/$b/backend" && nice -n 10 "$@" ) > "$log" 2>&1 9>&-; rc=$?
+  ( cd "$R/$b/backend" && nice -n 10 timeout ${FSCHED_STEP_TIMEOUT:-14400} "$@" ) > "$log" 2>&1 9>&-; rc=$?
   c=$(counts "$log"); ran=$(( ran + ${c% *} )); printf '%s\tT:%s\t%s\t%s\t%s\t%ss\n' "$rc" "$n" "${c% *}" "${c#* }" "$log" "$(( $(date +%s)-t0 ))" >> "$res.part"
   [ "$rc" = 0 ] || prc=1
 }
@@ -43,7 +45,16 @@ while :; do
       psql -h localhost -d postgres -qc "drop database if exists \"$d\" with (force)" >/dev/null 2>&1; done
     echo "$(date -u +%FT%TZ) START $b $sha disk=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$R/loop.log"
     step whole "$L/whole.log" bash ../scripts/check-tests-lane.sh --all
-    step api-full "$L/api.log" ../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF" --no-fail-fast
+    step api-full "$L/api.log" ../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF" -E "not binary(=pr_2026_12_08_w1_off_is_main_tripwire_tests)" --no-fail-fast
+    mkdir -p "$HOME/review_lane/raw" "$HOME/review_lane/keep"
+    [ -x "$R/$b/dist/lakekeeper-bin-native" ] && export LAKEKEEPER_BIN="$R/$b/dist/lakekeeper-bin-native"
+    # the rest of the scheduled set, one T:<label>|<command> per line: steps.txt, then lint generated at this sha, then buildcheck
+    { grep '^T:' "$R/steps.txt"
+      for k in backend tools; do python3 -I "$R/gen-lint-steps.py" "$R/$b" "$sha" $k 2>/dev/null | grep '^T:'; done
+      grep '^T:' "$R/buildcheck-steps.txt"; } > "$L/steps.run"
+    while IFS= read -r line; do lab=${line%%|*}; lab=${lab#T:}; cmd=${line#*|}; cmd=${cmd//__M8__/$s8}
+      step "$lab" "$L/$(echo "$lab" | tr -c 'A-Za-z0-9_.-' _).log" bash -c "$cmd"
+    done < "$L/steps.run"
     for f in $NOTYET; do printf 'NOT-RUN\tT:%s\t0\t0\t-\t0s\n' "$f" >> "$res.part"; done
     echo "END $prc $(date -u +%FT%TZ) sha=$sha disk=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$res.part"; mv "$res.part" "$res"
     # a pass where no test ran is a harness fault, not a result: leave the tip unmarked and retry after the pause
