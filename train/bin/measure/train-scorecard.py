@@ -185,7 +185,15 @@ except Exception as e:
     print("   stuck read failed:", e)
 
 # 5 machine use: is the build machine working, and on what (Captain 12 Dec: "make sure the build train end to end includes the build machine usage")
-CORES = int(os.environ.get("TRAIN_CORES", "48")); SLOTS = int(os.environ.get("TRAIN_SLOTS", "24")); HOST = os.environ.get("TRAIN_HOST", "worker_b")  # worker_b c7i.12xlarge since 15 Dec 08:40Z (was 96/32)
+CORES = int(os.environ.get("TRAIN_CORES", "48")); HOST = os.environ.get("TRAIN_HOST", "worker_b")  # worker_b c7i.12xlarge since 15 Dec 08:40Z (was 96/32)
+def kept_slot_count(retired_text, total=32):
+    """Pure. worker_b's 32 slot names less the ones rr/SLOTS-RETIRED names (L6 moves it: 16, 24, 20 on 15 Dec)."""
+    return total - len(set(re.sub(r"#.*", "", retired_text or "").split()))
+try:
+    _rt = open("/var/tmp/example-lane/rr/SLOTS-RETIRED").read()
+except OSError:
+    _rt = ""
+SLOTS = int(os.environ.get("TRAIN_SLOTS") or kept_slot_count(_rt))  # TRAIN_SLOTS overrides; else read live
 def samples(t0, t1):
     return [(t, json.loads(d)) for t, d in c.execute("select t, data from events where kind='host.sample' and subject=? and t between ? and ? order by t", (HOST, t0, t1))]
 S = samples(T0, now); P = samples(T0 - W * 3600, T0)
