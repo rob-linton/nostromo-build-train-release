@@ -2856,6 +2856,54 @@ def readers_ntr_block(G_, base_ref, mb_, H, sh_fn=None, lock_only=False):
     except Exception as e_:
         return f'readers guard raised {type(e_).__name__}: could not look'
 
+# .89 L9 16 Dec I18N-EDGE (observer 08:55 AEDT 16 Dec, after #86034 left int red and #86957 left main red on i18n-chat-it; auto-one
+# edge (j) places T:i18n-<dir>-<lang>): a head whose diff (vs its merge-base, --no-renames) touches <dir>/assets/i18n/*.json, for dir in
+# chat and frontend, or scripts/i18n-seed-validate.py (both dirs), needs for each language in I18N_EDGE_LANGS a NEWEST step labelled
+# T:i18n-<dir>-<lang> that is rc 0 and whose command runs i18n-seed-validate.py with --target <dir>/assets/i18n/<lang>.json and
+# --lang <lang> (the validator exits 1 on any FAIL). A newest red step is a refuse with its log. Applied after the one-offs and
+# XO-REQUIRE, so nothing drops it. Fails closed: an unreadable merge-base or diff, or any exception, is a T: reason. Off switch:
+# /var/tmp/lane-nine/I18N-EDGE-OFF. Fixture: /var/tmp/lane-nine/stage-89i18n/test-i18n-edge.py.
+I18N_EDGE_DIRS = ('chat', 'frontend')
+I18N_EDGE_LANGS = ('de', 'it', 'sv')
+I18N_EDGE_OFF = '/var/tmp/lane-nine/I18N-EDGE-OFF'
+
+def i18n_edge_dirs(paths):
+    """The app dirs whose translation check a set of changed paths needs."""
+    out = set()
+    for f in paths:
+        if f == 'scripts/i18n-seed-validate.py': out.update(I18N_EDGE_DIRS); continue
+        m_ = re.fullmatch(r'(chat|frontend)/assets/i18n/[^/]+\.json', f)
+        if m_: out.add(m_.group(1))
+    return sorted(out)
+
+def i18n_edge_t(G_, base_ref, H, newest, sh_fn=None, cmd_fn=None, off_path=None):
+    """([why], [info]). Pure given sh_fn (git) and cmd_fn (step command of (log, label))."""
+    try:
+        if os.path.exists(off_path or I18N_EDGE_OFF): return [], ['I18N-EDGE: off (I18N-EDGE-OFF present)']
+        sh_fn = sh_fn or sh; cmd_fn = cmd_fn or step_cmd
+        r1, mb_ = sh_fn(['git', '-C', G_, 'merge-base', base_ref, H]); mb_ = (mb_ or '').strip()
+        if r1 != 0 or not re.fullmatch(r'[0-9a-f]{40}', mb_): return ['T: I18N-EDGE: the merge-base could not be read: could not look'], []
+        r2, fl = sh_fn(['git', '-C', G_, 'diff', '--name-only', '--no-renames', mb_, H])
+        if r2 != 0: return ['T: I18N-EDGE: the changed paths could not be read: could not look'], []
+        dirs = i18n_edge_dirs([x for x in (fl or '').splitlines() if x.strip()])
+        why_, info_ = [], []
+        for d_ in dirs:
+            for lg in I18N_EDGE_LANGS:
+                lab = f'T:i18n-{d_}-{lg}'
+                v_ = (newest or {}).get(lab)
+                if not v_:
+                    why_.append(f'T: I18N-EDGE: {d_}/assets/i18n changed; no {lab} step at this head (auto-one edge (j); python3 scripts/i18n-seed-validate.py --en {d_}/assets/i18n/en.json --target {d_}/assets/i18n/{lg}.json --lang {lg})'); continue
+                rc_, g = v_[0], v_[1]
+                if rc_ != 0: why_.append(f'T: I18N-EDGE: {lab} is red at this head: rc={rc_} ({g})'); continue
+                cmd = cmd_fn(g, lab) or ''
+                ok_cmd = ('i18n-seed-validate.py' in cmd and f'--target {d_}/assets/i18n/{lg}.json' in cmd
+                          and re.search(rf'--lang {lg}(\s|$|\))', cmd) is not None)
+                if not ok_cmd: why_.append(f'T: I18N-EDGE: {lab} ({g}) does not run i18n-seed-validate.py on {d_}/assets/i18n/{lg}.json --lang {lg}: not credited'); continue
+                info_.append(f'I18N-EDGE: {lab} green at this head ({g})')
+        return why_, info_
+    except Exception as e_:
+        return [f'T: I18N-EDGE: the check raised {type(e_).__name__}: could not look'], []
+
 # .78 L9 15 Dec READERS-OWN-T (XO ruling (ii), 15 Dec, after #86034 left int red on sampleci-agent chat_tools_drift:137; the
 # Captain's per-change rule): the A-TL-NOT-REQUIRED credit (no whole-crate tests-lane run per change, 12 Dec) left the readers
 # table unread for every code PR, so a chat-only change signed without the Rust tests that read the chat's own files. When that
@@ -4680,7 +4728,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-16.88+sec:'   # .88 L9 16 Dec #86949: E4 self-test key for the renamed test-sampleci-agent-package-runtime-on.sh   # was: .87 L9 16 Dec CUT3 content trigger removed (Captain 03:22: moved checks stay at the cut; only own-file edits keep a gate per PR)   # was: .86 L9 15 Dec REVIEW-VERDICT gate (observer): V: no sign without an L9 CLEAN at exactly the head   # was: .85   # .85 L9 15 Dec #86863: GENPAGES sync exemption for any lane's PR/l<N>-sync-main-into-int (was L1's name only)   # was: .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
+GRADE_VERSION = '2026-12-16.89+sec:'   # .89 L9 16 Dec I18N-EDGE: T:i18n-<dir>-<lang> required on assets/i18n/*.json or the validator changing (observer 08:55 AEDT)   # was: .88 L9 16 Dec #86949: E4 self-test key  # .88 L9 16 Dec #86949: E4 self-test key for the renamed test-sampleci-agent-package-runtime-on.sh   # was: .87 L9 16 Dec CUT3 content trigger removed (Captain 03:22: moved checks stay at the cut; only own-file edits keep a gate per PR)   # was: .86 L9 15 Dec REVIEW-VERDICT gate (observer): V: no sign without an L9 CLEAN at exactly the head   # was: .85   # .85 L9 15 Dec #86863: GENPAGES sync exemption for any lane's PR/l<N>-sync-main-into-int (was L1's name only)   # was: .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
 _GV77 = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
 _GV76 = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
 _GV75 = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)
@@ -7425,6 +7473,7 @@ def main():
             except Exception as e_: why.append(f'P: GENPAGES-COULD-NOT-LOOK: the generated-page check could not run ({type(e_).__name__}: {str(e_)[:80]}): fail closed (a P: GENPAGES: one-off never drops this)')
             why, xg = xo_go_apply(p, H, why); ignored += xg
             why = why + xo_require(p, H)   # L9 12 Dec XO-REQUIRE (after the one-offs: nothing drops it)
+            _wi89, _ii89 = i18n_edge_t(G, f'refs/l9s/base-{p}', H, newest); why = why + [w for w in _wi89 if w not in why]; ignored += _ii89   # .89 L9 16 Dec I18N-EDGE (observer 08:55 AEDT; after the one-offs: nothing drops it)
             if p in AT and AT[p] != CUR.get(p):   # a PAST head: its own check runs (GREEN = >=1, all completed, none failed); the current head uses ci-grade as live
                 _, cr = sh(['gh', 'api', f'repos/{REPO}/commits/{H}/check-runs?per_page=100', '-q', '.check_runs[]|.status+" "+(.conclusion//"")'])
                 cl = [l.split() for l in cr.splitlines() if l.strip()]
