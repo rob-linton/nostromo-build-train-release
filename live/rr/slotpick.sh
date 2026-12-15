@@ -208,9 +208,23 @@ CM2=${SLOTPICK_COLD_MIN_WORKER_B:-0}; [[ "$CM2" =~ ^[0-9]+$ ]] || CM2=0
 # two names and changes no answer, exit, stderr byte, ledger line or file. Undo: rm rr/CRIT-WINDOW-BURST (or let until pass).
 # In plain English: for up to 30 minutes, the window's sync PR may start up to 6 rows a minute ahead of the queue and without
 # the per-host spacing, but never on a host already over the load limit.
-CWMAX=6; CWWIN=60; CWSLACK=120
+# L6 15 Dec v3 STAGED (XO 01:xxZ: the Captain's 14 Dec 23:33 answer is the spec, "For the sync only, once a day: its checks
+# start back to back (load limit kept) and merges to the chat branch pause about 25 minutes while it lands"). Changes from v2:
+# (1) no crit=window token in rr/crit-prs.txt: the switch file alone names the PR; (2) SYNC PR ONLY: the session opens (under
+# the lock, cw_lk) only after one gh read shows the PR open, base integration/ExampleOrg-agents and a title starting "merge: main"
+# or "sync: main" (case-insensitive; SLOTPICK_BURST_GH overrides gh for tests); a failed or negative read opens nothing and is
+# logged once per pr:until (BURST-REFUSED, marker $CWS.refused); (3) ONCE A DAY: a pr:until other than the one a session
+# opened within the last CWDAY (79200 s = 22 h) never opens (CWST=daily-used; the opens are kept in $CWS.days, one
+# "<epoch> <pr> <until>" line each, SLOTPICK_BURST_DAYS overrides; unreadable = fail closed), so a rewritten until is a second
+# burst and is refused; (4) LOAD LIMIT KEPT: a burst start is exempt from the start gap only, no longer from the pick charge
+# (14 Dec: 51 starts in 30 min, picks at load5 88 + 17 x 3 = 139 over hold 90); (5) a burst row ranks first and starts only
+# once its session is open (the top-of-file read no longer sets CWBP before the gh check). The 25-min int-merge pause is in
+# automerge-l9.sh (REFUSE SYNC-PAUSE for every other PR to a non-main target while the open session's until is ahead and the
+# switch file is present). The XO writes until = now + 1500 for the 25 min; the 1800 + CWSLACK cap is unchanged.
+CWMAX=6; CWWIN=60; CWSLACK=120; CWDAY=79200
 CWF=${SLOTPICK_BURST_FILE:-$(dirname "$0")/CRIT-WINDOW-BURST}; CWS=${SLOTPICK_BURST_STATE:-$(dirname "$LED")/slotpick-burst-state}
 CWL=${SLOTPICK_BURST_LOG:-$(dirname "$0")/crit-window-burst.log}; CWC=${SLOTPICK_BURST_CHANGES:-$(dirname "$0")/CHANGES}
+CWD=${SLOTPICK_BURST_DAYS:-$CWS.days}
 CWPR=; CWUN=; CWWHO=; CWWHY=; CWST=absent; CWP0=; CWU0=; CWME=; CWBP=; CWX=; CWBS=; CWN=0; declare -A CWEX
 cw_iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "@$1"; }
 cw_read() { local l; CWPR=; CWUN=; CWWHO=; CWWHY=; CWST=absent; CWP0=; CWU0=
@@ -220,13 +234,16 @@ cw_read() { local l; CWPR=; CWUN=; CWWHO=; CWWHY=; CWST=absent; CWP0=; CWU0=
   CWP0=${BASH_REMATCH[1]}; CWU0=${BASH_REMATCH[2]}
   [ "$CWU0" -gt "$EPOCHSECONDS" ] || { CWST=expired; return 0; }
   [ "$CWU0" -le $(( EPOCHSECONDS + 1800 + CWSLACK )) ] || { CWST=toolong; return 0; }
-  awk -v p="$CWP0" '$1 == p && /[ \t]crit=window([ \t]|$)/ {f = 1} END {exit !f}' "${SLOTPICK_CRITLIST:-$(dirname "$0")/crit-prs.txt}" 2>/dev/null || { CWST=unlisted; return 0; }
+  # v3 (once a day): any open in the last CWDAY s for another pr:until refuses; an unreadable day file fails closed
+  if [ -e "$CWD" ]; then [ -r "$CWD" ] || { CWST=daily-unreadable; return 0; }
+    awk -v t=$(( EPOCHSECONDS - CWDAY )) -v k="$CWP0 $CWU0" '$1 ~ /^[0-9]+$/ && $1 > t && ($2 " " $3) != k {f = 1} END {exit !f}' "$CWD" 2>/dev/null && { CWST=daily-used; return 0; }; fi
   CWST=live; CWPR=$CWP0; CWUN=$CWU0; CWWHO=${BASH_REMATCH[3]}; CWWHY=${BASH_REMATCH[4]}; return 0; }
 # the burst starts in the last CWWIN s; fail closed (CWMAX, no place) when the state cannot be read or written
 cw_count() { CWN=$CWMAX; [ -w "$(dirname "$CWS")" ] || return 0; [ -e "$CWS" ] || { CWN=0; return 0; }; [ -r "$CWS" ] && [ -w "$CWS" ] || return 0
   CWN=$(awk -v t=$(( EPOCHSECONDS - CWWIN )) '$1 == "S" && $2 ~ /^[0-9]+$/ && $2 > t {n++} END {print n + 0}' "$CWS" 2>/dev/null); [[ "${CWN:-}" =~ ^[0-9]+$ ]] || CWN=$CWMAX; return 0; }
 cw_read
-if [ -n "$CWPR" ]; then cw_count; [ "$CWN" -lt "$CWMAX" ] && CWBP=$CWPR
+cw_open() { local h hp hu; [ -r "$CWS" ] || return 1; read -r h hp hu _ < "$CWS" 2>/dev/null; [ "$h $hp $hu" = "session $CWPR $CWUN" ]; }   # v3: the session for THIS switch is open (gh-checked)
+if [ -n "$CWPR" ]; then cw_count; [ "$CWN" -lt "$CWMAX" ] && cw_open && CWBP=$CWPR
   [[ "${SLOTPICK_TAGHINT:-}" =~ \#([0-9]+) ]] && [ "${BASH_REMATCH[1]}" = "$CWPR" ] && CWME=1; fi
 # under the ledger lock (fd 9; called at each place the lock is taken): close a session whose switch is no longer live (one LIFT
 # line to the log and to CHANGES; lifted = until when it expired, else the minute this call saw it gone), open one for a newly
@@ -249,6 +266,20 @@ cw_lk() { local h= hp= hu= ht= hw= why lt n; CWBP=; CWX=
       h=; fi; fi
   [ -n "$CWPR" ] || return 0
   if [ "$h" != session ]; then [ -w "$(dirname "$CWS")" ] || return 0
+    # v3 SYNC PR ONLY: one gh read at open; refused = no session, one BURST-REFUSED line per pr:until
+    local gj gv; gj=$(timeout 20 ${SLOTPICK_BURST_GH:-gh} pr view "$CWPR" --json state,baseRefName,title 2>/dev/null)
+    gv=$(printf '%s' "$gj" | python3 -c 'import json,re,sys
+try: d=json.load(sys.stdin)
+except Exception: print("gh-unreadable"); sys.exit()
+if d.get("state")!="OPEN": print("state-"+str(d.get("state"))); sys.exit()
+if d.get("baseRefName")!="integration/ExampleOrg-agents": print("base-"+str(d.get("baseRefName"))); sys.exit()
+if not re.match(r"(?i)(merge|sync): main\b", d.get("title") or ""): print("title-not-sync"); sys.exit()
+print("sync")' 2>/dev/null)
+    if [ "$gv" != sync ]; then
+      [ "$(cat "$CWS.refused" 2>/dev/null)" = "$CWPR $CWUN" ] || { echo "$CWPR $CWUN" > "$CWS.refused" 2>/dev/null
+        echo "$(cw_iso "$EPOCHSECONDS") BURST-REFUSED pr=$CWPR until=$(cw_iso "$CWUN") reason=${gv:-gh-unreadable} who=$CWWHO (v3: the sync PR only)" >> "$CWL" 2>/dev/null; }
+      CWBP=; CWX=; return 0; fi
+    echo "$EPOCHSECONDS $CWPR $CWUN" >> "$CWD" 2>/dev/null || return 0
     printf 'session %s %s %s %s\n' "$CWPR" "$CWUN" "$EPOCHSECONDS" "$CWWHO" > "$CWS.tmp.$$" 2>/dev/null && mv "$CWS.tmp.$$" "$CWS" 2>/dev/null || return 0
     echo "$(cw_iso "$EPOCHSECONDS") BURST-START pr=$CWPR until=$(cw_iso "$CWUN") who=$CWWHO why=$CWWHY cap=$CWMAX/${CWWIN}s" >> "$CWL" 2>/dev/null
     echo "$(cw_iso "$EPOCHSECONDS") L6 slotpick CRIT-WINDOW-BURST start: pr=#$CWPR until $(cw_iso "$CWUN") (who=$CWWHO; why=$CWWHY; up to $CWMAX starts per ${CWWIN}s)" >> "$CWC" 2>/dev/null; fi
@@ -770,7 +801,7 @@ for h in worker_a worker_b; do
   rg=0; rc=0; cs=0; pcv=(); while read -r x t c; do hof "$x"; [ "$_hv" = "$h" ] || continue; [ "$t" -gt $((now - hg)) ] && rg=$((rg + 1)); [ "$t" -gt $((now - PCHS)) ] && { rc=$((rc + 1)); pcv+=("$c"); }; done \
     < <(awk -v t=$((now - PWIN)) -v d="$PCHG" '$1 == "#" && $3 == "CHARGE" {ch[$4 " " $2] = $5; next} $1 !~ /^#/ && $2 ~ /^[0-9]+$/ && $2 > t {k = $1 " " $2; print $1, $2, ((k in ch) ? ch[k] : d)}' "$LED" 2>/dev/null)
   [ $rc -gt 0 ] && cs=$(awk 'BEGIN {cs = 0; for (i = 1; i < ARGC; i++) cs = sprintf("%.2f", cs + ARGV[i]); print cs}' "${pcv[@]}")   # the running sum, rounded at each step
-  why=; [ $rg -gt 0 ] && why="$rg start(s) in the last ${hg}s"
+  why=; [ $rg -gt 0 ] && why="$rg start(s) in the last ${hg}s"; cwgap=$why   # v3: the gap part alone (a burst is exempt from it only)
   if [ -n "${L5[$h]:-}" ]; then
     if [ -n "$CBKON" ]; then eff=$(awk -v a="${L5[$h]}" -v s="$cs" 'BEGIN {printf "%.2f", a + s}'); cht="$rc pick(s) charged $cs by kind"
     else eff=$(awk -v a="${L5[$h]}" -v n=$rc -v c="$PCHG" 'BEGIN {printf "%.2f", a + n * c}'); cht="$rc pick(s) x $PCHG"; fi
@@ -778,7 +809,7 @@ for h in worker_a worker_b; do
   # L6 13 Dec (XO, observer YES, Captain 'Yes, build it'; 4-h trial): an exempt critical pick ignores the gap and the charge sum;
   # the reason the normal rules would refuse the host is kept (CPWHY) to count and log the start if this host is picked.
   [ -n "$CPX" ] && [ -n "$why" ] && { CPWHY[$h]=$why; why=; }
-  [ -n "$CWX" ] && [ -n "$why" ] && { CWEX[$h]=$why; why=; }   # CRIT-WINDOW BURST (above): exempt from the start gap and the pick charge
+  [ -n "$CWX" ] && [ -n "$cwgap" ] && { CWEX[$h]=$cwgap; why=${why#"$cwgap"}; why=${why#; }; }   # CRIT-WINDOW BURST v3: exempt from the start gap only; the pick charge (load limit) stays
   if [ -n "$why" ]; then PACE="$PACE $h($why)"; else PKEEP=1; fi
 done
 if [ -n "$PACE" ]; then

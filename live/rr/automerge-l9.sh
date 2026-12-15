@@ -39,6 +39,19 @@ ntskip() { [ -n "${NTS:-}" ] || { NTS=1; say "UNION-SKIPPED (Captain 12 Dec) new
 if [ "$T" != main ] && [ -e $RR/HOLD-INTEGRATION ]; then
   grep -qxF "EXEMPT $P" $RR/HOLD-INTEGRATION 2>/dev/null || { say "REFUSE #$P HOLD-INTEGRATION: $(head -c 120 $RR/HOLD-INTEGRATION)"; exit 1; }
   say "HOLD-INTEGRATION present; #$P is EXEMPT (line \"EXEMPT $P\" in the hold file): goes on to the other bars"; fi
+# L6 15 Dec STAGED (XO; Captain 14 Dec 23:33 "merges to the chat branch pause about 25 minutes while it lands"): while the
+# daily-sync burst session is OPEN (rr/slotpick-burst-state "session <pr> <until> ...", written by slotpick.sh v3 only after its
+# gh check showed the sync PR), its until is ahead and the switch rr/CRIT-WINDOW-BURST is still present, every OTHER PR to a
+# non-main target is refused (SYNC-PAUSE). The sync PR itself, main, and every case without an open session are unchanged.
+# Bounded: slotpick opens a session only with until <= open + 1920 s, once a day. Undo early: rm rr/CRIT-WINDOW-BURST.
+if [ "$T" != main ] && [ -e "${SYNC_PAUSE_SWITCH:-$RR/CRIT-WINDOW-BURST}" ] && [ -r "${SYNC_PAUSE_STATE:-$RR/slotpick-burst-state}" ]; then
+  read -r _sh _sp _su _ < "${SYNC_PAUSE_STATE:-$RR/slotpick-burst-state}" 2>/dev/null
+  if [ "${_sh:-}" = session ] && [[ "${_sp:-}" =~ ^[0-9]+$ ]] && [[ "${_su:-}" =~ ^[0-9]{10}$ ]] && [ "$_su" -gt "$(date +%s)" ] && [ "$_sp" != "$P" ]; then
+    # v3.1 (XO 15 Dec 00:5xZ, L9 NOTE-2: the pause is "while it lands"): one gh read of the sync PR; MERGED or CLOSED lifts the
+    # pause for this PR (logged); any other answer, or a failed read, keeps the pause (bounded by until).
+    _ss=$(timeout 20 ${SYNC_PAUSE_GH:-gh} pr view "$_sp" --json state -q .state 2>/dev/null)
+    case "$_ss" in MERGED|CLOSED) say "SYNC-PAUSE LIFTED for #$P: the daily sync #$_sp is $_ss (until $(date -u -d "@$_su" +%H:%M:%SZ) not reached)";;
+      *) say "REFUSE #$P SYNC-PAUSE: the daily sync #$_sp is landing (${_ss:-state unread}); int merges pause until $(date -u -d "@$_su" +%H:%M:%SZ)"; exit 1;; esac; fi; fi
 j=$(gh pr view $P --json state,isDraft,baseRefName,headRefOid,labels 2>/dev/null) || { say "REFUSE #$P gh view failed"; exit 1; }
 why=$(python3 -c '
 import json,sys; d=json.loads(sys.argv[1]); h,t=sys.argv[2],sys.argv[3]; b=[]

@@ -158,6 +158,12 @@ def run(i, private_tmp):
         _pr, _mb = os.environ.get("L6_ARM_PR", ""), os.environ.get("L6_ARM_MB", "")
         if re.fullmatch(r"[0-9]+", _pr) and re.fullmatch(r"[0-9a-f]{40}", _mb):
             args = ["--pr", _pr, "--pr-base", _mb]
+            # L6 15 Dec (#86784): main's copy takes only [--base REF] ("unknown argument --pr", rc 2): read the script at this head
+            try:
+                if "--pr-base" not in open(os.path.join(wt, s), errors="replace").read():
+                    args = ["--base", _mb]
+            except OSError:
+                pass
     cmd = (["python3", s] if s.endswith(".py") else ["bash", s]) + args
     env = dict(base_env); td = None
     if private_tmp:
