@@ -597,3 +597,15 @@ where a loop can read it and lift the label when it is met, or the head of a que
 whose condition is a receipt it already has. On the watchdog's side: the STALE-HOLD rule (revision-900278a66 and the commit after
 it; `train-hold` only; a warning when the held change is first in a queue, a page line otherwise), to be loaded after
 the cut by the observer's ruling.
+
+## The Captain's rulings of 15 Dec 2026, about 22:48 AEDT (/blockers in the optimiser session)
+
+- **A fixed public address for worker_b** (it changed four times on 15 Dec, and lane 9 repointed about 12 scripts and 6
+  copies each time): [private quotation omitted]. The option read: allocate one Elastic IP, attach it to worker_b
+  while it runs (no restart), lane 9 repoints once and reads back. Allocated 11:49:22Z: `eipalloc-revision-e8a0eb37d`,
+  198.51.100.14. It is attached at a minute the observer names once lane 9 has the repoint staged (attaching moves the
+  public address at once; private 192.0.2.137 and the host key stay). Undo: disassociate and release.
+- **The halving review due 17 Dec** (whether worker_b stays c7i.12xlarge after "a couple of days"): "keep it at the size
+  it is now, I'll ask you later if the backlog grows". worker_b stays half size with no set review; a resize is his to
+  raise ("Ask me before resizing the build train"). The three ramp signals stay in the optimiser's hourly report as
+  information.
