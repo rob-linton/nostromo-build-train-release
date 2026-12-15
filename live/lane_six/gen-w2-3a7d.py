@@ -57,7 +57,7 @@ out['w2cc'] = ['T:rustfmt|cargo fmt --all -- --check', FA, AN,
 # R-CODEQL: the pinned buildcheck bundle install + codeql rust + js against its baseline
 cs = {l.split('|', 1)[0]: l for l in open('/var/tmp/example-lane/rr/lintcut/buildcheck-steps.txt').read().split('\n') if l.startswith('T:')}
 out['w2cq'] = [cs['T:buildcheck-tools'], cs['T:buildcheck-codeql'], cs['T:buildcheck-codeqljs']]
-assert all('7180f3e953e208cf' in s for s in out['w2cq'])
+assert all('3dce18fcf72fc459' in s for s in out['w2cq'])
 
 for k, v in out.items():
     for s in v:
