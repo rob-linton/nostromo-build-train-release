@@ -1668,6 +1668,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["holds"] = {n: i for n in HOLD_NAMES for i in [file_info(os.path.join(T.RR, n), 120)] if i}
     f["gate_holds"] = {n: i for n, _ in GATE_HOLDS for i in [file_info(os.path.join(T.RR, n), 120)] if i}
     f["window_priority"] = inject["window_priority"] if "window_priority" in inject else window_priority_facts()   # L6 15 Dec
+    f["review_verdict"] = inject["review_verdict"] if "review_verdict" in inject else review_verdict_facts()   # optimiser 16 Dec
     try:   # per-change hold files: HOLD-<number>.txt exactly (released ones carry a suffix)
         f["pr_holds"] = sorted(int(m.group(1)) for m in (re.match(r"^HOLD-(\d+)\.txt$", n) for n in os.listdir(T.RR)) if m)
     except OSError:
@@ -1684,8 +1685,10 @@ def gather(c, now=None, inject=None, dry=False):
         pass
     try:
         f["open_prs"] = {r[0] for r in c.execute("SELECT pr FROM changes WHERE state='OPEN'")}
+        f["open_heads"] = {r[0]: r[1] for r in c.execute("SELECT pr, head FROM changes WHERE state='OPEN'")}
     except Exception:   # noqa: BLE001
         f["open_prs"] = None
+        f["open_heads"] = None
     f["amrun_stopped"] = file_info(AMRUN_STOPPED, 200)
     last = [l for l in tail_lines(LOOP2_OUT, 4096) if l.strip()][-1:]
     m = re.search(r"LOOP2-EXIT rc=(\d+)", last[0]) if last else None
@@ -1899,6 +1902,95 @@ def rule_runner_stop_file(f):
 # rr/WINDOW-PRIORITY (written by rr/window-priority-write.sh, read by rr/window-priority.py in the main merge loop) makes
 # changes that would conflict with the window head wait. The loop lapses it (renames it to WINDOW-PRIORITY.lapsed-<stamp>)
 # at the window's merge or at its expiry, so a file still present after its expiry means the lapse did not happen: a page.
+# REVIEW-VERDICT (observer 16 Dec 2026 ~01:31 AEDT, built by the optimiser; L9's spec): since signer .86 (15 Dec 14:25Z) no
+# change signs without an L9 CLEAN at exactly its head (reason "V: ..."). The signer writes review-verdict-wait.tsv in --sign
+# rounds, atomically: one line "<PR>\t<head40>\t<first-seen utc>\t<first-seen epoch>" per PR whose ONLY reasons are V: lines;
+# dropped when it signs or gains another reason, a new head restarts the clock, empty or absent = nothing waits.
+# The verdict file (written only by verdict.py) is read with the signer's own pattern (autosign-l9.py _RV_LINE/_rv_read): a
+# malformed line or an unreadable file makes the signer refuse EVERY change (fail closed). These pages tell; they never write a
+# verdict, restart or hold anything. They go wherever every train page goes, so they do not depend on L9's session.
+REVIEW_VERDICT_FILE = os.path.join(T.STAGE89, "review-verdicts.tsv")
+REVIEW_VERDICT_WAIT = os.path.join(T.STAGE89, "review-verdict-wait.tsv")
+REVIEW_VERDICT_WAIT_S = _env("REVIEW_VERDICT_WAIT_S", 900)
+# a copy of autosign-l9.py's _RV_LINE (signer .86); tests/test_watchdog.py checks it against the live signer's source
+_RV_LINE = re.compile(r'([1-9][0-9]{0,6})\t([0-9a-f]{40})\t(CLEAN|HIGH)\t(20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z)\t([^\t]*)')
+_RV_WAIT_LINE = re.compile(r'([1-9][0-9]{0,6})\t([0-9a-f]{40})\t(20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z)\t([0-9]{9,11})')
+
+
+def _rv_file_error(path):
+    """The signer's _rv_read verdict on the verdict file: None (readable, or absent) or its error text, word for word."""
+    try:
+        text = open(path, encoding="utf-8", errors="strict").read()
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as e:
+        return f"unreadable ({type(e).__name__})"
+    for n, ln in enumerate(text.splitlines(), 1):
+        if not ln.strip() or ln.startswith("#"):
+            continue
+        if not _RV_LINE.fullmatch(ln):
+            return f"line {n} malformed"
+    return None
+
+
+def review_verdict_facts(verdicts=None, wait=None):
+    """-> {"file_err": str|None, "wait": [(pr, head40, utc, epoch)], "wait_err": str|None}. Never raises."""
+    out = {"file_err": _rv_file_error(verdicts or REVIEW_VERDICT_FILE), "wait": [], "wait_err": None}
+    try:
+        text = open(wait or REVIEW_VERDICT_WAIT, encoding="utf-8", errors="strict").read()
+    except FileNotFoundError:
+        return out
+    except (OSError, UnicodeDecodeError) as e:
+        out["wait_err"] = f"unreadable ({type(e).__name__})"
+        return out
+    for n, ln in enumerate(text.splitlines(), 1):
+        if not ln.strip() or ln.startswith("#"):
+            continue
+        m = _RV_WAIT_LINE.fullmatch(ln)
+        if not m:
+            out["wait_err"] = f"line {n} malformed: {ln[:80]!r}"
+            return out
+        out["wait"].append((int(m.group(1)), m.group(2), m.group(3), int(m.group(4))))
+    return out
+
+
+def rule_review_verdict_file(f):
+    """Pages AT ONCE: the verdict file broken (every change refuses), or a malformed wait-file line. Clears when fixed."""
+    rv = f.get("review_verdict") or {}
+    out = []
+    if rv.get("file_err"):
+        out.append(Alert("REVIEW-VERDICT-FILE-BROKEN", "page",
+                         f"The L9 review-verdict file {REVIEW_VERDICT_FILE} is {rv['file_err']} (read with the signer's own "
+                         f"pattern): the signer refuses EVERY change until it is fixed. L9 fixes it through verdict.py; if L9 is "
+                         f"silent, the XO names a lane (SIGNER-RUNBOOK.md).", {"file": REVIEW_VERDICT_FILE, "error": rv["file_err"]}))
+    if rv.get("wait_err"):
+        out.append(Alert("REVIEW-VERDICT-FILE-WAIT-MALFORMED", "page",
+                         f"The signer's wait list {REVIEW_VERDICT_WAIT} is {rv['wait_err']}: the 15-minute review-verdict page "
+                         f"cannot be judged. Only the signer writes it; tell L9.", {"file": REVIEW_VERDICT_WAIT, "error": rv["wait_err"]}))
+    return out
+
+
+def rule_review_verdict_wait(f):
+    """Pages per PR: on the signer's wait list for REVIEW_VERDICT_WAIT_S or more AND still that PR's open head (store)."""
+    rv = f.get("review_verdict") or {}
+    if not rv.get("wait"):
+        return []
+    heads = f.get("open_heads")
+    if heads is None:
+        raise RuntimeError("the open changes' heads could not be read from the store")
+    out = []
+    for pr, head, utc, ep in rv["wait"]:
+        waited = f["now"] - ep
+        if waited < REVIEW_VERDICT_WAIT_S or heads.get(pr) != head:
+            continue
+        out.append(Alert(f"REVIEW-VERDICT-WAIT #{pr}", "page",
+                         f"Change #{pr} at {head[:8]} has waited {waited // 60} min (since {utc}) for L9's review verdict: its "
+                         f"only refusal is V:, so it signs as soon as L9 writes a CLEAN at this head through verdict.py. If L9 "
+                         f"has been silent over 30 min, the XO names a lane to read it (SIGNER-RUNBOOK.md).",
+                         {"pr": pr, "head": head, "first_seen": utc, "waited_s": waited, "file": REVIEW_VERDICT_WAIT}))
+    return out
+
+
 WINDOW_PRIORITY = os.path.join(T.RR, "WINDOW-PRIORITY")
 WINDOW_PRIORITY_TTL_MAX_S = 10800                                  # the cap: expiry at most 180 min after written-at (Captain 15 Dec ~19:22 AEDT, "max 3 h")
 WINDOW_PRIORITY_GRACE_S = _env("WINDOW_PRIORITY_GRACE_S", 900)     # the loop lapses at a round start; a pass can run ~10 min
@@ -3754,7 +3846,9 @@ RULES = (
     (rule_loop_silent, "LOOP-SILENT ", False),
     (rule_runner_stop_file, "RUNNER-STOP-FILE", False),
     (rule_hold_file, "HOLD-FILE ", False),
-    (rule_window_priority, "WINDOW-PRIORITY-", False),   # L6 15 Dec: chat window priority file (stale = page)
+    (rule_window_priority, "WINDOW-PRIORITY-", False),
+    (rule_review_verdict_file, "REVIEW-VERDICT-FILE-", False),   # optimiser 16 Dec (observer): L9's verdict file and wait list
+    (rule_review_verdict_wait, "REVIEW-VERDICT-WAIT #", True),   # L6 15 Dec: chat window priority file (stale = page)
     (rule_signed_not_merging, "SIGNED-NOT-MERGING ", False),
     (rule_union_not_launched, "UNION-NOT-LAUNCHED ", False),
     (rule_refused_same, "REFUSED-SAME-REASON ", False),

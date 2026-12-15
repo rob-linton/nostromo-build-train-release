@@ -3331,6 +3331,99 @@ def a_stem_the_picker_just_gave_a_slot_counts_as_put_back():
     eq(sev(set()), {"ROW-NOT-LAUNCHED #84992": "page"}, "neither waiting nor just picked: still a page")
 
 
+# ------------------------------------------------------------ REVIEW-VERDICT (optimiser 16 Dec 2026, observer's conditions)
+
+H1, H2 = "a" * 40, "b" * 40
+
+
+def _rv_files(verdicts=None, wait=None):
+    d = tempfile.mkdtemp(prefix="rv-", dir=TMP)
+    vp, wp = os.path.join(d, "review-verdicts.tsv"), os.path.join(d, "review-verdict-wait.tsv")
+    if verdicts is not None:
+        open(vp, "w").write(verdicts)
+    if wait is not None:
+        open(wp, "w").write(wait)
+    return W.review_verdict_facts(vp, wp)
+
+
+RV_HEADER = "# PR\thead40\tCLEAN|HIGH\tutc\tnote\n"
+RV_GOOD = RV_HEADER + f"86903\t{H1}\tCLEAN\t2026-12-15T14:24:48Z\tseed\n86901\t{H2}\tHIGH\t2026-12-15T14:25:00Z\t\n"
+
+
+def _rv_alerts(rv, heads):
+    f = healthy(review_verdict=rv, open_heads=heads)
+    return {a.id: a for a in W.rule_review_verdict_file(f) + W.rule_review_verdict_wait(f)}
+
+
+@case
+def review_verdict_quiet():
+    eq(_rv_alerts(_rv_files(RV_GOOD, ""), {86903: H1}), {}, "healthy verdict file, empty wait list: nothing")
+    eq(_rv_alerts(_rv_files(RV_GOOD, None), {86903: H1}), {}, "wait list absent: nothing")
+    eq(_rv_alerts(_rv_files(None, None), {}), {}, "both absent: nothing (the signer reads an absent verdict file as empty)")
+    w = f"86903\t{H1}\t2026-12-15T14:24:48Z\t{NOW - 899}\n"
+    eq(_rv_alerts(_rv_files(RV_GOOD, w), {86903: H1}), {}, "waited 14 min 59 s: nothing")
+    w = f"86903\t{H1}\t2026-12-15T14:24:48Z\t{NOW - 3600}\n"
+    eq(_rv_alerts(_rv_files(RV_GOOD, w), {86903: H2}), {}, "an hour on the list but the head moved on: nothing")
+    eq(_rv_alerts(_rv_files(RV_GOOD, w), {16900: H1}), {}, "an hour on the list but the PR is no longer open: nothing")
+
+
+@case
+def review_verdict_wait_pages_after_15_min():
+    w = f"86903\t{H1}\t2026-12-15T14:24:48Z\t{NOW - 900}\n86901\t{H2}\t2026-12-15T14:30:00Z\t{NOW - 1500}\n"
+    got = _rv_alerts(_rv_files(RV_GOOD, w), {86903: H1, 86901: H2})
+    eq(sorted(got), ["REVIEW-VERDICT-WAIT #86901", "REVIEW-VERDICT-WAIT #86903"], "two PRs at 15 and 25 min: one page each")
+    eq({k: a.severity for k, a in got.items()}, {k: "page" for k in got}, "pages, not warnings")
+    assert "waited 25 min" in got["REVIEW-VERDICT-WAIT #86901"].message and "#86901" in got["REVIEW-VERDICT-WAIT #86901"].message, got
+    f = healthy(review_verdict=_rv_files(RV_GOOD, w), open_heads=None)
+    try:
+        W.rule_review_verdict_wait(f)
+        raise AssertionError("open heads unreadable must not pass silently")
+    except RuntimeError:
+        pass
+    alerts, blind = W.evaluate(healthy(review_verdict=_rv_files(RV_GOOD, w), open_heads={86903: H1}))
+    assert "REVIEW-VERDICT-WAIT #86903" in {a.id for a in alerts}, "registered in RULES"
+    alerts, blind = W.evaluate(healthy(review_verdict=_rv_files(RV_GOOD, w), open_heads={86903: H1}, store_stale=True))
+    assert "REVIEW-VERDICT-WAIT #" in blind and "REVIEW-VERDICT-WAIT #86903" not in {a.id for a in alerts}, "store stale: blind, not cleared"
+
+
+@case
+def review_verdict_file_broken_pages_at_once():
+    bad = RV_GOOD + f"16999\t{H1}\tMAYBE\t2026-12-15T14:24:48Z\tx\n"
+    got = _rv_alerts(_rv_files(bad, ""), {})
+    eq(sorted(got), ["REVIEW-VERDICT-FILE-BROKEN"], "a malformed verdict line pages with no wait")
+    assert "line 4 malformed" in got["REVIEW-VERDICT-FILE-BROKEN"].message, got["REVIEW-VERDICT-FILE-BROKEN"].message
+    d = tempfile.mkdtemp(prefix="rv-", dir=TMP)
+    os.mkdir(os.path.join(d, "review-verdicts.tsv"))   # unreadable: a directory where the file should be
+    rv = W.review_verdict_facts(os.path.join(d, "review-verdicts.tsv"), os.path.join(d, "none.tsv"))
+    eq(rv["file_err"], "unreadable (IsADirectoryError)", "the signer's own words for an unreadable file")
+    eq(sorted(_rv_alerts(rv, {})), ["REVIEW-VERDICT-FILE-BROKEN"], "unreadable pages at once")
+    open(os.path.join(d, "bin.tsv"), "wb").write(b"86903\t" + b"a" * 40 + b"\tCLEAN\t2026-12-15T14:24:48Z\t\xff\n")
+    eq(W._rv_file_error(os.path.join(d, "bin.tsv")), "unreadable (UnicodeDecodeError)", "bad UTF-8, as the signer reads it")
+    got = _rv_alerts(_rv_files(RV_GOOD, f"86903\t{H1}\tsoon\t1\n"), {86903: H1})
+    eq(sorted(got), ["REVIEW-VERDICT-FILE-WAIT-MALFORMED"], "a malformed wait line pages at once")
+
+
+@case
+def review_verdict_clears_when_the_cause_clears():
+    w = f"86903\t{H1}\t2026-12-15T14:24:48Z\t{NOW - 1200}\n"
+    a1 = list(_rv_alerts(_rv_files(RV_GOOD + "junk\n", w), {86903: H1}).values())
+    open_now, raised, cleared = W.transition({}, a1, NOW)
+    eq(sorted(open_now), ["REVIEW-VERDICT-FILE-BROKEN", "REVIEW-VERDICT-WAIT #86903"], "both open")
+    a2 = list(_rv_alerts(_rv_files(RV_GOOD, ""), {86903: H1}).values())   # file fixed, the PR signed (dropped from the list)
+    open_now, raised, cleared = W.transition(open_now, a2, NOW + 60)
+    eq((open_now, sorted(c[0] for c in cleared)), ({}, ["REVIEW-VERDICT-FILE-BROKEN", "REVIEW-VERDICT-WAIT #86903"]), "both clear")
+
+
+@case
+def review_verdict_pattern_matches_the_live_signer():
+    src = "/var/tmp/lane-nine/autosign-l9.py"
+    if not os.path.exists(src):
+        return   # not on the fleet box: nothing to compare with
+    m = re.search(r"^_RV_LINE = re\.compile\(r'(.*)'\)$", open(src, errors="replace").read(), re.M)
+    assert m, "the signer no longer defines _RV_LINE on one line: re-read its _rv_read and update the watchdog"
+    eq(W._RV_LINE.pattern, m.group(1), "the watchdog's copy of the signer's verdict-line pattern")
+
+
 def main():
     fails = 0
     only = set(sys.argv[1:])                 # case names: run only these (the planted-fault runners use it); none = every case
