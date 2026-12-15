@@ -149,6 +149,7 @@ def nx_named(pkg, fa, stems):
             "echo RAW=$R; grep -aE '^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT) \\[' $R | sed -E 's/\\[[^]]*\\]//' | sort -u; "
             "grep -aE '^ *Starting [0-9]+ tests? |^ *Summary \\[|^nextest-lanes: |^error' $R | tail -n 8; (exit $l6r) )")
 out = []
+ORT_MP = set()  # L6 16 Dec: manifest paths of tools/ crates that link ort (see ORT_PRE below)
 crates = {}
 for f in files:
     m = re.match(r'^(backend/crates|tools)/([^/]+)/(.*)$', f)
@@ -157,6 +158,7 @@ for cd, rel in sorted(crates.items()):
     toml = show(cd + '/Cargo.toml'); nm = re.search(r'^name\s*=\s*"([^"]+)"', toml, re.M)
     if not nm: continue
     pkg = nm.group(1); progs = sorted({r[6:-3] for r in rel if re.fullmatch(r'tests/[^/]+\.rs', r)})
+    if cd.startswith('tools/') and re.search(r'^\s*(ort|orp|gline-rs)\s*=', toml, re.M): ORT_MP.add(f'--manifest-path ../{cd}/Cargo.toml ')
     srcs = [r for r in rel if r.startswith('src/') and r.endswith('.rs')]
     if not progs and srcs:
         stems = {re.sub(r'\.rs$', '', s.split('/')[-1]) for s in srcs} - {'mod', 'lib', 'main'}
@@ -232,5 +234,15 @@ for d in ('frontend', 'chat'):
                    'rm -f $fo; exit $fr)')
     elif tests:
         out.append(f'T:{d}-named-tests|({FL}; cd ../{d}/ && flutter pub get --enforce-lockfile > /dev/null || exit 9; flutter test ' + ' '.join(tests) + ' 2>&1 | tail -n 60)')
+# L6 16 Dec (observer 10:20 AEDT ruling, as train manager, install-first): a tools/ crate whose Cargo.toml pulls ort (ort, orp,
+# gline-rs) fails to LINK without the fetch-pinned onnxruntime, because ort's download-binaries is off on purpose (#80748):
+# "unable to find library -ladd_ort_library_path_or_enable_feature_download-binaries_see_ort_docs", rc=101, 0 tests, which the
+# signer reads as the newest red (#86986 f5ccc9b3). Its steps get the same ORT_LIB_LOCATION prefix the gated
+# [provenance,gliner-onnx] row carries (rr/gated-rows.tsv). The archive is cached per host user (~/.cache/sampleci/onnxruntime).
+ORT_PRE = 'export ORT_LIB_LOCATION=$(bash ../scripts/fetch-pinned-onnxruntime.sh $(rustc -vV | sed -n "s/^host: //p") | tail -1) && echo ORT_LIB_LOCATION=$ORT_LIB_LOCATION && '
+for i, st in enumerate(out):
+    if 'ORT_LIB_LOCATION' in st or not any(m in st for m in ORT_MP): continue
+    hd, _, cmd = st.partition('|')
+    out[i] = f'{hd}|( {ORT_PRE}{cmd[2:]}' if cmd.startswith('( ') else f'{hd}|{ORT_PRE}{cmd}'
 if not out: print(f'NAMED-COVER-NONE #{pr} {H[:8]}: no crate, frontend or chat file changed', file=sys.stderr); sys.exit(3)
 print('\n'.join(out))
