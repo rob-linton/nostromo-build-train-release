@@ -12,6 +12,7 @@ export CARGO_BUILD_JOBS=${FSCHED_JOBS:-10} CARGO_INCREMENTAL=0
 # Families of the scheduled set not yet in this loop (each is written NOT-RUN in every result file until it joins):
 NOTYET="serial-tail cluster-tripwire buildcheck fe-chat-full lint gates34 feature-variants cutready-nonbackend codeql coverage-inventory"
 mkdir -p "$R/res" "$R/logs"
+ME=$(md5sum "$0" | cut -c1-32)
 exec 9>"$R/loop.lock"; flock -n 9 || { echo "another loop holds $R/loop.lock"; exit 0; }
 
 counts() { # tests-run and failed from one log: nextest's Summary line, else the sum of cargo's "test result" lines
