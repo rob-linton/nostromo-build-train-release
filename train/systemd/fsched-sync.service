@@ -1,0 +1,8 @@
+[Unit]
+Description=node_d buildnode_a scheduled-run loop: keep it running and copy its results (Captain 15 Dec 2026)
+
+[Service]
+Type=oneshot
+Environment=PATH=/home/reviewer/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/bash /home/reviewer/src/build-train/train/node_d/fsched-sync.sh
+TimeoutStartSec=240

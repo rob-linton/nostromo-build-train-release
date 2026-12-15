@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# The scheduled full runs, on node_d buildnode_a, as a warm loop (the Captain, 15 Dec 2026 ~00:50Z):
+#   1. clone main  2. build and test it  3. git pull, back to 2; main and int alternate, two kept clones.
+# Each pass runs the whole test suite (check-tests-lane.sh --all) and the full sample_project-api suite (nextest),
+# writes one result file per pass, and skips a branch whose tip has not moved since its last finished pass.
+# Runs on buildnode_a as builder from ~/fsched; the fleet box's fsched-sync.sh keeps it running and copies the results.
+set -u
+R=$HOME/fsched
+APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
+export CARGO_BUILD_JOBS=${FSCHED_JOBS:-10} CARGO_INCREMENTAL=0
+mkdir -p "$R/res" "$R/logs"
+exec 9>"$R/loop.lock"; flock -n 9 || { echo "another loop holds $R/loop.lock"; exit 0; }
+
+counts() { # tests-run and failed from one log: nextest's Summary line, else the sum of cargo's "test result" lines
+  local s; s=$(grep -aE '^ *Summary \[' "$1" | tail -n 1)
+  if [ -n "$s" ]; then echo "$s" | awk '{for(i=1;i<=NF;i++){if($(i+1)=="tests"&&$(i+2)=="run:")r=$i; if($(i+1)~/^failed/)f=$i}} END{print r+0, f+0}'
+  else grep -aE '^test result:' "$1" | awk '{for(i=1;i<=NF;i++){if($(i+1)~/^passed/)p+=$i; if($(i+1)~/^failed/)f+=$i}} END{print p+f+0, f+0}'; fi
+}
+
+step() { # name, log, command...: run one step, append its line to the result file
+  local n=$1 log=$2 t0 rc c; shift 2; t0=$(date +%s)
+  ( cd "$R/$b/backend" && nice -n 10 "$@" ) > "$log" 2>&1; rc=$?
+  c=$(counts "$log"); printf '%s\tT:%s\t%s\t%s\t%s\t%ss\n' "$rc" "$n" "${c% *}" "${c#* }" "$log" "$(( $(date +%s)-t0 ))" >> "$res.part"
+  [ "$rc" = 0 ] || prc=1
+}
+
+while :; do
+  did=0
+  for b in main int; do
+    br=main; [ $b = int ] && br=integration/ExampleOrg-agents
+    cd "$R/$b" || continue
+    git fetch -q origin "$br" && git checkout -q --detach FETCH_HEAD || { echo "$(date -u +%FT%TZ) $b fetch failed" >> "$R/loop.log"; continue; }
+    sha=$(git rev-parse HEAD); s8=${sha:0:8}
+    [ "$(cat "$R/last-$b" 2>/dev/null)" = "$sha" ] && continue
+    did=1; prc=0; res="$R/res/fsched-$b-$s8.res"; L="$R/logs/$b-$s8"; mkdir -p "$L"; : > "$res.part"
+    echo "$(date -u +%FT%TZ) START $b $sha disk=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$R/loop.log"
+    step whole "$L/whole.log" bash ../scripts/check-tests-lane.sh --all
+    step api-full "$L/api.log" ../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF" --no-fail-fast
+    echo "END $prc $(date -u +%FT%TZ) sha=$sha disk=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$res.part"; mv "$res.part" "$res"
+    echo "$sha" > "$R/last-$b"; echo "$(date -u +%FT%TZ) END $b $s8 rc=$prc" >> "$R/loop.log"
+  done
+  [ $did = 0 ] && sleep 300
+done
