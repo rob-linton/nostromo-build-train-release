@@ -314,6 +314,7 @@ Each item names the evidence. Phase 2 makes this repo the deploy source and repl
    scan skips everything that is not cargo or rustc.) Fixes: change-revision-7568dcca3 (the arms read a private process root; the step
    names its failed and no-data arms) and change-revision-64e5cd6a7 (the self-test's du). The exit-1 runs are the self-test's
    "receipt run (paired)" arm, separate. About 40 slot-hours over the 31 runs of 4 to 6 Dec.
+16. **The merge loops share a working clone with other fetchers** (observer, 15 Dec 2026). merge-pinned.sh, merge-int.sh, automerge.sh, auto-one, dart-overlap and the row placers all use `/example/review/src/sample_project6`; on 15 Dec 01:48:49Z the post-merge `git fetch origin main` of change-revision-67202a832 lost a ref race ("incorrect old value provided") and main stopped for 23 minutes. The 15 Dec fix retries the fetch and reads the outcome from GitHub. If the race shows up again in any form (a wrong base read, not only a failed fetch), give the loops their own clone: that becomes the next train change.
 
 ### Install order agreed for the evening of 6 Dec (UTC), one live change at a time, 10 minutes apart
 

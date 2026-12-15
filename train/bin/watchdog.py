@@ -1819,7 +1819,12 @@ def rule_loop_silent(f):
     # loop's marker holds); when that cannot be read, by file times; when neither can, the old rule.
     pm, qm = f.get("prune_marker_m"), f.get("queue_m")
     prune_idle = f.get("prune_idle") is True or (f.get("prune_idle") is None and pm is not None and qm is not None and qm <= pm)
-    wanted = {"signer": True, "union-prune": any_queue and not prune_idle, "merge-main": bool(f["queues"]["main"]) and not main_held}
+    # merge-main: silent counts only while a main queue entry has no hold on it (the observer, 15 Dec 12:41 AEDT: a head under
+    # a hold label, #86772's train-hold, keeps the loop quiet by design; the warn fired and cleared about once a check). A
+    # silent loop with an unheld entry waiting is the real case and still warns.
+    held_prs = set(f.get("pr_holds") or []) | {h["pr"] for h in f.get("held_changes") or []}
+    main_unheld = [q for q in f["queues"]["main"] if q["pr"] not in held_prs]
+    wanted = {"signer": True, "union-prune": any_queue and not prune_idle, "merge-main": bool(main_unheld) and not main_held}
     for loop, (path, limit) in SILENT_LOGS.items():
         m, L = f["logs"].get(loop), f["loops"].get(loop)
         if loop == "union-prune" and m is not None and qm is not None and f.get("prune_idle") is False:
