@@ -50,7 +50,7 @@ l6one_launched() { local p=$1 h8=$2 H=$3 f b
 # .autocover-wait-<PR>-<h8> tells L6's launchers (lp.sh pick) to yield for 20 min, so a waiting cover wins the next PACE window.
 cover_finish() {
   local p=$1 H=$2 h8=$3 k=$4 hm=$5 wf=$6 W=$7 o nl ng ntl lr lk lf
-  o=$(SLOTPICK_HOLD_WAIT_S=$W bash $RR/queue-X-coversplit.sh $p $H "$k" 8>&- 2>&1 | grep -oE '[a-z0-9]+-[0-9a-f]{8}-[a-z0-9]+ DETACHED-LAUNCH rc=0|NO LAUNCH LINE|TL-NOFIX-NOT-LAUNCHED|ONEROW-GATES=[0-9]+|ONEROW-GREEN-DROPPED|Error.*' | sed 's/ DETACHED-LAUNCH rc=0//' | tr '\n' ' ')
+  o=$(SLOTPICK_HOLD_WAIT_S=$W bash $RR/queue-X-coversplit.sh $p $H "$k" 8>&- 2>&1 | grep -oE '[a-z0-9]+-[0-9a-f]{8}-[a-z0-9]+ DETACHED-LAUNCH rc=0|NO LAUNCH LINE|TL-NOFIX-NOT-LAUNCHED|ONEROW-GATES=[0-9]+|ONEROW-GREEN-DROPPED|ONEROW-STRIPPED-AT-CUT|Error.*' | sed 's/ DETACHED-LAUNCH rc=0//' | tr '\n' ' ')
   rm -f "$wf"; echo "$now LAUNCH #$p $h8 gates: $k -> $o (ended $(date -u +%TZ))" >> "$LOG"
   # L6 7 Dec (option B phase 1; -54 contract e7ffe5e9): after an actual whole-crate launch report it: under record with
   # --launched-today (recorded, no later answer changes, so the record still sees DUE), under on with --launched (DUE or fallback);
@@ -68,7 +68,9 @@ cover_finish() {
   [ "$ntl" -gt 0 ] && echo "$now TL-NOFIX #$p $h8: tests-lane cover not launched, the head lacks the tests-lane fix: needs a rebase onto main (no retry)" >> "$LOG"
   # L6 12 Dec (STAGED, one-row mode, rr/COVER-ONE-ROW): one <tagprefix>one row carries ONEROW-GATES=<n> gates (its tag counted once
   # above, so n-1 more), and a gate dropped as green at this head (ONEROW-GREEN-DROPPED) needs no launch; both count as launched.
-  nog=$(grep -oE 'ONEROW-GATES=[0-9]+' <<< "$o" | awk -F= '{s += $2 - 1} END {print s + 0}'); ngr=$(grep -o 'ONEROW-GREEN-DROPPED' <<< "$o" | wc -l)
+  # L6 16 Dec (observer 02:31 AEDT, #86898): a gate the cut strip took out of the row (ONEROW-STRIPPED-AT-CUT, one per gate, from
+  # coversplit) is handled too: it is not in ONEROW-GATES, and counting it here keeps a part-stripped row from HELD + a retry loop.
+  nog=$(grep -oE 'ONEROW-GATES=[0-9]+' <<< "$o" | awk -F= '{s += $2 - 1} END {print s + 0}'); ngr=$(grep -oE 'ONEROW-GREEN-DROPPED|ONEROW-STRIPPED-AT-CUT' <<< "$o" | wc -l)
   nl=$((nl + ntl + nog + ngr))
   if [ "$nl" -lt "$ng" ]; then : > "$hm"; echo "$now HELD #$p $h8 launched $nl of $ng gates (no slot in ${W}s); the rest retry next pass" >> "$LOG"; else rm -f "$hm"; fi
 }

@@ -118,8 +118,13 @@ for tok in sys.argv[2:]:
       orr=$(grep -E '^slotpick: HOLD: ' <<< "$oa" | tail -n 1 | sed 's/^slotpick: HOLD: //; s/Error/error/g' | tr -c 'A-Za-z0-9 ():;,.=_/+\n' ' ' | tr -s ' ' | cut -c1-160)
       oo="NO LAUNCH LINE (HELD-NOT-LAUNCHED: ${orr:-no slotpick reason})"
     fi
-    ong=$(wc -w <<< "$okeep"); osf=; grep -q 'DETACHED-LAUNCH rc=0' <<< "$oo" && osf=" ONEROW-GATES=$ong"
-    echo "COVERSPLIT #$P ${H:0:8} ONE-ROW $okeep db=$odb -> ${oo:-NO LAUNCH LINE}$osf"; orl "ROW ${TP}one gates=$ong:$(printf ' %s' $okeep) -> ${oo:-NO LAUNCH LINE}"
+    # L6 16 Dec (observer ruling 02:31 AEDT (a)+(b), #86898): a gate queue-X-gaterow.sh strips at its line 18 (l6_strip_at_cut,
+    # rr/moved-to-cut.txt) never runs, so it is not counted: ONEROW-GATES and the coverone.log gates=<n> say what the row carries,
+    # and the log line names the stripped gates. Each stripped gate also prints one ONEROW-STRIPPED-AT-CUT token, which autocover
+    # counts as handled (like ONEROW-GREEN-DROPPED), so a part-stripped row is not HELD and its stripped gate is not retried. The strip line form is "STRIPPED-AT-CUT <script> <tag> #<PR>" (EMPTY = none left).
+    ostr=$(grep -E '^STRIPPED-AT-CUT ' <<< "$oa" | awk '$2 != "EMPTY" {print $2}' | tr '\n' ' '); ostr=${ostr% }
+    ong=$(( $(wc -w <<< "$okeep") - $(wc -w <<< "$ostr") )); osf=; grep -q 'DETACHED-LAUNCH rc=0' <<< "$oo" && osf=" ONEROW-GATES=$ong$(for og in $ostr; do printf ' ONEROW-STRIPPED-AT-CUT'; done)"
+    echo "COVERSPLIT #$P ${H:0:8} ONE-ROW $okeep db=$odb -> ${oo:-NO LAUNCH LINE}$osf${ostr:+ STRIPPED-AT-CUT: $ostr}"; orl "ROW ${TP}one gates=$ong:$(printf ' %s' $okeep) -> ${oo:-NO LAUNCH LINE}${ostr:+ STRIPPED-AT-CUT: $ostr}"
   fi
   [ -n "$otl" ] || exit 0
   GL=$otl   # the plain tests-lane token alone goes on to the per-gate loop below: its own row, as before
