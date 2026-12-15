@@ -4,9 +4,13 @@
 # session runs or any /tmp/offload-l10-*.lock is held (its step is SIGSTOPped, then SIGCONTed), always at nice 19 +
 # ionice idle. remote-l10 never waits on it.
 # Usage: bash ~/l9tc/run2.sh main <tip40>   (fast + flutter + rust tiers at main's tip)
+#        bash ~/l9tc/run2.sh int <tip40>    (the main mode's tiers at int's tip; observer 12:44 AEDT 15 Dec)
 #        bash ~/l9tc/run2.sh slow <tip40>   (int's tip: W1 tripwire, s13_14 route authz, chat s13_10 every-tool-titled)
+# L9 15 Dec (observer, train manager, 12:44 AEDT): the FAST modes (main, int) do not yield to lane builds and run at normal
+# priority when a tip has moved; only the slow tier keeps the one-way yield (nice 19, ionice idle, SIGSTOP while others build).
 set -u
 M=$1; TIP=$2
+case $M in main|int) FAST=1 ;; *) FAST= ;; esac
 T=$HOME/l9tc; R=$T/repo.git; W=$T/wt-$M; TD=$T/target-$M; L=$T/logs
 FLOOR=$((120 * 1024 * 1024 * 1024))   # XO 14 Dec: on node_a stop under 120 GB free
 export PATH=$HOME/.cargo/bin:$PATH CARGO_TARGET_DIR=$TD CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=never
@@ -37,7 +41,7 @@ if [ ! -d "$R" ]; then
   git init -q --bare "$R" && echo "$HOME/src/sample_project/.git/objects" > "$R/objects/info/alternates" \
     && git -C "$R" remote add origin https://git.example.invalid/ExampleOrg/sample_project.git || { echo "TC-VERDICT SETUP-FAIL"; exit 5; }
 fi
-case $M in main) REF=main ;; slow) REF=integration/ExampleOrg-agents ;; *) echo "TC-VERDICT BAD-MODE"; exit 2 ;; esac
+case $M in main) REF=main ;; int|slow) REF=integration/ExampleOrg-agents ;; *) echo "TC-VERDICT BAD-MODE"; exit 2 ;; esac
 git -C "$R" fetch -q origin "+refs/heads/$REF:refs/tc/$M" || { echo "TC-VERDICT FETCH-FAIL"; exit 5; }
 got=$(git -C "$R" rev-parse "refs/tc/$M")
 if [ "$got" != "$TIP" ]; then
@@ -64,15 +68,15 @@ REDS=""
 step() {   # step <tier> <name> <command...>
   local tier=$1 name=$2; shift 2
   local s w0; s=$(date +%s); w0=$YIELD
-  while others_busy; do sleep 20; YIELD=$((YIELD + 20)); ylog; done
+  [ -n "$FAST" ] || while others_busy; do sleep 20; YIELD=$((YIELD + 20)); ylog; done
   if [ "$(free_b)" -lt $FLOOR ]; then echo "== rc=DISK-GUARD T:$name tier=$tier secs=0"; REDS="$REDS $name(disk)"; return; fi
-  setsid nice -n 19 ionice -c3 "$@" > "$L/$M-$name.out" 2>&1 &
+  if [ -n "$FAST" ]; then setsid "$@" > "$L/$M-$name.out" 2>&1 & else setsid nice -n 19 ionice -c3 "$@" > "$L/$M-$name.out" 2>&1 & fi
   local p=$! g=0 stopped=0
   STEPSID=$p
   while kill -0 $p 2>/dev/null; do
     sleep 10
     if [ $g = 0 ] && [ "$(free_b)" -lt $FLOOR ]; then g=1; echo "DISK-GUARD-STOP T:$name free=$(free_b)"; kill -CONT -- -$p 2>/dev/null; kill -TERM -- -$p 2>/dev/null; fi
-    if others_busy; then
+    if [ -z "$FAST" ] && others_busy; then
       [ $stopped = 0 ] && { kill -STOP -- -$p 2>/dev/null; stopped=1; }
       YIELD=$((YIELD + 10)); ylog
     elif [ $stopped = 1 ]; then kill -CONT -- -$p 2>/dev/null; stopped=0; fi
@@ -84,6 +88,24 @@ step() {   # step <tier> <name> <command...>
   [ "$rc" = 0 ] || { tail -n 15 "$L/$M-$name.out"; grep -aA300 "off is not main" "$L/$M-$name.out" | head -n 300; }   # L9 14 Dec (XO + L4): keep the whole "off is not main" failure list (tail -n 15 hid 4 of 7)
   echo "== rc=$rc T:$name tier=$tier secs=$(( $(date +%s) - s )) yielded=$(( YIELD - w0 ))"
   case $rc in 0) ;; DISK-GUARD) REDS="$REDS $name(disk)" ;; *) if [ "$name" = clippy-workspace ]; then REDS="$REDS $(clippy_red_name "$L/$M-$name.out")"; else REDS="$REDS $name"; fi ;; esac   # L9 14 Dec: a mid-run disk-guard stop is could-not-look, not red
+}
+
+# L9 15 Dec (observer 13:36 AEDT): the chat suite's count and failing files, from flutter's expanded reporter. "+N" on the
+# last progress line is the passed count, "-N" the failed count; a test line ending " [E]" names its file. Zero tests run
+# (passed + failed = 0) is red; a red chat-test is renamed chat-test(<files>) in REDS so the verdict line names them.
+chat_counts() {   # chat_counts <out-file>
+  local f=$1 last n x ff
+  last=$(grep -aoE '^[0-9]+:[0-9]+ \+[0-9]+( ~[0-9]+)?( -[0-9]+)?' "$f" 2>/dev/null | tail -n 1)
+  n=$(printf '%s' "$last" | sed -nE 's/^[0-9:]+ \+([0-9]+).*/\1/p'); x=$(printf '%s' "$last" | sed -nE 's/.* -([0-9]+)$/\1/p')
+  n=${n:-0}; x=${x:-0}
+  ff=$(grep -aE ' \[E\]$' "$f" 2>/dev/null | grep -oE '[A-Za-z0-9_]+_test\.dart' | sort -u)
+  echo "TC-COUNT T:chat-test passed=$n failed=$x files-failed=$(printf '%s\n' "$ff" | grep -c .)"
+  [ -n "$ff" ] && echo "CHAT-FAILED-FILES: $(printf '%s\n' "$ff" | head -n 8 | paste -sd, -)$( [ "$(printf '%s\n' "$ff" | grep -c .)" -gt 8 ] && echo ' (+more)')"
+  if [ $((n + x)) -eq 0 ]; then
+    case " $REDS " in *" chat-test "*|*" chat-test(disk) "*) ;; *) echo "== rc=ZERO-TESTS T:chat-test"; REDS="$REDS chat-test(zero-tests)" ;; esac
+  elif [ -n "$ff" ]; then
+    case " $REDS " in *" chat-test "*) REDS=$(printf '%s' " $REDS " | sed "s# chat-test # chat-test($(printf '%s\n' "$ff" | head -n 8 | paste -sd, -)) #"); REDS=${REDS% }; REDS=${REDS# } ;; esac
+  fi
 }
 
 # L9 14 Dec (XO + observer, 21:4xZ): since the test fold (Captain 12 Dec) `--test <stem>` names no target ("no test target
@@ -108,7 +130,7 @@ fold_step() {   # fold_step <tier> <name> <features> <stem>
 }
 
 F=s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness
-if [ "$M" = main ]; then
+if [ -n "$FAST" ]; then
   [ -f scripts/build-api-catalogue.py ] && step fast api-catalogue python3 scripts/build-api-catalogue.py --check
   step fast ci-shard-assign python3 scripts/test-ci-shard-assign.py
   step fast route-parity python3 scripts/check-frontend-api-route-parity.py
@@ -122,6 +144,14 @@ if [ "$M" = main ]; then
     done
   done
   for d in chat frontend; do [ -f "$d/pubspec.yaml" ] && step flutter "flutter-analyze-$d" bash -c "cd $d && flutter pub get >/dev/null && flutter analyze --no-pub"; done
+  # L9 15 Dec (observer 13:36 AEDT): the chat package's WHOLE test suite in both fast tiers (main-fast, int-fast), after the
+  # cheap steps and BEFORE clippy, so a chat red is known in the first minutes of a pass. Sequential, not beside the rust
+  # tier: node_a has 12 cores and clippy/check run -j8, and step() then keeps its disk guard, stop handling and red
+  # accounting. Zero tests run is red ("(zero-tests)"), as in fold_step; a red names its failing test files (up to 8).
+  if [ -f chat/pubspec.yaml ]; then
+    step flutter chat-test bash -c "cd chat && flutter pub get >/dev/null && flutter test --no-pub --reporter expanded"
+    chat_counts "$L/$M-chat-test.out"
+  fi
   FQ=$(echo "$F,cluster-mode" | tr ',' '\n' | sed 's#^#sample_project-api/#' | paste -sd, -)
   step rust clippy-workspace bash -c 'cd backend && cargo clippy --locked --workspace --all-targets --keep-going -j8 -- -D warnings'
   step rust check-shipped-features bash -c "cd backend && cargo check --locked --workspace --all-targets --keep-going -j8 --features $FQ"
