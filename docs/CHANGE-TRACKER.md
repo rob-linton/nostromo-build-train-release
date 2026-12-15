@@ -167,6 +167,7 @@ Last updated: 11 Dec 2026 11:22Z (22:22 AEDT), by a read of the clock. Live: **c
 | A147 | 2026-12-15 | node_d loop: test programs with no debug info and no symbols; T:whole keeps its test binaries between passes while over 150G is free | the Captain | LIVE from the pass after main revision-8c18eaeb5 | this commit |
 | A148 | 2026-12-15 | node_d loop: drop T:api-full and 5 steps that re-ran T:whole's own crate+features | optimiser | LIVE from the pass after main revision-8c18eaeb5 | this commit |
 | A149 | 2026-12-15 | node_d full run rewritten: steps grouped by build, each build runs its whole fold programs, every re-run of T:whole dropped (76 steps) | the Captain | LIVE: this pass's steps read it; the loop script parts at the next pass | this commit |
+| A150 | 2026-12-15 | node_d: CodeQL upload and coverage inventory after each pass, on the fleet box (fsched-post.sh via fsched-sync) | optimiser (Captain: why not run them) | LIVE; first real run at the first .res | this commit |
 | P1 | PARKED on the Captain's restart (they do not move merges): the engine switches HINTNUM, PICK-CHARGE-WINDOW (cleared as a piece), TLSCOPE; the combined engine swap; the guest launch path | parked 9 Dec ~07:23Z | branches hintnum-switch, charge-window, tl-scope-only, guest-launch | Resume only if a merge measurement shows they matter |
 
 ## Pacing changes made on 8 to 9 Dec (UTC), with their results

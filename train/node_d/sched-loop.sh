@@ -15,7 +15,8 @@ export CARGO_BUILD_JOBS=${FSCHED_JOBS:-10} CARGO_INCREMENTAL=0
 # whole step keeps its binaries (CHECK_TESTS_LANE_BATCH=0, built once, never deleted) while the disk has room.
 export CARGO_PROFILE_DEV_DEBUG=false CARGO_PROFILE_DEV_STRIP=symbols CARGO_PROFILE_TEST_DEBUG=false CARGO_PROFILE_TEST_STRIP=symbols
 # Parts of the scheduled set not run by this loop (report-only uploads and the inventory, which read the fleet box) (each is written NOT-RUN in every result file until it joins):
-NOTYET="codeql-upload coverage-inventory"
+# the CodeQL upload and the coverage inventory run on the fleet box after the pass (fsched-post.sh), not here
+NOTYET=""
 mkdir -p "$R/res" "$R/logs"
 ME=$(md5sum "$R/sched-loop.sh" | cut -c1-32)
 exec 9>"$R/loop.lock"; flock -n 9 || { echo "another loop holds $R/loop.lock"; exit 0; }

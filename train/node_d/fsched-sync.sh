@@ -43,3 +43,8 @@ why=""; [ "${run:-0}" = 1 ] || why="no loop process on buildnode_a after a start
 page "$why"
 mkdir -p "$OUT"; umask 022
 rsync -a -e "ssh $O" $H:fsched/res/ "$OUT/"
+# after a pass: the CodeQL upload and the coverage inventory, on this box, once per result file (fsched-post.sh, own ledger)
+for r in "$OUT"/fsched-*.res; do
+  [ -e "$r" ] || continue; grep -qx "$(basename "$r" .res)" "$OUT/post.done" 2>/dev/null && continue
+  systemd-run --user --quiet --collect --unit="fsched-post-$(basename "$r" .res)" /usr/bin/bash "$(dirname "$(readlink -f "$0")")/fsched-post.sh" "$r" 2>/dev/null || true
+done
