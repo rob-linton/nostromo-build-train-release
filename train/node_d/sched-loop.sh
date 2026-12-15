@@ -9,6 +9,8 @@ R=$HOME/fsched
 APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
 export PATH="$HOME/.cargo/bin:$HOME/flutter/bin:$PATH"
 export CARGO_BUILD_JOBS=${FSCHED_JOBS:-10} CARGO_INCREMENTAL=0
+# Families of the scheduled set not yet in this loop (each is written NOT-RUN in every result file until it joins):
+NOTYET="serial-tail cluster-tripwire buildcheck fe-chat-full lint gates34 feature-variants cutready-nonbackend codeql coverage-inventory"
 mkdir -p "$R/res" "$R/logs"
 exec 9>"$R/loop.lock"; flock -n 9 || { echo "another loop holds $R/loop.lock"; exit 0; }
 
@@ -37,6 +39,7 @@ while :; do
     echo "$(date -u +%FT%TZ) START $b $sha disk=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$R/loop.log"
     step whole "$L/whole.log" bash ../scripts/check-tests-lane.sh --all
     step api-full "$L/api.log" ../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF" --no-fail-fast
+    for f in $NOTYET; do printf 'NOT-RUN\tT:%s\t0\t0\t-\t0s\n' "$f" >> "$res.part"; done
     echo "END $prc $(date -u +%FT%TZ) sha=$sha disk=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$res.part"; mv "$res.part" "$res"
     # a pass where no test ran is a harness fault, not a result: leave the tip unmarked and retry after the pause
     if [ "$ran" -gt 0 ]; then echo "$sha" > "$R/last-$b"; else sleep 300 9>&-; fi; echo "$(date -u +%FT%TZ) END $b $s8 rc=$prc" >> "$R/loop.log"
