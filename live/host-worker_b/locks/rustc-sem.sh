@@ -4,7 +4,7 @@
 # A token is a flock on one of N files, held by the exec'd rustc until it exits (a killed rustc frees it at once).
 # Version probes (-vV, --print) skip the gate. Test binaries are not rustc: running tests is never held.
 case " $* " in *" -vV "*|*" --version "*|*" --print"*) exec "$@";; esac
-N=${RUSTC_SEM_N:-48}; MIN=${RUSTC_SEM_MIN_GB:-24}; D=/home/builduser/locks/rustc-sem; [ -d $D ] || mkdir -p $D 2>/dev/null
+N=${RUSTC_SEM_N:-24}; MIN=${RUSTC_SEM_MIN_GB:-24}; D=/home/builduser/locks/rustc-sem; [ -d $D ] || mkdir -p $D 2>/dev/null
 o=$((RANDOM % N)); said=
 while :; do
   a=$(awk '/MemAvailable/{print int($2/1048576); exit}' /proc/meminfo)
