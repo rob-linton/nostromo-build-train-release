@@ -171,6 +171,7 @@ Last updated: 11 Dec 2026 11:22Z (22:22 AEDT), by a read of the clock. Live: **c
 | A151 | 2026-12-15 | node_d: coverage inventory fed fresh node_d + worker_b evidence (was frozen 12-13 Dec); pg and sampleci-connect[service] steps for its 4 real gaps | optimiser (Captain: check it knows node_d) | LIVE | this commit |
 | A152 | 2026-12-15 08:39Z | worker_b resized c7i.24xlarge (96) -> c7i.12xlarge (48): stop 08:39:16Z, running 08:40:23Z, new public IP 198.51.100.118; scorecard defaults 48 cores / 16 slots | the Captain 19:38-19:39 AEDT, done by the optimiser | LIVE; undo: stop, modify to c7i.24xlarge, start, repoint | this commit |
 | A153 | 2026-12-15 | Live page: worker_a (stopped) no longer shown; worker_b read as 48 cores, its slots from L6's rr/SLOTS-RETIRED (16 of 32) | the Captain, 19:4x AEDT | LIVE | this commit |
+| A154 | 2026-12-15 | node_d: main and int alternate across restarts (~/fsched/next); FSCHED-LOOP pages a pass that ran no test (END ran=0) | optimiser (observer: int never ran since 00:53Z) | LIVE | this commit |
 | P1 | PARKED on the Captain's restart (they do not move merges): the engine switches HINTNUM, PICK-CHARGE-WINDOW (cleared as a piece), TLSCOPE; the combined engine swap; the guest launch path | parked 9 Dec ~07:23Z | branches hintnum-switch, charge-window, tl-scope-only, guest-launch | Resume only if a merge measurement shows they matter |
 
 ## Pacing changes made on 8 to 9 Dec (UTC), with their results

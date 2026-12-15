@@ -34,12 +34,14 @@ scp -q $O "$S/sched-loop.sh" $H:fsched/sched-loop.sh.new || unreach
 # (into fsched/.in/ and then moved: a source file that is read-only arrives read-only, and scp cannot overwrite it in place)
 ssh $O $H 'mkdir -p ~/fsched/.in && chmod -R u+w ~/fsched/.in' || unreach
 scp -q $O "$S/steps.txt" /var/tmp/example-lane/rr/lintcut/gen-lint-steps.py /var/tmp/example-lane/rr/lintcut/buildcheck-steps.txt $H:fsched/.in/ || unreach
-ssh $O $H 'cd ~/fsched && mv sched-loop.sh.new sched-loop.sh && mv -f .in/steps.txt .in/gen-lint-steps.py .in/buildcheck-steps.txt . && if flock -n loop.lock true; then setsid nohup bash sched-loop.sh >> loop.out 2>&1 < /dev/null & echo "LOOP-STARTED $(date -u +%FT%TZ)"; fi; tail -n 2 loop.log 2>/dev/null; sleep 2; r=0; pgrep -f "^bash sched-loop.sh" >/dev/null && r=1; n=$(find logs heartbeat -type f -printf "%T@\n" 2>/dev/null | sort -n | tail -n 1 | cut -d. -f1); echo "HEALTH running=$r age=$(( $(date +%s) - ${n:-0} )) pgdown2=$(tail -n 2 loop.log | grep -c PG-DOWN)"' > "$K/h" || unreach
+ssh $O $H 'cd ~/fsched && mv sched-loop.sh.new sched-loop.sh && mv -f .in/steps.txt .in/gen-lint-steps.py .in/buildcheck-steps.txt . && if flock -n loop.lock true; then setsid nohup bash sched-loop.sh >> loop.out 2>&1 < /dev/null & echo "LOOP-STARTED $(date -u +%FT%TZ)"; fi; tail -n 2 loop.log 2>/dev/null; sleep 2; r=0; pgrep -f "^bash sched-loop.sh" >/dev/null && r=1; n=$(find logs heartbeat -type f -printf "%T@\n" 2>/dev/null | sort -n | tail -n 1 | cut -d. -f1); echo "HEALTH running=$r age=$(( $(date +%s) - ${n:-0} )) pgdown2=$(tail -n 2 loop.log | grep -c PG-DOWN) ranzero=$(grep " END " loop.log | tail -n 1 | grep -c " ran=0$")"' > "$K/h" || unreach
 cat "$K/h"; rm -f "$PF"
-read -r _ run age pg2 < <(grep '^HEALTH ' "$K/h" | tr '=' ' ' | awk '{print $1, $3, $5, $7}')
+read -r _ run age pg2 rz < <(grep '^HEALTH ' "$K/h" | tr '=' ' ' | awk '{print $1, $3, $5, $7, $9}')
 why=""; [ "${run:-0}" = 1 ] || why="no loop process on buildnode_a after a start"
 [ -z "$why" ] && [ "${age:-0}" -gt 5400 ] && why="nothing written under buildnode_a:~/fsched/logs for $((age/60)) min"
 [ -z "$why" ] && [ "${pg2:-0}" = 2 ] && why="its Postgres is down (PG-DOWN twice running)"
+# a pass that ended having run no test at all (15 Dec: int's first start died in 2 s, "cargo: No such file", and nothing paged)
+[ -z "$why" ] && [ "${rz:-0}" = 1 ] && why="its last pass ran no test at all (ran=0 on the last END line of buildnode_a:~/fsched/loop.log; read that pass's whole.log)"
 page "$why"
 mkdir -p "$OUT"; umask 022
 rsync -a -e "ssh $O" $H:fsched/res/ "$OUT/"
