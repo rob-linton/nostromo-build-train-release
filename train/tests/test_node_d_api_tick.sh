@@ -33,7 +33,7 @@ grep -q 'OWNER \$ow main' "$D/fsched-sync.sh" && ok "a 0-test tick is the optimi
 # the loop: the tick is called at every step boundary (inside step()) and when idle, with stdin closed (the step list is on stdin)
 grep -qE '^tick\(\) \{ .*api-tick\.sh" "\$\{1:-\}" < /dev/null' "$D/sched-loop.sh" && ok "tick() reads no stdin" || bad "tick stdin" "-"
 awk '/^step\(\) \{/{f=1} f&&/tick "\$b";/{print "y"; exit}' "$D/sched-loop.sh" | grep -q y && ok "step() calls tick with the pass in hand before each step" || bad "step tick" "-"
-grep -qE 'did = 0 \] && \{ touch "\$R/heartbeat"; tick "";' "$D/sched-loop.sh" && ok "an idle loop calls tick" || bad "idle tick" "-"
+grep -qE 'did = 0 \] && \[ ! -e "\$R/NO-NEW-PASS" \] && \{ touch "\$R/heartbeat"; tick "";' "$D/sched-loop.sh" && ok "an idle loop calls tick" || bad "idle tick" "-"
 grep -qE 'echo "\$sha" > "\$R/api-green"' "$D/sched-loop.sh" && ok "a green main whole step marks the tip green" || bad "green mark" "-"
 grep -q 'api-tick.sh' "$D/fsched-sync.sh" && ok "fsched-sync copies api-tick.sh to buildnode_a" || bad "sync copy" "-"
 grep -q 'ow=XO;' "$D/fsched-sync.sh" && ok "a red tick writes an OWNER XO line" || bad "owner" "-"

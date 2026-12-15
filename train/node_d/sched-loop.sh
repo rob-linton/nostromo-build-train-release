@@ -70,11 +70,19 @@ step() { # name, log, command...: run one step, append its line to the result fi
 }
 
 while :; do
+  # ~/fsched/NO-NEW-PASS (first used 16 Dec 2026, observer: node_d's disk pool nearly full): no new pass and no tick while it
+  # exists; a pass in hand is not touched. The heartbeat keeps the sync's page quiet. Remove the file to go on.
+  if [ -e "$R/NO-NEW-PASS" ]; then
+    [ -n "${held:-}" ] || echo "$(date -u +%FT%TZ) HELD no new pass: $(head -c 200 "$R/NO-NEW-PASS")" >> "$R/loop.log"
+    held=1; touch "$R/heartbeat"; sleep "${FSCHED_HOLD_SLEEP:-60}" 9>&-; continue
+  fi
+  [ -z "${held:-}" ] || { held=; echo "$(date -u +%FT%TZ) HOLD-ENDED" >> "$R/loop.log"; }
   did=0
   # main and int ALTERNATE (the Captain, 15 Dec 00:37Z), also across a restart: ~/fsched/next names the branch to run first,
   # and each pass that starts names the other one. Before this, every restart began with main, so int never ran.
   order="main int"; [ "$(cat "$R/next" 2>/dev/null)" = int ] && order="int main"
   for b in $order; do
+    [ -e "$R/NO-NEW-PASS" ] && break
     br=main; [ $b = int ] && br=integration/ExampleOrg-agents
     cd "$R/$b" || continue
     git fetch -q origin "$br" && git checkout -q --detach FETCH_HEAD || { echo "$(date -u +%FT%TZ) $b fetch failed" >> "$R/loop.log"; continue; }
@@ -132,5 +140,5 @@ while :; do
     [ "$(md5sum "$R/sched-loop.sh" | cut -c1-32)" = "$ME" ] || { echo "$(date -u +%FT%TZ) RELOAD" >> "$R/loop.log"; exec bash "$R/sched-loop.sh"; }
   done
   # an idle loop (no tip moved) touches heartbeat, so the fleet box can tell idle from stalled
-  [ $did = 0 ] && { touch "$R/heartbeat"; tick ""; sleep 300 9>&-; }
+  [ $did = 0 ] && [ ! -e "$R/NO-NEW-PASS" ] && { touch "$R/heartbeat"; tick ""; sleep 300 9>&-; }
 done
