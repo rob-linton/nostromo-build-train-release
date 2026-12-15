@@ -41,7 +41,9 @@ node_a_only_reds() {
 #  $D/node_a-not-evidence exists an node_a tier is shown "not evidence" and never decides.
 verdicts() {
   local out= key checkers c f t w r br best bt word others fv
-  for row in "main|node_a-main main" "int|node_a-slow int"; do
+  # L9 15 Dec (observer 12:44 AEDT): buildnode_a's tiers are retired; int's fast tier is node_a-int, and until it has given a
+  # verdict the line says it is ABSENT, so no older red or green reads as current.
+  for row in "main|node_a-main" "int|node_a-int node_a-slow"; do
     key=${row%%|*}; checkers=${row#*|}; best=; bt=0; word=; others=; fv=; pv=
     for c in $checkers; do f="$D/last-run-$c"; [ -f "$f" ] || continue
       # L9 14 Dec (XO 20:3xZ, K-run): while $D/paused-<checker> exists that tier is PAUSED: the line shows its reason and its
@@ -63,6 +65,9 @@ verdicts() {
         others="${others:+$others; }$c: $(vof "$c")"; done
       [ -n "$others" ] && v="$v {$others}"
     fi
+    # L9 15 Dec (observer 12:46 AEDT): the slow tier runs only when both fast tips are checked; show its last-run age in minutes
+    [ "$key" = int ] && [ -f "$D/last-run-node_a-slow" ] && v="$v [slow last-run $(( ($(date +%s) - $(stat -c %Y "$D/last-run-node_a-slow")) / 60 )) min ago]"
+    [ "$key" = int ] && [ ! -f "$D/last-run-node_a-int" ] && v="$v [int-fast: ABSENT, no verdict yet (buildnode_a tier retired 00:48Z; node_a-int starts with the next pass)]"
     [ -n "$fv" ] && v="$v [$fv]"
     [ -n "$pv" ] && v="$v [$pv]"
     out="${out:+$out / }$v"

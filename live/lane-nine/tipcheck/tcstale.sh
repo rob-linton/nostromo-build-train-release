@@ -12,8 +12,10 @@ D=${TCSTALE_D:-/var/tmp/lane-nine/tipcheck}; G=/var/tmp/lane-nine/dryG.git
 export GIT_OPTIONAL_LOCKS=0 GIT_ALTERNATE_OBJECT_DIRECTORIES=/home/reviewer/src/sample_project/.git/objects:/home/reviewer/src/sample_project2/.git/objects:/home/reviewer/src/sample_project3/.git/objects:/home/reviewer/src/sample_project4/.git/objects:/home/reviewer/src/sample_project5/.git/objects
 now=${TCSTALE_NOW:-$(date +%s)}
 # key|branch|refs (newest descendant wins)|checker verdict files
-for row in "main|main|refs/l9/tc2/main refs/l9/tc/main|node_a-main main" \
-           "int|integration/ExampleOrg-agents|refs/l9/tc2/slow refs/l9/tc/int|node_a-slow int"; do
+# L9 15 Dec (observer 12:44 AEDT): buildnode_a's tiers (main, int) are retired (Captain 00:48Z: full runs to the buildnode_a loop);
+# int's fast tier is node_a-int.
+for row in "main|main|refs/l9/tc2/main|node_a-main" \
+           "int|integration/ExampleOrg-agents|refs/l9/tc2/int refs/l9/tc2/slow|node_a-int node_a-slow"; do
   IFS='|' read -r key br refs checkers <<<"$row"
   tip=
   for r in $refs; do

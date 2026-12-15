@@ -5,11 +5,11 @@
 # Exit: 0 green or same-tip-last-green, 4 same-tip-last-not-green, 1 red, 3 could not look.
 set -u
 . "${TC_CLASS:-/var/tmp/lane-nine/tipcheck/tcclass.sh}"   # L9 14 Dec (observer 14:09 AEDT): LINT-ONLY vs RED
-MODE=${1:?usage: tc2.sh main|slow}
+MODE=${1:?usage: tc2.sh main|int|slow}
 D=${TC_D:-/var/tmp/lane-nine/tipcheck}; G=/var/tmp/lane-nine/dryG.git   # TC_D, TC_CLASS: the fixture only
 export GIT_OPTIONAL_LOCKS=0
 export GIT_ALTERNATE_OBJECT_DIRECTORIES=/home/reviewer/src/sample_project/.git/objects:/home/reviewer/src/sample_project2/.git/objects:/home/reviewer/src/sample_project3/.git/objects:/home/reviewer/src/sample_project4/.git/objects:/home/reviewer/src/sample_project5/.git/objects
-case $MODE in main) REF=main ;; slow) REF=integration/ExampleOrg-agents ;; *) exit 2 ;; esac
+case $MODE in main) REF=main ;; int|slow) REF=integration/ExampleOrg-agents ;; *) exit 2 ;; esac   # L9 15 Dec (observer 12:44 AEDT): int = the main mode's tiers at int's tip
 HOST=contact-5ec9ae@example.invalid
 SSHO=(-i /home/reviewer/.review-disabled/identity-unavailable -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=30)
 mkdir -p "$D/logs"
@@ -29,6 +29,9 @@ log="$D/logs/node_a-$MODE-$t0-${tip:0:8}.log"
 # "TC-YIELD total=N") extends it, up to TC2_YIELD_MAX. On the cap, stop the remote run2.sh (it would otherwise outlive
 # the local ssh and hold /tmp/l9-tipcheck.lock) and record a CAPPED verdict: could-not-look, never green or red.
 OWN_CAP=${TC2_OWN_CAP:-1500}; YMAX=${TC2_YIELD_MAX:-3600}; POLL=${TC2_POLL:-15}
+# L9 15 Dec (observer 12:44 AEDT): a fast mode (main, int) no longer yields, and its pass time is reported, not hidden by a
+# tight cap: only a 5400 s safety stop (a hung run), under tc-once's 5700 s timeout. The slow tier keeps 1500 s + yield.
+case $MODE in main|int) OWN_CAP=${TC2_OWN_CAP:-5400} ;; esac
 ssh -n "${SSHO[@]}" "$HOST" "bash ~/l9tc/run2.sh $MODE $tip" > "$log" 2>&1 &
 sp=$!; capped=""
 while kill -0 "$sp" 2>/dev/null; do
