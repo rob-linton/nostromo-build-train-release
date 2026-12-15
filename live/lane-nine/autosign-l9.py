@@ -1170,7 +1170,7 @@ _SMAP_ST = {
     'scripts/train-host-ec2.sh+--self-test': 'TRAIN-HOST SELF-TEST VERDICT=PASS arms=[1-9][0-9]*',   # scripts/train-host-ec2.sh:2199,2200 at 0a6af258
     'scripts/train2-daemon.py+--self-test': 'TRAIN2-DAEMON VERDICT=PASS self-test',   # scripts/train2-daemon.py:107,6139,6140+6 at 0a6af258
 }
-assert len(_SMAP_ST) == 27 and all(k.endswith('+--self-test') for k in _SMAP_ST) and not set(_SMAP_ST) & set(SELFTEST_STRICT), 'smap: 27 new self-test keys'
+assert len(_SMAP_ST) == 28 and all(k.endswith('+--self-test') for k in _SMAP_ST) and not set(_SMAP_ST) & set(SELFTEST_STRICT), 'smap: 28 self-test keys (27 + the renamed E4 runtime-on key, .88)'
 SELFTEST_STRICT.update(_SMAP_ST)
 # Observer YES 13:36 AEDT 8 Dec (delegated; not the Captain's words), via XO: a per-gate MINIMUM of counted check lines (GATEEV checks =
 # the step's "  ok "/"  PASS " lines), applied in the strict path after the final-line match, for a gate whose final line carries no
