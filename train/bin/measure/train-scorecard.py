@@ -373,6 +373,8 @@ def node_d_lines(out, now_):
     except OSError:
         return [f"node_d loop: no result folder {out}"]
     lines = []
+    parts = [f for f in fs if f.endswith(".res.part")]
+    newest_part = max(parts, key=lambda f: os.path.getctime(os.path.join(out, f))) if parts else None
     for br in ("main", "int"):
         for kind, suf in (("last finished", ".res"), ("running", ".res.part")):
             cand = sorted((f for f in fs if f.startswith(f"fsched-{br}-") and f.endswith(suf) and (suf == ".res.part" or not f.endswith(".part"))),
@@ -380,7 +382,13 @@ def node_d_lines(out, now_):
             if not cand:
                 if kind == "last finished": lines.append(f"node_d {br}: no finished pass on record")
                 continue
-            f = cand[-1]; rows_ = [l.split("\t") for l in open(os.path.join(out, f), errors="replace").read().splitlines() if l.strip()]
+            f = cand[-1]
+            # one pass runs at a time: only the newest .res.part of either branch is running; an older one was stopped (a reboot,
+            # a loop restart) and is never resumed (16 Dec: main 2468bb61 showed "running" an hour after the node_d reboot)
+            if kind == "running" and f != newest_part:
+                lines.append(f"node_d {br} {f.split('-')[2][:8]}: STOPPED, not running (a newer pass started; a pass does not resume)")
+                continue
+            rows_ = [l.split("\t") for l in open(os.path.join(out, f), errors="replace").read().splitlines() if l.strip()]
             red = [r[1] for r in rows_ if len(r) > 1 and r[0].strip() not in ("0", "")]
             age = (now_ - os.path.getmtime(os.path.join(out, f))) / 3600
             lines.append(f"node_d {br} {kind} {f.split('-')[2][:8]}: {len(rows_)} steps, {len(red)} red, file {age:.1f} h old" + (f"; RED {', '.join(red)[:140]}" if red else ""))
