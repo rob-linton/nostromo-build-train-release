@@ -165,6 +165,7 @@ Last updated: 11 Dec 2026 11:22Z (22:22 AEDT), by a read of the clock. Live: **c
 | A145 | 2026-12-15 | node_d loop follows the API test fold: per-file `--test` steps converted at each pass's commit by `scripts/api-test-fold.py args`; api-full tripwire filter by test name | optimiser | LIVE 06:28Z | revision-572d55c36 |
 | A146 | 2026-12-15 | node_d loop runs the KMIP test server for `T:whole` with `CHECK_TESTS_LANE_KMIP=require`, armed by change-revision-e01681f03 being in the pass's commit | optimiser (XO/observer ask) | BUILT; arms itself when change-revision-e01681f03 is on main/int | this commit |
 | A147 | 2026-12-15 | node_d loop: test programs with no debug info and no symbols; T:whole keeps its test binaries between passes while over 150G is free | the Captain | LIVE from the pass after main revision-8c18eaeb5 | this commit |
+| A148 | 2026-12-15 | node_d loop: drop T:api-full and 5 steps that re-ran T:whole's own crate+features | optimiser | LIVE from the pass after main revision-8c18eaeb5 | this commit |
 | P1 | PARKED on the Captain's restart (they do not move merges): the engine switches HINTNUM, PICK-CHARGE-WINDOW (cleared as a piece), TLSCOPE; the combined engine swap; the guest launch path | parked 9 Dec ~07:23Z | branches hintnum-switch, charge-window, tl-scope-only, guest-launch | Resume only if a merge measurement shows they matter |
 
 ## Pacing changes made on 8 to 9 Dec (UTC), with their results

@@ -91,7 +91,8 @@ while :; do
     if [ "$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)" -gt 150 ]; then export CHECK_TESTS_LANE_BATCH=0; else export CHECK_TESTS_LANE_BATCH=25; fi
     echo "$(date -u +%FT%TZ) WHOLE keep-binaries batch=$CHECK_TESTS_LANE_BATCH free=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$R/loop.log"
     step whole "$L/whole.log" bash ../scripts/check-tests-lane.sh --all
-    step api-full "$L/api.log" ../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF" -E "not test(/^pr_2026_12_08_w1_off_is_main_tripwire_tests::/)" --no-fail-fast
+    # T:api-full removed (15 Dec 2026): T:whole already runs every sample_project-api test program with the same 13 API
+    # features (ci_api_features), so api-full ran the API suite a second time each pass (~1.5 h and ~2 set-aside DBs a second).
     mkdir -p "$HOME/review_lane/raw" "$HOME/review_lane/keep"
     [ -x "$R/$b/dist/lakekeeper-bin-native" ] && export LAKEKEEPER_BIN="$R/$b/dist/lakekeeper-bin-native"
     # the rest of the scheduled set, one T:<label>|<command> per line: steps.txt, then lint generated at this sha, then buildcheck
