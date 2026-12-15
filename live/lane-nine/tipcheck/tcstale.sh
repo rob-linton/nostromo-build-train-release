@@ -1,6 +1,6 @@
 #!/bin/bash
 # tcstale.sh: print TC-STALE <branch> <minutes> when a branch's NEWEST tip-check verdict is over 30 min old and the
-# branch tip has moved since (optimiser ask 13 Dec 18:3xZ). Read-only on dryG; exit 0 always.
+# branch tip has moved since (optimiser ask 13 Dec 18:3xZ). Writes only refs/l9/tcstale/<key> in dryG (L9 15 Dec); exit 0 always.
 # L9 14 Dec (XO/observer ask): (2) a branch counts as checked by ANY of its checkers (node_a tc2.sh or buildnode_a tc.sh),
 # so main checked on buildnode_a does not read as stale; (1) the first time a branch crosses 30 min stale, ONE line goes to
 # xo-outbox.log (state file .stale-alerted-<key>), re-armed when the branch reads fresh again. Delivery of the outbox
@@ -17,6 +17,14 @@ now=${TCSTALE_NOW:-$(date +%s)}
 for row in "main|main|refs/l9/tc2/main|node_a-main" \
            "int|integration/ExampleOrg-agents|refs/l9/tc2/int refs/l9/tc2/slow|node_a-int node_a-slow"; do
   IFS='|' read -r key br refs checkers <<<"$row"
+  # L9 15 Dec (observer 13:46 AEDT, same family): the tc2 refs move only when a pass fetches, so a tip that landed after
+  # the last pass started read as checked (02:50Z: main d2b66b5e missing). Read the live tip into refs/l9/tcstale/<key>
+  # (newest descendant still wins). A failed fetch is named, and never lets the branch read FRESH (TC-UNREAD).
+  # TCSTALE_NOFETCH / TCSTALE_FETCHFAIL: the fixture only.
+  unread=
+  if [ -n "${TCSTALE_FETCHFAIL:-}" ]; then unread=1
+  elif [ -z "${TCSTALE_NOFETCH:-}" ]; then timeout 60 git -C "$G" fetch -q origin "+refs/heads/$br:refs/l9/tcstale/$key" 2>/dev/null || unread=1; fi
+  refs="refs/l9/tcstale/$key $refs"
   tip=
   for r in $refs; do
     t=$(git -C "$G" rev-parse -q --verify "$r^{commit}" 2>/dev/null) || continue
@@ -73,6 +81,8 @@ for row in "main|main|refs/l9/tc2/main|node_a-main" \
     echo "TC-PENDING $br $lag (tip ${tip:0:8} unchecked; $from landed $lag min ago; newest $best last ${bsha:0:8}, $bage min ago)$rn"
     line=
   else line=; fi
+  [ -n "$unread" ] && [ -n "$line" ] && line="$line (live tip unread: fetch failed)"
+  if [ -n "$unread" ] && [ -z "$line" ]; then echo "TC-UNREAD $br (live tip fetch failed; last known tip ${tip:0:8})"; fi
   if [ -n "$line" ]; then
     echo "$line"
     if [ ! -f "$st" ]; then echo "$(date -u +%H:%M:%SZ) L9 tip check: $line" >> "$D/xo-outbox.log"; date -u +%FT%TZ > "$st"; fi
