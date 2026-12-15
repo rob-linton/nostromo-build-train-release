@@ -1,7 +1,7 @@
 #!/bin/bash
 # L6: run the select arm on a build host. vecrow/<PR> (one slot-l vec tag, must carry the head sha8) skips check-vector-security-suites.sh in that arm (XO GO 1 Dec). args: <worker_a|worker_b> name:sha ... . check-required-contexts-are-produced runs on node_c (needs gh) when selected.
 set -u; HOSTN=$1; shift
-case $HOSTN in worker_a) IP=198.51.100.66;; worker_b) IP=198.51.100.142;; *) echo "bad host"; exit 2;; esac
+case $HOSTN in worker_a) IP=198.51.100.66;; worker_b) IP=198.51.100.14;; *) echo "bad host"; exit 2;; esac
 K=/var/tmp/build-train/ec2/known_hosts-interim; D=$(mktemp -d /dev/shm/l6k.XXXX); chmod 700 $D; trap 'find "$D" -type f -exec shred -u {} +; rmdir "$D"' EXIT
 python3 /nonexistent/review/credential-helper-disabled get /example/disabled --out $D/k >/dev/null; chmod 600 $D/k
 S="ssh -i $D/k -o UserKnownHostsFile=$K -o StrictHostKeyChecking=yes -o BatchMode=yes builder@$IP"
