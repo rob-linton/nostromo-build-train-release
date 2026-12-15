@@ -1086,9 +1086,15 @@ def file_list(pr, head, cache=None, gh=None):
     if keep and os.path.isfile(keep):
         text, src = open(keep).read(), 'the cache'
     else:
+        # `gh api repos/<owner>/<repo>/...` names the repository itself and gh keeps its login in its own config, so the
+        # folder is only a working directory: a missing one (the clone was reclaimed on 15 Dec 2026 and every new head
+        # failed with FileNotFoundError, reported as "GitHub could not be read") falls back to the current one.
+        cwd = GH_CWD if os.path.isdir(GH_CWD) else None
         try:
             r = (gh or subprocess.run)([GH, 'api', 'repos/%s/pulls/%d/files' % (GH_REPO, int(pr)), '--paginate', '--jq', '.[] | {s: .status, f: .filename}'],
-                                       capture_output=True, text=True, timeout=120, cwd=GH_CWD)
+                                       capture_output=True, text=True, timeout=120, cwd=cwd)
+        except FileNotFoundError as e:
+            return None, None, 'the GitHub command could not be started: %s is missing' % GU.safe_line(getattr(e, 'filename', None) or GH, 120)
         except (OSError, subprocess.SubprocessError) as e:
             return None, None, 'GitHub could not be read (%s)' % type(e).__name__
         if r.returncode != 0:
