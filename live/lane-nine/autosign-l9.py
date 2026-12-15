@@ -2751,6 +2751,64 @@ def readers_ntr_block(G_, base_ref, mb_, H, sh_fn=None, lock_only=False):
     except Exception as e_:
         return f'readers guard raised {type(e_).__name__}: could not look'
 
+# .78 L9 15 Dec READERS-OWN-T (XO ruling (ii), 15 Dec, after #86034 left int red on sampleci-agent chat_tools_drift:137; the
+# Captain's per-change rule): the A-TL-NOT-REQUIRED credit (no whole-crate tests-lane run per change, 12 Dec) left the readers
+# table unread for every code PR, so a chat-only change signed without the Rust tests that read the chat's own files. When that
+# credit is taken, each path the head changes (vs its merge-base with the base, --no-renames) that matches a READERS_TSV row at
+# the head OR at the base whose (crate, binary) is in READERS_OWN_T_SET (reader binaries that need no database and no
+# sample_project-api build) needs, at this head, a green NEWEST step whose command runs that binary (cargo --test <binary>, or a
+# nextest -E unit of it, crate checked, with >= 1 test run) that is not vacuous, and no newest red step that runs it. Other rows
+# (doc-links tests, sample_project-api builds, '*' rows) are not required (XO (ii): speed). Fails closed: an unreadable table, diff
+# or merge-base, or any exception, is a T: reason. Fixture: /var/tmp/lane-nine/stage-78/test-readers-own-t.sh.
+READERS_OWN_T_SET = frozenset({
+    ('sampleci-agent', 'chat_tools_drift'), ('sampleci-agent', 'trust_cases'),
+    ('sampleci-mcp', 'contract_version_pin'), ('sampleci-mcp', 'contract_goldens_mcp'),
+    ('sampleci-inference', 'contract_goldens_band'), ('sampleci-inference', 'contract_goldens_route'),
+})
+
+def readers_own_t(G_, base_ref, H, newest, logs, sh_fn=None, cmd_fn=None):
+    """([why], [info]). Pure given sh_fn (git) and cmd_fn (step command of (log, label))."""
+    try:
+        sh_fn = sh_fn or sh; cmd_fn = cmd_fn or step_cmd
+        r1, mb_ = sh_fn(['git', '-C', G_, 'merge-base', base_ref, H]); mb_ = (mb_ or '').strip()
+        if r1 != 0 or not re.fullmatch(r'[0-9a-f]{40}', mb_): return ['T: READERS-OWN-T: the merge-base could not be read: could not look'], []
+        r2, fl = sh_fn(['git', '-C', G_, 'diff', '--name-only', '--no-renames', mb_, H]); fs = [x for x in (fl or '').splitlines() if x.strip()]
+        if r2 != 0 or not fs: return ['T: READERS-OWN-T: the changed paths could not be read: could not look'], []
+        need = {}
+        for side, ref in (('head', H), ('base', base_ref)):
+            e_, rows_ = readers_table_rows(G_, ref, side, sh_fn)
+            if e_: return [f'T: READERS-OWN-T: {e_}'], []
+            for f in fs:
+                for g_, c_, b_ in rows_:
+                    if (c_, b_) in READERS_OWN_T_SET and readers_glob_match(g_, f): need.setdefault((c_, b_), f)
+        why_, info_ = [], []
+        for (c_, b_), f in sorted(need.items()):
+            green, red = [], []
+            for labnode_b, v_ in sorted((newest or {}).items()):
+                try:
+                    rc2_, g = v_[0], v_[1]
+                    cmd = cmd_fn(g, labnode_b)
+                    if not cmd: continue
+                    _n, _m, targets = named_tests(cmd)
+                    runs = b_ in (targets or ())
+                    if not runs:
+                        nxn, _u = nx_credit(b_, c_, cmd, (((logs or {}).get(g) or {}).get('ub') or {}).get(labnode_b))
+                        runs = bool(nxn)
+                    if not runs: continue
+                    if rc2_ != 0: red.append(f'{labnode_b} rc={rc2_} ({g})'); continue
+                    if vacuous(cmd, (((logs or {}).get(g) or {}).get('tc') or {}).get(labnode_b)): continue
+                    green.append(f'{labnode_b} ({g})')
+                except Exception: continue
+            if red:
+                why_.append(f'T: READERS-OWN-T: {f} changed; its reader {c_}:{b_} is red at this head: {red[0]}')
+            elif not green:
+                why_.append(f'T: READERS-OWN-T: {f} changed; its reader {c_}:{b_} ({READERS_TSV}) has no green step at this head: needs cargo test -p {c_} --test {b_}')
+            else:
+                info_.append(f'READERS-OWN-T: {f} changed; reader {c_}:{b_} green at this head: {green[0]}')
+        return why_, info_
+    except Exception as e_:
+        return [f'T: READERS-OWN-T: the readers check raised {type(e_).__name__}: could not look'], []
+
 def _docs_tl_block(G_, base_ref, H, sh_fn):
     r1, mb_ = sh_fn(['git', '-C', G_, 'merge-base', base_ref, H]); mb_ = mb_.strip()
     if r1 != 0 or not re.fullmatch(r'[0-9a-f]{40}', mb_): return 'merge-base could not be read'
@@ -4517,7 +4575,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
+GRADE_VERSION = '2026-12-15.78+sec:'   # .78 L9 15 Dec READERS-OWN-T (XO ruling (ii)): cheap reader binaries required when the tests lane is not
+_GV77 = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
 _GV76 = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
 _GV75 = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)
 _GV74 = '2026-12-15.74+sec:'   # .74 L9 15 Dec ANALYZE-FATAL (XO order, install first: stricter only): the pinned T:flutter-analyze literal runs flutter analyze --no-pub (infos fatal, the tip check form), not --no-fatal-infos
@@ -6906,7 +6965,9 @@ def main():
                     if k == CWT_KEY and deferc and (rc == 'NOT-RUN' or cat == 'CB'):
                         continue   # route B: decided once below from the parked head row (deferred to the union, or refused)
                     if k == 'scripts/check-tests-lane.sh' and (rc == 'NOT-RUN' or cat == 'CB'):   # CAPTAIN ORDER 12 Dec 00:5x AEDT via XO (piece 3, L9): no whole-crate run per change
-                        ignored.append(f'A-TL-NOT-REQUIRED: {k} {"CB rc=" + rc if cat == "CB" else "NOT-RUN"} in the arm: no whole-crate tests-lane run per change (Captain order 12 Dec, via XO); the change signs on its named test programs (OWN-T/FEATURE-GATE), the arm and its other gates; the release-cut crall is the full-suite gate'); continue
+                        ignored.append(f'A-TL-NOT-REQUIRED: {k} {"CB rc=" + rc if cat == "CB" else "NOT-RUN"} in the arm: no whole-crate tests-lane run per change (Captain order 12 Dec, via XO); the change signs on its named test programs (OWN-T/FEATURE-GATE), the arm and its other gates; the release-cut crall is the full-suite gate')
+                        _rw78, _ri78 = readers_own_t(G, f'refs/l9s/base-{p}', H, newest, logs); why += [w for w in _rw78 if w not in why]; ignored += [w for w in _ri78 if w not in ignored]   # .78 L9 15 Dec READERS-OWN-T (XO (ii))
+                        continue
                     if (rc == 'NOT-RUN' or cat == 'CB') and arm_notrun_covered(k, newest, logs, backend_touched=btouch, readers_block=rblock, lock_only=lockonly):   # XO 2 Dec: a NOT-RUN or CB (cargo blocked, never ran) arm step counts only beside a green gate row
                         ignored.append(f'A-COVERED: {k} {"CB rc=" + rc if cat == "CB" else "NOT-RUN"} in the arm; green gate row T:{gate_row_label(k)} at this head'); continue
                     if cat == 'CB':
