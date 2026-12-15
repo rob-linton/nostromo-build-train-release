@@ -20,7 +20,7 @@ counts() { # tests-run and failed from one log: nextest's Summary line, else the
 
 step() { # name, log, command...: run one step, append its line to the result file
   local n=$1 log=$2 t0 rc c; shift 2; t0=$(date +%s)
-  ( cd "$R/$b/backend" && nice -n 10 "$@" ) > "$log" 2>&1; rc=$?
+  ( cd "$R/$b/backend" && nice -n 10 "$@" ) > "$log" 2>&1 9>&-; rc=$?
   c=$(counts "$log"); ran=$(( ran + ${c% *} )); printf '%s\tT:%s\t%s\t%s\t%s\t%ss\n' "$rc" "$n" "${c% *}" "${c#* }" "$log" "$(( $(date +%s)-t0 ))" >> "$res.part"
   [ "$rc" = 0 ] || prc=1
 }
@@ -39,7 +39,7 @@ while :; do
     step api-full "$L/api.log" ../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF" --no-fail-fast
     echo "END $prc $(date -u +%FT%TZ) sha=$sha disk=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$res.part"; mv "$res.part" "$res"
     # a pass where no test ran is a harness fault, not a result: leave the tip unmarked and retry after the pause
-    if [ "$ran" -gt 0 ]; then echo "$sha" > "$R/last-$b"; else sleep 300; fi; echo "$(date -u +%FT%TZ) END $b $s8 rc=$prc" >> "$R/loop.log"
+    if [ "$ran" -gt 0 ]; then echo "$sha" > "$R/last-$b"; else sleep 300 9>&-; fi; echo "$(date -u +%FT%TZ) END $b $s8 rc=$prc" >> "$R/loop.log"
   done
-  [ $did = 0 ] && sleep 300
+  [ $did = 0 ] && sleep 300 9>&-
 done
