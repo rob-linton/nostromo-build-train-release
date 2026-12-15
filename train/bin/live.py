@@ -62,9 +62,19 @@ STATE = os.environ.get('TRAIN_V3_STATE', os.path.expanduser('~/train-v3'))
 RR = os.environ.get('TRAIN_RR', '/var/tmp/example-lane/rr')
 DOCS_ERE = os.environ.get('TRAIN_DOCS_ERE', os.path.join(RR, 'docs-at-once.ere'))    # THE pattern for a documentation file: one shared file, never copied here
 CACHE = os.environ.get('TRAIN_V3_CACHE', STATE)      # where the GitHub cache (pr-changes.json) is kept; a trial points it at a scratch folder
-CORES = 96
-SLOTS = {'worker_a': 'h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e'.split(),
-         'worker_b': 'l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o'.split()}   # train/sched/pick.py I1, I2
+CORES = 48   # worker_b is a c7i.12xlarge since 15 Dec 2026 08:40Z (the Captain's halving; was 96)
+SHOWN_HOSTS = ('worker_b',)   # worker_a is stopped and no longer used: not shown since 15 Dec 2026 (the Captain)
+ALL_SLOTS = {'worker_a': 'h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e'.split(),
+             'worker_b': 'l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o'.split()}   # train/sched/pick.py I1, I2
+SLOTS = {h: list(ALL_SLOTS[h]) for h in SHOWN_HOSTS}
+
+
+def kept_slots(retired_text, shown=None):
+    """Pure. rr/SLOTS-RETIRED's text (L6: slot names the launcher no longer picks, '#' comments) -> {host: slots still in use}."""
+    gone = set()
+    for line in (retired_text or '').splitlines():
+        gone.update(line.split('#', 1)[0].split())
+    return {h: [x for x in ALL_SLOTS[h] if x not in gone] for h in (shown if shown is not None else SHOWN_HOSTS)}
 
 
 def last_decision(path, back=400000):
@@ -136,8 +146,15 @@ def gather(now=None):
         d['hold'] = float(open(os.path.join(RR, 'LOAD-HOLD')).read().split()[0])
     except (OSError, ValueError, IndexError):
         pass
+    global SLOTS
+    try:
+        SLOTS = kept_slots(open(os.path.join(RR, 'SLOTS-RETIRED')).read())
+    except OSError:
+        SLOTS = kept_slots('')
     c = sqlite3.connect('file:%s?mode=ro' % os.path.join(STATE, 'state.db'), uri=True, timeout=5)
     for host, reach, l1, l5, l15, running, queued, disk, upd in c.execute('select host, reachable, load1, load5, load15, running, queued, disk_free_gb, updated_at from hosts'):
+        if host not in SHOWN_HOSTS:
+            continue
         d['hosts'][host] = {'reachable': str(reach) == '1', 'load1': float(l1 or 0), 'load5': float(l5 or 0), 'load15': float(l15 or 0), 'disk_free_gb': float(disk or 0),
                             'age': now - int(upd or 0), 'slots': {}, 'placed_waiting': int(queued or 0)}
     for host, slot, tag, pr, kind, s in c.execute("select host, slot, tag, pr, kind, started_at from rows where state='running'"):
@@ -1569,7 +1586,7 @@ def enrich(d, now):
     worst = max((state_of(v['load1'], v['load5'], d['hold']) for v in d['hosts'].values()), key=lambda t: ('ok', 'warn', 'crit').index(t[1]), default=('ok', 'ok'))
     longs = sum(1 for v in d['hosts'].values() for r in v['slots'].values() if r.get('long'))
     d['headline'] = '%s %d test runs going on %d slots; %d launches waiting for a slot (longest %s); %d finished in the last hour, %d of them red.%s' % (
-        'Both servers are healthy.' if worst[1] == 'ok' else 'A server is %s.' % worst[0], busy, sum(len(SLOTS[h]) for h in SLOTS), waiting,
+        ('The build server is healthy.' if len(d['hosts']) == 1 else 'Both servers are healthy.') if worst[1] == 'ok' else ('The build server is %s.' if len(d['hosts']) == 1 else 'A server is %s.') % worst[0], busy, sum(len(SLOTS[h]) for h in SLOTS), waiting,
         dur(max((x['wait'] for x in d['queue']), default=0)), recent['green'] + recent['red'], recent['red'], (' %d run(s) are taking much longer than usual.' % longs) if longs else '')
 
 

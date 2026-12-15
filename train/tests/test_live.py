@@ -27,6 +27,10 @@ for d_ in ("state", "rr", "cache", "arm_worker"):
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "bin"))
 import live as L   # noqa: E402
+DEFAULT_SHOWN = L.SHOWN_HOSTS
+DEFAULT_CORES = L.CORES
+L.SHOWN_HOSTS = ("worker_a", "worker_b")   # the made-up stores below use both hosts; the default (worker_b only) is checked at the end
+L.CORES = 96; L.SLOTS = {h: list(v) for h, v in L.ALL_SLOTS.items()}   # and the two 96-core hosts the fixtures were written for
 
 fails = []
 ran = []
@@ -1753,6 +1757,12 @@ check("class note: a class-1 line whose comment does not say 39 never renders 39
       all('39' not in L.class_note(c) for c in (" outside author, next release first item", " a fix the lane asked for", " L1 front", " first item of the next release")))
 
 
+# 15 Dec 2026 (the Captain): worker_a is stopped and no longer shown; worker_b shows the slots rr/SLOTS-RETIRED leaves it
+check("hosts: by default only worker_b is shown", DEFAULT_SHOWN == ("worker_b",))
+check("slots: the retired file's names (comments ignored) leave 16 of worker_b's 32",
+      len(L.kept_slots("# L6 half size\n1 2h 2i 2l 2m 2n 2o 5 6 7 8 9 2b 2d 2e 2f  # 15 Dec\n", ("worker_b",))["worker_b"]) == 16)
+check("slots: no retired file keeps all 32", len(L.kept_slots("", ("worker_b",))["worker_b"]) == 32)
+check("cores: the page reads worker_b as 48 cores", DEFAULT_CORES == 48)
 print("\n%d checks, %d failed" % (len(ran), len(fails)))
 if fails:
     print("FAILED: " + "; ".join(fails))
