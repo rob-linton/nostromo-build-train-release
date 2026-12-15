@@ -18,7 +18,7 @@ T=("( set -o pipefail; o=$(mktemp); @TL@ cargo test --locked --no-fail-fast {pre
  "rm -f $o; [ \"$n\" -ge {bar} ] || {{ echo \"BAR-MISS {name} want {bar} passed got $n (failed $f)\"; r=1; }}; exit $r )")
 lines=[]; miss=[]
 for pre,fl in groups.items():
-    m=re.search(r'-p (\S+) --test (\S+)',pre); crate,tb=m.group(1),m.group(2)
+    m=re.search(r'-p (\S+).*?--test (\S+)',pre); crate,tb=m.group(1),m.group(2)
     bar=0
     if fl:
         for f in fl:
