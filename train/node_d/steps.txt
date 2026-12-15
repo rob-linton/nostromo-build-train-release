@@ -4,13 +4,15 @@
 # Rule: a step is here only if T:whole does not already run the same tests with the same or more features.
 # Dropped as re-runs of T:whole: api-full, sampleci-nx, sampleci-inference-serial, gated-sampleci-inference, gated-sampleci-mcp,
 #   gated-sample_project-arrow-flight, gated-vectordrop-api, api-test-hooks-6, doclinks-inproduct, doclinks-preflight,
-#   api-lg_ssf_receiver_tests (each file ran [ ok ] in T:whole at 21aa92b6), node-fingerprint (inside api-cluster).
+#   api-lg_ssf_receiver_tests (each file ran [ ok ] in T:whole at 21aa92b6), node-fingerprint (inside api-cluster),
+#   w1-tripwire-f14 (check-tests-lane --all runs it alone under W1_TRIPWIRE_FEATURES: [ ok ] passed=1 at 21aa92b6).
+# A folded test program is never run whole under `cargo test` (one process shares env vars and statics across files;
+#   tests/fold/README.md, api-test-fold.py): api-cluster and api-frontend run under nextest, one process per test (observer 15 Dec).
 
 # 1b. sample_project-api builds T:whole does not make: cluster-mode, embedded-frontend, no block_compression_zstd
-T:api-cluster|../scripts/test-lane.sh cargo test --locked -p sample_project-api --features $APIF,cluster-mode --test 'api_cluster*' --no-fail-fast -- --test-threads=1
-T:w1-tripwire-f14|../scripts/test-lane.sh cargo test --locked --no-fail-fast -p sample_project-api --features $APIF,cluster-mode --test api_28 -- --test-threads=1 pr_2026_12_08_w1_off_is_main_tripwire_tests::
+T:api-cluster|../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF,cluster-mode" -E 'binary(/^api_cluster/)' --no-fail-fast
 T:gated-cluster-crates[cluster-mode]|../scripts/test-lane.sh cargo test --locked -p sample_project-cluster-config -p sample_project-cluster-migration -p sample_project-cluster-topology -p sample_project-peer-transport -p sample_project-redis --features sample_project-cluster-config/cluster-mode,sample_project-cluster-migration/cluster-mode,sample_project-cluster-topology/cluster-mode,sample_project-peer-transport/cluster-mode,sample_project-redis/cluster-mode --no-fail-fast -- --test-threads=1
-T:api-frontend|mkdir -p ../frontend/build/web && cp -rn ../frontend/web/. ../frontend/build/web/ && ../scripts/test-lane.sh cargo test --locked -p sample_project-api --features $APIF,embedded-frontend --test api_frontend --no-fail-fast -- --test-threads=1
+T:api-frontend|mkdir -p ../frontend/build/web && cp -rn ../frontend/web/. ../frontend/build/web/ && ../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF,embedded-frontend" -E 'binary(=api_frontend)' --no-fail-fast
 T:api-lib-no-zstd-cold-storage|../scripts/test-lane.sh cargo test --locked -p sample_project-api --no-default-features --features s3,azure,iceberg,s3-api,datalake-engine,test-license-injection,dev-mock-storage --lib a_build_without_the_decode_arm_cannot_enable_cold_storage --no-fail-fast -- --test-threads=1
 
 # 2. The other product builds, one build each, all of its tests: per-crate feature gates and doctests
