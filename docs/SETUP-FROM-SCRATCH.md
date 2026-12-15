@@ -930,3 +930,5 @@ this use).
 | `~/opt/` | Node, and the Azurite stand-in |
 | `~/train-v3/` | `rowscan.py` and its state, written by the event recorder; remove with `rm -r ~/train-v3` on the host |
 | `/etc/ssh/sshd_config.d/50-train-maxstartups.conf` | the raised connection limit |
+
+- node_d buildnode_a, the scheduled loop (15 Dec 2026): `sudo loginctl enable-linger builder`, then once as builder in a main clone, `bash scripts/kmip-test-server/start.sh fetch` (the pinned Cosmian KMS package; the loop's `start` never downloads).

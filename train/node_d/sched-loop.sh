@@ -79,8 +79,9 @@ while :; do
     kmip=0; unset CHECK_TESTS_LANE_KMIP
     if grep -q 'kmip_interop_env' "$R/$b/scripts/check-tests-lane.sh" 2>/dev/null; then
       kmip=1; export CHECK_TESTS_LANE_KMIP=require
-      ( cd "$R/$b" && timeout 900 bash scripts/kmip-test-server/start.sh start ) > "$L/kmip-start.log" 2>&1 9>&-
-      echo "$(date -u +%FT%TZ) KMIP start rc=$? $(grep -m1 -oE 'KMIP-TEST-SERVER OK[^ ]*( [^ ]+){0,2}|COULD-NOT-LOOK.*' "$L/kmip-start.log" | cut -c1-120)" >> "$R/loop.log"
+      # the package is fetched once at host bring-up (`start.sh fetch`; start never downloads, observer ruling 15 Dec)
+      ( cd "$R/$b" && timeout 900 bash scripts/kmip-test-server/start.sh start ) > "$L/kmip-start.log" 2>&1 9>&-; krc=$?
+      echo "$(date -u +%FT%TZ) KMIP start rc=$krc $(grep -oE 'KMIP-TEST-SERVER OK.*|COULD-NOT-LOOK.*' "$L/kmip-start.log" | tail -n 1 | cut -c1-140)" >> "$R/loop.log"
     fi
     step whole "$L/whole.log" bash ../scripts/check-tests-lane.sh --all
     step api-full "$L/api.log" ../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF" -E "not test(/^pr_2026_12_08_w1_off_is_main_tripwire_tests::/)" --no-fail-fast
