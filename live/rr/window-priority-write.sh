@@ -9,6 +9,8 @@
 # same day refuses, even after a lapse). Writes atomically (temp file in rr/ + mv), then appends the ledger line, one line
 # to automerge.log, and calls window-arm-note.sh head <PR> <head40> (the signer's window-arm record, both rr dirs).
 # In plain English: one priority window a day (Sydney time), 45 minutes at most, for a head that really is the PR's head.
+# Second write (L6 15 Dec, XO on the observer's 18:06 AEDT re-arm ruling): with WP_SECOND_REASON set (one line, 10..300
+# chars) a day that already has ONE ledger line takes one more, with the reason appended to its ledger line; never a third.
 # Test hooks (fixture only): WP_RR, WP_FILE, WP_LEDGER, WP_LOG, WP_NOW, WP_TTL_S, WP_REPO, WP_ARMNOTE, WP_DAY_TZ.
 set -uo pipefail
 RR=${WP_RR:-/var/tmp/example-lane/rr}; F=${WP_FILE:-$RR/WINDOW-PRIORITY}; L=${WP_LEDGER:-$RR/window-priority-days.txt}
@@ -27,8 +29,13 @@ day=$(TZ=${WP_DAY_TZ:-Australia/Sydney} date -d "@$now" +%F)   # observer 15 Dec
 exec 9>>"$L.lock" || refuse "ledger lock $L.lock not writable"
 flock -w 30 9 || refuse "ledger lock busy for 30 s"
 touch "$L" 2>/dev/null || refuse "ledger $L not writable"
-used=$(grep -m 1 "^$day " "$L" 2>/dev/null)
-[ -z "$used" ] || refuse "one use per local day (${WP_DAY_TZ:-Australia/Sydney}): $day is already used ($used)"
+used=$(grep -m 1 "^$day " "$L" 2>/dev/null); second=
+if [ -n "$used" ]; then   # L6 15 Dec (XO, observer re-arm 18:06 AEDT): one second write a day, only with its reason written in
+  [ -n "${WP_SECOND_REASON:-}" ] || refuse "one use per local day (${WP_DAY_TZ:-Australia/Sydney}): $day is already used ($used); a ruled second write needs WP_SECOND_REASON"
+  [ "$(grep -c "^$day " "$L" 2>/dev/null)" -lt 2 ] || refuse "$day already has its second use; no third write"
+  [[ "$WP_SECOND_REASON" != *$'\n'* && "$WP_SECOND_REASON" != *$'\t'* && ${#WP_SECOND_REASON} -ge 10 && ${#WP_SECOND_REASON} -le 300 ]] || refuse "WP_SECOND_REASON must be one line, 10..300 chars"
+  second=" second: $WP_SECOND_REASON"
+fi
 if [ -e "$F" ]; then
   fe=$(sed -n 's/^expires_at_epoch=\([0-9]*\)$/\1/p' "$F" 2>/dev/null | head -n 1)
   [[ "$fe" =~ ^[0-9]+$ ]] || refuse "a WINDOW-PRIORITY file is present and unreadable; the loop or a person must lapse it first"
@@ -37,8 +44,8 @@ fi
 exp=$(( now + TTL )); tmp=$(mktemp "$F.tmp.XXXXXX") || refuse "temp file in $(dirname "$F") not writable"
 printf 'pr=%s\nhead=%s\nwritten_at=%s\nwritten_at_epoch=%s\nexpires_at=%s\nexpires_at_epoch=%s\n' \
   "$P" "$H" "$(iso "$now")" "$now" "$(iso "$exp")" "$exp" > "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$F" || { rm -f "$tmp"; refuse "write failed"; }
-echo "$day $P $H $(iso "$now") expires $(iso "$exp")" >> "$L" || { rm -f "$F"; refuse "ledger append failed; file removed"; }
-echo "$(iso "$now") WINDOW-PRIORITY: written: window #$P ${H:0:8} until $(iso "$exp") (one use for $day, Sydney)" >> "$LOG" 2>/dev/null
+echo "$day $P $H $(iso "$now") expires $(iso "$exp")$second" >> "$L" || { rm -f "$F"; refuse "ledger append failed; file removed"; }
+echo "$(iso "$now") WINDOW-PRIORITY: written: window #$P ${H:0:8} until $(iso "$exp") ($([ -n "$second" ] && echo second || echo one) use for $day, Sydney${second:+; reason:${second# second:}})" >> "$LOG" 2>/dev/null
 echo "WINDOW-PRIORITY-WRITTEN #$P ${H:0:8} written $(iso "$now") expires $(iso "$exp") (day $day Sydney)"
 exec 9>&-   # the ledger lock is not held across the note
 an=$(WAN_NOW=$now bash "${WP_ARMNOTE:-$(dirname "$0")/window-arm-note.sh}" head "$P" "$H" 2>&1 </dev/null); anc=$?
