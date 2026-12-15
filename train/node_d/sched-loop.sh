@@ -40,9 +40,12 @@ while :; do
     [ "$(cat "$R/last-$b" 2>/dev/null)" = "$sha" ] && continue
     did=1; prc=0; ran=0; res="$R/res/fsched-$b-$s8.res"; L="$R/logs/$b-$s8"; mkdir -p "$L"; : > "$res.part"
     # a Postgres setting changed for the loop (e.g. max_connections) takes effect between passes, never mid-test, and only
-    # with the switch file ~/fsched/PG-RESTART-OK (sudo on buildnode_a: the observer's yes, 15 Dec)
+    # with the switch file ~/fsched/PG-RESTART-OK (sudo on buildnode_a, this command only: the Captain's node_d grant, observer read 15 Dec 03:3xZ)
     if [ -e "$R/PG-RESTART-OK" ] && [ "$(psql -h localhost -d postgres -Atc "select count(*) from pg_settings where pending_restart" 2>/dev/null)" != 0 ]; then
-      sudo -n systemctl restart postgresql && echo "$(date -u +%FT%TZ) PG-RESTARTED max_connections=$(psql -h localhost -d postgres -Atc 'show max_connections')" >> "$R/loop.log"; fi
+      sudo -n systemctl restart postgresql; sleep 5
+      echo "$(date -u +%FT%TZ) PG-RESTARTED unit=$(systemctl is-active postgresql) max_connections=$(psql -h localhost -d postgres -Atc 'show max_connections' 2>&1)" >> "$R/loop.log"; fi
+    # never run a pass against a dead database: log it (fsched-sync prints the log's tail to its journal) and wait
+    if ! pg_isready -q -t 30 -h localhost; then echo "$(date -u +%FT%TZ) PG-DOWN: pass of $b $s8 not started" >> "$R/loop.log"; sleep 300 9>&-; continue; fi
     # the isolated runner's slot databases (sample_project_ci_sN) left by a killed pass make the next pass fail "already exists":
     # drop ours before each pass (buildnode_a's PostgreSQL serves only this loop, and the loop lock means no pass of ours is running)
     for d in $(psql -h localhost -d postgres -Atc "select datname from pg_database where datname ~ '^sample_project_ci_s[0-9]+$'" 2>/dev/null); do
