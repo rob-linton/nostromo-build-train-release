@@ -363,6 +363,32 @@ try:
 except Exception as e:
     print("9 HOLDS: read failed:", e)
 
+NODE_D_OUT = os.environ.get("NODE_D_OUT", "/var/tmp/example-lane/rr/lintcut/state/node_d")
+
+
+def node_d_lines(out, now_):
+    """The node_d scheduled loop (train/node_d): per branch, its newest finished pass and the pass running now."""
+    try:
+        fs = [f for f in os.listdir(out) if re.fullmatch(r"fsched-(main|int)-[0-9a-f]{8}\.res(\.part)?", f)]
+    except OSError:
+        return [f"node_d loop: no result folder {out}"]
+    lines = []
+    for br in ("main", "int"):
+        for kind, suf in (("last finished", ".res"), ("running", ".res.part")):
+            cand = sorted((f for f in fs if f.startswith(f"fsched-{br}-") and f.endswith(suf) and (suf == ".res.part" or not f.endswith(".part"))),
+                          key=lambda f: os.path.getmtime(os.path.join(out, f)))
+            if not cand:
+                if kind == "last finished": lines.append(f"node_d {br}: no finished pass on record")
+                continue
+            f = cand[-1]; rows_ = [l.split("\t") for l in open(os.path.join(out, f), errors="replace").read().splitlines() if l.strip()]
+            red = [r[1] for r in rows_ if len(r) > 1 and r[0].strip() not in ("0", "")]
+            age = (now_ - os.path.getmtime(os.path.join(out, f))) / 3600
+            lines.append(f"node_d {br} {kind} {f.split('-')[2][:8]}: {len(rows_)} steps, {len(red)} red, file {age:.1f} h old" + (f"; RED {', '.join(red)[:140]}" if red else ""))
+    tm = subprocess.run(["systemctl", "--user", "list-timers", "fsched-sync.timer", "--no-legend"], capture_output=True, text=True).stdout.strip()
+    lines.append("node_d sync timer: " + ("UP" if tm else "NOT FOUND (results stop arriving)"))
+    return lines
+
+
 # 10 the scheduled and pre-cut runs: every check moved off per PR must have run here; "listed" is not "ran"
 try:
     sr = list(c.execute("select tag, sha, launched_at, state, rc, steps from rows where (tag like 'crsched%' or tag like 'crapisched%' or tag like 'crlint%' or tag like 'gatedcrsched%') and launched_at>=? order by launched_at", (now - 13 * 3600,)))
@@ -374,8 +400,8 @@ try:
     for sha, rows_ in by.items():
         st_ = collections.Counter("running" if s in ("running", "queued", "waiting") else "moved or not run" if s == "notrun" or (rc and n == 0) else "ended green" if rc == 0 and not red else "ENDED RED" for _, s, rc, n, red in rows_)
         print(f"   {sha}: {dict(st_)}" + "".join(f"; RED {t}: {', '.join(red)[:120]}" for t, s, rc, n, red in rows_ if red))
-    tm = subprocess.run(["systemctl", "--user", "list-timers", "l6-sched-wholesuite.timer", "--no-legend"], capture_output=True, text=True).stdout.strip()[:60]
-    print(f"   next fire: {tm or 'TIMER NOT FOUND'}")
+    # the whole suite moved to node_d buildnode_a's warm loop on 15 Dec (Captain); its result files land here via fsched-sync
+    print("   " + "\n   ".join(node_d_lines(NODE_D_OUT, now)))
 except Exception as e:
     print("10 SCHEDULED RUN: read failed:", e)
 

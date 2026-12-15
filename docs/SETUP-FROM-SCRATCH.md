@@ -390,7 +390,7 @@ made.
 `live/arm_worker`, `live/lane-nine` and `live/lane-fleet` carry a host address. `interim-start.sh` and `interim-stop.sh`
 carry both instance ids. `live/lane-fleet/repoint-ip.sh <old-ip> <new-ip> <tag> [--apply]` rewrites an address in its
 own list of files (dry run by default) and `interim-start.sh` does the same after a start that changed the address.
-On every build host, install `train/host/tmp-janitor.sh` as the train user's cron job (`17,47 * * * * ~/tmp-janitor.sh --apply`)
+On every build host, install `train/host/tmp-janitor.sh` as the train user's cron job (`17,47 * * * * ~/tmp-janitor.sh --apply`), executable (`install -m 755`; cron runs it directly, and on 15 Dec 2026 a reinstall through `base64 -d >` dropped the bit and two cron passes failed silently until the hourly check caught it)
 and stop the boot from emptying /tmp (`/etc/tmpfiles.d/tmp.conf`: `d /tmp 1777 root root -`): on 15 Dec 2026 an unbounded /tmp
 held worker_b's boot for over an hour. Give each build host an Elastic IP when it is made (worker_b has 198.51.100.14 since 15 Dec 2026): its address then
 survives a stop, start or resize, and the repoint is needed only once, at the attach. Attach it between signer rounds,
