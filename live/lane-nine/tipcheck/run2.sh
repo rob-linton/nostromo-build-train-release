@@ -90,6 +90,24 @@ step() {   # step <tier> <name> <command...>
   case $rc in 0) ;; DISK-GUARD) REDS="$REDS $name(disk)" ;; *) if [ "$name" = clippy-workspace ]; then REDS="$REDS $(clippy_red_name "$L/$M-$name.out")"; else REDS="$REDS $name"; fi ;; esac   # L9 14 Dec: a mid-run disk-guard stop is could-not-look, not red
 }
 
+# L9 15 Dec (observer 13:36 AEDT): the chat suite's count and failing files, from flutter's expanded reporter. "+N" on the
+# last progress line is the passed count, "-N" the failed count; a test line ending " [E]" names its file. Zero tests run
+# (passed + failed = 0) is red; a red chat-test is renamed chat-test(<files>) in REDS so the verdict line names them.
+chat_counts() {   # chat_counts <out-file>
+  local f=$1 last n x ff
+  last=$(grep -aoE '^[0-9]+:[0-9]+ \+[0-9]+( ~[0-9]+)?( -[0-9]+)?' "$f" 2>/dev/null | tail -n 1)
+  n=$(printf '%s' "$last" | sed -nE 's/^[0-9:]+ \+([0-9]+).*/\1/p'); x=$(printf '%s' "$last" | sed -nE 's/.* -([0-9]+)$/\1/p')
+  n=${n:-0}; x=${x:-0}
+  ff=$(grep -aE ' \[E\]$' "$f" 2>/dev/null | grep -oE '[A-Za-z0-9_]+_test\.dart' | sort -u)
+  echo "TC-COUNT T:chat-test passed=$n failed=$x files-failed=$(printf '%s\n' "$ff" | grep -c .)"
+  [ -n "$ff" ] && echo "CHAT-FAILED-FILES: $(printf '%s\n' "$ff" | head -n 8 | paste -sd, -)$( [ "$(printf '%s\n' "$ff" | grep -c .)" -gt 8 ] && echo ' (+more)')"
+  if [ $((n + x)) -eq 0 ]; then
+    case " $REDS " in *" chat-test "*|*" chat-test(disk) "*) ;; *) echo "== rc=ZERO-TESTS T:chat-test"; REDS="$REDS chat-test(zero-tests)" ;; esac
+  elif [ -n "$ff" ]; then
+    case " $REDS " in *" chat-test "*) REDS=$(printf '%s' " $REDS " | sed "s# chat-test # chat-test($(printf '%s\n' "$ff" | head -n 8 | paste -sd, -)) #"); REDS=${REDS% }; REDS=${REDS# } ;; esac
+  fi
+}
+
 # L9 14 Dec (XO + observer, 21:4xZ): since the test fold (Captain 12 Dec) `--test <stem>` names no target ("no test target
 # named ..."), so these steps went red having run nothing. fold_step translates with the TIP's own scripts/api-test-fold.py
 # `args` (the same rewrite L6's fold-translate.sh uses; a pre-fold tip comes back unchanged) and runs the one line it
@@ -126,6 +144,14 @@ if [ -n "$FAST" ]; then
     done
   done
   for d in chat frontend; do [ -f "$d/pubspec.yaml" ] && step flutter "flutter-analyze-$d" bash -c "cd $d && flutter pub get >/dev/null && flutter analyze --no-pub"; done
+  # L9 15 Dec (observer 13:36 AEDT): the chat package's WHOLE test suite in both fast tiers (main-fast, int-fast), after the
+  # cheap steps and BEFORE clippy, so a chat red is known in the first minutes of a pass. Sequential, not beside the rust
+  # tier: node_a has 12 cores and clippy/check run -j8, and step() then keeps its disk guard, stop handling and red
+  # accounting. Zero tests run is red ("(zero-tests)"), as in fold_step; a red names its failing test files (up to 8).
+  if [ -f chat/pubspec.yaml ]; then
+    step flutter chat-test bash -c "cd chat && flutter pub get >/dev/null && flutter test --no-pub --reporter expanded"
+    chat_counts "$L/$M-chat-test.out"
+  fi
   FQ=$(echo "$F,cluster-mode" | tr ',' '\n' | sed 's#^#sample_project-api/#' | paste -sd, -)
   step rust clippy-workspace bash -c 'cd backend && cargo clippy --locked --workspace --all-targets --keep-going -j8 -- -D warnings'
   step rust check-shipped-features bash -c "cd backend && cargo check --locked --workspace --all-targets --keep-going -j8 --features $FQ"
