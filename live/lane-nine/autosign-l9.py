@@ -2317,6 +2317,61 @@ def xo_require(p, H, path=None):
         out.append(f'R: XO-REQUIRE {" ".join(f[2:])} green at {H[:8]} ({ruling.strip() or "XO order"})')
     return out
 
+# L9 15 Dec REVIEW-VERDICT (observer, after the replay of 126 merges since 15 Dec 00:00Z: 5 merged before L9's verdict, 18 with
+# none found): no change signs without an L9 review verdict at EXACTLY its head. REVIEW_VERDICT_FILE is append-only, written only by
+# /var/tmp/lane-nine/verdict.py (it checks the head against the live PR head), one line "<PR>\t<head40>\t<CLEAN|HIGH>\t<utc>\t<note>".
+# The LAST line at this PR's head decides: CLEAN passes, HIGH refuses with its note. No line at this head: a CLEAN at an older head
+# names the delta L9 reads; none at all says so. A malformed line, or a file that cannot be read, refuses every change (fail closed).
+# There is no exempt class (syncs, windows and one-line PRs included), and it is added after the one-offs: nothing drops it.
+REVIEW_VERDICT_FILE = '/var/tmp/lane-nine/review-verdicts.tsv'
+REVIEW_VERDICT_WAIT = '/var/tmp/lane-nine/review-verdict-wait.tsv'
+_RV_LINE = re.compile(r'([1-9][0-9]{0,6})\t([0-9a-f]{40})\t(CLEAN|HIGH)\t(20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z)\t([^\t]*)')
+def _rv_read(path=None):
+    """(lines by PR {pr: [(head40, verdict, utc, note)]}, error or None). Comment ('#') and blank lines are skipped."""
+    fp = path or REVIEW_VERDICT_FILE
+    try: text = open(fp, encoding='utf-8', errors='strict').read()
+    except FileNotFoundError: return {}, None
+    except (OSError, UnicodeDecodeError) as e: return None, f'unreadable ({type(e).__name__})'
+    out = {}
+    for n, l in enumerate(text.splitlines(), 1):
+        if not l.strip() or l.startswith('#'): continue
+        mt = _RV_LINE.fullmatch(l)
+        if not mt: return None, f'line {n} malformed'
+        out.setdefault(int(mt.group(1)), []).append(mt.groups()[1:])
+    return out, None
+def review_verdict(p, H, path=None):
+    """[] when the last L9 verdict at exactly head H is CLEAN; otherwise one 'V:' reason."""
+    by, err = _rv_read(path)
+    if err: return [f'V: the L9 review-verdict file is {err}: fail closed, every change refuses until L9 fixes it']
+    mine = by.get(int(p), [])
+    at = [g for g in mine if g[0] == H]
+    if at:
+        if at[-1][1] == 'CLEAN': return []
+        return [f'V: L9 HIGH at {H[:8]} ({at[-1][3][:160] or "no note"}): the fix needs an L9 CLEAN at its own head']
+    if mine:
+        g = mine[-1]
+        if g[1] == 'CLEAN': return [f'V: L9 CLEAN is at {g[0][:8]}; L9 reads the delta {g[0][:8]}..{H[:8]}']
+        return [f'V: L9 HIGH at {g[0][:8]} ({g[3][:160] or "no note"}); L9 reads the fix {g[0][:8]}..{H[:8]}']
+    return [f'V: no L9 review verdict at {H[:8]}']
+def review_verdict_sig(p, path=None):
+    """Skip-cache key part: this PR's own verdict lines (or the file error), so a verdict re-grades only its own PR."""
+    by, err = _rv_read(path)
+    return 'rv-err:' + err if err else 'rv:' + hashlib.sha256(repr(by.get(int(p), [])).encode()).hexdigest()[:16]
+def rv_wait_update(p, H, why, now=None, path=None):
+    """--sign rounds only: keep '<PR>\t<head40>\t<first utc>\t<first epoch>' while V: is the ONLY reason (the change would SIGN but
+    for L9's verdict); drop the PR's line otherwise. verdict-watchdog.sh pages L9 (who relays to the XO) after 15 minutes."""
+    fp = path or REVIEW_VERDICT_WAIT; now = int(now if now is not None else time.time())
+    try: old = [l.split('\t') for l in open(fp).read().splitlines() if l.count('\t') == 3]
+    except FileNotFoundError: old = []
+    keep = [f for f in old if f[0] != str(p)]
+    if why and all(w.startswith('V: ') for w in why):
+        prev = [f for f in old if f[0] == str(p) and f[1] == H]
+        keep.append(prev[0] if prev else [str(p), H, time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now)), str(now)])
+    if keep == old: return
+    tmp = fp + f'.tmp{os.getpid()}'
+    with open(tmp, 'w') as fh: fh.write(''.join('\t'.join(f) + '\n' for f in keep))
+    os.replace(tmp, fp)
+
 XO_GO_FILE = '/var/tmp/lane-nine/xo-go-oneoff.txt'
 def xo_go_apply(p, H, why, path=None):
     """Pure-ish: returns (why_kept, notes). Reads path (default XO_GO_FILE); unreadable -> nothing dropped."""
@@ -4623,7 +4678,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-15.85+sec:'   # .85 L9 15 Dec #86863: GENPAGES sync exemption for any lane's PR/l<N>-sync-main-into-int (was L1's name only)   # was: .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
+GRADE_VERSION = '2026-12-15.86+sec:'   # .86 L9 15 Dec REVIEW-VERDICT gate (observer): V: no sign without an L9 CLEAN at exactly the head   # was: .85   # .85 L9 15 Dec #86863: GENPAGES sync exemption for any lane's PR/l<N>-sync-main-into-int (was L1's name only)   # was: .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
 _GV77 = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
 _GV76 = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
 _GV75 = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)
@@ -4659,6 +4714,7 @@ def skip_sig(p, m, H, logs):
     glob = [_st(x) for x in (RR + '/void-rows.txt', RR + '/required-rows.txt', XO_GO_FILE, ETX_PAIR_FILE, RR + '/hold-int.txt', RR + '/hold-exempt.txt',
                              RR + '/automerge-stopped.txt', RR + '/automerge-stopped-int.txt', RR + '/receipt-notes/' + H, f'{RR}/HOLD-{p}.txt', os.path.join(OK, H))]
     glob += [_st(x) for x in sig_data_files(H)]
+    glob += [review_verdict_sig(p)]   # .86 REVIEW-VERDICT: a verdict re-grades its own PR only
     return hashlib.sha256(json.dumps([H, m.get('state'), m.get('isDraft'), m.get('baseRefName'), m.get('title'), roll, arms, rows, glob, GRADE_VERSION]).encode()).hexdigest()[:16]
 def skip_check(p, m, sig, cache, now):
     try: age_d = (now - calendar.timegm(time.strptime(m.get('createdAt') or '', '%Y-%m-%dT%H:%M:%SZ'))) / 86400
@@ -7387,6 +7443,12 @@ def main():
             try:   # BODY-KW (optimiser ask, install-first): only a change that would SIGN pays the extra gh read
                 if not why: why += body_kw_reasons(p)
             except Exception as e_: why.append(f'B: merge bar closing-keyword check could not run ({type(e_).__name__}): fail closed, the next round retries')
+            try:   # .86 REVIEW-VERDICT (observer 15 Dec): an L9 CLEAN at exactly this head; after the one-offs and BODY-KW, so nothing drops it
+                why = why + review_verdict(p, H)
+            except Exception as e_: why = why + [f'V: the L9 review-verdict check could not run ({type(e_).__name__}): fail closed']
+            if sign and not recheck:
+                try: rv_wait_update(p, H, why)
+                except Exception as e_: ignored.append(f'REVIEW-VERDICT wait record not written ({type(e_).__name__}): the 15-minute page may be late')
             green = sorted(f for f, v in logs.items() if v['end'] == 'DETACHED-END rc=0')
             lf_ = look_failed(why, bool(COLLECT_FAIL) or frc != 0)   # landing review HIGH 1: from the failure state, not only the wording
             if recheck:
