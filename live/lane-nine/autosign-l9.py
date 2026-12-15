@@ -564,6 +564,10 @@ _SMAP_V2 = {
     'scripts/test-postinst-catalog-account-adopt.sh': ('test-postinst-catalog-account-adopt: (?P<n>[0-9]+)/(?P<t>[0-9]+) passed', lambda m: _n(m) if _n(m) == _n(m, 't') else 0),   # scripts/test-postinst-catalog-account-adopt.sh:113 at 0a6af258
     'scripts/test-provision-appliance.sh': ('VERDICT=PASS arms=(?P<n>[0-9]+) floor=(?P<f>[0-9]+)', lambda m: _n(m) if _n(m) >= _n(m, 'f') >= 1 else 0),   # scripts/test-provision-appliance.sh:18,26,354 at 0a6af258
     'scripts/test-provision-keeps-release-set.sh': ('RESULT: (?P<n>[0-9]+) passed, 0 failed', _n),   # scripts/test-provision-keeps-release-set.sh:190 at 0a6af258
+    # .79 L9 15 Dec (#86776, observer YES option 1 + XO minute 14 Dec; observer 15:48 AEDT 15 Dec condition): its own last line (:689 at
+    # 33fdc039) "== $((T-F))/$T passed, $F failed ==". GREEN only when F is 0 AND N equals T (the backref): "5/6 passed, 1 failed" and
+    # "5/6 passed, 0 failed" (a skipped case) are not green; no line is no data. Fixture: stage-16776/test-16776-map.sh.
+    'scripts/test-run-ExampleOrg-io-battery.sh': (r'== (?P<n>[1-9][0-9]*)/(?P=n) passed, 0 failed ==', _n),
 }
 _SMAP_CMD_V2 = {
     'scripts/brand/check-manual-assets.py': 'env -C \\.\\. python3 scripts/brand/check-manual-assets\\.py --build',
@@ -594,6 +598,8 @@ _SMAP_DENY_V2 = {
     'scripts/release-ledger.sh': ["RELEASE_LEDGER_DIR"],
     'scripts/test-build-vm-queue.sh': ["TEST_BVM_*"],   # L9 13 Dec VMQ: TEST_BVM_PROG redirects the program under test (:13); TEST_BVM_QUIET/TMP ride along
     'scripts/ExampleOrg-io-feature-battery.sh': ["SAMPLECI_FEATURES_SETTLE_SECS", "SAMPLECI_VECTOR_TEXT_WAIT_SECS"],
+    # .79 (#86776): the gate's own fakes (FAKE_ARC_*, SC_LEGS) and the runner's env inputs (EXAMPLEORGIO_*, SSM_SECRETS_TOOL, SAMPLECI_ICEBERG_URL)
+    'scripts/test-run-ExampleOrg-io-battery.sh': ["FAKE_ARC_*", "SC_LEGS", "EXAMPLEORGIO_*", "SSM_SECRETS_TOOL", "SAMPLECI_ICEBERG_URL"],
     'scripts/test-bake-addon-staging.sh': ["SAMPLECI_*", "BAKE_*", "OCR_*", "LLM_*", "GWCIDR", "GW_BOXKEY_FILES", "EXAMPLEORG_GW_ETC", "EGRESS_APT_D", "DEB_PATH"],
     'scripts/test-bake-capkill.sh': ["SAMPLECI_*", "SHOW_NO_KILL", "SHOW_REPLACED", "DROPIN_DIR", "BAKE_*", "EXAMPLEORG_GW_ETC", "EGRESS_APT_D"],
     'scripts/test-bake-ner-licence.sh': ["SAMPLECI_*", "NER_*", "BAKE_*", "EXAMPLEORG_GW_ETC", "EGRESS_APT_D"],
@@ -4575,7 +4581,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-15.78+sec:'   # .78 L9 15 Dec READERS-OWN-T (XO ruling (ii)): cheap reader binaries required when the tests lane is not
+GRADE_VERSION = '2026-12-15.79+sec:'   # .79 L9 15 Dec #86776 map: test-run-ExampleOrg-io-battery.sh '== N/N passed, 0 failed ==' (backref) + its deny list (observer 15:48 AEDT)   # was: .78 L9 15 Dec READERS-OWN-T (XO ruling (ii)): cheap reader binaries required when the tests lane is not
 _GV77 = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
 _GV76 = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
 _GV75 = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)
