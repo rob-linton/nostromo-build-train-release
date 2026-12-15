@@ -7,7 +7,8 @@
 set -u
 R=$HOME/fsched
 APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
-export PATH="$HOME/.cargo/bin:$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH" SAMPLECI_AGENT_TEST_NODE="$HOME/opt/node-v24.22.3/bin/node"
+# $HOME/opt/bin: promtool 2.53.2 and redis-sentinel (-> redis-server), worker_b parity (XO via L6, 16 Dec 2026)
+export PATH="$HOME/opt/bin:$HOME/.cargo/bin:$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH" SAMPLECI_AGENT_TEST_NODE="$HOME/opt/node-v24.22.3/bin/node"
 export APIF
 export CARGO_BUILD_JOBS=${FSCHED_JOBS:-10} CARGO_INCREMENTAL=0
 # The Captain, 15 Dec 2026: the test programs need no debug info, and are kept built between passes so only the ones
