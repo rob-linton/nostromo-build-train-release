@@ -73,6 +73,15 @@ while :; do
     for d in $(psql -h localhost -d postgres -Atc "select datname from pg_database where datname ~ '^sample_project_ci_s[0-9]+$'" 2>/dev/null); do
       psql -h localhost -d postgres -qc "drop database if exists \"$d\" with (force)" >/dev/null 2>&1; done
     echo "$(date -u +%FT%TZ) START $b $sha disk=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$R/loop.log"
+    # S19.7 (XO and observer 15 Dec 2026): once the pass's commit has #86842 (the lane's kmip_interop_env), the KMIP
+    # test server runs for the pass, as builder on loopback (scripts/kmip-test-server/start.sh), and the whole step
+    # requires it, as the pre-cut row does. Stopped at the end of the pass.
+    kmip=0; unset CHECK_TESTS_LANE_KMIP
+    if grep -q 'kmip_interop_env' "$R/$b/scripts/check-tests-lane.sh" 2>/dev/null; then
+      kmip=1; export CHECK_TESTS_LANE_KMIP=require
+      ( cd "$R/$b" && timeout 900 bash scripts/kmip-test-server/start.sh start ) > "$L/kmip-start.log" 2>&1 9>&-
+      echo "$(date -u +%FT%TZ) KMIP start rc=$? $(grep -m1 -oE 'KMIP-TEST-SERVER OK[^ ]*( [^ ]+){0,2}|COULD-NOT-LOOK.*' "$L/kmip-start.log" | cut -c1-120)" >> "$R/loop.log"
+    fi
     step whole "$L/whole.log" bash ../scripts/check-tests-lane.sh --all
     step api-full "$L/api.log" ../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF" -E "not test(/^pr_2026_12_08_w1_off_is_main_tripwire_tests::/)" --no-fail-fast
     mkdir -p "$HOME/review_lane/raw" "$HOME/review_lane/keep"
@@ -87,6 +96,7 @@ while :; do
     for f in $NOTYET; do printf 'NOT-RUN\tT:%s\t0\t0\t-\t0s\n' "$f" >> "$res.part"; done
     echo "END $prc $(date -u +%FT%TZ) sha=$sha disk=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$res.part"; mv "$res.part" "$res"
     # a pass where no test ran is a harness fault, not a result: leave the tip unmarked and retry after the pause
+    [ "$kmip" = 1 ] && ( cd "$R/$b" && timeout 300 bash scripts/kmip-test-server/start.sh stop ) >> "$L/kmip-start.log" 2>&1 9>&-
     if [ "$ran" -gt 0 ]; then echo "$sha" > "$R/last-$b"; else sleep 300 9>&-; fi; echo "$(date -u +%FT%TZ) END $b $s8 rc=$prc" >> "$R/loop.log"
     # a new copy of this script (fsched-sync.sh puts it here) takes over between passes, never mid-build
     [ "$(md5sum "$R/sched-loop.sh" | cut -c1-32)" = "$ME" ] || { echo "$(date -u +%FT%TZ) RELOAD" >> "$R/loop.log"; exec bash "$R/sched-loop.sh"; }
