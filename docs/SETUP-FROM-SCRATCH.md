@@ -94,7 +94,7 @@ curl -s https://service.invalid/reference
 
 ## Part 1: the build hosts
 
-What a finished host is, as read on 9 Dec 2026: a c7i.24xlarge (96 vCPU, 185 GB) in ap-southeast-2 with Name tag
+Since 15 Dec 2026 worker_b runs as a c7i.12xlarge (48 vCPU; the Captain's halving, with slots 16 and LOAD-HOLD 45). What a finished host is, as read on 9 Dec 2026: a c7i.24xlarge (96 vCPU, 185 GB) in ap-southeast-2 with Name tag
 `worker-1` or `-2`; Ubuntu 24.04; one gp3 root volume; login `builder`, key only; Rust 1.94;
 PostgreSQL 16 and Redis 7 on loopback; 22 slots on worker_a and 24 on worker_b.
 
