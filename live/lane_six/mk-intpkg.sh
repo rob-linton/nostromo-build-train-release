@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # mk-intpkg.sh <sha40> <INT|MAIN> <note>: one sampleci .deb package step (l6pkm-30c6 shape, step 1 only) at the sha; prints the step line.
+# RULE (L6 16 Dec, observer 03:47 AEDT, after l6pkm+l6pkn built the same sampleci .deb at 90d64a85): ONE sampleci build per sha. Before placing
+# any package row, ls $HOME/review_lanepkg/out/*<sha8>*/sampleci/*.deb on worker_b and grep CHANGES for a pk row at that sha; a later set
+# (core/nas, D46, walks) reuses that .deb (core+nas-only step, l6pkc form) instead of building sampleci again.
 set -eu
 python3 - "$1" "$2" "$3" <<'PY'
 import sys, re, base64
