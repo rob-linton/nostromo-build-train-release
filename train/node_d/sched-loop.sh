@@ -12,7 +12,7 @@ export CARGO_BUILD_JOBS=${FSCHED_JOBS:-10} CARGO_INCREMENTAL=0
 # Families of the scheduled set not yet in this loop (each is written NOT-RUN in every result file until it joins):
 NOTYET="serial-tail cluster-tripwire buildcheck fe-chat-full lint gates34 feature-variants cutready-nonbackend codeql coverage-inventory"
 mkdir -p "$R/res" "$R/logs"
-ME=$(md5sum "$0" | cut -c1-32)
+ME=$(md5sum "$R/sched-loop.sh" | cut -c1-32)
 exec 9>"$R/loop.lock"; flock -n 9 || { echo "another loop holds $R/loop.lock"; exit 0; }
 
 counts() { # tests-run and failed from one log: nextest's Summary line, else the sum of cargo's "test result" lines
@@ -44,6 +44,8 @@ while :; do
     echo "END $prc $(date -u +%FT%TZ) sha=$sha disk=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$res.part"; mv "$res.part" "$res"
     # a pass where no test ran is a harness fault, not a result: leave the tip unmarked and retry after the pause
     if [ "$ran" -gt 0 ]; then echo "$sha" > "$R/last-$b"; else sleep 300 9>&-; fi; echo "$(date -u +%FT%TZ) END $b $s8 rc=$prc" >> "$R/loop.log"
+    # a new copy of this script (fsched-sync.sh puts it here) takes over between passes, never mid-build
+    [ "$(md5sum "$R/sched-loop.sh" | cut -c1-32)" = "$ME" ] || { echo "$(date -u +%FT%TZ) RELOAD" >> "$R/loop.log"; exec bash "$R/sched-loop.sh"; }
   done
   [ $did = 0 ] && sleep 300 9>&-
 done
