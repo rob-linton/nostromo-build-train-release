@@ -100,6 +100,8 @@ FEU="T:frontend-unit|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/b
 # L6 15 Dec (XO MAIN RED MAJOR, observer repeat-preventer): chat analyze now runs as the tip check flutter-analyze-chat does
 # (tipcheck/run.sh:68: cd chat && flutter analyze --no-pub, infos FATAL, whole package); was --no-fatal-infos lib test (#86576 info slipped).
 # S13.19 (L6 14 Dec): the paths that trigger T:agent-eval-py (step (f)); the step itself is rr/aev-step.txt (@H8@ = head8).
+TOOLDEF_RE='^(backend/crates/sampleci-agent/src/(chat_tools|contract)\.rs|backend/crates/sampleci-mcp/src/contract\.rs|chat/lib/features/mcp/dispatch/mcp_tool_mapping\.dart|chat/lib/features/mcp/contract/[^/]+\.dart)$'
+TOOLDEF_STEP='T:reader-chat-contract-tests|bash -o pipefail -c '"'"'export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null || exit 9; o=$(mktemp); flutter test test/mcp/mcp_contract_test.dart test/chat/s13_10_every_tool_titled_test.dart test/agents/s13_10_card_edit_test.dart > $o 2>&1; r=$?; grep -E "\[E\]|Expected:|Actual:|Which:" $o | head -n 30; tail -n 8 $o; git checkout -q -- pubspec.lock 2>/dev/null; rm -f $o; exit $r'"'"''
 AEV_RE='^(backend/crates/sampleci-agent/src/(engine|runner|instructions|effort|contract)\.rs|backend/crates/sampleci-agent/src/bin/|backend/crates/sample_project-inference/src/adapters/common\.rs|backend/crates/sampleci-mcp/skills/|tools/agent-eval/)'
 AEV_FILE=${AUTOONE_AEV_FILE:-$RR/aev-step.txt}
 CHA="T:analyze|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null && flutter analyze --no-pub 2>&1 | tail -n 60'"
@@ -191,6 +193,13 @@ for line in sys.stdin:
         print("T:%s|( @TL@ cargo test --locked --no-fail-fast %s -- --test-threads=1 )" % (lab, ARGS[k]))
 '
   fi
+  # (h) READER EDGE: runner tool definitions -> the chat app's contract tests (L6 16 Dec, XO/observer queue line after #86910
+  # merged without them and main went red at c9f10468). A change to sampleci-agent's chat_tools.rs or contract.rs, sampleci-mcp's
+  # contract.rs, or the chat's MCP tool mapping owes chat/test/mcp/mcp_contract_test.dart, s13_10_every_tool_titled_test.dart
+  # and s13_10_card_edit_test.dart, one named flutter step. Cause read 16 Dec: #86910 (8557b97c) bumped kMcpContractVersion in
+  # chat/lib/features/mcp/contract/mcp_contract.dart and added tools to mcp_phase2_tools.g.dart, which the tests read: so that dir is in the pattern. Changed parts only: nothing else gains the step. AUTOONE_TOOLDEF=0 = off.
+  if [ "${AUTOONE_TOOLDEF:-1}" != 0 ] && grep -qE "$TOOLDEF_RE" <<< "$fl" && ! hv reader-chat-contract-tests; then
+    echo "$TOOLDEF_STEP"; fi
   return 0; }
 # ---- v9 (STAGED) ------------------------------------------------------------------------------------------------------------
 # why_read <PR> <head40>: the signer's own grade of this head, every reason. Lines: "LOOK ok|fail <why>", "WHY <reason>" (all of
