@@ -173,6 +173,7 @@ Last updated: 11 Dec 2026 11:22Z (22:22 AEDT), by a read of the clock. Live: **c
 | A153 | 2026-12-15 | Live page: worker_a (stopped) no longer shown; worker_b read as 48 cores, its slots from L6's rr/SLOTS-RETIRED (16 of 32) | the Captain, 19:4x AEDT | LIVE | this commit |
 | A154 | 2026-12-15 | node_d: main and int alternate across restarts (~/fsched/next); FSCHED-LOOP pages a pass that ran no test (END ran=0) | optimiser (observer: int never ran since 00:53Z) | LIVE | this commit |
 | A155 | 2026-12-15 10:31-10:39Z | worker_b boot rescue: volume on a temp helper (i-revision-322af3d94, terminated), /tmp moved to /old-tmp-20261215, tmpfiles override `d /tmp 1777 root root -`; worker_a started 10:00Z and stopped again; new IP 198.51.100.142 | the Captain ([private quotation omitted]) | DONE; open: delete /old-tmp-20261215, /tmp janitor on every build host | - |
+| A156 | 2026-12-15 10:40-10:41Z | worker_a (i-revision-d437d9c46, c7i.24xlarge) TERMINATED and its 8 TB root volume vol-revision-66495f6ca DELETED | the Captain, 21:40 AEDT ("terminate it", [private quotation omitted]) | DONE; no undo | - |
 | P1 | PARKED on the Captain's restart (they do not move merges): the engine switches HINTNUM, PICK-CHARGE-WINDOW (cleared as a piece), TLSCOPE; the combined engine swap; the guest launch path | parked 9 Dec ~07:23Z | branches hintnum-switch, charge-window, tl-scope-only, guest-launch | Resume only if a merge measurement shows they matter |
 
 ## Pacing changes made on 8 to 9 Dec (UTC), with their results
