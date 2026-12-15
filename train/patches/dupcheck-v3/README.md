@@ -43,3 +43,24 @@ The other 30 drops are kept exactly as before.
 
 Install is the observer's call. Then: `.bak`, `cp`, `py_compile`, re-run both fixtures on the installed file, and a
 line in `rr/CHANGES`.
+
+## Installed 16 Dec 2026 13:26Z
+
+- The observer said YES at 00:25:28 AEDT. The installed sha256 is `c4fcbf7716791c21…`, which equals the staged file.
+- The undo is `rr/dupcheck.py.bak-opt-v3void-*`.
+- Both fixtures, run on the installed file: 10/10 and 56/56.
+- The smoke on the live store, for #86860 rustfmt: dropped by `l6fm16860-9b8fd790-2`, L6's hand re-run, which ended
+  rc 0 and is not VOID.
+
+## v3.1, staged for the observer's read (`dupcheck-v3.1.diff`, `fixture6.sh`)
+
+The observer's follow-up: `void_tags()` now catches only `FileNotFoundError`.
+
+- A missing `void-rows.txt` still means nothing is voided.
+- An unreadable one raises, so the run reaches the module's "any error = keep everything" path: no KEEPIDX or
+  SKIPALL is printed, and the caller launches unchanged.
+
+Fixture results:
+
+- `fixture6.sh` (fixture5 plus arms U1 and U2): v3.1 passes 13/13. The installed v3 fails U2.
+- `fixture3-rc.sh`: 56/56 on v3.1.

@@ -1,0 +1,20 @@
+--- dupcheck.py.live	2026-12-16 00:26:39.721964701 +1100
++++ dupcheck.py	2026-12-16 00:26:39.732365741 +1100
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env python3
+-"""dupcheck.py v3 (optimiser 16 Dec 2026: ended-green = what the signer credits; v2 optimiser 13 Dec 2026; v1 Captain "get the duplicate test fix installed now"; v2 narrowing on the observer's
++"""dupcheck.py v3.1 (optimiser 16 Dec 2026: v3.1 an unreadable void-rows.txt keeps everything; v3 ended-green = what the signer credits; v2 optimiser 13 Dec 2026; v1 Captain "get the duplicate test fix installed now"; v2 narrowing on the observer's
+ direction 21:41 AEDT after L9's review). Called by rr/slotdefault.sh when a queue-X-l1-rows-run.sh or queue-X-gated*.sh launch
+ has its slot. A test step is dropped only when THE SAME TEST already ran or is running at the SAME 40-hex head:
+   same test = same label AND same whitespace-normalised command (the T:<label>|<cmd> token in the row's rr/launch/<tag>.json);
+@@ -113,8 +113,8 @@
+     """Rows L6 has voided (rr/void-rows.txt, '<tag> <reason>'): the signer treats them as never run."""
+     try:
+         return {l.split()[0] for l in open(RR + '/void-rows.txt') if l.strip() and not l.startswith('#')}
+-    except OSError:
+-        return set()
++    except FileNotFoundError:   # v3.1 (observer 00:25 AEDT 16 Dec): no file = nothing voided yet; any other read error
++        return set()            # reaches main's "any error = keep everything" (no KEEPIDX/SKIPALL: the launch runs as given)
+ 
+ 
+ def rows_at(head, gl):
