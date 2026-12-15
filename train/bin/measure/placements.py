@@ -61,7 +61,9 @@ _RU = re.compile('^' + _T + r' RULED (\S+) pr=(\d+|-) head=([0-9a-f]{6,40}) :: (
 # ... and it names who gave the word and when, as the other one-off lines do (the observer, 8 Dec): the XO or the
 # observer, and a clock time. A RULED line without both is a line that could not be read, and withdraws nothing.
 _WHO = re.compile(r'\b(XO|observer)\b', re.I)
-_WHEN = re.compile(r'\b\d{1,2}:\d\d')
+_WHEN = re.compile(r'\b\d{1,2}:\d[\dx]')   # 16 Dec (observer): '09:3xZ', a minute known to the ten, is a clock time too
+BAD_NEW_S = 86400         # unreadable lines written this recently are named in the dropped-rows warning (16 Dec, the observer:
+                          # the same 9 Dec lines named on every page meant nothing); older ones are counted by the CLI only
 RULED_SHOW_S = 86400      # a withdrawal is shown on the status page, with the text it withdrew, for this long
 
 
@@ -182,7 +184,8 @@ def word_form(tag, head):
     return re.compile('^' + re.escape(tag[:-len(h) - 1]) + '-[a-z][a-z0-9]{0,15}-' + re.escape(h) + '$')
 
 
-def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WINDOW_S, old_s=OLD_S, count_s=COUNT_S, done=None):
+def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WINDOW_S, old_s=OLD_S, count_s=COUNT_S, done=None,
+          launched_pr=None, waiting_prs=None):
     """Pure. Which NOT-LAUNCHED lines are still open, and the counts for the status page.
       lines     raw lines, oldest first (file order is the order of events)
       changes   {change number (str): (state, head)} from the event store
@@ -192,24 +195,41 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
     a release row at a fixed commit only (pr=-, tag on a release tag line), head-moved or not-due; (2) its change is open at
     that head, or it is such a release row; (3) no LAUNCHED line of the same second or later has the
     same tag and head (the tag as written, or with the commit appended once more); (4) the store shows no row of that tag
-    (either form) and head placed or started at or after the line's second.
+    (either form) and head placed or started at or after the line's second; (5) (16 Dec 2026, the observer: two false
+    pages in two hours, #86898 and #86920, each refused by the draft rule and re-placed by its lane under a NEW name at the
+    same head) -- this one only marks the row 'answered', for the ROWS-DROPPED-AND-OWED warning -- no row of the same change at the same head, under any name, was launched (a LAUNCHED line, or the store's
+    launched_pr {(change, h8): time}) at or after the line's second, and no row of that change waits at the slot picker
+    (waiting_prs). A refused row's steps are never recorded (the refusal comes before its launch record), and a draft
+    re-place is narrower by design, so the steps cannot be compared: the re-place under any name answers the line.
     Also 'repeats': rows (tag = name and commit) with REPEAT_WARN or more LAUNCHED lines in the last REPEAT_S, a relaunch loop.
     -> {'bad', 'bad_first', 'counts' {LAUNCHED and each word: n in the last count_s}, 'notdue' [changes], 'open' [...],
         'old' [...] (open, older than window_s: counted, not paged)}; each open item is one row (tag and head) with its
         first line's time, word and text, the number of attempts, and 'page'/'cls' when the row is one that pages."""
-    recs, bad, bad_first = [], 0, None
+    recs, bad, bad_first, bad_new, bad_new_first, ruled_void = [], 0, None, 0, None, 0
     for raw in lines:
         if not raw.strip():
             continue
         p = parse(raw)
         if p is None:
+            if _RU.match(raw):
+                ruled_void += 1            # a RULED line naming no XO/observer word and clock time: read, withdraws nothing (16 Dec)
+                continue
             bad += 1
             bad_first = bad_first or raw[:160]
+            m = re.match(_T, raw)        # an undated line cannot be placed in time: it counts as new
+            if not m or calendar.timegm(time.strptime(m.group(1), '%Y-%m-%dT%H:%M:%SZ')) >= now - BAD_NEW_S:
+                bad_new += 1               # written in the last day: something is writing bad lines NOW
+                bad_new_first = bad_new_first or raw[:160]
             continue
         recs.append(p)
     last_launch_t = {}                     # (tag, head) -> time of its last LAUNCHED line
     again = collections.OrderedDict()      # tag -> times of its LAUNCHED lines in the last REPEAT_S
     last_ruled = {}                        # (tag, head) -> index of its last RULED line
+    pr_launch_t = dict(launched_pr or {})  # (change, h8) -> latest launch of ANY row of that change at that head
+    for p in recs:
+        if p['kind'] == 'LAUNCHED' and p['pr'] != '-':
+            k = (p['pr'], p['head'][:8])
+            pr_launch_t[k] = max(p['t'], pr_launch_t.get(k, 0))
     for i, p in enumerate(recs):
         if p['kind'] == 'RULED':
             last_ruled[(p['tag'], p['head'])] = i
@@ -271,6 +291,10 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
             continue
         if last_ruled.get((p['tag'], p['head']), -1) > i:
             continue                       # withdrawn by a later RULED line for this row and commit
+        # (5) above: re-placed under another name at this head, or waiting at the picker. The row stays OPEN (it still pages
+        # through ROW-NOT-LAUNCHED when it is one that pages) and is marked 'answered': the ROWS-DROPPED-AND-OWED warning
+        # leaves it out (the observer, 16 Dec: that warning said nobody had put such rows back, twice, wrongly).
+        ans = p['pr'] != '-' and (pr_launch_t.get((p['pr'], p['head'][:8]), 0) >= p['t'] or p['pr'] in (waiting_prs or ()))
         if p['t'] < now - old_s:
             continue
         k = (p['pr'], p['tag'])
@@ -285,8 +309,9 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
             elif p['pr'] in exempt:
                 cls = 'named on an EXEMPT line of rr/HOLD-INTEGRATION'
             rows[k] = {'pr': p['pr'], 'tag': p['tag'], 'head': p['head'], 'why': word, 'said': p['why'], 't': p['t'], 'text': p['text'],
-                       'n': 0, 'cls': cls, 'page': bool(cls)}
+                       'n': 0, 'cls': cls, 'page': bool(cls), 'answered': ans}
         rows[k]['n'] += 1
+        rows[k]['answered'] = rows[k]['answered'] and ans   # every attempt answered, or the row is still owed
     allrows = list(rows.values())
     # each withdrawal of the last day, with the text of the lines it withdrew: as easy to audit as the lines themselves
     ruled = []
@@ -295,7 +320,7 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
             took = ['why=%s :: %s' % (q['why'], q['text'][:160]) for q in recs[:i] if q['kind'] == 'NOT-LAUNCHED' and (q['tag'], q['head']) == (p['tag'], p['head'])]
             ruled.append({'t': p['t'], 'tag': p['tag'], 'pr': p['pr'], 'reason': p['text'][:200], 'withdrew': took})
     repeats = [{'tag': t, 'n': len(ts), 'first': ts[0], 'last': ts[-1], 'page': len(ts) >= REPEAT_PAGE} for t, ts in again.items() if len(ts) >= REPEAT_WARN]
-    return {'bad': bad, 'bad_first': bad_first, 'counts': dict(counts), 'notdue': sorted(notdue), 'repeats': repeats, 'ruled': ruled,
+    return {'bad': bad, 'bad_first': bad_first, 'bad_new': bad_new, 'bad_new_first': bad_new_first, 'ruled_void': ruled_void, 'counts': dict(counts), 'notdue': sorted(notdue), 'repeats': repeats, 'ruled': ruled,
             'open': [r for r in allrows if r['t'] >= now - window_s], 'old': [r for r in allrows if r['t'] < now - window_s]}
 
 
@@ -318,14 +343,26 @@ def store_facts(now, state=None):
     c = sqlite3.connect('file:%s?mode=ro' % os.path.join(state or STATE, 'state.db'), uri=True, timeout=5)
     try:
         changes = {str(pr): (st, head or '') for pr, st, head in c.execute('select pr, state, head from changes')}
-        launched, day = {}, 0
+        launched, day, launched_pr = {}, 0, {}
         for stem, sha, t in c.execute('select stem, sha, max(max(coalesce(started_at, 0)), max(coalesce(launched_at, 0)), max(coalesce(queued_at, 0))) '
                                       'from rows where stem is not null and sha is not null group by stem, substr(sha, 1, 8)'):
             launched['%s-%s' % (stem, sha[:8])] = t or 0
+        for pr, sha, t in c.execute('select pr, sha, max(max(coalesce(started_at, 0)), max(coalesce(launched_at, 0)), max(coalesce(queued_at, 0))) '
+                                    'from rows where pr is not null and sha is not null group by pr, substr(sha, 1, 8)'):
+            launched_pr[(str(pr), sha[:8])] = t or 0
         day = c.execute('select count(*) from rows where coalesce(started_at, launched_at, queued_at, 0) > ?', (now - 86400,)).fetchone()[0]
     finally:
         c.close()
-    return changes, launched, day
+    return changes, launched, day, launched_pr
+
+
+def waiting_prs(path):
+    """Read only. The change numbers waiting at the slot picker (rr/slotpick-waiters.tsv: "<stem> #<pr>|<pid>\\t..."), a set
+    of str; empty when the list cannot be read (then nothing is taken as waiting, so a line stays owed)."""
+    try:
+        return {m.group(1) for ln in open(path, errors='replace') for m in [re.search(r'#(\d+)', ln.split('\t', 1)[0])] if m}
+    except OSError:
+        return set()
 
 
 def done_heads(state=None):
@@ -354,9 +391,11 @@ def facts(now, rr=None, state=None, bottoms=None):
     lines, why = read_lines(path, now)
     if lines is None:
         return {'unread': why}
-    changes, launched, day = store_facts(now, state)
+    changes, launched, day, launched_pr = store_facts(now, state)
+    waiting = waiting_prs(os.path.join(rr, 'slotpick-waiters.tsv'))
     res = judge(lines, now, changes, launched, release_class(os.path.join(rr, 'class-release.txt')), bottoms, exempt_prs(os.path.join(rr, 'HOLD-INTEGRATION')),
-                done=done_heads(state))
+                done=done_heads(state), launched_pr=launched_pr, waiting_prs=waiting)
+    res['waiting_prs'] = sorted(waiting)
     res['last_write'] = int(os.path.getmtime(path))
     res['write_fails'] = write_fails(path + '.fail', now)
     res['store_rows_24h'] = day

@@ -555,7 +555,8 @@ def gaveup_facts(rr, now):
 
 
 DROPS_WINDOW_S = _env("DROPS_WINDOW_S", 3 * 86400)   # launchers written in this window are read for dropped rows
-DROPS_OWED_WARN_S = _env("DROPS_OWED_WARN_S", 6 * 3600)   # a dropped row still owed this long after its launcher was written warns
+DROPS_OWED_WARN_S = _env("DROPS_OWED_WARN_S", 6 * 3600)
+PLACEMENT_OWED_GRACE_S = _env("PLACEMENT_OWED_GRACE_S", 900)   # an owed placement line waits this long for its re-place (16 Dec)   # a dropped row still owed this long after its launcher was written warns
 
 
 def launcher_drops(now):
@@ -684,8 +685,12 @@ def rule_rows_dropped_and_owed(f):
     # rest). A row the old reader above already counts (the same change, row name and head) is counted once, there.
     p = f.get("placements") or {}
     seen = {(str(o["pr"]), f"{t}-{o['head']}") for o in d["owed"] for t in o["tags"]} if d else set()
+    # "nothing else of it is running or waiting": the store's queued and running rows here; a change waiting at the slot
+    # picker never reaches this list (its lines are 'answered', placements.py judge (5); #86920's re-place waited there, 16 Dec)
     busy = {str(r.get("pr")) for r in f.get("rows") or [] if r.get("state") in ("running", "queued")}
-    pw = [dict(o, idle=o["pr"] not in busy and o["pr"] not in held) for o in _placement_rows(p, False) if (o["pr"], o["tag"]) not in seen]
+    # a refusal gets PLACEMENT_OWED_GRACE_S for its lane to re-place it before it is counted (#86898's came 91 s later)
+    pw = [dict(o, idle=o["pr"] not in busy and o["pr"] not in held) for o in _placement_rows(p, False)
+          if (o["pr"], o["tag"]) not in seen and f["now"] - o["t"] > PLACEMENT_OWED_GRACE_S and not o.get("answered")]
     pold = [o for o in p.get("old") or [] if (o["pr"], o["tag"]) not in seen]
     ptxt = ""
     if pw or pold:
@@ -750,8 +755,10 @@ def _placement_rows(p, page):
 
 
 def _bad_lines(p):
-    return (f" {p['bad']} line(s) of rr/placements.log could not be read (the first: \"{(p.get('bad_first') or '')[:120]}\")."
-            if (p or {}).get("bad") else "")
+    """Only lines written in the last day (placements.BAD_NEW_S): a writer producing bad lines now. Older ones, and RULED lines
+    that name no XO or observer word and clock time (read, withdraw nothing), are counted by placements.py run by hand (16 Dec)."""
+    return (f" {p['bad_new']} line(s) of rr/placements.log could not be read (written in the last day or undated; the first: "
+            f"\"{(p.get('bad_new_first') or '')[:120]}\")." if (p or {}).get("bad_new") else "")
 
 
 def placements_line(f):

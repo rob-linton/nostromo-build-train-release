@@ -132,13 +132,13 @@ def c05_error_for_a_change_on_an_exempt_line_pages():
 
 @case
 def c06_refused_for_an_ordinary_open_change_is_counted_in_the_warning_and_does_not_page():
-    f = facts([nl(600, "l2t85553-22222222", "85553", "refused"), nl(500, "l2u85553-22222222", "85553", "no-pick"), nl(400, "l4t15900-44444444", "15900", "error")])
+    f = facts([nl(1600, "l2t85553-22222222", "85553", "refused"), nl(1500, "l2u85553-22222222", "85553", "no-pick"), nl(1400, "l4t15900-44444444", "15900", "error")])
     eq(alerts(f), [("ROWS-DROPPED-AND-OWED", "warn")])
     m = msg(f, "ROWS-DROPPED-AND-OWED")
     assert "3 row(s) on 2 open change(s)" in m and "no-pick 1, refused 1, error 1" in m and "#85553" in m and "#85900" in m, m
     assert "rr/placements.log" in m, m
     # the change with nothing else running or waiting is named first
-    f = facts([nl(600, "l2t85553-22222222", "85553", "refused"), nl(400, "l4t15900-44444444", "15900", "error")],
+    f = facts([nl(1600, "l2t85553-22222222", "85553", "refused"), nl(1400, "l4t15900-44444444", "15900", "error")],
               rows=[{"pr": 85553, "state": "running", "tag": "x"}])
     m = msg(f, "ROWS-DROPPED-AND-OWED")
     assert m.index("#85900") < m.index("#85553"), m
@@ -183,6 +183,7 @@ def c09_a_row_with_no_change_pages_only_when_its_tag_is_on_a_release_tag_line():
     f = facts([nl(600, "adhoc-539d2645", "-", "refused")])
     eq(alerts(f), [], "no change and not a release row: nothing can close it, so it is counted only")
     assert "refused 1" in W.placements_line(f)
+    eq(alerts(facts([nl(2000, "adhoc-539d2645", "-", "refused")])), [], "... and past the 15-min grace of the dropped-rows warning (16 Dec)")
 
 
 @case
@@ -201,6 +202,11 @@ def c11_a_line_that_cannot_be_read_is_counted_and_shown_and_the_others_are_still
     eq(f["placements"]["bad"], 2, "the empty line is not a line")
     assert "2 line(s) of rr/placements.log could not be read" in W.placements_line(f), W.placements_line(f)
     assert "2 line(s) of rr/placements.log could not be read" in msg(f, "ROW-NOT-LAUNCHED #86004")
+    # 16 Dec (the observer): an unreadable line older than a day is no longer named on a page (the same 9 Dec lines were named
+    # on every one); it is still counted for the status line and placements.py run by hand
+    f = facts([f"{ts(2 * 86400)} NOT-LAUNCHED l1x86004-11111111 pr=86004 why=refused :: old, no head", nl(600, "l1x86004-11111111", "86004", "refused")])
+    eq(f["placements"]["bad"], 1, "counted")
+    assert "could not be read" not in msg(f, "ROW-NOT-LAUNCHED #86004"), msg(f, "ROW-NOT-LAUNCHED #86004")
 
 
 @case
@@ -253,7 +259,7 @@ def a_row_the_old_reader_already_counts_is_counted_once():
     # launchers still running write the old "SKIP ... no pick" lines; both readers run for a week, joined by tag
     old = {"distinct": 5, "changes": 2, "by_what": {}, "alive": 1, "launchers": 2, "moved": 0, "owed_rows": 1,
            "owed": [{"pr": "85553", "head": "22222222", "draft": False, "base": "main", "in_flight": False, "tags": ["l2t85553"], "first_t": NOW - 9 * H}]}
-    f = facts([nl(600, "l2t85553-22222222", "85553", "no-pick", "SKIP #85553 l2t85553: no pick"), nl(500, "l2u85553-22222222", "85553", "refused")], drops=old)
+    f = facts([nl(1600, "l2t85553-22222222", "85553", "no-pick", "SKIP #85553 l2t85553: no pick"), nl(1500, "l2u85553-22222222", "85553", "refused")], drops=old)
     m = msg(f, "ROWS-DROPPED-AND-OWED")
     assert "1 row(s) on 1 open change(s)" in m and "refused 1" in m and "no-pick 0" in m, m      # the placements part: l2u only
     assert "1 test run(s) on 1 open change(s) were dropped by their launcher" in m, m               # the old part: l2t
@@ -362,7 +368,9 @@ def a_ruled_line_withdraws_the_lines_written_before_it_for_that_row_and_commit()
     for why in ("", " ", "written in error", "XO said so", "at 07:20Z it was withdrawn", "lane 6 07:20Z: mine"):
         f = facts([bad, f"{ts(300)} RULED gated86004-11111111 pr=86004 head=11111111 ::" + (" " + why if why else "")])
         eq(alerts(f), [("ROW-NOT-LAUNCHED #86004", "page")], repr(why))
-        eq(f["placements"]["bad"], 1, repr(why))
+        # 16 Dec (the observer): a RULED line with a reason but no XO/observer word and time is read and counted apart
+        # (ruled_void), not as unreadable; with no reason at all it is still unreadable
+        eq((f["placements"]["bad"], f["placements"]["ruled_void"]), (1, 0) if not why.strip() else (0, 1), repr(why))
     for why in ("XO 07:20Z: in error", "observer 18:14 AEDT 8 Dec (delegated): in error", "Observer YES 7:05: x"):
         eq(alerts(facts([bad, ru(300, "gated86004-11111111", "86004", why)])), [], why)
     eq(P.parse(ru(300, "gated86004-11111111", "86004"))["kind"], "RULED")
@@ -538,6 +546,57 @@ def done_heads_reads_signed_and_queued_and_a_store_without_the_tables_gives_none
     e = os.path.join(TMP, "empty-state"); os.makedirs(e, exist_ok=True)
     _sq.connect(os.path.join(e, "state.db")).close()
     assert P.done_heads(e) == set(), "no tables: nothing is done, so lines stay owed"
+
+# ------------------------------------------------------------ 16 Dec 2026: re-placed under a new name (the observer)
+
+D = "REFUSE-DRAFT l4kc86920 #86920 1bc05c1b: gate in a draft row (scripts/softhsm2-fixture.sh)"
+CH20 = dict(OPEN, **{"86920": ("OPEN", "1bc05c1b" + "0" * 32)})
+
+
+def _dropped(lines, waiting=(), rows=(), **kw):
+    f = facts(lines, changes=CH20, rows=rows, waiting_prs=set(waiting), **kw)
+    f["placements"]["waiting_prs"] = sorted(waiting)
+    return [a for a in W.rule_rows_dropped_and_owed(f) if a.id == "ROWS-DROPPED-AND-OWED"]
+
+
+@case
+def d16_a_refusal_re_placed_under_a_new_name_at_the_same_head_is_answered():
+    N = nl(2000, "l4kc86920-1bc05c1b", "86920", "draft-one", D)
+    eq(len(_dropped([N, la(1900, "l4kd86920-1bc05c1b", "86920")])), 0, "re-placed as l4kd86920 and launched: nothing")
+    eq(len(_dropped([N], waiting={"86920"})), 0, "re-placed and waiting at the picker: nothing")
+    eq(len(_dropped([N], launched_pr={("86920", "1bc05c1b"): NOW - 1900})), 0, "the store shows a row of #86920 at that head placed after it")
+    eq(len(_dropped([N], launched_pr={("86920", "1bc05c1b"): NOW - 2100})), 1, "a row placed BEFORE the refusal does not answer it")
+
+
+@case
+def d16_a_refusal_with_no_re_place_still_warns_after_the_grace():
+    eq(len(_dropped([nl(600, "l4kc86920-1bc05c1b", "86920", "draft-one", D)])), 0, "inside the 15-min grace: nothing yet")
+    a = _dropped([nl(2000, "l4kc86920-1bc05c1b", "86920", "draft-one", D)])
+    eq(len(a), 1, "past the grace with nothing re-placed: warns")
+    assert "#86920 (nothing else of it is running or waiting)" in a[0].message, a[0].message
+    a = _dropped([nl(2000, "l4kc86920-1bc05c1b", "86920", "draft-one", D), la(1900, "l4kd86920-aaaaaaaa", "86920")])
+    eq(len(a), 1, "a launch at ANOTHER head does not answer the refusal while 1bc05c1b is still the change's head")
+    f = facts([nl(2000, "l4kc86920-1bc05c1b", "86920", "draft-one", D)], changes=dict(OPEN, **{"86920": ("OPEN", "aaaaaaaa" + "0" * 32)}))
+    eq([x.id for x in W.rule_rows_dropped_and_owed(f)], [], "... and once the head has moved on, the old line is closed")
+
+
+@case
+def d16_nothing_else_running_or_waiting_is_computed_not_assumed():
+    N2 = nl(2000, "l2t85553-22222222", "85553", "refused")
+    eq(len(_dropped([N2], waiting={"85553"})), 0, "the change waits at the picker: answered, so not in the warning")
+    a = _dropped([N2], rows=[{"pr": 85553, "state": "running", "tag": "x"}])
+    assert a and "#85553: " in a[0].message and "(nothing else of it is running or waiting)" not in a[0].message, a
+    a = _dropped([N2])
+    assert a and "#85553 (nothing else of it is running or waiting)" in a[0].message, a
+
+
+@case
+def d16_a_ruled_line_with_a_minute_known_to_the_ten_is_read():
+    ln = "2026-12-09T09:36:32Z RULED l2ssocr-3692f8fa pr=- head=3692f8fa :: L6 re-point (XO 09:3xZ ruling): superseded"
+    assert P.parse(ln) and P.parse(ln)["kind"] == "RULED", P.parse(ln)
+    assert P.parse("2026-12-09T09:36:32Z RULED l2x-3692f8fa pr=- head=3692f8fa :: XO said so") is None, "no clock time: still unreadable"
+    assert P.parse("2026-12-09T09:36:32Z RULED l2x-3692f8fa pr=- head=3692f8fa :: at 09:36 by nobody") is None, "no XO or observer: still unreadable"
+
 
 def main():
     fails = 0
