@@ -4586,7 +4586,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-15.80+sec:'   # .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
+GRADE_VERSION = '2026-12-15.81+sec:'   # .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
 _GV77 = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
 _GV76 = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
 _GV75 = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)
@@ -5167,6 +5167,208 @@ def restack_credit(G_, p, H, old, logs, logs_all, fetched, ok_dir=None, sh_fn=No
         c_ = copy.deepcopy(olds[f]); c_['steps'] = st; c_['notrun'] = []; c_['gateev'] = {}; c_['fi'] = {}; c_['passed'] = 0; c_['restack_from'] = old
         merged[f] = c_
     return merged, notes
+
+
+# --- WINDOW-CREDIT (.81, L9 15 Dec). Captain /blockers 16:08 AEDT ("give the chat branch priority to merge once a day"), via the
+# observer and the XO; observer rulings 16:30 and 16:36 AEDT (delegated; not the Captain's words), XO battery minute 16:3x AEDT.
+# Design: /var/tmp/lane-nine/window-arm/DESIGN.md (L9 + L6, one page). A window PR (head branch window/...) with rr/window-arm-<PR>.txt
+# (L6's launcher is its only writer: one `cut <head40> <utc>` line, then `head <head40> <utc>` lines in order) is graded on its
+# own head's rows PLUS, per step, the step's newest run at an earlier listed head when that run is green and the tree difference
+# from that head to this one touches none of the step's inputs: a plain cargo test step by RESTACK's rule 2 (rs_base_scope /
+# rs_closure, unchanged); a flutter step of one app when nothing under that app or packages/ changed. Never credited this way:
+# gate and script steps (v1), label gates (gated rows), the governance battery, CI (rustfmt, flutter-analyze), clippy, the arm.
+# Fail closed: no or malformed arm file, an unlisted head, an unreadable tree, crate graph, readers or command -> the step re-runs.
+# The newest RUN decides: a newer red or NOT-RUN is never passed over for an older green. No credit for a running row (R: stays).
+WINDOW_HEAD_RE = re.compile(r'window/')
+# RECORD-ONLY (observer 16:44 AEDT, the Captain's 6 Dec condition: a new credit rule is "trialled in record-only mode before it
+# credits anything", read by the observer AND the Captain). One switch file decides: `on` credits; anything else, missing or
+# unreadable is `record`: the credit is computed and logged (WINDOW-WOULD-CREDIT, window_rerun_would) and changes NO verdict,
+# NO why and NO other credit (RENAME / RESTACK / DOCS-DELTA run as in .80). Read each round; a change is logged.
+WINDOW_MODE_FILE = os.environ.get('AUTOSIGN_WINDOW_MODE_FILE') or '/var/tmp/lane-nine/window-arm/MODE'
+WINDOW_MODE_LAST = os.environ.get('AUTOSIGN_WINDOW_MODE_LAST') or '/var/tmp/lane-nine/window-arm/.mode-last'
+WINDOW_ARM_DIR = os.environ.get('AUTOSIGN_WINDOW_ARM_DIR') or None   # tests only; None = RR
+
+def window_mode(path=None):
+    try: return 'on' if open(path or WINDOW_MODE_FILE).read().strip() == 'on' else 'record'
+    except Exception: return 'record'
+
+def window_mode_note(mode, last_path=None, write=False):
+    """'WINDOW-MODE <mode> (was <last>)' when the mode differs from the last one recorded, else None. Writes only when asked
+    (the --sign rounds), so a dry read never takes the change line from the round log."""
+    lp = last_path or WINDOW_MODE_LAST
+    try: last = open(lp).read().strip()
+    except Exception: last = ''
+    if last == mode: return None
+    if write:
+        try:
+            open(lp + '.new', 'w').write(mode + '\n'); os.replace(lp + '.new', lp)
+        except Exception: pass
+    return f'WINDOW-MODE {mode} (was {last or "unset"})'
+WINDOW_NEVER = ('rustfmt', 'flutter-analyze', 'governance-safety-battery')
+WINDOW_APPS = ('chat', 'frontend')
+
+def window_arm_read(p, rr=None):
+    """(heads, None) with heads = [cut, head, ...] in file order, or (None, why). Fail closed on any doubt."""
+    path = f'{rr or RR}/window-arm-{p}.txt'
+    try: lines = open(path).read().splitlines()
+    except FileNotFoundError: return None, f'no rr/window-arm-{p}.txt'
+    except (OSError, UnicodeDecodeError) as e_: return None, f'rr/window-arm-{p}.txt unreadable ({type(e_).__name__})'
+    heads = []
+    for l_ in lines:
+        if not l_.strip() or l_.startswith('#'): continue
+        f_ = l_.split()
+        if len(f_) < 2 or f_[0] not in ('cut', 'head') or not re.fullmatch(r'[0-9a-f]{40}', f_[1]):
+            return None, f'rr/window-arm-{p}.txt: malformed line {l_[:60]!r}'
+        if (f_[0] == 'cut') != (not heads): return None, f'rr/window-arm-{p}.txt: the cut line must be the first and only cut'
+        if f_[1] in heads: return None, f'rr/window-arm-{p}.txt: head {f_[1][:8]} listed twice'
+        heads.append(f_[1])
+    if not heads: return None, f'rr/window-arm-{p}.txt: no cut line'
+    return heads, None
+
+def window_candidate(p, m, rr=None):
+    """The earlier listed heads (newest first) for an armed window PR at its current head, else None. No git."""
+    if not m or not WINDOW_HEAD_RE.match(m.get('headRefName') or ''): return None
+    heads, _ = window_arm_read(p, rr or WINDOW_ARM_DIR)
+    H = m.get('headRefOid') or ''
+    if not heads or H not in heads: return None
+    return list(reversed(heads[:heads.index(H)]))
+
+WINDOW_CARGO_RE = re.compile(r'(?:^|[\s;(&|])cargo\s+(?:\+\S+\s+)?(test|check|nextest\s+run)\b([^;&|>)]*)')
+
+def window_cargo_crates(cmd):
+    """Pure. The crates of a cargo step, bare or in L6's lane wrapper (`( @TL@ cargo test ... > /tmp/x 2>&1; r=$?; cat ...;
+    grep ...; exit $r )`), or None. Every `cargo` call must be test / check / nextest run naming -p; none may run a repo script
+    (scripts/, *.sh, *.py) or --workspace / --all. Features `crate/feature` add that crate (as rs_step_crates)."""
+    if not cmd or re.search(r'\bscripts/|\.(sh|py)\b|--workspace\b|--all\b', cmd): return None
+    calls = len(re.findall(r'(?:^|[\s;(&|])cargo\b', cmd))
+    segs = WINDOW_CARGO_RE.findall(cmd)
+    if not segs or len(segs) != calls: return None
+    out = set()
+    for _, rest in segs:
+        t = rest.split()
+        ps = [t[i + 1] for i, x in enumerate(t[:-1]) if x in ('-p', '--package')] + [x.split('=', 1)[1] for x in t if x.startswith('--package=')]
+        if not ps: return None
+        out |= set(ps)
+        for i, x in enumerate(t):
+            fs = t[i + 1] if x == '--features' and i + 1 < len(t) else (x.split('=', 1)[1] if x.startswith('--features=') else None)
+            if fs: out |= {y.split('/')[0] for y in re.split(r'[ ,]', fs) if '/' in y}
+    return out or None
+
+def window_kind(lab, cmd):
+    """Pure. ('cargo', crates) | ('flutter', app) | ('never', why) | ('rerun', why)."""
+    base = lab[2:] if lab.startswith('T:') else lab
+    if re.fullmatch(r'[A-Za-z0-9_.-]+\[[^\]]*\]', base): return 'never', 'a label gate (a gated row) re-runs at every final head'
+    if base in WINDOW_NEVER or base.startswith('clippy'): return 'never', 'CI, clippy and the governance battery are never tree-credited'
+    if not cmd: return 'rerun', 'its command could not be read'
+    cr = window_cargo_crates(cmd)
+    if cr: return 'cargo', cr
+    if re.search(r'\bflutter\s+(test|analyze)\b', cmd) and not re.search(r'(?:^|[\s;(&|])cargo\b', cmd):
+        if re.search(r'\bscripts/|\.(sh|py)\b', cmd): return 'rerun', 'a flutter step that runs a repo script'
+        apps = {a_ for a_ in WINDOW_APPS if re.search(r'\bcd\s+(\.\./)?' + a_ + r'\b', cmd)}
+        if len(apps) == 1: return 'flutter', apps.pop()
+        return 'rerun', 'a flutter step whose app could not be told (one `cd chat` or `cd frontend` is needed)'
+    if re.search(r'(?:^|[\s;(&|])cargo\b', cmd): return 'rerun', 'a cargo step this rule cannot read (no -p, another cargo verb, or a script)'
+    return 'never', 'a gate or script step (v1: gates are never tree-credited)'
+
+def window_app_reads(G_, H, app, sh_fn):
+    """The repo paths an app's tests name outside the app, as prefixes (cwd = the app folder: '../backend/x' -> 'backend/x'),
+    or 'ALL' (a bare '..' / '../' literal, Directory.current.parent, or the grep could not run). chat tests read backend
+    sources, docs and scripts by literal path (e.g. chat/test/mcp/mcp_contract_test.dart: '../backend/crates/sampleci-mcp/src/contract.rs')."""
+    dirs = [f'{app}/test', f'{app}/integration_test', f'{app}/test_driver']
+    r, o = sh_fn(['git', '-C', G_, 'grep', '-h', '-o', '-I', '-E', r"""['"](\.\.(/[^'"]*)?|Directory\.current\.parent)['"]?""", H, '--'] + dirs)
+    if r not in (0, 1): return 'ALL'
+    r2, o2 = sh_fn(['git', '-C', G_, 'grep', '-l', '-I', '-F', 'Directory.current.parent', H, '--'] + dirs)
+    if r2 == 0 and o2.strip(): return 'ALL'
+    if r2 not in (0, 1): return 'ALL'
+    out = set()
+    for lit in o.split('\n'):
+        lit = lit.strip().strip('\'"')
+        if not lit: continue
+        if lit in ('..', '../'): return 'ALL'
+        nrm = os.path.normpath(os.path.join(app, lit))
+        if nrm.startswith('..') or nrm in ('.', ''): continue   # outside the repo (a relative import from a test file)
+        out.add(nrm)
+    return out
+
+def window_head_facts(G_, H, sh_fn):
+    """(dir2pkg, deps, db_crates) read at H, or raises (the caller's try turns it into WINDOW-NO for every cargo step)."""
+    r, ls_ = sh_fn(['git', '-C', G_, 'ls-tree', '-r', '--name-only', H, '--', 'backend/Cargo.toml', 'backend/crates'])
+    if r != 0: raise RuntimeError('the head tree could not be listed')
+    tomls = {}
+    for t_ in [x for x in ls_.split('\n') if x == 'backend/Cargo.toml' or re.fullmatch(r'backend/crates/[^/]+/Cargo\.toml', x)]:
+        r, tx = sh_fn(['git', '-C', G_, 'show', f'{H}:{t_}'])
+        if r != 0: raise RuntimeError(f'{t_} could not be read')
+        tomls[t_] = tx
+    dir2pkg, deps = rs_crate_graph(tomls)
+    r, lane = sh_fn(['git', '-C', G_, 'show', f'{H}:scripts/check-tests-lane.sh'])
+    m_ = re.search(r'^DB_CRATES=\(([^)]*)\)', lane, re.M) if r == 0 else None
+    return dir2pkg, deps, (m_.group(1).split() if m_ else None)
+
+def window_credit(G_, p, H, earlier, logs, logs_all, fetched, sh_fn=None, cmd_fn=None, readers_fn=None, facts=None):
+    """(logs_for_grading, notes, rerun). earlier: the listed heads before H, newest first (window_candidate). Each creditable
+    green step is added as a copy of its log holding only the credited steps. rerun: every step seen at an earlier head that
+    was not credited (L6 places exactly these plus the label gates and the battery). Never raises past the caller's try."""
+    h8 = H[:8]
+    if not fetched: return logs, [f'WINDOW-NO: vs {h8}: the head could not be fetched (graded on this head\'s rows only)'], []
+    sh_fn = sh_fn or sh; cmd_fn = cmd_fn or step_cmd
+    here = {lab for v in logs.values() for lab, _ in v.get('steps', [])} | {lab for v in logs.values() for lab in v.get('notrun', [])}
+    seen = {}   # label -> (X, rc or 'NOTRUN', file) at the NEWEST earlier head that ran it
+    olds_by = {}
+    for X in earlier:
+        olds = {f: v for f, v in logs_all.items() if f'-{X[:8]}-' in f}
+        olds_by[X] = olds
+        newest = {}
+        for f, v in sorted(olds.items(), key=lambda kv: kv[1].get('mtime', 0)):
+            for lab, rc in v.get('steps', []): newest[lab] = (rc, f)
+            for lab in v.get('notrun', []): newest[lab] = ('NOTRUN', f)
+        for lab, (rc, f) in newest.items():
+            if lab not in seen: seen[lab] = (X, rc, f)
+    notes, rerun, carry = [], [], {}
+    gfacts, dcache, scache, reads = facts, {}, {}, {}
+    rf_ = readers_fn or rs_readers_fn(G_, H, sh_fn)
+    for lab in sorted(seen):
+        if lab in here: continue
+        X, rc, f = seen[lab]; x8 = X[:8]; v = olds_by[X][f]
+        def no(why_):
+            notes.append(f'WINDOW-NO {lab}: {why_}'); rerun.append(lab)
+        if rc == 'NOTRUN': no(f'NOT-RUN at {x8} (its newest run)'); continue
+        if rc != 0: no(f'red rc={rc} at {x8} (its newest run)'); continue
+        if v.get('end') != 'DETACHED-END rc=0': no(f'its log {f} at {x8} ended {str(v.get("end"))[:30]}'); continue
+        kind, arg = window_kind(lab, cmd_fn(f, lab))
+        if kind in ('never', 'rerun'): no(arg); continue
+        if X not in dcache:
+            r_, o_ = sh_fn(['git', '-C', G_, 'diff', '--name-only', '--no-renames', X, H])
+            dcache[X] = [x for x in o_.split('\n') if x.strip()] if r_ == 0 else None
+        D = dcache[X]
+        if D is None: no(f'the tree difference {x8}..{h8} could not be read'); continue
+        if kind == 'flutter':
+            hit = [x for x in D if x.startswith(arg + '/') or x.startswith('packages/')]
+            if hit: no(f'{x8}..{h8} D={len(D)} files touches {arg}/ or packages/ ({hit[0]})'); continue
+            if arg not in reads: reads[arg] = window_app_reads(G_, H, arg, sh_fn)
+            if reads[arg] == 'ALL': no(f'{arg} tests name paths outside {arg}/ this rule cannot bound'); continue
+            hit = [x for x in D if any(x == r_ or x.startswith(r_.rstrip('/') + '/') for r_ in reads[arg])]
+            if hit: no(f'{x8}..{h8} D={len(D)} files touches {hit[0]}, which {arg} tests read by path'); continue
+        else:
+            if gfacts is None:
+                try: gfacts = window_head_facts(G_, H, sh_fn)
+                except Exception as e_: gfacts = ('ERR', str(e_)[:80] or type(e_).__name__)
+            if gfacts[0] == 'ERR': no(f'the crate graph at {h8} could not be read ({gfacts[1]})'); continue
+            dir2pkg, deps, db = gfacts
+            if not arg <= set(dir2pkg.values()): no(f'crate(s) {sorted(arg - set(dir2pkg.values()))} unknown at {h8}'); continue
+            if X not in scache: scache[X] = rs_base_scope(D, dir2pkg, db, rf_)
+            scope, sw = scache[X]
+            if scope == 'ALL': no(f'{x8}..{h8} D={len(D)} files in scope of every step: {sw}'); continue
+            hit = rs_closure(arg, deps) & scope
+            if hit: no(f'{x8}..{h8} D={len(D)} files touches {sorted(hit)[:3]}'); continue
+        carry.setdefault((X, f), []).append((lab, rc))
+        notes.append(f'WINDOW-CREDIT {lab} from {x8} D={len(D)} files, none in scope')
+    if not carry: return logs, notes, rerun
+    import copy
+    merged = dict(logs)
+    for (X, f), st in carry.items():
+        c_ = copy.deepcopy(olds_by[X][f]); c_['steps'] = st; c_['notrun'] = []; c_['gateev'] = {}; c_['fi'] = {}; c_['passed'] = 0; c_['window_from'] = X
+        merged[f] = c_
+    return merged, notes, rerun
 
 
 # --- RS-TRIAL (L9 13 Dec; observer YES 15:4x AEDT (delegated; not the Captain's words), via the Optimiser; XO YES ~05:0xZ).
@@ -6746,7 +6948,7 @@ def main():
     # head-moves.log; only those old heads are added to the collect (no git here).
     try: _mv = open(HEAD_MOVES_FILE).read()
     except OSError: _mv = ''
-    RNC_CAND = {}; RSC_CAND = {}; DD_CAND = {}   # RSC: RESTACK-CREDIT candidates (BASE-MERGE head moves)
+    RNC_CAND = {}; RSC_CAND = {}; DD_CAND = {}; WA_CAND = {}   # RSC: RESTACK-CREDIT candidates (BASE-MERGE head moves); WA: .81 WINDOW-CREDIT
     for p_, m_ in meta.items():
         try: o_ = rnc_candidate(p_, m_['headRefOid'], _mv) if m_ else None
         except Exception: o_ = None
@@ -6757,7 +6959,13 @@ def main():
         try: o3_ = docs_delta_candidate(p_, m_['headRefOid'], _mv) if m_ else None
         except Exception: o3_ = None
         if o3_: DD_CAND[p_] = o3_
-    logs_all = collect(sorted({m['headRefOid'][:8] for m in meta.values() if m} | {o_[:8] for o_ in RNC_CAND.values()} | {o_[:8] for o_ in RSC_CAND.values()} | {o_[:8] for o_ in DD_CAND.values()} | smo_carry_h8s()))
+        try: o4_ = window_candidate(p_, m_)   # .81 WINDOW-CREDIT: the earlier listed heads of an armed window (no git)
+        except Exception: o4_ = None
+        if o4_ is not None: WA_CAND[p_] = o4_
+    WA_MODE = window_mode()   # .81 RECORD-ONLY: once per round
+    _wn = window_mode_note(WA_MODE, write='--sign' in sys.argv)
+    if _wn: print(_wn, flush=True)
+    logs_all = collect(sorted({m['headRefOid'][:8] for m in meta.values() if m} | {o_[:8] for o_ in RNC_CAND.values()} | {o_[:8] for o_ in RSC_CAND.values()} | {o_[:8] for o_ in DD_CAND.values()} | {x_[:8] for v_ in WA_CAND.values() for x_ in v_} | smo_carry_h8s()))
     SMO_CARRY_LOGS.clear(); SMO_CARRY_LOGS.update({c[3]: logs_all[c[3]] for c in smo_carry_lines() if c[3] in logs_all})   # .62 SMOCARRY
     res = {}; FGM = {}   # FGM: XO 6 Dec FEATURE-GATE-MISSING (read-only output)
     # L9 6 Dec (XO MAJOR, observer 17:54: rounds 160-162 hit the 1500 s timeout and printed NOTHING; the skip cache, written only
@@ -6824,9 +7032,12 @@ def main():
                 for qn_, h_ in drop_stale_heads(p, H): print(f'STALE-HEAD-DROPPED #{p} {h_[:8]} from {qn_} (head now {h8})', flush=True)
             if p not in AT and (m['state'] != 'OPEN' or m['isDraft']): why.append(f"state {m['state']} draft={m['isDraft']}")
             logs = {f: v for f, v in logs_all.items() if f'-{h8}-' in f}
-            rnc_old = RNC_CAND.get(p)   # RENAME-CREDIT: the previous head's rows key the skip cache too (a change there re-grades)
+            wa_old = WA_CAND.get(p)   # .81 WINDOW-CREDIT: an armed window takes no other cross-head credit (no double credit)
+            wa_on = wa_old is not None and WA_MODE == 'on'   # RECORD-ONLY: in record mode every other credit runs as in .80
+            rnc_old = RNC_CAND.get(p) if not wa_on else None   # RENAME-CREDIT: the previous head's rows key the skip cache too (a change there re-grades)
             rnc_logs = {f: v for f, v in logs_all.items() if f'-{rnc_old[:8]}-' in f} if rnc_old else {}
-            sig_logs_ = dict(rnc_logs, **logs)
+            wa_logs = {f: v for f, v in logs_all.items() if any(f'-{x_[:8]}-' in f for x_ in (wa_old or []))} if wa_on else {}   # .81: earlier window heads key the skip cache (ON only)
+            sig_logs_ = dict(wa_logs, **dict(rnc_logs, **logs))
             sig_ = skip_sig(p, m, H, sig_logs_) if SKIPMODE else None
             sk = skip_check(p, m, sig_, CACHE, NOW) if SKIPMODE and not COLLECT_FAIL and p in BATCH else None
             if sk and sk[0] == 'SIGNED-UNCHANGED':   # SIGNED-SKIP (.44): no re-grade; the cheap queue conditions only
@@ -6847,22 +7058,32 @@ def main():
                 except Exception as e_:
                     rnc_why = []; rnc_notes = [f'RENAME-CREDIT: not applied ({type(e_).__name__}); graded on this head\'s rows only']
             rsc_notes = []
-            rsc_old = RSC_CAND.get(p) if not rnc_old else None
+            rsc_old = RSC_CAND.get(p) if not rnc_old and not wa_on else None
             if rsc_old:   # RESTACK-CREDIT (L9 12 Dec, observer spec): per-step carry across a base-only merge; never raises
                 try:
                     rsc_frc = rnc_frc if rnc_frc is not None else fetch_head(p, m, H)
                     logs, rsc_notes = restack_credit(G, p, H, rsc_old, logs, logs_all, rsc_frc == 0)
                 except Exception as e_:
                     rsc_notes = [f'RESTACK-NO: not applied ({type(e_).__name__}); graded on this head\'s rows only']
-            dd_old = DD_CAND.get(p) if not rnc_old and not rsc_old else None
+            dd_old = DD_CAND.get(p) if not rnc_old and not rsc_old and not wa_on else None
             if dd_old:   # DOCS-DELTA (L9 12 Dec, observer YES): a docs-only linear chain on a signed head; never raises
                 try:
                     dd_frc = rnc_frc if rnc_frc is not None else fetch_head(p, m, H)
                     logs, dd_n = docs_delta_credit(G, p, H, dd_old, logs, logs_all, dd_frc == 0); rsc_notes += dd_n
                 except Exception as e_:
                     rsc_notes += [f'DOCS-DELTA-NO: not applied ({type(e_).__name__}); graded on this head\'s rows only']
+            wa_notes, wa_rerun = [], None
+            if wa_old is not None:   # .81 WINDOW-CREDIT; never raises
+                try:
+                    wa_frc = rnc_frc if rnc_frc is not None else fetch_head(p, m, H)
+                    rnc_frc = wa_frc   # the fetch is reused below (frc)
+                    wl_, wa_notes, wa_rerun = window_credit(G, p, H, wa_old, logs, logs_all, wa_frc == 0)
+                    if wa_on: logs = wl_
+                    else: wa_notes = [n_.replace('WINDOW-CREDIT ', 'WINDOW-WOULD-CREDIT ', 1) for n_ in wa_notes]   # RECORD-ONLY: logged, not credited
+                except Exception as e_:
+                    wa_notes = [f'WINDOW-NO: not applied ({type(e_).__name__}); graded on this head\'s rows only']; wa_rerun = None
             rw, newest = rows_verdict(logs); why += rw; ignored = list(LAST_IGN); deferc = list(LAST_DEFER_CWT); deferr = list(LAST_DEFER_REVAL); deferpk = list(LAST_DEFER_PK); defertlf = list(LAST_DEFER_TLF)
-            why += rnc_why; ignored += rnc_notes + rsc_notes
+            why += rnc_why; ignored += rnc_notes + rsc_notes + wa_notes
             # XO one-PR preconditions (rr/required-rows.txt: "<PR> <stem> [<stem>...]  # why"): each named job stem must have a
             # log at THIS head that ended DETACHED-END rc=0 (e.g. #85170's F16 auth proofs). Not a general gate.
             rq = RR + '/required-rows.txt'
@@ -7147,6 +7368,7 @@ def main():
                           arm=os.path.basename(arm) if arm else None, green=green, ignored=ignored)
             if res_w: res[p]['withdrawn'] = res_w
             if FGM.get(p): res[p]['fgmissing'] = FGM[p]   # XO 6 Dec: FEATURE-GATE-MISSING (read-only)
+            if wa_old is not None: res[p]['window_rerun' if wa_on else 'window_rerun_would'] = wa_rerun   # .81 (None: the credit could not be applied); record mode: would-be
             if SKIPMODE: skip_cache_update(CACHE, p, sig_, why, NOW, H)
             if SKIPMODE: wc_cache_store(CACHE, p, res[p], H, m)   # the W-list: the class at this FULL grade (never raises)
             if SKIPMODE and STOP: CACHE.pop(str(p), None)   # L9 6 Dec (XO cond. 2): SIGTERM came while this change was judged: not judged in full, never cached
