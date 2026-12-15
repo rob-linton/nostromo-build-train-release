@@ -28,6 +28,7 @@ import subprocess
 import sys
 import time
 import traceback
+import urllib.parse
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 import trainlib as T   # noqa: E402
@@ -165,6 +166,21 @@ LOOPS = (
 # Loops retired on purpose: never LOOP-DOWN. union-prune: the union pre-gate is skipped on both branches (UNION-SKIP,
 # Captain's PR-hour cut 12 Dec 2026 08:03Z; rr/automerge.sh and automerge-l9.sh), so its prune loop has no work (XO 13 Dec 22:5xZ).
 LOOPS_RETIRED = {"union-prune": "UNION-SKIP (Captain 12 Dec 2026)"}
+
+
+def loop_retired(name):
+    """Why a loop is retired (never LOOP-DOWN), or None. The code list above, or a flag file <STATE>/LOOP-RETIRED-<name>
+    whose first line says why, who and when: the same pattern as lane 9's HOST-STOPPED-<host>. 15 Dec 2026 (observer): LOOP-DOWN
+    slot-mover stood from 14 Dec on a loop stopped on purpose, because only a code edit could say so. Unit state is NOT the
+    signal: loops here run as plain processes or transient l6-* units beside a disabled train-* unit (train-build-agent is
+    disabled and active), so "disabled" or "not-found" would silence a live loop that died."""
+    if name in LOOPS_RETIRED:
+        return LOOPS_RETIRED[name]
+    try:
+        with open(os.path.join(T.STATE, "LOOP-RETIRED-" + name)) as fh:
+            return fh.readline().strip() or "flag file"
+    except OSError:
+        return None
 HEARTBEATS = (   # v3's own services: judged by the heartbeat they write, so a hung process counts as down
     ("train-evlog", "event recorder (evlog)", "records rows, changes and hosts into the state store", "evlog.heartbeat", True),
     ("train-reaper", "reaper", "stops rows whose commit was replaced", "reaper.heartbeat", False),   # optional until deployed
@@ -339,14 +355,30 @@ def full_runs(c, now, every_s=600):
         prev = None
     if prev and now - prev.get("t", 0) < every_s:
         return prev
-    res = {"t": int(now), "branches": {}}
+    res = {"t": int(now), "branches": {}, "gone": {}}
+    # 15 Dec 2026: the CI workflow is disabled on GitHub (disabled_manually). `gh run list --workflow CI` then fails ("could not
+    # find any workflows named CI"), so this returned the reading of 12 Dec 02:23Z for 3 days and FULL-RUN-RED main and int
+    # stood on runs that will never be followed. Read the workflow's state, list runs with --all (disabled workflows too).
+    rc, out, _ = T.run(["gh", "api", f"repos/{T.REPO_SLUG}/actions/workflows?per_page=100", "--jq",
+                        '.workflows[] | select(.name=="CI") | .state'], timeout=45)
+    if rc != 0:
+        return prev
+    states = out.split()
+    res["workflow"] = "active" if "active" in states else (states[0] if states else "absent")
     for branch, events in FULL_RUN_BRANCHES:
+        rc, _, err = T.run(["gh", "api", f"repos/{T.REPO_SLUG}/branches/{urllib.parse.quote(branch, safe='')}", "--jq", ".name"],
+                           timeout=45)
+        if rc != 0 and "HTTP 404" in err:
+            res["gone"][branch] = "the branch no longer exists on GitHub"
+        if res["workflow"] == "absent":   # deleted workflow: no runs to list; keep the last ones for the page
+            res["branches"][branch] = ((prev or {}).get("branches") or {}).get(branch) or []
+            continue
         runs = []
         # gh filters one event per call; the runs of all of a branch's events are merged, newest first. Known trap (observer,
         # 11 Dec): gh's --branch filter is not fully reliable; if another branch's run ever slips in, add headBranch to
         # --json and filter on it here.
         for event in events:
-            rc, out, _ = T.run(["gh", "run", "list", "-R", T.REPO_SLUG, "--workflow", "CI", "--branch", branch, "--event", event,
+            rc, out, _ = T.run(["gh", "run", "list", "-R", T.REPO_SLUG, "--all", "--workflow", "CI", "--branch", branch, "--event", event,
                                 "--limit", "6", "--json", "status,conclusion,createdAt,headSha,databaseId"], timeout=45)
             if rc != 0:
                 return prev
@@ -372,6 +404,17 @@ def full_run_facts(fr, branch):
     return (runs[0] if runs else None), (done[0] if done else None)
 
 
+def full_run_gone(fr, branch):
+    """-> why no full run is expected on this branch any more (the branch is deleted, or the CI workflow is not active on
+    GitHub), or None. A reading taken before 15 Dec 2026 carries neither key: None, the rule as it was."""
+    fr = fr or {}
+    gone = (fr.get("gone") or {}).get(branch)
+    if gone:
+        return gone
+    w = fr.get("workflow")
+    return f"the CI workflow is {w} on GitHub" if w and w != "active" else None
+
+
 def rule_full_runs(f):
     """The scheduled full runs on GitHub: page when the latest finished one on a branch is red (it must be read and
     fixed forward the same hour); warn when none has started for over 14 hours (two a day are expected)."""
@@ -380,13 +423,14 @@ def rule_full_runs(f):
         return out
     for branch, _ in FULL_RUN_BRANCHES:
         newest, done = full_run_facts(fr, branch)
-        if done and done.get("conclusion") != "success":
+        gone = full_run_gone(fr, branch)   # 15 Dec 2026: no full run is expected: neither red nor missing is news
+        if done and done.get("conclusion") != "success" and not gone:
             out.append(Alert(f"FULL-RUN-RED {branch}", "page",
                              f"The latest finished full test run on GitHub for {branch} is {done.get('conclusion') or 'not green'} "
                              f"(commit {done.get('sha')}, started {clock(done['created']) if done.get('created') else '?'}; "
                              f"run {done.get('id')}). This is the whole suite's only regular run: someone must read it and fix forward now.",
                              {"branch": branch, "run": done.get("id"), "sha": done.get("sha")}))
-        if newest is None or not newest.get("created") or now - newest["created"] > FULL_RUN_MISSING_S:
+        if not gone and (newest is None or not newest.get("created") or now - newest["created"] > FULL_RUN_MISSING_S):
             age = dur(now - newest["created"]) if newest and newest.get("created") else "no run on record"
             out.append(Alert(f"FULL-RUN-MISSING {branch}", "warn",
                              f"No full test run has started on GitHub for {branch} for {age} (two a day are expected, about 00:20 and 12:10 UTC). "
@@ -417,6 +461,9 @@ def full_run_lines(f, now):
             line += "no finished run on record"
         if newest.get("status") != "completed":
             line += f"; one is {newest.get('status')} now (started {dur(now - newest['created'])} ago)"
+        gone = full_run_gone(fr, branch)
+        if gone:
+            line += f"; no full run is expected ({gone}), so a red one does not page"
         L.append(line)
     L.append(f"- read from GitHub {dur(now - fr.get('t', now))} ago")
     return L
@@ -1620,6 +1667,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["queues"] = {q: read_queue(path) for q, path, _ in QUEUES}
     f["holds"] = {n: i for n in HOLD_NAMES for i in [file_info(os.path.join(T.RR, n), 120)] if i}
     f["gate_holds"] = {n: i for n, _ in GATE_HOLDS for i in [file_info(os.path.join(T.RR, n), 120)] if i}
+    f["window_priority"] = inject["window_priority"] if "window_priority" in inject else window_priority_facts()   # L6 15 Dec
     try:   # per-change hold files: HOLD-<number>.txt exactly (released ones carry a suffix)
         f["pr_holds"] = sorted(int(m.group(1)) for m in (re.match(r"^HOLD-(\d+)\.txt$", n) for n in os.listdir(T.RR)) if m)
     except OSError:
@@ -1745,7 +1793,7 @@ def gather(c, now=None, inject=None, dry=False):
 def rule_loop_down(f):
     out = []
     for name, L in f["loops"].items():
-        if L["up"] or L.get("state") == "not-deployed" or name in LOOPS_RETIRED:
+        if L["up"] or L.get("state") == "not-deployed" or loop_retired(name):
             continue
         if L["kind"] == "heartbeat":
             age = L.get("age")
@@ -1845,6 +1893,71 @@ def rule_runner_stop_file(f):
                   f"{AMRUN_STOPPED} exists (for {dur(f['now'] - s['mtime'])}): merges into the integration branch are blocked "
                   f"until a person reads it and removes it. It says: {s['head']}", {"file": AMRUN_STOPPED, "head": s["head"],
                                                                                  "age_s": f["now"] - s["mtime"]})]
+
+
+# L6 15 Dec (Captain 15 Dec via the observer: chat window priority once a day; staged window-priority-20261215).
+# rr/WINDOW-PRIORITY (written by rr/window-priority-write.sh, read by rr/window-priority.py in the main merge loop) makes
+# changes that would conflict with the window head wait. The loop lapses it (renames it to WINDOW-PRIORITY.lapsed-<stamp>)
+# at the window's merge or at its expiry, so a file still present after its expiry means the lapse did not happen: a page.
+WINDOW_PRIORITY = os.path.join(T.RR, "WINDOW-PRIORITY")
+WINDOW_PRIORITY_TTL_MAX_S = 10800                                  # the cap: expiry at most 180 min after written-at (Captain 15 Dec ~19:22 AEDT, "max 3 h")
+WINDOW_PRIORITY_GRACE_S = _env("WINDOW_PRIORITY_GRACE_S", 900)     # the loop lapses at a round start; a pass can run ~10 min
+WINDOW_PRIORITY_UNREADABLE_PAGE_S = _env("WINDOW_PRIORITY_UNREADABLE_PAGE_S", 900)   # an unreadable file pages at grace + this (it blocks every write)
+
+
+def window_priority_facts(path=None):
+    """-> None when absent; else {"mtime", "pr", "head", "written", "expires", "error"} (error set when unreadable or invalid,
+    with the other fields as far as they were read). Never raises."""
+    path = path or WINDOW_PRIORITY
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    out = {"mtime": int(st.st_mtime), "pr": None, "head": None, "written": None, "expires": None, "error": None}
+    try:
+        kv = dict(ln.split("=", 1) for ln in open(path, encoding="utf-8", errors="replace").read().splitlines() if "=" in ln)
+        out["pr"], out["head"] = kv.get("pr", "").strip() or None, kv.get("head", "").strip() or None
+        out["written"], out["expires"] = int(kv["written_at_epoch"]), int(kv["expires_at_epoch"])
+        if not (out["pr"] or "").isdigit() or not re.fullmatch(r"[0-9a-f]{40}", out["head"] or ""):
+            out["error"] = "pr or head malformed"
+        elif not 0 < out["expires"] - out["written"] <= WINDOW_PRIORITY_TTL_MAX_S:
+            out["error"] = f"expiry not within {WINDOW_PRIORITY_TTL_MAX_S // 60} min of written-at"
+    except (OSError, KeyError, ValueError) as e:
+        out["error"] = f"{type(e).__name__}: {e}"
+    return out
+
+
+def rule_window_priority(f):
+    """The chat window's priority file. Live: info (each window leaves a raised and a cleared line in ALERTS.jsonl).
+    Present past its expiry by more than the grace: PAGE (the merge loop did not lapse it; while it stands the loop's helper
+    lets everything through, so it holds nothing, but the loop's own lapse is broken or the loop is not running).
+    Unreadable or invalid: warn (nothing waits behind it: the helper fails open), a page once its age passes grace + 15 min (it blocks every window write)."""
+    w = f.get("window_priority")
+    if not w:
+        return []
+    now = f["now"]
+    ev = {"file": WINDOW_PRIORITY, **{k: w.get(k) for k in ("pr", "head", "written", "expires", "error", "mtime")}}
+    if w.get("error"):
+        age = now - w["mtime"]
+        if age > WINDOW_PRIORITY_GRACE_S + WINDOW_PRIORITY_UNREADABLE_PAGE_S:   # observer 15 Dec 19:31 AEDT: not tied to the window's length
+            return [Alert("WINDOW-PRIORITY-STALE", "page",
+                          f"{WINDOW_PRIORITY} is unreadable ({w['error']}) and {dur(age)} old: the merge "
+                          f"loop has not lapsed it. Nothing waits behind it (the loop fails open), but no window can be written "
+                          f"while it is there. Read it, then move it aside to WINDOW-PRIORITY.lapsed-<stamp>.", ev)]
+        return [Alert("WINDOW-PRIORITY-UNREADABLE", "warn",
+                      f"{WINDOW_PRIORITY} is unreadable ({w['error']}): the merge loop lets every change through (fail open), so "
+                      f"the chat window has no priority now.", ev)]
+    over = now - w["expires"]
+    if over > WINDOW_PRIORITY_GRACE_S:
+        return [Alert("WINDOW-PRIORITY-STALE", "page",
+                      f"Window priority for #{w['pr']} {w['head'][:8]} expired {dur(over)} ago and the file is still present: the "
+                      f"main merge loop did not lapse it (is train-merge-main running? see automerge.log for WINDOW-PRIORITY lines). "
+                      f"An expired file holds nothing, but it blocks the next window's write.", ev)]
+    if over >= 0:
+        return []   # expired, inside the grace: the loop lapses it at its next round start
+    return [Alert("WINDOW-PRIORITY-LIVE", "info",
+                  f"Window priority live for #{w['pr']} {w['head'][:8]} until {clock(w['expires'])}: changes that would conflict "
+                  f"with its head wait; red fixes in crit-prs.txt never wait.", ev)]
 
 
 def rule_hold_file(f):
@@ -2802,9 +2915,18 @@ def rule_host_empty(f):
     return out
 
 
+def host_expected(name):
+    """Is this a build host the train still expects to read? Not when it is no longer configured (T.HOSTS) or carries lane
+    9's flag STAGE89/HOST-STOPPED-<host>. 15 Dec 2026: worker_a was stopped for good on 12 Dec; evlog stopped reading it, its
+    last hosts row stayed, and HOST-UNREACHABLE and DISK worker_a stood on that row for 3 days."""
+    return name in T.HOSTS and not T.host_stopped(name)
+
+
 def rule_host_unreachable(f):
     out = []
     for h in f["hosts"]:
+        if not host_expected(h["host"]):   # 15 Dec 2026: a stopped or unconfigured host is not expected to answer
+            continue
         age = f["now"] - (h.get("updated_at") or 0)
         if h.get("reachable") == 1 and age <= HOST_STALE_S:
             continue
@@ -3409,7 +3531,7 @@ def rule_disk(f):
     rates = f.get("disk_rate") or {}
     for h in f["hosts"]:
         free = h.get("disk_free_gb")
-        if free is None:
+        if free is None or not host_expected(h["host"]):   # 15 Dec 2026: no disk to watch on a stopped host
             continue
         rate = rates.get(h["host"])
         above = free - DISK_GUARD_GB
@@ -3626,6 +3748,7 @@ RULES = (
     (rule_loop_silent, "LOOP-SILENT ", False),
     (rule_runner_stop_file, "RUNNER-STOP-FILE", False),
     (rule_hold_file, "HOLD-FILE ", False),
+    (rule_window_priority, "WINDOW-PRIORITY-", False),   # L6 15 Dec: chat window priority file (stale = page)
     (rule_signed_not_merging, "SIGNED-NOT-MERGING ", False),
     (rule_union_not_launched, "UNION-NOT-LAUNCHED ", False),
     (rule_refused_same, "REFUSED-SAME-REASON ", False),

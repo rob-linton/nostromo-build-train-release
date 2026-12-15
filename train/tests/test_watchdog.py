@@ -1835,7 +1835,7 @@ def units_have_the_agreed_settings():
         if len(ex_end.split()) == 3:     # the wrapper's two arguments: the watch script must be beside it
             assert os.path.exists(os.path.join(REPO, "train", "sched", ex_end.split()[2])), f"{n}: its watch script is not in the repo"
     eq(sorted(os.listdir(UNITS)), ["train-caphead-watch.service", "train-charge-watch.service", "train-disk-janitor.service", "train-disk-janitor.timer", "train-drift.service", "train-drift.timer", "train-evlog.service",
-                                   "train-floor-watch.service", "train-live-page.service", "train-live-serve.service", "train-load-sampler.service", "train-next-watch.service", "train-reaper.service",
+                                   "train-floor-watch.service", "train-live-page.service", "train-live-serve.service", "train-load-sampler.service", "train-next-watch.service", "train-page-forward.service", "train-page-forward.timer", "train-reaper.service",
                                    "train-sched-guard.service", "train-watchdog.service"])
 
 
@@ -2141,6 +2141,8 @@ def full_runs_on_main_read_dispatch_runs_too():
     # "schedule" runs were; the page kept the older red 73859083 run. Both events are read and merged, newest first.
     calls = []
     def fake_run(argv, timeout=None):
+        if argv[:2] == ["gh", "api"]:   # 15 Dec: the CI workflow's state, and each branch's existence
+            return 0, ("active\n" if "/actions/workflows" in argv[2] else "x\n"), ""
         b, e = argv[argv.index("--branch") + 1], argv[argv.index("--event") + 1]
         calls.append((b, e))
         rows = {("main", "schedule"): [{"status": "completed", "conclusion": "failure", "createdAt": "2026-12-11T00:24:20Z", "headSha": "73859083" + "0" * 32, "databaseId": 2}],
@@ -2166,6 +2168,92 @@ def full_runs_on_main_read_dispatch_runs_too():
         eq(W.full_runs(C(), calendar.timegm((2026, 12, 11, 4, 40, 0))), {"t": 1, "branches": {"main": []}}, "gh failed: the last reading")
     finally:
         T.run, T.kv_get = old_run, old_get
+
+
+@case
+def full_run_red_clears_when_no_full_run_is_expected():
+    # 15 Dec 2026 (observer): the CI workflow was disabled on GitHub; `gh run list --workflow CI` failed, full_runs() returned
+    # the reading of 12 Dec for 3 days and FULL-RUN-RED main and int never cleared. Runs are listed with --all; a workflow
+    # that is not active, or a deleted branch, means no full run is expected and a red one does not page.
+    red = [{"status": "completed", "conclusion": "failure", "createdAt": "2026-12-12T00:24:12Z", "headSha": "30c7c015" + "0" * 32, "databaseId": 9}]
+    def fake(state, deleted=()):
+        def run(argv, timeout=None):
+            if argv[:2] == ["gh", "api"] and "/actions/workflows" in argv[2]:
+                return 0, state + "\n", ""
+            if argv[:2] == ["gh", "api"]:
+                return (1, "", "gh: Branch not found (HTTP 404)") if any(argv[2].endswith(d.replace("/", "%2F")) for d in deleted) else (0, "x\n", "")
+            if "--all" not in argv:
+                return 1, "", "could not find any workflows named CI"
+            return 0, json.dumps(red), ""
+        return run
+    class C:
+        def commit(self): pass
+    old_run, old_get, old_set = T.run, T.kv_get, T.kv_set
+    reds, missing = {}, {}
+    try:
+        T.kv_get, T.kv_set = (lambda c, k, d=None: d), (lambda c, k, v: None)
+        for name, state, deleted in (("disabled", "disabled_manually", ()), ("active", "active", ()), ("int deleted", "active", ("integration/ExampleOrg-agents",)), ("absent", "", ())):
+            T.run = fake(state, deleted)
+            fr = W.full_runs(C(), calendar.timegm((2026, 12, 15, 5, 0, 0)))
+            got = W.evaluate(healthy(full_runs=fr, merges_since={}, now=calendar.timegm((2026, 12, 15, 5, 0, 0))))[0]   # the runs' own day
+            reds[name] = ids(a for a in got if a.id.startswith("FULL-RUN-RED"))
+            missing[name] = ids(a for a in got if a.id.startswith("FULL-RUN-MISSING"))
+    finally:
+        T.run, T.kv_get, T.kv_set = old_run, old_get, old_set
+    eq(reds["active"], ["FULL-RUN-RED integration/ExampleOrg-agents", "FULL-RUN-RED main"], "active workflow, red latest run: still pages")
+    eq(reds["disabled"], [], "workflow disabled on GitHub: no full run is expected, no page")
+    eq(reds["int deleted"], ["FULL-RUN-RED main"], "a deleted branch: its page goes, main's stays")
+    eq(reds["absent"], [], "no CI workflow at all: no page (and no prev reading to fall back on)")
+    # FULL-RUN-MISSING has the same cause and the same guard (observer, 15 Dec): the runs of 12 Dec are 3 days old
+    eq(missing["active"], ["FULL-RUN-MISSING integration/ExampleOrg-agents", "FULL-RUN-MISSING main"], "active workflow, no run for 3 days: still warns")
+    eq(missing["disabled"], [], "workflow disabled: no run is expected, no warning")
+    eq(missing["int deleted"], ["FULL-RUN-MISSING main"], "a deleted branch: its warning goes, main's stays")
+    eq(missing["absent"], [], "no CI workflow at all: no warning")
+
+
+@case
+def host_unreachable_only_for_expected_hosts():
+    # 15 Dec 2026 (observer): worker_a was stopped for good on 12 Dec; its last hosts row (reachable 0) paged for 3 days.
+    flag = os.path.join(T.STAGE89, "HOST-STOPPED-worker_a")
+    hosts = [host("worker_a", reachable=0, updated_at=NOW - 3 * 86400), host("worker_b", reachable=0), host("worker_x", reachable=0)]
+    eq(ids(W.rule_host_unreachable(healthy(hosts=hosts))), ["HOST-UNREACHABLE worker_a", "HOST-UNREACHABLE worker_b"],
+       "no flag: both configured hosts page; an unconfigured host never does")
+    write(flag, "worker_a ec2-STOPPED PERMANENTLY\n")
+    try:
+        eq(ids(W.rule_host_unreachable(healthy(hosts=hosts))), ["HOST-UNREACHABLE worker_b"], "stopped host silent; the other still pages")
+    finally:
+        os.remove(flag)
+
+
+@case
+def disk_only_for_expected_hosts():
+    # 15 Dec 2026 (observer): DISK worker_a stood from 11 Dec on the stopped host's last hosts row
+    flag = os.path.join(T.STAGE89, "HOST-STOPPED-worker_a")
+    low = W.DISK_GUARD_GB + W.DISK_WARN_ABOVE_GB - 10
+    hosts = [host("worker_a", disk_free_gb=low), host("worker_b", disk_free_gb=low), host("worker_x", disk_free_gb=low)]
+    sev = lambda: {a.id: a.severity for a in W.rule_disk(healthy(hosts=hosts))}
+    eq(sev(), {"DISK worker_a": "warn", "DISK worker_b": "warn"}, "no flag: both configured hosts warn; an unconfigured one never does")
+    write(flag, "worker_a ec2-STOPPED PERMANENTLY\n")
+    try:
+        eq(sev(), {"DISK worker_b": "warn"}, "stopped host silent; the other still warns")
+    finally:
+        os.remove(flag)
+
+
+@case
+def loop_down_quiet_for_a_flagged_loop():
+    # 15 Dec 2026 (observer): slot-mover stopped on purpose on 14 Dec; LOOP-DOWN stood because only a code edit could say so.
+    flag = os.path.join(T.STATE, "LOOP-RETIRED-slot-mover")
+    f = healthy(without=("slot-mover", "autocover"))
+    f["held"] = {"loop-absent:slot-mover": 100000, "loop-absent:autocover": 60}
+    eq(ids(W.rule_loop_down(f)), ["LOOP-DOWN autocover", "LOOP-DOWN slot-mover"], "no flag: both page")
+    write(flag, "stopped until the no-register fix (observer 14 Dec 01:43Z)\n")
+    try:
+        eq(ids(W.rule_loop_down(f)), ["LOOP-DOWN autocover"], "flagged loop silent; a live loop that is down still pages")
+        f2 = healthy(without=("autocover",), units={"train-slot-mover": {"active": "inactive"}})
+        eq(ids(W.rule_loop_down(dict(f2, held={"loop-absent:autocover": 60}))), ["LOOP-DOWN autocover"], "flag does not hide others")
+    finally:
+        os.remove(flag)
 
 # `v3ctl.py gate 24` as it printed on the fleet box at 06:47Z on 8 Dec 2026 (the INFO and OLD lines shortened)
 GATE_OUT = """one-host drain gate over the last 24.0 h: 1436 minutes sampled, 1934 rows started
