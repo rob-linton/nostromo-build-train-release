@@ -104,8 +104,10 @@ while :; do
       ( cd "$R/$b" && timeout 900 bash scripts/kmip-test-server/start.sh start ) > "$L/kmip-start.log" 2>&1 9>&-; krc=$?
       echo "$(date -u +%FT%TZ) KMIP start rc=$krc $(grep -oE 'KMIP-TEST-SERVER OK.*|COULD-NOT-LOOK.*' "$L/kmip-start.log" | tail -n 1 | cut -c1-140)" >> "$R/loop.log"
     fi
-    # keep the test binaries while over 150G is free, else build-run-delete in batches of 25 (the lane's default)
-    if [ "$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)" -gt 150 ]; then export CHECK_TESTS_LANE_BATCH=0; else export CHECK_TESTS_LANE_BATCH=25; fi
+    # keep the test binaries only while over 400G is free, else build-run-delete in batches of 25 (the lane's default).
+    # Was 150G: keeping them adds ~100G, and node_d's disk pool (shared with every VM there) had 58 GiB left on 15 Dec
+    # 23:56Z (L8), less than buildnode_a's own free space; keeping them saved only ~4.5 min a whole step (A171's numbers)
+    if [ "$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)" -gt 400 ]; then export CHECK_TESTS_LANE_BATCH=0; else export CHECK_TESTS_LANE_BATCH=25; fi
     echo "$(date -u +%FT%TZ) WHOLE keep-binaries batch=$CHECK_TESTS_LANE_BATCH free=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$R/loop.log"
     step whole "$L/whole.log" bash ../scripts/check-tests-lane.sh --all
     # a green whole step on main counts as main's API run at this sha (api-tick.sh skips it)
