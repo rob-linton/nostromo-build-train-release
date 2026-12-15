@@ -227,5 +227,8 @@ else
   o=$(bash $RR/merge-int.sh $BF $P:$H 2>&1 </dev/null); m=$(echo "$o" | grep -oE '^DONE integration=[0-9a-f]{40}' | cut -d= -f2)
 fi
 [ -n "$m" ] || { say "STOP #$P merge step: $(echo "$o" | tail -n 3 | tr '\n' ' ' | cut -c1-240)"; exit 2; }
-git fetch -q origin "$T"; MT=$(git rev-parse "$m^{tree}")
+# L6 15 Dec (observer ruling): the post-merge fetch shares this clone with other fetchers; retry it, and read the landed
+# tree from GitHub when the commit still is not local, so a lost ref race never stops a merge that landed.
+for fi_ in 1 2 3 4 5; do git fetch -q origin "$T" 2>/dev/null && git cat-file -e "$m^{commit}" 2>/dev/null && break; sleep 2; done
+MT=$(git rev-parse "$m^{tree}" 2>/dev/null || gh api "repos/ExampleOrg/sample_project/commits/$m" -q .commit.tree.sha 2>/dev/null)
 [ "$MT" = "$CT" ] && say "AUTOMERGED #$P ${H:0:8} -> $T $m (tree = sim ${CT:0:8})" || { say "AUTOMERGED-TREE-DIFF #$P -> $m tree ${MT:0:8} != sim ${CT:0:8}"; exit 5; }

@@ -84,6 +84,32 @@ fg=$(node_a_free); fl="node_a-free=${fg:-?}G"
 if [ -n "$fg" ] && [ "$fg" -lt 150 ]; then
   if tail -n 1 "$D/stale.log" 2>/dev/null | grep -q 'NODE_A-LOW'; then fl="$fl NODE_A-LOW"; else fl="$fl NODE_A-LOW-ENTER (under 150 GB)"; fi
 fi
+# L9 15 Dec (L6 ask on the XO and observer order): " | TRAIN-PAGE: <ts> <id> <text>" for the NEWEST UNRESOLVED page-severity
+# alert in the train watchdog's ALERTS.jsonl (its last alert/clear event for that id is an alert with severity page) RAISED IN THE
+# LAST 24 H, plus "(+N older unresolved)" when unresolved pages older than 24 h exist (observer 13:23 AEDT, option (b)); only older
+# ones: "TRAIN-PAGE: none in 24 h (+N older unresolved)". No unresolved page = no field. Read-only, capped at 10 s; any failure
+# prints nothing and never fails the line. The text loses newlines and "|" (this line's field separator) and is cut to 120 chars.
+# TCSTALE_ALERTS and TCSTALE_NOW: the fixture only.
+train_page() { timeout 10 python3 -I -c 'import json,sys,time
+last={}
+for l in open(sys.argv[1], errors="replace"):
+    try: e=json.loads(l)
+    except Exception: continue
+    if isinstance(e, dict) and e.get("event") in ("alert","clear"): last[e.get("id")]=e
+tt=lambda e: e.get("t") if isinstance(e.get("t"), (int, float)) else 0
+now=float(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else time.time()
+p=[e for e in last.values() if e.get("event")=="alert" and e.get("severity")=="page"]
+fresh=[e for e in p if now - tt(e) <= 86400]
+older=len(p) - len(fresh)
+tail=" (+%d older unresolved)" % older if older else ""
+if fresh:
+    e=max(fresh, key=tt)
+    m=" ".join(str(e.get("message","")).replace("|"," ").split())[:120]
+    i=" ".join(str(e.get("id","")).replace("|"," ").split())
+    print("TRAIN-PAGE: %s %s %s%s" % (e.get("ts",""), i, m, tail))
+elif older:
+    print("TRAIN-PAGE: none in 24 h%s" % tail)' "${TCSTALE_ALERTS:-/home/reviewer/train-v3/ALERTS.jsonl}" "${TCSTALE_NOW:-}" 2>/dev/null | head -n 1; }
+tp=$(train_page); [ -n "$tp" ] && fl="$fl | $tp"
 o=$(bash "$D/tcstale.sh")
 t=$(date -u +%H:%M:%SZ); vv=$(verdicts)
 if [ -n "$o" ]; then printf '%s %s | %s | %s\n' "$t" "$(printf '%s' "$o" | tr '\n' ';')" "$vv" "$fl" >> "$D/stale.log"; else echo "$t TC-FRESH $vv | $fl" >> "$D/stale.log"; fi

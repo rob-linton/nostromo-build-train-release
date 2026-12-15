@@ -24,7 +24,11 @@ xo_bt() { local ref; ref=$(${GUARD_PRREF:-timeout 30 gh api repos/ExampleOrg/sam
   case "$ref" in PR/buildtrain-*) echo "$(now) GUARD PRE-ACCEPTED ${1:0:8} XO merge from $ref (XO 3 Dec standing rule)" >> "$RR/CHANGES.md"; echo "$(now) GUARD PRE-ACCEPTED ${1:0:8} ($ref)" >&2; return 0;; esac; return 1; }
 last=$(grep -E '^[0-9a-f]{40}$' "$V" | tail -n 1)
 [ -n "$last" ] || { echo "$(now) GUARD COULD-NOT-LOOK: no verified tip recorded in $V to diff from"; exit 3; }
-git -C "$G" cat-file -e "$tip^{commit}" 2>/dev/null || timeout 120 git -C "$G" fetch -q origin main 2>/dev/null
+# L6 15 Dec (observer, post-merge race): this fetch shares the clone with other fetchers. Retry it; a tip that is still not
+# local is COULD-NOT-LOOK (hold this round, look again next pass), never FOREIGN: merge-base on a missing commit fails, which
+# used to make the tip itself "foreign" and stop the loop on a merge it had recorded.
+for gf in 1 2 3; do git -C "$G" cat-file -e "$tip^{commit}" 2>/dev/null && break; timeout 120 git -C "$G" fetch -q origin main 2>/dev/null; sleep 2; done
+git -C "$G" cat-file -e "$tip^{commit}" 2>/dev/null || { echo "$(now) GUARD COULD-NOT-LOOK: main tip ${tip:0:8} not in the local clone after 3 fetches"; exit 3; }
 # XO 2 Dec (review MED, the hole option B must close): EVERY first-parent commit from the last verified tip to this tip must
 # carry its own AUTOMERGED line. A hand merge with one of our merges on top is FOREIGN at the first commit that has none.
 # A last-verified tip that is not an ancestor (force-push, rewrite) makes the tip itself foreign.

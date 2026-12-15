@@ -68,7 +68,23 @@ echo "main == $MAIN; files OK; merge-tree rc0; squash subject: $(head -n 1 "$SQS
 MPT=/var/tmp/example-lane/rr/merge-pinned-trace.log; echo "MP-TRACE $(date -u +%FT%TZ) #$PR ${HEAD:0:8} main ${MAIN:0:8} gh-pr-merge start" >> "$MPT" || true
 exec 2> >(tee -a "$MPT" >&2)
 trap 'mprc=$?; echo "MP-TRACE $(date -u +%FT%TZ) #$PR ERR line=$LINENO rc=$mprc cmd=${BASH_COMMAND:0:200}" | tee -a "$MPT"' ERR
-gh pr merge "$PR" --squash --match-head-commit "$HEAD" --subject "$(head -n 1 "$SQS")" --body-file "$SQB"
-sleep 3; B=$(gh pr view "$PR" --json mergeCommit -q .mergeCommit.oid); git fetch -q origin main
-echo "MERGED b=$B first-parent=$(git rev-parse "$B^") files=$(git diff --name-only "$B^" "$B" | tr '\n' ' ')"
+# L6 15 Dec (observer ruling 13:1x AEDT; 4th post-merge exit, #86792 01:48:49Z: the post-merge fetch lost a ref race on this
+# shared clone, "incorrect old value provided", and the loop took its own merge for a failure). The outcome is read from
+# GitHub: state MERGED, the merge commit, and the head it merged must be the checked head. A merged PR is always reported
+# MERGED (the loop's own merge). The local fetch is retried and its failure alone never turns a merge into a STOP.
+mrc=0; gh pr merge "$PR" --squash --match-head-commit "$HEAD" --subject "$(head -n 1 "$SQS")" --body-file "$SQB" || mrc=$?
+st=; B=; mh=
+for i in 1 2 3 4 5 6 7 8 9 10; do sleep 3
+  if v=$(gh pr view "$PR" --json state,mergeCommit,headRefOid -q '.state+" "+(.mergeCommit.oid // "-")+" "+.headRefOid' 2>/dev/null); then read -r st B mh <<<"$v"; fi
+  if [ "$st" = MERGED ] && [[ "$B" =~ ^[0-9a-f]{40}$ ]]; then break; fi
+  [ "$mrc" != 0 ] && [ "$i" -ge 3 ] && break; done
+if [ "$st" != MERGED ] || ! [[ "$B" =~ ^[0-9a-f]{40}$ ]]; then echo "MP-TRACE $(date -u +%FT%TZ) #$PR NOT-MERGED gh-rc=$mrc state=${st:-unreadable}" >> "$MPT" || true
+  echo "STOP #$PR not merged: gh pr merge rc=$mrc, GitHub state=${st:-unreadable} mergeCommit=${B:-none}"; exit 15; fi
+[ "$mh" = "$HEAD" ] || { echo "STOP #$PR merged at head ${mh:0:12}, not the checked head ${HEAD:0:12}"; exit 16; }
+[ "$mrc" = 0 ] || echo "MP-TRACE $(date -u +%FT%TZ) #$PR gh-rc=$mrc but GitHub says MERGED b=$B at the checked head: recorded as merged" >> "$MPT" || true
+got=0; for i in 1 2 3 4 5; do
+  if git fetch -q origin main && git cat-file -e "$B^{commit}" 2>/dev/null; then got=1; break; fi
+  echo "MP-TRACE $(date -u +%FT%TZ) #$PR post-merge fetch try $i failed (shared clone); retrying" >> "$MPT" || true; sleep 2; done
+if [ "$got" = 1 ]; then echo "MERGED b=$B first-parent=$(git rev-parse "$B^") files=$(git diff --name-only "$B^" "$B" | tr '\n' ' ')"
+else echo "MERGED b=$B first-parent=unread files=unread (local fetch failed 5 times; GitHub says merged)"; fi
 echo "MP-TRACE $(date -u +%FT%TZ) #$PR MERGED b=$B" >> "$MPT" || true

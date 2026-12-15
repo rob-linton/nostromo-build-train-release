@@ -34,9 +34,14 @@ for e in "$@"; do p=${e%%:*}; h=${e#*:}
   echo "$(date -u +%TZ) MERGE #$p head ${h:0:12} integration ${EXP:0:12} checks=$4" | tee -a $LOG
   for hf in HOLD-ALL HOLD-INTEGRATION; do [ -e /var/tmp/example-lane/rr/$hf ] && { echo "STOP #$p: $hf present at squash time: $(head -c 120 /var/tmp/example-lane/rr/$hf)" | tee -a $LOG; exit 6; }; done  # XO 1 Dec M4
   out=$(gh pr merge $p --squash --match-head-commit $h 2>&1); rc=$?
-  echo "  rc=$rc $out" | tee -a $LOG; [ $rc = 0 ] || exit 5
-  for i in $(seq 1 20); do s=$(gh pr view $p --json state,mergeCommit -q '.state+" "+(.mergeCommit.oid // "")'); [ "${s%% *}" = MERGED ] && break; sleep 3; done
-  [ "${s%% *}" = MERGED ] || { echo "STOP #$p: state $s" | tee -a $LOG; exit 6; }
+  echo "  rc=$rc $out" | tee -a $LOG
+  # L6 15 Dec (observer ruling): the outcome is GitHub's. A non-zero gh rc with the PR MERGED at this exact head is the
+  # loop's own merge (recorded, not a STOP); not merged after a non-zero rc stops as before (exit 5).
+  for i in $(seq 1 20); do s=$(gh pr view $p --json state,mergeCommit,headRefOid -q '.state+" "+(.mergeCommit.oid // "")+" "+.headRefOid'); [ "${s%% *}" = MERGED ] && break; [ $rc != 0 ] && [ $i -ge 3 ] && break; sleep 3; done
+  [ "${s%% *}" = MERGED ] || { [ $rc != 0 ] && exit 5; echo "STOP #$p: state $s" | tee -a $LOG; exit 6; }
+  [ "${s##* }" = "$h" ] || { echo "STOP #$p: merged at head ${s##* }, not the checked head $h" | tee -a $LOG; exit 6; }
+  [ $rc = 0 ] || echo "  gh rc=$rc but GitHub says MERGED at the checked head: recorded as merged" | tee -a $LOG
+  s=${s% *}
   mc=${s#* }; for i in $(seq 1 20); do m=$(git ls-remote origin refs/heads/integration/ExampleOrg-agents | cut -f1); [ "$m" = "$mc" ] && break; sleep 3; done
   [ "$m" = "$mc" ] || { echo "STOP #$p: integration $m != merge commit $mc" | tee -a $LOG; exit 7; }
   p1=$(gh api repos/ExampleOrg/sample_project/commits/$mc -q '.parents[0].sha'); [ "$p1" = "$EXP" ] || { echo "STOP #$p: merge parent $p1 != $EXP" | tee -a $LOG; exit 8; }

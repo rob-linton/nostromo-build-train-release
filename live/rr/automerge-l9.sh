@@ -229,7 +229,10 @@ HF=$RR/HOLD-INTEGRATION; [ "$T" = main ] && HF=$RR/HOLD-MAIN
 if [ -z "$m" ]; then nt=$(git ls-remote origin "refs/heads/$T" 2>/dev/null | cut -f1)
   [ "$nt" = "$BF" ] || echo "$(date -u +%FT%TZ) merge step for #$P stopped and $T moved ${BF:0:8} -> ${nt:-unreadable}: the landed tree is unchecked (automerge-l9)" > "$HF"
   say "STOP #$P merge step: $(echo "$o" | tail -n 3 | tr '\n' ' ' | cut -c1-240)$([ "$nt" = "$BF" ] || echo " -> HOLD written ${HF##*/}")"; exit 2; fi
-git fetch -q origin "$T"; MT=$(git rev-parse "$m^{tree}")
+# L6 15 Dec (observer ruling): the post-merge fetch shares this clone with other fetchers; retry it, and read the landed
+# tree from GitHub when the commit still is not local, so a lost ref race never stops a merge that landed.
+for fi_ in 1 2 3 4 5; do git fetch -q origin "$T" 2>/dev/null && git cat-file -e "$m^{commit}" 2>/dev/null && break; sleep 2; done
+MT=$(git rev-parse "$m^{tree}" 2>/dev/null || gh api "repos/ExampleOrg/sample_project/commits/$m" -q .commit.tree.sha 2>/dev/null)
 [ "$MT" = "$CT" ] && say "AUTOMERGED #$P ${H:0:8} -> $T $m (tree = sim ${CT:0:8})" || { echo "$(date -u +%FT%TZ) #$P landed tree ${MT:0:12} != the checked tree ${CT:0:12} on $T $m (automerge-l9)" > "$HF"; say "AUTOMERGED-TREE-DIFF #$P -> $m tree ${MT:0:8} != sim ${CT:0:8} -> HOLD written ${HF##*/}"; exit 5; }
 # XO merge-bar order (4): a cheap union check of the NEW TIP (the files that moved); union-post-poll.sh grades it, red -> HOLD.
 [ -n "${BATCH_TAIL:-}" ] && { rm -f "$BATCH_TAIL"; say "BATCH-LANDED #$P: tail tree ${CT:0:8} is the tip (the tested tree)"; }
