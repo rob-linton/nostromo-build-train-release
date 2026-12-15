@@ -4,6 +4,7 @@
 # scripts), so the command the sampler sends is executed, not matched. The oracle for "same meaning": the picker's own
 # read (train/sched/pick.py RCMD) run on the same made-up home: every count equal, the holder's age equal to
 # (now - since) / 60, the other lines byte for byte. No build host is reached; temporary folders only.
+export LOAD_SAMPLER_HOSTS="worker_a worker_b"   # the fixtures use both hosts; the default (worker_b only) is checked below
 set -u; H=$(cd "$(dirname "$0")/../bin/measure" && pwd); SCHED=$(cd "$(dirname "$0")/../sched" && pwd); fail=0
 ok() { echo "PASS $1"; }; bad() { echo "FAIL $1"; fail=1; }
 T=$(mktemp -d); P1=; trap 'kill $P1 2>/dev/null; rm -rf "$T"' EXIT

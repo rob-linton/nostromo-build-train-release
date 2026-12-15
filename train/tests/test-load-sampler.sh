@@ -5,6 +5,7 @@
 # 10 Dec 2026: the memory log (mem-samples.log) beside it: the load lines stay byte for byte, the memory lines carry the
 # host's fields, the running peaks and the per-pass deltas; worker_b's memory part runs the real shipped memscan program
 # against a made-up /proc with no memory pressure file.
+export LOAD_SAMPLER_HOSTS="worker_a worker_b"   # the fixtures use both hosts; the default (worker_b only) is checked below
 set -u; H=$(cd "$(dirname "$0")/../bin/measure" && pwd); fail=0
 ok() { echo "PASS $1"; }; bad() { echo "FAIL $1"; fail=1; }
 T=$(mktemp -d); trap 'kill $P1 2>/dev/null; rm -rf "$T"' EXIT; P1=

@@ -90,6 +90,9 @@ mem_lines() {   # <host> <stamp> <pass seconds> <the host's whole answer>: the m
 PRE=${LOAD_SAMPLER_PICKREAD_EVERY:-0}; PRD=${LOAD_SAMPLER_PICKREAD_DIR:-$(dirname "$OUT")}
 PRS1=${LOAD_SAMPLER_SLOTS_worker_a:-h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e}
 PRS2=${LOAD_SAMPLER_SLOTS_worker_b:-l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o}
+# the hosts it reads: worker_b only since 15 Dec 2026 (the Captain terminated worker_a and deleted its disk; it was stopped since
+# 12 Dec and every read of it timed out). LOAD_SAMPLER_HOSTS="worker_a worker_b" is the old pair (the tests' fixtures).
+SHOSTS=${LOAD_SAMPLER_HOSTS:-worker_b}
 # the picker's read, from its slot loop's end on, character for character (train/tests/test-load-sampler.sh checks it
 # against pick.py RCMD)
 PRT='if [ -r ~/.slotpick-hostload ]; then cat ~/.slotpick-hostload; else echo HOSTLOAD $(cut -d'"' '"' -f1 /proc/loadavg) $(nproc) $(vmstat 1 2 | tail -n 1 | awk '"'"'{print $16}'"'"') $(cut -d'"' '"' -f2 /proc/loadavg); fi; n=0; for f in $(find ~/review_lane/detached -maxdepth 1 -name '"'"'*.sh'"'"' -mmin -${TLWIN:-300} 2>/dev/null); do grep -q check-tests-lane $f || continue; grep -q DETACHED-END ${f%.sh}.log 2>/dev/null || n=$((n+1)); done; echo TLCOUNT $n; echo SLOTPICK-READ-OK'
@@ -104,11 +107,11 @@ pickread() {   # <host> <slots>: the picker's read of one host, every PRE s afte
   done
 }
 PRP=; if [[ "$PRE" =~ ^[0-9]+$ ]] && [ "$PRE" -gt 0 ]; then
-  pickread worker_a "$PRS1" 9>&- & PRP="$PRP $!"; pickread worker_b "$PRS2" 9>&- & PRP="$PRP $!"
+  for h in $SHOSTS; do s=$PRS2; [ $h = worker_a ] && s=$PRS1; pickread $h "$s" 9>&- & PRP="$PRP $!"; done
   trap 'kill $PRP 2>/dev/null' EXIT   # a normal end; on a kill the loops see the sampler gone (kill -0) and end themselves
 fi
 while [ "$(date +%s)" -lt $end ]; do
-  for h in worker_a worker_b; do
+  for h in $SHOSTS; do
     t0=$(date +%s.%N)
     a=$(timeout 25 bash "$BH" $h run "$R$M" 9>&- 2>/dev/null)
     pt=$(awk "BEGIN {printf \"%.1f\", $(date +%s.%N) - $t0}")
