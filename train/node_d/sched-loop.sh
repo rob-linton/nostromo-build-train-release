@@ -7,6 +7,7 @@
 set -u
 R=$HOME/fsched
 APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
+export PATH="$HOME/.cargo/bin:$HOME/flutter/bin:$PATH"
 export CARGO_BUILD_JOBS=${FSCHED_JOBS:-10} CARGO_INCREMENTAL=0
 mkdir -p "$R/res" "$R/logs"
 exec 9>"$R/loop.lock"; flock -n 9 || { echo "another loop holds $R/loop.lock"; exit 0; }
@@ -20,7 +21,7 @@ counts() { # tests-run and failed from one log: nextest's Summary line, else the
 step() { # name, log, command...: run one step, append its line to the result file
   local n=$1 log=$2 t0 rc c; shift 2; t0=$(date +%s)
   ( cd "$R/$b/backend" && nice -n 10 "$@" ) > "$log" 2>&1; rc=$?
-  c=$(counts "$log"); printf '%s\tT:%s\t%s\t%s\t%s\t%ss\n' "$rc" "$n" "${c% *}" "${c#* }" "$log" "$(( $(date +%s)-t0 ))" >> "$res.part"
+  c=$(counts "$log"); ran=$(( ran + ${c% *} )); printf '%s\tT:%s\t%s\t%s\t%s\t%ss\n' "$rc" "$n" "${c% *}" "${c#* }" "$log" "$(( $(date +%s)-t0 ))" >> "$res.part"
   [ "$rc" = 0 ] || prc=1
 }
 
@@ -32,12 +33,13 @@ while :; do
     git fetch -q origin "$br" && git checkout -q --detach FETCH_HEAD || { echo "$(date -u +%FT%TZ) $b fetch failed" >> "$R/loop.log"; continue; }
     sha=$(git rev-parse HEAD); s8=${sha:0:8}
     [ "$(cat "$R/last-$b" 2>/dev/null)" = "$sha" ] && continue
-    did=1; prc=0; res="$R/res/fsched-$b-$s8.res"; L="$R/logs/$b-$s8"; mkdir -p "$L"; : > "$res.part"
+    did=1; prc=0; ran=0; res="$R/res/fsched-$b-$s8.res"; L="$R/logs/$b-$s8"; mkdir -p "$L"; : > "$res.part"
     echo "$(date -u +%FT%TZ) START $b $sha disk=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$R/loop.log"
     step whole "$L/whole.log" bash ../scripts/check-tests-lane.sh --all
     step api-full "$L/api.log" ../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF" --no-fail-fast
     echo "END $prc $(date -u +%FT%TZ) sha=$sha disk=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$res.part"; mv "$res.part" "$res"
-    echo "$sha" > "$R/last-$b"; echo "$(date -u +%FT%TZ) END $b $s8 rc=$prc" >> "$R/loop.log"
+    # a pass where no test ran is a harness fault, not a result: leave the tip unmarked and retry after the pause
+    if [ "$ran" -gt 0 ]; then echo "$sha" > "$R/last-$b"; else sleep 300; fi; echo "$(date -u +%FT%TZ) END $b $s8 rc=$prc" >> "$R/loop.log"
   done
   [ $did = 0 ] && sleep 300
 done
