@@ -57,7 +57,14 @@ tick() { [ -f "$R/api-tick.sh" ] && bash "$R/api-tick.sh" "${1:-}" < /dev/null 9
 
 step() { # name, log, command...: run one step, append its line to the result file
   local n=$1 log=$2 t0 rc c; shift 2; tick "$b"; t0=$(date +%s)
+  # per-step memory, measured for the 2-wide trial (observer 16 Dec): MemAvailable at the start and its minimum, swap
+  # used at most, sampled every 5 s, one line per step in steps-mem.tsv beside the step logs (the result file is unchanged)
+  ( a0=$(awk '/^MemAvailable/{print $2}' /proc/meminfo); mn=$a0; sw=0
+    while :; do a=$(awk '/^MemAvailable/{print $2}' /proc/meminfo); [ "$a" -lt "$mn" ] && mn=$a
+      u=$(awk '/^SwapTotal/{t=$2} /^SwapFree/{f=$2} END{print t-f}' /proc/meminfo); [ "$u" -gt "$sw" ] && sw=$u
+      printf '%s\t%s\t%s\t%s\t%s\n' "$n" "$t0" "$a0" "$mn" "$sw" > "$L/.mem-cur"; sleep 5; done ) 9>&- & local mp=$!
   ( cd "$R/$b/backend" && nice -n 10 timeout ${FSCHED_STEP_TIMEOUT:-14400} "$@" ) > "$log" 2>&1 9>&-; rc=$?
+  kill $mp 2>/dev/null; wait $mp 2>/dev/null; [ -f "$L/.mem-cur" ] && printf '%s\t%s\n' "$(cat "$L/.mem-cur")" "$(date +%s)" >> "$L/steps-mem.tsv"
   c=$(counts "$log"); ran=$(( ran + ${c% *} )); printf '%s\tT:%s\t%s\t%s\t%s\t%ss\n' "$rc" "$n" "${c% *}" "${c#* }" "$log" "$(( $(date +%s)-t0 ))" >> "$res.part"
   [ "$rc" = 0 ] || prc=1
 }
