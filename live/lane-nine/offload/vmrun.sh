@@ -144,6 +144,10 @@ echo "VMRUN copied in $((SECONDS - t0))s" | tee -a "$LOG"
 # --- run; the end line carries a per-run nonce
 # XO 14 Dec 18:5x AEDT: no incremental cache in the shared prepush target (it reached 88 G of 115 G on node_a, against the 120 GB tip-check guard); the train builds the same way.
 pre="cd ~/$RDIR/${REL} && export PATH=$PFX:\$PATH CARGO_TARGET_DIR=\$HOME/$TGT CARGO_INCREMENTAL=0"
+# L2 15 Dec (fold OUT_DIR hazard): every lane shares one CARGO_TARGET_DIR, so sample_project-api-test-fold's OUT_DIR is shared and its
+# build.rs (absolute #[path] lines, rerun-if-changed on the last lane's tests/) can compile ANOTHER lane's test files; rsync -a keeps
+# source mtimes, so nothing reruns it. Touch the two fold generators so every run regenerates the fold from THIS copy.
+[ $kind = flutter ] || pre="$pre && { touch ~/$RDIR/backend/crates/sample_project-api-test-fold/build.rs ~/$RDIR/backend/crates/sample_project-api/tests/fold/build_fold.rs 2>/dev/null; true; }"
 [ $kind = flutter ] && pre="$pre && (flutter pub get >/dev/null 2>&1 || flutter pub get)"
 NONCE=$(od -An -N8 -tx8 /dev/urandom | tr -d ' ')
 RCMD="echo VMRUN-START \$(hostname) \$(date -u +%FT%TZ); ($pre && $CMD); r=\$?; echo VMRUN-RC-$NONCE=\$r; exit \$r"
