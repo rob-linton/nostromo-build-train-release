@@ -51,8 +51,12 @@ for line in sys.stdin:
 '
 }
 
+# main's API tests every 4 h (api-tick.sh, the Captain 13 Dec; observer 16 Dec): checked at every step boundary and when
+# idle; a tick runs only after a mark has passed and only when main's tip has no green API run on buildnode_a yet
+tick() { [ -f "$R/api-tick.sh" ] && bash "$R/api-tick.sh" < /dev/null 9>&- ; return 0; }
+
 step() { # name, log, command...: run one step, append its line to the result file
-  local n=$1 log=$2 t0 rc c; shift 2; t0=$(date +%s)
+  local n=$1 log=$2 t0 rc c; shift 2; tick; t0=$(date +%s)
   ( cd "$R/$b/backend" && nice -n 10 timeout ${FSCHED_STEP_TIMEOUT:-14400} "$@" ) > "$log" 2>&1 9>&-; rc=$?
   c=$(counts "$log"); ran=$(( ran + ${c% *} )); printf '%s\tT:%s\t%s\t%s\t%s\t%ss\n' "$rc" "$n" "${c% *}" "${c#* }" "$log" "$(( $(date +%s)-t0 ))" >> "$res.part"
   [ "$rc" = 0 ] || prc=1
@@ -97,6 +101,8 @@ while :; do
     if [ "$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)" -gt 150 ]; then export CHECK_TESTS_LANE_BATCH=0; else export CHECK_TESTS_LANE_BATCH=25; fi
     echo "$(date -u +%FT%TZ) WHOLE keep-binaries batch=$CHECK_TESTS_LANE_BATCH free=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$R/loop.log"
     step whole "$L/whole.log" bash ../scripts/check-tests-lane.sh --all
+    # a green whole step on main counts as main's API run at this sha (api-tick.sh skips it)
+    [ $b = main ] && [ "$(tail -n 1 "$res.part" | cut -f1)" = 0 ] && [ "$(tail -n 1 "$res.part" | cut -f3)" -gt 0 ] && echo "$sha" > "$R/api-green"
     # T:api-full removed (15 Dec 2026): T:whole already runs every sample_project-api test program with the same 13 API
     # features (ci_api_features), so api-full ran the API suite a second time each pass (~1.5 h and ~2 set-aside DBs a second).
     mkdir -p "$HOME/review_lane/raw" "$HOME/review_lane/keep"
@@ -117,5 +123,5 @@ while :; do
     [ "$(md5sum "$R/sched-loop.sh" | cut -c1-32)" = "$ME" ] || { echo "$(date -u +%FT%TZ) RELOAD" >> "$R/loop.log"; exec bash "$R/sched-loop.sh"; }
   done
   # an idle loop (no tip moved) touches heartbeat, so the fleet box can tell idle from stalled
-  [ $did = 0 ] && { touch "$R/heartbeat"; sleep 300 9>&-; }
+  [ $did = 0 ] && { touch "$R/heartbeat"; tick; sleep 300 9>&-; }
 done
