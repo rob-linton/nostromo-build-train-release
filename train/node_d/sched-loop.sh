@@ -69,5 +69,6 @@ while :; do
     # a new copy of this script (fsched-sync.sh puts it here) takes over between passes, never mid-build
     [ "$(md5sum "$R/sched-loop.sh" | cut -c1-32)" = "$ME" ] || { echo "$(date -u +%FT%TZ) RELOAD" >> "$R/loop.log"; exec bash "$R/sched-loop.sh"; }
   done
-  [ $did = 0 ] && sleep 300 9>&-
+  # an idle loop (no tip moved) touches heartbeat, so the fleet box can tell idle from stalled
+  [ $did = 0 ] && { touch "$R/heartbeat"; sleep 300 9>&-; }
 done
