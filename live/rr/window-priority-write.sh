@@ -1,0 +1,46 @@
+#!/bin/bash
+# window-priority-write.sh <PR> <head40>: L6 15 Dec (Captain 15 Dec via the observer: "give the chat branch priority to merge
+# once a day"). The window owner's script calls this when the window's final head is declared. It writes rr/WINDOW-PRIORITY
+# (pr, head, written-at, expiry at most 45 min later), which the main merge loop reads through rr/window-priority.py.
+# Refuses (exit 1, one REFUSE line, nothing written) unless: PR is 4-6 digits; head is 40 lowercase hex and is the PR's
+# head on GitHub now (git ls-remote refs/pull/<PR>/head); the TTL is 60..2700 s; no live WINDOW-PRIORITY file is present
+# (a window from before local midnight still running counts); and this calendar day in Australia/Sydney (the Captain's
+# day; observer 15 Dec) has no line in the day ledger rr/window-priority-days.txt (one use per local day: a second write the
+# same day refuses, even after a lapse). Writes atomically (temp file in rr/ + mv), then appends the ledger line, one line
+# to automerge.log, and calls window-arm-note.sh head <PR> <head40> (the signer's window-arm record, both rr dirs).
+# In plain English: one priority window a day (Sydney time), 45 minutes at most, for a head that really is the PR's head.
+# Test hooks (fixture only): WP_RR, WP_FILE, WP_LEDGER, WP_LOG, WP_NOW, WP_TTL_S, WP_REPO, WP_ARMNOTE, WP_DAY_TZ.
+set -uo pipefail
+RR=${WP_RR:-/var/tmp/example-lane/rr}; F=${WP_FILE:-$RR/WINDOW-PRIORITY}; L=${WP_LEDGER:-$RR/window-priority-days.txt}
+LOG=${WP_LOG:-$RR/automerge.log}; G=${WP_REPO:-/home/reviewer/src/sample_project6}; TTL=${WP_TTL_S:-2700}
+P=${1:-}; H=${2:-}; now=${WP_NOW:-$(date -u +%s)}
+iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+refuse() { echo "WINDOW-PRIORITY-WRITE REFUSE #${P:-?}: $*"; exit 1; }
+[[ "$P" =~ ^[0-9]{4,6}$ ]] || refuse "usage: window-priority-write.sh <PR 4-6 digits> <head40>"
+[[ "$H" =~ ^[0-9a-f]{40}$ ]] || refuse "head must be the full 40-hex sha (got '${H:0:50}')"
+[[ "$TTL" =~ ^[0-9]+$ ]] && [ "$TTL" -ge 60 ] && [ "$TTL" -le 2700 ] || refuse "TTL $TTL s outside 60..2700 (45 min cap)"
+[[ "$now" =~ ^[0-9]+$ ]] || refuse "bad clock '$now'"
+gh_head=$(timeout 60 git -C "$G" ls-remote origin "refs/pull/$P/head" 2>/dev/null | cut -f1)
+[ ${#gh_head} = 40 ] || refuse "could not read the PR's head (git ls-remote refs/pull/$P/head); nothing written, the day is not used"
+[ "$gh_head" = "$H" ] || refuse "head ${H:0:8} is not the PR's head on GitHub (${gh_head:0:8}); nothing written"
+day=$(TZ=${WP_DAY_TZ:-Australia/Sydney} date -d "@$now" +%F)   # observer 15 Dec: the Captain's local day, not UTC
+exec 9>>"$L.lock" || refuse "ledger lock $L.lock not writable"
+flock -w 30 9 || refuse "ledger lock busy for 30 s"
+touch "$L" 2>/dev/null || refuse "ledger $L not writable"
+used=$(grep -m 1 "^$day " "$L" 2>/dev/null)
+[ -z "$used" ] || refuse "one use per local day (${WP_DAY_TZ:-Australia/Sydney}): $day is already used ($used)"
+if [ -e "$F" ]; then
+  fe=$(sed -n 's/^expires_at_epoch=\([0-9]*\)$/\1/p' "$F" 2>/dev/null | head -n 1)
+  [[ "$fe" =~ ^[0-9]+$ ]] || refuse "a WINDOW-PRIORITY file is present and unreadable; the loop or a person must lapse it first"
+  [ "$fe" -le "$now" ] || refuse "a live window is still present (expiry $(iso "$fe"))"
+fi
+exp=$(( now + TTL )); tmp=$(mktemp "$F.tmp.XXXXXX") || refuse "temp file in $(dirname "$F") not writable"
+printf 'pr=%s\nhead=%s\nwritten_at=%s\nwritten_at_epoch=%s\nexpires_at=%s\nexpires_at_epoch=%s\n' \
+  "$P" "$H" "$(iso "$now")" "$now" "$(iso "$exp")" "$exp" > "$tmp" && chmod 0644 "$tmp" && mv -f "$tmp" "$F" || { rm -f "$tmp"; refuse "write failed"; }
+echo "$day $P $H $(iso "$now") expires $(iso "$exp")" >> "$L" || { rm -f "$F"; refuse "ledger append failed; file removed"; }
+echo "$(iso "$now") WINDOW-PRIORITY: written: window #$P ${H:0:8} until $(iso "$exp") (one use for $day, Sydney)" >> "$LOG" 2>/dev/null
+echo "WINDOW-PRIORITY-WRITTEN #$P ${H:0:8} written $(iso "$now") expires $(iso "$exp") (day $day Sydney)"
+exec 9>&-   # the ledger lock is not held across the note
+an=$(WAN_NOW=$now bash "${WP_ARMNOTE:-$(dirname "$0")/window-arm-note.sh}" head "$P" "$H" 2>&1 </dev/null); anc=$?
+echo "$an" | sed 's/^/  /'
+[ $anc = 0 ] || echo "WINDOW-ARM-NOTE FAILED rc=$anc (the window is written; record the head by hand: window-arm-note.sh head $P $H)"

@@ -1,7 +1,11 @@
 # Build train v3: one pass of the page forwarder (train/bin/page_forward.py --once), started by train-page-forward.timer
 # every minute. It sends each new watchdog PAGE alert in ~/train-v3/ALERTS.jsonl to Slack #example-build-alerts
 # through the observer broker's slack_send tool (token: ~/.observer-term/token, read inside the script) and appends a
-# page-forward line (sent / not sent) to ALERTS.jsonl. A failed send is tried again on the next pass.
+# page-forward line (sent / not sent, with "route") to ALERTS.jsonl. A failed send is tried again on the next pass.
+# Fallback (Captain, 15 Dec 2026): only when a broker send fails, the same text goes by Slack's chat.postMessage
+# straight to https://slack.com with the broker app's bot token from ~/train-v3/slack-bot-token (0600; written by
+# fetch-slack-bot-token.sh, read inside the script, never on argv). Once a broker call fails, the rest of that pass
+# goes direct; the next pass tries the broker first again.
 # A one-shot started by a timer: no Restart= and no [Install] section (enable the timer, not this). Installed by hand,
 # as the disk janitor's units are: it is not in install-v3.sh's list. watchdog.py is not changed.
 [Unit]
@@ -14,5 +18,6 @@ Environment=PYTHONUNBUFFERED=1
 Environment=HOME=%h
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/python3 -I -B %h/src/build-train/train/bin/page_forward.py --once
-# a send is three broker calls of 20 s at most; a pass stops sending after its first failure
+# a broker send is three calls of 20 s at most and a pass makes one failing broker send at most; after it each page
+# is one direct post of 20 s at most; a pass stops sending after its first send that fails on both routes
 TimeoutStartSec=300

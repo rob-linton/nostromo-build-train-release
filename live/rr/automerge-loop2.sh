@@ -13,6 +13,11 @@ while [ $(date +%s) -lt $end ]; do
   [ $grc = 7 ] && { echo "FOREIGN-TIP: exiting 7 for the XO relay ($g)"; exit 7; }
   [ $grc = 3 ] && { sleep 60; continue; }
   bash $RR/qprune-merged.sh $Q   # L6 3 Dec (XO GO (b)): every round, before the hold checks
+  # L6 15 Dec (Captain 15 Dec via the observer: chat window priority, once a day; staged window-priority-20261215): while
+  # rr/WINDOW-PRIORITY is live, the window PR is taken first and a change whose merge would leave the window head conflicting
+  # waits (rr/window-priority.py). Here, every round and before the hold checks: lapse at expiry or when the window is already in
+  # main, read the main tip. In plain English: the chat branch gets the front of the line for up to 45 minutes once a day.
+  timeout 300 python3 $RR/window-priority.py round </dev/null 2>&1 | tail -n 1
   [ -e $RR/HOLD-ALL ] && { echo "HOLD-ALL present: $(head -c 100 $RR/HOLD-ALL)"; sleep 60; continue; }
   [ -e $RR/HOLD-MAIN ] && { echo "HOLD-MAIN present: $(head -c 100 $RR/HOLD-MAIN)"; sleep 60; continue; }
   # L6 13 Dec (XO ~21:3xZ, install-first, observer reviews): a PR held by a hold label is polled once, then skipped until its
@@ -21,13 +26,21 @@ while [ $(date +%s) -lt $end ]; do
   # held PR every minute; ask again when something about its hold changes.
   python3 $RR/merge-hold-skip.py round </dev/null 2>&1 | tail -n 1
   merged=0
+  # L6 15 Dec (observer hardening iii): the window-first order goes to a temp file and is read only on rc 0; any other rc (a
+  # killed or timed-out helper, no temp file) reads the plain queue, so half an order can never be followed by the whole queue.
+  wq=$(mktemp /tmp/l6-wp-order.XXXXXX 2>/dev/null) && timeout 60 python3 $RR/window-priority.py order $Q > $wq 2>/dev/null </dev/null && qsrc=$wq || qsrc=$Q
   while read -u 3 p h t; do [ -z "$p" ] && continue; case "$p" in \#*) continue;; esac
     if [ "$(python3 $RR/merge-hold-skip.py check $p 2>/dev/null </dev/null)" = SKIP ]; then
       echo "$p $h $(date +%s) HOLD-SKIP: hold label, hold file and release PRs unchanged since its last hold refusal" >> $UD/chain-skip-main.txt
       echo "HOLD-SKIP #$p (hold unchanged since its last refusal: not polled)"; continue; fi
+    # L6 15 Dec (window priority, shaped like HOLD-SKIP): WAIT only on the exact word; any other output (GO, a crash, a timeout)
+    # merges as usual (fail open). Queue line KEPT; the "waits behind window" line is logged once per P head (automerge.log).
+    # Never waits: the window PR itself, a live crit=redfix line in rr/crit-prs.txt.
+    wpo=$(timeout 300 python3 $RR/window-priority.py check $p $h 2>/dev/null </dev/null | tail -n 1)
+    case "$wpo" in WAIT|"WAIT "*) [ "$wpo" = WAIT ] || echo "${wpo#WAIT }"; continue;; esac
     o=$(bash $RR/automerge.sh $p $h $t 2>&1 </dev/null | tail -n 1); echo "$o"
     case "$o" in
-      *" AUTOMERGED #"*) python3 /var/tmp/lane-nine/qedit.py $Q drop $p $h >/dev/null; echo "$o" >> $M; grep -v "^$p " $UD/inorder-wait-main.txt > $UD/inorder-wait-main.txt.n 2>/dev/null; mv $UD/inorder-wait-main.txt.n $UD/inorder-wait-main.txt 2>/dev/null; merged=1; break;;
+      *" AUTOMERGED #"*) python3 /var/tmp/lane-nine/qedit.py $Q drop $p $h >/dev/null; echo "$o" >> $M; timeout 120 python3 $RR/window-priority.py merged $p $h </dev/null 2>&1; grep -v "^$p " $UD/inorder-wait-main.txt > $UD/inorder-wait-main.txt.n 2>/dev/null; mv $UD/inorder-wait-main.txt.n $UD/inorder-wait-main.txt 2>/dev/null; merged=1; break;;
       *TREE-DIFF*) echo "TREE-DIFF #$p: exiting"; exit 2;;
       # L6 5 Dec (XO, option 1 with L9): a no-union change waits for its turn in queue order: no chain skip, no in-order timeout
       *"REFUSE #$p not its turn"*) ;;
@@ -51,6 +64,6 @@ while [ $(date +%s) -lt $end ]; do
           grep -v "^$p $h " $UD/inorder-wait-main.txt > $UD/inorder-wait-main.txt.n 2>/dev/null; mv $UD/inorder-wait-main.txt.n $UD/inorder-wait-main.txt
           echo "IN-ORDER-TIMEOUT #$p (waited over $(( wm / 60 )) min): left out of the main chain"; fi;;
     esac
-  done 3< $Q
+  done 3< $qsrc; [ -n "$wq" ] && rm -f "$wq"   # L6 15 Dec: the window PR's line first while live; else the queue as is
   [ $merged = 1 ] && continue
   sleep 60; done; echo AUTOMERGE-LOOP-CAP; exit 5
