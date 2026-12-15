@@ -7,7 +7,7 @@
 set -u
 R=$HOME/fsched
 APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
-export PATH="$HOME/.cargo/bin:$HOME/flutter/bin:$PATH"
+export PATH="$HOME/.cargo/bin:$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH" SAMPLECI_AGENT_TEST_NODE="$HOME/opt/node-v24.22.3/bin/node"
 export APIF
 export CARGO_BUILD_JOBS=${FSCHED_JOBS:-10} CARGO_INCREMENTAL=0
 # Parts of the scheduled set not run by this loop (report-only uploads and the inventory, which read the fleet box) (each is written NOT-RUN in every result file until it joins):
@@ -39,6 +39,10 @@ while :; do
     sha=$(git rev-parse HEAD); s8=${sha:0:8}
     [ "$(cat "$R/last-$b" 2>/dev/null)" = "$sha" ] && continue
     did=1; prc=0; ran=0; res="$R/res/fsched-$b-$s8.res"; L="$R/logs/$b-$s8"; mkdir -p "$L"; : > "$res.part"
+    # a Postgres setting changed for the loop (e.g. max_connections) takes effect between passes, never mid-test, and only
+    # with the switch file ~/fsched/PG-RESTART-OK (sudo on buildnode_a: the observer's yes, 15 Dec)
+    if [ -e "$R/PG-RESTART-OK" ] && [ "$(psql -h localhost -d postgres -Atc "select count(*) from pg_settings where pending_restart" 2>/dev/null)" != 0 ]; then
+      sudo -n systemctl restart postgresql && echo "$(date -u +%FT%TZ) PG-RESTARTED max_connections=$(psql -h localhost -d postgres -Atc 'show max_connections')" >> "$R/loop.log"; fi
     # the isolated runner's slot databases (sample_project_ci_sN) left by a killed pass make the next pass fail "already exists":
     # drop ours before each pass (buildnode_a's PostgreSQL serves only this loop, and the loop lock means no pass of ours is running)
     for d in $(psql -h localhost -d postgres -Atc "select datname from pg_database where datname ~ '^sample_project_ci_s[0-9]+$'" 2>/dev/null); do
