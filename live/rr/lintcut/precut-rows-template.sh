@@ -51,6 +51,7 @@ precut_unit() {  # precut_unit <tag>: the launch unit of a listed tag; empty = n
   esac; }
 precut_launch() {  # precut_launch <unit>: launch the unit's rows in the background (PRECUT_DRY=1: print "LAUNCH <tag>" per row instead)
   case "$1" in
+    # KMIP: never place crall together with crsched/crschedi on one host (start.sh stop has no user count; MINOR L6 15 Dec)
     crall) if [ "$DRY" = 1 ]; then echo "LAUNCH crall"
       else ( pickrun crall bash queue-X-gaterow.sh $S crall scripts/check-tests-lane.sh+--all ) & fi;;
     crapi) if [ "$DRY" = 1 ]; then echo "LAUNCH crapi$REL"
