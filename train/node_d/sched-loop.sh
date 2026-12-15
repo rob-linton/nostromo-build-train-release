@@ -53,7 +53,7 @@ for line in sys.stdin:
 
 # main's API tests every 4 h (api-tick.sh, the Captain 13 Dec; observer 16 Dec): checked at every step boundary and when
 # idle; a tick runs only after a mark has passed and only when main's tip has no green API run on buildnode_a yet
-tick() { [ -f "$R/api-tick.sh" ] && bash "$R/api-tick.sh" "${1:-}" < /dev/null 9>&- ; return 0; }  # $1: the pass in hand
+tick() { [ ! -e "$R/NO-TICK" ] && [ -f "$R/api-tick.sh" ] && bash "$R/api-tick.sh" "${1:-}" < /dev/null 9>&- ; return 0; }  # $1: the pass in hand
 
 step() { # name, log, command...: run one step, append its line to the result file
   local n=$1 log=$2 t0 rc c; shift 2; tick "$b"; t0=$(date +%s)
@@ -70,11 +70,12 @@ step() { # name, log, command...: run one step, append its line to the result fi
 }
 
 while :; do
-  # ~/fsched/NO-NEW-PASS (first used 16 Dec 2026, observer: node_d's disk pool nearly full): no new pass and no tick while it
-  # exists; a pass in hand is not touched. The heartbeat keeps the sync's page quiet. Remove the file to go on.
+  # ~/fsched/NO-NEW-PASS (first used 16 Dec 2026, observer: node_d's disk pool nearly full): no new pass while it
+  # exists; a pass in hand is not touched. Ticks have their own switch, ~/fsched/NO-TICK (observer: ticks resume at 120 GiB
+  # of pool, whole passes at 200). The heartbeat keeps the sync's page quiet. Remove the file to go on.
   if [ -e "$R/NO-NEW-PASS" ]; then
     [ -n "${held:-}" ] || echo "$(date -u +%FT%TZ) HELD no new pass: $(head -c 200 "$R/NO-NEW-PASS")" >> "$R/loop.log"
-    held=1; touch "$R/heartbeat"; sleep "${FSCHED_HOLD_SLEEP:-60}" 9>&-; continue
+    held=1; touch "$R/heartbeat"; tick ""; sleep "${FSCHED_HOLD_SLEEP:-60}" 9>&-; continue
   fi
   [ -z "${held:-}" ] || { held=; echo "$(date -u +%FT%TZ) HOLD-ENDED" >> "$R/loop.log"; }
   did=0
