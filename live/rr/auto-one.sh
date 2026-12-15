@@ -167,7 +167,7 @@ steps() {  # steps <PR> <head40> <base-ref>: the l6one steps, one per line (empt
   # step; one step per binary; a launch record at this head with the same reader-<binary> label covers it (AUTOONE_HAVE).
   # AUTOONE_READERS=0 = off.
   if [ "${AUTOONE_READERS:-1}" != 0 ]; then local flr
-    flr=$(git -C "$G" diff --no-renames --name-only "$mb" "$H" 2>/dev/null)
+    flr=$(git -C "$G" diff --no-renames --name-only "$mb" "$H" 2>/dev/null) || echo "AUTOONE-ERROR T:reader: changed-file list unreadable (git diff --no-renames ${mb:0:8} ${H:0:8})"
     { git -C "$G" show "$H:scripts/check-tests-lane-readers.tsv" 2>/dev/null; git -C "$G" show "$mb:scripts/check-tests-lane-readers.tsv" 2>/dev/null; } \
       | FLR="$flr" HAVE="${AUTOONE_HAVE:-}" python3 -I -c '
 import fnmatch, os, sys
