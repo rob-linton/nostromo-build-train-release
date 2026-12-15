@@ -37,6 +37,10 @@ while :; do
     sha=$(git rev-parse HEAD); s8=${sha:0:8}
     [ "$(cat "$R/last-$b" 2>/dev/null)" = "$sha" ] && continue
     did=1; prc=0; ran=0; res="$R/res/fsched-$b-$s8.res"; L="$R/logs/$b-$s8"; mkdir -p "$L"; : > "$res.part"
+    # the isolated runner's slot databases (sample_project_ci_sN) left by a killed pass make the next pass fail "already exists":
+    # drop ours before each pass (buildnode_a's PostgreSQL serves only this loop, and the loop lock means no pass of ours is running)
+    for d in $(psql -h localhost -d postgres -Atc "select datname from pg_database where datname ~ '^sample_project_ci_s[0-9]+$'" 2>/dev/null); do
+      psql -h localhost -d postgres -qc "drop database if exists \"$d\" with (force)" >/dev/null 2>&1; done
     echo "$(date -u +%FT%TZ) START $b $sha disk=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$R/loop.log"
     step whole "$L/whole.log" bash ../scripts/check-tests-lane.sh --all
     step api-full "$L/api.log" ../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF" --no-fail-fast
