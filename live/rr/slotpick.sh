@@ -735,7 +735,7 @@ cw_lk   # CRIT-WINDOW BURST (above): session lines and the locked recount, under
 # SLOTPICK_HOLD_OK=1: slotdefault waits 60 s and re-picks; the row never vanishes); SLOTPICK_HOLD_FALLBACK=1 picks anyway, as for
 # the load hold. The pick time is re-read here (the host reads above can take minutes), so the ledger records when it was made.
 now=$(date +%s)
-PGAP=${SLOTPICK_HOST_GAP_S:-120}; PCHS=${SLOTPICK_CHARGE_S:-300}; PCHG=${SLOTPICK_PICK_CHARGE:-2}
+PGAP=${SLOTPICK_HOST_GAP_S:-120}; PCHS=${SLOTPICK_CHARGE_S:-300}; PCHG=${SLOTPICK_PICK_CHARGE:-3}
 # XO 3 Dec 23:3xZ (L6 MED: an idle host refilled at most 30 rows/h): below load5 SLOTPICK_GAP_FLOOR_LOAD (48, half the cores) the gap is
 # SLOTPICK_HOST_GAP_LOW_S (20) s; the per-pick charge still applies (it caps an idle host near nine starts per 300 s).
 PFLOOR=${SLOTPICK_GAP_FLOOR_LOAD:-48}; PGAPLO=${SLOTPICK_HOST_GAP_LOW_S:-10}
