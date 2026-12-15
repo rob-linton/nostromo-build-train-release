@@ -185,7 +185,7 @@ except Exception as e:
     print("   stuck read failed:", e)
 
 # 5 machine use: is the build machine working, and on what (Captain 12 Dec: "make sure the build train end to end includes the build machine usage")
-CORES = int(os.environ.get("TRAIN_CORES", "48")); SLOTS = int(os.environ.get("TRAIN_SLOTS", "16")); HOST = os.environ.get("TRAIN_HOST", "worker_b")  # worker_b c7i.12xlarge since 15 Dec 08:40Z (was 96/32)
+CORES = int(os.environ.get("TRAIN_CORES", "48")); SLOTS = int(os.environ.get("TRAIN_SLOTS", "24")); HOST = os.environ.get("TRAIN_HOST", "worker_b")  # worker_b c7i.12xlarge since 15 Dec 08:40Z (was 96/32)
 def samples(t0, t1):
     return [(t, json.loads(d)) for t, d in c.execute("select t, data from events where kind='host.sample' and subject=? and t between ? and ? order by t", (HOST, t0, t1))]
 S = samples(T0, now); P = samples(T0 - W * 3600, T0)
