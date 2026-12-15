@@ -390,7 +390,7 @@ def arm_tokens():
     global AC
     if AC is None: AC = run((E('AUTOONE_ARMCOVER') or f'python3 -I {RR}/armcover-list.py').split() + [p, H]).split()
     return AC
-LG = None
+LG = None; LGT = {}
 def lg_token(g):
     global LG
     if LG is None:
@@ -400,10 +400,29 @@ def lg_token(g):
         for l in txt.split('\n'):
             c = l.split('\t')
             if l.startswith('#') or len(c) < 4 or c[1].strip() == 'excluded': continue
-            LG.setdefault(c[0].strip(), []).append(c[3].strip())
+            LG.setdefault(c[0].strip(), []).append(c[3].strip()); LGT.setdefault(c[0].strip(), []).append((c[3].strip(), c[2].strip()))
     a = LG.get(g) or []
     if len(a) != 1: return None, f'{len(a)} local-gates.tsv rows'
     return (g if a[0] in ('-', '') else g + '+' + '+'.join(a[0].split())), None
+# L6 16 Dec (observer 10:47 AEDT): a gate with several argument rows and no bare one owes EACH row whose own trigger globs match a file
+# the change touches, with that row's argument (a self-test row: the script itself; a check row: the files it guards). '!' globs
+# exclude. A trigger written as prose (check-tests-lane-readers.py) is read as the paths it names plus the script itself.
+# scripts/check-sampleci-package-manifest.sh: only its --self-test row follows this; its --build row (a two-hour package build, moved to
+# the cut by the Captain) is never chosen here. No match, or the diff unreadable: [] = the token stays as the signer wrote it.
+CHF = None
+def row_tokens(g):
+    global CHF
+    import fnmatch
+    if CHF is None:
+        mb = run(['git', '-C', G, 'merge-base', H, B], 60).strip()
+        CHF = [x for x in run(['git', '-C', G, 'diff', '--no-renames', '--name-only', mb, H], 60).split('\n') if x] if mb else []
+    out_ = []
+    for a, tr in LGT.get(g) or []:
+        gl = [x.strip() for x in tr[5:].split(',')] if tr.startswith('glob:') else re.findall(r'(?:[\w.*-]+/)+[\w.*-]+', tr) + [g]
+        pos = [x for x in gl if x and x[0] != '!']; neg = [x[1:] for x in gl if x[:1] == '!']
+        if g == 'scripts/check-sampleci-package-manifest.sh' and a != '--self-test': continue
+        if any(any(fnmatch.fnmatch(f, x) for x in pos) and not any(fnmatch.fnmatch(f, x) for x in neg) for f in CHF): out_.append(g + '+' + '+'.join(a.split()))
+    return out_
 RSJ = json.loads(E('AUTOONE_RSJ') or 'null')   # RELOOK item 2: with state.db read, a gate is carried by a queued/running record
 def gran(ran, g):   # = cv9's gran: the gate script g's step is in a record's ran list
     b = os.path.basename(g.split('+', 1)[0]); ns = {b, os.path.splitext(b)[0], b[:-3] if b.endswith('.sh') else b}
@@ -466,7 +485,23 @@ for w in why:
         m = re.search(r' gate=(scripts/\S+)', w)
         if w.startswith('T: ') and m:
             if ' needs a green self-test row ' in w and m.group(1).endswith('+--self-test'): CM.append(m.group(1))
-            gate(m.group(1).split('+', 1)[0], 'T gate', m.group(1)); continue
+            # L6 16 Dec (L9 on #86949): a reason that names the gate without arguments takes them from the head's one local-gates.tsv
+            # row (scripts/test-sampleci-agent-package-runtime-on.sh needs --self-test: run bare it printed its usage, rc 2, a false red).
+            # 0 or 2+ rows, or a row with no arguments: the token stays as the signer wrote it. Off: AUTOONE_TGATE_ARGS=0.
+            tg = m.group(1)
+            if '+' not in tg and E('AUTOONE_TGATE_ARGS', '1') == '1':
+                tt, er = lg_token(tg)
+                if tt: tg = tt
+                elif not any(x in ('-', '') for x in (LG.get(tg) or ['?'])):
+                    tk = row_tokens(tg)
+                    if tk:
+                        note(f'T gate: {tg} has {er}; the change owes: ' + ' '.join(tk))
+                        for t_ in tk:
+                            if len(tk) > 1 and t_.endswith('+--self-test'): CM.append(t_)   # its own label T:<name>+self-test beside the check
+                            gate(tg, 'T gate', t_)
+                        continue
+                    note(f'T gate: {tg} placed as the signer wrote it: the head has {er}' + (': ' + ' | '.join(LG[tg]) + ', none chosen for this change' if LG.get(tg) else ' for it'))
+            gate(tg.split('+', 1)[0], 'T gate', tg); continue
         if w.startswith('T: ') and 'FEATURE-GATE' in w: continue   # the FGM rows below
         m = re.match(r'T: unit (?:backend/crates|tools)/([A-Za-z0-9_.-]+): no green step at this head ran a test of it$', w)
         if m:
