@@ -3,7 +3,9 @@
 # 16 Dec 2026, on L6's read of main 2468bb61's reds via the XO). Run as builder on buildnode_a; user space only, no sudo.
 # promtool 2.53.2 (config-safety-battery), redis-sentinel (gated-cluster-crates[cluster-mode]), Azurite 3.37.0 with a fresh
 # loopback test CA (sample_project-storage[azurite-test-endpoint]). sched-loop.sh puts ~/opt/bin first on PATH.
-# NOT here (need sudo, observer route): chrony (chronyc) and PostgreSQL max_connections 1000.
+# NOT here (sudo, observer YES 16 Dec 01:38 AEDT, done by hand): `sudo apt-get install chrony=4.5-1ubuntu4.2` (replaces
+# systemd-timesyncd); `sudo -u postgres psql -c "ALTER SYSTEM SET max_connections = 1000"` then pg_reload_conf(): the loop
+# restarts PostgreSQL at its next pass start (~/fsched/PG-RESTART-OK).
 set -eu
 cd ~; mkdir -p ~/opt/bin ~/opt/azurite-standin ~/opt/azurite-tls ~/opt/azurite-3.37.0; chmod 700 ~/opt/azurite-standin ~/opt/azurite-tls
 # 1 promtool 2.53.2, the release worker_b runs; checked against the release's sha256sums and worker_b's binary
