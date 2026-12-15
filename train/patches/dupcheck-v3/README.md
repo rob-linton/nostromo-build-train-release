@@ -64,3 +64,8 @@ Fixture results:
 
 - `fixture6.sh` (fixture5 plus arms U1 and U2): v3.1 passes 13/13. The installed v3 fails U2.
 - `fixture3-rc.sh`: 56/56 on v3.1.
+
+## v3.1 installed 16 Dec 2026
+
+The observer said YES at 00:27:28 AEDT. The installed sha256 is `7ce4708f…`, which equals the staged file. The undo is
+`rr/dupcheck.py.bak-opt-v31-*`. #86860 merged at 13:26:18Z, a minute after L6's green rustfmt re-run.
