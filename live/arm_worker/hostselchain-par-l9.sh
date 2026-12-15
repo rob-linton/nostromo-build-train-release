@@ -5,7 +5,7 @@
 set -u; HOSTN=$1; shift
 # Captain 2 Dec 12:24 AEDT: worker_c is being stopped; while rr/SLOTPICK-AVOID names a host, no arm launches there
 grep -qx "$HOSTN" /var/tmp/example-lane/rr/SLOTPICK-AVOID 2>/dev/null && { echo "HOST-AVOIDED $HOSTN is in rr/SLOTPICK-AVOID (worker_c stop): use worker_a or worker_b"; exit 2; }
-case $HOSTN in worker_a) IP=198.51.100.66;; worker_b) IP=198.51.100.118;; worker_c) echo "worker_c TERMINATED (Captain 2 Dec 21:36 AEDT): no third build host"; exit 3;; *) echo "bad host"; exit 2;; esac
+case $HOSTN in worker_a) IP=198.51.100.66;; worker_b) IP=198.51.100.22;; worker_c) echo "worker_c TERMINATED (Captain 2 Dec 21:36 AEDT): no third build host"; exit 3;; *) echo "bad host"; exit 2;; esac
 K=/var/tmp/build-train/ec2/known_hosts-interim; [ $HOSTN = worker_c ] && K=/var/tmp/lane-fleet/worker_c/known_hosts; D=$(mktemp -d /dev/shm/l6k.XXXX); chmod 700 $D; trap 'find "$D" -type f -exec shred -u {} +; rmdir "$D"' EXIT
 python3 /nonexistent/review/credential-helper-disabled get /example/disabled --out $D/k >/dev/null; chmod 600 $D/k
 S="ssh -i $D/k -o UserKnownHostsFile=$K -o StrictHostKeyChecking=yes -o BatchMode=yes builder@$IP"
