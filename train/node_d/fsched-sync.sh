@@ -3,6 +3,9 @@
 # and copy its result files to /var/tmp/example-lane/rr/lintcut/state/node_d/ (where L6's grader reads them, L6 15 Dec).
 set -u
 S=/home/reviewer/src/build-train/train/node_d
+# A planned pause (buildnode_a lent or stopped on an XO/observer ruling): with this file the sync starts nothing, copies
+# nothing and raises no page. Remove it to resume; the next sync restarts the loop.
+[ -e "$HOME/train-v3/FSCHED-PAUSED" ] && { echo "FSCHED-PAUSED ($(head -c 200 "$HOME/train-v3/FSCHED-PAUSED")): nothing done"; exit 0; }
 OUT=/var/tmp/example-lane/rr/lintcut/state/node_d
 H=contact-489077@example.invalid
 umask 077; K=$(mktemp -d /tmp/fsched-k.XXXXXX); trap 'shred -u "$K"/* 2>/dev/null; rmdir "$K"' EXIT
