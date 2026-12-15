@@ -107,6 +107,9 @@ while :; do
     # keep the test binaries while over 150G is free, else build-run-delete in batches of 25 (the lane's default)
     if [ "$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)" -gt 150 ]; then export CHECK_TESTS_LANE_BATCH=0; else export CHECK_TESTS_LANE_BATCH=25; fi
     echo "$(date -u +%FT%TZ) WHOLE keep-binaries batch=$CHECK_TESTS_LANE_BATCH free=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$R/loop.log"
+    # the storage daemon for sample_project-api's storaged_real tests (observer 16 Dec: they self-skipped in every suite)
+    unset SAMPLECI_STORAGED_BIN; D="$R/$b/tools/sampleci-storaged"
+    ( cd "$D" && cargo build --release --locked ) > "$L/storaged-build.log" 2>&1 9>&- && export SAMPLECI_STORAGED_BIN="$D/target/release/sampleci-storaged"
     step whole "$L/whole.log" bash ../scripts/check-tests-lane.sh --all
     # a green whole step on main counts as main's API run at this sha (api-tick.sh skips it)
     [ $b = main ] && [ "$(tail -n 1 "$res.part" | cut -f1)" = 0 ] && [ "$(tail -n 1 "$res.part" | cut -f3)" -gt 0 ] && echo "$sha" > "$R/api-green"

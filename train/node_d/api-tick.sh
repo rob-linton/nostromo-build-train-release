@@ -62,6 +62,9 @@ if grep -q 'kmip_interop_env' "$W/scripts/check-tests-lane.sh" 2>/dev/null; then
   if ! (exec 3<>/dev/tcp/127.0.0.1/5696) 2>/dev/null; then
     ( cd "$W" && timeout 900 bash scripts/kmip-test-server/start.sh start ) > "$L/kmip-start.log" 2>&1 8>&-; kstarted=1; fi
 fi
+# the storage daemon for storaged_real, as the loop's whole step has it
+unset SAMPLECI_STORAGED_BIN; ( cd "$W/tools/sampleci-storaged" && cargo build --release --locked ) > "$L/storaged-build.log" 2>&1 8>&- 9>&- \
+  && export SAMPLECI_STORAGED_BIN="$W/tools/sampleci-storaged/target/release/sampleci-storaged"
 t0=$(date +%s)
 ( cd "$W/backend" && LC_DB_PREFIX=sample_project_tick CHECK_TESTS_LANE_BATCH=25 \
     nice -n 10 timeout ${APITICK_TIMEOUT:-10800} bash ../scripts/check-tests-lane.sh --all ) > "$L/whole.log" 2>&1 8>&- 9>&-
