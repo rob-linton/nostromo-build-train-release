@@ -1263,6 +1263,17 @@ SELFTEST_STRICT_MIN.update({'scripts/test-check-vector-security-suites-failure-l
                             'scripts/test-check-vector-security-suites-scope.sh': 13,
                             'scripts/test-check-vector-security-suites-lock.sh': 17})
 STRICT_PINNED.update({k: ['STUB_*', 'REC', 'BUILD_LOCK_HOLD_STATE', 'VECTOR_SECURITY_*'] for k in _ST_VSS})
+# .82 L9 15 Dec (#86739; observer 17:30 AEDT: stage it, fixture from the real row, back to the observer before install). The
+# --self-test of scripts/check-no-system-openssl.sh ends on the bare line "SELF-TEST PASS" (:160 at e6b8ad04, printed only when
+# ok=1, then return 0; else :161 "SELF-TEST FAIL", return 1), so it cannot meet SELFTEST_FORM. Its 8 arms (:151-158) each print
+# "  ok  <arm> -> exit <rc> (<phrase>)" on a pass (checks) and "SELF-TEST FAIL [<arm>]: ..." on a failure (ok=0, so no PASS line).
+# Keyed "+--self-test" only: credited only by a self-test run whose one launcher line is "<script> --self-test" (selftest_run);
+# the script takes no other self-test spelling (:166-168, exit 64). Each arm sets CHECK_NO_OPENSSL_ROOT / _WORKSPACES itself (:144).
+# Floor 8 = its arm count at e6b8ad04 (real row l6ns16739-e6b8ad04-9: checks=8 bad=0 sbad=0 rc 0). The plain gate key is unchanged.
+_NSO = 'scripts/check-no-system-openssl.sh+--self-test'
+assert _NSO not in SELFTEST_STRICT and _NSO not in SELFTEST_STRICT_MIN, 'nso: already mapped'
+SELFTEST_STRICT[_NSO] = r'SELF-TEST PASS'
+SELFTEST_STRICT_MIN[_NSO] = 8
 
 # L9 5 Dec (XO GO + observer 15:34/15:46, one rule for every author). A row step whose launcher prints exactly one
 # "GATE-CMD T:<stem>+self-test <script> --self-test" line is a SELF-TEST RUN: the collector files its GATEEV under the key
@@ -4586,7 +4597,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-15.81+sec:'   # .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
+GRADE_VERSION = '2026-12-15.82+sec:'   # .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
 _GV77 = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
 _GV76 = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
 _GV75 = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)
