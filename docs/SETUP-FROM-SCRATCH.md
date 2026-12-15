@@ -390,6 +390,9 @@ made.
 `live/arm_worker`, `live/lane-nine` and `live/lane-fleet` carry a host address. `interim-start.sh` and `interim-stop.sh`
 carry both instance ids. `live/lane-fleet/repoint-ip.sh <old-ip> <new-ip> <tag> [--apply]` rewrites an address in its
 own list of files (dry run by default) and `interim-start.sh` does the same after a start that changed the address.
+Give each build host an Elastic IP when it is made (worker_b has 198.51.100.14 since 15 Dec 2026): its address then
+survives a stop, start or resize, and the repoint is needed only once, at the attach. Attach it between signer rounds,
+with the host in `rr/SLOTPICK-AVOID` and the repoint staged and dry-run first (15 Dec: a 1 min 59 s window).
 Search every restored folder for the old addresses and ids before the first run. The product repo's
 `scripts/buildtrain/` copies read one file, `~/.config/buildtrain.env`, instead (template:
 `scripts/buildtrain/buildtrain.env.example`), but they are a port of 1 Dec 2026, were not run after it, and lack the
