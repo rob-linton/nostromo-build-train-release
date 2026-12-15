@@ -564,10 +564,6 @@ _SMAP_V2 = {
     'scripts/test-postinst-catalog-account-adopt.sh': ('test-postinst-catalog-account-adopt: (?P<n>[0-9]+)/(?P<t>[0-9]+) passed', lambda m: _n(m) if _n(m) == _n(m, 't') else 0),   # scripts/test-postinst-catalog-account-adopt.sh:113 at 0a6af258
     'scripts/test-provision-appliance.sh': ('VERDICT=PASS arms=(?P<n>[0-9]+) floor=(?P<f>[0-9]+)', lambda m: _n(m) if _n(m) >= _n(m, 'f') >= 1 else 0),   # scripts/test-provision-appliance.sh:18,26,354 at 0a6af258
     'scripts/test-provision-keeps-release-set.sh': ('RESULT: (?P<n>[0-9]+) passed, 0 failed', _n),   # scripts/test-provision-keeps-release-set.sh:190 at 0a6af258
-    # .79 L9 15 Dec (#86776, observer YES option 1 + XO minute 14 Dec; observer 15:48 AEDT 15 Dec condition): its own last line (:689 at
-    # 33fdc039) "== $((T-F))/$T passed, $F failed ==". GREEN only when F is 0 AND N equals T (the backref): "5/6 passed, 1 failed" and
-    # "5/6 passed, 0 failed" (a skipped case) are not green; no line is no data. Fixture: stage-16776/test-16776-map.sh.
-    'scripts/test-run-ExampleOrg-io-battery.sh': (r'== (?P<n>[1-9][0-9]*)/(?P=n) passed, 0 failed ==', _n),
 }
 _SMAP_CMD_V2 = {
     'scripts/brand/check-manual-assets.py': 'env -C \\.\\. python3 scripts/brand/check-manual-assets\\.py --build',
@@ -598,8 +594,6 @@ _SMAP_DENY_V2 = {
     'scripts/release-ledger.sh': ["RELEASE_LEDGER_DIR"],
     'scripts/test-build-vm-queue.sh': ["TEST_BVM_*"],   # L9 13 Dec VMQ: TEST_BVM_PROG redirects the program under test (:13); TEST_BVM_QUIET/TMP ride along
     'scripts/ExampleOrg-io-feature-battery.sh': ["SAMPLECI_FEATURES_SETTLE_SECS", "SAMPLECI_VECTOR_TEXT_WAIT_SECS"],
-    # .79 (#86776): the gate's own fakes (FAKE_ARC_*, SC_LEGS) and the runner's env inputs (EXAMPLEORGIO_*, SSM_SECRETS_TOOL, SAMPLECI_ICEBERG_URL)
-    'scripts/test-run-ExampleOrg-io-battery.sh': ["FAKE_ARC_*", "SC_LEGS", "EXAMPLEORGIO_*", "SSM_SECRETS_TOOL", "SAMPLECI_ICEBERG_URL"],
     'scripts/test-bake-addon-staging.sh': ["SAMPLECI_*", "BAKE_*", "OCR_*", "LLM_*", "GWCIDR", "GW_BOXKEY_FILES", "EXAMPLEORG_GW_ETC", "EGRESS_APT_D", "DEB_PATH"],
     'scripts/test-bake-capkill.sh': ["SAMPLECI_*", "SHOW_NO_KILL", "SHOW_REPLACED", "DROPIN_DIR", "BAKE_*", "EXAMPLEORG_GW_ETC", "EGRESS_APT_D"],
     'scripts/test-bake-ner-licence.sh': ["SAMPLECI_*", "NER_*", "BAKE_*", "EXAMPLEORG_GW_ETC", "EGRESS_APT_D"],
@@ -1236,6 +1230,17 @@ STRICT_PINNED = {
     'scripts/test-provision-config-preserve.sh': ['T_*', 'TMPDIR', 'I_PORT', 'H_PORT'],
 }
 assert set(STRICT_PINNED) <= set(SELFTEST_STRICT), 'STRICT_PINNED names a gate outside the strict map'
+# .80 L9 15 Dec (#86776; observer 15:48 AEDT condition; .79 put it in gate-map v2, which needs the generic bad count 0, and the real row
+# l6kd16776-33fdc039-t has bad=3 from three PASSING "  ok " arm lines naming SKIP / FAIL / NO DATA, sbad=0): the strict path, the
+# feature-battery red-proof's precedent. Its own last line (:689 at 33fdc039) is "== $((T-F))/$T passed, $F failed ==": credit only
+# N equal to T (backref) with "0 failed"; a skipped case, a failure or no line is not green. Its own failures print "  FAIL " (sbad).
+# Pinned (bare command only) with its env inputs denied; floor 140 = its arm count at 33fdc039 (a run that lost arms refuses).
+# Fixture: stage-16776b/test-16776-strict.sh.
+_KD = 'scripts/test-run-ExampleOrg-io-battery.sh'
+assert _KD not in SELFTEST_STRICT and _KD not in STRICT_PINNED and _KD not in SELFTEST_STRICT_MIN, 'kd: already mapped'
+SELFTEST_STRICT[_KD] = r'== (?P<n>[1-9][0-9]*)/(?P=n) passed, 0 failed =='
+STRICT_PINNED[_KD] = ['FAKE_ARC_*', 'SC_LEGS', 'EXAMPLEORGIO_*', 'SSM_SECRETS_TOOL', 'SAMPLECI_ICEBERG_URL']
+SELFTEST_STRICT_MIN[_KD] = 140
 # L9 12 Dec (XO route (a) for #86274; observer YES <placeholder> (delegated; not the Captain's words), via XO): the three
 # vector-security-suites harness tests. Their PASSING arm names carry the bad words ("RED on the ... mutant", "FAILED", "BUILD-FAILED"),
 # so the generic count is never 0 (bad=1/2/1 on the green l6gw16274-640bfb23-k) and the V2 map (bad 0) cannot credit them: the strict
@@ -4581,7 +4586,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-15.79+sec:'   # .79 L9 15 Dec #86776 map: test-run-ExampleOrg-io-battery.sh '== N/N passed, 0 failed ==' (backref) + its deny list (observer 15:48 AEDT)   # was: .78 L9 15 Dec READERS-OWN-T (XO ruling (ii)): cheap reader binaries required when the tests lane is not
+GRADE_VERSION = '2026-12-15.80+sec:'   # .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
 _GV77 = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
 _GV76 = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
 _GV75 = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)
