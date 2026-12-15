@@ -5,7 +5,7 @@
 # 11 Dec, l9migp). So for the window PR only, a migration that sorts at or below the base's highest stamp is allowed
 # when that SAME file (same name, byte-identical blob) is already on origin/integration/ExampleOrg-agents.
 # Rules:
-#   - only the window PRs #86058 and #86761 (WX_PRS, space-separated, default "16058 16761"; #86761 = window 2, XO 14 Dec); any other PR -> exit 1, no exemption;
+#   - only the window PRs #86058, #86761 and #86833 (WX_PRS, space-separated, default "16058 16761 16833"; #86761 = window 2, XO 14 Dec; #86833 = window 3, observer 15 Dec 19:17 AEDT); any other PR -> exit 1, no exemption;
 #   - BAD = a backend/migrations/ file the head adds (name absent from the base tree) whose 14-digit stamp is <= the
 #     base's highest stamp;
 #   - every BAD file must exist at the int ref (WX_INT, default origin/integration/ExampleOrg-agents) with the same blob id,
@@ -18,7 +18,7 @@
 set -u
 G=${1:?gitdir} P=${2:?pr} H=${3:?head} B=${4:?base}
 INT=${WX_INT:-origin/integration/ExampleOrg-agents}
-case " ${WX_PRS:-16058 16761} " in *" $P "*) ;; *) echo "MIGRATION-ORDER WINDOW-REFUSE #$P is not a window PR (no exemption)"; exit 1;; esac
+case " ${WX_PRS:-16058 16761 16833} " in *" $P "*) ;; *) echo "MIGRATION-ORDER WINDOW-REFUSE #$P is not a window PR (no exemption)"; exit 1;; esac
 g() { git -C "$G" "$@"; }
 bt=$(g ls-tree --name-only "$B" backend/migrations/ 2>/dev/null) || { echo "MIGRATION-ORDER WINDOW-COULD-NOT-LOOK base $B unreadable"; exit 2; }
 ht=$(g ls-tree --name-only "$H" backend/migrations/ 2>/dev/null) || { echo "MIGRATION-ORDER WINDOW-COULD-NOT-LOOK head ${H:0:8} unreadable"; exit 2; }

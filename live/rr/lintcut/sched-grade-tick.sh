@@ -29,6 +29,20 @@ for br in main int; do
         [ $age -ge ${SCHED_FINAL_AFTER_S:-21600} ] || fin=; fi;; esac
   if [ -n "$fin" ]; then echo "$s" > $W/graded-$br.sha || err=1; fi
 done
+# L6 15 Dec 2026 (optimiser ask, copy observer): the node_d leg. The worker_b fires above (sched-wholesuite-v2.sh) are disabled; the
+#   scheduled whole-suite passes now run on node_d and write state/node_d/fsched-<main|int>-<sha8>.res. Each tick grades the NEWEST .res
+#   per branch (by mtime) ONCE, after its END line, with node_d-grade.sh (same OWNER lines, deduplicated in state/owners.log). Graded
+#   = "<name> <mtime>" in state/node_d/graded-<br>.res, so a rewritten file grades again. rc 3 (no END yet) grades next tick; an
+#   .aborted file is not a verdict and is never read. NODE_D_RES_DIR / NODE_D_GRADE override (tests); NODE_D_GRADE= (empty) skips the leg.
+FD=${NODE_D_RES_DIR:-$W/node_d}; FG=${NODE_D_GRADE-/var/tmp/example-lane/rr/lintcut/node_d-grade.sh}
+for br in main int; do
+  [ -n "$FG" ] || break
+  f=$(ls -t $FD/fsched-$br-*.res 2>/dev/null | head -n 1); [ -n "$f" ] || continue
+  k="$(basename $f) $(stat -c %Y $f)"; [ "$(cat $FD/graded-$br.res 2>/dev/null)" = "$k" ] && continue
+  o=$(SCHED_STATE_DIR=$W NODE_D_STATE_DIR=$FD timeout 300 bash $FG "$f" 2>&1); r=$?
+  case $r in 0|1|2) echo "$k" > $FD/graded-$br.res || err=1;; 3) continue;; *) err=1;; esac
+  { echo "== $(date -u +%FT%TZ) node_d $br $(basename $f) rc=$r"; echo "$o" | grep -E '^(GRADE|OWNER)' ; true; } >> $W/grade-tick.log || err=1
+done
 # L6 13 Dec 2026 (XO, observer): exit 0 unless a real error happened. The loop used to end on `[ -n "$fin" ] && ...`, which
 # returned 1 for a grade that is not final yet, so l6-sched-grade.service read FAILED on the 13:00Z and 13:10Z ticks.
 exit ${err:-0}
