@@ -14,8 +14,10 @@ import calendar, collections, json, os, re, sqlite3, subprocess, sys, time
 W = float(sys.argv[1]) if len(sys.argv) > 1 else 1.0
 now = time.time(); T0 = now - W * 3600
 REPO = "ExampleOrg/sample_project"; RR = "/var/tmp/example-lane/rr"; BASES = ("main", "integration/ExampleOrg-agents")
+# check-share-cap-guard is not here: it stays per PR (observer 15 Dec 2026, about 07:26Z; L6 measured 5 to 18 s a run, triggered only
+# by changes to the crates that decide access), so a run of it is not a moved check leaking back.
 MOVED = re.compile(r"T:(clippy-|b-clippy|union-|check-vector-security-suites|check-bin-target-tests|governance-safety-battery|"
-                   r"check-sampleci-package-manifest|check-retrieval-eval|check-full-surface|check-share-cap-guard|"
+                   r"check-sampleci-package-manifest|check-retrieval-eval|check-full-surface|"
                    r"check-vector-wire|milvus-pymilvus|test-sampleci-memory-dropin)")
 
 
