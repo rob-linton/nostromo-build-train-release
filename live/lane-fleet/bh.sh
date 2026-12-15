@@ -3,6 +3,7 @@
 #   bh.sh <host> pin <aws-profile> <instance-id>   |   bh.sh <host> run '<remote command>'   (host = buildnode_b | buildnode_c | node_d-buildnode_a [run only])
 set -uo pipefail; set +x; umask 077
 case " $* " in *" worker_c "*|*i-00000000000000000*) echo "REFUSE worker_c (i-00000000000000000) is TERMINATED by Captain order 2 Dec 21:36 AEDT: never started, stopped, pinned or reached; no third build machine unless the Captain directs it" >&2; exit 3;; esac   # L6 2 Dec (Captain order via XO)
+case " $* " in *" worker_a "*|*i-00000000000000000*) echo "REFUSE worker_a (i-00000000000000000) is TERMINATED and its disk deleted by Captain order 15 Dec (via XO): never started, pinned or reached" >&2; exit 3;; esac   # L9 15 Dec
 H="${1:?host}"; D=/var/tmp/lane-fleet/$H; mkdir -p "$D"; KH=$D/known_hosts; IPF=$D/ip; R=ap-southeast-2
 KEY_SSM=/nottracked/example-observer/ssh-nostromo-build-node_c-0720c8b.txt
 SSM=$/nonexistent/review/credential-helper-disabled
