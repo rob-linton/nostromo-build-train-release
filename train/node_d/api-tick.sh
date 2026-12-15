@@ -29,6 +29,9 @@ counts() { # tests-run and failed from one log: nextest's Summary line, else the
   elif grep -qaE '^test result:' "$1"; then grep -aE '^test result:' "$1" | awk '{for(i=1;i<=NF;i++){if($(i+1)~/^passed/)p+=$i; if($(i+1)~/^failed/)f+=$i}} END{print p+f+0, f+0}'
   else grep -aoE '^[0-9:]+ \+[0-9]+( ~[0-9]+)?( -[0-9]+)?:' "$1" | tail -n 1 | sed -E 's/^[0-9:]+ \+([0-9]+)( ~[0-9]+)?( -([0-9]+))?:/\1 \4/' | awk '{print $1+$2+0, $2+0}' | grep . || echo "0 0"; fi
 }
+# the loop's own environment (PATH with cargo, the CARGO_* build flags): inherited when the loop calls this; read from the
+# loop script when run by hand, so both build the same way (other flags would rebuild the warm target from cold)
+[ -n "${CARGO_PROFILE_TEST_DEBUG:-}" ] || eval "$(grep -E '^export (PATH|CARGO_[A-Z_]+)=' "$R/sched-loop.sh" 2>/dev/null)"
 log() { [ "$DRY" = 1 ] && echo "APITICK $*" || echo "$(date -u +%FT%TZ) APITICK $*" >> "$R/loop.log"; }
 
 P=${1:-}; C=main; [ "$P" = main ] && C=int
@@ -43,6 +46,7 @@ if [ "$(cat "$R/api-green" 2>/dev/null)" = "$s" ]; then
 fr=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)
 # a tick never fills the disk under the pass in hand: under APITICK_MIN_FREE_GB (25) it waits for the next step boundary
 [ "$fr" -ge "${APITICK_MIN_FREE_GB:-25}" ] || { log "SKIP main $s8: ${fr}G free, under ${APITICK_MIN_FREE_GB:-25}G (retry at the next step)"; exit 0; }
+command -v cargo >/dev/null || { log "SKIP main $s8: no cargo on PATH (retry at the next step)"; exit 0; }
 log "RUN main $s8 in the $C clone (pass in hand: ${P:-none}; mark passed; next $(date -u -d @"$next" +%FT%TZ))"
 [ "$DRY" = 1 ] && exit 0
 echo "$next" > "$R/api-due"

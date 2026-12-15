@@ -61,7 +61,9 @@ for r in "$OUT"/apitick-main-*.res; do
   else
     last=$(cat "$OUT/apitick-green" 2>/dev/null); git -C "$G" fetch -q origin main 2>/dev/null
     m=$( [ -n "$last" ] && git -C "$G" log --first-parent --format='%h %s' "$last..$sha" 2>/dev/null | head -n 30 | cut -c1-100 | paste -sd';' )
-    echo "$(date -u +%FT%TZ) OWNER XO main ${sha:0:8}: apitick T:whole rc=$rc tests=$tests failed=$failed (4-hourly API run on node_d buildnode_a, Captain 13 Dec; log buildnode_a:~/fsched/logs/apitick-${sha:0:8}/whole.log); main merges since the last green ${last:0:8}: ${m:-none recorded}" >> "$OWN"
+    # no test ran = a harness fault of the tick (mine), not a red of main: the optimiser's, never the XO's
+    ow=XO; [ "${tests:-0}" -gt 0 ] || ow="OPTIMISER (harness fault: no test ran)"
+    echo "$(date -u +%FT%TZ) OWNER $ow main ${sha:0:8}: apitick T:whole rc=$rc tests=$tests failed=$failed (4-hourly API run on node_d buildnode_a, Captain 13 Dec; log buildnode_a:~/fsched/logs/apitick-${sha:0:8}/whole.log); main merges since the last green ${last:0:8}: ${m:-none recorded}" >> "$OWN"
   fi
   echo "$n" >> "$OUT/apitick.done"
 done
