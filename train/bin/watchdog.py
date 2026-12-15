@@ -2922,9 +2922,15 @@ def host_expected(name):
     return name in T.HOSTS and not T.host_stopped(name)
 
 
+# terminated and its disk deleted, the Captain 15 Dec 2026
+RETIRED_HOSTS = {"worker_a"}
+
+
 def rule_host_unreachable(f):
     out = []
     for h in f["hosts"]:
+        if h["host"] in RETIRED_HOSTS:
+            continue
         if not host_expected(h["host"]):   # 15 Dec 2026: a stopped or unconfigured host is not expected to answer
             continue
         age = f["now"] - (h.get("updated_at") or 0)
@@ -2952,7 +2958,7 @@ def rule_capacity(f):
         return []
     return [Alert("CAPACITY", "page",
                   f"One build host ({up[0]['host']}) is not enough right now: {' and '.join(why)}. "
-                  f"Start the second build host (the XO's action).",
+                  f"Tell the observer with these figures: a resize of worker_b is the Captain's to order (15 Dec 2026), never another machine.",
                   {"host": up[0]["host"], "load5": up[0].get("load5"), "queued_long": len(longq), "wait_p90_s": p90,
                    "samples": len(f["waits"])})]
 

@@ -1022,9 +1022,12 @@ def h_host_empty_after_30_min():
 
 @case
 def i_host_unreachable():
-    a = W.rule_host_unreachable(healthy(hosts=[host("worker_a", reachable=0), host("worker_b")]))
-    eq([(x.id, x.severity) for x in a], [("HOST-UNREACHABLE worker_a", "page")])
-    eq(ids(W.rule_host_unreachable(healthy(hosts=[host("worker_a", updated_at=NOW - 301)]))), ["HOST-UNREACHABLE worker_a"])
+    a = W.rule_host_unreachable(healthy(hosts=[host("worker_b", reachable=0), host("worker_a")]))
+    eq([(x.id, x.severity) for x in a], [("HOST-UNREACHABLE worker_b", "page")])
+    eq(ids(W.rule_host_unreachable(healthy(hosts=[host("worker_b", updated_at=NOW - 301)]))), ["HOST-UNREACHABLE worker_b"])
+    # worker_a is retired (the Captain, 15 Dec 2026): unreachable or stale, it never pages
+    eq(ids(W.rule_host_unreachable(healthy(hosts=[host("worker_a", reachable=0), host("worker_b")]))), [])
+    eq(ids(W.rule_host_unreachable(healthy(hosts=[host("worker_a", updated_at=NOW - 301)]))), [])
     eq(ids(W.rule_host_unreachable(healthy())), [])
 
 
@@ -1034,7 +1037,8 @@ def j_capacity_only_with_exactly_one_host():
     one = [host("worker_a"), host("worker_b", reachable=0)]
     a = W.rule_capacity(healthy(rows=rows, hosts=one))
     eq([(x.id, x.severity) for x in a], [("CAPACITY", "page")])
-    assert "Start the second build host (the XO's action)" in a[0].message
+    assert "Start the second build host" not in a[0].message
+    assert "a resize of worker_b is the Captain's to order (15 Dec 2026), never another machine" in a[0].message
     eq(ids(W.rule_capacity(healthy(rows=rows))), [], "two hosts up")
     eq(ids(W.rule_capacity(healthy(rows=rows[:20], hosts=one))), [], "20 is not more than 20")
     a = W.rule_capacity(healthy(waits=[100] * 8 + [2000, 2500], hosts=one))
@@ -2216,13 +2220,18 @@ def host_unreachable_only_for_expected_hosts():
     # 15 Dec 2026 (observer): worker_a was stopped for good on 12 Dec; its last hosts row (reachable 0) paged for 3 days.
     flag = os.path.join(T.STAGE89, "HOST-STOPPED-worker_a")
     hosts = [host("worker_a", reachable=0, updated_at=NOW - 3 * 86400), host("worker_b", reachable=0), host("worker_x", reachable=0)]
-    eq(ids(W.rule_host_unreachable(healthy(hosts=hosts))), ["HOST-UNREACHABLE worker_a", "HOST-UNREACHABLE worker_b"],
-       "no flag: both configured hosts page; an unconfigured host never does")
-    write(flag, "worker_a ec2-STOPPED PERMANENTLY\n")
+    eq(ids(W.rule_host_unreachable(healthy(hosts=hosts))), ["HOST-UNREACHABLE worker_b"], "worker_a is in RETIRED_HOSTS: silent with no flag")
+    saved, W.RETIRED_HOSTS = W.RETIRED_HOSTS, set()   # the flag path on its own, with the code list empty
     try:
-        eq(ids(W.rule_host_unreachable(healthy(hosts=hosts))), ["HOST-UNREACHABLE worker_b"], "stopped host silent; the other still pages")
+        eq(ids(W.rule_host_unreachable(healthy(hosts=hosts))), ["HOST-UNREACHABLE worker_a", "HOST-UNREACHABLE worker_b"],
+           "no flag: both configured hosts page; an unconfigured host never does")
+        write(flag, "worker_a ec2-STOPPED PERMANENTLY\n")
+        try:
+            eq(ids(W.rule_host_unreachable(healthy(hosts=hosts))), ["HOST-UNREACHABLE worker_b"], "stopped host silent; the other still pages")
+        finally:
+            os.remove(flag)
     finally:
-        os.remove(flag)
+        W.RETIRED_HOSTS = saved
 
 
 @case
