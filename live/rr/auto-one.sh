@@ -102,6 +102,7 @@ FEU="T:frontend-unit|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/b
 # S13.19 (L6 14 Dec): the paths that trigger T:agent-eval-py (step (f)); the step itself is rr/aev-step.txt (@H8@ = head8).
 TOOLDEF_RE='^(backend/crates/sampleci-agent/src/(chat_tools|contract)\.rs|backend/crates/sampleci-mcp/src/contract\.rs|chat/lib/features/mcp/dispatch/mcp_tool_mapping\.dart|chat/lib/features/mcp/contract/[^/]+\.dart)$'
 TOOLDEF_STEP='T:reader-chat-contract-tests|bash -o pipefail -c '"'"'export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null || exit 9; o=$(mktemp); flutter test test/mcp/mcp_contract_test.dart test/chat/s13_10_every_tool_titled_test.dart test/agents/s13_10_card_edit_test.dart > $o 2>&1; r=$?; grep -E "\[E\]|Expected:|Actual:|Which:" $o | head -n 30; tail -n 8 $o; git checkout -q -- pubspec.lock 2>/dev/null; rm -f $o; exit $r'"'"''
+LICEDGE_RE='^backend/crates/(sample_project-auth/src/license\.rs|sample_project-api/src/(licence_features|routes/license|routes/features|tasks/license_reconcile)\.rs|sample_project-db/src/models/settings\.rs)$'
 AEV_RE='^(backend/crates/sampleci-agent/src/(engine|runner|instructions|effort|contract)\.rs|backend/crates/sampleci-agent/src/bin/|backend/crates/sample_project-inference/src/adapters/common\.rs|backend/crates/sampleci-mcp/skills/|tools/agent-eval/)'
 AEV_FILE=${AUTOONE_AEV_FILE:-$RR/aev-step.txt}
 CHA="T:analyze|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null && flutter analyze --no-pub 2>&1 | tail -n 60'"
@@ -200,6 +201,18 @@ for line in sys.stdin:
   # chat/lib/features/mcp/contract/mcp_contract.dart and added tools to mcp_phase2_tools.g.dart, which the tests read: so that dir is in the pattern. Changed parts only: nothing else gains the step. AUTOONE_TOOLDEF=0 = off.
   if [ "${AUTOONE_TOOLDEF:-1}" != 0 ] && grep -qE "$TOOLDEF_RE" <<< "$fl" && ! hv reader-chat-contract-tests; then
     echo "$TOOLDEF_STEP"; fi
+  # (i) LICENCE/DEFAULTS EDGE (L6 16 Dec, XO after r43 crrelf): a change to the licence, the feature defaults or a migration that
+  # writes system_settings owes api_tli_0's archiving_harness_selfproof (it pins what the full-licence seam leaves stored).
+  # #86893 (features on by default) merged with it red; no scheduled pass ran api-full after it, so the cut found it.
+  # The fold binary is read at the head (fold-translate.sh map). AUTOONE_LICEDGE=0 = off.
+  if [ "${AUTOONE_LICEDGE:-1}" != 0 ] && ! hv edge-archiving-harness-selfproof; then local le=
+    grep -qE "$LICEDGE_RE" <<< "$fl" && le=1
+    [ -z "$le" ] && for mf in $(grep -E '^backend/migrations/[^/]+\.sql$' <<< "$fl"); do
+      git -C "$G" diff "$mb" "$H" -- "$mf" 2>/dev/null | grep -E '^\+' | grep -qiE 'system_settings|features' && { le=1; break; }; done
+    if [ -n "$le" ]; then local fb
+      fb=$(bash "$RR/fold-translate.sh" map "$H" archiving_harness_selfproof 2>/dev/null | awk '/^FOLD-MAP /{print $3; exit}')
+      if [ -n "$fb" ]; then echo "T:edge-archiving-harness-selfproof|( @TL@ cargo test --locked --no-fail-fast -p sample_project-api --features test-license-injection --test $fb -- archiving_harness_selfproof:: --test-threads=1 )"
+      else echo "AUTOONE-ERROR T:edge-archiving-harness-selfproof: fold-translate.sh map gave no binary at ${H:0:8}"; fi; fi; fi
   return 0; }
 # ---- v9 (STAGED) ------------------------------------------------------------------------------------------------------------
 # why_read <PR> <head40>: the signer's own grade of this head, every reason. Lines: "LOOK ok|fail <why>", "WHY <reason>" (all of

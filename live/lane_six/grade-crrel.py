@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # grade-crrel.py <letter>: per step of s-crrel<letter>-0c60.txt, asked vs passed/failed/not-run by test name from the f5 raw
 import re,sys,subprocess
-L=sys.argv[1]; tag=f'crrel{L}-0fbaadcd-f5'
+L=sys.argv[1]; PFX=sys.argv[2] if len(sys.argv)>2 else 'crrel'; tag=f'{PFX}{L}-0fbaadcd-f5'
 bh=lambda cmd: subprocess.run(['bash','/var/tmp/lane-fleet/bh.sh','node_d-buildnode_a','run',cmd],stdin=subprocess.DEVNULL,capture_output=True,text=True).stdout
 raws=sorted(set(re.findall(r'RAW=(/\S+)',bh(f'grep -ao "RAW=/[^ ]*" /home/builduser/review_lane-f5/detached/{tag}.log'))))
 tot=dict(asked=0,passed=0,failed=0,notrun=0,fast=0)
-for line in open(f'/tmp/lane_six/s-crrel{L}-0c60.txt'):
+for line in open(f'/tmp/lane_six/s-{PFX}{L}-0c60.txt'):
     if not line.startswith('T:'): continue
     name=line.split('|')[0]
     asked=set(re.findall(r'test\(=([^)]+)\)',line))
-    m=re.search(r'binary\(=([a-z0-9_]+)\)',line)
+    m=re.search(r'binary\(=([a-z0-9_-]+)\)',line)
     if not asked or not m:
         print(name,'WHOLE-STEP (grade by hand)'); continue
     b=m.group(1); r=[x for x in raws if f'-{b}-' in x]

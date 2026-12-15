@@ -1,8 +1,8 @@
 [Unit]
-Description=L6 4-hourly API suite at main tip (crapi4h); Captain /blockers 13 Dec 04:49Z "Every 4 hours" (timer; 00 and 12 UTC are the whole run)
+Description=L6 4-hourly API suite at main tip (crapi4h); Captain /blockers 13 Dec 04:49Z "Every 4 hours" (timer; 00,04,08,12,16,20 UTC since observer YES 16 Dec 21:4xZ)
 
 [Timer]
-OnCalendar=*-*-* 04,08,16,20:00:00 UTC
+OnCalendar=*-*-* 00,04,08,12,16,20:00:00 UTC
 AccuracySec=1s
 Persistent=false
 Unit=l6-sched-api4h.service
