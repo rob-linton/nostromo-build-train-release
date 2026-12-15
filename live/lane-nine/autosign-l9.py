@@ -1285,6 +1285,22 @@ _BDF = 'scripts/nas-cert-harness/windows-smb-matrix/backend/backend-diff.py+--se
 assert _BDF not in SELFTEST_STRICT and _BDF not in SELFTEST_STRICT_MIN, 'bdf: already mapped'
 SELFTEST_STRICT[_BDF] = r'SELF-TEST PASS cases=(?:[7-9][0-9]|[1-9][0-9]{2,}) failed=0'
 
+# .84 L9 15 Dec #86869 (observer 21:48 AEDT, delegated: "its pattern should carry the mutant count the same way this one carries the
+# case count"): scripts/nas-cert-harness/windows-smb-matrix/selftest-eh.sh serves itself and parity-diff.py (rr/script-serves.txt :69-70).
+# Its last line must be "EH-SELFTEST PASS mutants_red=N of=T" (L7's final-line change): every mutant graded red (N == T, a
+# back-reference) and at least 9 of them (the 9 at c918f52f), so a mutant dropped, surviving or crashing cannot sign. Keyed
+# "+--self-test" only (selftest_run: one exact launcher line). The plain gate key is unchanged.
+_EHS = 'scripts/nas-cert-harness/windows-smb-matrix/selftest-eh.sh+--self-test'
+assert _EHS not in SELFTEST_STRICT and _EHS not in SELFTEST_STRICT_MIN, 'ehs: already mapped'
+SELFTEST_STRICT[_EHS] = r'EH-SELFTEST PASS mutants_red=(?P<n>9|[1-9][0-9]+) of=(?P=n)'
+# .84 (same PR): scripts/nas-cert-harness/windows-smb-matrix/backend/selftest.sh serves itself (rr/script-serves.txt :59) and ends on
+# "BACKEND-SELFTEST PASS|FAIL" (:77 at 68f2446e), never the SELFTEST_FORM, so its self-test run could not be credited. Countless, as the
+# sweep's 'SELF-TEST OK' lines: PASS needs fail=0, which needs backend-diff.py --self-test rc 0 and selftest-eh.sh rc 0 (each graded by
+# its own floored entry above), the end-to-end barrier rows and the empty-name hold. Keyed "+--self-test" only.
+_BST = 'scripts/nas-cert-harness/windows-smb-matrix/backend/selftest.sh+--self-test'
+assert _BST not in SELFTEST_STRICT and _BST not in SELFTEST_STRICT_MIN, 'bst: already mapped'
+SELFTEST_STRICT[_BST] = r'BACKEND-SELFTEST PASS'
+
 # L9 5 Dec (XO GO + observer 15:34/15:46, one rule for every author). A row step whose launcher prints exactly one
 # "GATE-CMD T:<stem>+self-test <script> --self-test" line is a SELF-TEST RUN: the collector files its GATEEV under the key
 # "<script>+--self-test" (never the plain key), and it is credited ONLY by selftest_row_covered() (the scripts-only rule's
@@ -4607,7 +4623,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-15.83+sec:'   # .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
+GRADE_VERSION = '2026-12-15.84+sec:'   # .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
 _GV77 = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
 _GV76 = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
 _GV75 = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)
