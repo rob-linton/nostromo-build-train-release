@@ -5,14 +5,15 @@
 # For each host it reads, in one ssh: the last line of ~builder/tmp-janitor/janitor.log (tmp-janitor.sh writes one
 # per pass, at :17 and :47), the host's clock and uptime, and the live count of top-level /tmp entries. One page per
 # host, id "TMP-JANITOR <host>", in ~/train-v3/ALERTS.jsonl (train-page-forward sends it on), raised when
-#   - /tmp holds more than TMPJ_MAX_LEFT top-level entries (default 5,000: a dry run on 15 Dec read 246 on worker_b
-#     after 2 h and 510 on buildnode_a after 5 h, so 12 h of keeping is about 1,500; the outage was at 131,179), or
+#   - /tmp holds more than TMPJ_MAX_LEFT top-level entries (default 10,000: 15 Dec read 246 on worker_b after 2 h and
+#     510 on buildnode_a after 5 h, about 125 an hour; the janitor keeps a day of unread entries, about 3,000, plus fixed
+#     names; the outage was at 131,179), or
 #   - the janitor wrote no line for over 70 min (two 30-min periods and slack) on a host up longer than that,
 # and cleared when both are well again. An unreachable host raises nothing here: that is the watchdog's
 # HOST-UNREACHABLE. Source: build-train train/host/tmpj-watch.sh. TMPJ_BH, TMPJ_ALERTS and TMPJ_STATE are for the fixture.
 set -uo pipefail
 BH=${TMPJ_BH:-/var/tmp/lane-fleet/bh.sh}; AL=${TMPJ_ALERTS:-$HOME/train-v3/ALERTS.jsonl}; SD=${TMPJ_STATE:-$HOME/train-v3}
-MAX=${TMPJ_MAX_LEFT:-5000}; GAP=${TMPJ_MAX_GAP_S:-4200}
+MAX=${TMPJ_MAX_LEFT:-10000}; GAP=${TMPJ_MAX_GAP_S:-4200}
 page() { # host, why ('' clears)
   python3 - "$AL" "$SD/tmpj-page-$1.state" "TMP-JANITOR $1" "$2" <<'PY'
 import json, os, sys, time
