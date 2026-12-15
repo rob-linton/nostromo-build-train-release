@@ -1,0 +1,12 @@
+# Build train v3: every minute, one pass of the page forwarder (starts train-page-forward.service). The watchdog
+# polls every 60 s, so a page reaches Slack within about two minutes of the condition it reports.
+[Unit]
+Description=Build train v3: page forwarder, every minute (starts train-page-forward.service)
+
+[Timer]
+OnCalendar=*:*:40
+AccuracySec=5s
+Unit=train-page-forward.service
+
+[Install]
+WantedBy=timers.target
