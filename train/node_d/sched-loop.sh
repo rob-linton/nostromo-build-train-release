@@ -23,6 +23,28 @@ counts() { # tests-run and failed from one log: nextest's Summary line, else the
   else grep -aoE '^[0-9:]+ \+[0-9]+( ~[0-9]+)?( -[0-9]+)?:' "$1" | tail -n 1 | sed -E 's/^[0-9:]+ \+([0-9]+)( ~[0-9]+)?( -([0-9]+))?:/\1 \4/' | awk '{print $1+$2+0, $2+0}' | grep . || echo "0 0"; fi
 }
 
+# The API test fold (tests/fold/README.md): sample_project-api's tests/*.rs are no longer one binary each. Each
+# `cargo test ... -p sample_project-api ... --test <file>` step is rewritten, at this pass's own commit, by the product's
+# converter (scripts/api-test-fold.py args) into one command per fold program; the step fails if any of them fails.
+# A step the converter refuses, or one with shell syntax in its arguments, is left as it is.
+fold_steps() {
+  APIF="$APIF" FOLD="$R/$b/scripts/api-test-fold.py" ROOT="$R/$b" python3 -I -c '
+import os, re, shlex, subprocess, sys
+for line in sys.stdin:
+    line = line.rstrip("\n")
+    lab, _, cmd = line.partition("|")
+    m = re.match(r"^(.*?\bcargo test) (.*)$", cmd)
+    if not m or "-p sample_project-api" not in cmd or not re.search(r"--test \w", cmd) or re.search(r"[|;<>`]|\$\(", m.group(2)):
+        print(line); continue
+    args = m.group(2).replace("$APIF", os.environ["APIF"])
+    r = subprocess.run([sys.executable, "-I", os.environ["FOLD"], "--root", os.environ["ROOT"], "args", args], capture_output=True, text=True)
+    outs = [o for o in r.stdout.splitlines() if o.strip()]
+    if r.returncode or not outs:
+        print(line); continue
+    print(lab + "|rc=0; " + " ".join("%s %s || rc=1;" % (m.group(1), o) for o in outs) + " exit $rc")
+'
+}
+
 step() { # name, log, command...: run one step, append its line to the result file
   local n=$1 log=$2 t0 rc c; shift 2; t0=$(date +%s)
   ( cd "$R/$b/backend" && nice -n 10 timeout ${FSCHED_STEP_TIMEOUT:-14400} "$@" ) > "$log" 2>&1 9>&-; rc=$?
@@ -52,13 +74,13 @@ while :; do
       psql -h localhost -d postgres -qc "drop database if exists \"$d\" with (force)" >/dev/null 2>&1; done
     echo "$(date -u +%FT%TZ) START $b $sha disk=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)G" >> "$R/loop.log"
     step whole "$L/whole.log" bash ../scripts/check-tests-lane.sh --all
-    step api-full "$L/api.log" ../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF" -E "not binary(=pr_2026_12_08_w1_off_is_main_tripwire_tests)" --no-fail-fast
+    step api-full "$L/api.log" ../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF" -E "not test(/^pr_2026_12_08_w1_off_is_main_tripwire_tests::/)" --no-fail-fast
     mkdir -p "$HOME/review_lane/raw" "$HOME/review_lane/keep"
     [ -x "$R/$b/dist/lakekeeper-bin-native" ] && export LAKEKEEPER_BIN="$R/$b/dist/lakekeeper-bin-native"
     # the rest of the scheduled set, one T:<label>|<command> per line: steps.txt, then lint generated at this sha, then buildcheck
     { grep '^T:' "$R/steps.txt"
       for k in backend tools; do python3 -I "$R/gen-lint-steps.py" "$R/$b" "$sha" $k 2>/dev/null | grep '^T:'; done
-      grep '^T:' "$R/buildcheck-steps.txt"; } > "$L/steps.run"
+      grep '^T:' "$R/buildcheck-steps.txt"; } | fold_steps > "$L/steps.run"
     while IFS= read -r line; do lab=${line%%|*}; lab=${lab#T:}; cmd=${line#*|}; cmd=${cmd//__M8__/$s8}
       step "$lab" "$L/$(echo "$lab" | tr -c 'A-Za-z0-9_.-' _).log" bash -c "$cmd"
     done < "$L/steps.run"
