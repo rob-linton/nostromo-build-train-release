@@ -3370,20 +3370,31 @@ def review_verdict_quiet():
 @case
 def review_verdict_wait_pages_after_15_min():
     w = f"86903\t{H1}\t2026-12-15T14:24:48Z\t{NOW - 900}\n86901\t{H2}\t2026-12-15T14:30:00Z\t{NOW - 1500}\n"
-    got = _rv_alerts(_rv_files(RV_GOOD, w), {86903: H1, 86901: H2})
+    got = _rv_alerts(_rv_files(RV_HEADER, w), {86903: H1, 86901: H2})   # no verdict at either waiting head
     eq(sorted(got), ["REVIEW-VERDICT-WAIT #86901", "REVIEW-VERDICT-WAIT #86903"], "two PRs at 15 and 25 min: one page each")
     eq({k: a.severity for k, a in got.items()}, {k: "page" for k in got}, "pages, not warnings")
     assert "waited 25 min" in got["REVIEW-VERDICT-WAIT #86901"].message and "#86901" in got["REVIEW-VERDICT-WAIT #86901"].message, got
-    f = healthy(review_verdict=_rv_files(RV_GOOD, w), open_heads=None)
+    f = healthy(review_verdict=_rv_files(RV_HEADER, w), open_heads=None)
     try:
         W.rule_review_verdict_wait(f)
         raise AssertionError("open heads unreadable must not pass silently")
     except RuntimeError:
         pass
-    alerts, blind = W.evaluate(healthy(review_verdict=_rv_files(RV_GOOD, w), open_heads={86903: H1}))
+    alerts, blind = W.evaluate(healthy(review_verdict=_rv_files(RV_HEADER, w), open_heads={86903: H1}))
     assert "REVIEW-VERDICT-WAIT #86903" in {a.id for a in alerts}, "registered in RULES"
-    alerts, blind = W.evaluate(healthy(review_verdict=_rv_files(RV_GOOD, w), open_heads={86903: H1}, store_stale=True))
+    alerts, blind = W.evaluate(healthy(review_verdict=_rv_files(RV_HEADER, w), open_heads={86903: H1}, store_stale=True))
     assert "REVIEW-VERDICT-WAIT #" in blind and "REVIEW-VERDICT-WAIT #86903" not in {a.id for a in alerts}, "store stale: blind, not cleared"
+
+
+@case
+def review_verdict_high_at_the_head_is_not_a_wait():
+    w = f"86894\t{H1}\t2026-12-15T14:32:22Z\t{NOW - 1200}\n"
+    high = RV_HEADER + f"86894\t{H1}\tCLEAN\t2026-12-15T14:24:51Z\t\n86894\t{H1}\tHIGH\t2026-12-15T14:31:37Z\tfix x\n"
+    eq(_rv_alerts(_rv_files(high, w), {86894: H1}), {}, "HIGH at the waiting head, 20 min: waits for its author, nothing")
+    older = RV_HEADER + f"86894\t{H2}\tCLEAN\t2026-12-15T14:24:51Z\t\n"
+    eq(sorted(_rv_alerts(_rv_files(older, w), {86894: H1})), ["REVIEW-VERDICT-WAIT #86894"],
+       "only a CLEAN at an older head (L9 reads the delta), 20 min: pages")
+    eq(sorted(_rv_alerts(_rv_files(RV_HEADER, w), {86894: H1})), ["REVIEW-VERDICT-WAIT #86894"], "no line for the PR at all, 20 min: pages")
 
 
 @case

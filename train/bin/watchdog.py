@@ -1917,25 +1917,34 @@ _RV_LINE = re.compile(r'([1-9][0-9]{0,6})\t([0-9a-f]{40})\t(CLEAN|HIGH)\t(20[0-9
 _RV_WAIT_LINE = re.compile(r'([1-9][0-9]{0,6})\t([0-9a-f]{40})\t(20[0-9]{2}-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z)\t([0-9]{9,11})')
 
 
-def _rv_file_error(path):
-    """The signer's _rv_read verdict on the verdict file: None (readable, or absent) or its error text, word for word."""
+def _rv_read(path):
+    """The signer's _rv_read: ({pr: [(head40, verdict, utc, note)]}, None) or (None, its error text, word for word)."""
     try:
         text = open(path, encoding="utf-8", errors="strict").read()
     except FileNotFoundError:
-        return None
+        return {}, None
     except (OSError, UnicodeDecodeError) as e:
-        return f"unreadable ({type(e).__name__})"
+        return None, f"unreadable ({type(e).__name__})"
+    out = {}
     for n, ln in enumerate(text.splitlines(), 1):
         if not ln.strip() or ln.startswith("#"):
             continue
-        if not _RV_LINE.fullmatch(ln):
-            return f"line {n} malformed"
-    return None
+        m = _RV_LINE.fullmatch(ln)
+        if not m:
+            return None, f"line {n} malformed"
+        out.setdefault(int(m.group(1)), []).append(m.groups()[1:])
+    return out, None
+
+
+def _rv_file_error(path):
+    return _rv_read(path)[1]
 
 
 def review_verdict_facts(verdicts=None, wait=None):
-    """-> {"file_err": str|None, "wait": [(pr, head40, utc, epoch)], "wait_err": str|None}. Never raises."""
-    out = {"file_err": _rv_file_error(verdicts or REVIEW_VERDICT_FILE), "wait": [], "wait_err": None}
+    """-> {"file_err": str|None, "verdicts": {pr: [(head40, verdict, utc, note)]}, "wait": [(pr, head40, utc, epoch)],
+    "wait_err": str|None}. Never raises."""
+    by, err = _rv_read(verdicts or REVIEW_VERDICT_FILE)
+    out = {"file_err": err, "verdicts": by or {}, "wait": [], "wait_err": None}
     try:
         text = open(wait or REVIEW_VERDICT_WAIT, encoding="utf-8", errors="strict").read()
     except FileNotFoundError:
@@ -1971,7 +1980,9 @@ def rule_review_verdict_file(f):
 
 
 def rule_review_verdict_wait(f):
-    """Pages per PR: on the signer's wait list for REVIEW_VERDICT_WAIT_S or more AND still that PR's open head (store)."""
+    """Pages per PR: on the signer's wait list for REVIEW_VERDICT_WAIT_S or more, still that PR's open head (store), AND no
+    verdict line at that head. A HIGH at the head is a review that happened (the change waits for its author's fix, not for L9):
+    it pages nothing (observer 16 Dec 01:3x AEDT; the signer's wait list records HIGH too)."""
     rv = f.get("review_verdict") or {}
     if not rv.get("wait"):
         return []
@@ -1983,6 +1994,8 @@ def rule_review_verdict_wait(f):
         waited = f["now"] - ep
         if waited < REVIEW_VERDICT_WAIT_S or heads.get(pr) != head:
             continue
+        if any(g[0] == head for g in (rv.get("verdicts") or {}).get(pr, [])):
+            continue   # L9 has given a verdict at this head (HIGH): not a review wait
         out.append(Alert(f"REVIEW-VERDICT-WAIT #{pr}", "page",
                          f"Change #{pr} at {head[:8]} has waited {waited // 60} min (since {utc}) for L9's review verdict: its "
                          f"only refusal is V:, so it signs as soon as L9 writes a CLEAN at this head through verdict.py. If L9 "
