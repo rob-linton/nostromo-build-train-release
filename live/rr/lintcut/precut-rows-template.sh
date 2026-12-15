@@ -26,6 +26,11 @@
 # L6 12 Dec (zlfloor v3.1; XO 10:2xZ item 3): + the cut-ready non-backend rows (precut-tags.sh CUTREADY_GROUPS, tags cr<group>, the
 #   frontend one crfe-full), one launch unit "cutready" = rr/cutready-nonbackend.sh <sha> with CUTREADY_PFX=cr and exactly those
 #   groups (all 14; crfi is its own unit above), and "buildcheck" = gates34-sched.sh buildcheck_launch (L4's CI security jobs row).
+# L6 16 Dec (OBSERVER RULING, PG backstop): while worker_b's PG2 127.0.0.2 still has max_connections = 300 (read it:
+#   psql -h 127.0.0.2 -U postgres -Atc 'show max_connections' on worker_b), NO cut launches its database-heavy rows (crall, crapi<rel>/crapir,
+#   the shipped-set api-full) on worker_b: they go to node_d buildnode_a (PG already 1000). r43's crall/crapir/l6af43 on worker_b failed
+#   ~395 tests on 'too many clients' (three cut rows held ~230 sessions at once). The raise to 1000 waits for a builder-free moment
+#   (unit l6-pg2-raise-i2, log /tmp/lane_six/pg2-raise-i2.log); delete this note once show max_connections reads 1000.
 set -u; S=${1:?cut sha40}; REL=${2:?release tag}; [[ "$S" =~ ^[0-9a-f]{40}$ ]] || { echo NEED-FULL-SHA; exit 2; }
 [[ "$REL" =~ ^[a-z0-9]+$ ]] || { echo "PRECUT-ERROR release tag '$REL' is not [a-z0-9]+"; exit 2; }
 cd /var/tmp/example-lane/rr; DRY=${PRECUT_DRY:-0}
