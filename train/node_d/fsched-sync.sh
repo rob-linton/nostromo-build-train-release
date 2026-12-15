@@ -11,7 +11,9 @@ O="-i $K/b1 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes 
 # copy to a new file then rename, so a running loop keeps reading its own copy
 scp -q $O "$S/sched-loop.sh" $H:fsched/sched-loop.sh.new || exit 1
 # the step list, and lane 6's live lint generator and buildcheck step file (read by each new pass)
-scp -q $O "$S/steps.txt" /var/tmp/example-lane/rr/lintcut/gen-lint-steps.py /var/tmp/example-lane/rr/lintcut/buildcheck-steps.txt $H:fsched/ || exit 1
-ssh $O $H 'cd ~/fsched && mv sched-loop.sh.new sched-loop.sh && if flock -n loop.lock true; then setsid nohup bash sched-loop.sh >> loop.out 2>&1 < /dev/null & echo "LOOP-STARTED $(date -u +%FT%TZ)"; fi; tail -n 2 loop.log 2>/dev/null'
+# (into fsched/.in/ and then moved: a source file that is read-only arrives read-only, and scp cannot overwrite it in place)
+ssh $O $H 'mkdir -p ~/fsched/.in && chmod -R u+w ~/fsched/.in' || exit 1
+scp -q $O "$S/steps.txt" /var/tmp/example-lane/rr/lintcut/gen-lint-steps.py /var/tmp/example-lane/rr/lintcut/buildcheck-steps.txt $H:fsched/.in/ || exit 1
+ssh $O $H 'cd ~/fsched && mv sched-loop.sh.new sched-loop.sh && mv -f .in/steps.txt .in/gen-lint-steps.py .in/buildcheck-steps.txt . && if flock -n loop.lock true; then setsid nohup bash sched-loop.sh >> loop.out 2>&1 < /dev/null & echo "LOOP-STARTED $(date -u +%FT%TZ)"; fi; tail -n 2 loop.log 2>/dev/null'
 mkdir -p "$OUT"; umask 022
 rsync -a -e "ssh $O" $H:fsched/res/ "$OUT/"
