@@ -1,0 +1,7 @@
+[Unit]
+Description=Page when a build host's /tmp grows or its janitor stops (observer 15 Dec 2026; build-train train/host/tmpj-watch.sh)
+[Service]
+Type=oneshot
+Environment=PATH=/home/reviewer/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/bash /home/reviewer/src/build-train/train/host/tmpj-watch.sh
+TimeoutStartSec=200
