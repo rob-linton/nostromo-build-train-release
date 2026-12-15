@@ -161,6 +161,13 @@ ALOG=${SLOTPICK_ANSWERS_LOG:-$(dirname "$0")/slotpick-answers.log}
 # last word for the readers that take $NF / w[-1] (watchdog.py picked_stems, lp.sh) and start_waits.py finds 'CRIT' in the words.
 alog() { _spt_o=$1; local h=${SLOTPICK_TAGHINT:-nohint}; h=${h//[$'\t\n']/ }; echo "$(date +%s) $h${2:+ $2} $1" >> "$ALOG" 2>/dev/null; }
 if [ -e "$(dirname "$0")/SLOTPICK-PAUSE" ]; then alog PAUSED; echo "slotpick: PAUSED: disk ($(head -c 120 "$(dirname "$0")/SLOTPICK-PAUSE"))" >&2; echo PAUSED; exit 3; fi
+# L6 15 Dec (the Captain 19:38 AEDT via the optimiser, "downsize the build train to half the size"; observer 19:39 AEDT): worker_b
+# is now c7i.12xlarge (48 vCPU, 96 GiB; was 96/192), so 16 of its 32 slots stop taking rows. A slot letter named in rr/SLOTS-RETIRED
+# (letters, any whitespace, # comments) is never a candidate, letters passed explicitly included. host_of is unchanged, so old
+# logs of a retired slot still map to their host. Remove the file (or a letter) to bring slots back.
+RTD=$(sed 's/#.*//' "$(dirname "$0")/SLOTS-RETIRED" 2>/dev/null | tr -s ' \t\n' ' ')
+if [ -n "${RTD// /}" ]; then K=(); for x in "${L[@]}"; do case " $RTD " in *" $x "*) ;; *) K+=("$x");; esac; done
+  [ ${#K[@]} -gt 0 ] || { echo "slotpick: every candidate slot is in SLOTS-RETIRED" >&2; alog NONE; exit 0; }; L=("${K[@]}"); fi
 # L9 2 Dec (XO URGENT disk): a host named in rr/SLOTPICK-AVOID (one host per line: worker_a|worker_b) is never picked,
 # letters passed explicitly included, unless every candidate is avoided (then nothing is printed, as for no slot).
 AV=$(dirname "$0")/SLOTPICK-AVOID

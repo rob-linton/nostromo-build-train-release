@@ -5,7 +5,7 @@
 # 11 Dec, l9migp). So for the window PR only, a migration that sorts at or below the base's highest stamp is allowed
 # when that SAME file (same name, byte-identical blob) is already on origin/integration/ExampleOrg-agents.
 # Rules:
-#   - only the window PRs #86058, #86761 and #86833 (WX_PRS, space-separated, default "16058 16761 16833"; #86761 = window 2, XO 14 Dec; #86833 = window 3, observer 15 Dec 19:17 AEDT); any other PR -> exit 1, no exemption;
+#   - only the window PRs: #86058, #86761, #86833 plus every PR declared in rr/window-priority-days.txt (WX_PRS overrides; #86761 = window 2, XO 14 Dec; #86833 = window 3, observer 15 Dec 19:17 AEDT); any other PR -> exit 1, no exemption;
 #   - BAD = a backend/migrations/ file the head adds (name absent from the base tree) whose 14-digit stamp is <= the
 #     base's highest stamp;
 #   - every BAD file must exist at the int ref (WX_INT, default origin/integration/ExampleOrg-agents) with the same blob id,
@@ -18,7 +18,13 @@
 set -u
 G=${1:?gitdir} P=${2:?pr} H=${3:?head} B=${4:?base}
 INT=${WX_INT:-origin/integration/ExampleOrg-agents}
-case " ${WX_PRS:-16058 16761 16833} " in *" $P "*) ;; *) echo "MIGRATION-ORDER WINDOW-REFUSE #$P is not a window PR (no exemption)"; exit 1;; esac
+# L6 15 Dec (observer 19:17 AEDT backlog, XO): the window list is read from the DECLARED windows, not a hand list. Every window
+#   declaration writes a line "<day> <PR> <head> ..." to rr/window-priority-days.txt (window-priority-write.sh), so a PR named there
+#   on any day is a window PR. WX_PRS, when set, replaces the whole list (fixtures); the three PRs below predate the ledger.
+#   An unreadable ledger leaves the historical list (a window then refuses here as before: no wider exemption).
+WXL=${WX_LEDGER:-$(dirname "$0")/window-priority-days.txt}
+wxp=${WX_PRS:-"16058 16761 16833 $(awk '$2 ~ /^[0-9][0-9][0-9][0-9][0-9]?[0-9]?$/ {print $2}' "$WXL" 2>/dev/null | sort -u | tr '\n' ' ')"}
+case " $wxp " in *" $P "*) ;; *) echo "MIGRATION-ORDER WINDOW-REFUSE #$P is not a window PR (no exemption; declared: ${wxp% })"; exit 1;; esac
 g() { git -C "$G" "$@"; }
 bt=$(g ls-tree --name-only "$B" backend/migrations/ 2>/dev/null) || { echo "MIGRATION-ORDER WINDOW-COULD-NOT-LOOK base $B unreadable"; exit 2; }
 ht=$(g ls-tree --name-only "$H" backend/migrations/ 2>/dev/null) || { echo "MIGRATION-ORDER WINDOW-COULD-NOT-LOOK head ${H:0:8} unreadable"; exit 2; }
