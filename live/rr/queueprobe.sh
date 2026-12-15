@@ -2,7 +2,7 @@
 # L6 1 Dec: read-only queue probe on both interims: per host holders, waiters, oldest WAITING since_utc, plus per-slot counts.
 set -u; K=/var/tmp/build-train/ec2/known_hosts-interim; D=$(mktemp -d /dev/shm/l6k.XXXX); chmod 700 $D; trap 'find "$D" -type f -exec shred -u {} +; rmdir "$D"' EXIT
 { SSH_AUTH_SOCK=/nonexistent/review/disabled-agent ssh-add -L > $D/k 2>/dev/null && export SSH_AUTH_SOCK=/nonexistent/review/disabled-agent; } || python3 /nonexistent/review/credential-helper-disabled get /example/disabled --out $D/k >/dev/null; chmod 600 $D/k
-for ip in 198.51.100.66 198.51.100.22; do
+for ip in 198.51.100.66 198.51.100.142; do
 ssh -i $D/k -o UserKnownHostsFile=$K -o StrictHostKeyChecking=yes -o BatchMode=yes builder@$ip 'python3 - <<"PY"
 import glob,json,re,datetime,os
 now=datetime.datetime.now(datetime.timezone.utc); h=w=0; oldest=None; per=[]
