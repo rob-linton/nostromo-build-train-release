@@ -771,6 +771,15 @@ PY
     if [ ${#S[@]} -gt 0 ]; then L6_SAC_LIST=${SAC:-${L6_SAC_LIST:-}} strip_predict "$p" "l6one$p l6one$p #$p" "$H" rows "${S[@]}"; [ $? = 3 ] && { pe="l6one$p (${#S[@]} step(s))"; S=(); }; fi
     if [ ${#GT[@]} -gt 0 ] && [ ! -e "${AUTOONE_ONEROW_SWITCH:-$RR/COVER-ONE-ROW}" ]; then lg "NOTE #$p $h8 rr/COVER-ONE-ROW is absent: no gate row from auto-one (coversplit would split it); autocover places ${GT[*]}"; GT=(); fi
     if [ ${#GT[@]} -gt 0 ]; then L6_SAC_LIST=${SAC:-${L6_SAC_LIST:-}} strip_predict "$p" "cover${p}one cover${p}one #$p" "$H" gates "${GT[@]}"; [ $? = 3 ] && { ge="cover${p}one (${GT[*]})"; GT=(); }; fi
+    # AUTOONE-UNPLACEABLE (L6 15 Dec; observer 14:44 AEDT wording): the strip emptied a row while the signer still refuses, so
+    # what the signer wants is a step auto-one cannot place (#86817 85951a7d: sample_project-storage --lib under monoio-storage). Said
+    # ONCE per PR head, in auto-one.log and rr/AUTOONE-UNPLACEABLE.log (L6's watcher forwards it to L6 and the lane).
+    if [ -n "$pe$ge" ] && [[ "$wl" == "LOOK ok verdict=REFUSE"* || "$(grep -m1 '^LOOK ' "$v9t/why" 2>/dev/null)" == "LOOK ok verdict=REFUSE"* ]] && [ ! -e "$RR/launch/.autoone-unplaceable-$p-$h8" ]; then
+      local un; un=$(grep '^WHY ' "$v9t/why" 2>/dev/null | grep -v '^WHY R: still running' | head -n 3 | sed 's/^WHY //' | cut -c1-200 | paste -sd ';' -)
+      lg "AUTOONE-UNPLACEABLE #$p $h8: the signer still wants ${un:-a step it does not name} and auto-one has no row for it; a person must place it"
+      if [ "$DRY" != 1 ]; then : > "$RR/launch/.autoone-unplaceable-$p-$h8"
+        echo "$now AUTOONE-UNPLACEABLE #$p $h8: the signer still wants ${un:-a step it does not name} and auto-one has no row for it; a person must place it" >> "$RR/AUTOONE-UNPLACEABLE.log"; fi
+    fi
     rm -rf "$v9t"
     if [ ${#S[@]} = 0 ] && [ ${#GT[@]} = 0 ]; then
       if [ -n "$pe$ge" ]; then skip "$p" "$h8" "${rp}STRIP-EMPTY-PREDICTED: the strip would empty ${pe}${pe:+${ge:+ and }}${ge}: nothing placed"
