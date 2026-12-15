@@ -1,0 +1,12 @@
+# prepush-trim.timer (owner L7, XO order 16 Dec 2026): try every minute (XO 16 Dec 20:2xZ: catch the first gap in the lock); a held lock means "later".
+[Unit]
+Description=Try the pre-push target trim every minute (L7)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1min
+AccuracySec=5s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

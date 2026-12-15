@@ -1,0 +1,12 @@
+# prepush-trim.service (owner L7, XO order 16 Dec 2026): keep ~/prepush/target small enough that this disk has 180G
+# free. ~/bin/prepush-trim.py takes ~/.prepush.lock non-blocking: while a pre-push build holds it, it exits 3 (BUSY) and
+# touches nothing, so it only ever trims between builds. Exit 4 (FLOOR-NOT-MET) is a real failure: the rest of the disk.
+[Unit]
+Description=Trim the shared pre-push cargo target to keep 180G free (L7)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/bin/prepush-trim.py --min-free-gb 180
+SuccessExitStatus=3
+Nice=10
+IOSchedulingClass=idle
