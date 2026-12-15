@@ -443,6 +443,23 @@ for w in why:
             if add: S.extend(add)
             else: note(f'T {c}: named-cover.py printed no line for it (hand row)')
             continue
+        # L6 15 Dec (observer 19:27 AEDT: #86845 and #86852 waited on this by hand): a Flutter package under packages/ (ExampleOrg_ui,
+        # sampleci_core, ...) is credited by a green step whose command cds into it and runs flutter test (signer t_unit_tested, kind
+        # flutter: the step's paths name the unit). Placed only when <pkg>/pubspec.yaml exists at the head; plain pub get (sampleci_core
+        # has no pubspec.lock); Flutter 3.44.2 or rc 7; the step's own rc is flutter's. Label T:<pkg with _ as ->-flutter-test, as the
+        # hand rows l6su16845/l6su16852 that the signer credited.
+        m = re.match(r'T: unit (packages/[A-Za-z0-9_][A-Za-z0-9_.-]*): no green step at this head ran a test of it$', w)   # observer (a): no leading dot
+        if m:
+            pk = m.group(1); lb = pk.split('/', 1)[1].replace('_', '-') + '-flutter-test'
+            if have_lab(lb): continue
+            if not run(['git', '-C', G, 'ls-tree', '--name-only', H, f'{pk}/pubspec.yaml'], 60).strip():
+                note(f'T {pk}: no pubspec.yaml at the head (hand row)'); continue
+            if not re.search(r'(?m)^\s+sdk:\s*flutter\s*$', run(['git', '-C', G, 'show', f'{H}:{pk}/pubspec.yaml'], 60)):   # L6: a pure Dart package (policy_stream_client) needs dart test, not flutter test
+                note(f'T {pk}: not a Flutter package (no sdk: flutter in pubspec.yaml; dart test form not automated: hand row)'); continue
+            # observer (b) 19:32 AEDT: --enforce-lockfile where the package has a pubspec.lock at the head; plain pub get only without one
+            pg = 'flutter pub get --enforce-lockfile' if run(['git', '-C', G, 'ls-tree', '--name-only', H, f'{pk}/pubspec.lock'], 60).strip() else 'flutter pub get'
+            S.append(f'T:{lb}|( set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | grep 3.44.2 > /dev/null || {{ echo NO-FLUTTER-3.44.2; exit 7; }}; cd ../{pk} && {pg} > /dev/null || exit 9; flutter test 2>&1 | tail -n 40 )')
+            continue
         if re.match(r'T: unit frontend: no green step', w):
             if not have_lab('frontend-unit'): S.append(E('FEU9'))
             continue

@@ -17,7 +17,7 @@
 # the loop) makes nothing wait; that is logged once per cause. Only an output starting with the exact word WAIT holds P.
 # Lapse = rename to WINDOW-PRIORITY.lapsed-<stamp> (kept for the record) + one line in automerge.log. An expired file that
 # is still present is the watchdog's WINDOW-PRIORITY-STALE page (train/bin/watchdog.py rule_window_priority).
-# In plain English: once a day the chat branch gets a 45-minute window; during it, a change that would make the chat
+# In plain English: once a day the chat branch gets a window of up to 3 hours (until it merges); during it, a change that would make the chat
 # branch's merge conflict waits, everything else merges as usual, and red fixes never wait.
 # Forward (observer 15 Dec): each wait also appends ONE line per (PR, head) to rr/window-priority-forward.log,
 #   "<utc> WINDOW-WAIT pr=<P> head=<h8> window=<W> files=<a,b> :: it will need a restack after the window lands";
@@ -33,7 +33,7 @@ STATE = os.environ.get("WP_STATE", RR + "/window-priority-state")
 CRIT = os.environ.get("WP_CRIT", RR + "/crit-prs.txt")
 FWD = os.environ.get("WP_FWD", RR + "/window-priority-forward.log")   # observer 15 Dec: its watcher tails this to tell the lane
 REPO = os.environ.get("WP_REPO", "/home/reviewer/src/sample_project6")
-TTL_MAX = 2700            # observer spec: expiry at most 45 minutes after written-at
+TTL_MAX = 10800           # the Captain ~19:22 AEDT 15 Dec "Until it merges, max 3 h": expiry at most 180 min after written-at (a re-pin keeps both)
 STATE_MAX_AGE = 1800      # a round state older than this (round died, loop stuck) = could not look = nothing waits
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 
@@ -112,7 +112,7 @@ def read_window():
     if not re.fullmatch(r"\d{4,6}", w["pr"]) or not HEX40.match(w["head"]):
         return None, "invalid (pr or head malformed; sha %s)" % w["hash"]
     if not 0 < w["expires"] - w["written"] <= TTL_MAX:
-        return None, "invalid (expiry not within 45 min of written-at; sha %s)" % w["hash"]
+        return None, "invalid (expiry not within %d min of written-at; sha %%s)" % (TTL_MAX // 60) % w["hash"]
     return w, None
 
 

@@ -16,7 +16,7 @@ while [ $(date +%s) -lt $end ]; do
   # L6 15 Dec (Captain 15 Dec via the observer: chat window priority, once a day; staged window-priority-20261215): while
   # rr/WINDOW-PRIORITY is live, the window PR is taken first and a change whose merge would leave the window head conflicting
   # waits (rr/window-priority.py). Here, every round and before the hold checks: lapse at expiry or when the window is already in
-  # main, read the main tip. In plain English: the chat branch gets the front of the line for up to 45 minutes once a day.
+  # main, read the main tip. In plain English: the chat branch gets the front of the line once a day until it merges, for up to 3 hours.
   timeout 300 python3 $RR/window-priority.py round </dev/null 2>&1 | tail -n 1
   [ -e $RR/HOLD-ALL ] && { echo "HOLD-ALL present: $(head -c 100 $RR/HOLD-ALL)"; sleep 60; continue; }
   [ -e $RR/HOLD-MAIN ] && { echo "HOLD-MAIN present: $(head -c 100 $RR/HOLD-MAIN)"; sleep 60; continue; }
