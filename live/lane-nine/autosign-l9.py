@@ -4678,7 +4678,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-15.86+sec:'   # .86 L9 15 Dec REVIEW-VERDICT gate (observer): V: no sign without an L9 CLEAN at exactly the head   # was: .85   # .85 L9 15 Dec #86863: GENPAGES sync exemption for any lane's PR/l<N>-sync-main-into-int (was L1's name only)   # was: .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
+GRADE_VERSION = '2026-12-16.87+sec:'   # .87 L9 16 Dec CUT3 content trigger removed (Captain 03:22: moved checks stay at the cut; only own-file edits keep a gate per PR)   # was: .86 L9 15 Dec REVIEW-VERDICT gate (observer): V: no sign without an L9 CLEAN at exactly the head   # was: .85   # .85 L9 15 Dec #86863: GENPAGES sync exemption for any lane's PR/l<N>-sync-main-into-int (was L1's name only)   # was: .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
 _GV77 = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
 _GV76 = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
 _GV75 = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)
@@ -5949,12 +5949,9 @@ def cut3_kept(pr, files, manifest_tsv, keep_text, text_at=None):
         if g == VEC_SUITE: out[g] = None; continue   # XO 12 Dec ~18:4xZ (panel MAJOR, Captain 08:01-08:20Z): per PR only for a listed leak fix (rr/CUT3-KEEP.txt, above)
         own = [f for f in files if CUT3_OWN[g].fullmatch(f)]
         out[g] = f'the PR edits its own file {own[0]}' if own else None
-    if out.get('scripts/check-share-cap-guard.sh') is None:   # MB: a changed Rust file that names acl_entries may add an uncapped query
-        for f in files:
-            if not f.endswith('.rs'): continue
-            t = text_at(f) if text_at else None
-            if t is None: out['scripts/check-share-cap-guard.sh'] = f'{f} unreadable (fail closed)'; break
-            if any('acl_entries' in (x or '') for x in t): out['scripts/check-share-cap-guard.sh'] = f'{f} names acl_entries (a permission query the guard checks)'; break
+    # .87 (Captain ~03:22 AEDT 16 Dec, "No, keep all at the cut", via observer and XO): no content trigger. The share-cap guard
+    # is kept per PR only when the PR edits the guard's OWN files (CUT3_OWN, the moved-to-cut.txt keep-if-edits column); a PR
+    # whose Rust names acl_entries no longer keeps it (was the MB rule here).
     return out
 
 _CUT3_RES = (re.compile(r'A: arm (?:bad (\S+) rc=NOT-RUN|CB (\S+) rc=\S+:) .*', re.S), re.compile(r'(?!)'), re.compile(r'N: NOT-ARM gate (\S+) needs .*', re.S))   # FX (observer review 08:3x): a red that RAN at the head is never dropped here; only not-required (NOT-RUN, CB, N: need)
