@@ -41,13 +41,51 @@ PY
   echo "$(date -u +%FT%TZ) CODEQL-UPLOAD $name sha=${sha:0:8} ref=$ref step-rc=$rc uploaded=$n ids=${ids:--}${art:+ art=$art}" >> "$LOG"
 fi
 
-# 2. Coverage inventory, main only
+# 2. Coverage inventory, main only. Its own defaults read evidence frozen on 12-13 Dec (a cache built once with --fetch and one
+#    whole-suite log), and it knows only worker_b's rows. So this builds fresh evidence for it, in its own input formats:
+#    the crall log is this pass's whole.log (the same check-tests-lane --all output); the cache is worker_b's last 4 days of
+#    row and gate logs (its --fetch commands, per-PR and pre-cut evidence) plus this pass's step logs and .res rc lines, named
+#    crschednode_d-<sha8>-<step> so it counts them as scheduled rows; the crapi folder holds the nextest API step logs.
 if [ "$br" = main ]; then
-  C=/home/reviewer/src/sample_project6; G=/var/tmp/example-lane/rr/lintcut/check-coverage-inventory.py; CO=$ST/coverage-${sha:0:8}
+  s8=${sha:0:8}; CC=$ST/cov-$s8; rm -rf "$CC"; mkdir -p "$CC/cache" "$CC/crapi" "$CC/logs"
+  rsync -a -e "ssh -i $KEY -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/var/tmp/lane-nine/offload/known_hosts" \
+    "$B:fsched/logs/main-$s8/" "$CC/logs/" 2>>"$LOG"
+  BH=/var/tmp/lane-fleet/bh.sh; D='cd ~/review_lane/detached && find . -maxdepth 1 -name "*.log" -mtime -4'; GL='cd ~/review_lane/raw/gate-logs && find . -maxdepth 1 -name "*.log" -mtime -4'
+  $BH worker_b run "$D -printf \"%f\\t%TY-%Tm-%TdT%TH:%TM:%.2TSZ\\n\"" > "$CC/cache/row-mtimes.tsv" 2>/dev/null
+  $BH worker_b run "$D -print0 | xargs -0 grep -HE \"^ *Running |^test result|^== rc=|^DETACHED-END|All tests passed|Some tests failed|FEIT-FILE\" 2>/dev/null" > "$CC/cache/row-lines.txt" 2>/dev/null
+  $BH worker_b run "$GL -printf \"%f\\t%TY-%Tm-%TdT%TH:%TM:%.2TSZ\\n\"" > "$CC/cache/gate-mtimes.tsv" 2>/dev/null
+  $BH worker_b run "$GL -print0 | xargs -0 grep -HE \"GATEEV-VERDICT|VERDICT=|SCOPE \" 2>/dev/null" > "$CC/cache/gate-lines.txt" 2>/dev/null
+  $BH worker_b run "$D -print0 | xargs -0 grep -HE \"^GATEEV-VERDICT \" 2>/dev/null" > "$CC/cache/row-gateev.txt" 2>/dev/null
+  python3 -I - "$CC" "$RES" "$s8" <<'PY'
+import datetime, os, re, shutil, sys
+cc, res, s8 = sys.argv[1:4]; lg = os.path.join(cc, 'logs'); c = os.path.join(cc, 'cache')
+def app(f, text):
+    with open(os.path.join(c, f), 'a') as fh: fh.write(text)
+rowre = re.compile(r'^ *Running |^test result|^DETACHED-END|All tests passed|Some tests failed|FEIT-FILE')
+for f in sorted(os.listdir(lg)):
+    if not f.endswith('.log'): continue
+    p = os.path.join(lg, f); t = f'crschednode_d-{s8}-{f[:-4].rstrip("_")}.log'
+    mt = datetime.datetime.fromtimestamp(os.path.getmtime(p), datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    rows, gates = [], []
+    for l in open(p, errors='replace'):
+        if rowre.search(l): rows.append(f'./{t}:{l}')
+        if l.startswith('GATEEV-VERDICT '): gates.append(f'./{t}:{l}')
+    app('row-mtimes.tsv', f'{t}\t{mt}\n'); app('row-lines.txt', ''.join(rows)); app('row-gateev.txt', ''.join(gates))
+    if gates: app('gate-mtimes.tsv', f'{t}\t{mt}\n'); app('gate-lines.txt', ''.join(gates))
+    if re.match(r'api-(cluster|frontend)', f): shutil.copy(p, os.path.join(cc, 'crapi', f'{s8}-{f[:-4]}-api.out'))
+lines = []
+for l in open(res, errors='replace'):
+    x = l.rstrip('\n').split('\t')
+    if len(x) >= 2 and x[1].startswith('T:'): lines.append(f'./crschednode_d-{s8}-res.log:== rc={x[0]} {x[1]}\n')
+app('row-lines.txt', ''.join(lines))
+PY
+  shutil_crall=$CC/crall-$s8-gate.log; cp "$CC/logs/whole.log" "$shutil_crall" 2>/dev/null
+  C=/home/reviewer/src/sample_project6; G=/var/tmp/example-lane/rr/lintcut/check-coverage-inventory.py; CO=$ST/coverage-$s8
   git -C "$C" fetch -q origin main 2>/dev/null
   timeout 3600 python3 "$G" --git "$C" --out "$CO.tsv" --refs "$sha" --rr /var/tmp/example-lane/rr --lane_six /var/tmp/example-lane/rr \
+    --cache "$CC/cache" --crall-log "$shutil_crall" --crapi-dir "$CC/crapi" \
     --worktrees /var/tmp/example-lane/rr/lintcut/state/cov-wt --baseline /var/tmp/example-lane/rr/lintcut/state/coverage-baseline.tsv > "$CO.out" 2>&1
-  echo $? > "$CO.rc"
-  echo "$(date -u +%FT%TZ) COVERAGE-INVENTORY $name sha=${sha:0:8} rc=$(cat "$CO.rc") out=$CO.tsv (1 = a new gap against the baseline)" >> "$LOG"
+  echo $? > "$CO.rc"; rm -rf "$CC/logs"
+  echo "$(date -u +%FT%TZ) COVERAGE-INVENTORY $name sha=$s8 rc=$(cat "$CO.rc") $(head -n 1 "$CO.out" | cut -c1-160) out=$CO.tsv" >> "$LOG"
 fi
 echo "$name" >> "$LEDGER"
