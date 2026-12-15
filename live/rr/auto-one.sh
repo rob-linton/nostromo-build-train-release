@@ -103,6 +103,7 @@ FEU="T:frontend-unit|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/b
 TOOLDEF_RE='^(backend/crates/sampleci-agent/src/(chat_tools|contract)\.rs|backend/crates/sampleci-mcp/src/contract\.rs|chat/lib/features/mcp/dispatch/mcp_tool_mapping\.dart|chat/lib/features/mcp/contract/[^/]+\.dart)$'
 TOOLDEF_STEP='T:reader-chat-contract-tests|bash -o pipefail -c '"'"'export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null || exit 9; o=$(mktemp); flutter test test/mcp/mcp_contract_test.dart test/chat/s13_10_every_tool_titled_test.dart test/agents/s13_10_card_edit_test.dart > $o 2>&1; r=$?; grep -E "\[E\]|Expected:|Actual:|Which:" $o | head -n 30; tail -n 8 $o; git checkout -q -- pubspec.lock 2>/dev/null; rm -f $o; exit $r'"'"''
 LICEDGE_RE='^backend/crates/(sample_project-auth/src/license\.rs|sample_project-api/src/(licence_features|routes/license|routes/features|tasks/license_reconcile)\.rs|sample_project-db/src/models/settings\.rs)$'
+I18NEDGE_RE='^((chat|frontend)/assets/i18n/[^/]+\.json|scripts/i18n-seed-validate\.py)$'
 AEV_RE='^(backend/crates/sampleci-agent/src/(engine|runner|instructions|effort|contract)\.rs|backend/crates/sampleci-agent/src/bin/|backend/crates/sample_project-inference/src/adapters/common\.rs|backend/crates/sampleci-mcp/skills/|tools/agent-eval/)'
 AEV_FILE=${AUTOONE_AEV_FILE:-$RR/aev-step.txt}
 CHA="T:analyze|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null && flutter analyze --no-pub 2>&1 | tail -n 60'"
@@ -213,6 +214,18 @@ for line in sys.stdin:
       fb=$(bash "$RR/fold-translate.sh" map "$H" archiving_harness_selfproof 2>/dev/null | awk '/^FOLD-MAP /{print $3; exit}')
       if [ -n "$fb" ]; then echo "T:edge-archiving-harness-selfproof|( @TL@ cargo test --locked --no-fail-fast -p sample_project-api --features test-license-injection --test $fb -- archiving_harness_selfproof:: --test-threads=1 )"
       else echo "AUTOONE-ERROR T:edge-archiving-harness-selfproof: fold-translate.sh map gave no binary at ${H:0:8}"; fi; fi; fi
+  # (j) TRANSLATION EDGE (L6 16 Dec, observer 08:55 AEDT, install-first): a change to chat's or the frontend's translation files
+  # (<dir>/assets/i18n/*.json) or to scripts/i18n-seed-validate.py owes that dir's per-language checks, the same command the tip
+  # check runs (build-train lane-nine/tipcheck/run2.sh: i18n-<dir>-<lang>, every non-en json at the head). An unescaped apostrophe in
+  # it.json reached main five times (#86459, #86508, #86509, #86799, #86957), each caught later by hand. About 10 s a language.
+  # AUTOONE_I18NEDGE=0 = off.
+  if [ "${AUTOONE_I18NEDGE:-1}" != 0 ] && grep -qE "$I18NEDGE_RE" <<< "$fl"; then local d f lg
+    for d in chat frontend; do
+      grep -qE "^($d/assets/i18n/[^/]+\.json|scripts/i18n-seed-validate\.py)$" <<< "$fl" || continue
+      for f in $(git -C "$G" ls-tree --name-only "$H" "$d/assets/i18n/" 2>/dev/null | grep -E '\.json$'); do
+        lg=$(basename "$f" .json); [ "$lg" = en ] && continue; hv "i18n-$d-$lg" && continue
+        echo "T:i18n-$d-$lg|( cd .. && python3 scripts/i18n-seed-validate.py --en $d/assets/i18n/en.json --target $f --lang $lg )"
+      done; done; fi
   return 0; }
 # ---- v9 (STAGED) ------------------------------------------------------------------------------------------------------------
 # why_read <PR> <head40>: the signer's own grade of this head, every reason. Lines: "LOOK ok|fail <why>", "WHY <reason>" (all of
