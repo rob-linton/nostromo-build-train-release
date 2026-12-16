@@ -71,7 +71,9 @@ Not covered yet, added in the order rows use them. A row that needs one is count
    BLOCKED without SAMPLECI_BATTERY_DB, and sample_project-api[embedded-frontend] needs L6's folded-program translation ([private quotation omitted]). So Thursday's ten heads run with L6's slot prelude, not bare step lines. One
    26.04 finding to own: test-addon-offline-install `--suite resolute` FAILS N2: the bundle's offline install stops at
    "dpkg: error processing package passwd (--configure): old passwd package postinst maintainer script subprocess failed"
-   (worker_b runs only the noble suite). Environment (a one-id user namespace) or a real resolute bundle fault: not yet known.
+   (worker_b runs only the noble suite). It reproduces at main's tip revision-816c90bd3, which has change-revision-07d7a89a2 (ADDON-RC=2, 07:30Z), so it is not
+   an old copy of the test. Environment (a one-id user namespace) or a real resolute bundle fault: L5's to say (the XO routed it).
+   The frontdoor TLS pair passes on 26.04 (tls12-toggle rc 0, tls-offer rc 0).
 3. The signer proof: no live launcher or signer change before the swap. L6 gives the step commands for ten recent merged heads, the
    optimiser runs them on build-2604, L9 reads those logs with a COPY of the signer and compares each verdict with the live verdict
    worker_b's rows got. Ten of ten the same, any difference explained by name. Thursday, after 43. The live host entry is made once,
