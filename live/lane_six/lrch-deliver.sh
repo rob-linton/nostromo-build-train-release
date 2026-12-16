@@ -7,7 +7,10 @@ want=$(bash /var/tmp/example-lane/rr/bh-train.sh worker_b run "cd $RO && sha256s
 T=$(mktemp -p /var/tmp l6-lrch-XXXXXX.deb)
 bash /var/tmp/example-lane/rr/bh-train.sh worker_b run "cat $RO/$N" > $T 2>/dev/null
 got=$(sha256sum < $T | cut -c1-64); [ "$got" = "$want" ] || { echo "SHA-MISMATCH got=$got want=$want"; rm -f $T; exit 3; }
-dpkg-deb -c $T | grep -q '\./usr/share/sampleci/licence/eval\.jwt$' || { echo "NO-EVAL-ENTRY"; rm -f $T; exit 4; }
+[ "$(dpkg-deb -c $T | grep -c '\./usr/share/sampleci/licence/eval\.jwt$')" = 1 ] || { echo "NO-EVAL-ENTRY"; rm -f $T; exit 4; }
+# observer/XO 16 Dec 18:5xZ: the packaged licence must be release 43's lic_ec63 token (sha256 prefix 2dce0d419ed71da6), never lic_702b
+ej=$(dpkg-deb --fsys-tarfile $T | tar -xO ./usr/share/sampleci/licence/eval.jwt 2>/dev/null | tr -d '\n' | sha256sum | cut -c1-16)
+[ "$ej" = 2dce0d419ed71da6 ] || { echo "EVAL-JWT-NOT-LIC_EC63 prefix=$ej"; rm -f $T; exit 5; }; echo "EVAL-JWT lic_ec63 prefix=$ej"
 for D in /var/tmp/l8-share/rowc-ee23ea3b /var/tmp/xo-handoff/l6-rowc-ee23ea3b; do
   [ -e $D/$N.no-eval ] || mv $D/$N $D/$N.no-eval
   cp $T $D/$N.tmp && chmod 0444 $D/$N.tmp && mv -f $D/$N.tmp $D/$N
