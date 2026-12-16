@@ -2,14 +2,17 @@
 
 The Captain, 16 Dec 2026 (typed in the optimiser session): [private quotation omitted] (about 12:36 AEDT), then [private quotation omitted]. Owner: the optimiser.
 
-**State, 16 Dec 12:45Z: the schedule is NOT live.** The optimiser starts both branches by hand at their slots below with
-`fullrun.py tests` and `rest` (24.04, debug off). The 21:17 AEDT integration slot of 16 Dec was missed and started at 23:4x AEDT:
-integration revision-faf6ebf6b, tests 49798501118 and rest 49798669465; main is due at 05:17 AEDT 17 Dec (`full-run/main-d1218`, `d1218r`).
-change-revision-af0fcb14f is not the Captain's order (main only, twice a day, part of the suite, the rest left to node_d, which is off). The schedule
-goes live through a new PR built from this runner (`tests.yml` and `rest.yml`, `symbols.sh`, integration's job failing when it did
-not check out integration's tip, a spend guard), targeted ready by 17 Dec 18:00Z. Nothing else tests main or integration whole.
+**State, 16 Dec 12:5xZ: the schedule is LIVE, on the fleet box.** Two systemd user timers start `train/github-full-run/daily.sh`,
+which fetches the branch's tip and starts the same two runs a hand run does (`fullrun.py tests --swap` and `rest`, 24.04, debug
+off) on `full-run/<main|int>-daily-<UTC date>` and `...r`. fullrun.py's spend stop applies. The timers are
+`train-fullrun-daily-int.timer` (10:17Z) and `train-fullrun-daily-main.timer` (18:17Z), kept in `train/systemd/`. To switch one
+off: `systemctl --user disable --now train-fullrun-daily-<b>.timer`. The 21:17 AEDT integration slot of 16 Dec was missed and
+started by hand at 23:4x AEDT (integration revision-faf6ebf6b: tests 49798501118, rest 49798669465). The timers chose the simplest route:
+the runs are GitHub's, only the start is on the fleet box, so main's workflow files are untouched and no PR goes through the
+train. change-revision-af0fcb14f (main only, twice a day, part of the suite) was closed on the XO's word. Verdicts go to the XO; a real red gets a lane
+within the hour.
 
-## The schedule (planned)
+## The schedule
 
 | Branch | Start (UTC) | Start (AEDT) | Why then |
 |---|---|---|---|

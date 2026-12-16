@@ -1,0 +1,12 @@
+# Build train: the daily full run of main on GitHub (train/github-full-run/daily.sh; docs/FULL-RUNS.md). A one-shot started
+# by train-fullrun-daily-main.timer: no [Install] section (enable the timer). Kept in train/systemd/ and installed by hand.
+[Unit]
+Description=Build train: daily full run of main on GitHub (fullrun.py tests + rest)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/src/build-train
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/bash %h/src/build-train/train/github-full-run/daily.sh main
+TimeoutStartSec=900

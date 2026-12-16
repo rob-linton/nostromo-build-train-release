@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The daily full run of one branch on GitHub (the Captain, 16 Dec 2026 about 12:36 AEDT: "run each branch once a day, make sure
+# you compile with debug symbols off"). Started by train-fullrun-daily-<main|int>.timer; docs/FULL-RUNS.md, "The schedule".
+# It fetches the branch's tip into the product clone and starts the two runs a hand run starts: `fullrun.py tests --swap` and
+# `fullrun.py rest`, Ubuntu 24.04, on throwaway branches full-run/<branch>-daily-<UTC date> and -daily-<UTC date>r.
+# fullrun.py's own spend stop applies (it refuses at the month's limit, or when the cost cannot be read).
+# FULLRUN_DAILY_DRY=1 builds both commits and pushes nothing.
+set -u
+b=${1:-}; case $b in main) ref=main;; int) ref=integration/ExampleOrg-agents;; *) echo "usage: daily.sh <main|int>" >&2; exit 2;; esac
+here=$(cd "$(dirname "$0")" && pwd); repo=${FULLRUN_PRODUCT_REPO:-/home/reviewer/src/sample_project6}
+git -C "$repo" fetch -q origin "$ref" || { echo "DAILY $b: fetch of $ref failed" >&2; exit 3; }
+sha=$(git -C "$repo" rev-parse FETCH_HEAD); [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "DAILY $b: no tip sha" >&2; exit 3; }
+d=$(date -u +%Y%m%d); dry=(); [ "${FULLRUN_DAILY_DRY:-}" = 1 ] && dry=(--dry)
+echo "DAILY $b $ref tip=$sha at $(date -u +%FT%TZ)"
+rc=0
+python3 "$here/fullrun.py" tests "$b" "$sha" "daily-$d" --os 24.04 --swap "${dry[@]}" || rc=$?
+python3 "$here/fullrun.py" rest "$b" "$sha" "daily-${d}r" --os 24.04 "${dry[@]}" || rc=$?
+exit $rc
