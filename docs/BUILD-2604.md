@@ -42,6 +42,11 @@ Not covered yet, added in the order rows use them. A row that needs one is count
 - Ten slots to start. More only on a measured memory peak (observer, 16 Dec).
 - Nothing for this runs on worker_b.
 
+## Shadow runs
+
+- 16 Dec 2026, 04:12Z: the sample_project-api tests at main revision-e8c33d0e2 (`shadow-api.sh`), against GitHub run reference-revision-b5123f491 (24.04, PostgreSQL 16,
+  the same commit). Restarted at 04:27Z with the 10 shards side by side: run one file at a time, the suite used one of 48 cores.
+
 ## What differs on 26.04
 
 - `ls`, `date`, `mkdir` and `sudo` are Rust rewrites. Lock with `flock`, never with `mkdir`.

@@ -115,6 +115,12 @@ was lost.
   release-only switch.
 - A red in the debug half is a red like any other, and gets an owner within the hour.
 
+## Release 43's final run (16 Dec 2026)
+
+The XO named main revision-5531c558f (change-revision-f2eaf2950, the re-point) as 43's final commit at 04:25Z. Its full run is pinned to Ubuntu 24.04 with
+PostgreSQL 16: tests run reference-revision-77274057f (swap, a fresh database per file) and the rest 49718568399 (every daily group; light is also the
+re-point's proof). Started 04:27Z.
+
 ## Open reds (first runs: main revision-8f40f61f0, integration revision-8bc28ed0c)
 
 Integration's first run with every fix in: revision-faf6ebf6b, checks run reference-revision-12329fd24, tests run reference-revision-79d911b5b.

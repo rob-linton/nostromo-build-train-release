@@ -22,9 +22,21 @@ cd "$R" && eval "$(scripts/softhsm2-fixture.sh --export)"; cd "$R/backend" || ex
 echo "SYSTEM $(. /etc/os-release; echo "$PRETTY_NAME") | $(psql -h localhost -Atc 'select version()' postgres | cut -d' ' -f1-2) | $(openssl version) | $SHA"
 python3 -I ../scripts/api-test-fold.py map > "$W/map.tsv"
 awk -F'\t' -v s="$W1 $SKC_STEMS $NOSWITCH_STEMS" 'BEGIN{n=split(s,a," ");for(i=1;i<=n;i++)x[a[i]]=1} !($1 in x)' "$W/map.tsv" > "$W/map-run.tsv"
-PROGRAMS=$(grep -v '^#' ../scripts/ci-baselines/sample_project-api-fold-layout.tsv | cut -f2 | tr '\n' ' ')
+LAYOUT=../scripts/ci-baselines/sample_project-api-fold-layout.tsv
+# 26 test lanes (Redis db and database each): the 10 shards side by side, as GitHub's 10 machines, and the later passes
+export SAMPLECI_TEST_LANES=${SAMPLECI_TEST_LANES:-10-35}
 rc=0; pass() { local n=$1; shift; echo "=== pass $n $(date -u +%TZ) ==="; "$@"; local r=$?; echo "=== pass $n rc=$r $(date -u +%TZ) ==="; [ $r = 0 ] || rc=$r; }
-pass 1 ../scripts/test-lane.sh ../scripts/api-fold-ci-run.sh --features "$FEATURES" --programs "$PROGRAMS" --map "$W/map-run.tsv" --lib
+# pass 1: build every program once, then run the 10 shards at once, one log each; their results are appended to the main log
+echo "=== pass 1 build $(date -u +%TZ) ==="
+cargo test --no-run --locked -p sample_project-api --features "$FEATURES" --tests --lib > "$W/build.log" 2>&1 || { echo "BUILD FAILED"; tail -30 "$W/build.log"; rc=1; }
+pids=()
+while IFS=$'\t' read -r sh progs _rest; do
+  lib=(); [ "$sh" = 0 ] && lib=(--lib)
+  ../scripts/test-lane.sh ../scripts/api-fold-ci-run.sh --features "$FEATURES" --programs "$progs" --map "$W/map-run.tsv" "${lib[@]}" > "$W/shard-$sh.log" 2>&1 &
+  pids+=("$!:$sh")
+done < <(grep -v '^#' "$LAYOUT")
+for x in "${pids[@]}"; do wait "${x%%:*}"; r=$?; echo "=== pass 1 shard ${x#*:} rc=$r $(date -u +%TZ) ==="; [ $r = 0 ] || rc=$r; done
+for f in "$W"/shard-*.log; do echo "##### $f"; cat "$f"; done
 [ -f "crates/sample_project-api/tests/$W1.rs" ] && pass 2 ../scripts/test-lane.sh ../scripts/api-fold-ci-run.sh --features "$FEATURES,cluster-mode" --stems $W1 --map "$W/map.tsv"
 grep -q 'test-short-key-cache' crates/sample_project-crypto/Cargo.toml && pass 3 ../scripts/test-lane.sh ../scripts/api-fold-ci-run.sh --features "$FEATURES,sample_project-crypto/test-short-key-cache" --stems "$SKC_STEMS" --map "$W/map.tsv"
 pass 4 env -u SAMPLECI_TEST_REQUIRE_PREREQS ../scripts/test-lane.sh ../scripts/api-fold-ci-run.sh --features "$FEATURES" --stems "$NOSWITCH_STEMS" --map "$W/map.tsv" --libtest "--nocapture"
