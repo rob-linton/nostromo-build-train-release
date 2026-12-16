@@ -104,6 +104,7 @@ export CARGO_TARGET_DIR=\$B/target TMPDIR=\$B/tmp OFFLOAD_OUT=\$B/out SAMPLECI_T
 # L6 3 Dec (XO: every launcher gets the slot band + host rustc cap, like slot q() ": XO-SLOT-BAND"): this offload slot's own
 # cargo/pending/FSL locks, DB prefix and redis (ports 7801-7804, above every slot port <= 7731), and the rustc-sem cap.
 bash \$HOME/locks/slot-redis.sh \$((7800 + got)) >/dev/null 2>&1 || echo "offload: slot-redis \$((7800 + got)) did not start" >&2
+export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_DEV_STRIP=symbols CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_TEST_STRIP=symbols
 export RUSTC_WRAPPER=\$HOME/locks/rustc-sem.sh NOSTROMO_CARGO_LOCK=\$HOME/locks/cargo-off\$got.lock BUILD_TRAIN_PENDING=\$HOME/locks/pending-off\$got \
        FSL_LANE_LOCK=\$HOME/locks/fsl-off\$got.lock LC_DB_PREFIX=sample_project_ci_off\$got REDIS_URL=redis://localhost:\$((7800 + got)) REDIS_SLOT_BASE=32
 echo "offload: running in \$(hostname):\$B/wt (offload slot \$got)" >&2
