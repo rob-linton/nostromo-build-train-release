@@ -47,6 +47,9 @@ Not covered yet, added in the order rows use them. A row that needs one is count
 - `ls`, `date`, `mkdir` and `sudo` are Rust rewrites. Lock with `flock`, never with `mkdir`.
 - PostgreSQL 18 turns data checksums on. Ubuntu 26.04 has no PostgreSQL 16, and we don't add the site that does.
 - There is no `python3.12`; it is 3.14.
+- `/tmp` is in memory by default (half the RAM, 47 GB here). `setup.sh` masks `tmp.mount`; `bring.sh` reboots once so it takes effect (16 Dec).
+- When `builder`'s last login ends, logind deletes its files in `/dev/shm`, the in-memory PostgreSQL's data among them. `setup.sh` turns
+  linger on, as worker_b has it (16 Dec: the server lost its data at the first logout).
 - `sudo -E` is ignored with only a warning; name the variable with `sudo --preserve-env=NAME` (lane 11).
 - PostgreSQL's JIT is a separate package, `postgresql-18-jit`. `setup.sh` names it, because worker_b's PostgreSQL 16 has JIT built in.
 - A script that writes to `/etc/postgresql/16` does nothing on 18 and says nothing (lane 11: point-in-time backup was silently off that way).

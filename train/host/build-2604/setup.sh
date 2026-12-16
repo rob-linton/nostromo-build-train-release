@@ -62,6 +62,9 @@ phase_root() {
   say "builder login: the image login's key, no password and no sudo (no test row uses sudo; root work goes through the ubuntu login)"
   id $U >/dev/null 2>&1 || useradd -m -s /bin/bash $U
   install -d -m 700 -o $U -g $U $H/.ssh
+  # linger keeps builder's user manager up: without it logind deletes builder's /dev/shm files, the in-memory PostgreSQL's
+  # data among them, when the last login ends (16 Dec 2026 on this host; worker_b has linger on)
+  loginctl enable-linger $U
   install -m 600 -o $U -g $U /home/demo/.ssh/authorized_keys $H/.ssh/authorized_keys
   rm -f /etc/sudoers.d/90-build-user
   printf 'PasswordAuthentication no\nMaxStartups 200:30:400\n' > /etc/ssh/sshd_config.d/10-nostromo.conf; sshd -t; systemctl reload ssh
@@ -153,6 +156,7 @@ phase_check() {
   want flutter Flutter 'flutter --version'
   want softhsm libsofthsm2.so 'find /usr/lib -name libsofthsm2.so'
   want "ocr languages" 6 'tesseract --list-langs 2>/dev/null | grep -cE "^(eng|fra|deu|spa|ita|nld)$"'
+  want linger Linger=yes 'loginctl show-user '$U' -p Linger'
   want "/tmp on disk" "on disk" 'findmnt -n /tmp >/dev/null || echo "on disk"'
   want "boot leaves /tmp" "d /tmp 1777 root root -" 'grep "^d /tmp" /etc/tmpfiles.d/tmp.conf'
   want "no sudo" none 'sudo -n true 2>/dev/null && echo "builder has sudo" || echo none'
