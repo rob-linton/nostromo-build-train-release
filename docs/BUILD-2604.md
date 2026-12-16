@@ -64,6 +64,14 @@ Not covered yet, added in the order rows use them. A row that needs one is count
    sampleci-ctl, iceberg, the package build, and the gates test-addon-offline-install `--suite resolute`, test-frontdoor-tls12-toggle and
    test-frontdoor-tls-offer. build-2604 has what they need: `unshare -Ur true` returns 0, OpenSSL 3.5.5, /usr/sbin/nginx, no sudo used.
    Runner: `rk-run.sh` / `rk-all.sh` (step lines from rr/launch/<tag>.json), logs in ~builder/rk/<tag>/run.log.
+   First reading (07:27Z, 16 Dec; rows at revision-e579a6f7e, revision-61ae0b0b8, revision-e98980cd4; still running): rustfmt, flutter-analyze, chat analyze,
+   sampleci-ctl-lib, i18n, the package target-dir test and check-config-key-registry pass as on worker_b. frontend-unit fails the same
+   test as worker_b's row did (pound_literal_test.dart, a red at that PR head). The other differences are my hand runner lacking
+   L6's slot setting, not 26.04: sampleci-ctl-bins needs SAMPLECI_CTL_PG_TEST_URL (2 PREREQUISITE MISSING), the governance battery is
+   BLOCKED without SAMPLECI_BATTERY_DB, and sample_project-api[embedded-frontend] needs L6's folded-program translation ([private quotation omitted]). So Thursday's ten heads run with L6's slot prelude, not bare step lines. One
+   26.04 finding to own: test-addon-offline-install `--suite resolute` FAILS N2: the bundle's offline install stops at
+   "dpkg: error processing package passwd (--configure): old passwd package postinst maintainer script subprocess failed"
+   (worker_b runs only the noble suite). Environment (a one-id user namespace) or a real resolute bundle fault: not yet known.
 3. The signer proof: no live launcher or signer change before the swap. L6 gives the step commands for ten recent merged heads, the
    optimiser runs them on build-2604, L9 reads those logs with a COPY of the signer and compares each verdict with the live verdict
    worker_b's rows got. Ten of ten the same, any difference explained by name. Thursday, after 43. The live host entry is made once,
