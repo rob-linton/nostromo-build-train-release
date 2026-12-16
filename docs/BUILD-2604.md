@@ -82,6 +82,11 @@ Not covered yet, added in the order rows use them. A row that needs one is count
    MISSING tests: SAMPLECI_CTL_PG_TEST_URL, and euid 0 for chown, which the slot provides), the governance battery (no SAMPLECI_BATTERY_DB),
    embedded-frontend (the folded-program translation), the resolute offline install (L5's test recipe), and the two frontdoor TLS
    gates (green on 26.04; worker_b does not run them). Data: the optimiser scratchpad rk/i2.txt and rk/b26.txt.
+   L7's window probe (proof 1, 08:01-08:25Z, 7053891601, PostgreSQL 18.7). Quiet: slope 0.8865 us/holder before the first autovacuum,
+   then 0.0001, 0.0168, -0.0251 (fast from 31 s). Busy (load 97 on 48 cores): 0.2593 before the autovacuum, then +-0.28 noise with
+   n_dead_tup 0 (fast from 608 s). The slow window ends at the first autovacuum; the busy run's later points are timing noise.
+   Logs in /var/tmp/xo-handoff/l7win/; L7 rules on it. The first attempt printed NO EXE: cargo 1.94 prints the test program's path
+   relative to backend/, and the probe matched only an absolute path (one-line fix, L7 agreed).
 3. The signer proof: no live launcher or signer change before the swap. L6 gives the step commands for ten recent merged heads, the
    optimiser runs them on build-2604, L9 reads those logs with a COPY of the signer and compares each verdict with the live verdict
    worker_b's rows got. Ten of ten the same, any difference explained by name. Thursday, after 43. The live host entry is made once,
