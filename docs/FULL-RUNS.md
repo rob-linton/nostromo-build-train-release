@@ -148,6 +148,20 @@ sample_storage-api (06:01Z): 1,632 passed and 2 failed. One is the known propkey
 with a duplicate `lakekeeper-catalog` library (23505 on `idx_libraries_bucket_name`) despite a fresh database per file; it goes to change-revision-7fd79110c's owner
 through the XO.
 
+**43's reds, as ruled (the XO, 06:4xZ, 16 Dec):**
+
+| Red | Ruling | Fix |
+|---|---|---|
+| W1 tripwire, `chat_on_runner` | Test fault: the observer ruled at 16:49 AEDT, from features.rs:584 at revision-5531c558f, that the tripwire's list of known switches was out of date. The corrected test is green against revision-5531c558f's product code (L2 on node_a; train row lw1u-revision-4baaab718, 0 SELF-SKIP) | change-revision-a1c225fe0, merged as revision-41d1dc71f |
+| sample_storage, change-revision-7fd79110c's anon catalog-library test | Test isolation: green alone at revision-5531c558f (log read by the XO) | change-revision-085858154, after 43 |
+| KMIP `lockout_verify...` on 24.04 | Test only, from L4's code read (no product diff in kms or admin_kms_switch.rs; the fake is `#[cfg(test)]`). It passes on 26.04 (build-2604) | L4 |
+| classify `text_unmapped_marking_fails_closed` | Test fault; the product fails closed (L7) | change-revision-58d80b66f |
+| sample_storage propkey | Fails closed (403, nothing served); known issue (L11) | L11 |
+| check-anchors, check-chat-design-citations | Docs | L6's after-cut docs PR |
+
+These are the owners' rulings, recorded as given; the optimiser has not re-read the product code for them. Still to come: Iceberg
+(49729093093) and the security proof (49722931054).
+
 ## Open reds (first runs: main revision-8f40f61f0, integration revision-8bc28ed0c)
 
 Integration's first run with every fix in: revision-faf6ebf6b, checks run reference-revision-12329fd24, tests run reference-revision-79d911b5b.
