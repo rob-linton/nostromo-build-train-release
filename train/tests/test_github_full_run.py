@@ -78,6 +78,16 @@ class Workflows(unittest.TestCase):
         self.assertFalse(fr.can_go("full-run/int-a", 6, True, set()))
         self.assertFalse(fr.can_go("main", 99, True, {"main"}))
 
+    def test_the_system_is_always_named_with_its_own_postgresql(self):
+        for v, pg in (("24.04", "16"), ("26.04", "18")):
+            for text in (fr.tests_workflow(), fr.rest_files("main")[".github/workflows/full-run-rest.yml"][1]):
+                jobs = yaml.safe_load(fr.on_system(text, v))["jobs"].values()
+                self.assertEqual({j["runs-on"] for j in jobs}, {f"ubuntu-{v}"})
+                images = {j["services"]["postgres"]["image"] for j in jobs if "postgres" in j.get("services", {})}
+                self.assertLessEqual(images, {f"postgres:{pg}-alpine"})
+        with self.assertRaises(SystemExit):
+            fr.main(["rest", "main", "a" * 40, "x", "--dry"])
+
     def test_unknown_names_are_refused(self):
         for f in (lambda: fr.tests_workflow(["iceberg"]), lambda: fr.rest_files("main", ["nope"]), lambda: fr.rest_files("main", steps=["no bar"])):
             with self.assertRaises(SystemExit):

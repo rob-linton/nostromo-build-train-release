@@ -21,9 +21,9 @@ live through change-revision-af0fcb14f once each branch has had one complete run
 `train/github-full-run/fullrun.py` (its `--help` has the whole usage; tests in `train/tests/test_github_full_run.py`):
 
 ```
-python3 train/github-full-run/fullrun.py tests main <40-char sha> tests --swap     # API, Iceberg, sample_storage, format, analyze
-python3 train/github-full-run/fullrun.py rest  main <40-char sha> rest             # the other checks, 15 jobs
-python3 train/github-full-run/fullrun.py only  int  <40-char sha> hsm --step 'crypto|cargo test --locked -p sample_project-crypto --lib'
+python3 train/github-full-run/fullrun.py tests main <40-char sha> tests --os 24.04 --swap     # API, Iceberg, sample_storage, format, analyze
+python3 train/github-full-run/fullrun.py rest  main <40-char sha> rest --os 24.04             # the other checks, 15 jobs
+python3 train/github-full-run/fullrun.py only  int  <40-char sha> hsm --os 24.04 --step 'crypto|cargo test --locked -p sample_project-crypto --lib'
 python3 train/github-full-run/fullrun.py log   <run> 'shard 4'                     # saves the log; says MACHINE when GitHub lost it
 python3 train/github-full-run/fullrun.py watch <run> <run>
 ```
@@ -37,6 +37,11 @@ stale when the product's checks change), `symbols.sh`, `azr/` (the Azure stand-i
 **Not in the daily run: `api-cluster`** (the XO, 16 Dec: the Captain's order is single server only, and a red that concerns only
 clusters is not graded). It holds only the `api_cluster*` test programs, built with `cluster-mode`. `--groups api-cluster` still runs it by
 name. It lost its machine twice on 16 Dec while compiling two things at once; one at a time is not yet tried to the end.
+
+**Which Ubuntu.** `--os` is required: 24.04 (with PostgreSQL 16) or 26.04 (with PostgreSQL 18). Every run up to 02:34Z on 16 Dec was on 26.04.1
+without anyone choosing it, because GitHub moved its `ubuntu-latest` label in November. In those runs the API, storage and Iceberg jobs used PostgreSQL 16
+in a container; the other checks used the machine's own, which should be 18 (not printed then; printed as `SYSTEM` from now on). Release 43 ships on
+24.04, so its run is `--os 24.04`.
 
 **A release gets its own run** (the XO, 16 Dec): the release's final commit is run by hand before it is published, and counts as
 main's run for the day. A real product red holds the release; a machine or setup red does not, but a test with no result is

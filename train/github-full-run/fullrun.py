@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """fullrun.py: start and read full runs of the product repo on GitHub (docs/FULL-RUNS.md). Owner: the optimiser.
 
-  fullrun.py tests <main|int> <sha> <suffix> [--jobs shard4,iceberg-tests,...] [--swap] [--fresh-db] [--dry]
-  fullrun.py rest  <main|int> <sha> <suffix> [--groups crates-a,light,...] [--dry]
-  fullrun.py only  <main|int> <sha> <suffix> --step 'label|command' [--step ...] [--dry]
+  fullrun.py tests <main|int> <sha> <suffix> --os <24.04|26.04> [--jobs shard4,iceberg-tests,...] [--swap] [--fresh-db] [--dry]
+  fullrun.py rest  <main|int> <sha> <suffix> --os <24.04|26.04> [--groups crates-a,light,...] [--dry]
+  fullrun.py only  <main|int> <sha> <suffix> --os <24.04|26.04> --step 'label|command' [--step ...] [--dry]
   fullrun.py log   <run> <job name regex> [--out DIR]
   fullrun.py watch <run> [<run> ...]
   fullrun.py cost  [--month YYYY-MM]
@@ -12,6 +12,8 @@
 A run starts when a throwaway branch full-run/<main|int>-<suffix> is pushed: one commit on <sha> that adds the workflow.
 It is built with a private git index, so no worktree is touched and nothing is merged. <sha> must be the full 40
 characters: FETCH_HEAD can be moved by another session between two commands (16 Dec 2026, it named the wrong commit).
+--os has no default: GitHub moved its "ubuntu-latest" label from 24.04 to 26.04 in November 2026, so the runs of 16 Dec were on
+26.04 without anyone choosing it. Each system runs the PostgreSQL its appliance ships: 16 on 24.04, 18 on 26.04.
 --dry builds the commit and prints it, and pushes nothing. ci.yml stays disabled; these runs do not use it.
 A push is refused once the month's runs have cost LIMIT_USD (the Captain's ceiling is $1,000 a month), or when the cost
 cannot be read; --over-limit pushes anyway. clean lists the throwaway branches that can go (every run on them ended, and
@@ -32,6 +34,7 @@ REPO = os.environ.get("FULLRUN_PRODUCT_REPO", "/home/reviewer/src/sample_project
 GH = "ExampleOrg/sample_project"
 WORKFLOWS = ("full-run-tests.yml", "full-run-rest.yml", "ci-scheduled.yml")  # the hand runs, then the daily schedule (#86988)
 USD_PER_MIN, LIMIT_USD = 0.006, 900
+PG_OF = {"24.04": "16", "26.04": "18"}
 TEST_JOBS = ("fmt", "analyze", "iceberg-tests", "sample_storage-api-tests", "sample_project-api-tests")
 SWAP = """      - name: More swap
         run: sudo fallocate -l 8G /swap-fr && sudo chmod 600 /swap-fr && sudo mkswap -q /swap-fr >/dev/null && sudo swapon /swap-fr; free -m
@@ -51,6 +54,14 @@ def once(text, old, new, count=1):
     if text.count(old) != count:
         sys.exit(f"fullrun.py: expected {count} of {old.strip()[:70]!r}, found {text.count(old)}")
     return text.replace(old, new)
+
+
+def on_system(text, version):
+    """Name the machine's Ubuntu, and the PostgreSQL that the appliance has on it. No workflow may keep the moving label."""
+    text = text.replace("runs-on: ubuntu-latest", f"runs-on: ubuntu-{version}").replace("image: postgres:16-alpine", f"image: postgres:{PG_OF[version]}-alpine")
+    if "ubuntu-latest" in re.sub(r"(?m)#.*$", "", text):
+        sys.exit("fullrun.py: a job still names ubuntu-latest")
+    return text
 
 
 def tests_workflow(jobs=None, swap=False, fresh_db=False):
@@ -287,6 +298,7 @@ def main(argv):
     for c in ("tests", "rest", "only"):
         q = sub.add_parser(c)
         q.add_argument("branch", choices=("main", "int")); q.add_argument("sha"); q.add_argument("suffix")
+        q.add_argument("--os", choices=sorted(PG_OF), required=True)
         q.add_argument("--dry", action="store_true"); q.add_argument("--over-limit", action="store_true")
         if c == "tests":
             q.add_argument("--jobs"); q.add_argument("--swap", action="store_true"); q.add_argument("--fresh-db", action="store_true")
@@ -316,6 +328,8 @@ def main(argv):
     else:
         files = rest_files(a.branch, a.groups.split(",") if a.cmd == "rest" and a.groups else None, a.step if a.cmd == "only" else None)
         what = "the other checks" if a.cmd == "rest" else "named steps only"
+    files = {k: (m, on_system(t, a.os) if k.startswith(".github/workflows/") else t) for k, (m, t) in files.items()}
+    what += f", Ubuntu {a.os}"
     push(a.branch, a.sha, a.suffix, files, what, a.dry, a.over_limit)
 
 

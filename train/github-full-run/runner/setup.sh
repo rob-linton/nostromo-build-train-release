@@ -14,6 +14,7 @@ printf "max_connections = 1000\nshared_buffers = 256MB\nfsync = off\n" | sudo te
 sudo pg_ctlcluster "$V" main restart || sudo pg_ctlcluster "$V" main start
 for i in $(seq 1 30); do pg_isready -q -h localhost && break; sleep 1; done
 psql -h localhost -U postgres -d postgres -c "create role $(id -un) superuser login" -c "create database $(id -un) owner $(id -un)" -c "create database sample_project owner $(id -un)" || exit 1
+echo "SYSTEM $(. /etc/os-release; echo "$PRETTY_NAME") | PostgreSQL $(psql -h localhost -U postgres -d postgres -Atc "show server_version") | $(openssl version)"
 redis-server --daemonize yes --port 6379 --databases 256 --appendonly yes --save '' --dir "$(mktemp -d)" >/dev/null; sleep 1; redis-cli ping || exit 1
 O=$HOME/opt; mkdir -p "$O/bin" "$HOME/fsched/logs" "$HOME/review_lane/raw" "$HOME/review_lane/keep"
 curl -fsSL --retry 3 https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz | tar -xJ -C "$O" && ln -sfn node-v24.22.3-linux-x64 "$O/node-v24.22.3"
