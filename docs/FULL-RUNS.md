@@ -147,6 +147,9 @@ finds `chat_on_runner` in `/api/v1/admin/license/doctor` and `/api/v1/admin/sett
 from change-revision-390df9721 (revision-23aa4039c); it is a real red and blocks the release, and the XO has it. Iceberg hit ci.yml's 75-minute limit (67 min on main and
 75 on integration earlier today), so `tests.yml` now allows 120. Iceberg re-runs on revision-5531c558f as run reference-revision-d5a5576c4.
 Iceberg on revision-5531c558f (49729093093, 07:09Z): 1,776 passed, 0 failed, all 18 targets, in 81 min.
+Package on revision-5531c558f (49718568399): green after 196 min. Light at main revision-816c90bd3, after change-revision-47e279d7c (49743746562, 07:51Z): check-chat-design-citations
+PASS (107, 0 broken); check-anchors still red, 80 failed. change-revision-47e279d7c changed 8 files and 9 lines, not the 76 Documentation/verification anchors;
+the list is in /var/tmp/xo-handoff/anchors43/, and it is L3's (through the XO).
 sample_storage-api (06:01Z): 1,632 passed and 2 failed. One is the known propkey `LabelNamesNoColumn` (L11). The other is NEW, from change-revision-7fd79110c (revision-785f6ba2a):
 `pr_2026_12_16_s3_anon_lake_material_tests::s3_an_older_public_policy_on_the_catalogs_library_hands_out_no_lake_data` fails in its harness
 with a duplicate `lakekeeper-catalog` library (23505 on `idx_libraries_bucket_name`) despite a fresh database per file; it goes to change-revision-7fd79110c's owner
