@@ -152,7 +152,7 @@ fix in `rr/detached-rr.py` (`L6_GNUT` prefix; rr/CHANGES; backup `.bak-l6-gnut-2
 still see the host's own uutils `timeout`. Proof: launch 5228 `l6b26rv`, checks=28 failed=0. A 26.04 difference that customers'
 hosts share: whether product scripts that call `timeout` need the same care is for the 26.04 differences list.
 
-## The old worker_b stopped (17 Dec 2026 17:20:05Z = 04:20:05 AEDT)
+## The old worker_b stopped (16 Dec 2026 17:20:05Z = 04:20:05 AEDT 17 Dec)
 
 `i-revision-515f23c98` (198.51.100.14, c7i.12xlarge) stopped, not terminated; kept until 4 January (the Captain's /blockers of 16 Dec
 15:35 AEDT and his "authorised in advance" of 17 Dec ~00:4x AEDT). Before the stop: every row there had ended (the 24.04 twins
