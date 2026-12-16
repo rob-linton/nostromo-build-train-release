@@ -10,7 +10,7 @@
 # BASEARM_DRY=1: every check and the gate list, then stop before anything is pushed or run (the self-test uses it).
 set -u; HOSTN=${1:-}; KEY=${2:-}; PR=${3:-}
 HA=${BASEARM_HA:-/var/tmp/example-lane/arm_worker}; GR=${BASEARM_GR:-/home/reviewer/src/sample_project6}
-case $HOSTN in worker_a) IP=198.51.100.66;; worker_b) IP=198.51.100.15;; *) echo "BASE-ARM-REFUSED bad host '$HOSTN'"; exit 2;; esac
+case $HOSTN in worker_a) IP=198.51.100.66;; worker_b) IP=198.51.100.4;; *) echo "BASE-ARM-REFUSED bad host '$HOSTN'"; exit 2;; esac
 [[ "$KEY" =~ ^base-([0-9a-f]{8}):([0-9a-f]{40})$ ]] || { echo "ARM-KEY-REFUSED: not base-<sha8>:<sha40>; nothing run"; exit 2; }
 s8=${BASH_REMATCH[1]}; S=${BASH_REMATCH[2]}; ID=base-$s8
 [ "${S:0:8}" = "$s8" ] || { echo "ARM-KEY-REFUSED: sha8 $s8 is not the start of $S; nothing run"; exit 2; }
@@ -39,7 +39,7 @@ K=/var/tmp/build-train/ec2/known_hosts-interim; D=$(mktemp -d /dev/shm/l6k.XXXX)
 python3 /nonexistent/review/credential-helper-disabled get /example/disabled --out $D/k >/dev/null; chmod 600 $D/k
 SSH="ssh -i $D/k -o UserKnownHostsFile=$K -o StrictHostKeyChecking=yes -o BatchMode=yes builder@$IP"
 $SSH "cat > /var/tmp/l6-docsgate-exec-par.py" < /var/tmp/l6-docsgate-exec-par.py || { echo "PAR-EXEC-SHIP-FAIL" | emit; exit 3; }
-out=$(PUSHREFS_BASE=integration bash /var/tmp/lane-fleet/push-refs.sh $HOSTN $S $ID 2>&1)
+out=$(PUSHREFS_BASE=integration bash /var/tmp/lane-fleet/push-refs.sh $( [ "$HOSTN" = worker_b ] && echo build-2604 || echo $HOSTN ) $S $ID 2>&1)
 echo "$out" | grep -q '^PUSHED ' || { echo "$ID ARM-NOT-RUN push failed: $(echo "$out" | tail -n 2 | tr '\n' ' ') (relaunch)" | emit; rm -f $HA/l6-$ID-res-$HOSTN-par.json; exit 3; }
 timeout 7200 $SSH "bash -s -- $ID $PR $KB" < ${BASEARM_REMOTE:-$HA/remote-base-arm-par.sh} | sed "s/^/$ID /" | emit
 $SSH "cat /tmp/l6-$ID-res-par.json" > $HA/l6-$ID-res-$HOSTN-par.json 2>/dev/null || rm -f $HA/l6-$ID-res-$HOSTN-par.json

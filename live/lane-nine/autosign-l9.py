@@ -1775,6 +1775,11 @@ def ispar(x):
     """A parallel-executor arm log (its result file is l6-<p>-res-<host>-par.json): run-*-par[-x].log and every l6-arm-*.out."""
     b = os.path.basename(x); return '-par' in b or b.endswith('.out')
 
+def _armhost(g):
+    """.92 BUILD2604ARM (L6 16 Dec 13:39Z cutover): an arm run on build-2604 prints host=nostromo-build-2604 but keeps the slot name
+    worker_b and its result file l6-<p>-res-worker_b[-par].json, so '2604' binds as 'worker_b'; interim-N binds as interimN."""
+    return 'worker_b' if g == '2604' else g.replace('-', '')
+
 def find_arm(p, h8, why):
     """The arm result file for PR p at head h8, or None / 'BOUND-FAIL' (reason appended to why).
     L6 2 Dec (#85179): one head can have arms on several hosts (a VOID worker_a arm whose result was moved aside as *.void-*,
@@ -1785,8 +1790,8 @@ def find_arm(p, h8, why):
     seen = []   # (sort key, host, par) newest first
     for lg in logs:
         txt = open(lg, errors='replace').read()
-        for mm in re.finditer(rf'ARM {p} head={h8}[^\n]*host=nostromo-build-(interim-[0-9]+)', txt):
-            seen.append(((os.path.getmtime(lg), mm.start()), mm.group(1).replace('-', ''), ispar(lg)))
+        for mm in re.finditer(rf'ARM {p} head={h8}[^\n]*host=nostromo-build-(interim-[0-9]+|2604)\b', txt):   # .92 BUILD2604ARM: build-2604 arms keep the worker_b result name (L6 16 Dec cutover)
+            seen.append(((os.path.getmtime(lg), mm.start()), _armhost(mm.group(1)), ispar(lg)))
     seen.sort(reverse=True); fallback = None; fails = []
     for _, hst, kind in seen:
         if any(h == hst and k == kind for h, k in (x[1:] for x in fails)): continue
@@ -1796,8 +1801,8 @@ def find_arm(p, h8, why):
         last = None
         for lg2 in sorted((x for x in logs if ispar(x) == kind), key=os.path.getmtime):
             t2 = open(lg2, errors='replace').read()
-            for mm in re.finditer(rf'ARM {p} head=([0-9a-f]{{8}})[^\n]*host=nostromo-build-(interim-[0-9]+)', t2):
-                if mm.group(2).replace('-', '') == hst: last = (mm.group(1), re.split(rf'ARM {p} head=', t2[mm.end():])[0])
+            for mm in re.finditer(rf'ARM {p} head=([0-9a-f]{{8}})[^\n]*host=nostromo-build-(interim-[0-9]+|2604)\b', t2):
+                if _armhost(mm.group(2)) == hst: last = (mm.group(1), re.split(rf'ARM {p} head=', t2[mm.end():])[0])
         if not last or last[0] != h8 or not re.search(rf'ARM-DONE {p}\b', last[1]):
             fails.append((f'A: the newest {hst} arm of #{p} is not a finished arm at {h8} (newest: {last[0] if last else "none"}{"" if last and re.search(rf"ARM-DONE {p}\b", last[1]) else ", not done"}): its result file is not this head\'s', hst, kind))
             continue
@@ -4737,7 +4742,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-16.91+sec:'   # .91 L9 16 Dec BUILD2604: build-2604 (198.51.100.4) rows are read exactly as worker_b's (hard host: unreadable refuses every head; HOST-STOPPED-build-2604 skips it) (Captain via optimiser+XO: cut over at 43's download check)   # was: .90   # .90 L9 16 Dec #86949: success line for test-postinst-feature-units.sh  # was: .89 L9 16 Dec I18N-EDGE: T:i18n-<dir>-<lang> required on assets/i18n/*.json or the validator changing (observer 08:55 AEDT)   # was: .88 L9 16 Dec #86949: E4 self-test key  # .88 L9 16 Dec #86949: E4 self-test key for the renamed test-sampleci-agent-package-runtime-on.sh   # was: .87 L9 16 Dec CUT3 content trigger removed (Captain 03:22: moved checks stay at the cut; only own-file edits keep a gate per PR)   # was: .86 L9 15 Dec REVIEW-VERDICT gate (observer): V: no sign without an L9 CLEAN at exactly the head   # was: .85   # .85 L9 15 Dec #86863: GENPAGES sync exemption for any lane's PR/l<N>-sync-main-into-int (was L1's name only)   # was: .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
+GRADE_VERSION = '2026-12-16.92+sec:'   # .92 L9 16 Dec BUILD2604ARM: arm lines host=nostromo-build-2604 bind to the worker_b result name (L6 cutover 13:39:45Z)   # was: .91   # .91 L9 16 Dec BUILD2604: build-2604 (198.51.100.4) rows are read exactly as worker_b's (hard host: unreadable refuses every head; HOST-STOPPED-build-2604 skips it) (Captain via optimiser+XO: cut over at 43's download check)   # was: .90   # .90 L9 16 Dec #86949: success line for test-postinst-feature-units.sh  # was: .89 L9 16 Dec I18N-EDGE: T:i18n-<dir>-<lang> required on assets/i18n/*.json or the validator changing (observer 08:55 AEDT)   # was: .88 L9 16 Dec #86949: E4 self-test key  # .88 L9 16 Dec #86949: E4 self-test key for the renamed test-sampleci-agent-package-runtime-on.sh   # was: .87 L9 16 Dec CUT3 content trigger removed (Captain 03:22: moved checks stay at the cut; only own-file edits keep a gate per PR)   # was: .86 L9 15 Dec REVIEW-VERDICT gate (observer): V: no sign without an L9 CLEAN at exactly the head   # was: .85   # .85 L9 15 Dec #86863: GENPAGES sync exemption for any lane's PR/l<N>-sync-main-into-int (was L1's name only)   # was: .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
 _GV77 = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
 _GV76 = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
 _GV75 = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)

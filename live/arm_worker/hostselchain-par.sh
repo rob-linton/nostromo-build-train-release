@@ -4,7 +4,7 @@
 # L6 1 Dec 16:0xZ (XO: throttling never blocks testing): arm-level ssh cap 3600 -> 7200 s; gates and per-gate timeouts unchanged. Backup .bak-3600.
 while [ -e /var/tmp/example-lane/rr/LAUNCH-PAUSE.txt ]; do sleep 30; done
 set -u; HOSTN=$1; shift
-case $HOSTN in worker_a) IP=198.51.100.66;; worker_b) IP=198.51.100.14;; *) echo "bad host"; exit 2;; esac
+case $HOSTN in worker_a) IP=198.51.100.66;; worker_b) IP=198.51.100.4;; *) echo "bad host"; exit 2;; esac
 # L8 5 Dec (observer 11:30 GUEST ROUTE (c)): arm keys are data. Each "<PR>:<head>" reaches git and the remote ssh command text
 # ("bash -s -- $n ..."), so before any key is fetched or anything shipped: PR 1-7 digits, head 7-40 lowercase hex, else
 # "ARM-KEY-REFUSED" and nothing runs (exit 2). A newline or ; or $(...) can never pass.
@@ -28,7 +28,7 @@ for a in "$@"; do n=${a%%:*}; h=${a#*:}
   [ -e "${L6_GUEST_GATE:-/var/tmp/example-lane/rr/guest_gate.py}" ] && [ -z "$gv" ] && gv="UNKNOWN 0 the gate printed nothing"   # review H1
   case "$gv" in DENY*|UNKNOWN*) echo "$n ARM-REFUSED $gv (relaunch the arm)"; echo "ARM-REFUSED $n head=${hf:0:8} $gv" >&2; continue;;
     GUEST*) [ "${L6_GUEST_ARM:-}" = 1 ] || { echo "$n ARM-REFUSED guest head ${hf:0:8}: a guest arm runs only through arm-guest.sh (guest host lock)"; continue; };; esac
-  out=$(bash /var/tmp/lane-fleet/push-refs.sh $HOSTN $h $n 2>&1); mb=$(echo "$out" | grep -oE '^MERGE-BASE [0-9a-f]{40}' | cut -d' ' -f2)
+  out=$(bash /var/tmp/lane-fleet/push-refs.sh $( [ "$HOSTN" = worker_b ] && echo build-2604 || echo $HOSTN ) $h $n 2>&1); mb=$(echo "$out" | grep -oE '^MERGE-BASE [0-9a-f]{40}' | cut -d' ' -f2)
   # Build-train optimiser 12 Dec (observer-approved plan): the ref push-refs.sh took that merge-base against ("base=<ref>") goes to the
   # arm as L6_ARM_BASEREF (env, safe chars only; empty when absent): the host selector then reads local-gates.tsv from that base tip.
   bref=$(echo "$out" | grep -oE '^MERGE-BASE [0-9a-f]{40} base=origin/[A-Za-z0-9._/-]+$' | head -n 1 | sed 's/^.* base=//'); case "$bref" in *..*) bref=;; esac

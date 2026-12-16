@@ -9,7 +9,7 @@
 # the arm re-reads its head and runs nothing if the head moved while it waited. Order among ready arms is not set (XO).
 set -u; cd /home/reviewer/src/sample_project6
 LD=${ARM_LOCKDIR:-/tmp/lane_six/armfix}; AV=${ARM_AVOID:-/var/tmp/example-lane/rr/SLOTPICK-AVOID}; mkdir -p "$LD"   # -54 LOW 1
-hostload() { if [ -n "${ARM_LOAD_CMD:-}" ]; then $ARM_LOAD_CMD "$1"; else timeout 40 bash /var/tmp/lane-fleet/bh.sh $1 run 'cut -d" " -f2 /proc/loadavg' 2>/dev/null | tail -n 1; fi; }
+hostload() { if [ -n "${ARM_LOAD_CMD:-}" ]; then $ARM_LOAD_CMD "$1"; else timeout 40 bash /var/tmp/lane-fleet/bh.sh $( [ "$1" = worker_b ] && echo build-2604 || echo $1 ) run 'cut -d" " -f2 /proc/loadavg' 2>/dev/null | tail -n 1; fi; }
 prinfo() { if [ -n "${ARM_GH_CMD:-}" ]; then $ARM_GH_CMD "$1"; else gh pr view $1 --json headRefOid,labels -q '.headRefOid+" ,"+([.labels[].name]|join(","))+","' 2>/dev/null; fi; }
 runarm() { if [ -n "${ARM_RUN_CMD:-}" ]; then $ARM_RUN_CMD "$@"; else ( cd /var/tmp/example-lane/rr; echo "ARM$2-START $(date -u +%TZ)"; bash arm-par.sh "$1" "$2" "$3" 2>&1 | tail -n 4 | cut -c1-220; echo "ARM$2-END $(date -u +%TZ) NO-COVERS-BY-DESIGN" ); fi; }
 for a in "$@"; do p=${a%%:*}; H=${a#*:}
