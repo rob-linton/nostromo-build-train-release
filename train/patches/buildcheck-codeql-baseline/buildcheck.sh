@@ -355,10 +355,21 @@ PY
 # ------------------------------------------------------------------------------------------------ FIPS (ci-nightly.yml fips-check, the OpenSSL half made gating)
 fips)
   cd "$R/backend" || v FAIL 0 reason=cd 2
-  pos=$(cargo tree --locked -p sample_project-api -e normal -i aws-lc-fips-sys 2>&1 | head -n 1)
+  # L6 15 Dec (optimiser): stdout only. Under 2>&1 cargo's "Blocking waiting for file lock on package cache" came first and the
+  # case below graded a lock wait as FAIL. A tree that could not be read is exit 2 (could not look), never FAIL or PASS.
+  fe=$(mktemp); pt=$(cargo tree --locked -p sample_project-api -e normal -i aws-lc-fips-sys 2>"$fe"); prc=$?
+  pos=$(printf '%s\n' "$pt" | head -n 1)
+  # aws-lc-fips-sys absent ("did not match any packages") is a real FIPS FAIL: pos stays empty and the case below grades it.
+  # rc 0 + empty stdout + "nothing to print": the crate is in the workspace lock but not under sample_project-api (optimiser 15 Dec,
+  # measured): the real regression this step exists for, so FAIL too.
+  if { [ $prc != 0 ] && grep -q 'did not match any packages' "$fe"; } || { [ $prc = 0 ] && [ -z "$pos" ] && grep -q 'nothing to print' "$fe"; }; then pos=""; elif [ $prc != 0 ] || [ -z "$pos" ]; then echo "FIPS-TREE-COULD-NOT-LOOK rc=$prc"; grep -vE '^\s*(Blocking|Updating|Downloading|Locking)' "$fe" | tail -n 5; rm -f "$fe"; v COULD-NOT-LOOK 0 "reason=FIPS-TREE-COULD-NOT-LOOK rc=$prc" 2; fi
   echo "positive: sample_project-api -> ${pos:-NOTHING}"
   # The normal+build tree of every workspace member, all features: which members reach openssl-sys?
-  hits=$(cargo tree --locked --workspace --all-features -e normal,build -i openssl-sys --prefix none 2>&1 | grep -E ' \(/' | sed 's/ (.*//; s/ v[0-9].*//' | sort -u)
+  ht=$(cargo tree --locked --workspace --all-features -e normal,build -i openssl-sys --prefix none 2>"$fe"); hrc=$?
+  # openssl-sys absent from the whole tree makes cargo tree -i fail with "did not match any packages": that is a clean tree, not a failure to look
+  if [ $hrc != 0 ] && ! grep -q 'did not match any packages' "$fe"; then echo "FIPS-TREE-COULD-NOT-LOOK openssl-sys rc=$hrc"; grep -vE '^\s*(Blocking|Updating|Downloading|Locking)' "$fe" | tail -n 5; rm -f "$fe"; v COULD-NOT-LOOK 0 "reason=FIPS-TREE-COULD-NOT-LOOK-openssl rc=$hrc" 2; fi
+  rm -f "$fe"
+  hits=$(printf '%s\n' "$ht" | grep -E ' \(/' | sed 's/ (.*//; s/ v[0-9].*//' | sort -u)
   # ALLOW: sample_project-model-cli is the offline vendor-side model-signing CLI; scripts/build-sampleci-package.sh does not ship it.
   ALLOW='^sample_project-model-cli$'
   bad=$(echo "$hits" | grep -v '^$' | grep -vE "$ALLOW")
