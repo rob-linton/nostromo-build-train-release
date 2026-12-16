@@ -47,7 +47,7 @@ Not covered yet, added in the order rows use them. A row that needs one is count
 - PostgreSQL 18 turns data checksums on. Ubuntu 26.04 has no PostgreSQL 16, and we don't add the site that does.
 - There is no `python3.12`; it is 3.14.
 - `sudo -E` is ignored with only a warning; name the variable with `sudo --preserve-env=NAME` (lane 11).
-- PostgreSQL's JIT is a separate package, `postgresql-18-jit`. `setup.sh` does not name it, so the API tests run without it unless it is added.
+- PostgreSQL's JIT is a separate package, `postgresql-18-jit`. `setup.sh` names it, because worker_b's PostgreSQL 16 has JIT built in.
 - A script that writes to `/etc/postgresql/16` does nothing on 18 and says nothing (lane 11: point-in-time backup was silently off that way).
 - Already on 26.04: node_a (main's tip checks, PostgreSQL 18.7), and every GitHub full run of 16 Dec before revision-be163dbe5. On GitHub the API tests
   used PostgreSQL 16 in a container, so they are not yet proven on 18.

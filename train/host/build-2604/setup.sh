@@ -29,7 +29,7 @@ fetch() {
 }
 
 PKGS="cmake golang clang libclang-dev pkg-config libssl-dev dpkg-dev build-essential ca-certificates rsync curl jq git time
- python3 python3-venv python3-jinja2 python3-jsonschema python3-yaml binutils util-linux coreutils postgresql-$PGV redis-server unzip zip ninja-build
+ python3 python3-venv python3-jinja2 python3-jsonschema python3-yaml binutils util-linux coreutils postgresql-$PGV postgresql-$PGV-jit redis-server unzip zip ninja-build
  libgtk-3-dev libwebkit2gtk-4.1-dev libsecret-1-dev xvfb g++ poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-fra tesseract-ocr-deu
  tesseract-ocr-spa tesseract-ocr-ita tesseract-ocr-nld tesseract-ocr-osd nginx-core softhsm2 libkrb5-dev libicu-dev libncurses-dev xorriso
  genisoimage luajit protobuf-compiler bubblewrap fuse3 gitleaks haproxy shellcheck ripgrep sysstat chrony eatmydata
