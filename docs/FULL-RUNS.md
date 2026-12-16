@@ -138,6 +138,9 @@ the XO by name.
 default on a 7 GB runner gave the evaluator 530 MiB, with 16 threads (worker_b's size). `setup.sh` now installs cargo-audit 0.22.2
 (worker_b's version) and writes `--ram 5632` to `~/.config/codeql/config` (2.3 GB heap plus 2.1 GB off-heap), and `rest.yml` sets
 `BUILDCHECK_CODEQL_THREADS=2`. The other eight buildcheck steps passed. Proof: security only on 43's commit, run reference-revision-7b7ccd1db (24.04).
+Next runner change, after 43 (the XO, 16 Dec): split CodeQL's chunks into separate jobs, so no one job nears GitHub's 6-hour
+limit on 2 cores (the old-setup security jobs were killed at 355 min on main and integration). For 43, L6 also places cargo-audit
+and CodeQL (with the upload by the existing gh token) as cut rows at revision-b2b7a3c00 on worker_b.
 
 **43's first results (05:48Z):** API shard 0 failed one test. `pr_2026_12_08_w1_off_is_main_tripwire_tests::w1_every_chat_switch_off_behaves_as_main`
 finds `chat_on_runner` in `/api/v1/admin/license/doctor` and `/api/v1/admin/settings` with W1 off, where main has none. That switch came
