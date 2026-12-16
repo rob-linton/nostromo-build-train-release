@@ -12,6 +12,8 @@ case " ${L6_GATED_MODE:-} " in *" --all "*|*" --transitive "*|*" --mig-all "*|*"
 # step for whole-crate rows (nextest runs no doctests). Tag gatednx<SFX>. Prove MATCH against the serial row before any switch. Original header: queue the feature-gated rows a PR needs (gated-rows.py, direct crates; all rows on a Cargo.lock/Cargo.toml/migrations change). args: <head40> <base40>. Slot from L6_SLOT. Prints GATED-NONE when no row applies.
 (
 set -u; cd /var/tmp/example-lane/rr
+# L6 16 Dec (L9 ask, #87120 gated87120ge11e "error: Can't mix --doc with other target selecting options"): the -doc step drops the base step's target selectors (--tests --lib --bins --examples --benches --all-targets) and --no-fail-fast; cargo refuses --doc beside any of them, so the step compiled nothing (NO DATA).
+l6_docargs() { local a=" ${1/--no-fail-fast/} "; local x; for x in tests lib bins examples benches all-targets; do a=${a// --$x / }; done; a=${a# }; echo "${a% }"; }
 H=${1:?sha}; B=${2:?base}; [ ${#H} = 40 ] && [ ${#B} = 40 ] || { echo NEED-FULL-SHA; exit 2; }
 GR=/home/reviewer/src/sample_project6; for x in $B $H; do git -C $GR cat-file -e $x^{commit} 2>/dev/null || git -C $GR fetch -q origin $x 2>/dev/null; git -C $GR cat-file -e $x^{commit} 2>/dev/null || { echo "ERROR GATED-NOOBJ ${x:0:8} (fail closed)"; exit 2; }; done
 GO=$(python3 gated-rows.py $GR $B $H ${L6_GATED_MODE:-}) || { echo "ERROR GATED-ROWS rc=$? ${H:0:8} (fail closed)"; exit 2; }
@@ -47,10 +49,10 @@ X=(); for r in "${R[@]}"; do r=${r//\$APIF/$APIF}; lab=${r%%|*}; cmd=${r#*|}
   # with one DOC-DROPPED line. Also KEEP (XO 16:24, observer): a file with a block doc comment (/** or /*!) and a ``` fence, or a
   # #[doc = "..."] / #![doc = "..."] attribute and a ``` fence (file-level match, so it over-keeps, never over-drops). Fail safe: a crate name not found exactly once in a Cargo.toml at $H keeps the step (DOC-KEPT-UNSURE).
   if [[ "$args" != *"--test "* ]]; then dc=$(sed -nE 's/(^|.* )-p ([A-Za-z0-9_-]+).*/\2/p' <<< "$args"); dm=$(git -C $GR grep -l -E "^name *= *\"$dc\"" $H -- '*Cargo.toml' 2>/dev/null | sed "s/^$H://")
-   if [ -z "$dc" ] || [ "$(grep -c . <<< "$dm")" != 1 ]; then echo "DOC-KEPT-UNSURE ${lab} crate='${dc}' tomls=$(grep -c . <<< "$dm") at ${H:0:8}" >&2; X+=("${lab%]}-doc]|${pre}$TL cargo test --locked ${args/--no-fail-fast/} --doc")
+   if [ -z "$dc" ] || [ "$(grep -c . <<< "$dm")" != 1 ]; then echo "DOC-KEPT-UNSURE ${lab} crate='${dc}' tomls=$(grep -c . <<< "$dm") at ${H:0:8}" >&2; X+=("${lab%]}-doc]|${pre}$TL cargo test --locked $(l6_docargs "$args") --doc")
    elif git -C $GR grep -q -E '^[[:space:]]*(///|//!)[[:space:]]*```|doc *= *include_str' $H -- "${dm%/Cargo.toml}/src" \
      || git -C $GR grep -q --all-match -E -e '/\*[*!]' -e '```' $H -- "${dm%/Cargo.toml}/src" \
-     || git -C $GR grep -q --all-match -E -e '#!?\[doc *= *"' -e '```' $H -- "${dm%/Cargo.toml}/src"; then X+=("${lab%]}-doc]|${pre}$TL cargo test --locked ${args/--no-fail-fast/} --doc")
+     || git -C $GR grep -q --all-match -E -e '#!?\[doc *= *"' -e '```' $H -- "${dm%/Cargo.toml}/src"; then X+=("${lab%]}-doc]|${pre}$TL cargo test --locked $(l6_docargs "$args") --doc")
    else echo "DOC-DROPPED ${lab%]}-doc] crate=$dc has no doctest at ${H:0:8} (no doc-comment fence under ${dm%/Cargo.toml}/src)" >&2; fi; fi
  fi; r=${r//\$TL/$TL}; c0=${r#*|}; r="${r%%|*}|( l6t0=\$(date +%s); $c0; l6r=\$?; echo STEPSECS=\$(( \$(date +%s)-l6t0 )); exit \$l6r )"; case "$r" in *'$TL'*|*'$APIF'*) echo "ERROR unexpanded $r"; exit 9;; esac; X+=("$r"); done
 [ -n "${L6_GATED_SHOW:-}" ] && printf '%s\n' "${X[@]}" | cut -c1-160 >&2
