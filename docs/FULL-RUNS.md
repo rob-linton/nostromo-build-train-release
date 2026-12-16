@@ -127,6 +127,11 @@ check-chat-design-citations break (model-output-render-contract.md:48). By the C
 after-cut docs PR carries them and merges before 43 publishes. Once it merges, the light group runs again on main; both checks go to
 the XO by name.
 
+**Security group, setup faults (16 Dec 2026, 04:55Z, integration run reference-revision-4b33fc630):** `buildcheck-audit` failed with [private quotation omitted] (a GitHub runner has no cargo-audit), and `buildcheck-codeql` (after 4.4 h) and `buildcheck-codeqljs` ran out of Java heap: CodeQL's
+default on a 7 GB runner gave the evaluator 530 MiB, with 16 threads (worker_b's size). `setup.sh` now installs cargo-audit 0.22.2
+(worker_b's version) and writes `--ram 5632` to `~/.config/codeql/config` (2.3 GB heap plus 2.1 GB off-heap), and `rest.yml` sets
+`BUILDCHECK_CODEQL_THREADS=2`. The other eight buildcheck steps passed. Proof: security only on 43's commit, run reference-revision-7b7ccd1db (24.04).
+
 ## Open reds (first runs: main revision-8f40f61f0, integration revision-8bc28ed0c)
 
 Integration's first run with every fix in: revision-faf6ebf6b, checks run reference-revision-12329fd24, tests run reference-revision-79d911b5b.
