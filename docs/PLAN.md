@@ -661,3 +661,7 @@ Asked whether the ten-heads proof tests [private quotation omitted] (the move to
 build host's setup (the train's verdicts on the same heads), not the release. Then, verbatim: [private quotation omitted]. The cutover no longer waits for the proof's 68 rows; the proof runs until the cutover minute. At the cutover
 worker_b is stopped, never terminated, and kept until 4 January (his /blockers of 16 Dec 15:35 AEDT); he gets the stop minute first,
 and the observer gets it so rows drain. The launcher switch is lane 6's; the signer's read of the new rows is lane 9's.
+Later the same night: 43's download check had already passed (12:52:26Z, lane 6's fetch-verify), so the cutover was due at once. The
+Captain, going to bed, verbatim: [private quotation omitted]: the worker_b stop needs no further word from him that
+night; he gets the minute as a line to read in the morning. The work that still needs 24.04 (the full run's 24.04 twin rows, two
+24.04-floor lab packages, change-revision-b44175958's noble-arm rows) goes to node_d-buildnode_a (Ubuntu 24.04.5), so it does not keep worker_b running.
