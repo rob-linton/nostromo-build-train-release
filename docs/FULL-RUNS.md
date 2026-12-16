@@ -1,0 +1,79 @@
+# The daily full runs on GitHub, and how their errors get fixed
+
+The Captain, 16 Dec 2026 (typed in the optimiser session): [private quotation omitted] (about 12:36 AEDT), then [private quotation omitted]. Owner: the optimiser.
+
+**State, 16 Dec 01:40Z: the schedule is NOT live.** Runs are started by hand on throwaway `full-run/*` branches. It goes
+live through change-revision-af0fcb14f once each branch has had one complete run. Nothing else tests main or integration whole until then.
+
+## The schedule (planned)
+
+| Branch | Start (UTC) | Start (AEDT) | Why then |
+|---|---|---|---|
+| `integration/ExampleOrg-agents` | 10:17 | 21:17 | Read before the daily 02:00 AEDT integration-to-main window |
+| `main` | 18:17 | 05:17 | After that window, so the morning starts with the result of what it merged |
+
+- One commit per run, for all of its jobs. A run on a moving tip proves nothing about one commit.
+- Debug symbols are off in every build. `symbols.sh` reads the built programs in each Rust job and fails it on debug info.
+- `ci.yml` stays disabled: its `pull_request` trigger would start a run on every PR.
+
+## Starting and reading a run by hand
+
+`train/github-full-run/fullrun.py` (its `--help` has the whole usage; tests in `train/tests/test_github_full_run.py`):
+
+```
+python3 train/github-full-run/fullrun.py tests main <40-char sha> tests --swap     # API, Iceberg, sample_storage, format, analyze
+python3 train/github-full-run/fullrun.py rest  main <40-char sha> rest             # the other checks, 16 jobs
+python3 train/github-full-run/fullrun.py only  int  <40-char sha> hsm --step 'crypto|cargo test --locked -p sample_project-crypto --lib'
+python3 train/github-full-run/fullrun.py log   <run> 'shard 4'                     # saves the log; says MACHINE when GitHub lost it
+python3 train/github-full-run/fullrun.py watch <run> <run>
+```
+
+Each starts by pushing a throwaway branch `full-run/<branch>-<suffix>`; add `--dry` to build the commit and push nothing.
+`runner/` holds what GitHub's machine runs: `tests.yml` and `rest.yml` (the workflows), `setup.sh` (makes the machine look like
+buildnode_a), `run.sh` (one group's steps), `groups.tsv`, `steps.main.txt` and `steps.int.txt` (copied from buildnode_a on 16 Dec; they go
+stale when the product's checks change), `symbols.sh`, `azr/` (the Azure stand-in, dummy credentials only), and
+`api-fold-ci-run.sh` (the product's script plus the fresh-database switch, until that is merged there).
+
+## From a red to a fix
+
+1. **Read within the hour.** The hourly `/optimiser` pass puts the newest run of each branch first, and reads every failed
+   job's log. A job with no log is a lost machine, not a test result.
+2. **Sort each failure**, by what the log shows:
+
+| Kind | How to tell | Who fixes it |
+|---|---|---|
+| Machine | "shutdown signal", "lost communication", "running out of disk space" | Optimiser: fix the job's setup, re-run only the lost jobs |
+| Setup | A missing tool, table, address or option on GitHub's machine | Optimiser: same |
+| Test order | Fails after another file in the shard, passes alone | Optimiser if the runner can isolate it; else the test's lane |
+| Real | The product or its test is wrong at that commit | The lane that owns the code, named by the XO |
+
+3. **Hand over a real red at once**, main's first: to the XO, with the test name, branch, commit, run and job, and the
+   cause if read. The XO names one lane. One cause is one PR, on both branches when both have it.
+4. **Put it in the list below** with its owner. A red without an owner and a PR after 4 hours, or still open after a day,
+   goes to the top of the hourly report to the Captain.
+5. **Prove the fix early.** A fix that needs something only GitHub's machine has (SoftHSM, for example) gets a small run of
+   its own tests at the PR's head. Name the commit explicitly, never `FETCH_HEAD`: another session can move it.
+6. **Close it only on evidence**: the next full run of that branch passes that test, by name. A merged PR does not close it.
+
+A full run never blocks or pauses a merge by itself (the operator, 9 Dec: PRs are never stopped). No test is skipped, retried
+or quarantined to turn a run green. Document citations are re-pointed only at the release cut (the Captain), so their two
+checks stay red until then; they are reported as known, never hidden.
+
+**Not built yet:** the hourly pass lives only while the optimiser session does. A watchdog alert for [private quotation omitted]
+and "a red has no owner" is the planned cover for that.
+
+## Open reds (first runs: main revision-8f40f61f0, integration revision-8bc28ed0c)
+
+| Branch | What | Kind | Owner and fix | State 16 Dec 01:40Z |
+|---|---|---|---|---|
+| main | sample_project-api unit tests did not compile (`AclEntry`) | Real | change-revision-ead6c789b | Merged revision-e9f6b34e5; waits for the next run |
+| main | pkcs11 `module_path_text_refuses_metacharacters_dotdot_and_relative` | Real | L4, change-revision-52987ddb4 | Merged revision-90f587f9f; its tests passed on GitHub at revision-5c6dd5870 |
+| integration | the same test | Real | L5, change-revision-93b14004a | Open; its own run reference-revision-32b7cc283 |
+| integration | `governed_chat_budget_test` | Real | L5, change-revision-163ee8709 | Merged revision-e72af5b43; waits for the next run |
+| main | clippy, `pr_2026_12_16_kms_remembered_key_audit_tests.rs:62` | Real | L6, change-revision-43757bf55 | Open |
+| integration | `pr_2026_12_15_s18_hsm_reconnect_tests`: no `test-short-key-cache` option there | Branch behind main | Next main-into-integration sync | Open |
+| integration | 11 tests in two Iceberg label files (API shard 4) | Test order | Optimiser: a fresh database per test file | Being proven, run reference-revision-34d8cda5e |
+| both | storage `backup_restore_round_trip`, `kek_rotation_durability`; the Azure stand-in | Setup | Optimiser | Fixed, waits for the next run |
+| both | Iceberg tests ran out of disk | Machine | Optimiser: symbols stripped, no swap file | Being proven, runs 49692314612 and 49692320547 |
+| both | API and sample_storage shards lose their machine | Machine, cause not proven | Optimiser: swap; diagnostic 49689006728 | Open |
+| both | `check-anchors`; main also `check-chat-design-citations` | Citations | The release cut | Known |

@@ -1,0 +1,129 @@
+T:api-cluster|../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF,cluster-mode" -E 'binary(/^api_cluster/)' --no-fail-fast
+T:gated-cluster-crates[cluster-mode]|../scripts/test-lane.sh cargo test --locked -p sample_project-cluster-config -p sample_project-cluster-migration -p sample_project-cluster-topology -p sample_project-peer-transport -p sample_project-redis --features sample_project-cluster-config/cluster-mode,sample_project-cluster-migration/cluster-mode,sample_project-cluster-topology/cluster-mode,sample_project-peer-transport/cluster-mode,sample_project-redis/cluster-mode --no-fail-fast -- --test-threads=1
+T:api-frontend|mkdir -p ../frontend/build/web && cp -rn ../frontend/web/. ../frontend/build/web/ && ../scripts/nextest-lanes.sh --slots ${FSCHED_SLOTS:-12} --fresh test -- --locked -p sample_project-api --features "$APIF,embedded-frontend" -E 'binary(=api_frontend)' --no-fail-fast
+T:api-lib-no-zstd-cold-storage|../scripts/test-lane.sh cargo test --locked -p sample_project-api --no-default-features --features s3,azure,iceberg,s3-api,datalake-engine,test-license-injection,dev-mock-storage --lib a_build_without_the_decode_arm_cannot_enable_cold_storage --no-fail-fast -- --test-threads=1
+T:sampleci-doc|../scripts/test-lane.sh cargo test --locked $(for d in crates/sampleci-*; do n=$(basename $d); [ $n = sampleci-inference ] || printf -- "-p %s " $n; done) -p sampleci-inference --doc
+T:gated-sampleci-agent[runner]|env SAMPLECI_AGENT_TEST_NODE=$HOME/opt/node-v24.22.3/bin/node ../scripts/test-lane.sh cargo test --locked -p sampleci-agent --features runner --no-fail-fast
+T:gated-sampleci-nas[test-fakes]|../scripts/test-lane.sh cargo test --locked -p sampleci-nas --features test-fakes --no-fail-fast
+T:gated-sampleci-gss[test-support]|cargo test --locked -p sampleci-gss --features test-support --no-fail-fast
+T:gated-sample_project-classify[extractors]|cargo test --locked -p sample_project-classify --features extractors --no-fail-fast
+T:gated-sample_project-classify-bound[test-fixtures]|cargo test --locked -p sample_project-classify-bound --features test-fixtures --no-fail-fast
+T:gated-sample_project-embed-registry[service]|../scripts/test-lane.sh cargo test --locked -p sample_project-embed-registry --features service --no-fail-fast
+T:gated-sample_project-storage[fault-injection]|cargo test --locked -p sample_project-storage --features fault-injection --no-fail-fast
+T:gated-sample_project-storage[azurite-test-endpoint]|( A=$HOME/opt/azurite-standin/azure-gated-row.sh; if [ -x "$A" ]; then bash "$A" cargo test --locked -p sample_project-storage --features azurite-test-endpoint --test azure_integration --test pr_2026_11_09_azurite_oauth_primary_ops_tests --no-fail-fast; else echo "AZURE-ENDPOINT-MISSING: no Azurite harness at $A on $(hostname), so TEST_AZURITE_BLOB_ENDPOINT and TEST_AZURE_BLOB_ENDPOINT are unset and every Azure test would opt out: failing instead of passing vacuously"; false; fi )
+T:gated-ExampleOrg-support-gateway-broker[audit]|../scripts/test-lane.sh cargo test --locked -p ExampleOrg-support-gateway-broker --features audit --no-fail-fast
+T:gated-sample_project-inference[live-cc]|cargo test --locked -p sample_project-inference --features live-cc --no-fail-fast
+T:gated-sampleci-ner-sidecar[provenance,gliner-onnx]|export ORT_LIB_LOCATION=$(bash ../scripts/fetch-pinned-onnxruntime.sh $(rustc -vV | sed -n "s/^host: //p") | tail -1) && echo ORT_LIB_LOCATION=$ORT_LIB_LOCATION && cargo test --locked --manifest-path ../tools/sampleci-ner-sidecar/Cargo.toml --features provenance,gliner-onnx --no-fail-fast
+T:gated-sampleci-agent[pg]|../scripts/test-lane.sh cargo test --locked -p sampleci-agent --features pg --tests --no-fail-fast -- --test-threads=1
+T:gated-sampleci-connect[service]|../scripts/test-lane.sh cargo test --locked -p sampleci-connect --features service --no-fail-fast
+T:sample_storage-api[test-hooks]|(cd .. && R=$HOME/review_lane/raw/fscheds3-__M8__.raw; export DATABASE_URL="${DATABASE_URL:-postgresql://localhost/sample_project}"; RUST_TEST_THREADS=1 bash scripts/ci-isolated-test-runner.sh --select "-p sample_storage-api" --features "s3,azure,monoio-storage,block_compression_zstd,parquet-select,test-hooks" --only "^(pr_2026_10_09_s3_cache_generation_tests|pr_2026_10_12_post_object_folder_lookup_fail_closed_tests|pr_2026_10_12_s3_wal_pending_write_gate_tests)$" --test-args "" --min-passed-per-binary 1 --redis-per-slot > $R 2>&1; r=$?; echo "CRS3-RAW-SHA $(sha256sum < $R | cut -c1-16) lines=$(wc -l < $R) rc=$r"; grep -aE "^RESULT |VACUOUS|NOT-COVERED|could-not" $R | tail -n 20; n=$(grep -acE "^RESULT .* rc=0 .*passed=[1-9]" $R); echo "CRS3 binaries-green=$n of 3"; [ "$n" = 3 ] || r=1; exit $r)
+T:fmt-ctl|(cd ../tools/sampleci-ctl && cargo fmt --check && echo FMT-OK)
+T:clippy-ctl|cargo clippy --locked --manifest-path ../tools/sampleci-ctl/Cargo.toml --all-targets -- -D warnings && echo CLIPPY-OK
+T:ctl-tests|(unset PGHOSTADDR PGHOST; ../scripts/test-lane.sh cargo test --locked --manifest-path ../tools/sampleci-ctl/Cargo.toml --no-fail-fast -- --test-threads=1)
+T:sampleci-storaged-tests|(cd ../tools/sampleci-storaged && cargo test --locked --no-fail-fast -- --test-threads=1)
+T:sampleci-cluster-config-installer-tests|(cd ../tools/sampleci-cluster-config-installer && cargo test --locked --no-fail-fast -- --test-threads=1)
+T:sampleci-systemctl-delegate-tests|(cd ../tools/sampleci-systemctl-delegate && cargo test --locked --no-fail-fast -- --test-threads=1)
+T:sampleci-vendor-key-delegate-tests|(cd ../tools/sampleci-vendor-key-delegate && cargo test --locked --no-fail-fast -- --test-threads=1)
+T:sampleci-config-install-delegate-tests|(cd ../tools/sampleci-config-install-delegate && cargo test --locked --no-fail-fast -- --test-threads=1)
+T:sampleci-lakekeeper-delegate-tests|(cd ../tools/sampleci-lakekeeper-delegate && cargo test --locked --no-fail-fast -- --test-threads=1)
+T:sampleci-delegate-peercheck-tests|(cd ../tools/sampleci-delegate-peercheck && cargo test --locked --no-fail-fast -- --test-threads=1)
+T:sampleci-embed-tests|(cd .. && bash scripts/check-sampleci-embed-tests.sh)
+T:ctl-upgrade-media-deny|(set -o pipefail; cd ../tools/sampleci-ctl && cargo test --locked upgrade_media::tests::deny_ -- --test-threads=1 2>&1 | sed "s/^test upgrade_media/E2E-DENY test upgrade_media/")
+T:fmt-keyservice|(cd ../keyservice && cargo fmt --check -p keyservice-api && echo FMT-OK)
+T:keyservice-api-tests|../scripts/test-lane.sh cargo test --locked --manifest-path ../keyservice/Cargo.toml -p keyservice-api --no-fail-fast
+T:keyservice-sign-store-verify-tests|env -u SAMPLECI_TEST_FORCE_FEATURES cargo test --locked --manifest-path ../keyservice/Cargo.toml -p keyservice-sign -p keyservice-store -p keyservice-verify --no-fail-fast
+T:keyservice-admin-flutter-test|(set -o pipefail; export PATH=$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../keyservice/admin && flutter pub get --enforce-lockfile > /dev/null && flutter test --reporter expanded 2>&1 | tail -n 80)
+T:keyservice-cli-dart-test|(set -o pipefail; export PATH=$HOME/flutter/bin:$PATH; cd ../keyservice/cli && dart pub get --enforce-lockfile > /dev/null && dart test --reporter expanded 2>&1 | tail -n 80)
+T:chat-llm-budget-and-language|(set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null && flutter test --reporter expanded test/llm/governed_chat_budget_test.dart test/llm/sampleci_system_prompt_language_test.dart 2>&1 | tail -n 80)
+T:chat-tests|(set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null || exit 9; flutter test --reporter expanded 2>&1 | tee "$HOME/fsched/logs/$(basename "$(cd .. && pwd)")-__M8__/chat-tests-expanded.log" | grep -aE '^[0-9:]+ \+[0-9]+.*(All tests passed|Some tests failed|\[E\])|EXCEPTION|Expected:|Actual:' | tail -n 60)
+T:fe-pubget|(export PATH=$HOME/flutter/bin:$PATH; cd ../frontend && flutter pub get --enforce-lockfile)
+T:fe-analyze|(export PATH=$HOME/flutter/bin:$PATH; cd ../frontend && flutter analyze --no-fatal-infos)
+T:fe-full|(set -o pipefail; export PATH=$HOME/flutter/bin:$PATH; cd ../frontend && flutter test --reporter expanded 2>&1 | tail -n 200)
+T:check-vector-security-suites|bash ../scripts/check-vector-security-suites.sh --all
+T:governance-safety-battery|env SAMPLECI_BATTERY_DB=1 bash ../scripts/governance-safety-battery.sh
+T:check-retrieval-eval|bash ../scripts/check-retrieval-eval.sh
+T:check-api-only-build|bash ../scripts/check-api-only-build.sh
+T:check-sampleci-package-manifest|bash ../scripts/check-sampleci-package-manifest.sh --build
+T:check-share-cap-guard|bash ../scripts/check-share-cap-guard.sh
+T:config-safety-battery|bash ../scripts/config-safety-battery.sh
+T:check-gate-nonvacuity-floors|bash ../scripts/check-gate-nonvacuity-floors.sh
+T:test-secrets-off-argv-s13y|bash ../scripts/test-secrets-off-argv-s13y.sh
+T:check-vector-ux-acceptance|python3 ../scripts/check-vector-ux-acceptance.py --self-test
+T:full-surface-classification-lane|bash ../scripts/full-surface-classification-lane.sh
+T:check-vector-wire-conformance|env DATABASE_URL=postgresql://localhost/postgres bash ../scripts/check-vector-wire-conformance.sh
+T:milvus-pymilvus-e2e|env SAMPLECI_TEST_LANES=13-15 ../scripts/test-lane.sh bash ../scripts/milvus-pymilvus-e2e.sh
+T:test-sampleci-memory-dropin|bash ../scripts/test-sampleci-memory-dropin.sh
+T:check-bin-target-tests|bash ../scripts/check-bin-target-tests.sh --all
+T:check-integration-targets-compile|bash ../scripts/check-integration-targets-compile.sh
+T:check-consumer-workspaces-compile|bash ../scripts/check-consumer-workspaces-compile.sh
+T:check-consumer-workspaces-test|bash ../scripts/check-consumer-workspaces-test.sh
+T:check-anchors|python3 ../Documentation/verification/check-anchors.py
+T:check-chat-design-citations|python3 ../scripts/check-chat-design-citations.py ../chat/design/model-output-render-contract.md ../chat/design/CURRENT-ARCHITECTURE.md
+T:con-test-sampleci-console|bash ../scripts/test-sampleci-console.sh
+T:img-test-bake-nas-provision|bash ../scripts/test-bake-nas-provision.sh
+T:img-test-first-start-console|bash ../scripts/test-first-start-console.sh
+T:img-test-check-nas-appliance-image|bash ../scripts/test-check-nas-appliance-image.sh
+T:img-test-console-banner-no-login|bash ../scripts/test-console-banner-no-login.sh
+T:img-test-sampleci-appliance-arm|bash ../scripts/test-sampleci-appliance-arm.sh
+T:img-test-appliance-image-vmware|bash ../scripts/test-appliance-image-vmware.sh
+T:img-test-postinst-catalog-account-adopt|bash ../scripts/test-postinst-catalog-account-adopt.sh
+T:scr-test-build-nocloud-iso-site-options|bash ../scripts/test-build-nocloud-iso-site-options.sh
+T:scr-test-pipe-grep-sweep|bash ../scripts/test-pipe-grep-sweep.sh
+T:scr-test-bootstrap-lakekeeper-sa-clearance|bash ../scripts/test-bootstrap-lakekeeper-sa-clearance.sh
+T:scr-test-first-boot-portal-licence|bash ../scripts/test-first-boot-portal-licence.sh
+T:scr-test-postinst-portal-token-leftover|bash ../scripts/test-postinst-portal-token-leftover.sh
+T:build-lakekeeper|(cd .. && bash scripts/build-lakekeeper.sh --arch x86_64 && ln -sf lakekeeper-bin-x86_64 dist/lakekeeper-bin-native && ls -la dist/lakekeeper-bin-native)
+T:test-lakekeeper-warehouse-heal|(cd .. && export L6KEEP=$HOME/review_lane/keep/fschedlkh-__M8__ && mkdir -p $L6KEEP && export LAKEKEEPER_BIN=$PWD/dist/lakekeeper-bin-native && rm() { if [ "$1" = -rf ] && [ -d "$2" ] && [ -e "$2/flow-calls" ]; then cp -a "$2"/f*.out "$2"/flow-calls "$L6KEEP"/ 2>/dev/null; echo "KEEP-COPIED $2 -> $L6KEEP" >&2; fi; command rm "$@"; } && export -f rm && bash scripts/test-lakekeeper-warehouse-heal.sh; r=$?; unset -f rm; for f in $L6KEEP/f6.out $L6KEEP/flow-calls; do echo "--- KEEP $f ($(wc -c < $f 2>/dev/null) bytes)"; cat $f 2>/dev/null; done; echo "KEEP-DIR $L6KEEP"; exit $r)
+T:clippy-workspace|( cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-workspace-s3-azure|( cargo clippy --locked --all --features "s3,azure" --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sampleci-mcp-mcp-server|( cargo clippy --locked -p sampleci-mcp --features mcp-server --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sampleci-agent-runner|( cargo clippy --locked -p sampleci-agent --features runner --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sampleci-inference-inference-engine-test-license-injection|( cargo clippy --locked -p sampleci-inference --features inference-engine,test-license-injection --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sampleci-nas-test-fakes|( cargo clippy --locked -p sampleci-nas --features test-fakes --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sampleci-gss-test-support|( cargo clippy --locked -p sampleci-gss --features test-support --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sampleci-connect-service|( cargo clippy --locked -p sampleci-connect --features service --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sample_project-arrow-flight-engine|( cargo clippy --locked -p sample_project-arrow-flight --features engine --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sample_project-classify-extractors|( cargo clippy --locked -p sample_project-classify --features extractors --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sample_project-classify-bound-test-fixtures|( cargo clippy --locked -p sample_project-classify-bound --features test-fixtures --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-cluster-crates-cluster-mode|( cargo clippy --locked -p sample_project-cluster-config -p sample_project-cluster-migration -p sample_project-cluster-topology -p sample_project-peer-transport -p sample_project-redis --features sample_project-cluster-config/cluster-mode,sample_project-cluster-migration/cluster-mode,sample_project-cluster-topology/cluster-mode,sample_project-peer-transport/cluster-mode,sample_project-redis/cluster-mode --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sample_project-embed-registry-service|( cargo clippy --locked -p sample_project-embed-registry --features service --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sample_project-storage-fault-injection|( cargo clippy --locked -p sample_project-storage --features fault-injection --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sample_project-storage-azurite-test-endpoint|( cargo clippy --locked -p sample_project-storage --features azurite-test-endpoint --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sample_storage-api-test-hooks|( cargo clippy --locked -p sample_storage-api --features s3,azure,monoio-storage,block_compression_zstd,parquet-select,test-hooks --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-ExampleOrg-support-gateway-broker-audit|( cargo clippy --locked -p ExampleOrg-support-gateway-broker --features audit --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-vectordrop-api-test-license-injection|( cargo clippy --locked -p vectordrop-api --features test-license-injection --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sample_project-inference-live-cc|( cargo clippy --locked -p sample_project-inference --features live-cc --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sample_project-api-cluster-mode|( cargo clippy --locked -p sample_project-api --features s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness,cluster-mode --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sample_project-api-embedded-frontend|( mkdir -p ../frontend/build/web && cp -rn ../frontend/web/. ../frontend/build/web/ && cargo clippy --locked -p sample_project-api --features s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness,embedded-frontend --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sampleci-ner-sidecar-provenance-gliner-onnx|( export ORT_LIB_LOCATION=$(bash ../scripts/fetch-pinned-onnxruntime.sh $(rustc -vV | sed -n "s/^host: //p") | tail -1) && cargo clippy --locked --manifest-path ../tools/sampleci-ner-sidecar/Cargo.toml --features provenance,gliner-onnx --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-gated-sampleci-agent-pg|( cargo clippy --locked -p sampleci-agent --features pg --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-bench-ec-comparison|( cargo clippy --locked --manifest-path ../tools/bench-ec-comparison/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-bench-embed|( cargo clippy --locked --manifest-path ../tools/bench-embed/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-bench-iceberg|( cargo clippy --locked --manifest-path ../tools/bench-iceberg/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-bench-s3|( cargo clippy --locked --manifest-path ../tools/bench-s3/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-bench-vector|( cargo clippy --locked --manifest-path ../tools/bench-vector/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-bluefield-lab-bench|( cargo clippy --locked --manifest-path ../tools/bluefield-lab-bench/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-ec-parity-test|( cargo clippy --locked --manifest-path ../tools/ec-parity-test/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-sampleci-cluster-config-installer|( cargo clippy --locked --manifest-path ../tools/sampleci-cluster-config-installer/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-sampleci-config-install-delegate|( cargo clippy --locked --manifest-path ../tools/sampleci-config-install-delegate/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-sampleci-console|( cargo clippy --locked --manifest-path ../tools/sampleci-console/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-sampleci-ctl|( cargo clippy --locked --manifest-path ../tools/sampleci-ctl/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-sampleci-delegate-peercheck|( cargo clippy --locked --manifest-path ../tools/sampleci-delegate-peercheck/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-sampleci-embed|( cargo clippy --locked --manifest-path ../tools/sampleci-embed/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-sampleci-lakekeeper-delegate|( cargo clippy --locked --manifest-path ../tools/sampleci-lakekeeper-delegate/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-sampleci-ner-sidecar|( cargo clippy --locked --manifest-path ../tools/sampleci-ner-sidecar/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-sampleci-storaged|( cargo clippy --locked --manifest-path ../tools/sampleci-storaged/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-sampleci-systemctl-delegate|( cargo clippy --locked --manifest-path ../tools/sampleci-systemctl-delegate/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:clippy-tools-sampleci-vendor-key-delegate|( cargo clippy --locked --manifest-path ../tools/sampleci-vendor-key-delegate/Cargo.toml --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
+T:buildcheck-tools|(D=$HOME/opt/buildcheck/lib/34fd6f7e1edaba65; mkdir -p $D && echo OMITTED_EMBEDDED_JOB | base64 -d | tar -xzf - -C $D; D=$HOME/opt/buildcheck/lib/34fd6f7e1edaba65; [ "$(cat $D/buildcheck.sh $D/codeql-baseline.tsv 2>/dev/null | sha256sum | cut -c1-16)" = 34fd6f7e1edaba65 ] || { echo "BUILDCHECK-VERDICT step=tools verdict=FAIL executed=0 reason=bundle-34fd6f7e1edaba65-missing-or-changed"; exit 2; }; bash $D/buildcheck.sh tools)
+T:buildcheck-trivy|(D=$HOME/opt/buildcheck/lib/34fd6f7e1edaba65; [ "$(cat $D/buildcheck.sh $D/codeql-baseline.tsv 2>/dev/null | sha256sum | cut -c1-16)" = 34fd6f7e1edaba65 ] || { echo "BUILDCHECK-VERDICT step=trivy verdict=FAIL executed=0 reason=bundle-34fd6f7e1edaba65-missing-or-changed"; exit 2; }; bash $D/buildcheck.sh trivy)
+T:buildcheck-spdx|(D=$HOME/opt/buildcheck/lib/34fd6f7e1edaba65; [ "$(cat $D/buildcheck.sh $D/codeql-baseline.tsv 2>/dev/null | sha256sum | cut -c1-16)" = 34fd6f7e1edaba65 ] || { echo "BUILDCHECK-VERDICT step=spdx verdict=FAIL executed=0 reason=bundle-34fd6f7e1edaba65-missing-or-changed"; exit 2; }; bash $D/buildcheck.sh spdx)
+T:buildcheck-cdx|(D=$HOME/opt/buildcheck/lib/34fd6f7e1edaba65; [ "$(cat $D/buildcheck.sh $D/codeql-baseline.tsv 2>/dev/null | sha256sum | cut -c1-16)" = 34fd6f7e1edaba65 ] || { echo "BUILDCHECK-VERDICT step=cdx verdict=FAIL executed=0 reason=bundle-34fd6f7e1edaba65-missing-or-changed"; exit 2; }; bash $D/buildcheck.sh cdx)
+T:buildcheck-cosign|(D=$HOME/opt/buildcheck/lib/34fd6f7e1edaba65; [ "$(cat $D/buildcheck.sh $D/codeql-baseline.tsv 2>/dev/null | sha256sum | cut -c1-16)" = 34fd6f7e1edaba65 ] || { echo "BUILDCHECK-VERDICT step=cosign verdict=FAIL executed=0 reason=bundle-34fd6f7e1edaba65-missing-or-changed"; exit 2; }; bash $D/buildcheck.sh cosign)
+T:buildcheck-audit|(D=$HOME/opt/buildcheck/lib/34fd6f7e1edaba65; [ "$(cat $D/buildcheck.sh $D/codeql-baseline.tsv 2>/dev/null | sha256sum | cut -c1-16)" = 34fd6f7e1edaba65 ] || { echo "BUILDCHECK-VERDICT step=audit verdict=FAIL executed=0 reason=bundle-34fd6f7e1edaba65-missing-or-changed"; exit 2; }; bash $D/buildcheck.sh audit)
+T:buildcheck-fips|(D=$HOME/opt/buildcheck/lib/34fd6f7e1edaba65; [ "$(cat $D/buildcheck.sh $D/codeql-baseline.tsv 2>/dev/null | sha256sum | cut -c1-16)" = 34fd6f7e1edaba65 ] || { echo "BUILDCHECK-VERDICT step=fips verdict=FAIL executed=0 reason=bundle-34fd6f7e1edaba65-missing-or-changed"; exit 2; }; bash $D/buildcheck.sh fips)
+T:buildcheck-osv|(D=$HOME/opt/buildcheck/lib/34fd6f7e1edaba65; [ "$(cat $D/buildcheck.sh $D/codeql-baseline.tsv 2>/dev/null | sha256sum | cut -c1-16)" = 34fd6f7e1edaba65 ] || { echo "BUILDCHECK-VERDICT step=osv verdict=FAIL executed=0 reason=bundle-34fd6f7e1edaba65-missing-or-changed"; exit 2; }; bash $D/buildcheck.sh osv)
+T:buildcheck-dartfmt|(D=$HOME/opt/buildcheck/lib/34fd6f7e1edaba65; [ "$(cat $D/buildcheck.sh $D/codeql-baseline.tsv 2>/dev/null | sha256sum | cut -c1-16)" = 34fd6f7e1edaba65 ] || { echo "BUILDCHECK-VERDICT step=dartfmt verdict=FAIL executed=0 reason=bundle-34fd6f7e1edaba65-missing-or-changed"; exit 2; }; bash $D/buildcheck.sh dartfmt)
+T:buildcheck-codeql|(D=$HOME/opt/buildcheck/lib/34fd6f7e1edaba65; [ "$(cat $D/buildcheck.sh $D/codeql-baseline.tsv 2>/dev/null | sha256sum | cut -c1-16)" = 34fd6f7e1edaba65 ] || { echo "BUILDCHECK-VERDICT step=codeql verdict=FAIL executed=0 reason=bundle-34fd6f7e1edaba65-missing-or-changed"; exit 2; }; bash $D/buildcheck.sh codeql)
+T:buildcheck-codeqljs|(D=$HOME/opt/buildcheck/lib/34fd6f7e1edaba65; [ "$(cat $D/buildcheck.sh $D/codeql-baseline.tsv 2>/dev/null | sha256sum | cut -c1-16)" = 34fd6f7e1edaba65 ] || { echo "BUILDCHECK-VERDICT step=codeqljs verdict=FAIL executed=0 reason=bundle-34fd6f7e1edaba65-missing-or-changed"; exit 2; }; bash $D/buildcheck.sh codeqljs)
+T:buildcheck-cleanup|(D=$HOME/opt/buildcheck/lib/34fd6f7e1edaba65; [ "$(cat $D/buildcheck.sh $D/codeql-baseline.tsv 2>/dev/null | sha256sum | cut -c1-16)" = 34fd6f7e1edaba65 ] || { echo "BUILDCHECK-VERDICT step=cleanup verdict=FAIL executed=0 reason=bundle-34fd6f7e1edaba65-missing-or-changed"; exit 2; }; bash $D/buildcheck.sh cleanup)

@@ -1,0 +1,69 @@
+"""train/github-full-run: the workflows it builds, and that a dry run pushes nothing. No network."""
+import importlib.util
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-run")
+spec = importlib.util.spec_from_file_location("fullrun", os.path.join(D, "fullrun.py"))
+fr = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fr)
+
+
+class Workflows(unittest.TestCase):
+    def test_every_step_lands_in_exactly_one_group(self):
+        groups = [x.split("\t") for x in fr.read("groups.tsv").splitlines()]
+        for b in ("main", "int"):
+            for line in fr.read(f"steps.{b}.txt").splitlines():
+                if line.startswith("T:"):
+                    label = line[2:].split("|")[0]
+                    if label in ("whole", "api"):
+                        continue
+                    self.assertEqual(sum(bool(re.search(r, label)) for _g, r in groups), 1, f"{b} {label}")
+
+    def test_debug_symbols_are_off_in_every_rust_job(self):
+        for job, v in yaml.safe_load(fr.tests_workflow())["jobs"].items():
+            if job.endswith("-tests"):
+                self.assertIn("debuginfo=0 -C strip=symbols", v["env"]["RUSTFLAGS"], job)
+                self.assertIn("symbols.sh target", str(v["steps"]), job)
+        for want in ("CARGO_PROFILE_DEV_DEBUG=false", "CARGO_PROFILE_DEV_STRIP=symbols", "CARGO_PROFILE_TEST_DEBUG=false", "symbols.sh"):
+            self.assertIn(want, fr.read("run.sh"))
+
+    def test_named_jobs_only(self):
+        d = yaml.safe_load(fr.tests_workflow(["shard4", "iceberg-tests"], swap=True, fresh_db=True))["jobs"]
+        self.assertEqual(d["sample_project-api-tests"]["strategy"]["matrix"]["shard"], [4])
+        self.assertIs(d["sample_storage-api-tests"]["if"], False)
+        self.assertIsNot(d["iceberg-tests"]["if"], False)
+        self.assertIn("FOLD_FRESH_DB", str(d["sample_project-api-tests"]))
+        self.assertIn("swap-fr", str(d["iceberg-tests"]))
+
+    def test_unknown_names_are_refused(self):
+        for f in (lambda: fr.tests_workflow(["iceberg"]), lambda: fr.rest_files("main", ["nope"]), lambda: fr.rest_files("main", steps=["no bar"])):
+            with self.assertRaises(SystemExit):
+                f()
+
+    def test_only_runs_only_the_given_steps(self):
+        f = fr.rest_files("main", steps=["one|cargo test a", "two|cargo test b"])
+        self.assertEqual(yaml.safe_load(f[".github/workflows/full-run-rest.yml"][1])["jobs"]["rest"]["strategy"]["matrix"]["group"], ["only"])
+        self.assertEqual(f[".github/full-run/steps.txt"][1], "T:one|cargo test a\nT:two|cargo test b\n")
+
+    def test_dry_builds_the_commit_and_pushes_nothing(self):
+        with tempfile.TemporaryDirectory() as t:
+            g = lambda *a: subprocess.run(["git", "-C", t + "/r", "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True, text=True).stdout.strip()
+            subprocess.run(["git", "init", "-q", "--bare", t + "/o"], check=True); subprocess.run(["git", "init", "-q", t + "/r"], check=True)
+            g("remote", "add", "origin", t + "/o"); g("config", "user.name", "t"); g("config", "user.email", "t@t"); g("commit", "-q", "--allow-empty", "-m", "x")
+            sha, fr.REPO = g("rev-parse", "HEAD"), t + "/r"
+            c = fr.push("main", sha, "x", {"a/b": ("100755", "hi\n")}, "t", True)
+            self.assertEqual(g("rev-parse", c + "^"), sha)
+            self.assertIn("a/b", g("ls-tree", "-r", "--name-only", c))
+            self.assertEqual(subprocess.run(["git", "-C", t + "/o", "for-each-ref"], capture_output=True, text=True).stdout, "")
+            with self.assertRaises(SystemExit):
+                fr.push("main", "FETCH_HEAD", "x", {}, "t", True)
+
+
+if __name__ == "__main__":
+    unittest.main()

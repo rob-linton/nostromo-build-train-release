@@ -1,0 +1,576 @@
+name: Full run (tests)
+
+# HELD: drafted on the XO's order of 16 Dec 2026 for the Captain's question. It goes live only when the Captain says yes:
+# GitHub runs a schedule only from the default branch, so nothing here runs while this file is on a PR branch, and the
+# merge of the PR that adds it IS the switch-on. Every other workflow stays as it is (CI and CI Nightly are disabled).
+#
+# WHAT IT RUNS: the full-lane jobs of ci.yml's scheduled run, copied from ci.yml (main c4e8ad81), with three changes:
+#   1. the test jobs set SAMPLECI_TEST_REQUIRE_PREREQS=1, so a test that would self-skip for a missing prerequisite FAILS
+#      instead of passing having tested nothing (L5's self-skip census, 16 Dec 2026, /var/tmp/xo-handoff/self-skip-census.md);
+#   2. the runners get what those tests need: SoftHSM2 (apt, then scripts/softhsm2-fixture.sh --export), tesseract and
+#      pdftocairo (the vector OCR unit tests), redis-server (the Iceberg decision-stream durability test), and the two
+#      S18 files that need `sample_project-crypto/test-short-key-cache` run in their own pass with that feature;
+#   3. a `report` job writes one job summary on every run: each job's result, the failed test names, the tests that
+#      still self-skipped, and main's merges since the last green run of this workflow.
+# The rows a standard runner cannot supply run WITHOUT the switch, in their own pass, with their SELF-SKIP lines
+# printed and listed in the report as NOT RUN: storaged_real (a sampleci-storaged binary and root),
+# pr_2026_11_01_vector_rag_licensed_e2e_tests (SAMPLECI_EMBED_URL, a live embedder) and
+# pr_2026_04_23_storage_containers_rest_tests (its s3 and azure arms need a live endpoint).
+#
+# COST: the same jobs as ci.yml's full lane (about 745 job-minutes a run, dispatch run 42368484199) plus the S18
+# short-key-cache pass (one more sample_project-api build on two shards; estimated 30-50 job-minutes, to be measured on the
+# first run). Twice a day, and a run whose tip already passed here skips in about a minute.
+on:
+  push:
+    branches: ['full-run/**']
+  workflow_dispatch: {}
+  schedule:
+    - cron: '0 0,12 * * *'
+
+permissions:
+  contents: read
+  # `decide` and `report` read this workflow's and ci.yml's earlier runs; `report` reads this run's artifacts.
+  actions: read
+
+# One scheduled run per ref at a time; a scheduled or dispatched run is never cancelled by a peer.
+concurrency:
+  group: ci-scheduled-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  decide:
+    name: Decide (scheduled)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.d.outputs.run }}
+      last_green: ${{ steps.d.outputs.last_green }}
+      last_green_from: ${{ steps.d.outputs.last_green_from }}
+    steps:
+      - id: d
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # The last green run on main: this workflow's, or before its first green, ci.yml's (where the full lane ran
+          # until now). A failed lookup is an empty answer: the lanes still run (fail open), and the report says it
+          # could not name the merges.
+          # Only a 40-hex sha is an answer: on an error (a 404 before this file's first run on main) gh prints the
+          # error body on stdout.
+          last_ok() { local s; s="$(gh api -X GET "repos/$REPO/actions/workflows/$1/runs" -f branch=main -f status=success \
+                        -f per_page=1 ${2:+-f event="$2"} --jq '.workflow_runs[0].head_sha // ""' 2>/dev/null || true)"
+                      [[ "$s" =~ ^[0-9a-f]{40}$ ]] && echo "$s" || true; }
+          lg="$(last_ok ci-scheduled.yml)"; from="ci-scheduled.yml"
+          if [ -z "$lg" ]; then lg="$(last_ok ci.yml schedule)"; from="ci.yml schedule"; fi
+          [ -n "$lg" ] || from="none found"
+          echo "last_green=$lg" >> "$GITHUB_OUTPUT"
+          echo "last_green_from=$from" >> "$GITHUB_OUTPUT"
+          # A scheduled run skips when main's tip is the sha a successful run of THIS workflow already passed. A
+          # dispatch always runs (a hand run before a cut, or on another ref).
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$from" = "ci-scheduled.yml" ] && [ "$lg" = "${{ github.sha }}" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Scheduled lanes::tip ${GITHUB_SHA:0:12} already passed a successful run of this workflow; skipped"
+            exit 0
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Scheduled lanes::event=${{ github.event_name }} tip ${GITHUB_SHA:0:12}; last green ${lg:-none} ($from); running the full lane"
+
+  # ---- ci.yml `fmt`, unchanged but for the name and the trigger condition (no train2 label on a schedule) ----
+  fmt:
+    name: Rustfmt (scheduled)
+    needs: decide
+    if: always() && needs.decide.outputs.run != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@9e034e641d0165ae7ba7528c69799d9d8aec6ddc # v4
+      - uses: dtolnay/rust-toolchain@3530bc03fdfcdc160f3bbf17c8b4656c1ca27112 # stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+        working-directory: backend
+
+  # ---- ci.yml `analyze`, unchanged but for the name and the trigger condition (frontend/ only, as there) ----
+  analyze:
+    name: Flutter analyze (scheduled)
+    needs: decide
+    if: always() && needs.decide.outputs.run != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9e034e641d0165ae7ba7528c69799d9d8aec6ddc # v4
+      - uses: subosito/flutter-action@0ef40882f93d8ae6ca8c403414a4d4a987db8ec1 # v2
+        with:
+          flutter-version: '3.44.2'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+        working-directory: frontend
+      # ci.yml: errors and warnings fail; the standing info-level lint debt is advisory.
+      - run: flutter analyze --no-fatal-infos
+        working-directory: frontend
+
+  # ---- ci.yml `iceberg-tests` (its comments there), plus the switch and redis-server ----
+  iceberg-tests:
+    name: Iceberg tests (scheduled)
+    needs: decide
+    if: ${{ !cancelled() && needs.decide.outputs.run != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: EXAMPLE_ONLY
+          POSTGRES_DB: sample_project
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 10s --health-timeout 5s --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: EXAMPLE_ONLY
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      RUSTFLAGS: '-C debuginfo=0 -C strip=symbols'
+      CARGO_BUILD_JOBS: '1'
+      # A test whose prerequisite is missing fails instead of passing untested (census: no sample_project-iceberg test
+      # calls prereq::skip; its one opt-in, the live lister, is never failed by the switch).
+      SAMPLECI_TEST_REQUIRE_PREREQS: '1'
+    steps:
+      - uses: actions/checkout@9e034e641d0165ae7ba7528c69799d9d8aec6ddc # v4
+      - uses: ./.github/actions/reclaim-runner-disk
+      - uses: dtolnay/rust-toolchain@3530bc03fdfcdc160f3bbf17c8b4656c1ca27112 # stable
+      # As ci.yml, plus redis-server: s6_decision_stream_durability starts its own redis-server and skips with a bare
+      # print (no switch sees it) when the binary is absent. policy-rc.d keeps apt from starting the system
+      # redis-server, which would fight the service container for port 6379.
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          printf '#!/bin/sh\nexit 101\n' | sudo tee /usr/sbin/policy-rc.d >/dev/null
+          sudo chmod +x /usr/sbin/policy-rc.d
+          sudo apt-get install -y cmake golang clang libclang-dev pkg-config redis-tools postgresql-client redis-server
+          sudo rm -f /usr/sbin/policy-rc.d
+          command -v redis-server
+      - uses: Swatinem/rust-cache@910fcdf7a362bd3074decac2ddb535818b6bb988 # v2
+        with:
+          workspaces: backend
+          shared-key: sampleci-backend-nightly
+          save-if: false
+      - name: cargo test -p sample_project-iceberg --tests
+        id: tests
+        working-directory: backend
+        run: |
+          set +e
+          ../scripts/test-lane.sh cargo test -p sample_project-iceberg --tests --no-fail-fast -- --skip tck_ > /tmp/iceberg-tests.log 2>&1
+          rc=$?
+          set -e
+          tail -200 /tmp/iceberg-tests.log
+          echo "cargo_rc=$rc" >> "$GITHUB_OUTPUT"
+          echo "cargo test exit=$rc"
+      - name: Print every failing test's complete output
+        if: always() && steps.tests.outputs.cargo_rc != '0'
+        run: |
+          awk -v cap=3000 '
+            /^---- .* stdout ----$/ { on = 1 }
+            /^failures:$/ { on = 0 }
+            on { if (n < cap) print; n++ }
+            END { if (n > cap) printf "... %d more line(s) not shown: download the iceberg-tests-log-attempt-N artifact\n", n - cap }
+          ' /tmp/iceberg-tests.log
+      - name: Non-vacuity floor
+        if: always()
+        run: python3 scripts/assert-tests-ran.py --log /tmp/iceberg-tests.log --min-binaries 18 --min-passed 731 --selected 18
+      - name: No debug symbols in what this job built
+        if: always()
+        working-directory: backend
+        run: bash ../.github/full-run/symbols.sh target
+      - name: Upload the full test log
+        if: always()
+        uses: actions/upload-artifact@ef0512eb6efd4ff1c61e66e8f76b370f057c33b0 # v7.0.1
+        with:
+          name: iceberg-tests-log-attempt-${{ github.run_attempt }}
+          path: /tmp/iceberg-tests.log
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Re-raise the cargo test verdict
+        if: always() && steps.tests.outputs.cargo_rc != '0'
+        run: |
+          echo "::error title=Iceberg tests::cargo test exited ${{ steps.tests.outputs.cargo_rc }}"
+          exit 1
+
+  # ---- ci.yml `sample_storage-api-tests` (its comments there), plus the switch ----
+  sample_storage-api-tests:
+    name: sample_storage-api tests (scheduled)
+    needs: decide
+    if: ${{ !cancelled() && needs.decide.outputs.run != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: EXAMPLE_ONLY
+          POSTGRES_DB: sample_project
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 10s --health-timeout 5s --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: EXAMPLE_ONLY
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      RUSTFLAGS: '-C debuginfo=0 -C strip=symbols'
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '1'
+      # Census: sample_storage-api's four marked tests are opt-ins, which the switch never fails.
+      SAMPLECI_TEST_REQUIRE_PREREQS: '1'
+    steps:
+      - uses: actions/checkout@9e034e641d0165ae7ba7528c69799d9d8aec6ddc # v4
+      - uses: ./.github/actions/reclaim-runner-disk
+      - uses: dtolnay/rust-toolchain@3530bc03fdfcdc160f3bbf17c8b4656c1ca27112 # stable
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake golang clang libclang-dev pkg-config redis-tools postgresql-client
+      - name: Enable and verify Redis AOF (async-WAL suites)
+        run: |
+          redis-cli -h localhost CONFIG SET appendonly yes
+          got=$(redis-cli -h localhost CONFIG GET appendonly | tail -1)
+          [ "$got" = "yes" ] || { echo "::error title=Redis AOF::CONFIG GET appendonly = '$got', want yes"; exit 1; }
+          echo "redis appendonly=$got"
+      - name: cargo test -p sample_storage-api (full features)
+        id: tests
+        working-directory: backend
+        run: |
+          set +e
+          mapfile -t ALL < <(ls crates/sample_storage-api/tests/*.rs | xargs -n1 basename | sed 's/\.rs$//' | LC_ALL=C sort)
+          echo "sample_storage-api: ${#ALL[@]} test files"
+          : > /tmp/sample_storage-api-tests.log
+          rc=0; pass=0
+          for ((start=0; start<${#ALL[@]}; start+=60)); do
+            pass=$((pass + 1)); PART=("${ALL[@]:start:60}"); ARGS=()
+            [ "$pass" -eq 1 ] && ARGS=(--lib --bins)
+            for n in "${PART[@]}"; do ARGS+=(--test "$n"); done
+            echo "=== pass $pass: ${#PART[@]} test files ===" | tee -a /tmp/sample_storage-api-tests.log
+            ../scripts/test-lane.sh cargo test -p sample_storage-api --features "s3,azure,monoio-storage,block_compression_zstd,parquet-select,test-hooks" --no-fail-fast "${ARGS[@]}" -- --test-threads=1 >> /tmp/sample_storage-api-tests.log 2>&1
+            r=$?; [ "$r" -ne 0 ] && [ "$rc" -eq 0 ] && rc=$r
+            echo "=== pass $pass: cargo exit=$r; df ===" | tee -a /tmp/sample_storage-api-tests.log; df -h / | tee -a /tmp/sample_storage-api-tests.log
+            for n in "${PART[@]}"; do find target/debug/deps -maxdepth 1 -type f -name "${n}-*" ! -name '*.d' -delete; done
+          done
+          set -e
+          tail -200 /tmp/sample_storage-api-tests.log
+          echo "cargo_rc=$rc" >> "$GITHUB_OUTPUT"
+          echo "cargo test exit=$rc"
+          echo "=== df after the run (disk low-water evidence) ==="; df -h /
+      - name: Print every failing test's complete output
+        if: always() && steps.tests.outputs.cargo_rc != '0'
+        run: |
+          awk -v cap=3000 '
+            /^---- .* stdout ----$/ { on = 1 }
+            /^failures:$/ { on = 0 }
+            on { if (n < cap) print; n++ }
+            END { if (n > cap) printf "... %d more line(s) not shown: download the sample_storage-api-tests-log artifact\n", n - cap }
+          ' /tmp/sample_storage-api-tests.log
+      - name: Non-vacuity floor
+        if: always()
+        run: python3 scripts/assert-tests-ran.py --log /tmp/sample_storage-api-tests.log --min-binaries 207 --min-passed 1398 --selected 207
+      - name: No debug symbols in what this job built
+        if: always()
+        working-directory: backend
+        run: bash ../.github/full-run/symbols.sh target
+      - name: Upload the full test log
+        if: always()
+        uses: actions/upload-artifact@ef0512eb6efd4ff1c61e66e8f76b370f057c33b0 # v7.0.1
+        with:
+          name: sample_storage-api-tests-log-attempt-${{ github.run_attempt }}
+          path: /tmp/sample_storage-api-tests.log
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Grade failures against the main baseline
+        if: always()
+        run: python3 scripts/ci-test-baseline-grade.py --log /tmp/sample_storage-api-tests.log --baseline scripts/ci-baselines/sample_storage-api-failing.tsv
+
+  # ---- ci.yml `sample_project-api-tests` (its comments there: the fold, the layout, the W1 pass), plus the switch, the
+  # ---- runner prerequisites, the S18 short-key-cache pass and the no-switch pass ----
+  sample_project-api-tests:
+    name: sample_project-api tests (scheduled, shard ${{ matrix.shard }})
+    needs: decide
+    if: ${{ !cancelled() && needs.decide.outputs.run != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: EXAMPLE_ONLY
+          POSTGRES_DB: sample_project
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 10s --health-timeout 5s --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: EXAMPLE_ONLY
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      RUSTFLAGS: '-C debuginfo=0 -C strip=symbols'
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '1'
+      SHARDS: '10'
+      SHARD: ${{ matrix.shard }}
+      FEATURES: s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness
+      # A test whose prerequisite is missing fails instead of passing untested. The census rows this runner cannot
+      # supply leave the main pass and run in the no-switch pass below.
+      SAMPLECI_TEST_REQUIRE_PREREQS: '1'
+      # The two S18 files whose key-cache arm needs `sample_project-crypto/test-short-key-cache` (census): they run in
+      # their own pass with that feature added, on the shard that holds their program.
+      SKC_STEMS: pr_2026_12_14_s18_2_softhsm2_install_tests pr_2026_12_15_s18_hsm_reconnect_tests
+      # The census rows a standard runner cannot supply: a sampleci-storaged binary and root, a live embedder
+      # (SAMPLECI_EMBED_URL), a live S3 or Azure endpoint. They run WITHOUT the switch, as today, printing their SELF-SKIP
+      # lines (--nocapture), which the report lists as NOT RUN.
+      NOSWITCH_STEMS: storaged_real pr_2026_11_01_vector_rag_licensed_e2e_tests pr_2026_04_23_storage_containers_rest_tests
+    steps:
+      - uses: actions/checkout@9e034e641d0165ae7ba7528c69799d9d8aec6ddc # v4
+      - uses: ./.github/actions/reclaim-runner-disk
+      - uses: dtolnay/rust-toolchain@3530bc03fdfcdc160f3bbf17c8b4656c1ca27112 # stable
+      # As ci.yml, plus the census prerequisites a runner can have: softhsm2 (the S18 PKCS#11 files), tesseract-ocr
+      # and poppler-utils (pdftocairo; the vector OCR unit tests). libcrypto 3, libz and pg_dump are on the image.
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake golang clang libclang-dev pkg-config redis-tools postgresql-client softhsm2 tesseract-ocr poppler-utils
+      - name: Provide SoftHSM2 to the tests
+        run: |
+          set -euo pipefail
+          eval "$(scripts/softhsm2-fixture.sh --export)"
+          [ -r "$SAMPLECI_TEST_SOFTHSM2_MODULE" ] || { echo "::error title=SoftHSM2::no library at '$SAMPLECI_TEST_SOFTHSM2_MODULE'"; exit 1; }
+          echo "SAMPLECI_TEST_SOFTHSM2_MODULE=$SAMPLECI_TEST_SOFTHSM2_MODULE" >> "$GITHUB_ENV"
+          echo "SoftHSM2 module: $SAMPLECI_TEST_SOFTHSM2_MODULE"
+      - name: Enable and verify Redis AOF (async-WAL suites)
+        run: |
+          redis-cli -h localhost CONFIG SET appendonly yes
+          got=$(redis-cli -h localhost CONFIG GET appendonly | tail -1)
+          [ "$got" = "yes" ] || { echo "::error title=Redis AOF::CONFIG GET appendonly = '$got', want yes"; exit 1; }
+          echo "redis appendonly=$got"
+      # ci.yml's selection, unchanged, except that the SKC and NOSWITCH files also leave the main pass and run in
+      # their own passes on the shard that holds their program. Each extra file counts one binary in the floor;
+      # min_passed is unchanged because every file still runs. A listed file missing from the fold map fails the step
+      # (the list is stale), rather than silently running nothing.
+      - name: Select this shard's test programs
+        id: select
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          python3 -I ../scripts/api-test-fold.py check > /tmp/fold-check.txt || { cat /tmp/fold-check.txt; echo "::error title=Fold::scripts/api-test-fold.py check failed"; exit 1; }
+          python3 -I ../scripts/api-test-fold.py map > /tmp/fold-map.tsv
+          W1=pr_2026_12_08_w1_off_is_main_tripwire_tests
+          w1=0; [ -f "crates/sample_project-api/tests/$W1.rs" ] && w1=1
+          for s in $SKC_STEMS $NOSWITCH_STEMS; do
+            awk -F'\t' -v s="$s" '$1 == s { f = 1 } END { exit !f }' /tmp/fold-map.tsv \
+              || { echo "::error title=Stale stem list::$s is not in the fold map; update SKC_STEMS or NOSWITCH_STEMS"; exit 1; }
+          done
+          awk -F'\t' -v s="$W1 $SKC_STEMS $NOSWITCH_STEMS" 'BEGIN { n = split(s, a, " "); for (i = 1; i <= n; i++) x[a[i]] = 1 } !($1 in x)' /tmp/fold-map.tsv > /tmp/fold-map-run.tsv
+          LAYOUT=../scripts/ci-baselines/sample_project-api-fold-layout.tsv
+          python3 -I ../scripts/api-test-fold.py programs --features "$FEATURES" | LC_ALL=C sort > /tmp/fold-built.txt
+          grep -v '^#' "$LAYOUT" | cut -f2 | tr ' ' '\n' | sed '/^$/d' | LC_ALL=C sort > /tmp/fold-assigned.txt
+          dup=$(uniq -d /tmp/fold-assigned.txt | head -1)
+          [ -z "$dup" ] || { echo "::error title=Shard partition::program $dup is on two shards"; exit 1; }
+          cmp -s /tmp/fold-built.txt /tmp/fold-assigned.txt || { echo "::error title=Shard partition::the layout's programs differ from the programs the CI features build"; diff /tmp/fold-built.txt /tmp/fold-assigned.txt || true; exit 1; }
+          [ "$(grep -vc '^#' "$LAYOUT")" -eq "$SHARDS" ] || { echo "::error title=Shard partition::the layout does not have $SHARDS shards"; exit 1; }
+          row=$(awk -F'\t' -v s="$SHARD" '!/^#/ && $1 == s' "$LAYOUT")
+          [ -n "$row" ] || { echo "::error title=Empty shard::no layout row for shard $SHARD"; exit 1; }
+          programs=$(cut -f2 <<< "$row"); min_passed=$(cut -f4 <<< "$row")
+          files=$(awk -F'\t' -v ps=" $programs " 'index(ps, " " $2 " ")' /tmp/fold-map-run.tsv | wc -l)
+          [ "$files" -gt 0 ] || { echo "::error title=Empty shard::shard $SHARD selects no test file"; exit 1; }
+          here() { local out="" s p; for s in $1; do p=$(awk -F'\t' -v s="$s" '$1 == s { print $2 }' /tmp/fold-map.tsv)
+                   case " $programs " in *" $p "*) out="$out $s" ;; esac; done; echo "${out# }"; }
+          skc=$(here "$SKC_STEMS"); nosw=$(here "$NOSWITCH_STEMS")
+          extra=$(( $(wc -w <<< "$skc") + $(wc -w <<< "$nosw") ))
+          if [ "$SHARD" -eq 0 ]; then bins=$(( files + 1 + w1 + extra )); else bins=$(( files + extra )); fi
+          echo "shard $SHARD of $SHARDS: programs $programs; $files test files (+lib and +$w1 W1 on shard 0); short-key-cache pass: ${skc:-none}; no-switch pass: ${nosw:-none}; min_passed $min_passed"
+          { echo "programs=$programs"; echo "bins=$bins"; echo "min_passed=$min_passed"; echo "w1=$w1"; echo "skc=$skc"; echo "nosw=$nosw"; } >> "$GITHUB_OUTPUT"
+      - name: cargo test -p sample_project-api (full features, this shard)
+        id: tests
+        working-directory: backend
+        env:
+          PROGRAMS: ${{ steps.select.outputs.programs }}
+          W1_TRIPWIRE: ${{ steps.select.outputs.w1 }}
+          SKC_HERE: ${{ steps.select.outputs.skc }}
+          NOSW_HERE: ${{ steps.select.outputs.nosw }}
+        run: |
+          set +e
+          LIB=(); [ "$SHARD" -eq 0 ] && LIB=(--lib)
+          ../scripts/test-lane.sh ../scripts/api-fold-ci-run.sh --features "$FEATURES" --programs "$PROGRAMS" --map /tmp/fold-map-run.tsv "${LIB[@]}" > /tmp/sample_project-api-tests.log 2>&1
+          rc=$?
+          fold() { r=$1; [ "$r" -ne 0 ] && [ "$rc" -eq 0 ] && rc=$r; echo "=== $2: exit=$r ===" | tee -a /tmp/sample_project-api-tests.log; }
+          if [ "$SHARD" -eq 0 ] && [ "$W1_TRIPWIRE" = 1 ]; then
+            echo "=== pass 2: the W1 tripwire alone, features +cluster-mode ===" | tee -a /tmp/sample_project-api-tests.log
+            ../scripts/test-lane.sh ../scripts/api-fold-ci-run.sh --features "$FEATURES,cluster-mode" --stems pr_2026_12_08_w1_off_is_main_tripwire_tests --map /tmp/fold-map.tsv >> /tmp/sample_project-api-tests.log 2>&1
+            fold $? "pass 2"
+          fi
+          if [ -n "$SKC_HERE" ]; then
+            echo "=== pass 3: $SKC_HERE, features +sample_project-crypto/test-short-key-cache ===" | tee -a /tmp/sample_project-api-tests.log
+            ../scripts/test-lane.sh ../scripts/api-fold-ci-run.sh --features "$FEATURES,sample_project-crypto/test-short-key-cache" --stems "$SKC_HERE" --map /tmp/fold-map.tsv >> /tmp/sample_project-api-tests.log 2>&1
+            fold $? "pass 3"
+          fi
+          if [ -n "$NOSW_HERE" ]; then
+            echo "=== pass 4: $NOSW_HERE, WITHOUT the switch (prerequisites a runner cannot supply) ===" | tee -a /tmp/sample_project-api-tests.log
+            env -u SAMPLECI_TEST_REQUIRE_PREREQS ../scripts/test-lane.sh ../scripts/api-fold-ci-run.sh --features "$FEATURES" --stems "$NOSW_HERE" --map /tmp/fold-map.tsv --libtest "--nocapture" >> /tmp/sample_project-api-tests.log 2>&1
+            fold $? "pass 4"
+          fi
+          set -e
+          tail -200 /tmp/sample_project-api-tests.log
+          echo "cargo_rc=$rc" >> "$GITHUB_OUTPUT"
+          echo "cargo test exit=$rc"
+          echo "=== df after the run (disk low-water evidence) ==="; df -h /
+      - name: Print every failing test's complete output
+        if: always() && steps.tests.outputs.cargo_rc != '0'
+        run: |
+          awk -v cap=3000 '
+            /^---- .* stdout ----$/ { on = 1 }
+            /^failures:$/ { on = 0 }
+            on { if (n < cap) print; n++ }
+            END { if (n > cap) printf "... %d more line(s) not shown: download the sample_project-api-tests-log artifact\n", n - cap }
+          ' /tmp/sample_project-api-tests.log
+      - name: Non-vacuity floor
+        if: always()
+        run: python3 scripts/assert-tests-ran.py --log /tmp/sample_project-api-tests.log --min-binaries "${{ steps.select.outputs.bins }}" --min-passed "${{ steps.select.outputs.min_passed }}" --selected "${{ steps.select.outputs.bins }}"
+      - name: No debug symbols in what this job built
+        if: always()
+        working-directory: backend
+        run: bash ../.github/full-run/symbols.sh target
+      - name: Upload the full test log
+        if: always()
+        uses: actions/upload-artifact@ef0512eb6efd4ff1c61e66e8f76b370f057c33b0 # v7.0.1
+        with:
+          name: sample_project-api-tests-log-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: /tmp/sample_project-api-tests.log
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Grade failures against the main baseline
+        if: always()
+        run: python3 scripts/ci-test-baseline-grade.py --log /tmp/sample_project-api-tests.log --baseline scripts/ci-baselines/sample_project-api-failing.tsv
+
+  # ---- The result we can see within a tick: one job summary per run (and the same text as an artifact) ----
+  report:
+    name: Scheduled report
+    needs: [decide, fmt, analyze, iceberg-tests, sample_storage-api-tests, sample_project-api-tests]
+    if: ${{ always() && needs.decide.outputs.run != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download the test logs
+        uses: actions/download-artifact@625bb84d3873f7e9195fb0b03c082e1b02785ccd # v4
+        continue-on-error: true
+        with:
+          pattern: '*-tests-log-*'
+          path: logs
+      - name: Write the summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          LAST_GREEN: ${{ needs.decide.outputs.last_green }}
+          LAST_GREEN_FROM: ${{ needs.decide.outputs.last_green_from }}
+          RESULTS: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          out=/tmp/scheduled-report.md
+          py_rc=0
+          python3 -I - "$out" <<'PY'
+          import json, os, pathlib, re, sys
+          out = pathlib.Path(sys.argv[1])
+          needs = json.loads(os.environ["RESULTS"])
+          lines = [f"# CI Scheduled: {os.environ['SHA'][:12]}", "", f"Run: {os.environ['RUN_URL']}", "",
+                   "| Job | Result |", "|---|---|"]
+          lines += [f"| {k} | {v.get('result', '?')} |" for k, v in needs.items()]
+          failed, notrun, logs = {}, {}, sorted(pathlib.Path("logs").rglob("*.log"))
+          # A failing test is named twice by libtest: `test <name> ... FAILED` and, more reliably (a --nocapture pass can
+          # split the first across lines), the indented list under the last `failures:` before `test result:`.
+          fail_re = re.compile(r"^test (\S+) \.\.\. .*FAILED\s*$")
+          # Under --nocapture the SELF-SKIP line can follow the `test <name> ... ` libtest already printed.
+          skip_re = re.compile(r"(?:^|\.\.\. )(?:SELF-SKIP|OPT-IN): (\S+)")
+          for log in logs:
+              tag = log.parent.name
+              listing = False
+              for raw in log.read_text(errors="replace").splitlines():
+                  line = re.sub(r"\x1b\[[0-9;]*m", "", raw)
+                  if line == "failures:":
+                      listing = True
+                      continue
+                  if listing and (m := re.match(r"^    (\S+)$", line)):
+                      failed.setdefault(m.group(1), set()).add(tag)
+                      continue
+                  if not line.strip() or line.startswith("test result:") or line.startswith("---- "):
+                      listing = False
+                  if m := fail_re.match(line):
+                      failed.setdefault(m.group(1), set()).add(tag)
+                  if m := skip_re.search(line):
+                      notrun.setdefault(m.group(1), set()).add(tag)
+          lines += ["", f"## Failed tests ({len(failed)})", ""]
+          if not logs:
+              lines.append("No test log was downloaded: read each job's own log.")
+          lines += [f"- `{t}` ({', '.join(sorted(s))})" for t, s in sorted(failed.items())] or ["None in the logs."]
+          lines.append("")
+          lines.append("A failure listed in scripts/ci-baselines/*-failing.tsv does not fail its job; the grade step says which.")
+          lines += ["", f"## Not run: printed a SELF-SKIP or OPT-IN line ({len(notrun)})", ""]
+          lines += [f"- `{t}` ({', '.join(sorted(s))})" for t, s in sorted(notrun.items())] or ["None printed."]
+          out.write_text("\n".join(lines) + "\n")
+          PY
+          py_rc=$?
+          {
+            echo ""
+            echo "## Merges to main since the last green run"
+            echo ""
+            if [ -z "$LAST_GREEN" ]; then
+              echo "No earlier green run found ($LAST_GREEN_FROM), so the merges cannot be named."
+            elif [ "$LAST_GREEN" = "$SHA" ]; then
+              echo "None: this tip is the last green run's ($LAST_GREEN_FROM)."
+            else
+              echo "Last green: \`${LAST_GREEN:0:12}\` ($LAST_GREEN_FROM)."
+              echo ""
+              gh api "repos/$REPO/compare/$LAST_GREEN...$SHA" \
+                --jq '"\(.total_commits) commit(s); the compare API lists up to 250:", "", (.commits[] | "- `\(.sha[0:10])` \(.commit.message | split("\n")[0])")' \
+                || echo "Could not read the compare API: name the merges with git log ${LAST_GREEN:0:12}..${SHA:0:12}."
+            fi
+          } >> "$out"
+          cat "$out" >> "$GITHUB_STEP_SUMMARY"
+          cat "$out"
+          [ "$py_rc" -eq 0 ] || { echo "::error title=Scheduled report::the summary script exited $py_rc; its sections are missing"; exit 1; }
+      - name: Keep the summary
+        if: always()
+        uses: actions/upload-artifact@ef0512eb6efd4ff1c61e66e8f76b370f057c33b0 # v7.0.1
+        with:
+          name: scheduled-report-attempt-${{ github.run_attempt }}
+          path: /tmp/scheduled-report.md
+          retention-days: 14
+          if-no-files-found: warn

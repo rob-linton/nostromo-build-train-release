@@ -621,3 +621,6 @@ the cut by the observer's ruling.
 - First GitHub runs, from throwaway branches `full-run/*` (a push trigger, nothing merged; ci.yml stays disabled): the test
   lanes of change-revision-af0fcb14f, main 49681045085 and integration 49681052350; the rest of the 129 steps in 16 jobs, main 49682215202 and
   integration 49682858200.
+- About 12:36 AEDT: [private quotation omitted]. He had been told a rough
+  floor of $10 a run: at least $620 a month at once a day each, $1,240 at twice. The measured figure is still owed.
+- Then: [private quotation omitted]. The process and the open list: `docs/FULL-RUNS.md`.

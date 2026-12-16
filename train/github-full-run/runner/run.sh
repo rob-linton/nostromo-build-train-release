@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# run.sh <group>: run this group's steps of the full run (labels in groups.tsv, commands in steps.txt), one result line each.
+set -uo pipefail
+G=$1; H=$(cd "$(dirname "$0")" && pwd); REPO=$(cd "$H/../.." && pwd); OUT=$HOME/fr-out; mkdir -p "$OUT"; RES=$OUT/res-$G.tsv; : > "$RES"
+export APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
+export PATH="$HOME/opt/bin:$HOME/.cargo/bin:$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH" SAMPLECI_AGENT_TEST_NODE="$HOME/opt/node-v24.22.3/bin/node"
+J=$(nproc)
+export CARGO_BUILD_JOBS=$J FSCHED_SLOTS=$(nproc) CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=false CARGO_PROFILE_DEV_STRIP=symbols CARGO_PROFILE_TEST_DEBUG=false CARGO_PROFILE_TEST_STRIP=symbols
+export SAMPLECI_TEST_REQUIRE_PREREQS=0; unset SAMPLECI_TEST_REQUIRE_PREREQS
+eval "$(cd "$REPO" && scripts/softhsm2-fixture.sh --export 2>/dev/null)" || true
+fail=0
+step() { local n=$1 c=$2 log t0 rc s; log="$OUT/$(echo "$n" | tr -c 'A-Za-z0-9_.\n-' _).log"; t0=$(date +%s); echo "::group::$n"
+  ( cd "$REPO/backend" && bash -c "$c" ) > "$log" 2>&1; rc=$?; s=$(( $(date +%s) - t0 )); tail -n "$([ $rc = 0 ] && echo 8 || echo 120)" "$log"; echo "::endgroup::"
+  printf '%s\tT:%s\t%s\t%s\n' "$rc" "$n" "$s" "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)G" | tee -a "$RES"
+  [ $rc = 0 ] || { fail=1; echo "::error title=$n::exit $rc after ${s}s"; }; }
+case "$G" in
+  crates-*) # the whole suite's other crates: everything but sample_project-api, sample_storage-api and sample_project-iceberg (the tests workflow runs those)
+    cd "$REPO"; python3 -I "$H/crates.py" "$REPO" "${G#crates-}" > "$OUT/sel" || exit 1; SEL=$(sed -n 1p "$OUT/sel"); FEAT=$(sed -n 2p "$OUT/sel"); NOB=$(sed -n 3p "$OUT/sel"); echo "left to the gated group: ${NOB:-none}"; echo "selection: $SEL"; echo "features: $FEAT"
+    if [ "$G" = crates-b ]; then export XDG_RUNTIME_DIR=/run/user/$(id -u); sudo loginctl enable-linger "$(id -un)"; sleep 2
+      { bash scripts/kmip-test-server/start.sh fetch; bash scripts/kmip-test-server/start.sh start; } > "$OUT/kmip.log" 2>&1; tail -3 "$OUT/kmip.log"
+      eval "$(bash scripts/kmip-test-server/start.sh env 2>/dev/null | grep -E '^export KMIP_INTEROP_(ADDR|PKI)=')"; echo "KMIP addr: ${KMIP_INTEROP_ADDR:-none}"; fi
+    export RUST_TEST_THREADS=1
+    export DATABASE_URL="postgresql://$(id -un)@localhost:5432/sample_project"
+    step "whole-unit-$G" "cd .. && ./scripts/test-lane.sh cargo test --locked --lib $SEL --features '$FEAT' --no-fail-fast --manifest-path backend/Cargo.toml"
+    step "whole-integration-$G" "cd .. && scripts/ci-isolated-test-runner.sh --select '$SEL' --features '$FEAT' --test-args '' ${NOB:+--exclude '$NOB'} --batch 25 --redis-per-slot --keep-logs '$OUT/iso'" ;;
+  *) if [ "$G" = gated ]; then bash "$H/azr/install.sh" > "$OUT/azurite-install.log" 2>&1 || { echo "azurite install failed"; tail -5 "$OUT/azurite-install.log"; }
+      # the storage tests expect a migrated database, as buildnode_a's standing one is
+      export DATABASE_URL="postgresql://$(id -un)@localhost:5432/sample_project"
+      step "setup-migrate" "cargo run -q --locked -p sample_project-db --bin migrate_dir -- migrations"; fi
+    while IFS=$'\t' read -r g re; do [ "$g" = "$G" ] || continue
+      while IFS= read -r line; do lab=${line%%|*}; lab=${lab#T:}; cmd=${line#*|}; s8=$(git -C "$REPO" rev-parse --short=8 HEAD); step "$lab" "${cmd//__M8__/$s8}"; done < <(grep '^T:' "$H/steps.txt" | awk -F'|' -v re="$re" '{l=substr($1,3); if (l ~ re) print}')
+    done < "$H/groups.tsv" ;;
+esac
+{ echo "### $G"; echo; echo "| Exit | Step | Seconds |"; echo "|---|---|---|"; awk -F'\t' '{print "| "$1" | "substr($2,3)" | "$3" |"}' "$RES"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+cd "$REPO"; bash "$H/symbols.sh" backend/target tools/*/target || fail=1
+exit $fail

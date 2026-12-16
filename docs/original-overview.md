@@ -207,6 +207,7 @@ Top level:
 | Path | What it is |
 |---|---|
 | `train/bin/` | The services and the tools a person runs |
+| `train/github-full-run/` | Full runs of the product on GitHub: the start-and-read tool `fullrun.py` and what the runner executes (`docs/FULL-RUNS.md`) |
 | `train/bin/measure/` | Read-only measure tools, one question each (62 files; `docs/MEASURE-TOOLS.md`) |
 | `train/host/` | Scripts that run ON a build host |
 | `train/lib/` | Shared code: paths, the store, the collectors |
@@ -636,6 +637,7 @@ bash train/patches/main-batch-trial/test-main-batch-paths.sh <script dir>   # fa
 | `docs/MEASURE-TOOLS.md` | The read-only measure tools: the hourly scorecard, the profile, the red split and the pacing tools |
 | `docs/RUNBOOK.md` | What runs, where to look, how to switch each part off, the views and the tests |
 | `docs/DISK-JANITOR.md` | The disk janitor (`train/bin/disk_janitor.py`, built 12 Dec 2026, not installed): the one cleaner of a build host's disk, what it deletes and never deletes, the budget, the dry list, install and stop |
+| `docs/FULL-RUNS.md` | The daily full runs of main and integration on GitHub: schedule, process from a red to its fix, the open reds |
 | `docs/PLAN.md` | The v3 plan of 6 Dec 2026: the order, the constraints, the work packages, the operator's rulings, the night of 6 to 7 Dec |
 | `docs/SCHEDULER.md` | The engine: design, proof before switch-on, switching on and off, and a dated log of each pacing step |
 | `docs/CUTOVER.md` | Moving each loop from a hand-started process to its unit: the steps, the order, the rollback |
