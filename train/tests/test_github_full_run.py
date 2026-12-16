@@ -52,6 +52,32 @@ class Workflows(unittest.TestCase):
         self.assertNotIn('--features "$FEATURES,sample_project-crypto/test-short-key-cache"', t)
         self.assertIn("grep -q '^test-short-key-cache *=' crates/sample_project-crypto/Cargo.toml", t)
 
+    def test_billing_rounds_each_job_up_and_skips_jobs_without_a_machine(self):
+        t = "2026-12-16T00:00:00Z"
+        jobs = [["7", "success", t, "2026-12-16T00:01:01Z"], ["7", "success", t, "2026-12-16T00:00:05Z"], ["7", "skipped", t, t],
+                ["0", "cancelled", t, "2026-12-16T00:09:00Z"], ["7", "null", t, "null"]]
+        self.assertEqual(fr.billed_minutes(jobs, fr.epoch("2026-12-16T00:10:00Z")), 2 + 1 + 10)
+
+    def test_the_monthly_limit_stops_a_push(self):
+        with self.assertRaises(SystemExit):
+            fr.check_limit(False, spent=fr.LIMIT_USD)
+        fr.check_limit(False, spent=fr.LIMIT_USD - 1)
+        fr.check_limit(True, spent=fr.LIMIT_USD * 2)
+        real = fr.month_runs
+        fr.month_runs = lambda m: (_ for _ in ()).throw(RuntimeError("no answer"))
+        try:
+            with self.assertRaises(SystemExit):
+                fr.check_limit(False)
+        finally:
+            fr.month_runs = real
+
+    def test_only_ended_old_or_read_throwaway_branches_can_go(self):
+        self.assertTrue(fr.can_go("full-run/int-a", 8, True, set()))
+        self.assertTrue(fr.can_go("full-run/int-a", 0, True, {"full-run/int-a"}))
+        self.assertFalse(fr.can_go("full-run/int-a", 8, False, {"full-run/int-a"}))
+        self.assertFalse(fr.can_go("full-run/int-a", 6, True, set()))
+        self.assertFalse(fr.can_go("main", 99, True, {"main"}))
+
     def test_unknown_names_are_refused(self):
         for f in (lambda: fr.tests_workflow(["iceberg"]), lambda: fr.rest_files("main", ["nope"]), lambda: fr.rest_files("main", steps=["no bar"])):
             with self.assertRaises(SystemExit):

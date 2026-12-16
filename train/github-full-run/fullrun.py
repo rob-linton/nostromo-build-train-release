@@ -6,13 +6,19 @@
   fullrun.py only  <main|int> <sha> <suffix> --step 'label|command' [--step ...] [--dry]
   fullrun.py log   <run> <job name regex> [--out DIR]
   fullrun.py watch <run> [<run> ...]
+  fullrun.py cost  [--month YYYY-MM]
+  fullrun.py clean [--read NAME,NAME] [--delete]
 
 A run starts when a throwaway branch full-run/<main|int>-<suffix> is pushed: one commit on <sha> that adds the workflow.
 It is built with a private git index, so no worktree is touched and nothing is merged. <sha> must be the full 40
 characters: FETCH_HEAD can be moved by another session between two commands (16 Dec 2026, it named the wrong commit).
 --dry builds the commit and prints it, and pushes nothing. ci.yml stays disabled; these runs do not use it.
+A push is refused once the month's runs have cost LIMIT_USD (the Captain's ceiling is $1,000 a month), or when the cost
+cannot be read; --over-limit pushes anyway. clean lists the throwaway branches that can go (every run on them ended, and
+they are over 7 days old or named in --read) and deletes them only with --delete.
 """
 import argparse
+import calendar
 import os
 import re
 import subprocess
@@ -24,6 +30,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RUNNER = os.path.join(HERE, "runner")
 REPO = os.environ.get("FULLRUN_PRODUCT_REPO", "/home/reviewer/src/sample_project6")
 GH = "ExampleOrg/sample_project"
+WORKFLOWS = ("full-run-tests.yml", "full-run-rest.yml", "ci-scheduled.yml")  # the hand runs, then the daily schedule (#86988)
+USD_PER_MIN, LIMIT_USD = 0.006, 900
 TEST_JOBS = ("fmt", "analyze", "iceberg-tests", "sample_storage-api-tests", "sample_project-api-tests")
 SWAP = """      - name: More swap
         run: sudo fallocate -l 8G /swap-fr && sudo chmod 600 /swap-fr && sudo mkswap -q /swap-fr >/dev/null && sudo swapon /swap-fr; free -m
@@ -97,11 +105,97 @@ def rest_files(branch, groups=None, steps=None):
     return out
 
 
-def push(branch, sha, suffix, files, what, dry):
+def epoch(t):
+    return calendar.timegm(time.strptime(t, "%Y-%m-%dT%H:%M:%SZ"))
+
+
+def billed_minutes(jobs, now):
+    """GitHub rounds each job up to a whole minute. A job that is still running counts to now; one that never got a machine
+    (skipped, or cancelled while queued) counts nothing."""
+    total = 0
+    for runner, concl, start, end in jobs:
+        if concl == "skipped" or runner in ("", "0", "null") or start in ("", "null"):
+            continue
+        secs = (now if end in ("", "null") else epoch(end)) - epoch(start)
+        total += max(1, int(-(-secs // 60)))
+    return total
+
+
+def month_runs(month):
+    """[(run, branch, created, minutes)] of the month's full runs, every attempt counted. Raises when GitHub does not answer."""
+    y, m = map(int, month.split("-"))
+    span = f"{month}-01..{month}-{calendar.monthrange(y, m)[1]}"
+    out, now = [], time.time()
+    for wf in WORKFLOWS:
+        p = subprocess.run(["gh", "api", "--paginate", f"repos/{GH}/actions/workflows/{wf}/runs?per_page=100&created={span}",
+                            "-q", r'.workflow_runs[]|"\(.id)\t\(.head_branch)\t\(.created_at)"'], capture_output=True, text=True)
+        if p.returncode and "404" in p.stderr and wf == "ci-scheduled.yml":
+            continue  # not on main yet
+        if p.returncode:
+            raise RuntimeError(f"{wf}: {p.stderr.strip()[:200]}")
+        for line in p.stdout.splitlines():
+            run, branch, created = line.split("\t")
+            j = subprocess.run(["gh", "api", "--paginate", f"repos/{GH}/actions/runs/{run}/jobs?per_page=100&filter=all", "-q",
+                                r'.jobs[]|"\(.runner_id)\t\(.conclusion)\t\(.started_at)\t\(.completed_at)"'], capture_output=True, text=True)
+            if j.returncode:
+                raise RuntimeError(f"run {run}: {j.stderr.strip()[:200]}")
+            out.append((run, branch, created, billed_minutes([x.split("\t") for x in j.stdout.splitlines()], now)))
+    return sorted(out, key=lambda x: x[2])
+
+
+def cost(month, detail=True):
+    runs = month_runs(month)
+    minutes = round(sum(x[3] for x in runs))
+    if detail:
+        for run, branch, created, n in runs:
+            print(f"{created} {run} {branch} {n} min ${n * USD_PER_MIN:.2f}")
+    print(f"FULL-RUN-COST {month} runs={len(runs)} minutes={minutes} usd={minutes * USD_PER_MIN:.2f} limit={LIMIT_USD} "
+          "(list price, before included minutes; a running job counts so far)")
+    return minutes * USD_PER_MIN
+
+
+def check_limit(over, spent=None):
+    """Stop before a push when the month has reached the limit, or when nobody can say what it cost."""
+    if over:
+        return
+    try:
+        usd = cost(time.strftime("%Y-%m", time.gmtime()), detail=False) if spent is None else spent
+    except (RuntimeError, ValueError) as e:
+        sys.exit(f"fullrun.py: the month's cost could not be read, so nothing is pushed ({e}); --over-limit pushes anyway")
+    if usd >= LIMIT_USD:
+        sys.exit(f"fullrun.py: this month's full runs have cost ${usd:.0f}, the limit is ${LIMIT_USD}: nothing pushed (--over-limit pushes anyway)")
+
+
+def can_go(name, age_days, all_ended, read_names):
+    return name.startswith("full-run/") and all_ended and (age_days > 7 or name in read_names)
+
+
+def clean(read_names, delete):
+    for line in gh("api", "--paginate", f"repos/{GH}/git/matching-refs/heads/full-run/", "-q", '.[]|"\\(.ref)\t\\(.object.sha)"').splitlines():
+        ref, sha = line.split("\t")
+        name = ref[len("refs/heads/"):]
+        when = gh("api", f"repos/{GH}/git/commits/{sha}", "-q", ".committer.date")
+        runs = gh("run", "list", "-R", GH, "--branch", name, "-L", "50", "--json", "status", "-q", ".[].status").split()
+        if not when or not runs:
+            print(f"KEEP {name}: its date or its runs could not be read")
+            continue
+        age = (time.time() - epoch(when)) / 86400
+        if not can_go(name, age, set(runs) == {"completed"}, read_names):
+            print(f"KEEP {name}: {age:.1f} days old, {'all runs ended' if set(runs) == {'completed'} else 'a run is going'}")
+        elif delete:
+            p = subprocess.run(["git", "-C", REPO, "push", "-q", f"--force-with-lease={ref}:{sha}", "origin", f":{ref}"], capture_output=True, text=True)
+            print(f"{'DELETED' if p.returncode == 0 else 'NOT DELETED'} {name} {sha} {p.stderr.strip()[:160]}")
+        else:
+            print(f"WOULD DELETE {name} {sha}")
+
+
+def push(branch, sha, suffix, files, what, dry, over=False):
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         sys.exit("fullrun.py: give the full 40-character commit")
     if not re.fullmatch(r"[a-z0-9-]+", suffix):
         sys.exit("fullrun.py: the suffix is lower-case letters, digits and -")
+    if not dry:
+        check_limit(over)
     files[".github/full-run/symbols.sh"] = ("100755", read("symbols.sh"))
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, GIT_INDEX_FILE=os.path.join(tmp, "index"))
@@ -193,7 +287,7 @@ def main(argv):
     for c in ("tests", "rest", "only"):
         q = sub.add_parser(c)
         q.add_argument("branch", choices=("main", "int")); q.add_argument("sha"); q.add_argument("suffix")
-        q.add_argument("--dry", action="store_true")
+        q.add_argument("--dry", action="store_true"); q.add_argument("--over-limit", action="store_true")
         if c == "tests":
             q.add_argument("--jobs"); q.add_argument("--swap", action="store_true"); q.add_argument("--fresh-db", action="store_true")
         elif c == "rest":
@@ -202,7 +296,14 @@ def main(argv):
             q.add_argument("--step", action="append", required=True)
     q = sub.add_parser("log"); q.add_argument("run"); q.add_argument("regex"); q.add_argument("--out", default="/tmp/fullrun-logs")
     q = sub.add_parser("watch"); q.add_argument("runs", nargs="+")
+    q = sub.add_parser("cost"); q.add_argument("--month", default=time.strftime("%Y-%m", time.gmtime()))
+    q = sub.add_parser("clean"); q.add_argument("--read", default=""); q.add_argument("--delete", action="store_true")
     a = p.parse_args(argv)
+    if a.cmd == "cost":
+        cost(a.month)
+        return
+    if a.cmd == "clean":
+        return clean(set(a.read.split(",")) - {""}, a.delete)
     if a.cmd == "log":
         return log(a.run, a.regex, a.out)
     if a.cmd == "watch":
@@ -215,7 +316,7 @@ def main(argv):
     else:
         files = rest_files(a.branch, a.groups.split(",") if a.cmd == "rest" and a.groups else None, a.step if a.cmd == "only" else None)
         what = "the other checks" if a.cmd == "rest" else "named steps only"
-    push(a.branch, a.sha, a.suffix, files, what, a.dry)
+    push(a.branch, a.sha, a.suffix, files, what, a.dry, a.over_limit)
 
 
 if __name__ == "__main__":

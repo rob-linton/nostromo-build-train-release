@@ -58,12 +58,37 @@ named as such and never read as a pass.
 3. **Hand over a real red at once**, main's first: to the XO, with the test name, branch, commit, run and job, and the
    cause if read. The XO names one lane within the hour (agreed 16 Dec). One cause is one PR, on both branches when both have it.
 4. **Put it in the list below** with its owner. A red without an owner and a PR after 4 hours, or still open after a day,
-   goes to the top of the hourly report to the Captain.
+   goes to the XO again each hour. The Captain hears of open reds once a day, or at once when one blocks a release (the
+   observer, 16 Dec).
 5. **Prove the fix early.** A fix that needs something only GitHub's machine has (SoftHSM, for example) gets a small run of
    its own tests at the PR's head. Name the commit explicitly, never `FETCH_HEAD`: another session can move it.
    - A small run must show that tests ran: read the "N passed" count, not the green. A test file behind a feature passes with 0 tests when the
      feature is left out (16 Dec, 40 empty greens).
 6. **Close it only on evidence**: the next full run of that branch passes that test, by name. A merged PR does not close it.
+
+## Cost and clean-up (the observer's review, 16 Dec)
+
+- **The limit.** The Captain's ceiling is $1,000 a month. `fullrun.py cost` adds up the month's billed minutes (each job rounded up, every
+  attempt, hand runs and the daily schedule) at $0.006 a minute, before the included minutes. The hourly pass reads its last line
+  (`FULL-RUN-COST`). A hand push is refused at $900, or when the cost cannot be read; `--over-limit` pushes anyway. The daily schedule
+  does not go through this script, so change-revision-af0fcb14f needs its own check before it goes live.
+- **The right commit.** GitHub starts a schedule from main's workflow file. The integration job must print the commit it checked out and fail
+  when that is not integration's tip at the start of the run. To be built and proven in change-revision-af0fcb14f before it goes live.
+- **Throwaway branches.** `fullrun.py clean` lists the `full-run/*` branches that can go: every run on them ended, and older than seven days or
+  named in `--read`. It deletes only with `--delete`, and only that prefix. The runs and their logs stay on GitHub.
+
+## Tests that failed only on a shared database
+
+A fresh database per file gives a clear result, but it hides a real fault that shows only on data another feature left behind. So each
+one is listed with the reason found. "Test order" without a reason is not an answer.
+
+| Test file (shard) | Why it failed on the shared database | How sure |
+|---|---|---|
+| `pr_2026_12_07_s132c_run_token_exchange_tests`, 1 test (1) | `s142b_include_items_tests` had minted the runner's secret as the value this test uses as the wrong one | Read in both files |
+| `pr_2026_06_02_iceberg_column_labels_tests`, 9; `..._iceberg_cred_restricted_columns_tests`, 2 (4) | The admin's login answers 401. The file before them, `pr_2026_05_06_upload_chunk_race_tests`, empties tables and adds users with a dummy password hash | Likely: read, not tried. All pass on a fresh database (49693132103) |
+| `pr_2026_06_14_b13_ingest_status_tests`, 12; `..._relabel_restamp_tests`, 6; `pr_2026_07_24_nas_consent_read_tests`, 7 (9) | The login gives no token. The file before them, `pr_2026_05_26_totp_anti_replay_tests`, works with the admin's one-time codes | Likely: read, not tried, and not yet passed on a fresh database |
+| `pr_2026_09_24_mcp_governed_surface_no_throttle_tests`, 1 (9) | The admin's list call is denied a collection another file left behind | Hypothesis; the XO wants the fresh-database result by name |
+
 
 A full run never blocks or pauses a merge by itself (the operator, 9 Dec: PRs are never stopped). No test is skipped, retried
 or quarantined to turn a run green. Document citations are re-pointed only at the release cut (the Captain), so their two
