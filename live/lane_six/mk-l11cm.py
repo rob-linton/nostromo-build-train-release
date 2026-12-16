@@ -2,7 +2,7 @@ import sys
 s=sys.argv[1]; g=s[:8]
 def st(lab,cmd,out,bar,lane="@TL@ "):
     return "T:%s|( D=$HOME/review_lane/raw/named; mkdir -p $D; R=$D/%s-%s.out; export SAMPLECI_TEST_REQUIRE_PREREQS=1; %s%s > $R 2>&1; r=$?; echo \"RAW=$R rc=$r\"; grep -aE '^ *Running |^error|^test .*(FAILED|ignored)$|^test result:|SELF-SKIP|OPT-IN' $R | cut -c1-240 | head -n 120; grep -aE -A10 'panicked at' $R | cut -c1-400 | head -n 120; n=$(grep -aE '^test result:' $R | grep -oE '[0-9]+ passed' | awk '{s+=$1} END {print s+0}'); echo \"PASSED=$n bar=%d\"; [ \"$n\" -ge %d ] || r=1; exit $r )"%(lab,out,g,lane,cmd,bar,bar)
-conv=open('/tmp/lane_six/s-llmj.txt').read().strip().replace('5b090845',g)
+conv=open('/tmp/lane_six/s-llmk.txt').read().strip().replace('5b090845',g)
 up=open('/tmp/lane_six/s-ll20b.txt').read().strip().split('\n')[2].replace('5b090845',g).replace('binary(=pr_2026_12_08_notification_type_check_upgrade_order_tests)','binary(/migration|upgrade/)')
 A=["T:rustfmt-workspace|cargo fmt --all -- --check",
    st('sampleci-inference-whole','cargo test --locked --no-fail-fast -p sampleci-inference --features inference-engine,test-license-injection -- --test-threads=1','l11w-inf',41)]
