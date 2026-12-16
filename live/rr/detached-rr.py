@@ -46,6 +46,10 @@ if "--stdin-input" in argv[:_dd]:
 # rest of the script (15-17 KB measured; L6_WRAP_ALLOWANCE_BYTES, default 32768), against the same 131,071-byte limit. And it
 # applies to ANY number of words after "--": several words go into the .in as shlex.join(words), the exact text remote-run
 # runs for several words (build_train remote_run_command_text). A command under both checks is unchanged, byte for byte.
+L6_GNUT = ('if [ -x /usr/bin/gnutimeout ] && ! timeout --version 2>/dev/null | head -n 1 | grep -q "GNU coreutils"; then '
+           'l6gt="$HOME/review_lane/gnut"; mkdir -p "$l6gt" && printf \'%s\\n\' \'#!/bin/sh\' '
+           '\'PATH=${PATH#"$HOME/review_lane/gnut:"}; export PATH\' \'exec /usr/bin/gnutimeout "$@"\' > "$l6gt/timeout.$$" && '
+           'chmod 755 "$l6gt/timeout.$$" && mv -f "$l6gt/timeout.$$" "$l6gt/timeout" && PATH="$l6gt:$PATH" && export PATH; fi\n')
 L6_SSH_ARG_MAX = 131071   # build_train SSH_ARG_MAX (Linux MAX_ARG_STRLEN less 1)
 # L6-AUTO-IN-BEGIN
 
@@ -182,7 +186,12 @@ def popen(args, *a, **kw):
                    f'[ "$(sha256sum < "{inf}" | cut -c1-64)" = {hashlib.sha256(STDIN_DATA).hexdigest()} ] || '
                    f'{{ echo "DETACHED-INPUT-BAD tag={tag}: {inf} does not hash to the launch data"; '
                    f'echo "DETACHED-END rc=2 utc=$(date -u +%FT%TZ)"; exit 2; }}\n')
-        inner = pre + ("exec 3< <(sleep 86400); sp=$!; " + run_cmd +
+        # L6 16 Dec (XO ruling (a), 26.04 cut-over): build-2604's `timeout` is uutils 0.10.0, which hands an inherited ignored
+        # HUP/INT to its child (GNU 9.4 resets them), so a row's gate traps for INT/HUP never fire (l6b26c1
+        # test-gate-verdict-lines 26/28). Where /usr/bin/gnutimeout exists and `timeout` is not GNU, build_train's outer
+        # `setsid timeout --kill-after=60 ...` runs GNU timeout through a shim that drops itself from PATH before exec, so the
+        # row starts with 24.04's signal state and its own steps still see the host's timeout. A no-op on a GNU host.
+        inner = pre + L6_GNUT + ("exec 3< <(sleep 86400); sp=$!; " + run_cmd +
                  ' <&3; rc=$?; kill $sp 2>/dev/null; echo "DETACHED-END rc=$rc utc=$(date -u +%FT%TZ)"')
         log = f"$HOME/review_lane/detached/{tag}.log"; scr = f"$HOME/review_lane/detached/{tag}.sh"
         # L6 2 Dec 23:1xZ (XO MAJOR, #85120 class; L9 note (a)): the script travels on ssh's STDIN, not in the ssh argument.
