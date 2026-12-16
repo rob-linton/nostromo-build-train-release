@@ -22,7 +22,7 @@ live through change-revision-af0fcb14f once each branch has had one complete run
 
 ```
 python3 train/github-full-run/fullrun.py tests main <40-char sha> tests --swap     # API, Iceberg, sample_storage, format, analyze
-python3 train/github-full-run/fullrun.py rest  main <40-char sha> rest             # the other checks, 16 jobs
+python3 train/github-full-run/fullrun.py rest  main <40-char sha> rest             # the other checks, 15 jobs
 python3 train/github-full-run/fullrun.py only  int  <40-char sha> hsm --step 'crypto|cargo test --locked -p sample_project-crypto --lib'
 python3 train/github-full-run/fullrun.py log   <run> 'shard 4'                     # saves the log; says MACHINE when GitHub lost it
 python3 train/github-full-run/fullrun.py watch <run> <run>
@@ -33,6 +33,10 @@ Each starts by pushing a throwaway branch `full-run/<branch>-<suffix>`; add `--d
 buildnode_a), `run.sh` (one group's steps), `groups.tsv`, `steps.main.txt` and `steps.int.txt` (copied from buildnode_a on 16 Dec; they go
 stale when the product's checks change), `symbols.sh`, `azr/` (the Azure stand-in, dummy credentials only), and
 `api-fold-ci-run.sh` (the product's script plus the fresh-database switch, until that is merged there).
+
+**Not in the daily run: `api-cluster`** (the XO, 16 Dec: the Captain's order is single server only, and a red that concerns only
+clusters is not graded). It holds only the `api_cluster*` test programs, built with `cluster-mode`. `--groups api-cluster` still runs it by
+name. It lost its machine twice on 16 Dec while compiling two things at once; one at a time is not yet tried to the end.
 
 **A release gets its own run** (the XO, 16 Dec): the release's final commit is run by hand before it is published, and counts as
 main's run for the day. A real product red holds the release; a machine or setup red does not, but a test with no result is
@@ -83,5 +87,4 @@ Main's: revision-9badedea1 (change-revision-ead6c789b, change-revision-52987ddb4
 | both | storage `backup_restore_round_trip`, `kek_rotation_durability`; the Azure stand-in | Setup | Optimiser | Fixed, waits for the next run |
 | both | Iceberg: no swap loses the machine at about 22 minutes; swap without stripped builds fills the disk | Machine | Optimiser: both, swap and stripped builds | Being proven, see below |
 | both | API and sample_storage shards lose their machine: 16 of 20 without swap; with it, the first to end had a full result | Machine: memory, strongly indicated | Optimiser: 8 GB of swap | Being proven, see below |
-| both | `api-cluster` lost its machine twice with swap | Machine | Optimiser: one compiler at a time | Being proven, run reference-revision-2565ffba8 |
 | both | `check-anchors`; main also `check-chat-design-citations` | Citations | The release cut | Known |

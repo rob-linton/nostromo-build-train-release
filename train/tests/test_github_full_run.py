@@ -41,6 +41,12 @@ class Workflows(unittest.TestCase):
         self.assertIn("FOLD_FRESH_DB", str(d["sample_project-api-tests"]))
         self.assertIn("swap-fr", str(d["iceberg-tests"]))
 
+    def test_cluster_only_tests_are_not_daily_but_can_be_named(self):
+        g = lambda f: yaml.safe_load(f[".github/workflows/full-run-rest.yml"][1])["jobs"]["rest"]["strategy"]["matrix"]["group"]
+        self.assertNotIn("api-cluster", g(fr.rest_files("main")))
+        self.assertEqual(len(g(fr.rest_files("main"))), 15)
+        self.assertEqual(g(fr.rest_files("main", ["api-cluster"])), ["api-cluster"])
+
     def test_unknown_names_are_refused(self):
         for f in (lambda: fr.tests_workflow(["iceberg"]), lambda: fr.rest_files("main", ["nope"]), lambda: fr.rest_files("main", steps=["no bar"])):
             with self.assertRaises(SystemExit):

@@ -84,7 +84,7 @@ def rest_files(branch, groups=None, steps=None):
         groups = ["only"]
     if groups:
         m = re.search(r"        group: \[(.*)\]", wf)
-        known = [x.strip() for x in m.group(1).split(",")] + (["only"] if steps else [])
+        known = [x.split("\t")[0] for x in tsv.splitlines()] + ["crates-a", "crates-b"]  # api-cluster too: not daily, by name only
         if set(groups) - set(known):
             sys.exit(f"fullrun.py: unknown group {sorted(set(groups) - set(known))}; one of {known}")
         wf = wf.replace(m.group(0), "        group: [%s]" % ", ".join(groups))
