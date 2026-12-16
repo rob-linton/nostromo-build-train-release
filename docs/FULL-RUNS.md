@@ -69,7 +69,7 @@ and "a red has no owner" is the planned cover for that.
 ## Open reds (first runs: main revision-8f40f61f0, integration revision-8bc28ed0c)
 
 Integration's first run with every fix in: revision-faf6ebf6b, checks run reference-revision-12329fd24, tests run reference-revision-79d911b5b.
-Main's starts when change-revision-43757bf55 is merged.
+Main's: revision-9badedea1 (change-revision-ead6c789b, change-revision-52987ddb4 and change-revision-43757bf55 in), tests run reference-revision-b6a657f65, checks run reference-revision-15703c50a.
 
 | Branch | What | Kind | Owner and fix | State 16 Dec 01:40Z |
 |---|---|---|---|---|
@@ -77,7 +77,7 @@ Main's starts when change-revision-43757bf55 is merged.
 | main | pkcs11 `module_path_text_refuses_metacharacters_dotdot_and_relative` | Real | L4, change-revision-52987ddb4 | Merged revision-90f587f9f; its tests passed on GitHub at revision-5c6dd5870 |
 | integration | the same test | Real | L5, change-revision-93b14004a | Merged revision-faf6ebf6b; its tests passed on GitHub at revision-a3a3f3cd3 (run reference-revision-32b7cc283) |
 | integration | `governed_chat_budget_test` | Real | L5, change-revision-163ee8709 | Merged revision-e72af5b43; waits for the next run |
-| main | clippy, `pr_2026_12_16_kms_remembered_key_audit_tests.rs:62` | Real | L6, change-revision-43757bf55 | Open |
+| main | clippy, `pr_2026_12_16_kms_remembered_key_audit_tests.rs:62` | Real | L6, change-revision-43757bf55 | Merged revision-9badedea1; waits for that run |
 | integration | `pr_2026_12_15_s18_hsm_reconnect_tests`: no `test-short-key-cache` option there | Branch behind main | Next main-into-integration sync | Open |
 | integration | 37 tests in six API files (shard 4: 11; shard 9: 26), most failing at login | Test order; one of them, `governed_retrieval_reads_still_authorization_gated_both_halves`, not yet explained | Optimiser: a fresh database per test file | Being proven, runs 49693132103 and the one below |
 | both | storage `backup_restore_round_trip`, `kek_rotation_durability`; the Azure stand-in | Setup | Optimiser | Fixed, waits for the next run |
