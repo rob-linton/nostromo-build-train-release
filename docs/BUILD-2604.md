@@ -46,6 +46,14 @@ Not covered yet, added in the order rows use them. A row that needs one is count
 
 - 16 Dec 2026, 04:12Z: the sample_project-api tests at main revision-e8c33d0e2 (`shadow-api.sh`), against GitHub run reference-revision-b5123f491 (24.04, PostgreSQL 16,
   the same commit). Restarted at 04:27Z with the 10 shards side by side: run one file at a time, the suite used one of 48 cores.
+- Result (06:22Z): 13,836 passed, 2 failed, in 1 h 55 min on one machine (GitHub: 10 machines, up to 105 min). Compared by test name with
+  GitHub's 24.04 run, the same 11,019 tests ran on both: 10,990 ok, 27 ignored, 2 failed on each. Two results differ:
+  - `pr_2026_12_15_s19_3a_kmip_switch_routes_tests::lockout_verify_clears_only_the_refusal_recorded_for_the_credential_it_accepted`
+    FAILS on 24.04 and passes on 26.04 (L4: localhost resolves to ::1 first on 24.04, while the fake listens on 127.0.0.1).
+  - `pr_2026_12_04_s1325_guide_timing_tests::measure_guide_time_with_and_without_holders_under_a_soft_deleted_folder` passes on 24.04
+    and FAILS on 26.04: slope 0.9313 us per hidden holder against an MDD of 0.0499 (diff p50 18.6 ms at 20,000 holders). Re-run alone
+    on the idle machine to separate load from PostgreSQL 18.
+  - The W1 tripwire fails the same way on both (change-revision-390df9721's `chat_on_runner`): a product red, not a system difference.
 
 ## What differs on 26.04
 
