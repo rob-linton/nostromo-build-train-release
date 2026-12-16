@@ -241,6 +241,7 @@ Important files:
 | `train/host/rowscan.py` | Runs on a build host: reads the row logs, prints one JSON line per changed row |
 | `train/host/armleft.sh` | Runs on a build host: lists or ends leftover processes of finished check arms |
 | `train/host/sshd-maxstartups.sh` | Runs on a build host: the ssh server's connection limit (`apply`, `status`, `undo`) |
+| `train/host/build-2604/` | `launch.sh` (starts nothing without `--go`), `bring.sh` and `setup.sh`: the Ubuntu 26.04 build machine (`docs/BUILD-2604.md`) |
 | `train/lib/trainlib.py` | Paths, the store's schema, `db()`, `emit()`, `kv_get()`, `kv_set()`, `ssh_host()` |
 | `train/lib/collect_*.py` | Collectors: admission, controls, loops, merge, queues, signer, unions |
 | `train/lib/schedstate.py` | Which engine decides, and the stall and overload tests the guard and the watchdog share |
@@ -638,6 +639,7 @@ bash train/patches/main-batch-trial/test-main-batch-paths.sh <script dir>   # fa
 | `docs/RUNBOOK.md` | What runs, where to look, how to switch each part off, the views and the tests |
 | `docs/DISK-JANITOR.md` | The disk janitor (`train/bin/disk_janitor.py`, built 12 Dec 2026, not installed): the one cleaner of a build host's disk, what it deletes and never deletes, the budget, the dry list, install and stop |
 | `docs/FULL-RUNS.md` | The daily full runs of main and integration on GitHub: schedule, process from a red to its fix, the open reds |
+| `docs/BUILD-2604.md` | The Ubuntu 26.04 build machine: state, how to bring it up, the rules until the swap |
 | `docs/PLAN.md` | The v3 plan of 6 Dec 2026: the order, the constraints, the work packages, the operator's rulings, the night of 6 to 7 Dec |
 | `docs/SCHEDULER.md` | The engine: design, proof before switch-on, switching on and off, and a dated log of each pacing step |
 | `docs/CUTOVER.md` | Moving each loop from a hand-started process to its unit: the steps, the order, the rollback |
