@@ -68,6 +68,9 @@ and "a red has no owner" is the planned cover for that.
 
 ## Open reds (first runs: main revision-8f40f61f0, integration revision-8bc28ed0c)
 
+Integration's first run with every fix in: revision-faf6ebf6b, checks run reference-revision-12329fd24, tests run reference-revision-79d911b5b.
+Main's starts when change-revision-43757bf55 is merged.
+
 | Branch | What | Kind | Owner and fix | State 16 Dec 01:40Z |
 |---|---|---|---|---|
 | main | sample_project-api unit tests did not compile (`AclEntry`) | Real | change-revision-ead6c789b | Merged revision-e9f6b34e5; waits for the next run |
@@ -76,8 +79,9 @@ and "a red has no owner" is the planned cover for that.
 | integration | `governed_chat_budget_test` | Real | L5, change-revision-163ee8709 | Merged revision-e72af5b43; waits for the next run |
 | main | clippy, `pr_2026_12_16_kms_remembered_key_audit_tests.rs:62` | Real | L6, change-revision-43757bf55 | Open |
 | integration | `pr_2026_12_15_s18_hsm_reconnect_tests`: no `test-short-key-cache` option there | Branch behind main | Next main-into-integration sync | Open |
-| integration | 11 tests in two Iceberg label files (API shard 4) | Test order | Optimiser: a fresh database per test file | Being proven, run reference-revision-34d8cda5e |
+| integration | 37 tests in six API files (shard 4: 11; shard 9: 26), most failing at login | Test order; one of them, `governed_retrieval_reads_still_authorization_gated_both_halves`, not yet explained | Optimiser: a fresh database per test file | Being proven, runs 49693132103 and the one below |
 | both | storage `backup_restore_round_trip`, `kek_rotation_durability`; the Azure stand-in | Setup | Optimiser | Fixed, waits for the next run |
-| both | Iceberg tests ran out of disk | Machine | Optimiser: symbols stripped, no swap file | Being proven, runs 49692314612 and 49692320547 |
-| both | API and sample_storage shards lose their machine | Machine, cause not proven | Optimiser: swap; diagnostic 49689006728 | Open |
+| both | Iceberg: no swap loses the machine at about 22 minutes; swap without stripped builds fills the disk | Machine | Optimiser: both, swap and stripped builds | Being proven, see below |
+| both | API and sample_storage shards lose their machine: 16 of 20 without swap; with it, the first to end had a full result | Machine: memory, strongly indicated | Optimiser: 8 GB of swap | Being proven, see below |
+| both | `api-cluster` lost its machine twice with swap | Machine | Optimiser: one compiler at a time | Being proven, run reference-revision-2565ffba8 |
 | both | `check-anchors`; main also `check-chat-design-citations` | Citations | The release cut | Known |

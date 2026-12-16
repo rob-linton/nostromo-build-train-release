@@ -30,6 +30,10 @@ SWAP = """      - name: More swap
 """
 
 
+MEM = """          ( while :; do echo "MEM $(date -u +%T) $(free -m | awk '/Mem/{printf "avail=%s ",$7} /Swap/{printf "swapused=%s/%s",$3,$2}') disk=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)G top=$(ps -eo rss,comm --sort=-rss | sed -n 2p | tr -s ' ')"; sleep 60; done ) & MEMPID=$!; trap 'kill $MEMPID 2>/dev/null' EXIT
+"""
+
+
 def read(name):
     with open(os.path.join(RUNNER, name)) as f:
         return f.read()
@@ -47,6 +51,8 @@ def tests_workflow(jobs=None, swap=False, fresh_db=False):
     if swap:
         a = "      - uses: ./.github/actions/reclaim-runner-disk\n"
         s = once(s, a, a + SWAP, 3)
+        # memory and disk into the live log, so a lost machine still leaves its last readings
+        s = once(s, "          set +e\n", "          set +e\n" + MEM, 3)
     if fresh_db:
         a = "          PROGRAMS: ${{ steps.select.outputs.programs }}\n"
         s = once(s, a, a + "          FOLD_FRESH_DB: '1'\n")
