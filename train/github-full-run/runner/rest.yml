@@ -12,6 +12,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: never
   RUST_BACKTRACE: 1
+  # buildcheck's CodeQL defaults to 16 threads (worker_b's size); a runner has 2
+  BUILDCHECK_CODEQL_THREADS: 2
 jobs:
   rest:
     name: rest ${{ matrix.group }}

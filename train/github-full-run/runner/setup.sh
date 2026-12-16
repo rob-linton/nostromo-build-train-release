@@ -24,10 +24,15 @@ mkdir -p "$HOME/.cargo/bin"
 curl -fsSL --retry 3 https://get.nexte.st/0.9.149/linux | tar -xz -C "$HOME/.cargo/bin"
 curl -fsSL --retry 3 https://github.com/rust-lang/mdBook/releases/download/v0.4.52/mdbook-v0.4.52-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C "$HOME/.cargo/bin"
 curl -fsSL --retry 3 https://github.com/EmbarkStudios/cargo-deny/releases/download/0.19.7/cargo-deny-0.19.7-x86_64-unknown-linux-musl.tar.gz | tar -xz -C /tmp && cp /tmp/cargo-deny-0.19.7-x86_64-unknown-linux-musl/cargo-deny "$HOME/.cargo/bin/"
+# the security group's advisory scan (buildcheck audit) calls `cargo audit`, which a GitHub runner lacks (16 Dec: "no such command: `audit`"); worker_b has 0.22.2
+curl -fsSL --retry 3 https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.22.2/cargo-audit-x86_64-unknown-linux-musl-v0.22.2.tgz | tar -xz -C /tmp && cp /tmp/cargo-audit-x86_64-unknown-linux-musl-v0.22.2/cargo-audit "$HOME/.cargo/bin/"
+# CodeQL on 2 cores and 7 GB: by default it gave the evaluator a 530 MiB heap and ran out (16 Dec, rust and js scans). 5632 MB gives a 2.3 GB heap
+# plus 2.1 GB off-heap; the CLI reads options from this file for every command that takes them
+mkdir -p "$HOME/.config/codeql" && printf -- '--ram 5632\n' > "$HOME/.config/codeql/config"
 [ -n "${FLUTTER_ROOT:-}" ] && ln -sfn "$FLUTTER_ROOT" "$HOME/flutter"
 # the product's pinned Rust, installed now: a first cargo call that installs it mixes rustup's lines into scripts that read cargo's output
 ( cd backend && { rustup toolchain install 2>&1 | tail -2; rustup component add clippy rustfmt 2>&1 | tail -1; cargo --version; } ) || exit 1
 # 2 cores and 7 GB: 8 GB more swap, so two compile jobs fit
 sudo fallocate -l 8G /swap-fr && sudo chmod 600 /swap-fr && sudo mkswap -q /swap-fr >/dev/null && sudo swapon /swap-fr; free -g | sed -n 2,3p
 git fetch -q --depth=1 origin main:refs/remotes/origin/main 2>/dev/null || true
-for t in cargo-deny node promtool cargo-nextest mdbook tesseract pdftocairo redis-sentinel flutter; do printf 'TOOL %s %s\n' "$t" "$(PATH=$O/bin:$HOME/.cargo/bin:$O/node-v24.22.3/bin:$HOME/flutter/bin:$PATH command -v $t || echo MISSING)"; done
+for t in cargo-deny cargo-audit node promtool cargo-nextest mdbook tesseract pdftocairo redis-sentinel flutter; do printf 'TOOL %s %s\n' "$t" "$(PATH=$O/bin:$HOME/.cargo/bin:$O/node-v24.22.3/bin:$HOME/flutter/bin:$PATH command -v $t || echo MISSING)"; done
