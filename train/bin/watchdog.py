@@ -130,6 +130,19 @@ SILENT_LOGS = {   # loop -> (log, threshold): three periods of the loop, rounded
     "union-prune": (os.path.join(T.UNION, "prune-loop.log"), SILENT_PRUNE_S),
     "merge-main": (MERGE_LOG, SILENT_MERGE_S),
 }
+# 16 Dec 2026 (observer, 16:41Z): automerge.log grows only on a merge or a refusal; the loop's every round (GUARD OK, ROUND
+# held=N) goes to its unit output. A loop with only held or waiting entries was called silent while it ran a round a minute.
+# Liveness is the newer of the two files.
+MERGE_MAIN_OUT = os.path.join(T.RR, "loop-logs", "train-merge-main.out")
+SILENT_EXTRA = {"merge-main": (MERGE_MAIN_OUT,)}
+
+
+def silent_log_mtimes():
+    out = {}
+    for loop, (path, _) in SILENT_LOGS.items():
+        ms = [m for m in [mtime(path)] + [mtime(x) for x in SILENT_EXTRA.get(loop, ())] if m is not None]
+        out[loop] = max(ms) if ms else None
+    return out
 ARM_WORKER = os.environ.get("TRAIN_ARM_WORKER", os.path.join(os.path.dirname(T.RR.rstrip("/")), "arm_worker"))
 ARM_UNIT_GLOBS = ("l6-arm-*", "l6-armpar-*")
 ARM_LOG = re.compile(r"^run-.+-par\.log$")              # an arm appends `ARM <PR> ...` at its start and `ARM-DONE` at its end
@@ -1701,7 +1714,7 @@ def gather(c, now=None, inject=None, dry=False):
     m = re.search(r"LOOP2-EXIT rc=(\d+)", last[0]) if last else None
     f["loop2_exit"] = int(m.group(1)) if m else None
     f["loop2_tail"] = one_line(last[0], 200) if last else ""
-    f["logs"] = {loop: mtime(path) for loop, (path, _) in SILENT_LOGS.items()}
+    f["logs"] = silent_log_mtimes()
     # the union prune loop writes its log only when a branch tip or a merge queue changed since its last pass (its marker
     # file holds what it last saw), or a chain row is stuck: with nothing changed, a quiet log is the loop doing its job
     f["prune_marker_m"] = mtime(PRUNE_MARKER)

@@ -268,6 +268,24 @@ def c_signer_log_silent_45_min():
 
 
 @case
+def c_merge_main_liveness_reads_its_round_output_too():
+    import tempfile
+    d = tempfile.mkdtemp()
+    log, out = os.path.join(d, "automerge.log"), os.path.join(d, "train-merge-main.out")
+    for p, age in ((log, 1800), (out, 30)):
+        open(p, "w").write("x\n"); os.utime(p, (NOW - age, NOW - age))
+    keep = (W.SILENT_LOGS, W.SILENT_EXTRA)
+    try:
+        W.SILENT_LOGS = {"merge-main": (log, 600)}
+        W.SILENT_EXTRA = {"merge-main": (out,)}
+        eq(W.silent_log_mtimes()["merge-main"], NOW - 30, "a round a minute in the unit output is a live loop")
+        os.remove(out)
+        eq(W.silent_log_mtimes()["merge-main"], NOW - 1800, "without the output file, automerge.log alone, as before")
+    finally:
+        W.SILENT_LOGS, W.SILENT_EXTRA = keep
+
+
+@case
 def c_prune_and_merge_logs_only_count_with_a_queue():
     f = healthy()
     f["logs"].update({"union-prune": NOW - 1900, "merge-main": NOW - 1300})
