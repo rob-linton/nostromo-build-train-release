@@ -184,7 +184,7 @@ EXL=$(awk 'NF && $1 !~ /^#/ {print $1}' "$(dirname "$0")/SLOT-EXCLUSIVE" 2>/dev/
 if [ -n "$EXL" ]; then K=(); for x in "${L[@]}"; do grep -qx "$x" <<< "$EXL" || K+=("$x"); done; L=("${K[@]}"); fi
 [ ${#L[@]} -gt 0 ] || { echo "slotpick: no known slot letter in: $*; printing nothing (queue-X default applies)" >&2; alog NONE; exit 0; }
 [ "${SLOTPICK_V3_LIST:-}" = 1 ] && { printf '%s\n' "${L[@]}"; exit 0; }   # v3 hand-over check: this call's candidate slots, one a line; no host read, nothing written
-BH=${SLOTPICK_BH:-/var/tmp/lane-fleet/bh.sh}; LED=${SLOTPICK_LEDGER:-/var/tmp/example-lane/rr/slotpick-recent.txt}; now=$(date +%s)
+BH=${SLOTPICK_BH:-/var/tmp/example-lane/rr/bh-train.sh}; LED=${SLOTPICK_LEDGER:-/var/tmp/example-lane/rr/slotpick-recent.txt}; now=$(date +%s)
 # L9 2 Dec (XO): every stderr line also goes to the ledger as a '# <epoch>' line (callers often send stderr to /dev/null),
 # and the scoring + ledger write is serialised on the ledger lock, so two launches seconds apart no longer take the same free slot.
 say() { echo "slotpick: $*" >&2; echo "# $(date +%s) $*" >> "$LED" 2>/dev/null; }
