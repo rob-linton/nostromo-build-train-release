@@ -55,6 +55,19 @@ Not covered yet, added in the order rows use them. A row that needs one is count
     on the idle machine to separate load from PostgreSQL 18.
   - The W1 tripwire fails the same way on both (change-revision-390df9721's `chat_on_runner`): a product red, not a system difference.
 
+## Before the swap (the observer's ruling, 16 Dec 2026 17:45 AEDT, through the XO)
+
+1. The guide-timing test alone, 3 tries (load or PostgreSQL 18), and L7's window measurement (hide the folder, time the call every
+   10 s until it is fast, with n_dead_tup, last_autovacuum and the gram table's reloptions), run by the optimiser from L7's script.
+2. The other row kinds, by hand, at a head worker_b ran them for, compared by test name: frontend and chat (pub get, analyze, unit),
+   sampleci-ctl, iceberg, the package build, and the gates test-addon-offline-install `--suite resolute`, test-frontdoor-tls12-toggle and
+   test-frontdoor-tls-offer. build-2604 has what they need: `unshare -Ur true` returns 0, OpenSSL 3.5.5, /usr/sbin/nginx, no sudo used.
+   Runner: `rk-run.sh` / `rk-all.sh` (step lines from rr/launch/<tag>.json), logs in ~builder/rk/<tag>/run.log.
+3. The signer proof: no live launcher or signer change before the swap. L6 gives the step commands for ten recent merged heads, the
+   optimiser runs them on build-2604, L9 reads those logs with a COPY of the signer and compares each verdict with the live verdict
+   worker_b's rows got. Ten of ten the same, any difference explained by name. Thursday, after 43. The live host entry is made once,
+   at the swap. Swap target: Friday 18 Dec.
+
 ## What differs on 26.04
 
 - `ls`, `date`, `mkdir` and `sudo` are Rust rewrites. Lock with `flock`, never with `mkdir`.
