@@ -111,3 +111,11 @@ Not covered yet, added in the order rows use them. A row that needs one is count
 - A script that writes to `/etc/postgresql/16` does nothing on 18 and says nothing (lane 11: point-in-time backup was silently off that way).
 - Already on 26.04: node_a (main's tip checks, PostgreSQL 18.7), and every GitHub full run of 16 Dec before revision-be163dbe5. On GitHub the API tests
   used PostgreSQL 16 in a container, so they are not yet proven on 18.
+
+## Passwordless sudo for builder (17 Dec 2026 13:18Z)
+
+The ten-heads proof's row `l6gv16952-revision-f8ece96bf-o` failed `T:test-kms-egress-enforced` rc 2 on build-2604: "COULD NOT LOOK: needs
+passwordless sudo to start system units". On worker_b `sudo -n -l` shows builder `(ALL) NOPASSWD: ALL`; build-2604 had none. A
+host-setup difference, not 26.04. The Captain authorised the fix in the optimiser session ([private quotation omitted], about 00:1x
+AEDT 17 Dec). Done through the `ubuntu` account: `/etc/sudoers.d/90-builder-nopasswd` (`builder ALL=(ALL) NOPASSWD: ALL`, 0440,
+`visudo -c` clean, sha256 revision-8663e0f1f...2838). Undo: `sudo rm /etc/sudoers.d/90-builder-nopasswd`. The row is re-run alone.
