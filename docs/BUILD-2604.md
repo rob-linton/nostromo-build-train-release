@@ -74,7 +74,8 @@ Not covered yet, added in the order rows use them. A row that needs one is count
    (worker_b runs only the noble suite). It reproduces at main's tip revision-816c90bd3, which has change-revision-07d7a89a2 (ADDON-RC=2, 07:30Z), so it is not
    an old copy of the test. L5 (07:4xZ, reproduced on the fleet box): a TEST-RECIPE defect, not the bundle. The bundle upgrades passwd
    to the archive's version, whose postinst requires the shadow group at gid 42, but the test's base recipe
-   (test-addon-offline-install.sh:163) sets every gid to 0. L5 fixes the test (a new base revision) and asks for a re-run on build-2604.
+   (test-addon-offline-install.sh:163) sets every gid to 0. L5's fix, change-revision-34831f84c at revision-f7060c5af (recipe 5, a groupadd shim for the true gid),
+   PASSES on build-2604: N1-N5, rc 0, 08:27Z 16 Dec. The 26.04 bundle is now named sampleci-ocr-offline_<v>_<arch>.tar.gz.
    The frontdoor TLS pair passes on 26.04 (tls12-toggle rc 0, tls-offer rc 0).
    Final step-by-step comparison (07:50Z, all three rows ended; 27 step labels): 20 SAME exit code on both machines (rustfmt, the
    analyzers, the six i18n steps, the named API, crypto, Iceberg and sample_storage tests, chat-named-tests, frontend-unit red on both,
