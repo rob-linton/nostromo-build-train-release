@@ -4,7 +4,7 @@
 # Reads every 30 s; ends when ~/fsched/POOL-GUARD-OFF exists. Stopping = the observer's order "stop the loop at once" under 30.
 R=$HOME/fsched
 while [ ! -e "$R/POOL-GUARD-OFF" ]; do
-  f=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9); echo "$(date -u +%FT%TZ) guest_free=${f}G" > "$R/pool-guard.last"
+  f=$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9); echo "$(date -u +%FT%TZ) guest_free=${f}G" | tee "$R/pool-guard.last" >> "$R/pool-guard.log"
   if [ "$f" -lt "${POOL_GUARD_G:-55}" ]; then
     echo "$(date -u +%FT%TZ) POOL-GUARD stopped the loop: guest free ${f}G" >> "$R/loop.log"
     touch "$R/NO-NEW-PASS"
