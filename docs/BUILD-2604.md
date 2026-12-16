@@ -142,3 +142,12 @@ The XO's gap after the cutover: KMIP and DB-path rows read NO DATA on build-2604
   crontab line. Script: build-2604 `~/bring/pg2-2604.sh`.
 - **KMIP test server**: main's `scripts/kmip-test-server/start.sh` `fetch`, `start`, `check` (Cosmian 5.30.0 FIPS, pinned sha256s),
   user unit `sampleci-kmip-test`, 127.0.0.1:5696, PKI in `~/.sampleci-kmip-test/pki`; check OK, a client from another CA refused.
+
+## uutils `timeout` (17 Dec 2026 ~14:17Z, lane 6)
+
+26.04's `timeout` is uutils coreutils 0.10.0. It passes an inherited ignored HUP or INT on to its child (GNU 9.4 resets them), so
+every row step on build-2604 ran with INT and HUP ignored, and `test-gate-verdict-lines`' INT and HUP arms went red there. Lane 6's
+fix in `rr/detached-rr.py` (`L6_GNUT` prefix; rr/CHANGES; backup `.bak-l6-gnut-20261216T141649Z`): on a host with
+`/usr/bin/gnutimeout` and a non-GNU `timeout`, the row's outer timeout runs GNU's through `~/review_lane/gnut/timeout`; row steps
+still see the host's own uutils `timeout`. Proof: launch 5228 `l6b26rv`, checks=28 failed=0. A 26.04 difference that customers'
+hosts share: whether product scripts that call `timeout` need the same care is for the 26.04 differences list.
