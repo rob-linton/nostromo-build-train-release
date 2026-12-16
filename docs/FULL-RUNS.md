@@ -59,10 +59,10 @@ named as such and never read as a pass.
    cause if read. The XO names one lane within the hour (agreed 16 Dec). One cause is one PR, on both branches when both have it.
 4. **Put it in the list below** with its owner. A red without an owner and a PR after 4 hours, or still open after a day,
    goes to the top of the hourly report to the Captain.
-   - A small run must show that tests ran: read the "N passed" count, not the green. A test file behind a feature passes with 0 tests when the
-     feature is left out (16 Dec, 40 empty greens).
 5. **Prove the fix early.** A fix that needs something only GitHub's machine has (SoftHSM, for example) gets a small run of
    its own tests at the PR's head. Name the commit explicitly, never `FETCH_HEAD`: another session can move it.
+   - A small run must show that tests ran: read the "N passed" count, not the green. A test file behind a feature passes with 0 tests when the
+     feature is left out (16 Dec, 40 empty greens).
 6. **Close it only on evidence**: the next full run of that branch passes that test, by name. A merged PR does not close it.
 
 A full run never blocks or pauses a merge by itself (the operator, 9 Dec: PRs are never stopped). No test is skipped, retried
