@@ -1,7 +1,7 @@
 #!/bin/bash
 # L6 1 Dec (XO lever 3b): RAM, fsync-off PostgreSQL 16 for slot test rows, on 127.0.0.12:5432, data in /dev/shm/l6-rampg.
 # Mirrors l6-pg2's pg_hba (builder/postgres trust, others scram) and the observer's pg-settings.txt. Idempotent: refuses if running.
-set -u; B=/usr/lib/postgresql/16/bin; R=/dev/shm/l6-rampg; DD=$R/data
+set -u; B=/usr/lib/postgresql/18/bin; R=/dev/shm/l6-rampg; DD=$R/data
 if [ -s $DD/postmaster.pid ] && $B/pg_ctl -D $DD status >/dev/null 2>&1; then echo "RAMPG-ALREADY-RUNNING"; exit 0; fi
 mkdir -p $R/sock; chmod 700 $R
 [ -s $DD/PG_VERSION ] || $B/initdb -D $DD -U postgres --auth-local=trust --auth-host=scram-sha-256 -E UTF8 > $R/initdb.log 2>&1 || { echo "INITDB-FAIL"; tail -n 5 $R/initdb.log; exit 3; }
