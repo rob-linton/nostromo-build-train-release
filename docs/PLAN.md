@@ -637,3 +637,11 @@ the cut by the observer's ruling.
 | Question | His answer |
 |---|---|
 | May I delete the throwaway `full-run/*` branches the GitHub full runs leave on the product repo (40 today)? | [private quotation omitted]: standing permission, once a day, only `full-run/*` branches whose runs have all ended and that are over 7 days old (`fullrun.py clean --delete`); never main, integration or any other branch |
+
+## The Captain's word of 16 Dec 2026, about 22:13 AEDT (in the optimiser's terminal)
+
+- He asked [private quotation omitted] Nothing had stopped: 61 merges in 6 h, 7 PRs ready, every lane
+  busy (the XO's status, 22:11 AEDT). The train had drained for lack of ready PRs; worker_b was at 36% of slots with no wait.
+- [private quotation omitted], then: **"we can add a second worker on each remote machine"**. One more lane on each of the
+  remote machines (L10's, L11's and L12's): three in all. The XO starts and assigns them (relayed 11:1xZ); the observer has it.
+  The train's room then: about 1.5 to 2 times the day's PR flow before rows wait, so no slot change.
