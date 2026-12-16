@@ -1,7 +1,7 @@
 # The Ubuntu 26.04 build machine
 
-State, 16 Dec 2026 02:46Z: **scripts written, machine not started.** The optimiser leads. The launch waits for the Captain's own
-yes in the optimiser's session, because AWS is read-only for agents.
+State, 16 Dec 2026 03:08Z: **running, being set up, shadow only.** The Captain said yes in the optimiser's session at about 03:06Z (14:06 AEDT).
+Instance `i-revision-263203a69`, private IP 192.0.2.243, disk `vol-revision-67145219d`. The optimiser leads.
 
 **Why.** The appliance moves to Ubuntu 26.04 with PostgreSQL 18 before the release candidate of about 9 January. Release 43 stays
 on 24.04 with PostgreSQL 16. The order, as the observer and the XO relayed it (16 Dec, 02:34:30Z): [private quotation omitted].
@@ -12,6 +12,7 @@ on 24.04 with PostgreSQL 16. The order, as the observer and the XO relayed it (1
 |---|---|---|
 | Size | c7i.12xlarge, 48 cores, 92 GB | the same |
 | System | 24.04.5, PostgreSQL 16, Redis 7.0 | 26.04, PostgreSQL 18.7, Redis 8.0 |
+| Other 24.04 machines | node_d buildnode_a (VM 9300, lent to the lanes) | The fleet box, node_a and node_b-1 are already on 26.04.1 (read 03:07Z); node_b-2 did not answer |
 | Disk | 8 TB, 2.6 TB used | 4 TB, the same speed, encrypted |
 | Access | ssh only | the same security group and key, no AWS role |
 | `builder` | has passwordless sudo | no sudo: no test row uses it |
