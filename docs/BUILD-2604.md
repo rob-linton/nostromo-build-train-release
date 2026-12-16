@@ -119,3 +119,16 @@ passwordless sudo to start system units". On worker_b `sudo -n -l` shows builder
 host-setup difference, not 26.04. The Captain authorised the fix in the optimiser session ([private quotation omitted], about 00:1x
 AEDT 17 Dec). Done through the `ubuntu` account: `/etc/sudoers.d/90-builder-nopasswd` (`builder ALL=(ALL) NOPASSWD: ALL`, 0440,
 `visudo -c` clean, sha256 revision-8663e0f1f...2838). Undo: `sudo rm /etc/sudoers.d/90-builder-nopasswd`. The row is re-run alone.
+
+## The cutover (17 Dec 2026 13:39:45Z = 00:39:45 AEDT)
+
+On the Captain's [private quotation omitted] (43 checked 12:52:26Z). Lane 6 switched at 13:39:45Z: the
+launcher's `env-worker_b.sh` and `rr/ssh-interim.sh` worker_b case now reach build-2604 (198.51.100.4), so the train's state scan,
+reaper, disk janitor and picker read it under the name `worker_b` with no code change (`trainlib.HOSTS` untouched: the kept slot
+names are worker_b's, `0 1 2 2j 2k 3 4 5 6 7 l m n o t u v`, 17; `2c 2g w` retired). `bh.sh worker_b` still reaches the OLD box.
+Lane 9's signer credits build-2604 rows (probe `l4q17134-revision-da1fe0a27-v`, rc 0, credited green). The ten-heads proof was stopped at
+13:35:55Z after 24 of 68 rows (logs in build-2604 `~/proof10/detached/`): no 26.04 product difference; the differences were
+builder's sudo (fixed), the SoftHSM path test at an old head (fixed on main by change-revision-52987ddb4) and a missing proof input.
+Still on the OLD box, draining: the 24.04 twin rows, lcpl, lcpm; they show 'lost' in the rows DB after 30 min, which is expected.
+Arms still bind only on worker_b until lane 9 confirms an arm bound from build-2604. Then worker_b is STOPPED (never terminated),
+kept until 4 January, under the Captain's advance authorisation.
