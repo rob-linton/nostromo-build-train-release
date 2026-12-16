@@ -163,3 +163,11 @@ node_d-buildnode_a until 4 January; lane 9's signer stopped reading the old box 
 **Never write `HOST-STOPPED-worker_b`:** `trainlib.host_stopped('worker_b')` is read by evlog, disk_janitor, watchdog, guest
 intake, guest_gate and slot-mover, and the train's `worker_b` is build-2604; the flag would blind the train to its live host.
 `/var/tmp/lane-fleet/bh.sh worker_b` reaches the stopped old box and now fails; the train's route is `rr/bh-train.sh`.
+
+## The amd64v3 apt variant (found 17 Dec 2026, by L6)
+
+build-2604 carries `APT::Architecture-Variants "amd64v3"` in `/etc/apt/apt.conf.d/99enable-amd64v3` and `90arch-variant`
+(dated 11 Dec, from the source image, not a package). Its gcc is the v3 variant, so C dependencies compile at x86-64-v3,
+and offline bundles fetched there are amd64v3 .debs: 26.04 sampleci binaries built there die on CPUs below v3. **Kept on
+purpose** (the optimiser, 17 Dec): the fix goes in the product (L11: a forced baseline `-march`, a baseline-only fetch, and
+a test that checks the built binaries' ISA level), and that test runs here, where it fails without the fix.
