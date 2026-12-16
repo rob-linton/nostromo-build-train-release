@@ -437,8 +437,10 @@ jobs:
             fold $? "pass 2"
           fi
           if [ -n "$SKC_HERE" ]; then
-            echo "=== pass 3: $SKC_HERE, features +sample_project-crypto/test-short-key-cache ===" | tee -a /tmp/sample_project-api-tests.log
-            ../scripts/test-lane.sh ../scripts/api-fold-ci-run.sh --features "$FEATURES,sample_project-crypto/test-short-key-cache" --stems "$SKC_HERE" --map /tmp/fold-map.tsv >> /tmp/sample_project-api-tests.log 2>&1
+            # a branch that has the files but not yet the option (integration before a sync from main) runs them without it
+            SKCF=""; grep -q '^test-short-key-cache *=' crates/sample_project-crypto/Cargo.toml && SKCF=",sample_project-crypto/test-short-key-cache"
+            echo "=== pass 3: $SKC_HERE, features +${SKCF:-none, this branch has no test-short-key-cache} ===" | tee -a /tmp/sample_project-api-tests.log
+            ../scripts/test-lane.sh ../scripts/api-fold-ci-run.sh --features "$FEATURES$SKCF" --stems "$SKC_HERE" --map /tmp/fold-map.tsv >> /tmp/sample_project-api-tests.log 2>&1
             fold $? "pass 3"
           fi
           if [ -n "$NOSW_HERE" ]; then

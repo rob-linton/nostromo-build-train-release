@@ -47,6 +47,11 @@ class Workflows(unittest.TestCase):
         self.assertEqual(len(g(fr.rest_files("main"))), 15)
         self.assertEqual(g(fr.rest_files("main", ["api-cluster"])), ["api-cluster"])
 
+    def test_the_key_cache_option_is_asked_for_only_where_the_branch_has_it(self):
+        t = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-run", "runner", "tests.yml")).read()
+        self.assertNotIn('--features "$FEATURES,sample_project-crypto/test-short-key-cache"', t)
+        self.assertIn("grep -q '^test-short-key-cache *=' crates/sample_project-crypto/Cargo.toml", t)
+
     def test_unknown_names_are_refused(self):
         for f in (lambda: fr.tests_workflow(["iceberg"]), lambda: fr.rest_files("main", ["nope"]), lambda: fr.rest_files("main", steps=["no bar"])):
             with self.assertRaises(SystemExit):
