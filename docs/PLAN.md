@@ -631,3 +631,9 @@ the cut by the observer's ruling.
 |---|---|
 | What should the $900 stop on hand-started GitHub full runs count? The daily runs of both branches cost about $850 to $900 a month at list price, so late in a month the stop would block fix-proof runs | "raise to 1200" (the stop is now $1,200 a month at list price, in `train/github-full-run/fullrun.py`) |
 | Ahead, at the swap to the Ubuntu 26.04 build machine (XO target Friday 18 Dec): stop worker_b, never delete it, keep it until the 4 January checkpoint? | [private quotation omitted]. Pre-approval only: when release 43 is published, every difference has an owner and the signer and launcher take the new machine's rows by the normal route, he gets a one-line message with the minute first; it never fires on its own |
+
+## The Captain's rulings of 16 Dec 2026, about 17:06 AEDT (/blockers in the optimiser session)
+
+| Question | His answer |
+|---|---|
+| May I delete the throwaway `full-run/*` branches the GitHub full runs leave on the product repo (40 today)? | [private quotation omitted]: standing permission, once a day, only `full-run/*` branches whose runs have all ended and that are over 7 days old (`fullrun.py clean --delete`); never main, integration or any other branch |

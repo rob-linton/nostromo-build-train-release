@@ -115,6 +115,13 @@ was lost.
   release-only switch.
 - A red in the debug half is a red like any other, and gets an owner within the hour.
 
+## Cleaning the throwaway branches
+
+The Captain, /blockers 16 Dec 2026 about 17:06 AEDT: [private quotation omitted]. Once a day the optimiser runs
+`python3 train/github-full-run/fullrun.py clean --delete`, which deletes only `full-run/*` branches whose runs have all ended and that
+are over 7 days old. It never deletes main, integration or any other branch, and never a branch with a run still going. Run logs stay
+on GitHub for 90 days.
+
 ## Release 43's final run (16 Dec 2026)
 
 The XO named main revision-5531c558f (change-revision-f2eaf2950) as 43's final commit at 04:25Z; "re-point" there meant the release's claim, not a citation
