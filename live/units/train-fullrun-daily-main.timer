@@ -1,0 +1,12 @@
+# Build train: main's daily full run at 18:17 UTC (05:17 AEDT), docs/FULL-RUNS.md "The schedule". The Captain, 16 Dec 2026:
+# each branch once a day, debug symbols off.
+[Unit]
+Description=Build train: daily full run of main at 18:17 UTC (starts train-fullrun-daily-main.service)
+
+[Timer]
+OnCalendar=*-*-* 18:17:00 UTC
+AccuracySec=60s
+Unit=train-fullrun-daily-main.service
+
+[Install]
+WantedBy=timers.target
