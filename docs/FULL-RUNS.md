@@ -2,8 +2,12 @@
 
 The Captain, 16 Dec 2026 (typed in the optimiser session): [private quotation omitted] (about 12:36 AEDT), then [private quotation omitted]. Owner: the optimiser.
 
-**State, 16 Dec 01:40Z: the schedule is NOT live.** Runs are started by hand on throwaway `full-run/*` branches. It goes
-live through change-revision-af0fcb14f once each branch has had one complete run. Nothing else tests main or integration whole until then.
+**State, 16 Dec 12:45Z: the schedule is NOT live.** The optimiser starts both branches by hand at their slots below with
+`fullrun.py tests` and `rest` (24.04, debug off). The 21:17 AEDT integration slot of 16 Dec was missed and started at 23:4x AEDT:
+integration revision-faf6ebf6b, tests 49798501118 and rest 49798669465; main is due at 05:17 AEDT 17 Dec (`full-run/main-d1218`, `d1218r`).
+change-revision-af0fcb14f is not the Captain's order (main only, twice a day, part of the suite, the rest left to node_d, which is off). The schedule
+goes live through a new PR built from this runner (`tests.yml` and `rest.yml`, `symbols.sh`, integration's job failing when it did
+not check out integration's tip, a spend guard), targeted ready by 17 Dec 18:00Z. Nothing else tests main or integration whole.
 
 ## The schedule (planned)
 
