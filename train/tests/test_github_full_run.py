@@ -109,6 +109,15 @@ class Workflows(unittest.TestCase):
         run = fr.read("run.sh")
         self.assertLess(run.index('mkdir -p "$HOME/fsched/logs/$(basename "$REPO")-$s8"'), run.index('step "$lab"'))
 
+    def test_full_surface_runs_only_its_debug_half_and_says_so(self):
+        # the XO, 16 Dec 2026: --debug-only daily, reported PARTIAL, never green; the release half runs at the cut
+        for b in ("main", "int"):
+            line = [x for x in fr.read(f"steps.{b}.txt").splitlines() if x.startswith("T:full-surface")]
+            self.assertEqual(len(line), 1, b)
+            self.assertIn("--debug-only", line[0])
+            self.assertIn("release:skipped", line[0])
+            self.assertIn("PARTIAL", line[0])
+
     def test_only_the_runners_own_words_mean_a_lost_machine(self):
         apt = "After this operation, 647 MB of additional disk space will be used.\nthe usual cause is ENOSPC (No space left on device)"
         self.assertEqual(fr.machine_lost(apt, "Process completed with exit code 1."), "")

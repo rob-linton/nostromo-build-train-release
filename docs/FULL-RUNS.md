@@ -102,6 +102,19 @@ checks stay red until then; they are reported as known, never hidden.
 **Not built yet:** the hourly pass lives only while the optimiser session does. A watchdog alert for [private quotation omitted]
 and "a red has no owner" is the planned cover for that.
 
+## Full-surface classification (the XO's decision, 16 Dec 2026 03:52Z)
+
+Under the Captain's once-a-day order, the GitHub daily run of each branch runs the classification lane with `--debug-only` (about 2 h).
+One 2-core machine cannot also run the release half: on 16 Dec it reached 40 of 218 release programs in 3.2 h, and on main the machine
+was lost.
+
+- The step is `full-surface-debug-half`. It passes only when the lane reports `VERDICT=PARTIAL arms=debug:pass,release:skipped`
+  (exit 2), and then prints `FULL-SURFACE-DAILY PARTIAL`. Any other result fails the step.
+- **It is reported as PARTIAL, never as green**: "debug half N/N passed; release half not run".
+- The release half runs at each cut on worker_b, as the cut's whole run already requires (L6). There is no product change for a
+  release-only switch.
+- A red in the debug half is a red like any other, and gets an owner within the hour.
+
 ## Open reds (first runs: main revision-8f40f61f0, integration revision-8bc28ed0c)
 
 Integration's first run with every fix in: revision-faf6ebf6b, checks run reference-revision-12329fd24, tests run reference-revision-79d911b5b.
@@ -132,5 +145,5 @@ Main's: revision-9badedea1 (change-revision-ead6c789b, change-revision-52987ddb4
 | main | `pr_2026_12_07_s132c_run_token_exchange_tests::s132c_the_exchange_refuses_a_dead_run_a_missing_secret_and_an_audless_subject`: "after undoing an inactive owner, the live run exchanges" got 400 `invalid_grant` ([private quotation omitted]), in 49696308959 shard 1 at revision-9badedea1, with a fresh database per file | Hypothesis: change-revision-acd452fb2 (revision-39f122cd0, main only: an owner turned back on gets their agents back paused) changed what undoing an inactive owner does, and this test still expects the run to exchange. It passed on integration, which lacks change-revision-acd452fb2 | L3, with L2 (change-revision-acd452fb2) behind (XO 03:16Z) | Open |
 | main | `pr_1703_followup_parked_library_query_audit::parked_at_is_null_filter_covers_every_library_query`: four library queries lack the `parked_at IS NULL` filter (acl.rs:130 from change-revision-1f561e75a; folders.rs:5606 and governance_headers.rs:174 from the SR-G172B fix revision-553dcff26; vector.rs:375 from change-revision-4fc59f333), in 49696308959 shard 8 at revision-9badedea1 | Real: a source check. Each site either needs the filter or an allowlist line saying why parked libraries are visible there. All four came onto main today; integration lacks them | L1, all four sites in one PR; impact by about 03:50Z; possibly a 43 must-have (XO 03:27Z) | Open |
 | main | sample_storage-api `pr_2026_10_31_s1_l2_seal_gz_meta_red_tests::propkey_label_nonschema_a_label_only_name_is_served_nowhere_through_a_catalog_vended_key`: the catalog's LoadTable redaction returned `LabelNamesNoColumn` (403), in 49696308959 at revision-9badedea1; 1,626 passed, 1 failed | Two changes meet: change-revision-444c857c9 (revision-c84b9f2f8, main only, today) added that refusal for a label naming no column; the test (change-revision-59af495f4) expects a schema-less labelled name to be served nowhere, not refused. Out-of-date test or a real change of behaviour | L11, who wrote change-revision-444c857c9 (XO 03:30Z) | Open |
-| both | `full-surface-classification-lane` | Machine, not product. Integration (49683345136): the debug half passed in full, 4,437 tests and 0 failed, but the release half got through only 40 of its 218 programs in 3.2 h; no test failed. Main (49696347307): the machine was lost after 94 min | Coverage decision for the XO, after 43 (L6, 03:50Z: worker_b runs it only at a cut or on an XO exception, so nothing else covers it daily). Proposed: GitHub runs `--debug-only` daily (about 2 h, reports PARTIAL); the release half stays at the cut on worker_b, or a product change adds a release-only switch to split it | Open |
+| both | `full-surface-classification-lane` | Machine, not product. Integration (49683345136): the debug half passed in full, 4,437 tests and 0 failed, but the release half got through only 40 of its 218 programs in 3.2 h; no test failed. Main (49696347307): the machine was lost after 94 min | Decided by the XO, 16 Dec 2026 03:52Z, under the Captain's once-a-day order: see [private quotation omitted] below. The step is now `full-surface-debug-half` | Settled; main still has no complete pass today |
 | both | `check-anchors`; main also `check-chat-design-citations` | Citations | The release cut | Known |

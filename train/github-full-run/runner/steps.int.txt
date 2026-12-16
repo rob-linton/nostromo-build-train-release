@@ -49,7 +49,7 @@ T:config-safety-battery|bash ../scripts/config-safety-battery.sh
 T:check-gate-nonvacuity-floors|bash ../scripts/check-gate-nonvacuity-floors.sh
 T:test-secrets-off-argv-s13y|bash ../scripts/test-secrets-off-argv-s13y.sh
 T:check-vector-ux-acceptance|python3 ../scripts/check-vector-ux-acceptance.py --self-test
-T:full-surface-classification-lane|bash ../scripts/full-surface-classification-lane.sh
+T:full-surface-debug-half|out=$(bash ../scripts/full-surface-classification-lane.sh --debug-only 2>&1); rc=$?; printf '%s\n' "$out"; if [ $rc = 2 ] && grep -q 'VERDICT=PARTIAL arms=debug:pass,release:skipped' <<< "$out"; then echo "FULL-SURFACE-DAILY PARTIAL: debug half passed; release half not run (it runs at each cut on worker_b)"; exit 0; fi; exit $rc
 T:check-vector-wire-conformance|env DATABASE_URL=postgresql://localhost/postgres bash ../scripts/check-vector-wire-conformance.sh
 T:milvus-pymilvus-e2e|env SAMPLECI_TEST_LANES=13-15 ../scripts/test-lane.sh bash ../scripts/milvus-pymilvus-e2e.sh
 T:test-sampleci-memory-dropin|bash ../scripts/test-sampleci-memory-dropin.sh
