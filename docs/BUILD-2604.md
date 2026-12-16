@@ -151,3 +151,15 @@ fix in `rr/detached-rr.py` (`L6_GNUT` prefix; rr/CHANGES; backup `.bak-l6-gnut-2
 `/usr/bin/gnutimeout` and a non-GNU `timeout`, the row's outer timeout runs GNU's through `~/review_lane/gnut/timeout`; row steps
 still see the host's own uutils `timeout`. Proof: launch 5228 `l6b26rv`, checks=28 failed=0. A 26.04 difference that customers'
 hosts share: whether product scripts that call `timeout` need the same care is for the 26.04 differences list.
+
+## The old worker_b stopped (17 Dec 2026 17:20:05Z = 04:20:05 AEDT)
+
+`i-revision-515f23c98` (198.51.100.14, c7i.12xlarge) stopped, not terminated; kept until 4 January (the Captain's /blockers of 16 Dec
+15:35 AEDT and his "authorised in advance" of 17 Dec ~00:4x AEDT). Before the stop: every row there had ended (the 24.04 twins
+`l6b24c1-revision-6deb5a818-w` and `l6b24c2-revision-6deb5a818-l` and five others recorded from the old box into state.db through evlog's own
+`fold_row`, with a `row.backfill` event each); arms moved to build-2604 at 14:06:04Z; the 24.04 twins and arms-as-gate-rows run on
+node_d-buildnode_a until 4 January; lane 9's signer stopped reading the old box at 17:18:50Z (signer .98, signer-only flag
+`/var/tmp/lane-nine/SIGNER-SKIP-worker_b-oldbox`; copy proof over 15 open PRs, 0 moves).
+**Never write `HOST-STOPPED-worker_b`:** `trainlib.host_stopped('worker_b')` is read by evlog, disk_janitor, watchdog, guest
+intake, guest_gate and slot-mover, and the train's `worker_b` is build-2604; the flag would blind the train to its live host.
+`/var/tmp/lane-fleet/bh.sh worker_b` reaches the stopped old box and now fails; the train's route is `rr/bh-train.sh`.
