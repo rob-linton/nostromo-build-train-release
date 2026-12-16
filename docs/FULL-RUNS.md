@@ -3,8 +3,7 @@
 The Captain, 16 Dec 2026 (typed in the optimiser session): [private quotation omitted] (about 12:36 AEDT), then [private quotation omitted]. Owner: the optimiser.
 
 **State, 16 Dec 12:5xZ: the schedule is LIVE, on the fleet box.** Two systemd user timers start `train/github-full-run/daily.sh`,
-which fetches the branch's tip and starts the same two runs a hand run does (`fullrun.py tests --swap` and `rest`, 24.04, debug
-off) on `full-run/<main|int>-daily-<UTC date>` and `...r`. fullrun.py's spend stop applies. The timers are
+which fetches the branch's tip and starts the same two runs a hand run does (`fullrun.py tests --swap --fresh-db` and `rest`, **26.04 since 17 Dec** (the Captain, about 10:45 AEDT: [private quotation omitted]; build 44 ships on 26.04; 24.04 to 16 Dec), debug off) on `full-run/<main|int>-daily-<UTC date>` and `...r`. fullrun.py's spend stop applies. The timers are
 `train-fullrun-daily-int.timer` (10:17Z) and `train-fullrun-daily-main.timer` (18:17Z), kept in `train/systemd/`. To switch one
 off: `systemctl --user disable --now train-fullrun-daily-<b>.timer`. The 21:17 AEDT integration slot of 16 Dec was missed and
 started by hand at 23:4x AEDT (integration revision-faf6ebf6b: tests 49798501118, rest 49798669465). The timers chose the simplest route:
@@ -48,7 +47,7 @@ name. It lost its machine twice on 16 Dec while compiling two things at once; on
 **Which Ubuntu.** `--os` is required: 24.04 (with PostgreSQL 16) or 26.04 (with PostgreSQL 18). Every run up to 02:34Z on 16 Dec was on 26.04.1
 without anyone choosing it, because GitHub moved its `ubuntu-latest` label in November. In those runs the API, storage and Iceberg jobs used PostgreSQL 16
 in a container; the other checks used the machine's own, which should be 18 (not printed then; printed as `SYSTEM` from now on). Release 43 ships on
-24.04, so its run is `--os 24.04`.
+24.04, so a run for 43 is `--os 24.04`. Build 44 ships on 26.04: the daily runs are `--os 26.04` from 17 Dec, and so is 44's pre-cut run.
 
 **A release gets its own run** (the XO, 16 Dec): the release's final commit is run by hand before it is published, and counts as
 main's run for the day. A real product red holds the release; a machine or setup red does not, but a test with no result is
