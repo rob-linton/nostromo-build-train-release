@@ -34,6 +34,10 @@ buildnode_a), `run.sh` (one group's steps), `groups.tsv`, `steps.main.txt` and `
 stale when the product's checks change), `symbols.sh`, `azr/` (the Azure stand-in, dummy credentials only), and
 `api-fold-ci-run.sh` (the product's script plus the fresh-database switch, until that is merged there).
 
+**A release gets its own run** (the XO, 16 Dec): the release's final commit is run by hand before it is published, and counts as
+main's run for the day. A real product red holds the release; a machine or setup red does not, but a test with no result is
+named as such and never read as a pass.
+
 ## From a red to a fix
 
 1. **Read within the hour.** The hourly `/optimiser` pass puts the newest run of each branch first, and reads every failed
@@ -48,7 +52,7 @@ stale when the product's checks change), `symbols.sh`, `azr/` (the Azure stand-i
 | Real | The product or its test is wrong at that commit | The lane that owns the code, named by the XO |
 
 3. **Hand over a real red at once**, main's first: to the XO, with the test name, branch, commit, run and job, and the
-   cause if read. The XO names one lane. One cause is one PR, on both branches when both have it.
+   cause if read. The XO names one lane within the hour (agreed 16 Dec). One cause is one PR, on both branches when both have it.
 4. **Put it in the list below** with its owner. A red without an owner and a PR after 4 hours, or still open after a day,
    goes to the top of the hourly report to the Captain.
 5. **Prove the fix early.** A fix that needs something only GitHub's machine has (SoftHSM, for example) gets a small run of
@@ -68,7 +72,7 @@ and "a red has no owner" is the planned cover for that.
 |---|---|---|---|---|
 | main | sample_project-api unit tests did not compile (`AclEntry`) | Real | change-revision-ead6c789b | Merged revision-e9f6b34e5; waits for the next run |
 | main | pkcs11 `module_path_text_refuses_metacharacters_dotdot_and_relative` | Real | L4, change-revision-52987ddb4 | Merged revision-90f587f9f; its tests passed on GitHub at revision-5c6dd5870 |
-| integration | the same test | Real | L5, change-revision-93b14004a | Open; its own run reference-revision-32b7cc283 |
+| integration | the same test | Real | L5, change-revision-93b14004a | Merged revision-faf6ebf6b; its tests passed on GitHub at revision-a3a3f3cd3 (run reference-revision-32b7cc283) |
 | integration | `governed_chat_budget_test` | Real | L5, change-revision-163ee8709 | Merged revision-e72af5b43; waits for the next run |
 | main | clippy, `pr_2026_12_16_kms_remembered_key_audit_tests.rs:62` | Real | L6, change-revision-43757bf55 | Open |
 | integration | `pr_2026_12_15_s18_hsm_reconnect_tests`: no `test-short-key-cache` option there | Branch behind main | Next main-into-integration sync | Open |
