@@ -12,9 +12,21 @@ set -euo pipefail
 U=builder; H=/home/$U; PGV=18; HERE=$(cd "$(dirname "$0")" && pwd)
 SLOTS_DEFAULT="3a 3b 3c 3d 3e 3f 3g 3h 3i 3j"   # ten: a big compile takes 7 to 10 GB, the limiter keeps 24 GB free, the host has 92 GB
 TOOLCHAINS="nightly-2026-04-12 1.92.0 1.94.0 1.99.0"   # what worker_b holds beside the product's own pin
-NODE=v24.22.3; NEXTEST=0.9.149; DENY=0.19.7
+# This host builds what customers install, so every download is pinned. Read from each publisher on 16 Dec 2026; node, nextest and Flutter
+# are also byte for byte what worker_b runs. A new version needs a new sum here. rustup checks its toolchains and cargo its crates themselves.
+RUSTUP=1.29.3;     RUSTUP_SHA=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+NEXTEST=0.9.149;   NEXTEST_SHA=32d1d8c0567b7a80bee2bad8bb09125c846da96bc009b2de11ec08557290c770
+DENY=0.19.7;       DENY_SHA=c59ad86eb8b545c4b7b9833c074094fce4a99886f741e4286adec15870c0a726
+NODE=v24.22.3;     NODE_SHA=4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
+FLUTTER=3.44.2;    FLUTTER_COMMIT=d88099420e362b8694b76d0fb8eca5dd8cfc25fc
 say() { echo "== $(date -u +%TZ) $*"; }
 die() { echo "STOP: $*" >&2; exit 1; }
+
+# fetch <url> <sha256> <file>: keep the file only when its checksum is the pinned one
+fetch() {
+  curl --proto '=https' --tlsv1.2 -fsSL --retry 3 "$1" -o "$3"
+  echo "$2  $3" | sha256sum -c --quiet || { rm -f "$3"; die "wrong checksum, deleted: $1"; }
+}
 
 PKGS="cmake golang clang libclang-dev pkg-config libssl-dev dpkg-dev build-essential ca-certificates rsync curl jq git time
  python3 python3-venv python3-jinja2 python3-jsonschema python3-yaml binutils util-linux coreutils postgresql-$PGV redis-server unzip zip ninja-build
@@ -82,25 +94,28 @@ line_in_bashrc() { grep -qF "$1" ~/.bashrc 2>/dev/null || { printf '%s\n' "$1" |
 
 phase_builder() {
   [ "$(id -un)" = $U ] || die "run the builder phase as $U"
-  local C=~/sample_project pin fv f; git -C $C rev-parse -q --verify origin/main >/dev/null || die "$C has no origin/main: push it first"
+  local C=~/sample_project pin fv f D; D=$(mktemp -d); git -C $C rev-parse -q --verify origin/main >/dev/null || die "$C has no origin/main: push it first"
   local tools=$HERE/host-tools; for f in setup-rampg.sh rampg-guard.sh rustc-sem.sh tmp-janitor.sh; do [ -s "$tools/$f" ] || die "$tools/$f is missing (bring.sh copies it)"; done
   say "Rust"
   pin=$(git -C $C show origin/main:rust-toolchain.toml | sed -n 's/^channel = "\(.*\)"$/\1/p'); [ -n "$pin" ] || die "no pinned Rust version"
-  [ -x ~/.cargo/bin/rustup ] || { curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o ~/rustup-init.sh; sh ~/rustup-init.sh -y --profile minimal --default-toolchain none; rm ~/rustup-init.sh; }
+  [ -x ~/.cargo/bin/rustup ] || { fetch https://static.rust-lang.org/rustup/archive/$RUSTUP/x86_64-unknown-linux-gnu/rustup-init $RUSTUP_SHA "$D/rustup-init"
+    chmod +x "$D/rustup-init"; "$D/rustup-init" -y --profile minimal --default-toolchain none; }
   export PATH="$HOME/.cargo/bin:$PATH"
   for f in "$pin" $TOOLCHAINS; do rustup toolchain list | grep -q "^$f" || rustup toolchain install "$f" --profile minimal -c clippy -c rustfmt; done
   rustup default "$pin"
   line_in_bashrc '[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"'
   say "cargo-nextest $NEXTEST, cargo-deny $DENY, mdbook at the product's pin"
-  cargo nextest --version 2>/dev/null | grep -q " $NEXTEST" || curl -fsSL --retry 3 https://get.nexte.st/$NEXTEST/linux | tar -xz -C ~/.cargo/bin
+  cargo nextest --version 2>/dev/null | grep -q " $NEXTEST" || { fetch https://get.nexte.st/$NEXTEST/linux $NEXTEST_SHA "$D/nextest.tgz"; tar -xzf "$D/nextest.tgz" -C ~/.cargo/bin; }
   f=cargo-deny-$DENY-x86_64-unknown-linux-musl
-  cargo-deny --version 2>/dev/null | grep -q " $DENY\$" || curl -fsSL --retry 3 https://github.com/EmbarkStudios/cargo-deny/releases/download/$DENY/$f.tar.gz | tar -xz -C ~/.cargo/bin --strip-components=1 $f/cargo-deny
+  cargo-deny --version 2>/dev/null | grep -q " $DENY\$" || {
+    fetch https://github.com/EmbarkStudios/cargo-deny/releases/download/$DENY/$f.tar.gz $DENY_SHA "$D/deny.tgz"; tar -xzf "$D/deny.tgz" -C ~/.cargo/bin --strip-components=1 $f/cargo-deny; }
   git -C $C show origin/main:scripts/ensure-mdbook.sh > ~/ensure-mdbook.sh; RUSTUP_TOOLCHAIN=$pin bash ~/ensure-mdbook.sh < /dev/null; rm ~/ensure-mdbook.sh
   say "Node $NODE and Flutter"
-  mkdir -p ~/opt; [ -x ~/opt/node-$NODE/bin/node ] || { curl -fsSL --retry 3 https://nodejs.org/dist/$NODE/node-$NODE-linux-x64.tar.xz | tar -xJ -C ~/opt; mv ~/opt/node-$NODE-linux-x64 ~/opt/node-$NODE; }
+  mkdir -p ~/opt; [ -x ~/opt/node-$NODE/bin/node ] || { fetch https://nodejs.org/dist/$NODE/node-$NODE-linux-x64.tar.xz $NODE_SHA "$D/node.txz"; tar -xJf "$D/node.txz" -C ~/opt; mv ~/opt/node-$NODE-linux-x64 ~/opt/node-$NODE; }
   fv=$(git -C $C show origin/main:.github/workflows/ci.yml | sed -n "/flutter-version:/{s/.*'\([0-9.]*\)'.*/\1/p;q}"); [ -n "$fv" ] || die "no Flutter version in ci.yml"
+  [ "$fv" = $FLUTTER ] || die "the product now asks for Flutter $fv; this script pins $FLUTTER: add its commit here"
   [ -x ~/flutter/bin/flutter ] || git clone -q --depth 1 --branch "$fv" https://github.com/flutter/flutter.git ~/flutter
-  [ "$(git -C ~/flutter describe --tags --exact-match 2>/dev/null)" = "$fv" ] || die "$HOME/flutter is not $fv"
+  [ "$(git -C ~/flutter rev-parse HEAD)" = $FLUTTER_COMMIT ] || die "$HOME/flutter is not the pinned commit of $fv"
   ~/flutter/bin/flutter config --no-analytics >/dev/null; ~/flutter/bin/dart --disable-analytics >/dev/null; ~/flutter/bin/flutter precache --web --linux >/dev/null
   line_in_bashrc '[ -d "$HOME/flutter/bin" ] && export PATH="$HOME/flutter/bin:$PATH"'
   say "compile limiter, janitor, in-memory PostgreSQL $PGV and its guard"
@@ -119,7 +134,7 @@ phase_builder() {
   say "slots"
   [ $# -gt 0 ] || read -ra f <<< "$SLOTS_DEFAULT"; [ $# -gt 0 ] || set -- "${f[@]}"
   for f in "$@"; do local L=~/locks/BUILD-VM-IN-USE-${f^^}.lock; [ -e "$L" ] || { : > "$L"; chmod 666 "$L"; }; mkdir -p ~/review_lane-"$f"/remote-wt; done
-  say "builder phase done"
+  rm -rf "$D"; say "builder phase done"
 }
 
 phase_check() {

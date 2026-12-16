@@ -23,7 +23,10 @@ on 24.04 with PostgreSQL 16. The order, as the observer and the XO relayed it (1
 2. `bash bring.sh <instance-id>` pins the host key from the console, sends the product's source by git push, and runs `setup.sh`.
 3. `setup.sh check` prints one `CHECK` line for each part and fails if any is wrong. Every script can be run again safely.
 
-Not covered yet, so a row that needs one fails there as a set-up fault: the Azurite stand-in and its certificates, `~/opt/buildcheck`,
+Every download is pinned: rustup, cargo-nextest, cargo-deny, Node and promtool by checksum, Flutter by commit. Still unpinned: the engine files that
+`flutter precache` fetches, which Flutter picks by its own commit. A manual step found during bring-up goes into `setup.sh` the same day.
+
+Not covered yet, added in the order rows use them. A row that needs one is counted [private quotation omitted], never as a difference on 26.04: the Azurite stand-in and its certificates, `~/opt/buildcheck`,
 `osv-scanner`, the Azure and AWS command lines, the second disk PostgreSQL (`l6-pg2`), the check arm's files, and the pinned KMS package.
 
 ## Rules until the swap (the XO, 16 Dec)
@@ -34,6 +37,8 @@ Not covered yet, so a row that needs one fails there as a set-up fault: the Azur
 - **Compare by test name.** A test that fails only on 26.04 goes to the XO for lane 11's list, or it is a fault in this set-up.
 - **Swap when all three hold:** 43 is published; every difference has an owner; the signer and launcher take its rows by the normal route.
   Ask the XO first. Then worker_b is stopped, never deleted, and kept until the checkpoint of 4 January.
+- The API tests on PostgreSQL 18 are the first shadow run, because nothing has proven them there.
+- Ten slots to start. More only on a measured memory peak (observer, 16 Dec).
 - Nothing for this runs on worker_b.
 
 ## What differs on 26.04
