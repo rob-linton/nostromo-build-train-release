@@ -178,8 +178,8 @@ Two OOM events in one night, 14:32Z and 20:32:15-35Z (`oom_kill` 9 since boot at
 dump held about eight rustc at about 8.5 GB each (≈69 GB, sample_project_api-sized) and postgres about 13.6 GB, on 92 GB with
 no swap. rustc-sem (`~/locks/rustc-sem.sh`, N=24, MIN_GB=24) checks free memory at admission only, and a heavy rustc grows
 about 9 GB after it. Killed first, because user services carry `oom_score_adj` 200: the KMIP test server, builder's dbus and
-`systemd --user` (all came back by themselves), then one rustc (row `l6r26c1-revision-87ace8224-26f`, re-placed by L6).
-**Ruled by the observer, installed by L6:** (1) the wrapper writes 500 to `/proc/self/oom_score_adj` before exec rustc, so
+`systemd --user` (all came back by themselves), then one rustc (row `l1nx17160-revision-fbd854c6e`, a superseded head, already re-placed at revision-e8f0a3d5e; the optimiser first named `l6r26c1-revision-87ace8224-26f` from a grep that matched a passing test's name, wrong).
+**Ruled by the observer, installed by L6 at 20:45:59Z** (sha256 revision-40ceccfb4...7253, bak `~/locks/rustc-sem.sh.bak-l6-20261216T204559Z`; the brake is `echo 24 > ~/locks/rustc-sem.min`, read on every gate check): (1) the wrapper writes 500 to `/proc/self/oom_score_adj` before exec rustc, so
 an OOM kills a rustc (one re-runnable red row), not a service; (2) MIN_GB 24 to 34 on build-2604. Brake: picker slot-wait
 p90 over 10 min at two checks puts MIN_GB back to 24 at once. Before: oom_kill 9 (2 events), slot wait median and p90 0;
 the optimiser reports the 24-hour after. A row red in the kill window is read as OOM until re-run.
