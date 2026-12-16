@@ -144,6 +144,10 @@ the XO by name.
 default on a 7 GB runner gave the evaluator 530 MiB, with 16 threads (worker_b's size). `setup.sh` now installs cargo-audit 0.22.2
 (worker_b's version) and writes `--ram 5632` to `~/.config/codeql/config` (2.3 GB heap plus 2.1 GB off-heap), and `rest.yml` sets
 `BUILDCHECK_CODEQL_THREADS=2`. The other eight buildcheck steps passed. Proof: security only on 43's commit, run reference-revision-7b7ccd1db (24.04).
+The proof is GREEN (09:41Z 16 Dec, 279 min, within the 6-hour limit): all 12 buildcheck steps PASS at revision-ae48cdd79 (revision-5531c558f plus the runner's
+files). cargo-audit: 880 crates, 0 advisories. CodeQL: 4,781 Rust files in 3 chunks, NEW-BLOCK 0, 268 of the 279 minutes; CodeQL JS
+18/18 shipped, NEW-BLOCK 0; trivy CRITICAL 0, HIGH 0. This is 43's security result. The CodeQL split after 43 still stands: 268 min
+leaves 90 min of headroom on 2 cores.
 Next runner change, after 43 (the XO, 16 Dec): split CodeQL's chunks into separate jobs, so no one job nears GitHub's 6-hour
 limit on 2 cores (the old-setup security jobs were killed at 355 min on main and integration). For 43, L6 also places cargo-audit
 and CodeQL (with the upload by the existing gh token) as cut rows at revision-b2b7a3c00 on worker_b.
