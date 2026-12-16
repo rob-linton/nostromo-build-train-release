@@ -645,3 +645,12 @@ the cut by the observer's ruling.
 - [private quotation omitted], then: **"we can add a second worker on each remote machine"**. One more lane on each of the
   remote machines (L10's, L11's and L12's): three in all. The XO starts and assigns them (relayed 11:1xZ); the observer has it.
   The train's room then: about 1.5 to 2 times the day's PR flow before rows wait, so no slot change.
+
+## The Captain's rulings of 16 Dec 2026, 23:05 AEDT (/blockers in the optimiser session)
+
+- The two new lane slots (remote-l13 on node_a-developer2, remote-l14 on node_b-developer1), which the XO said only he could add in
+  its Fleet slots dialog: **[private quotation omitted]** (the agent side adds them; relayed to the XO).
+- L11's VM node_b-developer2 (192.0.2.138, Proxmox 192.0.2.137), down: **[private quotation omitted]**. The XO has it started and checked,
+  then puts the third new lane there.
+- nostromo-build-2604 overnight: **[private quotation omitted]**. Stopped at 12:07:32Z (never terminated; volume
+  vol-revision-67145219d kept); the optimiser starts it Thursday morning before the ten-heads proof. One instance, nothing else.
