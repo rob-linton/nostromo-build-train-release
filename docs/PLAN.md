@@ -678,3 +678,16 @@ night; he gets the minute as a line to read in the morning. The work that still 
 testing". The daily GitHub full runs of main (05:17 AEDT) and integration (21:17 AEDT) are the scheduled whole-suite runs.
 node_d's own scheduled loop and API tick stay off (`~/train-v3/FSCHED-PAUSED`); node_d is for lanes that need test VMs
 (node_d-buildnode_a also takes the 24.04 twin rows until 4 January).
+
+## The Captain's decision, 17 Dec 2026 about 10:55 AEDT (optimiser session): ExampleOrg runs on AVX2 (x86-64-v3) hardware only
+
+[private quotation omitted] Given
+(1) switches in the code or (2) AVX2-only hardware: [private quotation omitted].
+- The builds stay x86-64-v3 (as build-2604 builds now), and our own Rust code gets `-C target-cpu=x86-64-v3` too. No runtime-dispatch
+  switches in our code.
+- A boot check that is not itself a v3 binary (a shell script on /proc/cpuinfo, the whole v3 flag set) runs before any sampleci service.
+  On failure: a banner on the console and tty1, `/etc/issue`, the journal and the cloud serial console; the sampleci services do not start.
+  The installer refuses the same way. Proof: L8's kvm64 and x86-64-v2-AES VMs on node_d.
+- Clouds: every x86 type in deploy/ has AVX2 (AWS m7i, c7i (build-2604 itself), m6i, r6i, m5, i3en; Azure EPYC and Intel v5/v6/v7).
+  Graviton (ARM64) is outside it. The deploy scripts are to refuse legacy x86 sizes (AWS m1-m3, c1, c3, t1; Azure A, Av2) before launch.
+- Owners: L11 (build and boot check), L8 (the VM proof), the deploy lanes (size refusal), through the XO.
