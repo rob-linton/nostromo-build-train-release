@@ -121,7 +121,8 @@ jobs:
     needs: decide
     if: ${{ !cancelled() && needs.decide.outputs.run != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    # 75 (ci.yml's) was too tight on 2 cores: 67 min on main and 75 on integration on 16 Dec, and 43's run hit it at 75
+    timeout-minutes: 120
     services:
       postgres:
         image: postgres:16-alpine

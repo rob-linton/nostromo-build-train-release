@@ -15,7 +15,7 @@ characters: FETCH_HEAD can be moved by another session between two commands (16 
 --os has no default: GitHub moved its "ubuntu-latest" label from 24.04 to 26.04 in November 2026, so the runs of 16 Dec were on
 26.04 without anyone choosing it. Each system runs the PostgreSQL its appliance ships: 16 on 24.04, 18 on 26.04.
 --dry builds the commit and prints it, and pushes nothing. ci.yml stays disabled; these runs do not use it.
-A push is refused once the month's runs have cost LIMIT_USD (the Captain's ceiling is $1,000 a month), or when the cost
+A push is refused once the month's runs have cost LIMIT_USD (the Captain raised it to $1,200 a month at list price on 16 Dec 2026), or when the cost
 cannot be read; --over-limit pushes anyway. clean lists the throwaway branches that can go (every run on them ended, and
 they are over 7 days old or named in --read) and deletes them only with --delete.
 """
