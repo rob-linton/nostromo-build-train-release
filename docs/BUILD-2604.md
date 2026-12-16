@@ -87,7 +87,11 @@ Not covered yet, added in the order rows use them. A row that needs one is count
    then 0.0001, 0.0168, -0.0251 (fast from 31 s). Busy (load 97 on 48 cores): 0.2593 before the autovacuum, then +-0.28 noise with
    n_dead_tup 0 (fast from 608 s). The slow window ends at the first autovacuum; the busy run's later points are timing noise.
    Logs in /var/tmp/xo-handoff/l7win/. L7 agreed (08:3xZ): the window closes at the first autovacuum, 31 s quiet and 77 s at load 97;
-   the later points are load noise above the probe's 0.1 threshold. The first attempt printed NO EXE: cargo 1.94 prints the test program's path
+   the later points are load noise above the probe's 0.1 threshold.
+   change-revision-e6586d34a (L7's fix: the test waits for the gram table's autovacuum), at revision-2b9f4ffec on build-2604, the guide-timing test alone:
+   4 of 4 PASS, 3 quiet (residual 0.0132, 0.0046, 0.0104 us/holder; autovacuum at 44, 33, 45 s) and 1 at load 61-97 (0.0116; 30 s;
+   3,047 s against about 700 s quiet). Ceiling 2.0. change-revision-e6586d34a merged at revision-3156a422f at 10:06Z; the last two busy tries were stopped.
+   The 10-shard failure of 16 Dec is closed by change-revision-e6586d34a. The first attempt printed NO EXE: cargo 1.94 prints the test program's path
    relative to backend/, and the probe matched only an absolute path (one-line fix, L7 agreed).
 3. The signer proof: no live launcher or signer change before the swap. L6 gives the step commands for ten recent merged heads, the
    optimiser runs them on build-2604, L9 reads those logs with a COPY of the signer and compares each verdict with the live verdict
