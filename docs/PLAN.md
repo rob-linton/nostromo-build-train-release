@@ -672,7 +672,7 @@ night; he gets the minute as a line to read in the morning. The work that still 
   A: [private quotation omitted]. The optimiser starts `i-revision-515f23c98` on a stall, tells him the minute, and stops it when
   build-2604 is healthy; start and stop only. The runbook: `docs/BUILD-2604.md`, "Runbook: starting the old worker_b again".
 
-## The Captain, 17 Dec 2026 about 10:5x AEDT (optimiser session): the GitHub full runs stay; node_d is for lane VMs
+## The Captain, 17 Dec 2026 about 10:41 AEDT (optimiser session): the GitHub full runs stay; node_d is for lane VMs
 
 "nice job, I'm happy with the github full scheduled runs. That leaves node_d available for lanes that need to run up VM's for
 testing". The daily GitHub full runs of main (05:17 AEDT) and integration (21:17 AEDT) are the scheduled whole-suite runs.
