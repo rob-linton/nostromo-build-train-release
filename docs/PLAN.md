@@ -624,3 +624,10 @@ the cut by the observer's ruling.
 - About 12:36 AEDT: [private quotation omitted]. He had been told a rough
   floor of $10 a run: at least $620 a month at once a day each, $1,240 at twice. The measured figure is still owed.
 - Then: [private quotation omitted]. The process and the open list: `docs/FULL-RUNS.md`.
+
+## The Captain's rulings of 16 Dec 2026, about 15:35 AEDT (/blockers in the optimiser session)
+
+| Question | His answer |
+|---|---|
+| What should the $900 stop on hand-started GitHub full runs count? The daily runs of both branches cost about $850 to $900 a month at list price, so late in a month the stop would block fix-proof runs | "raise to 1200" (the stop is now $1,200 a month at list price, in `train/github-full-run/fullrun.py`) |
+| Ahead, at the swap to the Ubuntu 26.04 build machine (XO target Friday 18 Dec): stop worker_b, never delete it, keep it until the 4 January checkpoint? | [private quotation omitted]. Pre-approval only: when release 43 is published, every difference has an owner and the signer and launcher take the new machine's rows by the normal route, he gets a one-line message with the minute first; it never fires on its own |
