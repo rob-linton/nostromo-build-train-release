@@ -1,6 +1,6 @@
 # The Ubuntu 26.04 build machine
 
-State, 16 Dec 2026 03:08Z: **running, being set up, shadow only.** The Captain said yes in the optimiser's session at about 03:06Z (14:06 AEDT).
+State, 16 Dec 2026 03:32Z: **running and set up, shadow only; every `setup.sh check` line ok after a reboot.** The Captain said yes in the optimiser's session at about 03:06Z (14:06 AEDT).
 Instance `i-revision-263203a69`, private IP 192.0.2.243, disk `vol-revision-67145219d`. The optimiser leads.
 
 **Why.** The appliance moves to Ubuntu 26.04 with PostgreSQL 18 before the release candidate of about 9 January. Release 43 stays
