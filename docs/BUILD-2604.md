@@ -132,3 +132,13 @@ builder's sudo (fixed), the SoftHSM path test at an old head (fixed on main by c
 Still on the OLD box, draining: the 24.04 twin rows, lcpl, lcpm; they show 'lost' in the rows DB after 30 min, which is expected.
 Arms still bind only on worker_b until lane 9 confirms an arm bound from build-2604. Then worker_b is STOPPED (never terminated),
 kept until 4 January, under the Captain's advance authorisation.
+
+## Disk PostgreSQL and the KMIP test server (17 Dec 2026 ~13:5xZ)
+
+The XO's gap after the cutover: KMIP and DB-path rows read NO DATA on build-2604. Now set up as on worker_b, as builder:
+- **Disk PostgreSQL on 127.0.0.2** (the rows' fallback when the RAM PG is off): `/example/review/l6-pg2/data`, socket dir `l6-pg2/sock`,
+  worker_b's `pg_hba.conf` and `postgresql.auto.conf` (max_connections 300; fsync, synchronous_commit, full_page_writes off).
+  PostgreSQL **18.7**, the 26.04 distro's, as the RAM PG on 127.0.0.12 (worker_b ran 16). Started at boot by builder's `@reboot`
+  crontab line. Script: build-2604 `~/bring/pg2-2604.sh`.
+- **KMIP test server**: main's `scripts/kmip-test-server/start.sh` `fetch`, `start`, `check` (Cosmian 5.30.0 FIPS, pinned sha256s),
+  user unit `sampleci-kmip-test`, 127.0.0.1:5696, PKI in `~/.sampleci-kmip-test/pki`; check OK, a client from another CA refused.
