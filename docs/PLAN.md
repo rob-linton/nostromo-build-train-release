@@ -609,3 +609,15 @@ the cut by the observer's ruling.
   it is now, I'll ask you later if the backlog grows". worker_b stays half size with no set review; a resize is his to
   raise ("Ask me before resizing the build train"). The three ramp signals stay in the optimiser's hourly report as
   information.
+
+## The Captain's orders of 16 Dec 2026, about 11:09 to 11:12 AEDT (typed in the optimiser session)
+
+- "the costs are $1000/month you estimated for the free runner and running the full runs on github. That is acceptable,
+  move the full runs off node_d and onto github immediately so we can get a successful full run for both integration and
+  main". ($1,000 was his own ceiling, not an estimate: the observer and the XO, 16 Dec. The measured figure is owed to him.)
+- [private quotation omitted]
+- "leave them turned off on node_d for the moment, and allow node_d to be used for other testing by the lanes". Done 00:13Z:
+  `~/train-v3/FSCHED-PAUSED`; the 4-hourly API tick is off with them. The XO hands buildnode_a to lanes (`/var/tmp/buildnode_a-lanes.lock`).
+- First GitHub runs, from throwaway branches `full-run/*` (a push trigger, nothing merged; ci.yml stays disabled): the test
+  lanes of change-revision-af0fcb14f, main 49681045085 and integration 49681052350; the rest of the 129 steps in 16 jobs, main 49682215202 and
+  integration 49682858200.
