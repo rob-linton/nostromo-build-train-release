@@ -227,6 +227,14 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
     BEGIN { n=0; ov=0; raw="" }
     /^== rc=[0-9]+ / { if (raw != "") { r=raw; n=0; ov=0; while ((getline y < r) > 0) an(y); close(r) } if ($2 != "rc=0") { for (i=1; i<=n; i++) print "@@FI " F " " $3 " " b[i]; if (ov) print "@@FI " F " " $3 " O -" } n=0; ov=0; raw=""; next }
     { if (match($0, /RAW=\/[^ ;]+/)) { rp=substr($0, RSTART+4, RLENGTH-4); if ((getline rpl < rp) >= 0) { close(rp); raw=rp } }; an($0) }' "$f"   # L9 12 Dec INHERITED (Captain #1): a red step's failing test names, gate bad lines and crash markers
+  awk -v F="$f" 'function rst() { nb=0; ns=0; nsb=0; nfl=0; nxo=0; nxb=0; split("", bm) }
+    BEGIN { rst() }
+    { l=$0; gsub(/\033\[[0-9;]*[A-Za-z]/, "", l); sub(/\r$/, "", l) }
+    /^== rc=[0-9]+ / { if (nb) { print "@@BM " F " " $3 " sum=" ns " sumbad=" nsb " fail=" nfl " nxok=" nxo " nxbad=" nxb; for (k in bm) print "@@BMM " F " " $3 " " k } rst(); next }
+    l ~ /^BAR-MISS \[[^]]+\] want [0-9]+ PASS got [0-9]+$/ { w=l; sub(/^.*\] want /, "", w); sub(/ PASS got .*$/, "", w); g=l; sub(/^.* PASS got /, "", g); m=l; sub(/^BAR-MISS \[/, "", m); sub(/\] want [0-9]+ PASS got [0-9]+$/, "", m); bm[w " " g " " m]=1; nb=1; next }
+    l ~ /^ *Summary \[[^]]*\] [0-9]+ tests? run: / { ns++; x=l; sub(/^ *Summary \[[^]]*\] /, "", x); r=x+0; sub(/^[0-9]+ tests? run: /, "", x); if (x !~ /^[0-9]+ passed(, [0-9]+ skipped)?$/ || x+0 != r) nsb++; next }
+    l ~ /^nextest-lanes: cargo nextest exit=[0-9]+ / { if (l ~ /exit=0 /) nxo++; else nxb++; next }
+    l ~ /^ *(FAIL|SIGSEGV|SIGABRT|SIGKILL|TIMEOUT|LEAK|LEAK-FAIL) +\[|^test result: FAILED|^error: test failed/ { nfl++ }' "$f"   # .95 L9 17 Dec KMS-BAR (observer YES): a red step whose BAR-MISS lines kms_bar_decision may credit
 done; done; exit 0'''
 
 COLLECT_FAIL = []   # review HIGH: a host whose job logs could not be read (rc != 0 / timeout) makes EVERY head refuse
@@ -1707,6 +1715,11 @@ def collect(h8s):
             elif p[0] == '@@RD' and p[1] in logs and len(p) >= 4:   # XO 6 Dec: "@@RD <log> <label> nd=<distinct lines> current digests: prompt=.. tools=.. cases=.. requests=.. (n=N)"
                 rm_ = re.fullmatch(r'nd=(\d+) current digests: prompt=([0-9a-f]{12}) tools=([0-9a-f]{12}) cases=([0-9a-f]{12}) requests=([0-9a-f]{12}) \(n=(\d+)\)', ' '.join(p[3:]))
                 if rm_: logs[p[1]].setdefault('rd', {})[p[2]] = dict(nd=int(rm_.group(1)), prompt=rm_.group(2), tools=rm_.group(3), cases=rm_.group(4), requests=rm_.group(5), n=int(rm_.group(6)))
+            elif p[0] == '@@BM' and p[1] in logs and len(p) == 8:   # .95 L9 17 Dec KMS-BAR: "@@BM <log> <label> sum= sumbad= fail= nxok= nxbad="
+                try: logs[p[1]].setdefault('bm', {}).setdefault(p[2], {'mm': []}).update({k: int(v) for k, v in (x.split('=', 1) for x in p[3:8])})
+                except ValueError: pass
+            elif p[0] == '@@BMM' and p[1] in logs and len(p) >= 6 and p[3].isdigit() and p[4].isdigit():   # .95 KMS-BAR: "@@BMM <log> <label> <want> <got> <scope>"
+                logs[p[1]].setdefault('bm', {}).setdefault(p[2], {'mm': []})['mm'].append((' '.join(p[5:]), int(p[3]), int(p[4])))
             elif p[0] == '@@TT' and p[1] in logs and len(p) >= 8:   # XO 3 Dec ETXTBSY-PAIRED interim (per-step counts)
                 try: logs[p[1]].setdefault('tt', {})[p[2]] = {k: int(v) for k, v in (x.split('=', 1) for x in p[3:8])}
                 except ValueError: pass
@@ -2135,6 +2148,71 @@ def etx_interim_on():
         _ETX_ON.append(on)
     return _ETX_ON[0]
 
+KB_SCOPE_RE = re.compile(r'([a-z0-9][a-z0-9_-]*) ([a-z_][a-z0-9_]*)::')
+KB_TESTATTR_RE = re.compile(r'#\[(tokio::)?test(\(.*\))?\]')
+KB_FN_RE = re.compile(r'(pub(\([^)]*\))?\s+)?(async\s+)?fn\s')
+
+def kb_cfg_out(G_, H, crate, mod, feats, sh_fn=None):
+    """.95 L9 17 Dec KMS-BAR (observer YES): the number of test fns under backend/crates/<crate>/src/<mod>.rs or src/<mod>/ at H
+    whose attribute block holds EXACTLY #[cfg(not(feature = "F"))] for an F in feats (any other cfg shape is not counted), or
+    None when unreadable, or when that exact line appears anywhere it is not such a test fn attribute (fail closed)."""
+    sh_fn = sh_fn or sh; base = f'backend/crates/{crate}/src/'
+    r, ls_ = sh_fn(['git', '-C', G_, 'ls-tree', '-r', '--name-only', H, '--', base + mod + '.rs', base + mod + '/'])
+    if r != 0: return None
+    paths = [x for x in ls_.split('\n') if x.endswith('.rs') and (x == base + mod + '.rs' or x.startswith(base + mod + '/'))]
+    if not paths: return None
+    want = {f'#[cfg(not(feature = "{F}"))]' for F in feats}; n = 0
+    for pth in paths:
+        r, tx = sh_fn(['git', '-C', G_, 'show', f'{H}:{pth}'])
+        if r != 0: return None
+        seen = sum(tx.count(w) for w in want); got = 0; attrs = []
+        for ln in tx.split('\n'):
+            t = ln.strip()
+            if t.startswith('#['): attrs.append(t); continue
+            if t.startswith('//'): continue
+            if KB_FN_RE.match(t) and any(a in want for a in attrs) and any(KB_TESTATTR_RE.fullmatch(a) for a in attrs): got += sum(1 for a in attrs if a in want)
+            attrs = []
+        if got != seen: return None   # the exact line also sits somewhere else (a string, a comment, a non-test item): unread
+        n += got
+    return n
+
+def kms_bar_decision(d_, logs, H, fetched, sh_fn=None):
+    """.95 L9 17 Dec KMS-BAR (observer ruling, narrowest form): an rc=1 step whose only failure is its BAR-MISS lines credits when,
+    for every BAR-MISS [<crate> <mod>::] want W got N, N == W - k with k > 0 the tests under that module carrying exactly
+    #[cfg(not(feature = "F"))] for an F the step enables (--features with one -p <crate>), counted at the head; and the run is
+    clean: every nextest exit=0, every Summary all passed, no FAIL line. (True, note) or (False, 'R: ...')."""
+    lab, rc, f = d_
+    no = lambda w: (False, f'R: {lab} newest rc={rc} ({f}): KMS-BAR not credited: {w}')
+    b = logs.get(f, {}).get('bm', {}).get(lab) or {}
+    if rc != 1 or not b.get('mm'): return no('not an rc=1 BAR-MISS step')
+    if not fetched: return no('the head could not be fetched')
+    if b.get('fail', 1) or b.get('sumbad', 1) or b.get('sum', 0) < 1 or b.get('nxok', 0) < 1 or b.get('nxbad', 1):
+        return no(f'not a clean run (fail={b.get("fail")} sum={b.get("sum")} sumbad={b.get("sumbad")} nxok={b.get("nxok")} nxbad={b.get("nxbad")})')
+    try: c = step_cmd(f, lab)
+    except Exception: c = None
+    if not c: return no('the step command could not be read')
+    c = re.sub(r'\\(.)', r'\1', c)
+    if '--all-features' in c: return no('--all-features: not a named feature')
+    calls = re.findall(r'(?:nextest-lanes\.sh|cargo\s+(?:nextest\s+run|test))\s([^;>)]*)', c)
+    if len(calls) != 1: return no(f'{len(calls)} cargo test calls in the step (exactly one is read)')
+    pk = re.findall(r'(?:^|\s)(?:-p|--package)[= ]([A-Za-z0-9_-]+)', calls[0]); fl = re.findall(r'(?:^|\s)--features[= ]([A-Za-z0-9_/,-]+)', calls[0])
+    notes = []
+    for m, w, g in sorted(set(b['mm'])):
+        sm = KB_SCOPE_RE.fullmatch(m)
+        if not sm: return no(f'bar scope [{m}] is not a <crate> <module>:: scope')
+        crate, mod = sm.group(1), sm.group(2)
+        feats = set()
+        for x in ','.join(fl).split(','):
+            if '/' in x:
+                if x.split('/', 1)[0] == crate: feats.add(x.split('/', 1)[1])
+            elif x and pk == [crate]: feats.add(x)
+        if not feats: return no(f'the step enables no named feature of {crate}')
+        k = kb_cfg_out(G, H, crate, mod, sorted(feats), sh_fn=sh_fn)
+        if k is None: return no(f'[{m}]: the head files could not be read exactly')
+        if k < 1 or g != w - k: return no(f'[{m}] want {w} minus {k} cfg-out = {w - k}, PASS got {g}')
+        notes.append(f'[{m}] {w} - {k} = {g}')
+    return (True, f'KMS-BAR: {lab} rc=1 ({f}): ' + '; '.join(notes) + f' (#[cfg(not(feature = ...))] tests at {H[:8]}); nextest exit=0, Summary all passed, 0 FAIL (observer 17 Dec)')
+
 def etx_pair(lab, rc, f, logs):
     """The receipt line when red step lab (rc, log f) is an ETXTBSY-only sampleci-ctl parallel failure paired with a serial
     green at this head (logs = this head's logs), else None."""
@@ -2151,12 +2229,13 @@ def etx_pair(lab, rc, f, logs):
 
 LAST_DEFER_REVAL = []   # XO 6 Dec: (label, rc, log) of routing-eval NO-DATA 'no evidence matches' steps, judged per PR by reval_credit()
 LAST_DEFER_TLF = []   # L9 12 Dec: (label, rc, log) of red tests-lane rows judged per failed program (tlf_decision)
+LAST_DEFER_BM = []   # .95 L9 17 Dec KMS-BAR (observer YES): (label, rc, log) of rc=1 BAR-MISS steps judged per head (kms_bar_decision)
 LAST_DEFER_PK = []   # L9 11 Dec: (label, rc, log) of exact main-inherited pr_1703 tests-lane reds parked by rows_verdict (pk_inherit_decision)
 LAST_DEFER_CWT = []   # route B: (label, rc, log) of exact euid-0 CANNOT-TELL steps parked by rows_verdict
 
 def rows_verdict(logs):
     why = []
-    global LAST_IGN, LAST_DEFER_CWT, LAST_DEFER_REVAL, LAST_DEFER_PK, LAST_DEFER_TLF; LAST_IGN = []; LAST_DEFER_CWT = []; LAST_DEFER_REVAL = []; LAST_DEFER_PK = []; LAST_DEFER_TLF = []
+    global LAST_IGN, LAST_DEFER_CWT, LAST_DEFER_REVAL, LAST_DEFER_PK, LAST_DEFER_TLF, LAST_DEFER_BM; LAST_IGN = []; LAST_DEFER_CWT = []; LAST_DEFER_REVAL = []; LAST_DEFER_PK = []; LAST_DEFER_TLF = []; LAST_DEFER_BM = []
     if not logs: return ['R: no job log at this head'], 0
     # XO 2 Dec ruling (1a): a step whose label is in PER_PR_EXCLUDE is out of per-PR selection: it never refuses, and it is
     # kept visible (R-IGNORED, written into the receipt). Every other label still refuses on red.
@@ -2203,6 +2282,8 @@ def rows_verdict(logs):
                 LAST_DEFER_CWT.append((lab, rc, f)); continue
             if lab == 'T:check-tests-lane' and pk_shape_ok(logs[f].get('pk')):   # L9 11 Dec (XO minute): judged per PR (pk_inherit_decision)
                 LAST_DEFER_PK.append((lab, rc, f)); continue
+            if rc == 1 and logs[f].get('bm', {}).get(lab, {}).get('mm'):   # .95 L9 17 Dec KMS-BAR (observer YES): judged per head (kms_bar_decision)
+                LAST_DEFER_BM.append((lab, rc, f)); continue
             if lab == 'T:check-tests-lane' and TLF_ON and logs[f].get('tlf'):   # L9 12 Dec (Captain order; XO+observer reconciled ruling): judged per failed program
                 LAST_DEFER_TLF.append((lab, rc, f)); continue
             why.append(f'R: {lab} newest rc={rc} ({f})')
@@ -4749,7 +4830,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-16.94+sec:'   # .94 L9 16 Dec #87084: test-bake-provision.sh pin floor=6[01] like its target test-appliance-image-vmware.sh (stale since #85669)   # was: .93   # .93 L9 16 Dec #87135: success line LICENCE-REFRESH-UNIT PASS checks=6 for test-licence-refresh-unit-sudo.sh (security gate)   # was: .92   # .92 L9 16 Dec BUILD2604ARM: arm lines host=nostromo-build-2604 bind to the worker_b result name (L6 cutover 13:39:45Z)   # was: .91   # .91 L9 16 Dec BUILD2604: build-2604 (198.51.100.4) rows are read exactly as worker_b's (hard host: unreadable refuses every head; HOST-STOPPED-build-2604 skips it) (Captain via optimiser+XO: cut over at 43's download check)   # was: .90   # .90 L9 16 Dec #86949: success line for test-postinst-feature-units.sh  # was: .89 L9 16 Dec I18N-EDGE: T:i18n-<dir>-<lang> required on assets/i18n/*.json or the validator changing (observer 08:55 AEDT)   # was: .88 L9 16 Dec #86949: E4 self-test key  # .88 L9 16 Dec #86949: E4 self-test key for the renamed test-sampleci-agent-package-runtime-on.sh   # was: .87 L9 16 Dec CUT3 content trigger removed (Captain 03:22: moved checks stay at the cut; only own-file edits keep a gate per PR)   # was: .86 L9 15 Dec REVIEW-VERDICT gate (observer): V: no sign without an L9 CLEAN at exactly the head   # was: .85   # .85 L9 15 Dec #86863: GENPAGES sync exemption for any lane's PR/l<N>-sync-main-into-int (was L1's name only)   # was: .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
+GRADE_VERSION = '2026-12-17.95+sec:'   # .95 L9 17 Dec KMS-BAR (observer YES): an rc=1 BAR-MISS step credits when its bar minus exact #[cfg(not(feature = F))] tests (F enabled by the step) at the head = its PASS count, run clean   # was: .94   # .94 L9 16 Dec #87084: test-bake-provision.sh pin floor=6[01] like its target test-appliance-image-vmware.sh (stale since #85669)   # was: .93   # .93 L9 16 Dec #87135: success line LICENCE-REFRESH-UNIT PASS checks=6 for test-licence-refresh-unit-sudo.sh (security gate)   # was: .92   # .92 L9 16 Dec BUILD2604ARM: arm lines host=nostromo-build-2604 bind to the worker_b result name (L6 cutover 13:39:45Z)   # was: .91   # .91 L9 16 Dec BUILD2604: build-2604 (198.51.100.4) rows are read exactly as worker_b's (hard host: unreadable refuses every head; HOST-STOPPED-build-2604 skips it) (Captain via optimiser+XO: cut over at 43's download check)   # was: .90   # .90 L9 16 Dec #86949: success line for test-postinst-feature-units.sh  # was: .89 L9 16 Dec I18N-EDGE: T:i18n-<dir>-<lang> required on assets/i18n/*.json or the validator changing (observer 08:55 AEDT)   # was: .88 L9 16 Dec #86949: E4 self-test key  # .88 L9 16 Dec #86949: E4 self-test key for the renamed test-sampleci-agent-package-runtime-on.sh   # was: .87 L9 16 Dec CUT3 content trigger removed (Captain 03:22: moved checks stay at the cut; only own-file edits keep a gate per PR)   # was: .86 L9 15 Dec REVIEW-VERDICT gate (observer): V: no sign without an L9 CLEAN at exactly the head   # was: .85   # .85 L9 15 Dec #86863: GENPAGES sync exemption for any lane's PR/l<N>-sync-main-into-int (was L1's name only)   # was: .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
 _GV77 = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
 _GV76 = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
 _GV75 = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)
@@ -7245,7 +7326,7 @@ def main():
                     else: wa_notes = [n_.replace('WINDOW-CREDIT ', 'WINDOW-WOULD-CREDIT ', 1) for n_ in wa_notes]   # RECORD-ONLY: logged, not credited
                 except Exception as e_:
                     wa_notes = [f'WINDOW-NO: not applied ({type(e_).__name__}); graded on this head\'s rows only']; wa_rerun = None
-            rw, newest = rows_verdict(logs); why += rw; ignored = list(LAST_IGN); deferc = list(LAST_DEFER_CWT); deferr = list(LAST_DEFER_REVAL); deferpk = list(LAST_DEFER_PK); defertlf = list(LAST_DEFER_TLF)
+            rw, newest = rows_verdict(logs); why += rw; ignored = list(LAST_IGN); deferc = list(LAST_DEFER_CWT); deferr = list(LAST_DEFER_REVAL); deferpk = list(LAST_DEFER_PK); defertlf = list(LAST_DEFER_TLF); deferbm = list(LAST_DEFER_BM)
             why += rnc_why; ignored += rnc_notes + rsc_notes + wa_notes
             # XO one-PR preconditions (rr/required-rows.txt: "<PR> <stem> [<stem>...]  # why"): each named job stem must have a
             # log at THIS head that ended DETACHED-END rc=0 (e.g. #85170's F16 auth proofs). Not a general gate.
@@ -7268,6 +7349,12 @@ def main():
             if grc != 0 or not gr.startswith('GATED '):
                 why.append(f'G: cannot compute the gated rows (fetch rc={frc} merge-base rc={mrc} gated-rows rc={grc}): refuse')
             need = [l.strip() for l in gr.splitlines()[1:] if l.startswith(' ') and l.strip()]  # SKIP-NOT-MEMBER lines are not needed rows
+            for d_ in deferbm:   # .95 L9 17 Dec KMS-BAR (observer YES): a credited step counts as green for the T rules below
+                ok_, txt = kms_bar_decision(d_, logs, H, frc == 0)
+                if ok_:   # the per-PR dict gets a copy of that log's entry (logs_all is never touched): its step reads green from here on
+                    ignored.append(txt); newest[d_[0]] = (0,) + tuple(newest[d_[0]][1:])
+                    logs[d_[2]] = dict(logs[d_[2]], steps=[(l_, 0 if (l_ == d_[0] and r_ == 1) else r_) for l_, r_ in logs[d_[2]]['steps']])
+                else: why.append(txt)
             si_, wa_, ia_ = sync_gate(p, m, H, frc, logs=logs); why += wa_; ignored += ia_
             if si_: SYNC_INFO[p] = si_
             rblock = NTR_READERS_UNREAD   # observer 13:53 (8 Dec): readers guard result; unread withholds the nothing-to-run credit
