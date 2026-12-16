@@ -103,6 +103,12 @@ class Workflows(unittest.TestCase):
         for g, want in (("api-cluster", "1"), ("api-other", "1"), ("tools", "2")):
             self.assertEqual(subprocess.run(["bash", "-c", f"G={g}; J=2; {line}; echo $J"], capture_output=True, text=True).stdout.strip(), want)
 
+    def test_the_folder_a_step_logs_to_is_made_first(self):
+        # 16 Dec 2026: integration's chat-tests passed 7,082 tests and ended 1, because its log folder was missing
+        self.assertIn("fsched/logs/$(basename", fr.read("steps.int.txt"))
+        run = fr.read("run.sh")
+        self.assertLess(run.index('mkdir -p "$HOME/fsched/logs/$(basename "$REPO")-$s8"'), run.index('step "$lab"'))
+
     def test_only_the_runners_own_words_mean_a_lost_machine(self):
         apt = "After this operation, 647 MB of additional disk space will be used.\nthe usual cause is ENOSPC (No space left on device)"
         self.assertEqual(fr.machine_lost(apt, "Process completed with exit code 1."), "")

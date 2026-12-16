@@ -32,7 +32,7 @@ case "$G" in
       export DATABASE_URL="postgresql://$(id -un)@localhost:5432/sample_project"
       step "setup-migrate" "cargo run -q --locked -p sample_project-db --bin migrate_dir -- migrations"; fi
     while IFS=$'\t' read -r g re; do [ "$g" = "$G" ] || continue
-      while IFS= read -r line; do lab=${line%%|*}; lab=${lab#T:}; cmd=${line#*|}; s8=$(git -C "$REPO" rev-parse --short=8 HEAD); step "$lab" "${cmd//__M8__/$s8}"; done < <(grep '^T:' "$H/steps.txt" | awk -F'|' -v re="$re" '{l=substr($1,3); if (l ~ re) print}')
+      while IFS= read -r line; do lab=${line%%|*}; lab=${lab#T:}; cmd=${line#*|}; s8=$(git -C "$REPO" rev-parse --short=8 HEAD); mkdir -p "$HOME/fsched/logs/$(basename "$REPO")-$s8"; step "$lab" "${cmd//__M8__/$s8}"; done < <(grep '^T:' "$H/steps.txt" | awk -F'|' -v re="$re" '{l=substr($1,3); if (l ~ re) print}')
     done < "$H/groups.tsv" ;;
 esac
 { echo "### $G"; echo; echo "| Exit | Step | Seconds |"; echo "|---|---|---|"; awk -F'\t' '{print "| "$1" | "substr($2,3)" | "$3" |"}' "$RES"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
