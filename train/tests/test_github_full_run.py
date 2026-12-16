@@ -51,6 +51,11 @@ class Workflows(unittest.TestCase):
         self.assertEqual(yaml.safe_load(f[".github/workflows/full-run-rest.yml"][1])["jobs"]["rest"]["strategy"]["matrix"]["group"], ["only"])
         self.assertEqual(f[".github/full-run/steps.txt"][1], "T:one|cargo test a\nT:two|cargo test b\n")
 
+    def test_api_groups_compile_one_at_a_time(self):
+        line = next(x for x in fr.read("run.sh").splitlines() if "api-*" in x)
+        for g, want in (("api-cluster", "1"), ("api-other", "1"), ("tools", "2")):
+            self.assertEqual(subprocess.run(["bash", "-c", f"G={g}; J=2; {line}; echo $J"], capture_output=True, text=True).stdout.strip(), want)
+
     def test_only_the_runners_own_words_mean_a_lost_machine(self):
         apt = "After this operation, 647 MB of additional disk space will be used.\nthe usual cause is ENOSPC (No space left on device)"
         self.assertEqual(fr.machine_lost(apt, "Process completed with exit code 1."), "")
