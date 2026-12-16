@@ -654,3 +654,10 @@ the cut by the observer's ruling.
   then puts the third new lane there.
 - nostromo-build-2604 overnight: **[private quotation omitted]**. Stopped at 12:07:32Z (never terminated; volume
   vol-revision-67145219d kept); the optimiser starts it Thursday morning before the ten-heads proof. One instance, nothing else.
+
+## The Captain's ruling of 17 Dec 2026, about 00:4x AEDT (optimiser session): the 26.04 cutover
+
+Asked whether the ten-heads proof tests [private quotation omitted] (the move to 26.04 is not optional), he heard that it tests the new
+build host's setup (the train's verdicts on the same heads), not the release. Then, verbatim: [private quotation omitted]. The cutover no longer waits for the proof's 68 rows; the proof runs until the cutover minute. At the cutover
+worker_b is stopped, never terminated, and kept until 4 January (his /blockers of 16 Dec 15:35 AEDT); he gets the stop minute first,
+and the observer gets it so rows drain. The launcher switch is lane 6's; the signer's read of the new rows is lane 9's.
