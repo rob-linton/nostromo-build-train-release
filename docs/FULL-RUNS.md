@@ -47,6 +47,12 @@ in a container; the other checks used the machine's own, which should be 18 (not
 main's run for the day. A real product red holds the release; a machine or setup red does not, but a test with no result is
 named as such and never read as a pass.
 
+A check the train host cannot run (16 Dec 2026, the XO for change-revision-05baa5ef9): `fullrun.py only <main|int> <PR head> <suffix> --os <os>
+--step 'label|command'` runs one named command on a throwaway runner at a PR's head, for cents. The first was the IMDS guard (ci.yml's
+own steps: the userns sysctl, nftables, linger, then deploy/cloudformation/tests/imds-guard-test.py) at revision-71e94c06f: PASS on 24.04
+(49764417284) and 26.04 (49764635884), 6 of 6 arms. A step runs in backend/, so the command starts `cd ..`. Only on the XO's ask,
+for a check the signer names as needing a CI runner; never a moved check or a whole suite on a change.
+
 ## From a red to a fix
 
 1. **Read within the hour.** The hourly `/optimiser` pass puts the newest run of each branch first, and reads every failed
