@@ -117,9 +117,15 @@ was lost.
 
 ## Release 43's final run (16 Dec 2026)
 
-The XO named main revision-5531c558f (change-revision-f2eaf2950, the re-point) as 43's final commit at 04:25Z. Its full run is pinned to Ubuntu 24.04 with
-PostgreSQL 16: tests run reference-revision-77274057f (swap, a fresh database per file) and the rest 49718568399 (every daily group; light is also the
-re-point's proof). Started 04:27Z.
+The XO named main revision-5531c558f (change-revision-f2eaf2950) as 43's final commit at 04:25Z; "re-point" there meant the release's claim, not a citation
+re-point. It stays 43's final commit (the XO, 05:00Z); the claim change-revision-3a3385e20 merged on top as revision-b2b7a3c00. Its full run is pinned to
+Ubuntu 24.04 with PostgreSQL 16: tests run reference-revision-77274057f (swap, a fresh database per file) and the rest 49718568399 (every daily
+group). Started 04:27Z.
+
+The light group there (on 24.04) had 17 steps pass and 2 fail, both the citation checks: check-anchors 76 failed, and one
+check-chat-design-citations break (model-output-render-contract.md:48). By the Captain's order, citations are fixed at the cut: L6's
+after-cut docs PR carries them and merges before 43 publishes. Once it merges, the light group runs again on main; both checks go to
+the XO by name.
 
 ## Open reds (first runs: main revision-8f40f61f0, integration revision-8bc28ed0c)
 
