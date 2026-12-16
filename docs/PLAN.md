@@ -665,3 +665,9 @@ Later the same night: 43's download check had already passed (12:52:26Z, lane 6'
 Captain, going to bed, verbatim: [private quotation omitted]: the worker_b stop needs no further word from him that
 night; he gets the minute as a line to read in the morning. The work that still needs 24.04 (the full run's 24.04 twin rows, two
 24.04-floor lab packages, change-revision-b44175958's noble-arm rows) goes to node_d-buildnode_a (Ubuntu 24.04.5), so it does not keep worker_b running.
+
+## The Captain's ruling of 17 Dec 2026, 08:45:28 AEDT (/blockers in the observer's terminal, relayed by the observer and the XO)
+
+- Q: if the train stalls on the 26.04 server before 4 January, may the old server be started again without asking him first?
+  A: [private quotation omitted]. The optimiser starts `i-revision-515f23c98` on a stall, tells him the minute, and stops it when
+  build-2604 is healthy; start and stop only. The runbook: `docs/BUILD-2604.md`, "Runbook: starting the old worker_b again".

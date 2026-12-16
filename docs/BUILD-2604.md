@@ -183,3 +183,24 @@ about 9 GB after it. Killed first, because user services carry `oom_score_adj` 2
 an OOM kills a rustc (one re-runnable red row), not a service; (2) MIN_GB 24 to 34 on build-2604. Brake: picker slot-wait
 p90 over 10 min at two checks puts MIN_GB back to 24 at once. Before: oom_kill 9 (2 events), slot wait median and p90 0;
 the optimiser reports the 24-hour after. A row red in the kill window is read as OOM until re-run.
+
+## Runbook: starting the old worker_b again on a 26.04 stall (until 4 January 2027)
+
+**Authority:** the Captain, /blockers in the observer's terminal, 08:45:28 AEDT 17 Dec 2026, [private quotation omitted]:
+the optimiser may START `i-revision-515f23c98` when the train is stalled on build-2604, tells him the minute, and stops it
+again as soon as build-2604 is healthy. Start and stop only: never terminate, never resize, no other machine.
+**Cost:** $2.7972 an hour on demand in Sydney (AWS price list, APS2-BoxUsage:c7i.12xlarge), about $2,042 for a 730-hour month.
+
+**A stall** means build-2604 cannot run rows and the observer and L6 cannot bring it back within 30 minutes: ssh to it fails,
+or rows wait at the picker with free slots and every new row there dies at set-up. A slow train, or a red, is not a stall.
+
+**Bring it back as a SWAP, never as a second "worker_b"** (the train has one name, `worker_b`, for one host):
+1. Send the observer and the XO the minute. `aws ec2 start-instances --region ap-southeast-2 --instance-ids i-revision-515f23c98`,
+   then `aws ec2 wait instance-running`. Its Elastic IP `198.51.100.14` stays, so `/var/tmp/lane-fleet/bh.sh worker_b run uptime` reaches it.
+2. L6 reverses the cutover: `/var/tmp/l6-cutover-2604/undo.sh A` restores `rr/ssh-interim.sh` and the other phase-A files from
+   their `.bak-cut2604-A-20261216T133945Z` copies; L6 points `rr/bh-train.sh` and the arms back too. The train's `worker_b` is then the old box.
+3. L9 removes `/var/tmp/lane-nine/SIGNER-SKIP-worker_b-oldbox`, after a dry read. **Never write `HOST-STOPPED-worker_b`**, for either host.
+4. Tell the Captain the minute it started.
+
+**Stop it again** when build-2604 is healthy: L6 re-runs its cutover (`go.sh`), L9 sets the signer skip, the old box drains (no live row:
+the evlog backfill for rows that end there, as on 16 Dec), then `aws ec2 stop-instances` and read back `stopped`. Tell the Captain the minute.
