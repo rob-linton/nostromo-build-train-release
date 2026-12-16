@@ -171,3 +171,15 @@ build-2604 carries `APT::Architecture-Variants "amd64v3"` in `/etc/apt/apt.conf.
 and offline bundles fetched there are amd64v3 .debs: 26.04 sampleci binaries built there die on CPUs below v3. **Kept on
 purpose** (the optimiser, 17 Dec): the fix goes in the product (L11: a forced baseline `-march`, a baseline-only fetch, and
 a test that checks the built binaries' ISA level), and that test runs here, where it fails without the fix.
+
+## Memory: the second OOM and the rustc-sem change (16 Dec 2026)
+
+Two OOM events in one night, 14:32Z and 20:32:15-35Z (`oom_kill` 9 since boot at 20:44:27Z). At 20:32Z the kernel's task
+dump held about eight rustc at about 8.5 GB each (≈69 GB, sample_project_api-sized) and postgres about 13.6 GB, on 92 GB with
+no swap. rustc-sem (`~/locks/rustc-sem.sh`, N=24, MIN_GB=24) checks free memory at admission only, and a heavy rustc grows
+about 9 GB after it. Killed first, because user services carry `oom_score_adj` 200: the KMIP test server, builder's dbus and
+`systemd --user` (all came back by themselves), then one rustc (row `l6r26c1-revision-87ace8224-26f`, re-placed by L6).
+**Ruled by the observer, installed by L6:** (1) the wrapper writes 500 to `/proc/self/oom_score_adj` before exec rustc, so
+an OOM kills a rustc (one re-runnable red row), not a service; (2) MIN_GB 24 to 34 on build-2604. Brake: picker slot-wait
+p90 over 10 min at two checks puts MIN_GB back to 24 at once. Before: oom_kill 9 (2 events), slot wait median and p90 0;
+the optimiser reports the 24-hour after. A row red in the kill window is read as OOM until re-run.
