@@ -52,7 +52,8 @@ Not covered yet, added in the order rows use them. A row that needs one is count
     FAILS on 24.04 and passes on 26.04 (L4: localhost resolves to ::1 first on 24.04, while the fake listens on 127.0.0.1).
   - `pr_2026_12_04_s1325_guide_timing_tests::measure_guide_time_with_and_without_holders_under_a_soft_deleted_folder` passes on 24.04
     and FAILS on 26.04: slope 0.9313 us per hidden holder against an MDD of 0.0499 (diff p50 18.6 ms at 20,000 holders). Re-run alone
-    on the idle machine to separate load from PostgreSQL 18.
+    on the idle machine to separate load from PostgreSQL 18: it PASSED 3 of 3 alone (06:28-06:51Z), slope at 20,000 holders
+    0.0528, 0.0092 and 0.0006 us per holder (handler clock), against 0.9313 with ten shards at once. Load, not PostgreSQL 18.
   - The W1 tripwire fails the same way on both (change-revision-390df9721's `chat_on_runner`): a product red, not a system difference.
 
 ## Before the swap (the observer's ruling, 16 Dec 2026 17:45 AEDT, through the XO)
