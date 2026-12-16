@@ -135,6 +135,16 @@ def jobs_of(run):
     return [x.split("\t") for x in gh("api", f"repos/{GH}/actions/runs/{run}/jobs?per_page=100", "-q", q).splitlines()]
 
 
+def machine_lost(text, notes):
+    """Why GitHub's machine, not a test, ended the job; "" when it did not. Only the runner's own sentences count: apt
+    prints "disk space" in every log, and the non-vacuity step's text talks of a full disk."""
+    for said in ("The runner has received a shutdown signal", "The hosted runner lost communication with the server",
+                 "You are running out of disk space"):
+        if said in text or said in notes:
+            return said
+    return "" if text else "no log"
+
+
 def log(run, regex, out):
     os.makedirs(out, exist_ok=True)
     for jid, name, _st, concl, *_ in jobs_of(run):
@@ -142,11 +152,11 @@ def log(run, regex, out):
             continue
         text = gh("api", "--allow-escape-sequences", f"repos/{GH}/actions/jobs/{jid}/logs")
         notes = gh("api", f"repos/{GH}/check-runs/{jid}/annotations", "-q", '.[]|select(.annotation_level!="notice")|.message')
-        lost = re.search(r"shutdown signal|lost communication|disk space", text + notes)
+        lost = machine_lost(text, notes)
         path = os.path.join(out, f"{run}-{re.sub(r'[^A-Za-z0-9]+', '_', name).strip('_')}.log")
         with open(path, "w") as f:
             f.write(re.sub(r"(?m)^[0-9T:.-]+Z ", "", re.sub(r"\x1b\[[0-9;]*[mK]", "", text)) + "\n--- GitHub's own notes\n" + notes + "\n")
-        print(f"{name}: {concl}{' | MACHINE: ' + lost.group(0) if lost else ''} | {path}")
+        print(f"{name}: {concl}{' | MACHINE: ' + lost if lost else ''} | {path}")
 
 
 def watch(runs):

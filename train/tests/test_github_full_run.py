@@ -51,6 +51,13 @@ class Workflows(unittest.TestCase):
         self.assertEqual(yaml.safe_load(f[".github/workflows/full-run-rest.yml"][1])["jobs"]["rest"]["strategy"]["matrix"]["group"], ["only"])
         self.assertEqual(f[".github/full-run/steps.txt"][1], "T:one|cargo test a\nT:two|cargo test b\n")
 
+    def test_only_the_runners_own_words_mean_a_lost_machine(self):
+        apt = "After this operation, 647 MB of additional disk space will be used.\nthe usual cause is ENOSPC (No space left on device)"
+        self.assertEqual(fr.machine_lost(apt, "Process completed with exit code 1."), "")
+        self.assertIn("shutdown", fr.machine_lost("##[error]The runner has received a shutdown signal. This can", ""))
+        self.assertIn("lost comm", fr.machine_lost("", "The hosted runner lost communication with the server. Any"))
+        self.assertIn("disk", fr.machine_lost("##[warning]You are running out of disk space. The runner will stop", ""))
+
     def test_dry_builds_the_commit_and_pushes_nothing(self):
         with tempfile.TemporaryDirectory() as t:
             g = lambda *a: subprocess.run(["git", "-C", t + "/r", "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True, text=True).stdout.strip()
