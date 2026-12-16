@@ -2,7 +2,7 @@
 # L6 17 Dec: deliver lrcd-24403458-l's sampleci .deb (main 24403458, has #87136) to L8 for row d, LAB ONLY (observer condition via XO).
 set -euo pipefail
 S=0b6b400a25c70bfbd9ec5ce18d2e89f880351488; RO="~/review_lane/keep/rowd-main-${S:0:8}-2604/sampleci-evl"; BH=/var/tmp/example-lane/rr/bh-train.sh
-line=$(bash $BH worker_b run "cd $RO && cat SHA256SUMS" 2>/dev/null | grep -E '^[0-9a-f]{64}  sampleci_[0-9.]+_amd64\.deb$' | head -1)
+line=$(bash $BH worker_b run "cd $RO && cat SHA256SUMS" 2>/dev/null | grep -E '^[0-9a-f]{64}  sampleci_[^ /]+_amd64\.deb$' | head -1)
 [ -n "$line" ] || { echo "NO-REMOTE-SUMS"; exit 2; }; want=${line:0:64}; N=${line:66}
 T=$(mktemp -p /var/tmp l6-lrcd-XXXXXX.deb); bash $BH worker_b run "cat $RO/$N" > $T 2>/dev/null
 got=$(sha256sum < $T | cut -c1-64); [ "$got" = "$want" ] || { echo "SHA-MISMATCH got=$got want=$want"; rm -f $T; exit 3; }
