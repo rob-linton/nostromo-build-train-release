@@ -76,6 +76,12 @@ Not covered yet, added in the order rows use them. A row that needs one is count
    to the archive's version, whose postinst requires the shadow group at gid 42, but the test's base recipe
    (test-addon-offline-install.sh:163) sets every gid to 0. L5 fixes the test (a new base revision) and asks for a re-run on build-2604.
    The frontdoor TLS pair passes on 26.04 (tls12-toggle rc 0, tls-offer rc 0).
+   Final step-by-step comparison (07:50Z, all three rows ended; 27 step labels): 20 SAME exit code on both machines (rustfmt, the
+   analyzers, the six i18n steps, the named API, crypto, Iceberg and sample_storage tests, chat-named-tests, frontend-unit red on both,
+   the package target-dir and config-key gates). 7 DIFF, none from 26.04: sampleci-ctl-lib and sampleci-ctl-bins (the same 2 PREREQUISITE
+   MISSING tests: SAMPLECI_CTL_PG_TEST_URL, and euid 0 for chown, which the slot provides), the governance battery (no SAMPLECI_BATTERY_DB),
+   embedded-frontend (the folded-program translation), the resolute offline install (L5's test recipe), and the two frontdoor TLS
+   gates (green on 26.04; worker_b does not run them). Data: the optimiser scratchpad rk/i2.txt and rk/b26.txt.
 3. The signer proof: no live launcher or signer change before the swap. L6 gives the step commands for ten recent merged heads, the
    optimiser runs them on build-2604, L9 reads those logs with a COPY of the signer and compares each verdict with the live verdict
    worker_b's rows got. Ten of ten the same, any difference explained by name. Thursday, after 43. The live host entry is made once,
