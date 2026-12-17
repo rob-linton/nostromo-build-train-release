@@ -2118,14 +2118,17 @@ def attempt_numbers_and_launch_counts_come_from_the_real_store():
 
 @case
 def a_per_change_hold_file_that_holds_nothing_is_said_so():
-    # the first paper: HOLD-<PR>.txt files look like holds and no merge script reads them (re-checked on the live scripts 6 Dec)
+    # the first paper: HOLD-<PR>.txt files look like holds and no merge script refuses for them (re-checked 6 Dec); 18 Dec 2026
+    # (the observer, #87403): auto-arm does skip such a change's arm, so the page says what the file stops and what it doesn't
     f = healthy(pr_holds=[84357, 14893, 85085], open_prs={84357, 85085},
                 held_changes=[{"pr": 84357, "author": "a", "base": "main", "labels": ["train-hold"], "since": NOW - 9000, "exact": False}])
     eq(W.pr_hold_facts(f), ([84357], [85085], [14893]), "held by its label / open and not held / not open")
     al = [a for a in W.evaluate(f)[0] if a.id == "HOLD-FILE-HOLDS-NOTHING"]
     eq([(a.severity, a.evidence) for a in al], [("warn", {"prs": [85085]})], "one warning, naming the open change with no label")
     page = W.render_status(f, {}, [])
-    assert "These files hold NOTHING" in page and "OPEN WITH NO HOLD LABEL, so NOT held by anything: #85085" in page, page[-900:]
+    assert "STOPS the change's arm" in page and "does NOT stop signing or merging" in page, page[-900:]
+    assert "OPEN WITH NO HOLD LABEL, so NOT held from signing or merging (its arm IS held): #85085" in page, page[-900:]
+    assert "auto-arm skips it" in al[0].message and "would merge if signed" in al[0].message, al[0].message
     f = healthy(pr_holds=[14893], open_prs=set())
     eq([a.id for a in W.evaluate(f)[0] if a.id.startswith("HOLD-FILE-HOLDS")], [], "a left-over file for a merged change: no alert")
     f = healthy(pr_holds=[85085])            # the store's open list not read: say nothing rather than guess
@@ -3547,6 +3550,9 @@ def nothing_placed_classes_and_exclusions():
     eq(g1["at_least"], False, "run starts inside the log")
     a = W.rule_nothing_placed({"dead_ends": got})
     eq([(x.id, x.severity) for x in a], [("NOTHING-PLACED #1", "warn"), ("NOTHING-RUNNING-OWNER", "info")], "alerts")
+    assert "HOLD-1.txt" not in a[0].message, a[0].message
+    a2 = W.rule_nothing_placed({"dead_ends": got, "pr_holds": [1]})
+    assert "rr/HOLD-1.txt exists, so auto-arm skips its arm" in a2[0].message, a2[0].message   # the #87403 case, 18 Dec
     assert "pushed 1 h" in a[0].message or "pushed 60 min" in a[0].message, a[0].message
     assert "#2 bbbbbbbb" in a[1].message and "#3 cccccccc" in a[1].message, a[1].message
     # a signer that stopped writing rounds: nothing (SIGNER-ROUND and LOOP-SILENT own that)

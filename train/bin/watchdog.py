@@ -259,6 +259,16 @@ def pr_hold_facts(f):
     return by_label, nothing, gone
 
 
+# What rr/HOLD-<number>.txt stops, read from the live scripts on 18 Dec 2026 (the observer, after #87403: L9's file left after
+# #87410 merged kept #87403's arm from being placed for 50 min): auto-arm skips the change (rr/autoarm/autoarm.sh "held by
+# name"); the signer skips grading a change opened over 7 days ago that has one (HOLD-OLD, autosign-l9.py HOLD_SKIP_DAYS) and
+# counts the file's change as a reason to grade again; the main merge loop reads it only to notice a label hold's change
+# (merge-hold-skip.py). The merge scripts never refuse for it: only a hold label stops a signed change from merging.
+HOLD_FILE_STOPS = ("A file rr/HOLD-<number>.txt STOPS the change's arm (auto-arm skips it, so a head that needs an arm sits "
+                   "refused \"A: no arm result\" with nothing placed) and stops the signer grading a change opened over 7 days ago; "
+                   "it does NOT stop signing or merging: only a hold label does.")
+
+
 def pr_hold_line(f):
     by_label, nothing, gone = pr_hold_facts(f)
     n = len(f.get("pr_holds") or [])
@@ -266,23 +276,22 @@ def pr_hold_line(f):
     if by_label:
         parts.append("held by a hold label as well (the label is what holds): " + ", ".join("#%d" % p for p in by_label[:8]))
     if nothing:
-        parts.append("OPEN WITH NO HOLD LABEL, so NOT held by anything: " + ", ".join("#%d" % p for p in nothing[:8]))
+        parts.append("OPEN WITH NO HOLD LABEL, so NOT held from signing or merging (its arm IS held): " + ", ".join("#%d" % p for p in nothing[:8]))
     if gone:
         parts.append("merged, closed or unknown to the recorder (the file is left over): " + ", ".join("#%d" % p for p in gone[:8]))
-    return (f"per-change hold files: {n}. These files hold NOTHING: no merge or signing script reads them. "
-            + "; ".join(parts))
+    return (f"per-change hold files: {n}. {HOLD_FILE_STOPS} " + "; ".join(parts))
 
 
 def rule_inert_hold_file(f):
-    """A per-change hold file on an open change that has no hold label: someone believes it is held, and it is not."""
+    """A per-change hold file on an open change that has no hold label: its arm is held, its signing and merging are not."""
     _, nothing, _ = pr_hold_facts(f)
     if not nothing:
         return []
     return [Alert("HOLD-FILE-HOLDS-NOTHING", "warn",
                   "Per-change hold file(s) exist for open change(s) that carry no hold label: "
                   + ", ".join("#%d" % p for p in nothing[:8])
-                  + f". No merge or signing script reads {T.RR}/HOLD-<number>.txt, so these changes will merge when signed. "
-                  "To hold one, put the hold label on it; then remove the file.", {"prs": nothing[:8]})]
+                  + f". {HOLD_FILE_STOPS} So these changes get no arm while the file is there, and would merge if signed. "
+                  "To hold one, put the hold label on it; to let one go ahead, remove the file.", {"prs": nothing[:8]})]
 
 
 GATE_FAIL_MAX = 110       # characters of one failing line kept for the status page
@@ -3969,11 +3978,13 @@ def rule_nothing_placed(f):
     """A warning per launcher-class dead end (a row the launcher places is missing and none is placed); one info line
     listing the owner, review and other classes. Report only (the observer, 18 Dec 2026)."""
     des = f.get("dead_ends") or []
+    hold_files = set(f.get("pr_holds") or [])
 
     def say(d):
         return (f"#{d['pr']} {d['h8']}: {'over ' if d['at_least'] else ''}{dur(d['secs'])} refused with nothing running"
                 + (f", pushed {dur(d['push_age'])} ago" if d.get("push_age") is not None else "")
-                + f" ({d['cls']}: {d['reason']})")
+                + f" ({d['cls']}: {d['reason']})"
+                + (f"; rr/HOLD-{d['pr']}.txt exists, so auto-arm skips its arm: remove the file to let it arm" if d["pr"] in hold_files else ""))
     out = [Alert(f"NOTHING-PLACED #{d['pr']}", "warn",
                  "NOTHING RUNNING, NOTHING PLACED: " + say(d) + ". The signer wants a row the launcher places and auto-one "
                  f"has placed none at this head. Lane 6 owns auto-one ({AUTOONE_LOG}); the signer's reasons: {SIGNER_LOG}.",
