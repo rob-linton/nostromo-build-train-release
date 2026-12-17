@@ -51,7 +51,7 @@ chk "between-rounds: a python loop asleep in time.sleep reads as between rounds"
 # 6. install.sh on temp dirs with a recording systemctl stub
 mkdir -p $T/rr $T/units; echo '[]' > $T/claims.json; printf '#!/bin/bash\necho "$*" >> %s/sc.log\ncase "$1" in is-active) echo inactive;; is-enabled) echo disabled;; esac\n' $T > $T/sc; chmod +x $T/sc
 I() { TRAIN_RR=$T/rr TRAIN_UNIT_DIR=$T/units TRAIN_CLAIMS=$T/claims.json SYSTEMCTL=$T/sc bash $S/install.sh "$@" 2>&1; }
-o=$(I); chk "install: first run installs every unit + 2 scripts" '11' "$(grep -c '^INSTALLED' <<< "$o")"
+o=$(I); chk "install: first run installs every unit + 2 scripts" '12' "$(grep -c '^INSTALLED' <<< "$o")"
 o=$(I); chk "install: second run changes nothing (idempotent)"   '0' "$(grep -c '^INSTALLED' <<< "$o")"
 chk "install: only daemon-reload was called (no start/stop/enable)" 'daemon-reload' "$(sort -u $T/sc.log | tr '\n' ' ' | sed 's/ $//')"
 echo '[{"n":34}]' > $T/claims.json; o=$(I); chk "install: refused while a release claim is open" '*REFUSE: a release claim is open*' "$o"
@@ -101,6 +101,14 @@ for f in $S/train-*.service; do u=$(basename $f)
   w=$(grep -oE 'TRAIN_STOP_WAIT_S=[0-9]+' $f | cut -d= -f2); to=$(grep -oE '^TimeoutStopSec=[0-9]+' $f | cut -d= -f2)
   chk "unit $u: TimeoutStopSec > the round wait"         '1' "$([ "$to" -gt "$w" ] && echo 1 || echo "$to <= $w")"
 done
+# 17 Dec 2026 (observer 21:13 AEDT): units for the loops a fleet-box reboot dropped. rampg must name worker_b itself (env -i
+# clears the hand copy's RAMPG_SYNC_HOSTS and the script's default names the deleted worker_a); headcache starts after the
+# /tmp/lane_six refill, and its hand copy beside the unit is allowed (atomic writes of the same answer).
+chk "rampg: the unit names only worker_b"                 '*env -i *RAMPG_SYNC_HOSTS=worker_b *one-copy.sh rampg-avoid-sync*' "$(grep ^ExecStart= $S/train-rampg-avoid-sync.service)"
+chk "headcache: the unit starts after the /tmp/lane_six refill" 'After=l6-lane_six-restore.service Wants=l6-lane_six-restore.service' "$(grep -E '^(After|Wants)=' $S/train-headcache.service | tr '\n' ' ' | sed 's/ $//')"
+chk "headcache: the unit writes the live cache path"      '*HEADCACHE_OUT=/var/tmp/example-lane/rr/pr-heads.tsv *one-copy.sh headcache /bin/bash /tmp/lane_six/headcache-writer.sh' "$(grep ^ExecStart= $S/train-headcache.service)"
+o=$(I --enable headcache); chk "enable: headcache needs no script guard" '' "$(grep -oE 'would not be refused|unknown loop' <<< "$o")"
+o=$(I --rollback headcache); chk "rollback: headcache prints its old start line" '*ROLLBACK headcache*systemd-run --user --unit=l6-headcache*headcache-writer.sh*' "$(tr '\n' ' ' <<< "$o")"
 chk "merge-main: 2 TREE-DIFF and 7 FOREIGN-TIP never restart" 'RestartPreventExitStatus=2 7' "$(grep ^RestartPreventExitStatus $S/train-merge-main.service)"
 chk "merge-int: 2 never restarts"                        'RestartPreventExitStatus=2' "$(grep ^RestartPreventExitStatus $S/train-merge-int.service)"
 chk "merge-int: no start while AMRUN-STOPPED exists"     '*AMRUN-STOPPED*' "$(grep ^ExecCondition $S/train-merge-int.service)"

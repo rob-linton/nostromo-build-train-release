@@ -16,20 +16,21 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 RR=${TRAIN_RR:-/var/tmp/example-lane/rr}; UD=${TRAIN_UNIT_DIR:-$HOME/.config/systemd/user}
 CLAIMS=${TRAIN_CLAIMS:-/var/tmp/build-train/claims.json}; read -r -a SC <<< "${SYSTEMCTL:-systemctl --user}"
-LOOPS="build-agent merge-main slot-mover autocover rampg-avoid-sync guest-intake signer merge-int union-prune"
+LOOPS="build-agent merge-main slot-mover autocover rampg-avoid-sync headcache guest-intake signer merge-int union-prune"
 # how each loop ran before D-4 (printed by --rollback; also the --enable duplicate scan: the script each copy runs)
 declare -A OLD=(
   [build-agent]="bash /var/tmp/lane-fleet/build-agent-up.sh   (starts a daemon ssh-agent)"
   [merge-main]="cd $RR && bash automerge-loop2.sh   (a lane's background task; re-armed after each exit 5)"
   [slot-mover]="cd $RR && python3 slot-mover.py >> slot-mover.log 2>&1   (re-armed after each exit 5)"
   [autocover]="systemd-run --user --unit=l6-autocover /usr/bin/bash $RR/autocover-loop.sh"
-  [rampg-avoid-sync]="systemd-run --user --unit=l6-rampg-avoid-sync /usr/bin/bash $RR/rampg-avoid-sync.sh"
+  [rampg-avoid-sync]="systemd-run --user --unit=l6-rampg-avoid-sync /usr/bin/bash -c 'cd $RR && RAMPG_SYNC_HOSTS=worker_b bash rampg-avoid-sync.sh >> $RR/rampg-avoid-sync.log 2>&1'"
+  [headcache]="systemd-run --user --unit=l6-headcache /usr/bin/bash -c 'HEADCACHE_OUT=$RR/pr-heads.tsv bash /tmp/lane_six/headcache-writer.sh >> /tmp/lane_six/headcache-writer.log 2>&1'"
   [guest-intake]="bash $RR/stage-c/install-ca.sh 6-intake   (transient l6-guest-intake)"
   [signer]="cd /var/tmp/lane-nine && bash ./autosign-timer.sh   (L9)"
   [merge-int]="started by autosign-timer.sh (setsid nohup bash /var/tmp/lane-nine/amrun.sh)   (L9)"
   [union-prune]="cd /var/tmp/lane-nine && bash ./union-prune-loop.sh   (L9)")
 declare -A SCRIPT=([build-agent]="ssh-agent -a /run/user/1000/nostromo-build.agent" [merge-main]=automerge-loop2.sh [slot-mover]=slot-mover.py
-  [autocover]=autocover-loop.sh [rampg-avoid-sync]=rampg-avoid-sync.sh [guest-intake]="guest-intake-loop.sh|guest-intake.py >>"
+  [autocover]=autocover-loop.sh [rampg-avoid-sync]=rampg-avoid-sync.sh [headcache]=headcache-writer.sh [guest-intake]="guest-intake-loop.sh|guest-intake.py >>"
   [signer]=autosign-timer.sh [merge-int]=amrun.sh [union-prune]=union-prune-loop.sh)
 BAD_ENV='TOKEN|SECRET|CLAUDE_|OBSERVER_'
 
@@ -57,6 +58,7 @@ guarded() {   # guarded <loop>: 0 when a hand start of the LIVE loop script is r
   local S9=${TRAIN_S9:-/var/tmp/lane-nine}
   case "$1" in
     build-agent) return 0;;   # the unit's ExecStartPre refuses while any agent answers; build-agent-up.sh exits "UP" beside it
+    headcache) return 0;;     # a hand copy beside the unit is harmless: each write is one atomic mv of the same gh answer
     merge-main|autocover|rampg-avoid-sync) grep -qF "one-copy.sh $1 " "$RR/${SCRIPT[$1]}" && return 0
       echo "$RR/${SCRIPT[$1]} has no one-copy guard (run: install.sh --guard $1)";;
     slot-mover) grep -qF '"one-copy.sh"' "$RR/slot-mover.py" && grep -qF '"slot-mover"' "$RR/slot-mover.py" && return 0

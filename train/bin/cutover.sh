@@ -12,13 +12,13 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd); INST="$HERE/../services/install.sh"
 RR=${TRAIN_RR:-/var/tmp/example-lane/rr}; S9=${TRAIN_S9:-/var/tmp/lane-nine}; ST=${TRAIN_V3_STATE:-$HOME/train-v3}/cutover
 declare -A OLD_UNIT=([guest-intake]=l6-guest-intake [rampg-avoid-sync]=l6-rampg-avoid-sync [autocover]=l6-autocover
-  [slot-mover]=l6-slot-mover [merge-main]=l6-automerge-loop2)
+  [slot-mover]=l6-slot-mover [merge-main]=l6-automerge-loop2 [headcache]=l6-headcache)
 declare -A NEEDS_GUARD=([rampg-avoid-sync]=1 [autocover]=1 [slot-mover]=1 [merge-main]=1)
 # a file or folder whose modification time moves each round of the loop
 declare -A PROOF=([guest-intake]=$RR/guest-state/open.json [rampg-avoid-sync]=$RR/loop-logs/train-rampg-avoid-sync.out
   [autocover]=$RR/autocover.log [slot-mover]=$RR/loop-logs/train-slot-mover.out [union-prune]=$S9/union/prune-loop.log
-  [merge-main]=$RR/main-tip-guard.log [signer]=$S9/autosign-timer.log [merge-int]=$S9/amrun.log [build-agent]=/run/user/$(id -u)/nostromo-build.agent)
-declare -A PERIOD=([guest-intake]=140 [rampg-avoid-sync]=40 [autocover]=700 [slot-mover]=120 [union-prune]=140 [merge-main]=120
+  [merge-main]=$RR/main-tip-guard.log [headcache]=$RR/pr-heads.tsv [signer]=$S9/autosign-timer.log [merge-int]=$S9/amrun.log [build-agent]=/run/user/$(id -u)/nostromo-build.agent)
+declare -A PERIOD=([guest-intake]=140 [rampg-avoid-sync]=40 [autocover]=700 [slot-mover]=120 [union-prune]=140 [merge-main]=120 [headcache]=90
   [signer]=1800 [merge-int]=300 [build-agent]=1)
 say() { echo "$(date -u +%TZ) $*"; }
 die() { say "CUTOVER-STOP $*"; exit 1; }
