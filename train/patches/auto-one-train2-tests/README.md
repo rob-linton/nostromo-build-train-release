@@ -7,8 +7,9 @@ the patch and ruled YES at 00:23 AEDT (cap 40, same test row) once one line was 
 
 A PR body can carry one line, `TRAIN2-TESTS: ["-p sample_project-api --test <file>", ...]`: the tests its author says it affects. Train 2 read
 it. Train 2 stopped on 28 Nov 2026 and nothing has read the line since. Of the last 200 PRs merged to main (16 Dec 05:55Z to 17 Dec
-12:59Z), 79 listed tests, and 22 of them listed `pr_*` test files (63 in all) that they did not change and that no step at the merged head
-ran by label (an upper bound: greens carried from an earlier head are not counted).
+12:59Z), 79 listed tests, 343 in all. Read by command (launch records and state.db): 223 ran at the merged head; 97, on 42 PRs, have no step
+that runs them at any recorded head; 13 ran only at an earlier head, 6 without the listed feature and 4 only under plain cargo. (The first
+count here, 22 PRs and 63 files, went by label and by `pr_*` files only.)
 
 ## What changes
 
@@ -26,7 +27,8 @@ ran by label (an upper bound: greens carried from an earlier head are not counte
 
 The line is text from a PR, outside authors included. No raw word of it reaches a shell, and the log shows unusual characters as `?`.
 The same holds for what is read from the PR's own files: package names, feature names and test names must match the same patterns. The first
-version (28ba407e) let a package name from the PR's Cargo.toml through unchecked; the observer found it, and c0fd5815 refuses it.
+version (28ba407e) let a package name from the PR's Cargo.toml through unchecked; the observer found it, and c0fd5815 refuses it. 724cdca9 adds the whole-crate entries and lets a
+`--tests` step cover a listed file and a `--bins` step a listed program.
 
 sample_project-api tests run under nextest with `test-license-injection,dev-mock-storage` (L6's form; the signer credits that crate's test files
 under nextest only). Other crates use the plain `cargo test` form that the signer's carry rules read.
@@ -39,8 +41,9 @@ under nextest only). Other crates use the plain `cargo test` form that the signe
 
 ## Limits
 
-- `-p X` with no test named is refused: a whole crate is not run for one change. So are `--tests`, `--all-features` and any option after
-  `--` other than `--test-threads` and `--nocapture`. In the 200 PRs, 6 of 334 entries were refused.
+- An entry that names a whole crate (`-p X`, or `--tests`) is understood but never placed: the log names it and a person runs it. A green
+  whole-crate step with its features satisfies it (L6 and L9, 18 Dec: #87340 lists three, all run green). The whole of sample_project-api is refused.
+- `--all-features` and any option after `--` other than `--test-threads` and `--nocapture` are refused: 1 of 334 entries in the 200 PRs.
 - A `--lib` filter is a substring, as it is in cargo: `compliance::` can match more than one module.
 - Covering is read from the commands. Whether at least one test ran is the signer's check, except that an API step in which no test passed
   is red by itself.

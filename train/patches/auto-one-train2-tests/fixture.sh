@@ -31,10 +31,12 @@ ok = ['-p sample_project-api --lib compliance::', '-p sample_project-api --featu
       '-p sample_project-api --test api_19 -- m::', '--manifest-path ../tools/sampleci-ctl/Cargo.toml -- kms_', '-p sampleci-agent --features runner --lib', '-p sample_project-api --test api_08 -- --test-threads=1 pr_a::',
       '--manifest-path ../keyservice/Cargo.toml -p keyservice-api --test pr_a', '-p sampleci-ctl --manifest-path ../tools/sampleci-ctl/Cargo.toml --bin sampleci-ctl -- one two']
 for x in ok: ck('understood: ' + x, not E(x).refused and len(E(x).atoms) == 1)
-for x in ['--features a,b', '-p sampleci-agent --features runner', '-p x --test', '--test some_file', '-p x --lib -- --skip foo', '-p x --release --lib', '-p ../x --lib', '-p x --manifest-path /etc/Cargo.toml --lib',
+for x in ['--features a,b', '-- foo', '-p x --test', '--test some_file', '-p x --lib -- --skip foo', '-p x --release --lib', '-p ../x --lib', '-p x --manifest-path /etc/Cargo.toml --lib',
           '-p x --manifest-path ../../x/Cargo.toml --lib', '-p x -p y --lib', '--config a=b -p x --lib', '', 7, ['-p x --lib'],
           '-p x --lib; id', '-p x --lib $(id)', '-p x --lib `id`', "-p x --lib 'a", '-p x --lib | id', '-p x --lib > /tmp/y', '-p x --lib\nid', '-p x --test ../../a', '-p x --lib && id', '-p x --lib "a"', '-p x --lib a\\b']:
     ck('refused, by name: ' + repr(x), bool(E(x).refused) and not E(x).atoms and E(x).raw == (x if isinstance(x, str) else str(x)))
+ck('a whole crate is read as one', [a.kind for a in E('-p sampleci-agent --features runner --no-fail-fast').atoms] == ['crate'])
+ck('--lib --tests is read as both', [a.kind for a in E('-p sampleci-agent --features runner,pg --lib --tests').atoms] == ['lib', 'tests'])
 ck('two tests in one entry are two tests', [a.name for a in E('-p sampleci-agent --test a --test b').atoms] == ['a', 'b'])
 H = '34853e3cd6879649a0b3012b8b839730fd28bca6'; G = os.environ['G']
 def at(x): return t.resolve([E(x)], H, G)[0]
@@ -67,6 +69,15 @@ ck('not: an API file under plain cargo (nextest only)', not t.covers(A, f'( @TL@
 L = at('-p sampleci-mcp --features mcp-server --lib').atoms[0]
 ck('covers: --lib of another crate, plain cargo', t.covers(L, '( @TL@ cargo test --locked -p sampleci-mcp --features mcp-server --lib -- --test-threads=1 )'))
 ck('not: --lib narrowed to one module', not t.covers(L, '( @TL@ cargo test --locked -p sampleci-mcp --features mcp-server --lib plan:: -- --test-threads=1 )'))
+T = at('-p sampleci-agent --features pg --test control_pg').atoms[0]; W = at('-p sampleci-agent --features pg').atoms[0]; S = at('-p sampleci-agent --features pg --tests').atoms[0]
+cg = lambda x: f'( @TL@ cargo test --locked --no-fail-fast {x} -- --test-threads=1 > $R 2>&1; r=$?; grep -aE "^test result:" $R; exit $r )'
+ck('covers: --tests runs a listed file of that crate (#87217)', t.covers(T, cg('-p sampleci-agent --features pg --tests')) and not t.covers(T, cg('-p sampleci-agent --features runner --tests')) and not t.covers(T, cg('-p sampleci-mcp --features pg --tests')))
+ck('covers: a whole crate, by a whole-crate step with its features (#87340)', t.covers(W, cg('-p sampleci-agent --features pg')) and not t.covers(W, cg('-p sampleci-agent')))
+ck('not: a whole crate by --tests, --lib, one file or a filter', not any(t.covers(W, cg('-p sampleci-agent --features pg ' + x)) for x in ('--tests', '--lib', '--test control_pg', 'foo::')))
+ck('covers: --tests by --tests or the whole crate, not by --lib', t.covers(S, cg('-p sampleci-agent --features pg --tests')) and t.covers(S, cg('-p sampleci-agent --features pg')) and not t.covers(S, cg('-p sampleci-agent --features pg --lib')))
+B = at('-p sampleci-ctl --manifest-path ../tools/sampleci-ctl/Cargo.toml --bin sampleci-ctl -- one two').atoms[0]; m = '--manifest-path ../tools/sampleci-ctl/Cargo.toml -p sampleci-ctl '
+ck('covers: --bins runs a listed program (#87214), narrowed only by the same filters', t.covers(B, cg(m + '--bins')) and not t.covers(B, '( cargo test ' + m + '--bins -- one )'))
+ck('the whole API crate is refused', 'never run for one change' in at('-p sample_project-api').refused and 'never run' in at('-p sample_project-api --tests').refused)
 ck('not: --lib without the feature', not t.covers(L, '( @TL@ cargo test --locked -p sampleci-mcp --lib -- --test-threads=1 )'))
 sp = importlib.util.spec_from_file_location('sg', '/var/tmp/lane-nine/autosign-l9.py'); sg = importlib.util.module_from_spec(sp); av = sys.argv; sys.argv = ['x']; sp.loader.exec_module(sg); sys.argv = av
 ck("the live signer's own reader credits the API step to the file", ('sample_project-api', {('stem', A.stem, A.program)}) in sg.nx_step_units(t.step(A, H).split('|', 1)[1]))
@@ -98,6 +109,9 @@ body "TRAIN2-TESTS: [\"-p sampleci-mcp --lib; touch $T/PWNED\", \"-p sampleci-mc
 o=$(AUTOONE_RSJ='{}' plan 17329 $H29);                                            chk "shell characters: only the clean entry is placed" 1 "$(steps "$o")"
                                                                                   chk "... the two others are named" 2 "$(grep -c 'T2-HAND-ROW "-p sampleci-mcp --lib.*touch' <<< "$o")"
                                                                                   chk "... and their text is in no step" 0 "$(grep '^STEP' <<< "$o" | grep -c PWNED)"
+body 'TRAIN2-TESTS: ["-p sampleci-agent --features pg", "-p sampleci-agent --features runner --lib --tests"]'; o=$(AUTOONE_RSJ='{}' plan 17329 $H29)
+chk "whole crates: never placed, only the --lib beside one is" '1 --lib' "$(steps "$o") $(grep '^STEP' <<< "$o" | grep -oE -- '--(lib|tests)' | sort -u | xargs)"
+chk "... and each is named for a hand row" 2 "$(grep -c 'T2-HAND-ROW.*a whole crate' <<< "$o")"
 body 'nothing here'; chk "no line: no output at all" '' "$(plan 17329 $H29)"
 body 'TRAIN2-TESTS: []'; chk "an empty list: no output at all" '' "$(plan 17329 $H29)"
 body "TRAIN2-TESTS: [$(for i in $(seq 41); do printf '%s"-p sampleci-mcp --lib m%s::"' "$([ $i = 1 ] || echo ,)" $i; done)]"; o=$(plan 17329 $H29)
@@ -105,7 +119,7 @@ chk "41 tests: above the limit, none placed" 0 "$(steps "$o")"; chk "... and say
 echo "== auto-one end to end (dry, scratch rr/)"
 mkdir -p $T/rr/launch; for x in $LIVE/*; do b=${x##*/}; case "$b" in launch|auto-one.log|AUTO-ONE-OFF|T2TESTS-OFF|guest_gate.py) ;; *.sh|*.py|*.txt|*.tsv|COVER-ONE-ROW|CLIPPY-AT-CUT) ln -s "$x" $T/rr/$b;; esac; done
 echo 'print("FLEET fixture")' > $T/rr/guest_gate.py   # the live one asks GitHub for an OPEN PR at the head; these heads move on
-printf '#!/bin/bash\ntouch %s/LAUNCHED\n' $T > $T/rows.sh; printf '#!/bin/bash\necho "LOOK ok verdict=REFUSE reasons=1"; echo "WHY T: thing"\n' > $T/why.sh; echo 'exit 0' > $T/dup.sh
+printf '#!/bin/bash\ntouch %s/LAUNCHED\n' $T > $T/rows.sh; printf '#!/bin/bash\necho "LOOK ok verdict=REFUSE reasons=1"; echo "WHY T: thing"\necho "WHY T2: listed test not run green at d0c591db: sample_project-api pr_2026_04_23_vcr_tests (entry \"-p sample_project-api --test pr_2026_04_23_vcr_tests\")"\n' > $T/why.sh; echo 'exit 0' > $T/dup.sh
 a1() { env AUTO_ONE_DRY=1 AUTOONE_RR=$T/rr AUTOONE_LOG=$T/log AUTOONE_ROWS=$T/rows.sh AUTOONE_COVERSPLIT=$T/rows.sh AUTOONE_DUPCHK=$T/dup.sh AUTOONE_T2PY="$T2" AUTOONE_T2BODY=$T/body AUTOONE_WHY_CMD="bash $T/why.sh" ${4:-X=1} bash "$F" $1 $2 $3 MERGEABLE CLEAN 2>&1; }
 B29=${FIX_BASE:-main}
 cp $D/line-17329.txt $T/body; o=$(a1 17329 $H29 $B29);          chk "#87329: the listed test no step ran joins auto-one's row" '*T:t2-sample_project-api-pr_2026_04_23_vcr_tests-*' "$(grep 'would place l6one17329' <<< "$o")"

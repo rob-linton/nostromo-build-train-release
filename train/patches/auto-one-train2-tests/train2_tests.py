@@ -29,9 +29,12 @@ API = 'sample_project-api'
 API_FEATS = ('test-license-injection', 'dev-mock-storage')   # L6's named-row set: without the licence the archiving harness refuses to start
 Line = collections.namedtuple('Line', 'state entries why')
 Entry = collections.namedtuple('Entry', 'raw refused atoms')
-# kind: 'test' (name = the file or program the author named) | 'lib' | 'bins' | 'bin' (name). filt: cargo name filters (OR), substring.
+# kind: 'test' (name = the file or program the author named) | 'lib' | 'bins' | 'bin' (name) | 'tests' (--tests) | 'crate' (no test named: the
+# whole crate). The last two are read and matched, but auto-one never places them (WHOLE). filt: cargo name filters (OR), substring.
 # program, stem, feats: filled by resolve(); feats_need = what a run must have (asked for + the file's own gates), feats = what our step has.
 Atom = collections.namedtuple('Atom', 'crate manifest feats_need kind name filt program stem feats')
+
+WHOLE = ('tests', 'crate')   # only a person runs a whole crate for one change; a green whole-crate step of theirs satisfies the entry (L6, L9, 18 Dec)
 
 _LINE = re.compile(r'^TRAIN2-TESTS:(.*)$', re.M)
 _CRATE = re.compile(r'[a-z0-9][a-z0-9_-]{0,63}')
@@ -56,7 +59,7 @@ def _entry(raw):
         if t.startswith('-'):
             if tail: return no(f'{t} after "--" narrows the run in a way this reader does not know')
             o, eq, v = t.partition('=')
-            if o in ('--lib', '--bins') and not eq: sel.append((o[2:], '')); continue
+            if o in ('--lib', '--bins', '--tests') and not eq: sel.append((o[2:], '')); continue
             if o not in ('-p', '--package', '--features', '--manifest-path', '--test', '--bin'): return no(f'{o} is not a known option')
             if not eq:
                 if k >= len(w) or w[k].startswith('-'): return no(f'{o} has no value')
@@ -77,12 +80,10 @@ def _entry(raw):
         else:
             if not _FILT.fullmatch(t): return no('a test filter is not a module path or test name')
             filt.append(t)
-    if not sel and not (man and filt): return no('it names no test: a whole crate is not run for one change')
     if not crate and not man:
         if not (sel and all(a == 'test' and re.fullmatch(r'api_\w+', n) for a, n in sel)): return no('it names no crate')
         crate = API
-    if not sel: sel = [('bins', '')]      # "--manifest-path ../tools/x/Cargo.toml -- filter": the tool's own unit tests
-    if man and sel == [('bins', '')] and not filt and not crate: return no('it names no crate')
+    if not sel: sel = [('bins' if man and filt else 'crate', '')]      # "--manifest-path ../tools/x/Cargo.toml -- filter": the tool's own unit tests
     seen, at = set(), []
     for a, n in sel:
         if (a, n) in seen: continue
@@ -144,7 +145,8 @@ def resolve(entries, head, git):
             d, t, pkg = crate_dir(a.crate, a.manifest)
             if not d: return e._replace(refused=f'no crate {a.crate or a.manifest} with a valid name at this head', atoms=())
             deps = {k: v for s in ('dependencies', 'dev-dependencies', 'build-dependencies') for k, v in t.get(s, {}).items()}
-            if a.manifest and any(x in deps for x in ('ort', 'orp', 'gline-rs')): return e._replace(refused=f'{pkg} links onnxruntime and needs its own set-up', atoms=())
+            if a.kind in WHOLE and pkg == API: return e._replace(refused=f'the whole of {API} is never run for one change: name the tests', atoms=())
+            if a.kind not in WHOLE and a.manifest and any(x in deps for x in ('ort', 'orp', 'gline-rs')): return e._replace(refused=f'{pkg} links onnxruntime and needs its own set-up', atoms=())
             own = set(t.get('features', {})) | {k for k, v in deps.items() if isinstance(v, dict) and v.get('optional')}
             for f in a.feats_need:
                 x, sl, _ = f.partition('/')
@@ -198,6 +200,7 @@ def label(a):
 
 def step(a, head):
     """The row step for a resolved atom. Every word in it comes from a checked pattern. An API step in which no test passed is red."""
+    if a.kind in WHOLE: raise ValueError('a whole crate is never placed')
     fe = f' --features {",".join(a.feats)}' if a.feats else ''
     if a.crate == API and not a.manifest:
         ft = ' | '.join(f'test(~{f})' for f in a.filt)
@@ -243,7 +246,7 @@ def covers(a, cmd):
             if t in ('--locked', '--no-fail-fast', '--nocapture') or re.fullmatch(r'--test-threads=\d+', t): continue
             o, eq, v = t.partition('=')
             if o in ('--success-output', '--failure-output') and nx: k += 0 if eq else 1; continue
-            if o in ('--lib', '--bins') and not eq: kinds.add(o[2:]); continue
+            if o in ('--lib', '--bins', '--tests') and not eq: kinds.add(o[2:]); continue
             if o in ('-p', '--package', '--features', '--manifest-path', '--test', '--bin', '-E'):
                 if not eq:
                     if k >= len(w): ok = False; break
@@ -260,9 +263,11 @@ def covers(a, cmd):
         if a.crate == API and not a.manifest and not nx: continue          # NXONLY
         if nx and len(ex) > 1: continue
         e = ex[0].strip() if ex else ''
-        if not nx and not kinds and not tests and not filt: return True    # the whole crate ran
+        # the whole crate ran, or --tests: cargo's word for its library, its programs and every test file (L9, 18 Dec 2026)
+        if not nx and (not kinds or (kinds == {'tests'} and a.kind != 'crate')) and not tests and (not filt or (a.filt and set(a.filt) <= set(filt))): return True
+        if a.kind in WHOLE: continue
         if a.kind != 'test':
-            if ({'bin': 'bin:' + a.name}.get(a.kind, a.kind)) not in kinds: continue
+            if not kinds & ({'bin:' + a.name, 'bins'} if a.kind == 'bin' else {a.kind}): continue      # --bins runs every program
             if nx: want = ' | '.join(f'test(~{f})' for f in a.filt)
             if (e == '' or e == want) if nx else (not filt or (a.filt and set(a.filt) <= set(filt))): return True
             continue
@@ -344,7 +349,7 @@ def plan(a):
             if st: have.append((st, cmd))
     if opt.get('--steps'): have += [('row', s.split('|', 1)[1]) for s in open(opt['--steps']).read().split('\n') if s.startswith('T:') and '|' in s]
     done, n = set(), collections.Counter()
-    total = sum(len(e.atoms) for e in ln.entries)
+    total = sum(a.kind not in WHOLE for e in ln.entries for a in e.atoms)
     if total > CAP: print(f'NOTE T2-HAND-ROW the TRAIN2-TESTS line: {total} tests listed, auto-one places at most {CAP}: none placed, a person runs the list'); return
     for e in resolve(ln.entries, H, G):
         if e.refused: n['hand'] += 1; print(f'NOTE T2-HAND-ROW {quote(e.raw)}: {e.refused}'); continue
@@ -354,6 +359,7 @@ def plan(a):
             done.add(lb); st = {s for s, cmd in have if covers(x, cmd)}
             if st & {'green', 'live', 'row'}: n['carried'] += 1; continue
             if 'red' in st: n['red'] += 1; print(f'NOTE T2-RED-AT-HEAD {lb}: it already ran red at this head; not placed again (the owner fixes it or pushes)'); continue
+            if x.kind in WHOLE: n['hand'] += 1; print(f'NOTE T2-HAND-ROW {quote(e.raw)}: a whole crate: auto-one does not place it, a person runs it'); continue
             n['place'] += 1; print('STEP ' + step(x, H))
     print(f'NOTE T2 {len(ln.entries)} listed: {n["place"]} to place, {n["carried"]} already run, running or in this row, {n["red"]} red at this head, {n["hand"]} for a hand row')
 
