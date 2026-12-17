@@ -32,7 +32,8 @@ Entry = collections.namedtuple('Entry', 'raw refused atoms')
 # kind: 'test' (name = the file or program the author named) | 'lib' | 'bins' | 'bin' (name) | 'tests' (--tests) | 'crate' (no test named: the
 # whole crate). The last two are read and matched, but auto-one never places them (WHOLE). filt: cargo name filters (OR), substring.
 # program, stem, feats: filled by resolve(); feats_need = what a run must have (asked for + the file's own gates), feats = what our step has.
-Atom = collections.namedtuple('Atom', 'crate manifest feats_need kind name filt program stem feats')
+# ignored: the entry ends in "-- --ignored" (the file's #[ignore]d tests, which need a set-up): also a person's row, never placed.
+Atom = collections.namedtuple('Atom', 'crate manifest feats_need kind name filt program stem feats ignored', defaults=(False,))
 
 WHOLE = ('tests', 'crate')   # only a person runs a whole crate for one change; a green whole-crate step of theirs satisfies the entry (L6, L9, 18 Dec)
 
@@ -49,13 +50,14 @@ def _entry(raw):
     def no(why): return Entry(raw, why, ())
     if not isinstance(raw, str): return Entry(str(raw)[:200], 'not a text entry', ())
     if len(raw) > 2000 or not re.fullmatch(r'[A-Za-z0-9_:,./= -]+', raw): return no('characters no test name or option has')
-    w = raw.split(); crate = man = None; feats = []; sel = []; filt = []; k = 0; tail = False
+    w = raw.split(); crate = man = None; feats = []; sel = []; filt = []; k = 0; tail = ign = False
     while k < len(w):
         t = w[k]; k += 1
         if t == '--':
             if tail: return no('two "--"')
             tail = True; continue
         if t in ('--locked', '--no-fail-fast', '--nocapture') or re.fullmatch(r'--test-threads=[0-9]{1,2}', t): continue
+        if t == '--ignored' and tail: ign = True; continue
         if t.startswith('-'):
             if tail: return no(f'{t} after "--" narrows the run in a way this reader does not know')
             o, eq, v = t.partition('=')
@@ -87,7 +89,7 @@ def _entry(raw):
     seen, at = set(), []
     for a, n in sel:
         if (a, n) in seen: continue
-        seen.add((a, n)); at.append(Atom(crate, man, tuple(sorted(set(feats))), a, n, tuple(dict.fromkeys(filt)), None, None, None))
+        seen.add((a, n)); at.append(Atom(crate, man, tuple(sorted(set(feats))), a, n, tuple(dict.fromkeys(filt)), None, None, None, ign))
     return Entry(raw, '', tuple(at))
 
 
@@ -190,17 +192,22 @@ def resolve(entries, head, git):
     return [one(e) for e in entries]
 
 
+def by_hand(a):
+    """Why auto-one never places this atom ('' = it does)."""
+    return 'a whole crate' if a.kind in WHOLE else 'tests marked #[ignore], which need a set-up' if a.ignored else ''
+
+
 def label(a):
     """The step's label: readable, and different for every (crate, features, test, filter)."""
     what = a.stem or a.name or a.kind
     if a.filt: what += '-' + a.filt[0].strip(':').replace('::', '-')
-    i = hashlib.sha256(json.dumps([a.crate, a.manifest, a.feats_need, a.kind, a.stem or a.name, a.program, a.filt]).encode()).hexdigest()[:8]
+    i = hashlib.sha256(json.dumps([a.crate, a.manifest, a.feats_need, a.kind, a.stem or a.name, a.program, a.filt] + ['ignored'] * a.ignored).encode()).hexdigest()[:8]
     return 'T:t2-' + re.sub(r'[^A-Za-z0-9_-]', '-', f'{a.crate}-{what}')[:90] + '-' + i
 
 
 def step(a, head):
     """The row step for a resolved atom. Every word in it comes from a checked pattern. An API step in which no test passed is red."""
-    if a.kind in WHOLE: raise ValueError('a whole crate is never placed')
+    if by_hand(a): raise ValueError('only a person runs this')
     fe = f' --features {",".join(a.feats)}' if a.feats else ''
     if a.crate == API and not a.manifest:
         ft = ' | '.join(f'test(~{f})' for f in a.filt)
@@ -238,14 +245,18 @@ def _invocations(cmd):
 def covers(a, cmd):
     """The step's command runs resolved atom a whole. Unknown words in the command = no (the test then runs again, or a person reads it)."""
     for nx, w in _invocations(cmd):
-        crate, man, fe, tests, kinds, ex, filt, k, ok, tail = None, None, set(), [], set(), [], [], 0, True, False
+        crate, man, fe, tests, kinds, ex, filt, k, ok, ign = None, None, set(), [], set(), [], [], 0, True, ''
         while k < len(w):
             t = w[k]; k += 1
             if re.fullmatch(r'[0-9]*[<>&]+.*', t): break
-            if t == '--': tail = True; continue
+            if t == '--': continue
+            if t in ('--ignored', '--include-ignored') and not nx: ign += t[2:]; continue
             if t in ('--locked', '--no-fail-fast', '--nocapture') or re.fullmatch(r'--test-threads=\d+', t): continue
             o, eq, v = t.partition('=')
             if o in ('--success-output', '--failure-output') and nx: k += 0 if eq else 1; continue
+            if o == '--run-ignored' and nx:
+                if not eq: v = w[k] if k < len(w) else ''; k += 1
+                ign += {'only': 'ignored', 'ignored-only': 'ignored', 'all': 'include-ignored'}.get(v, '?'); continue
             if o in ('--lib', '--bins', '--tests') and not eq: kinds.add(o[2:]); continue
             if o in ('-p', '--package', '--features', '--manifest-path', '--test', '--bin', '-E'):
                 if not eq:
@@ -259,6 +270,7 @@ def covers(a, cmd):
                 else: ex.append(v)
             elif t.startswith('-') or nx: ok = False; break
             else: filt.append(t)
+        if ign not in (('ignored',) if a.ignored else ('', 'include-ignored')): continue   # --ignored runs only the #[ignore]d tests
         if not ok or crate != a.crate or (man or None) != (a.manifest or None) or not set(a.feats_need) <= fe: continue
         if a.crate == API and not a.manifest and not nx: continue          # NXONLY
         if nx and len(ex) > 1: continue
@@ -276,7 +288,7 @@ def covers(a, cmd):
             if not filt or (a.filt and set(a.filt) <= set(filt)): return True
             continue
         if e == '' or a.program is None: return e == ''
-        if e == (re.search(r" -E '([^']*)'", step(a, '0' * 40)) or [0, None])[1]: return True    # the very step this file builds
+        if e == (re.search(r" -E '([^']*)'", step(a._replace(ignored=False), '0' * 40)) or [0, None])[1]: return True    # the very step this file builds
         for u in _units(e):      # or a filter that runs the whole program, or the whole file inside it: any other shape does not count
             p = re.fullmatch(r'binary\(=(\w+)\)(?:\s*&\s*(.+))?', u, re.S)
             if not p or p.group(1) != a.program: continue
@@ -349,7 +361,7 @@ def plan(a):
             if st: have.append((st, cmd))
     if opt.get('--steps'): have += [('row', s.split('|', 1)[1]) for s in open(opt['--steps']).read().split('\n') if s.startswith('T:') and '|' in s]
     done, n = set(), collections.Counter()
-    total = sum(a.kind not in WHOLE for e in ln.entries for a in e.atoms)
+    total = sum(not by_hand(a) for e in ln.entries for a in e.atoms)
     if total > CAP: print(f'NOTE T2-HAND-ROW the TRAIN2-TESTS line: {total} tests listed, auto-one places at most {CAP}: none placed, a person runs the list'); return
     for e in resolve(ln.entries, H, G):
         if e.refused: n['hand'] += 1; print(f'NOTE T2-HAND-ROW {quote(e.raw)}: {e.refused}'); continue
@@ -359,7 +371,7 @@ def plan(a):
             done.add(lb); st = {s for s, cmd in have if covers(x, cmd)}
             if st & {'green', 'live', 'row'}: n['carried'] += 1; continue
             if 'red' in st: n['red'] += 1; print(f'NOTE T2-RED-AT-HEAD {lb}: it already ran red at this head; not placed again (the owner fixes it or pushes)'); continue
-            if x.kind in WHOLE: n['hand'] += 1; print(f'NOTE T2-HAND-ROW {quote(e.raw)}: a whole crate: auto-one does not place it, a person runs it'); continue
+            if by_hand(x): n['hand'] += 1; print(f'NOTE T2-HAND-ROW {quote(e.raw)}: {by_hand(x)}: auto-one does not place it, a person runs it'); continue
             n['place'] += 1; print('STEP ' + step(x, H))
     print(f'NOTE T2 {len(ln.entries)} listed: {n["place"]} to place, {n["carried"]} already run, running or in this row, {n["red"]} red at this head, {n["hand"]} for a hand row')
 

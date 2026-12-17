@@ -78,6 +78,12 @@ ck('covers: --tests by --tests or the whole crate, not by --lib', t.covers(S, cg
 B = at('-p sampleci-ctl --manifest-path ../tools/sampleci-ctl/Cargo.toml --bin sampleci-ctl -- one two').atoms[0]; m = '--manifest-path ../tools/sampleci-ctl/Cargo.toml -p sampleci-ctl '
 ck('covers: --bins runs a listed program (#87214), narrowed only by the same filters', t.covers(B, cg(m + '--bins')) and not t.covers(B, '( cargo test ' + m + '--bins -- one )'))
 ck('the whole API crate is refused', 'never run for one change' in at('-p sample_project-api').refused and 'never run' in at('-p sample_project-api --tests').refused)
+q = lambda x: at('-p sampleci-agent --features pg --test control_pg' + x).atoms[0]; I = q(' -- --ignored'); c = lambda x: cg('-p sampleci-agent --features pg --test control_pg').replace('--test-threads=1', '--test-threads=1' + x)
+ck('-- --ignored is read, and only after "--" (#87348)', I.ignored and not T.ignored and bool(E('-p sampleci-agent --ignored --test control_pg').refused) and bool(E('-p x --lib -- --include-ignored').refused))
+ck('covers: an --ignored entry by a step with --ignored, not by a plain one', t.covers(I, c(' --ignored')) and not t.covers(I, c('')) and not t.covers(I, cg('-p sampleci-agent --features pg')))
+ck('covers: a plain entry by --include-ignored, not by --ignored', t.covers(T, c(' --include-ignored')) and not t.covers(T, c(' --ignored')))
+AI = A._replace(ignored=True); F2 = f"-E 'binary(={A.program}) & test(/^{A.stem}::/)'"
+ck('the same under nextest', t.covers(AI, nx(F, F2 + ' --run-ignored only')) and not t.covers(AI, nx(F, F2)) and t.covers(A, nx(F, F2 + ' --run-ignored=all')) and not t.covers(A, nx(F, F2 + ' --run-ignored ignored-only')) and not t.covers(A, nx(F, F2 + ' --run-ignored x')))
 ck('not: --lib without the feature', not t.covers(L, '( @TL@ cargo test --locked -p sampleci-mcp --lib -- --test-threads=1 )'))
 sp = importlib.util.spec_from_file_location('sg', '/var/tmp/lane-nine/autosign-l9.py'); sg = importlib.util.module_from_spec(sp); av = sys.argv; sys.argv = ['x']; sp.loader.exec_module(sg); sys.argv = av
 ck("the live signer's own reader credits the API step to the file", ('sample_project-api', {('stem', A.stem, A.program)}) in sg.nx_step_units(t.step(A, H).split('|', 1)[1]))
@@ -112,6 +118,8 @@ o=$(AUTOONE_RSJ='{}' plan 17329 $H29);                                          
 body 'TRAIN2-TESTS: ["-p sampleci-agent --features pg", "-p sampleci-agent --features runner --lib --tests"]'; o=$(AUTOONE_RSJ='{}' plan 17329 $H29)
 chk "whole crates: never placed, only the --lib beside one is" '1 --lib' "$(steps "$o") $(grep '^STEP' <<< "$o" | grep -oE -- '--(lib|tests)' | sort -u | xargs)"
 chk "... and each is named for a hand row" 2 "$(grep -c 'T2-HAND-ROW.*a whole crate' <<< "$o")"
+body 'TRAIN2-TESTS: ["-p sampleci-agent --features pg --test control_pg -- --ignored"]'; o=$(AUTOONE_RSJ='{}' plan 17329 $H29)
+chk "an --ignored entry: not placed, named for a hand row" '0 *T2-HAND-ROW*tests marked*' "$(steps "$o") $o"
 body 'nothing here'; chk "no line: no output at all" '' "$(plan 17329 $H29)"
 body 'TRAIN2-TESTS: []'; chk "an empty list: no output at all" '' "$(plan 17329 $H29)"
 body "TRAIN2-TESTS: [$(for i in $(seq 41); do printf '%s"-p sampleci-mcp --lib m%s::"' "$([ $i = 1 ] || echo ,)" $i; done)]"; o=$(plan 17329 $H29)
