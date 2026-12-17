@@ -1,0 +1,3 @@
+#!/bin/bash
+# one look: live rows' last step + raws' progress
+timeout 55 bash /var/tmp/lane-fleet/bh.sh worker_b run 'date -u +%T; cd ~/review_lane/detached; for f in $(find . -name "*.log" -mmin -90 | sort); do grep -qE "^DETACHED-END" $f && continue; b=$(basename $f .log); s=$(grep -ac FOLD-TOUCH $f); echo "$b started=$s $(grep -a "^== " $f | sed "s/== //" | cut -c1-60 | tail -n 2 | tr "\n" ";")"; done; cd ../raw/named; for f in $(ls -t | head -n 12); do echo "  $f $(grep -aE "^test result" $f | cut -c14-40 | tr "\n" ";" | tail -c 140)"; done; uptime | grep -o "load.*"; free -g | awk "NR==2{print \"avail \" \$7}"' 2>/dev/null
