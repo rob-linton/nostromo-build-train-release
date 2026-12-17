@@ -36,6 +36,26 @@ for e in "$@"; do p=${e%%:*}; h=${e#*:}
   [ "$drc" = 0 ] || { echo "STOP #$p: dart-overlap rc=$drc: $(printf '%s\n' "$dov" | tail -n 1)" | tee -a $LOG; exit 14; }
   m=$(git ls-remote origin refs/heads/integration/ExampleOrg-agents | cut -f1)
   [ "$m" = "$EXP" ] || { echo "STOP #$p: integration $m != expected $EXP (moved during the dart-overlap check)" | tee -a $LOG; exit 3; }
+  # L6 17 Dec (observer ruling ~00:3xZ, optimiser d97ded32): Rust-overlap check, as in merge-pinned.sh. rc 11 = STOP and re-arm
+  # marker rr/autoarm/rust-rearm-<PR>-<h8>; anything else fails open. Exit 17. The tip is re-read after it.
+  # L6 17 Dec (observer review after install): a head the rust-overlap check already refused is SKIPPED, without running the check,
+  # while its re-arm is pending: the marker rust-rearm-<PR>-<h8> is there, or the re-arm has started (rust-rearming-<PR>-<h8>, written
+  # by autoarm.sh) and its arm has not finished (no HOST-CHAIN-DONE after the head's last ARM line, or its l6-aa unit is live).
+  l6rd=${MI_REARM_DIR:-/var/tmp/example-lane/rr/autoarm}; l6h8=${h:0:8}; l6rskip=
+  if [ -e "$l6rd/rust-rearm-$p-$l6h8" ]; then l6rskip="re-arm marker waiting for autoarm"
+  elif [ -e "$l6rd/rust-rearming-$p-$l6h8" ]; then
+    systemctl --user list-units --state=active --no-legend 2>/dev/null | grep -qE "^ *l6-aa-$p-$l6h8[0-9]+\.service" && l6rskip="re-arm unit live"
+    [ -n "$l6rskip" ] || awk -v re="^$p ARM $p head=$l6h8" '$0 ~ re {s=1; d=0; next} s && /HOST-CHAIN-DONE/ {d=1} END {exit !(s && d)}' "${MI_ARM_WORKER_DIR:-/var/tmp/example-lane/arm_worker}/run-$p-par.log" 2>/dev/null || l6rskip="${l6rskip:-re-arm has not finished}"
+  fi
+  if [ -n "$l6rskip" ]; then echo "STOP #$p: rust-overlap SKIP ${h:0:12}: refused head, $l6rskip (check not run)" | tee -a $LOG; exit 17; fi
+  rov=$(bash ${MI_RUST_OVERLAP:-/var/tmp/example-lane/rr/rust-overlap.sh} "$p" integration/ExampleOrg-agents "$EXP" "$h" </dev/null 2>&1) && rrc=0 || rrc=$?
+  printf '%s\n' "$rov" | tail -n 12 | sed 's/^/  /' | tee -a $LOG
+  if [ "$rrc" != 0 ]; then
+    [ "$rrc" = 11 ] && : > "${MI_REARM_DIR:-/var/tmp/example-lane/rr/autoarm}/rust-rearm-$p-${h:0:8}"
+    echo "STOP #$p: rust-overlap rc=$rrc: $(printf '%s\n' "$rov" | tail -n 1)" | tee -a $LOG; exit 17
+  fi
+  m=$(git ls-remote origin refs/heads/integration/ExampleOrg-agents | cut -f1)
+  [ "$m" = "$EXP" ] || { echo "STOP #$p: integration $m != expected $EXP (moved during the rust-overlap check)" | tee -a $LOG; exit 3; }
   echo "$(date -u +%TZ) MERGE #$p head ${h:0:12} integration ${EXP:0:12} checks=$4" | tee -a $LOG
   # XO 2 Dec: a sync FROM main lands as a MERGE COMMIT (so the merge-base moves; the next sync carries only new commits);
   # feature PRs stay squash. A sync = title "merge: main <sha> into integration/ExampleOrg-agents" AND that sha is in the head's

@@ -58,6 +58,29 @@ dov=$(bash ${MP_DART_OVERLAP:-/var/tmp/example-lane/rr/dart-overlap.sh} "$PR" ma
 printf '%s\n' "$dov"
 [ "$drc" = 0 ] || { echo "STOP dart-overlap rc=$drc: $(printf '%s\n' "$dov" | tail -n 1)"; exit 14; }
 M=$(git ls-remote origin refs/heads/main | cut -f1 || true); [ "$M" = "$MAIN" ] || { echo "STOP main $M != expected $MAIN (moved during the dart-overlap check)"; exit 3; }
+# L6 17 Dec (observer ruling ~00:3xZ, optimiser build-train d97ded32 train/patches/rust-overlap): Rust-overlap check. #87169
+# merged onto a main 36 merges past its arm base and main stopped compiling (E0425/E0063). When a .rs file changed on main
+# since the PR's arm base is also changed by the PR, rust-overlap.sh runs a narrow cargo check of the merged tree (and the tip)
+# on build-2604: an error only the merged tree has = STOP (rc 11) and the PR is re-armed on current main (marker
+# rr/autoarm/rust-rearm-<PR>-<h8>, read by autoarm.sh); anything else FAILS OPEN (rc 0). Exit 17 (15 is "gh merge failed").
+# One line per verdict in rr/rust-overlap.log; OFF switch rr/RUST-OVERLAP-OFF. It can take minutes, so main is re-read after.
+# L6 17 Dec (observer review after install): a head the rust-overlap check already refused is SKIPPED, without running the check,
+# while its re-arm is pending: the marker rust-rearm-<PR>-<h8> is there, or the re-arm has started (rust-rearming-<PR>-<h8>, written
+# by autoarm.sh) and its arm has not finished (no HOST-CHAIN-DONE after the head's last ARM line, or its l6-aa unit is live).
+l6rd=${MP_REARM_DIR:-/var/tmp/example-lane/rr/autoarm}; l6h8=${HEAD:0:8}; l6rskip=
+if [ -e "$l6rd/rust-rearm-$PR-$l6h8" ]; then l6rskip="re-arm marker waiting for autoarm"
+elif [ -e "$l6rd/rust-rearming-$PR-$l6h8" ]; then
+  systemctl --user list-units --state=active --no-legend 2>/dev/null | grep -qE "^ *l6-aa-$PR-$l6h8[0-9]+\.service" && l6rskip="re-arm unit live"
+  [ -n "$l6rskip" ] || awk -v re="^$PR ARM $PR head=$l6h8" '$0 ~ re {s=1; d=0; next} s && /HOST-CHAIN-DONE/ {d=1} END {exit !(s && d)}' "${MP_ARM_WORKER_DIR:-/var/tmp/example-lane/arm_worker}/run-$PR-par.log" 2>/dev/null || l6rskip="${l6rskip:-re-arm has not finished}"
+fi
+if [ -n "$l6rskip" ]; then echo "STOP rust-overlap SKIP #$PR ${HEAD:0:12}: refused head, $l6rskip (check not run)"; exit 17; fi
+rov=$(bash ${MP_RUST_OVERLAP:-/var/tmp/example-lane/rr/rust-overlap.sh} "$PR" main "$MAIN" "$HEAD" </dev/null 2>&1) && rrc=0 || rrc=$?
+printf '%s\n' "$rov" | tail -n 12
+if [ "$rrc" != 0 ]; then
+  [ "$rrc" = 11 ] && : > "${MP_REARM_DIR:-/var/tmp/example-lane/rr/autoarm}/rust-rearm-$PR-${HEAD:0:8}"
+  echo "STOP rust-overlap rc=$rrc: $(printf '%s\n' "$rov" | tail -n 1)"; exit 17
+fi
+M=$(git ls-remote origin refs/heads/main | cut -f1 || true); [ "$M" = "$MAIN" ] || { echo "STOP main $M != expected $MAIN (moved during the rust-overlap check)"; exit 3; }
 # XO 1 Dec (review M4, MAJOR): re-read the holds IMMEDIATELY before the squash (nothing slow runs after this line), so a
 # HOLD-MAIN or HOLD-ALL written while this merge was being checked refuses it.
 for hf in HOLD-ALL HOLD-MAIN; do [ -e /var/tmp/example-lane/rr/$hf ] && { echo "STOP $hf present at squash time: $(head -c 120 /var/tmp/example-lane/rr/$hf)"; exit 6; }; done

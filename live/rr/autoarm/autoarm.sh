@@ -63,7 +63,10 @@ while read -r p H au lb; do n=$((n+1)); h8=${H:0:8}
   # so autoarm never re-armed those heads): an arm record counts only when that arm FINISHED, i.e. the run log has HOST-CHAIN-DONE
   # after its last "ARM <PR> head=<h8>" line, or an .out with "FS-ARM #<PR> <h8>" also has "FS-DONE #<PR>". A live unit still counts (below).
   # L6 12 Dec (observer YES): run-log lines carry a "<PR> " prefix ("16342 ARM 16342 head=..."), so the record is anchored on it.
-  if awk -v re="^$p ARM $p head=$h8" '$0 ~ re {s=1; d=0; next} s && /HOST-CHAIN-DONE/ {d=1} END {exit !(s && d)}' "$HA/run-$p-par.log" 2>/dev/null; then
+  # L6 17 Dec (observer ruling, rust-overlap): merge-pinned.sh / merge-int.sh write rr/autoarm/rust-rearm-<PR>-<h8> when the merged
+  # tree has a new compile error; that head is re-armed on current main once, whatever its arm records say. The marker goes at arm start.
+  l6rr=; [ -e "$A/rust-rearm-$p-$h8" ] && { l6rr=1; say "RUST-REARM #$p $h8 (rust-overlap STOP): re-arming on current main"; }
+  if [ -z "$l6rr" ] && awk -v re="^$p ARM $p head=$h8" '$0 ~ re {s=1; d=0; next} s && /HOST-CHAIN-DONE/ {d=1} END {exit !(s && d)}' "$HA/run-$p-par.log" 2>/dev/null; then
     # L6 12 Dec (optimiser 19:24Z: #86295 stuck 18 h): a FINISHED arm counts only when its result json (for the host on its last ARM
     # line) is non-empty JSON. An empty or unreadable one is re-armed ONCE (marker rr/autoarm/rearmed-<PR>-<h8>); a second empty result
     # is logged ARM-RESULT-EMPTY-AGAIN for a person and never armed again by this script.
@@ -74,12 +77,12 @@ while read -r p H au lb; do n=$((n+1)); h8=${H:0:8}
     say "ARM-RESULT-EMPTY #$p $h8 ($arf empty or unreadable after HOST-CHAIN-DONE): re-arming ONCE"
     [ "${AUTOARM_DRY:-0}" = 1 ] || : > "$A/rearmed-$p-$h8"
   fi
-  l6aadone=; for l6aaf in $X/arm-$p*.out; do [ -r "$l6aaf" ] || continue; grep -qsE "FS-ARM #$p $h8" "$l6aaf" && grep -qsE "^FS-DONE #$p " "$l6aaf" && { l6aadone=1; break; }; done; [ -n "$l6aadone" ] && continue
+  l6aadone=; for l6aaf in $X/arm-$p*.out; do [ -r "$l6aaf" ] || continue; grep -qsE "FS-ARM #$p $h8" "$l6aaf" && grep -qsE "^FS-DONE #$p " "$l6aaf" && { l6aadone=1; break; }; done; [ -z "$l6rr" ] && [ -n "$l6aadone" ] && continue
   grep -qE "^l6-(arm-$p[a-z]*|aa-$p-[0-9a-f]+)\.service" <<< "$live" && continue
   [ $a -ge $free ] && { say "SKIP #$p $h8 no free arm place this pass (free=$free); next pass"; continue; }
   a=$((a+1))
   if [ "${AUTOARM_DRY:-0}" = 1 ]; then say "DRY would arm #$p $h8 ($au)"; continue; fi
-  u=l6-aa-$p-$h8
+  u=l6-aa-$p-$h8; [ -n "$l6rr" ] && { u=l6-aa-$p-$h8$(date +%H%M); echo "$u $(date -u +%FT%TZ)" > "$A/rust-rearming-$p-$h8"; rm -f "$A/rust-rearm-$p-$h8"; }
   systemd-run --user -q --unit $u -p RuntimeMaxSec=infinity -E ARM_PER_HOST=$ARM_PER_HOST /usr/bin/bash -c "bash $X/arm-first-seq-noc.sh $p:$H > $X/arm-$p-aa$h8.out 2>&1" </dev/null \
     && say "ARMED #$p $h8 unit $u" || say "ARM-START-FAIL #$p $h8"
 done <<< "$J"
