@@ -6546,6 +6546,40 @@ def fgate_touch(crate_dir, feat, files, text_at, cargo_toml, crate=None, vfeats=
 FG_G_RE = re.compile(r'G: gated row (\S+) has no rc-0 step at this head \(missing\)')   # FX: a red gated row blocks (unless INHERITED)
 FG_R_RE = re.compile(r'(?!)')   # FX: a red variant / api-only-build row blocks (unless INHERITED)
 FG_A_RE = re.compile(r'A: arm (?:bad scripts/check-api-only-build\.sh rc=NOT-RUN|CB scripts/check-api-only-build\.sh rc=)', re.S)   # FX: NOT-RUN and CB only; a red arm run blocks
+def fg_keep_labels(p, H, fgm=None, tsv=None):
+    """L9 18 Dec FG-KEEP (XO order + optimiser measure, #87467/#87438/#87423): the gated-rows.tsv labels this head's FEATURE-GATE
+    refusal maps to, so --gated-decide KEEPs them and the cut strip (@gated-rows-labels keep-if-gated) does not empty the very
+    step the refusal asks for. Source: the signer's own FEATURE-GATE-MISSING record for (p, H) (FGM_FILE, written by the timer's
+    --sign --queue round). Mapping: every tsv row of the crate's package whose command passes fg_why for the unit (the test
+    featgate-rows.py pick() applies). Read-only; changes no verdict. No record for this head: no labels (as before)."""
+    out = {'labels': set(), 'notes': []}
+    try: d = json.load(open(fgm or os.environ.get('L9_FGM_FILE') or FGM_FILE))
+    except (OSError, ValueError): return out
+    e = d.get(str(p)) if isinstance(d, dict) else None
+    if not isinstance(e, dict) or e.get('head') != H: return out
+    us = []
+    for mi in e.get('missing') or []:
+        c = mi.get('crate') if isinstance(mi, dict) else None
+        if isinstance(c, str) and c and c not in us: us.append(c)
+    if not us: return out
+    try:
+        rows = []
+        for ln in open(tsv or (RR + '/gated-rows.tsv'), errors='replace'):
+            if ln.startswith('#') or not ln.strip(): continue
+            c = ln.rstrip('\n').split('\t')
+            if len(c) >= 3: rows.append((set(c[0].split(',')), c[1], c[2]))
+        thi = t_head_inputs(G, H, {u: 'crate' for u in us})
+        if thi is None: out['notes'].append('FG-KEEP: head inputs unreadable; no label kept'); return out
+        for u in us:
+            info = fg_crate(u, thi[3].get(u, {}), thi[1].get(u + '/Cargo.toml'))
+            if not isinstance(info, dict): continue
+            for crs, lab, cmd in rows:
+                if info['pkg'] in crs and fg_why(cmd, u, info) is None: out['labels'].add(lab)
+        if out['labels']: out['notes'].append('FG-KEEP: the FEATURE-GATE refusal at this head maps to ' + ', '.join(sorted(out['labels'])))
+    except Exception as ex:
+        out['notes'].append(f'FG-KEEP: could not map ({type(ex).__name__}); no label kept'); out['labels'] = set()
+    return out
+
 def fgate_keep_fn(p, H, frc, mb, cover=None, gn_notes=None):
     """L9 12 Dec GATED-DECIDE: (keep_of(label) -> reason or None, changed files). The FGATE-AT-CUT decision, shared by the
     per-PR grade and the read-only --gated-decide CLI (rr/gates34.py signer_says_gated). Needs refs/l9s/base-<p> fetched."""
@@ -7245,8 +7279,12 @@ def main():
             gdl_ = {f: v for f, v in collect([H[:8]]).items() if f'-{H[:8]}-' in f}   # L9 12 Dec (observer, L6 finding): GATED-NARROW needs the head's evidence
             gdn_ = []; keep_of, _ = fgate_keep_fn(p, H, frc, mb, cover=(None if COLLECT_FAIL else fg_cover_fn(gdl_, step_cmd)), gn_notes=gdn_)
             for x_ in sorted(set(gdn_)): print('NOTE ' + x_[:220])
+            fgk_ = fg_keep_labels(p, H)   # L9 18 Dec FG-KEEP (XO + optimiser, #87467): a label this head's FEATURE-GATE refusal maps to is kept
+            for x_ in fgk_.get('notes', []): print('NOTE ' + x_[:220])
             for lab in [x for x in need if re.fullmatch(r'[A-Za-z0-9_.-]+\[[A-Za-z0-9_,.-]+\]', x)] + [FG_API_ONLY]:
-                r_ = keep_of(lab); print(f'KEEP {lab} {r_}' if r_ else f'DROP {lab}')
+                r_ = keep_of(lab)
+                if not r_ and lab in fgk_.get('labels', set()): r_ = 'FG-KEEP: the FEATURE-GATE refusal at this head maps to this label (featgate-rows pick)'
+                print(f'KEEP {lab} {r_}' if r_ else f'DROP {lab}')
             print('GATED-DECIDE OK'); sys.exit(0)
         except SystemExit: raise
         except Exception as e_: print(f'GATED-DECIDE UNKNOWN {type(e_).__name__}: {str(e_)[:120]}'); sys.exit(2)

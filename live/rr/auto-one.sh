@@ -903,6 +903,31 @@ PY
     if [ ${#S[@]} -gt 0 ]; then L6_SAC_LIST=${SAC:-${L6_SAC_LIST:-}} strip_predict "$p" "l6one$p l6one$p #$p" "$H" rows "${S[@]}"; [ $? = 3 ] && { pe="l6one$p (${#S[@]} step(s))"; S=(); }; fi
     if [ ${#GT[@]} -gt 0 ] && [ ! -e "${AUTOONE_ONEROW_SWITCH:-$RR/COVER-ONE-ROW}" ]; then lg "NOTE #$p $h8 rr/COVER-ONE-ROW is absent: no gate row from auto-one (coversplit would split it); autocover places ${GT[*]}"; GT=(); fi
     if [ ${#GT[@]} -gt 0 ]; then L6_SAC_LIST=${SAC:-${L6_SAC_LIST:-}} strip_predict "$p" "cover${p}one cover${p}one #$p" "$H" gates "${GT[@]}"; [ $? = 3 ] && { ge="cover${p}one (${GT[*]})"; GT=(); }; fi
+    # A197 (L6 18 Dec 2026; XO 23:1xZ, L9's trace of #87467 786c9119): the v9 plan counted its one planned test step as covering
+    # sample_project-api (no FEATURE-GATE label at --from-head), then the strip emptied that step (STRIP-EMPTY-PREDICTED 22:26:28Z)
+    # and nothing was placed, although the signer still refused on FEATURE-GATE. featgate-rows.py --missing on the signer's own
+    # record named the row that cleared it (sample_project-api[embedded-frontend], placed by hand). So: when the strip empties the
+    # test row and a signer reason still says FEATURE-GATE, ask --missing for the label and place its gated-rows.tsv step (the
+    # same step gated() builds), unless a launch record at this head already carries that label (cv9 LAB). Off: AUTOONE_FG_AFTERSTRIP=0.
+    if [ -n "$pe" ] && [ "${AUTOONE_FG_AFTERSTRIP:-1}" != 0 ] && grep -q '^WHY .*FEATURE-GATE' "$v9t/why" 2>/dev/null; then
+      local fgl fgs
+      fgl=$(${AUTOONE_FEATGATE:-python3 -I $RR/featgate-rows.py} "$p" "$H" --missing "${AUTOONE_FGM_JSON:-/var/tmp/lane-nine/feature-gate-missing.json}" 2>/dev/null | sed -n 's/^FG-LABEL //p' | head -n 1)
+      if [ -z "$fgl" ]; then lg "NOTE #$p $h8 A197: the strip emptied the test row; featgate-rows --missing names no label"
+      elif grep -qxF "LAB $fgl" "$v9t/carry" 2>/dev/null; then lg "NOTE #$p $h8 A197: T:$fgl is carried at this head (a launch record runs or ran it green)"
+      else
+        fgs=$(python3 -I -c 'import sys
+lab, f = sys.argv[1], sys.argv[2]
+for l in open(f):
+    c = l.rstrip("\n").split("\t")
+    if not l.startswith("#") and len(c) >= 3 and c[1].strip() == lab:
+        print("T:" + lab + "|( " + c[2].strip().replace("$TL", "@TL@") + " )"); break' "$fgl" "${AUTOONE_GATED_TSV:-$RR/gated-rows.tsv}" 2>/dev/null)
+        if [ -z "$fgs" ]; then lg "NOTE #$p $h8 A197: T:$fgl is not in gated-rows.tsv (hand row)"
+        else S=("$fgs"); L6_SAC_LIST=${SAC:-${L6_SAC_LIST:-}} strip_predict "$p" "l6one$p l6one$p #$p" "$H" rows "${S[@]}"
+          if [ $? = 3 ]; then S=(); lg "NOTE #$p $h8 A197: the strip would empty the gated step T:$fgl too"
+          else pe=; lg "FEATURE-GATE-AFTERSTRIP #$p $h8 T:$fgl: the strip emptied the planned test row and the signer still refuses on FEATURE-GATE; featgate-rows --missing names this gated step: placed in l6one$p"; fi
+        fi
+      fi
+    fi
     # AUTOONE-UNPLACEABLE (L6 15 Dec; observer 14:44 AEDT wording): the strip emptied a row while the signer still refuses, so
     # what the signer wants is a step auto-one cannot place (#86817 85951a7d: sample_project-storage --lib under monoio-storage). Said
     # ONCE per PR head, in auto-one.log and rr/AUTOONE-UNPLACEABLE.log (L6's watcher forwards it to L6 and the lane).
