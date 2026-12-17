@@ -52,6 +52,22 @@ class Workflows(unittest.TestCase):
         self.assertNotIn('--features "$FEATURES,sample_project-crypto/test-short-key-cache"', t)
         self.assertIn("grep -q '^test-short-key-cache *=' crates/sample_project-crypto/Cargo.toml", t)
 
+    def test_the_buildcheck_steps_carry_one_pin_and_match_the_cut(self):
+        # 18 Dec 2026: L6 re-pinned the cut's buildcheck bundle a0c8e4da -> cf940004 (4 CodeQL waivers, XO); the template kept
+        # the old pin, so the daily's security job would have shown the same 4 NEW-BLOCK again
+        d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-run", "runner")
+        got = {}
+        for b in ("main", "int"):
+            lines = [l for l in open(os.path.join(d, f"steps.{b}.txt")).read().split("\n") if l.startswith("T:buildcheck-")]
+            self.assertEqual(len(lines), 12, b)
+            pins = {m for l in lines for m in re.findall(r"opt/buildcheck/lib/([0-9a-f]{16})", l)}
+            self.assertEqual(len(pins), 1, (b, pins))
+            got[b] = lines
+        self.assertEqual(got["main"], got["int"])
+        live = "/var/tmp/example-lane/rr/lintcut/buildcheck-steps.txt"   # the cut's copy (lane 6): compared when this box has it
+        if os.path.exists(live):
+            self.assertEqual(got["main"], [l for l in open(live).read().split("\n") if l], "re-pin from rr/lintcut/buildcheck-steps.txt")
+
     def test_main_runs_the_crypto_key_cache_files_in_the_gated_group(self):
         # 18 Dec 2026 look-back: pr_2026_12_16_kms_local_key_cache_tests compiled to nothing in every job (XO)
         d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-run", "runner")
