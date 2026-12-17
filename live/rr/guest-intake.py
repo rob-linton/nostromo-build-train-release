@@ -38,7 +38,29 @@ def log(m):
         f.write(f"{now} {m}\n")
 
 
+def rows_at(pr, head):
+    """L6 17 Dec (observer watchdog, #87203): every train row at this exact head (automatic l6one/cover/gated rows included,
+    whatever their tag), read-only from the train's state.db, so the verdict shows what ran and how it ended."""
+    try:
+        import sqlite3
+        c = sqlite3.connect("file:/home/reviewer/train-v3/state.db?mode=ro", uri=True, timeout=5)
+        out = []
+        for tag, st, rc, steps in c.execute("SELECT tag, state, rc, steps FROM rows WHERE pr = ? AND sha = ? ORDER BY launched_at", (int(pr), head)):
+            try:
+                stp = [[a, b] for a, b in json.loads(steps or "[]")]
+            except (ValueError, TypeError):
+                stp = []
+            out.append({"tag": tag, "state": st, "rc": rc, "steps": stp})
+        c.close()
+        return out
+    except Exception:
+        return None
+
+
 def put(pr, head, state, reason, **kw):
+    r = rows_at(pr, head)
+    if r is not None:
+        kw.setdefault("rows", r)
     p = f"{ST}/verdict/{pr}.json"
     try:
         old = json.load(open(p))
