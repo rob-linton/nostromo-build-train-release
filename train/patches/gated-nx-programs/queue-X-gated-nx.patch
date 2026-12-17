@@ -1,0 +1,11 @@
+--- rr/queue-X-gated-nx.sh.live
++++ rr/queue-X-gated-nx.sh
+@@ -26,7 +26,7 @@
+   F=(); for r in "${R[@]}"; do l=${r%%|*}; case "$EXC" in *" ${l#T:} "*) echo "PER-PR-EXCLUDED $l (single-server ruling; L6_GATED_SWEEP=1 to run)" >&2;; *) F+=("$r");; esac; done; R=("${F[@]}"); fi
+ [ ${#R[@]} -gt 0 ] || { echo "GATED-NONE ${H:0:8}"; exit 0; }
+ ( . ./slot${L6_SLOT}-q.sh; P="$P|^test result|panicked|FAILED|left:|right:|^error|^ *--> |^     Running|^running [0-9]+ test|STEPSECS|Summary \\["
+-eval "$(declare -f q | sed 's/head -n 40/head -n 6000/; s/grep -E -A4/grep -E -A12/; s/tail -n 8/tail -n 12/')"; L6_NEED=80; L6_CAP=260
++eval "$(declare -f q | sed 's/head -n 40/head -n 6000/; s/grep -E -A4/grep -E -A12/; s/tail -n 8/tail -n 12/' | sed -f ${L6_GATED_PROGS_SED:-/var/tmp/example-lane/rr/gated-nx-progs.sed})"; L6_NEED=80; L6_CAP=260   # optimiser 18 Dec (L9): one PASS line per test program, so the signer can see which files ran in a whole-crate row
+ . /var/tmp/example-lane/rr/q-faildetail.sh   # FD (L7 draft): a failing step keeps its panic/assert lines and every [test-lane] line
+ APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
+ # L6 13 Dec (XO fold ruling): at a fold sha a sample_project-api row naming --test <stem> stays a serial cargo test (not nextest-lanes), so
