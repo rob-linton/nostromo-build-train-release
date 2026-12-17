@@ -32,6 +32,23 @@ between_rounds() {   # between_rounds <pid>: 0 when every process under it is a 
   [ -z "$t" ] && grep -q nanosleep /proc/"$1"/wchan 2>/dev/null
 }
 
+cg_strays() {   # cg_strays <unit> <pid>: print each process in the unit's cgroup (and its sub-cgroups) that is not <pid> or under it.
+  # A loop that starts work with setsid (autocover.sh: cover_finish, the auto-one sweep) leaves it in the cgroup but outside the
+  # loop's tree, where between_rounds cannot see it, and a stop of the unit kills it (observer 17 Dec 2026 21:20 AEDT).
+  local u=$1 pid=$2 cg root=${CUTOVER_CGROOT:-/sys/fs/cgroup} mine p
+  cg=$(systemctl --user show -p ControlGroup --value "$u" 2>/dev/null); [ -n "$cg" ] || { echo "no-cgroup"; return; }
+  tree() { local k; for k in $(cat /proc/"$1"/task/*/children 2>/dev/null); do echo "$k"; tree "$k"; done; }
+  mine=" $pid $(tree "$pid" | tr '\n' ' ') "
+  for p in $(find "$root$cg" -name cgroup.procs -exec cat {} + 2>/dev/null); do
+    case "$mine" in *" $p "*) ;; *) echo "$p $(cat /proc/"$p"/comm 2>/dev/null) $(tr '\0' ' ' < /proc/"$p"/cmdline 2>/dev/null | cut -c1-100)";; esac
+  done
+}
+quiet() {   # quiet <unit-or-empty> <pid>: between rounds, and (for a unit) nothing else alive in its cgroup
+  between_rounds "$2" || return 1
+  [ -z "$1" ] && return 0
+  [ -z "$(cg_strays "$1" "$2")" ]
+}
+[ "${CUTOVER_LIB:-0}" = 1 ] && return 0 2>/dev/null
 readback() {   # readback <loop> <since-epoch>: read-only; prints PASS/FAIL lines, returns 1 on any FAIL
   local l=$1 s=${2:-0} f=0 u=train-$1 a e mp nr hp lm chk
   a=$(systemctl --user is-active "$u" 2>/dev/null); e=$(systemctl --user is-enabled "$u" 2>/dev/null)
@@ -84,15 +101,16 @@ say "STEP 1 rollback line"
   else echo "# then start it the old way: cd $(readlink /proc/$OLDPID/cwd) && setsid nohup $(tr '\0' ' ' < /proc/$OLDPID/cmdline) >/dev/null 2>&1 &"; fi; } > "$ST/$L.rollback"
 cat "$ST/$L.rollback"
 T0=$(date +%s); echo "$T0" > "$ST/$L.T0"
-[ $DRY = 1 ] && { say "DRY RUN: would guard=${NEEDS_GUARD[$L]:-0}, stop pid $OLDPID between rounds, enable train-$L, read back"; between_rounds "$OLDPID" && say "old copy is between rounds now" || say "old copy is mid-round now"; exit 0; }
+[ $DRY = 1 ] && { say "DRY RUN: would guard=${NEEDS_GUARD[$L]:-0}, stop pid $OLDPID between rounds, enable train-$L, read back"; between_rounds "$OLDPID" && say "old copy is between rounds now" || say "old copy is mid-round now"; [ -n "$OU" ] && say "cgroup strays outside the loop's tree: $(cg_strays "$OU" "$OLDPID" | tr '\n' ';' | cut -c1-300)"; exit 0; }
 
 if [ "${NEEDS_GUARD[$L]:-0}" = 1 ]; then
   say "STEP 2 guard"; bash "$INST" --guard "$L" || die "guard failed"
 fi
 
 say "STEP 3 stop the old copy between rounds"
-ok=0; for i in $(seq 1 400); do if between_rounds "$OLDPID"; then ok=1; break; fi; sleep 3; done
-[ $ok = 1 ] || die "the old copy was never between rounds in 20 min: nothing stopped"
+ok=0; for i in $(seq 1 400); do if quiet "$OU" "$OLDPID"; then ok=1; break; fi; sleep 3; done
+[ $ok = 1 ] || die "the old copy was never between rounds with an empty cgroup in 20 min: nothing stopped (strays: $([ -n "$OU" ] && cg_strays "$OU" "$OLDPID" | tr '\n' ';' | cut -c1-200))"
+[ -n "$OU" ] && say "cgroup of $OU at the stop: $(systemctl --user show -p ControlGroup --value "$OU" | xargs -I{} find "${CUTOVER_CGROOT:-/sys/fs/cgroup}{}" -name cgroup.procs -exec cat {} + | while read -r p; do printf '%s:%s ' "$p" "$(cat /proc/$p/comm 2>/dev/null)"; done)"
 if [ -n "$OU" ]; then systemctl --user stop "$OU" || die "systemctl stop $OU failed"
 else kids=$(cat /proc/"$OLDPID"/task/*/children 2>/dev/null); kill -TERM "$OLDPID" || die "kill $OLDPID failed"; for k in $kids; do [ "$(cat /proc/"$k"/comm 2>/dev/null)" = sleep ] && kill -TERM "$k" 2>/dev/null; done; fi
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -d "/proc/$OLDPID" ] || break; sleep 1; done
