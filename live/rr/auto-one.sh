@@ -295,6 +295,7 @@ PY
 cv9() { python3 -I - "$RR/launch" "$2" "$3" "$1" <<'PY' 2>/dev/null
 import glob, json, os, re, shlex, sys
 d, h8, H, p = sys.argv[1:5]; RS = json.loads(os.environ.get('AUTOONE_RSJ') or 'null')
+GK = re.compile(r'(?:scripts|Documentation|deploy|docs|\.claude|keyservice|bench)/[^\s+]+\.(?:sh|py)(?:\+|$)')   # optimiser 17 Dec: the gate paths queue-X-gaterow.sh accepts; scripts/ alone lost deploy/test-*.sh, so a live or red one was placed again
 def tlb(w):   # gaterow's label for token w: basename $g .sh (queue-X-gaterow.sh:340)
     b = os.path.basename(w.split('+', 1)[0]); return b[:-3] if b.endswith('.sh') else b
 for f in sorted(glob.glob(os.path.join(d, '*-' + h8 + '-*.json'))):
@@ -320,10 +321,10 @@ for f in sorted(glob.glob(os.path.join(d, '*-' + h8 + '-*.json'))):
         elif k is None:
             ev = r.get('env'); cl = 'L6_GATEROW_CMDLINE=1' in (str(ev) if not isinstance(ev, dict) else ' '.join(f'{a}={b}' for a, b in ev.items()))
             for w in t.split():
-                if w.startswith('scripts/'): print('TOK ' + w); cl and print('TOKC ' + w)
+                if w.startswith('scripts/') or GK.match(w): print('TOK ' + w); cl and print('TOKC ' + w)
         elif ran:
             for w in t.split():
-                if not w.startswith('scripts/'): continue
+                if not (w.startswith('scripts/') or GK.match(w)): continue
                 need = {tlb(w)} | ({tlb(w) + '+self-test'} if w.split('+', 1)[1:] == ['--self-test'] else set())
                 for x in sorted(ran & need): print('RTOKL ' + w + ' ' + x)
     gl = (r.get('env') or {}).get('L6_GATED_ONLY') if isinstance(r.get('env'), dict) else None
@@ -482,13 +483,26 @@ for w in why:
         if m: gate(m.group(1) or m.group(2), 'A'); continue
         m = re.match(r'N: NOT-ARM gate (\S+) needs ', w)
         if m: gate(m.group(1), 'N'); continue
+        # optimiser 17 Dec (L6's design, #87260): a shell unit's own test ("T: unit deploy/x.sh: no green gate row T:test-x at this
+        # head (its own test)") names only the label. Its script is the ONE local-gates.tsv script at the head with that label (tlb,
+        # the signer's gate_row_label rule); it then goes down the same road as "gate=<script>" below. 0 or 2+ scripts: a hand row.
+        # Off: AUTOONE_OWNGATE=0.
+        own = None
+        m = re.match(r'T: unit \S+: no green gate row T:(\S+) at this head \(its own test\)$', w) if E('AUTOONE_OWNGATE', '1') == '1' else None
+        if m:
+            lg_token('')   # reads LG once
+            c_ = sorted(x for x in LG if tlb(x) == m.group(1))
+            if len(c_) != 1: note(f'own test T:{m.group(1)}: {len(c_)} local-gates.tsv scripts carry that label (hand row)'); continue
+            if not re.match(r'(?:scripts|Documentation|deploy|docs|\.claude|keyservice|bench)/', c_[0]):   # queue-X-gaterow.sh refuses a WHOLE gate list for one other path (tests/, tools/, chat/, frontend/)
+                note(f'own test T:{m.group(1)}: the gate row refuses {c_[0]} (hand row)'); continue
+            own = c_[0]
         m = re.search(r' gate=(scripts/\S+)', w)
-        if w.startswith('T: ') and m:
-            if ' needs a green self-test row ' in w and m.group(1).endswith('+--self-test'): CM.append(m.group(1))
+        if w.startswith('T: ') and (m or own):
+            if m and ' needs a green self-test row ' in w and m.group(1).endswith('+--self-test'): CM.append(m.group(1))
             # L6 16 Dec (L9 on #86949): a reason that names the gate without arguments takes them from the head's one local-gates.tsv
             # row (scripts/test-sampleci-agent-package-runtime-on.sh needs --self-test: run bare it printed its usage, rc 2, a false red).
             # 0 or 2+ rows, or a row with no arguments: the token stays as the signer wrote it. Off: AUTOONE_TGATE_ARGS=0.
-            tg = m.group(1)
+            tg = own or m.group(1)
             if '+' not in tg and E('AUTOONE_TGATE_ARGS', '1') == '1':
                 tt, er = lg_token(tg)
                 if tt: tg = tt
