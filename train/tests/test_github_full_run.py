@@ -52,6 +52,13 @@ class Workflows(unittest.TestCase):
         self.assertNotIn('--features "$FEATURES,sample_project-crypto/test-short-key-cache"', t)
         self.assertIn("grep -q '^test-short-key-cache *=' crates/sample_project-crypto/Cargo.toml", t)
 
+    def test_main_runs_the_crypto_key_cache_files_in_the_gated_group(self):
+        # 18 Dec 2026 look-back: pr_2026_12_16_kms_local_key_cache_tests compiled to nothing in every job (XO)
+        d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-run", "runner")
+        m = open(os.path.join(d, "steps.main.txt")).read()
+        self.assertRegex(m, r"(?m)^T:gated-sample_project-crypto\[test-short-key-cache\]\|.*-p sample_project-crypto --features test-short-key-cache --tests ")
+        self.assertNotIn("gated-sample_project-crypto", open(os.path.join(d, "steps.int.txt")).read())   # integration has no such feature yet
+
     def test_the_branch_commit_carries_no_ai_attribution_line(self):
         # the product repo's CLAUDE.md: no AI-attribution lines in commits (L6, 18 Dec 2026)
         t = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-run", "fullrun.py")).read()
