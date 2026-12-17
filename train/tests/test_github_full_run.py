@@ -52,6 +52,12 @@ class Workflows(unittest.TestCase):
         self.assertNotIn('--features "$FEATURES,sample_project-crypto/test-short-key-cache"', t)
         self.assertIn("grep -q '^test-short-key-cache *=' crates/sample_project-crypto/Cargo.toml", t)
 
+    def test_the_key_cache_files_are_found_by_their_call_not_a_hand_list(self):
+        # 18 Dec 2026: a hand list missed the third S18 file, so main's daily ran it without the option (XO)
+        t = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-run", "runner", "tests.yml")).read()
+        self.assertNotRegex(t, r"(?m)^ +SKC_STEMS: ")
+        self.assertIn("grep -l 'allow_short_key_cache_for_tests' crates/sample_project-api/tests/*.rs", t)
+
     def test_billing_rounds_each_job_up_and_skips_jobs_without_a_machine(self):
         t = "2026-12-16T00:00:00Z"
         jobs = [["7", "success", t, "2026-12-16T00:01:01Z"], ["7", "success", t, "2026-12-16T00:00:05Z"], ["7", "skipped", t, t],

@@ -351,9 +351,10 @@ jobs:
       # A test whose prerequisite is missing fails instead of passing untested. The census rows this runner cannot
       # supply leave the main pass and run in the no-switch pass below.
       SAMPLECI_TEST_REQUIRE_PREREQS: '1'
-      # The two S18 files whose key-cache arm needs `sample_project-crypto/test-short-key-cache` (census): they run in
-      # their own pass with that feature added, on the shard that holds their program.
-      SKC_STEMS: pr_2026_12_14_s18_2_softhsm2_install_tests pr_2026_12_15_s18_hsm_reconnect_tests
+      # The S18 files whose key-cache arm needs `sample_project-crypto/test-short-key-cache` (census) run in their own pass
+      # with that feature added, on the shard that holds their program. The select step finds them: every
+      # sample_project-api test file that calls allow_short_key_cache_for_tests(). A hand list missed the third file
+      # (pr_2026_12_17_s18_6_hsm_lockout_console_way_back_tests, main's daily of 18 Dec 2026, XO).
       # The census rows a standard runner cannot supply: a sampleci-storaged binary and root, a live embedder
       # (SAMPLECI_EMBED_URL), a live S3 or Azure endpoint. They run WITHOUT the switch, as today, printing their SELF-SKIP
       # lines (--nocapture), which the report lists as NOT RUN.
@@ -394,6 +395,9 @@ jobs:
           python3 -I ../scripts/api-test-fold.py map > /tmp/fold-map.tsv
           W1=pr_2026_12_08_w1_off_is_main_tripwire_tests
           w1=0; [ -f "crates/sample_project-api/tests/$W1.rs" ] && w1=1
+          SKC_STEMS=$( { grep -l 'allow_short_key_cache_for_tests' crates/sample_project-api/tests/*.rs || true; } | xargs -r -n1 basename | sed 's/\.rs$//' | LC_ALL=C sort | tr '\n' ' ')
+          SKC_STEMS=${SKC_STEMS% }
+          echo "short-key-cache files (callers of allow_short_key_cache_for_tests): ${SKC_STEMS:-none}"
           for s in $SKC_STEMS $NOSWITCH_STEMS; do
             awk -F'\t' -v s="$s" '$1 == s { f = 1 } END { exit !f }' /tmp/fold-map.tsv \
               || { echo "::error title=Stale stem list::$s is not in the fold map; update SKC_STEMS or NOSWITCH_STEMS"; exit 1; }
