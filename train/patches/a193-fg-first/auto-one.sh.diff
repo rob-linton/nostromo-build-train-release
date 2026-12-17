@@ -1,0 +1,29 @@
+--- auto-one.sh.live	2026-12-17 22:07:39.250283685 +1100
++++ auto-one.sh	2026-12-18 08:21:57.716110016 +1100
+@@ -601,6 +601,26 @@
+         if l.startswith('FG-LABEL '): gated(l[9:].strip(), 'FEATURE-GATE')
+         elif l.startswith(('FG-NOROW ', 'FG-NONE ')): note('FEATURE-GATE ' + l)
+ for s_ in S[n0:]: rsn('T:' + slab(s_), 'FEATURE-GATE (the signer\'s fgmissing row) ' + json.dumps(fgm, sort_keys=True)[:200])
++# A193 (optimiser 18 Dec 2026; the observer and the XO asked): FEATURE-GATE at the FIRST launch. Before any row has run, the
++# signer has no fgmissing row for this head, so the gated row went out one refusal later (24 h to 20:52Z 17 Dec: 38 heads on
++# 31 PRs, median 8.5 min). featgate-rows.py --from-head asks the signer's own fg_why of the test steps planned here, and names
++# the gated row only for a crate that a planned step tests and no planned step covers (the signer's "near" refusal, made in
++# advance). Replayed on 258 heads: the same row as the later refusal on 20 of the 38, a row added on 4 of the other 220.
++# Off: AUTOONE_FG_FIRST=0.
++if not fgm and E('AUTOONE_FG_FIRST', '1') != '0' and any(w.startswith('T: unit ') and 'no green step at this head ran a test of it' in w for w in why):
++    import tempfile
++    fd, tf = tempfile.mkstemp(prefix='autoone-fgfirst-')
++    n0 = len(S)
++    try:
++        with os.fdopen(fd, 'w') as fh: fh.write('\n'.join(s.split('|', 1)[1] for s in S if s.startswith('T:') and '|' in s) + '\n')
++        o = run((E('AUTOONE_FEATGATE') or f'python3 -I {RR}/featgate-rows.py').split() + [p, H, '--from-head', B, '--planned', tf])
++    finally:
++        try: os.remove(tf)
++        except OSError: pass
++    for l in o.split('\n'):
++        if l.startswith('FG-LABEL '): gated(l[9:].strip(), 'FEATURE-GATE-FIRST (A193)')
++        elif l.startswith('FG-NOROW '): note('FEATURE-GATE-FIRST ' + l)
++    for s_ in S[n0:]: rsn('T:' + slab(s_), 'FEATURE-GATE-FIRST (A193): a planned step tests the crate without the features its gated files need (the signer\'s fg_why)')
+ # (5) READY: no arm yet: the gates the signer keeps per PR go in now
+ if noarm:
+     for g in kept:
