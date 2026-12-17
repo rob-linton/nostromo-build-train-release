@@ -173,5 +173,40 @@ class Workflows(unittest.TestCase):
                 fr.push("main", "FETCH_HEAD", "x", {}, "t", True)
 
 
+class SkipUnmoved(unittest.TestCase):
+    # the Captain, /blockers 18 Dec 2026: a daily run is skipped when the branch tip is the commit its last daily pair ran on
+    def test_last_daily_is_the_newest_complete_pairs_base(self):
+        with tempfile.TemporaryDirectory() as t:
+            def g(*a, cwd=t + "/r"):
+                return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, check=True).stdout.strip()
+            subprocess.run(["git", "init", "-q", "--bare", t + "/o"], check=True)
+            subprocess.run(["git", "init", "-q", t + "/r"], check=True)
+            g("remote", "add", "origin", t + "/o"); g("config", "user.name", "t"); g("config", "user.email", "t@t")
+            g("commit", "-q", "--allow-empty", "-m", "a"); a = g("rev-parse", "HEAD")
+            g("commit", "-q", "--allow-empty", "-m", "b"); b = g("rev-parse", "HEAD")
+            old, fr.REPO = fr.REPO, t + "/r"
+            try:
+                self.assertIsNone(fr.last_daily("int"), "no daily yet: run")
+                for sha, sfx in ((a, "daily-20261216"), (a, "daily-20261216r"), (b, "daily-20261217")):
+                    fr.push("int", sha, sfx, {"x": ("100644", "1\n")}, "t", True)
+                    c = g("commit-tree", g("write-tree"), "-p", sha, "-m", "run")
+                    g("push", "-q", "origin", f"{c}:refs/heads/full-run/int-{sfx}")
+                self.assertEqual(fr.last_daily("int"), a, "17 Dec has only its tests run: the 16 Dec pair counts")
+                c = g("commit-tree", g("write-tree"), "-p", b, "-m", "run")
+                g("push", "-q", "origin", f"{c}:refs/heads/full-run/int-daily-20261217r")
+                self.assertEqual(fr.last_daily("int"), b, "the newest complete pair")
+                self.assertIsNone(fr.last_daily("main"), "another branch's runs do not count")
+                c = g("commit-tree", g("write-tree"), "-p", a, "-m", "run")
+                g("push", "-q", "-f", "origin", f"{c}:refs/heads/full-run/int-daily-20261217r")
+                self.assertIsNone(fr.last_daily("int"), "a pair on two commits: run")
+            finally:
+                fr.REPO = old
+
+    def test_daily_sh_skips_an_unmoved_tip(self):
+        s = open(os.path.join(D, "daily.sh")).read()
+        self.assertIn('if [ "$last" = "$sha" ] && [ "${FULLRUN_DAILY_FORCE:-}" != 1 ]', s)
+        self.assertLess(s.index("SKIPPED-UNMOVED"), s.index('fullrun.py" tests'))
+
+
 if __name__ == "__main__":
     unittest.main()

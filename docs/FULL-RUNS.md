@@ -19,6 +19,7 @@ within the hour.
 | `main` | 18:17 | 05:17 | After that window, so the morning starts with the result of what it merged |
 
 - One commit per run, for all of its jobs. A run on a moving tip proves nothing about one commit.
+- **Skipped when unmoved** (the Captain, /blockers 18 Dec 2026 about 10:27 AEDT, [private quotation omitted]): `daily.sh` asks `fullrun.py last-daily <branch>` for the commit its newest complete daily pair ran on; when the tip is still that commit it logs `DAILY <b> SKIPPED-UNMOVED` and runs nothing. `FULLRUN_DAILY_FORCE=1` runs anyway; an unreadable pair runs.
 - Debug symbols are off in every build. `symbols.sh` reads the built programs in each Rust job and fails it on debug info.
 - `ci.yml` stays disabled: its `pull_request` trigger would start a run on every PR.
 

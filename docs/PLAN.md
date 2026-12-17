@@ -691,3 +691,9 @@ node_d's own scheduled loop and API tick stay off (`~/train-v3/FSCHED-PAUSED`); 
 - Clouds: every x86 type in deploy/ has AVX2 (AWS m7i, c7i (build-2604 itself), m6i, r6i, m5, i3en; Azure EPYC and Intel v5/v6/v7).
   Graviton (ARM64) is outside it. The deploy scripts are to refuse legacy x86 sizes (AWS m1-m3, c1, c3, t1; Azure A, Av2) before launch.
 - Owners: L11 (build and boot check), L8 (the VM proof), the deploy lanes (size refusal), through the XO.
+
+## The Captain's rulings of 18 Dec 2026, about 10:27 AEDT (/blockers in the optimiser session)
+
+- **Halving trial review** (worker_b at c7i.12xlarge since 15 Dec 19:38 AEDT; 199 and 174 merges a day since, against 264 and 159 before; CPU 33-42% used, 91% of slots busy; no ramp signal tripped). His answer: [private quotation omitted]. The trial is closed; a resize is still his, and the observer still flags slot use over 85% or 10-minute waits at two checks running.
+- **Skip a branch's daily full run when its tip has not moved since its last full run** (integration had 0 commits in 24 h). His answer: [private quotation omitted]. Built in `train/github-full-run/daily.sh` and `fullrun.py last-daily`; `docs/FULL-RUNS.md`, [private quotation omitted].
+
