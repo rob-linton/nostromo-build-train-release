@@ -134,14 +134,15 @@ def resolve(entries, head, git):
                 try: tomls[d] = tomllib.loads(t) if t is not None else None
                 except ValueError: tomls[d] = None
             p = (tomls[d] or {}).get('package', {}).get('name')
-            if p and (c is None or p == c): return d, tomls[d], p
+            # the name is the PR's own text too, and it goes into the command: it must be a crate name (observer, 18 Dec 2026)
+            if isinstance(p, str) and _CRATE.fullmatch(p) and (c is None or p == c): return d, tomls[d], p
         return None, None, None
     def one(e):
         if e.refused: return e
         out = []
         for a in e.atoms:
             d, t, pkg = crate_dir(a.crate, a.manifest)
-            if not d: return e._replace(refused=f'no crate {a.crate or a.manifest} at this head', atoms=())
+            if not d: return e._replace(refused=f'no crate {a.crate or a.manifest} with a valid name at this head', atoms=())
             deps = {k: v for s in ('dependencies', 'dev-dependencies', 'build-dependencies') for k, v in t.get(s, {}).items()}
             if a.manifest and any(x in deps for x in ('ort', 'orp', 'gline-rs')): return e._replace(refused=f'{pkg} links onnxruntime and needs its own set-up', atoms=())
             own = set(t.get('features', {})) | {k for k, v in deps.items() if isinstance(v, dict) and v.get('optional')}

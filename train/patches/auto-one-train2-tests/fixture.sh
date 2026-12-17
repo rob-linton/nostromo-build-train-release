@@ -40,6 +40,19 @@ H = '34853e3cd6879649a0b3012b8b839730fd28bca6'; G = os.environ['G']
 def at(x): return t.resolve([E(x)], H, G)[0]
 for x, w in (('-p sample_project-api --test pr_no_such_tests', 'no test file'), ('-p no-such-crate --lib', 'no crate'), ('-p sample_project-api --features nope --lib a::', 'no feature nope'), ('-p sampleci-mcp --features no-such-crate/x --lib', 'no feature')):
     ck('not at this head: ' + x, w in at(x).refused)
+# values read from the PR's own files: a repo whose Cargo.toml and test file try to put shell text into the step
+import subprocess, shutil
+def evil(name, feat='x; id', tname='t', req='y; id'):
+    d = os.environ['T'] + '/evil'; shutil.rmtree(d, ignore_errors=True); os.makedirs(d + '/tools/x/src'); os.makedirs(d + '/tools/x/tests')
+    open(d + '/tools/x/Cargo.toml', 'w').write(f'[package]\nname = {name}\n[features]\n"{feat}" = []\nok = []\n[[test]]\nname = "{tname}"\npath = "tests/t.rs"\nrequired-features = ["{req}"]\n')
+    open(d + '/tools/x/src/lib.rs', 'w').write(''); open(d + '/tools/x/tests/t.rs', 'w').write(f'#![cfg(feature = "{feat}")]\n')
+    g = lambda *a: subprocess.run(['git', '-C', d, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', *a], capture_output=True, text=True, check=True).stdout
+    g('init', '-q'); g('add', '-A'); g('commit', '-qm', 'x'); return d, g('rev-parse', 'HEAD').strip()
+def ev(x, *a): d, h = evil(*a); e = t.resolve([E(x)], h, d)[0]; return e, [t.step(y, h) for y in e.atoms]
+for nm in ('"x; touch PWNED #"', '"$(id)"', '"X`id`"', '"-x"', '"x\\nid"', '7', '["x"]'):
+    e, st = ev('--manifest-path ../tools/x/Cargo.toml --lib', nm); ck("a package name that is not a crate name is refused: " + nm, 'valid name' in e.refused and not st)
+e, st = ev('--manifest-path ../tools/x/Cargo.toml --lib', '"x"'); ck('... and a proper one is placed', len(st) == 1 and '-p x --lib' in st[0])
+e, st = ev('--manifest-path ../tools/x/Cargo.toml --test t', '"x"'); ck("shell text in the PR's feature names is in no step", len(st) == 1 and 'id' not in st[0] and ';' not in st[0])
 A = at('-p sample_project-api --features test-license-injection --test pr_2026_08_29_gap6_compliance_release_real_license_tests').atoms[0]; nx = lambda f, tail, prog=A.program: f'( ../scripts/nextest-lanes.sh --slots 2 --fresh test -- --locked -p sample_project-api{f} --test {prog} {tail} --no-fail-fast ) > $R 2>&1'
 F = ' --features test-license-injection,dev-mock-storage'; me = f"-E '(binary(={A.program}) & test(/^{A.stem}::/))'"
 ck('covers: the step it builds itself', t.covers(A, t.step(A, H).split('|', 1)[1]))

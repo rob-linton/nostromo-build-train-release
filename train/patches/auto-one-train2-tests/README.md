@@ -1,7 +1,7 @@
 # auto-one places the tests a PR lists (TRAIN2-TESTS)
 
-State on 18 Dec 2026: **staged, not installed**. The observer ruled YES at 00:04 AEDT on 18 Dec, with five conditions; L6 installs after
-the observer has read it. The signer's half (a refusal while a listed test has no green) is L9's and goes in with this or after it, never before.
+State on 18 Dec 2026: **staged, not installed**. The observer ruled YES at 00:04 AEDT on 18 Dec, with five conditions, then read
+the patch and ruled YES at 00:23 AEDT (cap 40, same test row) once one line was fixed; it is (below). L6 installs after the proof below. The signer's half (a refusal while a listed test has no green) is L9's and goes in with this or after it, never before.
 
 ## Why
 
@@ -25,6 +25,8 @@ ran by label (an upper bound: greens carried from an earlier head are not counte
 | The fixture | `fixture.sh`, below |
 
 The line is text from a PR, outside authors included. No raw word of it reaches a shell, and the log shows unusual characters as `?`.
+The same holds for what is read from the PR's own files: package names, feature names and test names must match the same patterns. The first
+version (28ba407e) let a package name from the PR's Cargo.toml through unchecked; the observer found it, and c0fd5815 refuses it.
 
 sample_project-api tests run under nextest with `test-license-injection,dev-mock-storage` (L6's form; the signer credits that crate's test files
 under nextest only). Other crates use the plain `cargo test` form that the signer's carry rules read.
@@ -47,6 +49,10 @@ under nextest only). Other crates use the plain `cargo test` form that the signe
 
 `bash fixture.sh <auto-one.sh> <train2_tests.py>` needs the product clone with the heads of #87321, #87324 (95fce3cb) and #87329. It
 launches nothing. On the live file of 17 Dec the end-to-end checks fail.
+
+The observer's proof, by L6 on a copy before the install: every listed test placed shows in the row's results with its own pass count (so the strip
+drops none silently); one API step and one plain cargo step run on a build host; a row with one red listed test ends red and is not placed
+again at that head.
 
 Install: `train2_tests.py` into `rr/` first, then `auto-one.sh` (built on 23003fbc7a46d79b), each with a `.bak` and a `rr/CHANGES` line. Off:
 `touch rr/T2TESTS-OFF` (read at every look), or `AUTOONE_T2TESTS=0`.
