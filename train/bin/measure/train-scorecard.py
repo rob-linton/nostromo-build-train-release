@@ -156,7 +156,11 @@ try:
         if p["number"] in wpr: continue
         w = [x for x in lastr.get((p["number"], p["headRefOid"][:8]), []) if not x.startswith("S:")]
         live = c.execute("select count(*) from rows where sha=? and state in ('running','queued','waiting')", (p["headRefOid"],)).fetchone()[0]
-        if w and not live and all(NEED.search(x) for x in w if re.match(r"[RTGAC]: ", x)): stall.append(p["number"])
+        # 17 Dec (observer, L6's read of the live reasons): a gap is a PR whose EVERY reason is a row that never ran. Any
+        # other kind disqualifies it: V: (no review verdict), B: (merge bar), A: (an arm, its own loop), and a gate that
+        # waits on evidence not yet committed. Before, a V:-only refusal counted (nothing to test = all() of nothing) and
+        # an A: "rc=NOT-RUN" matched NEED: 8 of 8 relays on 16-17 Dec were not missing rows.
+        if w and not live and all(re.match(r"[RTGC]: ", x) and NEED.search(x) and "evidence" not in x for x in w): stall.append(p["number"])
     conf_ = {p["number"] for p in onbase if p.get("mergeable") == "CONFLICTING"}
     waitreb = [n for n in stall if n in conf_]; stall = [n for n in stall if n not in conf_]
     print(f"   LAUNCHER GAP: {len(stall)} ready PRs refused only for rows that never ran, nothing running for them: {stall}")
