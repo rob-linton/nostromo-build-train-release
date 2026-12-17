@@ -23,9 +23,9 @@ declare -A PERIOD=([guest-intake]=140 [rampg-avoid-sync]=40 [autocover]=700 [slo
 say() { echo "$(date -u +%TZ) $*"; }
 die() { say "CUTOVER-STOP $*"; exit 1; }
 
+tree() { local k; for k in $(cat /proc/"$1"/task/*/children 2>/dev/null); do echo "$k"; tree "$k"; done; }   # every pid under $1
 between_rounds() {   # between_rounds <pid>: 0 when every process under it is a shell or a sleep (with at least one sleep),
   local t c n=0     # or it has no children and itself sleeps (python time.sleep)
-  tree() { local k; for k in $(cat /proc/"$1"/task/*/children 2>/dev/null); do echo "$k"; tree "$k"; done; }
   t=$(tree "$1")
   for c in $t; do case "$(cat /proc/"$c"/comm 2>/dev/null)" in sleep) n=$((n + 1));; bash|sh|'') ;; *) return 1;; esac; done
   [ $n -gt 0 ] && return 0
@@ -35,11 +35,12 @@ between_rounds() {   # between_rounds <pid>: 0 when every process under it is a 
 cg_strays() {   # cg_strays <unit> <pid>: print each process in the unit's cgroup (and its sub-cgroups) that is not <pid> or under it.
   # A loop that starts work with setsid (autocover.sh: cover_finish, the auto-one sweep) leaves it in the cgroup but outside the
   # loop's tree, where between_rounds cannot see it, and a stop of the unit kills it (observer 17 Dec 2026 21:20 AEDT).
-  local u=$1 pid=$2 cg root=${CUTOVER_CGROOT:-/sys/fs/cgroup} mine p
+  local u=$1 pid=$2 cg root=${CUTOVER_CGROOT:-/sys/fs/cgroup} mine p procs
   cg=$(systemctl --user show -p ControlGroup --value "$u" 2>/dev/null); [ -n "$cg" ] || { echo "no-cgroup"; return; }
-  tree() { local k; for k in $(cat /proc/"$1"/task/*/children 2>/dev/null); do echo "$k"; tree "$k"; done; }
   mine=" $pid $(tree "$pid" | tr '\n' ' ') "
-  for p in $(find "$root$cg" -name cgroup.procs -exec cat {} + 2>/dev/null); do
+  procs=$(find "$root$cg" -name cgroup.procs -exec cat {} + 2>/dev/null)
+  grep -qx "$pid" <<< "$procs" || { echo "cgroup-unreadable"; return; }   # a list without the loop itself proves nothing: refuse
+  for p in $procs; do
     case "$mine" in *" $p "*) ;; *) echo "$p $(cat /proc/"$p"/comm 2>/dev/null) $(tr '\0' ' ' < /proc/"$p"/cmdline 2>/dev/null | cut -c1-100)";; esac
   done
 }
@@ -110,7 +111,7 @@ fi
 say "STEP 3 stop the old copy between rounds"
 ok=0; for i in $(seq 1 400); do if quiet "$OU" "$OLDPID"; then ok=1; break; fi; sleep 3; done
 [ $ok = 1 ] || die "the old copy was never between rounds with an empty cgroup in 20 min: nothing stopped (strays: $([ -n "$OU" ] && cg_strays "$OU" "$OLDPID" | tr '\n' ';' | cut -c1-200))"
-[ -n "$OU" ] && say "cgroup of $OU at the stop: $(systemctl --user show -p ControlGroup --value "$OU" | xargs -I{} find "${CUTOVER_CGROOT:-/sys/fs/cgroup}{}" -name cgroup.procs -exec cat {} + | while read -r p; do printf '%s:%s ' "$p" "$(cat /proc/$p/comm 2>/dev/null)"; done)"
+[ -n "$OU" ] && say "at the stop, $OU holds: $OLDPID:$(cat /proc/"$OLDPID"/comm) $(for k in $(tree "$OLDPID"); do printf '%s:%s ' "$k" "$(cat /proc/"$k"/comm 2>/dev/null)"; done)and no strays"
 if [ -n "$OU" ]; then systemctl --user stop "$OU" || die "systemctl stop $OU failed"
 else kids=$(cat /proc/"$OLDPID"/task/*/children 2>/dev/null); kill -TERM "$OLDPID" || die "kill $OLDPID failed"; for k in $kids; do [ "$(cat /proc/"$k"/comm 2>/dev/null)" = sleep ] && kill -TERM "$k" 2>/dev/null; done; fi
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -d "/proc/$OLDPID" ] || break; sleep 1; done

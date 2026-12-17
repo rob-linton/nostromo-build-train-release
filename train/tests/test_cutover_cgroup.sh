@@ -23,4 +23,6 @@ chk "quiet refuses while the stray lives"                     '1' "$(quiet fake 
 mkdir -p $T/cg/fake.service/sub; echo $stray > $T/cg/fake.service/sub/cgroup.procs; printf '%s\n%s\n' $loop $kid > $T/cg/fake.service/cgroup.procs
 chk "a stray in a sub-cgroup counts too"                      '1' "$(quiet fake $loop; echo $?)"
 chk "no unit name: quiet is between_rounds alone"             '0' "$(quiet '' $loop; echo $?)"
+rm -rf $T/cg/fake.service/sub; : > $T/cg/fake.service/cgroup.procs
+chk "an empty or unreadable cgroup list is not quiet"          '1' "$(quiet fake $loop; echo $?)"
 echo "RESULT $pass passed, $fail failed"; [ $fail = 0 ]
