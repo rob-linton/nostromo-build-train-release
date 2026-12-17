@@ -1,6 +1,7 @@
 #!/bin/bash
 # L3's GREEN half d85bf344 on buildnode_a, after the RED half has ended; L8's three programs (office24.sh) go between if they are asked for
 until grep -q "ended\|never free" /tmp/lane_six/scanq3-go.out 2>/dev/null; do sleep 20; done
+while [ -e /tmp/lane_six/L3-GREEN-WAIT ]; do sleep 20; done
 while [ -e /tmp/lane_six/OFFICE-FIRST ]; do sleep 20; done
 cd /var/tmp/l6-scanq-green/backend || exit 2
 for i in $(seq 1 60); do
