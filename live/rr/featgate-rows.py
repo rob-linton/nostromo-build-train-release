@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""featgate-rows.py <PR> <head40> [--missing F] [--tsv T] [--signer S] [--clone G] [--self-test]
+"""featgate-rows.py <PR> <head40> [--missing F | --from-head BASE] [--tsv T] [--signer S] [--clone G] [--self-test]
 
 L6 5 Dec 18:5xZ (XO ruling on autolaunch (a), from L4's count): the gated rows autocover may launch for a head are keyed on
 the SIGNER's own FEATURE-GATE refusal, not on gated-rows.py's selection (which asked for ~100x more rows than the signer needs).
@@ -17,6 +17,13 @@ Output, one per line:
   FG-LABEL <label>                       a row to launch
   FG-NOROW <unit> <why>                  the signer names the unit but no tsv row would clear it (hand row needed)
   FG-NONE <why>                          nothing to launch (no entry, a different head, or no FEATURE-GATE reason)
+--from-head BASE (optimiser 18 Dec 2026, A193; the observer and the XO asked): the same labels BEFORE the signer has refused the
+head, so the gated row goes out with the head's first rows instead of one round trip later (24 h to 20:52Z 17 Dec: 38 heads
+on 31 PRs waited for that round trip, median 8.5 min). The missing entries are made the signer's own way, from the head alone:
+the change's files (git diff from the merge-base with BASE), the signer's t_units / t_head_inputs / fg_crate / fg_why /
+fg_missing, and --planned FILE (the test steps auto-one is about to place, one command per line). A crate is named only when a
+planned step tests it and no planned step passes the signer's fg_why for it: the signer's own "near" refusal, made in advance.
+Otherwise FG-NONE and no row is added. Then the same pick() as --missing.
 Exit 0 on a readable file (2 when it is missing or unreadable: the batch that writes it is not applied). Read-only.
 """
 import importlib.util, json, os, re, sys
@@ -45,6 +52,54 @@ def fg_units(entry, paths=()):
         if c not in out:
             out.append(c)
     return out
+
+
+def step_pkgs(cmd):
+    """The packages a planned test step tests (auto-one's own pkgs(): -p names in a cargo test / nextest command)."""
+    return set(re.findall(r'(?:^|\s)-p\s+([A-Za-z0-9_.-]+)', cmd)) if re.search(r'\bcargo\s+(test|nextest)\b|nextest-lanes\.sh', cmd) else set()
+
+
+def head_entries(m, clone, head, base, planned):
+    """The FEATURE-GATE-MISSING entries the signer will write for <head> after the planned test steps run, made before they
+    run, with the signer's own functions (A193). A crate unit of the change is named when a planned step tests its package
+    and NO planned step passes the signer's fg_why for it: exactly the signer's "near" refusal (a step ran a test of the unit
+    without the features its gated files need). A crate no planned step tests, or one a planned step already covers, is not
+    named, so a change that touches no gated scope adds no row. The unit's info is filled as the signer fills it (fold
+    groups, test paths, item gates). -> (entries, why-none). Read-only (git merge-base, diff, ls-tree, cat-file, show, grep)."""
+    rc, mb = m.sh(['git', '-C', clone, 'merge-base', base, head])
+    if rc != 0 or not mb.strip():
+        return [], f'no merge-base of {head[:8]} with {base} (fetch it first)'
+    rc, out = m.sh(['git', '-C', clone, 'diff', '--name-only', mb.strip(), head])
+    if rc != 0:
+        return [], 'cannot diff the change'
+    tfl = [x for x in out.splitlines() if x.strip()]
+    tun = m.t_units(tfl)
+    crates = sorted(u for u, k in tun.items() if k in ('crate', 'tool'))
+    if not crates:
+        return [], 'the change touches no crate'
+    thi = m.t_head_inputs(clone, head, tun, changed=tfl)
+    if thi is None:
+        return [], 'cannot read the head tree (fetch it first)'
+    out, itemf = [], None
+    for u in crates:
+        info = m.fg_crate(u, thi[3].get(u, {}), thi[1].get(u + '/Cargo.toml'))
+        if not isinstance(info, dict):
+            continue
+        testers = [c for c in planned if info['pkg'] in step_pkgs(c)]
+        if not testers:
+            continue
+        if info['pkg'] == 'sample_project-api':   # as the signer fills freq (its .60 FGSCOPE fold programs)
+            r = m.sh(['git', '-C', clone, 'show', f'{head}:{u}/{m.FOLD_GROUPS_REL}'])
+            info['fold'] = m.fold_groups_parse(r[1] if r[0] == 0 else None)
+        info['tpaths'] = [x for x in thi[0] if x.startswith(u + '/tests/') and x.endswith('.rs') and x.count('/') == u.count('/') + 2]
+        if itemf is None:
+            itemf = m.fg_itemf_at(clone, head)
+        info['itemf'] = itemf
+        if any(m.fg_why(c, u, info) is None for c in testers):
+            continue
+        pk, fs, ts = m.fg_missing(u, info, tfl)
+        out.append(dict(crate=u, pkg=pk, features=fs, tests=ts))
+    return out, ('' if out else 'every crate a planned step tests is already covered by it, or no planned step tests a gated crate')
 
 
 def tsv_rows(tsv):
@@ -99,6 +154,19 @@ def pick(units, rows, info_of, fg_why, exclude=frozenset()):
 
 
 def main(a):
+    if a.from_head:
+        m = load_signer(a.signer)
+        try:
+            planned = [l.rstrip('\n') for l in open(a.planned)] if a.planned else []
+        except OSError as e:
+            print(f'FG-NONE #{a.pr} {a.head[:8]}: cannot read the planned steps {a.planned}: {e}')
+            return 2
+        ents, why = head_entries(m, a.clone, a.head, a.from_head, planned)
+        if not ents:
+            print(f'FG-NONE #{a.pr} {a.head[:8]}: {why} (from the head)')
+            return 0
+        d = {str(a.pr): dict(head=a.head, missing=ents)}
+        return pick_and_print(a, m, d[str(a.pr)])
     try:
         d = json.load(open(a.missing))
         assert isinstance(d, dict)
@@ -112,7 +180,10 @@ def main(a):
     if e.get('head') != a.head:
         print(f'FG-NONE #{a.pr}: the signer entry is for head {str(e.get("head"))[:8]}, not {a.head[:8]}')
         return 0
-    m = load_signer(a.signer)
+    return pick_and_print(a, load_signer(a.signer), e)
+
+
+def pick_and_print(a, m, e):
     rc, out = m.sh(['git', '-C', a.clone, 'ls-tree', '-r', '--name-only', a.head])
     units = fg_units(e, out.splitlines() if rc == 0 else ())
     if not units:
@@ -190,6 +261,8 @@ if __name__ == '__main__':
     ap.add_argument('--signer', default='/var/tmp/lane-nine/autosign-l9.py')
     ap.add_argument('--clone', default='/home/reviewer/src/sample_project6')
     ap.add_argument('--self-test', action='store_true')
+    ap.add_argument('--from-head', metavar='BASE', help='make the missing entries from the head alone (A193): BASE is the base ref')
+    ap.add_argument('--planned', metavar='FILE', help='with --from-head: the planned test steps, one command per line')
     a = ap.parse_args()
     if a.self_test:
         sys.exit(self_test())
