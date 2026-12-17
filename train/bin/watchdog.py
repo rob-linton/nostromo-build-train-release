@@ -124,6 +124,9 @@ GATE_HOLDS = (("TL-HOLD-INT", "autocover from launching the whole-suite test gat
 AMRUN_STOPPED = os.path.join(T.STAGE89, "AMRUN-STOPPED")
 LOOP2_OUT = os.path.join(LANE_SIX, "automerge-loop2.out")
 MERGE_LOG = os.path.join(T.RR, "automerge.log")
+# 17 Dec 2026 (observer ruling, optimiser): rr/rust-overlap.sh, the narrow compile check before a main or integration merge.
+RUSTOV_LOG = os.path.join(T.RR, "rust-overlap.log")
+RUSTOV_OFF = os.path.join(T.RR, "RUST-OVERLAP-OFF")
 PRUNE_MARKER = "/var/tmp/lane-nine/union/.prune-loop.last"
 SILENT_LOGS = {   # loop -> (log, threshold): three periods of the loop, rounded up
     "signer": (os.path.join(T.STAGE89, "autosign-timer.log"), SILENT_SIGNER_S),
@@ -1710,6 +1713,8 @@ def gather(c, now=None, inject=None, dry=False):
         f["open_prs"] = None
         f["open_heads"] = None
     f["amrun_stopped"] = file_info(AMRUN_STOPPED, 200)
+    f["rustov_lines"] = [l for l in tail_lines(RUSTOV_LOG, 32768) if l.strip()][-200:]
+    f["rustov_off"] = file_info(RUSTOV_OFF, 300)
     last = [l for l in tail_lines(LOOP2_OUT, 4096) if l.strip()][-1:]
     m = re.search(r"LOOP2-EXIT rc=(\d+)", last[0]) if last else None
     f["loop2_exit"] = int(m.group(1)) if m else None
@@ -1905,6 +1910,33 @@ def rule_loop_silent(f):
         out.append(Alert(f"LOOP-SILENT {loop}", "warn",
                          f"The {L['label']} is running but its log has not grown for {dur(f['now'] - m)} (more than three of its "
                          f"rounds): it may be stuck. Read: {path}.", {"log": path, "silent_s": f["now"] - m, "limit_s": limit}))
+    return out
+
+
+def rule_rust_overlap(f):
+    """rust-overlap.sh fails OPEN when it cannot run (the merge goes ahead): say so, once per hour it happens (observer
+    17 Dec: "fails open and loud, never silent"). And its OFF switch (the brake, or a person) is shown while it stands."""
+    out, now = [], f["now"]
+    bad = []
+    for l in f.get("rustov_lines") or []:
+        m = re.match(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) pr=(\d+) .* CANNOT-RUN ", l)
+        if m:
+            try:
+                t = calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%SZ"))
+            except ValueError:
+                continue
+            if now - t <= 3600:
+                bad.append((m.group(2), l.split(" :: ", 1)[-1][:160]))
+    if bad:
+        out.append(Alert("RUST-OVERLAP-CANNOT-RUN", "warn",
+                         f"The Rust compile check before a merge could not run {len(bad)} time(s) in the last hour, so those merges "
+                         f"went ahead unchecked (it fails open by order). Last: #{bad[-1][0]}: {bad[-1][1]}. Read: {RUSTOV_LOG}.",
+                         {"count": len(bad), "prs": [p for p, _ in bad]}))
+    o = f.get("rustov_off")
+    if o:
+        out.append(Alert("RUST-OVERLAP-OFF", "warn",
+                         f"{RUSTOV_OFF} exists (for {dur(now - o['mtime'])}): merges are not compile-checked against main's newer "
+                         f"Rust changes. It says: {o['head']}", {"file": RUSTOV_OFF, "age_s": now - o["mtime"]}))
     return out
 
 
@@ -3878,6 +3910,7 @@ RULES = (
     (rule_loop_stopped_on_purpose, "LOOP-STOPPED-ON-PURPOSE ", False),
     (rule_loop_silent, "LOOP-SILENT ", False),
     (rule_runner_stop_file, "RUNNER-STOP-FILE", False),
+    (rule_rust_overlap, "RUST-OVERLAP-", False),     # optimiser 17 Dec (observer): fail-open notice and brake
     (rule_hold_file, "HOLD-FILE ", False),
     (rule_window_priority, "WINDOW-PRIORITY-", False),
     (rule_review_verdict_file, "REVIEW-VERDICT-FILE-", False),   # optimiser 16 Dec (observer): L9's verdict file and wait list

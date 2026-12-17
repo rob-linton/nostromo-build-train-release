@@ -95,7 +95,7 @@ def healthy(without=(), units=None, agent=0, **kw):
     kv.update(kw.pop("kv", {}))
     f = {"now": NOW, "errors": [], "kv": kv, "store_stale": False, "hosts": [host("worker_a"), host("worker_b")],
          "rows": [], "waits": [], "held_changes": [], "queues": {"main": [], "integration": []}, "holds": {}, "pr_holds": [],
-         "amrun_stopped": None, "loop2_exit": None, "loop2_tail": "", "merges": [],
+         "amrun_stopped": None, "rustov_lines": [], "rustov_off": None, "loop2_exit": None, "loop2_tail": "", "merges": [],
          "logs": {"signer": NOW - 60, "union-prune": NOW - 60, "merge-main": NOW - 60},
          "gh": {"t": NOW - 10, "ok": True, "core": 4000, "core_limit": 5000, "graphql": 4000, "graphql_limit": 5000},
          "gh_fresh": False, "since": {}, "held": {},
@@ -252,6 +252,21 @@ def b_train_unit_exit_status_2_6_7():
 
 
 # ------------------------------------------------------------ rule c: LOOP-SILENT
+
+@case
+def c_rust_overlap_cannot_run_and_off():
+    f = healthy()
+    eq(ids(W.rule_rust_overlap(f)), [], "an empty log says nothing")
+    t = lambda age: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - age))
+    f["rustov_lines"] = [f"{t(7200)} pr=1 branch=main tip=a head=b CANNOT-RUN secs=3 crates=x :: reason=old",
+                         f"{t(60)} pr=2 branch=main tip=a head=b PASS secs=90 crates=x"]
+    eq(ids(W.rule_rust_overlap(f)), [], "a CANNOT-RUN over an hour old and a PASS: nothing")
+    f["rustov_lines"].append(f"{t(120)} pr=3 branch=main tip=a head=b CANNOT-RUN secs=9 crates=x :: reason=ship failed")
+    a = W.rule_rust_overlap(f)
+    eq(ids(a), ["RUST-OVERLAP-CANNOT-RUN"]); eq(a[0].evidence["prs"], ["3"])
+    f["rustov_off"] = {"mtime": NOW - 600, "head": "BRAKE median 700 s"}
+    eq(ids(W.rule_rust_overlap(f)), ["RUST-OVERLAP-CANNOT-RUN", "RUST-OVERLAP-OFF"])
+
 
 @case
 def c_signer_log_silent_45_min():
