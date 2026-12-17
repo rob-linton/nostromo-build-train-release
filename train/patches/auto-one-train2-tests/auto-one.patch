@@ -1,0 +1,24 @@
+--- rr/auto-one.sh.live
++++ rr/auto-one.sh
+@@ -313,6 +313,7 @@
+                 continue
+             print('LAB ' + lab)
+             if k is None: print('GLAB ' + lab)
++            if lab.startswith('t2-'): continue   # TRAIN2-TESTS: a test the PR listed covers itself only, never its crate's own need
+             if re.search(r'\bcargo\s+(test|nextest)\b|nextest-lanes\.sh', cmd):
+                 for c in re.findall(r'(?:^|\s)-p\s+([A-Za-z0-9_.-]+)', cmd):
+                     print('CRATE ' + c)
+@@ -868,6 +869,13 @@
+         while IFS= read -r wl; do lg "NOTE #$p $h8 ${wl#NOTE }"; done < <(grep '^NOTE ' "$v9t/plan")
+       fi
+     fi
++    # TRAIN2-TESTS (optimiser 18 Dec 2026; observer YES 00:04 AEDT): the tests the PR lists on its TRAIN2-TESTS: line that no green, live or
++    # red step at this head runs join this row. rr/train2_tests.py is the one reading of the line, shared with the signer; the line
++    # is text from a PR and is never run. Off: touch rr/T2TESTS-OFF, or AUTOONE_T2TESTS=0. A failure places nothing and is logged.
++    if [ "${AUTOONE_T2TESTS:-1}" != 0 ] && [ ! -e "$RR/T2TESTS-OFF" ]; then local t2
++      [ ${#S[@]} = 0 ] && : > "$v9t/t2have" || printf '%s\n' "${S[@]}" > "$v9t/t2have"
++      t2=$(timeout 300 python3 -I "${AUTOONE_T2PY:-$RR/train2_tests.py}" plan "$p" "$H" --git "$G" --launch "$RR/launch" --steps "$v9t/t2have" ${AUTOONE_T2BODY:+--body "$AUTOONE_T2BODY"} 2>/dev/null < /dev/null 7>&- 8>&-) || t2="NOTE T2: rr/train2_tests.py failed or timed out: no listed test placed at this look"
++      while IFS= read -r wl; do case "$wl" in "STEP T:t2-"*"|( "*) S+=("${wl#STEP }");; "NOTE T2"*) lg "NOTE #$p $h8 ${wl#NOTE }";; esac; done <<< "$t2"; fi
+     # (3) the real strip, before any slot is picked: a row it would empty is not placed
+     if [ ${#S[@]} -gt 0 ]; then L6_SAC_LIST=${SAC:-${L6_SAC_LIST:-}} strip_predict "$p" "l6one$p l6one$p #$p" "$H" rows "${S[@]}"; [ $? = 3 ] && { pe="l6one$p (${#S[@]} step(s))"; S=(); }; fi
+     if [ ${#GT[@]} -gt 0 ] && [ ! -e "${AUTOONE_ONEROW_SWITCH:-$RR/COVER-ONE-ROW}" ]; then lg "NOTE #$p $h8 rr/COVER-ONE-ROW is absent: no gate row from auto-one (coversplit would split it); autocover places ${GT[*]}"; GT=(); fi
