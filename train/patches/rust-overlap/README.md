@@ -40,3 +40,16 @@ from `[package]`, `secs=` logged, OFF, bad input fails open, the arm base narrow
 4. On exit 15, re-arm the PR on current main (your arm keying: drop that PR+head's arm result so auto-arm runs it again).
 5. Read back: run `test-rust-overlap.sh` against the installed file, and send the observer the sha256s and the first line
    of `rr/rust-overlap.log`.
+
+## Installed by L6 17 Dec 2026 00:33:44Z, with three deviations
+
+- merge-pinned.sh STOPs with exit **17** (15 was already gh-merge-failed); rust-overlap.sh itself still exits 11.
+- The re-arm is a marker, `rr/autoarm/rust-rearm-<PR>-<h8>`, that autoarm honours once.
+- `merge-int-l9.sh` (L9's copy) is not patched.
+
+## Verdict cache (L6's review point, 17 Dec)
+
+A PASS or STOP for one exact (head, tip) is kept in `rr/rustov-cache/<head40>-<tip40>` and reused as `CACHED-PASS` (rc 0)
+or `CACHED-STOP` (rc 11), with no host contact, so a refused PR at the queue front is not re-checked each pass until its head
+or the tip moves. CANNOT-RUN is never cached. CACHED lines do not count in the brake's median. Entries over 2 days old are
+dropped. Fixture: 11 checks.

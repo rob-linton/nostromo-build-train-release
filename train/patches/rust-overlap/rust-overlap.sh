@@ -21,13 +21,25 @@ PR=${1:-} BR=${2:-} TIP=${3:-} HEAD=${4:-}; T8=${TIP:0:8} H8=${HEAD:0:8}
 RR=${RUST_OVERLAP_RR:-/var/tmp/example-lane/rr}
 LOGF=${RUST_OVERLAP_LOG:-$RR/rust-overlap.log}; OFFF=${RUST_OVERLAP_OFF_FILE:-$RR/RUST-OVERLAP-OFF}
 TO=${RUST_OVERLAP_TIMEOUT:-1500}; T0=${RUST_OVERLAP_T0:-$(date +%s)}
+CACHE=${RUST_OVERLAP_CACHE:-$RR/rustov-cache}
 finish() {   # finish <verdict> <crates> <detail...>
-  local v=$1 c=$2; shift 2; local d="$*" rc=0; [ "$v" = STOP-NEW-ERRORS ] && rc=11
+  local v=$1 c=$2; shift 2; local d="$*" rc=0; case "$v" in STOP-NEW-ERRORS|CACHED-STOP) rc=11;; esac
   printf '%s pr=%s branch=%s tip=%s head=%s %s secs=%s crates=%s%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PR" "$BR" "$T8" "$H8" "$v" \
     "$(( $(date +%s) - T0 ))" "${c:--}" "${d:+ :: $d}" >> "$LOGF" 2>/dev/null || echo "RUST-OVERLAP-WARN could not append to $LOGF"
-  echo "RUST-OVERLAP $v #$PR tip=$T8 head=$H8${d:+ $d}"; exit $rc; }
+  echo "RUST-OVERLAP $v #$PR tip=$T8 head=$H8${d:+ $d}"
+  # L6 review 17 Dec: cache a real verdict per (head, tip), so a refused PR at the queue front is not re-checked each pass
+  case "$v" in PASS|STOP-NEW-ERRORS) [[ "$TIP$HEAD" =~ ^[0-9a-f]{80}$ ]] && mkdir -p "$CACHE" 2>/dev/null \
+    && printf '%s\t%s\t%s\n' "$v" "$c" "$d" > "$CACHE/$HEAD-$TIP" 2>/dev/null;; esac
+  exit $rc; }
 if [ -z "${RUST_OVERLAP_INNER:-}" ]; then
   [ -e "$OFFF" ] && finish OFF - "switch=$OFFF"
+  # A verdict already reached for this exact head on this exact tip is reused (CACHED-PASS rc 0, CACHED-STOP rc 11);
+  # CACHED-* lines do not count in the brake's median. Entries older than 2 days are dropped.
+  find "$CACHE" -type f -mtime +2 -delete 2>/dev/null
+  if [[ "$TIP$HEAD" =~ ^[0-9a-f]{80}$ ]] && [ -s "$CACHE/$HEAD-$TIP" ]; then
+    IFS=$'\t' read -r cv cc cd < "$CACHE/$HEAD-$TIP"
+    case "$cv" in PASS) finish CACHED-PASS "$cc" "$cd";; STOP-NEW-ERRORS) finish CACHED-STOP "$cc" "$cd";; esac
+  fi
   # The brake (observer 17 Dec): once 10 checks have run, a median over RUST_OVERLAP_BRAKE_S (600 s) writes the OFF file.
   med=$(grep -E ' (PASS|STOP-NEW-ERRORS) secs=' "$LOGF" 2>/dev/null | tail -n 10 | grep -oE 'secs=[0-9]+' | cut -d= -f2 | sort -n \
     | awk '{a[NR]=$1} END{if (NR>=10) print a[int((NR+1)/2)]}')
