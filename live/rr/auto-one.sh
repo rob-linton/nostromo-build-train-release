@@ -327,8 +327,19 @@ for f in sorted(glob.glob(os.path.join(d, '*-' + h8 + '-*.json'))):
                 if not (w.startswith('scripts/') or GK.match(w)): continue
                 need = {tlb(w)} | ({tlb(w) + '+self-test'} if w.split('+', 1)[1:] == ['--self-test'] else set())
                 for x in sorted(ran & need): print('RTOKL ' + w + ' ' + x)
-    gl = (r.get('env') or {}).get('L6_GATED_ONLY') if isinstance(r.get('env'), dict) else None
-    if gl and k is None: print('LAB ' + re.sub(r'^\^?T:', '', gl).replace('\\', '').rstrip('$'))
+    # optimiser 18 Dec 2026 (L6's find, A193): launch records store env as ONE shell string, never a dict (11,170 of 11,170
+    # in 7 days), so a gated-only row was never counted here and auto-one placed the same gated row again (#87461:
+    # gated87461g by hand 21:46:40Z, gated87461gd992 by auto-one 21:49:10Z, both green). Read the string too; a hand row's
+    # form ^T:\(label\)$ loses its brackets; an ENDED record counts when the label ran green there (k).
+    ev = r.get('env'); gl = None
+    if isinstance(ev, dict): gl = ev.get('L6_GATED_ONLY')
+    elif isinstance(ev, str) and 'L6_GATED_ONLY=' in ev:
+        try: gl = next((x.split('=', 1)[1] for x in shlex.split(ev) if x.startswith('L6_GATED_ONLY=')), None)
+        except ValueError: gl = None
+    if gl:
+        gll = re.sub(r'^\^?T:', '', gl).replace('\\', '').rstrip('$')
+        if gll.startswith('(') and gll.endswith(')'): gll = gll[1:-1]
+        if k is None or gll in k: print('LAB ' + gll)
 PY
 }
 # v9_plan <PR> <head40> <base-ref> <h8> <whyfile> <carryfile> <stepsfile>: prints "STEP <step>" (the test row, in order), "GATE <token>"
