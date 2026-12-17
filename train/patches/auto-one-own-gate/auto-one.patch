@@ -4,7 +4,7 @@
  cv9() { python3 -I - "$RR/launch" "$2" "$3" "$1" <<'PY' 2>/dev/null
  import glob, json, os, re, shlex, sys
  d, h8, H, p = sys.argv[1:5]; RS = json.loads(os.environ.get('AUTOONE_RSJ') or 'null')
-+GK = re.compile(r'(?:scripts|Documentation|deploy|docs|\.claude|keyservice)/[^\s+]+\.(?:sh|py)(?:\+|$)')   # optimiser 17 Dec: the gate paths queue-X-gaterow.sh accepts; scripts/ alone lost deploy/test-*.sh, so a live or red one was placed again
++GK = re.compile(r'(?:scripts|Documentation|deploy|docs|\.claude|keyservice|bench)/[^\s+]+\.(?:sh|py)(?:\+|$)')   # optimiser 17 Dec: the gate paths queue-X-gaterow.sh accepts; scripts/ alone lost deploy/test-*.sh, so a live or red one was placed again
  def tlb(w):   # gaterow's label for token w: basename $g .sh (queue-X-gaterow.sh:340)
      b = os.path.basename(w.split('+', 1)[0]); return b[:-3] if b.endswith('.sh') else b
  for f in sorted(glob.glob(os.path.join(d, '*-' + h8 + '-*.json'))):
@@ -21,7 +21,7 @@
                  need = {tlb(w)} | ({tlb(w) + '+self-test'} if w.split('+', 1)[1:] == ['--self-test'] else set())
                  for x in sorted(ran & need): print('RTOKL ' + w + ' ' + x)
      gl = (r.get('env') or {}).get('L6_GATED_ONLY') if isinstance(r.get('env'), dict) else None
-@@ -482,13 +483,24 @@
+@@ -482,13 +483,26 @@
          if m: gate(m.group(1) or m.group(2), 'A'); continue
          m = re.match(r'N: NOT-ARM gate (\S+) needs ', w)
          if m: gate(m.group(1), 'N'); continue
@@ -35,6 +35,8 @@
 +            lg_token('')   # reads LG once
 +            c_ = sorted(x for x in LG if tlb(x) == m.group(1))
 +            if len(c_) != 1: note(f'own test T:{m.group(1)}: {len(c_)} local-gates.tsv scripts carry that label (hand row)'); continue
++            if not re.match(r'(?:scripts|Documentation|deploy|docs|\.claude|keyservice|bench)/', c_[0]):   # queue-X-gaterow.sh refuses a WHOLE gate list for one other path (tests/, tools/, chat/, frontend/)
++                note(f'own test T:{m.group(1)}: the gate row refuses {c_[0]} (hand row)'); continue
 +            own = c_[0]
          m = re.search(r' gate=(scripts/\S+)', w)
 -        if w.startswith('T: ') and m:
