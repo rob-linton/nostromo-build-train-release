@@ -96,7 +96,7 @@ for f in $S/train-*.service; do u=$(basename $f)
   chk "unit $u: IgnoreSIGPIPE=no (a pipe here exits 141, not 1)" '1' "$(grep -c '^IgnoreSIGPIPE=no$' $f)"
   case $u in train-build-agent.service) continue;; esac
   chk "unit $u: env -i allow-list"                       '*ExecStart=/usr/bin/env -i HOME=*' "$(grep ^ExecStart= $f)"
-  case $u in train-merge-int.service) rs='Restart=always';; *) rs='Restart=on-failure';; esac   # merge-int: an empty-queue exit 0 must come back
+  case $u in train-merge-int.service|train-signer.service) rs='Restart=always';; *) rs='Restart=on-failure';; esac   # merge-int: an empty-queue exit 0 must come back; signer: any exit must (XO panel 12 Dec)
   chk "unit $u: KillMode=mixed + $rs"                     '2' "$(grep -cE "^(KillMode=mixed|$rs)\$" $f)"
   w=$(grep -oE 'TRAIN_STOP_WAIT_S=[0-9]+' $f | cut -d= -f2); to=$(grep -oE '^TimeoutStopSec=[0-9]+' $f | cut -d= -f2)
   chk "unit $u: TimeoutStopSec > the round wait"         '1' "$([ "$to" -gt "$w" ] && echo 1 || echo "$to <= $w")"
