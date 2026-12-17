@@ -4768,7 +4768,69 @@ def t_clippy_at_cut(files, logs, p2u, freq, cmdf):
 
 FG_H1 = '\x00H1 '   # an H1 gate's expression in t_head_inputs' gates map (fg_crate strips it and records info['h1'])
 _FG_MODDECL = r'\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+%s\s*([;{])'
-def fg_mod_chain(show, unit, f):
+_FG_PATHDECL = r'#\[path\s*=\s*"([^"\\]+)"\]$'
+def fg_path_chain(show, unit, f, pathfiles, depth=0):
+    """Pure given show. L9 18 Dec (#87431, XO order (b)): FIX-PATH-DECL. f is not declared from its directory's parent; find
+    the `#[path = "..."] mod x;` lines that name it, among pathfiles (every unit/src file holding `#[path` or a cfg_attr
+    `path =`, from one git grep at the head). Exactly one top-level declaration (column 0, `;` form) whose path, joined to
+    its declaring file's directory, is f: the gate = that declaring file's own chain + its file-level #![cfg( feature gate
+    + the cfg( feature lines on the declaration. Anything else (none, two, an indented #[path], a cfg_attr path, an
+    unreadable block, a gated or unreadable declaring file): (out, False), UNREADABLE as before."""
+    if depth > 8: return [], False
+    hits = []
+    for pp in sorted(pathfiles):
+        t = show(pp)
+        if t is None: return [], False
+        L = t.split('\n')
+        for i, l in enumerate(L):
+            if re.search(r'cfg_attr\(.*\bpath\s*=', l): return [], False
+            if '#[path' not in l: continue
+            if l != l.lstrip(): return [], False   # inside an inline module (another base dir): not read
+            m = re.fullmatch(_FG_PATHDECL, l.rstrip())
+            if not m: return [], False
+            k = i
+            while k + 1 < len(L) and L[k + 1].startswith('#['): k += 1
+            if k + 1 >= len(L) or not re.match(r'(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+\w+\s*;', L[k + 1]): return [], False
+            tgt = os.path.normpath(os.path.join(os.path.dirname(pp), m.group(1)))
+            if tgt != f: continue
+            ex, ok = _fg_attr_block(L, k + 1)
+            if not ok: return [], False
+            hits.append((pp, ex))
+    if len(hits) != 1: return [], False
+    pp, ex = hits[0]
+    pex, pok = fg_mod_chain(show, unit, pp, pathfiles, depth + 1)
+    if not pok: return [], False
+    own = []
+    for l in show(pp).split('\n'):
+        if re.match(r'\s*#!\[cfg\(', l):
+            e = fg_line(l)
+            if e == FG_OPEN: return [], False
+            if re.search(r'feature\s*=', e): own.append(e)
+    return pex + own + ex, True
+
+def _fg_attr_block(L, i):
+    """Pure. The cfg( feature expressions in the attribute block right above line i (a `mod` line), as fg_mod_chain reads
+    them; (exprs, ok). A #[path] in the block is allowed here (fg_path_chain resolves it)."""
+    out, j, blk = [], i - 1, []
+    while j >= 0:
+        s = L[j].strip()
+        if s == '' or s.startswith('#!') or (s.endswith((';', '{', '}')) and not s.startswith(('#', '//'))): break   # an inner #![..] gates the file, not this item
+        blk.insert(0, s); j -= 1
+    code = [s for s in blk if not s.startswith('//')]
+    if any(not s.startswith('#[') or not s.endswith(']') for s in code): return out, False
+    for s in code:
+        if s.startswith('#[path'): continue
+        if s.startswith('#[cfg_attr('):
+            if re.search(r'feature\s*=', s) and not re.search(r',\s*(allow|warn|deny|expect|derive|doc)\s*[(=]', s): return out, False
+            continue
+        if s.startswith('#[cfg('):
+            mm = re.fullmatch(r'#\[cfg\((.*)\)\]', s)
+            if not mm: return out, False
+            if re.search(r'feature\s*=', mm.group(1)): out.append(mm.group(1))
+        elif not s.startswith('#['): return out, False
+    return out, True
+
+def fg_mod_chain(show, unit, f, pathfiles=None, depth=0):
     """Pure given show(path)->text|None. The cfg expressions on the `mod` lines that reach CHANGED file f (unit/src/...rs) from
     the crate roots (lib.rs, main.rs; a parent is <dir>.rs or <dir>/mod.rs, so a 2018-style foo.rs declaring `mod bar;`
     counts), file-level #![cfg( lines of each parent excluded (they gate the parent, read separately). Returns (exprs, ok):
@@ -4812,7 +4874,9 @@ def fg_mod_chain(show, unit, f):
                     elif not s.startswith('#['): return out, False   # a continuation line we cannot read
                 break
             if found: break
-        if not found: return out, False
+        if not found:
+            if pathfiles is None: return out, False
+            return fg_path_chain(show, unit, f, pathfiles, depth)   # FIX-PATH-DECL: the dir route does not reach f; a #[path] line must
     return out, True
 
 def t_head_inputs(G, H, units, changed=None):
@@ -4862,10 +4926,16 @@ def t_head_inputs(G, H, units, changed=None):
             r = subprocess.run(['git', '-C', G, 'show', f'{H}:{p}'], capture_output=True, timeout=60)
             return r.stdout.decode('utf-8', 'replace') if r.returncode == 0 else None
         pset = set(paths)
+        pfc = {}
+        def pathfiles(un):   # FIX-PATH-DECL: the unit's src files that hold a #[path or a cfg_attr path, one grep per unit
+            if un not in pfc:
+                r, o = sh(['git', '-C', G, 'grep', '-l', '-E', r'#\[path|cfg_attr\(.*\bpath[[:space:]]*=', H, '--', f'{un}/src'])
+                pfc[un] = None if r not in (0, 1) else {l.split(':', 1)[1] for l in o.splitlines() if ':' in l}
+            return pfc[un]
         for f in sorted(set(changed)):
             mm = re.match(r'((?:backend/crates|tools|keyservice/crates)/[^/]+)/src/.+\.rs$', f)
             if not mm or mm.group(1) not in dirs or f not in pset: continue
-            un = mm.group(1); ex, ok = fg_mod_chain(show, un, f)
+            un = mm.group(1); pf = pathfiles(un); ex, ok = fg_mod_chain(show, un, f, pf) if pf is not None else ([], False)
             own = cand.get(f, (None, None))[1] if dirs else None
             if not ok: gates.setdefault(un, {})[f] = FG_H1 + FG_OPEN; continue
             if not ex: continue
@@ -4921,7 +4991,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-17.107+sec:'   # .107 L9 17 Dec ENOSPC-CLEAN (observer 21:13 AEDT via orchestrator): the ENOSPC text voids a row only when it did NOT finish clean (clean = DETACHED-END rc=0 AND every launched T: step of its .sh has exactly one result line AND each is rc=0)   # was: .106   # .106 L9 17 Dec STATUS-STRICT (observer ruling 17:36 AEDT, grader fix (1)): a flagged word counts only at a line's status position (outermost additive layer; security gates excluded, observer 06:46Z)   # was: .105   # .105 L9 17 Dec #87159 strict line for scripts/test-provision-fetch-retry.sh (standing ruling; PARTIAL word-hit in a passing arm)   # .104 L9 17 Dec SKIP-BODY (observer YES 16 Dec ~22:35Z, #87176): the PR body hash joins skip_sig (body added to both gh --json field lists), so a body edit re-grades at once instead of repeating a cached B: refusal up to SKIP_MAXAGE   # .103 L9 17 Dec #87173 (standing ruling: floor up, arms added): test-appliance-image-vmware.sh + test-bake-provision.sh floor pin 6[14] -> 6[147] (FLOOR 64->67); T_DRACUT_BIN denied on both   # was: .102   # .102 L9 17 Dec #87165: test-appliance-image-vmware.sh + test-bake-provision.sh floor pin 6[01] -> 6[14] (the PR moves FLOOR 61->64)   # was: .101   # .101 L9 17 Dec #87158 (observer YES): strict line for scripts/test-provision-addon-install-log.sh (N/N passed, 0 failed, N>=4; pinned PROVISIONER, STUB_MODE, SAMPLECI_ADDON_INSTALL_LOG)   # was: .100   # .100 L9 17 Dec #87136 (observer YES): strict line for deploy/test-ExampleOrg-gateway-release-gates.sh (N/N passed, 0 failed, N>=65; pinned GW_*, STUB_SKIP, PRE_*_REF, REAL_DEB)   # was: .99   # .99 L9 17 Dec #87048 (observer YES): _SMAP_V2 line for test-wal-archive-conf.sh (N/N passed, 0 failed, N>=10; SAMPLECI_* denied)   # was: .98   # .98 L9 17 Dec OLDBOX: SIGNER-SKIP-worker_b-oldbox stops reading the old worker_b box (signer-only flag; observer ruling 16 Dec 15:3xZ)   # was: .97   # .97 L9 17 Dec #87145 (observer YES): strict line LOCK-TEST VERDICT=PASS for test-provision-vector-rag-lock.sh (security gate; checks>=12; pinned LOCK_TEST_*, PROVISIONER)   # was: .96   # .96 L9 17 Dec #87145 (observer YES): strict line for check-vector-rag-provisioner-selftest.sh (HN VERDICT=PASS, arms_run=floor=pass>=333, fail=0; pinned)   # was: .95   # .95 L9 17 Dec KMS-BAR (observer YES): an rc=1 BAR-MISS step credits when its bar minus exact #[cfg(not(feature = F))] tests (F enabled by the step) at the head = its PASS count, run clean   # was: .94   # .94 L9 16 Dec #87084: test-bake-provision.sh pin floor=6[01] like its target test-appliance-image-vmware.sh (stale since #85669)   # was: .93   # .93 L9 16 Dec #87135: success line LICENCE-REFRESH-UNIT PASS checks=6 for test-licence-refresh-unit-sudo.sh (security gate)   # was: .92   # .92 L9 16 Dec BUILD2604ARM: arm lines host=nostromo-build-2604 bind to the worker_b result name (L6 cutover 13:39:45Z)   # was: .91   # .91 L9 16 Dec BUILD2604: build-2604 (198.51.100.4) rows are read exactly as worker_b's (hard host: unreadable refuses every head; HOST-STOPPED-build-2604 skips it) (Captain via optimiser+XO: cut over at 43's download check)   # was: .90   # .90 L9 16 Dec #86949: success line for test-postinst-feature-units.sh  # was: .89 L9 16 Dec I18N-EDGE: T:i18n-<dir>-<lang> required on assets/i18n/*.json or the validator changing (observer 08:55 AEDT)   # was: .88 L9 16 Dec #86949: E4 self-test key  # .88 L9 16 Dec #86949: E4 self-test key for the renamed test-sampleci-agent-package-runtime-on.sh   # was: .87 L9 16 Dec CUT3 content trigger removed (Captain 03:22: moved checks stay at the cut; only own-file edits keep a gate per PR)   # was: .86 L9 15 Dec REVIEW-VERDICT gate (observer): V: no sign without an L9 CLEAN at exactly the head   # was: .85   # .85 L9 15 Dec #86863: GENPAGES sync exemption for any lane's PR/l<N>-sync-main-into-int (was L1's name only)   # was: .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
+GRADE_VERSION = '2026-12-18.108+sec:'   # .108 L9 18 Dec FIX-PATH-DECL (observer read 10:29 AEDT; XO install order): a src file reached only through a top-level #[path] mod line takes that line's gate + its declaring file's chain, else UNREADABLE as before   # was: .107   # .107 L9 17 Dec ENOSPC-CLEAN (observer 21:13 AEDT via orchestrator): the ENOSPC text voids a row only when it did NOT finish clean (clean = DETACHED-END rc=0 AND every launched T: step of its .sh has exactly one result line AND each is rc=0)   # was: .106   # .106 L9 17 Dec STATUS-STRICT (observer ruling 17:36 AEDT, grader fix (1)): a flagged word counts only at a line's status position (outermost additive layer; security gates excluded, observer 06:46Z)   # was: .105   # .105 L9 17 Dec #87159 strict line for scripts/test-provision-fetch-retry.sh (standing ruling; PARTIAL word-hit in a passing arm)   # .104 L9 17 Dec SKIP-BODY (observer YES 16 Dec ~22:35Z, #87176): the PR body hash joins skip_sig (body added to both gh --json field lists), so a body edit re-grades at once instead of repeating a cached B: refusal up to SKIP_MAXAGE   # .103 L9 17 Dec #87173 (standing ruling: floor up, arms added): test-appliance-image-vmware.sh + test-bake-provision.sh floor pin 6[14] -> 6[147] (FLOOR 64->67); T_DRACUT_BIN denied on both   # was: .102   # .102 L9 17 Dec #87165: test-appliance-image-vmware.sh + test-bake-provision.sh floor pin 6[01] -> 6[14] (the PR moves FLOOR 61->64)   # was: .101   # .101 L9 17 Dec #87158 (observer YES): strict line for scripts/test-provision-addon-install-log.sh (N/N passed, 0 failed, N>=4; pinned PROVISIONER, STUB_MODE, SAMPLECI_ADDON_INSTALL_LOG)   # was: .100   # .100 L9 17 Dec #87136 (observer YES): strict line for deploy/test-ExampleOrg-gateway-release-gates.sh (N/N passed, 0 failed, N>=65; pinned GW_*, STUB_SKIP, PRE_*_REF, REAL_DEB)   # was: .99   # .99 L9 17 Dec #87048 (observer YES): _SMAP_V2 line for test-wal-archive-conf.sh (N/N passed, 0 failed, N>=10; SAMPLECI_* denied)   # was: .98   # .98 L9 17 Dec OLDBOX: SIGNER-SKIP-worker_b-oldbox stops reading the old worker_b box (signer-only flag; observer ruling 16 Dec 15:3xZ)   # was: .97   # .97 L9 17 Dec #87145 (observer YES): strict line LOCK-TEST VERDICT=PASS for test-provision-vector-rag-lock.sh (security gate; checks>=12; pinned LOCK_TEST_*, PROVISIONER)   # was: .96   # .96 L9 17 Dec #87145 (observer YES): strict line for check-vector-rag-provisioner-selftest.sh (HN VERDICT=PASS, arms_run=floor=pass>=333, fail=0; pinned)   # was: .95   # .95 L9 17 Dec KMS-BAR (observer YES): an rc=1 BAR-MISS step credits when its bar minus exact #[cfg(not(feature = F))] tests (F enabled by the step) at the head = its PASS count, run clean   # was: .94   # .94 L9 16 Dec #87084: test-bake-provision.sh pin floor=6[01] like its target test-appliance-image-vmware.sh (stale since #85669)   # was: .93   # .93 L9 16 Dec #87135: success line LICENCE-REFRESH-UNIT PASS checks=6 for test-licence-refresh-unit-sudo.sh (security gate)   # was: .92   # .92 L9 16 Dec BUILD2604ARM: arm lines host=nostromo-build-2604 bind to the worker_b result name (L6 cutover 13:39:45Z)   # was: .91   # .91 L9 16 Dec BUILD2604: build-2604 (198.51.100.4) rows are read exactly as worker_b's (hard host: unreadable refuses every head; HOST-STOPPED-build-2604 skips it) (Captain via optimiser+XO: cut over at 43's download check)   # was: .90   # .90 L9 16 Dec #86949: success line for test-postinst-feature-units.sh  # was: .89 L9 16 Dec I18N-EDGE: T:i18n-<dir>-<lang> required on assets/i18n/*.json or the validator changing (observer 08:55 AEDT)   # was: .88 L9 16 Dec #86949: E4 self-test key  # .88 L9 16 Dec #86949: E4 self-test key for the renamed test-sampleci-agent-package-runtime-on.sh   # was: .87 L9 16 Dec CUT3 content trigger removed (Captain 03:22: moved checks stay at the cut; only own-file edits keep a gate per PR)   # was: .86 L9 15 Dec REVIEW-VERDICT gate (observer): V: no sign without an L9 CLEAN at exactly the head   # was: .85   # .85 L9 15 Dec #86863: GENPAGES sync exemption for any lane's PR/l<N>-sync-main-into-int (was L1's name only)   # was: .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
 _GV77 = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
 _GV76 = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
 _GV75 = '2026-12-15.75+sec:'   # .75 L9 15 Dec G065-STRICT (observer YES 05:30 AEDT + XO minute): SELFTEST_STRICT entry for scripts/g065-t3-value-level-both-halves.sh+--self-test, floor 52 in the pattern (script :694)
