@@ -1,5 +1,7 @@
 # A198: a gated label placed for the signer's live FEATURE-GATE refusal is kept out of the cut strip (18 Dec 2026)
 
+**State 23:2xZ 17 Dec: HELD, not installed.** L9's signer FG-KEEP (autosign-l9.py 0b5221d3ca31b456) answers the same case on the signer side.
+
 **Owner:** lane 6 (`rr/auto-one.sh`). Staged by the optimiser; L6 installs (speed rule). The observer agreed in principle at
 11:16 AEDT 18 Dec, narrow: only a label placed for a LIVE FEATURE-GATE reason at that head, said in the log.
 
