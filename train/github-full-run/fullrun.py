@@ -217,8 +217,8 @@ def push(branch, sha, suffix, files, what, dry, over=False):
         for path, (mode, text) in sorted(files.items()):
             blob = git("hash-object", "-w", "--stdin", data=text)
             git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}")
-        msg = (f"full run on GitHub, {branch} at {sha[:10]}: {what} (the Captain, 16 Dec 2026). Not for merge.\n\n"
-               "Co-Authored-By: Claude Opus 5.5 <contact-3bbd9e@example.invalid>")
+        # No AI-attribution line: the product repo's rule (its CLAUDE.md), on a branch that is never merged too (L6, 18 Dec 2026)
+        msg = f"full run on GitHub, {branch} at {sha[:10]}: {what} (the Captain, 16 Dec 2026). Not for merge."
         commit = git("commit-tree", git("write-tree"), "-p", sha, "-m", msg)
         name = f"full-run/{branch}-{suffix}"
         if dry:

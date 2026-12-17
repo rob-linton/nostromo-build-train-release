@@ -52,6 +52,11 @@ class Workflows(unittest.TestCase):
         self.assertNotIn('--features "$FEATURES,sample_project-crypto/test-short-key-cache"', t)
         self.assertIn("grep -q '^test-short-key-cache *=' crates/sample_project-crypto/Cargo.toml", t)
 
+    def test_the_branch_commit_carries_no_ai_attribution_line(self):
+        # the product repo's CLAUDE.md: no AI-attribution lines in commits (L6, 18 Dec 2026)
+        t = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-run", "fullrun.py")).read()
+        self.assertNotIn("Co-Authored-By", t)
+
     def test_the_key_cache_files_are_found_by_their_call_not_a_hand_list(self):
         # 18 Dec 2026: a hand list missed the third S18 file, so main's daily ran it without the option (XO)
         t = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-run", "runner", "tests.yml")).read()
