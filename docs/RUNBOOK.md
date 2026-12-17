@@ -172,6 +172,31 @@ whether its unit is enabled and active, its restarts, the lock holder and any co
 A loop that stops on purpose (exit 2 tree difference, 6 move lost, 7 foreign commit on main) does not restart. The
 watchdog raises LOOP-STOPPED-ON-PURPOSE; a person reads why before starting it again.
 
+### After a fleet-box reboot
+
+Read back 17 Dec 2026. The fleet box was powered off by its Proxmox host at 08:11:23Z and booted at 09:59Z. The enabled
+`train-*` units and timers came back by themselves, and `l6-lane_six-restore` refilled `/tmp/lane_six`. Units that lane 6 starts
+with `systemd-run` are transient and do not come back. With no autocover nothing launches: the watchdog pages
+LOOP-DOWN autocover and HEADCACHE-STALE, and the scorecard shows a LAUNCHER GAP.
+
+1. List what ran before the reboot and is gone now:
+   `journalctl --user -b -1 | grep 'Stopped ' | grep -E 'l6-|l8-|l9-|train-'`, against
+   `systemctl --user list-units --state=running`.
+2. Restart each lost loop with the exact command from the last boot's journal
+   (`journalctl --user -b -1 -u <unit> | grep Started`): `systemd-run --user --unit=<unit> /usr/bin/bash -c '<command>'`.
+   Start them one at a time, 5 s apart, and read each one back. Using the same unit name stops a second copy from
+   starting. On 17 Dec that was:
+   - `l6-headcache`: `HEADCACHE_OUT=/var/tmp/example-lane/rr/pr-heads.tsv bash /tmp/lane_six/headcache-writer.sh >> /tmp/lane_six/headcache-writer.log 2>&1`
+   - `l6-autocover`: `cd /var/tmp/example-lane/rr && bash autocover-loop.sh >> /var/tmp/example-lane/rr/autocover-loop.log 2>&1`
+   - `l6-rampg-avoid-sync`: `cd /var/tmp/example-lane/rr && RAMPG_SYNC_HOSTS=worker_b bash rampg-avoid-sync.sh >> /var/tmp/example-lane/rr/rampg-avoid-sync.log 2>&1`
+3. Do not restart a one-off watcher or a pending live change without its owner's word. On 17 Dec those were
+   `l6-pg2-raise-i2` (restarts worker_b's PG2; the observer's ruling), `l6-lh-watch2` (the LOAD-HOLD 64 brake, not
+   needed at 56) and L8's `l8-*` units.
+4. Read `~/train-v3/STATUS.md` until each LOOP-DOWN and STALE alert shows CLEAR. Then run the scorecard.
+
+`train-autocover.service` and `train-rampg-avoid-sync.service` are installed but disabled. Moving those two loops onto
+them, so that a reboot brings them back, is a live change at the observer's minute. Stop the transient copy first.
+
 ## Version control
 
 `live/` is the history of the scripts as they run: every in-place edit is committed within 10 minutes with the files
