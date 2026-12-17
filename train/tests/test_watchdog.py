@@ -3477,6 +3477,94 @@ def review_verdict_pattern_matches_the_live_signer():
     eq(W._RV_LINE.pattern, m.group(1), "the watchdog's copy of the signer's verdict-line pattern")
 
 
+# ---- NOTHING RUNNING, NOTHING PLACED (optimiser 18 Dec 2026, the observer)
+
+def _de_log(rounds):
+    """rounds: [(iso, n, {pr: (h8, verdict, [reason lines])})] -> signer log lines in the live format."""
+    out = []
+    for iso, n, heads in rounds:
+        out.append(f"== {iso} round {n} ready: " + " ".join(str(p) for p in heads))
+        for pr, (h8, v, rs) in heads.items():
+            out.append(f"#{pr} {h8} base=main {v}")
+            out += ["   " + r for r in rs]
+        out.append(f"== round {n} done in 17 s")
+    return out
+
+
+def _de_rounds(mins, heads):
+    t0 = 1797530000
+    return [(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t0 + 60 * m)), 100 + i, heads(m)) for i, m in enumerate(mins)], t0
+
+
+@case
+def nothing_placed_frozen_87159():
+    """The frozen rounds of #87159 8b107b26 (16 Dec 2026 19:38-20:17Z, the signer log and auto-one's lines as written): a
+    row was running until about 19:45Z, then the head sat refused for a script gate row nobody placed. The rule names it
+    once 30 min have passed, as a launcher dead end, with auto-one's own reason."""
+    d = os.path.join(HERE, "data")
+    sl = open(os.path.join(d, "dead-end-87159-signer.log")).read().splitlines()
+    al = open(os.path.join(d, "dead-end-87159-autoone.log")).read().splitlines()
+    R = W.signer_verdicts(sl)
+    assert len(R) > 25, len(R)
+    got = W.dead_end_heads(R, R[-1][0] + 30, al)
+    eq([(g["pr"], g["h8"], g["cls"]) for g in got], [(87159, "8b107b26", "launcher")], "who")
+    assert got[0]["secs"] >= W.DEAD_END_S, got[0]
+    assert "sampleci-cluster-deploy" in got[0]["reason"] or "gate row" in got[0]["reason"], got[0]["reason"]
+    # 20 minutes earlier it had not sat 30 min yet: nothing said
+    early = [r for r in R if r[0] <= R[-1][0] - 20 * 60]
+    eq(W.dead_end_heads(early, early[-1][0] + 30, al), [], "under 30 min")
+    a = W.rule_nothing_placed({"dead_ends": got})
+    eq([(x.id, x.severity) for x in a], [("NOTHING-PLACED #87159", "warn")], "alert")
+    assert "NOTHING RUNNING, NOTHING PLACED: #87159 8b107b26" in a[0].message, a[0].message
+
+
+@case
+def nothing_placed_classes_and_exclusions():
+    run = "R: still running/queued: l6one1-aaaaaaaa-1.log"
+    gate = "T: unit deploy/x.sh: no green gate row T:test-x at this head (its own test)"
+    def heads(m):
+        return {1: ("aaaaaaaa", "REFUSE", [gate] + ([run] if m < 10 else [])),       # row ended at 10 min: 30 min sat at 40
+                2: ("bbbbbbbb", "REFUSE", ["R: T:foo newest rc=101 (l.log)", gate]),  # its own red: owner
+                3: ("cccccccc", "REFUSE", ["V: no L9 review verdict at cccccccc"]),    # review only
+                4: ("dddddddd", "REFUSE", [gate, run]),                                # a row is running: not a dead end
+                5: ("eeeeeeee", "REFUSE", [gate]),                                     # held by label: left out
+                6: ("ffffffff", "REFUSE", [gate]),                                     # auto-one saw it CONFLICTING
+                7: ("11111111" if m < 20 else "22222222", "REFUSE", [gate]),           # pushed at 20 min: 25 min at this head
+                8: ("33333333", "SIGN", [])}
+    R, t0 = _de_rounds(range(0, 46, 5), heads)
+    R = W.signer_verdicts(_de_log(R))
+    al = ["2026-12-17T20:00:00Z SKIP #6 ffffffff CONFLICTING (mergeable=CONFLICTING mergeStateStatus=DIRTY): no row until it is rebased",
+          "2026-12-17T20:00:00Z NOTE #1 aaaaaaaa not placeable here: V: no L9 review verdict at aaaaaaaa",
+          "2026-12-17T20:01:00Z NOTE #1 aaaaaaaa not placeable here: " + gate,
+          "2026-12-17T20:02:00Z NOTE #1 aaaaaaaa not placeable here: V: no L9 review verdict at aaaaaaaa"]
+    now = R[-1][0] + 30
+    got = W.dead_end_heads(R, now, al, heads={1: ("aaaaaaaa" + "0" * 32, now - 3600)}, held=[5])
+    eq(sorted((g["pr"], g["cls"]) for g in got), [(1, "launcher"), (2, "owner"), (3, "review")], "classes")
+    g1 = [g for g in got if g["pr"] == 1][0]
+    eq(g1["secs"], 35 * 60, "sat since the row ended")
+    eq(g1["reason"], gate, "the reason that makes the class, not the last note")
+    eq(g1["push_age"], 3600, "age since the push")
+    eq(g1["at_least"], False, "run starts inside the log")
+    a = W.rule_nothing_placed({"dead_ends": got})
+    eq([(x.id, x.severity) for x in a], [("NOTHING-PLACED #1", "warn"), ("NOTHING-RUNNING-OWNER", "info")], "alerts")
+    assert "pushed 1 h" in a[0].message or "pushed 60 min" in a[0].message, a[0].message
+    assert "#2 bbbbbbbb" in a[1].message and "#3 cccccccc" in a[1].message, a[1].message
+    # a signer that stopped writing rounds: nothing (SIGNER-ROUND and LOOP-SILENT own that)
+    eq(W.dead_end_heads(R, now + W.REFUSAL_LIVE_S + 60, al), [], "stale signer")
+
+
+@case
+def nothing_placed_in_gather_and_rules():
+    """gather passes the signer's rounds and auto-one's lines to the rule (injected), and RULES runs it."""
+    assert any(r[0] is W.rule_nothing_placed for r in W.RULES)
+    gate = "T: unit deploy/x.sh: no green gate row T:test-x at this head (its own test)"
+    R, t0 = _de_rounds(range(0, 41, 5), lambda m: {9: ("99999999", "REFUSE", [gate])})
+    v = W.signer_verdicts(_de_log(R))
+    c = T.db()
+    f = W.gather(c, now=v[-1][0] + 30, inject={"signer_rounds": [], "signer_verdicts": v, "autoone_lines": []})
+    eq([(d["pr"], d["cls"]) for d in f["dead_ends"]], [(9, "launcher")], "gathered")
+
+
 def main():
     fails = 0
     only = set(sys.argv[1:])                 # case names: run only these (the planted-fault runners use it); none = every case

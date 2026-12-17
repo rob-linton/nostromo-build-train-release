@@ -1709,9 +1709,11 @@ def gather(c, now=None, inject=None, dry=False):
     try:
         f["open_prs"] = {r[0] for r in c.execute("SELECT pr FROM changes WHERE state='OPEN'")}
         f["open_heads"] = {r[0]: r[1] for r in c.execute("SELECT pr, head FROM changes WHERE state='OPEN'")}
+        f["head_since"] = {r[0]: (r[1], r[2]) for r in c.execute("SELECT pr, head, head_since FROM changes WHERE state='OPEN'")}
     except Exception:   # noqa: BLE001
         f["open_prs"] = None
         f["open_heads"] = None
+        f["head_since"] = None
     f["amrun_stopped"] = file_info(AMRUN_STOPPED, 200)
     f["rustov_lines"] = [l for l in tail_lines(RUSTOV_LOG, 32768) if l.strip()][-200:]
     f["rustov_off"] = file_info(RUSTOV_OFF, 300)
@@ -1739,7 +1741,15 @@ def gather(c, now=None, inject=None, dry=False):
     f["headcache"] = inject["headcache"] if "headcache" in inject else headcache_facts()
     f["release_conflict"] = inject["release_conflict"] if "release_conflict" in inject else release_conflict_facts(now)
     f["live_signs"] = inject["live_signs"] if "live_signs" in inject else live_signs_facts()
-    f["signer_rounds"] = inject["signer_rounds"] if "signer_rounds" in inject else signer_rounds(tail_lines(SIGNER_LOG, 1 << 20))
+    slines = [] if "signer_rounds" in inject and "signer_verdicts" in inject else tail_lines(SIGNER_LOG, 1 << 20)
+    f["signer_rounds"] = inject["signer_rounds"] if "signer_rounds" in inject else signer_rounds(slines)
+    try:   # NOTHING RUNNING, NOTHING PLACED (optimiser 18 Dec, the observer)
+        f["dead_ends"] = dead_end_heads(inject["signer_verdicts"] if "signer_verdicts" in inject else signer_verdicts(slines), now,
+                                        inject["autoone_lines"] if "autoone_lines" in inject else tail_lines(AUTOONE_LOG, 1 << 19),
+                                        f.get("head_since"), {h["pr"] for h in f.get("held_changes") or []})
+    except Exception as e:   # noqa: BLE001  the page line is a report: a parse fault must not take gather down
+        f["dead_ends"] = []
+        f["errors"].append(f"dead-end heads unreadable: {e}")
     # which engine decides row starts (bash picker, v3 engine, or v3 in shadow), and whether the stall guard is up
     try:
         f["sched"] = inject["sched"] if "sched" in inject else SS.facts(T.RR, now)
@@ -3855,6 +3865,129 @@ def rule_signer_round(f):
     return []
 
 
+# NOTHING RUNNING, NOTHING PLACED (the observer, 18 Dec 2026 08:01 AEDT). Measured by the optimiser over the 24 h to
+# 20:52Z 17 Dec: 52 ready heads sat 10 min or more refused by the signer with nothing running at that head, 68 h in all,
+# on no page; AUTOONE-UNPLACEABLE.log held 1 of them. Report only: it never places a row or changes a verdict.
+AUTOONE_LOG = os.path.join(T.RR, "auto-one.log")
+DEAD_END_S = 1800             # 30 min of refusals with nothing running; replayed on 17 Dec: about 12 launcher heads a day
+DEAD_END_SHOW = 8
+_DE_HEAD = re.compile(r"^#(\d+) ([0-9a-f]{8}) base=(\S+) (\S+)")
+_DE_REASON = re.compile(r"^\s+([A-Z]|NXONLY): (.*)")   # a verdict reason; THREE-CHECKS, GATE-AT-CUT and the like are notes
+_DE_RUNNING = re.compile(r"^R: still running")
+_DE_OWNER = re.compile(r"^(R: T:\S+ newest rc=[1-9]|B: |P: |A: arm bad )")
+_DE_LAUNCH = re.compile(r"^(T: |G: |NXONLY: |A: no arm result|A: arm CB |R: no job log|R: \S+ ended DETACHED-END)")
+_DE_AUTOONE = re.compile(r"^(\S+Z) (NOTE|SKIP|AUTOONE-UNPLACEABLE) #(\d+) ([0-9a-f]{8}):? (.*)")
+
+
+def _utc_epoch(s):
+    try:
+        return calendar.timegm(time.strptime(s, "%Y-%m-%dT%H:%M:%SZ"))
+    except ValueError:
+        return None
+
+
+def signer_verdicts(lines):
+    """Pure. The signer's FINISHED rounds in the given log lines, oldest first: [(t, {pr: (h8, verdict, [reason lines])})].
+    A reason line is an indented "<CODE>: ..." line under the change's "#<pr> <h8> base=<b> <verdict>" line; the "S:"
+    line of an unchanged-skip is left out (the reasons it repeats follow it)."""
+    out, cur, at, pr = [], None, None, None
+    for line in lines:
+        m = _ROUND_READY.match(line)
+        if m:
+            cur, at, pr = {}, _utc_epoch(m.group(1)), None
+            continue
+        if cur is None:
+            continue
+        m = _ROUND_DONE.match(line)
+        if m:
+            if at is not None:
+                out.append((at, cur))
+            cur, pr = None, None
+            continue
+        m = _DE_HEAD.match(line)
+        if m:
+            pr = int(m.group(1))
+            cur[pr] = (m.group(2), m.group(4), [])
+            continue
+        m = _DE_REASON.match(line)
+        if m and pr is not None and m.group(1) != "S":
+            cur[pr][2].append(f"{m.group(1)}: {m.group(2)}")
+    return out
+
+
+def dead_end_class(reasons):
+    """Pure. owner (a red, the merge bar or GENPAGES: the change's owner acts), launcher (a row the launcher places is
+    missing), review (only L9's review verdict), other."""
+    if any(_DE_OWNER.match(r) for r in reasons):
+        return "owner"
+    if any(_DE_LAUNCH.match(r) for r in reasons):
+        return "launcher"
+    if reasons and all(r.startswith("V: ") for r in reasons):
+        return "review"
+    return "other"
+
+
+def dead_end_heads(rounds, now, autoone_lines=(), heads=None, held=()):
+    """Pure. Ready heads the signer has refused in every finished round for at least DEAD_END_S with no row running or
+    queued at that head (no "R: still running" reason), the newest round no older than REFUSAL_LIVE_S. A change held by a
+    label, or one auto-one last saw CONFLICTING, is left out (its owner or a rebase moves it, not a row).
+    -> [{pr, h8, secs, at_least, cls, reason, push_age}], longest first. at_least: the run reaches the oldest round read.
+    `heads` {pr: (head40, head_since)} gives the age since the push when the head is the one judged."""
+    if not rounds or now - rounds[-1][0] > REFUSAL_LIVE_S:
+        return []
+    notes = {}   # (pr, h8) -> auto-one's lines for the head, oldest first: "not placeable here" notes, skips, UNPLACEABLE
+    for line in autoone_lines:
+        m = _DE_AUTOONE.match(line)
+        if m and (m.group(2) != "NOTE" or "not placeable here" in m.group(5)):
+            notes.setdefault((int(m.group(3)), m.group(4)), []).append(m.group(5).strip().replace("not placeable here: ", ""))
+    out, held = [], set(held)
+    for pr, (h8, verdict, reasons) in rounds[-1][1].items():
+        if verdict != "REFUSE" or pr in held or any(_DE_RUNNING.match(r) for r in reasons):
+            continue
+        i = len(rounds) - 1
+        while i > 0:
+            v = rounds[i - 1][1].get(pr)
+            if not v or v[0] != h8 or v[1] != "REFUSE" or any(_DE_RUNNING.match(r) for r in v[2]):
+                break
+            i -= 1
+        secs = rounds[-1][0] - rounds[i][0]
+        hn = notes.get((pr, h8), [])
+        if secs < DEAD_END_S or (hn and "CONFLICTING" in hn[-1]):
+            continue
+        cls, hd = dead_end_class(reasons), (heads or {}).get(pr)
+        rx = {"owner": _DE_OWNER, "launcher": _DE_LAUNCH}.get(cls)
+        # the reason that makes the class: auto-one's own word on it when it gave one, else the signer's
+        why = ([n for n in hn if rx and rx.match(n)][-1:] or [r for r in reasons if rx and rx.match(r)][:1]
+               or hn[-1:] or reasons[:1] or ["no reason printed"])[0]
+        out.append({"pr": pr, "h8": h8, "secs": secs, "at_least": i == 0, "cls": cls, "reason": one_line(why, 160),
+                    "push_age": now - hd[1] if hd and hd[0] and hd[1] and hd[0].startswith(h8) else None})
+    out.sort(key=lambda d: -d["secs"])
+    return out
+
+
+def rule_nothing_placed(f):
+    """A warning per launcher-class dead end (a row the launcher places is missing and none is placed); one info line
+    listing the owner, review and other classes. Report only (the observer, 18 Dec 2026)."""
+    des = f.get("dead_ends") or []
+
+    def say(d):
+        return (f"#{d['pr']} {d['h8']}: {'over ' if d['at_least'] else ''}{dur(d['secs'])} refused with nothing running"
+                + (f", pushed {dur(d['push_age'])} ago" if d.get("push_age") is not None else "")
+                + f" ({d['cls']}: {d['reason']})")
+    out = [Alert(f"NOTHING-PLACED #{d['pr']}", "warn",
+                 "NOTHING RUNNING, NOTHING PLACED: " + say(d) + ". The signer wants a row the launcher places and auto-one "
+                 f"has placed none at this head. Lane 6 owns auto-one ({AUTOONE_LOG}); the signer's reasons: {SIGNER_LOG}.",
+                 {"pr": d["pr"], "h8": d["h8"], "secs": d["secs"], "cls": d["cls"]})
+           for d in des if d["cls"] == "launcher"]
+    rest = [d for d in des if d["cls"] != "launcher"]
+    if rest:
+        out.append(Alert("NOTHING-RUNNING-OWNER", "info",
+                         f"{len(rest)} ready change(s) refused with nothing running, for their owner or L9's review (no row "
+                         "would move them): " + "; ".join(say(d) for d in rest[:DEAD_END_SHOW]) + ". The XO chases these.",
+                         {"prs": [d["pr"] for d in rest]}))
+    return out
+
+
 def rule_over_budget(f):
     """Open changes with more row launches than the budget. Information only: a cap needs the operator's ruling."""
     ob = f.get("over_budget") or []
@@ -3950,6 +4083,7 @@ RULES = (
     (rule_hung_row, "HUNG-ROW ", True),
     (rule_sched, "SCHED-", True),
     (rule_signer_round, "SIGNER-ROUND-", False),
+    (rule_nothing_placed, "NOTHING-", True),              # optimiser 18 Dec (observer): ready heads with nothing running or placed
 )
 
 
