@@ -1,4 +1,5 @@
 # Program D (MASTER_PLAN §1D) unit, owner L6. Installed by scripts/buildtrain/services/install.sh; edit HERE, then install + restart between rounds.
+# RAMPG_SYNC_HOSTS=worker_b: worker_a is deleted and the script defaults to "worker_a worker_b" (observer 17 Dec 2026 21:13 AEDT).
 [Unit]
 Description=Build train: RAM-PG avoid sync (rampg-avoid-sync.sh) (L6)
 Documentation=file:/var/tmp/example-lane/rr/PROGRAM-D-INVENTORY.md
@@ -12,7 +13,7 @@ Type=simple
 # systemd ignores SIGPIPE in a service by default, so a pipeline here would see EPIPE (exit 1), not SIGPIPE (exit 141).
 IgnoreSIGPIPE=no
 WorkingDirectory=/var/tmp/example-lane/rr
-ExecStart=/usr/bin/env -i HOME=/home/reviewer USER=developer LOGNAME=developer LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/1000 SSH_AUTH_SOCK=/nonexistent/review/disabled-agent PATH=/home/reviewer/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin TRAIN_STOP_WAIT_S=60 /bin/bash /var/tmp/example-lane/rr/one-copy.sh rampg-avoid-sync /bin/bash /var/tmp/example-lane/rr/rampg-avoid-sync.sh
+ExecStart=/usr/bin/env -i HOME=/home/reviewer USER=developer LOGNAME=developer LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/1000 SSH_AUTH_SOCK=/nonexistent/review/disabled-agent PATH=/home/reviewer/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin RAMPG_SYNC_HOSTS=worker_b TRAIN_STOP_WAIT_S=60 /bin/bash /var/tmp/example-lane/rr/one-copy.sh rampg-avoid-sync /bin/bash /var/tmp/example-lane/rr/rampg-avoid-sync.sh
 Restart=on-failure
 RestartSec=60
 KillMode=mixed

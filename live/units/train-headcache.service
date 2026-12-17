@@ -1,0 +1,27 @@
+# /home/reviewer/.config/systemd/user/train-headcache.service
+# Program D unit, owner L6. Installed by train/services/install.sh; edit HERE, then install + restart between rounds.
+# The PR head cache (rr/pr-heads.tsv, one gh call a minute). Its script lives in /tmp/lane_six (tmpfs), which l6-lane_six-restore
+# refills at boot from the recorder's live/lane_six copy, so this unit starts after it (observer 17 Dec 2026 21:13 AEDT).
+[Unit]
+Description=Build train: PR head cache writer (headcache-writer.sh) (L6)
+Documentation=file:/home/reviewer/src/build-train/docs/RUNBOOK.md
+After=l6-lane_six-restore.service
+Wants=l6-lane_six-restore.service
+StartLimitIntervalSec=1800
+StartLimitBurst=10
+
+[Service]
+Type=simple
+# systemd ignores SIGPIPE in a service by default, so a pipeline here would see EPIPE (exit 1), not SIGPIPE (exit 141).
+IgnoreSIGPIPE=no
+WorkingDirectory=/var/tmp/example-lane/rr
+ExecStart=/usr/bin/env -i HOME=/home/reviewer USER=developer LOGNAME=developer LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/1000 PATH=/home/reviewer/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin HEADCACHE_OUT=/var/tmp/example-lane/rr/pr-heads.tsv TRAIN_STOP_WAIT_S=60 /bin/bash /var/tmp/example-lane/rr/one-copy.sh headcache /bin/bash /tmp/lane_six/headcache-writer.sh
+Restart=on-failure
+RestartSec=60
+KillMode=mixed
+TimeoutStopSec=120
+StandardOutput=append:/var/tmp/example-lane/rr/loop-logs/train-headcache.out
+StandardError=inherit
+
+[Install]
+WantedBy=default.target

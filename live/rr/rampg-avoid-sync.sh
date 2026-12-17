@@ -1,4 +1,5 @@
 #!/bin/bash
+. /var/tmp/example-lane/rr/one-copy.sh rampg-avoid-sync "$@"   # Program D D-3: one copy (a second start is refused, rc 75)
 # rampg-avoid-sync.sh: L6 2 Dec (XO GO F3). Every 30 s, read each interim's RAM PG guard AVOID flag (~/review_lane/raw/rampg/AVOID)
 # and mirror it into rr/SLOTPICK-AVOID-DB.d/rampg-<host> (read by slotpick.sh only for SLOTPICK_DB=1 DB pickers; XO 22:5xZ).
 # Could not look (ssh fails) = leave the mirror as it is: never cleared on a failed read. Log: rr/rampg-avoid-sync.log.
