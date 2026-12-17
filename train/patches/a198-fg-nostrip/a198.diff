@@ -1,0 +1,42 @@
+--- auto-one.sh.live	2026-12-18 10:13:41.859623568 +1100
++++ auto-one.sh	2026-12-18 10:15:11.964330323 +1100
+@@ -384,10 +384,12 @@
+         c = l.rstrip('\n').split('\t')
+         if not l.startswith('#') and len(c) >= 3 and c[1].strip(): GR[c[1].strip()] = c[2].strip()
+ except OSError: note('gated-rows.tsv unreadable: no gated step')
++FGK = set()   # A198: gated labels placed for the signer's live FEATURE-GATE refusal at this head (kept out of the cut rule below)
+ def gated(label, why_):
+     if have_lab(label): note(f'{why_}: T:{label} is carried at this head or in this row'); return
+     if label not in GR: note(f'{why_}: T:{label} is not in gated-rows.tsv (hand row)'); return
+     S.append(f'T:{label}|( ' + GR[label].replace('$TL', '@TL@') + ' )')
++    if why_ == 'FEATURE-GATE': FGK.add(label)   # only the signer's live refusal at this head (observer 18 Dec: keep it that narrow)
+ # (2) named-cover, read once, only when a unit reason needs it
+ NC = None
+ def nc_lines():
+@@ -677,11 +679,25 @@
+ # (4) the per-head strip list: moved-to-cut rules that would strip a gate the signer requires here are left out
+ sac, nd = '', 0
+ src = E('L6_SAC_LIST') or f'{RR}/moved-to-cut.txt'
+-if KEEP:
++# A198 (optimiser 18 Dec 2026, #87467 786c9119; L6 and L9 traced it): the cut rule "@gated-rows-labels keep-if-gated:@label"
++# strips a feature-variant step unless the signer's gated_decide KEEPs that label, and at #87467 it DROPped
++# sample_project-api[embedded-frontend], the very row its FEATURE-GATE refusal needed (gates34.py says -> no; the real strip rc 3), so
++# auto-one placed nothing for 40 min (STRIP-EMPTY-PREDICTED). A label placed for FEATURE-GATE now leaves the per-head list: the
++# @ line is written out as one "^T:<label>$ keep-if-gated:<label>" line per gated-rows.tsv label, the FEATURE-GATE ones left out.
++# Every other variant keeps the cut rule. Off: AUTOONE_FG_NOSTRIP=0.
++if FGK and E('AUTOONE_FG_NOSTRIP', '1') == '0': FGK = set()
++if KEEP or FGK:
+     try:
+         keepf = []
+         for l in open(src):
+             c = l.rstrip('\n').split('\t'); rx = c[0].strip()
++            if FGK and rx == '@gated-rows-labels' and not l.lstrip().startswith('#'):
++                nd += 1; keepf.append('# A198 at #%s %s: %s not stripped (the signer\'s FEATURE-GATE reason needs it); the rest of: %s' % (p, h8, ' '.join(sorted(FGK)), l.rstrip('\n')))
++                note('FEATURE-GATE-NOSTRIP (A198): ' + ' '.join('T:' + x for x in sorted(FGK)) + ' kept out of the cut strip at this head: the signer\'s live FEATURE-GATE refusal needs it')
++                for lb in GR:
++                    if lb in FGK: continue
++                    keepf.append('\t'.join(['^T:' + re.escape(lb) + '$'] + [x.replace('keep-if-gated:@label', 'keep-if-gated:' + lb) for x in c[1:]]))
++                continue
+             if l.strip() and not l.lstrip().startswith('#') and not rx.startswith('@'):
+                 try: r_ = re.compile(rx)
+                 except re.error: r_ = None
