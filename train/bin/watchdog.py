@@ -3489,9 +3489,8 @@ def rule_guest_waiting(f):
 
 def rule_guest_row_unseen(f):
     """A guest's row runs under a name the guest verdict writer cannot find. Lane 9's writer finds a guest's runs ONLY by
-    name (guests.row_seen(): letters, the change number, an optional letter-led suffix, the commit). 9 Dec 2026: lane 6
-    placed #86108's rows by hand as l5yk16108r/g/c; they would never have been shown to the guest; the controller caught
-    it by eye. ONE warning naming every OPEN guest change that has a row at its PRESENT commit under another name, with
+    commit and the change number (guests.row_seen(): the writer's own rule since 9 Dec; this check took it on 17 Dec, after
+    the 9 Dec letters-only form called every auto-one row l6one<PR> unseen, #87221 and #87234, rows the writer did show). ONE warning naming every OPEN guest change that has a row at its PRESENT commit under another name, with
     up to six such names for each. Rows at other commits (a base, main, a merged result) are not counted."""
     g = f.get("guest_waiting")
     if not g:
@@ -3504,8 +3503,9 @@ def rule_guest_row_unseen(f):
     return [Alert("GUEST-ROW-UNSEEN", "warn",
                   f"{len(hits)} guest change(s) have test runs under a name the guest's verdict does not show: {said}"
                   + (f" and {len(hits) - GUEST_WAITING_NAMES} more changes" if len(hits) > GUEST_WAITING_NAMES else "")
-                  + ". These runs will not appear in the guest's verdict: the verdict writer finds a guest's runs by name (letters, the "
-                    "change number, an optional letter-led suffix, the commit). Re-place them under a name of that form.",
+                  + ". These runs will not appear in the guest's verdict: the verdict writer finds a guest's runs by the commit (a letter, "
+                    "then letters, digits or dashes, -<commit>-<slot>) and by the change number, which the name must hold (not inside a "
+                    "longer number) or hold no number as long as. Re-place them under a name of that form.",
                   {"changes": [{"pr": n, "head": h8, "tags": tags} for n, h8, tags in hits]})]
 
 

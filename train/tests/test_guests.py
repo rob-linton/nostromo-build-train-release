@@ -52,8 +52,17 @@ eq([GU.row_stem_ok(s, 86108) for s in ('l5yk86108r', 'gatedef', '86108r', 'yk861
    [False] * 15, 'row_stem_ok: a digit among the leading letters, no change number, another number, a dash, capitals, a space or line break, or anything else is not such a name')
 H = '1a39d35d' + '0' * 32
 eq([GU.row_seen(t, 86108, H) for t in ('yk86108r-1a39d35d-j', 'gated86108-1a39d35d-1c', 'cover86108g1594-1a39d35d-f', 'yk86108-1a39d35d-2b')], [True] * 4, 'row_seen: <stem>-<the commit\'s first 8>-<slot>')
-eq([GU.row_seen(t, 86108, H) for t in ('l5yk86108r-1a39d35d-j', 'gatedef-1a39d35d-t', 'gfe86108-file-1a39d35d-b', 'yk86108r-da143157-j', 'yk86108r-000af21', 'xyk86108r-1a39d35d-j'[1:5], None)], [False] * 7,
-   'row_seen: lane 6\'s hand names of 9 Dec (l5yk86108r, gatedef), a Flutter row (its mode stands before the commit), another commit: not seen')
+# 17 Dec 2026: the writer's own rule (ca2/train-verdict.py since 9 Dec): by the commit; the change number only a second key
+eq([GU.row_seen(t, 86108, H) for t in ('l5yk86108r-1a39d35d-j', 'l6one86108-1a39d35d-o', 'gatedef-1a39d35d-t', 'gfe86108-file-1a39d35d-b', 'yk86108-r-1a39d35d-j', 'l3tls86108-1a39d35d-4')], [True] * 6,
+   'row_seen: a digit among the letters (auto-one\'s l6one<PR>), no number at all (gatedef), the Flutter mode before the commit, a dash in the stem: the writer finds them')
+eq([GU.row_seen(t, 86108, H) for t in ('yk86108r-da143157-j', 'yk86108r-000af21', 'xyk86108r-1a39d35d-j'[1:5], None, 'yk86105r-1a39d35d-j', 'yk861080r-1a39d35d-j', 'YK86108r-1a39d35d-j',
+                                       '6yk86108r-1a39d35d-j', 'yk86108r-1a39d35d-j\n', 'yk86108r-CBE15C0A-j', 'yk86108r-1a39d35d-', 'yk86108r_1a39d35d-j')], [False] * 12,
+   'row_seen: another commit, a short or missing commit, another change\'s number, a longer number, capitals, a digit first, a line break, a capital commit, no slot, no dash: not seen')
+# the three real rows the watchdog called unseen (17 Dec 2026, #87221 at 02:39Z and #87234 at 04:4xZ): red on the 9 Dec rule, seen now
+eq([GU.row_seen(t, p, h + '0' * 32) for t, p, h in (('l6one87234-8356e646-o', 87234, '8356e646'), ('l6one87221-4c907511-t', 87221, '4c907511'), ('l6pa87221-4c907511-x', 87221, '4c907511'))], [True] * 3,
+   'row_seen: l6one87234-8356e646-o, l6one87221-4c907511-t, l6pa87221-4c907511-x are found by the writer')
+check('row_seen takes the change number as a number: the text and the int agree, and no number on record sees nothing',
+      GU.row_seen('l6one86108-1a39d35d-o', '86108', H) is True and GU.row_seen('l6one86108-1a39d35d-o', None, H) is False and GU.row_seen('l6one86108-1a39d35d-o', 'x', H) is False)
 check('row_seen needs the commit: no commit on record sees nothing', GU.row_seen('yk86108r-1a39d35d-j', 86108, '') is False and GU.row_seen('yk86108r-1a39d35d-j', 86108, None) is False)
 check('the change number is taken as a number, never as text in the pattern', GU.guest_row_stem('86108') == GU.guest_row_stem(86108) and GU.row_stem_ok('yk86108r', '86108'))
 

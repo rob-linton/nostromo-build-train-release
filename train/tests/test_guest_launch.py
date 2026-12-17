@@ -628,7 +628,9 @@ n, lines, made = rnd(max_per_round=9)
 check('every row name handed to a launcher passes lane 9\'s pattern for its change (guests.row_stem_ok)', all(GU.row_stem_ok(c['env']['SLOTPICK_TAGHINT'].split(' ')[0], int(c['env']['L6_PLACE_PR'])) for c in made))
 check('a Flutter row is launched, and a warning says its name on the train will NOT be the form the guest verdict writer looks for (lane 6\'s Flutter command puts "file-" or "analyze-" before the commit)',
       any(l.startswith('WARN #7001') and 'gfe7001-file-%s-<slot>' % H1[:8] in l and 'will not show in the guest\'s verdict' in l for l in lines)
-      and not GU.row_seen('gfe7001-file-%s-j' % H1[:8], 7001, H1) and GU.row_seen('a7001r-%s-j' % H1[:8], 7001, H1))
+      # 17 Dec 2026: row_seen() takes the writer's own rule, which DOES find gfe<PR>-file- rows (since 9 Dec); this planning
+      # warning is older and over-cautious (MINOR to its owner, not changed here: the 17 Dec fix is the watchdog's check only)
+      and GU.row_seen('gfe7001-file-%s-j' % H1[:8], 7001, H1) and GU.row_seen('a7001r-%s-j' % H1[:8], 7001, H1))
 check('at planning time one line says which files the train has no row for (the same words as the watchdog\'s)', any(l == 'WARN #7001 %s: the train has no row for 1 of its files, for example scripts/new.sh: someone must say what tests them' % H1[:8] for l in lines))
 reset(); switch(); pin()
 os.remove(os.path.join(RR, 'guest-state', 'armed-7002-%s' % H2[:8]))

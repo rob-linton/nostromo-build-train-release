@@ -68,8 +68,8 @@ def author_kind(login, fleet=None):
 # build hosts: its hostread.sh lists files named ^[a-z]+<PR>([a-z][a-z0-9]*)?-<sha8>-[a-z0-9]+\.log$ (letters, the change
 # number, an optional letter-led suffix, the commit's first 8 hex, the slot). A row under any other name runs and is
 # never shown to the guest (9 Dec 2026: lane 6 placed #86108's rows as l5yk16108r/g/c, the '5' put them outside the
-# pattern, and the controller caught it by eye). ONE copy of the pattern, for the watchdog's GUEST-ROW-UNSEEN and for the
-# launch path's check of every tag before it is used.
+# pattern, and the controller caught it by eye). ONE copy of the pattern, for the launch path's check of every tag before
+# it is used. The watchdog's GUEST-ROW-UNSEEN asks the writer's own, wider rule instead (row_seen() below, 17 Dec).
 
 def guest_row_stem(pr):
     """Pure. The pattern text of a guest row's name BEFORE the commit and the slot are added: letters, the change number,
@@ -82,11 +82,33 @@ def row_stem_ok(stem, pr):
     return isinstance(stem, str) and re.fullmatch(guest_row_stem(pr), stem) is not None
 
 
+# 17 Dec 2026 (observer ruling via the XO): row_seen() takes lane 9's verdict writer's OWN rule, not the stricter launch
+# pattern above (row_stem_ok() keeps that one for the names the launch path makes). Since 9 Dec (observer order after -54
+# lost rows named l<N>tls<PR>, gfe<PR>-file-, gatedef-) the writer (lane-nine/ca2/train-verdict.py, its collect step, over the
+# files hostread.sh lists) finds a guest's row by its HEAD COMMIT: a name that starts with a letter, then letters, digits or
+# dashes, then -<the commit's first 8>-<slot>. The change number is only its second key: the stem (the name before
+# -<commit>-<slot>) holds the change's number, not inside a longer number, or holds no number as long as the change's.
+# This check kept the letters-only form until 17 Dec and so warned GUEST-ROW-UNSEEN on every auto-one row of a guest
+# change (l6one17221, l6one17234), rows the writer did find and show.
+SEEN_TAG = re.compile(r'[a-z][a-z0-9-]*-([0-9a-f]{8})-[a-z0-9]+')
+
+
 def row_seen(tag, pr, head):
     """Pure. Will the guest verdict writer find the row named `tag` (as the store holds it: <stem>-<sha8>-<slot>) for
-    change `pr` at commit `head`? It must BEGIN <stem>-<first 8 of the commit>- ."""
+    change `pr` at commit `head`? Its name is SEEN_TAG with the commit's first 8 as the commit field, and its stem holds
+    the change's number (not inside a longer number) or no number as long as it."""
     h8 = str(head or '')[:8]
-    return isinstance(tag, str) and len(h8) == 8 and re.match(r'%s-%s-' % (guest_row_stem(pr), re.escape(h8)), tag) is not None
+    if not isinstance(tag, str) or len(h8) != 8:
+        return False
+    m = SEEN_TAG.fullmatch(tag)
+    if m is None or m.group(1) != h8:
+        return False
+    try:
+        n = str(int(pr))
+    except (TypeError, ValueError):
+        return False
+    stem = tag.rsplit('-', 2)[0]
+    return re.search(r'(?<![0-9])%s(?![0-9])' % n, stem) is not None or re.search(r'[0-9]{%d,}' % len(n), stem) is None
 
 
 # ---------------------------------------------------------------------------------------------------------------------
