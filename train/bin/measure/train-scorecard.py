@@ -144,7 +144,7 @@ try:
             else: cur = cur[:2]
             why = []; continue
         if cur and re.match(r"\s+[A-Z]: ", l): why.append(l.strip())
-    NEED = re.compile(r"no green step at this head|NOT-RUN|no rc-0 step|CI NONE|needs a green|FEATURE-GATE|cargo blocked|no job log|not a finished arm")
+    NEED = re.compile(r"no green step at this head|no green gate row|NOT-RUN|no rc-0 step|CI NONE|needs a green|FEATURE-GATE|cargo blocked|no job log|not a finished arm")
     stall = []
     # 14 Dec: a launch held by slotpick before it queues has no row yet but is alive in the waiter list (#86652 and the
     # int-red fix #86672 were named as gaps while their launchers waited 25 min under LOAD-HOLD): a waiter is not a gap
