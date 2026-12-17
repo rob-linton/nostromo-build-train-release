@@ -15,10 +15,10 @@
 #   fleet  node_a-developer2 192.0.2.43, node_b-developer1 192.0.2.130, node_b-developer2 192.0.2.138 (the fleet's own, Captain's
 #          node_a/node_b GO): login developer@ with ~/.review-disabled/identity-unavailable, host keys pinned in ~/.ssh/known_hosts. One
 #          job per helper: flock -n on ~/.prepush.lock (its text names the holder). Copy in ~/prepush/<lane>/, one
-#          shared cargo target ~/prepush/target.
+#          shared cargo target ~/prepush/target (cargo jobs: one copy ~/prepush/wt for all lanes, see the copy step).
 #   bvm    node_d buildnode_a (VMID 9300) and buildnode_b (9400), only when running and free under the shared
 #          BUILD-VM-IN-USE.lock protocol (build-vm-queue.sh bvm hold, legacy locks too), disk above the floor, and
-#          ~/flutter-3.47.5 for flutter jobs. buildnode_c (9600) is L6's: never used. Copy in ~/offload/wt.
+#          ~/flutter-3.47.5 for flutter jobs. buildnode_c (9600) is L6's: never used. Copy in ~/offload/vmwt.
 # Never queues behind anyone; never starts, stops or changes a host outside its own prepush/offload folders. The lock
 # is held across the copy AND the run. The command's end line carries a per-run nonce, so a dropped ssh or output
 # that imitates it can never read as a pass.
@@ -99,7 +99,7 @@ while IFS='|' read -r hk name UA key legacy; do
   esac
   if [ "$hk" = bvm ] && [ $kind = flutter ]; then why="$why $name:flutter-fleet-only(XO)"; continue; fi   # XO 13 Dec: Flutter work goes to the fleet helpers, never buildnode_a/buildnode_b
   if [ "$hk" = fleet ]; then
-    KHF=$FLEET_KH; RDIR="prepush/$lane"; TGT="prepush/target"; PFX=${VMRUN_FLEET_PATH:-"/usr/local/bin:\$HOME/.cargo/bin"}
+    KHF=$FLEET_KH; RDIR="prepush/wt"; [ $kind = flutter ] && RDIR="prepush/$lane"; TGT="prepush/target"; PFX=${VMRUN_FLEET_PATH:-"/usr/local/bin:\$HOME/.cargo/bin"}
     fl=""; [ $kind = flutter ] && fl="command -v flutter >/dev/null || { echo NOFLUTTER; exit 0; }; flutter --version 2>/dev/null | head -n 1 | grep -q '^Flutter ${FLUTTER_VERSION//./\\.} ' || { echo NOFLUTTER-VERSION; exit 0; };"
     hold="export PATH=$PFX:\$PATH; $fl gb=\$(( \$(df --output=avail -B1 ~ | tail -1) / 1073741824 )); [ \$gb -ge $floor ] || { echo LOWDISK \$gb; exit 0; }
 exec 9<>~/.prepush.lock || exit 1; flock -n 9 || { echo BUSY \$(head -c 160 ~/.prepush.lock); exit 0; }
@@ -107,7 +107,7 @@ printf 'HOLDER lane=%s host=%s purpose=%s since=%s pid=%s expected_minutes=%s\n'
 echo HELD; cat >/dev/null; : > ~/.prepush.lock"
     take "bash -c $(printf %q "$hold")" || { t=${TAKE// /-}; why="$why $name:${t:0:70}"; continue; }
   else
-    KHF=$BVM_KH; RDIR="offload/wt"; TGT="offload/target"; PFX="\$HOME/$FLUTTER_DIR/bin:\$HOME/.cargo/bin"
+    KHF=$BVM_KH; RDIR="offload/vmwt"; TGT="offload/target"; PFX="\$HOME/$FLUTTER_DIR/bin:\$HOME/.cargo/bin"
     st=$(sshh "BVM_LEGACY=$(printf %q "$legacy") bash -c $QTEXT bvm status; echo FLUTTER \$( [ -x ~/$FLUTTER_DIR/bin/flutter ] && echo yes || echo no); echo AVAILGB \$(( \$(df --output=avail -B1 ~ | tail -1) / 1073741824 ))" </dev/null 2>/dev/null) \
       || { why="$why $name:unreachable"; continue; }
     grep -q '^AVAILGB [0-9]' <<< "$st" || { why="$why $name:status-unreadable"; continue; }
@@ -133,7 +133,14 @@ echo "VMRUN HELD $pick kind=$kind lane=$lane wt=$WT rel=${REL:-.} $(date -u +%TZ
 # --- copy the worktree (no .git, no build outputs) into the helper's copy, under the hold
 sshh "mkdir -p ~/$RDIR ~/$TGT" </dev/null || { echo "VMRUN mkdir failed on $pick" | tee -a "$LOG"; exit 4; }
 t0=$SECONDS
-if ! "$RSYNC" -a --delete --exclude=/.git --exclude=target/ --exclude=/frontend/build/ --exclude=/chat/build/ \
+# L3 17 Dec (stale crates): every lane shares one cargo target, and cargo decides "unchanged" by file times alone. rsync -a into a
+# folder per lane kept the worktree's old times, so a crate another lane had built LATER passed for this lane's own: a run
+# could compile against another lane's source, red or green. Now every cargo run uses ONE copy per helper (the lock above keeps
+# it to one job at a time), compared by content (--checksum) and without -t: a file whose content differs from the last run is
+# written with the time of NOW, newer than anything built before, and is rebuilt; an unchanged file keeps its time and stays
+# cached. Flutter never uses the cargo target: its copy per lane and -a stay.
+times=(-rlpgoD --checksum); [ $kind = flutter ] && times=(-a)
+if ! "$RSYNC" "${times[@]}" --delete --exclude=/.git --exclude=target/ --exclude=/frontend/build/ --exclude=/chat/build/ \
      --exclude=.dart_tool/ --exclude=node_modules/ \
      -e "$SSH -i $KEY -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KHF" \
      "$ROOT/" "$UA:$RDIR/" >>"$LOG" 2>&1; then
