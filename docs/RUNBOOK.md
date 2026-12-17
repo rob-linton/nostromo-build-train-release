@@ -174,28 +174,39 @@ watchdog raises LOOP-STOPPED-ON-PURPOSE; a person reads why before starting it a
 
 ### After a fleet-box reboot
 
-Read back 17 Dec 2026. The fleet box was powered off by its Proxmox host at 08:11:23Z and booted at 09:59Z. The enabled
-`train-*` units and timers came back by themselves, and `l6-lane_six-restore` refilled `/tmp/lane_six`. Units that lane 6 starts
-with `systemd-run` are transient and do not come back. With no autocover nothing launches: the watchdog pages
-LOOP-DOWN autocover and HEADCACHE-STALE, and the scorecard shows a LAUNCHER GAP.
+Enabled `train-*` units and timers come back by themselves. Since 17 Dec 2026 that includes autocover, rampg-avoid-sync and the PR
+head cache (`train-headcache`, which starts after `l6-lane_six-restore` has refilled `/tmp/lane_six`). **Not yet proven by a real reboot.**
+Units started with `systemd-run` (most `l6-*` and `l8-*` watchers) are transient and stay gone.
 
-1. List what ran before the reboot and is gone now:
-   `journalctl --user -b -1 | grep 'Stopped ' | grep -E 'l6-|l8-|l9-|train-'`, against
+Why: on 17 Dec the Proxmox host powered the box off at 08:11:23Z and it booted at 09:59Z. Those three loops were transient then, so
+nothing launched until they were restarted by hand at 10:07Z.
+
+1. Read `~/train-v3/STATUS.md` for LOOP-DOWN and STALE alerts, and run `bash train/services/install.sh --check`: autocover,
+   rampg-avoid-sync, headcache, merge-main, guest-intake and signer must read `enabled active` with no copy outside the unit.
+2. List what else ran before the reboot: `journalctl --user -b -1 | grep 'Stopped ' | grep -E 'l6-|l8-|l9-|train-'`, against
    `systemctl --user list-units --state=running`.
-2. Restart each lost loop with the exact command from the last boot's journal
-   (`journalctl --user -b -1 -u <unit> | grep Started`): `systemd-run --user --unit=<unit> /usr/bin/bash -c '<command>'`.
-   Start them one at a time, 5 s apart, and read each one back. Using the same unit name stops a second copy from
-   starting. On 17 Dec that was:
-   - `l6-headcache`: `HEADCACHE_OUT=/var/tmp/example-lane/rr/pr-heads.tsv bash /tmp/lane_six/headcache-writer.sh >> /tmp/lane_six/headcache-writer.log 2>&1`
-   - `l6-autocover`: `cd /var/tmp/example-lane/rr && bash autocover-loop.sh >> /var/tmp/example-lane/rr/autocover-loop.log 2>&1`
-   - `l6-rampg-avoid-sync`: `cd /var/tmp/example-lane/rr && RAMPG_SYNC_HOSTS=worker_b bash rampg-avoid-sync.sh >> /var/tmp/example-lane/rr/rampg-avoid-sync.log 2>&1`
-3. Do not restart a one-off watcher or a pending live change without its owner's word. On 17 Dec those were
-   `l6-pg2-raise-i2` (restarts worker_b's PG2; the observer's ruling), `l6-lh-watch2` (the LOAD-HOLD 64 brake, not
-   needed at 56) and L8's `l8-*` units.
-4. Read `~/train-v3/STATUS.md` until each LOOP-DOWN and STALE alert shows CLEAR. Then run the scorecard.
+3. A transient unit is restarted with its exact command from the last boot's journal (`journalctl --user -b -1 -u <unit> | grep Started`)
+   and the same unit name, so a second copy cannot start. Not a one-off watcher or a pending live change without its owner's word.
+   On 17 Dec those were `l6-pg2-raise-i2` (withdrawn by the observer), `l6-lh-watch2` (the LOAD-HOLD 64 brake, not needed at 56) and
+   L8's `l8-*` units.
+4. Wait until each alert shows CLEAR, then run the scorecard.
 
-`train-autocover.service` and `train-rampg-avoid-sync.service` are installed but disabled. Moving those two loops onto
-them, so that a reboot brings them back, is a live change at the observer's minute. Stop the transient copy first.
+**If a unit has to be rolled back:** `bash train/bin/cutover.sh --rollback <loop>`, then
+`systemd-run --user --unit=<unit> /usr/bin/bash -c '<command>'` with the old command:
+
+- `l6-headcache`: `HEADCACHE_OUT=/var/tmp/example-lane/rr/pr-heads.tsv bash /tmp/lane_six/headcache-writer.sh >> /tmp/lane_six/headcache-writer.log 2>&1`
+- `l6-autocover`: `cd /var/tmp/example-lane/rr && bash autocover-loop.sh >> /var/tmp/example-lane/rr/autocover-loop.log 2>&1`
+- `l6-rampg-avoid-sync`: `cd /var/tmp/example-lane/rr && RAMPG_SYNC_HOSTS=worker_b bash rampg-avoid-sync.sh >> /var/tmp/example-lane/rr/rampg-avoid-sync.log 2>&1`
+
+**Before stopping or restarting `train-autocover`** read `systemd-cgls --user-unit train-autocover`. Go on only when it holds
+`one-copy.sh`, `flock`, `autocover-loop.sh` and one `sleep`. autocover starts work with `setsid` (the cover finish, the auto-one sweep);
+that work stays in the unit, and a stop kills it (`KillMode=mixed`), which can lose a row a change is waiting for.
+
+### Before `install.sh`
+
+Run `bash train/services/install.sh --check` as its own command and read all of it. Install only if the units marked DIFFERS or
+not-installed are exactly the ones you mean to change. If another differs, bring the repo copy up to the live file first (the observer,
+17 Dec 2026). That day an install put back an old `train-signer.service` for 13 seconds, because a live edit had never reached the repo.
 
 ## Version control
 

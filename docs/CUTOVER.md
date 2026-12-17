@@ -11,8 +11,9 @@ from the product repo at revision-a17cd5143; `train/bin/cutover.sh` (the generic
 | # | Loop | Owner of the script | Runs today as | Guard needed first | Proposed (UTC, 6 Dec) |
 |---|---|---|---|---|---|
 | 1 | guest-intake | lane 6 | transient unit `l6-guest-intake` (pid 117993) | no (wrapper carries it) | **DONE 01:50-01:58Z**: unit `train-guest-intake`, read-back OK twice, loop down about 90 s |
-| 2 | rampg-avoid-sync | lane 6 | transient unit `l6-rampg-avoid-sync` | yes: `install.sh --guard` adds one line to `rr/rampg-avoid-sync.sh` | 01:50 |
-| 3 | autocover | lane 6 | transient unit `l6-autocover` | yes: one line in `rr/autocover-loop.sh` | 02:25 |
+| 2 | rampg-avoid-sync | lane 6 | transient unit `l6-rampg-avoid-sync` | yes: `install.sh --guard` adds one line to `rr/rampg-avoid-sync.sh` | **DONE 17 Dec 10:48-10:53Z**: unit `train-rampg-avoid-sync` |
+| 3 | autocover | lane 6 | transient unit `l6-autocover` | yes: one line in `rr/autocover-loop.sh` | **DONE 17 Dec 10:55-11:10Z**: unit `train-autocover` |
+| 3a | headcache | lane 6 | transient unit `l6-headcache` | no (two copies are harmless: atomic writes) | **DONE 17 Dec 11:10-11:16Z**: unit `train-headcache` |
 | 4 | slot-mover | lane 6 | transient unit `l6-slot-mover` | yes: two lines in `rr/slot-mover.py` | 03:00 |
 | 5 | union-prune | lane 9 | shell in the harness scope (pid 4068976) | no (takes its own flock) | 03:35 |
 | 6 | build-agent | lane 9 | `ssh-agent` in the harness scope (pid 3971071) | no | 04:10 |
@@ -35,7 +36,7 @@ Each cut-over:
 8. One line in `rr/CHANGES.md` (start and done), a note to the XO and the observer.
 
 Proof of a round, per loop: guest-intake `rr/guest-state/open.json`; rampg-avoid-sync `rr/SLOTPICK-AVOID-DB.d/`
-or its unit log; autocover `rr/autocover.log`; slot-mover the unit journal; union-prune `union/prune-loop.log` or the
+or its unit log; autocover `rr/autocover.stamp` (its log is written only when there is work); slot-mover the unit journal; union-prune `union/prune-loop.log` or the
 `.prune-loop.last` marker; merge-main `rr/main-tip-guard.log` (a GUARD line each round); signer
 `autosign-timer.log` (a round line).
 

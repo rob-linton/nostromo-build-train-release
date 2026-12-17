@@ -1,7 +1,7 @@
 # auto-one: place a shell unit's own test (17 Dec 2026)
 
 **State: v1 LIVE since 2026-12-17T11:05:59Z** (lane 6 reviewed and installed it, sha256 070ba89eebab50c2, with `bench/` added to the
-paths the carry reader knows). **v2 staged**: one more guard, below. No real placement by it has been seen yet.
+paths the carry reader knows). **v2 LIVE since 2026-12-17T11:07:39Z** (23003fbc7a46d79b): one more guard, below. No real placement by it has been seen yet.
 
 **Defect** (found on #87260; lane 6 read the cause). The signer's reason "T: unit deploy/x.sh: no green gate row T:test-x at this head
 (its own test)" matched no form in auto-one's planner, so it was logged "not placeable here" and the change waited for a person.
@@ -22,7 +22,7 @@ Off switch for change 1: `AUTOONE_OWNGATE=0`.
 | | sha256 (first 16) |
 |---|---|
 | before | b4ac9e6ed6dd98e2 |
-| v1, installed | 070ba89eebab50c2 |
+| v1 | 070ba89eebab50c2 |
 | v2, `/var/tmp/bt-narrow-stage/own-gate/auto-one.sh.v2` (`auto-one.patch` is before to v2) | 23003fbc7a46d79b |
 
 **Proof.** `bash fixture.sh <auto-one.sh>` (temp repo and records only): v2 passes 22 of 22; v1 fails the 2 refused-path arms; the file

@@ -166,7 +166,7 @@ LOOPS = (
     ("union-prune", "union prune loop", "keeps the merged-result checks in step with the branch tips",
      _B + r"union-prune-loop\.sh(?: |$)", ("train-union-prune",), os.path.join(T.UNION, "prune-loop.log")),
     ("autocover", "autocover loop", "launches the test rows a change still needs",
-     _B + r"autocover-loop\.sh(?: |$)", ("l6-autocover", "train-autocover"), "journalctl --user -u l6-autocover"),
+     _B + r"autocover-loop\.sh(?: |$)", ("l6-autocover", "train-autocover"), "journalctl --user -u train-autocover"),
     ("slot-mover", "slot mover", "moves waiting rows to empty build slots",
      r"^(?:\S*/)?python3?(?:\.\d+)? (?:\S+/)?slot-mover\.py(?: |$)", ("l6-slot-mover", "train-slot-mover"),
      os.path.join(LANE_SIX, "mover-exit.log") + " and journalctl --user -u l6-slot-mover"),
@@ -2873,9 +2873,9 @@ def rule_headcache_stale(f):
     else:
         return []
     return [Alert("HEADCACHE-STALE", "warn",
-                  f"The PR head cache (rr/pr-heads.tsv, written by lane 6's l6-headcache) is not current: {why}. Cover launchers "
+                  f"The PR head cache (rr/pr-heads.tsv, written by lane 6's train-headcache) is not current: {why}. Cover launchers "
                   f"fall back to one `git ls-remote` to GitHub per waiting row per minute meanwhile. Lane 6 owns it: "
-                  f"systemctl --user status l6-headcache and /tmp/lane_six/headcache-writer.log.",
+                  f"systemctl --user status train-headcache and rr/loop-logs/train-headcache.out.",
                   {"written_t": h.get("written"), "state": h.get("state")})]
 
 

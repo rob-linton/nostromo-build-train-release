@@ -294,9 +294,10 @@ loop is moved from a hand-started process to its unit one at a time (`docs/CUTOV
 |---|---|---|---|
 | merge-main | `rr/automerge-loop2.sh` | Merges signed changes into main, posting the three required checks first | unit `train-merge-main`, active on 12 Dec 2026 |
 | guest-intake | `rr/guest-intake-loop.sh` | Takes in changes from outside authors | unit `train-guest-intake`, active |
-| autocover | `rr/autocover-loop.sh` | Launches the gate row a change head still needs, and starts auto-one's sweep (one test row per ready head) every 300 s | transient unit `l6-autocover`, active |
+| autocover | `rr/autocover-loop.sh` | Launches the gate row a change head still needs, and starts auto-one's sweep (one test row per ready head) every 300 s | unit `train-autocover`, enabled since 17 Dec 2026 |
 | slot-mover | `rr/slot-mover.py` | Moves waiting rows to empty build slots | transient unit `l6-slot-mover`, active |
-| rampg-avoid-sync | `rr/rampg-avoid-sync.sh` | Copies each host's "database memory is tight" flag to the picker | transient unit `l6-rampg-avoid-sync`, active |
+| rampg-avoid-sync | `rr/rampg-avoid-sync.sh` | Copies each host's "database memory is tight" flag to the picker | unit `train-rampg-avoid-sync`, enabled since 17 Dec 2026 |
+| headcache | `/tmp/lane_six/headcache-writer.sh` | Writes every open PR's head commit to `rr/pr-heads.tsv` once a minute | unit `train-headcache`, enabled since 17 Dec 2026 |
 | signer | `/var/tmp/lane-nine/autosign-timer.sh` | Every 10 minutes signs changes that passed every check, and starts the integration merge runner when its queue has a line | a bare process, running on 12 Dec 2026; not a unit |
 | merge-int | `/var/tmp/lane-nine/amrun.sh` | Merges signed changes into the integration branch, then exits when the queue is empty | a bare process started by the signer timer |
 | union-prune | `/var/tmp/lane-nine` `union-prune-loop.sh` | Kept the merged-result checks in step with the branch tips | stopped at 08:29:05Z on 12 Dec 2026 and archived in `rr/retired/`: no union check runs |

@@ -3278,7 +3278,7 @@ def the_pr_head_cache_going_stale_is_a_warning():
     eq(ids({"written": None, "n": None, "state": "absent"}), [], "no cache file: not deployed, silent")
     eq(ids(None), [], "facts absent: silent")
     m = W.rule_headcache_stale(healthy(headcache={"written": NOW - 1500, "n": 351, "state": "ok"}))[0].message
-    for want in ("25 min", "l6-headcache", "ls-remote", "Lane 6"):
+    for want in ("25 min", "train-headcache", "ls-remote", "Lane 6"):
         assert want in m, (want, m)
     d = tempfile.mkdtemp(prefix="wd-hc-")
     try:
