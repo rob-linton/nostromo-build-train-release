@@ -1,0 +1,11 @@
+[Unit]
+Description=Build train: post-merge pair-break watcher every 5 min (the Captain, 18 Dec 2026 12:45 AEDT; off: ~/train-v3/PAIRWATCH-OFF)
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+AccuracySec=30s
+Unit=train-pairwatch.service
+
+[Install]
+WantedBy=timers.target
