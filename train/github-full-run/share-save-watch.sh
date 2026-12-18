@@ -20,7 +20,7 @@ if [ -s "$S/run" ]; then
     j=$(gh run view "$id" -R $GH --json jobs -q '.jobs[0].databaseId' 2>/dev/null)
     log=$(gh run view -R $GH --job "$j" --log 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g')
     tr=$(grep -m1 -oE 'test result: [A-Z]+\. [0-9]+ passed; [0-9]+ failed' <<<"$log")
-    fl=$(awk '/^.*failures:$/{f++} f==2' <<<"$log" | grep -oE '    [a-z_0-9]+$' | tr -d ' ' | paste -sd ' ' -)
+    fl=$(awk '/failures:$/{buf=""; f=1; next} f&&/test result:/{f=0} f{buf=buf"\n"$0} END{print buf}' <<<"$log" | grep -oE ' {4}[a-z_0-9]+$' | tr -d ' ' | paste -sd ' ' -)   # the last failures: block (one or two print)
     v=RED; [[ "$tr" == *" 0 failed"* ]] && [[ "$st" == *success ]] && v=GREEN; [ -z "$tr" ] && v="NO-RESULT ($st)"
     echo "RESULT ${tip:0:10} run $id $v: ${tr:-no test result line}${fl:+; failed: $fl}"
     : > "$S/run";;
