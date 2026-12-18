@@ -23,6 +23,8 @@ within the hour.
 - Debug symbols are off in every build. `symbols.sh` reads the built programs in each Rust job and fails it on debug info.
 - `ci.yml` stays disabled: its `pull_request` trigger would start a run on every PR.
 
+- **Share-save hand check until release 44 is cut** (the observer's request, 18 Dec 2026 11:34 AEDT; the observer stops it at the cut): after a main merge that touches `sample_project-api/src/routes/files.rs`, `sampleci-nas/src/writeback_stream.rs` or the share-save test file, `train/github-full-run/share-save-watch.sh` runs `sample_storage-api/tests/pr_2026_12_18_share_save_of_a_waiting_file_tests.rs` at main's tip as a one-step GitHub run (26.04, one at a time, about $0.1-0.3 each). The optimiser session calls it every 15 minutes (session job revision-c5e14a4dc) and sends the XO each result. It gates, holds and re-queues nothing. State: `/var/tmp/optimiser-share-save/`.
+
 ## Starting and reading a run by hand
 
 `train/github-full-run/fullrun.py` (its `--help` has the whole usage; tests in `train/tests/test_github_full_run.py`):
