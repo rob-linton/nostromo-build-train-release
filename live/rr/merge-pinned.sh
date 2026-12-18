@@ -87,7 +87,8 @@ M=$(git ls-remote origin refs/heads/main | cut -f1 || true); [ "$M" = "$MAIN" ] 
 # also covers rr/HOLD-<PR>.txt and any "hold" label on the PR (mp-holdcheck.sh; ~1 s gh call, file re-read after it; labels
 # unreadable = STOP). Test: test-mp-holdcheck.sh.
 hcout=$(bash ${MP_HOLDCHECK:-/var/tmp/example-lane/rr/mp-holdcheck.sh} "$PR" </dev/null 2>&1) && hcrc=0 || hcrc=$?
-[ "$hcrc" = 0 ] || { echo "${hcout:-STOP hold re-read rc=$hcrc}"; exit 6; }
+# Three short lines: automerge.sh reports tail -n 3 cut to 240 chars, and the loop matches the STOP text in it.
+[ "$hcrc" = 0 ] || { echo "HOLD-REREAD #$PR ${HEAD:0:8} rc=$hcrc"; echo "squash-time hold re-read"; echo "${hcout:-STOP hold re-read rc=$hcrc}" | head -c 150; echo; exit 6; }
 echo "main == $MAIN; files OK; merge-tree rc0; squash subject: $(head -n 1 "$SQS")"; [ "${DRY:-0}" = 1 ] && { echo "DRY: all guards pass, not merging"; exit 0; }
 # L6 15 Dec (XO YES 18:3xZ, diagnostic only; 3rd post-merge exit: #86271, #86542, #86729): from here on, any failing command
 # writes one MP-TRACE ERR line (line, rc, command) to stdout and to rr/merge-pinned-trace.log, and stderr is copied there too.

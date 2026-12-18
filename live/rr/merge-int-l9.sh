@@ -87,6 +87,10 @@ for e in "$@"; do p=${e%%:*}; h=${e#*:}
       --pr "$p" --subject "$(head -n 1 "$SQS")" --main origin/main >> $LOG 2>&1; ph=$?
     [ "$ph" = 0 ] || { echo "STOP #$p: preview-hold refused on the trial squash (rc=$ph; see $LOG)" | tee -a $LOG; exit $([ "$ph" = 12 ] && echo 12 || echo 13); }
   fi
+  # L6 18 Dec (observer: same rule on main and integration; this merger had NO squash-time hold re-read): HOLD-ALL,
+  # HOLD-INTEGRATION (EXEMPT line honoured), rr/HOLD-<PR>.txt and any "hold" label, re-read right before the squash (mp-holdcheck.sh).
+  hcout=$(bash ${MP_HOLDCHECK:-/var/tmp/example-lane/rr/mp-holdcheck.sh} "$p" integration </dev/null 2>&1) && hcrc=0 || hcrc=$?
+  [ "$hcrc" = 0 ] || { echo "STOP #$p: ${hcout:-hold re-read rc=$hcrc}" | tee -a $LOG; exit 6; }
   out=$(gh pr merge $p $how --match-head-commit $h "${sq[@]}" 2>&1); rc=$?
   echo "  rc=$rc $out" | tee -a $LOG; [ $rc = 0 ] || exit 5
   for i in $(seq 1 20); do s=$(gh pr view $p --json state,mergeCommit -q '.state+" "+(.mergeCommit.oid // "")'); [ "${s%% *}" = MERGED ] && break; sleep 3; done

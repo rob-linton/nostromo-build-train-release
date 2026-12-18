@@ -46,6 +46,9 @@ while [ $(date +%s) -lt $end ]; do
       *"REFUSE #$p not its turn"*) ;;
       *"REFUSE #$p state MERGED"*) python3 /var/tmp/lane-nine/qedit.py $Q drop $p $h >/dev/null; echo "DROPPED #$p (already MERGED; a signer round that read it OPEN re-queued it)";;   # L6 2 Dec 09:5xZ: #85187 re-queued after its merge
       *STOP*"mergeable UNKNOWN"*) echo "RETRY-NEXT-ROUND #$p";;
+      # L6 18 Dec (observer YES 21:56 AEDT via XO): the squash-time hold re-read (mp-holdcheck.sh) could not read the labels = a GitHub
+      # blip, retried next round like mergeable UNKNOWN. ONLY that STOP: a real hold (file or label) still stops below.
+      *STOP*"unreadable at squash time"*) echo "RETRY-NEXT-ROUND #$p (hold re-read could not read the labels)";;
       *STOP*) python3 /var/tmp/lane-nine/qedit.py $Q drop $p $h >/dev/null; echo "$(date -u +%TZ) $p $h $t :: $o" >> $SQ; echo "STOPPED #$p -> automerge-stopped.txt";;
       # L6 3 Dec (XO 01:5x ruling (b), L9 main-chain port, review HIGH-1): an item-specific, lasting refusal goes to
       # union/chain-skip-main.txt so union-chain.sh leaves that member out (15 min, refreshed each round) instead of chaining

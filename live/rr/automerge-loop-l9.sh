@@ -17,7 +17,7 @@ while [ $(date +%s) -lt $end ]; do
     # XO 2 Dec 09:0x: a merge prints AUTOMERGED and THEN the post-merge TIP-CHECK line, so the last line alone missed it and the
     # merged line stayed in the queue (queues drift). Match AUTOMERGED anywhere in the runner's output.
     grep -q " AUTOMERGED #" <<< "$oa" && o=$(grep -m1 " AUTOMERGED #" <<< "$oa")
-    case "$o" in *" AUTOMERGED #"*) python3 ${L9_QEDIT:-/var/tmp/lane-nine/qedit.py} $Q drop $p $h >/dev/null; grep -v "^$p " $UD/inorder-wait.txt > $UD/inorder-wait.txt.n 2>/dev/null; mv $UD/inorder-wait.txt.n $UD/inorder-wait.txt 2>/dev/null; exit 0;; *STOP*"mergeable UNKNOWN"*) echo "RETRY-NEXT-ROUND #$p (GitHub mergeable still computing after a base move)";; *STOP*|*TREE-DIFF*) exit 2;;
+    case "$o" in *" AUTOMERGED #"*) python3 ${L9_QEDIT:-/var/tmp/lane-nine/qedit.py} $Q drop $p $h >/dev/null; grep -v "^$p " $UD/inorder-wait.txt > $UD/inorder-wait.txt.n 2>/dev/null; mv $UD/inorder-wait.txt.n $UD/inorder-wait.txt 2>/dev/null; exit 0;; *STOP*"mergeable UNKNOWN"*) echo "RETRY-NEXT-ROUND #$p (GitHub mergeable still computing after a base move)";; *STOP*"unreadable at squash time"*) echo "RETRY-NEXT-ROUND #$p (hold re-read could not read the labels; L6 18 Dec, observer YES)";; *STOP*|*TREE-DIFF*) exit 2;;
       # XO/Captain 2 Dec 07:25 (c): merge IN QUEUE ORDER (cumulative unions assume each item lands before those behind it).
       # (review HIGH-2) only a refusal SPECIFIC TO THIS ITEM and lasting leaves it out of the chain (chain-skip.txt, 15 min) and
       # lets the loop go on to the next item; a union RED/HELD the chain reads itself. Anything else (union pending or just

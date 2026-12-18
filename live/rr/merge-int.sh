@@ -52,7 +52,9 @@ for e in "$@"; do p=${e%%:*}; h=${e#*:}
   m=$(git ls-remote origin refs/heads/integration/ExampleOrg-agents | cut -f1)
   [ "$m" = "$EXP" ] || { echo "STOP #$p: integration $m != expected $EXP (moved during the rust-overlap check)" | tee -a $LOG; exit 3; }
   echo "$(date -u +%TZ) MERGE #$p head ${h:0:12} integration ${EXP:0:12} checks=$4" | tee -a $LOG
-  for hf in HOLD-ALL HOLD-INTEGRATION; do [ -e /var/tmp/example-lane/rr/$hf ] && { echo "STOP #$p: $hf present at squash time: $(head -c 120 /var/tmp/example-lane/rr/$hf)" | tee -a $LOG; exit 6; }; done  # XO 1 Dec M4
+  # XO 1 Dec M4; L6 18 Dec (observer: same rule on main and integration): + rr/HOLD-<PR>.txt and any "hold" label (mp-holdcheck.sh).
+  hcout=$(bash ${MP_HOLDCHECK:-/var/tmp/example-lane/rr/mp-holdcheck.sh} "$p" integration </dev/null 2>&1) && hcrc=0 || hcrc=$?
+  [ "$hcrc" = 0 ] || { echo "STOP #$p: ${hcout:-hold re-read rc=$hcrc}" | tee -a $LOG; exit 6; }
   out=$(gh pr merge $p --squash --match-head-commit $h 2>&1); rc=$?
   echo "  rc=$rc $out" | tee -a $LOG
   # L6 15 Dec (observer ruling): the outcome is GitHub's. A non-zero gh rc with the PR MERGED at this exact head is the
