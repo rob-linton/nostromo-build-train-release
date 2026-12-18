@@ -89,7 +89,22 @@ def needs(path):
     cd = path.split('/tests/')[0]; fs |= cfg_feats(t) & declared(cd)
     if LICENSE_USE.search(t): fs.add('test-license-injection')
     if os.path.basename(path)[:-3] in CI_SUITE_PROGS: fs |= ci_api_features() & declared(cd)
+    fs |= req_feats(cd, os.path.basename(path)[:-3])
     return fs
+# L6 18 Dec (L9: #87537 l6one T:sampleci-gss-named rc=101 at a4fdc6e2 = NO DATA, not a test red): sampleci-gss declares its three
+# s87 programs with a Cargo.toml [[test]] required-features = ["test-support"] and no #![cfg(feature)] line, so needs() found
+# no feature and cargo refused the step ("target ... requires the features: test-support") before running a test. Read the
+# [[test]] entry for this program (by name, or by path tests/<stem>.rs) at THIS sha and add its required-features.
+def req_feats(cd, stem):
+    try:
+        import tomllib; d = tomllib.loads(show(cd + '/Cargo.toml'))
+    except Exception: return set()
+    out = set()
+    for e in d.get('test', []) or []:
+        if not isinstance(e, dict): continue
+        if e.get('name') == stem or os.path.basename(str(e.get('path', '')))[:-3] == stem:
+            out |= set(e.get('required-features', []) or [])
+    return out
 # L6 14 Dec (XO 07:44 URGENT, staged nextest-v1; install-first, observer reviews): sample_project-api's named step runs under
 # nextest-lanes, as the suite does (one process and one fresh lane per test), so a green or red no longer depends on which
 # other tests shared the process or ran before it. Pre-fold sha: -E 'binary(=<stem>) | ...'. Fold sha (tests/fold/groups.tsv):
