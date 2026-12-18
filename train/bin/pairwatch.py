@@ -26,6 +26,7 @@ STATE = os.environ.get("PAIRWATCH_STATE", HOME + "/train-v3/pairwatch")
 OFF = os.environ.get("PAIRWATCH_OFF", HOME + "/train-v3/PAIRWATCH-OFF")
 DB = os.environ.get("PAIRWATCH_DB", HOME + "/train-v3/state.db")
 ROWS = os.environ.get("PAIRWATCH_ROWS", "/tmp/lane_six/queue-X-l1-rows-run.sh")
+DUPCHK = os.environ.get("PAIRWATCH_DUPCHK", "/tmp/lane_six/live-dup-check.sh")   # L6: run before each launch (XO standing order, 9 Dec)
 GH = "ExampleOrg/sample_project"
 DAY_CAP = int(os.environ.get("PAIRWATCH_DAY_CAP", "16"))
 MAX_FILES = int(os.environ.get("PAIRWATCH_MAX_FILES", "40"))
@@ -177,6 +178,27 @@ def row_of(prefix):
     return r[0], (json.loads(r[1]) if r[1] else []), r[2], r[3]
 
 
+def last_line(prefix):
+    try:
+        ls = open(os.path.join(STATE, prefix + ".out")).read().strip().splitlines()
+    except OSError:
+        return ""
+    return ls[-1][:300] if ls else ""
+
+
+def unit_active(unit):
+    return subprocess.run(["systemctl", "--user", "is-active", "--quiet", unit]).returncode == 0
+
+
+def dup_free(tip, prefix):
+    """L6's live-dup-check.sh at the tip for pw stems: True only on DUP-NONE (an unreadable check = do not launch)."""
+    try:
+        o = subprocess.run(["bash", DUPCHK, tip[:8], "^pw"], capture_output=True, text=True, timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False, "live-dup-check did not answer"
+    return "DUP-NONE" in o, " | ".join(o.strip().splitlines()[:3])[:300]
+
+
 def verdict(state, steps, notrun):
     if state == "notrun":
         return f"NOT-RUN ({notrun or 'no reason recorded'})"
@@ -231,6 +253,14 @@ def tick(dry):
             v = verdict(r[0], r[1], r[3])
             prs = " ".join(f"#{x}" for x in run["prs"])
             line = f"RESULT {r[2]} {run['tip'][:10]} {v} | merges {prs} | pairs {run['pairs']}"
+            print(line)
+            if not dry:
+                log("results.log", line)
+                st["running"] = None
+            busy = False
+        elif not r and run.get("unit") and not unit_active(run["unit"]) and "DETACHED-LAUNCH" not in last_line(run["prefix"]):
+            # L6, 18 Dec: the launcher's LAST line is its answer; DETACHED-LAUNCH = placed, anything else = not launched
+            line = f"RESULT {run['prefix']} {run['tip'][:10]} NOT-LAUNCHED: {last_line(run['prefix']) or 'no output'} | merges {' '.join('#%s' % x for x in run['prs'])}"
             print(line)
             if not dry:
                 log("results.log", line)
@@ -292,21 +322,33 @@ def tick(dry):
                 print("  " + s[:300])
             for x in notes:
                 print("  NOT RUN " + x)
+            ok, why = dup_free(tip, prefix) if steps else (True, "")
             if not steps:
                 launch = None
                 pend = []
+            elif not ok:
+                print(f"DUP at {tip[:10]}: {why}; nothing launched, the merges wait")
+                if not dry:
+                    log("pairwatch.log", f"DUP at {tip} for {' '.join('#%s' % p for p in prs)}: {why}")
             elif not dry:
+                unit = f"pairwatch-{prefix}-{now}"
+                # the launch is recorded BEFORE the call (observer MINOR, 18 Dec): a call that hangs or raises never launches twice
+                st["running"] = {"prefix": prefix, "tip": tip, "at": now, "prs": prs, "pairs": pairs, "unit": unit}
+                st["n"] = n + 1
+                st.setdefault("days", {})[day] = used + 1
+                st["days"] = dict(sorted(st["days"].items())[-7:])
+                st["last"], st["pending"] = tip, []
+                save("state.json", st)
                 out = open(os.path.join(STATE, prefix + ".out"), "w")
-                subprocess.Popen(["systemd-run", "--user", "--collect", "--quiet", f"--unit=pairwatch-{prefix}-{now}",
+                try:
+                    subprocess.Popen(["systemd-run", "--user", "--collect", "--quiet", f"--unit={unit}",
                                   f"--setenv=SLOTPICK_TAGHINT={prefix} pairwatch", "--setenv=SLOTPICK_DB=1",
                                   "--setenv=L6_ENV_U=1", "-p", "StandardOutput=append:" + out.name,
                                   "-p", "StandardError=append:" + out.name, "bash", ROWS, prefix, tip, *steps],
                                  stdin=subprocess.DEVNULL, stdout=out, stderr=out).wait(timeout=60)
+                except (OSError, subprocess.SubprocessError) as x:
+                    log("pairwatch.log", f"LAUNCH-CALL {prefix}: {x!r} (recorded as launched; the next tick reads its unit and .out)")
                 log("pairwatch.log", f"LAUNCH {prefix} {tip} {' '.join('#%s' % p for p in prs)} | {pairs} | not run: {'; '.join(notes) or 'none'}")
-                st["running"] = {"prefix": prefix, "tip": tip, "at": now, "prs": prs, "pairs": pairs}
-                st["n"] = n + 1
-                st.setdefault("days", {})[day] = used + 1
-                st["days"] = dict(sorted(st["days"].items())[-7:])
                 pend = []
     if not dry:
         st["last"] = tip

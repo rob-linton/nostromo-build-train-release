@@ -68,8 +68,12 @@ class Tick(unittest.TestCase):
         c = sqlite3.connect(self.db)
         c.execute("CREATE TABLE rows (tag TEXT, state TEXT, steps TEXT, notrun TEXT, launched_at INTEGER, updated_at INTEGER)")
         c.commit()
-        self.env = mock.patch.multiple(pw, STATE=self.d, DB=self.db, OFF=os.path.join(self.d, "OFF"))
-        self.env.start()
+        self.env = mock.patch.multiple(pw, STATE=self.d, DB=self.db, OFF=os.path.join(self.d, "OFF"),
+                                       dup_free=mock.DEFAULT, unit_active=mock.DEFAULT)
+        m = self.env.start()
+        m["dup_free"].return_value = (True, "DUP-NONE")
+        m["unit_active"].return_value = True
+        self.m = m
 
     def tearDown(self):
         self.env.stop()
@@ -151,6 +155,53 @@ class Tick(unittest.TestCase):
                 mock.patch.object(pw.subprocess, "Popen", side_effect=AssertionError("launched")):
             pw.tick(False)
         self.assertEqual(pw.load("state.json", {})["pending"], [])
+
+
+class Guards(Tick):
+    E = {"sha": "b" * 40, "pr": 2, "pairs": [["c" * 40, 1, ["x.rs"]]], "tests": ["backend/crates/sample_storage-api/tests/save_tests.rs"], "note": None}
+
+    def test_dup_blocks_launch_and_keeps_the_merges(self):
+        pw.save("state.json", {"last": "a" * 40})
+        self.m["dup_free"].return_value = (False, "LAUNCHED pwaa-bbbbbbbb-m.json")
+        with mock.patch.object(pw, "git", self.git("b" * 40, ["b" * 40])), mock.patch.object(pw, "read_merge", return_value=self.E), \
+                mock.patch.object(pw.subprocess, "Popen", side_effect=AssertionError("launched")):
+            pw.tick(False)
+        st = pw.load("state.json", {})
+        self.assertIsNone(st.get("running"))
+        self.assertEqual(len(st["pending"]), 1)
+
+    def test_launch_call_raising_is_recorded_once(self):
+        # observer MINOR 18 Dec: the launch is saved before the call, so a hung call never launches twice
+        pw.save("state.json", {"last": "a" * 40})
+        pop = mock.MagicMock(); pop.return_value.wait.side_effect = pw.subprocess.TimeoutExpired("systemd-run", 60)
+        with mock.patch.object(pw, "git", self.git("b" * 40, ["b" * 40])), mock.patch.object(pw, "read_merge", return_value=self.E), \
+                mock.patch.object(pw.subprocess, "Popen", pop):
+            pw.tick(False)
+        with mock.patch.object(pw, "git", self.git("b" * 40, [])), mock.patch.object(pw.subprocess, "Popen", pop):
+            pw.tick(False)
+        self.assertEqual(pop.call_count, 1)
+        st = pw.load("state.json", {})
+        self.assertEqual(st["running"]["prefix"], "pwaa")
+        self.assertEqual(sum(st["days"].values()), 1)
+
+    def test_not_launched_is_reported_from_the_last_line(self):
+        pw.save("state.json", {"last": "b" * 40, "running": {"prefix": "pwaa", "tip": "b" * 40, "at": 1, "prs": [2], "pairs": "#2+#1", "unit": "u"}})
+        open(os.path.join(self.d, "pwaa.out"), "w").write("SLOTPICK: none\nNOT-LAUNCHED: no slot\n")
+        self.m["unit_active"].return_value = False
+        with mock.patch.object(pw, "git", self.git("b" * 40, [])):
+            pw.tick(False)
+        res = open(os.path.join(self.d, "results.log")).read()
+        self.assertIn("NOT-LAUNCHED: NOT-LAUNCHED: no slot", res)
+        self.assertIsNone(pw.load("state.json", {})["running"])
+
+    def test_detached_launch_waits_for_its_row(self):
+        pw.save("state.json", {"last": "b" * 40, "running": {"prefix": "pwaa", "tip": "b" * 40, "at": 10 ** 10, "prs": [2], "pairs": "#2+#1", "unit": "u"}})
+        open(os.path.join(self.d, "pwaa.out"), "w").write("DETACHED-LAUNCH pwaa-bbbbbbbb-m\n")
+        self.m["unit_active"].return_value = False
+        with mock.patch.object(pw, "git", self.git("b" * 40, [])):
+            pw.tick(False)
+        self.assertFalse(os.path.exists(os.path.join(self.d, "results.log")))
+        self.assertEqual(pw.load("state.json", {})["running"]["prefix"], "pwaa")
 
 
 if __name__ == "__main__":
