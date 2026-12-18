@@ -165,5 +165,10 @@ rc=$(grep -a "^VMRUN-RC-$NONCE=" "$LOG" | tail -n 1 | cut -d= -f2)
 if ! [[ "$rc" =~ ^[0-9]+$ ]]; then
   echo "VMRUN the command never reported its end (ssh rc=$src): NOT a pass. Log: $LOG" | tee -a "$LOG"; exit 4
 fi
+# XO/observer 18 Dec 21:22 AEDT (node_b ENOSPC run printed VMRUN END rc=0): a run whose log shows a full disk is not a result,
+# green or red. It ends 4 ("never read as a pass"), as a lost run does.
+if grep -aqE "No space left on device|os error 28" "$LOG"; then
+  echo "VMRUN the run hit a full disk (ENOSPC, command rc=$rc, host=$pick): NOT a result, green or red. Log: $LOG" | tee -a "$LOG"; exit 4
+fi
 echo "VMRUN END rc=$rc host=$pick log=$LOG" | tee -a "$LOG"
 exit "$rc"
