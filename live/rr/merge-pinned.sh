@@ -83,7 +83,11 @@ fi
 M=$(git ls-remote origin refs/heads/main | cut -f1 || true); [ "$M" = "$MAIN" ] || { echo "STOP main $M != expected $MAIN (moved during the rust-overlap check)"; exit 3; }
 # XO 1 Dec (review M4, MAJOR): re-read the holds IMMEDIATELY before the squash (nothing slow runs after this line), so a
 # HOLD-MAIN or HOLD-ALL written while this merge was being checked refuses it.
-for hf in HOLD-ALL HOLD-MAIN; do [ -e /var/tmp/example-lane/rr/$hf ] && { echo "STOP $hf present at squash time: $(head -c 120 /var/tmp/example-lane/rr/$hf)"; exit 6; }; done
+# L6 18 Dec (XO order ~10:48Z, MAJOR: #87546 merged through rr/HOLD-17546.txt placed during the premerge sim): the re-read
+# also covers rr/HOLD-<PR>.txt and any "hold" label on the PR (mp-holdcheck.sh; ~1 s gh call, file re-read after it; labels
+# unreadable = STOP). Test: test-mp-holdcheck.sh.
+hcout=$(bash ${MP_HOLDCHECK:-/var/tmp/example-lane/rr/mp-holdcheck.sh} "$PR" </dev/null 2>&1) && hcrc=0 || hcrc=$?
+[ "$hcrc" = 0 ] || { echo "${hcout:-STOP hold re-read rc=$hcrc}"; exit 6; }
 echo "main == $MAIN; files OK; merge-tree rc0; squash subject: $(head -n 1 "$SQS")"; [ "${DRY:-0}" = 1 ] && { echo "DRY: all guards pass, not merging"; exit 0; }
 # L6 15 Dec (XO YES 18:3xZ, diagnostic only; 3rd post-merge exit: #86271, #86542, #86729): from here on, any failing command
 # writes one MP-TRACE ERR line (line, rc, command) to stdout and to rr/merge-pinned-trace.log, and stderr is copied there too.
