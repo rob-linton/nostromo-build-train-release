@@ -1,0 +1,11 @@
+[Unit]
+Description=Build train: post-merge pair-break watcher (pairwatch.py tick: report an ended row, read new main merges, launch one row; never gates or holds a merge)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/src/build-train
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -B %h/src/build-train/train/bin/pairwatch.py tick
+TimeoutStartSec=600

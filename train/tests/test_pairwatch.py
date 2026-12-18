@@ -1,0 +1,157 @@
+"""Tests for train/bin/pairwatch.py (the post-merge pair-break watcher). No network, no git: git and gh are replaced."""
+import importlib.util, json, os, sqlite3, sys, tempfile, unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("pairwatch", os.path.join(HERE, "..", "bin", "pairwatch.py"))
+pw = importlib.util.module_from_spec(spec); spec.loader.exec_module(pw)
+
+CARGO = {"backend/crates/sample_storage-api": '[package]\nname = "sample_storage-api"\n[features]\ns3 = []\nnfs-x = []\n',
+         "backend/crates/sample_project-api": '[package]\nname = "sample_project-api"\n[features]\ncluster-mode = []\ns3 = []\n',
+         "backend/crates/sampleci-nas": '[package]\nname = "sampleci-nas"\n[features]\nslow = []\n[[test]]\nname = "big"\npath = "tests/big.rs"\nrequired-features = ["slow"]\n'}
+SRC = {"backend/crates/sample_storage-api/tests/save_tests.rs": '#![cfg(feature = "nfs-x")]\nfn t() {}\n',
+       "backend/crates/sample_project-api/tests/api_a_tests.rs": 'fn t() {}\n',
+       "backend/crates/sample_project-api/tests/cm_tests.rs": '#![cfg(feature = "cluster-mode")]\n',
+       "backend/crates/sampleci-nas/tests/big.rs": 'fn t() {}\n'}
+
+
+def fake_git(*a, check=False):
+    if a[0] == "show":
+        path = a[1].split(":", 1)[1]
+        if path.endswith("Cargo.toml"):
+            return CARGO[path.rsplit("/", 1)[0]]
+        if path in SRC:
+            return SRC[path]
+        if check:
+            raise RuntimeError("gone")
+        return ""
+    raise AssertionError(a)
+
+
+class Pure(unittest.TestCase):
+    def test_stem_has_no_digits(self):
+        # a digit run in a stem reads as a PR number in L6's launcher checks (overbudget, headgate)
+        for n in (0, 1, 25, 26, 675, 5000):
+            self.assertRegex(pw.next_stem(n), r"^pw[a-z]{2}$")
+        self.assertNotEqual(pw.next_stem(0), pw.next_stem(1))
+
+    def test_verdict(self):
+        self.assertEqual(pw.verdict("ended", [[0, "T:a"], [0, "T:b"]], None), "GREEN")
+        self.assertEqual(pw.verdict("ended", [[0, "T:a"], [101, "T:pw-x"]], None), "RED: T:pw-x rc=101")
+        self.assertTrue(pw.verdict("notrun", [], "slot gone").startswith("NOT-RUN"))
+        self.assertTrue(pw.verdict("ended", [[None, "T:a"]], None).startswith("NO-RESULT"))
+        self.assertTrue(pw.verdict("ended", [], None).startswith("NO-RESULT"))
+
+
+class Steps(unittest.TestCase):
+    def test_steps(self):
+        with mock.patch.object(pw, "git", fake_git):
+            steps, notes = pw.steps_for("t" * 40, list(SRC) + ["backend/crates/sample_storage-api/tests/gone_tests.rs", "docs/x.md"])
+        s = {x.split("|", 1)[0]: x for x in steps}
+        self.assertEqual(set(s), {"T:pw-sample_storage-api", "T:pw-sample_project-api", "T:pw-sampleci-nas"})
+        self.assertIn("--test save_tests", s["T:pw-sample_storage-api"])
+        self.assertIn("nfs-x", s["T:pw-sample_storage-api"])                       # the file's own cfg feature
+        self.assertIn("parquet-select", s["T:pw-sample_storage-api"])              # the CI feature set
+        self.assertIn("api-fold-ci-run.sh", s["T:pw-sample_project-api"])          # folded crate: the product's runner
+        self.assertIn('--stems "api_a_tests"', s["T:pw-sample_project-api"])
+        self.assertNotIn("cm_tests", s["T:pw-sample_project-api"])                 # cluster-mode is off by order
+        self.assertIn("--features slow --test big", s["T:pw-sampleci-nas"])        # [[test]] required-features
+        self.assertTrue(all("@TL@" in x for x in steps))
+        self.assertTrue(any("cm_tests" in n and "cluster-mode" in n for n in notes))
+        self.assertTrue(any("gone_tests" in n for n in notes))
+
+
+class Tick(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.db = os.path.join(self.d, "state.db")
+        c = sqlite3.connect(self.db)
+        c.execute("CREATE TABLE rows (tag TEXT, state TEXT, steps TEXT, notrun TEXT, launched_at INTEGER, updated_at INTEGER)")
+        c.commit()
+        self.env = mock.patch.multiple(pw, STATE=self.d, DB=self.db, OFF=os.path.join(self.d, "OFF"))
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+
+    def git(self, tip, merges):
+        def g(*a, check=False):
+            if a[0] in ("fetch",):
+                return ""
+            if a[0] == "rev-parse":
+                return tip + "\n"
+            if a[0] == "rev-list":
+                return "\n".join(merges)
+            return fake_git(*a, check=check)
+        return g
+
+    def test_off_reads_nothing(self):
+        open(pw.OFF, "w").close()
+        with mock.patch.object(pw, "git", side_effect=AssertionError("read")):
+            self.assertEqual(pw.tick(False), 0)
+
+    def test_seed_then_launch_once_then_result(self):
+        tip = "a" * 40
+        with mock.patch.object(pw, "git", self.git(tip, [])):
+            pw.tick(False)
+        self.assertEqual(pw.load("state.json", {})["last"], tip)
+        e = {"sha": "b" * 40, "pr": 2, "pairs": [["c" * 40, 1, ["x.rs"]]], "tests": ["backend/crates/sample_storage-api/tests/save_tests.rs"], "note": None}
+        calls = []
+        pop = mock.MagicMock(); pop.return_value.wait.return_value = 0
+        with mock.patch.object(pw, "git", self.git("b" * 40, ["b" * 40])), mock.patch.object(pw, "read_merge", return_value=e), \
+                mock.patch.object(pw.subprocess, "Popen", pop):
+            pw.tick(False)
+        e2 = dict(e, sha="d" * 40, pr=3)
+        with mock.patch.object(pw, "git", self.git("d" * 40, ["d" * 40])), mock.patch.object(pw, "read_merge", return_value=e2), \
+                mock.patch.object(pw.subprocess, "Popen", pop):
+            pw.tick(False)      # the row is still out: no second launch; the new merge waits
+        self.assertEqual(len(pw.load("state.json", {})["pending"]), 1)
+        self.assertEqual(pop.call_count, 1)
+        argv = pop.call_args[0][0]
+        self.assertIn(pw.ROWS, argv)
+        self.assertNotIn("--setenv=SLOTPICK_CRIT=1", argv)                    # normal priority
+        self.assertIn("--setenv=SLOTPICK_TAGHINT=pwaa pairwatch", argv)       # no '#<PR>' in the hint
+        st = pw.load("state.json", {})
+        self.assertEqual(st["running"]["prefix"], "pwaa")
+        c = sqlite3.connect(self.db)
+        c.execute("INSERT INTO rows VALUES ('pwaa-bbbbbbbb-m','ended',?,NULL,1,1)", (json.dumps([[101, "T:pw-sample_storage-api"]]),))
+        c.commit()
+        with mock.patch.object(pw, "git", self.git("d" * 40, [])), mock.patch.object(pw.subprocess, "Popen", pop):
+            pw.tick(False)      # reports pwaa, then launches pwab for the waiting #3
+        self.assertEqual(pop.call_count, 2)
+        self.assertEqual(pw.load("state.json", {})["running"]["prefix"], "pwab")
+        res = open(os.path.join(self.d, "results.log")).read()
+        self.assertIn("RED: T:pw-sample_storage-api rc=101", res)
+        self.assertIn("merges #2", res)
+
+    def test_dry_writes_nothing_and_launches_nothing(self):
+        pw.save("state.json", {"last": "a" * 40})
+        e = {"sha": "b" * 40, "pr": 2, "pairs": [["c" * 40, 1, ["x.rs"]]], "tests": ["backend/crates/sample_storage-api/tests/save_tests.rs"], "note": None}
+        before = open(os.path.join(self.d, "state.json")).read()
+        with mock.patch.object(pw, "git", self.git("b" * 40, ["b" * 40])), mock.patch.object(pw, "read_merge", return_value=e), \
+                mock.patch.object(pw.subprocess, "Popen", side_effect=AssertionError("launched")):
+            pw.tick(True)
+        self.assertEqual(open(os.path.join(self.d, "state.json")).read(), before)
+        self.assertEqual(sorted(os.listdir(self.d)), ["state.db", "state.json"])
+
+    def test_day_cap(self):
+        import time
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        pw.save("state.json", {"last": "a" * 40, "days": {day: pw.DAY_CAP}})
+        e = {"sha": "b" * 40, "pr": 2, "pairs": [["c" * 40, 1, ["x.rs"]]], "tests": ["backend/crates/sample_storage-api/tests/save_tests.rs"], "note": None}
+        with mock.patch.object(pw, "git", self.git("b" * 40, ["b" * 40])), mock.patch.object(pw, "read_merge", return_value=e), \
+                mock.patch.object(pw.subprocess, "Popen", side_effect=AssertionError("launched")):
+            pw.tick(False)
+        self.assertEqual(len(pw.load("state.json", {})["pending"]), 1)      # kept for the next day, not dropped
+
+    def test_no_pair_launches_nothing(self):
+        pw.save("state.json", {"last": "a" * 40})
+        e = {"sha": "b" * 40, "pr": 2, "pairs": [], "tests": [], "note": None}
+        with mock.patch.object(pw, "git", self.git("b" * 40, ["b" * 40])), mock.patch.object(pw, "read_merge", return_value=e), \
+                mock.patch.object(pw.subprocess, "Popen", side_effect=AssertionError("launched")):
+            pw.tick(False)
+        self.assertEqual(pw.load("state.json", {})["pending"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
