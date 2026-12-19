@@ -104,3 +104,15 @@ if len(sys.argv) > 1 and sys.argv[1] == "kg":
       mk("sample_project-api-api_23-storage-setting-keeps-replica-with-files", "l1kg-a23", h, API + "api_23", "pr_2026_12_19_storage_setting_keeps_replica_with_files_tests:: --nocapture ", 5),
       mk("sample_project-api-api_04-refuse-removing-shared-location", "l1kg-rr", h, API + "api_04", "pr_2026_12_17_refuse_removing_shared_location_tests:: ", 4),
       mk("sample_project-api-api_07-storage-slot-verbs-authz", "l1kg-sv", h, API + "api_07", "pr_2026_10_12_storage_slot_verbs_authz_tests:: ", 3)])
+if len(sys.argv) > 1 and sys.argv[1] == "kr2":
+    h = "b06ca113"
+    write("/tmp/lane_six/s-l1kx-48b5.txt", [FMT,
+      mk("sample_project-api-api_23-storage-setting-keeps-replica-with-files-RED2", "l1kx-a23", h, API + "api_23", "pr_2026_12_19_storage_setting_keeps_replica_with_files_tests:: --nocapture ", 7)])
+if len(sys.argv) > 1 and sys.argv[1] == "kg2":
+    h = "09a6c74b"
+    write("/tmp/lane_six/s-l1kh17738-9a0d.txt", [FMT,
+      mk("sample_project-api-api_23-storage-setting-keeps-replica-with-files", "l1kh-a23", h, API + "api_23", "pr_2026_12_19_storage_setting_keeps_replica_with_files_tests:: --nocapture ", 7),
+      mk("sample_project-api-api_10-edit-container-parity", "l1kh-ec", h, API + "api_10", "pr_edit_container_parity_tests:: ", 15),
+      mk("sample_project-api-api_02-storage17-redundancy-class", "l1kh-rc", h, API + "api_02", "pr_2026_08_29_storage17_redundancy_class_tests:: ", 3),
+      mk("sample_project-api-api_04-refuse-removing-shared-location", "l1kh-rr", h, API + "api_04", "pr_2026_12_17_refuse_removing_shared_location_tests:: ", 4),
+      mk("sample_project-api-api_07-storage-slot-verbs-authz", "l1kh-sv", h, API + "api_07", "pr_2026_10_12_storage_slot_verbs_authz_tests:: ", 3)])
