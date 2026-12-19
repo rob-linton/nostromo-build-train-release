@@ -1482,7 +1482,12 @@ def agent_rc():
 
 
 def gh_quota(prev, now):
-    """GitHub quota from `gh api rate_limit` (a free call), at most every GH_EVERY_S. -> (record, fresh)"""
+    """GitHub quota, at most every GH_EVERY_S. -> (record, fresh)
+
+    core from `gh api rate_limit` (a free call). graphql from the GraphQL endpoint's own rateLimit query: on 20 Dec 2026
+    the rate_limit page said graphql 3868 of 5000 in the same second the endpoint said 0 (used 5004, another window), the
+    loops failed for ~40 min and this alert never fired (the Captain, 09:33 AEDT, via the observer). A GraphQL call refused
+    for its rate limit counts as 0 left, so the alert fires; any other failure falls back to the rate_limit page's figure."""
     if prev and now - prev.get("t", 0) < GH_EVERY_S:
         return prev, False
     rc, out, err = T.run(["gh", "api", "rate_limit"], timeout=30)
@@ -1492,9 +1497,26 @@ def gh_quota(prev, now):
         r = None
     if not r:
         return {"t": now, "ok": False, "err": one_line(err, 120) or f"rc {rc}"}, True
-    return {"t": now, "ok": True, "core": r["core"]["remaining"], "core_limit": r["core"]["limit"],
-            "graphql": r["graphql"]["remaining"], "graphql_limit": r["graphql"]["limit"],
-            "core_reset": r["core"].get("reset"), "graphql_reset": r["graphql"].get("reset")}, True
+    rec = {"t": now, "ok": True, "core": r["core"]["remaining"], "core_limit": r["core"]["limit"],
+           "graphql": r["graphql"]["remaining"], "graphql_limit": r["graphql"]["limit"],
+           "core_reset": r["core"].get("reset"), "graphql_reset": r["graphql"].get("reset"),
+           "graphql_src": "the rate_limit page (the GraphQL endpoint was not read)"}
+    rc, out, err = T.run(["gh", "api", "graphql", "-f", "query={rateLimit{limit remaining resetAt}}"], timeout=30)
+    try:
+        q = json.loads(out)["data"]["rateLimit"] if rc == 0 else None
+    except (ValueError, KeyError, TypeError):
+        q = None
+    if q and q.get("remaining") is not None:
+        reset = q.get("resetAt")
+        try:
+            reset = calendar.timegm(time.strptime(reset, "%Y-%m-%dT%H:%M:%SZ")) if reset else None
+        except ValueError:
+            pass
+        rec.update(graphql=q["remaining"], graphql_limit=q.get("limit") or rec["graphql_limit"], graphql_reset=reset,
+                   graphql_src="the GraphQL endpoint")
+    elif re.search(r"rate limit|exceeded|secondary", (err or "") + (out or ""), re.I):
+        rec.update(graphql=0, graphql_src="the GraphQL endpoint refused the call: " + one_line(err or out, 100))
+    return rec, True
 
 
 # ---------------------------------------------------------------- facts
@@ -4367,7 +4389,7 @@ def render_status(f, open_now, recent, note=None):
     L += ["", "## GitHub quota (requests left this hour; the loops need it)"]
     if g and g.get("ok"):
         L.append(f"- core {g['core']} of {g['core_limit']}; graphql {g['graphql']} of {g['graphql_limit']} "
-                 f"(read {dur(now - g['t'])} ago; alert under {GH_MIN_REMAINING})")
+                 f"(graphql from {g.get('graphql_src', 'the rate_limit page')}; read {dur(now - g['t'])} ago; alert under {GH_MIN_REMAINING})")
     else:
         L.append(f"- could not be read ({(g or {}).get('err', 'no reading yet')})")
 

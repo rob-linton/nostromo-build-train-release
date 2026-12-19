@@ -1104,6 +1104,39 @@ def l_github_quota():
 
 
 @case
+def l2_github_quota_reads_the_graphql_endpoint():
+    """20 Dec 2026: the rate_limit page said graphql 3868 of 5000 while the GraphQL endpoint said 0; the alert never fired."""
+    page = json.dumps({"resources": {"core": {"remaining": 4701, "limit": 5000, "reset": 1797735720},
+                                     "graphql": {"remaining": 3868, "limit": 5000, "reset": 1797735720}}})
+    def fake(gq):
+        def run(cmd, timeout=120, **kw):
+            if cmd[:3] == ["gh", "api", "rate_limit"]:
+                return (0, page, "")
+            if cmd[:3] == ["gh", "api", "graphql"]:
+                return gq
+            return (1, "", "not in this test")
+        return run
+    old = T.run
+    try:
+        T.run = fake((0, json.dumps({"data": {"rateLimit": {"limit": 5000, "remaining": 0, "resetAt": "2026-12-19T22:30:54Z"}}}), ""))
+        g, fresh = W.gh_quota(None, NOW)
+        eq((g["graphql"], g["core"], fresh, g["graphql_src"]), (0, 4701, True, "the GraphQL endpoint"))
+        eq(g["graphql_reset"], calendar.timegm((2026, 12, 19, 22, 30, 54, 0, 0, 0)))
+        eq(ids(W.rule_github_quota(healthy(gh=g))), ["GITHUB-QUOTA"], "the endpoint's 0 fires the alert")
+        T.run = fake((1, "", "GraphQL: API rate limit already exceeded for user ID 1. (RATE_LIMITED)"))
+        g, _ = W.gh_quota(None, NOW)
+        eq(g["graphql"], 0, "a call refused for its rate limit counts as nothing left")
+        eq(ids(W.rule_github_quota(healthy(gh=g))), ["GITHUB-QUOTA"])
+        T.run = fake((1, "", "connection reset"))
+        g, _ = W.gh_quota(None, NOW)
+        eq((g["graphql"], g["ok"]), (3868, True), "any other failure keeps the rate_limit page's figure")
+        assert "not read" in g["graphql_src"], g
+        eq(W.gh_quota(g, NOW + 10), (g, False), "read at most every GH_EVERY_S")
+    finally:
+        T.run = old
+
+
+@case
 def m_frozen_row():
     rows = [row("cover1-00000001-a", state="running", log_mtime=NOW - 2701), row("cover2-00000002-b", state="running", log_mtime=NOW - 2600),
             row("cover3-00000003-c", state="queued", log_mtime=NOW - 9000)]
