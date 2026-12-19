@@ -1104,6 +1104,33 @@ def l_github_quota():
 
 
 @case
+def l3_sched_security_no_data_is_could_not_look():
+    """20 Dec 2026 (observer P2): l6dnsched's T:cargo-audit-backend ended rc 2 (NO DATA) night after night, the row's rc 0."""
+    steps = json.dumps([[0, "T:cargo-deny-backend"], [0, "T:cargo-deny-keyservice"], [2, "T:cargo-audit-backend"]])
+    row = {"tag": "l6dnsched-800bb957-l", "ended_at": NOW - 3600, "steps": steps}
+    a = W.rule_sched_security(healthy(sched_security=[row]))
+    eq([(x.id, x.severity) for x in a], [("SECURITY-SCHED-COULD-NOT-LOOK l6dnsched", "warn")])
+    assert "T:cargo-audit-backend" in a[0].message and "COULD-NOT-LOOK" in a[0].message, a[0].message
+    eq(a[0].evidence["no_data"], ["T:cargo-audit-backend"])
+    red = dict(row, steps=json.dumps([[0, "T:cargo-deny-backend"], [1, "T:cargo-audit-backend"]]))
+    eq(W.rule_sched_security(healthy(sched_security=[red]))[0].evidence["red"], ["T:cargo-audit-backend"])
+    eq(W.rule_sched_security(healthy(sched_security=[dict(row, steps=json.dumps([[0, "T:cargo-audit-backend"]]))])), [], "all green")
+    eq(W.rule_sched_security(healthy()), [], "no row in the window")
+    # the store read: the newest ended row of the prefix, inside the window
+    rw = T.db()
+    try:
+        rw.executemany("INSERT INTO rows (tag, host, slot, state, started_at, ended_at, steps) VALUES (?,?,?,?,?,?,?)",
+                       [("l6dnsched-aaaaaaaa-1", "worker_b", "2a", "ended", NOW - 93600, NOW - 90000, "[]"),
+                        ("l6dnsched-800bb957-l", "worker_b", "2b", "ended", NOW - 7200, NOW - 3600, steps),
+                        ("l6dnsched-bbbbbbbb-2", "worker_b", "2c", "running", NOW - 60, None, "[]")])
+        rw.commit()
+        got = W.read_store(rw, NOW, dry=True, inject={})["sched_security"]
+        eq([r["tag"] for r in got], ["l6dnsched-800bb957-l"])
+    finally:
+        rw.execute("DELETE FROM rows WHERE tag LIKE 'l6dnsched-%'"); rw.commit(); rw.close()
+
+
+@case
 def l2_github_quota_reads_the_graphql_endpoint():
     """20 Dec 2026: the endpoint is answered by two counters (reset 23:02:00Z, the rate_limit page's, and another); at 09:29
     AEDT the other was at 0 while the page said 3868; the loops failed for ~40 min and GITHUB-QUOTA never fired."""

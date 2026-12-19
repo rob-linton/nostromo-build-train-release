@@ -74,6 +74,8 @@ CAP_MIN_SAMPLES = _env("CAP_MIN_SAMPLES", 5)             # a 90th percentile of 
 DRIFT_STALE_S = _env("DRIFT_STALE_S", 1800)
 GH_MIN_REMAINING = _env("GH_MIN_REMAINING", 800)
 GH_EVERY_S = _env("GH_EVERY_S", 300)
+SCHED_SECURITY_TAGS = ("l6dnsched",)   # scheduled security rows (the nightly cargo-deny + cargo-audit row, rr/lintcut/sched-deny-audit.sh)
+SCHED_SECURITY_LOOK_S = _env("SCHED_SECURITY_LOOK_S", 36 * 3600)   # read the newest one ended in this window (it runs nightly)
 GH_GQL_READS = _env("GH_GQL_READS", 6)          # reads of the GraphQL endpoint per quota check (two counters answer it)
 FROZEN_ROW_S = _env("FROZEN_ROW_S", 2700)
 # A row's log is written at its start and at each step's end, and many rows are ONE long step: measured on the store
@@ -1651,6 +1653,13 @@ def read_store(c, now, dry=False, inject=None):
     f["rows"] = [dict(r) for r in c.execute(
         "SELECT tag, host, kind, pr, state, queued_at, launched_at, started_at, log_mtime, steps, stem FROM rows "
         "WHERE state IN ('queued','running')")]
+    # the newest ended scheduled security row per tag prefix (P2 scheduled-security-row-no-data-graded-fine, 20 Dec 2026)
+    f["sched_security"] = []
+    for pre in SCHED_SECURITY_TAGS:
+        r = c.execute("SELECT tag, ended_at, steps FROM rows WHERE state = 'ended' AND tag LIKE ? AND ended_at > ? "
+                      "ORDER BY ended_at DESC LIMIT 1", (pre + "-%", now - SCHED_SECURITY_LOOK_S)).fetchone()
+        if r:
+            f["sched_security"].append(dict(r))
     usual = {}
     for stem, secs in c.execute("SELECT stem, MAX(ended_at - started_at) FROM rows WHERE state = 'ended' AND rc = 0 "
                                 "AND ended_at > ? AND started_at IS NOT NULL AND stem IS NOT NULL GROUP BY stem",
@@ -4091,6 +4100,29 @@ def rule_sched(f):
     return out
 
 
+def rule_sched_security(f):
+    """A scheduled security row whose step could not look (rc 2, NO DATA) or is red. Nobody graded the nightly deny+audit row:
+    T:cargo-audit-backend ended rc 2 (NO DATA) night after night and the row's own rc stayed 0 (P2
+    scheduled-security-row-no-data-graded-fine, the observer, 20 Dec 2026). A security check that did not look is not a pass."""
+    out = []
+    for r in f.get("sched_security") or []:
+        try:
+            steps = json.loads(r.get("steps") or "[]")
+        except ValueError:
+            steps = []
+        nd = [s[1] for s in steps if isinstance(s, list) and len(s) >= 2 and s[0] == 2]
+        red = [s[1] for s in steps if isinstance(s, list) and len(s) >= 2 and s[0] not in (0, 2)]
+        if not (nd or red):
+            continue
+        parts = ([f"could not look (NO DATA, rc 2): {', '.join(nd)}"] if nd else []) + ([f"red: {', '.join(red)}"] if red else [])
+        out.append(Alert(f"SECURITY-SCHED-COULD-NOT-LOOK {r['tag'].split('-')[0]}", "warn",
+                         f"The scheduled security row {r['tag']} (ended {clock(r['ended_at'])}) did not pass every check: "
+                         + "; ".join(parts) + ". A NO DATA security step is COULD-NOT-LOOK, never a pass, whatever the row's own "
+                         "rc says. Lane 6 owns the row (rr/lintcut/sched-deny-audit.sh); its log names why the step had no data.",
+                         {"tag": r["tag"], "no_data": nd, "red": red}))
+    return out
+
+
 # (rule, alert-id prefix, reads the state store's host/row tables)
 LAUNCH_BUDGET = 40    # row launches per change: the first white paper's 90th percentile
 
@@ -4142,7 +4174,8 @@ RULES = (
     (rule_hung_row, "HUNG-ROW ", True),
     (rule_sched, "SCHED-", True),
     (rule_signer_round, "SIGNER-ROUND-", False),
-    (rule_nothing_placed, "NOTHING-", True),              # optimiser 18 Dec (observer): ready heads with nothing running or placed
+    (rule_nothing_placed, "NOTHING-", True),
+    (rule_sched_security, "SECURITY-SCHED-", True),       # optimiser 20 Dec (observer P2): NO DATA on a scheduled security row              # optimiser 18 Dec (observer): ready heads with nothing running or placed
 )
 
 
