@@ -1,0 +1,56 @@
+import sys
+def mk(label, raw, h8, args, filt, bar, env="", aof=False):
+    tl = "@TL@ --aof-redis " if aof else "@TL@ "
+    return (f"T:{label}|( D=$HOME/review_lane/raw/named; mkdir -p $D; R=$D/{raw}-{h8}.out; export SAMPLECI_TEST_REQUIRE_PREREQS=1; {env}"
+            f"{tl}cargo test --locked --no-fail-fast {args} -- {filt}--test-threads=1 > $R 2>&1; r=$?; echo \"RAW=$R rc=$r\"; "
+            "grep -aE 'MEASURE|OPT-IN' $R | cut -c1-500; grep -aE '^test .*(FAILED|ok)$' $R | head -n 40; "
+            "grep -aE -A4 'panicked at' $R | cut -c1-600 | head -n 80; grep -aE '^error' -A14 $R | head -n 40; "
+            "grep -aE '^test result:|SELF-SKIP|OPT-IN:' $R | cut -c1-300; "
+            "n=$(grep -aE '^test result:' $R | grep -oE '[0-9]+ (passed|failed)' | awk '{s+=$1} END {print s+0}'); "
+            f"echo \"RAN=$n bar={bar} rc=$r\"; [ \"$n\" -ge {bar} ] || exit 5; "
+            "grep -aqE \"^test result:.* [1-9][0-9]* failed\" $R && exit 6; exit $r )")
+F = "pr_2026_12_17_replica_second_location_repro_tests::"
+API = "-p sample_project-api --features test-license-injection --test "
+SD = "-p sample_storage-api --features test-hooks --test "
+FMT = "T:rustfmt|cargo fmt --all -- --check"
+def write(path, lines):
+    open(path, "w").write("\n".join(lines) + "\n"); print(path, len(lines))
+if len(sys.argv) == 1:
+    # A RED 4e2df4a7
+    h = "4e2df4a7"
+    write("/tmp/lane_six/s-l1ro17700-4cda.txt", [FMT,
+      mk("sample_project-api-api_22-r7-first-location-refused-RED", "l1ro-r7", h, API + "api_22", F + "r7_a_copy_the_first_location_refused_is_never_recorded_present_there --exact --nocapture ", 1)])
+    # A GREEN 2e114056
+    h = "2e114056"
+    write("/tmp/lane_six/s-l1rp17700-2a68.txt", [FMT,
+      mk("sample_project-api-api_22-replica-second-location-repro", "l1rp-a22", h, API + "api_22", F + " --nocapture ", 8),
+      mk("sample_project-api-api_09-replica-sync-storage-uri", "l1rp-rs", h, API + "api_09", "pr_2026_10_02_replica_sync_storage_uri_tests:: ", 8),
+      mk("sample_storage-api-s3-saves-recorded-for-every-location", "l1rp-s3", h, "-p sample_storage-api --test pr_2026_12_19_s3_saves_recorded_for_every_location_tests", "--nocapture ", 4, aof=True),
+      mk("sample_storage-api-part-try-after-finish-cells-late-part", "l1rp-pt", h, SD + "pr_2026_12_18_part_try_after_finish_tests --test pr_2026_12_18_part_try_cells_tests --test pr_2026_12_18_late_part_tests", "", 11, aof=True),
+      mk("sample_project-api-api_04-refuse-removing-shared-location", "l1rp-rr", h, API + "api_04", "pr_2026_12_17_refuse_removing_shared_location_tests:: ", 5),
+      mk("sample_project-api-api_17-default-install-keeps-one-copy", "l1rp-dk", h, API + "api_17", "pr_2026_12_17_default_install_keeps_one_copy_tests:: ", 1),
+      mk("sample_project-storage-construction-lib", "l1rp-sc", h, "-p sample_project-storage-construction --lib", "", 10),
+      mk("sample_project-db-lib-replica_journal", "l1rp-db", h, "-p sample_project-db --lib", "replica_journal:: ", 7),
+      mk("sample_project-api-api_22-c1-measure-confirm-1000", "l1rp-c1", h, API + "api_22", F + "c1_measure_the_confirm_cost_per_thousand_saves --exact --nocapture ", 1, env="export SAMPLECI_MEASURE_CONFIRM_SAVES=1000; "),
+      mk("sample_project-api-api_22-t1-measure-save-timing-200", "l1rp-t1", h, API + "api_22", F + "t1_measure_save_latency --exact --nocapture ", 1, env="export SAMPLECI_MEASURE_SAVE_TIMING=200; ")])
+    # B 71f4fce9
+    h = "71f4fce9"
+    write("/tmp/lane_six/s-l1rq17708-e7c1.txt", [FMT,
+      mk("sample_project-db-lib-replica_journal", "l1rq-db", h, "-p sample_project-db --lib", "replica_journal:: ", 7),
+      mk("sample_project-storage-construction-lib", "l1rq-sc", h, "-p sample_project-storage-construction --lib", "", 10),
+      mk("sample_project-api-api_22-replica-second-location-repro", "l1rq-a22", h, API + "api_22", F + " --nocapture ", 16),
+      mk("sample_project-api-api_22-b9-measure-sweep-1000", "l1rq-b9", h, API + "api_22", F + "b9_measure_the_sweep_cost_per_thousand_versions --exact --nocapture ", 1, env="export SAMPLECI_MEASURE_SWEEP_VERSIONS=1000; "),
+      mk("sample_project-api-api_04-refuse-removing-shared-location", "l1rq-rr", h, API + "api_04", "pr_2026_12_17_refuse_removing_shared_location_tests:: ", 5),
+      mk("sample_project-api-api_09-replica-sync-storage-uri", "l1rq-rs", h, API + "api_09", "pr_2026_10_02_replica_sync_storage_uri_tests:: ", 8),
+      mk("sample_project-api-api_17-default-install-keeps-one-copy", "l1rq-dk", h, API + "api_17", "pr_2026_12_17_default_install_keeps_one_copy_tests:: ", 1),
+      mk("sample_storage-api-s3-saves-recorded-for-every-location", "l1rq-s3", h, "-p sample_storage-api --test pr_2026_12_19_s3_saves_recorded_for_every_location_tests", "--nocapture ", 4, aof=True),
+      mk("sample_project-api-api_22-c1-measure-confirm-1000", "l1rq-c1", h, API + "api_22", F + "c1_measure_the_confirm_cost_per_thousand_saves --exact --nocapture ", 1, env="export SAMPLECI_MEASURE_CONFIRM_SAVES=1000; ")])
+if len(sys.argv) > 1 and sys.argv[1] == "c":
+    h = "040bba8c"
+    write("/tmp/lane_six/s-l1ru17718-59a9.txt", [FMT,
+      mk("sample_project-api-api_22-s2-c2-c3-RED", "l1ru-sc", h, API + "api_22",
+         F + "s2_cancelling_the_removal_brings_saving_back " + F + "c2_a_location_holding_the_only_checked_copy_is_removed_only_once_another_has_one " + F + "c3_saves_racing_a_removal_never_end_with_their_only_copy_on_the_removed_location --exact --nocapture ", 3)])
+    h = "ff08aeab"; L = []
+    for t, n in [("pr_2026_12_18_writeback_earlier_version_tests", 9), ("pr_2026_11_21_s3_list_versions_paging_tests", 4), ("pr_2026_06_08_list_object_versions_flat_key_tests", 7), ("pr_2026_06_08_marker_versioned_delete_roundtrip_tests", 8), ("pr_2026_11_22_s3_delete_marker_restores_tests", 2)]:
+        L.append(mk("sample_storage-api-" + t, "l5vl-" + t.split("_tests")[0][-22:].strip("_"), h, "-p sample_storage-api --test " + t, "", n, aof=True))
+    write("/tmp/lane_six/s-l5vl-e081.txt", [FMT] + L)
