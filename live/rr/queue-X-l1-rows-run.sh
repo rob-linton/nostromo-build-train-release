@@ -21,7 +21,7 @@ steps=(); real=0; for s in "$@"; do
   # --test <stem>` command becomes one run per stem with the sha's scripts/api-test-fold.py, each after its own "=== fold stem" marker
   # (FOLD-TX line). A pre-fold sha, or a step without sample_project-api + --test: byte-identical. Refused (FOLD-TX-REFUSED): no launch.
   l6_fold_tx "$H" "$s" || { echo "ERROR: fold translation refused for ${T} step ${s%%|*} at ${H:0:8} (FOLD-TX-REFUSED above); nothing launched"; exit 2; }; s=$L6_FTX_STEP
-  st="${s//@TL@/$TL}"
+  case "$s" in *api-fold-ci-run.sh*) st="${s//@TL@/env FOLD_FRESH_DB=1 $TL}";; *) st="${s//@TL@/$TL}";; esac   # L6 19 Dec (observer ~15:05 via XO, #87681 merged): an api fold step (api-fold-ci-run.sh) runs its lane with FOLD_FRESH_DB=1, a fresh lane DB before each file, as GitHub does
   # L9 10 Dec (observer ruling via XO, wrong-verdict class): a BARE gate step (bash ../scripts/x.sh, python3 ../scripts/x.py or the
   # env -C .. forms, label = the gate's own T:<x>) gets queue-X-gaterow's step shape and its GATEEV lines (l6-gateev.snip), so the
   # signer's existing strict reader grades it as a gate row. Every other step is unchanged (rowsrun-gateev.sh).
