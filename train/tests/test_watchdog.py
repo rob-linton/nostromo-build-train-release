@@ -1131,6 +1131,29 @@ def l3_sched_security_no_data_is_could_not_look():
 
 
 @case
+def l4_memory_brake():
+    """20 Dec 2026 (observer): the slot trial 17 -> 19 -> 21 goes back on a new memory kill or 10 min of 0 effective memory."""
+    calm = [(NOW - 3000 + 30 * i, 19.0, 10) for i in range(100)]
+    eq(W.rule_memory_brake(healthy(mem=calm)), [])
+    kill = calm[:-5] + [(t, e, 11) for t, e, _ in calm[-5:]]
+    eq([(x.id, x.severity) for x in W.rule_memory_brake(healthy(mem=kill))], [("MEMORY-BRAKE oom", "warn")])
+    zero = [(t, 0.0 if t > NOW - 700 else 19.0, 10) for t, _, _ in calm]
+    eq(ids(W.rule_memory_brake(healthy(mem=zero))), ["MEMORY-BRAKE zero"])
+    short = [(t, 0.0 if t > NOW - 300 else 19.0, 10) for t, _, _ in calm]
+    eq(W.rule_memory_brake(healthy(mem=short)), [], "5 minutes at 0 is not 10")
+    blip = [(t, 0.0 if t > NOW - 700 and t != calm[-3][0] else 19.0 if t <= NOW - 700 else 1.0, 10) for t, _, _ in calm]
+    eq(W.rule_memory_brake(healthy(mem=blip)), [], "one sample above 0 breaks the run")
+    eq(W.rule_memory_brake(healthy(mem=None)), [], "an unread log is not a brake")
+    # the reader: worker_b HOST lines only, the last 70 minutes
+    p = os.path.join(TMP, "mem-samples.log")
+    with open(p, "w") as fh:
+        for t, e, k in [(NOW - 5000, 0, 9), (NOW - 60, 7, 10), (NOW - 30, 3, 11)]:
+            fh.write(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t)) + f" worker_b HOST mem_total_kb=1 avail_eff_g={e} oom_kill={k} rows=3\n")
+        fh.write(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 20)) + " worker_b ROW tag=x avail_eff_g=0 oom_kill=99\n")
+    eq([(e, k) for _, e, k in W.mem_facts(NOW, p)], [(7.0, 10), (3.0, 11)])
+
+
+@case
 def l2_github_quota_reads_the_graphql_endpoint():
     """20 Dec 2026: the endpoint is answered by two counters (reset 23:02:00Z, the rate_limit page's, and another); at 09:29
     AEDT the other was at 0 while the page said 3868; the loops failed for ~40 min and GITHUB-QUOTA never fired."""
@@ -1952,7 +1975,12 @@ def units_have_the_agreed_settings():
         assert os.path.exists(os.path.join(REPO, ex_end.split()[0])), f"{n}: its script is not in the repo"
         if len(ex_end.split()) == 3:     # the wrapper's two arguments: the watch script must be beside it
             assert os.path.exists(os.path.join(REPO, "train", "sched", ex_end.split()[2])), f"{n}: its watch script is not in the repo"
-    eq(sorted(os.listdir(UNITS)), ["train-caphead-watch.service", "train-charge-watch.service", "train-disk-janitor.service", "train-disk-janitor.timer", "train-drift.service", "train-drift.timer", "train-evlog.service",
+    lines = open(os.path.join(UNITS, "train-chargewin-brake.service")).read().splitlines()   # optimiser 20 Dec: the charge-window brake
+    for must in ("Restart=always", "RestartSec=30", "WantedBy=default.target", "WorkingDirectory=%h/src/build-train", "Environment=HOME=%h",
+                 "ExecStart=/usr/bin/python3 -B %h/src/build-train/train/sched/charges/chargewin-brake.py"):
+        assert must in lines, f"train-chargewin-brake: missing {must}"
+    assert os.path.exists(os.path.join(REPO, "train", "sched", "charges", "chargewin-brake.py"))
+    eq(sorted(os.listdir(UNITS)), ["train-caphead-watch.service", "train-charge-watch.service", "train-chargewin-brake.service", "train-disk-janitor.service", "train-disk-janitor.timer", "train-drift.service", "train-drift.timer", "train-evlog.service",
                                    "train-floor-watch.service", "train-live-page.service", "train-live-serve.service", "train-load-sampler.service", "train-next-watch.service", "train-page-forward.service", "train-page-forward.timer", "train-reaper.service",
                                    "train-sched-guard.service", "train-watchdog.service"])
 

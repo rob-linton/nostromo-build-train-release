@@ -74,6 +74,8 @@ CAP_MIN_SAMPLES = _env("CAP_MIN_SAMPLES", 5)             # a 90th percentile of 
 DRIFT_STALE_S = _env("DRIFT_STALE_S", 1800)
 GH_MIN_REMAINING = _env("GH_MIN_REMAINING", 800)
 GH_EVERY_S = _env("GH_EVERY_S", 300)
+MEM_SAMPLES = os.path.expanduser(os.environ.get("TRAIN_WD_MEM_SAMPLES", "~/train-v3/mem-samples.log"))   # load-sampler.sh MEMOUT
+MEM_ZERO_S = _env("MEM_ZERO_S", 600)          # effective free memory at 0 this long running: the slot trial's brake (observer 20 Dec)
 SCHED_SECURITY_TAGS = ("l6dnsched",)   # scheduled security rows (the nightly cargo-deny + cargo-audit row, rr/lintcut/sched-deny-audit.sh)
 SCHED_SECURITY_LOOK_S = _env("SCHED_SECURITY_LOOK_S", 36 * 3600)   # read the newest one ended in this window (it runs nightly)
 GH_GQL_READS = _env("GH_GQL_READS", 6)          # reads of the GraphQL endpoint per quota check (two counters answer it)
@@ -1758,6 +1760,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["gate_holds"] = {n: i for n, _ in GATE_HOLDS for i in [file_info(os.path.join(T.RR, n), 120)] if i}
     f["window_priority"] = inject["window_priority"] if "window_priority" in inject else window_priority_facts()   # L6 15 Dec
     f["review_verdict"] = inject["review_verdict"] if "review_verdict" in inject else review_verdict_facts()   # optimiser 16 Dec
+    f["mem"] = inject["mem"] if "mem" in inject else mem_facts(now)   # optimiser 20 Dec: the slot trial's memory brake
     try:   # per-change hold files: HOLD-<number>.txt exactly (released ones carry a suffix)
         f["pr_holds"] = sorted(int(m.group(1)) for m in (re.match(r"^HOLD-(\d+)\.txt$", n) for n in os.listdir(T.RR)) if m)
     except OSError:
@@ -4123,6 +4126,52 @@ def rule_sched_security(f):
     return out
 
 
+def mem_facts(now, path=None):
+    """worker_b's HOST memory lines from the load sampler's memory log, last 70 minutes: [(t, avail_eff_g, oom_kill)]."""
+    out = []
+    try:
+        with open(path or MEM_SAMPLES, "rb") as fh:
+            fh.seek(0, 2); fh.seek(max(0, fh.tell() - 8 * 1024 * 1024))
+            for raw in fh.read().decode("utf-8", "replace").splitlines():
+                if " worker_b HOST " not in raw:
+                    continue
+                try:
+                    t = calendar.timegm(time.strptime(raw[:20], "%Y-%m-%dT%H:%M:%SZ"))
+                except ValueError:
+                    continue
+                if t < now - 4200:
+                    continue
+                d = dict(re.findall(r"(\w+)=(-?[\d.]+)", raw))
+                if "avail_eff_g" in d and "oom_kill" in d:
+                    out.append((t, float(d["avail_eff_g"]), int(float(d["oom_kill"]))))
+    except OSError:
+        return None
+    return out
+
+
+def rule_memory_brake(f):
+    """The slot trial's brake (the observer, 20 Dec 2026 10:25 AEDT: slots 17 -> 19 -> 21 on worker_b): a memory kill in the
+    last hour (oom_kill rose), or effective free memory (avail_eff_g, after the floor and the shm reserve) at 0 on every
+    sample for MEM_ZERO_S running. Either one: lane 6 puts the slots back to the previous count."""
+    m, now = f.get("mem"), f["now"]
+    if not m:
+        return []
+    out = []
+    kills = [k for t, _, k in m if now - t <= 3600]
+    if kills and max(kills) > min(kills):
+        out.append(Alert("MEMORY-BRAKE oom", "warn",
+                         f"worker_b had {max(kills) - min(kills)} memory kill(s) in the last hour (oom_kill {min(kills)} -> {max(kills)}). "
+                         "The slot trial's brake: lane 6 puts worker_b's slots back to the previous count (rr/SLOTS-RETIRED) and the "
+                         "killed row is read before it is called a test failure.", {"from": min(kills), "to": max(kills)}))
+    recent = [(t, e) for t, e, _ in m if now - t <= MEM_ZERO_S]
+    if recent and len(recent) >= MEM_ZERO_S // 60 and all(e <= 0 for _, e in recent) and m[0][0] <= now - MEM_ZERO_S:
+        out.append(Alert("MEMORY-BRAKE zero", "warn",
+                         f"worker_b's effective free memory has been 0 on every sample for {dur(MEM_ZERO_S)} ({len(recent)} samples). "
+                         "The slot trial's brake: lane 6 puts worker_b's slots back to the previous count (rr/SLOTS-RETIRED).",
+                         {"samples": len(recent)}))
+    return out
+
+
 # (rule, alert-id prefix, reads the state store's host/row tables)
 LAUNCH_BUDGET = 40    # row launches per change: the first white paper's 90th percentile
 
@@ -4175,7 +4224,8 @@ RULES = (
     (rule_sched, "SCHED-", True),
     (rule_signer_round, "SIGNER-ROUND-", False),
     (rule_nothing_placed, "NOTHING-", True),
-    (rule_sched_security, "SECURITY-SCHED-", True),       # optimiser 20 Dec (observer P2): NO DATA on a scheduled security row              # optimiser 18 Dec (observer): ready heads with nothing running or placed
+    (rule_sched_security, "SECURITY-SCHED-", True),
+    (rule_memory_brake, "MEMORY-BRAKE", False),           # optimiser 20 Dec (observer): the slot trial's brake       # optimiser 20 Dec (observer P2): NO DATA on a scheduled security row              # optimiser 18 Dec (observer): ready heads with nothing running or placed
 )
 
 
