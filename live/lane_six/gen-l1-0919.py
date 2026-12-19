@@ -85,3 +85,12 @@ if len(sys.argv) > 1 and sys.argv[1] == "x":
     h = "1735bd6c"
     write("/tmp/lane_six/s-l1cx17496-3232.txt", [FMT,
       mk("sample_storage-api-pr_2026_12_17_s3_write_only_if_absent_tests", "l1cx-wia", h, "-p sample_storage-api --test pr_2026_12_17_s3_write_only_if_absent_tests", "", 7, aof=True)])
+if len(sys.argv) > 1 and sys.argv[1] == "m2c":
+    h = "cc7c3bfa"
+    write("/tmp/lane_six/s-l1mz-b13d.txt", [FMT,
+      mk("sample_project-api-api_22-m2c-drop-only-copy-matching-setting-no-confirm", "l1mz-m2c", h, API + "api_22", F + "m2c_dropping_the_only_copy_from_a_matching_setting_without_confirmation --exact --nocapture ", 1)])
+if len(sys.argv) > 1 and sys.argv[1] == "cc":
+    h = "cbadf089"; LD = "echo LOAD-AT-START $(cut -d' ' -f1-3 /proc/loadavg) utc=$(date -u +%H:%M:%SZ); "
+    write("/tmp/lane_six/s-l1mq-410a.txt", [FMT,
+      mk("sample_project-api-api_22-c1-confirm-1000x1MiB", "l1mq-c1m", h, API + "api_22", F + "c1_measure_the_confirm_cost_per_thousand_saves --exact --nocapture ", 1, env=LD + "export SAMPLECI_MEASURE_CONFIRM_SAVES=1000 SAMPLECI_MEASURE_CONFIRM_BODY_BYTES=1048576; "),
+      mk("sample_project-api-api_22-c1-confirm-100x16MiB", "l1mq-c16", h, API + "api_22", F + "c1_measure_the_confirm_cost_per_thousand_saves --exact --nocapture ", 1, env=LD + "export SAMPLECI_MEASURE_CONFIRM_SAVES=100 SAMPLECI_MEASURE_CONFIRM_BODY_BYTES=16777216; ")])
