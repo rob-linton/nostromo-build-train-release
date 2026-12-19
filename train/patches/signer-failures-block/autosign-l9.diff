@@ -1,0 +1,25 @@
+--- autosign-l9.py.live	2026-12-20 10:00:17.801601128 +1100
++++ autosign-l9.py	2026-12-20 10:00:17.850815132 +1100
+@@ -216,16 +216,18 @@
+       if (l ~ /^ *Running /) { x=l; if (x ~ /\/deps\/[^)]+\)/) { sub(/^.*\/deps\//, "", x); sub(/\).*$/, "", x); sub(/-[0-9a-f]+$/, "", x); em("R", x) } return }
+       if (l ~ /^ *Doc-tests /) { em("R", "doctest"); return }
+       if (l ~ /^test .+ \.\.\. FAILED$/) { x=l; sub(/^test /, "", x); sub(/ \.\.\. FAILED$/, "", x); em("F", x); return }
+-      if (l ~ /^---- .+ stdout ----$/) { x=l; sub(/^---- /, "", x); sub(/ stdout ----$/, "", x); em("S", x); return }
+-      if (l ~ /^test result: FAILED\. [0-9]+ passed; [0-9]+ failed/) { x=l; sub(/^test result: FAILED\. [0-9]+ passed; /, "", x); em("T", x+0); return }
++      if (l ~ /^---- .+ stdout ----$/) { fb=0; x=l; sub(/^---- /, "", x); sub(/ stdout ----$/, "", x); em("S", x); return }
++      if (l ~ /^failures:$/) { fb=1; return }   # optimiser 20 Dec (P2 signer-misses-names-with-nocapture): cargo's summary block
++      if (fb && l ~ /^    [A-Za-z0-9_:]+$/) { x=l; sub(/^ +/, "", x); em("F", x); return }   # names every failure, whatever --nocapture did to the "test X ... FAILED" lines
++      if (l ~ /^test result: FAILED\. [0-9]+ passed; [0-9]+ failed/) { fb=0; x=l; sub(/^test result: FAILED\. [0-9]+ passed; /, "", x); em("T", x+0); return }
+       if (l ~ /^--- [A-Za-z0-9_]+::[^ ]+ \(stdout\)/) { x=l; sub(/^--- /, "", x); sub(/ \(stdout\).*$/, "", x); em("V", x); return }
+       if (l ~ /^ *FAILED [A-Za-z0-9_]+: [0-9]+ failed$/) { x=l; sub(/^ *FAILED /, "", x); em("W", x); return }
+       if (l ~ /^GATEEV-BAD /) { x=l; sub(/^GATEEV-BAD +/, "", x); em("B", x); return }
+       if (l ~ /^GATEEV-VERDICT script=/) { x=l; sub(/^GATEEV-VERDICT /, "", x); em("G", x); return }
+       if (l ~ /^ *`-p [^`]+`$/) { x=l; sub(/^ *`/, "", x); sub(/`$/, "", x); em("X", x); return }
+       if (l ~ /^error\[E[0-9]+\]|^error: could not compile|\(signal: [0-9]+|^thread .main. panicked|panicked while panicking|^error: (no test target|package ID specification|failed to run|failed to compile)|^Killed$|^memory allocation of [0-9]+ bytes failed/) { em("E", substr(l, 1, 160)); return } }
+-    BEGIN { n=0; ov=0; raw="" }
+-    /^== rc=[0-9]+ / { if (raw != "") { r=raw; n=0; ov=0; while ((getline y < r) > 0) an(y); close(r) } if ($2 != "rc=0") { for (i=1; i<=n; i++) print "@@FI " F " " $3 " " b[i]; if (ov) print "@@FI " F " " $3 " O -" } n=0; ov=0; raw=""; next }
++    BEGIN { n=0; ov=0; raw=""; fb=0 }
++    /^== rc=[0-9]+ / { if (raw != "") { r=raw; n=0; ov=0; fb=0; while ((getline y < r) > 0) an(y); close(r) } if ($2 != "rc=0") { for (i=1; i<=n; i++) print "@@FI " F " " $3 " " b[i]; if (ov) print "@@FI " F " " $3 " O -" } n=0; ov=0; raw=""; next }
+     { if (match($0, /RAW=\/[^ ;]+/)) { rp=substr($0, RSTART+4, RLENGTH-4); if ((getline rpl < rp) >= 0) { close(rp); raw=rp } }; an($0) }' "$f"   # L9 12 Dec INHERITED (Captain #1): a red step's failing test names, gate bad lines and crash markers
+   awk -v F="$f" 'function rst() { nb=0; ns=0; nsb=0; nfl=0; nxo=0; nxb=0; split("", bm) }
+     BEGIN { rst() }
