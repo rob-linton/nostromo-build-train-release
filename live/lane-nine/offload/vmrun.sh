@@ -130,6 +130,17 @@ fi
 [ -n "$why" ] && echo "VMRUN skipped:$why" | tee -a "$LOG"
 echo "VMRUN HELD $pick kind=$kind lane=$lane wt=$WT rel=${REL:-.} $(date -u +%TZ) log=$LOG" | tee -a "$LOG"
 
+# L5 20 Dec (vmrun orphans): a killed vmrun drops its ssh and its hold, but the remote command runs on (a cargo step
+# writing to a file never meets SIGPIPE), so the next run on that helper shared its copy and /tmp with the orphan. Each run
+# writes its process group and nonce to ~/.vmrun-run.pg; under the next hold, a group still alive whose processes carry
+# that run's VMRUN_RUN nonce is an orphan (the hold proves no live run owns the helper) and is stopped before the copy.
+REAP='f=~/.vmrun-run.pg; if [ -s "$f" ]; then read -r pg nonce < "$f"; me=$(ps -o pgid= $$ | tr -d " ")
+if [ -n "$pg" ] && [ -n "$nonce" ] && [ "$pg" != "$me" ]; then hit=""
+for p in $(pgrep -g "$pg" 2>/dev/null); do grep -qa "VMRUN_RUN=$nonce" /proc/$p/environ 2>/dev/null && { hit=1; break; }; done
+if [ -n "$hit" ]; then echo "VMRUN-REAP orphan of an earlier run stopped: pgid=$pg run=$nonce"; kill -TERM -- -"$pg" 2>/dev/null
+for i in 1 2 3 4 5 6 7 8 9 10; do pgrep -g "$pg" >/dev/null 2>&1 || break; sleep 1; done; kill -KILL -- -"$pg" 2>/dev/null; fi; fi; fi; rm -f "$f"'
+sshh "bash -c $(printf %q "$REAP")" </dev/null 2>&1 | tee -a "$LOG"
+
 # --- copy the worktree (no .git, no build outputs) into the helper's copy, under the hold
 sshh "mkdir -p ~/$RDIR ~/$TGT" </dev/null || { echo "VMRUN mkdir failed on $pick" | tee -a "$LOG"; exit 4; }
 t0=$SECONDS
@@ -157,7 +168,7 @@ pre="cd ~/$RDIR/${REL} && export PATH=$PFX:\$PATH CARGO_TARGET_DIR=\$HOME/$TGT C
 [ $kind = flutter ] || pre="$pre && { touch ~/$RDIR/backend/crates/sample_project-api-test-fold/build.rs ~/$RDIR/backend/crates/sample_project-api/tests/fold/build_fold.rs 2>/dev/null; true; }"
 [ $kind = flutter ] && pre="$pre && (flutter pub get >/dev/null 2>&1 || flutter pub get)"
 NONCE=$(od -An -N8 -tx8 /dev/urandom | tr -d ' ')
-RCMD="echo VMRUN-START \$(hostname) \$(date -u +%FT%TZ); ($pre && $CMD); r=\$?; echo VMRUN-RC-$NONCE=\$r; exit \$r"
+RCMD="export VMRUN_RUN=$NONCE; echo \"\$(ps -o pgid= \$\$ | tr -d ' ') $NONCE\" > ~/.vmrun-run.pg; echo VMRUN-START \$(hostname) \$(date -u +%FT%TZ); ($pre && $CMD); r=\$?; rm -f ~/.vmrun-run.pg; echo VMRUN-RC-$NONCE=\$r; exit \$r"
 sshh "bash -c $(printf %q "$RCMD")" </dev/null 2>&1 | tee -a "$LOG"
 src=${PIPESTATUS[0]}
 release
