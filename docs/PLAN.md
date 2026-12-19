@@ -28,6 +28,10 @@ by Monday morning.
    `/var/tmp/lane-nine` is changed only in a gap the XO names. Everything else (the new repo, new services, the build
    servers, stopping an empty machine) is "tell, then do".
 8. Five pacing settings (gap, charge, load hold, picker flag, yield governor) are under a trial: tell the XO first.
+9. No merge hold over release scope (the Captain, terminal, 20 Dec 2026 about 09:1x AEDT: [private quotation omitted]; standing: [private quotation omitted]). A PR is never held because it is not in the coming release, "to
+   FINAL" or "after the cut". What merges before a cut ships in it; the cut is pinned and what landed is reported
+   afterwards (his release-39 rule, 10 Dec). Holds that stay: a dependency on another PR, a red or the sign bar, and
+   his own. The optimiser lifted 86 such holds at 22:13-22:20Z 19 Dec (rr/CHANGES).
 
 ## 3. Design decision: rebuild the machinery, keep the rules
 
