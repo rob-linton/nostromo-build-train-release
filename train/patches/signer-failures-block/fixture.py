@@ -16,7 +16,7 @@ exec(compile(ast.Module(body=[fn], type_ignores=[]), 'inh_items', 'exec'), ns)
 inh_items = ns['inh_items']
 a = collect.index("awk -v F=\"$f\" 'function em(k, v)")
 b = collect.index("' \"$f\"   # L9 12 Dec INHERITED", a)
-prog = collect[a + len("awk -v F=\"$f\" '"):b].replace('%%', '%')
+prog = collect[a + len("awk -v F=\"$f\" '"):b]
 
 def grade(log):
     with tempfile.NamedTemporaryFile('w', suffix='.log', delete=False) as t:
@@ -54,10 +54,16 @@ cases = {
    frozenset({'api_05::a::two'})),
 }
 fails = 0
+# the shell quoting: COLLECT runs as a bash script on the host, so it must parse there (L9 20 Dec: an apostrophe in an awk
+# comment ended the single quote early; the cases below lift the awk in Python and could not see it)
+sh = subprocess.run(['bash', '-n'], input=collect, capture_output=True, text=True)
+ok = sh.returncode == 0
+fails += not ok
+print(('PASS ' if ok else 'FAIL ') + 'COLLECT parses as bash (bash -n)' + ('' if ok else ': ' + sh.stderr.strip()[:200]))
 for name, (log, want) in cases.items():
     got, why = grade(log)
     ok = got == want
     fails += not ok
     print(('PASS ' if ok else 'FAIL ') + name + ('' if ok else f': got {sorted(got) if got else None} ({why})'))
-print(f'{len(cases) - fails} of {len(cases)} pass')
+print(f'{len(cases) + 1 - fails} of {len(cases) + 1} pass')
 sys.exit(1 if fails else 0)

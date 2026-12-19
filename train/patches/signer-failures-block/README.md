@@ -11,8 +11,14 @@ For lane 9 (`/var/tmp/lane-nine/autosign-l9.py` is lane 9's file), through the X
   the same kind as before; names are a set, so plain output that prints both forms counts each once). A `---- X stdout ----`
   line or the `test result:` line ends the block, so an indented word inside a stdout block is never a name.
 - Live file at staging: sha256 in LIVE-SHA (copy: autosign-l9.py.live). Patched: autosign-l9.py; diff: autosign-l9.diff.
-- Test: `python3 fixture.py autosign-l9.py.live` fails 1 of 3 ("binary api_05: 2 failed but 0 named", the 18 Dec message);
-  `python3 fixture.py autosign-l9.py` passes 3 of 3. The fixture takes the awk and inh_items() out of the file; it runs nothing else.
+- Test: `python3 fixture.py autosign-l9.py.live` passes 3 of 4 and fails the nocapture case ("binary api_05: 2 failed but 0 named",
+  the 18 Dec message); `python3 fixture.py autosign-l9.py` passes 4 of 4. The fixture takes the awk and inh_items() out of the
+  file and runs nothing else, plus `bash -n` on the whole COLLECT script.
+- v2 (20 Dec, L9's review of v1 6da5c1e6): v1 had an apostrophe in an awk comment inside COLLECT's single-quoted awk
+  argument, so COLLECT failed `bash -n` ("syntax error near unexpected token `{'") and would have failed every collect. v2
+  rewords both comments with no apostrophe, adds the `bash -n` case (v1 fails it), and sets GRADE_VERSION to
+  '2026-12-20.failblock+sec:' (the old value kept on the next line as a comment) because verdicts change. L9: renumber it
+  to your scheme if you prefer.
 - No build work, no re-runs: it changes how an existing log is read.
 - Install (L9): check the live sha still equals LIVE-SHA (else re-apply the diff on the live file and re-run the fixture), .bak,
   copy, `python3 -m py_compile`, `python3 fixture.py /var/tmp/lane-nine/autosign-l9.py`, a CHANGES.md line. Undo: restore the .bak.
