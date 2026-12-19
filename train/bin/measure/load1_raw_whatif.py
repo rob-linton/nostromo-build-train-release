@@ -20,7 +20,11 @@ def win_for(w, a1):
     return sh if (lv is None or a1 <= lv) else lg
 RR = '/var/tmp/example-lane/rr'
 rules = []
-for line in open(os.path.join(RR, 'PICK-CHARGE-BY-KIND'), errors='replace'):
+try:   # rr/PICK-CHARGE-BY-KIND was retired (archived); without it every start takes the flat charge (20 Dec)
+    _charge_lines = open(os.path.join(RR, 'PICK-CHARGE-BY-KIND'), errors='replace').read().splitlines()
+except OSError:
+    _charge_lines = []
+for line in _charge_lines:
     f = line.split('#', 1)[0].split(None, 1)
     if len(f) == 2 and re.match(r'^\d+(\.\d+)?$', f[0]):
         rules.append((float(f[0]), re.compile(f[1].strip().replace('[[:space:]]', r'\s').replace('[0-9]*', r'\d*'))))
