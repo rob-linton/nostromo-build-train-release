@@ -81,3 +81,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "f":
       mk("sample_project-api-api_22-replica-second-location-repro", "l1rv-a22", h, API + "api_22", F + " --nocapture ", 19),
       mk("sample_project-api-api_04-refuse-removing-shared-location", "l1rv-rr", h, API + "api_04", "pr_2026_12_17_refuse_removing_shared_location_tests:: ", 5),
       mk("sample_project-api-api_09-replica-sync-storage-uri", "l1rv-rs", h, API + "api_09", "pr_2026_10_02_replica_sync_storage_uri_tests:: ", 8)])
+if len(sys.argv) > 1 and sys.argv[1] == "x":
+    h = "1735bd6c"
+    write("/tmp/lane_six/s-l1cx17496-3232.txt", [FMT,
+      mk("sample_storage-api-pr_2026_12_17_s3_write_only_if_absent_tests", "l1cx-wia", h, "-p sample_storage-api --test pr_2026_12_17_s3_write_only_if_absent_tests", "", 7, aof=True)])
