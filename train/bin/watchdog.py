@@ -74,6 +74,7 @@ CAP_MIN_SAMPLES = _env("CAP_MIN_SAMPLES", 5)             # a 90th percentile of 
 DRIFT_STALE_S = _env("DRIFT_STALE_S", 1800)
 GH_MIN_REMAINING = _env("GH_MIN_REMAINING", 800)
 GH_EVERY_S = _env("GH_EVERY_S", 300)
+GH_GQL_READS = _env("GH_GQL_READS", 6)          # reads of the GraphQL endpoint per quota check (two counters answer it)
 FROZEN_ROW_S = _env("FROZEN_ROW_S", 2700)
 # A row's log is written at its start and at each step's end, and many rows are ONE long step: measured on the store
 # 3-6 Dec, 388 of 2,702 single-step rows ran over 45 min with a silent log and ended normally; the longest ran 162 min.
@@ -1487,7 +1488,8 @@ def gh_quota(prev, now):
     core from `gh api rate_limit` (a free call). graphql from the GraphQL endpoint's own rateLimit query: on 20 Dec 2026
     the rate_limit page said graphql 3868 of 5000 in the same second the endpoint said 0 (used 5004, another window), the
     loops failed for ~40 min and this alert never fired (the Captain, 09:33 AEDT, via the observer). A GraphQL call refused
-    for its rate limit counts as 0 left, so the alert fires; any other failure falls back to the rate_limit page's figure."""
+    for its rate limit counts as 0 left, so the alert fires; any other failure falls back to the rate_limit page's figure.
+    The endpoint is answered by two counters at random: up to GH_GQL_READS reads, the lowest counter is kept."""
     if prev and now - prev.get("t", 0) < GH_EVERY_S:
         return prev, False
     rc, out, err = T.run(["gh", "api", "rate_limit"], timeout=30)
@@ -1501,21 +1503,45 @@ def gh_quota(prev, now):
            "graphql": r["graphql"]["remaining"], "graphql_limit": r["graphql"]["limit"],
            "core_reset": r["core"].get("reset"), "graphql_reset": r["graphql"].get("reset"),
            "graphql_src": "the rate_limit page (the GraphQL endpoint was not read)"}
-    rc, out, err = T.run(["gh", "api", "graphql", "-f", "query={rateLimit{limit remaining resetAt}}"], timeout=30)
-    try:
-        q = json.loads(out)["data"]["rateLimit"] if rc == 0 else None
-    except (ValueError, KeyError, TypeError):
-        q = None
-    if q and q.get("remaining") is not None:
-        reset = q.get("resetAt")
+    # The endpoint is served by TWO counters with different resets, and each read is answered (and charged) by one of
+    # them (20 Dec 09:44 AEDT, measured by the observer and the optimiser: 3670 reset 23:02:00Z and 4570 reset 23:30:56Z
+    # in six reads; the 09:29 refusals came from the counter the rate_limit page does not show). Read up to GH_GQL_READS
+    # times, stop once two different resets are seen, keep the lowest per counter, and alert on the lowest. A read refused
+    # for its rate limit means a counter is empty: 0.
+    seen, refused, other_err = {}, None, None
+    for _ in range(GH_GQL_READS):
+        rc, out, err = T.run(["gh", "api", "graphql", "-f", "query={rateLimit{limit remaining resetAt}}"], timeout=30)
         try:
-            reset = calendar.timegm(time.strptime(reset, "%Y-%m-%dT%H:%M:%SZ")) if reset else None
+            q = json.loads(out)["data"]["rateLimit"] if rc == 0 else None
+        except (ValueError, KeyError, TypeError):
+            q = None
+        if q and q.get("remaining") is not None:
+            k = q.get("resetAt") or "?"
+            seen[k] = min(seen.get(k, q["remaining"]), q["remaining"])
+            rec["graphql_limit"] = q.get("limit") or rec["graphql_limit"]
+        elif re.search(r"rate limit|exceeded|secondary", (err or "") + (out or ""), re.I):
+            refused = one_line(err or out, 100)
+            break
+        else:
+            other_err = one_line(err or out, 80) or f"rc {rc}"
+        if len(seen) >= 2:
+            break
+    if refused:
+        rec.update(graphql=0, graphql_src="a GraphQL read was refused for its rate limit: " + refused)
+    elif seen:
+        low_reset, low = min(seen.items(), key=lambda kv: kv[1])
+        try:
+            low_reset_t = calendar.timegm(time.strptime(low_reset, "%Y-%m-%dT%H:%M:%SZ"))
         except ValueError:
-            pass
-        rec.update(graphql=q["remaining"], graphql_limit=q.get("limit") or rec["graphql_limit"], graphql_reset=reset,
-                   graphql_src="the GraphQL endpoint")
-    elif re.search(r"rate limit|exceeded|secondary", (err or "") + (out or ""), re.I):
-        rec.update(graphql=0, graphql_src="the GraphQL endpoint refused the call: " + one_line(err or out, 100))
+            low_reset_t = None
+        page = r["graphql"]["remaining"]
+        if low < page:
+            rec.update(graphql=low, graphql_reset=low_reset_t)
+        rec["graphql_src"] = ("the lowest of the GraphQL endpoint's counters (" +
+                              ", ".join(f"{v} reset {k[11:16]}Z" for k, v in sorted(seen.items())) +
+                              f") and the rate_limit page ({page})")
+    elif other_err:
+        rec["graphql_src"] = "the rate_limit page (the GraphQL endpoint was not read: " + other_err + ")"
     return rec, True
 
 

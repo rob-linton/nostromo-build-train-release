@@ -1105,29 +1105,50 @@ def l_github_quota():
 
 @case
 def l2_github_quota_reads_the_graphql_endpoint():
-    """20 Dec 2026: the rate_limit page said graphql 3868 of 5000 while the GraphQL endpoint said 0; the alert never fired."""
+    """20 Dec 2026: the endpoint is answered by two counters (reset 23:02:00Z, the rate_limit page's, and another); at 09:29
+    AEDT the other was at 0 while the page said 3868; the loops failed for ~40 min and GITHUB-QUOTA never fired."""
     page = json.dumps({"resources": {"core": {"remaining": 4701, "limit": 5000, "reset": 1797735720},
                                      "graphql": {"remaining": 3868, "limit": 5000, "reset": 1797735720}}})
-    def fake(gq):
+    def gq(rem, reset):
+        return (0, json.dumps({"data": {"rateLimit": {"limit": 5000, "remaining": rem, "resetAt": reset}}}), "")
+    A, B = "2026-12-19T23:02:00Z", "2026-12-19T22:30:54Z"
+    def fake(reads):
+        seq, asked = list(reads), []
         def run(cmd, timeout=120, **kw):
             if cmd[:3] == ["gh", "api", "rate_limit"]:
                 return (0, page, "")
             if cmd[:3] == ["gh", "api", "graphql"]:
-                return gq
+                asked.append(1)
+                return seq.pop(0) if seq else (1, "", "no more reads in this test")
             return (1, "", "not in this test")
+        run.asked = asked
         return run
     old = T.run
     try:
-        T.run = fake((0, json.dumps({"data": {"rateLimit": {"limit": 5000, "remaining": 0, "resetAt": "2026-12-19T22:30:54Z"}}}), ""))
+        # this morning: the first two reads land on the page's counter, the third on the empty one
+        T.run = fake([gq(3868, A), gq(3867, A), gq(0, B), gq(3866, A)])
         g, fresh = W.gh_quota(None, NOW)
-        eq((g["graphql"], g["core"], fresh, g["graphql_src"]), (0, 4701, True, "the GraphQL endpoint"))
+        eq((g["graphql"], g["core"], fresh), (0, 4701, True))
         eq(g["graphql_reset"], calendar.timegm((2026, 12, 19, 22, 30, 54, 0, 0, 0)))
-        eq(ids(W.rule_github_quota(healthy(gh=g))), ["GITHUB-QUOTA"], "the endpoint's 0 fires the alert")
-        T.run = fake((1, "", "GraphQL: API rate limit already exceeded for user ID 1. (RATE_LIMITED)"))
+        eq(len(T.run.asked), 3, "stops once two counters are seen")
+        eq(ids(W.rule_github_quota(healthy(gh=g))), ["GITHUB-QUOTA"], "the empty counter fires the alert")
+        # the other counter is fuller: the page's lower figure stands, no alert
+        T.run = fake([gq(4570, "2026-12-19T23:30:56Z"), gq(4569, "2026-12-19T23:30:56Z"), gq(3670, A)])
         g, _ = W.gh_quota(None, NOW)
-        eq(g["graphql"], 0, "a call refused for its rate limit counts as nothing left")
+        eq(g["graphql"], 3670 if 3670 < 3868 else 3868)
+        assert "4569 reset 23:30Z" in g["graphql_src"], g
+        eq(ids(W.rule_github_quota(healthy(gh=g))), [])
+        # a refusal after a healthy read: empty
+        T.run = fake([gq(4570, A), (1, "", "GraphQL: API rate limit already exceeded for user ID 1. (RATE_LIMITED)")])
+        g, _ = W.gh_quota(None, NOW)
+        eq(g["graphql"], 0, "a read refused for its rate limit counts as nothing left")
         eq(ids(W.rule_github_quota(healthy(gh=g))), ["GITHUB-QUOTA"])
-        T.run = fake((1, "", "connection reset"))
+        # one counter only, six reads: kept, no endless reading
+        T.run = fake([gq(4000 - i, A) for i in range(10)])
+        g, _ = W.gh_quota(None, NOW)
+        eq((g["graphql"], len(T.run.asked)), (3868 if 3868 < 3995 else 3995, W.GH_GQL_READS))
+        # every read fails for another reason: the page's figure, labelled
+        T.run = fake([(1, "", "connection reset")] * 6)
         g, _ = W.gh_quota(None, NOW)
         eq((g["graphql"], g["ok"]), (3868, True), "any other failure keeps the rate_limit page's figure")
         assert "not read" in g["graphql_src"], g
