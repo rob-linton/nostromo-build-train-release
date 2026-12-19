@@ -17,6 +17,7 @@ TOOLCHAINS="nightly-2026-04-12 1.92.0 1.94.0 1.99.0"   # what worker_b holds bes
 RUSTUP=1.29.3;     RUSTUP_SHA=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 NEXTEST=0.9.149;   NEXTEST_SHA=32d1d8c0567b7a80bee2bad8bb09125c846da96bc009b2de11ec08557290c770
 DENY=0.19.7;       DENY_SHA=c59ad86eb8b545c4b7b9833c074094fce4a99886f741e4286adec15870c0a726
+AUDIT=0.22.2;      AUDIT_SHA=7fb9497f8594b389e5fce5ef9b92db08432996895b2e0c5a0167a69ed445c428   # x86_64 musl; the nightly security row (cargo audit, check-lockfile-only-advisories.py)
 NODE=v24.22.3;     NODE_SHA=4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
 FLUTTER=3.44.2;    FLUTTER_COMMIT=d88099420e362b8694b76d0fb8eca5dd8cfc25fc
 say() { echo "== $(date -u +%TZ) $*"; }
@@ -107,11 +108,16 @@ phase_builder() {
   for f in "$pin" $TOOLCHAINS; do rustup toolchain list | grep -q "^$f" || rustup toolchain install "$f" --profile minimal -c clippy -c rustfmt; done
   rustup default "$pin"
   line_in_bashrc '[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"'
-  say "cargo-nextest $NEXTEST, cargo-deny $DENY, mdbook at the product's pin"
+  say "cargo-nextest $NEXTEST, cargo-deny $DENY, cargo-audit $AUDIT, mdbook at the product's pin"
   cargo nextest --version 2>/dev/null | grep -q " $NEXTEST" || { fetch https://get.nexte.st/$NEXTEST/linux $NEXTEST_SHA "$D/nextest.tgz"; tar -xzf "$D/nextest.tgz" -C ~/.cargo/bin; }
   f=cargo-deny-$DENY-x86_64-unknown-linux-musl
   cargo-deny --version 2>/dev/null | grep -q " $DENY\$" || {
     fetch https://github.com/EmbarkStudios/cargo-deny/releases/download/$DENY/$f.tar.gz $DENY_SHA "$D/deny.tgz"; tar -xzf "$D/deny.tgz" -C ~/.cargo/bin --strip-components=1 $f/cargo-deny; }
+  # The observer 20 Dec 2026: this machine was created on 19 Dec without cargo-audit, so the nightly deny+audit row's two audit
+  # steps (cargo-audit-backend, lockfile-only-advisories) read NO DATA until it was put in by hand at 12:49:59Z.
+  f=cargo-audit-x86_64-unknown-linux-musl-v$AUDIT
+  cargo-audit --version 2>/dev/null | grep -q " $AUDIT\$" || {
+    fetch https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv$AUDIT/$f.tgz $AUDIT_SHA "$D/audit.tgz"; tar -xzf "$D/audit.tgz" -C ~/.cargo/bin --strip-components=1 $f/cargo-audit; }
   git -C $C show origin/main:scripts/ensure-mdbook.sh > ~/ensure-mdbook.sh; RUSTUP_TOOLCHAIN=$pin bash ~/ensure-mdbook.sh < /dev/null; rm ~/ensure-mdbook.sh
   say "Node $NODE and Flutter"
   mkdir -p ~/opt; [ -x ~/opt/node-$NODE/bin/node ] || { fetch https://nodejs.org/dist/$NODE/node-$NODE-linux-x64.tar.xz $NODE_SHA "$D/node.txz"; tar -xJf "$D/node.txz" -C ~/opt; mv ~/opt/node-$NODE-linux-x64 ~/opt/node-$NODE; }
@@ -151,6 +157,7 @@ phase_check() {
   want rust "$(git -C ~/sample_project show origin/main:rust-toolchain.toml | sed -n 's/^channel = "\(.*\)"$/\1/p')" 'rustc --version'
   want nextest $NEXTEST 'cargo nextest --version'
   want deny $DENY 'cargo-deny --version'
+  want audit $AUDIT 'cargo-audit --version'
   want mdbook "$HOME/.cargo/bin/mdbook" 'command -v mdbook'
   want node $NODE 'node --version'
   want flutter Flutter 'flutter --version'

@@ -24,7 +24,7 @@ on 24.04 with PostgreSQL 16. The order, as the observer and the XO relayed it (1
 2. `bash bring.sh <instance-id>` pins the host key from the console, sends the product's source by git push, and runs `setup.sh`.
 3. `setup.sh check` prints one `CHECK` line for each part and fails if any is wrong. Every script can be run again safely.
 
-Every download is pinned: rustup, cargo-nextest, cargo-deny, Node and promtool by checksum, Flutter by commit. Still unpinned: the engine files that
+Every download is pinned: rustup, cargo-nextest, cargo-deny, cargo-audit (added 20 Dec: the machine was first built without it, so the nightly security row read NO DATA on its two audit steps), Node and promtool by checksum, Flutter by commit. Still unpinned: the engine files that
 `flutter precache` fetches, which Flutter picks by its own commit. A manual step found during bring-up goes into `setup.sh` the same day.
 
 Not covered yet, added in the order rows use them. A row that needs one is counted [private quotation omitted], never as a difference on 26.04: the Azurite stand-in and its certificates, `~/opt/buildcheck`,
