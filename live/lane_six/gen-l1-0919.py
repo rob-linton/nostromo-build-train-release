@@ -94,3 +94,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "cc":
     write("/tmp/lane_six/s-l1mq-410a.txt", [FMT,
       mk("sample_project-api-api_22-c1-confirm-1000x1MiB", "l1mq-c1m", h, API + "api_22", F + "c1_measure_the_confirm_cost_per_thousand_saves --exact --nocapture ", 1, env=LD + "export SAMPLECI_MEASURE_CONFIRM_SAVES=1000 SAMPLECI_MEASURE_CONFIRM_BODY_BYTES=1048576; "),
       mk("sample_project-api-api_22-c1-confirm-100x16MiB", "l1mq-c16", h, API + "api_22", F + "c1_measure_the_confirm_cost_per_thousand_saves --exact --nocapture ", 1, env=LD + "export SAMPLECI_MEASURE_CONFIRM_SAVES=100 SAMPLECI_MEASURE_CONFIRM_BODY_BYTES=16777216; ")])
+if len(sys.argv) > 1 and sys.argv[1] == "kr":
+    h = "43d5e799"
+    write("/tmp/lane_six/s-l1kr-bf2c.txt", [FMT,
+      mk("sample_project-api-api_23-storage-setting-keeps-replica-with-files-RED", "l1kr-a23", h, API + "api_23", "pr_2026_12_19_storage_setting_keeps_replica_with_files_tests:: --nocapture ", 5)])
