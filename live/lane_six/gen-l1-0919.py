@@ -54,3 +54,18 @@ if len(sys.argv) > 1 and sys.argv[1] == "c":
     for t, n in [("pr_2026_12_18_writeback_earlier_version_tests", 9), ("pr_2026_11_21_s3_list_versions_paging_tests", 4), ("pr_2026_06_08_list_object_versions_flat_key_tests", 7), ("pr_2026_06_08_marker_versioned_delete_roundtrip_tests", 8), ("pr_2026_11_22_s3_delete_marker_restores_tests", 2)]:
         L.append(mk("sample_storage-api-" + t, "l5vl-" + t.split("_tests")[0][-22:].strip("_"), h, "-p sample_storage-api --test " + t, "", n, aof=True))
     write("/tmp/lane_six/s-l5vl-e081.txt", [FMT] + L)
+if len(sys.argv) > 1 and sys.argv[1] == "e":
+    h = "617e3f6e"
+    write("/tmp/lane_six/s-l1mx-8465.txt", [FMT,
+      mk("sample_project-api-api_22-m1x-jobs-run-until-records-stop", "l1mx-m1x", h, API + "api_22", F + "m1x_the_jobs_run_until_the_records_stop_changing --exact --nocapture ", 1),
+      mk("sample_project-api-api_22-m2b-drop-only-copy-with-confirmation", "l1mx-m2b", h, API + "api_22", F + "m2b_dropping_the_only_copy_with_the_confirmation_the_server_asks_for --exact --nocapture ", 1)])
+    write("/tmp/lane_six/s-l1mt-8465.txt", [FMT,
+      mk("sample_project-api-api_22-t1-measure-save-timing-200-main", "l1mt-t1", h, API + "api_22", F + "t1_measure_save_latency --exact --nocapture ", 1, env="export SAMPLECI_MEASURE_SAVE_TIMING=200; ")])
+    h = "9fcace8c"
+    write("/tmp/lane_six/s-l1mc-bbf8.txt", [FMT,
+      mk("sample_project-api-api_22-c3-race-RED-evidence", "l1mc-c3", h, API + "api_22", F + "c3_saves_racing_a_removal_never_end_with_their_only_copy_on_the_removed_location --exact --nocapture ", 1)])
+if len(sys.argv) > 1 and sys.argv[1] == "w":
+    h = "1735bd6c"; L = []
+    for t, n, r in [("pr_2026_12_17_s3_write_only_if_absent_tests", 8, "wia"), ("pr_2026_12_17_s3_copy_conditions_tests", 4, "cc"), ("pr_2026_12_18_s3_archived_file_writes_tests", 14, "afw")]:
+        L.append(mk("sample_storage-api-" + t, "l1cw-" + r, h, "-p sample_storage-api --test " + t, "", n, aof=True))
+    write("/tmp/lane_six/s-l1cw17496-3232.txt", [FMT] + L)
