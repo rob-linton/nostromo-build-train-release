@@ -69,3 +69,15 @@ if len(sys.argv) > 1 and sys.argv[1] == "w":
     for t, n, r in [("pr_2026_12_17_s3_write_only_if_absent_tests", 8, "wia"), ("pr_2026_12_17_s3_copy_conditions_tests", 4, "cc"), ("pr_2026_12_18_s3_archived_file_writes_tests", 14, "afw")]:
         L.append(mk("sample_storage-api-" + t, "l1cw-" + r, h, "-p sample_storage-api --test " + t, "", n, aof=True))
     write("/tmp/lane_six/s-l1cw17496-3232.txt", [FMT] + L)
+if len(sys.argv) > 1 and sys.argv[1] == "f":
+    h = "b413403b"
+    write("/tmp/lane_six/s-l1my-ae10.txt", [FMT,
+      mk("sample_project-api-api_22-m1x-jobs-run-until-records-stop", "l1my-m1x", h, API + "api_22", F + "m1x_the_jobs_run_until_the_records_stop_changing --exact --nocapture ", 1),
+      mk("sample_project-api-api_22-m2b-drop-only-copy-with-confirmation", "l1my-m2b", h, API + "api_22", F + "m2b_dropping_the_only_copy_with_the_confirmation_the_server_asks_for --exact --nocapture ", 1)])
+    write("/tmp/lane_six/s-l1mt-ae10.txt", [FMT,
+      mk("sample_project-api-api_22-t1-measure-save-timing-200-main", "l1mt-t1", h, API + "api_22", F + "t1_measure_save_latency --exact --nocapture ", 1, env="export SAMPLECI_MEASURE_SAVE_TIMING=200; ")])
+    h = "4a7db495"
+    write("/tmp/lane_six/s-l1rv17718-fd11.txt", [FMT,
+      mk("sample_project-api-api_22-replica-second-location-repro", "l1rv-a22", h, API + "api_22", F + " --nocapture ", 19),
+      mk("sample_project-api-api_04-refuse-removing-shared-location", "l1rv-rr", h, API + "api_04", "pr_2026_12_17_refuse_removing_shared_location_tests:: ", 5),
+      mk("sample_project-api-api_09-replica-sync-storage-uri", "l1rv-rs", h, API + "api_09", "pr_2026_10_02_replica_sync_storage_uri_tests:: ", 8)])
