@@ -1,0 +1,18 @@
+# Build train v3: one of v3's own units. Edit in this repo, then copy to ~/.config/systemd/user and daemon-reload.
+# The brake on rr/PICK-CHARGE-WINDOW, the charge-window trial (the observer's YES, 20 Dec 2026). With no file in it idles;
+# with the file in it takes it out on its bar (train/sched/charges/chargewin-brake.py). As a unit it outlives every session.
+[Unit]
+Description=Build train v3: charge-window brake (chargewin-brake.py); takes rr/PICK-CHARGE-WINDOW out on its bar, nothing else
+
+[Service]
+Type=simple
+WorkingDirectory=%h/src/build-train
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -B %h/src/build-train/train/sched/charges/chargewin-brake.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

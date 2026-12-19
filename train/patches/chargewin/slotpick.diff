@@ -1,0 +1,16 @@
+--- slotpick.sh.live	2026-12-20 10:09:42.519975727 +1100
++++ slotpick.sh	2026-12-20 10:09:42.541407564 +1100
+@@ -741,6 +741,13 @@
+ PFLOOR=${SLOTPICK_GAP_FLOOR_LOAD:-48}; PGAPLO=${SLOTPICK_HOST_GAP_LOW_S:-10}
+ [[ "$PFLOOR" =~ ^[0-9]+(\.[0-9]+)?$ ]] || PFLOOR=48; [[ "$PGAPLO" =~ ^[0-9]+$ ]] || PGAPLO=10
+ [[ "$PGAP" =~ ^[0-9]+$ ]] || PGAP=120; [[ "$PCHS" =~ ^[0-9]+$ ]] || PCHS=300; [[ "$PCHG" =~ ^[0-9]+(\.[0-9]+)?$ ]] || PCHG=3
++# Optimiser 20 Dec 2026 (the observer YES 10:10 AEDT, a trial): rr/PICK-CHARGE-WINDOW, a line "window <seconds>" from 60 up to
++# under the default, shortens the window in which each start is charged; ABSENT = SLOTPICK_CHARGE_S (300) exactly as before.
++# Its brake is train-chargewin-brake.service: it takes the file out when the 1-minute load of worker_b is over 72 on two samples
++# in a row, over 96 once, or unread for 180 s. Undo: remove the file.
++PCWF="$(dirname "$0")/PICK-CHARGE-WINDOW"
++if [ -r "$PCWF" ]; then pcw=$(awk '$1 == "window" && $2 ~ /^[0-9]+$/ {print $2; exit}' "$PCWF" 2>/dev/null)
++  [ -n "$pcw" ] && [ "$pcw" -ge 60 ] && [ "$pcw" -lt "$PCHS" ] && PCHS=$pcw; fi
+ # v3 6 Dec (operator's order on the train's speed and cost; the observer's recommendation of 11:48; L6 measurement B,
+ # /var/tmp/lane_six/CHARGE-BY-KIND.md): the flat charge of 10 per pick is 3 to 10 times what most row kinds add in their first 10
+ # minutes, and it cannot see a full test-suite row at all (that is rr/TL-CAP's job). At 01:02Z it gave 2 picks against 37 PACE
