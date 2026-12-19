@@ -355,11 +355,11 @@ if [ -n "$ORD" ]; then
   #      log (its last 40000 lines). Past the cap its rows wait in arrival order (class 5) with the CRIT word only.
   # crit=window and crit=release give nothing (the Captain 23:33 AEDT: arrival order for everything; the daily sync's burst is
   # separate). Missing or unreadable list, no #PR in the hint: not class 1. ORDER ONLY: no gate reads OCRITR.
-  if [ ! -e "$OCD/CLASS-LISTS-ON" ]; then OCLS=5; OCRON=1; [ "${SLOTPICK_CRIT:-0}" = 1 ] && { OCRIT=1; _rfp=
-      [[ "${SLOTPICK_TAGHINT:-}" =~ \#([0-9]+) ]] && _rfp=${BASH_REMATCH[1]}
+  if [ ! -e "$OCD/CLASS-LISTS-ON" ]; then OCLS=5; OCRON=1; [ "${SLOTPICK_CRIT:-0}" = 1 ] && OCRIT=1; _rfp=   # L6 20 Dec (observer YES 10:10 AEDT via XO): a listed line + the cap is enough, no SLOTPICK_CRIT=1
+      if [[ "${SLOTPICK_TAGHINT:-}" =~ \#([0-9]+) ]]; then _rfp=${BASH_REMATCH[1]}; elif [[ "${SLOTPICK_TAGHINT:-}" =~ (^|[[:space:]])([0-9]{4,6})g[0-9a-z]+([[:space:]]|$) ]]; then _rfp=${BASH_REMATCH[2]}; fi   # no "#PR": a gated tag word "17811gd992"
       [ -n "$_rfp" ] && awk -v p="$_rfp" -v now="$(date +%s)" '$1 == p && / crit=redfix([ \t]|$)/ { for (i = 2; i <= NF; i++) if ($i ~ /^until=[0-9]+$/ && substr($i, 7) + 0 > now) f = 1 } END {exit !f}' "${SLOTPICK_CRITLIST:-$(dirname "$0")/crit-prs.txt}" 2>/dev/null \
-        && [ "$(tail -n 40000 "$ALOG" 2>/dev/null | awk -v p="#$_rfp" -v t0="$(( $(date +%s) - ${SLOTPICK_RFIX_WIN:-7200} ))" '$1 >= t0 && / RFIX / { for (i = 2; i < NF; i++) if ($i == p) { n++; break } } END {print n + 0}')" -lt "${SLOTPICK_RFIX_CAP:-3}" ] \
-        && { OCLS=1; OCRITR=1; }; }
+        && [ "$(tail -n 40000 "$ALOG" 2>/dev/null | awk -v p="#$_rfp" -v t0="$(( $(date +%s) - ${SLOTPICK_RFIX_WIN:-7200} ))" '$1 >= t0 && / RFIX / { for (i = 2; i < NF; i++) if ($i == p || $i == "#" p || $i ~ ("^" substr(p, 2) "g[0-9a-z]+$")) { n++; break } } END {print n + 0}')" -lt "${SLOTPICK_RFIX_CAP:-3}" ] \
+        && { OCLS=1; OCRITR=1; }   # the cap also counts "##PR" and gated "PRg..." pick lines
   elif [ "${OHINT0%% *}" = queue-X-l9union.sh ]; then OCLS=0
   elif oin class-release.txt || otag class-release.txt; then OCLS=1; elif oin class-members.txt || otag class-members.txt; then OCLS=2
   elif oin class-onething.txt || otag class-onething.txt; then OCLS=3
