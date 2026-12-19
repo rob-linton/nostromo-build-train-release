@@ -2,6 +2,8 @@
 
 The Captain, 16 Dec 2026 (typed in the optimiser session): [private quotation omitted] (about 12:36 AEDT), then [private quotation omitted]. Owner: the optimiser.
 
+The Captain, 19 Dec 2026 14:11 AEDT (inform channel, relayed by the observer): [private quotation omitted].
+
 **State, 16 Dec 12:5xZ: the schedule is LIVE, on the fleet box.** Two systemd user timers start `train/github-full-run/daily.sh`,
 which fetches the branch's tip and starts the same two runs a hand run does (`fullrun.py tests --swap --fresh-db` and `rest`, **26.04 since 17 Dec** (the Captain, about 10:45 AEDT: [private quotation omitted]; build 44 ships on 26.04; 24.04 to 16 Dec), debug off) on `full-run/<main|int>-daily-<UTC date>` and `...r`. fullrun.py's spend stop applies. The timers are
 `train-fullrun-daily-int.timer` (10:17Z) and `train-fullrun-daily-main.timer` (18:17Z), kept in `train/systemd/`. To switch one
