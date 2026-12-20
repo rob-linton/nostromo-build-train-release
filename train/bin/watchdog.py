@@ -75,7 +75,9 @@ DRIFT_STALE_S = _env("DRIFT_STALE_S", 1800)
 GH_MIN_REMAINING = _env("GH_MIN_REMAINING", 800)
 GH_EVERY_S = _env("GH_EVERY_S", 300)
 MEM_SAMPLES = os.path.expanduser(os.environ.get("TRAIN_WD_MEM_SAMPLES", "~/train-v3/mem-samples.log"))   # load-sampler.sh MEMOUT
-MEM_ZERO_S = _env("MEM_ZERO_S", 600)          # effective free memory at 0 this long running: the slot trial's brake (observer 20 Dec)
+MEM_ZERO_S = _env("MEM_ZERO_S", 600)
+PAIRWATCH_RESULTS = os.path.expanduser(os.environ.get("TRAIN_WD_PAIRWATCH_RESULTS", "~/train-v3/pairwatch/results.log"))
+PAIR_RED_SHOW_S = _env("PAIR_RED_SHOW_S", 12 * 3600)   # a pair-watch RED stays on the page this long          # effective free memory at 0 this long running: the slot trial's brake (observer 20 Dec)
 SCHED_SECURITY_TAGS = ("l6dnsched",)   # scheduled security rows (the nightly cargo-deny + cargo-audit row, rr/lintcut/sched-deny-audit.sh)
 SCHED_SECURITY_LOOK_S = _env("SCHED_SECURITY_LOOK_S", 36 * 3600)   # read the newest one ended in this window (it runs nightly)
 GH_GQL_READS = _env("GH_GQL_READS", 6)          # reads of the GraphQL endpoint per quota check (two counters answer it)
@@ -1764,6 +1766,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["window_priority"] = inject["window_priority"] if "window_priority" in inject else window_priority_facts()   # L6 15 Dec
     f["review_verdict"] = inject["review_verdict"] if "review_verdict" in inject else review_verdict_facts()   # optimiser 16 Dec
     f["mem"] = inject["mem"] if "mem" in inject else mem_facts(now)   # optimiser 20 Dec: the slot trial's memory brake
+    f["pair_reds"] = inject["pair_reds"] if "pair_reds" in inject else pairwatch_reds(now)
     try:   # rows VOIDed by the XO or a lane: never waiting (20 Dec 2026)
         f["void_tags"] = inject["void_tags"] if "void_tags" in inject else {
             l.split()[0] for l in open(os.path.join(T.RR, "void-rows.txt"), errors="replace") if l.strip() and not l.startswith("#")}
@@ -4215,6 +4218,35 @@ def rule_memory_brake(f):
     return out
 
 
+def pairwatch_reds(now, path=None):
+    """RED lines of the pair watch (train/bin/pairwatch.py) in the last PAIR_RED_SHOW_S: [(t, tag, line)]."""
+    out = []
+    try:
+        for raw in open(path or PAIRWATCH_RESULTS, errors="replace"):
+            m = re.match(r"^(\S+Z) RESULT (\S+) \S+ RED", raw)
+            if not m:
+                continue
+            try:
+                t = calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%SZ"))
+            except ValueError:
+                continue
+            if 0 <= now - t <= PAIR_RED_SHOW_S:
+                out.append((t, m.group(2), raw.strip()))
+    except OSError:
+        return None
+    return out
+
+
+def rule_pair_red(f):
+    """One warn per pair-watch RED (the observer, 20 Dec 2026 18:59 AEDT: pwao-ceaaa03b's red at 14:29 AEDT went unread about
+    four and a half hours because its reds needed a session awake to be relayed). The XO owns a red on main."""
+    return [Alert(f"PAIR-RED {tag}", "warn",
+                  f"The post-merge pair watch found a red on main at {clock(t)}: {line.split(' RESULT ', 1)[1][:400]}. A pair of "
+                  "merges that share Rust files failed together; the XO names an owner (a main red) after reading the names "
+                  "in the gate log the line points to.", {"tag": tag})
+            for t, tag, line in (f.get("pair_reds") or [])]
+
+
 # (rule, alert-id prefix, reads the state store's host/row tables)
 LAUNCH_BUDGET = 40    # row launches per change: the first white paper's 90th percentile
 
@@ -4268,7 +4300,8 @@ RULES = (
     (rule_signer_round, "SIGNER-ROUND-", False),
     (rule_nothing_placed, "NOTHING-", True),
     (rule_sched_security, "SECURITY-SCHED-", True),
-    (rule_memory_brake, "MEMORY-BRAKE", False),           # optimiser 20 Dec (observer): the slot trial's brake       # optimiser 20 Dec (observer P2): NO DATA on a scheduled security row              # optimiser 18 Dec (observer): ready heads with nothing running or placed
+    (rule_memory_brake, "MEMORY-BRAKE", False),
+    (rule_pair_red, "PAIR-RED ", False),                  # optimiser 20 Dec (observer YES): a pair-watch RED needs no session           # optimiser 20 Dec (observer): the slot trial's brake       # optimiser 20 Dec (observer P2): NO DATA on a scheduled security row              # optimiser 18 Dec (observer): ready heads with nothing running or placed
 )
 
 

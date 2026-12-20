@@ -57,6 +57,9 @@ class Steps(unittest.TestCase):
         self.assertNotIn("cm_tests", s["T:pw-sample_project-api"])                 # cluster-mode is off by order
         self.assertIn("--features slow --test big", s["T:pw-sampleci-nas"])        # [[test]] required-features
         self.assertTrue(all("@TL@" in x for x in steps))
+        # 20 Dec 2026 (observer YES 18:59 AEDT): sample_storage's WAL tests need test-lane --aof-redis, as auto-one; no other crate gets it
+        self.assertIn("@TL@ --aof-redis cargo test", s["T:pw-sample_storage-api"])
+        self.assertNotIn("--aof-redis", s["T:pw-sampleci-nas"] + s["T:pw-sample_project-api"])
         self.assertTrue(any("cm_tests" in n and "cluster-mode" in n for n in notes))
         self.assertTrue(any("gone_tests" in n for n in notes))
 

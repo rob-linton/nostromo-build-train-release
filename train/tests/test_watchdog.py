@@ -24,6 +24,8 @@ open(os.path.join(RR, "placements.log"), "w").close()   # lane 6's launchers wri
 os.environ.update(TRAIN_V3_STATE=STATE, TRAIN_RR=RR, TRAIN_STAGE89=STAGE89, TRAIN_LANE_SIX=LANE_SIX)
 for k in [k for k in os.environ if k.startswith("TRAIN_WD_")]:
     del os.environ[k]   # the tests assert the default thresholds
+os.environ["TRAIN_WD_PAIRWATCH_RESULTS"] = os.path.join(STATE, "pairwatch-results.log")   # never the live pair-watch file
+os.environ["TRAIN_WD_MEM_SAMPLES"] = os.path.join(STATE, "mem-samples.log")               # never the live sampler file
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -1146,6 +1148,22 @@ def l3_sched_security_no_data_is_could_not_look():
         eq([r["tag"] for r in got], ["l6dnsched-800bb957-l"])
     finally:
         rw.execute("DELETE FROM rows WHERE tag LIKE 'l6dnsched-%'"); rw.commit(); rw.close()
+
+
+@case
+def l5_pair_red():
+    """20 Dec 2026: a pair-watch RED line pages as a warn with no session awake."""
+    p = os.path.join(TMP, "pw-results.log")
+    with open(p, "w") as fh:
+        fh.write(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 600)) + " RESULT pwat-cb3dbfed-4 d8f3752283 RED: T:pw-sample_storage-api rc=101 | merges #87700 | names: x\n")
+        fh.write(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 300)) + " RESULT pwau-007286a5-2j 7f011eee96 GREEN | merges #1\n")
+        fh.write(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 50000)) + " RESULT pwaa-00000000-1 0000000000 RED: T:x rc=1\n")
+    reds = W.pairwatch_reds(NOW, p)
+    eq([r[1] for r in reds], ["pwat-cb3dbfed-4"], "the GREEN line and the 14-hour-old RED are not shown")
+    a = W.rule_pair_red(healthy(pair_reds=reds))
+    eq([(x.id, x.severity) for x in a], [("PAIR-RED pwat-cb3dbfed-4", "warn")])
+    assert "T:pw-sample_storage-api rc=101" in a[0].message, a[0].message
+    eq(W.rule_pair_red(healthy()), [])
 
 
 @case

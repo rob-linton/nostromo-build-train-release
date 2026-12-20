@@ -137,7 +137,10 @@ def steps_for(tip, files):
             steps.append(f"T:pw-{pkg}|( @TL@ ../scripts/api-fold-ci-run.sh --locked{fe} --stems \"{' '.join(e['names'])}\" )")
             continue
         tests = " ".join(f"--test {n}" for n in e["names"])
-        steps.append(f"T:pw-{pkg}|( @TL@ cargo test --locked --no-fail-fast -p {pkg}{fe} {tests} -- --test-threads=1 )")
+        # sample_storage-api's write-ahead tests need a Redis with append-only on: the same `test-lane --aof-redis` form auto-one uses
+        # since 19 Dec 23:16Z (20 Dec: pwat-cb3dbfed's sample_storage step read COULD NOT LOOK on 9 WAL tests without it; observer YES)
+        aof = " --aof-redis" if pkg == "sample_storage-api" else ""
+        steps.append(f"T:pw-{pkg}|( @TL@{aof} cargo test --locked --no-fail-fast -p {pkg}{fe} {tests} -- --test-threads=1 )")
     return steps, notes
 
 
@@ -253,6 +256,8 @@ def tick(dry):
             v = verdict(r[0], r[1], r[3])
             prs = " ".join(f"#{x}" for x in run["prs"])
             line = f"RESULT {r[2]} {run['tip'][:10]} {v} | merges {prs} | pairs {run['pairs']}"
+            if v.startswith("RED"):   # where the failing test names are (the row log keeps only fold summaries; observer 20 Dec)
+                line += f" | names: worker_b ~/review_lane/raw/gate-logs/{r[2]}-*.log"
             print(line)
             if not dry:
                 log("results.log", line)
