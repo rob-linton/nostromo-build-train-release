@@ -60,6 +60,9 @@ _NL = re.compile('^' + _T + r' NOT-LAUNCHED (\S+) pr=(\d+|-) head=([0-9a-f]{6,40
 _RU = re.compile('^' + _T + r' RULED (\S+) pr=(\d+|-) head=([0-9a-f]{6,40}) :: (\S.*)$')      # the reason is required
 # ... and it names who gave the word and when, as the other one-off lines do (the observer, 8 Dec): the XO or the
 # observer, and a clock time. A RULED line without both is a line that could not be read, and withdraws nothing.
+# A REPLACED line: lane 6 put a not-launched row back under another name (20 Dec 2026: #87643's l1ai17643-024ded3a went back as
+# the PR-less l1ub-024ded3a at 00:21Z and launched at 00:36Z, but its page stayed open 70 min: the line was not read at all).
+_RP = re.compile('^' + _T + r' REPLACED (\S+) .*?-> (\S+)')
 _WHO = re.compile(r'\b(XO|observer)\b', re.I)
 _WHEN = re.compile(r'\b\d{1,2}:\d[\dx]')   # 16 Dec (observer): '09:3xZ', a minute known to the ten, is a clock time too
 BAD_NEW_S = 86400         # unreadable lines written this recently are named in the dropped-rows warning (16 Dec, the observer:
@@ -81,7 +84,18 @@ def parse(line):
         else:
             m = _RU.match(line)
             if not m:
-                return None
+                m = _RP.match(line)
+                if not m:
+                    return None
+                t, tag, new = m.groups()
+                hm = re.search(r'-([0-9a-f]{8})$', tag) or re.search(r'-([0-9a-f]{8})$', new)
+                if not hm:
+                    return None
+                try:
+                    t = calendar.timegm(time.strptime(t, '%Y-%m-%dT%H:%M:%SZ'))
+                except ValueError:
+                    return None
+                return {'t': t, 'kind': 'REPLACED', 'tag': tag, 'host': None, 'slot': None, 'pr': '-', 'head': hm.group(1), 'why': None, 'text': new}
             t, tag, pr, head, text = m.groups()
             if not (_WHO.search(text) and _WHEN.search(text)):
                 return None
@@ -230,7 +244,10 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
         if p['kind'] == 'LAUNCHED' and p['pr'] != '-':
             k = (p['pr'], p['head'][:8])
             pr_launch_t[k] = max(p['t'], pr_launch_t.get(k, 0))
+    replaced = collections.defaultdict(list)   # (old tag, head) -> [(index, time, new tag)] (REPLACED lines, 20 Dec)
     for i, p in enumerate(recs):
+        if p['kind'] == 'REPLACED':
+            replaced[(p['tag'], p['head'])].append((i, p['t'], p['text']))
         if p['kind'] == 'RULED':
             last_ruled[(p['tag'], p['head'])] = i
         if p['kind'] == 'LAUNCHED':
@@ -246,7 +263,7 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
     notdue, rows = set(), collections.OrderedDict()
     for i, p in enumerate(recs):
         fixed = p['pr'] == '-' and any(p['tag'].startswith(x) for x in release['tags'])
-        if p['kind'] in ('LAUNCHED', 'RULED'):
+        if p['kind'] in ('LAUNCHED', 'RULED', 'REPLACED'):
             if p['t'] >= now - count_s:
                 counts[p['kind']] += 1
             continue
@@ -291,6 +308,11 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
             continue
         if last_ruled.get((p['tag'], p['head']), -1) > i:
             continue                       # withdrawn by a later RULED line for this row and commit
+        # Put back under another name by a later REPLACED line: closed once the new row is launched at this head; until then
+        # answered and not a page (the new row is owed under its own name; the picker's waiting rules see it).
+        rp = [(t, nt) for j, t, nt in replaced.get((p['tag'], p['head']), ()) if j > i]
+        if any(last_launch_t.get((nt, p['head']), 0) >= t or launched.get(nt, 0) >= t for t, nt in rp):
+            continue
         # (5) above: re-placed under another name at this head, or waiting at the picker. The row stays OPEN (it still pages
         # through ROW-NOT-LAUNCHED when it is one that pages) and is marked 'answered': the ROWS-DROPPED-AND-OWED warning
         # leaves it out (the observer, 16 Dec: that warning said nobody had put such rows back, twice, wrongly).
@@ -309,9 +331,11 @@ def judge(lines, now, changes, launched, release, bottoms, exempt, window_s=WIND
             elif p['pr'] in exempt:
                 cls = 'named on an EXEMPT line of rr/HOLD-INTEGRATION'
             rows[k] = {'pr': p['pr'], 'tag': p['tag'], 'head': p['head'], 'why': word, 'said': p['why'], 't': p['t'], 'text': p['text'],
-                       'n': 0, 'cls': cls, 'page': bool(cls), 'answered': ans}
+                       'n': 0, 'cls': cls, 'page': bool(cls) and not rp, 'answered': ans or bool(rp)}
         rows[k]['n'] += 1
-        rows[k]['answered'] = rows[k]['answered'] and ans   # every attempt answered, or the row is still owed
+        rows[k]['answered'] = rows[k]['answered'] and (ans or bool(rp))   # every attempt answered, or the row is still owed
+        if rp:
+            rows[k]['page'] = False
     allrows = list(rows.values())
     # each withdrawal of the last day, with the text of the lines it withdrew: as easy to audit as the lines themselves
     ruled = []

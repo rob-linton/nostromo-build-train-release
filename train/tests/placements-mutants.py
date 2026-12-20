@@ -50,7 +50,10 @@ M = {
     "stack-bottoms-do-not-page": (PL, "elif p['pr'].isdigit() and (bottoms or {}).get(int(p['pr'])):", "elif False:"),
     "exempt-changes-do-not-page": (PL, "elif p['pr'] in exempt:", "elif False:"),
     "release-class-changes-do-not-page": (PL, "elif p['pr'] in release['prs'] or any(p['tag'].startswith(x) for x in release['tags']):", "elif False:"),
-    "every-open-row-pages": (PL, "'n': 0, 'cls': cls, 'page': bool(cls), 'answered': ans}", "'n': 0, 'cls': cls or 'x', 'page': True, 'answered': ans}"),
+    "every-open-row-pages": (PL, "'n': 0, 'cls': cls, 'page': bool(cls) and not rp, 'answered': ans or bool(rp)}", "'n': 0, 'cls': cls or 'x', 'page': True, 'answered': ans or bool(rp)}"),
+    # 20 Dec 2026 (the observer): a REPLACED line whose new row launched closes the old line; before that it is not a page
+    "a-replace-is-not-read": (PL, "rp = [(t, nt) for j, t, nt in replaced.get((p['tag'], p['head']), ()) if j > i]", "rp = []"),
+    "a-replace-before-the-refusal-counts": (PL, "for j, t, nt in replaced.get((p['tag'], p['head']), ()) if j > i]", "for j, t, nt in replaced.get((p['tag'], p['head']), ())]"),
     # 16 Dec 2026 (the observer): a re-place under a new name answers the warning; waiting counts as busy; a 15-min grace
     "a-re-place-does-not-answer": (WD, " and not o.get(\"answered\")]", "]"),
     "a-re-place-at-another-head-answers": (PL, "pr_launch_t.get((p['pr'], p['head'][:8]), 0) >= p['t']", "max(list(pr_launch_t.values()) or [0]) >= p['t']"),

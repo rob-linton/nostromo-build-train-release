@@ -598,6 +598,19 @@ def d16_a_ruled_line_with_a_minute_known_to_the_ten_is_read():
     assert P.parse("2026-12-09T09:36:32Z RULED l2x-3692f8fa pr=- head=3692f8fa :: at 09:36 by nobody") is None, "no XO or observer: still unreadable"
 
 
+@case
+def replaced_under_another_name_closes_once_launched():
+    """20 Dec 2026: #87643's release-class row l1ai87643-024ded3a was put back as the PR-less l1ub-024ded3a (a REPLACED line)
+    and launched, but ROW-NOT-LAUNCHED kept paging 70 minutes: the REPLACED line was not read."""
+    bad = nl(3600, "l1ai86004-11111111", "86004", "error", "REFUSE-DRAFT l1ai86004 #86004 11111111: second row at this draft head")
+    rp = f"{ts(2900)} REPLACED l1ai86004-11111111 (NOT-LAUNCHED draft-one: second row at a draft head) -> l1ub-11111111 PR-less lr, same step (L6, launcher 6631)"
+    assert P.parse(rp)["kind"] == "REPLACED" and P.parse(rp)["text"] == "l1ub-11111111"
+    eq(alerts(facts([bad])), [("ROW-NOT-LAUNCHED #86004", "page")])
+    eq([a for a in alerts(facts([bad, rp])) if a[1] == "page"], [], "put back, not yet launched: not a page")
+    eq(alerts(facts([bad, rp, la(2000, "l1ub-11111111", "-")])), [], "the new row launched: closed")
+    eq([a for a in alerts(facts([rp, bad])) if a[1] == "page"], [("ROW-NOT-LAUNCHED #86004", "page")], "a REPLACED line BEFORE the refusal closes nothing")
+
+
 def main():
     fails = 0
     for fn in CASES:
