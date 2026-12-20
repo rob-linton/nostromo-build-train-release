@@ -1,0 +1,1 @@
+cd ~/review_lane/detached; f=$(ls l6cv17916-dd26c823-*.log | head -1); grep -anE '^== rc=|All tests passed|Some tests failed|^[0-9:]+ \+[0-9]+( ~[0-9]+)?( -[0-9]+)?: |No issues found|issues? found|ANALYZE-EXIT' $f | grep -v ':grep\|:cd ' | cut -c1-160 | awk -F: '!seen[$0]++' | tail -n 30
