@@ -844,6 +844,9 @@ def f_queue_head_clock_restarts_when_the_first_line_changes():
 def g_rows_waiting_beside_empty_slots():
     rows = [row(f"l4t{i}-0000000{i}-a", age=1000) for i in range(6)]
     f = healthy(rows=rows, hosts=[host("worker_a"), host("worker_b", load5=30.0)])
+    W._EMPTY_SINCE.clear()
+    eq(ids(W.rule_rows_waiting_beside_empty_slots(f)), [], "a slot just emptied: not yet")
+    W._EMPTY_SINCE[("worker_a", None)] = NOW - 200
     a = W.rule_rows_waiting_beside_empty_slots(f)
     eq(ids(a), ["ROWS-WAITING-BESIDE-EMPTY-SLOTS"])
     eq((a[0].severity, a[0].evidence["waiting"], a[0].evidence["load5"]["worker_b"]), ("warn", 6, 30.0))
@@ -853,7 +856,10 @@ def g_rows_waiting_beside_empty_slots():
     full = [row(f"l4t{i}-0000000{i}-a", age=1000, host="worker_b", slot="a") for i in range(6)] + [row("l4r-11111111-a", state="running", host="worker_b", slot="a")]
     eq(ids(W.rule_rows_waiting_beside_empty_slots(healthy(rows=full, hosts=[host("worker_a"), host("worker_b", load5=30.0)]))), [], "no empty slot: no warning")
     full.append(row("l4u-22222222-b", age=1000, host="worker_b", slot="b"))
-    eq(ids(W.rule_rows_waiting_beside_empty_slots(healthy(rows=full, hosts=[host("worker_a"), host("worker_b", load5=30.0)]))), ["ROWS-WAITING-BESIDE-EMPTY-SLOTS"], "slot b has a queue and nothing running")
+    hf = healthy(rows=full, hosts=[host("worker_a"), host("worker_b", load5=30.0)])
+    eq(ids(W.rule_rows_waiting_beside_empty_slots(hf)), [], "slot b just emptied")
+    W._EMPTY_SINCE[("worker_b", "b")] = NOW - 200
+    eq(ids(W.rule_rows_waiting_beside_empty_slots(hf)), ["ROWS-WAITING-BESIDE-EMPTY-SLOTS"], "slot b empty over 3 min")
     young = [row(f"l4t{i}-0000000{i}-a", age=300) for i in range(9)]
     eq(ids(W.rule_rows_waiting_beside_empty_slots(healthy(rows=young, hosts=[host("worker_a", load5=30.0)]))), [], "5 min waits")
     eq(ids(W.rule_rows_waiting_beside_empty_slots(healthy(rows=rows, hosts=[host("worker_a", load5=30.0, reachable=0)]))), [],

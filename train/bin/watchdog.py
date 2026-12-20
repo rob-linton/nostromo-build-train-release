@@ -2812,6 +2812,10 @@ def _waiting(f, secs):
             and f["now"] - (r.get("queued_at") or r.get("launched_at") or f["now"]) > secs]
 
 
+EMPTY_SLOT_S = 180
+_EMPTY_SINCE = {}   # (host, slot) -> first pass it was seen with rows queued and nothing running (the watchdog is one long process)
+
+
 def rule_rows_waiting_beside_empty_slots(f):
     waiting = _waiting(f, ROWS_WAIT_S)
     free = [h for h in f["hosts"] if reachable(h, f["now"]) and h.get("load5") is not None and h["load5"] < LOAD_FREE]
@@ -2821,6 +2825,14 @@ def rule_rows_waiting_beside_empty_slots(f):
     # warning stood 4 h with all 19 slots running and the memory gate holding starts; a load under 60 is not a free slot)
     busy = {(r.get("host"), r.get("slot")) for r in f["rows"] if r.get("state") == "running"}
     empty = {(r.get("host"), r.get("slot")) for r in f["rows"] if r.get("state") == "queued"} - busy
+    # ... and stay empty EMPTY_SLOT_S: between one row's end and the next row's start a slot is empty for a minute or so,
+    # and the store sees the start late (20 Dec: slot 4 "empty" at 03:53Z was l2hs starting after l6va ended at 03:52:37Z)
+    for k in list(_EMPTY_SINCE):
+        if k not in empty:
+            del _EMPTY_SINCE[k]
+    for k in empty:
+        _EMPTY_SINCE.setdefault(k, f["now"])
+    empty = {k for k in empty if f["now"] - _EMPTY_SINCE[k] >= EMPTY_SLOT_S}
     if not empty:
         return []
     loads = {h["host"]: h.get("load5") for h in f["hosts"]}
