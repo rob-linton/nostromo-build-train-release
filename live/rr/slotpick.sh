@@ -775,6 +775,12 @@ if [ -r "$PGF" ]; then
     [ -z "$pgo" ] && { PGAPMID=$pgv; PGAPCEIL=${pgc:-}; }
   fi
 fi
+# L6 20 Dec (STAGED, not installed; two starts per host per gap): rr/PICK-GAP-N (ABSENT, unreadable or not one digit 1 to 4 =
+# 1, exactly as before) holds one number N. A host is held for the start gap only once it has N starts inside the gap (today
+# one). So with N=2 a host with a free slot can take a second start inside the gap. The load hold with the pick charge,
+# TL-CAP, the critical pace, the burst and the ordered picker are untouched: each extra start still adds its charge.
+# Undo: rm rr/PICK-GAP-N
+PGN=1; _pgn=; { read -r _pgn _ < "$(dirname "$0")/PICK-GAP-N"; } 2>/dev/null; [[ "${_pgn:-}" =~ ^[1-4]$ ]] && PGN=$_pgn; PGNT=; [ $PGN -gt 1 ] && PGNT=" (PICK-GAP-N $PGN)"
 CBK="$(dirname "$0")/PICK-CHARGE-BY-KIND"; MYCHG=$PCHG; CBKON=; CBKREV=; CBKHIT=
 if [ -r "$CBK" ]; then CBKON=1
   while read -r kc kre; do kre=${kre%%[[:space:]]#*}; kre=${kre%"${kre##*[![:space:]]}"}   # a comment starts at whitespace + "#": a regex may name "#85810" (L6 review M1)
@@ -808,7 +814,7 @@ for h in worker_a worker_b; do
   rg=0; rc=0; cs=0; pcv=(); while read -r x t c; do hof "$x"; [ "$_hv" = "$h" ] || continue; [ "$t" -gt $((now - hg)) ] && rg=$((rg + 1)); [ "$t" -gt $((now - PCHS)) ] && { rc=$((rc + 1)); pcv+=("$c"); }; done \
     < <(awk -v t=$((now - PWIN)) -v d="$PCHG" '$1 == "#" && $3 == "CHARGE" {ch[$4 " " $2] = $5; next} $1 !~ /^#/ && $2 ~ /^[0-9]+$/ && $2 > t {k = $1 " " $2; print $1, $2, ((k in ch) ? ch[k] : d)}' "$LED" 2>/dev/null)
   [ $rc -gt 0 ] && cs=$(awk 'BEGIN {cs = 0; for (i = 1; i < ARGC; i++) cs = sprintf("%.2f", cs + ARGV[i]); print cs}' "${pcv[@]}")   # the running sum, rounded at each step
-  why=; [ $rg -gt 0 ] && why="$rg start(s) in the last ${hg}s"; cwgap=$why   # v3: the gap part alone (a burst is exempt from it only)
+  why=; [ $rg -ge $PGN ] && why="$rg start(s) in the last ${hg}s$PGNT"; cwgap=$why   # v3: the gap part alone (a burst is exempt from it only)
   if [ -n "${L5[$h]:-}" ]; then
     if [ -n "$CBKON" ]; then eff=$(awk -v a="${L5[$h]}" -v s="$cs" 'BEGIN {printf "%.2f", a + s}'); cht="$rc pick(s) charged $cs by kind"
     else eff=$(awk -v a="${L5[$h]}" -v n=$rc -v c="$PCHG" 'BEGIN {printf "%.2f", a + n * c}'); cht="$rc pick(s) x $PCHG"; fi
