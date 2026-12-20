@@ -892,6 +892,12 @@ for x in "${L[@]}"; do
 done
 [ -n "$lightempty" ] && say "light pick: a light slot is empty, so heavy slots (${HEAVY[*]}) were not candidates"
 if [ -z "$best" ] && [ -n "$mqskip" ]; then   # DEPTH CAP (above): every readable candidate is at the cap
+  # L6 20 Dec (optimiser via XO, log only, no behaviour change): one "WAIT: CAP" line naming the head's kind (heavy = not a light
+  # pick) and every read slot still under the cap that this call could not take (left out by the stale, light-pick or load-weight
+  # rules; "-" when none), so the optimiser can tell a cap wait from a filter wait.
+  _mqr=; for x in "${L[@]}"; do [ -n "${N[$x]:-}" ] || continue; _mqq=$(( N[$x] + ${_PR[$x]:-0} )); _mqq=$(( _mqq > 0 ? _mqq - 1 : 0 ))
+    [ "$_mqq" -lt "$MQ" ] && _mqr="${_mqr:+$_mqr,}$x"; done
+  say "WAIT: CAP head=$([ "$LIGHTPICK" = 1 ] && echo light || echo heavy) room=${_mqr:--}"
   say "WAIT: DEPTH-CAP max $MQ: every candidate slot has $MQ or more rows queued (slot(queued):$mqskip); you are ${OID:-${SLOTPICK_TAGHINT:-nohint}}${ORD:+ (class ${OMEC:-?}), kept in the picker} (exit 4; retry next round)"
   alog WAIT:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi
 [ -n "$mqskip" ] && say "DEPTH-CAP max $MQ: not candidates, slot(queued):$mqskip"

@@ -74,6 +74,15 @@ ok 2g "max 1: one recent pick on an empty slot counts as its holder: bound" '[ "
 reset on; mk worker_a c none; cap "max 1"; { echo "c $(( $(date +%s) - 20 ))"; echo "c $(( $(date +%s) - 10 ))"; } > "$T/N/ledger"; call N q2 "q #555" c
 ok 2h "max 1: two recent picks on an empty slot = 1 queued: WAIT" 'held && grep -q "DEPTH-CAP" "$T/N/err"'
 
+# 2i max 2 (the trial value, observer 13:02): a slot with 2 queued (holder + 2 waiters) answers WAIT, with the optimiser's CAP line
+reset on; mk worker_a c 3; cap "max 2"; call N q2 "q #555" c
+ok 2i "max 2: a slot with 2 queued answers WAIT; 'WAIT: CAP head=light room=-' said" 'held && grep -q "WAIT: DEPTH-CAP max 2" "$T/N/err" && grep -q "WAIT: CAP head=light room=-" "$T/N/err"'
+# 2j room=: slot b has 0 queued but its holder is older than the stale limit (left out by the stale rule), c is at the cap:
+#   WAIT, and the CAP line names b as room the call could not take
+reset on; mk worker_a c 2; mkdir -p "$T/fix/worker_a/review_lane-b/remote-target-l6/debug/deps"
+printf 'HOLDER {"since_utc":"%s"}\n' "$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)" > "$T/fix/worker_a/locks/BUILD-VM-IN-USE-B.lock"
+cap "max 1"; call N q2 "q #555" b c
+ok 2j "max 1: stale holder-only slot b skipped, c at the cap: WAIT and 'room=b'" 'held && grep -q "WAIT: CAP head=light room=b" "$T/N/err"'
 # 3 max 1, an empty slot exists: the picker's head is bound to it and leaves the waiters list
 reset on; mk worker_a b none; mk worker_a c 3; cap "max 1"; addw h3 3 300 0 $ALIVE "h #333"; addw t5 5 200 0 $ALIVE "t #555"
 call N h3 "h #333" b c
