@@ -35,6 +35,7 @@ spec = importlib.util.spec_from_file_location("b", sys.argv[1]); b = importlib.u
 now = 2_000_000_000; W = b.MAXQ_WINDOW_S; ok = []
 v = b.maxq_verdict
 ok.append(v(now - 600, now, 5, [], None) == (None, None))                       # in under 30 min: no judgement yet
+b.MAXQ_MIN_STARTS = None; b.starts_30 = lambda t: 26; ok.append(b.maxq_bar(now) == 22)   # the bar: 85% of the half hour before
 ok.append(v(now - 4000, now, 25, [], None) == (None, None))                      # at or over the bar: fine
 ok.append(v(now - 4000, now, 10, [], None) == (None, now))                       # first pass under: the clock starts
 ok.append(v(now - 4000, now, 10, [], now - W + 10)[0] is None)                  # under for 29.8 min: not yet
@@ -50,5 +51,5 @@ print(" ".join("1" if x else "0" for x in ok))
 PY
 )
 out=$(echo "$out" | tail -n 1)
-if [ "$out" = "1 1 1 1 1 1 1 1 1" ]; then pass=$((pass + 1)); echo "PASS SLOTPICK-MAX-QUEUED watch (9 checks)"; else fail=$((fail + 1)); echo "FAIL SLOTPICK-MAX-QUEUED watch: $out"; fi
+if [ "$out" = "1 1 1 1 1 1 1 1 1 1" ]; then pass=$((pass + 1)); echo "PASS SLOTPICK-MAX-QUEUED watch (10 checks)"; else fail=$((fail + 1)); echo "FAIL SLOTPICK-MAX-QUEUED watch: $out"; fi
 echo "$pass passed, $fail failed"; [ $fail = 0 ]

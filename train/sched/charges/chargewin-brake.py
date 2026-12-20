@@ -85,7 +85,11 @@ def one_pass(now=None):
 MQ = os.path.join(RR, 'SLOTPICK-MAX-QUEUED')
 PLACEMENTS = os.path.join(RR, 'placements.log')
 DB = os.path.join(ST, 'state.db')
-MAXQ_MIN_STARTS = int(os.environ.get('MAXQ_MIN_STARTS', '22'))   # the before figure was 25-26 per 30 min (01:28Z 20 Dec)
+# The bar is set when the file goes in: 85% of worker_b's starts in the 30 minutes before the file's mtime (the observer,
+# 12:52 AEDT 20 Dec: a bar taken from an earlier half hour would pull a working cap out for a dip the cap did not cause).
+# MAXQ_MIN_STARTS, when set, overrides it; with the store unread the bar falls back to 22.
+MAXQ_MIN_STARTS = os.environ.get('MAXQ_MIN_STARTS')
+MAXQ_SHARE, MAXQ_FALLBACK = 0.85, 22
 MAXQ_WINDOW_S = 1800
 _below_since = {'t': None}
 
@@ -118,17 +122,27 @@ def picker_errors(since):
     return out
 
 
-def maxq_verdict(since, now, n, errs, below_since):
+def maxq_bar(since):
+    """The starts bar for a file that went in at `since`: MAXQ_MIN_STARTS if set, else 85% of the 30 min before it."""
+    if MAXQ_MIN_STARTS:
+        return int(MAXQ_MIN_STARTS)
+    try:
+        return int(MAXQ_SHARE * starts_30(since))
+    except Exception:   # noqa: BLE001
+        return MAXQ_FALLBACK
+
+
+def maxq_verdict(since, now, n, errs, below_since, bar=MAXQ_FALLBACK):
     """Pure: (reason or None, new below_since)."""
     if errs:
         return f'a launcher error after the cap went in: {errs[0]}', below_since
     if now - since < MAXQ_WINDOW_S or n is None:
         return None, None
-    if n >= MAXQ_MIN_STARTS:
+    if n >= bar:
         return None, None
     below_since = below_since or now
     if now - below_since >= MAXQ_WINDOW_S:
-        return f'{HOST} started under {MAXQ_MIN_STARTS} rows per 30 min for 30 min running (now {n})', below_since
+        return f'{HOST} started under {bar} rows per 30 min for 30 min running (now {n}; the bar is 85% of the 30 min before the cap)', below_since
     return None, below_since
 
 
@@ -144,7 +158,10 @@ def maxq_pass(now=None, n=None):
             n = starts_30(now)
         except Exception:   # noqa: BLE001  an unread store holds nothing: the error bar still works
             n = None
-    why, _below_since['t'] = maxq_verdict(since, now, n, picker_errors(since), _below_since['t'])
+    if _below_since.get('since') != since:   # a new file: its bar, from the half hour before it went in, once
+        _below_since.update(since=since, bar=maxq_bar(since), t=None)
+        print(stamp(now), f'SLOTPICK-MAX-QUEUED in since {stamp(since)}: starts bar {_below_since["bar"]} per 30 min', flush=True)
+    why, _below_since['t'] = maxq_verdict(since, now, n, picker_errors(since), _below_since['t'], _below_since['bar'])
     if not why:
         return 'watching'
     dst = f'{MQ}.reverted-{stamp(now).replace("-", "").replace(":", "")}'
@@ -164,7 +181,7 @@ def maxq_pass(now=None, n=None):
 if __name__ == '__main__':
     if '--once' in sys.argv:
         print(one_pass(), maxq_pass()); sys.exit(0)
-    print(stamp(), f'chargewin-brake up: file {F}, sampler {SAMP}, bars {BAR2:.0f} twice / {BAR1:.0f} once / silent {SILENT_S} s; and {MQ}: under {MAXQ_MIN_STARTS} starts per 30 min for 30 min, or a launcher error', flush=True)
+    print(stamp(), f'chargewin-brake up: file {F}, sampler {SAMP}, bars {BAR2:.0f} twice / {BAR1:.0f} once / silent {SILENT_S} s; and {MQ}: under 85% of the half hour before it went in, for 30 min, or a launcher error', flush=True)
     while True:
         st = f'chargewin={one_pass()} maxq={maxq_pass()}'
         try:
