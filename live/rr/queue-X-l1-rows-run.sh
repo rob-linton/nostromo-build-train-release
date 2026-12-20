@@ -20,7 +20,7 @@ steps=(); real=0; for s in "$@"; do
   # L6 13 Dec (XO ruling, fold translator; gates L2's fold PR): at a fold sha (tests/fold/groups.tsv at $H) a `cargo test -p sample_project-api
   # --test <stem>` command becomes one run per stem with the sha's scripts/api-test-fold.py, each after its own "=== fold stem" marker
   # (FOLD-TX line). A pre-fold sha, or a step without sample_project-api + --test: byte-identical. Refused (FOLD-TX-REFUSED): no launch.
-  l6_fold_tx "$H" "$s" || { echo "ERROR: fold translation refused for ${T} step ${s%%|*} at ${H:0:8} (FOLD-TX-REFUSED above); nothing launched"; exit 2; }; s=$L6_FTX_STEP
+  l6_fold_tx "$H" "$s" || { echo "ERROR: fold translation refused for ${T} step ${s%%|*} at ${H:0:8} (FOLD-TX-REFUSED above); nothing launched"; printf '%s NOT-LAUNCHED %s pr=%s head=%s why=error :: %s\n' "$(date -u +%FT%TZ)" "$T-${H:0:8}" "${L6_PLACE_PR:--}" "${H:0:8}" "FOLD-TX-REFUSED ${T} step ${s%%|*} at ${H:0:8}: fold translation refused, nothing launched (queue-X-l1-rows-run.sh; L6 20 Dec, observer YES 16:59)" >> "${L6_PLACEMENTS:-/var/tmp/example-lane/rr/placements.log}" 2>/dev/null; exit 2; }; s=$L6_FTX_STEP
   case "$s" in *api-fold-ci-run.sh*) st="${s//@TL@/env FOLD_FRESH_DB=1 $TL}";; *) st="${s//@TL@/$TL}";; esac   # L6 19 Dec (observer ~15:05 via XO, #87681 merged): an api fold step (api-fold-ci-run.sh) runs its lane with FOLD_FRESH_DB=1, a fresh lane DB before each file, as GitHub does
   # L9 10 Dec (observer ruling via XO, wrong-verdict class): a BARE gate step (bash ../scripts/x.sh, python3 ../scripts/x.py or the
   # env -C .. forms, label = the gate's own T:<x>) gets queue-X-gaterow's step shape and its GATEEV lines (l6-gateev.snip), so the
