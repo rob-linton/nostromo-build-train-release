@@ -77,12 +77,96 @@ def one_pass(now=None):
     return 'reverted'
 
 
+# ---- the second watch: rr/SLOTPICK-MAX-QUEUED, the placement depth cap trial (the observer's YES, 20 Dec 2026 12:28 AEDT).
+# While it exists: take it out when worker_b's starts in the trailing 30 minutes stay under MAXQ_MIN_STARTS on every pass
+# for 30 minutes running (counted only once the file has been in 30 minutes), or when lane 6's launchers write a new
+# NOT-LAUNCHED ... why=error line to rr/placements.log after the file went in (a picker fault). Without the file, slotpick
+# binds rows to busy slots as before.
+MQ = os.path.join(RR, 'SLOTPICK-MAX-QUEUED')
+PLACEMENTS = os.path.join(RR, 'placements.log')
+DB = os.path.join(ST, 'state.db')
+MAXQ_MIN_STARTS = int(os.environ.get('MAXQ_MIN_STARTS', '22'))   # the before figure was 25-26 per 30 min (01:28Z 20 Dec)
+MAXQ_WINDOW_S = 1800
+_below_since = {'t': None}
+
+
+def starts_30(now):
+    import sqlite3
+    c = sqlite3.connect('file:%s?mode=ro' % DB, uri=True, timeout=5)
+    try:
+        return c.execute("SELECT count(*) FROM rows WHERE host='worker_b' AND started_at >= ? AND started_at <= ?",
+                         (now - MAXQ_WINDOW_S, now)).fetchone()[0]
+    finally:
+        c.close()
+
+
+def picker_errors(since):
+    out = []
+    try:
+        with open(PLACEMENTS, 'rb') as fh:
+            fh.seek(0, 2); fh.seek(max(0, fh.tell() - 512 * 1024))
+            for raw in fh.read().decode('utf-8', 'replace').splitlines():
+                if ' NOT-LAUNCHED ' in raw and ' why=error ' in raw:
+                    try:
+                        t = calendar.timegm(time.strptime(raw[:20], '%Y-%m-%dT%H:%M:%SZ'))
+                    except ValueError:
+                        continue
+                    if t > since:
+                        out.append(raw[:200])
+    except OSError:
+        pass
+    return out
+
+
+def maxq_verdict(since, now, n, errs, below_since):
+    """Pure: (reason or None, new below_since)."""
+    if errs:
+        return f'a launcher error after the cap went in: {errs[0]}', below_since
+    if now - since < MAXQ_WINDOW_S or n is None:
+        return None, None
+    if n >= MAXQ_MIN_STARTS:
+        return None, None
+    below_since = below_since or now
+    if now - below_since >= MAXQ_WINDOW_S:
+        return f'{HOST} started under {MAXQ_MIN_STARTS} rows per 30 min for 30 min running (now {n})', below_since
+    return None, below_since
+
+
+def maxq_pass(now=None, n=None):
+    now = time.time() if now is None else now
+    try:
+        since = os.stat(MQ).st_mtime
+    except FileNotFoundError:
+        _below_since['t'] = None
+        return 'idle'
+    if n is None:
+        try:
+            n = starts_30(now)
+        except Exception:   # noqa: BLE001  an unread store holds nothing: the error bar still works
+            n = None
+    why, _below_since['t'] = maxq_verdict(since, now, n, picker_errors(since), _below_since['t'])
+    if not why:
+        return 'watching'
+    dst = f'{MQ}.reverted-{stamp(now).replace("-", "").replace(":", "")}'
+    try:
+        os.rename(MQ, dst)
+    except OSError as e:
+        print(stamp(now), f'BRAKE WANTED SLOTPICK-MAX-QUEUED OUT AND COULD NOT RENAME IT ({e}): a person takes it out', flush=True)
+        return 'stuck'
+    line = (f'{stamp(now)} OPTIMISER BRAKE (train-chargewin-brake): rr/SLOTPICK-MAX-QUEUED taken out -> {os.path.basename(dst)}: '
+            f'{why}. slotpick binds rows to busy slots as before. Undo (only on the observer\'s word): rename it back.')
+    with open(CHANGES, 'a') as fh:
+        fh.write(line + '\n')
+    print(line, flush=True)
+    return 'reverted'
+
+
 if __name__ == '__main__':
     if '--once' in sys.argv:
-        print(one_pass()); sys.exit(0)
-    print(stamp(), f'chargewin-brake up: file {F}, sampler {SAMP}, bars {BAR2:.0f} twice / {BAR1:.0f} once / silent {SILENT_S} s', flush=True)
+        print(one_pass(), maxq_pass()); sys.exit(0)
+    print(stamp(), f'chargewin-brake up: file {F}, sampler {SAMP}, bars {BAR2:.0f} twice / {BAR1:.0f} once / silent {SILENT_S} s; and {MQ}: under {MAXQ_MIN_STARTS} starts per 30 min for 30 min, or a launcher error', flush=True)
     while True:
-        st = one_pass()
+        st = f'chargewin={one_pass()} maxq={maxq_pass()}'
         try:
             with open(BEAT, 'w') as fh:
                 fh.write(f'{stamp()} {st}\n')

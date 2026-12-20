@@ -11,7 +11,7 @@ case_() {   # name, expect (watching|reverted|idle), file-in (1/0), sampler line
     local off=${s%%:*} l1=${s##*:}
     echo "$(date -u -d @$((now + off)) +%FT%TZ) worker_b LOAD $l1 30.00 30.00 PSI 1 1 CPU busy=50%" >> $T/st/load-spikes.log
   done
-  local got; got=$(CHARGEWIN_RR=$T/rr CHARGEWIN_STATE=$T/st python3 -B "$B" --once | tail -n 1)
+  local got; got=$(CHARGEWIN_RR=$T/rr CHARGEWIN_STATE=$T/st python3 -B "$B" --once | tail -n 1 | cut -d" " -f1)
   local ok=1; [ "$got" = "$want" ] || ok=
   if [ "$want" = reverted ]; then
     [ ! -e $T/rr/PICK-CHARGE-WINDOW ] && ls $T/rr | grep -q '^PICK-CHARGE-WINDOW\.reverted-' && grep -q 'OPTIMISER BRAKE' $T/rr/CHANGES || ok=
@@ -28,4 +28,27 @@ case_ "one sample over 96: out"               reverted  1 -90:50 -60:97 -30:40
 case_ "over 72 then under then over: watching" watching 1 -90:73 -60:60 -30:73
 case_ "readings before the file went in do not count" watching 1 -900:99 -890:99 -30:40
 case_ "sampler silent 200 s: out (fails closed)" reverted 1 -200:40
+# the second watch, rr/SLOTPICK-MAX-QUEUED (the depth-cap trial): its pure verdict and one live pass on planted files
+out=$(CHARGEWIN_RR=$T/rr CHARGEWIN_STATE=$T/st python3 -B - "$B" <<'PY'
+import importlib.util, os, sys, time
+spec = importlib.util.spec_from_file_location("b", sys.argv[1]); b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
+now = 2_000_000_000; W = b.MAXQ_WINDOW_S; ok = []
+v = b.maxq_verdict
+ok.append(v(now - 600, now, 5, [], None) == (None, None))                       # in under 30 min: no judgement yet
+ok.append(v(now - 4000, now, 25, [], None) == (None, None))                      # at or over the bar: fine
+ok.append(v(now - 4000, now, 10, [], None) == (None, now))                       # first pass under: the clock starts
+ok.append(v(now - 4000, now, 10, [], now - W + 10)[0] is None)                  # under for 29.8 min: not yet
+ok.append(v(now - 4000, now, 10, [], now - W)[0] is not None)                   # under for 30 min: out
+ok.append(v(now - 4000, now, 30, [], now - W) == (None, None))                   # back over the bar: the clock resets
+ok.append(v(now - 60, now, None, ["x NOT-LAUNCHED t pr=1 head=abc why=error :: boom"], None)[0] is not None)   # a launcher error: out at once
+rr = os.environ["CHARGEWIN_RR"]; os.makedirs(rr, exist_ok=True); open(os.path.join(rr, "CHANGES"), "w").close()
+ok.append(b.maxq_pass(now, 5) == "idle")                                          # no file: idle
+open(b.MQ, "w").write("max 1\n"); os.utime(b.MQ, (now - 600, now - 600))
+open(b.PLACEMENTS, "w").write(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 30)) + " NOT-LAUNCHED x-cc61c6f5 pr=1 head=cc61c6f5 why=error :: slotpick failed\n")
+ok.append(b.maxq_pass(now, 30) == "reverted" and not os.path.exists(b.MQ) and "SLOTPICK-MAX-QUEUED taken out" in open(os.path.join(rr, "CHANGES")).read())
+print(" ".join("1" if x else "0" for x in ok))
+PY
+)
+out=$(echo "$out" | tail -n 1)
+if [ "$out" = "1 1 1 1 1 1 1 1 1" ]; then pass=$((pass + 1)); echo "PASS SLOTPICK-MAX-QUEUED watch (9 checks)"; else fail=$((fail + 1)); echo "FAIL SLOTPICK-MAX-QUEUED watch: $out"; fi
 echo "$pass passed, $fail failed"; [ $fail = 0 ]
