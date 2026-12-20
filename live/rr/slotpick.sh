@@ -838,6 +838,18 @@ if [ -r "$LWF" ] && { [ $LIGHTPICK = 0 ] || [ -n "$TLKIND" ] || { [ -n "$lwre" ]
     if [ $lw1 = 1 ] && [ $lw2 = 1 ]; then lwb=$(awk -v a="${L5[worker_a]}" -v b="${L5[worker_b]}" -v p="$lwp" 'BEGIN {if (a - b > p) print "worker_a"; else if (b - a > p) print "worker_b"}')
       if [ -n "$lwb" ]; then for x in "${L[@]}"; do hof "$x"; [ "$_hv" = "$lwb" ] && unset "N[$x]"; done
         say "LOAD-WEIGHT: heavy pick: $lwb is more than $lwp over the other host (load5${LOADS}): its slots are not candidates"; fi; fi; fi; fi
+# L6 20 Dec (XO + observer YES 12:28, optimiser trial: rows with first call sat behind long holders on deep slots): DEPTH CAP.
+# rr/SLOTPICK-MAX-QUEUED (ABSENT = no cap, exactly as before) holds one line "max <n>" (n a whole number, 1 or more). Present and
+# valid, a slot is a candidate only while fewer than n rows are queued there: its holder is not counted, and a pick made there in
+# the last 90 s counts as a row bound to it, as in the score (queued = max(queue + recent picks - 1, 0)). When the cap leaves no
+# candidate, the answer is WAIT (exit 4; HOLD for SLOTPICK_HOLD_OK=1 callers, as the ordered picker's WAIT) and the caller's
+# waiter line is kept (no ord_drop), so it keeps its place in class order and the head binds when a slot turns over. Rows already
+# bound are never moved. A malformed file is ignored (one say line per call; no cap). The v3 engine path (rr/SCHED-V3-ON, absent
+# today) answers before this point and does not apply the cap. The optimiser writes the file; its brake (train-chargewin-brake)
+# removes it. Undo: rm rr/SLOTPICK-MAX-QUEUED.
+MQF="$(dirname "$0")/SLOTPICK-MAX-QUEUED"; MQ=; mqskip=
+if [ -e "$MQF" ]; then MQ=$(awk 'NF == 2 && $1 == "max" && $2 ~ /^[0-9]+$/ {print $2 + 0; exit}' "$MQF" 2>/dev/null)
+  if [ -z "$MQ" ] || [ "$MQ" -lt 1 ]; then say "DEPTH-CAP: rr/SLOTPICK-MAX-QUEUED has no valid \"max <n>\" line (n 1 or more): no cap"; MQ=; fi; fi
 best=; bestn=; lightempty=
 # Build-train session 10 Dec (performance only): the ledger is read ONCE for the 90 s pick count of every candidate (prc, at
 # the first read the scoring makes, under the lock, as before; '$1 == x && $2 > t' per slot, the same comparison), the host
@@ -873,10 +885,16 @@ for x in "${L[@]}"; do
   [ -n "${N[$x]:-}" ] || continue
   skipst "$x" && continue
   [ -n "$lightempty" ] && is_heavy "$x" && continue
-  score "$x"; [ $LIGHTPICK = 0 ] && is_heavy_ok "$x" && n=$(( n + 1 ))
+  score "$x"
+  if [ -n "$MQ" ] && [ $(( Q > 0 ? Q - 1 : 0 )) -ge "$MQ" ]; then mqskip="$mqskip $x($(( Q > 0 ? Q - 1 : 0 )))"; continue; fi   # DEPTH CAP (above)
+  [ $LIGHTPICK = 0 ] && is_heavy_ok "$x" && n=$(( n + 1 ))
   if [ -z "$best" ] || [ "$n" -lt "$bestn" ]; then best=$x; bestn=$n; fi
 done
 [ -n "$lightempty" ] && say "light pick: a light slot is empty, so heavy slots (${HEAVY[*]}) were not candidates"
+if [ -z "$best" ] && [ -n "$mqskip" ]; then   # DEPTH CAP (above): every readable candidate is at the cap
+  say "WAIT: DEPTH-CAP max $MQ: every candidate slot has $MQ or more rows queued (slot(queued):$mqskip); you are ${OID:-${SLOTPICK_TAGHINT:-nohint}}${ORD:+ (class ${OMEC:-?}), kept in the picker} (exit 4; retry next round)"
+  alog WAIT:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi
+[ -n "$mqskip" ] && say "DEPTH-CAP max $MQ: not candidates, slot(queued):$mqskip"
 if [ -z "$best" ]; then say "WARN: could not read any queue for: ${L[*]}; printing NO slot (no fixed-letter fallback, XO 2 Dec)"; alog WARN:; exit 3; fi
 [ -n "$CBKON" ] && echo "# $now CHARGE $best $MYCHG" >> "$LED"   # v3 6 Dec: this pick's charge by kind, read back by the PACE sum above
 echo "$best $now" >> "$LED"
