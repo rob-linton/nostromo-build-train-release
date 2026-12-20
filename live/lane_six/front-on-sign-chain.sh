@@ -6,7 +6,7 @@ ORDER=(); declare -A want=() done_=(); for a in "$@"; do ORDER+=(${a%%:*}); want
 end=$(( $(date +%s) + 3000 ))
 inq(){ $QE show 2>/dev/null | awk '{print $1}' | grep -qx "$1"; }
 reorder(){ local prev="" p; for p in "${ORDER[@]}"; do [ -n "${done_[$p]}" ] || continue; inq $p || continue
-    if [ -z "$prev" ]; then $QE front $p >/dev/null 2>&1; else $QE after $prev $p >/dev/null 2>&1; fi; prev=$p; done
+    if [ -z "$prev" ]; then $QE front $p >/dev/null 2>&1; else $QE after $p $prev >/dev/null 2>&1; fi; prev=$p; done
   now=$(date +%s); while read -r c rest; do [[ "$c" =~ ^[0-9]+$ ]] || continue; u=$(grep -oE 'until=[0-9]+' <<<"$rest" | cut -d= -f2); [ "${u:-0}" -gt "$now" ] 2>/dev/null || continue; inq $c && { $QE front $c >/dev/null 2>&1; echo "CRIT-KEPT-FIRST #$c"; }; done < /var/tmp/example-lane/rr/crit-prs.txt
   $QE show 2>&1 | awk '{print $1, substr($2,1,8)}' | head -n 8 | tr '\n' ' '; echo; }
 while [ ${#want[@]} -gt 0 ] && [ $(date +%s) -lt $end ]; do
