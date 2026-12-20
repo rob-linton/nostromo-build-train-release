@@ -135,14 +135,16 @@ def maxq_bar(since):
 MAXQ_STALL_S, MAXQ_STALL_WAITERS = 600, 5   # the fast bar: head-of-line blocking (L6's named risk, 20 Dec 2026)
 
 
-def maxq_verdict(since, now, n, errs, below_since, bar=MAXQ_FALLBACK, n10=None, waiters=None):
+def maxq_verdict(since, now, n, errs, below_since, bar=MAXQ_FALLBACK, n10=None, waiters=None, idle=None):
     """Pure: (reason or None, new below_since). n10: starts in the last MAXQ_STALL_S; waiters: launches at the picker."""
     if errs:
         return f'a launcher error after the cap went in: {errs[0]}', below_since
     # The ordered picker lets only its head pick: if the head's slots are all at the cap it WAITs and so does everyone behind
     # it. No start at all for 10 minutes with launches waiting is that stall; it is out at once, not after the 30-minute bar.
-    if now - since >= MAXQ_STALL_S and n10 == 0 and (waiters or 0) >= MAXQ_STALL_WAITERS:
-        return f'no {HOST} start for {MAXQ_STALL_S // 60} min with {waiters} launches waiting at the picker (head-of-line blocking)', below_since
+    # Only with a slot free (no running row on it): with every slot running a long row, no start is the machine being full,
+    # not the cap (20 Dec 02:30:33Z: the first fast bar tripped on a 10-minute lull with 19 of 19 slots running).
+    if now - since >= MAXQ_STALL_S and n10 == 0 and (waiters or 0) >= MAXQ_STALL_WAITERS and (idle or 0) >= 1:
+        return f'no {HOST} start for {MAXQ_STALL_S // 60} min with {waiters} launches waiting and {idle} slot(s) free (head-of-line blocking)', below_since
     if now - since < MAXQ_WINDOW_S or n is None:
         return None, None
     if n >= bar:
@@ -169,7 +171,19 @@ def starts_since(t0, t1):
         c.close()
 
 
-def maxq_pass(now=None, n=None, n10=None, waiters=None):
+def idle_slots(now):
+    """worker_b slots used in the last 6 h that have no running row now (the kept set, read from the store)."""
+    import sqlite3
+    c = sqlite3.connect('file:%s?mode=ro' % DB, uri=True, timeout=5)
+    try:
+        kept = {r[0] for r in c.execute("SELECT DISTINCT slot FROM rows WHERE host='worker_b' AND started_at > ?", (now - 6 * 3600,))}
+        busy = {r[0] for r in c.execute("SELECT DISTINCT slot FROM rows WHERE host='worker_b' AND state='running'")}
+        return len(kept - busy)
+    finally:
+        c.close()
+
+
+def maxq_pass(now=None, n=None, n10=None, waiters=None, idle=None):
     now = time.time() if now is None else now
     try:
         since = os.stat(MQ).st_mtime
@@ -191,7 +205,12 @@ def maxq_pass(now=None, n=None, n10=None, waiters=None):
             n10 = None
     if waiters is None:
         waiters = waiting_now()
-    why, _below_since['t'] = maxq_verdict(since, now, n, picker_errors(since), _below_since['t'], _below_since['bar'], n10, waiters)
+    if idle is None:
+        try:
+            idle = idle_slots(now)
+        except Exception:   # noqa: BLE001
+            idle = None
+    why, _below_since['t'] = maxq_verdict(since, now, n, picker_errors(since), _below_since['t'], _below_since['bar'], n10, waiters, idle)
     if not why:
         return 'watching'
     dst = f'{MQ}.reverted-{stamp(now).replace("-", "").replace(":", "")}'
