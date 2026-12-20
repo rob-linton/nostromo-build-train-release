@@ -132,10 +132,17 @@ def maxq_bar(since):
         return MAXQ_FALLBACK
 
 
-def maxq_verdict(since, now, n, errs, below_since, bar=MAXQ_FALLBACK):
-    """Pure: (reason or None, new below_since)."""
+MAXQ_STALL_S, MAXQ_STALL_WAITERS = 600, 5   # the fast bar: head-of-line blocking (L6's named risk, 20 Dec 2026)
+
+
+def maxq_verdict(since, now, n, errs, below_since, bar=MAXQ_FALLBACK, n10=None, waiters=None):
+    """Pure: (reason or None, new below_since). n10: starts in the last MAXQ_STALL_S; waiters: launches at the picker."""
     if errs:
         return f'a launcher error after the cap went in: {errs[0]}', below_since
+    # The ordered picker lets only its head pick: if the head's slots are all at the cap it WAITs and so does everyone behind
+    # it. No start at all for 10 minutes with launches waiting is that stall; it is out at once, not after the 30-minute bar.
+    if now - since >= MAXQ_STALL_S and n10 == 0 and (waiters or 0) >= MAXQ_STALL_WAITERS:
+        return f'no {HOST} start for {MAXQ_STALL_S // 60} min with {waiters} launches waiting at the picker (head-of-line blocking)', below_since
     if now - since < MAXQ_WINDOW_S or n is None:
         return None, None
     if n >= bar:
@@ -146,7 +153,23 @@ def maxq_verdict(since, now, n, errs, below_since, bar=MAXQ_FALLBACK):
     return None, below_since
 
 
-def maxq_pass(now=None, n=None):
+def waiting_now():
+    try:
+        return sum(1 for l in open(os.path.join(RR, 'slotpick-waiters.tsv'), errors='replace') if l.strip())
+    except OSError:
+        return None
+
+
+def starts_since(t0, t1):
+    import sqlite3
+    c = sqlite3.connect('file:%s?mode=ro' % DB, uri=True, timeout=5)
+    try:
+        return c.execute("SELECT count(*) FROM rows WHERE host='worker_b' AND started_at >= ? AND started_at <= ?", (t0, t1)).fetchone()[0]
+    finally:
+        c.close()
+
+
+def maxq_pass(now=None, n=None, n10=None, waiters=None):
     now = time.time() if now is None else now
     try:
         since = os.stat(MQ).st_mtime
@@ -161,7 +184,14 @@ def maxq_pass(now=None, n=None):
     if _below_since.get('since') != since:   # a new file: its bar, from the half hour before it went in, once
         _below_since.update(since=since, bar=maxq_bar(since), t=None)
         print(stamp(now), f'SLOTPICK-MAX-QUEUED in since {stamp(since)}: starts bar {_below_since["bar"]} per 30 min', flush=True)
-    why, _below_since['t'] = maxq_verdict(since, now, n, picker_errors(since), _below_since['t'], _below_since['bar'])
+    if n10 is None:
+        try:
+            n10 = starts_since(now - MAXQ_STALL_S, now)
+        except Exception:   # noqa: BLE001
+            n10 = None
+    if waiters is None:
+        waiters = waiting_now()
+    why, _below_since['t'] = maxq_verdict(since, now, n, picker_errors(since), _below_since['t'], _below_since['bar'], n10, waiters)
     if not why:
         return 'watching'
     dst = f'{MQ}.reverted-{stamp(now).replace("-", "").replace(":", "")}'
