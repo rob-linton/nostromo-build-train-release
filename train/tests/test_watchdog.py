@@ -860,6 +860,13 @@ def g_rows_waiting_beside_empty_slots():
     eq(ids(W.rule_rows_waiting_beside_empty_slots(hf)), [], "slot b just emptied")
     W._EMPTY_SINCE[("worker_b", "b")] = NOW - 200
     eq(ids(W.rule_rows_waiting_beside_empty_slots(hf)), ["ROWS-WAITING-BESIDE-EMPTY-SLOTS"], "slot b empty over 3 min")
+    # 20 Dec 2026: rows nothing will start are not waiting: VOIDed, or passed twice by later starts on their slot
+    W._EMPTY_SINCE.clear(); W._EMPTY_SINCE[("worker_a", None)] = NOW - 200
+    eq(ids(W.rule_rows_waiting_beside_empty_slots(dict(f, void_tags={r["tag"] for r in rows[:2]}))), [], "2 VOIDed of 6: 4 is not more than 5")
+    old = [row(f"l4o{i}-0000000{i}-a", age=4000, slot="s") for i in range(6)]
+    eq(ids(W.rule_rows_waiting_beside_empty_slots(healthy(rows=old, hosts=[host("worker_a", load5=30.0)], slot_starts={("worker_a", "s"): [NOW - 100, NOW - 50]}))), [], "passed twice: dead")
+    W._EMPTY_SINCE[("worker_a", "s")] = NOW - 200
+    eq(ids(W.rule_rows_waiting_beside_empty_slots(healthy(rows=old, hosts=[host("worker_a", load5=30.0)], slot_starts={("worker_a", "s"): [NOW - 100]}))), ["ROWS-WAITING-BESIDE-EMPTY-SLOTS"], "passed once: still waiting")
     young = [row(f"l4t{i}-0000000{i}-a", age=300) for i in range(9)]
     eq(ids(W.rule_rows_waiting_beside_empty_slots(healthy(rows=young, hosts=[host("worker_a", load5=30.0)]))), [], "5 min waits")
     eq(ids(W.rule_rows_waiting_beside_empty_slots(healthy(rows=rows, hosts=[host("worker_a", load5=30.0, reachable=0)]))), [],

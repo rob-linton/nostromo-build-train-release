@@ -1655,6 +1655,9 @@ def read_store(c, now, dry=False, inject=None):
     f["rows"] = [dict(r) for r in c.execute(
         "SELECT tag, host, slot, kind, pr, state, queued_at, launched_at, started_at, log_mtime, steps, stem FROM rows "
         "WHERE state IN ('queued','running')")]
+    f["slot_starts"] = {}
+    for h, sl, t in c.execute("SELECT host, slot, started_at FROM rows WHERE started_at > ?", (now - 12 * 3600,)):
+        f["slot_starts"].setdefault((h, sl), []).append(t)
     # the newest ended scheduled security row per tag prefix (P2 scheduled-security-row-no-data-graded-fine, 20 Dec 2026)
     f["sched_security"] = []
     for pre in SCHED_SECURITY_TAGS:
@@ -1761,6 +1764,11 @@ def gather(c, now=None, inject=None, dry=False):
     f["window_priority"] = inject["window_priority"] if "window_priority" in inject else window_priority_facts()   # L6 15 Dec
     f["review_verdict"] = inject["review_verdict"] if "review_verdict" in inject else review_verdict_facts()   # optimiser 16 Dec
     f["mem"] = inject["mem"] if "mem" in inject else mem_facts(now)   # optimiser 20 Dec: the slot trial's memory brake
+    try:   # rows VOIDed by the XO or a lane: never waiting (20 Dec 2026)
+        f["void_tags"] = inject["void_tags"] if "void_tags" in inject else {
+            l.split()[0] for l in open(os.path.join(T.RR, "void-rows.txt"), errors="replace") if l.strip() and not l.startswith("#")}
+    except OSError:
+        f["void_tags"] = set()
     try:   # per-change hold files: HOLD-<number>.txt exactly (released ones carry a suffix)
         f["pr_holds"] = sorted(int(m.group(1)) for m in (re.match(r"^HOLD-(\d+)\.txt$", n) for n in os.listdir(T.RR)) if m)
     except OSError:
@@ -2807,9 +2815,23 @@ def rule_refused_same(f):
     return [a for a in rule_refused_same_reason(f) if a.id.startswith("REFUSED-SAME-REASON ")]
 
 
+def _dead_queued(f, r):
+    """A state.db 'queued' row nothing will start (the observer, 20 Dec 2026: PAGE CAPACITY counted the same 60 for 70 min while
+    the picker's queue went 56 -> 0; 38 were VOIDed and 22 had lost their slot queue at the resize reboot): named in
+    rr/void-rows.txt, or queued over an hour ago on a slot that has since STARTED two or more rows queued after it (a slot's
+    lock queue does not hold a row that later rows passed twice; two, not one, because flock does not wake strictly in order)."""
+    if r.get("tag") in (f.get("void_tags") or ()):
+        return True
+    q = r.get("queued_at") or r.get("launched_at") or f["now"]
+    if f["now"] - q <= 3600:
+        return False
+    later = sum(1 for t in (f.get("slot_starts") or {}).get((r.get("host"), r.get("slot")), ()) if t > q)
+    return later >= 2
+
+
 def _waiting(f, secs):
     return [r for r in f["rows"] if r["state"] == "queued"
-            and f["now"] - (r.get("queued_at") or r.get("launched_at") or f["now"]) > secs]
+            and f["now"] - (r.get("queued_at") or r.get("launched_at") or f["now"]) > secs and not _dead_queued(f, r)]
 
 
 EMPTY_SLOT_S = 180
