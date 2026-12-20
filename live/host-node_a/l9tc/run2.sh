@@ -95,18 +95,18 @@ step() {   # step <tier> <name> <command...>
 # L9 15 Dec (observer 13:36 AEDT): the chat suite's count and failing files, from flutter's expanded reporter. "+N" on the
 # last progress line is the passed count, "-N" the failed count; a test line ending " [E]" names its file. Zero tests run
 # (passed + failed = 0) is red; a red chat-test is renamed chat-test(<files>) in REDS so the verdict line names them.
-chat_counts() {   # chat_counts <out-file>
-  local f=$1 last n x ff
+chat_counts() {   # chat_counts <out-file> [<step name>, default chat-test]
+  local f=$1 nm=${2:-chat-test} last n x ff
   last=$(grep -aoE '^[0-9]+:[0-9]+ \+[0-9]+( ~[0-9]+)?( -[0-9]+)?' "$f" 2>/dev/null | tail -n 1)
   n=$(printf '%s' "$last" | sed -nE 's/^[0-9:]+ \+([0-9]+).*/\1/p'); x=$(printf '%s' "$last" | sed -nE 's/.* -([0-9]+)$/\1/p')
   n=${n:-0}; x=${x:-0}
   ff=$(grep -aE ' \[E\]$' "$f" 2>/dev/null | grep -oE '[A-Za-z0-9_]+_test\.dart' | sort -u)
-  echo "TC-COUNT T:chat-test passed=$n failed=$x files-failed=$(printf '%s\n' "$ff" | grep -c .)"
-  [ -n "$ff" ] && echo "CHAT-FAILED-FILES: $(printf '%s\n' "$ff" | head -n 8 | paste -sd, -)$( [ "$(printf '%s\n' "$ff" | grep -c .)" -gt 8 ] && echo ' (+more)')"
+  echo "TC-COUNT T:$nm passed=$n failed=$x files-failed=$(printf '%s\n' "$ff" | grep -c .)"
+  [ -n "$ff" ] && echo "$(echo "$nm" | tr a-z- A-Z_ | sed s/_TEST$//)-FAILED-FILES: $(printf '%s\n' "$ff" | head -n 8 | paste -sd, -)$( [ "$(printf '%s\n' "$ff" | grep -c .)" -gt 8 ] && echo ' (+more)')"
   if [ $((n + x)) -eq 0 ]; then
-    case " $REDS " in *" chat-test "*|*" chat-test(disk) "*) ;; *) echo "== rc=ZERO-TESTS T:chat-test"; REDS="$REDS chat-test(zero-tests)" ;; esac
+    case " $REDS " in *" $nm "*|*" $nm(disk) "*) ;; *) echo "== rc=ZERO-TESTS T:$nm"; REDS="$REDS $nm(zero-tests)" ;; esac
   elif [ -n "$ff" ]; then
-    case " $REDS " in *" chat-test "*) REDS=$(printf '%s' " $REDS " | sed "s# chat-test # chat-test($(printf '%s\n' "$ff" | head -n 8 | paste -sd, -)) #"); REDS=${REDS% }; REDS=${REDS# } ;; esac
+    case " $REDS " in *" $nm "*) REDS=$(printf '%s' " $REDS " | sed "s# $nm # $nm($(printf '%s\n' "$ff" | head -n 8 | paste -sd, -)) #"); REDS=${REDS% }; REDS=${REDS# } ;; esac
   fi
 }
 
@@ -137,6 +137,12 @@ if [ -n "$FAST" ]; then
   step fast ci-shard-assign python3 scripts/test-ci-shard-assign.py
   step fast route-parity python3 scripts/check-frontend-api-route-parity.py
   [ -f scripts/check-tool-destructive-list.py ] && step fast tool-destructive-list python3 scripts/check-tool-destructive-list.py
+  # L9 20 Dec (observer ~18:3x AEDT via XO, delegated; not the Captain's words): the AU-5 ratchet on the tip itself (nothing
+  # else ran it on main after merges). Python only, seconds. Absent on main is red (it is on main since #87856); absent on
+  # another branch is noted, never skipped silently.
+  if [ -f scripts/check-audit-writes-counted.py ]; then step fast audit-writes-counted python3 scripts/check-audit-writes-counted.py
+  elif [ "$M" = main ]; then echo "== rc=ABSENT T:audit-writes-counted tier=fast secs=0"; REDS="$REDS audit-writes-counted(absent)"
+  else echo "TC-NOTE T:audit-writes-counted not present on $M"; fi
   for d in frontend chat; do
     [ -d "$d/assets/i18n" ] || continue
     for f in "$d"/assets/i18n/*.json; do
@@ -154,9 +160,27 @@ if [ -n "$FAST" ]; then
     step flutter chat-test bash -c "cd chat && flutter pub get >/dev/null && flutter test --no-pub --reporter expanded"
     chat_counts "$L/$M-chat-test.out"
   fi
+  # L9 20 Dec (observer 18:07 AEDT via XO, delegated; not the Captain's words): the web app's WHOLE unit suite
+  # (`cd frontend && flutter test`) in the same form as chat-test: zero tests run is red, a red names its failing files.
+  # Before this, a GREEN pass said nothing about the web app (476ef10d was GREEN holding #87810 and #87860). It takes
+  # ~14 min on node_a (861 s at load 12-18, 20 Dec), so it runs BESIDE the rust tier: a background subshell with its own
+  # step() (own STEPSID, own TERM trap), its output and REDS kept in files and folded in after the rust steps. No result
+  # file = red (frontend-test(no-result)), never green.
+  FE_PID=
+  if [ -f frontend/pubspec.yaml ]; then
+    rm -f "$L/$M-frontend-test.reds" "$L/$M-frontend-test.step"
+    ( REDS=""; step flutter frontend-test bash -c "cd frontend && flutter pub get >/dev/null && flutter test --no-pub --reporter expanded"
+      chat_counts "$L/$M-frontend-test.out" frontend-test; printf '%s\n' "$REDS" > "$L/$M-frontend-test.reds" ) > "$L/$M-frontend-test.step" 2>&1 &
+    FE_PID=$!
+  fi
   FQ=$(echo "$F,cluster-mode" | tr ',' '\n' | sed 's#^#sample_project-api/#' | paste -sd, -)
   step rust clippy-workspace bash -c 'cd backend && cargo clippy --locked --workspace --all-targets --keep-going -j8 -- -D warnings'
   step rust check-shipped-features bash -c "cd backend && cargo check --locked --workspace --all-targets --keep-going -j8 --features $FQ"
+  if [ -n "$FE_PID" ]; then
+    wait "$FE_PID"; cat "$L/$M-frontend-test.step" 2>/dev/null
+    if [ -r "$L/$M-frontend-test.reds" ]; then fr=$(cat "$L/$M-frontend-test.reds"); [ -n "${fr// /}" ] && REDS="$REDS $fr"
+    else echo "== rc=NO-RESULT T:frontend-test"; REDS="$REDS frontend-test(no-result)"; fi
+  fi
 else
   # The slow tier: the three contract binaries, each as CI runs it (ci.yml: the tripwire alone with cluster-mode added).
   export SAMPLECI_TEST_LANE_WAIT=1800
