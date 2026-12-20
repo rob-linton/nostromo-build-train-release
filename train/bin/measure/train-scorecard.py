@@ -127,7 +127,11 @@ try:
         d = collections.Counter()
         for k in ks:
             for r in set(re.sub(r"#?\d{4,}|[0-9a-f]{8,}|\(.*", "", x)[:70] for x in res[k]): d[r] += 1
-        print(f"   signer {L[idx[-1]]} | {b}: {len(sg)} signed of {len(ks)}; signed but conflicting: {conf}")
+        # the review queue: refused PRs whose ONLY refusal kind is V (no L9 review verdict). A V beside rows not yet green is
+        # not a review wait: L9 reads once the rows are in (the observer, 20 Dec 2026: "20 of 38" misled; V only was 0)
+        vonly = [k[0] for k in ks if k[2] == "REFUSE" and res[k] and {x.split(":", 1)[0] for x in res[k]} == {"V"}]
+        print(f"   signer {L[idx[-1]]} | {b}: {len(sg)} signed of {len(ks)}; signed but conflicting: {conf}; "
+              f"waiting on the L9 review ALONE (V only): {len(vonly)} {vonly[:8]}")
         for r, v in d.most_common(6): print(f"      {v:3d} {r}")
 except Exception as e:
     print("   signer log unreadable:", e)
