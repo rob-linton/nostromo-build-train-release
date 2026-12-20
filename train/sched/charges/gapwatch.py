@@ -30,8 +30,10 @@ while time.time() - since < 1800:
     o = oom()
     if why is None and base is not None and o is not None and o > base: why = f'oom_kill rose {base} -> {o}'
     c = sqlite3.connect(DB, uri=True)
+    # Judge a row by its STEPS, never its end code (CLAUDE.md; the observer 20 Dec 17:24 AEDT: rows ended rc 0 with failed steps
+    # inside and this watch said 0). A step counts when its rc is not 0 or 143 (stopped) and its name does not end in RED.
     bad = [t for t, rc, s in c.execute("select tag, rc, steps from rows where host='worker_b' and ended_at > ? and ended_at > ?", (now - 600, since))
-           if rc not in (0, None, 143) and any(x[0] not in (0,) for x in json.loads(s or '[]'))]
+           if any(x[0] not in (0, 143) and not x[1].upper().endswith('-RED') for x in json.loads(s or '[]'))]
     starts5 = c.execute("select count(*) from rows where host='worker_b' and started_at > ?", (now - 300,)).fetchone()[0]
     running = c.execute("select count(*) from rows where host='worker_b' and state='running'").fetchone()[0]; c.close()
     if why is None and len(bad) >= 4: why = f'{len(bad)} rows ended non-zero with a failed step in 10 min: {bad[:6]}'
