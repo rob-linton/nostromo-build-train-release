@@ -32,6 +32,9 @@ by Monday morning.
    FINAL" or "after the cut". What merges before a cut ships in it; the cut is pinned and what landed is reported
    afterwards (his release-39 rule, 10 Dec). Holds that stay: a dependency on another PR, a red or the sign bar, and
    his own. The optimiser lifted 86 such holds at 22:13-22:20Z 19 Dec (rr/CHANGES).
+10. A second reviewer on the review queue (the Captain, terminal, 20 Dec 2026 18:08 AEDT: [private quotation omitted]). When PRs wait on the L9 review alone, a second lane named by the XO writes verdicts beside L9 (as L7 did at
+   02:50Z 20 Dec); L9 keeps the auth-rule PRs. At the order: 9 open PRs waiting on the review alone, the oldest about 2 h, while
+   the rows cleared in a median 8 min after the resize.
 
 ## 3. Design decision: rebuild the machinery, keep the rules
 
