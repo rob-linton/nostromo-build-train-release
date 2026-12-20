@@ -29,7 +29,7 @@ sleep 600 & ALIVE=$!
 for d in N R; do mkdir -p "$T/$d"; printf '111\n' > "$T/$d/class-release.txt"; printf '222\n' > "$T/$d/class-members.txt"; printf '333\n' > "$T/$d/class-onething.txt"
   cp "$RR/slotdefault.sh" "$T/$d/"; done
 cp "$SP" "$T/N/slotpick.sh"; cp "$REF" "$T/R/slotpick.sh"
-reset() { local d; for d in N R; do rm -f "$T/$d/ledger" "$T/$d/ledger.lock" "$T/$d/w.tsv" "$T/$d/first-ask.tsv" "$T/$d/SLOTPICK-MAX-QUEUED" "$T/$d/slotpick-answers.log"
+reset() { local d; for d in N R; do rm -f "$T/$d/ledger" "$T/$d/ledger.lock" "$T/$d/w.tsv" "$T/$d/first-ask.tsv" "$T/$d/slotpick-last-crit" "$T/$d/SLOTPICK-MAX-QUEUED" "$T/$d/slotpick-answers.log"
   if [ "${1:-on}" = on ]; then touch "$T/$d/PICKER-ORDERED"; else rm -f "$T/$d/PICKER-ORDERED"; fi
   echo "111 crit=redfix until=$(( $(date +%s) + 3600 )) who=fixture why=class-1-route" > "$T/$d/crit-prs.txt"; done; }   # the only class-1 route today (class lists retired 12 Dec)
 addw() { local now; now=$(date +%s); printf '%s\t%s\t%s\t%s\t%s\t0\t%s\n' "$1" "$2" $((now - $3)) $((now - $4)) "$5" "$6" >> "$T/N/w.tsv"; }
