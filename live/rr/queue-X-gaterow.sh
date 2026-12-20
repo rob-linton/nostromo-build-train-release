@@ -371,7 +371,34 @@ print(base64.b64encode(json.dumps(d).encode()).decode())' 2>/dev/null) || l6rcb=
          git -C /home/reviewer/src/sample_project6 cat-file -e "$H:scripts/check-tests-lane.sh" 2>/dev/null || { echo "ERROR L6-KMIP cannot read ${H:0:8}:scripts/check-tests-lane.sh in the sample_project6 clone: no KMIP start/require/stop on this row" >&2; false; }; } \
     && git -C /home/reviewer/src/sample_project6 show "$H:scripts/check-tests-lane.sh" 2>/dev/null | grep -q kmip_interop_env \
     && { l6km="export CHECK_TESTS_LANE_KMIP=require; echo L6-KMIP require; "; A+=("T:kmip-start|( cd .. && timeout 900 bash scripts/kmip-test-server/start.sh start )"); };; esac
-  A+=("T:$lb|( export SAMPLECI_TEST_LANES=10-33 SAMPLECI_TEST_LANE_WAIT=1800; ${l6lk}${l6mon}${l6st}${l6se}${l6km}echo LOAD-START \$(cut -d' ' -f1-3 /proc/loadavg); t0=\$(date +%s); o=\$(mktemp); ${l6rc}${l6gc}${l6mf}${l6nb}${l6tlx}${pre}$gx > \$o 2>&1; r=\$?; ${l6nbr}${l6tly} cat \$o; G=$g; $(cat /var/tmp/example-lane/rr/l6-gateev.snip); mkdir -p \$HOME/review_lane/raw/gate-logs; cp \$o \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh)-\$(date -u +%H%M%S).log 2>/dev/null; echo GATE-LOG-KEPT \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh); rm -f \$o; echo STEPSECS=\$(( \$(date +%s)-t0 )) LOAD-END \$(cut -d' ' -f1-3 /proc/loadavg); exit \$r )")
+  # L6 20 Dec (observer ~18:26 ruling via XO; STAGED, observer reads the diff): GATE-MAIN-COPY. A gate script newer than the head
+  # (absent at the row sha, e.g. scripts/check-audit-writes-counted.py on the 39 heads based before #87856) made python3/bash exit 2
+  # on every such row. When the gate script is ABSENT at the head (checked here, at launch, in the sample_project6 clone), the step builds
+  # a throwaway worktree of the head merged with the host's fresh origin/main (a local merge commit, never pushed), prints one
+  # GATE-MAIN-COPY line naming the script, main and the merged tree, and runs MAIN's copy there. The GATEEV snippet still runs from the
+  # row's own tree, so it reports src=adhoc (the script is not the head's own): the signer credits it only by a rule keyed on that line.
+  # Observer 18:31: a failed or conflicted merge, or a main without the script, is a RED step: one "GATE-MAIN-COPY RED ... FAILED ..."
+  # line in the row log AND in the gate output (GATEEV bad), rc forced to 1. Never a skip, never NO DATA. A gate PRESENT at the head runs
+  # the head's own copy even when main's is newer: step text byte-identical (l6mcp/l6mcr/l6mcq empty). L6_GATE_MAIN_COPY=0 turns it
+  # off; L6NB_CLONE names the clone (tests).
+  l6mcp=; l6mcr=; l6mcq=
+  if [ "${L6_GATE_MAIN_COPY:-1}" = 1 ]; then l6mcC=${L6NB_CLONE:-/home/reviewer/src/sample_project6}
+    git -C "$l6mcC" cat-file -e "$H^{commit}" 2>/dev/null || timeout 120 git -C "$l6mcC" fetch -q --no-write-fetch-head origin "$H" 2>/dev/null
+    # Observer 18:36 (3): a COMPILING gate run from the throwaway tree would build into the slot's shared CARGO_TARGET_DIR
+    # (remote-target-l6, exported by the row header) from a different source path. Until after 44 FINAL the guard covers only
+    # non-compiling gates: main's copy (main sha by ls-remote, fetched into refs/l2sim only) that mentions cargo gets NO guard
+    # (step text byte-identical to live). Main unresolvable = no guard (old behaviour). Main without the script = guard = RED.
+    l6mcM=$(timeout 60 git -C "$l6mcC" ls-remote origin refs/heads/main 2>/dev/null | cut -f1)
+    [ -n "$l6mcM" ] && { git -C "$l6mcC" cat-file -e "$l6mcM^{commit}" 2>/dev/null || timeout 120 git -C "$l6mcC" fetch -q --no-write-fetch-head origin "$l6mcM:refs/l2sim/mc-main" 2>/dev/null; }
+    l6mcK=; [ -n "$l6mcM" ] && git -C "$l6mcC" cat-file -e "$l6mcM^{commit}" 2>/dev/null || l6mcK=unknown-main
+    [ -z "$l6mcK" ] && git -C "$l6mcC" show "$l6mcM:$g" 2>/dev/null | grep -qE '(^|[^A-Za-z0-9_./-])cargo([^A-Za-z0-9_-]|$)' && l6mcK=compiling
+    if [ -z "$l6mcK" ] && git -C "$l6mcC" cat-file -e "$H^{commit}" 2>/dev/null && ! git -C "$l6mcC" cat-file -e "$H:$g" 2>/dev/null; then
+      l6mcp="mcO=\$(pwd); mcH=\$(git rev-parse HEAD); git -c gc.auto=0 fetch -q origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null; mcM=\$(git rev-parse -q --verify origin/main^{commit}); mcT=\$HOME/review_lane/mc-wt/${TP}-${H:0:8}-\$\$; mcok=; mcn=; mcred=; rm -rf \"\$mcT\"; mkdir -p \$HOME/review_lane/mc-wt; if [ -n \"\$mcM\" ] && git worktree add -q --detach \"\$mcT\" \"\$mcH\" 2>/dev/null; then if git -C \"\$mcT\" -c user.name=l6-gate-main-copy -c user.email=l6@localhost -c commit.gpgsign=false merge -q --no-ff --no-edit -m l6-gate-main-copy-local-never-pushed \"\$mcM\" >/dev/null 2>&1; then mcok=1; else mcn=\$(git -C \"\$mcT\" diff --name-only --diff-filter=U | wc -l); fi; fi; if [ -n \"\$mcok\" ] && [ -e \"\$mcT/$g\" ]; then echo \"GATE-MAIN-COPY script=$g main=\${mcM:0:8} tree=merge(\${mcH:0:8},\${mcM:0:8}) at=\$(git -C \"\$mcT\" rev-parse --short=8 HEAD): the script is absent at the head; main's copy runs over the head merged with main\"; cd \"\$mcT/backend\"; else mcred=\"GATE-MAIN-COPY RED script=$g main=\${mcM:0:8} head=\${mcH:0:8}: FAILED \${mcok:+main has no $g}\${mcok:-to merge the head with main (conflicts in \${mcn:-?} file(s))}; the gate cannot run, so this step is red (rc 1)\"; echo \"\$mcred\"; fi; "
+      l6mcr="cd \"\$mcO\"; [ -n \"\${mcred:-}\" ] && { echo \"\$mcred\" >> \$o; r=1; }; "
+      l6mcq="cd \"\$mcO\" 2>/dev/null; [ -n \"\${mcT:-}\" ] && { git worktree remove --force \"\$mcT\" 2>/dev/null || rm -rf \"\$mcT\"; git worktree prune 2>/dev/null; }; "
+    fi
+  fi
+  A+=("T:$lb|( export SAMPLECI_TEST_LANES=10-33 SAMPLECI_TEST_LANE_WAIT=1800; ${l6lk}${l6mon}${l6st}${l6se}${l6km}echo LOAD-START \$(cut -d' ' -f1-3 /proc/loadavg); t0=\$(date +%s); o=\$(mktemp); ${l6rc}${l6gc}${l6mf}${l6nb}${l6tlx}${l6mcp}${pre}$gx > \$o 2>&1; r=\$?; ${l6mcr}${l6nbr}${l6tly} cat \$o; G=$g; $(cat /var/tmp/example-lane/rr/l6-gateev.snip); mkdir -p \$HOME/review_lane/raw/gate-logs; cp \$o \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh)-\$(date -u +%H%M%S).log 2>/dev/null; echo GATE-LOG-KEPT \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh); rm -f \$o; echo STEPSECS=\$(( \$(date +%s)-t0 )) LOAD-END \$(cut -d' ' -f1-3 /proc/loadavg); ${l6mcq}exit \$r )")
   [ -n "$l6km" ] && A+=("T:kmip-stop|( cd .. && timeout 300 bash scripts/kmip-test-server/start.sh stop )")
 done
 . "${L6_FOLD_TX_SH:-/var/tmp/example-lane/rr/fold-translate.sh}" && l6_fold_wrap_q || { echo "ERROR: fold translator (fold-translate.sh) missing or no q(); nothing launched"; exit 2; }   # L6 13 Dec (XO ruling): q translates `cargo test -p sample_project-api --test <stem>` at a fold sha (FOLD-TX), sets L6_KEEP_X for fold markers, refuses = ERROR, no launch; pre-fold: byte-identical
