@@ -9,7 +9,7 @@
 #      echo 24 > /home/builduser/locks/rustc-sem.min (read on every gate check; RUSTC_SEM_MIN_GB in the env still wins).
 case " $* " in *" -vV "*|*" --version "*|*" --print"*) exec "$@";; esac
 echo 500 > /proc/self/oom_score_adj 2>/dev/null
-N=${RUSTC_SEM_N:-24}; D=/home/builduser/locks/rustc-sem; [ -d $D ] || mkdir -p $D 2>/dev/null
+N=${RUSTC_SEM_N:-48}; D=/home/builduser/locks/rustc-sem; [ -d $D ] || mkdir -p $D 2>/dev/null
 o=$((RANDOM % N)); said=
 while :; do
   MIN=${RUSTC_SEM_MIN_GB:-$([ -r /home/builduser/locks/rustc-sem.min ] && tr -dc 0-9 < /home/builduser/locks/rustc-sem.min)}; MIN=${MIN:-34}

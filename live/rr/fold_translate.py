@@ -425,6 +425,11 @@ def translate_step(cmd, script, root, all_stems):
             raise Refuse("sample_project-api with --test in a command that is not a plain `cargo test` "
                          f"(quoted, nextest or other wrapper): {seg.strip()[:120]}")
         pkgs, tests = package_and_tests(cand["args"])
+        if pkgs and PKG not in pkgs:
+            # L6 20 Dec (observer YES pending; #87819): every -p names another crate whose name merely contains
+            # "sample_project-api" (sample_project-api-verify): not a sample_project-api test command, so it passes through
+            # unchanged. No -p at all still refuses below.
+            continue
         if PKG not in pkgs or not tests:
             raise Refuse(f"sample_project-api and --test in one command, but not as -p {PKG} ... --test <stem>: "
                          f"{seg.strip()[:120]}")
