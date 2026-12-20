@@ -1,0 +1,20 @@
+# Written by scripts/kmip-test-server/start.sh (SAMPLECI S19.7). Remove with: start.sh remove
+[Unit]
+Description=SAMPLECI KMIP test server (Cosmian KMS 5.30.0 FIPS, loopback only)
+
+[Service]
+Type=simple
+Environment=OPENSSL_CONF=/home/reviewer/.local/share/sampleci-kmip-test/openssl.cnf
+Environment=OPENSSL_MODULES=/home/reviewer/.local/share/sampleci-kmip-test/pkg/usr/local/cosmian/lib/ossl-modules
+Environment=COSMIAN_KMS_CONF=/home/reviewer/.local/share/sampleci-kmip-test/no-kms.toml
+ExecStartPre=/bin/rm -rf /home/reviewer/.local/share/sampleci-kmip-test/state
+ExecStartPre=/bin/mkdir -p /home/reviewer/.local/share/sampleci-kmip-test/state/db /home/reviewer/.local/share/sampleci-kmip-test/state/root
+ExecStart=/home/reviewer/.local/share/sampleci-kmip-test/pkg/usr/sbin/cosmian_kms --database-type sqlite --sqlite-path /home/reviewer/.local/share/sampleci-kmip-test/state/db --root-data-path /home/reviewer/.local/share/sampleci-kmip-test/state/root \
+  --hostname 127.0.0.1 --port 19998 \
+  --socket-server-start --socket-server-hostname 127.0.0.1 --socket-server-port 15696 \
+  --tls-cert-file /home/reviewer/.local/share/sampleci-kmip-test/pki/server.pem --tls-key-file /home/reviewer/.local/share/sampleci-kmip-test/pki/server.key --clients-ca-cert-file /home/reviewer/.local/share/sampleci-kmip-test/pki/ca.pem
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
