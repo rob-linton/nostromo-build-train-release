@@ -176,6 +176,63 @@ if [ -n "$FAST" ]; then
   FQ=$(echo "$F,cluster-mode" | tr ',' '\n' | sed 's#^#sample_project-api/#' | paste -sd, -)
   step rust clippy-workspace bash -c 'cd backend && cargo clippy --locked --workspace --all-targets --keep-going -j8 -- -D warnings'
   step rust check-shipped-features bash -c "cd backend && cargo check --locked --workspace --all-targets --keep-going -j8 --features $FQ"
+  # L9 20 Dec (observer 20:16 AEDT via XO, delegated; not the Captain's words): compile every TEST feature set the
+  # gated-row manifest (scripts/buildtrain/rr/gated-rows.tsv, at this tip) lists, all at once (compile only, beside
+  # check-shipped-features, which turns test features on for sample_project-api alone). Why: #87667's sample_storage-api test
+  # stopped compiling under test-hooks after #87700 and nothing on main compiled it. No manifest on main = red (absent).
+  TFQ=$(F="$F" python3 -I - <<'TFEAT_PY'
+import os, re, sys, glob, tomllib
+# Reads scripts/buildtrain/rr/gated-rows.tsv at the tip; prints the crate/feature list (one line) for one unified
+# `cargo check --workspace --all-targets`. Notes go to stderr as TC-NOTE lines. Exit 2 if the manifest is absent.
+F = os.environ.get('F', '')
+man = 'scripts/buildtrain/rr/gated-rows.tsv'
+if not os.path.isfile(man):
+    print('TC-NOTE T:check-test-features: no %s at this tip' % man, file=sys.stderr); sys.exit(2)
+crates = {}
+for p in glob.glob('backend/crates/*/Cargo.toml') + glob.glob('backend/crates/*/*/Cargo.toml'):
+    try:
+        d = tomllib.load(open(p, 'rb'))
+    except Exception:
+        continue
+    n = d.get('package', {}).get('name')
+    if not n:
+        continue
+    feats = set(d.get('features', {}))
+    for sect in ('dependencies', 'dev-dependencies', 'build-dependencies'):
+        for k, v in d.get(sect, {}).items():
+            if isinstance(v, dict) and v.get('optional'):
+                feats.add(k)
+    crates[n] = feats
+out, seen = [], set()
+for ln in open(man):
+    if ln.startswith('#') or not ln.strip():
+        continue
+    cols = ln.rstrip('\n').split('\t')
+    if len(cols) < 3:
+        continue
+    lab, cmd = cols[1], cols[2].replace('$APIF', F)
+    ps = re.findall(r'(?:^|\s)-p\s+([A-Za-z0-9_-]+)', cmd)
+    fm = re.search(r'--features\s+(\S+)', cmd)
+    if not ps:
+        print('TC-NOTE T:check-test-features: %s not covered (its row names no -p crate)' % lab, file=sys.stderr); continue
+    fl = [x for x in (fm.group(1).split(',') if fm else []) if x]
+    for f in fl:
+        pairs = [f] if '/' in f else ['%s/%s' % (c, f) for c in ps if f in crates.get(c, ())]
+        if not pairs:
+            print('TC-NOTE T:check-test-features: %s: feature %s not declared by %s' % (lab, f, ','.join(ps)), file=sys.stderr)
+        for q in pairs:
+            c, g = q.split('/', 1)
+            if g not in crates.get(c, ()):
+                print('TC-NOTE T:check-test-features: %s: %s not declared' % (lab, q), file=sys.stderr); continue
+            if q not in seen:
+                seen.add(q); out.append(q)
+print(','.join(out))
+TFEAT_PY
+  ); tfrc=$?
+  if [ "$tfrc" = 0 ] && [ -n "$TFQ" ]; then
+    step rust check-test-features bash -c "mkdir -p frontend/build/web && cp -rn frontend/web/. frontend/build/web/ && cd backend && cargo check --locked --workspace --all-targets --keep-going -j8 --features $FQ,$TFQ"
+  elif [ "$M" = main ]; then echo "== rc=ABSENT T:check-test-features tier=rust secs=0"; REDS="$REDS check-test-features(absent)"
+  else echo "TC-NOTE T:check-test-features not run on $M (manifest rc=$tfrc)"; fi
   if [ -n "$FE_PID" ]; then
     wait "$FE_PID"; cat "$L/$M-frontend-test.step" 2>/dev/null
     if [ -r "$L/$M-frontend-test.reds" ]; then fr=$(cat "$L/$M-frontend-test.reds"); [ -n "${fr// /}" ] && REDS="$REDS $fr"
