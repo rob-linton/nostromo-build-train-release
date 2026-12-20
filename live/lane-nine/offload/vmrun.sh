@@ -36,7 +36,6 @@ FLUTTER_VERSION=${VMRUN_FLUTTER_VERSION:-3.47.5}   # node_c / CI's Flutter; a fl
 # kind|name|user@addr|key (file, or ssm:<name>)|bvm legacy locks
 HOSTS=${VMRUN_HOSTS:-"fleet|node_a-developer2|contact-5ec9ae@example.invalid|$FLEET_KEY|
 fleet|node_b-developer1|contact-18ff4c@example.invalid|$FLEET_KEY|
-fleet|node_b-developer2|contact-027835@example.invalid|$FLEET_KEY|
 bvm|buildnode_a|contact-489077@example.invalid|ssm:/nottracked/example-observer/ssh-node_d-buildnode_a-0720c8b.txt|/tmp/rb-slot1.lock /tmp/rb-slot2.lock /tmp/rb-slot3.lock /home/builduser/.train.lock
 bvm|buildnode_b|contact-721780@example.invalid|ssm:/nottracked/example-observer/ssh-node_d-buildnode_b-runner.txt|/home/builduser/.train.lock"}
 
