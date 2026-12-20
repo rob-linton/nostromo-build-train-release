@@ -1,1 +1,1 @@
-cd ~/review_lane/detached; f=$(ls l6cv17916-dd26c823-*.log | head -1); grep -anE '^== rc=|All tests passed|Some tests failed|^[0-9:]+ \+[0-9]+( ~[0-9]+)?( -[0-9]+)?: |No issues found|issues? found|ANALYZE-EXIT' $f | grep -v ':grep\|:cd ' | cut -c1-160 | awk -F: '!seen[$0]++' | tail -n 30
+cd ~; f=$(ls nostromo-*/detached/cover17727one-cd37e490-4.log 2>/dev/null | head -1); echo "LOG $f"; grep -aE '^== rc=|DETACHED-END|INCOMPLETE|NO DATA|error(\[|:)|No space|Killed|lane|timeout|SIGTERM|could not compile|panicked' $f | awk '!s[$0]++' | cut -c1-220 | tail -25
