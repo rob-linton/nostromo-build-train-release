@@ -1653,7 +1653,7 @@ def read_store(c, now, dry=False, inject=None):
     f["hosts"] = [dict(r) for r in c.execute(
         "SELECT host, reachable, load5, running, queued, disk_free_gb, updated_at FROM hosts ORDER BY host")]
     f["rows"] = [dict(r) for r in c.execute(
-        "SELECT tag, host, kind, pr, state, queued_at, launched_at, started_at, log_mtime, steps, stem FROM rows "
+        "SELECT tag, host, slot, kind, pr, state, queued_at, launched_at, started_at, log_mtime, steps, stem FROM rows "
         "WHERE state IN ('queued','running')")]
     # the newest ended scheduled security row per tag prefix (P2 scheduled-security-row-no-data-graded-fine, 20 Dec 2026)
     f["sched_security"] = []
@@ -2816,6 +2816,12 @@ def rule_rows_waiting_beside_empty_slots(f):
     waiting = _waiting(f, ROWS_WAIT_S)
     free = [h for h in f["hosts"] if reachable(h, f["now"]) and h.get("load5") is not None and h["load5"] < LOAD_FREE]
     if len(waiting) <= ROWS_WAIT_N or not free:
+        return []
+    # An empty slot must exist on the free host: a slot rows are queued on with nothing running there (20 Dec 2026: this
+    # warning stood 4 h with all 19 slots running and the memory gate holding starts; a load under 60 is not a free slot)
+    busy = {(r.get("host"), r.get("slot")) for r in f["rows"] if r.get("state") == "running"}
+    empty = {(r.get("host"), r.get("slot")) for r in f["rows"] if r.get("state") == "queued"} - busy
+    if not empty:
         return []
     loads = {h["host"]: h.get("load5") for h in f["hosts"]}
     return [Alert("ROWS-WAITING-BESIDE-EMPTY-SLOTS", "warn",
