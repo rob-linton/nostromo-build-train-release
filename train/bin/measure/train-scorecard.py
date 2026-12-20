@@ -454,6 +454,15 @@ try:
         for lab in {l for r, l in json.loads(steps or "[]") if r == 0}: dup[(sha[:8], lab)] += 1
     dd = [(k, v) for k, v in dup.items() if v > 1]
     print(f"   ROW FAULTS: ended with an error and no step {len(z)} {z[:6]} (not counted: {len(sup)} stopped at a superseded commit or by hand, rc 143 or reaper); cancelled or moved before starting {mv}; rows emptied by the strip {em}; launch-budget stops {bs}; the same green step run twice at one head {len(dd)} {[f'{k[0]} {k[1]} x{v}' for k, v in dd[:4]]}")
+    # judged by STEPS, never the row's end code (CLAUDE.md; the observer 20 Dec 2026: rows ended rc 0 with failed steps inside):
+    # a step whose rc is not 0 or 143 (stopped) and whose name does not end in RED (a deliberate red-first step)
+    _sf = []; _n = 0
+    for _t, _st in c.execute("select tag, steps from rows where ended_at>=? and ended_at<=?", (T0, now)):
+        _n += 1
+        _b = [x[1] for x in json.loads(_st or "[]") if x[0] not in (0, 143) and not x[1].upper().endswith("-RED")]
+        if _b: _sf.append(f"{_t} {_b[0][:40]}")
+    print(f"   STEP FAILURES (by step, not row code; RED-named and stopped steps left out): {len(_sf)} of {_n} ended rows"
+          f" = {100.0 * len(_sf) / _n if _n else 0:.1f} per 100: {_sf[:5]}")
     rs = [(t, json.loads(d)) for t, d in c.execute("select t, data from events where kind='signer.round' and t>=? order by t", (T0,))]
     if len(rs) > 1:
         gaps = sorted((b[1]["started"] - a[0]) / 60 for a, b in zip(rs, rs[1:])); secs = sorted(x["secs"] for _, x in rs)
