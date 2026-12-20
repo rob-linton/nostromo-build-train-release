@@ -50,6 +50,7 @@ Reading it:
 
 | Script | Call | What it prints |
 |---|---|---|
+| `clippy_p_rows.py` | `clippy_p_rows.py [hours]` (default 1) | The per-changed-crate clippy rows (the observer's 21 Dec 2026 03:52 AEDT return of `-p` clippy until 44 FINAL): rows ended in the window with a `T:clippy-*` step (never `clippy-workspace`), each row's run time, and the median of the clippy-only rows against the 10-minute drop term. A mixed row is listed, not counted. Test: `train/tests/test_clippy_p_rows.py`. |
 | `fill_read.py` | `fill_read.py [minutes]` (default 10) | The reading: slots and rows per host, 5-minute loads, whole-suite rows, free disk, picker asks, starts and holds by reason in the window, rows waiting and the oldest wait. Its whole-suite count can read one under the picker's own; use `head_read.py` for the picker's count. |
 | `head_read.py` | `head_read.py` | The queue head and the picker's own answers about the whole-suite cap (`rr/TL-CAP`; retired on 12 Dec 2026, archived in `rr/retired/guards-20261212T081724Z`). |
 | `starts_since.py` | `starts_since.py 2026-12-08T23:42:30Z` | Every row start since that time: host, class, whole-suite or not, loads and charges at the start. |
