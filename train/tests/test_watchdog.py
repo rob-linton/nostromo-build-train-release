@@ -1148,6 +1148,10 @@ def l4_memory_brake():
     eq(W.rule_memory_brake(healthy(mem=calm)), [])
     kill = calm[:-5] + [(t, e, 11) for t, e, _ in calm[-5:]]
     eq([(x.id, x.severity) for x in W.rule_memory_brake(healthy(mem=kill))], [("MEMORY-BRAKE oom", "warn")])
+    reboot = calm[:-5] + [(t, e, 0) for t, e, _ in calm[-5:]]
+    eq(W.rule_memory_brake(healthy(mem=reboot)), [], "a counter that goes down is a reboot, not kills")
+    reboot_kill = calm[:-5] + [(t, e, 0) for t, e, _ in calm[-5:-2]] + [(t, e, 1) for t, e, _ in calm[-2:]]
+    eq(W.rule_memory_brake(healthy(mem=reboot_kill))[0].evidence["rises"], 1, "a kill after the reboot still counts")
     zero = [(t, 0.0 if t > NOW - 700 else 19.0, 10) for t, _, _ in calm]
     eq(ids(W.rule_memory_brake(healthy(mem=zero))), ["MEMORY-BRAKE zero"])
     short = [(t, 0.0 if t > NOW - 300 else 19.0, 10) for t, _, _ in calm]

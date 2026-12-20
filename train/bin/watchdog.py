@@ -4175,12 +4175,15 @@ def rule_memory_brake(f):
     if not m:
         return []
     out = []
-    kills = [k for t, _, k in m if now - t <= 3600]
-    if kills and max(kills) > min(kills):
+    # kills = the RISES between consecutive samples. A counter that goes DOWN is a reboot, not kills (20 Dec 2026: the resize
+    # reboot took oom_kill 10 -> 0 and the old max-min reading called it 10 kills for an hour).
+    ks = [k for t, _, k in m if now - t <= 3600]
+    rises = sum(b - a for a, b in zip(ks, ks[1:]) if b > a)
+    if rises:
         out.append(Alert("MEMORY-BRAKE oom", "warn",
-                         f"worker_b had {max(kills) - min(kills)} memory kill(s) in the last hour (oom_kill {min(kills)} -> {max(kills)}). "
+                         f"worker_b had {rises} memory kill(s) in the last hour (oom_kill rose by {rises}; now {ks[-1]}). "
                          "The slot trial's brake: lane 6 puts worker_b's slots back to the previous count (rr/SLOTS-RETIRED) and the "
-                         "killed row is read before it is called a test failure.", {"from": min(kills), "to": max(kills)}))
+                         "killed row is read before it is called a test failure.", {"rises": rises, "now": ks[-1]}))
     recent = [(t, e) for t, e, _ in m if now - t <= MEM_ZERO_S]
     if recent and len(recent) >= MEM_ZERO_S // 60 and all(e <= 0 for _, e in recent) and m[0][0] <= now - MEM_ZERO_S:
         out.append(Alert("MEMORY-BRAKE zero", "warn",
