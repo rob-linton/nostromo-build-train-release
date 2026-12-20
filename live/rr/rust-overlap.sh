@@ -69,15 +69,42 @@ PF=$(git diff --no-renames --name-only "$BASE" "$HEAD" -- '*.rs') && TF=$(git di
 OV=$(comm -12 <(printf '%s\n' "$PF" | grep . | sort -u) <(printf '%s\n' "$TF" | grep . | sort -u)); NOV=$(printf '%s\n' "$OV" | grep -c .)
 [ "$NOV" = 0 ] && finish NOT-RUN - "no .rs file changed on both sides since the ${BSRC} base ${BASE:0:8} (pr=$(printf '%s\n' "$PF" | grep -c .) branch=$(printf '%s\n' "$TF" | grep -c .))"
 # ---- 3. crates ----
-CR=$(printf '%s\n' "$OV" | while read -r f; do d=$(dirname "$f")
+# >>> rustov-ws-fns (L6 20 Dec, observer YES 19:53 AEDT: the workspace dir is cargo's, not the path's first component)
+rov_wsof() {   # rov_wsof <crate-dir>: the NEAREST dir at or above it whose Cargo.toml (read at $TIP) has [workspace],
+  # cargo's own rule (backend/fuzz is its own workspace under backend); none: the crate dir itself (tools/sampleci-ctl)
+  local d=$1
   while [ "$d" != . ] && [ "$d" != / ]; do
-    if git cat-file -e "$TIP:$d/Cargo.toml" 2>/dev/null && git show "$TIP:$d/Cargo.toml" | grep -q '^\[package\]'; then
-      git show "$TIP:$d/Cargo.toml" | awk '/^\[package\]/{p=1;next} /^\[/{p=0} p && /^name *=/{gsub(/[" ]/,"",$0); sub(/^name=/,""); print; exit}'; break; fi
-    d=$(dirname "$d"); done; done | grep . | sort -u)
+    git show "$TIP:$d/Cargo.toml" 2>/dev/null | grep -q '^\[workspace\]' && { echo "$d"; return 0; }
+    d=$(dirname "$d"); done
+  echo "$1"; }
+rov_crates() {   # rov_crates < overlap files: "<workspace-dir><TAB><package>" per file's nearest [package] (read at $TIP)
+  local f d n
+  while read -r f; do [ -n "$f" ] || continue; d=$(dirname "$f")
+    while [ "$d" != . ] && [ "$d" != / ]; do
+      if git cat-file -e "$TIP:$d/Cargo.toml" 2>/dev/null && git show "$TIP:$d/Cargo.toml" | grep -q '^\[package\]'; then
+        n=$(git show "$TIP:$d/Cargo.toml" | awk '/^\[package\]/{p=1;next} /^\[/{p=0} p && /^name *=/{gsub(/[" ]/,"",$0); sub(/^name=/,""); print; exit}')
+        [ -n "$n" ] && printf '%s\t%s\n' "$(rov_wsof "$d")" "$n"; break; fi
+      d=$(dirname "$d"); done; done | sort -u; }
+# <<< rustov-ws-fns
+CRW=$(printf '%s\n' "$OV" | rov_crates)
+CR=$(printf '%s\n' "$CRW" | cut -f2 | grep . | sort -u)
 CRS=$(printf '%s\n' "$CR" | paste -sd, -); FL=$(printf '%s\n' "$OV" | head -n 5 | paste -sd, -)
 [ -n "$CRS" ] || finish NOT-RUN - "overlap outside any cargo package: $FL"
-WS=$(printf '%s\n' "$OV" | head -n 1 | cut -d/ -f1)   # the workspace dir (backend/)
-echo "overlap ($NOV, ${BSRC} base ${BASE:0:8}): $FL"; echo "crates: $CRS"
+WSL=$(printf '%s\n' "$CRW" | cut -f1 | grep . | sort -u)
+WS=$(printf '%s\n' "$WSL" | head -n 1)   # the first workspace (cargo's root for its crates) is checked in this run
+# An overlap spanning two workspaces: every other one is reported CANNOT-RUN by name (one line each, in the log and on
+# stdout, so the watchdog sees it); never silently the first only. Its crates stay unchecked (fail open, as before).
+for w in $(printf '%s\n' "$WSL" | tail -n +2); do
+  wc=$(printf '%s\n' "$CRW" | awk -F'\t' -v w="$w" '$1==w{print $2}' | paste -sd, -)
+  printf '%s pr=%s branch=%s tip=%s head=%s %s secs=%s crates=%s :: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PR" "$BR" "$T8" "$H8" CANNOT-RUN \
+    "$(( $(date +%s) - T0 ))" "$wc" "reason=second workspace $w is not checked in this run (one workspace per run; checked: $WS)" >> "$LOGF" 2>/dev/null \
+    || echo "RUST-OVERLAP-WARN could not append to $LOGF"
+  echo "RUST-OVERLAP CANNOT-RUN #$PR tip=$T8 head=$H8 workspace=$w crates=$wc reason=second workspace not checked in this run (checked: $WS)"
+done
+CR=$(printf '%s\n' "$CRW" | awk -F'\t' -v w="$WS" '$1==w{print $2}' | sort -u)
+CRS=$(printf '%s\n' "$CR" | paste -sd, -)
+git cat-file -e "$TIP:$WS/Cargo.toml" 2>/dev/null || finish CANNOT-RUN "$CRS" "reason=no Cargo.toml at the workspace dir $WS"
+echo "overlap ($NOV, ${BSRC} base ${BASE:0:8}): $FL"; echo "workspace: $WS"; echo "crates: $CRS"
 # ---- merged tree ----
 MT=$(git merge-tree --write-tree "$TIP" "$HEAD" 2>/dev/null) || finish CANNOT-RUN "$CRS" "reason=merge-tree conflict"
 MT=$(printf '%s\n' "$MT" | head -n 1); CD=$(git log -1 --format=%cI "$TIP")
