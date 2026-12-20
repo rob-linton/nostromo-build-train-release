@@ -42,6 +42,9 @@ for i in $(seq 1 480); do
   rows=""
   for p in $W; do
     h=$(awk -v p=$p '$1==p {print $2; exit}' $Q); [ -n "$h" ] || continue
+    # 12:1xZ fix: #87830 merged 12:00:56Z, its queue line lingered, and its own migration (now main's newest) tripped the <= test.
+    grep -q "AUTOMERGED #$p ${h:0:8}" $R/automerge-merged.txt 2>/dev/null && { say "MERGED-SKIP $p ${h:0:8}"; continue; }
+    git -C $G merge-base --is-ancestor "$h" "$MAIN" 2>/dev/null && { say "IN-MAIN-SKIP $p ${h:0:8}"; continue; }
     s=$(stamp $p $h) || { say "STAMP-READ-FAILED $p ${h:0:8}"; continue; }
     [ -n "$s" ] || { say "NO-MIGRATION $p ${h:0:8}"; continue; }
     if [ "$s" \< "$MMAX" ] || [ "$s" = "$MMAX" ]; then hold $p $h $s; continue; fi
