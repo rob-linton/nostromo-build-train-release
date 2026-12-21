@@ -30,6 +30,9 @@ SOURCES = [
     ("lane-nine", "/var/tmp/lane-nine", ["ca2", "tipcheck", "offload"]),
     ("lane-fleet", "/var/tmp/lane-fleet", []),
     ("lane_six", "/tmp/lane_six", []),
+    # 22 Dec 2026 (L6): T:l2-web-build-s23-capture decodes this step source into /tmp/l6web.<pid>.sh on worker_b and runs it;
+    # /tmp/lane_six holds ~6,900 other s-*.txt step sources, so only this one, by exact name
+    ("lane_six", "/tmp/lane_six", [], r"s-l2web-519e\.txt"),
     ("units", os.path.join(HOME, ".config/systemd/user"), []),
     # 14 Dec 2026: every slot q() sources ec2/env-<host>.sh (host, key name in SSM, pool, known_hosts); they had no history
     ("build-train-gen1", "/var/tmp/build-train", ["ec2"]),
