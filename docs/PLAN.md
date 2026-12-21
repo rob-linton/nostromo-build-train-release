@@ -704,3 +704,9 @@ node_d's own scheduled loop and API tick stay off (`~/train-v3/FSCHED-PAUSED`); 
 - **Halving trial review** (worker_b at c7i.12xlarge since 15 Dec 19:38 AEDT; 199 and 174 merges a day since, against 264 and 159 before; CPU 33-42% used, 91% of slots busy; no ramp signal tripped). His answer: [private quotation omitted]. The trial is closed; a resize is still his, and the observer still flags slot use over 85% or 10-minute waits at two checks running.
 - **Skip a branch's daily full run when its tip has not moved since its last full run** (integration had 0 commits in 24 h). His answer: [private quotation omitted]. Built in `train/github-full-run/daily.sh` and `fullrun.py last-daily`; `docs/FULL-RUNS.md`, [private quotation omitted].
 
+
+## The Captain's ruling of 22 Dec 2026, 08:18 AEDT (in the optimiser session, at the terminal)
+
+- worker_b overnight ran at 9 to 22% of its 32 slots with no slot wait (supply-bound); step back to c7i.12xlarge early?
+  "Leave it at 96 until 44 FINAL". worker_b stays c7i.24xlarge (96 vCPU, 32 slots). The 20 Dec order's HARD step-back
+  by Wed 23 Dec 2026 is not restated; if 44 FINAL is not in by then, the optimiser asks him before acting.
