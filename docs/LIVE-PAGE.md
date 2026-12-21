@@ -40,6 +40,7 @@ titles and descriptions and has no login: bind it only to an address that the pe
 3. **How to read this page.** Folds away (click its title); the choice is kept in the browser.
 4. **One card for each build host:** load now and over five minutes, cores in use, slots in use, what is holding the
    next start, and a tile for each slot with the change it is testing.
+   The core count is the host's own (`os.cpu_count()` on rowscan's HOST line, kept by evlog in kv `host.cores.<host>`), read each round, so the card follows a resize with no code change (the Captain, 21 Dec 2026; it was a fixed 48). 48 is used only until a host has reported.
 5. **Waiting for a slot,** by priority and wait. **Last hour.** **Open changes: what each group means.**
 
 A change that touches documentation only carries a **docs only** chip wherever it is shown, and a whole-suite run's tile

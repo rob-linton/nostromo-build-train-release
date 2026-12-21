@@ -78,6 +78,8 @@ def collect_rows(c, ctx):
                           "load5=excluded.load5, load15=excluded.load15, running=excluded.running, queued=excluded.queued, "
                           "disk_free_gb=excluded.disk_free_gb, updated_at=excluded.updated_at",
                           (host, 1, r.get("load1"), r.get("load5"), r.get("load15"), running, queued, r.get("disk_free_gb"), T.now()))
+                if isinstance(r.get("cores"), int) and r["cores"] > 0:   # the host's own count, for the page and the scorecard
+                    T.kv_set(c, f"host.cores.{host}", r["cores"])
                 T.emit(c, "host.sample", host, load1=r.get("load1"), load5=r.get("load5"), running=running, queued=queued,
                        disk_free_gb=r.get("disk_free_gb"))
                 if "env_names" in r or "env_error" in r:   # rowscan's row-environment report, for the watchdog's ROW-ENV rule:

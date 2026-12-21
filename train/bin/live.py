@@ -62,7 +62,17 @@ STATE = os.environ.get('TRAIN_V3_STATE', os.path.expanduser('~/train-v3'))
 RR = os.environ.get('TRAIN_RR', '/var/tmp/example-lane/rr')
 DOCS_ERE = os.environ.get('TRAIN_DOCS_ERE', os.path.join(RR, 'docs-at-once.ere'))    # THE pattern for a documentation file: one shared file, never copied here
 CACHE = os.environ.get('TRAIN_V3_CACHE', STATE)      # where the GitHub cache (pr-changes.json) is kept; a trial points it at a scratch folder
-CORES = 48   # worker_b is a c7i.12xlarge since 15 Dec 2026 08:40Z (the Captain's halving; was 96)
+CORES = 48   # the fallback only: gather() reads the host's own count (kv host.cores.<host>, from rowscan) each round, 21 Dec 2026
+
+
+def host_cores(c, host, default):
+    """The core count the host itself last reported (rowscan's HOST line, kept by evlog), or default when none is kept."""
+    try:
+        r = c.execute("select value from kv where key=?", ('host.cores.' + host,)).fetchone()
+        n = int(r[0]) if r else 0
+    except (sqlite3.Error, ValueError, TypeError):
+        n = 0
+    return n if n > 0 else default
 SHOWN_HOSTS = ('worker_b',)   # worker_a is stopped and no longer used: not shown since 15 Dec 2026 (the Captain)
 ALL_SLOTS = {'worker_a': 'h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e'.split(),
              'worker_b': 'l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o'.split()}   # train/sched/pick.py I1, I2
@@ -152,6 +162,8 @@ def gather(now=None):
     except OSError:
         SLOTS = kept_slots('')
     c = sqlite3.connect('file:%s?mode=ro' % os.path.join(STATE, 'state.db'), uri=True, timeout=5)
+    global CORES
+    CORES = host_cores(c, SHOWN_HOSTS[0], CORES)
     for host, reach, l1, l5, l15, running, queued, disk, upd in c.execute('select host, reachable, load1, load5, load15, running, queued, disk_free_gb, updated_at from hosts'):
         if host not in SHOWN_HOSTS:
             continue

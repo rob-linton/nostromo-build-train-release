@@ -194,7 +194,16 @@ except Exception as e:
     print("   stuck read failed:", e)
 
 # 5 machine use: is the build machine working, and on what (Captain 12 Dec: "make sure the build train end to end includes the build machine usage")
-CORES = int(os.environ.get("TRAIN_CORES", "48")); HOST = os.environ.get("TRAIN_HOST", "worker_b")  # worker_b c7i.12xlarge since 15 Dec 08:40Z (was 96/32)
+HOST = os.environ.get("TRAIN_HOST", "worker_b")
+def host_cores(conn, host, default=48):
+    """The core count the host itself last reported (rowscan's HOST line, kept by evlog in kv), or default (21 Dec 2026: was a fixed 48)."""
+    try:
+        r = conn.execute("select value from kv where key=?", ("host.cores." + host,)).fetchone()
+        n = int(r[0]) if r else 0
+    except (sqlite3.Error, ValueError, TypeError):
+        n = 0
+    return n if n > 0 else default
+CORES = int(os.environ.get("TRAIN_CORES") or host_cores(c, HOST))
 def kept_slot_count(retired_text, total=32):
     """Pure. worker_b's 32 slot names less the ones rr/SLOTS-RETIRED names (L6 moves it: 16, 24, 20 on 15 Dec)."""
     return total - len(set(re.sub(r"#.*", "", retired_text or "").split()))

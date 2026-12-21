@@ -456,7 +456,8 @@ def main():
         l1, l5, l15 = open("/proc/loadavg").read().split()[:3]
         sv = os.statvfs(os.path.expanduser("~"))
         host = {"HOST": os.uname().nodename, "t": now, "load1": float(l1), "load5": float(l5), "load15": float(l15),
-                "disk_free_gb": round(sv.f_bavail * sv.f_frsize / 1e9, 1), "rows_out": len(out), "tracked": len(state)}
+                "disk_free_gb": round(sv.f_bavail * sv.f_frsize / 1e9, 1), "rows_out": len(out), "tracked": len(state),
+                "cores": os.cpu_count()}   # the page and the scorecard scale load by this (21 Dec 2026: was a fixed 48)
     except Exception as e:   # noqa: BLE001
         host = {"HOST": "?", "t": now, "error": str(e)}
     try:
