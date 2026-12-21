@@ -686,6 +686,16 @@ _LRUNIT = 'scripts/test-licence-refresh-unit-sudo.sh'
 assert _LRUNIT not in GATE_SUCCESS_MAP_V2 and _LRUNIT not in GATE_SUCCESS_MAP, 'lrunit: already mapped'
 GATE_SUCCESS_MAP_V2[_LRUNIT] = (r'^LICENCE-REFRESH-UNIT PASS checks=6$', lambda m: 6)
 GATE_ENV_DENY_V2[_FUNITS] = ['SAMPLECI_AGENTS_JSON', 'SAMPLECI_SYSTEMD_RUNDIR']
+# L9 21 Dec (#88236 43894842; XO word 15:2xZ, observer 02:23 AEDT 22 Dec via XO (delegated; not the Captain words), conditions:
+# THAT script only, the WHOLE line exactly, rc 0 still required): a security gate (rr/security-gates.txt), so GATE-INVERT will
+# not credit it, and its success line ALL PASS is no rule known verdict (v1: last verdict line is not its own PASS (none)).
+# At 43894842 :178 prints ALL PASS only when fail=0, :179 exits 1 otherwise, every COULD NOT LOOK path exits 2. The v2 path keeps
+# rc 0, bad 0, sbad 0, src=repo and the bare command; the outermost layer below also needs >= PGPWSUDO_MIN_CHECKS PASS lines
+# (its 7 arms at 43894842; XO: checks > 0). Fixture: stage-pgpw/t.py (real l6zn/cover rows + negatives).
+_PGPWSUDO = 'scripts/test-no-secret-through-sudo-pg-password.sh'
+assert _PGPWSUDO not in GATE_SUCCESS_MAP_V2 and _PGPWSUDO not in GATE_SUCCESS_MAP, 'pgpwsudo: already mapped'
+GATE_SUCCESS_MAP_V2[_PGPWSUDO] = (r'^ALL PASS$', lambda m: 1)
+PGPWSUDO_MIN_CHECKS = 7
 
 # XO 00:0xZ: a mapped gate that EXECUTES tests but whose green line carries no count must also show >= 1 executed test in the
 # same step (the collector's @@V count of that step's 'test result: ok. N passed' / nextest 'Summary ... N passed' lines);
@@ -1685,6 +1695,17 @@ def gate_evidence(ev):
     c2, w2 = _gate_evidence_v4(dict(ev, bad=0))
     if c2 < 1: return c, w
     return c2, '%s (STATUS-STRICT: %d flagged line(s), each PASS/ok at its status position: %s)' % (w2, b, ' | '.join(l.strip()[:50] for l in gb))
+
+_gate_evidence_v5 = gate_evidence
+def gate_evidence(ev):
+    """L9 21 Dec (#88236, observer 02:23 AEDT 22 Dec via XO): the ALL PASS map entry credits only with >= PGPWSUDO_MIN_CHECKS
+    check lines in the same GATEEV record; it then counts those checks. Every other gate: exactly the grade below."""
+    c, w = _gate_evidence_v5(ev)
+    if ev.get('script') != _PGPWSUDO or c < 1: return c, w
+    k = ev.get('checks')
+    if not isinstance(k, int) or k < PGPWSUDO_MIN_CHECKS:
+        return 0, 'ALL PASS with %s check line(s), fewer than its %d arms (observer 02:23 AEDT 22 Dec)' % (k, PGPWSUDO_MIN_CHECKS)
+    return k, w
 
 HOST_STOPPED_DIR = '/var/tmp/lane-nine'   # injectable (fixtures set it to their temp dir, so a live HOST-STOPPED file cannot change them)
 
@@ -4997,7 +5018,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-20.lfmap+sec:'   # optimiser 20 Dec (staged for L9): INHERITED reads the cargo failures: block too
+GRADE_VERSION = '2026-12-21.pgpwmap+sec:'   # L9 21 Dec #88236 (observer 02:23 AEDT 22 Dec via XO): ALL PASS map entry for test-no-secret-through-sudo-pg-password.sh, whole line, checks>=7   # was: GRADE_VERSION = '2026-12-20.lfmap+sec:'   # optimiser 20 Dec (staged for L9): INHERITED reads the cargo failures: block too
 # was: GRADE_VERSION = '2026-12-18.108+sec:'   # .108 L9 18 Dec FIX-PATH-DECL (observer read 10:29 AEDT; XO install order): a src file reached only through a top-level #[path] mod line takes that line's gate + its declaring file's chain, else UNREADABLE as before   # was: .107   # .107 L9 17 Dec ENOSPC-CLEAN (observer 21:13 AEDT via orchestrator): the ENOSPC text voids a row only when it did NOT finish clean (clean = DETACHED-END rc=0 AND every launched T: step of its .sh has exactly one result line AND each is rc=0)   # was: .106   # .106 L9 17 Dec STATUS-STRICT (observer ruling 17:36 AEDT, grader fix (1)): a flagged word counts only at a line's status position (outermost additive layer; security gates excluded, observer 06:46Z)   # was: .105   # .105 L9 17 Dec #87159 strict line for scripts/test-provision-fetch-retry.sh (standing ruling; PARTIAL word-hit in a passing arm)   # .104 L9 17 Dec SKIP-BODY (observer YES 16 Dec ~22:35Z, #87176): the PR body hash joins skip_sig (body added to both gh --json field lists), so a body edit re-grades at once instead of repeating a cached B: refusal up to SKIP_MAXAGE   # .103 L9 17 Dec #87173 (standing ruling: floor up, arms added): test-appliance-image-vmware.sh + test-bake-provision.sh floor pin 6[14] -> 6[147] (FLOOR 64->67); T_DRACUT_BIN denied on both   # was: .102   # .102 L9 17 Dec #87165: test-appliance-image-vmware.sh + test-bake-provision.sh floor pin 6[01] -> 6[14] (the PR moves FLOOR 61->64)   # was: .101   # .101 L9 17 Dec #87158 (observer YES): strict line for scripts/test-provision-addon-install-log.sh (N/N passed, 0 failed, N>=4; pinned PROVISIONER, STUB_MODE, SAMPLECI_ADDON_INSTALL_LOG)   # was: .100   # .100 L9 17 Dec #87136 (observer YES): strict line for deploy/test-ExampleOrg-gateway-release-gates.sh (N/N passed, 0 failed, N>=65; pinned GW_*, STUB_SKIP, PRE_*_REF, REAL_DEB)   # was: .99   # .99 L9 17 Dec #87048 (observer YES): _SMAP_V2 line for test-wal-archive-conf.sh (N/N passed, 0 failed, N>=10; SAMPLECI_* denied)   # was: .98   # .98 L9 17 Dec OLDBOX: SIGNER-SKIP-worker_b-oldbox stops reading the old worker_b box (signer-only flag; observer ruling 16 Dec 15:3xZ)   # was: .97   # .97 L9 17 Dec #87145 (observer YES): strict line LOCK-TEST VERDICT=PASS for test-provision-vector-rag-lock.sh (security gate; checks>=12; pinned LOCK_TEST_*, PROVISIONER)   # was: .96   # .96 L9 17 Dec #87145 (observer YES): strict line for check-vector-rag-provisioner-selftest.sh (HN VERDICT=PASS, arms_run=floor=pass>=333, fail=0; pinned)   # was: .95   # .95 L9 17 Dec KMS-BAR (observer YES): an rc=1 BAR-MISS step credits when its bar minus exact #[cfg(not(feature = F))] tests (F enabled by the step) at the head = its PASS count, run clean   # was: .94   # .94 L9 16 Dec #87084: test-bake-provision.sh pin floor=6[01] like its target test-appliance-image-vmware.sh (stale since #85669)   # was: .93   # .93 L9 16 Dec #87135: success line LICENCE-REFRESH-UNIT PASS checks=6 for test-licence-refresh-unit-sudo.sh (security gate)   # was: .92   # .92 L9 16 Dec BUILD2604ARM: arm lines host=nostromo-build-2604 bind to the worker_b result name (L6 cutover 13:39:45Z)   # was: .91   # .91 L9 16 Dec BUILD2604: build-2604 (198.51.100.4) rows are read exactly as worker_b's (hard host: unreadable refuses every head; HOST-STOPPED-build-2604 skips it) (Captain via optimiser+XO: cut over at 43's download check)   # was: .90   # .90 L9 16 Dec #86949: success line for test-postinst-feature-units.sh  # was: .89 L9 16 Dec I18N-EDGE: T:i18n-<dir>-<lang> required on assets/i18n/*.json or the validator changing (observer 08:55 AEDT)   # was: .88 L9 16 Dec #86949: E4 self-test key  # .88 L9 16 Dec #86949: E4 self-test key for the renamed test-sampleci-agent-package-runtime-on.sh   # was: .87 L9 16 Dec CUT3 content trigger removed (Captain 03:22: moved checks stay at the cut; only own-file edits keep a gate per PR)   # was: .86 L9 15 Dec REVIEW-VERDICT gate (observer): V: no sign without an L9 CLEAN at exactly the head   # was: .85   # .85 L9 15 Dec #86863: GENPAGES sync exemption for any lane's PR/l<N>-sync-main-into-int (was L1's name only)   # was: .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
 _GV77 = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
 _GV76 = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)
