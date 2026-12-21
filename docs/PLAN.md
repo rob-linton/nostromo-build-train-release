@@ -708,5 +708,5 @@ node_d's own scheduled loop and API tick stay off (`~/train-v3/FSCHED-PAUSED`); 
 ## The Captain's ruling of 22 Dec 2026, 08:18 AEDT (in the optimiser session, at the terminal)
 
 - worker_b overnight ran at 9 to 22% of its 32 slots with no slot wait (supply-bound); step back to c7i.12xlarge early?
-  "Leave it at 96 until 44 FINAL". worker_b stays c7i.24xlarge (96 vCPU, 32 slots). The 20 Dec order's HARD step-back
-  by Wed 23 Dec 2026 is not restated; if 44 FINAL is not in by then, the optimiser asks him before acting.
+  "Leave it at 96 until 44 FINAL". worker_b stays c7i.24xlarge (96 vCPU, 32 slots) until 44 FINAL, whatever the date.
+  This replaces the 20 Dec order's HARD step-back by Wed 23 Dec 2026, as his Slack of 20 Dec 22:17Z ([private quotation omitted]) already had (the XO, 22 Dec 2026 ~23:0xZ, correcting its 08:18 line "not restated"). No Wednesday question to him.
