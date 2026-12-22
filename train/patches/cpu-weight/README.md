@@ -1,23 +1,62 @@
-# cpu-weight: compiles at half CPU share while CPU is short (staged 23 Dec 2026)
+# cpu-weight: row scopes at half CPU share while they compile (staged 23 Dec 2026 AEDT)
 
-The Captain, 23 Dec 2026 about 10:30 AEDT: throttle the CPU hogs "(not all the way), just say by 50%"; "yes write it up
-and get it implemented"; "you already have root on worker_b". Design and measurement: `docs/CPU-WEIGHT-RULE.md`.
+**This README is the one order. `docs/CPU-WEIGHT-RULE.md` holds the why and the measurement and points here.**
+
+The Captain, 23 Dec 2026 about 10:30 AEDT (22 Dec about 23:16Z): throttle the CPU hogs "(not all the way), just say by
+50%"; "yes write it up and get it implemented"; "you already have root on interum2"; "ask the observer to
+check-your-plan". The observer's check (an independent reviewer, 22 Dec about 23:5xZ): safe switched off; this version
+carries its required changes (H1 clippy-driver, M1 rows only and restore only what it lowered, M2 builtin reads, M3
+rustc-sem waiters, M4 WARN and the proof on the real kernel, H2 the interleaved trial, H3 step (f), the octal switch,
+ConditionPathExists, change-only logging).
+
+**This rule alone merges nothing extra.** It moves CPU from compiles to tests in a burst. The throughput step is (f).
 
 | File | Goes to (worker_b) |
 |---|---|
 | `cpu-weight.sh` | `/home/builduser/locks/cpu-weight.sh` (recorded by host-mirror: `worker_b ... /home/builduser/locks *.sh`) |
-| `train-cpu-weight.service` | `/etc/systemd/system/train-cpu-weight.service` (root; not recorded by the mirror: this copy is its record) |
-| `test-cpu-weight.sh` | stays here: `bash test-cpu-weight.sh [script]`, 17 checks; two planted faults caught (4 and 8 FAILs) |
+| `train-cpu-weight.service` | `/etc/systemd/system/train-cpu-weight.service` (root; not mirrored: this copy is its record) |
+| `test-cpu-weight.sh` | stays here: `bash test-cpu-weight.sh [script]`, 41 checks; 10 planted faults each caught |
 
-**Fixed 23 Dec 23:4xZ (the observer): the unit had `After=multi-user.target` with `WantedBy=multi-user.target`, an ordering cycle at boot; the After= line is gone.**
+What it touches: only login scopes that hold a row wrapper (`.../review_lane*/detached/<tag>.sh`). The merge check
+(`rust-overlap.sh` runs over ssh, no wrapper), samplers, picker reads and anything else are never written. Exempt
+rows (crit rows, cut builds: the observer, never lowered) are listed by tag regex in
+`/home/builduser/locks/CPU-WEIGHT-EXEMPT`; **the switch does nothing unless that file exists**. Off, the script writes
+nothing except to put back a scope it lowered (`/run/cpu-weight.lowered`). Root runs a script builder can edit;
+builder already has passwordless sudo, so nothing new is granted. If sccache is ever widened on worker_b, every rustc
+would run in the server's one scope and this rule would not see it.
 
-**Install, at the observer's minute, after the r7i.12xlarge bring-up:** `.bak` of nothing (both files are new); copy both,
-`sudo systemctl daemon-reload && sudo systemctl enable --now train-cpu-weight.service`, read its first journal lines and
-`cpu-weight.log` (one `SWITCH -> off` line). The switch file is ABSENT at install: the loop does nothing but hold every
-scope at 100. CHANGES line in `rr/CHANGES` with both sha256.
+## Order
 
-**Trial:** `echo 50 > /home/builduser/locks/CPU-WEIGHT` for one hour after a baseline hour on 48 cores. Measure both hours:
-test steps over their usual time or timed out while rows wanted more than 48 cores (the observer's number), median row
-time by family, merges per hour, load reds. **Brake:** a load red, or median compile-row time up by more than the
-test-row time saved: `rm /home/builduser/locks/CPU-WEIGHT` (every scope back to 100 within 5 s).
-**Undo:** `sudo systemctl disable --now train-cpu-weight.service` (its stop puts every scope back to 100), remove both files.
+(a) **Install switched off**, at the observer's minute (after the r7i.12xlarge bring-up is green and the drain's
+backlog has gone through). Tell L6 first; L6 records both sha256 in `rr/CHANGES`. Read back first:
+`cat /sys/fs/cgroup/user.slice/user-1001.slice/cgroup.subtree_control` (has cpu), `id -u builder` (1001),
+`ps -eo comm= | sort | uniq -c | sort -rn | head -30` during a clippy row and an API build (the names in
+`COMPILE_RE`), `pgrep -a sccache` (none). Then copy both files, `sudo systemctl daemon-reload`,
+`sudo systemctl enable --now train-cpu-weight.service`, read its first journal lines and `cpu-weight.log` (START, then
+`SWITCH start -> off`). Both files are new, so there is no .bak.
+**Proof on the real kernel, both ways:** `printf '^l6crit\n' > ~/locks/CPU-WEIGHT-EXEMPT; echo 50 > ~/locks/CPU-WEIGHT`;
+in a fresh ssh session `mkdir -p ~/review_lane/detached && cp /bin/sleep /tmp/rustc && printf 'sleep 60\n' >
+~/review_lane/detached/cwproof-00000000-x.sh && (bash ~/review_lane/detached/cwproof-00000000-x.sh & /tmp/rustc 40)`;
+its scope reads 50 within 10 s, 100 within 10 s after /tmp/rustc ends; a second fresh session stays 100; then
+`rm ~/locks/CPU-WEIGHT`, the proof files and `/tmp/rustc`. Also `sudo systemctl daemon-reload` while a scope is lowered:
+read whether systemd rewrites it (the loop repairs it within 5 s either way; record which).
+(b) **Baseline from the record:** step durations by family on 48 cores, 15-20 Dec (state.db), for the "usual time".
+(c) **The trial, interleaved:** `echo '50 alternate 1200' > ~/locks/CPU-WEIGHT` (on in even 20-minute blocks of the
+epoch, off in odd ones) for at least three hours and at least 20 contended minutes per arm (host cpu some avg10 over
+10 in `cpu-weight.tsv`); extend if short. The TSV gives per minute: state, rows, compiling, lowered, rustc-sem
+waiters, host cpu pressure, cpu.pressure on the lowered side and the protected side. Step outcomes come from state.db.
+(d) **Brake, live:** a load red (a test red that re-runs green at the same head) inside an on block, or rustc-sem
+waiters over 10 for 5 minutes in an on block: `rm ~/locks/CPU-WEIGHT` (every lowered scope back to 100 within 5 s).
+(e) **Decide** on machine-hours: test steps timed out, over their usual time, or re-run, on versus off, against the
+compile-step hours added. If the off blocks show no test step hurt, the rule is dropped and the unit removed. Record
+in `docs/STATE-2026-12-12.md` and `docs/CHANGE-TRACKER.md`.
+(f) **If tests are protected with it on:** the next trial is more slots or a higher load hold on the 48-core machine
+with it on, measured in merges per machine-hour. Pacing changes only on that measurement, through the XO; the
+observer rules.
+
+**Undo:** `rm ~/locks/CPU-WEIGHT`; `sudo systemctl disable --now train-cpu-weight.service` (its stop puts back what it
+lowered); remove both files.
+
+**Correction (the observer and the reviewer, 22 Dec about 23:5xZ):** an earlier note here said `After=multi-user.target`
+with `WantedBy=multi-user.target` was an ordering cycle at boot. It is not: `systemd-analyze verify` on systemd 259
+reports no cycle for that pair. The line was not needed and stays out.

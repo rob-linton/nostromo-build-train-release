@@ -1,10 +1,11 @@
 [Unit]
-Description=Build train: compiles at W% CPU weight of testing rows while CPU is short (switch /home/builduser/locks/CPU-WEIGHT)
+Description=Build train: row scopes at W% CPU weight while they compile (switch /home/builduser/locks/CPU-WEIGHT)
+ConditionPathExists=/home/builduser/locks/cpu-weight.sh
 
 [Service]
 Type=simple
 ExecStart=/bin/bash /home/builduser/locks/cpu-weight.sh loop
-ExecStopPost=/bin/bash -c 'for f in /sys/fs/cgroup/user.slice/user-1001.slice/session-*.scope/cpu.weight; do echo 100 > "$f" 2>/dev/null; done; true'
+ExecStopPost=/bin/bash -c 'if [ -r /run/cpu-weight.lowered ]; then while read -r d; do [ -n "$d" ] && echo 100 > "$d/cpu.weight" 2>/dev/null; done < /run/cpu-weight.lowered; : > /run/cpu-weight.lowered; fi; true'
 Restart=always
 RestartSec=10
 Nice=-5

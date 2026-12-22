@@ -1,7 +1,7 @@
 # Compile weight: compiles at half the CPU share of tests under contention (design, 23 Dec 2026)
 
-**State: built and staged 23 Dec 2026 (`train/patches/cpu-weight/`), not installed.** The Captain then said [private quotation omitted]: `sudo -n` works for builder there (checked 23:18Z), so way 1 below is the build. The Captain, 23 Dec 2026 about 10:30 AEDT, in the optimiser terminal: [private quotation omitted] Then, to this write-up: [private quotation omitted]. The observer's
-weighing (23 Dec, about 23:2xZ): no per-compile cap; the weight waits for a measurement on the 48-core machine.
+**State: built and staged 23 Dec 2026 (`train/patches/cpu-weight/`), not installed.** The Captain then said [private quotation omitted]: `sudo -n` works for builder there (checked 22 Dec 23:18Z), so way 1 below is the build. The Captain, 23 Dec 2026 about 10:30 AEDT, in the optimiser terminal: [private quotation omitted] Then, to this write-up: [private quotation omitted]. The observer's
+weighing (22 Dec, about 23:2xZ): no per-compile cap; the weight waits for a measurement on the 48-core machine.
 
 ## What the record says (`train/bin/measure/row_cpu_profile.py`, 22 Dec 2026 00:00-23:00Z, 96 cores)
 
@@ -25,7 +25,7 @@ database connections and have timing-sensitive asserts, to compiles.
 ## How it can be built, and what stops each way
 
 The CPU controller is on for rows: each row is its own login `session-N.scope` under `user-1001.slice`, weight 100, so
-CPU is already shared equally per row under contention, whatever its thread count. Read on worker_b, 23 Dec 23:1xZ:
+CPU is already shared equally per row under contention, whatever its thread count. Read on worker_b, 22 Dec 23:1xZ:
 
 | Way | What it needs | Why not, today |
 |---|---|---|
@@ -36,12 +36,10 @@ CPU is already shared equally per row under contention, whatever its thread coun
 
 ## The order
 
-1. **Measure first, on 48 cores** (the observer): for a few hours after the change-over, count the test steps that ran
-   over their usual time or timed out in minutes when rows wanted more than 48 cores. Zero: the rule is dropped. Real:
-   the number goes to the Captain with the choice of way 1 (his sudo GO) or way 3 (lane 6's launcher change).
-2. Built behind its own switch file, off when absent, with a test that fails without it; lane 6 installs; a one-hour
-   trial with a brake (a load red, or median row time up by more than the share it moves).
-3. Recorded here, in `docs/STATE-2026-12-12.md` and `docs/CHANGE-TRACKER.md`.
+One order, in `train/patches/cpu-weight/README.md`: install switched off at the observer's minute with a proof on the
+real kernel, a baseline from the 15-20 Dec record, an interleaved on/off trial of three hours or more, a live brake,
+a decision in machine-hours, and step (f). **This rule alone merges nothing extra**: if it protects tests, the next
+trial is more slots or a higher load hold with it on, measured in merges per machine-hour (the observer rules).
 
 ## What it never does
 
