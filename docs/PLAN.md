@@ -740,7 +740,7 @@ node_d's own scheduled loop and API tick stay off (`~/train-v3/FSCHED-PAUSED`); 
   queued, and any signer need for `T:chat-suite`.
 
 
-## The Captain's ruling of 23 Dec 2026, 00:5x AEDT (at the optimiser's terminal)
+## The Captain's ruling of 23 Dec 2026, 00:44 AEDT (at the optimiser's terminal)
 
 - Context: he asked what the "2 a minute" start limit is (the pace gate: load5 + 3 x starts in the last 300 s held at 90, plus
   at most 2 starts in 20 s). The optimiser's replay of 22 Dec 11:53Z to 12:23Z: a charge of 2 shortens waits about 1 to 3 min and
