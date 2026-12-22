@@ -731,3 +731,11 @@ node_d's own scheduled loop and API tick stay off (`~/train-v3/FSCHED-PAUSED`); 
   the floor at 12:17Z; draft rows 14% of the hour's row-hours).
 - Answer, verbatim: [private quotation omitted]. Drafts keep one quick row each; nothing changes.
 
+## The Captain's order of 23 Dec 2026, 00:42 AEDT (at the optimiser's terminal)
+
+- Context: he asked why merging was slow, then what [private quotation omitted] was (39 rows, 13.2 row-h since 18:00 AEDT 22 Dec,
+  no documented rule).
+- Order, verbatim: [private quotation omitted]. Relayed at 13:4xZ to lane 6 (`sample_project6-cb`), the
+  observer and the XO; recorded in `docs/STATE-2026-12-12.md` section 6. The observer rules on CRIT main-red fixes, rows already
+  queued, and any signer need for `T:chat-suite`.
+
