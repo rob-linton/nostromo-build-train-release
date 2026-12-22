@@ -721,3 +721,5 @@ node_d's own scheduled loop and API tick stay off (`~/train-v3/FSCHED-PAUSED`); 
 - His idea "track the memory before using them" (extra slots that start a row only when memory allows; no resize) is
   observed overnight in `train/bin/measure/kind_admit_replay.py --extra-slots` (about 4 light-only slots, each starting
   only with 30 G or more of avail_eff); the observer, L6 and the XO decide on 23 Dec from the night's record.
+- 19:13 AEDT, after the first read (39 rows about 7 min sooner, no deeper memory trough): [private quotation omitted]. Parked: no extra slots, the slot count stays 32, and the extra-slot reading is
+  not brought to the observer. The `--extra-slots` mode stays in the tool, unused.
