@@ -9,6 +9,8 @@ and get it implemented"; "you already have root on worker_b". Design and measure
 | `train-cpu-weight.service` | `/etc/systemd/system/train-cpu-weight.service` (root; not recorded by the mirror: this copy is its record) |
 | `test-cpu-weight.sh` | stays here: `bash test-cpu-weight.sh [script]`, 17 checks; two planted faults caught (4 and 8 FAILs) |
 
+**Fixed 23 Dec 23:4xZ (the observer): the unit had `After=multi-user.target` with `WantedBy=multi-user.target`, an ordering cycle at boot; the After= line is gone.**
+
 **Install, at the observer's minute, after the r7i.12xlarge bring-up:** `.bak` of nothing (both files are new); copy both,
 `sudo systemctl daemon-reload && sudo systemctl enable --now train-cpu-weight.service`, read its first journal lines and
 `cpu-weight.log` (one `SWITCH -> off` line). The switch file is ABSENT at install: the loop does nothing but hold every

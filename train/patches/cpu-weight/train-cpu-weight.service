@@ -1,6 +1,5 @@
 [Unit]
 Description=Build train: compiles at W% CPU weight of testing rows while CPU is short (switch /home/builduser/locks/CPU-WEIGHT)
-After=multi-user.target
 
 [Service]
 Type=simple
