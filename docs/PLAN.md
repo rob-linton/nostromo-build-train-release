@@ -724,7 +724,7 @@ node_d's own scheduled loop and API tick stay off (`~/train-v3/FSCHED-PAUSED`); 
 - 19:13 AEDT, after the first read (39 rows about 7 min sooner, no deeper memory trough): [private quotation omitted]. Parked: no extra slots, the slot count stays 32, and the extra-slot reading is
   not brought to the observer. The `--extra-slots` mode stays in the tool, unused.
 
-## The Captain's ruling of 22 Dec 2026, 00:39 AEDT 23 Dec (/blockers in the optimiser session, answered in text)
+## The Captain's ruling of 23 Dec 2026, 00:40 AEDT (/blockers in the optimiser session, answered in text)
 
 - Question: should ready-to-test drafts that have not changed for an hour get full test rows, in place of the one quick row
   each draft gets (12 Dec rule)? Asked at 13:39Z with the train backed up (picker median wait 10 min, oldest 33; memory under
