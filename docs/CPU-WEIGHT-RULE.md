@@ -3,6 +3,8 @@
 **State: built and staged 23 Dec 2026 (`train/patches/cpu-weight/`), not installed.** The Captain then said [private quotation omitted]: `sudo -n` works for builder there (checked 22 Dec 23:18Z), so way 1 below is the build. The Captain, 23 Dec 2026 about 10:30 AEDT, in the optimiser terminal: [private quotation omitted] Then, to this write-up: [private quotation omitted]. The observer's
 weighing (22 Dec, about 23:2xZ): no per-compile cap; the weight waits for a measurement on the 48-core machine.
 
+**State, 22 Dec 2026 23:55:26Z:** installed on worker_b (cpu-weight.sh revision-b2448a0f6 in `/example/review/locks`, unit revision-83517801b, active since 23:52:41Z). The kernel proof passed both ways (50 within 5 s, 100 within 5 s after the compile ended; a non-row session stays 100). `systemctl daemon-reload` resets a lowered scope to 100 and the loop restores it within 6 s. Exempt file written once at 23:52:55Z (224 lines); the every-minute mirror timer awaits the observer. Trial `50 alternate 1200` ON from 23:55:26Z, on the Captain's 23:49:05Z line ([private quotation omitted]); the observer withdrew the one-hour wait.
+
 ## What the record says (`train/bin/measure/row_cpu_profile.py`, 22 Dec 2026 00:00-23:00Z, 96 cores)
 
 - 768 core-hours in rows over 488 row-hours: a mean of 1.6 cores a running row. Cores busy in rows, per minute: p50 61,
