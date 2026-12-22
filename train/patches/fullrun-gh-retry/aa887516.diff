@@ -1,0 +1,105 @@
+commit 5cbae9cfbb197414294f86dc9d8c1ff629068113
+Author: Project maintainer <contact-d8f903@example.invalid>
+Date:   Wed Dec 23 05:57:09 2026 +1100
+
+    fullrun.py: retry the cost check's gh api reads on HTTP 5xx or timeout (3 tries, 20 s)
+    
+    23 Dec 05:19 AEDT: one HTTP 502 among ~100 job reads made check_limit refuse,
+    so the daily main tests half pushed nothing. Three tests; they fail without gh_api.
+    
+    Co-Authored-By: Claude Opus 5.5 <contact-3bbd9e@example.invalid>
+
+diff --git a/docs/FULL-RUNS.md b/docs/FULL-RUNS.md
+index 406431cd..3dcea394 100644
+--- a/docs/FULL-RUNS.md
++++ b/docs/FULL-RUNS.md
+@@ -98,7 +98,7 @@ for a check the signer names as needing a CI runner; never a moved check or a wh
+ 
+ - **The limit.** The Captain's ceiling is $1,000 a month. `fullrun.py cost` adds up the month's billed minutes (each job rounded up, every
+   attempt, hand runs and the daily schedule) at $0.006 a minute, before the included minutes. The hourly pass reads its last line
+-  (`FULL-RUN-COST`). A hand push is refused at $1,200 (the Captain, /blockers 16 Dec 2026 15:35 AEDT: "raise to 1200"; it was $900), or when the cost cannot be read; `--over-limit` pushes anyway. The daily schedule
++  (`FULL-RUN-COST`). A hand push is refused at $1,200 (the Captain, /blockers 16 Dec 2026 15:35 AEDT: "raise to 1200"; it was $900), or when the cost cannot be read; `--over-limit` pushes anyway. Each `gh api` read of the cost is tried 3 times, 20 s apart, on a server error (HTTP 5xx) or a timeout (`gh_api`, 23 Dec 2026: one HTTP 502 at 05:19 AEDT made the daily main `tests` half push nothing; the optimiser pushed it by hand at 05:5x AEDT, run 51142261775). The daily schedule
+   does not go through this script, so #86988 needs its own check before it goes live.
+ - **The right commit.** GitHub starts a schedule from main's workflow file. The integration job must print the commit it checked out and fail
+   when that is not integration's tip at the start of the run. To be built and proven in #86988 before it goes live.
+diff --git a/train/github-full-run/fullrun.py b/train/github-full-run/fullrun.py
+index 9de463fd..9d2327da 100644
+--- a/train/github-full-run/fullrun.py
++++ b/train/github-full-run/fullrun.py
+@@ -132,22 +132,36 @@ def billed_minutes(jobs, now):
+     return total
+ 
+ 
++TRANSIENT = re.compile(r"HTTP 5\d\d|Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out|timed out")
++
++
++def gh_api(args, tries=3, wait=20, run=subprocess.run, sleep=time.sleep):
++    """`gh api <args>`, tried again after `wait` s when GitHub answers with a server error (HTTP 5xx) or times out.
++    23 Dec 2026 05:19 AEDT: one HTTP 502 on one of ~100 jobs reads stopped the cost check, so the daily main tests half
++    pushed nothing. A 4xx or any other failure is returned at once."""
++    for i in range(tries):
++        p = run(["gh", "api", *args], capture_output=True, text=True)
++        if not p.returncode or not TRANSIENT.search(p.stderr or "") or i == tries - 1:
++            return p
++        sleep(wait)
++
++
+ def month_runs(month):
+     """[(run, branch, created, minutes)] of the month's full runs, every attempt counted. Raises when GitHub does not answer."""
+     y, m = map(int, month.split("-"))
+     span = f"{month}-01..{month}-{calendar.monthrange(y, m)[1]}"
+     out, now = [], time.time()
+     for wf in WORKFLOWS:
+-        p = subprocess.run(["gh", "api", "--paginate", f"repos/{GH}/actions/workflows/{wf}/runs?per_page=100&created={span}",
+-                            "-q", r'.workflow_runs[]|"\(.id)\t\(.head_branch)\t\(.created_at)"'], capture_output=True, text=True)
++        p = gh_api(["--paginate", f"repos/{GH}/actions/workflows/{wf}/runs?per_page=100&created={span}",
++                    "-q", r'.workflow_runs[]|"\(.id)\t\(.head_branch)\t\(.created_at)"'])
+         if p.returncode and "404" in p.stderr and wf == "ci-scheduled.yml":
+             continue  # not on main yet
+         if p.returncode:
+             raise RuntimeError(f"{wf}: {p.stderr.strip()[:200]}")
+         for line in p.stdout.splitlines():
+             run, branch, created = line.split("\t")
+-            j = subprocess.run(["gh", "api", "--paginate", f"repos/{GH}/actions/runs/{run}/jobs?per_page=100&filter=all", "-q",
+-                                r'.jobs[]|"\(.runner_id)\t\(.conclusion)\t\(.started_at)\t\(.completed_at)"'], capture_output=True, text=True)
++            j = gh_api(["--paginate", f"repos/{GH}/actions/runs/{run}/jobs?per_page=100&filter=all", "-q",
++                        r'.jobs[]|"\(.runner_id)\t\(.conclusion)\t\(.started_at)\t\(.completed_at)"'])
+             if j.returncode:
+                 raise RuntimeError(f"run {run}: {j.stderr.strip()[:200]}")
+             out.append((run, branch, created, billed_minutes([x.split("\t") for x in j.stdout.splitlines()], now)))
+diff --git a/train/tests/test_github_full_run.py b/train/tests/test_github_full_run.py
+index 71139205..bf4686ad 100644
+--- a/train/tests/test_github_full_run.py
++++ b/train/tests/test_github_full_run.py
+@@ -208,5 +208,31 @@ class SkipUnmoved(unittest.TestCase):
+         self.assertLess(s.index("SKIPPED-UNMOVED"), s.index('fullrun.py" tests'))
+ 
+ 
++
++class GhRetry(unittest.TestCase):
++    """23 Dec 2026: one HTTP 502 while reading the month's cost stopped the daily main tests push."""
++    def fake(self, answers):
++        calls = []
++        def run(cmd, **k):
++            calls.append(cmd)
++            rc, err = answers[min(len(calls), len(answers)) - 1]
++            return subprocess.CompletedProcess(cmd, rc, "out" if not rc else "", err)
++        return run, calls
++
++    def test_a_server_error_is_tried_again(self):
++        run, calls = self.fake([(1, "gh: Server Error (HTTP 502)"), (0, "")])
++        p = fr.gh_api(["x"], run=run, sleep=lambda s: None)
++        self.assertEqual((p.returncode, len(calls)), (0, 2))
++
++    def test_a_client_error_is_not_tried_again(self):
++        run, calls = self.fake([(1, "gh: Not Found (HTTP 404)")])
++        p = fr.gh_api(["x"], run=run, sleep=lambda s: None)
++        self.assertEqual((p.returncode, len(calls)), (1, 1))
++
++    def test_it_gives_up_after_three_tries(self):
++        run, calls = self.fake([(1, "gh: Server Error (HTTP 502)")])
++        p = fr.gh_api(["x"], run=run, sleep=lambda s: None)
++        self.assertEqual((p.returncode, len(calls)), (1, 3))
++
+ if __name__ == "__main__":
+     unittest.main()
