@@ -208,5 +208,31 @@ class SkipUnmoved(unittest.TestCase):
         self.assertLess(s.index("SKIPPED-UNMOVED"), s.index('fullrun.py" tests'))
 
 
+
+class GhRetry(unittest.TestCase):
+    """23 Dec 2026: one HTTP 502 while reading the month's cost stopped the daily main tests push."""
+    def fake(self, answers):
+        calls = []
+        def run(cmd, **k):
+            calls.append(cmd)
+            rc, err = answers[min(len(calls), len(answers)) - 1]
+            return subprocess.CompletedProcess(cmd, rc, "out" if not rc else "", err)
+        return run, calls
+
+    def test_a_server_error_is_tried_again(self):
+        run, calls = self.fake([(1, "gh: Server Error (HTTP 502)"), (0, "")])
+        p = fr.gh_api(["x"], run=run, sleep=lambda s: None)
+        self.assertEqual((p.returncode, len(calls)), (0, 2))
+
+    def test_a_client_error_is_not_tried_again(self):
+        run, calls = self.fake([(1, "gh: Not Found (HTTP 404)")])
+        p = fr.gh_api(["x"], run=run, sleep=lambda s: None)
+        self.assertEqual((p.returncode, len(calls)), (1, 1))
+
+    def test_it_gives_up_after_three_tries(self):
+        run, calls = self.fake([(1, "gh: Server Error (HTTP 502)")])
+        p = fr.gh_api(["x"], run=run, sleep=lambda s: None)
+        self.assertEqual((p.returncode, len(calls)), (1, 3))
+
 if __name__ == "__main__":
     unittest.main()

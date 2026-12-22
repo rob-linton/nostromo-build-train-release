@@ -132,22 +132,36 @@ def billed_minutes(jobs, now):
     return total
 
 
+TRANSIENT = re.compile(r"HTTP 5\d\d|Server Error|Bad Gateway|Service Unavailable|Gateway Time-?out|timed out")
+
+
+def gh_api(args, tries=3, wait=20, run=subprocess.run, sleep=time.sleep):
+    """`gh api <args>`, tried again after `wait` s when GitHub answers with a server error (HTTP 5xx) or times out.
+    23 Dec 2026 05:19 AEDT: one HTTP 502 on one of ~100 jobs reads stopped the cost check, so the daily main tests half
+    pushed nothing. A 4xx or any other failure is returned at once."""
+    for i in range(tries):
+        p = run(["gh", "api", *args], capture_output=True, text=True)
+        if not p.returncode or not TRANSIENT.search(p.stderr or "") or i == tries - 1:
+            return p
+        sleep(wait)
+
+
 def month_runs(month):
     """[(run, branch, created, minutes)] of the month's full runs, every attempt counted. Raises when GitHub does not answer."""
     y, m = map(int, month.split("-"))
     span = f"{month}-01..{month}-{calendar.monthrange(y, m)[1]}"
     out, now = [], time.time()
     for wf in WORKFLOWS:
-        p = subprocess.run(["gh", "api", "--paginate", f"repos/{GH}/actions/workflows/{wf}/runs?per_page=100&created={span}",
-                            "-q", r'.workflow_runs[]|"\(.id)\t\(.head_branch)\t\(.created_at)"'], capture_output=True, text=True)
+        p = gh_api(["--paginate", f"repos/{GH}/actions/workflows/{wf}/runs?per_page=100&created={span}",
+                    "-q", r'.workflow_runs[]|"\(.id)\t\(.head_branch)\t\(.created_at)"'])
         if p.returncode and "404" in p.stderr and wf == "ci-scheduled.yml":
             continue  # not on main yet
         if p.returncode:
             raise RuntimeError(f"{wf}: {p.stderr.strip()[:200]}")
         for line in p.stdout.splitlines():
             run, branch, created = line.split("\t")
-            j = subprocess.run(["gh", "api", "--paginate", f"repos/{GH}/actions/runs/{run}/jobs?per_page=100&filter=all", "-q",
-                                r'.jobs[]|"\(.runner_id)\t\(.conclusion)\t\(.started_at)\t\(.completed_at)"'], capture_output=True, text=True)
+            j = gh_api(["--paginate", f"repos/{GH}/actions/runs/{run}/jobs?per_page=100&filter=all", "-q",
+                        r'.jobs[]|"\(.runner_id)\t\(.conclusion)\t\(.started_at)\t\(.completed_at)"'])
             if j.returncode:
                 raise RuntimeError(f"run {run}: {j.stderr.strip()[:200]}")
             out.append((run, branch, created, billed_minutes([x.split("\t") for x in j.stdout.splitlines()], now)))
