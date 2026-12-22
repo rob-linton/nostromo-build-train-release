@@ -3,4 +3,4 @@ Description=Build train: mirror crit and cut row tags to worker_b ~/locks/CPU-WE
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash /home/reviewer/src/build-train/train/patches/cpu-weight/cpu-weight-exempt-sync.sh
+ExecStart=/bin/bash %h/train-v3/bin/cpu-weight-exempt-sync.sh
