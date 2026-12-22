@@ -25,6 +25,21 @@ nothing except to put back a scope it lowered (`/run/cpu-weight.lowered`). Root 
 builder already has passwordless sudo, so nothing new is granted. If sccache is ever widened on worker_b, every rustc
 would run in the server's one scope and this rule would not see it.
 
+## The observer's minute (22 Dec 2026 about 23:5xZ, after reading v2 on disk: 41 ok)
+
+- **Install** (switch and exempt file absent): as soon as L6 reports bring-up items 1 to 10 green and the XO has been
+  told the optimiser is about to touch the host. Then the read-back, the readings and the both-ways proof; leave the
+  switch absent; send the observer the read-back. The `once` output with the switch absent must show rows above 0 on a
+  live row, or the wrapper match is wrong and the trial would be a silent no-op.
+- **Trial** (`50 alternate 1200`), not before all of: (i) one hour after the first row on the new machine; (ii) picker
+  waiters under 10 at two readings 5 min apart, or two hours after the first row, whichever is first; (iii) the exempt
+  file written with L6's patterns (through the XO, never guessed); (iv) the XO told the start minute, from `date`. Then
+  start it and tell the observer the minute.
+- **During it:** on a load red, `RUST-OVERLAP-OFF` appearing, or waiters over 10 for 5 min in an on block: remove the
+  switch and tell the observer and the XO at once. No slot or hold change from anyone for the three hours.
+- **After:** the decision in machine-hours to the observer with the TSV path; keep, drop, or step (f) (the observer
+  rules; the Captain hears the number).
+
 ## Order
 
 (a) **Install switched off**, at the observer's minute (after the r7i.12xlarge bring-up is green and the drain's
