@@ -21,7 +21,7 @@ as HELD only for the time the cap adds. It prints the observer's three numbers:
 Limits: a held row's memory profile is assumed to move with it unchanged; rows started before the window keep
 their times and count against the cap; the replay drift line says how far the no-cap replay already moves rows.
 
-Usage: kind_admit_replay.py FROM TO [--heavy-max N] [--rows]   (UTC, e.g. 2026-12-22T08:00Z 2026-12-22T20:00Z)
+Usage: kind_admit_replay.py FROM TO [--heavy-max N] [--extra-slots K [--gate-g G]] [--rows]   (UTC, e.g. 2026-12-22T08:00Z 2026-12-22T20:00Z)
        kind_admit_replay.py --self-test
 Opens ~/train-v3/state.db read-only (TRAIN_V3_STATE moves it) and reads mem-samples.log; writes nothing.
 """
@@ -39,6 +39,7 @@ HEAVY_MAX = 2
 SLOTS = 32       # worker_b at full size (rr/SLOTS-RETIRED, 20 Dec 2026)
 STEP = 10        # seconds per replay step
 NO_CAP = 10 ** 6
+LIGHT_G = 4.0     # a light row's reserve (L8: light rows median 3.5 G)
 HOST = "worker_b"
 # L8's kinds.py (22 Dec 2026), cut to the two heavy kinds of the proposal.
 CLIPPY_RE = re.compile(r"clippy")
@@ -162,6 +163,42 @@ def headroom(host, series, rows, sim):
     return worst_rec, worst_sim
 
 
+def extra_slots(rows, waits, host, series, k, gate_g, light_g=LIGHT_G, step=STEP):
+    """The Captain's idea of 22 Dec 2026 19:1x AEDT, observed only: k extra slots that take a waiting LIGHT row only
+    when the host's headroom (avail_eff, less the light rows already moved into extra slots, plus light_g for the
+    new one) stays at or above gate_g. Returns (started early [(tag, minutes earlier)], lowest headroom (t, G))."""
+    if not host:
+        return [], None
+    ht = [h[0] for h in host]
+    byt = {r["tag"]: r for r in rows}
+    cand = sorted(((q, s, tag) for tag, (q, s) in waits.items() if s - q > step), key=lambda x: x[0])
+    t, t_end = min(h[0] for h in host), max(h[0] for h in host)
+    early, extra, worst = [], [], None  # extra: (tag, early start, duration)
+    while t <= t_end:
+        i = bisect.bisect_right(ht, t) - 1
+        eff = host[i][1] if i >= 0 else host[0][1]
+        extra = [x for x in extra if x[1] + x[2] > t]
+        adj = 0.0
+        for tag, es, d in extra:
+            r = byt[tag]
+            if r["start"] <= t < r["end"]:
+                adj += mem_at(series, tag, t)
+            adj -= mem_at(series, tag, r["start"] + (t - es))
+        for q, st, tag in cand:
+            if len(extra) >= k:
+                break
+            if q <= t < st and tag not in {x[0] for x in extra} and tag not in {e[0] for e in early} \
+                    and eff + adj - light_g >= gate_g:
+                r = byt[tag]
+                extra.append((tag, t, r["end"] - r["start"]))
+                early.append((tag, (st - t) / 60.0))
+                adj -= light_g
+        if worst is None or eff + adj < worst[1]:
+            worst = (t, eff + adj)
+        t += step
+    return early, worst
+
+
 def freed(rows, sim, waits, nocap=None):
     """Light rows waiting for a slot while a held heavy row's slot stood empty, and the freed slot-minutes.
     A hold runs from where the row starts with no cap (nocap; its recorded start when not given) to its start."""
@@ -236,6 +273,15 @@ def main(argv):
         print("2 LOWEST HEADROOM: no HOST samples in the window")
     print("3 FREED SLOTS: %d light rows were waiting while a held row's slot stood empty; %.0f freed slot-minutes"
           % (len(users), slot_min))
+    if "--extra-slots" in argv:
+        k = int(argv[argv.index("--extra-slots") + 1])
+        gate = float(argv[argv.index("--gate-g") + 1]) if "--gate-g" in argv else 30.0
+        early, worst = extra_slots(rows, waits, host, series, k, gate)
+        mins = [e[1] for e in early]
+        print("EXTRA SLOTS (observed only; %d light-only slots, each starting a waiting light row only at %.0f G or more): "
+              "%d rows started early, %.0f row-min sooner in all%s; lowest headroom %s"
+              % (k, gate, len(early), sum(mins), ", median %.1f min" % statistics.median(mins) if mins else "",
+                 "%.0f G at %s" % (worst[1], fmt_t(worst[0])) if worst else "no HOST samples"))
     if "--rows" in argv:
         for r in sorted(rows, key=lambda r: r["start"]):
             h = (sim[r["tag"]] - r["start"]) / 60.0
@@ -272,6 +318,14 @@ def self_test():
     check("holding c raises headroom while it waits", ws, (650, 29.0))
     users, slot_min = freed(rows, sim, {"d": (125, 130), "e": (700, 760)})
     check("a light row waiting in the hold is counted", (sorted(users), slot_min), (["d"], 8.0))
+    wt = {"d": (100, 400)}
+    hs = [(100, 50), (200, 50), (300, 50), (400, 50)]
+    ser = {"d": ([130], [3.0])}
+    rr = [dict(tag="d", kind="light", start=400, end=500)]
+    e, w = extra_slots(rr, wt, hs, ser, 1, 30.0)
+    check("an extra slot starts a waiting light row when memory allows", [(x[0], round(x[1])) for x in e], [("d", 5)])
+    e, w = extra_slots(rr, wt, [(100, 30), (400, 30)], ser, 1, 30.0)
+    check("an extra slot waits when memory is under the gate", e, [])
     failed = [c for c in cases if not c[1]]
     for name, ok, got, want in failed:
         print("FAIL %s: got %r want %r" % (name, got, want))

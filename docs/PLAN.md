@@ -710,3 +710,14 @@ node_d's own scheduled loop and API tick stay off (`~/train-v3/FSCHED-PAUSED`); 
 - worker_b overnight ran at 9 to 22% of its 32 slots with no slot wait (supply-bound); step back to c7i.12xlarge early?
   "Leave it at 96 until 44 FINAL". worker_b stays c7i.24xlarge (96 vCPU, 32 slots) until 44 FINAL, whatever the date.
   This replaces the 20 Dec order's HARD step-back by Wed 23 Dec 2026, as his Slack of 20 Dec 22:17Z ([private quotation omitted]) already had (the XO, 22 Dec 2026 ~23:0xZ, correcting its 08:18 line "not restated"). No Wednesday question to him.
+
+## The Captain's ruling of 22 Dec 2026, 19:12 AEDT (in the optimiser session, at the terminal)
+
+- 79 open PRs (39 drafts) with every slot full: pre-push rows 58% of row-hours, slot-wait p90 18 min, both ramp signals
+  tripped at 18:54 AEDT. More slots? The optimiser's replay: 36 plain slots leave worker_b under its 20 G memory floor
+  in 60% of busy samples, so more slots need more memory (the same 96 cores with 384 or 768 GB). His answer:
+  [private quotation omitted]. worker_b stays c7i.24xlarge, 96 vCPU, 192 GiB, 32 slots. The relief is the observer's
+  pre-push cuts of 18:55 AEDT through the XO.
+- His idea "track the memory before using them" (extra slots that start a row only when memory allows; no resize) is
+  observed overnight in `train/bin/measure/kind_admit_replay.py --extra-slots` (about 4 light-only slots, each starting
+  only with 30 G or more of avail_eff); the observer, L6 and the XO decide on 23 Dec from the night's record.
