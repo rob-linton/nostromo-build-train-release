@@ -617,7 +617,7 @@ if [ -n "$OVER" ]; then
     # review HIGH: only a caller that handles HOLD gets the word (slotdefault.sh, slot-mover.py: SLOTPICK_HOLD_OK=1); a direct caller
     # (pp-loop2.sh, wcmd lines: L6_SLOT=$(slotpick)) gets EMPTY stdout + exit 4 = "no pick, retry", never a slot named HOLD
     [ -n "$ORD" ] && { exec 9>>"$LED.lock"; _sptf load -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && { cw_lk; ord_upsert; }; }
-    _sptw=LOAD-HOLD; alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
+    _sptw=LOAD-HOLD; alog "HOLD:$_sptw"; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
   else for x in "${L[@]}"; do hx=$(host_of "$x"); [[ " $OVER " == *" $hx "* ]] && unset "N[$x]"; done
     say "LOAD-HOLD $LH: load5${LOADS}; over:${OVER}"; fi; fi
 # L6 13 Dec (XO, observer YES, Captain 'Yes, build it'; 4-h trial): an exempt critical pick had the hold 100 above; from here it
@@ -640,7 +640,7 @@ if [ "$TLCAP" -gt 0 ] && [ -n "$TLKIND" ]; then TLOVER=; TLKEEP=
       for x in "${L[@]}"; do [ "$(host_of "$x")" = "$h" ] && unset "N[$x]"; done; else TLKEEP=1; fi; done
   if [ -n "$TLOVER" ] && [ -z "$TLKEEP" ]; then say "HOLD: TL-CAP:$TLOVER: every host already runs its check-tests-lane rows; no start (exit 4; retry next round)"
     [ -n "$ORD" ] && { exec 9>>"$LED.lock"; _sptf tl -w "${SLOTPICK_LOCK_WAIT:-90}" 9 && { cw_lk; ord_upsert; }; }
-    _sptw=TL-CAP; alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
+    _sptw=TL-CAP; alog "HOLD:$_sptw"; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4
   elif [ -n "$TLOVER" ]; then say "TL-CAP:$TLOVER: no more check-tests-lane rows there"; fi; fi
 # Build-train session 10 Dec (performance only; the decisions are unchanged): host_of's answer for every default slot and
 # this call's candidates, worked out ONCE here, before the lock, by host_of itself in one subshell. The PACE loop and the
@@ -719,7 +719,7 @@ sched_gate() { local t=$EPOCHSECONDS fa h hs x over= keep= lo= lsp why= txt
   [ -n "$ORD" ] && [ -r "$OWF" ] && _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $1 != me' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"
   { [ -r "$SHFA" ] && _sp_k=$SHK awk -F'\t' -v t="$t" 'BEGIN {k = ENVIRON["_sp_k"]} $1 != k && $3 ~ /^[0-9]+$/ && t - $3 < 86400' "$SHFA"; printf '%s\t%s\t%s\n' "$SHK" "$fa" "$t"; } > "$SHFA.tmp.$$" && mv "$SHFA.tmp.$$" "$SHFA"
   say "HOLD: SCHED-HOLD: $SHK ($txt): no start (exit 4; retry next round)"
-  _sptw=SCHED-HOLD; alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; }
+  _sptw=SCHED-HOLD; alog "HOLD:$_sptw"; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; }
 # L6 9 Dec 11:5xZ (observer YES via XO, part (b) of the ledger-lock convoy fix): on a lock timeout never pick unlocked: HOLD,
 # exit 4, no pick, no ledger write. The reason (with the caller's hint, for -54's head-timeout count) goes to stderr and to the
 # side file $LED.lockbusy, not the ledger: nothing is written to the ledger without its lock.
@@ -728,7 +728,7 @@ sched_gate() { local t=$EPOCHSECONDS fa h hs x over= keep= lo= lsp why= txt
 [ -n "$CPLK" ] || { exec 9>>"$LED.lock"; _sptf main -w "${_cplw:-${SLOTPICK_LOCK_WAIT:-90}}" 9; } || { _lbh=${SLOTPICK_TAGHINT:-nohint}; _lbh=${_lbh//[$'\t\n']/ }
   _lbm="HOLD: lock busy ${SLOTPICK_LOCK_WAIT:-90} s; no pick, no ledger write (exit 4; retry next round): $_lbh"
   echo "slotpick: $_lbm" >&2; echo "# $(date +%s) $_lbm" >> "$LED.lockbusy" 2>/dev/null
-  _sptw=LOCKBUSY; alog HOLD:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; }
+  _sptw=LOCKBUSY; alog "HOLD:$_sptw"; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; }
 [ -n "$SHS" ] && sched_gate   # L6 14 Dec SCHED-HOLD (above): under the ledger lock, before the waiter upsert
 cw_lk   # CRIT-WINDOW BURST (above): session lines and the locked recount, under the ledger lock, before the waiter upsert
 [ -n "$ORD" ] && ord_upsert
@@ -833,7 +833,7 @@ done
 if [ -n "$PACE" ]; then
   if [ -z "$PKEEP" ] && [ "${SLOTPICK_HOLD_FALLBACK:-0}" = 1 ]; then say "PACE-FALLBACK:$PACE; SLOTPICK_HOLD_FALLBACK=1 -> picking anyway"
   elif [ -z "$PKEEP" ]; then OFAST=; [ -n "$ORD" ] && ord_is_head && OFAST=1
-    say "HOLD: PACE:$PACE: no start anywhere (exit 4; retry next round)$([ -n "$OFAST" ] && echo "; HEAD-FASTPOLL: $OID is the head (class $OMEC), re-poll in 5 s")"; _sptw=PACE; alog HOLD:; ord_holdout; exit 4
+    say "HOLD: PACE:$PACE: no start anywhere (exit 4; retry next round)$([ -n "$OFAST" ] && echo "; HEAD-FASTPOLL: $OID is the head (class $OMEC), re-poll in 5 s")"; _sptw=PACE; alog "HOLD:$_sptw"; ord_holdout; exit 4
   else for x in "${L[@]}"; do hof "$x"; hx=$_hv; [[ "$PACE" == *" $hx("* ]] && unset "N[$x]"; done; say "PACE:$PACE"; fi; fi
 if [ -n "$ORD" ] && ! ord_may_pick; then ord_wait; alog WAIT:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi
 # v3 6 Dec (observer 13:30 and 14:19; XO): the score below is queue minutes; load only breaks ties, so a host at load5 68 won

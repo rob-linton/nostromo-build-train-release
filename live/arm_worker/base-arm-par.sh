@@ -10,7 +10,7 @@
 # BASEARM_DRY=1: every check and the gate list, then stop before anything is pushed or run (the self-test uses it).
 set -u; HOSTN=${1:-}; KEY=${2:-}; PR=${3:-}
 HA=${BASEARM_HA:-/var/tmp/example-lane/arm_worker}; GR=${BASEARM_GR:-/home/reviewer/src/sample_project6}
-case $HOSTN in worker_a) IP=198.51.100.66;; worker_b) IP=198.51.100.243;; *) echo "BASE-ARM-REFUSED bad host '$HOSTN'"; exit 2;; esac
+case $HOSTN in worker_a) IP=198.51.100.66;; worker_b) IP=198.51.100.194;; *) echo "BASE-ARM-REFUSED bad host '$HOSTN'"; exit 2;; esac
 [[ "$KEY" =~ ^base-([0-9a-f]{8}):([0-9a-f]{40})$ ]] || { echo "ARM-KEY-REFUSED: not base-<sha8>:<sha40>; nothing run"; exit 2; }
 s8=${BASH_REMATCH[1]}; S=${BASH_REMATCH[2]}; ID=base-$s8
 [ "${S:0:8}" = "$s8" ] || { echo "ARM-KEY-REFUSED: sha8 $s8 is not the start of $S; nothing run"; exit 2; }
