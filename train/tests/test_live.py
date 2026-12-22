@@ -1717,7 +1717,10 @@ check("panels, default: the panels with grey badges or none never open by themse
 check("panels, default: an unread tracker file is a crit badge, so that panel opens", is_open(L.page(pd2, 5), "p-prs"))
 check("panels, the reader's choice wins: a kept 'open' or 'closed' is put on every panel whatever the default, and only a click on a title or Open all / Close all keeps one",
       "if(c==='open') ps[i].open=true; else if(c==='closed') ps[i].open=false;" in pdoc and "addEventListener('toggle'" not in pdoc
-      and "if(d && d.matches && d.matches('details.panel[id]')){ keep(d,!d.open); return; }" in pdoc and "for(var i=0;i<ps.length;i++){ ps[i].open=open; keep(ps[i],open); }" in pdoc)
+      and "if(d && d.matches && d.matches('details.panel[id],details.key[id]')){ keep(d,!d.open); return; }" in pdoc and "for(var i=0;i<ps.length;i++){ ps[i].open=open; keep(ps[i],open); }" in pdoc)
+check("folds inside a panel (the Captain, 22 Dec 14:5x AEDT: the open-PR list showed blank): the All open PRs fold has an id, and the update in place puts back the reader's choice for it as for a panel, so a click on show is not undone by the next 5 s update; Open all / Close all still act on panels only",
+      '<details class="key" id="f-prs-all">' in L.page(pd, 5) and "root.querySelectorAll('details.panel[id],details.key[id]')" in pdoc
+      and "ps=document.querySelectorAll('details.panel[id]');" in pdoc)
 check("panels, no flicker: the page starts hidden until the choices are put back, shows at once with no script, and shows anyway after 1.5 s",
       '<html lang="en" class="lp-wait">' in pdoc and "html.lp-wait #main{visibility:hidden;animation:lpshow 0s 1.5s forwards}" in L.CSS and
       re.search(r"<noscript>[^/]*<style>html\.lp-wait #main\{visibility:visible!important\}</style></noscript>", pdoc) is not None)

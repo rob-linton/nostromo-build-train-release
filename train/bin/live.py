@@ -1848,13 +1848,13 @@ window.addEventListener('resize',function(){ place(document.querySelector(HOT));
 function choice(id){ try{ return localStorage.getItem(LP+id); }catch(e){ return null; } }
 function keep(d,open){ try{ localStorage.setItem(LP+d.id, open ? 'open' : 'closed'); }catch(e){} }
 function panels(root){
-  var ps=root.querySelectorAll('details.panel[id]');
+  var ps=root.querySelectorAll('details.panel[id],details.key[id]');
   for(var i=0;i<ps.length;i++){ var c=choice(ps[i].id); if(c==='open') ps[i].open=true; else if(c==='closed') ps[i].open=false; }
 }
 document.addEventListener('click',function(ev){
   var t=ev.target; if(!t || !t.closest) return;
   var s=t.closest('summary'), d=s && s.parentNode;
-  if(d && d.matches && d.matches('details.panel[id]')){ keep(d,!d.open); return; }
+  if(d && d.matches && d.matches('details.panel[id],details.key[id]')){ keep(d,!d.open); return; }
   var b=t.closest('button[data-all]'); if(!b) return;
   var open=b.getAttribute('data-all')==='open', ps=document.querySelectorAll('details.panel[id]');
   for(var i=0;i<ps.length;i++){ ps[i].open=open; keep(ps[i],open); }
@@ -2144,7 +2144,7 @@ def prtrack_card(d):
                     e(o), link(r['pr']), e(PRT_FLAGS.get(r['flag'], '')), e(r['flag']), e(r.get('stage', '')), hm(int(r.get('mins', 0))),
                     e(r.get('why') or r.get('title') or ''), e(r.get('why') or r.get('title') or '')))
         out.append('</table>')
-    out.append('<details class="key"><summary><h3>All %d open PRs <span class="fold"></span></h3></summary><table><tr><th>Change</th><th>Owner</th><th>Step</th><th class="num">There for</th>'
+    out.append('<details class="key" id="f-prs-all"><summary><h3>All %d open PRs <span class="fold"></span></h3></summary><table><tr><th>Change</th><th>Owner</th><th>Step</th><th class="num">There for</th>'
                '<th>Flag</th><th class="num">Rows at head</th><th>Title</th></tr>' % len(recs))
     rank = {k: i for i, (k, _) in enumerate(PRT_STAGES)}
     for r in sorted(recs, key=lambda r: (rank.get(r.get('stage'), 99), -r.get('mins', 0))):
