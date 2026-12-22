@@ -746,3 +746,17 @@ node_d's own scheduled loop and API tick stay off (`~/train-v3/FSCHED-PAUSED`); 
   at most 2 starts in 20 s). The optimiser's replay of 22 Dec 11:53Z to 12:23Z: a charge of 2 shortens waits about 1 to 3 min and
   adds about a third more 10-s steps under the 20 G memory floor; the observer kept 3 at 21:03 AEDT 22 Dec.
 - Ruling, verbatim: [private quotation omitted]. The start charge stays 3; nothing changes.
+
+## The Captain's orders of 23 Dec 2026, about 10:30 AEDT (in the optimiser terminal, not /blockers)
+
+- **worker_b becomes an r7i.12xlarge** (48 vCPU, 384 GiB, $3.8052/h on demand in Sydney; it was c7i.24xlarge, 96 vCPU,
+  192 GiB, $5.5944/h). Asked [private quotation omitted], shown the table
+  and the trade (memory kills end; CPU becomes the limit, about 20 slots at LOAD-HOLD 56 as on 48 cores 15-20 Dec), he
+  answered [private quotation omitted], then [private quotation omitted]. Relayed to the observer and the XO
+  (drain minute, L6 does the drain, stop, type change, start and bring-up by `rr/WORKER_B-BRINGUP.md`, as on 20 Dec).
+  This replaces his 22 Dec 19:12 AEDT [private quotation omitted] for this type only.
+- **"stop the memory checker, there is no point"**: the memory-admission work ends at its replay
+  (`train/bin/measure/mem_admit_replay.py`, read-only; nothing was built or installed).
+- **"have a think about how you can manage the CPU better instead ... every slot full all the time, but for the cpu
+  hogs, have some way of throttling them (not all the way), just say by 50%. Or maybe even limiting the maximum number
+  of cpu's allowed for a full rust compile."** The optimiser's proposal follows his reading of it.
