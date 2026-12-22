@@ -95,7 +95,7 @@ for a check the signer names as needing a CI runner; never a moved check or a wh
 
 - **The limit.** The Captain's ceiling is $1,000 a month. `fullrun.py cost` adds up the month's billed minutes (each job rounded up, every
   attempt, hand runs and the daily schedule) at $0.006 a minute, before the included minutes. The hourly pass reads its last line
-  (`FULL-RUN-COST`). A hand push is refused at $1,200 (the Captain, /blockers 16 Dec 2026 15:35 AEDT: [private quotation omitted]; it was $900), or when the cost cannot be read; `--over-limit` pushes anyway. Each `gh api` read of the cost is tried 3 times, 20 s apart, on a server error (HTTP 5xx) or a timeout (`gh_api`, 23 Dec 2026: one HTTP 502 at 05:19 AEDT made the daily main `tests` half push nothing; the optimiser pushed it by hand at 05:5x AEDT, run reference-revision-a13c99fba). The daily schedule
+  (`FULL-RUN-COST`). A hand push is refused at $1,200 (the Captain, /blockers 16 Dec 2026 15:35 AEDT: [private quotation omitted]; it was $900), or when the cost cannot be read; `--over-limit` pushes anyway. The daily schedule
   does not go through this script, so change-revision-af0fcb14f needs its own check before it goes live.
 - **The right commit.** GitHub starts a schedule from main's workflow file. The integration job must print the commit it checked out and fail
   when that is not integration's tip at the start of the run. To be built and proven in change-revision-af0fcb14f before it goes live.
