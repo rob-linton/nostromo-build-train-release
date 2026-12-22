@@ -1,0 +1,6 @@
+[Unit]
+Description=Build train: mirror crit and cut row tags to worker_b ~/locks/CPU-WEIGHT-EXEMPT (cpu-weight never lowers them)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /home/reviewer/src/build-train/train/patches/cpu-weight/cpu-weight-exempt-sync.sh
