@@ -760,3 +760,23 @@ node_d's own scheduled loop and API tick stay off (`~/train-v3/FSCHED-PAUSED`); 
 - **"have a think about how you can manage the CPU better instead ... every slot full all the time, but for the cpu
   hogs, have some way of throttling them (not all the way), just say by 50%. Or maybe even limiting the maximum number
   of cpu's allowed for a full rust compile."** The optimiser's proposal follows his reading of it.
+
+## The Captain's orders of 23 Dec 2026, about 10:47 to 10:48 AEDT (23:47Z on 22 Dec)
+
+- "with the new setup, every slot should be used 100% of the time until the queue clears, make it so"
+- "also make it 21 slots available, not 20"
+
+What held slots empty (`rr/slotpick-recent.txt`, 23:47:25Z): `HOLD: PACE: worker_b(load5 18.67 + 15 pick(s) x 3 = 63.67
+over hold 56)`. 11 of 20 slots were running and 26 launches waited, on 48 cores with 384 GiB. A replay of 22 Dec's per-row
+CPU (mem-samples ROW `cg_cpu_usec`, 1,361 minutes): a row used 2.9 cores at the median and 4.2 at p90, so 21 full rows want
+60, 89 and 117 cores at p50, p90 and p99.
+
+Sent to L6 at 23:5xZ to install (the observer and the XO copied, the observer to review after):
+
+- one slot un-retired in `rr/SLOTS-RETIRED`, 20 to 21;
+- `rr/LOAD-HOLD` 56 to 120;
+- brakes: the memory brake as it stands (3 kills in an hour); a 5-minute load over 144 on two readings a minute apart
+  puts the hold back to 56.
+
+Rows will share the 48 cores in most minutes. The CPU-weight rule (`docs/CPU-WEIGHT-RULE.md`) is the plan for the heavy
+builds; its trial baseline is the new hold.
