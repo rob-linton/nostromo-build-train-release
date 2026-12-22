@@ -1,0 +1,14 @@
+[Unit]
+Description=Build train: compiles at W% CPU weight of testing rows while CPU is short (switch /home/builduser/locks/CPU-WEIGHT)
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/bin/bash /home/builduser/locks/cpu-weight.sh loop
+ExecStopPost=/bin/bash -c 'for f in /sys/fs/cgroup/user.slice/user-1001.slice/session-*.scope/cpu.weight; do echo 100 > "$f" 2>/dev/null; done; true'
+Restart=always
+RestartSec=10
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,6 +1,6 @@
 # Compile weight: compiles at half the CPU share of tests under contention (design, 23 Dec 2026)
 
-**State: designed, not built.** The Captain, 23 Dec 2026 about 10:30 AEDT, in the optimiser terminal: [private quotation omitted] Then, to this write-up: [private quotation omitted]. The observer's
+**State: built and staged 23 Dec 2026 (`train/patches/cpu-weight/`), not installed.** The Captain then said [private quotation omitted]: `sudo -n` works for builder there (checked 23:18Z), so way 1 below is the build. The Captain, 23 Dec 2026 about 10:30 AEDT, in the optimiser terminal: [private quotation omitted] Then, to this write-up: [private quotation omitted]. The observer's
 weighing (23 Dec, about 23:2xZ): no per-compile cap; the weight waits for a measurement on the 48-core machine.
 
 ## What the record says (`train/bin/measure/row_cpu_profile.py`, 22 Dec 2026 00:00-23:00Z, 96 cores)
@@ -29,7 +29,7 @@ CPU is already shared equally per row under contention, whatever its thread coun
 
 | Way | What it needs | Why not, today |
 |---|---|---|
-| Set the row scope's `cpu.weight` to 50 while it compiles, 100 otherwise (a small host loop, or the rustc-sem wrapper) | Root: the scope files are owned by root | sudo is outside every agent's authority: the Captain's GO by name |
+| Set the row scope's `cpu.weight` to 50 while it compiles, 100 otherwise (a small host loop, or the rustc-sem wrapper) | Root: the scope files are owned by root | None: builder has sudo on worker_b (the Captain, 23 Dec). THE BUILD: `train/patches/cpu-weight/` |
 | Move each rustc into a scope under `contributor@example.invalid` (builder-owned, cpu delegated) with `systemd-run --user --scope -p CPUWeight=50` | Nothing new | Every compile would share ONE weight-100 sibling against ~20 row scopes, about 1/21 of the CPU under contention: throttled nearly all the way, not by half. It also takes rustc out of its row's cgroup, so the sampler's per-row memory and CPU lose it |
 | Launch every row in a user-manager scope (`row-<tag>.scope`, weight 100), compiles in a child at 50 | A change to how lane 6's launcher and slot scripts start rows, and to the sampler's row map | The largest change; lane 6's files |
 | `nice` rustc | Nothing | Under cgroup v2, nice only orders tasks inside one cgroup: it does nothing between two rows |
