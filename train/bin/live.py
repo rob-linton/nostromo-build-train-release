@@ -179,6 +179,11 @@ def gather(now=None):
     for h, v in d['hosts'].items():
         p = (LAST_PSI.get(h) or (0, []))[1] if now - (LAST_PSI.get(h) or (0, []))[0] <= 120 else []
         v['cpu10'], v['cpu60'], v['io10'] = (list(p) + [None, None, None])[:3]
+    mh, mrows = read_mem()
+    for h, v in d['hosts'].items():
+        v['mem'] = mh if (mh and h == 'worker_b' and now - (mh['t'] or 0) <= 300) else None
+        for r in v['slots'].values():
+            r['mem_g'] = mrows.get(r['tag']) if v['mem'] else None
     d['starts_15m'] = collections.Counter(h for h, t in st)          # from the event store: rows that began in the last 15 minutes
     d['last_start'] = {}
     for h, t in st:
@@ -1602,6 +1607,64 @@ def enrich(d, now):
         dur(max((x['wait'] for x in d['queue']), default=0)), recent['green'] + recent['red'], recent['red'], (' %d run(s) are taking much longer than usual.' % longs) if longs else '')
 
 
+MEMKV = re.compile(r'(\w+)=(\S+)')
+
+
+def parse_mem(text, host='worker_b'):
+    """Pure. The tail of ~/train-v3/mem-samples.log -> {'t', 'total_g', 'free_g', 'oom'} from the host's newest HOST line
+    (free_g = avail_eff_g: memory available less the test database's shared memory), and {tag: GB} for that host's ROW
+    lines written within 90 s of it; (None, {}) when the text holds no HOST line for the host."""
+    hostl, rows = None, []
+    for ln in text.splitlines():
+        if not ln.startswith('20') or (' %s ' % host) not in ln[:40]:
+            continue
+        if ' HOST ' in ln[:40]:
+            hostl = ln
+            rows = []
+        elif ' ROW ' in ln[:40]:
+            rows.append(ln)
+    if not hostl:
+        return None, {}
+    def ep(ln):
+        try:
+            return calendar.timegm(time.strptime(ln[:20], '%Y-%m-%dT%H:%M:%SZ'))
+        except ValueError:
+            return None
+    kv = dict(MEMKV.findall(hostl))
+    t = ep(hostl)
+    try:
+        h = {'t': t, 'total_g': int(kv['mem_total_kb']) / 1048576.0, 'free_g': float(kv['avail_eff_g']), 'oom': int(kv.get('oom_kill', 0))}
+    except (KeyError, ValueError):
+        return None, {}
+    per = {}
+    for ln in rows:
+        rt = ep(ln)
+        r = dict(MEMKV.findall(ln))
+        if t is not None and rt is not None and abs(rt - t) <= 90 and 'tag' in r and r.get('cg_cur_kb', '').isdigit():
+            per[r['tag']] = int(r['cg_cur_kb']) / 1048576.0
+    return h, per
+
+
+def read_mem(path=None, back=3000000):
+    """The newest memory reading from the end of the memory sampler's log; (None, {}) when it cannot be read."""
+    path = path or os.path.join(STATE, 'mem-samples.log')
+    try:
+        with open(path, 'rb') as fh:
+            fh.seek(0, 2)
+            fh.seek(max(0, fh.tell() - back))
+            return parse_mem(fh.read().decode('utf-8', 'replace'))
+    except OSError:
+        return None, {}
+
+
+def mem_heat(free_g, total_g):
+    """Pure. The colour step for a server's memory by the share in use: under 50%, 70%, 85%, 95%, more."""
+    if free_g is None or not total_g:
+        return 1
+    used = 100.0 * (1 - max(free_g, 0) / total_g)
+    return 1 if used < 50 else 2 if used < 70 else 3 if used < 85 else 4 if used < 95 else 5
+
+
 def cores_of(samples, now):
     """Pure. samples: [(t, cumulative CPU seconds, processes)] oldest first -> (cores in use between the last two samples,
     processes, age of the newest sample in s); (None, None, None) with under two samples."""
@@ -1702,9 +1765,11 @@ def text(d):
         word, _ = state_of(v['load1'], v['load5'], d['hold'])
         out.append('%s: %s. Load %.0f of %d cores now (%d%%), %.0f over 5 min (starts pause at %.0f). CPU pressure %s%%, I/O %s%%. %d of %d slots busy. Figures %.0f s old%s' % (
             h.upper(), word, v['load1'], CORES, round(100 * v['load1'] / CORES), v['load5'], d['hold'], f(v['cpu60']), f(v['io10']), len(v['slots']), len(SLOTS.get(h, [])), v['age'], ' (STALE)' if v['age'] > 60 else ''))
+        if v.get('mem'):
+            out.append('  memory: %.0f GB free of %.0f GB; %d out-of-memory kills since start' % (v['mem']['free_g'], v['mem']['total_g'], v['mem']['oom']))
         out.append('  next start: ' + (v.get('holding') or '-'))
         for s, r in sorted(v['slots'].items(), key=lambda kv: -(kv[1]['mins'] or 0)):
-            out.append('  %-3s #%-6s %-34s %-10s %5s cores %4s min%s%s%s  %s%s' % (s, r['pr'] or '-', r['what'][:34], r['lane'], f(r.get('cores')), f(r['mins'], '%.0f'),
+            out.append('  %-3s #%-6s %-34s %-10s %5s cores %5s GB %4s min%s%s%s  %s%s' % (s, r['pr'] or '-', r['what'][:34], r['lane'], f(r.get('cores')), f(r.get('mem_g')), f(r['mins'], '%.0f'),
                        (' of ~%.0f' % r['typ']) if r['typ'] else (' of ~%.0f or ~%.0f' % r['both']) if r.get('both') else '',
                        '  LONG' if r['long'] else '', ('  ' + rel) if r['release'] else '', (r['title'] or '')[:60], ('  [%s]' % r['est']) if r.get('est') else ''))
         idle = [s for s in SLOTS.get(h, []) if s not in v['slots']]
@@ -1733,7 +1798,7 @@ h1{font-size:22px;margin:0}.when{color:var(--mute);margin:2px 0 8px}.head{font-s
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;min-width:0}
 .card h2{font-size:20px;margin:0 0 10px;display:flex;justify-content:space-between;align-items:center}
 .badge{font-size:13px;font-weight:600;padding:3px 10px;border-radius:999px;border:1.5px solid currentColor;white-space:nowrap}.ok{color:var(--ok)}.warn{color:var(--warn)}.crit{color:var(--crit)}
-.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:6px}.tile{border-radius:8px;padding:6px 10px}.tile .k{font-size:13px;opacity:.8}.tile .v{font-size:30px;font-weight:650;line-height:1.15;font-variant-numeric:tabular-nums}.tile .u{font-size:12.5px;opacity:.8}
+.tiles{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:6px}.tile{border-radius:8px;padding:6px 10px}.tile .k{font-size:13px;opacity:.8}.tile .v{font-size:30px;font-weight:650;line-height:1.15;font-variant-numeric:tabular-nums}.tile .u{font-size:12.5px;opacity:.8}
 .hh1{background:var(--h1)}.hh2{background:var(--h2)}.hh3{background:var(--h3)}.hh4{background:var(--h4)}.hh5{background:var(--h5);color:var(--h5ink)}
 .meter{position:relative;height:12px;background:var(--track);border-radius:6px;margin:10px 0 28px}.meter i{position:absolute;left:0;top:0;bottom:0;background:var(--fill);border-radius:6px}
 .meter b{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink)}.meter span{position:absolute;top:17px;font-size:12px;color:var(--mute);white-space:nowrap}
@@ -1934,6 +1999,8 @@ def host_summary(v, n_slots):
     out = ['%d of %d slots running' % (len(v.get('slots') or {}), n_slots),
            ('load %.0f over 5 min, of %d cores' % (l5, CORES)) if l5 is not None else 'load ' + NOT_READ,
            ('%.0f GB disk free' % disk) if disk is not None else 'disk free ' + NOT_READ]
+    if v.get('mem'):
+        out.insert(2, '%.0f of %.0f GB memory free' % (v['mem']['free_g'], v['mem']['total_g']))
     if placed:
         out.append('%d placed here and waiting' % placed)
     if age is None:
@@ -2235,7 +2302,10 @@ def page(d, every):
             ('hh%d' % heat_host(v['load1']), 'Load right now', '%.0f' % v['load1'], '%d%% of its %d cores' % (round(100 * v['load1'] / CORES), CORES)),
             ('hh%d' % heat_host(v['load5']), 'Load, last 5 minutes', '%.0f' % v['load5'], 'new starts pause at %.0f' % d['hold']),
             ('', 'Cores used by test runs', '%.0f' % used, 'of %d, over the last minute' % CORES),
-            ('', 'Slots in use', '%d of %d' % (len(v['slots']), len(order)), 'tests waiting for a CPU: %s%%' % f(v['cpu60'])))) + '</div>')
+            ('', 'Slots in use', '%d of %d' % (len(v['slots']), len(order)), 'tests waiting for a CPU: %s%%' % f(v['cpu60'])),
+            (('hh%d' % mem_heat(v['mem']['free_g'], v['mem']['total_g']), 'Memory free', '%.0f GB' % v['mem']['free_g'],
+              'of %.0f GB; %d out-of-memory kill%s since start; read %.0f s ago' % (v['mem']['total_g'], v['mem']['oom'], '' if v['mem']['oom'] == 1 else 's', d['now'] - v['mem']['t']))
+             if v.get('mem') else ('', 'Memory free', '-', 'no memory reading in the last 5 minutes')))) + '</div>')
         body.append('<div class="meter" title="load right now, on a scale of 0 to %d"><i style="width:%.1f%%"></i><b style="left:%.1f%%"></b><span style="left:%.1f%%;transform:translateX(-100%%)">starts pause (%.0f)&nbsp;</span><b style="left:%.1f%%"></b><span style="left:%.1f%%">&nbsp;all %d cores busy</span></div>' % (
             scale, pct(v['load1']), pct(d['hold']), pct(d['hold']), d['hold'], pct(CORES), pct(CORES), CORES))
         body.append('<p class="next"><b>What is holding the next start here:</b> %s</p><div class="slots">' % e(v.get('holding') or '-'))
@@ -2248,6 +2318,8 @@ def page(d, every):
             base = r['p90'] or 0
             w = min(100.0, 100.0 * mins / base) if base else 0
             cores = ('%.1f cores' % r['cores']) if r.get('cores') is not None else 'just started'
+            if r.get('mem_g') is not None:
+                cores += ' &middot; %.1f GB' % r['mem_g']
             steps = (' &middot; %d/%d checks' % (r['done'], r['given'])) if r['given'] and r['given'] > 1 else ''
             i = r['info']
             run = 'This run: %s. %s%s, on slot %s for %s. %s processes; CPU figure %s s old.%s%s' % (

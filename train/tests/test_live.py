@@ -1778,6 +1778,22 @@ check("cores: back at 48 cores it reads 48, without a code change", L.host_cores
 kvdb.execute("update kv set value='junk' where key='host.cores.worker_b'")
 check("cores: an unreadable value -> the fallback", L.host_cores(kvdb, "worker_b", 48) == 48)
 kvdb.close()
+# 23 Dec 2026 (the Captain: "Put the memory use on the live servers html"): the newest reading of the memory sampler
+_mt = """2026-12-22T23:40:00Z worker_b HOST mem_total_kb=402653184 mem_avail_kb=300000000 avail_eff_g=250 oom_kill=0 rows=3
+2026-12-22T23:40:01Z worker_b ROW tag=l6aa-11111111-n procs=9 cg_cur_kb=8388608 cg_peak_kb=9000000 cg_cpu_usec=5
+2026-12-22T23:40:01Z worker_a HOST mem_total_kb=1 mem_avail_kb=1 avail_eff_g=1 oom_kill=9
+2026-12-22T23:41:00Z worker_b HOST mem_total_kb=402653184 mem_avail_kb=290000000 avail_eff_g=241 oom_kill=2 rows=4
+2026-12-22T23:41:02Z worker_b ROW tag=l6bb-22222222-m procs=5 cg_cur_kb=4194304 cg_peak_kb=4194304 cg_cpu_usec=9
+2026-12-22T23:44:00Z worker_b ROW tag=l6cc-33333333-2 procs=5 cg_cur_kb=1048576 cg_peak_kb=1048576 cg_cpu_usec=9
+"""
+_mh, _mr = L.parse_mem(_mt)
+check("memory: the newest HOST line of worker_b (not worker_a's), total from mem_total_kb, free is avail_eff_g, kills",
+      _mh is not None and round(_mh['total_g']) == 384 and _mh['free_g'] == 241 and _mh['oom'] == 2)
+check("memory: rows are those of the newest sample only, within 90 s of it, in GB",
+      _mr == {'l6bb-22222222-m': 4.0})
+check("memory: no HOST line -> nothing", L.parse_mem("2026-12-22T23:40:01Z worker_b ROW tag=x cg_cur_kb=1\n") == (None, {}))
+check("memory: an unreadable log -> nothing", L.read_mem("/nonexistent/mem-samples.log") == (None, {}))
+check("memory: the colour step by share in use", [L.mem_heat(fr, 100) for fr in (60, 40, 20, 10, 2, -5)] == [1, 2, 3, 4, 5, 5] and L.mem_heat(None, 100) == 1)
 print("\n%d checks, %d failed" % (len(ran), len(fails)))
 if fails:
     print("FAILED: " + "; ".join(fails))
