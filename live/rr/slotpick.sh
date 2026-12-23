@@ -360,6 +360,15 @@ if [ -n "$ORD" ]; then
       [ -n "$_rfp" ] && awk -v p="$_rfp" -v now="$(date +%s)" '$1 == p && / crit=redfix([ \t]|$)/ { for (i = 2; i <= NF; i++) if ($i ~ /^until=[0-9]+$/ && substr($i, 7) + 0 > now) f = 1 } END {exit !f}' "${SLOTPICK_CRITLIST:-$(dirname "$0")/crit-prs.txt}" 2>/dev/null \
         && [ "$(tail -n 40000 "$ALOG" 2>/dev/null | awk -v p="#$_rfp" -v t0="$(( $(date +%s) - ${SLOTPICK_RFIX_WIN:-7200} ))" '$1 >= t0 && / RFIX / { for (i = 2; i < NF; i++) if ($i == p || $i == "#" p || $i ~ ("^" substr(p, 2) "g[0-9a-z]+$")) { n++; break } } END {print n + 0}')" -lt "${SLOTPICK_RFIX_CAP:-3}" ] \
         && { OCLS=1; OCRITR=1; }   # the cap also counts "##PR" and gated "PRg..." pick lines
+      # L6 23 Dec 10:1xZ (observer ruling via XO, installed under the Captain's 12 Dec order): READY BEFORE NO-PR within the same
+      # class. A class-5 caller whose PR (OPR: the hint's "#<digits>", else a 4-6 digit tag word) is an open NON-draft PR in
+      # rr/class-ready-prs.txt (class-ready-writer.sh, every 300 s; ignored when older than SLOTPICK_READY_MAX_AGE_S, 1800) ranks
+      # class 4, ahead of class-5 no-PR rows. A CRIT-flagged caller (SLOTPICK_CRIT=1: package build, main-red probes, the cut's rows)
+      # also ranks 4, so the rule never puts a ready row ahead of them. ORDER ONLY: no gate, cap, PACE or LOAD-HOLD changes; a no-PR
+      # row still takes a free slot when no ready row waits. Undo: touch rr/READY-FIRST-OFF.
+      if [ "$OCLS" = 5 ] && [ ! -e "$OCD/READY-FIRST-OFF" ]; then _rdf=${SLOTPICK_READY_LIST:-$(dirname "$0")/class-ready-prs.txt}
+        if [ -n "${OCRIT:-}" ]; then OCLS=4
+        elif [ -n "${OPR:-}" ] && [ -r "$_rdf" ] && [ $(( $(date +%s) - $(stat -c %Y "$_rdf" 2>/dev/null || echo 0) )) -le "${SLOTPICK_READY_MAX_AGE_S:-1800}" ] && grep -qxF -- "$OPR" "$_rdf"; then OCLS=4; fi; fi
   elif [ "${OHINT0%% *}" = queue-X-l9union.sh ]; then OCLS=0
   elif oin class-release.txt || otag class-release.txt; then OCLS=1; elif oin class-members.txt || otag class-members.txt; then OCLS=2
   elif oin class-onething.txt || otag class-onething.txt; then OCLS=3
