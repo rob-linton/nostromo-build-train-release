@@ -3613,6 +3613,48 @@ def review_verdict_wait_names_the_routed_reader():
 
 
 @case
+def review_verdict_wait_reader_from_paths():
+    """24 Dec 2026 (the XO, the observer's direction): with no routing phrase, the reader comes from the change's paths
+    (frontend only -> the other S23 lane; i18n, docs or tests only -> L7; anything deciding -> L9); a hold phrase wins,
+    and "reader: L7" is a routing phrase."""
+    d = tempfile.mkdtemp(prefix="rvp-", dir=TMP)
+    ui, md = "frontend/lib/features/admin/admin_panel_screen.dart", ".claude/skills/ScreenStandard/Building.md"
+    p = {"89183": {"head": "PR/s23-l18-b21-admin", "t": "fix(s23): L18 batch 21", "files": [ui, md], "nfiles": 2},
+         "19189": {"head": "PR/s23-6-l15-w0573-text-button-icon", "t": "fix(ux)", "files": [ui, "frontend/test/x/s23_test.dart"], "nfiles": 2},
+         "19068": {"head": "PR/ux-banners", "t": "fix(ux): banners (L16 batch 11)", "files": [ui], "nfiles": 1},
+         "19300": {"head": "PR/chat-words", "t": "words", "files": ["chat/assets/i18n/en.json", "frontend/assets/i18n/de.json"], "nfiles": 2},
+         "19180": {"head": "PR/api23", "t": "test(api_23)", "files": ["backend/crates/sample_project-api/tests/pr_x_tests.rs"], "nfiles": 1},
+         "19301": {"head": "PR/s23-l18-x", "t": "x", "files": [ui, "backend/crates/sample_project-api/src/routes/users.rs"], "nfiles": 2},
+         "19302": {"head": "PR/other", "t": "no lane", "b": "", "files": [ui], "nfiles": 1},
+         "19303": {"head": "PR/s23-l16-y", "t": "y", "files": [ui], "nfiles": 3},
+         "89304": {"head": "PR/s23-l18-z", "t": "z", "files": [ui], "nfiles": 1}}
+    ch = {"at": NOW, "ok": NOW, "p": p}
+    open(os.path.join(d, "HOLD-89304.txt"), "w").write("HOLD #89304: kind a. 19:27Z L6: reader: L9 (XO)\n")
+    open(os.path.join(d, "HOLD-89305.txt"), "w").write("HOLD #89305: kind b. L6: reader: L8 (path default sweep)\n")
+    eq(W.review_reader(89183, d, ch)[0], "L16", "frontend only (plus a skill .md), L18's branch: L16")
+    eq(W.review_reader(19189, d, ch)[0], "L16", "frontend only (plus its test), L15's branch: L16")
+    eq(W.review_reader(19068, d, ch)[0], "L18", "frontend only, L16 named in the title: L18")
+    eq(W.review_reader(19300, d, ch)[0], "L7", "i18n only: L7")
+    eq(W.review_reader(19180, d, ch)[0], "L7", "test only: L7")
+    eq(W.review_reader(19301, d, ch)[0], "L9", "a backend src file beside the screen: L9")
+    eq(W.review_reader(19302, d, ch), ("L9", "by paths (frontend only, but no S23 author lane: L9)"), "no S23 author: L9")
+    eq(W.review_reader(19303, d, ch), ("L9", None), "files not all known (2 of 3 named): L9 by default")
+    eq(W.review_reader(89304, d, ch), ("L9", os.path.join(d, "HOLD-89304.txt")), "a hold's 'reader: L9' wins over paths")
+    eq(W.review_reader(89305, d, ch)[0], "L8", "'reader: L8' in a hold routes")
+    eq(W.review_reader(19999, d, ch), ("L9", None), "not in the cache, no hold: L9 by default")
+    w = f"89183\t{H1}\t2026-12-15T14:24:48Z\t{NOW - 1200}\n19300\t{H2}\t2026-12-15T14:24:48Z\t{NOW - 1200}\n"
+    f = healthy(review_verdict=_rv_files(RV_HEADER, w), open_heads={89183: H1, 19300: H2}, rr_dir=d, pr_changes_v=ch)
+    got = {a.id: a for a in W.rule_review_verdict_wait(f)}
+    m = got["REVIEW-VERDICT-WAIT #89183"].message
+    assert "for L16's review verdict (no hold file names a reader, so by paths (frontend only, L18's change" in m, m
+    assert "If L16 has been silent" in m, m
+    m = got["REVIEW-VERDICT-WAIT #89300"].message
+    assert "for L7's review verdict" in m and "L8 if L7 is silent" in m, m
+    eq(got["REVIEW-VERDICT-WAIT #89183"].evidence["reader"], "L16", "the reader is in the evidence too")
+    shutil.rmtree(d)
+
+
+@case
 def review_verdict_file_broken_pages_at_once():
     bad = RV_GOOD + f"86999\t{H1}\tMAYBE\t2026-12-15T14:24:48Z\tx\n"
     got = _rv_alerts(_rv_files(bad, ""), {})

@@ -2131,20 +2131,88 @@ def rule_review_verdict_file(f):
 # 24 Dec 2026 (the observer via the XO and L6): the page names the reader each PR was ROUTED to (L9, L7, L15, L8), so a
 # wait sitting on the wrong lane shows. The routing is written in words in rr/HOLD-<PR>.txt ("kind a: L9 reads it", "L9 delta
 # a..b", "L8 files the reader line", "on a reader line (L8)", "L8 CLEAN kind b"); the LAST such phrase is the current route.
-# No hold file, or none of these phrases: L9, the signer's own reader.
-_RV_ROUTE = re.compile(r"\b(L\d+)(?:'s)? (?:files the reader line|reads?\b|delta\b|CLEAN\b)|reader line \((L\d+)\)")
+# "reader: L7" is the form every hold line carries since 23 Dec (XO and optimiser); it routes too.
+# No hold file, or none of these phrases: the reader comes from the change's PATHS (below), else L9.
+_RV_ROUTE = re.compile(r"\b(L\d+)(?:'s)? (?:files the reader line|reads?\b|delta\b|CLEAN\b)|reader line \((L\d+)\)"
+                       r"|\breader: (L\d+)\b")
+
+# 24 Dec 2026 (the XO, the observer's direction; readers are the train's limit): with no routing phrase, the page takes
+# the reader from the change's files in the page's cache (pr-changes.json, no new GitHub read):
+#   any file that decides something (not frontend UI, i18n, docs or tests)  -> L9
+#   frontend UI (with only i18n, docs or tests beside it)  -> the OTHER S23 lane: L16's -> L18, L18's and L15's -> L16;
+#                                                             an author lane that is not one of those three -> L9
+#   only i18n, docs or tests                                -> L7 (L8 if L7 is silent)
+# Files not all known (no cache entry, or fewer names than the count): L9.
+_S23_OTHER = {"L16": "L18", "L18": "L16", "L15": "L16"}
+_RV_BRANCH_LANE = re.compile(r"(?:^|[-/])l(1[568])(?=-|$)", re.I)
+_RV_TEXT_LANE = re.compile(r"\bL(1[568])\b")
 
 
-def review_reader(pr, rr_dir=None):
+def _rv_path_kind(p):
+    """'i18n', 'doc', 'test', 'ui' (frontend, not tests or i18n) or 'code' (anything else) for one changed path."""
+    low = p.lower()
+    name = low.rsplit("/", 1)[-1]
+    if "/i18n/" in low or "/l10n/" in low or name.endswith(".arb"):
+        return "i18n"
+    if low.startswith(("docs/", "documentation/")) or name.endswith(".md"):
+        return "doc"
+    parts = low.split("/")
+    if "test" in parts[:-1] or "tests" in parts[:-1] or name.endswith("_test.dart"):
+        return "test"
+    if low.startswith("frontend/"):
+        return "ui"
+    return "code"
+
+
+def _rv_author_lane(meta):
+    """The S23 lane that wrote the change (L15, L16 or L18) from its branch name, then its title, then its body when
+    the body names exactly one of them; None when it cannot be told."""
+    m = _RV_BRANCH_LANE.search(str(meta.get("head") or ""))
+    if m:
+        return "L" + m.group(1)
+    for text in (meta.get("t"), meta.get("b")):
+        found = set(_RV_TEXT_LANE.findall(str(text or "")))
+        if len(found) == 1:
+            return "L" + found.pop()
+    return None
+
+
+def reader_by_paths(pr, changes=None):
+    """-> (reader, 'by paths (<rule>)') for change #pr from its files in the page's cache; ("L9", None) when they are
+    not all known. Never raises."""
+    try:
+        d = pr_changes() if changes is None else changes
+        meta = ((d or {}).get("p") or {}).get(str(pr))
+        files = list(meta.get("files") or []) if isinstance(meta, dict) else []
+        if not files or len(files) < int(meta.get("nfiles") or 0):
+            return "L9", None
+        kinds = {_rv_path_kind(str(p)) for p in files}
+        if "code" in kinds:
+            return "L9", "by paths (a file that decides something: L9)"
+        if "ui" in kinds:
+            author = _rv_author_lane(meta)
+            other = _S23_OTHER.get(author)
+            if other:
+                return other, f"by paths (frontend only, {author}'s change: the other S23 lane)"
+            return "L9", "by paths (frontend only, but no S23 author lane: L9)"
+        return "L7", "by paths (" + ", ".join(sorted(kinds)) + " only: L7, then L8 if L7 is silent)"
+    except Exception:   # noqa: BLE001  a malformed cache entry must not take the page down
+        return "L9", None
+
+
+def review_reader(pr, rr_dir=None, changes=None):
     """-> (reader, source) for change #pr: the lane its review verdict is routed to, from the last routing phrase in
-    <rr_dir>/HOLD-<pr>.txt; ("L9", None) when there is no readable hold file or it names no reader. Never raises."""
+    <rr_dir>/HOLD-<pr>.txt (source: that path); else from its paths (source: 'by paths (...)'); ("L9", None) when
+    neither names one. Never raises."""
     path = os.path.join(rr_dir or T.RR, f"HOLD-{pr}.txt")
     try:
         text = open(path, encoding="utf-8", errors="replace").read(200000)
     except OSError:
-        return "L9", None
-    found = [m.group(1) or m.group(2) for m in _RV_ROUTE.finditer(text)]
-    return (found[-1], path) if found else ("L9", None)
+        text = ""
+    found = [m.group(1) or m.group(2) or m.group(3) for m in _RV_ROUTE.finditer(text)]
+    if found:
+        return found[-1], path
+    return reader_by_paths(pr, changes)
 
 
 def rule_review_verdict_wait(f):
@@ -2164,8 +2232,11 @@ def rule_review_verdict_wait(f):
             continue
         if any(g[0] == head for g in (rv.get("verdicts") or {}).get(pr, [])):
             continue   # L9 has given a verdict at this head (HIGH): not a review wait
-        reader, src = review_reader(pr, f.get("rr_dir"))
-        routed = f"routed in {os.path.basename(src)}" if src else "no hold file names a reader, so L9's by default"
+        reader, src = review_reader(pr, f.get("rr_dir"), f.get("pr_changes_v"))
+        if src and src.startswith("by paths"):
+            routed = f"no hold file names a reader, so {src}"
+        else:
+            routed = f"routed in {os.path.basename(src)}" if src else "no hold file names a reader, so L9's by default"
         out.append(Alert(f"REVIEW-VERDICT-WAIT #{pr}", "page",
                          f"Change #{pr} at {head[:8]} has waited {waited // 60} min (since {utc}) for {reader}'s review verdict "
                          f"({routed}): its only refusal is V:, so it signs as soon as {reader}'s CLEAN at this head is filed "
