@@ -842,3 +842,10 @@ refusals per lane and refused rows pushed within 15 and 60 minutes, and names an
 He also ordered, about 21:45 AEDT: every couple of hours, measure how long a PR takes to get through end to end, find
 the bottleneck in each stage, and think deeply about optimising the whole process. The optimiser runs it every two
 hours (`train/bin/measure/pr_flow.py`, being built).
+
+## The Captain's ruling of 24 Dec 2026, 10:43 AEDT (/blockers, relayed by the XO)
+
+- The per-change check-api-only-build need (20.4 row-h a day on worker_b; 22 red of 1,697 runs in 14 days, none in the last 24 h; it guards no
+  security property, L9): "Once per main (Recommended)". It runs after each tip check of main (L9's run2.sh Rust tier), not per change.
+  L9 drops the per-change need in the signer, install first: a dry read on a cmp-identical copy shows only the changes refused on that
+  check move to SIGN; a PR that edits the gate, or whose changed files cannot be read, still runs it; a red that ran still blocks.
