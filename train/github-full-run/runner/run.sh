@@ -35,6 +35,9 @@ case "$G" in
       while IFS= read -r line; do lab=${line%%|*}; lab=${lab#T:}; cmd=${line#*|}; s8=$(git -C "$REPO" rev-parse --short=8 HEAD); mkdir -p "$HOME/fsched/logs/$(basename "$REPO")-$s8"; step "$lab" "${cmd//__M8__/$s8}"; done < <(grep '^T:' "$H/steps.txt" | awk -F'|' -v re="$re" '{l=substr($1,3); if (l ~ re) print}')
     done < "$H/groups.tsv" ;;
 esac
+# 24 Dec 2026: the full-surface check keeps its failing binaries' log tails in /var/tmp/full-surface-failures-*, outside the
+# kept folder, so the 23 Dec main red (g10-sample_project-api-lib) could not be named; keep them with the logs
+for d in /var/tmp/full-surface-failures-*; do [ -d "$d" ] && cp -r "$d" "$OUT/" ; done 2>/dev/null
 { echo "### $G"; echo; echo "| Exit | Step | Seconds |"; echo "|---|---|---|"; awk -F'\t' '{print "| "$1" | "substr($2,3)" | "$3" |"}' "$RES"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 cd "$REPO"; bash "$H/symbols.sh" backend/target tools/*/target || fail=1
 exit $fail
