@@ -94,6 +94,13 @@ l6_draftone() {   # L6 12 Dec (Captain 08:09Z (a) / optimiser (A))
   lg=${L6_DRAFTONE_LOG:-$rr/draft-one.log}; tag=${t%%[ ]*}; stem=${tag%%-*}
   case "$stem" in cr*|l6dnsched*) return 0;; esac
   [[ "$p" =~ ^[0-9]{1,6}$ ]] || return 0
+  # L6 23 Dec (observer ruling, the narrow flag form): a row the FILL-DRAFTS filler placed carries L6_FILL_DRAFT=<PR>:<head40>, set by
+  # auto-one.sh from its own loop variables at placement (never from a change's text). It passes only when it names THIS PR and, where
+  # the row's head is known, THIS head; a stale or foreign flag falls through to the checks below, so an unflagged draft row is refused
+  # exactly as before. L6_* is recorded in the launch record, so a mover relaunch keeps it.
+  if [[ "${L6_FILL_DRAFT:-}" =~ ^([0-9]{1,6}):([0-9a-f]{40})$ ]] && [ "${BASH_REMATCH[1]}" = "$p" ] && { [ -z "$h" ] || [ "${BASH_REMATCH[2]}" = "$h" ]; }; then
+    echo "$(date -u +%FT%TZ) DRAFTONE-FILL pr=$p tag=$tag head=${BASH_REMATCH[2]:0:8} phase=$ph (filler row)" >> "$lg" 2>/dev/null; return 0
+  fi
   af=${L6_HEADGATE_ALLOW:-$rr/headgate-allow.txt}
   if [ -r "$af" ]; then
     while IFS= read -r pat || [ -n "$pat" ]; do

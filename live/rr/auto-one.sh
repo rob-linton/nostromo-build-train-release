@@ -974,7 +974,8 @@ for l in open(f):
   local cr=; [ "$bb" = main ] && [ "${AUTOONE_FILL_DRAFT:-0}" != 1 ] && cr=1   # FILL-DRAFTS: a draft row is never critical (lowest class)
   [ -z "$cr" ] && [ "${AUTOONE_FILL_DRAFT:-0}" != 1 ] && [ -r "$RR/crit-prs.txt" ] && awk -v p="$p" '$1 == p {f = 1} END {exit !f}' "$RR/crit-prs.txt" 2>/dev/null && cr=1
   if [ ${#S[@]} -gt 0 ]; then
-  SLOTPICK_TAGHINT="$st #$p" SLOTPICK_DB=1 L6_ENV_U=1 env ${SAC:+"L6_SAC_LIST=$SAC"} ${cr:+"SLOTPICK_CRIT=1"} setsid bash "$ROWS" "$st" "$H" "${S[@]}" >> "$RR/launch/.autoone-$p-$h8.out" 2>&1 < /dev/null 7>&- 8>&- &
+  local fdf=; [ "${AUTOONE_FILL_DRAFT:-0}" = 1 ] && fdf="$p:$H"   # L6 23 Dec (observer, narrow flag): headgate l6_draftone passes this filler row only
+  SLOTPICK_TAGHINT="$st #$p" SLOTPICK_DB=1 L6_ENV_U=1 env -u L6_FILL_DRAFT ${SAC:+"L6_SAC_LIST=$SAC"} ${cr:+"SLOTPICK_CRIT=1"} ${fdf:+"L6_FILL_DRAFT=$fdf"} setsid bash "$ROWS" "$st" "$H" "${S[@]}" >> "$RR/launch/.autoone-$p-$h8.out" 2>&1 < /dev/null 7>&- 8>&- &
   # v6: 7>&- 8>&-: the row waits hours for a slot; it must not hold the sweep lock (fd 7) or a PR lock (fd 8). v5 left fd 7 open in
   # l6one16313's rows-run (08:48:58Z), so every later sweep's flock -n failed silently.
   lg "PLACED #$p $h8 $st ($bb, pid $!${cr:+, critical}): ${lab% }"; fi
