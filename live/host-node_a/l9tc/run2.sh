@@ -233,6 +233,9 @@ TFEAT_PY
     step rust check-test-features bash -c "mkdir -p frontend/build/web && cp -rn frontend/web/. frontend/build/web/ && cd backend && cargo check --locked --workspace --all-targets --keep-going -j8 --features $FQ,$TFQ"
   elif [ "$M" = main ]; then echo "== rc=ABSENT T:check-test-features tier=rust secs=0"; REDS="$REDS check-test-features(absent)"
   else echo "TC-NOTE T:check-test-features not run on $M (manifest rc=$tfrc)"; fi
+  # L9 23 Dec (XO via L6; observer to read the diff): the NAS share-cap guard (sample_project-acl tests/share_cap_guard.rs,
+  # a source scan) ran in no train row, so #88795 and #88773 left it red on main from about 10:16Z unseen.
+  step rust share-cap-guard bash -c 'cd backend && cargo test --locked -p sample_project-acl --test share_cap_guard'
   if [ -n "$FE_PID" ]; then
     wait "$FE_PID"; cat "$L/$M-frontend-test.step" 2>/dev/null
     if [ -r "$L/$M-frontend-test.reds" ]; then fr=$(cat "$L/$M-frontend-test.reds"); [ -n "${fr// /}" ] && REDS="$REDS $fr"
