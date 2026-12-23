@@ -68,7 +68,9 @@ QTEXT=$(printf %q "$(cat "$QUEUE")") || { echo "vmrun: cannot read $QUEUE" >&2; 
 umask 077
 K=$(mktemp -d "${VMRUN_KEYDIR:-/var/tmp}/vmrun-k.XXXXXX")
 HW=""; HOLD_PID=""
-release() { if [ -n "$HW" ]; then { echo leave >&"$HW"; } 2>/dev/null; exec {HW}>&-; HW=""; fi
+# L9 24 Dec: the write goes in a subshell. After a BUSY answer the hold session has already ended, and a write to its
+# closed pipe raised SIGPIPE in vmrun itself: it died with 141 (no log, no NO-HELPER-FREE line) instead of exiting 3.
+release() { if [ -n "$HW" ]; then ( echo leave >&"$HW" ) 2>/dev/null; exec {HW}>&-; HW=""; fi
             [ -n "${HOLD_PID-}" ] && wait "$HOLD_PID" 2>/dev/null; HOLD_PID=""; }
 trap 'release; rm -rf "$K"' EXIT
 sshh() { "$SSH" -i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
