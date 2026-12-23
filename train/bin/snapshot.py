@@ -83,7 +83,10 @@ SKIP_NAME = re.compile(
     r"(\.bak|\.pre-|\.prev|\.orig|\.new\d*$|\.tmp$|\.swp$|~$|\.log$|\.out$|\.json$|\.rc$|\.status$|\.lock|\.pid$|"
     r"^credentials|key|\.pem$|known_hosts|^seen-|^tags-|^waiting-|\.launch\.|^b[0-9a-z]*\.bundle$|"
     # the picker's waiter list is state, rewritten on every ask: it made every recorded change carry about a hundred lines
-    r"^slotpick-waiters)", re.I)
+    r"^slotpick-waiters|"
+    # 23 Dec 2026: the busy-slot tie-break's table is rebuilt every 10 min from the store (~6,200 lines); its builder
+    # (rr/slot-expected-left-build.py) is recorded, the table is state
+    r"^slot-expected-left\.tsv)", re.I)
 UNIT_OK = re.compile(r"^(train-|l6-|l9-|l8-).*\.(service|timer)$")
 MAX_BYTES = 1_000_000
 SECRET = re.compile(

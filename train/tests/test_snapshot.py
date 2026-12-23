@@ -38,6 +38,7 @@ for n in ASIDE:
 # state, not configuration: the picker rewrites its waiter list on every ask
 check("not copied: rr/slotpick-waiters.tsv (state; it made every recorded change carry about a hundred lines)", not S.wanted("slotpick-waiters.tsv", "rr"))
 check("not copied: rr/slotpick-waiters.tsv.v3pre.123", not S.wanted("slotpick-waiters.tsv.v3pre.123", "rr"))
+check("not copied: rr/slot-expected-left.tsv (the tie-break table, rebuilt every 10 min); its builder and reader are", not S.wanted("slot-expected-left.tsv", "rr") and S.wanted("slot-expected-left-build.py", "rr") and S.wanted("slotpick-tiebreak.py", "rr"))
 check("not copied: a log, a json, a lock", not any(S.wanted(n, "rr") for n in ("automerge.log", "class-ready-prs.json", "automerge-queue.txt.lock")))
 # v3's state folder: its control files by exact name, nothing else
 check("L6's load brake is recorded by exact name (example-lane/l6-load-brake.sh, 23 Dec)", any(e[0] == "example-lane" and len(e) > 3 and S.wanted("l6-load-brake.sh", e[0], e[3]) and not S.wanted("autolaunch-d0.sh", e[0], e[3]) for e in S.SOURCES))
