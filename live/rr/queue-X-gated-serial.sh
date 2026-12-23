@@ -20,7 +20,7 @@ if [ "${L6_GATED_SWEEP:-0}" != 1 ]; then EXC=" $(sed -n "s/^PER_PR_EXCLUDE = {\(
 ( . ./slot${L6_SLOT}-q.sh; P="$P|^test result|panicked|FAILED|left:|right:|^error|^ *--> |^     Running|^running [0-9]+ test"
 eval "$(declare -f q | sed 's/head -n 40/head -n 6000/; s/grep -E -A4/grep -E -A12/; s/tail -n 8/tail -n 12/')"; L6_NEED=80; L6_CAP=260
 APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness"
-X=(); for r in "${R[@]}"; do r=${r//\$TL/$TL}; r=${r//\$APIF/$APIF}; case "$r" in *'$TL'*|*'$APIF'*) echo "ERROR unexpanded $r"; exit 9;; esac; X+=("$r"); done
+X=(); for r in "${R[@]}"; do case "$r" in *pr_2026_10_12_s3_wal_pending_write_gate_tests*) r=${r//'$TL cargo '/'$TL --aof-redis cargo '};; esac; r=${r//\$TL/$TL}; r=${r//\$APIF/$APIF}; case "$r" in *'$TL'*|*'$APIF'*) echo "ERROR unexpanded $r"; exit 9;; esac; X+=("$r"); done
 [ -n "${L6_GATED_SHOW:-}" ] && printf '%s\n' "${X[@]}" | cut -c1-160 >&2
 q gated${L6_TAGSFX:-}-${H:0:8}-${L6_SLOT} $H "${X[@]}"
 ) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error'
