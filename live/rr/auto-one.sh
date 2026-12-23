@@ -685,7 +685,7 @@ for w in why:
             continue
         # L6 23 Dec (Captain GO 23 Dec routing-eval own diff; XO stage GO): the signer's own-diff arm names a missing
         # T:routing-eval-base-digests step ("[own-diff arm: no T:routing-eval-base-digests step at this head (merge-base <mb12>)]").
-        # Its step comes from the signer-side generator (after-cut/reval-own/mkevalbase.sh: the MERGE-BASE's own gate over git archive
+        # Its step comes from the signer-side generator (/var/tmp/lane-nine/mkevalbase.sh, moved from after-cut/reval-own 23 Dec: the MERGE-BASE's own gate over git archive
         # <mb>, never the head's code), with the target = the signer's own base ref refs/l9s/base-<PR> in ITS clone (G there is
         # /home/reviewer/src/sample_project), read only and used when this clone holds that commit; else the base branch ref.
         # The generator's merge-base must equal the reason's <mb12>, else a NOTE and nothing placed. Never on a draft fill (headgate
@@ -704,7 +704,7 @@ for w in why:
             if not {'worker_a', 'worker_c'} <= av: note(f'R own-diff: T:{k} not placed: rr/SLOTPICK-AVOID does not exclude worker_a+worker_c, so a host without flutter 3.44.2 could be picked (hand row on worker_b)'); continue
             sb = run(['git', '-C', E('AUTOONE_EVB_SIGNER_GIT', '/home/reviewer/src/sample_project'), 'rev-parse', '-q', '--verify', f'refs/l9s/base-{p}^{{commit}}'], 60).strip()   # the signer's clone (read only)
             tr = sb if re.fullmatch(r'[0-9a-f]{40}', sb) and run(['git', '-C', G, 'rev-parse', '-q', '--verify', f'{sb}^{{commit}}'], 60).strip() == sb else B
-            x = run([E('AUTOONE_EVB_GEN', '/var/tmp/lane-nine/after-cut/reval-own/mkevalbase.sh'), H, tr], 120).strip()
+            x = run([E('AUTOONE_EVB_GEN', '/var/tmp/lane-nine/mkevalbase.sh'), H, tr], 120).strip()
             mm = re.search(r'\( MB=([0-9a-f]{40}); ', x)
             if not (x.startswith('T:' + k + '|') and '\n' not in x and mm): note(f'R own-diff: T:{k}: the generator printed no step for {tr} (hand row)'); continue
             if mm.group(1)[:12] != m.group(1): note(f'R own-diff: T:{k} not placed: the signer names merge-base {m.group(1)}, {tr} gives {mm.group(1)[:12]} (hand row)'); continue
