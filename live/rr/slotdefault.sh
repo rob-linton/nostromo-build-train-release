@@ -21,6 +21,10 @@ if [ -z "${L6_SLOT:-}" ]; then
        # L9 4 Dec (XO, release 34: #85563 rows paced ~12 min): the launch's tag hint for slotpick's PRIO-PRS test (PACE only)
        _sd_hint="${SLOTPICK_TAGHINT:-$(basename "$0") $* ${L6_TAGSFX:-} ${U_TAG:-} ${L6_NX_TAGPFX:-}}"
        _sd_db=${SLOTPICK_DB:-1}; case "$(basename "$0")" in queue-X-l9union.sh) _sd_db=0 ;; esac
+       # L6 23 Dec (A214 push-first, Captain "go" 10:42Z via optimiser + XO): a hand row run through queue-X-l1-rows-run.sh gives
+       # the picker its head (SLOTPICK_SHA = the first 40-hex argument), so slotpick.sh's push-first guard judges it; a refusal
+       # (REFUSED-PUSHFIRST) launches nothing and exits 5 with the reason. Every other queue-X script passes no sha: not judged.
+       if [ "$(basename "$0")" = queue-X-l1-rows-run.sh ] && [ -z "${SLOTPICK_SHA:-}" ]; then for _sd_a in "$@"; do [[ "$_sd_a" =~ ^[0-9a-f]{40}$ ]] && { export SLOTPICK_SHA=$_sd_a; break; }; done; fi
        L6_SLOT=$(SLOTPICK_TAGHINT="$_sd_hint" SLOTPICK_HOLD_OK=1 SLOTPICK_FASTPOLL_OK=1 SLOTPICK_DB=$_sd_db SLOTPICK_HEAVY=$_sd_heavy bash "$(dirname "${BASH_SOURCE[0]}")/slotpick.sh" </dev/null || true)
        # L6 3 Dec (XO): slotpick prints HOLD when every host is over rr/LOAD-HOLD. The row never vanishes and never STARTS on a
        # host over the hold: nothing is queued while slotpick says HOLD (a row queued on a slot lock starts the moment that
@@ -52,6 +56,7 @@ if [ -z "${L6_SLOT:-}" ]; then
              printf ' bash %q' "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"; printf ' %q' "$@"; echo; } > "$_sd_d/.$_sd_k.tmp" \
              && mv -f "$_sd_d/.$_sd_k.tmp" "$_sd_d/$_sd_k.qx" ) 2>/dev/null; fi
          echo "HELD-NOT-LAUNCHED $(basename "$0") $* : every host stayed over rr/LOAD-HOLD for ${_sd_w} s; nothing queued; relaunch it" >&2; exit 4; }
+       [ "$L6_SLOT" = REFUSED-PUSHFIRST ] && { echo "PUSHFIRST-REFUSED-NOT-LAUNCHED $(basename "$0") ${SLOTPICK_SHA:0:8}: not an open PR head: push it, or tag PREPUSH-OK:<a|b|c> <reason> (rr/pushfirst-refusals.log)" | tee /dev/stderr; exit 5; }
        case "$L6_SLOT" in ''|PAUSED) echo "ERROR: slotpick gave no slot (${L6_SLOT:-none}); not launching (no fixed-letter fallback)" >&2; exit 3 ;; esac
        echo "slotdefault: L6_SLOT unset -> picker chose $L6_SLOT (heavy=$_sd_heavy)" >&2
        # v3 6 Dec (operator's order; placement by L6): a launcher that waited above launches the head it was GIVEN, and rows were
