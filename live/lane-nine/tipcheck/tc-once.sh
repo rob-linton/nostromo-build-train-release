@@ -6,7 +6,7 @@ exec 9>"$D/.lock-tc-$1"; flock -n 9 || { echo "$(t) $1 SKIP: previous pass still
 TO=3000
 case "$1" in
   main)  out=$(TC_BR=main timeout $TO bash "$D/tc.sh" 2>&1); rc=$?; echo "$(t) main rc=$rc $(printf '%s' "$out" | tail -n 1 | cut -c1-240)" >> "$L"; [ $rc = 1 ] && echo "$(t) TC-MAIN-RED" >> "$L";;
-  int)   out=$(timeout $TO bash "$D/tc.sh" 2>&1); rc=$?; echo "$(t) int rc=$rc $(printf '%s' "$out" | tail -n 1 | cut -c1-240)" >> "$L"; [ $rc = 1 ] && echo "$(t) TC-INT-RED" >> "$L";;
+  int)   [ -e "$D/INT-DEAD" ] && { echo "$(t) int SKIP: integration/ExampleOrg-agents is dead (INT-DEAD, XO 23 Dec)" >> "$L"; exit 0; }; out=$(timeout $TO bash "$D/tc.sh" 2>&1); rc=$?; echo "$(t) int rc=$rc $(printf '%s' "$out" | tail -n 1 | cut -c1-240)" >> "$L"; [ $rc = 1 ] && echo "$(t) TC-INT-RED" >> "$L";;
   # L9 15 Dec (observer, train manager, 12:44 AEDT): int-fast, then main-fast (each runs only when its tip moved: tc2.sh's
   # same-tip check); the slow tier runs only when BOTH fast tips are checked (each fast mode's last-run = its fetched tip),
   # and is the first to drop.
@@ -19,6 +19,9 @@ case "$1" in
   node_a) G=/var/tmp/lane-nine/dryG.git
     lsr(){ if [ -n "${TC_LSREMOTE:-}" ]; then cat "$TC_LSREMOTE"; else GIT_OPTIONAL_LOCKS=0 timeout 60 git -C "$G" ls-remote origin refs/heads/main refs/heads/integration/ExampleOrg-agents 2>/dev/null; fi; }
     for m in int main slow; do
+      # L6 23 Dec (XO, install first): integration/ExampleOrg-agents is dead (merged into main 21 Dec; nothing targets it). With
+      # $D/INT-DEAD present, the int fast mode and the slow tier (int's tip) are skipped; rm INT-DEAD = undo.
+      if [ -e "$D/INT-DEAD" ] && [ "$m" != main ]; then echo "$(t) node_a $m SKIP: integration/ExampleOrg-agents is dead (INT-DEAD, XO 23 Dec)" >> "$L"; continue; fi
       NY=; if [ "$m" = slow ]; then ok=1; why=; rt=$(lsr)
         # observer 14:37 AEDT: overdue (last run over 180 min, or none) is judged once, before the tips: an overdue slow
         # runs without yielding on either path, tips checked or tips moved.

@@ -218,6 +218,17 @@ steps() {  # steps <PR> <head40> <base-ref>: the l6one steps, one per line (empt
   # testing it. Changed parts only. AUTOONE_ROUNDSHAPE=0 = off.
   if [ "${AUTOONE_ROUNDSHAPE:-1}" != 0 ] && grep -qE "$ROUNDSHAPE_RE" <<< "$fl" && ! hv reader-round-shape-tests; then
     echo "$ROUNDSHAPE_STEP"; fi
+  # (l) SERVER-MIRROR EDGE (L6 23 Dec, observer's question via XO, installed like (k)): a change to a backend .rs file owes every chat
+  # or frontend test that names that file by its repo path at the head (e.g. pr_2026_12_23_s28_9_outside_link_rule_test.dart reads
+  # ../backend/crates/sample_project-api/src/routes/sensitivity_labels.rs and pins kExternalShareDeniedSentence to it word for word). Cause: a
+  # server sentence changed (#89040) with no row running the chat test that mirrors it, and main went red. One named flutter step per
+  # package (T:reader-server-mirror-chat / -frontend). Changed .rs paths only. AUTOONE_SRVMIRROR=0 = off.
+  if [ "${AUTOONE_SRVMIRROR:-1}" != 0 ]; then local smd smf smt
+    for smd in chat frontend; do hv "reader-server-mirror-$smd" && continue
+      smt=$(for smf in $(grep -E '^backend/.+\.rs$' <<< "$fl"); do git -C "$G" grep -lF "$smf" "$H" -- "$smd/test" 2>/dev/null; done | sed "s|^$H:$smd/||" | grep -E '_test\.dart$' | sort -u | head -n 40 | tr '\n' ' ')
+      [ -n "$smt" ] || continue
+      echo "T:reader-server-mirror-$smd|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../$smd && flutter pub get --enforce-lockfile > /dev/null || exit 9; o=\$(mktemp); flutter test --concurrency=4 ${smt% } > \$o 2>&1; r=\$?; grep -E \"\\[E\\]|Expected:|Actual:|Which:\" \$o | head -n 30; tail -n 8 \$o; git checkout -q -- pubspec.lock 2>/dev/null; rm -f \$o; exit \$r'"
+    done; fi
   return 0; }
 # why_round <PR> <head40> <base-branch> (L6 23 Dec, observer's placer idea; rr/PLACE-FROM-ROUND, absent = off): the signer's reasons for
 # this head taken from its newest COMPLETE round in its own log (autosign-timer.log) instead of a fresh grade (35-55 s a head), printed in

@@ -17,6 +17,7 @@ now=${TCSTALE_NOW:-$(date +%s)}
 for row in "main|main|refs/l9/tc2/main|node_a-main" \
            "int|integration/ExampleOrg-agents|refs/l9/tc2/int refs/l9/tc2/slow|node_a-int node_a-slow"; do
   IFS='|' read -r key br refs checkers <<<"$row"
+  [ "$key" = int ] && [ -e "$D/INT-DEAD" ] && continue   # L6 23 Dec (XO): int is dead; rm $D/INT-DEAD = undo
   # L9 15 Dec (observer 13:46 AEDT, same family): the tc2 refs move only when a pass fetches, so a tip that landed after
   # the last pass started read as checked (02:50Z: main d2b66b5e missing). Read the live tip into refs/l9/tcstale/<key>
   # (newest descendant still wins). A failed fetch is named, and never lets the branch read FRESH (TC-UNREAD).
