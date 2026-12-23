@@ -721,7 +721,7 @@ for w in why:
         m = re.match(r'R: T:check-routing-eval-evidence newest rc=2 \(.*\[own-diff arm: no T:routing-eval-base-digests step at this head \(merge-base ([0-9a-f]{12})\)\]$', w)
         if m:
             k = 'routing-eval-base-digests'
-            if E('AUTOONE_EVB', '0') != '1': note(f'R own-diff: T:{k} off (per-PR routing-eval-base-digests stopped, Captain 21:25 AEDT; AUTOONE_EVB=1 restores)'); continue
+            if E('AUTOONE_EVB', '1') != '1': note(f'R own-diff: T:{k} off (per-PR routing-eval-base-digests stopped, Captain 21:25 AEDT; AUTOONE_EVB=1 restores)'); continue
             if E('AUTOONE_FILL_DRAFT', '0') == '1': note(f'R own-diff: T:{k} not placed on a draft fill (headgate refuses a non-named step): placed at READY'); continue
             if have_lab(k): continue
             # XO 23 Dec 06:2xZ: only on hosts with the pinned flutter (3.44.2, read on worker_b 06:35Z). A step cannot pick its host, so

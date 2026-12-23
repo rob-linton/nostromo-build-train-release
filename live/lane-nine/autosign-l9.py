@@ -5209,6 +5209,11 @@ def row_state(H, logs_all):
     rs = sorted(f"{os.path.basename(f)}={v['mtime']}={v['end']}" for f, v in at)
     red = any(rc != 0 for _, v in at for _, rc in v.get('steps', [])) or any(v['end'] != 'DETACHED-END rc=0' for _, v in at)
     return hashlib.sha256(json.dumps([H, rs]).encode()).hexdigest()[:16], red
+def crit_first(prs, crit):
+    """Pure (CRIT-FIRST). A stable split: the changes named in crit (rr/crit-prs.txt) first, the rest after, each part in
+    the order it was given. Only the order moves."""
+    cs = set(crit)
+    return [q for q in prs if q in cs] + [q for q in prs if q not in cs]
 def fresh_first(prs, meta, logs_all, lr):
     """Pure (fixture-tested, (c)). A stable split: the changes with an ended row at their head that was not there at their
     last judged grade (a new result) come first, the rest after; each part keeps the order it was given (release, members,
@@ -7607,6 +7612,10 @@ def main():
         try: LR = json.load(open(LASTROWS_FILE))
         except (OSError, ValueError): LR = {}
         prs, FRESH, RSTATE = fresh_first(prs, meta, logs_all, LR)
+        # CRIT-FIRST (L9 23 Dec, observer/XO train item (b); pace only, no rule or bar change): a change listed in
+        # rr/crit-prs.txt (first token = its number, as slotpick and auto-one read it) is judged before every other,
+        # so its receipt and queue line are written at the start of the pass, not after ~100 other grades.
+        prs = crit_first(prs, cls_nums('crit-prs.txt'))
         if not js: print(f"FRESH-FIRST {len(FRESH)} of {len(prs)}: {' '.join(FRESH[:40])}", flush=True)
         signal.signal(signal.SIGTERM, lambda s_, f_: STOP.append(time.time()))
     if STREAM:
