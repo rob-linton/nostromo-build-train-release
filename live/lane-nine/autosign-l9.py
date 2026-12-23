@@ -5123,7 +5123,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-23.scope+sec+evalown:'   # L6 23 Dec EVALOWN (Captain GO, observer word via XO; value set by L9): routing-eval refuses only a change whose own diff moves a digest (reval_own_diff)
+GRADE_VERSION = '2026-12-23.cut23+sec:'   # L9 23 Dec CUT-CAPTAIN-23DEC (Captain 21:25 AEDT via XO, install first): a missing gated row, a FEATURE-GATE compile line, routing-eval arm NOT-RUN and NO-DATA no longer refuse; a gate that ran RED still does
+# was: GRADE_VERSION = '2026-12-23.scope+sec+evalown:'   # L6 23 Dec EVALOWN (Captain GO, observer word via XO; value set by L9): routing-eval refuses only a change whose own diff moves a digest (reval_own_diff)
 # was: GRADE_VERSION = '2026-12-23.scope+sec:'   # L9 23 Dec SCOPE (observer pick via XO, Captain GO asked): a failed per-change collect refuses that change only
 _GVRL2 = '2026-12-23.rlight2+sec:'   # L9 23 Dec GO 4 follow-up: READERS-OWN-T once per PR, not only via the arm tests-lane key
 # was: GRADE_VERSION = '2026-12-22.rlight+sec:'   # L9 22 Dec READERS-LIGHT (observer YES 17:12 AEDT 22 Dec via XO): the reader set is the light list, not six binaries   # was: GRADE_VERSION = '2026-12-22.tlunres+sec:'   # L9 22 Dec #88687 (the Captain's GO, 00:38 AEDT 23 Dec 2026, relayed by the observer): check-tests-lane-readers success line takes unresolved=N, still VERDICT=PASS problems=0   # was: GRADE_VERSION = '2026-12-21.rsenvmap+sec:'   # L9 21 Dec #88247 (observer 03:41 AEDT 22 Dec via XO): runuser-env VERDICT=PASS (N and checks >= 21) + iceberg-reconcile cases 33 entries, one command each   # was: GRADE_VERSION = '2026-12-21.pgpwmap+sec:'   # L9 21 Dec #88236 (observer 02:23 AEDT 22 Dec via XO): ALL PASS map entry for test-no-secret-through-sudo-pg-password.sh, whole line, checks>=7   # was: GRADE_VERSION = '2026-12-20.lfmap+sec:'   # optimiser 20 Dec (staged for L9): INHERITED reads the cargo failures: block too
@@ -6422,6 +6423,33 @@ def cut3_filter(why, kept):
         out.append(w)
     for g in CUT3_GATES:
         if kept.get(g): notes.append(f'GATE-PER-PR: {g} kept: {kept[g]}')
+    return out, notes
+
+# --- CUT-CAPTAIN-23DEC (L9 23 Dec; the Captain 21:25 AEDT "yes, accept your test cut suggestions", GO to install first via XO,
+# the observer reads the diff after). Only these exact shapes leave the per-PR need, each noted in the grade:
+#  (1) "G: gated row <label> has no rc-0 step at this head (missing)" (a gated row that never ran; "(red rc=N)" stays) and
+#      "T: unit <u>: FEATURE-GATE (CLIPPY-AT-CUT H3): N changed gated file(s) compile in no green test/check step at this head, ..."
+#      (no green build covered the file; a red build is graded elsewhere and stays);
+#  (2) "A: arm bad scripts/check-routing-eval-evidence.sh rc=NOT-RUN (...)" (the gate never ran) and the routing-eval NO-DATA
+#      refusal "R: T:check-routing-eval-evidence newest rc=2 (...): routing-eval NO-DATA not credited by target-branch evidence: ..."
+#      (the gate printed VERDICT=NO-DATA: no evidence for the digests; that is also the own-diff arm's refusal). A routing-eval
+#      FAIL (any other rc, or an arm line with a real rc) keeps its own R:/A: line and still refuses: a red gate is never deferred.
+# Pure: cut23_filter (fixture stage-cut23/test-cut23.py).
+CUT23_NOTE = 'Captain 21:25 AEDT 23 Dec via XO: not required per PR; a gate that ran RED still refuses'
+_CUT23_RES = (
+    ('gated row missing', re.compile(r'G: gated row \S+ has no rc-0 step at this head \(missing\)')),
+    ('FEATURE-GATE compile', re.compile(r'T: unit \S+: FEATURE-GATE \(CLIPPY-AT-CUT H3\): [0-9]+ changed gated file\(s\) compile in no green test/check step at this head, e\.g\. \S+ \(CLIPPY-AT-CUT: a gated change needs a test or check build with its features, not clippy\)')),
+    ('routing-eval arm NOT-RUN', re.compile(r'A: arm bad scripts/check-routing-eval-evidence\.sh rc=NOT-RUN \([^()]*\)')),
+    ('routing-eval NO-DATA', re.compile(r'R: T:check-routing-eval-evidence newest rc=2 \([^()\s]+\): routing-eval NO-DATA not credited by target-branch evidence: .*', re.S)),
+)
+
+def cut23_filter(why):
+    """Pure. (why without the four exact shapes above, one 'CUT-CAPTAIN-23DEC: dropped ...' note per dropped line)."""
+    out, notes = [], []
+    for w in why:
+        k = next((n for n, r in _CUT23_RES if r.fullmatch(w)), None)
+        if k: notes.append(f'CUT-CAPTAIN-23DEC: dropped {k}: "{w[:200]}" ({CUT23_NOTE})'); continue
+        out.append(w)
     return out, notes
 
 # --- MOVED-TO-CUT (L9 12 Dec; observer ruling via XO ~14:0xZ, PRIORITY ONE after the R41 signs): the signer reads
@@ -7920,6 +7948,9 @@ def main():
                     if crrec_: cut_watch_append(crrec_, p, H)   # raises -> the lines stay (fail closed)
                     why = crw_; ignored += crn_
             except Exception as e_: ignored.append(f'CUT-RED: not applied ({type(e_).__name__}: {str(e_)[:80]}): a moved gate red still refuses')
+            try:   # CUT-CAPTAIN-23DEC (Captain 21:25 AEDT via XO): missing gated rows / FEATURE-GATE compile / routing-eval NOT-RUN + NO-DATA leave the per-PR need
+                why, c23n_ = cut23_filter(why); ignored += c23n_
+            except Exception as e_: ignored.append(f'CUT-CAPTAIN-23DEC: not applied ({type(e_).__name__}): every line stays')
             try:   # ANCHORS-AT-CUT (Captain 09:06:40Z): line-number checks run at the cut
                 if any(w.startswith(('A: arm ', 'R: T:', 'D: regenerate', 'N: NOT-ARM')) for w in why):
                     acf_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H) if frc == 0 else None
