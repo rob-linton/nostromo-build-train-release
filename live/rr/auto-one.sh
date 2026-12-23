@@ -229,6 +229,12 @@ steps() {  # steps <PR> <head40> <base-ref>: the l6one steps, one per line (empt
       [ -n "$smt" ] || continue
       echo "T:reader-server-mirror-$smd|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../$smd && flutter pub get --enforce-lockfile > /dev/null || exit 9; o=\$(mktemp); flutter test --concurrency=4 ${smt% } > \$o 2>&1; r=\$?; grep -E \"\\[E\\]|Expected:|Actual:|Which:\" \$o | head -n 30; tail -n 8 \$o; git checkout -q -- pubspec.lock 2>/dev/null; rm -f \$o; exit \$r'"
     done; fi
+  # (m) EN-CATALOGUE EDGE (L6 23 Dec, observer's direction via XO, install-first): a change to chat's or the frontend's English
+  # catalogue (chat|frontend/assets/i18n/en.json) owes frontend/test/lint/sentence_case_ratchet_test.dart (it reads BOTH catalogues),
+  # one named flutter step. Cause: #88741's two "I'll" strings reached main with no row running the ratchet. Not on a draft fill
+  # (drafts refuse a ratchet step). AUTOONE_ENRATCHET=0 = off.
+  if [ "${AUTOONE_ENRATCHET:-1}" != 0 ] && [ "${AUTOONE_FILL_DRAFT:-0}" != 1 ] && grep -qE '^(chat|frontend)/assets/i18n/en\.json$' <<< "$fl" && ! hv reader-sentence-case-ratchet; then
+    echo "T:reader-sentence-case-ratchet|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../frontend && flutter pub get --enforce-lockfile > /dev/null || exit 9; o=\$(mktemp); S237_PRINT=1 flutter test test/lint/sentence_case_ratchet_test.dart > \$o 2>&1; r=\$?; grep -E \"S237|\\[E\\]|Expected:|Actual:\" \$o | head -n 30; tail -n 4 \$o; git checkout -q -- pubspec.lock 2>/dev/null; rm -f \$o; exit \$r'"; fi
   return 0; }
 # why_round <PR> <head40> <base-branch> (L6 23 Dec, observer's placer idea; rr/PLACE-FROM-ROUND, absent = off): the signer's reasons for
 # this head taken from its newest COMPLETE round in its own log (autosign-timer.log) instead of a fresh grade (35-55 s a head), printed in
