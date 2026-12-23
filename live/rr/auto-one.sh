@@ -1004,6 +1004,8 @@ for l in open(f):
 #   base main or integration/ExampleOrg-agents, and every guard of one() (marker once per head, live-dup-check, guest gate,
 #   CONFLICTING, coverage: only what the head's rows lack). AUTOONE_FILL_DRAFT=1 makes one() place the rows NOT critical, so
 #   they rank as ordinary rows. Runs under its own lock (launch/.autoone-fd.lock), never the sweep's.
+# fdstamp <PR> <head40>: the filler's skip stamp (see the chooser) plus one log line with one()'s own reason for that head.
+fdstamp() { echo "$2 $(date +%s)" > "$RR/launch/.autoone-fdskip-$1"; lg "FILL-DRAFTS skip-stamp #$1 ${2:0:8} for ${AUTOONE_FD_SKIP_S:-1800} s: $(head -c 200 "$RR/launch/.autoone-skip-$1-${2:0:8}" 2>/dev/null || echo 'one() returned non-0 (no reason file)')"; }
 if [ "${1:-}" = --fill-drafts ] || [ "${1:-}" = --fill-drafts-list ]; then
   [ -e "$RR/FILL-DRAFTS" ] || exit 0
   ls_only=; [ "$1" = --fill-drafts-list ] && ls_only=1
@@ -1019,17 +1021,22 @@ if [ "${1:-}" = --fill-drafts ] || [ "${1:-}" = --fill-drafts-list ]; then
   l=$(timeout 90 gh pr list -R ExampleOrg/sample_project --state open --draft --limit 300 --json number,baseRefName,headRefOid,mergeable,mergeStateStatus -q '.[] | "\(.number) \(.baseRefName) \(.headRefOid) \(.mergeable) \(.mergeStateStatus)"' 2>/dev/null)
   [ -n "$l" ] || { lg "FILL-DRAFTS none: the open draft list could not be read"; exit 0; }
   fpar=; [ -e "$RR/FILL-PAR" ] && [ -z "$ls_only" ] && fpar=1; FC=(); FP=()
-  k=0; while read -r p bb H mg ms; do [ -n "$p" ] || continue; [ "$k" -lt "$room" ] || break
+  k=0; while read -r p bb H mg ms; do [ -n "$p" ] || continue; [ -n "$fpar" ] || [ "$k" -lt "$room" ] || break
     case "$bb" in main|integration/ExampleOrg-agents) ;; *) continue;; esac
     [[ "$p" =~ ^[0-9]{3,6}$ ]] && [[ "$H" =~ ^[0-9a-f]{40}$ ]] || continue
     sf="$RR/launch/.autoone-fdseen-$p"; sh=; se=; [ -r "$sf" ] && read -r sh se < "$sf"
     if [ "$sh" != "$H" ] || ! [[ "${se:-}" =~ ^[0-9]+$ ]]; then [ -n "$ls_only" ] || echo "$H $t0" > "$sf"; continue; fi
     [ $(( t0 - se )) -ge "${AUTOONE_FD_STILL_S:-1200}" ] || continue
     [ ! -e "$RR/launch/.autoone-$p-${H:0:8}" ] || continue   # placed (or decided) once per head
+    # L6 23 Dec (XO via coordinator, after FILL-PAR picked the same 6 dead heads every minute): a head whose one() returned non-0 has
+    # a skip stamp, launch/.autoone-fdskip-<PR> = "<head40> <epoch>"; the chooser passes over it for AUTOONE_FD_SKIP_S (1800 s) or until
+    # the head moves. one()'s own reason stays in launch/.autoone-skip-<PR>-<h8> (skip() logs it once per head) and in the stamp's log line.
+    kf="$RR/launch/.autoone-fdskip-$p"; ks=; ke=; [ -r "$kf" ] && read -r ks ke < "$kf"
+    [ "$ks" = "$H" ] && [[ "${ke:-}" =~ ^[0-9]+$ ]] && [ $(( t0 - ke )) -lt "${AUTOONE_FD_SKIP_S:-1800}" ] && continue
     if [ -n "$ls_only" ]; then echo "FILL-DRAFTS would place #$p ${H:0:8} ($bb), head still $(( t0 - se )) s"; k=$((k + 1)); continue; fi
+    if [ -n "$fpar" ]; then FC+=("$p $bb $H ${mg:--} ${ms:--} $(( t0 - se ))"); continue; fi
     lg "FILL-DRAFTS #$p ${H:0:8} ($bb): $free free, $wt waiting, head still $(( t0 - se )) s"
-    if [ -n "$fpar" ]; then FC+=("$p $bb $H ${mg:--} ${ms:--}"); k=$((k + 1)); continue; fi
-    AUTOONE_FILL_DRAFT=1 one "$p" "$H" "$bb" "${mg:-}" "${ms:-}" < /dev/null && { k=$((k + 1)); FP+=("$p $H"); }
+    if AUTOONE_FILL_DRAFT=1 one "$p" "$H" "$bb" "${mg:-}" "${ms:-}" < /dev/null; then k=$((k + 1)); FP+=("$p $H"); else fdstamp "$p" "$H"; fi
   done <<< "$l"
   # L6 23 Dec (optimiser order; installs as built, observer after) FILL-PAR: with rr/FILL-PAR present the pass above only CHOOSES up to
   # room heads (same checks, same order), then: the clone fetches run HERE, serially, once (each head that is missing, then each base,
@@ -1037,16 +1044,24 @@ if [ "${1:-}" = --fill-drafts ] || [ "${1:-}" = --fill-drafts-list ]; then
   # time (MEMORY: no hand fetch race in sample_project6); then one() runs for every chosen head at once, each in its own subshell with
   # AUTOONE_FD_NOFETCH=1 (one() skips its fetches) and fds 6/7/8 closed, and the pass waits for all of them. k = the children that
   # returned 0. Absent rr/FILL-PAR = the serial loop above, as before. Undo: rm rr/FILL-PAR.
-  if [ -n "$fpar" ] && [ ${#FC[@]} -gt 0 ]; then local_bb=" "; k=0; pids=()
-    for c in "${FC[@]}"; do read -r p bb H mg ms <<< "$c"
-      git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || timeout 120 git -C "$G" fetch -q origin "$H" 2>/dev/null
-      [[ "$local_bb" == *" $bb "* ]] || { timeout 120 git -C "$G" fetch -q origin "+refs/heads/$bb:refs/remotes/origin/$bb" 2>/dev/null; local_bb+="$bb "; }; done
-    timeout 120 git -C "$G" fetch -q origin "+refs/heads/integration/ExampleOrg-agents:refs/remotes/origin/integration/ExampleOrg-agents" 2>/dev/null
-    lg "FILL-PAR starting ${#FC[@]} at once: $(for c in "${FC[@]}"; do printf '#%s ' "${c%% *}"; done)"
-    for c in "${FC[@]}"; do read -r p bb H mg ms <<< "$c"; [ "$mg" = - ] && mg=; [ "$ms" = - ] && ms=
-      ( AUTOONE_FILL_DRAFT=1 AUTOONE_FD_NOFETCH=1 one "$p" "$H" "$bb" "$mg" "$ms" < /dev/null ) 6>&- 7>&- 8>&- & pids+=("$!:$p:$H"); done
-    for x in "${pids[@]}"; do wait "${x%%:*}" && { k=$((k + 1)); x=${x#*:}; FP+=("${x%%:*} ${x#*:}"); }; done
-    lg "FILL-PAR done: ${#FC[@]} started, $k returned 0"; fi
+  # FILL-PAR v2 (L6 23 Dec, XO via coordinator): the chooser above lists EVERY eligible head (stamped heads left out); the pass then
+  # starts them in rounds of (room - placed so far), waits for each round, stamps the ones that returned non-0, and starts the next
+  # round while room remains and heads remain (so one pass walks past dead heads the way the serial loop did), at most
+  # AUTOONE_FD_ROUNDS_S (480 s) after the pass began. k = the children that returned 0.
+  if [ -n "$fpar" ] && [ ${#FC[@]} -gt 0 ]; then local_bb=" "; k=0; i=0; st0=0; rd=0
+    while [ "$k" -lt "$room" ] && [ "$i" -lt ${#FC[@]} ] && [ $(( $(date +%s) - t0 )) -lt "${AUTOONE_FD_ROUNDS_S:-480}" ]; do
+      B=("${FC[@]:i:room-k}"); i=$(( i + ${#B[@]} )); rd=$((rd + 1)); pids=()
+      for c in "${B[@]}"; do read -r p bb H mg ms sa <<< "$c"
+        git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || timeout 120 git -C "$G" fetch -q origin "$H" 2>/dev/null
+        [[ "$local_bb" == *" $bb "* ]] || { timeout 120 git -C "$G" fetch -q origin "+refs/heads/$bb:refs/remotes/origin/$bb" 2>/dev/null; local_bb+="$bb "; }
+        lg "FILL-DRAFTS #$p ${H:0:8} ($bb): $free free, $wt waiting, head still $sa s (FILL-PAR round $rd)"; done
+      [[ "$local_bb" == *" integration/ExampleOrg-agents+ "* ]] || { timeout 120 git -C "$G" fetch -q origin "+refs/heads/integration/ExampleOrg-agents:refs/remotes/origin/integration/ExampleOrg-agents" 2>/dev/null; local_bb+="integration/ExampleOrg-agents+ "; }
+      lg "FILL-PAR round $rd starting ${#B[@]} at once: $(for c in "${B[@]}"; do printf '#%s ' "${c%% *}"; done)"
+      for c in "${B[@]}"; do read -r p bb H mg ms sa <<< "$c"; [ "$mg" = - ] && mg=; [ "$ms" = - ] && ms=
+        ( AUTOONE_FILL_DRAFT=1 AUTOONE_FD_NOFETCH=1 one "$p" "$H" "$bb" "$mg" "$ms" < /dev/null ) 6>&- 7>&- 8>&- & pids+=("$!:$p:$H"); done
+      ok=0; for x in "${pids[@]}"; do y=${x#*:}; if wait "${x%%:*}"; then ok=$((ok + 1)); FP+=("${y%%:*} ${y#*:}"); else fdstamp "${y%%:*}" "${y#*:}"; fi; done
+      k=$((k + ok)); st0=$((st0 + ${#B[@]})); lg "FILL-PAR round $rd done: ${#B[@]} started, $ok returned 0 ($k of room $room placed; $(( ${#FC[@]} - i )) eligible left)"; done
+    lg "FILL-PAR done: $st0 started in $rd round(s), $k returned 0"; fi
   # L6 23 Dec (same order; data: launch/.autoone-18864-24472908 and .autoone-18924-2fcbe66b written at the unit's own Finished minute,
   # 02:28:03Z and 02:21:55Z, .out empty, no state.db row): this pass runs as a oneshot unit with KillMode=control-group, so when the
   # pass exits systemd kills every row launcher it started that had not yet reached DETACHED-LAUNCH (the last head of each pass was
