@@ -242,6 +242,11 @@ TFEAT_PY
   # L9 23 Dec (XO via L6; observer to read the diff): the NAS share-cap guard (sample_project-acl tests/share_cap_guard.rs,
   # a source scan) ran in no train row, so #88795 and #88773 left it red on main from about 10:16Z unseen.
   step rust share-cap-guard bash -c 'cd backend && cargo test --locked -p sample_project-acl --test share_cap_guard'
+  # L9 24 Dec (the Captain, /blockers 10:43 AEDT, via XO: "Once per main"): the api-only build check runs here once per
+  # main tip; the signer no longer asks it of each change. Main only. Absent on main is red; elsewhere it is noted.
+  if [ "$M" = main ] && [ -f scripts/check-api-only-build.sh ]; then step rust check-api-only-build bash scripts/check-api-only-build.sh
+  elif [ "$M" = main ]; then echo "== rc=ABSENT T:check-api-only-build tier=rust secs=0"; REDS="$REDS check-api-only-build(absent)"
+  else echo "TC-NOTE T:check-api-only-build runs on main only (not $M)"; fi
   if [ -n "$FE_PID" ]; then
     wait "$FE_PID"; cat "$L/$M-frontend-test.step" 2>/dev/null
     if [ -r "$L/$M-frontend-test.reds" ]; then fr=$(cat "$L/$M-frontend-test.reds"); [ -n "${fr// /}" ] && REDS="$REDS $fr"
