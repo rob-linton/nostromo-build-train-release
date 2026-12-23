@@ -1,0 +1,10 @@
+[Unit]
+Description=L6 standing order (b): main-merge restack of heads a merged main-red cure fixes (rr/rs-sweep.sh; off: rr/RESTACK-OFF)
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/bin:/usr/local/bin:/usr/bin:/bin
+WorkingDirectory=/var/tmp/example-lane/rr
+ExecStart=/usr/bin/timeout 1500 /usr/bin/flock -n /tmp/lane_six/.restack.lock /bin/bash /var/tmp/example-lane/rr/rs-sweep.sh
+StandardOutput=append:/var/tmp/example-lane/rr/restack-sweep.log
+StandardError=append:/var/tmp/example-lane/rr/restack-sweep.log

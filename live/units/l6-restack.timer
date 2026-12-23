@@ -1,0 +1,9 @@
+[Unit]
+Description=L6 standing order (b) restack sweep every 10 min at :05 (the older l6-auto-restack.timer runs at :00)
+
+[Timer]
+OnCalendar=*:5/10
+AccuracySec=30
+
+[Install]
+WantedBy=timers.target
