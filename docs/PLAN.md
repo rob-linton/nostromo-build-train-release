@@ -780,3 +780,10 @@ Sent to L6 at 23:5xZ to install (the observer and the XO copied, the observer to
 
 Rows will share the 48 cores in most minutes. The CPU-weight rule (`docs/CPU-WEIGHT-RULE.md`) is the plan for the heavy
 builds; its trial baseline is the new hold.
+
+## The Captain, 23 Dec 2026 13:09 AEDT (02:09Z): 28 slots, permanent
+
+Asked [private quotation omitted] The observer proposed a one-hour trial
+with a baseline and automatic step-back. His answer: [private quotation omitted]. So: 28 kept slots (L6, rr/SLOTS-RETIRED); CPU-WEIGHT a standing 50 from 02:09:49Z; rustc-sem 36.
+A brake condition (MemAvailable under 60 GB for 2 min, more than 2 timeout reds in 15 min, load5 over 144) ALERTS him and the
+observer; nothing steps back to 21 without his word. The existing l6-load-brake (a load hold, not a slot change) is unchanged.
