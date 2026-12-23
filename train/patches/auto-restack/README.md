@@ -60,7 +60,13 @@ Where the build differs from the design above (the build is the source):
 3. Shared: each red step label red at the current heads of 3 or more other open PRs, drafts counted.
 4. Main gate: the newest main tip check classed GREEN, LINT-ONLY or RED, its reds mapped to families (clippy*, chat,
    frontend, other); a PR step in a red family, an unknown step or a tip "other" red SKIPs.
-5. Stamp key: sha8 of the newest GREEN main tip check.
+5. Stamp key (changed ~14:20Z 24 Dec, `rr/auto-restack.sh` 09c30376, XO agreed, observer YES; diff
+   `/var/tmp/l6rd/stage-curesha/curesha.diff`): `rr/auto-restack/<PR>-<cure8>`, where the cure is the newest main
+   first-parent sha at which every one of the PR's red labels is green. Green means an exact-label rc 0 step in a
+   PR-less ended row in the last 72 h, or a main tip check whose chat, frontend or clippy family is not among its reds
+   (an "other" red credits nothing). No cure: SKIP "no main row shows <label> green". A head that already contains
+   the cure (compare `<cure>...<head>` behind_by 0): SKIP "already contains the cure". Main's tip is read before the
+   planner; the first-parent chain comes read-only from `/var/tmp/lane-nine/dryG.git` (clone alternates, no fetch).
 6. DRY tag `DRY-RESTACK`; cap `AUTO_RESTACK_MAX` (default 10); a PASS summary line per pass.
 7. One log line per open, non-draft, base-main PR per pass, plus OFF, BUSY and PASS-ABORT; drafts and other bases
    are not logged.
