@@ -1,5 +1,5 @@
 # mkchat.py <out> <head40> <stem> <items...>: chat/frontend step lines from templates (no T:chat-suite, Captain 23 Dec)
-# items: c:<chat test path> | f:<frontend test path or dir> | analyze | fanalyze | i18n | fi18n | ratchet | prlines:<base40>:<chat-rel files,comma>
+# items: c:<chat test path> | d:<chat test dir, runs --concurrency=4> | f:<frontend test path or dir> | analyze | fanalyze | i18n | fi18n | ratchet | prlines:<base40>:<chat-rel files,comma>
 import re,sys,subprocess
 out,head,stem=sys.argv[1:4]; h8=head[:8]
 def tl(f,pfx):
@@ -17,8 +17,13 @@ for it in sys.argv[4:]:
         p=it[2:]; lab=p.rstrip('/').split('/')[-1].replace('_test.dart','')
         m=re.search(r'test/[^ ]*sentence_case_ratchet_test\.dart',RAT); assert m
         x=RAT.replace('T:frontend-file-sentence_case_ratchet','T:frontend-file-'+lab).replace(m.group(0),p)
-        x=re.sub(r'[A-Za-z0-9_.-]*sentence[A-Za-z0-9_.-]*\.out',f'{stem}-f{slug(p)}-{h8}.out',x)
+        x=re.sub(r'[A-Za-z0-9_.-]*sentence[A-Za-z0-9_.-]*\.out',f'{stem}-f{slug(p.rstrip(chr(47)))}-{h8}.out',x)
+        if not p.endswith('.dart'): x=x.replace('flutter test ','flutter test --concurrency=4 ',1)  # observer 23 Dec load brake: multi-file runs at 4
         assert p in x; lines.append(x)
+    elif it.startswith('d:'):
+        p=it[2:].rstrip('/')+'/'; lab=p.rstrip('/').split('/')[-1]
+        x=CF.replace('T:chat-file-s28_4_new_chat_examples','T:chat-dir-'+lab).replace('test/chat/s28_4_new_chat_examples_test.dart',p).replace('l6f5-s284newchatexa-652e5387.out',f'{stem}-d{slug(lab)}-{h8}.out').replace('flutter test ','flutter test --concurrency=4 ',1)
+        assert p in x and '--concurrency=4' in x; lines.append(x)
     elif it=='analyze': lines.append(tl('s-l6f7-652e5387.txt','T:chat-analyze|'))
     elif it=='fanalyze': lines.append(tl('s-l6wm5f-3073a011.txt','T:flutter-analyze|'))
     elif it=='ratchet': lines.append(RAT)
