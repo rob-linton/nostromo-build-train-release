@@ -2128,6 +2128,25 @@ def rule_review_verdict_file(f):
     return out
 
 
+# 24 Dec 2026 (the observer via the XO and L6): the page names the reader each PR was ROUTED to (L9, L7, L15, L8), so a
+# wait sitting on the wrong lane shows. The routing is written in words in rr/HOLD-<PR>.txt ("kind a: L9 reads it", "L9 delta
+# a..b", "L8 files the reader line", "on a reader line (L8)", "L8 CLEAN kind b"); the LAST such phrase is the current route.
+# No hold file, or none of these phrases: L9, the signer's own reader.
+_RV_ROUTE = re.compile(r"\b(L\d+)(?:'s)? (?:files the reader line|reads?\b|delta\b|CLEAN\b)|reader line \((L\d+)\)")
+
+
+def review_reader(pr, rr_dir=None):
+    """-> (reader, source) for change #pr: the lane its review verdict is routed to, from the last routing phrase in
+    <rr_dir>/HOLD-<pr>.txt; ("L9", None) when there is no readable hold file or it names no reader. Never raises."""
+    path = os.path.join(rr_dir or T.RR, f"HOLD-{pr}.txt")
+    try:
+        text = open(path, encoding="utf-8", errors="replace").read(200000)
+    except OSError:
+        return "L9", None
+    found = [m.group(1) or m.group(2) for m in _RV_ROUTE.finditer(text)]
+    return (found[-1], path) if found else ("L9", None)
+
+
 def rule_review_verdict_wait(f):
     """Pages per PR: on the signer's wait list for REVIEW_VERDICT_WAIT_S or more, still that PR's open head (store), AND no
     verdict line at that head. A HIGH at the head is a review that happened (the change waits for its author's fix, not for L9):
@@ -2145,11 +2164,15 @@ def rule_review_verdict_wait(f):
             continue
         if any(g[0] == head for g in (rv.get("verdicts") or {}).get(pr, [])):
             continue   # L9 has given a verdict at this head (HIGH): not a review wait
+        reader, src = review_reader(pr, f.get("rr_dir"))
+        routed = f"routed in {os.path.basename(src)}" if src else "no hold file names a reader, so L9's by default"
         out.append(Alert(f"REVIEW-VERDICT-WAIT #{pr}", "page",
-                         f"Change #{pr} at {head[:8]} has waited {waited // 60} min (since {utc}) for L9's review verdict: its "
-                         f"only refusal is V:, so it signs as soon as L9 writes a CLEAN at this head through verdict.py. If L9 "
-                         f"has been silent over 30 min, the XO names a lane to read it (SIGNER-RUNBOOK.md).",
-                         {"pr": pr, "head": head, "first_seen": utc, "waited_s": waited, "file": REVIEW_VERDICT_WAIT}))
+                         f"Change #{pr} at {head[:8]} has waited {waited // 60} min (since {utc}) for {reader}'s review verdict "
+                         f"({routed}): its only refusal is V:, so it signs as soon as {reader}'s CLEAN at this head is filed "
+                         f"through verdict.py. If {reader} has been silent over 30 min, the XO names a lane to read it "
+                         f"(SIGNER-RUNBOOK.md).",
+                         {"pr": pr, "head": head, "first_seen": utc, "waited_s": waited, "file": REVIEW_VERDICT_WAIT,
+                          "reader": reader, "routed_by": src}))
     return out
 
 

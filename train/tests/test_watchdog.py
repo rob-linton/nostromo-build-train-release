@@ -680,7 +680,7 @@ def f_stale_hold_a_merge_after_order_is_information():
     import tempfile
     d = tempfile.mkdtemp()
     open(os.path.join(d, "HOLD-86492.txt"), "w").write("HOLD #86492\nReason: MERGE-AFTER: this PR merges only after #86460 AND #86469 (x).\n")
-    eq(W.hold_file_reasons([86492, 16999], rr=d), {86492: [86460, 86469]})
+    eq(W.hold_file_reasons([86492, 86999], rr=d), {86492: [86460, 86469]})
     q = [{"pr": 86492, "head": "a" * 40, "target": "integration/ExampleOrg-agents"}, {"pr": 16470, "head": "b" * 40, "target": "integration/ExampleOrg-agents"}]
     f = healthy(queues={"main": [], "integration": q}, held={"queue-head:integration": 3000})
     f["stale_holds"] = [{"pr": 86492, "head": "a" * 40, "base": "integration/ExampleOrg-agents", "labels": ["train-hold"], "receipt_t": NOW - 3000}]
@@ -3592,8 +3592,29 @@ def review_verdict_high_at_the_head_is_not_a_wait():
 
 
 @case
+def review_verdict_wait_names_the_routed_reader():
+    """24 Dec 2026 (the observer): the page names the reader the PR was routed to, from the last routing phrase in its hold file."""
+    d = tempfile.mkdtemp(prefix="rvr-", dir=TMP)
+    open(os.path.join(d, "HOLD-86903.txt"), "w").write("HOLD #86903 at x (L7 de words): kind b: Observer: YES (b); L8 files the reader line; lift on that line. L6.\n")
+    open(os.path.join(d, "HOLD-86901.txt"), "w").write("HOLD #86901: kind a: L9 reads it, then the observer's YES. 17:01Z: carries on a reader line (L15).\n")
+    open(os.path.join(d, "HOLD-86904.txt"), "w").write("HOLD #86904: needs a new head and her YES.\n")
+    eq(W.review_reader(86903, d)[0], "L8", "'L8 files the reader line': L8 (L7 is the author, not the reader)")
+    eq(W.review_reader(86901, d)[0], "L15", "the last routing phrase wins: L9 first, then a reader line (L15)")
+    eq(W.review_reader(86904, d), ("L9", None), "a hold file that names no reader: L9 by default")
+    eq(W.review_reader(86999, d), ("L9", None), "no hold file: L9 by default")
+    w = f"86903\t{H1}\t2026-12-15T14:24:48Z\t{NOW - 1200}\n86999\t{H2}\t2026-12-15T14:24:48Z\t{NOW - 1200}\n"
+    f = healthy(review_verdict=_rv_files(RV_HEADER, w), open_heads={86903: H1, 86999: H2}, rr_dir=d)
+    got = {a.id: a for a in W.rule_review_verdict_wait(f)}
+    m = got["REVIEW-VERDICT-WAIT #86903"].message
+    assert "for L8's review verdict (routed in HOLD-86903.txt)" in m and "If L8 has been silent" in m and "L9" not in m, m
+    eq(got["REVIEW-VERDICT-WAIT #86903"].evidence["reader"], "L8", "the reader is in the evidence too")
+    assert "for L9's review verdict (no hold file names a reader" in got["REVIEW-VERDICT-WAIT #86999"].message, got
+    shutil.rmtree(d)
+
+
+@case
 def review_verdict_file_broken_pages_at_once():
-    bad = RV_GOOD + f"16999\t{H1}\tMAYBE\t2026-12-15T14:24:48Z\tx\n"
+    bad = RV_GOOD + f"86999\t{H1}\tMAYBE\t2026-12-15T14:24:48Z\tx\n"
     got = _rv_alerts(_rv_files(bad, ""), {})
     eq(sorted(got), ["REVIEW-VERDICT-FILE-BROKEN"], "a malformed verdict line pages with no wait")
     assert "line 4 malformed" in got["REVIEW-VERDICT-FILE-BROKEN"].message, got["REVIEW-VERDICT-FILE-BROKEN"].message
