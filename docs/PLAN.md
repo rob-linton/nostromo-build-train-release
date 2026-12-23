@@ -787,3 +787,5 @@ Asked [private quotation omitted] The observer proposed a one-hour trial
 with a baseline and automatic step-back. His answer: [private quotation omitted]. So: 28 kept slots (L6, rr/SLOTS-RETIRED); CPU-WEIGHT a standing 50 from 02:09:49Z; rustc-sem 36.
 A brake condition (MemAvailable under 60 GB for 2 min, more than 2 timeout reds in 15 min, load5 over 144) ALERTS him and the
 observer; nothing steps back to 21 without his word. The existing l6-load-brake (a load hold, not a slot change) is unchanged.
+- The Captain, /blockers 13:17 AEDT 23 Dec (relayed by the XO): the memory brake (3 kills in an hour) and l6-load-brake (load5 over 144
+  twice) stay AUTOMATIC, "Keep both automatic (Recommended)"; each pages him the same minute. Every other condition is alert-only and his decision.
