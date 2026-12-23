@@ -897,7 +897,7 @@ PPRIO=; if [ -n "${SLOTPICK_TAGHINT:-}" ]; then phint=" $(tr ' ' '\n' <<< "$SLOT
 # slots left after PACE, lets ranks 1..FFTOT pick (ord_may_pick) and is written to rr/.slotpick-free for the herd cut.
 FILLON=; declare -A FFREE; FFTOT=0; FFRP=" "
 if [ -n "${FILLB:-}" ]; then FILLON=1
-  FFRP=" $(awk -v t=$(( $(date +%s) - 90 )) '$1 !~ /^#/ && $2 ~ /^[0-9]+$/ && $2 > t {printf "%s ", $1}' "$LED" 2>/dev/null)"
+  FFRP=" $(awk -v t=$(( $(date +%s) - 90 )) '$1 == "#" && $3 == "UNPICK" {w[$4 " " $5] = 1; next} $1 !~ /^#/ && $2 ~ /^[0-9]+$/ && $2 > t {p[++n] = $1 " " $2} END {for (i = 1; i <= n; i++) if (!(p[i] in w)) {split(p[i], a, " "); printf "%s ", a[1]}}' "$LED" 2>/dev/null)"   # L6 23 Dec: a withdrawn (UNPICK) pick leaves its slot free
   for x in "${L[@]}"; do [ "${N[$x]:-x}" = 0 ] || continue; [[ "$FFRP" == *" $x "* ]] && continue; hof "$x"; FFREE[$_hv]=$(( ${FFREE[$_hv]:-0} + 1 )); done; fi
 PACE=; PKEEP=; PWIN=$(( PGAP > PCHS ? PGAP : PCHS ))
 for h in worker_a worker_b; do
@@ -959,7 +959,10 @@ best=; bestn=; lightempty=
 # the first read the scoring makes, under the lock, as before; '$1 == x && $2 > t' per slot, the same comparison), the host
 # is a map lookup and the load comparison with LO is made once per host (lgt); before, each score() call read the whole
 # ledger and started five more processes.
-prc() { _prd=1; local k v; while read -r k v; do _PR[$k]=$v; done < <(awk -v t=$((now - 90)) -v s="${L[*]}" 'BEGIN {n = split(s, xs, " ")} $2 > t {for (i = 1; i <= n; i++) if ($1 == xs[i]) c[i]++} END {for (i = 1; i <= n; i++) print xs[i], c[i] + 0}' "$LED" 2>/dev/null); }
+# L6 23 Dec (optimiser's rank fault A, XO): a pick whose launch was then refused (DUP-NOT-LAUNCHED, HEAD-MOVED, SLOT-EXCLUSIVE,
+# fold refusal) is withdrawn by slotdefault.sh with a "# <now> UNPICK <slot> <pick-epoch> <why>" line; it no longer charges
+# its slot for 90 s (a refused pick made a free slot score like a busy one, so the busy slot won the tie).
+prc() { _prd=1; local k v; while read -r k v; do _PR[$k]=$v; done < <(awk -v t=$((now - 90)) -v s="${L[*]}" 'BEGIN {n = split(s, xs, " ")} $1 == "#" && $3 == "UNPICK" && $5 ~ /^[0-9]+$/ && $5 + 0 > t {u[$4]++; next} $2 > t {for (i = 1; i <= n; i++) if ($1 == xs[i]) c[i]++} END {for (i = 1; i <= n; i++) {v = c[i] - u[xs[i]]; print xs[i], (v > 0 ? v : 0)}}' "$LED" 2>/dev/null); }
 lgt() { [ -n "${_LG[$1]:-}" ] || { awk -v a="${L5[$1]}" -v b="${L5[$LO]}" 'BEGIN {exit !(a > b)}' && _LG[$1]=1 || _LG[$1]=0; }; [ "${_LG[$1]}" = 1 ]; }
 score() { local x=$1 r cm; [ -n "${_prd:-}" ] || prc; r=${_PR[$x]:-0}
   hof "$x"; cm=$CM; { [ "$_hv" = worker_b ] || [ "$_hv" = worker_c ]; } && cm=$CM2

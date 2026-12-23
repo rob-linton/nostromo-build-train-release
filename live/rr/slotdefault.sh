@@ -32,6 +32,13 @@ if [ -z "${L6_SLOT:-}" ]; then
        # the picker its head (SLOTPICK_SHA = the first 40-hex argument), so slotpick.sh's push-first guard judges it; a refusal
        # (REFUSED-PUSHFIRST) launches nothing and exits 5 with the reason. Every other queue-X script passes no sha: not judged.
        if [ "$(basename "$0")" = queue-X-l1-rows-run.sh ] && [ -z "${SLOTPICK_SHA:-}" ]; then for _sd_a in "$@"; do [[ "$_sd_a" =~ ^[0-9a-f]{40}$ ]] && { export SLOTPICK_SHA=$_sd_a; break; }; done; fi
+       # L6 23 Dec (optimiser's rank fault A): _sd_unpick withdraws THIS launch's pick when the launch is then refused, so a
+       # pick that queued nothing stops charging its slot in slotpick's 90 s count (prc, the fill read). One comment line in the
+       # ledger: "# <now> UNPICK <slot> <pick-epoch> <why>"; the pick is the first ledger line for the slot at or after the call.
+       _sd_unpick() { [ -n "${_sd_pick_slot:-}" ] || return 0; local _ul=${SLOTPICK_LEDGER:-/var/tmp/example-lane/rr/slotpick-recent.txt} _up
+         _up=$(awk -v s="$_sd_pick_slot" -v t="${_sd_pick_t0:-0}" '$1 == s && $2 ~ /^[0-9]+$/ && $2 + 0 >= t {print $2; exit}' "$_ul" 2>/dev/null)
+         [ -n "$_up" ] && echo "# $(date +%s) UNPICK $_sd_pick_slot $_up ${1:-refused}" >> "$_ul" 2>/dev/null; _sd_pick_slot=; }
+       _sd_pick_t0=$(date +%s)
        L6_SLOT=$(SLOTPICK_TAGHINT="$_sd_hint" SLOTPICK_HOLD_OK=1 SLOTPICK_FASTPOLL_OK=1 SLOTPICK_DB=$_sd_db SLOTPICK_HEAVY=$_sd_heavy bash "$(dirname "${BASH_SOURCE[0]}")/slotpick.sh" </dev/null || true)
        # L6 3 Dec (XO): slotpick prints HOLD when every host is over rr/LOAD-HOLD. The row never vanishes and never STARTS on a
        # host over the hold: nothing is queued while slotpick says HOLD (a row queued on a slot lock starts the moment that
@@ -49,7 +56,7 @@ if [ -z "${L6_SLOT:-}" ]; then
          if [ "$L6_SLOT" = HOLD-FASTPOLL ]; then sleep "${SLOTPICK_FAST_SLEEP_S:-5}"; _sd_w=$(( $(date +%s) - _sd_t0 )); else
          echo "slotdefault: slotpick HOLD (every host over rr/LOAD-HOLD); nothing queued; waiting 60 s, then re-pick (waited ${_sd_w} s)" >&2
          sleep "${SLOTPICK_HOLD_SLEEP_S:-60}"; _sd_w=$(( $(date +%s) - _sd_t0 )); fi
-         L6_SLOT=$(SLOTPICK_TAGHINT="$_sd_hint" SLOTPICK_HOLD_OK=1 SLOTPICK_FASTPOLL_OK=1 SLOTPICK_DB=$_sd_db SLOTPICK_HEAVY=$_sd_heavy bash "$(dirname "${BASH_SOURCE[0]}")/slotpick.sh" </dev/null || true)
+         _sd_pick_t0=$(date +%s); L6_SLOT=$(SLOTPICK_TAGHINT="$_sd_hint" SLOTPICK_HOLD_OK=1 SLOTPICK_FASTPOLL_OK=1 SLOTPICK_DB=$_sd_db SLOTPICK_HEAVY=$_sd_heavy bash "$(dirname "${BASH_SOURCE[0]}")/slotpick.sh" </dev/null || true)
        done
        { [ "$L6_SLOT" = HOLD ] || [ "$L6_SLOT" = HOLD-FASTPOLL ]; } && { _sd_w=$(( $(date +%s) - _sd_t0 ))
          _sd_tag=${SLOTPICK_TAGHINT:-${L6_CHATTAG:-${L6_FETAG:-$(basename "$0")}}}; _sd_tag=${_sd_tag%% *}; _sd_h=; for _sd_a in "$@"; do [[ "$_sd_a" =~ ^[0-9a-f]{40}$ ]] && { _sd_h=${_sd_a:0:8}; break; }; done
@@ -65,7 +72,7 @@ if [ -z "${L6_SLOT:-}" ]; then
          echo "HELD-NOT-LAUNCHED $(basename "$0") $* : every host stayed over rr/LOAD-HOLD for ${_sd_w} s; nothing queued; relaunch it" >&2; exit 4; }
        [ "$L6_SLOT" = REFUSED-PUSHFIRST ] && { echo "PUSHFIRST-REFUSED-NOT-LAUNCHED $(basename "$0") ${SLOTPICK_SHA:0:8}: not an open PR head: push it, or tag PREPUSH-OK:<a|b|c> <reason>, or tag RED-OF:#<PR> for the failing-test commit (rr/pushfirst-refusals.log)" | tee /dev/stderr; exit 5; }
        case "$L6_SLOT" in ''|PAUSED) echo "ERROR: slotpick gave no slot (${L6_SLOT:-none}); not launching (no fixed-letter fallback)" >&2; exit 3 ;; esac
-       echo "slotdefault: L6_SLOT unset -> picker chose $L6_SLOT (heavy=$_sd_heavy)" >&2
+       echo "slotdefault: L6_SLOT unset -> picker chose $L6_SLOT (heavy=$_sd_heavy)" >&2; _sd_pick_slot=$L6_SLOT
        # v3 6 Dec (operator's order; placement by L6): a launcher that waited above launches the head it was GIVEN, and rows were
        # starting on heads replaced half an hour earlier (cover15853g8372-be9690e9-j started 00:59Z; #85853 had moved before
        # 00:32Z). Opt-in: the caller exports L6_HEADCHECK="<PR> <head40>". On the got-a-slot path, before anything is queued,
@@ -80,7 +87,7 @@ if [ -z "${L6_SLOT:-}" ]; then
              if [ "$_hc_now" != "OPEN $_hc_h" ]; then
                _hc_to=${_hc_now#* }; _hc_to=${_hc_to:0:8}; [ "${_hc_now%% *}" = OPEN ] || _hc_to=${_hc_now%% *}
                echo "HEAD-MOVED-NOT-LAUNCHED #$_hc_pr ${_hc_h:0:8} -> $_hc_to : the change left this head while the launch waited for a slot; nothing queued" | tee /dev/stderr
-               exit 6
+               _sd_unpick head-moved; exit 6
              fi
            else echo "HEAD-UNREAD #$_hc_pr ${_hc_h:0:8}: could not re-read the PR head (${_hc_now:-no answer}); launching as given" >&2; fi
          else echo "HEAD-CHECK-SKIPPED: L6_HEADCHECK is not '<PR> <head40>' (${L6_HEADCHECK:0:60}); launching as given" >&2; fi
@@ -120,7 +127,7 @@ case "$(basename "$0")" in queue-X-l1-rows-run.sh|queue-X-gated*.sh)
     fi
     [ -n "$_dc_drops" ] && echo "$(date -u +%FT%TZ) $_dc_tag ${_dc_h:-nohead} $(grep -qx SKIPALL <<< "$_dc_out" && echo SKIPALL || echo PARTIAL) $_dc_drops" >> "${DUPCHECK_LOG:-$_dc_rr/dupcheck.log}" 2>/dev/null
     if grep -qx SKIPALL <<< "$_dc_out"; then
-      echo "DUP-NOT-LAUNCHED $_dc_tag ${_dc_h:-nohead}: every test is already green or running at this head ($_dc_drops); nothing queued" | tee /dev/stderr; exit 3
+      echo "DUP-NOT-LAUNCHED $_dc_tag ${_dc_h:-nohead}: every test is already green or running at this head ($_dc_drops); nothing queued" | tee /dev/stderr; declare -F _sd_unpick >/dev/null && _sd_unpick dup; exit 3
     elif _dc_idx=$(grep -m1 '^KEEPIDX' <<< "$_dc_out") && [ -n "$_dc_drops" ]; then
       _dc_new=(); for _dc_i in ${_dc_idx#KEEPIDX}; do _dc_new+=("${@:$((_dc_i + 1)):1}"); done
       echo "DUP-DROPPED $_dc_tag ${_dc_h:-nohead}: $_dc_drops (already green or running at this head)" >&2
@@ -131,7 +138,7 @@ esac
 # L9 2 Dec 23:3xZ (XO): a slot in rr/SLOT-EXCLUSIVE runs its owner row ALONE; any other launch pinned to it is refused (exit 3)
 # instead of queueing behind it. Its owner launches with SLOT_EXCLUSIVE_OWNER=<slot>.
 if [ -n "${L6_SLOT:-}" ] && [ "${SLOT_EXCLUSIVE_OWNER:-}" != "$L6_SLOT" ] && awk -v s="$L6_SLOT" 'NF && $1 == s {f=1} END {exit !f}' "$(dirname "${BASH_SOURCE[0]}")/SLOT-EXCLUSIVE" 2>/dev/null; then
-  echo "ERROR: slot $L6_SLOT is exclusive ($(awk -v s="$L6_SLOT" '$1 == s {$1=""; print; exit}' "$(dirname "${BASH_SOURCE[0]}")/SLOT-EXCLUSIVE")); not launching behind it: unset L6_SLOT to let the picker choose" >&2; exit 3
+  echo "ERROR: slot $L6_SLOT is exclusive ($(awk -v s="$L6_SLOT" '$1 == s {$1=""; print; exit}' "$(dirname "${BASH_SOURCE[0]}")/SLOT-EXCLUSIVE")); not launching behind it: unset L6_SLOT to let the picker choose" >&2; declare -F _sd_unpick >/dev/null && _sd_unpick exclusive; exit 3
 fi
 # L6 2 Dec 17:xxZ (XO 03:52, Captain): record how this row was launched, so slot-mover.py can relaunch a row that waits
 # over 5 min behind a busy slot onto an empty slot of its kind. detached-rr.py writes it beside the tag (rr/launch/<tag>.json).
