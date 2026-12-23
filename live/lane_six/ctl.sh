@@ -57,8 +57,44 @@
 #                           and turns on `pr_2026_07_22_nas_dlm_two_gateway_tests.rs`; the stress test spawns the
 #                           same bin. Without it the probe did not exist, so one file compiled to nothing and the
 #                           other failed `NotFound`. No release build passes it.
+# W1 TRIPWIRE (XO 13 Dec, W1 golden #86424). sample_project-api's pr_2026_12_08_w1_off_is_main_tripwire_tests compares
+# response bodies with a golden recorded under ci.yml's 13 sample_project-api features plus cluster-mode, so it only means
+# something under exactly that set. Every run that would include it (--all, a sample_project-api crate-wide run, a narrow
+# or reader pick) leaves it out, and the lane runs it once more, alone, under W1_TRIPWIRE_FEATURES; that step is graded
+# like any other. Every other binary keeps the features above, and cluster-mode stays off for them (POLICY_NEVER_FEATURES).
 # `--print-features <crate>|--workspace` prints the list the lane uses, so a verification recipe that drives
 # the runner directly takes the same features instead of a copy that can drift.
+#
+# WHOLE-BACKEND RUN = CI's API FEATURES (12 Dec 2026, precut-whole-run-missing-ci-api-features). `--all` (the
+# release pre-cut run) also gives sample_project-api every feature in ci.yml's sample_project-api test step (its
+# `FEATURES="..."` line, or since main's fold runner (#86374) the `FEATURES:` env key of the job holding that step,
+# read at run time by ci_api_features, so the two cannot drift). Without them the pre-cut
+# run compiled 7 api test files to empty binaries that reported passed=0: six behind `test-hooks` (among them
+# pr_2026_11_22_au1_purge_honours_object_lock_tests) and one behind `provenance-topology`. ci.yml also turns on
+# `monoio-storage` and `e2e-test-aids`; both are test or Linux-only build switches CI already runs with. A scoped
+# run is unchanged: it still uses SURFACE_FEATURES plus each picked reader's own gate (reader_gate_features).
+# If ci.yml has neither, `--all` stops with exit 2 rather than run with fewer features than CI.
+#
+# KMIP TEST SERVER (S19.7, 15 Dec 2026). Three sample_project-crypto suites talk to a real KMIP key server, Cosmian KMS
+# (pr_2026_12_14_s19_1_kmip_interop_tests, pr_2026_12_15_s19_6a_kmip_cosmian_switch_tests and
+# pr_2026_12_15_s19_7_kmip_shared_server_tests). They are opt-in: with KMIP_INTEROP_ADDR and KMIP_INTEROP_PKI unset
+# each prints `OPT-IN:` and returns, which a grader counts as NOT RUN. When sample_project-crypto's integration tests are
+# in scope (always under --all, the pre-cut run), the lane asks scripts/kmip-test-server/start.sh `check` whether this
+# host's test server answers. If it does, the lane exports `start.sh env` for the runners, so the three suites run
+# against it. CHECK_TESTS_LANE_KMIP picks what happens otherwise:
+#   auto     (default) say so in one line and go on; the three suites then report OPT-IN, NOT RUN. The run's last
+#            lines then say so again, counted: "check-tests-lane: NO DATA: <N> KMIP interop suite(s) NOT RUN (<names>):
+#            <reason>". Under an explicit --all (the pre-cut run; a change whose scope widens to the whole
+#            backend is not one) that is never a pass: the run exits 2 (could not look) and its
+#            verdict line is "check-tests-lane: NO-DATA kmip-not-run=<N>" unless a test also failed (then FAIL, exit
+#            1). A scoped run says the same line and keeps its exit code, so a change's own rows are unchanged
+#   require  could not look (exit 2) with the server's own COULD-NOT-LOOK reason: set it where a run must include the
+#            KMIP suites, such as the pre-cut run on a host that has the server (`start.sh fetch` at bring-up, then `start.sh start`)
+#   off      no check; the last lines say "check-tests-lane: NOT RUN by choice: <N> KMIP interop suite(s) ..." and the
+#            exit code is unchanged (leaving them out of a run on purpose is the caller's call, said out loud)
+# A caller's own KMIP_INTEROP_ADDR and KMIP_INTEROP_PKI are kept as given and said out loud; the server is not checked.
+# Only one of the two set (no suite can use half) is could-not-look under require, and NO DATA for the suites under auto.
+# GitHub's scheduled full runs have no server, so there the three suites stay NOT RUN.
 #
 # COMMAND SIGNATURES (the coverage checker credits this lane by finding these literal strings; the
 # real invocations below run exactly these):
@@ -97,7 +133,9 @@
 #   CHECK_TESTS_LANE_BASE=<branch> scripts/check-tests-lane.sh   # the same, measured from the pull request's OWN base
 #                  branch (origin/<branch>: main, integration/<name> or PR/<name>). Meant for the build train's
 #                  launcher, never by hand; not wired yet; unset = main. See "THE BASE BRANCH" at the scope block.
-#   scripts/check-tests-lane.sh --all                      # whole backend lib + integration (heavy)
+#   scripts/check-tests-lane.sh --all                      # whole backend lib + integration (heavy): the --workspace
+#                  integration run leaves out sample_project-api's W1 tripwire, which then runs once alone under
+#                  W1_TRIPWIRE_FEATURES (see "W1 TRIPWIRE" above)
 #   scripts/check-tests-lane.sh -p sample_project-api -p sample_project-iceberg   # explicit crates
 #   scripts/check-tests-lane.sh --self-test                # stub-runner self-test (scripts/test-check-tests-lane.sh)
 #   scripts/check-tests-lane.sh --print-features sample_project-api   # the features the lane uses (or --workspace)
@@ -134,13 +172,14 @@ set -uo pipefail
 # reads (a list, a plan, a self-test, help) print no verdict. The gate runs as a child in its own process group: on a
 # signal the parent prints the verdict, forwards the signal to that group (cargo included, at once, never waiting for a
 # step) and re-raises it on itself, so a caller still sees death by the signal. Proved by scripts/test-gate-verdict-lines.sh.
-VERDICT_STEM="check-tests-lane"; VERDICT_OK=0; VERDICT_SIG=""; VERDICT_NTR=""
+VERDICT_STEM="check-tests-lane"; VERDICT_OK=0; VERDICT_SIG=""; VERDICT_NTR=""; VERDICT_NODATA=""; KMIP_NOT_RUN_WHY=""
 verdict_line() {
     [ -n "$VERDICT_STEM" ] && [ -z "${VERDICT_DONE:-}" ] || return 0
     VERDICT_DONE=1  # one verdict per process: nothing after it can bury it (XO 2 Dec)
     # A FAIL starts a new line: a run killed mid-printf must not glue the verdict onto its last row.
     if [ -n "$VERDICT_SIG" ]; then printf '\n%s: FAIL signal=%s\n' "$VERDICT_STEM" "$VERDICT_SIG"
     elif [ "$1" = 3 ] && [ -n "$VERDICT_NTR" ]; then echo "$VERDICT_STEM: NOTHING-TO-RUN scope=$VERDICT_NTR"
+    elif [ "$1" = 2 ] && [ -n "$VERDICT_NODATA" ]; then echo "$VERDICT_STEM: NO-DATA $VERDICT_NODATA"
     elif [ "$1" = 0 ] && [ "$VERDICT_OK" = 1 ]; then echo "$VERDICT_STEM: PASS"
     else printf '\n%s: FAIL\n' "$VERDICT_STEM"; fi
 }
@@ -172,7 +211,7 @@ export DB_REQUIRE_TLS="${DB_REQUIRE_TLS:-false}"
 # own value is still inherited, and said out loud.
 [ -z "${REQUIRE_REDIS+x}" ] || echo "check-tests-lane: REQUIRE_REDIS=${REQUIRE_REDIS} is inherited from the caller; the single-node suites refuse to run with it set" >&2
 export DATABASE_URL="${DATABASE_URL:-postgresql://localhost/sample_project}"
-export REDIS_URL="${REDIS_URL:-redis://localhost:6379}"
+CTL_REDIS_URL_SET="${REDIS_URL:+1}"; export REDIS_URL="${REDIS_URL:-redis://localhost:6379}"  # default: read only with CHECK_TESTS_LANE_REDIS_PER_SLOT=0 and REDIS_URL set (see "run")
 
 rc=0
 
@@ -231,6 +270,80 @@ case "$LANE_RUN_TCK" in
 esac
 TCK_ARGS=()
 if [ "$LANE_RUN_TCK" = 0 ]; then TCK_ARGS=(--bin-test-args "tck_conformance=--skip tck_"); fi
+# kmip_interop_env: before the runs, give the S19 KMIP interop suites this host's KMIP test server (S19.7; see "KMIP
+# TEST SERVER" above). Returns 2 only when CHECK_TESTS_LANE_KMIP=require and the server does not answer, or the switch
+# holds a value it does not know.
+kmip_interop_env() {
+    local mode="${CHECK_TESTS_LANE_KMIP:-auto}" srv="$REPO/scripts/kmip-test-server/start.sh" out last
+    case "$mode" in
+      auto|require) ;;
+      off) KMIP_NOT_RUN_WHY="CHECK_TESTS_LANE_KMIP=off"; return 0 ;;
+      *) echo "check-tests-lane: CHECK_TESTS_LANE_KMIP must be auto, require or off (got '$mode')" >&2; return 2 ;;
+    esac
+    if [ -n "${KMIP_INTEROP_ADDR:-}" ] && [ -n "${KMIP_INTEROP_PKI:-}" ]; then
+      echo "check-tests-lane: KMIP interop: KMIP_INTEROP_ADDR='${KMIP_INTEROP_ADDR}' KMIP_INTEROP_PKI='${KMIP_INTEROP_PKI}' inherited from the caller; the test server is not checked"
+      return 0
+    fi
+    # One of the two set is the caller's choice too, but a half that no suite can use (each needs both): require
+    # refuses it and auto counts the suites as NO DATA (S19.7d). The server is not asked: the caller's value wins.
+    if [ -n "${KMIP_INTEROP_ADDR:-}${KMIP_INTEROP_PKI:-}" ]; then
+      if [ -n "${KMIP_INTEROP_ADDR:-}" ]; then last="only KMIP_INTEROP_ADDR is set (KMIP_INTEROP_PKI is empty)"
+      else last="only KMIP_INTEROP_PKI is set (KMIP_INTEROP_ADDR is empty)"; fi
+      if [ "$mode" = require ]; then
+        echo "check-tests-lane: KMIP interop: COULD NOT LOOK: CHECK_TESTS_LANE_KMIP=require but $last; the suites need both; no test ran" >&2
+        return 2
+      fi
+      echo "check-tests-lane: KMIP interop: $last, inherited from the caller; the S19 KMIP interop suites report OPT-IN, NOT RUN"
+      KMIP_NOT_RUN_WHY="$last"
+      return 0
+    fi
+    if [ -f "$srv" ]; then
+      out="$(bash "$srv" check 2>&1)" && out="$out"$'\n'"$(bash "$srv" env 2>&1)" && {
+        last="$(grep -m1 '^KMIP-TEST-SERVER OK' <<<"$out")"
+        eval "$(grep -E '^export KMIP_INTEROP_(ADDR|PKI)=[A-Za-z0-9/._:-]+$' <<<"$out")"
+        if [ -n "${KMIP_INTEROP_ADDR:-}" ] && [ -n "${KMIP_INTEROP_PKI:-}" ]; then
+          export KMIP_INTEROP_ADDR KMIP_INTEROP_PKI
+          echo "check-tests-lane: KMIP interop: ${last:-test server OK}; the S19 KMIP interop suites run against it"
+          return 0
+        fi
+        out="start.sh env printed no usable KMIP_INTEROP_ADDR and KMIP_INTEROP_PKI"
+      }
+      last="$(grep -m1 '^COULD-NOT-LOOK' <<<"$out")"; last="${last:-$(tail -n 1 <<<"$out")}"
+    else
+      last="no scripts/kmip-test-server/start.sh in this tree"
+    fi
+    if [ "$mode" = require ]; then
+      echo "check-tests-lane: KMIP interop: COULD NOT LOOK: CHECK_TESTS_LANE_KMIP=require but the KMIP test server does not answer ($last); no test ran" >&2
+      return 2
+    fi
+    echo "check-tests-lane: KMIP interop: no KMIP test server on this host ($last); the S19 KMIP interop suites report OPT-IN, NOT RUN (start one: scripts/kmip-test-server/start.sh fetch at bring-up, then start)"
+    KMIP_NOT_RUN_WHY="no KMIP test server on this host ($last)"
+    return 0
+}
+# kmip_suites: the integration-test files that opt in on KMIP_INTEROP_ADDR (the S19 KMIP interop suites), one stem per
+# line, read from the tree so a new suite is counted without an edit here.
+kmip_suites() {
+    grep -l -E 'opt_in\([^)]*"KMIP_INTEROP_ADDR"' "$REPO"/backend/crates/*/tests/*.rs 2>/dev/null \
+      | sed -E 's#.*/##; s#\.rs$##' | sort
+}
+# kmip_not_run_tail: the run's last lines when the KMIP suites did not run (S19.7, observer ruling 15 Dec): how many, which
+# and why. Under an explicit --all (not a scope that widened to all) with CHECK_TESTS_LANE_KMIP=auto a clean run becomes could-not-look (rc 2, verdict NO-DATA), never
+# a pass; a scoped run and an `off` run keep their exit code. Prints nothing when the suites had their server.
+kmip_not_run_tail() {
+    [ -n "$KMIP_NOT_RUN_WHY" ] || return 0
+    local names n
+    names="$(kmip_suites | paste -sd, -)"; n="$(kmip_suites | grep -c .)"
+    if [ "$KMIP_NOT_RUN_WHY" = "CHECK_TESTS_LANE_KMIP=off" ]; then
+      echo "check-tests-lane: NOT RUN by choice: $n KMIP interop suite(s) (${names:-none found}): CHECK_TESTS_LANE_KMIP=off"
+      return 0
+    fi
+    [ "$n" -gt 0 ] || return 0
+    echo "check-tests-lane: NO DATA: $n KMIP interop suite(s) NOT RUN (${names}): ${KMIP_NOT_RUN_WHY}; never a pass (start the server: scripts/kmip-test-server/start.sh fetch at bring-up, then start; or set CHECK_TESTS_LANE_KMIP=require to stop before any test)"
+    if [ "$ALL_FLAG" = 1 ] && [ "$rc" -eq 0 ]; then
+      rc=2; VERDICT_NODATA="kmip-not-run=$n"
+    fi
+}
+
 tck_note() { # tck_note <crate|all>: say once, where the TCK's crate is in scope, that its stack-only tests were left out
   if [ "$LANE_RUN_TCK" = 0 ] && { [ "$1" = all ] || [ "$1" = sample_project-iceberg ]; }; then
     echo "check-tests-lane: NOT RUN: the tck_NN tests of tck_conformance (sample_project-iceberg) need a live Lakekeeper + sampleci-iceberg stack; ci.yml leaves them out the same way (--skip tck_). The binary's other tests run. CHECK_TESTS_LANE_RUN_TCK=1 runs them."
@@ -242,6 +355,28 @@ tck_note() { # tck_note <crate|all>: say once, where the TCK's crate is in scope
 # decision-stream proofs (resolver suite d1b, the Flight acknowledgement test) live. Only that crate defines it, so the
 # heavy compile is paid only when a change touches it (or on --all).
 SURFACE_FEATURES=(test-license-injection dev-mock-storage inference-engine mcp-server engine test-harness)
+
+# ── the W1 off-is-main tripwire runs alone, under the shipped feature set (XO 13 Dec, W1 golden #86424) ──────────────
+# sample_project-api's pr_2026_12_08_w1_off_is_main_tripwire_tests compares every response body with a golden recorded under
+# ONE feature set: ci.yml's 13 sample_project-api features plus cluster-mode. Some bodies are compile-time constants (GET
+# /api/v1/admin/cluster/state carries cluster_mode_feature_compiled), so under any other set the binary differs from
+# the golden by construction. So wherever a run would include it (the --all workspace run, a sample_project-api crate-wide
+# run, a narrow or reader pick of the file, a reviewed --ignored list), the lane leaves it OUT of that run (`--exclude`,
+# or dropped from the `--only` list) and runs it ONCE more, on its own, under W1_TRIPWIRE_FEATURES (run_w1_tripwire).
+# That step counts in the verdict like any other step, and a run that executed no test in it is never a pass. It is the
+# one place the lane builds cluster-mode: POLICY_NEVER_FEATURES (below) still binds every other binary. A tree without
+# the file (main before the window merges) has nothing to exclude and no extra step.
+# In plain English: one test checks answers that depend on how the server was compiled, so it gets its own run with
+# the exact compile switches its recorded answers came from; every other test keeps the lane's usual switches.
+W1_TRIPWIRE_CRATE=sample_project-api
+W1_TRIPWIRE_BIN=pr_2026_12_08_w1_off_is_main_tripwire_tests
+W1_TRIPWIRE_FEATURES="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness,cluster-mode"
+W1_TRIPWIRE_DUE=0; W1_TRIPWIRE_WHY=""
+w1_tripwire_present() { [ -f "backend/crates/$W1_TRIPWIRE_CRATE/tests/$W1_TRIPWIRE_BIN.rs" ]; }
+w1_due() { # w1_due <the run it was left out of>: the extra F14 step is owed (once, however many runs left it out)
+  W1_TRIPWIRE_DUE=1
+  case "; $W1_TRIPWIRE_WHY; " in *"; $1; "*) ;; *) W1_TRIPWIRE_WHY="${W1_TRIPWIRE_WHY:+$W1_TRIPWIRE_WHY; }$1" ;; esac
+}
 
 # The DB set a migration or any SQL change runs (.claude/commands/check-tests.md, "Changed path" table; G040).
 DB_CRATES=(sample_project-db sample_project-api sample_storage-api vectordrop-api sample_project-audit sample_project-policy)
@@ -257,13 +392,14 @@ NARROW=1
 declare -a WS_ONLY=()
 declare -A TEST_PATHS=() CRATE_WIDE=() NARROW_BINS=() BIN_WHY=() NARROW_NOTES=()
 declare -A CRATE_WHY=()
+declare -a MANIFEST_FILES=()
 scope_from_files() {
   local f c
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     case "$f" in
       backend/Cargo.toml|backend/Cargo.lock)
-        if [ "$NARROW" = 1 ]; then WS_ONLY+=("$f"); else MODE="all"; ALL_WHY="$f"; fi ;;
+        if [ "$NARROW" = 1 ]; then WS_ONLY+=("$f"); else MANIFEST_FILES+=("$f"); fi ;;   # --crate-wide: resolved by manifest_scope
       backend/crates/*/*) c="${f#backend/crates/}"; c="${c%%/*}"; CRATES+=("$c"); CRATE_WHY[$c]="${CRATE_WHY[$c]:-$f}"
         case "$f" in backend/crates/"$c"/tests/?*) TEST_PATHS[$c]="${TEST_PATHS[$c]:-}${f#backend/crates/"$c"/tests/}"$'\n' ;; esac ;;
       backend/migrations/*|*.sql)
@@ -275,6 +411,28 @@ scope_from_files() {
     esac
     case "$f" in backend/*) ;; *) OUTSIDE_PATHS+=("$f") ;; esac
   done
+}
+
+# manifest_scope <base>: a change to backend/Cargo.toml or backend/Cargo.lock (MANIFEST_FILES) runs the crates whose
+# dependencies changed and their dependants, from scripts/tests-lane-deps.py (observer route 2, 6 Dec 2026). Before,
+# either file meant the whole backend; on the chat branches the lock changes in most heads. Fail-wide: when the
+# dependency diff cannot be computed, or the change is one the helper does not model ([profile], [patch], members), the
+# lane runs --all and the reason says why. With no base (--plan --files) a manifest file stays --all.
+manifest_scope() {
+  local base="$1" out rc kind c why n=0
+  [ ${#MANIFEST_FILES[@]} -gt 0 ] || return 0
+  out="$(python3 "$REPO/scripts/tests-lane-deps.py" --base "$base" 2>/dev/null)"; rc=$?
+  if [ "$rc" != 0 ] || ! grep -qE $'^(ALL|END)\t' <<<"$out"; then
+    MODE="all"; ALL_WHY="${MANIFEST_FILES[-1]} (dependency diff could not be computed: helper rc=$rc)"; return 0
+  fi
+  if grep -q $'^ALL\t' <<<"$out"; then
+    MODE="all"; ALL_WHY="${MANIFEST_FILES[-1]} ($(grep -m1 $'^ALL\t' <<<"$out" | cut -f2-))"; return 0
+  fi
+  while IFS=$'\t' read -r kind c why; do
+    [ "$kind" = CRATE ] && [ -n "$c" ] || continue
+    CRATES+=("$c"); CRATE_WHY[$c]="${CRATE_WHY[$c]:-$why}"; n=$((n + 1))
+  done <<<"$out"
+  echo "check-tests-lane: ${MANIFEST_FILES[*]} changed: $n crate(s) from the dependency diff (scripts/tests-lane-deps.py)"
 }
 
 # NARROW_PY: the narrow selection for ONE crate. argv[1] = backend/crates/<c>/tests; stdin = the changed paths
@@ -480,6 +638,8 @@ floor_ran() {
 # Features a reader is never built with, whatever its gate says (observer ruling 10 Dec, recorded in MASTER_PLAN §2):
 # the Captain's single-server order ("EXAMPLEORG IS A ONE SERVER PRODUCT INITIALLY", 24 Nov) binds test rows, so a
 # cluster-mode reader is never compiled. It is listed as "not run by policy" and counted, never dropped in silence.
+# The one ruled exception is the W1 tripwire step (run_w1_tripwire; XO 13 Dec, W1 golden #86424): that single binary,
+# alone, under W1_TRIPWIRE_FEATURES. This list still binds every other binary.
 POLICY_NEVER_FEATURES="${CTL_POLICY_NEVER_FEATURES:-cluster-mode}"
 policy_never() { case " $POLICY_NEVER_FEATURES " in *" $1 "*) return 0 ;; esac; return 1; }
 
@@ -539,12 +699,17 @@ run_readers() {
     pol[$pb]=1; LANE_POLICY_NOT_RUN=$((LANE_POLICY_NOT_RUN + 1))
     echo "  readers($c): $pb not run by policy (single-server order: gated on $pf, which test rows never build); counted, not executed"
   done < <(reader_policy_bins "$c")
+  local w1=0
   for b in ${READER_BINS[$c]}; do
     [ -z "${pol[$b]:-}" ] || continue
     case " ${NARROW_BINS[$c]:-} " in *" $b "*) echo "  readers($c): $b already runs in the narrow selection of $c"; continue ;; esac
+    if [ "$c" = "$W1_TRIPWIRE_CRATE" ] && [ "$b" = "$W1_TRIPWIRE_BIN" ]; then
+      echo "  readers($c): $b left out of this run: it runs alone under the W1 feature set (w1-tripwire step below)"
+      w1_due "the reader run of $c"; w1=1; continue
+    fi
     run+=("$b")
   done
-  if [ ${#run[@]} -eq 0 ] && [ -n "${NARROW_BINS[$c]:-}" ]; then return 0; fi
+  if [ ${#run[@]} -eq 0 ] && { [ -n "${NARROW_BINS[$c]:-}" ] || [ "$w1" = 1 ]; }; then return 0; fi
   if [ ${#run[@]} -eq 0 ]; then
     echo "  readers($c): every picked reader is not run by policy; nothing executed for $c (not counted as executed)"
     return 0
@@ -581,6 +746,48 @@ reader_only_crates() {
       *) echo "$c" ;;
     esac
   done | sort
+}
+
+# run_w1_tripwire: the one extra step the W1 block above owes, when a run left the tripwire out (W1_TRIPWIRE_DUE=1).
+# `-p sample_project-api --features <W1_TRIPWIRE_FEATURES> --only ^<tripwire>$`: exactly that binary, by name, under the
+# golden's feature set. Graded like every other step; runner exit 0 with the floor at 0 binaries run is could-not-look
+# (rc 2), never a pass: the file carries no feature gate, so under these features it must run.
+run_w1_tripwire() {
+  [ "$W1_TRIPWIRE_DUE" = 1 ] || return 0
+  local irc flog nran
+  echo "-- w1-tripwire: $W1_TRIPWIRE_CRATE $W1_TRIPWIRE_BIN alone (left out of: $W1_TRIPWIRE_WHY; features: $W1_TRIPWIRE_FEATURES; XO 13 Dec, W1 golden #86424) --"
+  flog="$(mktemp)"
+  RUST_TEST_THREADS="$LANE_TEST_THREADS" scripts/ci-isolated-test-runner.sh --select "-p $W1_TRIPWIRE_CRATE" --features "$W1_TRIPWIRE_FEATURES" --only "^${W1_TRIPWIRE_BIN}\$" --test-args "" ${BATCH_ARGS[@]+"${BATCH_ARGS[@]}"} ${REDIS_ARGS[@]+"${REDIS_ARGS[@]}"} | tee "$flog"
+  irc=${PIPESTATUS[0]}
+  nran="$(floor_ran "$flog")"; rm -f "$flog"
+  case "$irc" in
+    0) if [ "$nran" -ge 1 ]; then echo "  w1-tripwire: ok ($nran binary ran a test)"; LANE_EXECUTED=$((LANE_EXECUTED + 1))
+       else echo "  w1-tripwire: no test ran (runner exit 0, floor: 0 binaries ran a test); could not look, never a pass"; [ "$rc" -eq 1 ] || rc=2; fi ;;
+    1) echo "  w1-tripwire: FAILED"; rc=1 ;;
+    2|4) echo "  w1-tripwire: COULD NOT RUN or VACUOUS (runner exit $irc; its reason is above); never scored as a pass"
+       [ "$rc" -eq 1 ] || rc=2 ;;
+    3) echo "  w1-tripwire: BUILD FAILED"; rc=1 ;;
+    *) echo "  w1-tripwire: unexpected exit $irc"; rc=1 ;;
+  esac
+}
+
+# w1_plan_why: for --plan, the runs that would leave the tripwire out (the same rules run_crate, run_crate_narrow,
+# run_readers and the --all branch apply), "; "-joined; empty when none would. A narrow crate whose lib step executes
+# no test widens at run time; the plan cannot know that and says so on its integration line.
+w1_plan_why() {
+  w1_tripwire_present || return 0
+  local c="$W1_TRIPWIRE_CRATE" out=()
+  if [ "$MODE" = all ]; then echo "the --workspace integration run"; return 0; fi
+  case " ${CRATES[*]:-} " in
+    *" $c "*)
+      if [ "$NARROW" = 0 ] || [ -n "${CRATE_WIDE[$c]:-}" ]; then out+=("the crate-wide run of $c")
+      else case " ${NARROW_BINS[$c]:-} " in *" $W1_TRIPWIRE_BIN "*) out+=("the narrow run of $c") ;; esac; fi ;;
+  esac
+  case " ${READER_BINS[$c]:-} " in
+    *" $W1_TRIPWIRE_BIN "*) case " ${NARROW_BINS[$c]:-} " in *" $W1_TRIPWIRE_BIN "*) ;; *)
+      grep -qx "$c" < <(reader_only_crates) && out+=("the reader run of $c") ;; esac ;;
+  esac
+  local IFS=';'; local s="${out[*]:-}"; echo "${s//;/; }"
 }
 
 # check_feature_policy — the census behind --check-feature-policy (G040 step 5). The oracle is the test authors' own
@@ -688,14 +895,52 @@ crate_features() {
 # workspace_features -> "s3,azure" plus "<crate>/<feature>" for every workspace member that defines a
 # SURFACE_FEATURES entry (cargo accepts package-qualified features with --workspace; measured 2026-10-03).
 workspace_features() {
-  local d c f out=(s3 azure)
+  local d c f api out=(s3 azure)
+  api="$(ci_api_features)" || return 1
   for d in backend/crates/*/; do
     c="$(basename "$d")"
     grep -q "\"crates/$c\"" backend/Cargo.toml 2>/dev/null || continue
     for f in "${SURFACE_FEATURES[@]}"; do crate_defines "$c" "$f" && out+=("$c/$f"); done
   done
+  # sample_project-api: every feature of ci.yml's api test step too (header: WHOLE-BACKEND RUN = CI's API FEATURES).
+  for f in ${api//,/ }; do
+    case " ${out[*]} " in *" sample_project-api/$f "*) ;; *) out+=("sample_project-api/$f") ;; esac
+  done
   local IFS=,
   echo "${out[*]}"
+}
+
+# ci_api_features -> the comma list of FEATURES for ci.yml's `cargo test -p sample_project-api` step: the step's own value
+# (a shell `FEATURES="..."` line in its run, or a `FEATURES:` key in its env) or else the `FEATURES:` env key of the job
+# that holds the step (main's fold runner, #86374, sets it there). Another job's or another step's value is never read.
+# Exit 1, with the reason on stderr, when the step or the value is missing or names a feature sample_project-api does
+# not define: the whole-backend run never quietly falls back to fewer features than CI.
+ci_api_features() {
+  local yml="${CTL_CI_YML:-.github/workflows/ci.yml}" line f
+  # No sample_project-api member (a scratch workspace, the lane's own self-test): nothing to add, nothing to read.
+  grep -q '"crates/sample_project-api"' backend/Cargo.toml 2>/dev/null || return 0
+  line="$(awk '
+    function val(t) {   # a shell FEATURES="a,b" line, or a YAML FEATURES: a,b key (quotes and a trailing comment dropped)
+      if (match(t, /FEATURES="[^"]*"/)) return substr(t, RSTART + 10, RLENGTH - 11)
+      sub(/^[[:space:]]*FEATURES:[[:space:]]*/, "", t); sub(/[[:space:]]+#.*$/, "", t); gsub(/["\047]/, "", t)
+      sub(/[[:space:]]+$/, "", t); return t
+    }
+    /^[A-Za-z]/ { injobs = ($0 ~ /^jobs:/); next }
+    injobs && /^  [^[:space:]#][^:]*:[[:space:]]*$/ { if (found) exit; jobv = ""; steps = 0; instep = 0; next }
+    injobs && /^    steps:/ { steps = 1; next }
+    injobs && !steps && /^[[:space:]]+FEATURES:/ { if (jobv == "") jobv = val($0); next }
+    steps && /^[[:space:]]*- name: cargo test -p sample_project-api / { instep = 1; found = 1; match($0, /^[[:space:]]*/); ind = RLENGTH; next }
+    instep && /^[[:space:]]*- [A-Za-z_-]+:/ { match($0, /^[[:space:]]*/); if (RLENGTH <= ind) instep = 0 }
+    instep && (/^[[:space:]]*FEATURES="[^"]*"/ || /^[[:space:]]*FEATURES:/) { if (stepv == "") stepv = val($0) }
+    END { if (found) print (stepv != "" ? stepv : jobv) }' "$yml" 2>/dev/null)"
+  if [ -z "$line" ]; then
+    echo "check-tests-lane: COULD NOT LOOK: no FEATURES value (a FEATURES=\"...\" line in the step, or the FEATURES: env key of its job) for the 'cargo test -p sample_project-api' step of $yml" >&2
+    return 1
+  fi
+  for f in ${line//,/ }; do
+    crate_defines sample_project-api "$f" || { echo "check-tests-lane: COULD NOT LOOK: $yml names api feature '$f', which backend/crates/sample_project-api/Cargo.toml does not define" >&2; return 1; }
+  done
+  echo "$line"
 }
 
 # crate_has_lib <crate> — return 0 if the package has a LIBRARY target, 1 if it has none (a bin-only
@@ -759,8 +1004,14 @@ run_crate() {
   # --test-args "" : non-ignored tests only (check-tests.md: default = unit + non-ignored integration;
   # never a scope-wide --include-ignored). The reviewed ignored binaries run in run_ignored_pass below.
   tck_note "$c"
+  # The W1 tripwire (XO 13 Dec, W1 golden #86424): out of the crate-wide run, then once alone under its own features.
+  local w1x=()
+  if [ "$c" = "$W1_TRIPWIRE_CRATE" ] && w1_tripwire_present; then
+    w1x=(--exclude "^${W1_TRIPWIRE_BIN}\$"); w1_due "the crate-wide run of $c"
+    echo "  integration($c): $W1_TRIPWIRE_BIN left out of this run: it runs alone under the W1 feature set (w1-tripwire step below)"
+  fi
   flog="$(mktemp)"
-  RUST_TEST_THREADS="$LANE_TEST_THREADS" scripts/ci-isolated-test-runner.sh --select "-p $c" --features "$feats" --test-args "" ${BATCH_ARGS[@]+"${BATCH_ARGS[@]}"} ${REDIS_ARGS[@]+"${REDIS_ARGS[@]}"} ${TCK_ARGS[@]+"${TCK_ARGS[@]}"} | tee "$flog"
+  RUST_TEST_THREADS="$LANE_TEST_THREADS" scripts/ci-isolated-test-runner.sh --select "-p $c" --features "$feats" --test-args "" ${BATCH_ARGS[@]+"${BATCH_ARGS[@]}"} ${REDIS_ARGS[@]+"${REDIS_ARGS[@]}"} ${TCK_ARGS[@]+"${TCK_ARGS[@]}"} ${w1x[@]+"${w1x[@]}"} | tee "$flog"
   irc=${PIPESTATUS[0]}
   nran="$(floor_ran "$flog")"; rm -f "$flog"
   case "$irc" in
@@ -785,9 +1036,21 @@ run_crate() {
 # of them (exit 4) could not look (rc 2), never "no targets (ok)". The reviewed --ignored pass runs only for listed
 # binaries that were picked.
 run_crate_narrow() {
-  local c="$1" feats="$2" re irc flog nran b listed=()
-  re="^($(IFS='|'; echo "${NARROW_BINS[$c]// /|}"))\$"
+  local c="$1" feats="$2" re irc flog nran b listed=() picks=()
   echo "  integration($c): narrow: ${NARROW_BINS[$c]} (the binaries this change touches; --crate-wide runs them all)"
+  # The W1 tripwire (XO 13 Dec, W1 golden #86424): dropped from this run's --only list, then run once alone.
+  for b in ${NARROW_BINS[$c]}; do
+    if [ "$c" = "$W1_TRIPWIRE_CRATE" ] && [ "$b" = "$W1_TRIPWIRE_BIN" ]; then
+      echo "  integration($c): $b left out of this run: it runs alone under the W1 feature set (w1-tripwire step below)"
+      w1_due "the narrow run of $c"; continue
+    fi
+    picks+=("$b")
+  done
+  if [ ${#picks[@]} -eq 0 ]; then
+    echo "  integration($c): narrow: no other binary picked; nothing more for $c here"
+    return 0
+  fi
+  re="^($(IFS='|'; echo "${picks[*]}"))\$"
   tck_note "$c"
   flog="$(mktemp)"
   RUST_TEST_THREADS="$LANE_TEST_THREADS" scripts/ci-isolated-test-runner.sh --select "-p $c" --features "$feats" --test-args "" ${BATCH_ARGS[@]+"${BATCH_ARGS[@]}"} ${REDIS_ARGS[@]+"${REDIS_ARGS[@]}"} ${TCK_ARGS[@]+"${TCK_ARGS[@]}"} --only "$re" | tee "$flog"
@@ -836,7 +1099,13 @@ load_ignored_list() {
 # run_ignored_pass <label> <select> <features> <bin...> — ONE runner call over the named binaries with
 # --ignored, VECTORDROP_M8_* unset (so grpc_deployed_conformance_tests takes its LOCAL-SPAWN legs).
 run_ignored_pass() {
-  local label="$1" select="$2" feats="$3" re irc v flog nran; shift 3
+  local label="$1" select="$2" feats="$3" re irc v flog nran x keep=(); shift 3
+  # The W1 tripwire (XO 13 Dec, W1 golden #86424) never runs under the lane's features, even if it is ever listed.
+  for x in "$@"; do
+    if [ "$x" = "$W1_TRIPWIRE_BIN" ]; then w1_due "the reviewed --ignored pass ($label)"; continue; fi
+    keep+=("$x")
+  done
+  set -- ${keep[@]+"${keep[@]}"}
   [ $# -gt 0 ] || return 0
   re="^($(IFS='|'; echo "$*"))\$"
   local -a unset_m8=()
@@ -871,11 +1140,12 @@ PLAN=0
 LANE_EXECUTED=0
 LANE_POLICY_NOT_RUN=0
 ALL_WHY="--all"
+ALL_FLAG=0   # --all given on the command line (the pre-cut run), not a scope that widened to all
 P_GIVEN=""
 declare -a CRATES=() FILES=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    --all) MODE="all" ;;
+    --all) MODE="all"; ALL_FLAG=1 ;;
     --crate-wide) NARROW=0 ;;
     --plan) PLAN=1; VERDICT_STEM="" ;;
     --files)
@@ -888,7 +1158,7 @@ while [ $# -gt 0 ]; do
     --self-test) exec bash "$REPO/scripts/test-check-tests-lane.sh" ;;
     --print-features)
       VERDICT_STEM=""; shift; [ $# -gt 0 ] || { echo "check-tests-lane: --print-features needs a crate name or --workspace" >&2; exit 2; }
-      if [ "$1" = "--workspace" ]; then workspace_features; exit 0; fi
+      if [ "$1" = "--workspace" ]; then workspace_features || exit 2; exit 0; fi
       [ -f "backend/crates/$1/Cargo.toml" ] || { echo "check-tests-lane: no crate '$1' (backend/crates/$1/Cargo.toml)" >&2; exit 2; }
       crate_features "$1"; exit 0 ;;
     -h|--help) VERDICT_STEM=""; sed -n '2,/^set -uo pipefail/p' "$0" | sed '$d'; exit 0 ;;
@@ -901,6 +1171,8 @@ done
 if [ ${#FILES[@]} -gt 0 ]; then
   [ "$PLAN" = 1 ] || { echo "check-tests-lane: --files is a --plan input (use --plan --files ...)" >&2; exit 2; }
   scope_from_files < <(printf '%s\n' "${FILES[@]}")
+  # No base to diff against here, so a manifest file is still the whole backend (fail-wide).
+  [ ${#MANIFEST_FILES[@]} -gt 0 ] && { MODE="all"; ALL_WHY="${MANIFEST_FILES[-1]}"; }
   [ "$MODE" = "all" ] || readers_from_paths
   [ ${#CRATES[@]} -gt 0 ] && mapfile -t CRATES < <(printf '%s\n' "${CRATES[@]}" | sort -u)
   narrow_resolve
@@ -946,8 +1218,9 @@ if [ "$MODE" = "scoped" ] && [ ${#CRATES[@]} -eq 0 ] && [ ${#FILES[@]} -eq 0 ]; 
   # catch it. So the signer's check must land before any launcher sets the variable; a person never sets it.
   # Unset or empty is origin/main, line for line as before. The lane does not fetch; a stale base ref
   # only moves the base earlier, which widens the scope (over-run, never under-run).
-  # With --crate-wide, a change to the workspace root manifest widens to --all; the narrow default only says so
-  # (ws_only_note: the twice-daily full run covers it).
+  # A change to the workspace manifest or lock: the narrow default only says so (ws_only_note: the twice-daily full
+  # run covers it); with --crate-wide it runs the crates its dependency diff reaches (manifest_scope), and widens to
+  # --all when that cannot be computed (safer to over-run than to under-run).
   base_branch="${CHECK_TESTS_LANE_BASE:-main}"
   base_src="default"; [ -n "${CHECK_TESTS_LANE_BASE:-}" ] && base_src="CHECK_TESTS_LANE_BASE"
   case "$base_branch" in
@@ -997,6 +1270,7 @@ if [ "$MODE" = "scoped" ] && [ ${#CRATES[@]} -eq 0 ] && [ ${#FILES[@]} -eq 0 ]; 
   changed="$( { printf '%s\n' "$committed"; git diff --name-only HEAD; git diff --name-only --cached; \
                 git ls-files --others --exclude-standard; } 2>/dev/null | sort -u )"
   scope_from_files <<< "$changed"
+  [ "$MODE" = "all" ] || manifest_scope "$base"
   [ "$MODE" = "all" ] || readers_from_paths
   if [ ${#CRATES[@]} -gt 0 ]; then
     mapfile -t CRATES < <(printf '%s\n' "${CRATES[@]}" | sort -u)
@@ -1021,7 +1295,8 @@ fi
 # ── --plan: what the lane WOULD run, from the same scope as a real run; no cargo call ─────────────────────────────
 if [ "$PLAN" = 1 ]; then
   if [ "$MODE" = "all" ]; then
-    echo "check-tests-lane: PLAN mode=all reason=$ALL_WHY features=$(workspace_features)"
+    wsf="$(workspace_features)" || exit 2
+    echo "check-tests-lane: PLAN mode=all reason=$ALL_WHY features=$wsf"
   else
     echo "check-tests-lane: PLAN mode=scoped crates=${#CRATES[@]}"
     if [ "$NARROW" = 1 ]; then echo "check-tests-lane: PLAN scope=narrow (each crate's lib tests + only the integration binaries the change touches; --crate-wide runs each crate whole)"
@@ -1034,7 +1309,10 @@ if [ "$PLAN" = 1 ]; then
           set -- ${NARROW_BINS[$c]}
           nb_total=$((nb_total + $#))
           echo "check-tests-lane: PLAN integration crate=$c binaries=$# (narrow)"
-          for b in "$@"; do echo "check-tests-lane: PLAN binary crate=$c name=$b reason=${BIN_WHY[$c/$b]}"; done
+          for b in "$@"; do
+            w1n=""; [ "$c" = "$W1_TRIPWIRE_CRATE" ] && [ "$b" = "$W1_TRIPWIRE_BIN" ] && w1n=" (runs alone in the w1-tripwire step, not in this crate's run)"
+            echo "check-tests-lane: PLAN binary crate=$c name=$b reason=${BIN_WHY[$c/$b]}$w1n"
+          done
         else
           echo "check-tests-lane: PLAN integration crate=$c binaries=0 (lib only: no integration test file of $c changed; if its lib step executes no test, the crate widens to all its binaries)"
         fi
@@ -1049,6 +1327,12 @@ if [ "$PLAN" = 1 ]; then
       gf="$(reader_gate_features "$c" 2>/dev/null)"
       echo "check-tests-lane: PLAN readers crate=$c binaries=${READER_BINS[$c]// /,} reason=${READER_WHY[$c]}${gf:+ gate-features=$gf}"
     done < <(reader_only_crates)
+  fi
+  # The W1 tripwire (XO 13 Dec, W1 golden #86424): which runs leave it out, and the one extra step under its features.
+  w1why="$(w1_plan_why)"
+  if [ -n "$w1why" ]; then
+    echo "check-tests-lane: PLAN w1-tripwire exclude crate=$W1_TRIPWIRE_CRATE binary=$W1_TRIPWIRE_BIN from=$w1why"
+    echo "check-tests-lane: PLAN w1-tripwire step crate=$W1_TRIPWIRE_CRATE binary=$W1_TRIPWIRE_BIN features=$W1_TRIPWIRE_FEATURES (runs once, alone; counted in the verdict)"
   fi
   exit 0
 fi
@@ -1081,9 +1365,20 @@ restore_tree() {
 trap '_vrc=$?; restore_tree; verdict_line "$_vrc"' EXIT  # the verdict stays the last line
 
 # ── run ─────────────────────────────────────────────────────────────────────────────────────
+# An unset REDIS_URL never means the shared localhost:6379 (observer 12 Dec): its logical databases are test-lane.sh's
+# lanes, and the runner's slot pool would run on top of them. Per-slot servers (the default) never read it; with them
+# off the caller must name the Redis, or nothing runs (2).
+if [ "$LANE_REDIS_PER_SLOT" = 0 ] && [ -z "$CTL_REDIS_URL_SET" ]; then
+  echo "check-tests-lane: COULD NOT LOOK: CHECK_TESTS_LANE_REDIS_PER_SLOT=0 needs REDIS_URL set (never the shared localhost:6379 by default); no test ran" >&2
+  exit 2
+fi
+# S19.7: the KMIP test server for the S19 KMIP interop suites, when sample_project-crypto's integration tests are in scope.
+case " $MODE ${CRATES[*]:-} " in
+  " all "*|*" sample_project-crypto "*) kmip_interop_env || exit 2 ;;
+esac
 load_ignored_list
 if [ "$MODE" = "all" ]; then
-  WS_FEATURES="$(workspace_features)"
+  WS_FEATURES="$(workspace_features)" || { echo "check-tests-lane: NOT RUN: the whole-backend run needs ci.yml's api features (reason above)"; exit 2; }
   echo "check-tests-lane: WHOLE-backend lib + integration (heavy). features: $WS_FEATURES"
   UNIT_LOG="$(mktemp -t ctl-unit-all.XXXXXX)"
   echo "== unit (--lib) =="
@@ -1105,7 +1400,13 @@ if [ "$MODE" = "all" ]; then
   echo "== integration: crates/*/tests/*.rs, the cargo test --test '*' targets (K-way isolated) =="
   # --test-args "" : non-ignored only; the reviewed ignored binaries follow in run_ignored_pass.
   tck_note all
-  RUST_TEST_THREADS="$LANE_TEST_THREADS" scripts/ci-isolated-test-runner.sh --select "--workspace" --features "$WS_FEATURES" --test-args "" ${BATCH_ARGS[@]+"${BATCH_ARGS[@]}"} ${REDIS_ARGS[@]+"${REDIS_ARGS[@]}"} ${TCK_ARGS[@]+"${TCK_ARGS[@]}"}
+  # The W1 tripwire (XO 13 Dec, W1 golden #86424): out of the workspace run, then once alone (run_w1_tripwire below).
+  W1X=()
+  if w1_tripwire_present; then
+    W1X=(--exclude "^${W1_TRIPWIRE_BIN}\$"); w1_due "the --workspace integration run"
+    echo "integration: $W1_TRIPWIRE_BIN ($W1_TRIPWIRE_CRATE) left out of this run: it runs alone under the W1 feature set (w1-tripwire step below)"
+  fi
+  RUST_TEST_THREADS="$LANE_TEST_THREADS" scripts/ci-isolated-test-runner.sh --select "--workspace" --features "$WS_FEATURES" --test-args "" ${BATCH_ARGS[@]+"${BATCH_ARGS[@]}"} ${REDIS_ARGS[@]+"${REDIS_ARGS[@]}"} ${TCK_ARGS[@]+"${TCK_ARGS[@]}"} ${W1X[@]+"${W1X[@]}"}
   irc=$?
   case "$irc" in
     0) echo "integration: ok" ;;
@@ -1116,6 +1417,7 @@ if [ "$MODE" = "all" ]; then
     *) echo "integration: unexpected exit $irc"; rc=1 ;;
   esac
   run_ignored_pass "all" "--workspace" "$WS_FEATURES" "${IGN_BIN[@]}"
+  run_w1_tripwire
 else
   echo "check-tests-lane: scoped to changed backend crate(s): ${CRATES[*]:-none}"
   if [ "$NARROW" = 1 ]; then echo "check-tests-lane: narrow scope: lib tests + only the integration binaries the change touches (the twice-daily full run and the pre-cut --all run cover the rest; --crate-wide runs each crate whole)"; fi
@@ -1123,6 +1425,7 @@ else
   while IFS= read -r c; do
     [ -n "$c" ] && run_readers "$c"
   done < <(reader_only_crates)
+  run_w1_tripwire   # once, if any run above left the W1 tripwire out (XO 13 Dec, W1 golden #86424)
   # XO 2 Dec: a scoped run whose crates executed no test (no lib tests, runner exit 4) is NOTHING-TO-RUN, never PASS.
   # Reader runs that passed count as executed (run_readers), so a reader-only scope is not NOTHING-TO-RUN.
   [ "$LANE_POLICY_NOT_RUN" -eq 0 ] || echo "check-tests-lane: $LANE_POLICY_NOT_RUN reader binary(ies) not run by policy (single-server order)"
@@ -1132,6 +1435,7 @@ else
   fi
 fi
 
+kmip_not_run_tail
 [ "$rc" = 0 ] && VERDICT_OK=1
 echo "check-tests-lane: overall exit=$rc"
 exit "$rc"
