@@ -1792,7 +1792,9 @@ def collect_hosts():
     hs.append((name, COLLECT.replace(COLLECT_CD, f'cd {root}/detached 2>/dev/null || exit 0', 1), True))
     return hs
 
-def collect(h8s):
+def collect(h8s, fail=None):
+    # L9 23 Dec SCOPE (observer pick via XO): a per-change read passes its own list as fail, so an unreadable host refuses that
+    # change only; the round main read (fail=None) still fills the global COLLECT_FAIL, which refuses every head.
     merged = {}
     # L6 3 Dec (XO stopped worker_c at 05:00Z): a host with /var/tmp/lane-nine/HOST-STOPPED-<host> (written when it is stopped
     # on purpose) is not collected, so its unreachable ssh no longer refuses every PR. Rows that ran there cannot be credited.
@@ -1803,7 +1805,7 @@ def collect(h8s):
         rc, out = sh([BH, host, 'run', 'bash -s'], inp=cscript % ' '.join(h8s))
         if rc != 0 and soft:   # .71: the node_d runner unreadable: skip it (nothing there is read or credited), no COLLECT_FAIL
             node_d_skip(host, f'rc={rc}'); continue
-        if rc != 0: COLLECT_FAIL.append(f'{host} rc={rc}')
+        if rc != 0: (COLLECT_FAIL if fail is None else fail).append(f'{host} rc={rc}')
         for l in out.splitlines():
             p = l.split(' ')
             if p[0] == '@@R':
@@ -5079,7 +5081,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-23.rlight2+sec:'   # L9 23 Dec GO 4 follow-up: READERS-OWN-T once per PR, not only via the arm tests-lane key
+GRADE_VERSION = '2026-12-23.scope+sec:'   # L9 23 Dec SCOPE (observer pick via XO, Captain GO asked): a failed per-change collect refuses that change only
+_GVRL2 = '2026-12-23.rlight2+sec:'   # L9 23 Dec GO 4 follow-up: READERS-OWN-T once per PR, not only via the arm tests-lane key
 # was: GRADE_VERSION = '2026-12-22.rlight+sec:'   # L9 22 Dec READERS-LIGHT (observer YES 17:12 AEDT 22 Dec via XO): the reader set is the light list, not six binaries   # was: GRADE_VERSION = '2026-12-22.tlunres+sec:'   # L9 22 Dec #88687 (the Captain's GO, 00:38 AEDT 23 Dec 2026, relayed by the observer): check-tests-lane-readers success line takes unresolved=N, still VERDICT=PASS problems=0   # was: GRADE_VERSION = '2026-12-21.rsenvmap+sec:'   # L9 21 Dec #88247 (observer 03:41 AEDT 22 Dec via XO): runuser-env VERDICT=PASS (N and checks >= 21) + iceberg-reconcile cases 33 entries, one command each   # was: GRADE_VERSION = '2026-12-21.pgpwmap+sec:'   # L9 21 Dec #88236 (observer 02:23 AEDT 22 Dec via XO): ALL PASS map entry for test-no-secret-through-sudo-pg-password.sh, whole line, checks>=7   # was: GRADE_VERSION = '2026-12-20.lfmap+sec:'   # optimiser 20 Dec (staged for L9): INHERITED reads the cargo failures: block too
 # was: GRADE_VERSION = '2026-12-18.108+sec:'   # .108 L9 18 Dec FIX-PATH-DECL (observer read 10:29 AEDT; XO install order): a src file reached only through a top-level #[path] mod line takes that line's gate + its declaring file's chain, else UNREADABLE as before   # was: .107   # .107 L9 17 Dec ENOSPC-CLEAN (observer 21:13 AEDT via orchestrator): the ENOSPC text voids a row only when it did NOT finish clean (clean = DETACHED-END rc=0 AND every launched T: step of its .sh has exactly one result line AND each is rc=0)   # was: .106   # .106 L9 17 Dec STATUS-STRICT (observer ruling 17:36 AEDT, grader fix (1)): a flagged word counts only at a line's status position (outermost additive layer; security gates excluded, observer 06:46Z)   # was: .105   # .105 L9 17 Dec #87159 strict line for scripts/test-provision-fetch-retry.sh (standing ruling; PARTIAL word-hit in a passing arm)   # .104 L9 17 Dec SKIP-BODY (observer YES 16 Dec ~22:35Z, #87176): the PR body hash joins skip_sig (body added to both gh --json field lists), so a body edit re-grades at once instead of repeating a cached B: refusal up to SKIP_MAXAGE   # .103 L9 17 Dec #87173 (standing ruling: floor up, arms added): test-appliance-image-vmware.sh + test-bake-provision.sh floor pin 6[14] -> 6[147] (FLOOR 64->67); T_DRACUT_BIN denied on both   # was: .102   # .102 L9 17 Dec #87165: test-appliance-image-vmware.sh + test-bake-provision.sh floor pin 6[01] -> 6[14] (the PR moves FLOOR 61->64)   # was: .101   # .101 L9 17 Dec #87158 (observer YES): strict line for scripts/test-provision-addon-install-log.sh (N/N passed, 0 failed, N>=4; pinned PROVISIONER, STUB_MODE, SAMPLECI_ADDON_INSTALL_LOG)   # was: .100   # .100 L9 17 Dec #87136 (observer YES): strict line for deploy/test-ExampleOrg-gateway-release-gates.sh (N/N passed, 0 failed, N>=65; pinned GW_*, STUB_SKIP, PRE_*_REF, REAL_DEB)   # was: .99   # .99 L9 17 Dec #87048 (observer YES): _SMAP_V2 line for test-wal-archive-conf.sh (N/N passed, 0 failed, N>=10; SAMPLECI_* denied)   # was: .98   # .98 L9 17 Dec OLDBOX: SIGNER-SKIP-worker_b-oldbox stops reading the old worker_b box (signer-only flag; observer ruling 16 Dec 15:3xZ)   # was: .97   # .97 L9 17 Dec #87145 (observer YES): strict line LOCK-TEST VERDICT=PASS for test-provision-vector-rag-lock.sh (security gate; checks>=12; pinned LOCK_TEST_*, PROVISIONER)   # was: .96   # .96 L9 17 Dec #87145 (observer YES): strict line for check-vector-rag-provisioner-selftest.sh (HN VERDICT=PASS, arms_run=floor=pass>=333, fail=0; pinned)   # was: .95   # .95 L9 17 Dec KMS-BAR (observer YES): an rc=1 BAR-MISS step credits when its bar minus exact #[cfg(not(feature = F))] tests (F enabled by the step) at the head = its PASS count, run clean   # was: .94   # .94 L9 16 Dec #87084: test-bake-provision.sh pin floor=6[01] like its target test-appliance-image-vmware.sh (stale since #85669)   # was: .93   # .93 L9 16 Dec #87135: success line LICENCE-REFRESH-UNIT PASS checks=6 for test-licence-refresh-unit-sudo.sh (security gate)   # was: .92   # .92 L9 16 Dec BUILD2604ARM: arm lines host=nostromo-build-2604 bind to the worker_b result name (L6 cutover 13:39:45Z)   # was: .91   # .91 L9 16 Dec BUILD2604: build-2604 (198.51.100.4) rows are read exactly as worker_b's (hard host: unreadable refuses every head; HOST-STOPPED-build-2604 skips it) (Captain via optimiser+XO: cut over at 43's download check)   # was: .90   # .90 L9 16 Dec #86949: success line for test-postinst-feature-units.sh  # was: .89 L9 16 Dec I18N-EDGE: T:i18n-<dir>-<lang> required on assets/i18n/*.json or the validator changing (observer 08:55 AEDT)   # was: .88 L9 16 Dec #86949: E4 self-test key  # .88 L9 16 Dec #86949: E4 self-test key for the renamed test-sampleci-agent-package-runtime-on.sh   # was: .87 L9 16 Dec CUT3 content trigger removed (Captain 03:22: moved checks stay at the cut; only own-file edits keep a gate per PR)   # was: .86 L9 15 Dec REVIEW-VERDICT gate (observer): V: no sign without an L9 CLEAN at exactly the head   # was: .85   # .85 L9 15 Dec #86863: GENPAGES sync exemption for any lane's PR/l<N>-sync-main-into-int (was L1's name only)   # was: .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
 _GV77 = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
@@ -7086,10 +7089,14 @@ def cat_credit(G_, base_ref, H, why, now=None, cat_fix=None, retired=None, sh_fn
 
 _INH_BASE = {}
 def inh_base_logs(shas):
-    """The collected rows at these shas (cached per process)."""
+    """The collected rows at these shas (cached per process), and the hosts that could not be read for them.
+    L9 23 Dec SCOPE (observer pick via XO): the failure is this change only (never COLLECT_FAIL), and a failed read is never
+    cached, so a later change that needs the same rows makes its own read (no retry of this one)."""
     k = tuple(sorted(shas))
-    if k not in _INH_BASE: _INH_BASE[k] = collect(sorted({s[:8] for s in shas}))
-    return _INH_BASE[k]
+    if k in _INH_BASE: return _INH_BASE[k], []
+    f_ = []; got = collect(sorted({s[:8] for s in shas}), fail=f_)
+    if not f_: _INH_BASE[k] = got
+    return got, f_
 
 CLIP_R_RE = re.compile(r'R: (T:\S+) newest rc=([0-9]+) \(([^()\s]+)\)')
 def clip_red_filter(why, cmdf):
@@ -7813,8 +7820,12 @@ def main():
                         shas_ = {x.strip() for x in (t_[1] if t_[0] == 0 else '', b_[1] if b_[0] == 0 else '') if re.fullmatch(r'[0-9a-f]{40}', x.strip())}
                         if not shas_: ib_ok_ = 'the base tip and merge-base could not be read'
                         else:
-                            ib_idx_ = inh_base_index(inh_base_logs(shas_), shas_)
-                            if not ib_idx_: ib_ok_ = f'no PR-less ended row with a red step at the base tip or merge-base ({" ".join(sorted(x[:8] for x in shas_))})'
+                            ibl_, ibf_ = inh_base_logs(shas_)
+                            if ibf_:   # L9 23 Dec SCOPE: this change only; its reds stay and it refuses, the round grades on
+                                ib_ok_ = 'the base-tip / merge-base rows could not be read (' + ', '.join(ibf_) + ')'
+                                why.append('R: cannot read the job logs from ' + ', '.join(ibf_) + ' (this change, its base-tip / merge-base rows): refuse')
+                            else: ib_idx_ = inh_base_index(ibl_, shas_)
+                            if not ibf_ and not ib_idx_: ib_ok_ = f'no PR-less ended row with a red step at the base tip or merge-base ({" ".join(sorted(x[:8] for x in shas_))})'
                     why, ibn_ = inh_apply(why, logs, newest, ib_idx_, ib_ok_); ignored += ibn_
             except Exception as e_: ignored.append(f'INHERITED: not applied ({type(e_).__name__}: {str(e_)[:80]}): every red stays')
             c3kp_ = None   # CUT-RED reads this PR's CUT3 keep decision only (never a previous PR's)
