@@ -36,7 +36,7 @@ if [ -z "${L6_SLOT:-}" ]; then
        # pick that queued nothing stops charging its slot in slotpick's 90 s count (prc, the fill read). One comment line in the
        # ledger: "# <now> UNPICK <slot> <pick-epoch> <why>"; the pick is the first ledger line for the slot at or after the call.
        _sd_unpick() { [ -n "${_sd_pick_slot:-}" ] || return 0; local _ul=${SLOTPICK_LEDGER:-/var/tmp/example-lane/rr/slotpick-recent.txt} _up
-         _up=$(awk -v s="$_sd_pick_slot" -v t="${_sd_pick_t0:-0}" '$1 == s && $2 ~ /^[0-9]+$/ && $2 + 0 >= t {print $2; exit}' "$_ul" 2>/dev/null)
+         _up=$(awk -v s="$_sd_pick_slot" -v t="${_sd_pick_t0:-0}" '$1 == "#" && $3 == "UNPICK" && $4 == s {u[$5] = 1; next} $1 == s && $2 ~ /^[0-9]+$/ && $2 + 0 >= t && !($2 in u) {p[++n] = $2} END {for (i = 1; i <= n; i++) if (!(p[i] in u)) {print p[i]; exit}}' "$_ul" 2>/dev/null)   # L6 23 Dec: skip a pick another refused caller already withdrew (two same-slot picks 1-4 s apart)
          [ -n "$_up" ] && echo "# $(date +%s) UNPICK $_sd_pick_slot $_up ${1:-refused}" >> "$_ul" 2>/dev/null; _sd_pick_slot=; }
        _sd_pick_t0=$(date +%s)
        L6_SLOT=$(SLOTPICK_TAGHINT="$_sd_hint" SLOTPICK_HOLD_OK=1 SLOTPICK_FASTPOLL_OK=1 SLOTPICK_DB=$_sd_db SLOTPICK_HEAVY=$_sd_heavy bash "$(dirname "${BASH_SOURCE[0]}")/slotpick.sh" </dev/null || true)
