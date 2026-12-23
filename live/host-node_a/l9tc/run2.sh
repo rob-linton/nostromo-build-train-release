@@ -159,6 +159,12 @@ if [ -n "$FAST" ]; then
   if [ -f chat/pubspec.yaml ]; then
     step flutter chat-test bash -c "cd chat && flutter pub get >/dev/null && flutter test --no-pub --reporter expanded"
     chat_counts "$L/$M-chat-test.out"
+    # L9 24 Dec (observer via XO, delegated; not the Captain's words): option (a), a chat red is written the moment the
+    # chat step ends (about 12 min into a pass), not only at TC-VERDICT. The pass carries on and TC-VERDICT is unchanged;
+    # tc-red-watch fires on this line (a disk stop is not a code red: never written). Off switch: touch ~/l9tc/early-red.off on node_a (rm it = on again).
+    if [ -n "$FAST" ] && [ ! -e "$T/early-red.off" ]; then
+      for w in $REDS; do case $w in "chat-test(disk)") ;; chat-test*) echo "TC-EARLY RED mode=$M tip=$TIP utc=$(now) reds: $w (the pass carries on)" ;; esac; done
+    fi
   fi
   # L9 20 Dec (observer 18:07 AEDT via XO, delegated; not the Captain's words): the web app's WHOLE unit suite
   # (`cd frontend && flutter test`) in the same form as chat-test: zero tests run is red, a red names its failing files.

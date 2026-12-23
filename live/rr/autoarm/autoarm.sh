@@ -1,6 +1,6 @@
 #!/bin/bash
 # autoarm.sh (L6 9 Dec 23:1xZ, XO order; moved 23:1xZ to rr/autoarm/ for persistence, XO condition; root finding: nothing armed a new or moved head on its own). One pass:
-# list OPEN non-draft PRs on main or integration/ExampleOrg-agents; skip a PR held by name (rr/HOLD-<PR>.txt or the exact `hold` label)
+# list OPEN non-draft PRs on main or integration/ExampleOrg-agents; skip a PR held by name (the exact `hold` label or held-by-name.txt; an rr/HOLD-<PR>.txt head IS armed, L6 23 Dec)
 # and guest heads (author not in the fleet list: those go through arm-guest.sh); arm (arm-first-seq-noc.sh, which re-checks head and
 # hold itself) every head with NO arm record at that head. Arm record = arm_worker/run-<PR>-par.log "ARM <PR> head=<h8>", or an
 # /tmp/lane_six/arm-<PR>*.out "FS-ARM #<PR> <h8>", or a live l6-arm-<PR>* / l6-aa-<PR>-* unit. Adds no gate and no hold.
@@ -50,7 +50,10 @@ if [ ! -e $A/OLDEST-FIRST-OFF ]; then aaFS=$A/first-seen.tsv; aanow=$(date +%s);
 nact=$(grep -c . <<< "$live"); free=$(( ARM_PER_HOST * ARM_HOSTS - nact )); [ $free -lt 0 ] && free=0
 n=0; a=0; s=0; g=0; gused=
 while read -r p H au lb; do n=$((n+1)); h8=${H:0:8}
-  [ -e "$RR/HOLD-$p.txt" ] && { s=$((s+1)); say "SKIP #$p $h8 held by name (rr/HOLD-$p.txt)"; continue; }
+  # L6 23 Dec 16:5xZ (XO priority, observer: 11 of 80 refusals were "A: no arm result" while worker_b sat 8/28 busy): an rr/HOLD
+  # file waits on a reader line or a named YES and stops the MERGE, not the proof, so a held head is ARMED here (the arm and the
+  # reader wait overlap). The `hold` label and rr/autoarm/held-by-name.txt still skip (those are "spend nothing" holds).
+  [ -e "$RR/HOLD-$p.txt" ] && say "HELD-ARM #$p $h8 rr/HOLD-$p.txt: armed anyway (a hold stops the merge, not the arm)"
   grep -qxF "$p" $A/held-by-name.txt 2>/dev/null && { s=$((s+1)); say "SKIP #$p $h8 held by name (rr/autoarm/held-by-name.txt)"; continue; }
   case "$lb" in *",hold,"*) s=$((s+1)); say "SKIP #$p $h8 held by name (hold label)"; continue;; esac
   [[ $p =~ ^[0-9]+$ && $H =~ ^[0-9a-f]{40}$ ]] || { s=$((s+1)); say "SKIP bad list line ($p ${H:0:12})"; continue; }
