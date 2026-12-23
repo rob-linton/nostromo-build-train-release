@@ -27,7 +27,22 @@ J=$(cd $C && timeout 120 gh pr list --state open --limit 2000 --json number,head
 live=$(systemctl --user list-units --no-legend --state=active 'l6-arm-*' 'l6-aa-*' 2>/dev/null | awk '{print $1}')
 # Build-train optimiser 12 Dec (Captain: one build host, worker_b; worker_a stopped for good): the per-host arm limit is 6 (the two
 # hosts' former 3+3 on the one host, load-guarded by arm-first-seq-noc.sh's load5 < 90) and the host count is 1; both pass to the arm.
-ARM_PER_HOST=${ARM_PER_HOST:-6}; ARM_HOSTS=${ARM_HOSTS:-1}
+# L6 23 Dec (observer ruling via XO 11:0xZ, order and pace only): ARM_PER_HOST is 12 while worker_b's load5 is under rr/LOAD-HOLD
+# (the file the arm gate reads), and 6 otherwise or when either reading fails. An ARM_PER_HOST from the environment still wins.
+# Undo: touch rr/autoarm/PACE12-OFF (back to 6). The 144 brake and the flutter --concurrency cap are untouched.
+if [ -z "${ARM_PER_HOST:-}" ]; then ARM_PER_HOST=6; aaLH=$(awk 'NR==1 && $1+0>0 {print $1+0; exit}' $RR/LOAD-HOLD 2>/dev/null)
+  aaL5=$(timeout 40 bash /var/tmp/lane-fleet/bh.sh build-2604 run 'cut -d" " -f2 /proc/loadavg' 2>/dev/null | tail -n 1 | grep -oE '^[0-9]+(\.[0-9]+)?$')
+  if [ ! -e $A/PACE12-OFF ] && [ -n "$aaLH" ] && [ -n "$aaL5" ] && awk -v l="$aaL5" -v h="$aaLH" 'BEGIN{exit !(l+0 < h+0)}'; then ARM_PER_HOST=12; fi
+  say "PACE load5=${aaL5:-unread} hold=${aaLH:-unread} per_host=$ARM_PER_HOST"; fi
+ARM_HOSTS=${ARM_HOSTS:-1}
+# L6 23 Dec (same ruling): OLDEST FIRST. rr/autoarm/first-seen.tsv keeps "<PR>\t<h8>\t<epoch first seen at that head>"; the open list is
+# walked oldest first (then PR number), so a head that has waited longest for its first check goes ahead of a new push.
+# Undo: touch rr/autoarm/OLDEST-FIRST-OFF (list order as gh gives it).
+if [ ! -e $A/OLDEST-FIRST-OFF ]; then aaFS=$A/first-seen.tsv; aanow=$(date +%s); touch $aaFS
+  J=$(echo "$J" | while read -r p H rest; do
+      e=$(awk -F'\t' -v p="$p" -v h="${H:0:8}" '$1==p && $2==h {print $3; exit}' $aaFS); [ -n "$e" ] || { e=$(grep -m1 -F "#$p ${H:0:8} " $LG 2>/dev/null | cut -c1-20); e=$(date -d "${e:-now}" +%s 2>/dev/null || echo $aanow); printf '%s\t%s\t%s\n' "$p" "${H:0:8}" "$e" >> $aaFS; }
+      echo "$e $p $H $rest"; done | sort -k1,1n -k2,2n | cut -d' ' -f2-)
+  aak=$(tail -n 2000 $aaFS); printf '%s\n' "$aak" > $aaFS.tmp && mv $aaFS.tmp $aaFS; fi
 nact=$(grep -c . <<< "$live"); free=$(( ARM_PER_HOST * ARM_HOSTS - nact )); [ $free -lt 0 ] && free=0
 n=0; a=0; s=0; g=0; gused=
 while read -r p H au lb; do n=$((n+1)); h8=${H:0:8}

@@ -56,7 +56,7 @@ if [ -z "${L6_SLOT:-}" ]; then
              printf ' bash %q' "$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"; printf ' %q' "$@"; echo; } > "$_sd_d/.$_sd_k.tmp" \
              && mv -f "$_sd_d/.$_sd_k.tmp" "$_sd_d/$_sd_k.qx" ) 2>/dev/null; fi
          echo "HELD-NOT-LAUNCHED $(basename "$0") $* : every host stayed over rr/LOAD-HOLD for ${_sd_w} s; nothing queued; relaunch it" >&2; exit 4; }
-       [ "$L6_SLOT" = REFUSED-PUSHFIRST ] && { echo "PUSHFIRST-REFUSED-NOT-LAUNCHED $(basename "$0") ${SLOTPICK_SHA:0:8}: not an open PR head: push it, or tag PREPUSH-OK:<a|b|c> <reason> (rr/pushfirst-refusals.log)" | tee /dev/stderr; exit 5; }
+       [ "$L6_SLOT" = REFUSED-PUSHFIRST ] && { echo "PUSHFIRST-REFUSED-NOT-LAUNCHED $(basename "$0") ${SLOTPICK_SHA:0:8}: not an open PR head: push it, or tag PREPUSH-OK:<a|b|c> <reason>, or tag RED-OF:#<PR> for the failing-test commit (rr/pushfirst-refusals.log)" | tee /dev/stderr; exit 5; }
        case "$L6_SLOT" in ''|PAUSED) echo "ERROR: slotpick gave no slot (${L6_SLOT:-none}); not launching (no fixed-letter fallback)" >&2; exit 3 ;; esac
        echo "slotdefault: L6_SLOT unset -> picker chose $L6_SLOT (heavy=$_sd_heavy)" >&2
        # v3 6 Dec (operator's order; placement by L6): a launcher that waited above launches the head it was GIVEN, and rows were
