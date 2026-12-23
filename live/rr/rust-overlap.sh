@@ -131,7 +131,7 @@ check() {   # check <ref>: prints RUSTOV-ERR lines and RUSTOV-RC
   else git -C "$C" worktree add -q --detach "$W" "refs/rustov/$ref" || { echo RUSTOV-HOST-FAIL worktree; exit 3; }; fi
   t=$(( BUDGET - ($(date +%s) - T0) )); [ $t -gt 30 ] || { echo RUSTOV-HOST-FAIL budget; exit 3; }
   ( cd "$W/$WS" && CARGO_TARGET_DIR=$B/target CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
-    RUSTC_WRAPPER=$HOME/locks/rustc-sem.sh CARGO_BUILD_JOBS=16 nice -n 10 timeout -k 10 $t \
+    RUSTC_WRAPPER=$HOME/locks/rustc-sem.sh CARGO_BUILD_JOBS=16 timeout -k 10 $t \
     $HOME/.cargo/bin/cargo check --locked --all-targets --message-format short "$@" ) > $B/$ref.out 2>&1; local rc=$?
   grep -E ': error(\[E[0-9]+\])?: ' $B/$ref.out | sed -E "s/:[0-9]+:[0-9]+: error/: error/; s/^/RUSTOV-ERR $ref /"
   echo "RUSTOV-RC $ref $rc errors=$(grep -cE ': error(\[E[0-9]+\])?: ' $B/$ref.out) $(grep -m1 -E 'Finished|could not compile' $B/$ref.out)"; }
