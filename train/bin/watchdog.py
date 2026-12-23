@@ -2154,12 +2154,18 @@ def _rv_path_kind(p):
     name = low.rsplit("/", 1)[-1]
     if "/i18n/" in low or "/l10n/" in low or name.endswith(".arb"):
         return "i18n"
-    if low.startswith(("docs/", "documentation/")) or name.endswith(".md"):
+    # 24 Dec 2026 (L9's read via L6): under docs/ only *.md is prose; a .tsv/.json/.toml there can be data a gate reads
+    if name.endswith(".md"):
         return "doc"
+    if low.startswith(("docs/", "documentation/")):
+        return "code"
     parts = low.split("/")
     # 24 Dec 2026 (L6, optimiser): a backend/ or tools/ test can loosen a server check, so it decides (L9); only Dart
     # test-only changes (frontend/, chat/, other Dart) stay with L7
     if low.startswith(("backend/", "tools/")):
+        return "code"
+    # 24 Dec 2026 (L9's read via L6): dependency bumps and the web shell (index.html CSP, service worker) decide: L9
+    if low.startswith(("frontend/pubspec.", "frontend/web/")):
         return "code"
     if "test" in parts[:-1] or "tests" in parts[:-1] or name.endswith("_test.dart"):
         return "test"

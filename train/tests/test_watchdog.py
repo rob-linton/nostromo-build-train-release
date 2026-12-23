@@ -3661,6 +3661,13 @@ def review_verdict_reader_backend_tests_are_code():
     eq(W._rv_path_kind("tools/sampleci-ctl/tests/t.rs"), "code", "tools test: code")
     eq(W._rv_path_kind("chat/test/chat/a_test.dart"), "test", "chat Dart test: test")
     eq(W._rv_path_kind("frontend/test/b_test.dart"), "test", "frontend Dart test: test")
+    eq(W._rv_path_kind("frontend/pubspec.yaml"), "code", "a dependency bump: code (L9)")
+    eq(W._rv_path_kind("frontend/pubspec.lock"), "code", "the lock file: code (L9)")
+    eq(W._rv_path_kind("frontend/web/index.html"), "code", "the web shell (CSP): code (L9)")
+    eq(W._rv_path_kind("frontend/lib/ui/banner.dart"), "ui", "frontend UI stays ui")
+    eq(W._rv_path_kind("docs/STATE.md"), "doc", "a docs .md: doc")
+    eq(W._rv_path_kind("docs/gates/baseline.tsv"), "code", "a .tsv under docs/ (data a gate may read): code (L9)")
+    eq(W._rv_path_kind("Documentation/x/data.json"), "code", "a .json under Documentation/: code (L9)")
     ch = {"p": {"16950": {"files": ["backend/crates/sample_project-api/tests/x_tests.rs"], "nfiles": 1},
                 "16951": {"files": ["chat/test/chat/a_test.dart"], "nfiles": 1}}}
     eq(W.reader_by_paths(16950, ch)[0], "L9", "a backend test-only change pages L9")
