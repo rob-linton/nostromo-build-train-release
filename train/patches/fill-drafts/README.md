@@ -22,6 +22,8 @@ every guard of a ready head (the marker once per head, live-dup-check, guest gat
 
 `--fill-drafts-list` prints the choice and writes nothing.
 
+**Reserve 2 since 23 Dec 2026 about 01:45Z** (the Captain: "keep the margin at 2"), by the drop-in `~/.config/systemd/user/train-autoone-filldrafts.service.d/reserve.conf` (`Environment=AUTOONE_FD_RESERVE=2`; copy here). Undo: remove the drop-in, daemon-reload.
+
 **Note.** A draft's rows count toward the head's cap of two rows that ran (one build per PR head). If the draft turns ready
 at the same head, its greens credit, and the sweep's re-look places only what is still missing, under the same cap.
 
