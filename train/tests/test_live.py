@@ -1794,6 +1794,11 @@ check("memory: rows are those of the newest sample only, within 90 s of it, in G
 check("memory: no HOST line -> nothing", L.parse_mem("2026-12-22T23:40:01Z worker_b ROW tag=x cg_cur_kb=1\n") == (None, {}))
 check("memory: an unreadable log -> nothing", L.read_mem("/nonexistent/mem-samples.log") == (None, {}))
 check("memory: the colour step by share in use", [L.mem_heat(fr, 100) for fr in (60, 40, 20, 10, 2, -5)] == [1, 2, 3, 4, 5, 5] and L.mem_heat(None, 100) == 1)
+# 23 Dec 2026 (the Captain: "make sure you mark slots doing drafts clearly in the live view")
+_hs = L.host_summary({'slots': {'a': {'draft': True}, 'b': {'draft': False}, 'c': {}}, 'load5': 1.0, 'disk_free_gb': 1.0, 'age': 1}, 21)
+check("drafts: the server line counts the slots running a draft's tests", _hs.startswith("3 of 21 slots running (1 of them a draft's tests)"))
+_hs = L.host_summary({'slots': {'a': {}}, 'load5': 1.0, 'disk_free_gb': 1.0, 'age': 1}, 21)
+check("drafts: no draft running, no draft words", _hs.startswith("1 of 21 slots running") and 'draft' not in _hs)
 print("\n%d checks, %d failed" % (len(ran), len(fails)))
 if fails:
     print("FAILED: " + "; ".join(fails))

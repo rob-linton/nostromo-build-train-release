@@ -1542,6 +1542,7 @@ def enrich(d, now):
             t = typical.get(type_key(stems.get(r['tag']) or '')) if steady_sort(type_key(stems.get(r['tag']) or '')) else None
             r['typ'], r['p90'] = (t[0] / 60.0, t[1] / 60.0) if t else (None, None)
             r['release'] = (str(r['pr']) in rel_n) or any(r['tag'].startswith(x) for x in rel_t)
+            r['draft'] = bool((meta['p'].get(str(r['pr'])) or {}).get('draft'))   # 23 Dec 2026 (the Captain): a draft's run is marked (FILL-DRAFTS fills free slots with them)
             r['long'] = bool(r['p90'] and r['mins'] is not None and r['mins'] > 1.5 * r['p90'])
             r['info'] = info(r['pr'], r['release'])
             own = two.get(type_key(stem)) or {}
@@ -1771,7 +1772,7 @@ def text(d):
         for s, r in sorted(v['slots'].items(), key=lambda kv: -(kv[1]['mins'] or 0)):
             out.append('  %-3s #%-6s %-34s %-10s %5s cores %5s GB %4s min%s%s%s  %s%s' % (s, r['pr'] or '-', r['what'][:34], r['lane'], f(r.get('cores')), f(r.get('mem_g')), f(r['mins'], '%.0f'),
                        (' of ~%.0f' % r['typ']) if r['typ'] else (' of ~%.0f or ~%.0f' % r['both']) if r.get('both') else '',
-                       '  LONG' if r['long'] else '', ('  ' + rel) if r['release'] else '', (r['title'] or '')[:60], ('  [%s]' % r['est']) if r.get('est') else ''))
+                       ('  LONG' if r['long'] else '') + ('  DRAFT' if r.get('draft') else ''), ('  ' + rel) if r['release'] else '', (r['title'] or '')[:60], ('  [%s]' % r['est']) if r.get('est') else ''))
         idle = [s for s in SLOTS.get(h, []) if s not in v['slots']]
         out.append('  idle slots (%d): %s' % (len(idle), ' '.join(idle) or 'none'))
         out.append('')
@@ -1808,7 +1809,7 @@ h3{font-size:14px;color:var(--mute);font-weight:600;margin:12px 0 8px}
 .slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:7px}
 .slot{border:1px solid var(--line);border-radius:8px;padding:7px 9px;min-width:0;min-height:86px}
 .slot.free{border-style:dashed;color:var(--mute);background:transparent;display:flex;align-items:center;gap:8px;min-height:86px}
-.slot.rel{border-left:5px solid var(--ink)}
+.slot.rel{border-left:5px solid var(--ink)}.slot.draft{border:2px dashed #7b3fa0;background-image:repeating-linear-gradient(135deg,transparent 0 7px,rgba(123,63,160,.16) 7px 14px)}.tag.dr{color:#7b3fa0;background:#f1e6f8}
 .slot .top{display:flex;justify-content:space-between;gap:6px;align-items:baseline}.slot .sl{font-size:12px;font-weight:650;border:1px solid currentColor;border-radius:4px;padding:0 5px;opacity:.75;margin-right:6px}
 .slot .top>span:first-child{display:flex;flex-wrap:wrap;align-items:baseline;row-gap:2px;min-width:0}
 .slot .pr{font-weight:700;font-size:15.5px}.slot .cores{font-weight:650;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -1996,7 +1997,8 @@ def host_summary(v, n_slots):
     and waiting, and whether its figures are stale. The same figures as the server's panel."""
     v = v or {}
     l5, disk, age, placed = v.get('load5'), v.get('disk_free_gb'), v.get('age'), v.get('placed_waiting')
-    out = ['%d of %d slots running' % (len(v.get('slots') or {}), n_slots),
+    nd = sum(1 for r in (v.get('slots') or {}).values() if r.get('draft'))
+    out = ['%d of %d slots running%s' % (len(v.get('slots') or {}), n_slots, (' (%d of them a draft\'s tests)' % nd) if nd else ''),
            ('load %.0f over 5 min, of %d cores' % (l5, CORES)) if l5 is not None else 'load ' + NOT_READ,
            ('%.0f GB disk free' % disk) if disk is not None else 'disk free ' + NOT_READ]
     if v.get('mem'):
@@ -2251,6 +2253,7 @@ def page(d, every):
         ('Server colour', 'the two load boxes use the same blues for load as a share of the 96 cores:' + sw('hh1') + 'under 25%' + sw('hh2') + '25 to 50%' + sw('hh3') + '50 to 75%' + sw('hh4') + '75 to 100%' + sw('hh5') + 'over 100%.'),
         ('Load', 'how many test processes are running or queued for a CPU on that server. 96 means every core is busy; above 96, tests are waiting for a CPU and timed tests can fail.'),
         ('Starts pause at %.0f' % d['hold'], 'the scheduler starts no new run on a server while its 5-minute load, plus an allowance for runs that have just started, is over %.0f. It also leaves a gap between starts. That is why slots stay free while launches wait.' % d['hold']),
+        ('<span class="tag dr">DRAFT</span> and the dashed purple box', 'this run tests a DRAFT change (its author has not marked it ready). The train fills slots that would otherwise sit empty with drafts\' tests (FILL-DRAFTS, 23 Dec 2026), always behind ready and urgent runs and keeping 2 slots free for them.'),
         ('Badge', '<b class="ok">&#80003; healthy</b>, <b class="warn">&#9650; at the load hold</b> (no new starts for now), or <b class="crit">&#9632; over its cores</b> (overloaded).'),
         ('<span class="tag">%s</span> and the dark left edge' % e(rel), 'this change belongs to the release now being cut%s, so its runs go to the front of the queue. It is one change\'s own test, not the test of the release.' % (
             '' if relno else ' (its number is not known: nothing on this machine says it)')),
@@ -2302,7 +2305,7 @@ def page(d, every):
             ('hh%d' % heat_host(v['load1']), 'Load right now', '%.0f' % v['load1'], '%d%% of its %d cores' % (round(100 * v['load1'] / CORES), CORES)),
             ('hh%d' % heat_host(v['load5']), 'Load, last 5 minutes', '%.0f' % v['load5'], 'new starts pause at %.0f' % d['hold']),
             ('', 'Cores used by test runs', '%.0f' % used, 'of %d, over the last minute' % CORES),
-            ('', 'Slots in use', '%d of %d' % (len(v['slots']), len(order)), 'tests waiting for a CPU: %s%%' % f(v['cpu60'])),
+            ('', 'Slots in use', '%d of %d' % (len(v['slots']), len(order)), '%d running a draft&#39;s tests &middot; tests waiting for a CPU: %s%%' % (sum(1 for r in v['slots'].values() if r.get('draft')), f(v['cpu60']))),
             (('hh%d' % mem_heat(v['mem']['free_g'], v['mem']['total_g']), 'Memory free', '%.0f GB' % v['mem']['free_g'],
               'of %.0f GB; %d out-of-memory kill%s since start; read %.0f s ago' % (v['mem']['total_g'], v['mem']['oom'], '' if v['mem']['oom'] == 1 else 's', d['now'] - v['mem']['t']))
              if v.get('mem') else ('', 'Memory free', '-', 'no memory reading in the last 5 minutes')))) + '</div>')
@@ -2326,9 +2329,9 @@ def page(d, every):
                 r['tag'], r['what'], (' (%s)' % (r['lane'] or r['kind'])) if (r['lane'] or r['kind']) else '', s, dur(mins),
                 r.get('procs') if r.get('procs') is not None else '-', ('%.0f' % r['cpu_age']) if r.get('cpu_age') is not None else '-',
                 (' ' + r['note']) if r.get('note') else '', (' It %s.' % DOCS_RUN) if i.get('docs') is True else '')
-            body.append('<div class="slot hh%d%s%s" tabindex="0"><div class="top"><span><span class="sl">%s</span><span class="pr">#%s</span>%s%s</span><span class="cores">%s</span></div><div class="what">%s</div><div class="ttl">%s<span class="tx">%s</span></div><div class="meta"><span>%s%s</span><span>%s%s</span></div>%s%s%s</div>' % (
-                heat(r.get('cores')), ' rel' if r['release'] else '', (' k-%s' % i['kind']) if i['kind'] else '',
-                e(s), e(str(r['pr'] or '-')), ('<span class="tag">%s</span>' % e(rel)) if r['release'] else '', '<span class="tag">&#9650; long</span>' if r['long'] else '', cores,
+            body.append('<div class="slot hh%d%s%s%s" tabindex="0"><div class="top"><span><span class="sl">%s</span><span class="pr">#%s</span>%s%s</span><span class="cores">%s</span></div><div class="what">%s</div><div class="ttl">%s<span class="tx">%s</span></div><div class="meta"><span>%s%s</span><span>%s%s</span></div>%s%s%s</div>' % (
+                heat(r.get('cores')), ' rel' if r['release'] else '', ' draft' if r.get('draft') else '', (' k-%s' % i['kind']) if i['kind'] else '',
+                e(s), e(str(r['pr'] or '-')), (('<span class="tag">%s</span>' % e(rel)) if r['release'] else '') + ('<span class="tag dr">DRAFT</span>' if r.get('draft') else ''), '<span class="tag">&#9650; long</span>' if r['long'] else '', cores,
                 e(r['what']), chip_html(i) + guest_chip(i) + docs_chip(i), e(r['title'] or '(no title on record)'), e(r['lane'] or r['kind']), steps, dur(mins), (' of ~%s' % dur(r['typ'])) if r['typ'] else '',
                 ('<div class="bar"><i style="width:%.0f%%"></i></div>' % w) if base else '', ('<div class="est">%s</div>' % e(r['est'])) if r.get('est') else '', tip_html(i, run)))
         body.append('</div><p class="foot">I/O pressure %s%% &middot; 15-minute load %.0f &middot; disk free %.0f GB &middot; placed on this server and waiting: %d &middot; server figures read <span class="%s">%.0f s ago%s</span>; each run\'s cores are measured once a minute</p>' % (
