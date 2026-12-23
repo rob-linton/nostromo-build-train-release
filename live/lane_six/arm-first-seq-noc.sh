@@ -22,7 +22,10 @@ for a in "$@"; do p=${a%%:*}; H=${a#*:}
   hit=; w=0; t0=$(date +%s)
   while :; do
     for h in worker_a worker_b; do grep -qx "$h" "$AV" 2>/dev/null && continue
-      l=$(hostload $h); awk -v l="$l" 'BEGIN{exit !(l+0>0 && l+0<90)}' || continue
+      # L6 23 Dec (observer ruling via XO 08:0xZ): the arm load gate reads rr/LOAD-HOLD (120 since 22 Dec 23:49Z) in place of
+      # the hard 90; fallback 90 if the file is missing or unreadable. ARM_PER_HOST and the brake are untouched.
+      LH=$(awk 'NR==1 && $1+0>0 {print $1+0; exit}' /var/tmp/example-lane/rr/LOAD-HOLD 2>/dev/null); [ -n "$LH" ] || LH=90
+      l=$(hostload $h); awk -v l="$l" -v lh="$LH" 'BEGIN{exit !(l+0>0 && l+0<lh+0)}' || continue
       # L6 9 Dec 23:0xZ (XO GO, Captain: do not throttle): up to ARM_PER_HOST (default 3) arms per host, one lock file each
       # (k=1 keeps the old name arm-<host>.lock). Safe side by side: each arm has its own worktree ~/gatearm/wt-<PR>-par and
       # /tmp/l6-<PR>-* files, cargo is stubbed (no target dir), and the executor's SERIAL gates and fixed-resource gates take
@@ -31,7 +34,7 @@ for a in "$@"; do p=${a%%:*}; H=${a#*:}
         exec 7>"$LD/$lk.lock"; if flock -n 7; then hit=$h; break 2; fi; exec 7>&-; done
     done
     [ -n "$hit" ] && break
-    w=$((w + ${ARM_SLEEP_S:-30})); [ $((w % 600)) -lt "${ARM_SLEEP_S:-30}" ] && echo "FS-WAIT #$p no host free or under 90 for $(( $(date +%s) - t0 )) s $(date -u +%TZ)"
+    w=$((w + ${ARM_SLEEP_S:-30})); [ $((w % 600)) -lt "${ARM_SLEEP_S:-30}" ] && echo "FS-WAIT #$p no host free or under ${LH:-90} for $(( $(date +%s) - t0 )) s $(date -u +%TZ)"
     sleep "${ARM_SLEEP_S:-30}"
   done
   # XO/observer 15:00 AEDT (a): the head is read again once the lock is held, as okhead does for rows; a moved head (or a new
