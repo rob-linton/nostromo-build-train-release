@@ -810,3 +810,21 @@ The whole frontend suite keeps running once a day at main's tip in the GitHub fu
 in a day (change-revision-77fa6ddb1, change-revision-30eeafa1c, app-wide lint and core tests) that a PR's own tests miss; such a fault now shows at the daily
 full run, after merge. To build: L6's placer (a frontend named-tests step from the PR's changed `frontend/test` files)
 and L9's signer (credit the frontend unit by that step), through the XO; install first, the observer reviews after.
+
+## The Captain, 23 Dec 2026 21:26 AEDT (10:26Z): two per-PR cuts, and the running drafts cancelled
+
+**Drafts cancelled (21:24 AEDT), verbatim:** [private quotation omitted]. Sent to L6 to cancel the six draft-head rows (change-revision-87356a476, change-revision-c641a4a3c, change-revision-36df9f49f, change-revision-e2a46ed39, change-revision-fd8a383af, change-revision-b4cc6f770).
+His word overrides the standing never-stop order for these rows.
+
+**Cuts, verbatim:** [private quotation omitted]. The optimiser's figures, 24 h of per-PR row logs
+(`train/bin/measure/row_purpose.py`, step times from each log):
+1. **Feature-gated crate rows leave the per-PR set** (`T:<crate>[features]`, the signer's `G:` reasons): 548 runs,
+   64.7 step-hours a day, 54% of measured per-PR step time; `sample_project-api[embedded-frontend]` alone 118 runs, 41.9 h,
+   0 reds. The daily GitHub full run builds every one of these features (`T:clippy-gated-*`, `T:gated-*`) and tests
+   the API with the embedded frontend (`T:api-frontend`). A feature-only break now shows at the daily run.
+2. **The routing-eval evidence gate leaves the per-PR set** (`T:check-routing-eval-evidence`, the signer's own-diff
+   arm and `T:routing-eval-base-digests`): 55 runs, all 55 refused; it held about 20 ready PRs on 23 Dec until a live eval
+   was run by hand. In its place, one live routing-eval run a day at main's tip.
+3. The whole frontend suite, ordered at about 21:20 AEDT (above).
+To build, through the XO, install first: L6 stops placing the gated rows and the base-digest step; L9's signer stops
+requiring `G:` gated rows and routing-eval evidence; the XO names the owner of the daily live eval at main.
