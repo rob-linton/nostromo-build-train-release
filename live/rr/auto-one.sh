@@ -839,9 +839,9 @@ PY
     local hr htg hc2=${AUTOONE_HEAD_CAP:-0}; read -r hr htg <<< "$(headrows "$h8" "$H" "$p")"; [[ "$hr" =~ ^[0-9]+$ ]] || { hr=$hc2; htg=unreadable; }   # RELOOK v3.2 (1); unreadable = at the cap
     [ "$hc2" -le 0 ] || [ "$hr" -lt "$hc2" ] || { skip -r "$p" "$h8" "RELOOK-CAP #$p $h8: $hr rows ran at this head (cap $hc2, Captain: one build per PR head; counted: ${htg:--})"; return 1; }; fi
   export AUTOONE_HAVE="$CV "
-  git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || { [ "$DRY" = 1 ] || timeout 120 git -C "$G" fetch -q origin "$H" 2>/dev/null; }
+  git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || { [ "$DRY" = 1 ] || [ "${AUTOONE_FD_NOFETCH:-0}" = 1 ] || timeout 120 git -C "$G" fetch -q origin "$H" 2>/dev/null; }
   git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || { skip "$p" "$h8" "head not in the clone (fetch failed)"; return 1; }
-  [ "$DRY" = 1 ] || timeout 120 git -C "$G" fetch -q origin "+refs/heads/$bb:refs/remotes/origin/$bb" 2>/dev/null
+  [ "$DRY" = 1 ] || [ "${AUTOONE_FD_NOFETCH:-0}" = 1 ] || timeout 120 git -C "$G" fetch -q origin "+refs/heads/$bb:refs/remotes/origin/$bb" 2>/dev/null
   # v11: MIGRATION-ORDER-BAD, pc-base's own check (/tmp/lane_six/pc-base.sh:16): the lowest 14-digit stamp of a migration the head adds
   # (a name under backend/migrations/ the base lacks) must be above the base's highest stamp. Not above = SKIP (it cannot land).
   bm=$(git -C "$G" ls-tree --name-only "origin/$bb" backend/migrations/ 2>/dev/null | sed "s#.*/##" | grep -oE "^[0-9]{14}" | sort | tail -n 1)
@@ -850,7 +850,7 @@ PY
   # XO 12 Dec ~20:5xZ (observer direction, delegated): WINDOW-ONLY exemption (rr/window-migexempt.sh): a window PR's BAD stamps
   # pass only when each file is on integration byte-identical or pinned in rr/window-migexempt-edits.txt; logged WINDOW-EXEMPT.
   if [ -n "$pm" ] && ! [ "$pm" \> "$bm" ]; then
-    local wx=; [ "$DRY" = 1 ] || timeout 120 git -C "$G" fetch -q origin "+refs/heads/integration/ExampleOrg-agents:refs/remotes/origin/integration/ExampleOrg-agents" 2>/dev/null
+    local wx=; [ "$DRY" = 1 ] || [ "${AUTOONE_FD_NOFETCH:-0}" = 1 ] || timeout 120 git -C "$G" fetch -q origin "+refs/heads/integration/ExampleOrg-agents:refs/remotes/origin/integration/ExampleOrg-agents" 2>/dev/null
     if wx=$(bash "$RR/window-migexempt.sh" "$G" "$p" "$H" "origin/$bb" 2>&1 </dev/null); then echo "$(date -u +%FT%TZ) NOTE #$p $h8 $wx" >> "$LOG"
     else skip "$p" "$h8" "MIGRATION-ORDER-BAD PR min $pm <= base max $bm"; return 1; fi
   fi
@@ -1018,6 +1018,7 @@ if [ "${1:-}" = --fill-drafts ] || [ "${1:-}" = --fill-drafts-list ]; then
   [ "$room" -ge 1 ] || { [ -n "$ls_only" ] && echo "FILL-DRAFTS none: $free free, reserve ${AUTOONE_FD_RESERVE:-4}"; exit 0; }
   l=$(timeout 90 gh pr list -R ExampleOrg/sample_project --state open --draft --limit 300 --json number,baseRefName,headRefOid,mergeable,mergeStateStatus -q '.[] | "\(.number) \(.baseRefName) \(.headRefOid) \(.mergeable) \(.mergeStateStatus)"' 2>/dev/null)
   [ -n "$l" ] || { lg "FILL-DRAFTS none: the open draft list could not be read"; exit 0; }
+  fpar=; [ -e "$RR/FILL-PAR" ] && [ -z "$ls_only" ] && fpar=1; FC=(); FP=()
   k=0; while read -r p bb H mg ms; do [ -n "$p" ] || continue; [ "$k" -lt "$room" ] || break
     case "$bb" in main|integration/ExampleOrg-agents) ;; *) continue;; esac
     [[ "$p" =~ ^[0-9]{3,6}$ ]] && [[ "$H" =~ ^[0-9a-f]{40}$ ]] || continue
@@ -1027,8 +1028,37 @@ if [ "${1:-}" = --fill-drafts ] || [ "${1:-}" = --fill-drafts-list ]; then
     [ ! -e "$RR/launch/.autoone-$p-${H:0:8}" ] || continue   # placed (or decided) once per head
     if [ -n "$ls_only" ]; then echo "FILL-DRAFTS would place #$p ${H:0:8} ($bb), head still $(( t0 - se )) s"; k=$((k + 1)); continue; fi
     lg "FILL-DRAFTS #$p ${H:0:8} ($bb): $free free, $wt waiting, head still $(( t0 - se )) s"
-    AUTOONE_FILL_DRAFT=1 one "$p" "$H" "$bb" "${mg:-}" "${ms:-}" < /dev/null && k=$((k + 1))
-  done <<< "$l"; exit 0; fi
+    if [ -n "$fpar" ]; then FC+=("$p $bb $H ${mg:--} ${ms:--}"); k=$((k + 1)); continue; fi
+    AUTOONE_FILL_DRAFT=1 one "$p" "$H" "$bb" "${mg:-}" "${ms:-}" < /dev/null && { k=$((k + 1)); FP+=("$p $H"); }
+  done <<< "$l"
+  # L6 23 Dec (optimiser order; installs as built, observer after) FILL-PAR: with rr/FILL-PAR present the pass above only CHOOSES up to
+  # room heads (same checks, same order), then: the clone fetches run HERE, serially, once (each head that is missing, then each base,
+  # then integration), because one()'s own fetches write refs and FETCH_HEAD in the shared sample_project6 clone and must never run 6 at a
+  # time (MEMORY: no hand fetch race in sample_project6); then one() runs for every chosen head at once, each in its own subshell with
+  # AUTOONE_FD_NOFETCH=1 (one() skips its fetches) and fds 6/7/8 closed, and the pass waits for all of them. k = the children that
+  # returned 0. Absent rr/FILL-PAR = the serial loop above, as before. Undo: rm rr/FILL-PAR.
+  if [ -n "$fpar" ] && [ ${#FC[@]} -gt 0 ]; then local_bb=" "; k=0; pids=()
+    for c in "${FC[@]}"; do read -r p bb H mg ms <<< "$c"
+      git -C "$G" cat-file -e "$H^{commit}" 2>/dev/null || timeout 120 git -C "$G" fetch -q origin "$H" 2>/dev/null
+      [[ "$local_bb" == *" $bb "* ]] || { timeout 120 git -C "$G" fetch -q origin "+refs/heads/$bb:refs/remotes/origin/$bb" 2>/dev/null; local_bb+="$bb "; }; done
+    timeout 120 git -C "$G" fetch -q origin "+refs/heads/integration/ExampleOrg-agents:refs/remotes/origin/integration/ExampleOrg-agents" 2>/dev/null
+    lg "FILL-PAR starting ${#FC[@]} at once: $(for c in "${FC[@]}"; do printf '#%s ' "${c%% *}"; done)"
+    for c in "${FC[@]}"; do read -r p bb H mg ms <<< "$c"; [ "$mg" = - ] && mg=; [ "$ms" = - ] && ms=
+      ( AUTOONE_FILL_DRAFT=1 AUTOONE_FD_NOFETCH=1 one "$p" "$H" "$bb" "$mg" "$ms" < /dev/null ) 6>&- 7>&- 8>&- & pids+=("$!:$p:$H"); done
+    for x in "${pids[@]}"; do wait "${x%%:*}" && { k=$((k + 1)); x=${x#*:}; FP+=("${x%%:*} ${x#*:}"); }; done
+    lg "FILL-PAR done: ${#FC[@]} started, $k returned 0"; fi
+  # L6 23 Dec (same order; data: launch/.autoone-18864-24472908 and .autoone-18924-2fcbe66b written at the unit's own Finished minute,
+  # 02:28:03Z and 02:21:55Z, .out empty, no state.db row): this pass runs as a oneshot unit with KillMode=control-group, so when the
+  # pass exits systemd kills every row launcher it started that had not yet reached DETACHED-LAUNCH (the last head of each pass was
+  # lost, and its marker then kept it from ever being placed again). The pass now waits (at most AUTOONE_FD_DETACH_WAIT_S, 420 s; 0 =
+  # do not wait) while a row launcher for a head it placed is still running, and logs any it leaves behind.
+  dw=${AUTOONE_FD_DETACH_WAIT_S:-420}; dt=$(( $(date +%s) + dw ))
+  while [ "$dw" -gt 0 ] && [ ${#FP[@]} -gt 0 ]; do lv=
+    for x in "${FP[@]}"; do pgrep -f -- "$(basename "$ROWS") l6one${x%% *}[a-z]* ${x#* }" > /dev/null && lv+="#${x%% *} "; done
+    [ -n "$lv" ] || break
+    [ "$(date +%s)" -lt "$dt" ] || { lg "FILL-DRAFTS detach wait ended after $dw s with launcher(s) still waiting: $lv(they stop with this pass)"; break; }
+    sleep 5; done
+  exit 0; fi
 if [ "${1:-}" = --sweep ]; then
   l=$(timeout 90 gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number,isDraft,baseRefName,headRefOid,mergeable,mergeStateStatus -q '.[] | "\(.number) \(.isDraft) \(.baseRefName) \(.headRefOid) \(.mergeable) \(.mergeStateStatus)"' 2>/dev/null) || { lg "SWEEP could not read the open PR list"; exit 0; }
   # v9 (5) READY: the PRs that were drafts at the previous sweep and are ready now go first (ahead of the cap)
