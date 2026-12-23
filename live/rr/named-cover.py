@@ -221,13 +221,18 @@ for d in ('frontend', 'chat'):
     rel = [f[len(d) + 1:] for f in files if f.startswith(d + '/')]
     if not rel: continue
     nm = re.search(r'^name:\s*(\S+)', show(d + '/pubspec.yaml'), re.M); pk = nm.group(1) if nm else d
-    tests = {r for r in rel if r.startswith('test/') and r.endswith('_test.dart')}
+    # L6 23 Dec (XO order; observer merge-bar question, #88692): the change's OWN added or edited test files (--diff-filter=AMR, so
+    # each exists at the head) always come first and are never cut; only the importer set (tests that import a changed lib file)
+    # is capped at 60 (so a pick is always the old pick or a superset of it). Before this, sorted(own | importers)[:60] cut #88692's own new
+    # test/chat/pr_2026_12_22_denial_turn_stays_saved_loop_test.dart (position 62 of 217), so no row ever ran it and it merged red.
+    own = sorted({r for r in rel if r.startswith('test/') and r.endswith('_test.dart')})
+    imp = set()
     libs = [r[4:] for r in rel if r.startswith('lib/') and r.endswith('.dart')]
     if libs:
         pat = '|'.join(re.escape(f'package:{pk}/{l}') for l in libs)
         gr = g('grep', '-l', '-E', pat, H, '--', f'{d}/test/').stdout.split('\n')
-        tests |= {l.split(':', 1)[1][len(d) + 1:] for l in gr if l.endswith('_test.dart')}
-    tests = sorted(tests)[:60]
+        imp = {l.split(':', 1)[1][len(d) + 1:] for l in gr if l.endswith('_test.dart')}
+    tests = own + sorted(imp - set(own))[:60]
     # L6 12 Dec (XO order, PANEL MAJOR: #86243 and #86232 merged green and turned main red): the frontend named step ALSO runs every
     # whole-tree ratchet test frontend/test/lint/*_test.dart (static scans of lib/, seconds each). The glob is expanded by the row's
     # shell in the worktree at run time, so a lint test added later is picked up; a lint file already in the named list is not run
