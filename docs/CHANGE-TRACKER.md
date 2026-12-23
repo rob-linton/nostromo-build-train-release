@@ -344,3 +344,4 @@ Last updated: 11 Dec 2026 11:22Z (22:22 AEDT), by a read of the clock. Live: **c
 
 v3 scheduler engine (7 Dec), head rule (7 Dec), class floor (8 Dec), charge by row kind (7 Dec), reaper in mode all with the
 same-tree rule (8 Dec), watchdog and status page, one whole-suite run per change (7 Dec), scoped tests, state store.
+| A203 | 23 Dec 2026 02:09-02:50Z | the Captain 13:09 AEDT | 28 kept slots (L6, rr/SLOTS-RETIRED revision-4db16f346 -> revision-bf0fc3624, 02:11:02Z); CPU-WEIGHT a standing 50 (revision-937e826c0, 02:09:49Z); draft-guard flag for filler rows (L6, headgate.sh revision-c1d0615f3, 02:18:15Z); FILL-PAR live 02:37-02:41Z and 02:44-02:50Z, withdrawn (it chose the same 6 skipping heads each pass); the serial filler on revision-ba7189317 placed 0 from 02:50Z (with L6) | LIVE, filler fault open |
