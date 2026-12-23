@@ -248,12 +248,12 @@ for d in ('frontend', 'chat'):
                    'echo "FE-LINT-RATCHET $(echo $fe_lint | wc -w) whole-tree lint test(s) from test/lint/*_test.dart:$fe_lint"; '
                    'fe_ls=$(git ls-files -- "test/lint/*_test.dart" 2>/dev/null | wc -l); if [ "$fe_ls" -gt 0 ] && [ "$fe_n" = 0 ]; then '
                    'echo "FE-LINT-RATCHET-EMPTY: git ls-files lists $fe_ls lint test(s) under test/lint but the glob found 0 (cwd or glob drift); not green"; exit 8; fi; '
-                   'fo=$(mktemp); flutter test ' + ' '.join(tests) + ' $fe_lint > $fo 2>&1; fr=$?; '
+                   'fo=$(mktemp); flutter test --concurrency=4 ' + ' '.join(tests) + ' $fe_lint > $fo 2>&1; fr=$?; '
                    'grep -a -A12 "\\[E\\]\\$" $fo | head -n 120; echo "-- end:"; tail -n 2 $fo; '
                    'echo "-- failing tests (last, so the row tail keeps them):"; grep -a "\\[E\\]\\$" $fo | sed -E "s#^.*/frontend/##" | sort -u | head -n 30; '
                    'rm -f $fo; exit $fr)')
     elif tests:
-        out.append(f'T:{d}-named-tests|({FL}; cd ../{d}/ && flutter pub get --enforce-lockfile > /dev/null || exit 9; flutter test ' + ' '.join(tests) + ' 2>&1 | tail -n 60)')
+        out.append(f'T:{d}-named-tests|({FL}; cd ../{d}/ && flutter pub get --enforce-lockfile > /dev/null || exit 9; flutter test --concurrency=4 ' + ' '.join(tests) + ' 2>&1 | tail -n 60)')
 # L6 16 Dec (observer 10:20 AEDT ruling, as train manager, install-first): a tools/ crate whose Cargo.toml pulls ort (ort, orp,
 # gline-rs) fails to LINK without the fetch-pinned onnxruntime, because ort's download-binaries is off on purpose (#80748):
 # "unable to find library -ladd_ort_library_path_or_enable_feature_download-binaries_see_ort_docs", rc=101, 0 tests, which the

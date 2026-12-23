@@ -96,7 +96,7 @@ skip() { local raw=; [ "$1" = -r ] && { raw=1; shift; }   # -r (RELOOK v2 (b)): 
 # source of truth: L6's form prints the failing test names ([E] lines + 25 lines after each) and exits with flutter's rc, where a bare
 # "| tail -n 60" hid them. A missing file, or one with no T:frontend-unit| line, falls back to the old literal below. Label kept (coverage).
 FEU=$(grep -a -m1 '^T:frontend-unit|' "${AUTOONE_FEU_FILE:-/tmp/lane_six/s-feu.txt}" 2>/dev/null) || \
-FEU="T:frontend-unit|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; cd ../frontend && flutter pub get > /dev/null || exit 9; flutter test --concurrency=4 2>&1 | tail -n 60'"
+FEU="T:frontend-unit|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; cd ../frontend && flutter pub get > /dev/null || exit 9; flutter test --concurrency=4 test/lint/ 2>&1 | tail -n 60'"
 # L6 15 Dec (XO MAIN RED MAJOR, observer repeat-preventer): chat analyze now runs as the tip check flutter-analyze-chat does
 # (tipcheck/run.sh:68: cd chat && flutter analyze --no-pub, infos FATAL, whole package); was --no-fatal-infos lib test (#86576 info slipped).
 # S13.19 (L6 14 Dec): the paths that trigger T:agent-eval-py (step (f)); the step itself is rr/aev-step.txt (@H8@ = head8).
@@ -151,13 +151,15 @@ steps() {  # steps <PR> <head40> <base-ref>: the l6one steps, one per line (empt
   [[ " $cn " == *" rust=1 "* ]] && ! hv rustfmt && echo "T:rustfmt|cargo fmt --all -- --check"
   if [[ " $cn " == *" dart=1 "* ]] && ! hv flutter-analyze; then x=$(fa_literal); [ -n "$x" ] && echo "$x" || echo "AUTOONE-ERROR T:flutter-analyze: /tmp/lane_six/s-ci-rffa.txt line 2 missing or not the signer's CI_SUB_STEPS literal"; fi
   [[ " $cn " == *" rust="* ]] || echo "AUTOONE-ERROR could not classify the changed paths (ci_need gave: ${cn:-nothing})"
-  grep -q '^frontend/' <<< "$fl" && ! hv frontend-unit && echo "$FEU"
   nc=; hv named || nc=$(NAMED_COVER_LOG=${NAMED_COVER_LOG:-/dev/null} timeout 300 python3 -I "$RR/named-cover.py" "$p" "$H" "$b" 2>/dev/null)
   nf="$RS/$p-${H:0:4}.named"
   if hv named; then :
   elif [ -s "$nf" ]; then grep -E '^T:' "$nf" | { if [ -e "${CLIPPY_AT_CUT_FILE:-$RR/CLIPPY-AT-CUT}" ]; then grep -v '^T:clippy-'; else cat; fi; } | grep -vE '^T:(frontend|chat)-named-tests\|'
   else grep -E '^T:' <<< "$nc" | grep -vE '^T:(frontend|chat)-named-tests\|'; fi | sed -E '/(^|[[:space:](])-p[[:space:]]+sample_storage-api([[:space:])]|$)/ s/@TL@ cargo /@TL@ --aof-redis cargo /' | sed -E '/--features[= ][^ ]*embedded-frontend/{/frontend\/build\/web/!s#^(T:[^|]*)[|][(] #\1|( mkdir -p ../frontend/build/web \&\& cp -rn ../frontend/web/. ../frontend/build/web/; #}'   # L6 20 Dec (XO; observer YES pending): a named step built with --features ...embedded-frontend gets the frontend/build/web stub first (derive(Embed) folder; l6ra-58a5c3e6 E0599 FrontendAssets::get) # L6 20 Dec (observer YES 10:15 AEDT via XO): a sample_storage-api named step runs test-lane --aof-redis (the async-WAL tests need AOF, else COULD NOT LOOK = NO DATA; l6one17700-950102eb)
   if grep -q '^chat/' <<< "$fl"; then hv analyze || echo "$CHA"; grep -E '^T:chat-named-tests\|' <<< "$nc"; fi
+  # L6 23 Dec (Captain 21:19 AEDT 'reverse that', XO GO install-first): frontend is a NAMED step (named-cover.py: the change's own
+  # frontend test files + tests importing a changed lib file + test/lint/), never the whole suite; no named file -> T:frontend-unit = test/lint/ only.
+  if grep -q '^frontend/' <<< "$fl" && ! hv frontend-unit && ! hv frontend-named-tests; then fx=$( { [ -s "$nf" ] && cat "$nf"; echo "$nc"; } | grep -m1 -E '^T:frontend-named-tests\|'); [ -n "$fx" ] && echo "$fx" || echo "$FEU"; fi
   # (f) S13.19 (L6 14 Dec, XO order): the agent eval set runs when the PR edits the engine, the instructions (system prompt),
   # the runner, or a file the eval itself reads (effort.rs, contract.rs, the inference adapters' common.rs, sampleci-mcp skills,
   # tools/agent-eval/). rr/moved-to-cut.txt strips the same step from any row whose PR edits none of them (same globs).
@@ -475,6 +477,9 @@ try:
         if not l.startswith('#') and len(c) >= 3 and c[1].strip(): GR[c[1].strip()] = c[2].strip()
 except OSError: note('gated-rows.tsv unreadable: no gated step')
 def gated(label, why_):
+    # L6 23 Dec (Captain 21:25 AEDT 'accept your test cut suggestions', XO GO install-first): no per-PR feature-gated crate rows;
+    # the daily GitHub full run covers every feature. rr/PER-PR-GATED-ON restores the old behaviour.
+    if not os.path.exists(f'{RR}/PER-PR-GATED-ON'): note(f'{why_}: T:{label} not placed (per-PR gated rows off, Captain 21:25 AEDT; daily GitHub full run)'); return
     if have_lab(label): note(f'{why_}: T:{label} is carried at this head or in this row'); return
     if label not in GR: note(f'{why_}: T:{label} is not in gated-rows.tsv (hand row)'); return
     S.append(f'T:{label}|( ' + GR[label].replace('$TL', '@TL@') + ' )')
@@ -646,7 +651,10 @@ for w in why:
             S.append(f'T:{lb}|( set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | grep 3.44.2 > /dev/null || {{ echo NO-FLUTTER-3.44.2; exit 7; }}; cd ../{pk} && {pg} > /dev/null || exit 9; flutter test --concurrency=4 2>&1 | tail -n 40 )')
             continue
         if re.match(r'T: unit frontend: no green step', w):
-            if not have_lab('frontend-unit'): S.append(E('FEU9'))
+            fx = [l for l in nc_lines() if l.startswith('T:frontend-named-tests|')]   # L6 23 Dec: named, not the whole suite
+            if fx:
+                if not have_lab('frontend-named-tests'): S.extend(l for l in fx if l not in S)
+            elif not have_lab('frontend-unit'): S.append(E('FEU9'))
             continue
         if re.match(r'T: unit chat: no green step', w):
             if not have_lab('analyze'): S.append(E('CHA9'))
@@ -693,7 +701,7 @@ for w in why:
         m = re.match(r'R: T:check-routing-eval-evidence newest rc=2 \(.*\[own-diff arm: no T:routing-eval-base-digests step at this head \(merge-base ([0-9a-f]{12})\)\]$', w)
         if m:
             k = 'routing-eval-base-digests'
-            if E('AUTOONE_EVB', '1') != '1': note(f'R own-diff: T:{k} off (AUTOONE_EVB=0)'); continue
+            if E('AUTOONE_EVB', '0') != '1': note(f'R own-diff: T:{k} off (per-PR routing-eval-base-digests stopped, Captain 21:25 AEDT; AUTOONE_EVB=1 restores)'); continue
             if E('AUTOONE_FILL_DRAFT', '0') == '1': note(f'R own-diff: T:{k} not placed on a draft fill (headgate refuses a non-named step): placed at READY'); continue
             if have_lab(k): continue
             # XO 23 Dec 06:2xZ: only on hosts with the pinned flutter (3.44.2, read on worker_b 06:35Z). A step cannot pick its host, so
@@ -1029,7 +1037,8 @@ PY
     if [ -n "$pe" ] && [ "${AUTOONE_FG_AFTERSTRIP:-1}" != 0 ] && grep -q '^WHY .*FEATURE-GATE' "$v9t/why" 2>/dev/null; then
       local fgl fgs
       fgl=$(${AUTOONE_FEATGATE:-python3 -I $RR/featgate-rows.py} "$p" "$H" --missing "${AUTOONE_FGM_JSON:-/var/tmp/lane-nine/feature-gate-missing.json}" 2>/dev/null | sed -n 's/^FG-LABEL //p' | head -n 1)
-      if [ -z "$fgl" ]; then lg "NOTE #$p $h8 A197: the strip emptied the test row; featgate-rows --missing names no label"
+      if [ ! -e "$RR/PER-PR-GATED-ON" ]; then lg "NOTE #$p $h8 A197: per-PR gated rows off (Captain 21:25 AEDT); T:${fgl:-none} not placed"; fgl=
+      elif [ -z "$fgl" ]; then lg "NOTE #$p $h8 A197: the strip emptied the test row; featgate-rows --missing names no label"
       elif grep -qxF "LAB $fgl" "$v9t/carry" 2>/dev/null; then lg "NOTE #$p $h8 A197: T:$fgl is carried at this head (a launch record runs or ran it green)"
       else
         fgs=$(python3 -I -c 'import sys

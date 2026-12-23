@@ -1,4 +1,7 @@
 #!/bin/bash
+# L6 23 Dec (Captain 21:25 AEDT "accept your test cut suggestions", XO GO install-first): no per-PR feature-gated rows; the daily GitHub
+# full run covers every feature. Only the release cut (L6_CUT_FULL=1) or rr/PER-PR-GATED-ON passes. Exit 0: a skip, not a failure.
+[ "${L6_CUT_FULL:-0}" = 1 ] || [ -e /var/tmp/example-lane/rr/PER-PR-GATED-ON ] || { echo "GATED-OFF ${L6_TAGSFX:-?} ${1:0:8}: per-PR gated rows stopped (Captain 21:25 AEDT); nothing launched"; exit 0; }
 . /var/tmp/example-lane/rr/slotdefault.sh  # L9 2 Dec (XO): unset L6_SLOT -> slotpick.sh, never a fixed letter; no pick = no launch
 # L6 1 Dec (XO fix-now): queue the feature-gated rows a PR needs (gated-rows.py, direct crates; all rows on a Cargo.lock/Cargo.toml/migrations change). args: <head40> <base40>. Slot from L6_SLOT. Prints GATED-NONE when no row applies.
 (
