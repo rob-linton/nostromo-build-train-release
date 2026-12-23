@@ -1,0 +1,10 @@
+[Unit]
+Description=Every 10 min: rebuild rr/slot-expected-left.tsv (L6 23 Dec; slotpick falls back to list order when it is over 30 min old)
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=600
+Persistent=true
+
+[Install]
+WantedBy=timers.target

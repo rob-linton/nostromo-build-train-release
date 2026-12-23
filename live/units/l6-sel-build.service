@@ -1,0 +1,7 @@
+[Unit]
+Description=L6 slot-expected-left table builder (read-only on state.db; writes rr/slot-expected-left.tsv for slotpick's busy-slot tie-break)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/var/tmp/example-lane/rr
+ExecStart=/usr/bin/python3 -I /var/tmp/example-lane/rr/slot-expected-left-build.py

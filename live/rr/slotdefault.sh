@@ -38,6 +38,26 @@ if [ -z "${L6_SLOT:-}" ]; then
        _sd_unpick() { [ -n "${_sd_pick_slot:-}" ] || return 0; local _ul=${SLOTPICK_LEDGER:-/var/tmp/example-lane/rr/slotpick-recent.txt} _up
          _up=$(awk -v s="$_sd_pick_slot" -v t="${_sd_pick_t0:-0}" '$1 == "#" && $3 == "UNPICK" && $4 == s {u[$5] = 1; next} $1 == s && $2 ~ /^[0-9]+$/ && $2 + 0 >= t && !($2 in u) {p[++n] = $2} END {for (i = 1; i <= n; i++) if (!(p[i] in u)) {print p[i]; exit}}' "$_ul" 2>/dev/null)   # L6 23 Dec: skip a pick another refused caller already withdrew (two same-slot picks 1-4 s apart)
          [ -n "$_up" ] && echo "# $(date +%s) UNPICK $_sd_pick_slot $_up ${1:-refused}" >> "$_ul" 2>/dev/null; _sd_pick_slot=; }
+       # L6 23 Dec (observer ruling (c) via the XO): DUPCHECK BEFORE THE PICK. A lane-row or gated launch whose every test is
+       # already GREEN at this head (dupcheck.py SKIPALL with no FOLLOW line, i.e. nothing is waiting on a running row) is
+       # refused here, before slotpick, so it never writes a ledger pick, never charges a slot and never waits in the ordered
+       # picker's queue (the l6one...r rows: 43 refusals in 30 min on 23 Dec, each a pick). Same message and exit 3 as the
+       # after-pick check below, which stays as it was for everything else (SKIPALL held for a running row keeps its follower
+       # there). dupcheck.py is read-only. Off: rr/DUPCHECK-PREPICK-OFF or L6_DUPCHECK_PREPICK=0 (rr/DUPCHECK-OFF, L6_DUPCHECK=0
+       # turn both off). Any error or no answer = go on to the pick, as before.
+       case "$(basename "$0")" in queue-X-l1-rows-run.sh|queue-X-gated*.sh)
+         _pp_rr=$(dirname "${BASH_SOURCE[0]}")
+         if [ "${L6_DUPCHECK:-1}" = 1 ] && [ "${L6_DUPCHECK_PREPICK:-1}" = 1 ] && [ ! -e "$_pp_rr/DUPCHECK-OFF" ] && [ ! -e "$_pp_rr/DUPCHECK-PREPICK-OFF" ] && [ -r "$_pp_rr/dupcheck.py" ]; then
+           _pp_out=$(timeout 30 python3 -I "$_pp_rr/dupcheck.py" "$(basename "$0")" "${L6_NX_TAGPFX:-gated}${L6_TAGSFX:-}" "${L6_GATED_ONLY:-}" "$@" 2>/dev/null </dev/null)
+           if grep -qx SKIPALL <<< "$_pp_out" && ! grep -q '^FOLLOW ' <<< "$_pp_out"; then
+             _pp_tag="${1:-}"; case "$(basename "$0")" in queue-X-gated*) _pp_tag="${L6_NX_TAGPFX:-gated}${L6_TAGSFX:-}";; esac
+             _pp_h=; for _pp_a in "$@"; do [[ "$_pp_a" =~ ^[0-9a-f]{40}$ ]] && { _pp_h=${_pp_a:0:8}; break; }; done
+             _pp_drops=$(grep '^DROP ' <<< "$_pp_out" | cut -d' ' -f2- | tr '\n' ';')
+             echo "$(date -u +%FT%TZ) $_pp_tag ${_pp_h:-nohead} SKIPALL PREPICK $_pp_drops" >> "${DUPCHECK_LOG:-$_pp_rr/dupcheck.log}" 2>/dev/null
+             echo "DUP-NOT-LAUNCHED $_pp_tag ${_pp_h:-nohead}: every test is already green at this head ($_pp_drops); checked before the pick, no slot charged; nothing queued" | tee /dev/stderr; exit 3
+           fi
+         fi ;;
+       esac
        _sd_pick_t0=$(date +%s)
        L6_SLOT=$(SLOTPICK_TAGHINT="$_sd_hint" SLOTPICK_HOLD_OK=1 SLOTPICK_FASTPOLL_OK=1 SLOTPICK_DB=$_sd_db SLOTPICK_HEAVY=$_sd_heavy bash "$(dirname "${BASH_SOURCE[0]}")/slotpick.sh" </dev/null || true)
        # L6 3 Dec (XO): slotpick prints HOLD when every host is over rr/LOAD-HOLD. The row never vanishes and never STARTS on a

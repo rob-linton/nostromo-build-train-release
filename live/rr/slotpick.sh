@@ -955,6 +955,24 @@ MQF="$(dirname "$0")/SLOTPICK-MAX-QUEUED"; MQ=; mqskip=
 if [ -e "$MQF" ]; then MQ=$(awk 'NF == 2 && $1 == "max" && $2 ~ /^[0-9]+$/ {print $2 + 0; exit}' "$MQF" 2>/dev/null)
   if [ -z "$MQ" ] || [ "$MQ" -lt 1 ]; then say "DEPTH-CAP: rr/SLOTPICK-MAX-QUEUED has no valid \"max <n>\" line (n 1 or more): no cap"; MQ=; fi; fi
 best=; bestn=; lightempty=
+# L6 23 Dec (observer ruling via the XO; optimiser's replay): EXPECTED-LEFT TIE-BREAK. When BUSY slots tie on score, the row
+# joins the one whose current job (plus anything queued there) is expected to end first, read from rr/slot-expected-left.tsv
+# (slot-expected-left-build.py: per row stem and holder age, the median time left) through slotpick-tiebreak.py and the DB's
+# running/queued rows. Before, a tie went to the first letter in the list (l m n o t u ...), whatever ran there: rows waited
+# 15-48 min behind fresh long jobs while other slots freed in minutes. Only WHICH busy queue a row joins changes: no score,
+# threshold, PACE, LOAD-HOLD, stale skip, DEPTH CAP or free-slot pick changes (a free slot still scores lower and wins).
+# Table missing, unreadable or older than 30 min (SLOTPICK_TB_MAXAGE_S) -> list order, as before. Off: SLOTPICK_TIEBREAK=list
+# or the file rr/SLOTPICK-TIEBREAK-OFF. A pick the tie-break changed says one "TIEBREAK:" ledger line.
+declare -A TBEL; _tbd=; lbest=; bestq=0; TBSRC=
+tb_load() { _tbd=1; [ "${SLOTPICK_TIEBREAK:-expected}" = list ] && { TBSRC=off-env; return; }
+  [ -e "$(dirname "$0")/SLOTPICK-TIEBREAK-OFF" ] && { TBSRC=off-file; return; }
+  local x v; while read -r x v; do [ "$x" = "*" ] && x=dflt; [[ "$x" =~ ^([a-z0-9]{1,2}|dflt)$ && "$v" =~ ^[0-9]+$ ]] && TBEL[$x]=$v; done < <(timeout 10 python3 -I \
+    "${SLOTPICK_TB_HELPER:-$(dirname "$0")/slotpick-tiebreak.py}" "${SLOTPICK_TB_TABLE:-$(dirname "$0")/slot-expected-left.tsv}" \
+    "${SLOTPICK_TB_DB:-/home/reviewer/train-v3/state.db}" "${SLOTPICK_TB_MAXAGE_S:-1800}" 2>/dev/null </dev/null)
+  [ -n "${TBEL[*]:-}" ] && TBSRC=table || TBSRC=list-fallback; }
+tb_el() { echo "${TBEL[$1]:-${TBEL[dflt]:-}}"; }   # a busy slot with no DB row: a job of unknown kind at age 0 ("*")
+tb_better() { [ -n "$_tbd" ] || tb_load; [ "$TBSRC" = table ] || return 1; local a b; a=$(tb_el "$1"); b=$(tb_el "$2")
+  [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; }
 # Build-train session 10 Dec (performance only): the ledger is read ONCE for the 90 s pick count of every candidate (prc, at
 # the first read the scoring makes, under the lock, as before; '$1 == x && $2 > t' per slot, the same comparison), the host
 # is a map lookup and the load comparison with LO is made once per host (lgt); before, each score() call read the whole
@@ -995,8 +1013,20 @@ for x in "${L[@]}"; do
   score "$x"
   if [ -n "$MQ" ] && [ $(( Q > 0 ? Q - 1 : 0 )) -ge "$MQ" ]; then mqskip="$mqskip $x($(( Q > 0 ? Q - 1 : 0 )))"; continue; fi   # DEPTH CAP (above)
   [ $LIGHTPICK = 0 ] && is_heavy_ok "$x" && n=$(( n + 1 ))
-  if [ -z "$best" ] || [ "$n" -lt "$bestn" ]; then best=$x; bestn=$n; fi
+  if [ -z "$best" ] || [ "$n" -lt "$bestn" ]; then best=$x; bestn=$n; lbest=$x; bestq=$Q
+  elif [ "$n" = "$bestn" ] && [ "$Q" -gt 0 ] && [ "$bestq" -gt 0 ] && tb_better "$x" "$best"; then best=$x; bestq=$Q; fi   # busy tie: expected-left (above)
 done
+[ -n "$best" ] && [ -n "$lbest" ] && [ "$best" != "$lbest" ] && say "TIEBREAK: $best (expected left $(tb_el "$best")s) over list-order $lbest ($(tb_el "$lbest")s), score $bestn, $TBSRC"
+# L6 23 Dec (optimiser via the XO): STALENESS SIGNAL. When the tie-break is on and rr/slot-expected-left.tsv is missing or older
+# than SLOTPICK_TB_MAXAGE_S (built= header, else mtime), the picker is on list order without saying so: write ONE ledger line
+# "# <epoch> TIEBREAK-STALE fallback=list", at most once per 10 min (no such line in the ledger in the last 600 s), for the
+# watchdog and the scorecard. No line when the tie-break is switched off on purpose. Nothing else changes.
+if [ "${SLOTPICK_TIEBREAK:-expected}" != list ] && [ ! -e "$(dirname "$0")/SLOTPICK-TIEBREAK-OFF" ]; then
+  _tbf=${SLOTPICK_TB_TABLE:-$(dirname "$0")/slot-expected-left.tsv}; _tbb=
+  [ -r "$_tbf" ] && { _tbb=$(head -n 1 "$_tbf" 2>/dev/null | grep -o 'built=[0-9]*' | cut -d= -f2); [ -n "$_tbb" ] || _tbb=$(stat -c %Y "$_tbf" 2>/dev/null); }
+  if [ -z "$_tbb" ] || [ $(( $(date +%s) - _tbb )) -gt "${SLOTPICK_TB_MAXAGE_S:-1800}" ]; then
+    awk -v t=$(( $(date +%s) - 600 )) '$1 == "#" && $3 == "TIEBREAK-STALE" && $2 > t {f = 1} END {exit !f}' "$LED" 2>/dev/null \
+      || echo "# $(date +%s) TIEBREAK-STALE fallback=list" >> "$LED" 2>/dev/null; fi; fi
 [ -n "$lightempty" ] && say "light pick: a light slot is empty, so heavy slots (${HEAVY[*]}) were not candidates"
 if [ -z "$best" ] && [ -n "$mqskip" ]; then   # DEPTH CAP (above): every readable candidate is at the cap
   # L6 20 Dec (optimiser via XO, log only, no behaviour change): one "WAIT: CAP" line naming the head's kind (heavy = not a light
