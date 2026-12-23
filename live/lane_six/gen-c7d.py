@@ -1,0 +1,15 @@
+import sys
+h8='29ecd40c'
+tpl="T:{lab}|( D=$HOME/review_lane/raw/named; mkdir -p $D; R=$D/{h8}-{stem}-{short}.out; export SAMPLECI_TEST_REQUIRE_PREREQS=1; @TL@ cargo test --locked --no-fail-fast -p {crate}{feat} --test {bin} -- --test-threads=1{filt} > $R 2>&1; r=$?; echo \"RAW=$R rc=$r\"; grep -aE 'SELF-SKIP|OPT-IN' $R | head -n 5; grep -aE '^test result:' $R; grep -aE '^test .*FAILED$' $R | head -n 20; grep -aE -A6 'panicked at' $R | cut -c1-400 | head -n 30; n=$(grep -aoE 'test result: (ok|FAILED)\\. [0-9]+ passed' $R | grep -oE '[0-9]+ passed' | awk '{{s+=$1}} END{{print s+0}}'); echo \"PASSED=$n bar={bar}\"; [ \"$n\" -ge {bar} ] || {{ echo 'BAR-MISS want {bar}'; r=1; }}; exit $r )"
+chk="T:check-tests-{stem}|( D=$HOME/review_lane/raw/named; mkdir -p $D; R=$D/{h8}-{stem}-check.out; cargo check --locked {pk} --tests > $R 2>&1; r=$?; echo \"RAW=$R rc=$r\"; grep -aE '^(error|warning: unused)' $R | head -n 20; tail -n 3 $R; exit $r )"
+api=[('classification_label_write_invalidation_audit','api_21','',15),('pr_2026_12_22_chat_projects_via_chat_tests','api_25','',4),('pr_2026_12_22_s72_runner_half_tests','api_13','',12),('pr_2026_12_23_approval_replay_judges_afresh_tests','api_31','',1),('pr_2026_12_23_chat_card_reason_token_tests','api_tli_1','',6),('pr_2026_12_23_chat_floor_raise_in_write_tx_tests','api_30','',3),('pr_2026_12_23_chat_tool_write_judges_in_tx_tests','api_tli_0','',2),('pr_2026_12_23_chat_view_only_no_card_tests','api_tli_1','',4),('pr_2026_12_23_chat_write_locks_destination_tests','api_tli_1','',4),('pr_2026_12_23_write_judges_in_tx_tests','api_02','',1)]
+ag=[('sampleci-agent','conversation_wire',' --features runner',13),('sampleci-agent','engine',' --features pg,runner',209),('sampleci-agent','pr_2026_12_14_l12_work_write_approval_tests',' --features runner',5),('sampleci-agent','pr_2026_12_17_runner_chat_save_tests',' --features runner',5),('sampleci-mcp','pr_2026_12_03_s161_mcp_chat_turn_tests',' --features mcp-server',5),('sampleci-mcp','pr_2026_12_14_l12_work_run_plan_tests',' --features mcp-server',3),('sampleci-mcp','pr_2026_12_17_byte_plan_tests',' --features mcp-server',8),('sampleci-mcp','pr_2026_12_20_s16_7_folder_create_plan_tests',' --features mcp-server',2)]
+A=[chk.format(stem='l2c7a',h8=h8,pk='-p sample_project-api --features test-license-injection')]
+for i,(m,b,_,bar) in enumerate(api):
+    A.append(tpl.format(lab='api-'+m[:48],h8=h8,stem='l2c7a',short='a%d'%i,crate='sample_project-api',feat=' --features test-license-injection',bin=b,filt=' '+m+'::',bar=bar))
+G=[chk.format(stem='l2c7g',h8=h8,pk='-p sampleci-agent -p sampleci-mcp --features sampleci-agent/runner,sampleci-agent/pg,sampleci-mcp/mcp-server')]
+for i,(c,s,f,bar) in enumerate(ag):
+    lab=('agent-' if c=='sampleci-agent' else 'mcp-')+s[:48]+('-pg-runner' if s=='engine' else '')
+    G.append(tpl.format(lab=lab,h8=h8,stem='l2c7g',short='g%d'%i,crate=c,feat=f,bin=s,filt='',bar=bar))
+open('/tmp/lane_six/s-l2c7a-29ecd40c.txt','w').write('\n'.join(A)+'\n')
+open('/tmp/lane_six/s-l2c7g-29ecd40c.txt','w').write('\n'.join(G)+'\n')
