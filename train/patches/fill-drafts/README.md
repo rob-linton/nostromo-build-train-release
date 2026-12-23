@@ -24,6 +24,8 @@ every guard of a ready head (the marker once per head, live-dup-check, guest gat
 
 **A pass every minute since 23 Dec 2026 about 01:45Z** (the Captain: "start them every minute, not every 2 minutes"), by the timer drop-in `train-autoone-filldrafts.timer.d/every-minute.conf` (copy here).
 
+**At most 6 a pass since 23 Dec 2026 about 01:46Z** (the Captain: "and start 6 not 4"; `AUTOONE_FD_MAX=6` in the same drop-in).
+
 **Reserve 2 since 23 Dec 2026 about 01:45Z** (the Captain: "keep the margin at 2"), by the drop-in `~/.config/systemd/user/train-autoone-filldrafts.service.d/reserve.conf` (`Environment=AUTOONE_FD_RESERVE=2`; copy here). Undo: remove the drop-in, daemon-reload.
 
 **Note.** A draft's rows count toward the head's cap of two rows that ran (one build per PR head). If the draft turns ready
