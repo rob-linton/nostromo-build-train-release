@@ -75,3 +75,11 @@ lowered); remove both files.
 **Correction (the observer and the reviewer, 22 Dec about 23:5xZ):** an earlier note here said `After=multi-user.target`
 with `WantedBy=multi-user.target` was an ordering cycle at boot. It is not: `systemd-analyze verify` on systemd 259
 reports no cycle for that pair. The line was not needed and stays out.
+
+**The waiter brake, as ruled by the observer (23 Dec 2026 about 00:08Z):** compare rustc-sem waiters per COMPILING row in
+an on block against the previous off block's median of the same ratio; trip (remove `~/locks/CPU-WEIGHT`) on 1.5 times
+that for five minutes. Raw waiters move with the slot fill and with rustc-sem N, which are not the weight. Held altogether
+for the half hour from about 00:08Z while L6 steps N 24 to 36 to 48 (the observer's direction: 36 now, 48 after ten
+minutes if cores stay idle while compiles queue, back to 24 on CPU pressure over about 40% for five minutes or on timeouts).
+The load-red brake and RUST-OVERLAP-OFF stay as written. Analysis takes on and off from the TSV's state column, minute
+by minute: 1200-second blocks do not repeat on the hour.
