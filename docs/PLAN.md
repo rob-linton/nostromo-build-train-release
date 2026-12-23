@@ -800,3 +800,13 @@ red (fixed by change-revision-d25dfe6f2), and 2 real catches the PR's own test f
 change-revision-30eeafa1c brightness_blind_colour_ratchet_test). The optimiser recommended keep, with `--concurrency=4` (A212).
 
 His answer, verbatim: [private quotation omitted]. T:frontend-unit stays whole per PR, at `--concurrency=4`.
+
+### Reversed by the Captain the same evening (about 21:20 AEDT)
+
+His words, verbatim: [private quotation omitted]. So T:frontend-unit no longer runs whole per
+PR: a frontend PR runs its own frontend test files, as the chat suite does since his 00:42 AEDT order (T:chat-named-tests).
+The whole frontend suite keeps running once a day at main's tip in the GitHub full run (`T:fe-full`,
+`train/github-full-run/runner/steps.main.txt`). The safety trade he accepted: on 23 Dec the whole suite caught 2 faults
+in a day (change-revision-77fa6ddb1, change-revision-30eeafa1c, app-wide lint and core tests) that a PR's own tests miss; such a fault now shows at the daily
+full run, after merge. To build: L6's placer (a frontend named-tests step from the PR's changed `frontend/test` files)
+and L9's signer (credit the frontend unit by that step), through the XO; install first, the observer reviews after.
