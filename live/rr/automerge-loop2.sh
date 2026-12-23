@@ -33,6 +33,16 @@ while [ $(date +%s) -lt $end ]; do
     if [ "$(python3 $RR/merge-hold-skip.py check $p 2>/dev/null </dev/null)" = SKIP ]; then
       echo "$p $h $(date +%s) HOLD-SKIP: hold label, hold file and release PRs unchanged since its last hold refusal" >> $UD/chain-skip-main.txt
       echo "HOLD-SKIP #$p (hold unchanged since its last refusal: not polled)"; continue; fi
+    # L6 23 Dec (XO priority, observer's train finding: a HOLD found at squash time STOPPED the head and it sat signed and green
+    # until a person re-queued it; one merge 03:50-04:20 AEDT with 17-18 slots busy). HELD = SKIP, NOT STOP: a line whose
+    # rr/HOLD-<PR>.txt exists keeps its queue line and is left out of the chain this round (a chain-skip line, as HOLD-SKIP
+    # writes), so it neither merges nor blocks a line behind it; the round after its hold is lifted (the file moved to
+    # rr/retired/) it merges as usual, with no hand re-queue. A held head still cannot merge: the squash-time re-read below
+    # still refuses, and now keeps the line too. In plain English: a hold makes a change wait in the queue, it no longer
+    # throws it out of the queue.
+    if [ -e "$RR/HOLD-$p.txt" ]; then
+      echo "$p $h $(date +%s) HELD-WAIT: rr/HOLD-$p.txt present (queue line kept)" >> $UD/chain-skip-main.txt
+      echo "HELD-WAIT #$p ${h:0:8} (rr/HOLD-$p.txt present: queue line kept, looked at again next round)"; continue; fi
     # L6 23 Dec (XO PR-hour cut, install first; observer's bounds): TRANSPORT RETRY. A merge-step STOP of one of exactly three
     # transport shapes (the push's "git push rc=124", "net/http: TLS handshake timeout", DART-OVERLAP's own "reason=timeout after
     # 900s") keeps its queue line and writes rr/transport-retry/<PR>-<head12> "WAIT <epoch> <stop>"; this check skips the line for
@@ -59,6 +69,10 @@ while [ $(date +%s) -lt $end ]; do
       # L6 18 Dec (observer YES 21:56 AEDT via XO): the squash-time hold re-read (mp-holdcheck.sh) could not read the labels = a GitHub
       # blip, retried next round like mergeable UNKNOWN. ONLY that STOP: a real hold (file or label) still stops below.
       *STOP*"unreadable at squash time"*) echo "RETRY-NEXT-ROUND #$p (hold re-read could not read the labels)";;
+      # L6 23 Dec (same cure): a hold FILE found by the squash-time re-read (written after the check above, during this step)
+      # keeps the queue line like HELD-WAIT; a hold LABEL found there still stops as before.
+      *STOP*"HOLD-REREAD #$p"*"HOLD-$p.txt present at s"*) echo "$p $h $(date +%s) HELD-WAIT: squash-time rr/HOLD-$p.txt (queue line kept)" >> $UD/chain-skip-main.txt
+        echo "HELD-WAIT #$p ${h:0:8} (squash-time re-read found rr/HOLD-$p.txt: queue line kept, not stopped)";;
       *STOP*"(git push rc=124)"*|*STOP*"net/http: TLS handshake timeout"*|*STOP*"DART-OVERLAP STOP-CANNOT-RUN"*"reason=timeout after 900s"*)
         if [ ! -e "$RR/transport-retry/$p-${h:0:12}" ]; then mkdir -p $RR/transport-retry; echo "WAIT $(date +%s) ${o:0:200}" > "$RR/transport-retry/$p-${h:0:12}"
           echo "TRANSPORT-RETRY #$p ${h:0:8}: queue line kept, one re-run in ${AML_TRANSPORT_WAIT_S:-300} s (transport stop: ${o:0:120})"
