@@ -1,0 +1,7 @@
+[Unit]
+Description=Build train: auto-one FILL-DRAFTS pass (draft heads into free slots above a reserve of 4; switch rr/FILL-DRAFTS)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /var/tmp/example-lane/rr/auto-one.sh --fill-drafts
+TimeoutStartSec=900
