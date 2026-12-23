@@ -115,6 +115,7 @@ hostrun() { local t; t=$(left); [ "$t" -gt 20 ] || return 124; timeout -k 10 "$t
 prep=$(hostrun "set -u; B=\$HOME/$HB; mkdir -p \$B && exec 9>>\$B/.clone.lock && flock -w 120 9 || { echo DARTOV-PREP-FAIL lock; exit 1; }
   if [ ! -d \$B/clone/.git ]; then git clone -q --no-checkout --local \$HOME/sample_project \$B/clone || { echo DARTOV-PREP-FAIL clone; exit 1; }; fi
   find \$B -mindepth 1 -maxdepth 1 -type d -name '[0-9a-f]*-[0-9]*' -mmin +180 -exec rm -rf {} + 2>/dev/null; git -C \$B/clone worktree prune
+  [ -e \$HOME/review_lane/DARTOV-NO-LOCAL-SEED ] || timeout 120 git -C \$B/clone fetch -q --no-tags \$HOME/sample_project '+refs/remotes/origin/main:refs/remotes/origin/main' '+refs/remotes/origin/integration/ExampleOrg-agents:refs/remotes/origin/integration/ExampleOrg-agents' 2>/dev/null || true   # L6 23 Dec (transport only): seed the clone from the host's own clone, so the push below sends only the merge and the head, not six days of main
   mkdir \$B/$RID || { echo DARTOV-PREP-FAIL run dir $RID exists; exit 1; }; echo DARTOV-PREP-OK $RID" </dev/null 2>&1); prc=$?
 if ! printf '%s\n' "$prep" | grep -q "^DARTOV-PREP-OK $RID"; then
   pw="reason=host prep on $HOSTN failed (rc=$prc): $(printf '%s' "$prep" | tail -n 2 | tr '\n' ' ' | cut -c1-200)"
