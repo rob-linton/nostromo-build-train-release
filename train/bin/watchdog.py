@@ -2157,6 +2157,10 @@ def _rv_path_kind(p):
     if low.startswith(("docs/", "documentation/")) or name.endswith(".md"):
         return "doc"
     parts = low.split("/")
+    # 24 Dec 2026 (L6, optimiser): a backend/ or tools/ test can loosen a server check, so it decides (L9); only Dart
+    # test-only changes (frontend/, chat/, other Dart) stay with L7
+    if low.startswith(("backend/", "tools/")):
+        return "code"
     if "test" in parts[:-1] or "tests" in parts[:-1] or name.endswith("_test.dart"):
         return "test"
     if low.startswith("frontend/"):

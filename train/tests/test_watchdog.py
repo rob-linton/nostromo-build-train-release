@@ -3635,7 +3635,7 @@ def review_verdict_wait_reader_from_paths():
     eq(W.review_reader(19189, d, ch)[0], "L16", "frontend only (plus its test), L15's branch: L16")
     eq(W.review_reader(19068, d, ch)[0], "L18", "frontend only, L16 named in the title: L18")
     eq(W.review_reader(19300, d, ch)[0], "L7", "i18n only: L7")
-    eq(W.review_reader(19180, d, ch)[0], "L7", "test only: L7")
+    eq(W.review_reader(19180, d, ch)[0], "L9", "a backend test only: L9 (24 Dec: a server test can loosen a check)")
     eq(W.review_reader(19301, d, ch)[0], "L9", "a backend src file beside the screen: L9")
     eq(W.review_reader(19302, d, ch), ("L9", "by paths (frontend only, but no S23 author lane: L9)"), "no S23 author: L9")
     eq(W.review_reader(19303, d, ch), ("L9", None), "files not all known (2 of 3 named): L9 by default")
@@ -3652,6 +3652,19 @@ def review_verdict_wait_reader_from_paths():
     assert "for L7's review verdict" in m and "L8 if L7 is silent" in m, m
     eq(got["REVIEW-VERDICT-WAIT #89183"].evidence["reader"], "L16", "the reader is in the evidence too")
     shutil.rmtree(d)
+
+
+@case
+def review_verdict_reader_backend_tests_are_code():
+    """24 Dec 2026: a backend/ or tools/ test-only change pages L9; a Dart test-only change stays with L7."""
+    eq(W._rv_path_kind("backend/crates/sample_project-api/tests/pr_x_tests.rs"), "code", "backend test: code")
+    eq(W._rv_path_kind("tools/sampleci-ctl/tests/t.rs"), "code", "tools test: code")
+    eq(W._rv_path_kind("chat/test/chat/a_test.dart"), "test", "chat Dart test: test")
+    eq(W._rv_path_kind("frontend/test/b_test.dart"), "test", "frontend Dart test: test")
+    ch = {"p": {"16950": {"files": ["backend/crates/sample_project-api/tests/x_tests.rs"], "nfiles": 1},
+                "16951": {"files": ["chat/test/chat/a_test.dart"], "nfiles": 1}}}
+    eq(W.reader_by_paths(16950, ch)[0], "L9", "a backend test-only change pages L9")
+    eq(W.reader_by_paths(16951, ch)[0], "L7", "a chat test-only change pages L7")
 
 
 @case
