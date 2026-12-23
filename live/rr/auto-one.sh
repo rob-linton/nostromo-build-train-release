@@ -96,12 +96,12 @@ skip() { local raw=; [ "$1" = -r ] && { raw=1; shift; }   # -r (RELOOK v2 (b)): 
 # source of truth: L6's form prints the failing test names ([E] lines + 25 lines after each) and exits with flutter's rc, where a bare
 # "| tail -n 60" hid them. A missing file, or one with no T:frontend-unit| line, falls back to the old literal below. Label kept (coverage).
 FEU=$(grep -a -m1 '^T:frontend-unit|' "${AUTOONE_FEU_FILE:-/tmp/lane_six/s-feu.txt}" 2>/dev/null) || \
-FEU="T:frontend-unit|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; cd ../frontend && flutter pub get > /dev/null || exit 9; flutter test 2>&1 | tail -n 60'"
+FEU="T:frontend-unit|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; cd ../frontend && flutter pub get > /dev/null || exit 9; flutter test --concurrency=4 2>&1 | tail -n 60'"
 # L6 15 Dec (XO MAIN RED MAJOR, observer repeat-preventer): chat analyze now runs as the tip check flutter-analyze-chat does
 # (tipcheck/run.sh:68: cd chat && flutter analyze --no-pub, infos FATAL, whole package); was --no-fatal-infos lib test (#86576 info slipped).
 # S13.19 (L6 14 Dec): the paths that trigger T:agent-eval-py (step (f)); the step itself is rr/aev-step.txt (@H8@ = head8).
 TOOLDEF_RE='^(backend/crates/sampleci-agent/src/(chat_tools|contract)\.rs|backend/crates/sampleci-mcp/src/contract\.rs|chat/lib/features/mcp/dispatch/mcp_tool_mapping\.dart|chat/lib/features/mcp/contract/[^/]+\.dart)$'
-TOOLDEF_STEP='T:reader-chat-contract-tests|bash -o pipefail -c '"'"'export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null || exit 9; o=$(mktemp); flutter test test/mcp/mcp_contract_test.dart test/chat/s13_10_every_tool_titled_test.dart test/agents/s13_10_card_edit_test.dart > $o 2>&1; r=$?; grep -E "\[E\]|Expected:|Actual:|Which:" $o | head -n 30; tail -n 8 $o; git checkout -q -- pubspec.lock 2>/dev/null; rm -f $o; exit $r'"'"''
+TOOLDEF_STEP='T:reader-chat-contract-tests|bash -o pipefail -c '"'"'export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null || exit 9; o=$(mktemp); flutter test --concurrency=4 test/mcp/mcp_contract_test.dart test/chat/s13_10_every_tool_titled_test.dart test/agents/s13_10_card_edit_test.dart > $o 2>&1; r=$?; grep -E "\[E\]|Expected:|Actual:|Which:" $o | head -n 30; tail -n 8 $o; git checkout -q -- pubspec.lock 2>/dev/null; rm -f $o; exit $r'"'"''
 LICEDGE_RE='^backend/crates/(sample_project-auth/src/license\.rs|sample_project-api/src/(licence_features|routes/license|routes/features|tasks/license_reconcile)\.rs|sample_project-db/src/models/settings\.rs)$'
 I18NEDGE_RE='^((chat|frontend)/assets/i18n/[^/]+\.json|scripts/i18n-seed-validate\.py)$'
 AEV_RE='^(backend/crates/sampleci-agent/src/(engine|runner|instructions|effort|contract)\.rs|backend/crates/sampleci-agent/src/bin/|backend/crates/sample_project-inference/src/adapters/common\.rs|backend/crates/sampleci-mcp/skills/|tools/agent-eval/)'
@@ -643,7 +643,7 @@ for w in why:
                 note(f'T {pk}: not a Flutter package (no sdk: flutter in pubspec.yaml; dart test form not automated: hand row)'); continue
             # observer (b) 19:32 AEDT: --enforce-lockfile where the package has a pubspec.lock at the head; plain pub get only without one
             pg = 'flutter pub get --enforce-lockfile' if run(['git', '-C', G, 'ls-tree', '--name-only', H, f'{pk}/pubspec.lock'], 60).strip() else 'flutter pub get'
-            S.append(f'T:{lb}|( set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | grep 3.44.2 > /dev/null || {{ echo NO-FLUTTER-3.44.2; exit 7; }}; cd ../{pk} && {pg} > /dev/null || exit 9; flutter test 2>&1 | tail -n 40 )')
+            S.append(f'T:{lb}|( set -o pipefail; export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | grep 3.44.2 > /dev/null || {{ echo NO-FLUTTER-3.44.2; exit 7; }}; cd ../{pk} && {pg} > /dev/null || exit 9; flutter test --concurrency=4 2>&1 | tail -n 40 )')
             continue
         if re.match(r'T: unit frontend: no green step', w):
             if not have_lab('frontend-unit'): S.append(E('FEU9'))
