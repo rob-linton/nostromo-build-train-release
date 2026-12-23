@@ -3683,12 +3683,15 @@ def review_verdict_wait_s23_screen_fix_warns():
     open(os.path.join(d, "crit-prs.txt"), "w").write("# header\n86962 L12 44 CRIT package 4\n")
     open(os.path.join(d, "HOLD-86963.txt"), "w").write("HOLD #86963 (L16 screen): kind b; CRIT cure for a main red\n")
     ch = {"p": {"86960": {"head": "PR/s23-l18-b21", "t": "fix(s23): L18 batch", "files": [ui], "nfiles": 1},
-                "86961": {"head": "PR/other", "t": "[S23] banner words", "files": ["chat/lib/x.dart"], "nfiles": 1},
+                "86961": {"head": "PR/other", "t": "[S23] banner words", "files": [ui], "nfiles": 1},
+                "86965": {"head": "PR/other", "t": "[S23] screen + chat", "files": [ui, "chat/lib/x.dart"], "nfiles": 2},
+                "86966": {"head": "PR/s23-l16-q", "t": "q", "files": [ui], "nfiles": 3},
                 "86962": {"head": "PR/s23-l16-y", "t": "y", "files": [ui], "nfiles": 1},
                 "86963": {"head": "PR/s23-l16-z", "t": "z", "files": [ui], "nfiles": 1},
                 "86964": {"head": "PR/chat-x", "t": "fix(chat): x", "files": ["chat/lib/x.dart"], "nfiles": 1}}}
-    w = "".join(f"{n}\t{H1}\t2026-12-15T14:24:48Z\t{NOW - 1800}\n" for n in (86960, 86961, 86962, 86963, 86964))
-    f = healthy(review_verdict=_rv_files(RV_HEADER, w), open_heads={n: H1 for n in (86960, 86961, 86962, 86963, 86964)},
+    ns = (86960, 86961, 86962, 86963, 86964, 86965, 86966)
+    w = "".join(f"{n}\t{H1}\t2026-12-15T14:24:48Z\t{NOW - 1800}\n" for n in ns)
+    f = healthy(review_verdict=_rv_files(RV_HEADER, w), open_heads={n: H1 for n in ns},
                 rr_dir=d, pr_changes_v=ch)
     got = {a.id: a.severity for a in W.rule_review_verdict_wait(f)}
     eq(got["REVIEW-VERDICT-WAIT #86960"], "warn", "S23 branch, frontend screens only: warn")
@@ -3696,6 +3699,8 @@ def review_verdict_wait_s23_screen_fix_warns():
     eq(got["REVIEW-VERDICT-WAIT #86962"], "page", "S23 but on crit-prs.txt: page")
     eq(got["REVIEW-VERDICT-WAIT #86963"], "page", "S23 but its hold names CRIT: page")
     eq(got["REVIEW-VERDICT-WAIT #86964"], "page", "not S23: page")
+    eq(got["REVIEW-VERDICT-WAIT #86965"], "page", "[S23 title but a chat/lib file decides something: page")
+    eq(got["REVIEW-VERDICT-WAIT #86966"], "page", "S23 branch but the file list is not all known: page")
     shutil.rmtree(d)
 
 

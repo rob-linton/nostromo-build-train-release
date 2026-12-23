@@ -2250,6 +2250,11 @@ def review_wait_severity(pr, src, rr_dir=None, changes=None):
             _S23_BRANCH.search(str(meta.get("head") or "")) or _S23_TITLE.search(str(meta.get("t") or "")))
         if not s23:
             return "page"
+        # 24 Dec 2026 (L9's read via L6): an S23 branch or title alone is not enough; warn only when every file is known
+        # and none decides something ("code"); an unknown file list pages
+        files = list(meta.get("files") or [])
+        if not files or len(files) < int(meta.get("nfiles") or 0) or any(_rv_path_kind(str(x)) == "code" for x in files):
+            return "page"
         if pr in _crit_prs(rr_dir):
             return "page"
         try:
