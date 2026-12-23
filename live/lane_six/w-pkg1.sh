@@ -3,7 +3,7 @@ T=l6pkd-7fe4d8e5-5; S8=7fe4d8e5
 q() { python3 -c "
 import sqlite3,sys; c=sqlite3.connect('file:/home/reviewer/train-v3/state.db?mode=ro',uri=True)
 r=c.execute(\"select state,rc from rows where tag=?\",(sys.argv[1],)).fetchone(); print(*(r or ('none','')))" "$1"; }
-for i in $(seq 1 170); do set -- $(q $T); [ "$1" = ended ] && break; sleep 20; done
+for i in $(seq 1 400); do set -- $(q $T); [ "$1" = ended ] && break; sleep 20; done
 echo "row $T state=$1 rc=${2:-} $(date -u +%H:%M:%SZ)"
 timeout 90 bash /var/tmp/lane-fleet/bh.sh worker_b run "grep -aE '^== rc=' ~/review_lane/detached/$T.log; cd ~/review_lane/artifacts/main-walk-$S8 && ls -la && sha256sum *.deb *.tar.gz 2>/dev/null"
 [ "$1" = ended ] && [ "${2:-}" = 0 ] || { echo NOT-GREEN; exit 2; }
