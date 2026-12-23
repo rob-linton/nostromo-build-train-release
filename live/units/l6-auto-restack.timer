@@ -1,0 +1,10 @@
+[Unit]
+Description=Build train: auto-restack pass every 10 min (XO GO 24 Dec; off: rr/AUTO-RESTACK-OFF; L6)
+
+[Timer]
+OnCalendar=*:0/10
+AccuracySec=10s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,11 @@
+# l6-auto-restack (L6 24 Dec 2026): one auto-restack pass. Design: optimiser (build-train train/patches/auto-restack/README.md @ae97fc21).
+# XO GO "build and install, with the observer's four bounds"; install first (Captain 12 Dec). Off switch: rr/AUTO-RESTACK-OFF. Owner L6.
+[Unit]
+Description=Build train: auto-restack pass (XO GO 24 Dec; bounds: clean merges only, holds respected, once per PR per main fix, cost after 1 h; L6)
+Documentation=file:/var/tmp/example-lane/rr/auto-restack.sh
+
+[Service]
+Type=oneshot
+WorkingDirectory=/var/tmp/example-lane/rr
+ExecStart=/usr/bin/env -i HOME=/home/reviewer USER=developer LOGNAME=developer LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/1000 PATH=/home/reviewer/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin /bin/bash /var/tmp/example-lane/rr/auto-restack.sh
+TimeoutStartSec=600

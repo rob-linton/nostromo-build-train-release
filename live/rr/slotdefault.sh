@@ -6,8 +6,15 @@
 # The head is the first 40-hex argument of the queue-X script; the PR number, when the hint names one (#NNNN), gives the real
 # base. rr/docs_no_rows.py decides (it never skips a commit already on main or an integration branch, nor a cut row tag).
 . "$(dirname "${BASH_SOURCE[0]}")/docsonly.sh"
+# L6 24 Dec (XO ruling 9; observer YES before install): a row whose steps are ALL T:reader-* steps still launches at a
+# docs-only head, so the signer's READERS-OWN-T need (a test that reads the changed doc) can be met. One non-reader step, or
+# no step-shaped argument at all, keeps the docs-only rule exactly as before.
+_do_ns=0; _do_rdr=1; for _do_s in "$@"; do [[ "$_do_s" =~ ^T:[A-Za-z0-9_.:-]+\| ]] || continue; _do_ns=$((_do_ns + 1)); [[ "$_do_s" == T:reader-* ]] || _do_rdr=0; done
+[ "$_do_ns" -gt 0 ] || _do_rdr=0
+[ -e "$(dirname "${BASH_SOURCE[0]}")/DOCS-READER-OFF" ] && _do_rdr=0   # off switch: touch rr/DOCS-READER-OFF (observer 24 Dec)
 for _do_a in "$@"; do if [[ "$_do_a" =~ ^[0-9a-f]{40}$ ]]; then
   _do_p=$(grep -oE '#[0-9]{4,6}' <<< "${SLOTPICK_TAGHINT:-}" | head -n 1 | tr -d '#')
+  if [ "$_do_rdr" = 1 ]; then echo "DOCS-READER-ROW ${_do_a:0:8} $(basename "$0"): $_do_ns reader step(s) only; launches even at a docs-only head (XO ruling 9, 24 Dec)" >&2; break; fi
   if l6_docsonly "$_do_a" "$_do_p" "$* ${SLOTPICK_TAGHINT:-} ${L6_FETAG:-} ${L6_CHATTAG:-} ${L6_TAGSFX:-}"; then
     echo "DOCS-ONLY-NO-ROW ${_do_a:0:8} $(basename "$0"): ${L6_DOCSONLY_WHY:-} (Captain order 9 Dec); nothing launched"; exit 0; fi; break; fi; done
 if [ -z "${L6_SLOT:-}" ]; then
