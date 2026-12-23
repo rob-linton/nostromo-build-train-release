@@ -4,8 +4,8 @@
 # (the operator reports SHAs from there and automerge.log), and the queue is re-read at once (the next PR sims against
 # the new tip). A STOP on one PR moves its line to rr/automerge-stopped.txt and the loop goes on with the rest; only a
 # TREE-DIFF (tree != sim after a merge) exits 2. Rounds every 60 s. 115-min cap (exit 5; re-arm).
-RR=/var/tmp/example-lane/rr; UD=${UNION_DIR:-/var/tmp/lane-nine/union}; Q=$RR/automerge-queue.txt; M=$RR/automerge-merged.txt; SQ=$RR/automerge-stopped.txt
-end=$(( $(date +%s) + 6900 )); touch $Q
+RR=${AML_RR:-/var/tmp/example-lane/rr}; UD=${UNION_DIR:-/var/tmp/lane-nine/union}; Q=$RR/automerge-queue.txt; M=$RR/automerge-merged.txt; SQ=$RR/automerge-stopped.txt
+end=$(( $(date +%s) + ${AML_RUN_S:-6900} )); touch $Q
 while [ $(date +%s) -lt $end ]; do
   # XO 2 Dec (Captain 07:50; #85176 hand-merged unseen): a main tip this loop did not merge = HOLD-MAIN + union steps on it
   # (rr/main-tip-guard.sh); exit 7 on a NEW foreign tip so the operator relays it to the XO; 3 = could not look (hold this round).
@@ -33,6 +33,16 @@ while [ $(date +%s) -lt $end ]; do
     if [ "$(python3 $RR/merge-hold-skip.py check $p 2>/dev/null </dev/null)" = SKIP ]; then
       echo "$p $h $(date +%s) HOLD-SKIP: hold label, hold file and release PRs unchanged since its last hold refusal" >> $UD/chain-skip-main.txt
       echo "HOLD-SKIP #$p (hold unchanged since its last refusal: not polled)"; continue; fi
+    # L6 23 Dec (XO PR-hour cut, install first; observer's bounds): TRANSPORT RETRY. A merge-step STOP of one of exactly three
+    # transport shapes (the push's "git push rc=124", "net/http: TLS handshake timeout", DART-OVERLAP's own "reason=timeout after
+    # 900s") keeps its queue line and writes rr/transport-retry/<PR>-<head12> "WAIT <epoch> <stop>"; this check skips the line for
+    # AML_TRANSPORT_WAIT_S (300 s), then marks it USED and lets the same step run again. Nothing is recorded as passed. A second
+    # transport STOP at that head (marker present), or any other STOP, is stopped exactly as before. In plain English: a network
+    # blip gets one second try five minutes later; anything else still stops for a person.
+    trf=$RR/transport-retry/$p-${h:0:12}
+    if [ "$(cut -d' ' -f1 "$trf" 2>/dev/null)" = WAIT ]; then
+      [ $(( $(date +%s) - $(cut -d' ' -f2 "$trf") )) -lt ${AML_TRANSPORT_WAIT_S:-300} ] && continue
+      sed -i '1s/^WAIT /USED /' "$trf"; echo "TRANSPORT-RETRY-RUN #$p ${h:0:8}: the one re-run after a transport stop"; fi
     # L6 15 Dec (window priority, shaped like HOLD-SKIP): WAIT only on the exact word; any other output (GO, a crash, a timeout)
     # merges as usual (fail open). Queue line KEPT; the "waits behind window" line is logged once per P head (automerge.log).
     # Never waits: the window PR itself, a live crit=redfix line in rr/crit-prs.txt.
@@ -49,6 +59,10 @@ while [ $(date +%s) -lt $end ]; do
       # L6 18 Dec (observer YES 21:56 AEDT via XO): the squash-time hold re-read (mp-holdcheck.sh) could not read the labels = a GitHub
       # blip, retried next round like mergeable UNKNOWN. ONLY that STOP: a real hold (file or label) still stops below.
       *STOP*"unreadable at squash time"*) echo "RETRY-NEXT-ROUND #$p (hold re-read could not read the labels)";;
+      *STOP*"(git push rc=124)"*|*STOP*"net/http: TLS handshake timeout"*|*STOP*"DART-OVERLAP STOP-CANNOT-RUN"*"reason=timeout after 900s"*)
+        if [ ! -e "$RR/transport-retry/$p-${h:0:12}" ]; then mkdir -p $RR/transport-retry; echo "WAIT $(date +%s) ${o:0:200}" > "$RR/transport-retry/$p-${h:0:12}"
+          echo "TRANSPORT-RETRY #$p ${h:0:8}: queue line kept, one re-run in ${AML_TRANSPORT_WAIT_S:-300} s (transport stop: ${o:0:120})"
+        else python3 /var/tmp/lane-nine/qedit.py $Q drop $p $h >/dev/null; echo "$(date -u +%TZ) $p $h $t :: $o" >> $SQ; echo "STOPPED #$p -> automerge-stopped.txt (transport stop after its one retry)"; fi;;
       *STOP*) python3 /var/tmp/lane-nine/qedit.py $Q drop $p $h >/dev/null; echo "$(date -u +%TZ) $p $h $t :: $o" >> $SQ; echo "STOPPED #$p -> automerge-stopped.txt";;
       # L6 3 Dec (XO 01:5x ruling (b), L9 main-chain port, review HIGH-1): an item-specific, lasting refusal goes to
       # union/chain-skip-main.txt so union-chain.sh leaves that member out (15 min, refreshed each round) instead of chaining
@@ -69,4 +83,4 @@ while [ $(date +%s) -lt $end ]; do
     esac
   done 3< $qsrc; [ -n "$wq" ] && rm -f "$wq"   # L6 15 Dec: the window PR's line first while live; else the queue as is
   [ $merged = 1 ] && continue
-  sleep 60; done; echo AUTOMERGE-LOOP-CAP; exit 5
+  sleep ${AML_ROUND_SLEEP:-60}; done; echo AUTOMERGE-LOOP-CAP; exit 5

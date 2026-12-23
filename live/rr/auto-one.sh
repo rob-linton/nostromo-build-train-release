@@ -208,6 +208,108 @@ steps() {  # steps <PR> <head40> <base-ref>: the l6one steps, one per line (empt
         echo "T:i18n-$d-$lg|( cd .. && python3 scripts/i18n-seed-validate.py --en $d/assets/i18n/en.json --target $f --lang $lg )"
       done; done; fi
   return 0; }
+# why_round <PR> <head40> <base-branch> (L6 23 Dec, observer's placer idea; rr/PLACE-FROM-ROUND, absent = off): the signer's reasons for
+# this head taken from its newest COMPLETE round in its own log (autosign-timer.log) instead of a fresh grade (35-55 s a head), printed in
+# why_read's exact shape. Prints NOTHING and returns 1 (the caller grades as today) unless ALL hold: the round names this head (same h8)
+# once, REFUSE, base main; main has not moved since the round's start (no AUTOMERGED to main after it, and ls-remote main = the last
+# merge before it); every reason is T:/G:/A: (never R:/V:/C: or any other kind); fewer than 8 reasons printed (the log keeps 8); no
+# reason cut by the log's 4220-char limit; no FEATURE-GATE-MISSING line; if a G: reason is named, fewer than 4 notes printed (a kept
+# gate note could be hidden); no row at this head launched, queued, started or ended since the round's start (state.db, launch records),
+# and no autoarm.log line for this head since then (an arm placed after the round makes its A: reason stale).
+why_round() {
+  [ -e "${AUTOONE_PFR_FILE:-$RR/PLACE-FROM-ROUND}" ] || return 1
+  [ "$3" = main ] || return 1
+  python3 -I - "${AUTOONE_PFR_LOG:-/var/tmp/lane-nine/autosign-timer.log}" "$1" "$2" "${AUTOONE_PFR_LSREMOTE:-ls-remote:$G}" "${AUTOONE_PFR_MERGELOG:-$RR/automerge.log}" \
+    "${AUTOONE_STATEDB:-/home/reviewer/train-v3/state.db}" "$RR/launch" "${AUTOONE_PFR_ARMLOG:-$RR/autoarm/autoarm.log}" 2>/dev/null </dev/null 7>&- 8>&- <<'PY'
+import calendar, glob, json, os, re, sqlite3, sys, time
+lf, p, H, lr, mlf, db, ld, alf = sys.argv[1:9]
+def no(): sys.exit(1)
+def ts(s): return calendar.timegm(time.strptime(s, '%Y-%m-%dT%H:%M:%SZ'))
+with open(lf, 'rb') as fh:
+    fh.seek(0, 2); n = fh.tell(); fh.seek(max(0, n - 6 * 1024 * 1024)); L = fh.read().decode('utf-8', 'replace').split('\n')
+done = [i for i, l in enumerate(L) if re.match(r'== round \d+ done in \d+ s$', l)]
+if not done: no()
+de = done[-1]; N = re.match(r'== round (\d+) done', L[de]).group(1)
+rs = [i for i in range(de - 1, -1, -1) if re.match(r'== (\S+) round ' + N + r' ready:', L[i])]
+if not rs: no()
+r0 = rs[0]; T0 = ts(re.match(r'== (\S+) round', L[r0]).group(1)); B = L[r0 + 1:de]
+if any(re.match(r'== ', l) for l in B): no()
+hd = [i for i, l in enumerate(B) if l.startswith(f'#{p} ')]
+if len(hd) != 1: no()
+m = re.match(r'#(\d+) ([0-9a-f]{8}) base=(\S+) (\S+)', B[hd[0]])
+if not m or m.group(2) != H[:8] or m.group(3) != 'main' or m.group(4) != 'REFUSE': no()
+blk = []
+for l in B[hd[0] + 1:]:
+    if l.startswith('   '): blk.append(l[3:]); continue
+    break
+j = hd[0] + 1 + len(blk)   # an indented line after a break in this head's block would be a split block: refuse
+for l in B[j:]:
+    if l.startswith('#') or re.match(r'(SKIP-SUMMARY|WC-READY) ', l): break
+    if l.startswith('   '): no()
+main_, cont = [], {}
+for l in blk:
+    c = re.match(r'\(cont\. reason (\d+)\) (.*)$', l, re.S)
+    if c: cont.setdefault(int(c.group(1)), []).append(c.group(2)); continue
+    if l.startswith('FEATURE-GATE-MISSING'): no()
+    if cont: no()   # a reason line after the cont. lines: not the printer's order
+    main_.append(l)
+why, ign = [], []
+for l in main_:
+    if re.match(r'[A-Z]: ', l):
+        if ign: no()
+        why.append(l)
+    else: ign.append(l)
+if not why or len(why) >= 8: no()
+if any(l[0] not in 'TGA' for l in why): no()
+if any(k < 1 or k > len(why) for k in cont): no()
+full = []
+for i, w in enumerate(why, 1):
+    if i in cont and len(w) != 220: no()
+    x = w + ''.join(cont.get(i, []))
+    if len(x) >= 4220: no()
+    full.append(x)
+if any(w.startswith('G: ') for w in why) and len(ign) >= 4: no()
+kept = []
+for x in ign:
+    k = re.match(r'GATE-PER-PR: (\S+) kept: (.*)', x)
+    if k:
+        if len(x) >= 220: no()
+        kept.append(f'KEPT {k.group(1)} ' + ' '.join(k.group(2).split()))
+# main unmoved since the round's start (ls-remote only now, after the cheap checks: a head that falls back costs no network call)
+if lr.startswith('ls-remote:'):
+    import subprocess
+    try: lr = subprocess.run(['git', '-C', lr[10:], 'ls-remote', 'origin', 'refs/heads/main'], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL).stdout[:40]
+    except (OSError, subprocess.SubprocessError): no()
+if not re.fullmatch(r'[0-9a-f]{40}', lr): no()
+last, after = None, False
+try:
+    for l in open(mlf, errors='replace'):
+        a = re.match(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) AUTOMERGED #\d+ \S+ -> main ([0-9a-f]{40})', l)
+        if not a: continue   # the log's oldest lines carry a bare HH:MM:SSZ; the writer has used the full UTC form since
+        if ts(a.group(1)) <= T0: last = a.group(2)
+        else: after = True
+except OSError: no()
+if after or last != lr: no()
+# no row at this head launched/queued/started/ended since the round's start
+try:
+    c = sqlite3.connect('file:' + db + '?mode=ro', uri=True, timeout=20)
+    for row in c.execute('select launched_at, queued_at, started_at, ended_at from rows where sha8 = ?', (H[:8],)):
+        if any(isinstance(t, (int, float)) and t >= T0 for t in row): no()
+except sqlite3.Error: no()
+for f in glob.glob(os.path.join(ld, f'*-{H[:8]}-*.json')):
+    try:
+        d = json.load(open(f))
+        if d.get('sha') == H and float(d.get('t', 0)) >= T0: no()
+    except (OSError, ValueError, TypeError): no()
+# the arm timer acted on this head since the round's start (an A: reason may be stale): grade
+try:
+    for l in open(alf, errors='replace'):
+        a = re.match(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) .*#' + p + r' ' + H[:8], l)
+        if a and ts(a.group(1)) >= T0: no()
+except OSError: no()
+print('\n'.join([f'LOOK ok verdict=REFUSE reasons={len(full)} round={N}'] + ['WHY ' + ' '.join(w.split()) for w in full] + kept))
+PY
+}
 # ---- v9 (STAGED) ------------------------------------------------------------------------------------------------------------
 # why_read <PR> <head40>: the signer's own grade of this head, every reason. Lines: "LOOK ok|fail <why>", "WHY <reason>" (all of
 # why[], in order), "KEPT <gate> <why>" (its GATE-PER-PR notes), "FGM <json>" (its fgmissing rows). AUTOONE_WHY_CMD (tests) replaces it.
@@ -862,7 +964,8 @@ PY
   local GT=() SAC= v9t pe= ge= wl
   if [ "${AUTOONE_V9:-1}" = 1 ]; then
     v9t=$(mktemp -d "${TMPDIR:-/tmp}/autoone-v9.XXXXXX")
-    why_read "$p" "$H" > "$v9t/why"; wl=$(grep -m1 '^LOOK ' "$v9t/why")
+    if [ "${AUTOONE_FILL_DRAFT:-0}" != 1 ] && why_round "$p" "$H" "$bb" > "$v9t/why"; then lg "ROUND-LIST #$p $h8 $(head -n 1 "$v9t/why" | sed 's/^LOOK ok //'): the signer's reasons from its last complete round, no fresh grade"
+    else why_read "$p" "$H" > "$v9t/why"; fi; wl=$(grep -m1 '^LOOK ' "$v9t/why")   # L6 23 Dec: why_round (rr/PLACE-FROM-ROUND), else the grade as before
     if [ "$rl" = 1 ]; then o=   # RELOOK: the signer must still refuse, with nothing running or queued at the head
       [[ "$wl" == "LOOK ok"* ]] || o="RELOOK-NOTHING: the signer's reasons could not be read (${wl:-no answer})"
       grep -q '^WHY R: still running/queued' "$v9t/why" && o="RELOOK-BUSY: the signer reads a row at this head as running or queued"
