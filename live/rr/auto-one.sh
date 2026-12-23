@@ -727,7 +727,7 @@ for w in why:
         m = re.match(r'R: T:check-routing-eval-evidence newest rc=2 \(.*\[own-diff arm: no T:routing-eval-base-digests step at this head \(merge-base ([0-9a-f]{12})\)\]$', w)
         if m:
             k = 'routing-eval-base-digests'
-            if E('AUTOONE_EVB', '1') != '1': note(f'R own-diff: T:{k} off (per-PR routing-eval-base-digests stopped, Captain 21:25 AEDT; AUTOONE_EVB=1 restores)'); continue
+            if E('AUTOONE_EVB', '0') != '1': note(f'R own-diff: T:{k} off (per-PR routing-eval-base-digests stopped, Captain 21:25 AEDT; AUTOONE_EVB=1 restores)'); continue
             if E('AUTOONE_FILL_DRAFT', '0') == '1': note(f'R own-diff: T:{k} not placed on a draft fill (headgate refuses a non-named step): placed at READY'); continue
             if have_lab(k): continue
             # XO 23 Dec 06:2xZ: only on hosts with the pinned flutter (3.44.2, read on worker_b 06:35Z). A step cannot pick its host, so
@@ -930,7 +930,7 @@ one() {  # one <PR> <head40> <base-branch> [<mergeable> <mergeStateStatus>]
   elif [ "$DRY" = 1 ] && [ "${AUTOONE_DRY_RELOOK:-0}" = 1 ] && [ "${AUTOONE_RELOOK:-1}" = 1 ] && [ "${AUTOONE_V9:-1}" = 1 ] && [ -e "$RR/launch/.autoone-$p-$h8" ]; then
     rl=1; rp="RELOOK-NOTHING: "; x=$(cat "$RR/launch/.autoone-relook-$p-$h8" 2>/dev/null); [[ "$x" =~ ^[0-9]+$ ]] && rla="$(( $(date +%s) - x ))s ago" || rla="never stamped (the next sweep starts the clock)"
     lg "DRY #$p $h8 RELOOK preview: marker present, last look ${rla} (due at ${AUTOONE_RELOOK_S:-600} s; age not applied in a dry read)"; x=; fi
-  case "$bb" in main|integration/ExampleOrg-agents) ;; *) skip "$p" "$h8" "base '$bb' is not main or integration/ExampleOrg-agents (stacked: hand rows)"; return 1;; esac
+  case "$bb" in main|integration/ExampleOrg-agents) ;; *) { [ "${AUTOONE_FILL_DRAFT:-0}" = 1 ] && [ -e "$RR/FILL-DRAFTS-STACKED" ]; } || { skip "$p" "$h8" "base '$bb' is not main or integration/ExampleOrg-agents (stacked: hand rows)"; return 1; };; esac   # L6 24 Dec: stacked drafts in the filler only (rr/FILL-DRAFTS-STACKED)
   # v11 (L6 12 Dec, XO 09:2xZ lift condition via coordinator): a head that cannot merge gets no row. GitHub's mergeable/mergeStateStatus
   # (from the sweep's one gh pr list; a single-head call asks gh pr view): CONFLICTING or DIRTY = SKIP. UNKNOWN (GitHub still
   # computing, usual right after a push) or an unreadable answer does not skip: the next sweep reads it again.
@@ -1190,10 +1190,13 @@ if [ "${1:-}" = --fill-drafts ] || [ "${1:-}" = --fill-drafts-list ]; then
   free=$(( 32 - ret - run )); room=$(( free - ${AUTOONE_FD_RESERVE:-4} )); mx=${AUTOONE_FD_MAX:-4}; [ "$room" -le "$mx" ] || room=$mx
   [ "$room" -ge 1 ] || { [ -n "$ls_only" ] && echo "FILL-DRAFTS none: $free free, reserve ${AUTOONE_FD_RESERVE:-4}"; exit 0; }
   l=$(timeout 90 gh pr list -R ExampleOrg/sample_project --state open --draft --limit 300 --json number,baseRefName,headRefOid,mergeable,mergeStateStatus -q '.[] | "\(.number) \(.baseRefName) \(.headRefOid) \(.mergeable) \(.mergeStateStatus)"' 2>/dev/null)
+  [ -e "$RR/FILL-DRAFTS-STACKED" ] && l=$(printf '%s\n' "$l" | sort -n)   # stacked fill: oldest first
   [ -n "$l" ] || { lg "FILL-DRAFTS none: the open draft list could not be read"; exit 0; }
   fpar=; [ -e "$RR/FILL-PAR" ] && [ -z "$ls_only" ] && fpar=1; FC=(); FP=()
   k=0; while read -r p bb H mg ms; do [ -n "$p" ] || continue; [ -n "$fpar" ] || [ "$k" -lt "$room" ] || break
-    case "$bb" in main|integration/ExampleOrg-agents) ;; *) continue;; esac
+    # L6 24 Dec (XO, the Captain's "spare slots are filled"): with rr/FILL-DRAFTS-STACKED a draft stacked on another branch is filled too
+    # (its row tests its head alone; ordinary class, so never ahead of a CRIT or READY row). Undo: rm rr/FILL-DRAFTS-STACKED.
+    case "$bb" in main|integration/ExampleOrg-agents) ;; *) [ -e "$RR/FILL-DRAFTS-STACKED" ] || continue;; esac
     [[ "$p" =~ ^[0-9]{3,6}$ ]] && [[ "$H" =~ ^[0-9a-f]{40}$ ]] || continue
     sf="$RR/launch/.autoone-fdseen-$p"; sh=; se=; [ -r "$sf" ] && read -r sh se < "$sf"
     if [ "$sh" != "$H" ] || ! [[ "${se:-}" =~ ^[0-9]+$ ]]; then [ -n "$ls_only" ] || echo "$H $t0" > "$sf"; continue; fi
