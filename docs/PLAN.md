@@ -789,3 +789,14 @@ A brake condition (MemAvailable under 60 GB for 2 min, more than 2 timeout reds 
 observer; nothing steps back to 21 without his word. The existing l6-load-brake (a load hold, not a slot change) is unchanged.
 - The Captain, /blockers 13:17 AEDT 23 Dec (relayed by the XO): the memory brake (3 kills in an hour) and l6-load-brake (load5 over 144
   twice) stay AUTOMATIC, "Keep both automatic (Recommended)"; each pages him the same minute. Every other condition is alert-only and his decision.
+
+## The Captain, 23 Dec 2026 21:17 AEDT (10:17Z): keep the whole frontend suite per PR
+
+Question (from the optimiser, at the observer's request): should T:frontend-unit, the whole `frontend/` Flutter
+suite (976 test files, about 7,300 tests, median 10.5 min), stay whole on every PR that changes `frontend/`, or narrow to
+the PR's own test files, as the chat suite did on his 00:42 AEDT order? It is not the chat suite, so that order did not
+cover it. Figures for the 24 h to ~09:55Z: 40 runs, 5.2 of 476 row-hours (1.1%); 14 reds, 11 of them one inherited main
+red (fixed by change-revision-d25dfe6f2), and 2 real catches the PR's own test files would have missed (change-revision-77fa6ddb1 help_link_targets_test,
+change-revision-30eeafa1c brightness_blind_colour_ratchet_test). The optimiser recommended keep, with `--concurrency=4` (A212).
+
+His answer, verbatim: [private quotation omitted]. T:frontend-unit stays whole per PR, at `--concurrency=4`.
