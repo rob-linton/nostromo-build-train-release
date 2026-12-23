@@ -2629,8 +2629,9 @@ def _rv_read(path=None):
         if not mt: return None, f'line {n} malformed'
         out.setdefault(int(mt.group(1)), []).append(mt.groups()[1:])
     return out, None
-def review_verdict(p, H, path=None):
-    """[] when the last L9 verdict at exactly head H is CLEAN; otherwise one 'V:' reason."""
+def review_verdict(p, H, path=None, carry=None, notes=None):
+    """[] when the last L9 verdict at exactly head H is CLEAN, or (RV-CARRY) when H is a clean merge of main onto a head whose last
+    verdict is CLEAN ([rv_merge_carry], given as carry(H, clean_heads) -> (from_head or None, why_not)); otherwise one 'V:' reason."""
     by, err = _rv_read(path)
     if err: return [f'V: the L9 review-verdict file is {err}: fail closed, every change refuses until L9 fixes it']
     mine = by.get(int(p), [])
@@ -2638,11 +2639,43 @@ def review_verdict(p, H, path=None):
     if at:
         if at[-1][1] == 'CLEAN': return []
         return [f'V: L9 HIGH at {H[:8]} ({at[-1][3][:160] or "no note"}): the fix needs an L9 CLEAN at its own head']
+    cw_ = ''
+    if mine and carry is not None:
+        last_ = {}
+        for g in mine: last_[g[0]] = g[1]
+        src_, cw_ = carry(H, {h for h, v in last_.items() if v == 'CLEAN'})
+        if src_:
+            if notes is not None: notes.append(f'RV-CARRY: the L9 CLEAN at {src_[:8]} carries to {H[:8]}, a clean merge of main onto it (first parent = the CLEAN head, second parent on main, merge tree = git merge-tree of the two)')
+            return []
+        cw_ = f' (not carried: {cw_})' if cw_ else ''
     if mine:
         g = mine[-1]
-        if g[1] == 'CLEAN': return [f'V: L9 CLEAN is at {g[0][:8]}; L9 reads the delta {g[0][:8]}..{H[:8]}']
-        return [f'V: L9 HIGH at {g[0][:8]} ({g[3][:160] or "no note"}); L9 reads the fix {g[0][:8]}..{H[:8]}']
+        if g[1] == 'CLEAN': return [f'V: L9 CLEAN is at {g[0][:8]}; L9 reads the delta {g[0][:8]}..{H[:8]}{cw_}']
+        return [f'V: L9 HIGH at {g[0][:8]} ({g[3][:160] or "no note"}); L9 reads the fix {g[0][:8]}..{H[:8]}{cw_}']
     return [f'V: no L9 review verdict at {H[:8]}']
+
+# L9 24 Dec RV-CARRY (observer via XO; changes the merge bar: STAGED for the Captain, installed only on his answer): a filed CLEAN
+# carries across a clean merge of main, checked here and never taken on a lane's word. H carries the CLEAN of head A only when ALL hold:
+# H has exactly two parents; the first is A (a head whose LAST verdict line is CLEAN); the second is on main (merge-base --is-ancestor
+# of main_ref, fetched this round); git merge-tree --write-tree of the two parents is clean (rc 0); and H's tree equals that merged
+# tree, so no hand edit or hand resolution can hide in the merge commit. One level only: a merge onto a carried merge needs a line at
+# its first parent. A conflict (a merge=union file with no attributes read included) is not carried: it is a hand resolution, L9 reads it.
+def rv_merge_carry(H, clean_heads, G_, main_ref, sh_fn):
+    """(the CLEAN head carried from, '') or (None, why not). Pure but for sh_fn (git in G_); rr/test-rv-carry.sh drives it."""
+    hx = re.compile(r'[0-9a-f]{40}')
+    rc, o = sh_fn(['git', '-C', G_, 'rev-list', '--parents', '-n', '1', H]); f = o.split() if rc == 0 else []
+    if not f or f[0] != H: return None, f'could not read the parents of {H[:8]} (rc {rc})'
+    if len(f) != 3: return None, f'{H[:8]} is not a two-parent merge commit'
+    p1, p2 = f[1], f[2]
+    if p1 not in clean_heads: return None, f'its first parent {p1[:8]} has no L9 CLEAN as its last verdict'
+    rc, _ = sh_fn(['git', '-C', G_, 'merge-base', '--is-ancestor', p2, main_ref])
+    if rc != 0: return None, f'its second parent {p2[:8]} is not on main (rc {rc})'
+    rc, mt = sh_fn(['git', '-C', G_, 'merge-tree', '--write-tree', p1, p2]); mt = (mt.splitlines() or [''])[0].strip()
+    if rc != 0 or not hx.fullmatch(mt): return None, f'git merge-tree of its parents is not clean (rc {rc}): a hand resolution, L9 reads it'
+    rc, ht = sh_fn(['git', '-C', G_, 'rev-parse', H + '^{tree}']); ht = ht.strip()
+    if rc != 0 or not hx.fullmatch(ht): return None, f'could not read the tree of {H[:8]} (rc {rc})'
+    if ht != mt: return None, f'its tree differs from git merge-tree of its parents: the merge commit carries an edit, L9 reads it'
+    return p1, ''
 def review_verdict_sig(p, path=None):
     """Skip-cache key part: this PR's own verdict lines (or the file error), so a verdict re-grades only its own PR."""
     by, err = _rv_read(path)
@@ -5123,7 +5156,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-24.cut23+evalprompt+sec:'   # L6 24 Dec EVAL-PROMPT-ONLY (XO GO, L9 OK): routing-eval still refuses a change editing the prompt/tools/eval
+GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+sec:'   # L9 24 Dec RV-CARRY (staged; Captain to answer)
+# was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+sec:'   # L6 24 Dec EVAL-PROMPT-ONLY (XO GO, L9 OK): routing-eval still refuses a change editing the prompt/tools/eval
 # was: GRADE_VERSION = '2026-12-23.cut23+sec:'   # L9 23 Dec CUT-CAPTAIN-23DEC (Captain 21:25 AEDT via XO, install first): a missing gated row, a FEATURE-GATE compile line, routing-eval arm NOT-RUN and NO-DATA no longer refuse; a gate that ran RED still does
 # was: GRADE_VERSION = '2026-12-23.scope+sec+evalown:'   # L6 23 Dec EVALOWN (Captain GO, observer word via XO; value set by L9): routing-eval refuses only a change whose own diff moves a digest (reval_own_diff)
 # was: GRADE_VERSION = '2026-12-23.scope+sec:'   # L9 23 Dec SCOPE (observer pick via XO, Captain GO asked): a failed per-change collect refuses that change only
@@ -8015,7 +8049,14 @@ def main():
                 if not why: why += body_kw_reasons(p)
             except Exception as e_: why.append(f'B: merge bar closing-keyword check could not run ({type(e_).__name__}): fail closed, the next round retries')
             try:   # .86 REVIEW-VERDICT (observer 15 Dec): an L9 CLEAN at exactly this head; after the one-offs and BODY-KW, so nothing drops it
-                why = why + review_verdict(p, H)
+                def _rvc(H_, ch_, _p=p, _b=m['baseRefName']):   # L9 24 Dec RV-CARRY: main is this PR's fetched base, else fetched now
+                    if frc != 0: return None, 'the head could not be fetched'
+                    mr_ = f'refs/l9s/base-{_p}'
+                    if _b != 'main':
+                        mr_ = 'refs/l9s/main'
+                        if sh(['git', '-C', G, 'fetch', '-q', 'origin', '+refs/heads/main:refs/l9s/main'])[0] != 0: return None, 'main could not be fetched'
+                    return rv_merge_carry(H_, ch_, G, mr_, sh)
+                why = why + review_verdict(p, H, carry=_rvc, notes=ignored)
             except Exception as e_: why = why + [f'V: the L9 review-verdict check could not run ({type(e_).__name__}): fail closed']
             if sign and not recheck:
                 try: rv_wait_update(p, H, why)
