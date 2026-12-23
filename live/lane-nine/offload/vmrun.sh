@@ -61,6 +61,15 @@ CMD=$(printf '%q ' "$@")
 case " $* " in *flutter*|*dart\ *) kind=flutter; floor=${VMRUN_FLOOR_FLUTTER_GB:-6};;
                *cargo*) kind=cargo; floor=${VMRUN_FLOOR_CARGO_GB:-25};;
                *) kind=other; floor=${VMRUN_FLOOR_OTHER_GB:-6};; esac
+# L9 24 Dec (XO YES, 18:2xZ): a cargo test run gets a database of its own. Without it every run on a helper shared the
+# default database `sample_project`, and a branch's migrations stuck there ("migration ... previously applied but is missing"
+# for every later run of main: node_a, 23 Dec, four lanes stalled). The run goes through the copy's scripts/test-lane.sh
+# (a fresh sample_project_test_l<N> per run, migrated, dropped at the end) when the copy has it and the helper's Postgres
+# answers; otherwise it runs as before and says so (VMRUN-TEST-LANE off). A command that already names test-lane.sh or
+# nextest-lanes.sh is left alone. VMRUN_NO_TEST_LANE=1 = off.
+LANEWRAP=0
+if [ $kind = cargo ] && [ -z "${VMRUN_NO_TEST_LANE:-}" ] && [[ " $* " =~ [[:space:]]cargo([[:space:]]+[+-][^[:space:]]*)*[[:space:]]+(test|nextest)[[:space:]] ]] \
+   && [[ " $* " != *test-lane.sh* ]] && [[ " $* " != *nextest-lanes.sh* ]]; then LANEWRAP=1; fi
 WT=$(basename "$ROOT")
 mkdir -p "$LOGDIR"; LOG="$LOGDIR/$lane-$WT-$(date -u +%Y%m%dT%H%M%SZ)-$$.log"
 QTEXT=$(printf %q "$(cat "$QUEUE")") || { echo "vmrun: cannot read $QUEUE" >&2; exit 2; }
@@ -168,6 +177,9 @@ pre="cd ~/$RDIR/${REL} && export PATH=$PFX:\$PATH CARGO_TARGET_DIR=\$HOME/$TGT C
 # source mtimes, so nothing reruns it. Touch the two fold generators so every run regenerates the fold from THIS copy.
 [ $kind = flutter ] || pre="$pre && { touch ~/$RDIR/backend/crates/sample_project-api-test-fold/build.rs ~/$RDIR/backend/crates/sample_project-api/tests/fold/build_fold.rs 2>/dev/null; true; }"
 [ $kind = flutter ] && pre="$pre && (flutter pub get >/dev/null 2>&1 || flutter pub get)"
+if [ $LANEWRAP = 1 ]; then
+  CMD="{ if [ -f ~/$RDIR/scripts/test-lane.sh ] && psql -h \${SAMPLECI_TEST_PG_HOST:-localhost} -d postgres -XAtqc 'select 1' >/dev/null 2>&1; then echo 'VMRUN-TEST-LANE on: a database of its own (scripts/test-lane.sh)'; bash ~/$RDIR/scripts/test-lane.sh $CMD; else echo 'VMRUN-TEST-LANE off: no scripts/test-lane.sh in the copy or no Postgres on this helper: the shared default database is used'; $CMD; fi; }"
+fi
 NONCE=$(od -An -N8 -tx8 /dev/urandom | tr -d ' ')
 RCMD="export VMRUN_RUN=$NONCE; echo \"\$(ps -o pgid= \$\$ | tr -d ' ') $NONCE\" > ~/.vmrun-run.pg; echo VMRUN-START \$(hostname) \$(date -u +%FT%TZ); ($pre && $CMD); r=\$?; rm -f ~/.vmrun-run.pg; echo VMRUN-RC-$NONCE=\$r; exit \$r"
 sshh "bash -c $(printf %q "$RCMD")" </dev/null 2>&1 | tee -a "$LOG"
