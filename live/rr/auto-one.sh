@@ -211,8 +211,9 @@ steps() {  # steps <PR> <head40> <base-ref>: the l6one steps, one per line (empt
 # why_round <PR> <head40> <base-branch> (L6 23 Dec, observer's placer idea; rr/PLACE-FROM-ROUND, absent = off): the signer's reasons for
 # this head taken from its newest COMPLETE round in its own log (autosign-timer.log) instead of a fresh grade (35-55 s a head), printed in
 # why_read's exact shape. Prints NOTHING and returns 1 (the caller grades as today) unless ALL hold: the round names this head (same h8)
-# once, REFUSE, base main; main has not moved since the round's start (no AUTOMERGED to main after it, and ls-remote main = the last
-# merge before it); every reason is T:/G:/A: (never R:/V:/C: or any other kind); fewer than 8 reasons printed (the log keeps 8); no
+# once, REFUSE, base main; every reason is T:/G:/A: (never R:/S:/P:/V:/C: or any other kind) and none of them a red (a red step,
+# reader or arm check); if any reason or note reads the base (inherited, base tip, merge-base, target tip), main has not moved since the
+# round's start (no AUTOMERGED to main after it, and ls-remote main = the last merge before it); fewer than 8 reasons printed (the log keeps 8); no
 # reason cut by the log's 4220-char limit; no FEATURE-GATE-MISSING line; if a G: reason is named, fewer than 4 notes printed (a kept
 # gate note could be hidden); no row at this head launched, queued, started or ended since the round's start (state.db, launch records),
 # and no autoarm.log line for this head since then (an arm placed after the round makes its A: reason stale).
@@ -261,6 +262,11 @@ for l in main_:
     else: ign.append(l)
 if not why or len(why) >= 8: no()
 if any(l[0] not in 'TGA' for l in why): no()
+# a red among the T:/G:/A: reasons (a red step, a red reader, a bad arm check) is not a missing row: the whole head is graded as today
+RED = re.compile(r'\(red rc=|is red at|\bred\b|rc=[1-9]')
+if any(RED.search(l) and not re.match(r'A: arm (bad \S+(?: \S+)* rc=NOT-RUN|CB )', l) for l in why): no()
+# a reason or note that reads the base (inherited, base tip, merge-base, target tip) is valid only while main has not moved
+BASEDEP = any(re.search(r'inherit|base[- ]tip|merge-base|target tip', l, re.I) for l in main_ + [x for v in cont.values() for x in v])
 if any(k < 1 or k > len(why) for k in cont): no()
 full = []
 for i, w in enumerate(why, 1):
@@ -275,21 +281,22 @@ for x in ign:
     if k:
         if len(x) >= 220: no()
         kept.append(f'KEPT {k.group(1)} ' + ' '.join(k.group(2).split()))
-# main unmoved since the round's start (ls-remote only now, after the cheap checks: a head that falls back costs no network call)
-if lr.startswith('ls-remote:'):
-    import subprocess
-    try: lr = subprocess.run(['git', '-C', lr[10:], 'ls-remote', 'origin', 'refs/heads/main'], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL).stdout[:40]
-    except (OSError, subprocess.SubprocessError): no()
-if not re.fullmatch(r'[0-9a-f]{40}', lr): no()
-last, after = None, False
-try:
-    for l in open(mlf, errors='replace'):
-        a = re.match(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) AUTOMERGED #\d+ \S+ -> main ([0-9a-f]{40})', l)
-        if not a: continue   # the log's oldest lines carry a bare HH:MM:SSZ; the writer has used the full UTC form since
-        if ts(a.group(1)) <= T0: last = a.group(2)
-        else: after = True
-except OSError: no()
-if after or last != lr: no()
+# main unmoved since the round's start: asked only when a reason or note reads the base (ls-remote only then, after the cheap checks)
+if BASEDEP:
+    if lr.startswith('ls-remote:'):
+        import subprocess
+        try: lr = subprocess.run(['git', '-C', lr[10:], 'ls-remote', 'origin', 'refs/heads/main'], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL).stdout[:40]
+        except (OSError, subprocess.SubprocessError): no()
+    if not re.fullmatch(r'[0-9a-f]{40}', lr): no()
+    last, after = None, False
+    try:
+        for l in open(mlf, errors='replace'):
+            a = re.match(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) AUTOMERGED #\d+ \S+ -> main ([0-9a-f]{40})', l)
+            if not a: continue   # the log's oldest lines carry a bare HH:MM:SSZ; the writer has used the full UTC form since
+            if ts(a.group(1)) <= T0: last = a.group(2)
+            else: after = True
+    except OSError: no()
+    if after or last != lr: no()   # main moved: a base-reading reason may be stale; a head-only need stays valid
 # no row at this head launched/queued/started/ended since the round's start
 try:
     c = sqlite3.connect('file:' + db + '?mode=ro', uri=True, timeout=20)
