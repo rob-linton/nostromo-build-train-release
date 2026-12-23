@@ -38,10 +38,14 @@ ARM_HOSTS=${ARM_HOSTS:-1}
 # L6 23 Dec (same ruling): OLDEST FIRST. rr/autoarm/first-seen.tsv keeps "<PR>\t<h8>\t<epoch first seen at that head>"; the open list is
 # walked oldest first (then PR number), so a head that has waited longest for its first check goes ahead of a new push.
 # Undo: touch rr/autoarm/OLDEST-FIRST-OFF (list order as gh gives it).
+# L6 23 Dec (observer 22:23 train check via XO, install first): CRIT FIRST. A PR whose number is the first word of a line in
+# rr/crit-prs.txt goes ahead of every other head (then oldest first among each group), so a week-old flipped draft never goes
+# ahead of tonight's release fix. Order only; same switch file undoes it with oldest-first.
 if [ ! -e $A/OLDEST-FIRST-OFF ]; then aaFS=$A/first-seen.tsv; aanow=$(date +%s); touch $aaFS
   J=$(echo "$J" | while read -r p H rest; do
       e=$(awk -F'\t' -v p="$p" -v h="${H:0:8}" '$1==p && $2==h {print $3; exit}' $aaFS); [ -n "$e" ] || { e=$(grep -m1 -F "#$p ${H:0:8} " $LG 2>/dev/null | cut -c1-20); e=$(date -d "${e:-now}" +%s 2>/dev/null || echo $aanow); printf '%s\t%s\t%s\n' "$p" "${H:0:8}" "$e" >> $aaFS; }
-      echo "$e $p $H $rest"; done | sort -k1,1n -k2,2n | cut -d' ' -f2-)
+      c=1; awk -v p="$p" '$1==p {f=1} END {exit !f}' $RR/crit-prs.txt 2>/dev/null && c=0
+      echo "$c $e $p $H $rest"; done | sort -k1,1n -k2,2n -k3,3n | cut -d' ' -f3-)
   aak=$(tail -n 2000 $aaFS); printf '%s\n' "$aak" > $aaFS.tmp && mv $aaFS.tmp $aaFS; fi
 nact=$(grep -c . <<< "$live"); free=$(( ARM_PER_HOST * ARM_HOSTS - nact )); [ $free -lt 0 ] && free=0
 n=0; a=0; s=0; g=0; gused=
