@@ -40,7 +40,10 @@ HOSTWIDE_LOCK = {"scripts/check-cfn-template-tests.sh": "/tmp/l6-arm-hostwide-cf
 # L9 (XO ruling): a slow-under-load check gets a longer cap; the check itself is unchanged (throttling never blocks testing)
 LONG_CAP = {"scripts/test-monitoring-vector-targets.sh": 2700,
             # L6 6 Dec (XO): 6 of 10 arm runs hit 900 s (completed: 198-838 s); 2700 s until uncapped walls give a p90
-            "scripts/test-ExampleOrg-io-feature-battery-redproof.sh": 2700}
+            "scripts/test-ExampleOrg-io-feature-battery-redproof.sh": 2700,
+            # L6 23 Dec (XO GO + observer): 79 kept self-test results p90 817 s, max 862 s under the 900 s default; one TIMEOUT
+            # (#88918 026348e4, 07:38Z) at worker_b load ~100 on 48 cores. 1800 s = 2.2x p90; the check itself is unchanged.
+            "scripts/full-surface-classification-lane.sh --self-test": 1800}
 # L6 6 Dec (XO GO): each gate runs in its OWN process group (start_new_session). On timeout the whole group gets SIGTERM, then
 # SIGKILL after GATE_KILL_GRACE s, so a gate's background children (the ExampleOrg-io stub appliance: 3 leaked on worker_a when
 # subprocess.run SIGKILLed only the gate's bash and its EXIT trap never ran) die with it. If the runner itself is stopped
