@@ -1,0 +1,6 @@
+[Unit]
+Description=Build train: one line a minute of worker_b slot fill and CPU load (~/train-v3/slot-fill.tsv; read-only)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /home/reviewer/src/build-train/train/bin/measure/slot_fill_watch.sh
