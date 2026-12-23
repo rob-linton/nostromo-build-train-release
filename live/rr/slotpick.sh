@@ -437,7 +437,9 @@ sys.exit(1)' "$OC4" "$OPR" 2>/dev/null; then OCLS=4; fi; fi
       n=$(( n + 1 )); [ -n "$hc" ] || hc=$c; [ "$n" -ge "$ORDK" ] && return 1
     done < <(_sp_me=$OID awk -F'\t' -v t="$OUPT" -v st="$OAGESTEP" -v fl="$OAGEFL" -v dm="${OCDEM:-0}" -v hs="$OHSIL" -v bp="$CWBP" 'BEGIN {me = ENVIRON["_sp_me"]} hs > 0 && $1 != me && t - $4 > hs {next} {c = $2; if (dm == 1 && c == 1) c = 9; else if (c > fl) {c = c - int((t - $3) / st); if (c < fl) c = fl}; if (bp != "" && match($7, /#[0-9]+/) && substr($7, RSTART + 1, RLENGTH - 1) == bp) c = 0; print c "\037" $3 "\037" $1 "\037" $7}' "$OWF" | LC_ALL=C sort -t$'\037' -k1,1n -k2,2n -k3,3)
     return 1; }
-  ord_may_pick() { [ -n "$CWX" ] && return 0; ord_is_head && return 0; [ -n "$ORDR1" ] && ord_tlfull && { ord_r1; return; }
+  ord_may_pick() { [ -n "$CWX" ] && return 0; ord_is_head && return 0
+    [ -n "${FILLON:-}" ] && [[ "${ORANK:-}" =~ ^[0-9]+$ ]] && [ "$ORANK" -ge 1 ] && [ "$ORANK" -le "${FFTOT:-0}" ] && { say "FILL: rank $ORANK is within the $FFTOT free slot(s): may pick (rr/FILL-FREE)"; return 0; }   # L6 23 Dec FILL-FREE (herd cut above): class order kept, the first FFTOT ranks fill the free slots
+    [ -n "$ORDR1" ] && ord_tlfull && { ord_r1; return; }
     [ "$ORDK" -gt 1 ] && [[ "${ORANK:-}" =~ ^[0-9]+$ ]] && [ "$ORANK" -le "$ORDK" ] && [ -n "${OHEADC:-}" ] && [ "${OMEC:-}" = "$OHEADC" ]; }   # the pick-or-WAIT gate only
   ord_drop() { [ -r "$OWF" ] || return 0; _sp_me=$OID awk -F'\t' 'BEGIN {me = ENVIRON["_sp_me"]} $1 != me' "$OWF" > "$OWF.tmp.$$" && mv "$OWF.tmp.$$" "$OWF"
     [ -n "$OHINT" ] && [ -r "$OFAF" ] && { _sp_k=$OHINT awk -F'\t' 'BEGIN {k = ENVIRON["_sp_k"]} $1 != k' "$OFAF" > "$OFAF.tmp.$$" && mv "$OFAF.tmp.$$" "$OFAF"; }; return 0; }
@@ -462,8 +464,16 @@ fi
 # answers-log line). Anyone else (not listed, rank 1-10, seen 300 s or older, class changed) goes on to the lock and upserts as
 # before, so a waiter's "seen" is refreshed at least every 300 s and the 600 s prune never drops a live waiter. The rank is the one
 # ord_upsert computes (the same prune rule, the class-4/5 age-up, the same sort). PACE and LOAD-HOLD are unchanged.
+FILLB=; [ -r "$(dirname "$0")/FILL-FREE" ] && FILLB=$(awk '$1 ~ /^[0-9]+(\.[0-9]+)?$/ {print $1; exit}' "$(dirname "$0")/FILL-FREE" 2>/dev/null)   # L6 23 Dec FILL-FREE (below)
 if [ -n "$ORD" ] && [ -r "$OWF" ] && { [ -z "$CWME" ] || [ -z "$CWBP" ]; }; then   # CRIT-WINDOW BURST: a burst caller (CWME, under its cap) skips the herd cut
   OHS=${SLOTPICK_HERD_SEEN_S:-$(( OSTALE / 2 ))}; [[ "$OHS" =~ ^[0-9]+$ ]] || OHS=300; OHR=${SLOTPICK_HERD_RANK:-11}; [[ "$OHR" =~ ^[0-9]+$ ]] || OHR=11
+  # L6 23 Dec (Captain 23:47-23:49Z via optimiser + observer + XO: "every slot used 100% of the time until the queue clears", "start by
+  # filling them all, and only then back off if there is CPU pressure"): rr/FILL-FREE (ABSENT = off, exactly as before) holds one
+  # number, the load5 brake (144 = 3 x 48 cores). With it present, the free-slot count the last locked pick saw (rr/.slotpick-free,
+  # "<epoch> <free>", at most 120 s old) widens the herd rank: ranks 1..free reach the lock, so a waiter past rank 11 can take a
+  # free slot. Undo: rm rr/FILL-FREE.
+  if [ -n "$FILLB" ]; then _ffe=; _ffn=; [ -r "$(dirname "$0")/.slotpick-free" ] && read -r _ffe _ffn < "$(dirname "$0")/.slotpick-free"
+    [[ "${_ffe:-}${_ffn:-}" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - _ffe )) -le 120 ] && [ "$_ffn" -ge "$OHR" ] && OHR=$(( _ffn + 1 )); fi
   # rr/ORDERED-K: ranks 1..K always reach the gate under the lock; and for a caller that is not a tests-lane row the rank here
   # leaves out the tests-lane waiters (rule 1 may skip them once the hosts are read), so it never answers unlocked a caller
   # that could be among the first K waiters the caps allow. A tests-lane caller keeps the plain rank (if the cap is full it is
@@ -810,6 +820,14 @@ PPRIO=; if [ -n "${SLOTPICK_TAGHINT:-}" ]; then phint=" $(tr ' ' '\n' <<< "$SLOT
 # hold, 853 HOLDs for everyone else): the bypass is REMOVED. A PRIO-PRS launch pays the start gap and the pick charge like every pick;
 # PRIO-PRS stays for train2 merge order and becomes class 1 in the ordered picker. The match is kept only to log it.
 [ -n "$PPRIO" ] && say "PACE-PRIO: the launch names PRIO-PRS #$PPRIO: gap and charge apply as for every pick (bypass removed 5 Dec)"
+# L6 23 Dec FILL-FREE (herd cut above): with rr/FILL-FREE present, a host with a FREE candidate slot (count 0 on the host read and
+# no ledger pick of it in the last 90 s) whose 5-minute load was read and is under the brake in that file is not held by PACE (the
+# start gap, PICK-GAP-N and the pick charge); LOAD-HOLD, TL-CAP, SCHED-HOLD and the memory brake are unchanged. FFTOT, the free
+# slots left after PACE, lets ranks 1..FFTOT pick (ord_may_pick) and is written to rr/.slotpick-free for the herd cut.
+FILLON=; declare -A FFREE; FFTOT=0; FFRP=" "
+if [ -n "${FILLB:-}" ]; then FILLON=1
+  FFRP=" $(awk -v t=$(( $(date +%s) - 90 )) '$1 !~ /^#/ && $2 ~ /^[0-9]+$/ && $2 > t {printf "%s ", $1}' "$LED" 2>/dev/null)"
+  for x in "${L[@]}"; do [ "${N[$x]:-x}" = 0 ] || continue; [[ "$FFRP" == *" $x "* ]] && continue; hof "$x"; FFREE[$_hv]=$(( ${FFREE[$_hv]:-0} + 1 )); done; fi
 PACE=; PKEEP=; PWIN=$(( PGAP > PCHS ? PGAP : PCHS ))
 for h in worker_a worker_b; do
   hs=0; for x in "${L[@]}"; do [ -n "${N[$x]:-}" ] && hof "$x" && [ "$_hv" = "$h" ] && { hs=1; break; }; done; [ $hs = 1 ] || continue
@@ -828,6 +846,8 @@ for h in worker_a worker_b; do
   # the reason the normal rules would refuse the host is kept (CPWHY) to count and log the start if this host is picked.
   [ -n "$CPX" ] && [ -n "$why" ] && { CPWHY[$h]=$why; why=; }
   [ -n "$CWX" ] && [ -n "$cwgap" ] && { CWEX[$h]=$cwgap; why=${why#"$cwgap"}; why=${why#; }; }   # CRIT-WINDOW BURST v3: exempt from the start gap only; the pick charge (load limit) stays
+  if [ -n "$FILLON" ] && [ -n "$why" ] && [ "${FFREE[$h]:-0}" -gt 0 ] && [ -n "${L5[$h]:-}" ] && awk -v a="${L5[$h]}" -v b="$FILLB" 'BEGIN {exit !(a < b)}'; then
+    say "FILL: $h has ${FFREE[$h]} free slot(s), load5 ${L5[$h]} under the brake $FILLB: PACE not applied (would have been: $why)"; why=; fi   # L6 23 Dec FILL-FREE
   if [ -n "$why" ]; then PACE="$PACE $h($why)"; else PKEEP=1; fi
 done
 if [ -n "$PACE" ]; then
@@ -835,6 +855,8 @@ if [ -n "$PACE" ]; then
   elif [ -z "$PKEEP" ]; then OFAST=; [ -n "$ORD" ] && ord_is_head && OFAST=1
     say "HOLD: PACE:$PACE: no start anywhere (exit 4; retry next round)$([ -n "$OFAST" ] && echo "; HEAD-FASTPOLL: $OID is the head (class $OMEC), re-poll in 5 s")"; _sptw=PACE; alog "HOLD:$_sptw"; ord_holdout; exit 4
   else for x in "${L[@]}"; do hof "$x"; hx=$_hv; [[ "$PACE" == *" $hx("* ]] && unset "N[$x]"; done; say "PACE:$PACE"; fi; fi
+if [ -n "$FILLON" ]; then for x in "${L[@]}"; do [ "${N[$x]:-x}" = 0 ] || continue; [[ "$FFRP" == *" $x "* ]] && continue; FFTOT=$(( FFTOT + 1 )); done
+  echo "$(date +%s) $FFTOT" > "$(dirname "$0")/.slotpick-free.tmp.$$" 2>/dev/null && mv "$(dirname "$0")/.slotpick-free.tmp.$$" "$(dirname "$0")/.slotpick-free" 2>/dev/null; fi   # L6 23 Dec FILL-FREE: free slots after PACE
 if [ -n "$ORD" ] && ! ord_may_pick; then ord_wait; alog WAIT:; [ "${SLOTPICK_HOLD_OK:-0}" = 1 ] && echo HOLD; exit 4; fi
 # v3 6 Dec (observer 13:30 and 14:19; XO): the score below is queue minutes; load only breaks ties, so a host at load5 68 won
 # a class-1 lab build over one at 54 and both lab builds shared a host (98 of 96). rr/PICK-LOAD-WEIGHT (ABSENT = off, exactly
