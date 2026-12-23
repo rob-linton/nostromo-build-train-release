@@ -1,0 +1,9 @@
+[Unit]
+Description=Build train: auto-one FILL-DRAFTS pass every 2 minutes
+
+[Timer]
+OnBootSec=120
+OnUnitInactiveSec=120
+
+[Install]
+WantedBy=timers.target

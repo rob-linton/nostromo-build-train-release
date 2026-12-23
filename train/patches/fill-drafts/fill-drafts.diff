@@ -1,0 +1,63 @@
+--- auto-one.sh.live	2026-12-23 12:25:34.053689420 +1100
++++ auto-one.sh	2026-12-23 12:26:43.677969618 +1100
+@@ -971,8 +971,8 @@
+   # L6 13 Dec 12:3xZ (XO YES, within the Captain's start order: rows for NUMBERED int/main reds): a PR listed in rr/crit-prs.txt
+   # (one "<PR> # int red #N" per line; the entry comes off when its red closes) is critical too, whatever its base. Missing,
+   # empty or unreadable file = no PR listed; a line whose first word is not exactly the PR number never matches.
+-  local cr=; [ "$bb" = main ] && cr=1
+-  [ -z "$cr" ] && [ -r "$RR/crit-prs.txt" ] && awk -v p="$p" '$1 == p {f = 1} END {exit !f}' "$RR/crit-prs.txt" 2>/dev/null && cr=1
++  local cr=; [ "$bb" = main ] && [ "${AUTOONE_FILL_DRAFT:-0}" != 1 ] && cr=1   # FILL-DRAFTS: a draft row is never critical (lowest class)
++  [ -z "$cr" ] && [ "${AUTOONE_FILL_DRAFT:-0}" != 1 ] && [ -r "$RR/crit-prs.txt" ] && awk -v p="$p" '$1 == p {f = 1} END {exit !f}' "$RR/crit-prs.txt" 2>/dev/null && cr=1
+   if [ ${#S[@]} -gt 0 ]; then
+   SLOTPICK_TAGHINT="$st #$p" SLOTPICK_DB=1 L6_ENV_U=1 env ${SAC:+"L6_SAC_LIST=$SAC"} ${cr:+"SLOTPICK_CRIT=1"} setsid bash "$ROWS" "$st" "$H" "${S[@]}" >> "$RR/launch/.autoone-$p-$h8.out" 2>&1 < /dev/null 7>&- 8>&- &
+   # v6: 7>&- 8>&-: the row waits hours for a slot; it must not hold the sweep lock (fd 7) or a PR lock (fd 8). v5 left fd 7 open in
+@@ -992,6 +992,42 @@
+     if [ "$o" = BUSY ]; then lg "GATE-ROW-SKIP #$p $h8: autocover holds launch/.autocover-$p.lock (a cover is launching): its pass places ${GT[*]}"
+     else lg "PLACED #$p $h8 ${cs:-cover$p}one ($bb, $o${cr:+, critical}) gates: ${GT[*]}${SAC:+ (L6_SAC_LIST=$SAC)}"; fi; fi
+   return 0; }
++# FILL-DRAFTS (optimiser 23 Dec 2026, STAGED for L6; the Captain 01:06:50Z "why aren't all the slots full?!" and 01:09:40Z "you need
++# to be filling 100% of the slots ... Make it happen"; the observer's conditions 12:14 AEDT). auto-one.sh --fill-drafts (or
++# --fill-drafts-list: print the choice, place nothing) places the normal l6one row (and its cover row) for DRAFT heads, only:
++#   rr/FILL-DRAFTS exists (absent = off; undo: rm it);
++#   no launch is waiting at the picker (rr/slotpick-waiters.tsv: no line seen in the last 180 s), so no READY or CRIT row waits;
++#   free slots on worker_b (kept = 32 minus rr/SLOTS-RETIRED, minus the event store's running rows) above the reserve of 4
++#   (AUTOONE_FD_RESERVE): at most free-4 drafts, and at most AUTOONE_FD_MAX (4) a pass;
++#   a draft head unmoved for AUTOONE_FD_STILL_S (1200 s): launch/.autoone-fdseen-<PR> keeps "<head40> <first seen epoch>";
++#   base main or integration/ExampleOrg-agents, and every guard of one() (marker once per head, live-dup-check, guest gate,
++#   CONFLICTING, coverage: only what the head's rows lack). AUTOONE_FILL_DRAFT=1 makes one() place the rows NOT critical, so
++#   they rank as ordinary rows. Runs under its own lock (launch/.autoone-fd.lock), never the sweep's.
++if [ "${1:-}" = --fill-drafts ] || [ "${1:-}" = --fill-drafts-list ]; then
++  [ -e "$RR/FILL-DRAFTS" ] || exit 0
++  ls_only=; [ "$1" = --fill-drafts-list ] && ls_only=1
++  exec 6> "$RR/launch/.autoone-fd.lock"; flock -n 6 || { lg "FILL-DRAFTS busy: another pass holds launch/.autoone-fd.lock"; exit 0; }
++  t0=$(date +%s)
++  wt=$(awk -v n="$t0" '{split($0, a, "|"); split(a[2], f, "\t"); if (f[4] ~ /^[0-9]+$/ && n - f[4] <= 180) c++} END {print c + 0}' "$RR/slotpick-waiters.tsv" 2>/dev/null)
++  [ "${wt:-1}" = 0 ] || { [ -n "$ls_only" ] && echo "FILL-DRAFTS none: ${wt:-?} launch(es) waiting at the picker"; exit 0; }
++  ret=$(sed 's/#.*//' "$RR/SLOTS-RETIRED" 2>/dev/null | wc -w)
++  run=$(python3 -I -c 'import sqlite3, sys; c = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True, timeout=10); print(c.execute("select count(*) from rows where state=\"running\" and host=\"worker_b\"").fetchone()[0])' "${AUTOONE_STATE_DB:-$HOME/train-v3/state.db}" 2>/dev/null)
++  [[ "$run" =~ ^[0-9]+$ ]] || { lg "FILL-DRAFTS none: the event store could not be read"; exit 0; }
++  free=$(( 32 - ret - run )); room=$(( free - ${AUTOONE_FD_RESERVE:-4} )); mx=${AUTOONE_FD_MAX:-4}; [ "$room" -le "$mx" ] || room=$mx
++  [ "$room" -ge 1 ] || { [ -n "$ls_only" ] && echo "FILL-DRAFTS none: $free free, reserve ${AUTOONE_FD_RESERVE:-4}"; exit 0; }
++  l=$(timeout 90 gh pr list -R ExampleOrg/sample_project --state open --draft --limit 300 --json number,baseRefName,headRefOid,mergeable,mergeStateStatus -q '.[] | "\(.number) \(.baseRefName) \(.headRefOid) \(.mergeable) \(.mergeStateStatus)"' 2>/dev/null)
++  [ -n "$l" ] || { lg "FILL-DRAFTS none: the open draft list could not be read"; exit 0; }
++  k=0; while read -r p bb H mg ms; do [ -n "$p" ] || continue; [ "$k" -lt "$room" ] || break
++    case "$bb" in main|integration/ExampleOrg-agents) ;; *) continue;; esac
++    [[ "$p" =~ ^[0-9]{3,6}$ ]] && [[ "$H" =~ ^[0-9a-f]{40}$ ]] || continue
++    sf="$RR/launch/.autoone-fdseen-$p"; sh=; se=; [ -r "$sf" ] && read -r sh se < "$sf"
++    if [ "$sh" != "$H" ] || ! [[ "${se:-}" =~ ^[0-9]+$ ]]; then [ -n "$ls_only" ] || echo "$H $t0" > "$sf"; continue; fi
++    [ $(( t0 - se )) -ge "${AUTOONE_FD_STILL_S:-1200}" ] || continue
++    [ ! -e "$RR/launch/.autoone-$p-${H:0:8}" ] || continue   # placed (or decided) once per head
++    if [ -n "$ls_only" ]; then echo "FILL-DRAFTS would place #$p ${H:0:8} ($bb), head still $(( t0 - se )) s"; k=$((k + 1)); continue; fi
++    lg "FILL-DRAFTS #$p ${H:0:8} ($bb): $free free, $wt waiting, head still $(( t0 - se )) s"
++    AUTOONE_FILL_DRAFT=1 one "$p" "$H" "$bb" "${mg:-}" "${ms:-}" < /dev/null && k=$((k + 1))
++  done <<< "$l"; exit 0; fi
+ if [ "${1:-}" = --sweep ]; then
+   l=$(timeout 90 gh pr list -R ExampleOrg/sample_project --state open --limit 1000 --json number,isDraft,baseRefName,headRefOid,mergeable,mergeStateStatus -q '.[] | "\(.number) \(.isDraft) \(.baseRefName) \(.headRefOid) \(.mergeable) \(.mergeStateStatus)"' 2>/dev/null) || { lg "SWEEP could not read the open PR list"; exit 0; }
+   # v9 (5) READY: the PRs that were drafts at the previous sweep and are ready now go first (ahead of the cap)
+@@ -1005,5 +1041,5 @@
+     if [ "$DRY" != 1 ] && [ -e "$RR/launch/.autoone-$p-${H:0:8}" ] && ! relook_due "$p" "${H:0:8}"; then continue; fi
+     one "$p" "$H" "$bb" "${mg:-}" "${ms:-}" < /dev/null && { [ "$DRY" = 1 ] || n=$((n + 1)); }
+   done <<< "$l"; exit 0; fi
+-[ $# = 3 ] || [ $# = 5 ] || { echo "usage: auto-one.sh --sweep | <PR> <head40> <base-branch> [<mergeable> <mergeStateStatus>]"; exit 2; }
++[ $# = 3 ] || [ $# = 5 ] || { echo "usage: auto-one.sh --sweep | --fill-drafts[-list] | <PR> <head40> <base-branch> [<mergeable> <mergeStateStatus>]"; exit 2; }
+ one "$@"
