@@ -828,3 +828,17 @@ His word overrides the standing never-stop order for these rows.
 3. The whole frontend suite, ordered at about 21:20 AEDT (above).
 To build, through the XO, install first: L6 stops placing the gated rows and the base-digest step; L9's signer stops
 requiring `G:` gated rows and routing-eval evidence; the XO names the owner of the daily live eval at main.
+
+## The Captain, 23 Dec 2026 21:42 AEDT (10:42Z): push-first refusals at the picker live now (A214)
+
+Asked to choose between refusing now and one hour log-only first (the observer's and the XO's ask), with the
+optimiser's recommendation (refuse now: about 9 to 10 build-hours an hour at commits that are no PR's head, 230 of 476
+row-h in the 24 h to 10:30Z; the night's package builds, bisects and main-red probes are at main or integration shas
+and never refused; CRIT, train, cut and package rows never refused; fail open on a stale head list; a refused lane
+loses a push, not work; one switch file undoes it), he answered, verbatim: [private quotation omitted]. The optimiser reports each hour the
+refusals per lane and refused rows pushed within 15 and 60 minutes, and names any lane that stalls
+(`docs/CHANGE-TRACKER.md` A214).
+
+He also ordered, about 21:45 AEDT: every couple of hours, measure how long a PR takes to get through end to end, find
+the bottleneck in each stage, and think deeply about optimising the whole process. The optimiser runs it every two
+hours (`train/bin/measure/pr_flow.py`, being built).
