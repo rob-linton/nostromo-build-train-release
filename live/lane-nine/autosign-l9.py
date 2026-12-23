@@ -234,6 +234,20 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
     BEGIN { n=0; ov=0; raw=""; fb=0 }
     /^== rc=[0-9]+ / { if (raw != "") { r=raw; n=0; ov=0; fb=0; while ((getline y < r) > 0) an(y); close(r) } if ($2 != "rc=0") { for (i=1; i<=n; i++) print "@@FI " F " " $3 " " b[i]; if (ov) print "@@FI " F " " $3 " O -" } n=0; ov=0; raw=""; next }
     { if (match($0, /RAW=\/[^ ;]+/)) { rp=substr($0, RSTART+4, RLENGTH-4); if ((getline rpl < rp) >= 0) { close(rp); raw=rp } }; an($0) }' "$f"   # L9 12 Dec INHERITED (Captain #1): a red step's failing test names, gate bad lines and crash markers
+  awk -v F="$f" 'function em(k, v) { if ((k, v) in sn) return; sn[k, v]=1; if (n < 200) b[++n]=k " " v }
+    function an(l,  x) { gsub(/\033\[[0-9;]*[A-Za-z]/, "", l); sub(/\r$/, "", l)
+      if (l ~ /^ *Running (unittests )?[^ ]+\.rs \(/) { x=l; sub(/^ *Running (unittests )?/, "", x); sub(/ \(.*$/, "", x); cr=x; return }
+      if (l ~ /^ *Doc-tests /) { cr="doctest"; return }
+      if (l ~ /^ *(FAIL|TIMEOUT|SIGSEGV|SIGABRT|SIGKILL) \[ *[0-9.]+s\] /) { x=l; sub(/^ *[A-Z]+ \[ *[0-9.]+s\] /, "", x); sub(/^\([0-9]+\/[0-9]+\) /, "", x); if (x ~ /^[A-Za-z0-9_.-]+(::[^ ]+)? [^ ]+$/) em("N", x); return }
+      if (l ~ /^test .+ \.\.\. FAILED$/) { if (cr != "") em("C", cr); return }
+      if (l ~ /to rerun pass `-p [A-Za-z0-9_.-]+ (--test [A-Za-z0-9_.-]+|--lib)`/) { x=l; sub(/^.*to rerun pass `-p /, "", x); sub(/`.*$/, "", x); sub(/ --test /, " ", x); sub(/ --lib$/, " lib", x); em("P", x); return }
+      if (l ~ /panicked at [^ ]*\/tests\/[^ :]+\.rs:/) { x=l; sub(/^.*panicked at /, "", x); sub(/:.*$/, "", x); em("A", x); return }
+      if (l ~ /^Failing tests:$/) { ft=1; return }
+      if (l ~ /_test\.dart/ && (ft || l ~ / \[E\]$/)) { if (match(l, /((chat|frontend|packages\/[A-Za-z0-9_]+)\/)?test\/[^ :]*_test\.dart/)) em("D", substr(l, RSTART, RLENGTH)); return }
+      if (ft && l !~ /^  /) ft=0 }
+    BEGIN { n=0; raw=""; cr=""; ft=0 }
+    /^== rc=[0-9]+ / { if (raw != "") { r=raw; n=0; split("", sn); cr=""; ft=0; while ((getline y < r) > 0) an(y); close(r) } if ($2 != "rc=0") { for (i=1; i<=n; i++) print "@@RFL " F " " $3 " " b[i] } n=0; split("", sn); raw=""; cr=""; ft=0; next }
+    { if (match($0, /RAW=\/[^ ;]+/)) { rp=substr($0, RSTART+4, RLENGTH-4); if ((getline rpl < rp) >= 0) { close(rp); raw=rp } }; an($0) }' "$f"   # L6 24 Dec RED-FILES (observer train move (2)): a red step's failing test files; INFO ONLY, read by redline_line() in emit(), never by grading
   awk -v F="$f" 'function rst() { nb=0; ns=0; nsb=0; nfl=0; nxo=0; nxb=0; split("", bm) }
     BEGIN { rst() }
     { l=$0; gsub(/\033\[[0-9;]*[A-Za-z]/, "", l); sub(/\r$/, "", l) }
@@ -1859,6 +1873,8 @@ def collect(h8s, fail=None):
                 elif m: logs[p[1]]['steps'].append((m.group(2), int(m.group(1))))
             elif p[0] == '@@FI' and p[1] in logs and len(p) >= 5:   # L9 12 Dec INHERITED: (kind, payload) per red step, in log order
                 logs[p[1]].setdefault('fi', {}).setdefault(p[2], []).append((p[3], ' '.join(p[4:])))
+            elif p[0] == '@@RFL' and p[1] in logs and len(p) >= 5:   # L6 24 Dec RED-FILES: (kind, payload) per red step; INFO ONLY (redline_line)
+                logs[p[1]].setdefault('rfl', {}).setdefault(p[2], []).append((p[3], ' '.join(p[4:])))
             elif p[0] == '@@PK' and p[1] in logs:   # L9 11 Dec (XO minute): the main-inherited pr_1703 shape fields (pk_shape_ok)
                 logs[p[1]]['pk'] = dict(x.split('=', 1) for x in p[2:] if '=' in x)
             elif p[0] == '@@TLF' and p[1] in logs:   # L9 12 Dec: a red tests-lane row's failed programs + the gate log's totals (tlf_decision)
@@ -7637,6 +7653,7 @@ def main():
     _wn = window_mode_note(WA_MODE, write='--sign' in sys.argv)
     if _wn: print(_wn, flush=True)
     logs_all = collect(sorted({m['headRefOid'][:8] for m in meta.values() if m} | {o_[:8] for o_ in RNC_CAND.values()} | {o_[:8] for o_ in RSC_CAND.values()} | {o_[:8] for o_ in DD_CAND.values()} | {x_[:8] for v_ in WA_CAND.values() for x_ in v_} | smo_carry_h8s()))
+    REDLINE_LOGS.clear(); REDLINE_LOGS.update(logs_all)   # L6 24 Dec RED-FILES: INFO ONLY (emit)
     SMO_CARRY_LOGS.clear(); SMO_CARRY_LOGS.update({c[3]: logs_all[c[3]] for c in smo_carry_lines() if c[3] in logs_all})   # .62 SMOCARRY
     res = {}; FGM = {}   # FGM: XO 6 Dec FEATURE-GATE-MISSING (read-only output)
     # L9 6 Dec (XO MAJOR, observer 17:54: rounds 160-162 hit the 1500 s timeout and printed NOTHING; the skip cache, written only
@@ -8138,6 +8155,171 @@ def main():
     for p, r in res.items():
         if p not in EMITTED: emit(p, r)
 
+# ── RED-FILES (L6 24 Dec; observer train move (2), XO). INFO ONLY: the merge bar is untouched and nothing here decides SIGN
+# or REFUSE. emit() prints, after every existing line, one "RED-FILES T:<label>: <files>" line per plain red reason
+# "R: T:<label> newest rc=N (<log>)": the failing test files of that step, read from this round's collect (@@RFL, plus the
+# @@FI binary and test names; no new ssh). A file red at the newest decisive tip-check verdict on main (L9's tip check,
+# tipcheck/runs.jsonl, mode=main, TC-VERDICT RED or GREEN) adds "red on main since <sha8>" (the tip of the first verdict of
+# the unbroken run of RED verdicts that list it) and ", cure #N" when main-red-cures.tsv (file<TAB>PR, kept by the XO or L6)
+# or a "MAIN RED" line of rr/crit-prs.txt names it. Any error prints one "not shown" note and never raises.
+REDLINE_LOGS = {}
+REDLINE_TC = os.environ.get('AUTOSIGN_REDLINE_TC', '/var/tmp/lane-nine/tipcheck/runs.jsonl')
+REDLINE_CURES = os.environ.get('AUTOSIGN_REDLINE_CURES', '/var/tmp/lane-nine/main-red-cures.tsv')
+REDLINE_CRIT = os.environ.get('AUTOSIGN_REDLINE_CRIT', RR + '/crit-prs.txt')
+REDLINE_R_RE = re.compile(r'R: (T:\S+) newest rc=([0-9]+) \(([^()\s]+)\)(?:: .*)?', re.S)
+REDLINE_TOK_RE = re.compile(r'([A-Za-z0-9_.:+-]+)(?:\(([^()]*)\))?')
+_REDLINE_MEMO = {}
+
+def redline_files(rfl, fi):
+    """Pure. Ordered unique failing test files of one red step. rfl: its @@RFL events [(kind, payload)]: D a dart test file,
+    N a nextest "crate::binary test", C a cargo "Running <src>" that had a failure, P cargo's "-p <crate> <binary|lib>",
+    A a panic site under tests/. fi: its @@FI events (R binary, F/S test names), used for grouped api binaries and as the
+    last fallback. Order of trust: D/N/C(+P) first, then A, then the @@FI binary names."""
+    out, fb1, fb2 = [], [], []
+    def add(lst, x):
+        if x and x not in lst: lst.append(x)
+    ev = list(rfl or [])
+    crate_of, libs = {}, []
+    for k, v in ev:
+        if k == 'P':
+            c_, _, b_ = v.partition(' ')
+            if b_ == 'lib': add(libs, c_)
+            elif b_: crate_of[b_] = c_
+    fi_names, cur = collections.defaultdict(list), None
+    for k, v in (fi or []):
+        if k == 'K': cur = None
+        elif k == 'R': cur = v
+        elif k in ('F', 'S') and cur: fi_names[cur].append(v)
+    def tests_files(c_, b_, names):   # a grouped api binary (api_NN, ...) runs one module per test file: name the file
+        pre = f'crates/{c_}/tests/' if c_ else 'tests/'
+        if FOLD_PROG_RE.fullmatch(b_):
+            seg = []
+            for n_ in names:
+                if '::' in n_: add(seg, n_.split('::', 1)[0])
+            if seg: return [pre + x + '.rs' for x in seg]
+        return [pre + b_ + '.rs']
+    for k, v in ev:
+        if k == 'D': add(out, v)
+        elif k == 'N':
+            bid, _, tn = v.partition(' ')
+            c_, _, b_ = bid.partition('::')
+            if not b_: add(out, f'crates/{c_} (lib: {tn.split("::", 1)[0]})')
+            elif b_.startswith('bin/'): add(out, f'crates/{c_}/src/bin/{b_[4:]}.rs')
+            else:
+                for x in tests_files(c_, b_, [tn]): add(out, x)
+        elif k == 'C' and v != 'doctest':
+            if v.startswith('tests/') and v.endswith('.rs'):
+                b_ = v[6:-3]
+                for x in tests_files(crate_of.get(b_, ''), b_, fi_names.get(b_, [])): add(out, x)
+            elif libs:
+                for c_ in libs: add(out, f'crates/{c_} (lib)')
+            else: add(out, v)
+        elif k == 'A': add(fb1, v[v.index('crates/'):] if 'crates/' in v else v)
+    for b_, names in fi_names.items():
+        if b_ != 'doctest':
+            for x in tests_files(crate_of.get(b_, ''), b_, names): add(fb2, x)
+    return out or fb1 or fb2
+
+def redline_main_index(rows):
+    """Pure. rows: tip-check runs, oldest first (dicts with mode, tip, verdict). (tip8 of the newest decisive main verdict or
+    None, its class 'RED'/'GREEN' or None, {key: since_tip8}) where a key is ('L', label) for a red label that lists no files
+    and ('F', file basename) for each file a red label lists. since = the tip of the first verdict of the unbroken run of
+    decisive RED verdicts, ending at the newest, that has the key. NO-VERDICT, DISK-GUARD and other modes are skipped."""
+    dec = []
+    for r in rows:
+        v = str((r or {}).get('verdict') or '')
+        if (r or {}).get('mode') != 'main' or not re.match(r'TC-VERDICT (RED|GREEN) ', v): continue
+        keys = set()
+        if v.startswith('TC-VERDICT RED ') and ' reds: ' in v:
+            for lab, fl in REDLINE_TOK_RE.findall(v.split(' reds: ', 1)[1]):
+                fs = [x.strip() for x in fl.split(',') if x.strip()]
+                if fs: keys |= {('F', os.path.basename(x)) for x in fs}
+                else: keys.add(('L', lab))
+        dec.append((str(r.get('tip') or '')[:8], v.split()[1], keys))
+    if not dec: return None, None, {}
+    tip8, cls, now = dec[-1]
+    since = {}
+    for key in now:
+        s_ = tip8
+        for t_, _, ks in reversed(dec):
+            if key not in ks: break
+            s_ = t_
+        since[key] = s_
+    return tip8, cls, since
+
+def redline_main_match(fname, lab, since):
+    """Pure. The since-sha8 if this PR red file (or its step label) is red at the newest main verdict, else None. A dart file
+    matches by basename; a Rust test file by its stem against a file-less red label (share-cap-guard = share_cap_guard.rs) or
+    a listed file; a file-less main label also matches the step's own label."""
+    b_ = os.path.basename(fname.split(' (', 1)[0])
+    if ('F', b_) in since: return since[('F', b_)]
+    stem = b_[:-3] if b_.endswith('.rs') else None
+    for (k, x), s_ in since.items():
+        if k == 'L' and (x == lab[2:] or (stem and x.replace('-', '_') == stem)): return s_
+    return None
+
+def redline_cure(fname, lab, cures, crit):
+    """Pure. '#N' from cures ({key: PR}, key = basename, stem or label) first, then a crit-prs line that says MAIN RED, starts
+    with the PR number and has a word of 12+ characters inside the file's stem (or equal to the label); else ''."""
+    b_ = os.path.basename(fname.split(' (', 1)[0]); stem = re.sub(r'(_test\.dart|\.rs)$', '', b_)
+    for k in (b_, stem, lab[2:], lab):
+        if k in cures: return '#' + cures[k]
+    for l in crit:
+        m = re.match(r'\s*([0-9]{4,})\b', l)
+        if not m or 'MAIN RED' not in l: continue
+        if any(w in stem or w == lab[2:] for w in re.findall(r'[A-Za-z0-9_-]{12,}', l[m.end():])): return '#' + m.group(1)
+    return ''
+
+def redline_load():
+    """The tip-check index, the cures map and the crit lines, read once per process (local files only)."""
+    if 'idx' not in _REDLINE_MEMO:
+        rows = []
+        try:
+            with open(REDLINE_TC, errors='replace') as fh:
+                for l in fh:
+                    try: rows.append(json.loads(l))
+                    except ValueError: pass
+        except OSError: pass
+        cures = {}
+        try:
+            for l in open(REDLINE_CURES, errors='replace'):
+                if l.strip() and not l.lstrip().startswith('#') and '\t' in l:
+                    k, v = l.rstrip('\n').split('\t')[:2]; v = v.strip().lstrip('#')
+                    if k.strip() and v.isdigit(): cures.setdefault(k.strip(), v)
+        except OSError: pass
+        try: crit = [l.rstrip('\n') for l in open(REDLINE_CRIT, errors='replace')]
+        except OSError: crit = []
+        _REDLINE_MEMO['idx'] = (redline_main_index(rows), cures, crit)
+    return _REDLINE_MEMO['idx']
+
+def redline_text(w, logs, idx, cures, crit):
+    """Pure. The RED-FILES line (without indent) for one reason w, or None when w is not a plain red R: reason."""
+    m = REDLINE_R_RE.fullmatch(w)
+    if not m: return None
+    lab, f = m.group(1), m.group(3)
+    v = (logs or {}).get(f)
+    if v is None: return f'RED-FILES {lab}: row log {f} is not in this round\'s collect'
+    fs = redline_files((v.get('rfl') or {}).get(lab), (v.get('fi') or {}).get(lab))
+    if not fs: return f'RED-FILES {lab}: no test file named in the row log (build, gate or crash step)'
+    tip8, cls, since = idx
+    parts = []
+    for x in fs[:6]:
+        s_ = redline_main_match(x, lab, since) if cls == 'RED' else None
+        if s_:
+            c_ = redline_cure(x, lab, cures, crit)
+            x += f' (red on main since {s_}' + (f', cure {c_}' if c_ else '') + ')'
+        parts.append(x)
+    more = f' (+{len(fs) - 6} more)' if len(fs) > 6 else ''
+    at = f' [main verdict {cls} at {tip8}]' if tip8 else ' [no main tip-check verdict read]'
+    return f'RED-FILES {lab}: ' + '; '.join(parts) + more + at
+
+def redline_line(w):
+    try:
+        idx, cures, crit = redline_load()
+        return redline_text(w, REDLINE_LOGS, idx, cures, crit) or ''
+    except Exception as e_:
+        return f'RED-FILES not shown: {type(e_).__name__}: {str(e_)[:100]}'
+
 def emit(p, r):
         print(f"#{p} {r.get('head','')[:8]} base={r.get('base','')} {r['verdict']}" + (' SIGNED' if r.get('signed') else '') + (' QUEUED' if r.get('queued') else '') + (' NOT-QUEUED: ' + r['not_queued'] if r.get('not_queued') else '') + (' HOLD: ' + r['hold'] if r.get('hold') else '') + (' ' + r['withdrawn'] if r.get('withdrawn') else '') + (' SKIPPED-' + r['skipped'] if r.get('skipped') else ''))
         rest_ = r['why'][8:]   # L9 12 Dec (observer, L6 acgate finding): launch-missing reads these lines; the 8-line cut is for people only
@@ -8148,6 +8330,8 @@ def emit(p, r):
         for i_, w in enumerate(r['why'][:8], 1):   # r37 item 5 (L6 #85888): the rest of a reason the 220-char cut hides
             for k_ in range(220, min(len(w), 4000), 400): print(f'   (cont. reason {i_}) ' + w[k_:k_ + 400])
         for x in r.get('fgmissing', []): print(f"   FEATURE-GATE-MISSING {p} {r.get('head', '')} {x['pkg']}[{','.join(x['features'])}] {x['tests']}")
+        for w in r.get('why', []):   # L6 24 Dec RED-FILES: INFO ONLY; reads REDLINE_LOGS and local files, never ssh, never decides
+            if REDLINE_R_RE.fullmatch(w): print('   ' + redline_line(w)[:600])
         sys.stdout.flush()
 
 
