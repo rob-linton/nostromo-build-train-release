@@ -7,7 +7,7 @@
 # checker cannot shadow an import. A fleet PR runs exactly as before. Test: rr/stage-guest-l8/test-guest-premerge.sh.
 set -uo pipefail; cd ${PREMERGE_SIM_REPO:-/home/reviewer/src/sample_project6}
 p=$1; h=$2; br=$3
-git fetch -q origin +pull/$p/head:refs/l6/pr$p "+refs/heads/$br:refs/l6/base-$p" || { echo "FETCH-FAIL"; exit 2; }
+git fetch -q origin +pull/$p/head:refs/l6/pr$p "+refs/heads/$br:refs/l6/base-$p" || { hb=$(gh pr view $p -R ExampleOrg/sample_project --json headRefName -q .headRefName 2>/dev/null); [ -n "$hb" ] && git fetch -q origin "+refs/heads/$hb:refs/l6/pr$p" "+refs/heads/$br:refs/l6/base-$p" && echo "FETCH-FALLBACK head branch $hb (pull/$p/head missing on GitHub; L6 24 Dec, as premerge-sim-l9.sh)"; } || { echo "FETCH-FAIL"; exit 2; }
 [ "$(git rev-parse refs/l6/pr$p)" = "$h" ] || { echo "HEAD-MOVED $(git rev-parse refs/l6/pr$p)"; exit 3; }
 b=$(git rev-parse refs/l6/base-$p); echo "base $br ${b:0:12}"
 t=$(git merge-tree --write-tree $b $h); rc=$?; echo "merge-tree rc=$rc"; [ $rc = 0 ] || exit 4
