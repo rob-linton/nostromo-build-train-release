@@ -28,7 +28,12 @@ while [ $(date +%s) -lt $end ]; do
   merged=0
   # L6 15 Dec (observer hardening iii): the window-first order goes to a temp file and is read only on rc 0; any other rc (a
   # killed or timed-out helper, no temp file) reads the plain queue, so half an order can never be followed by the whole queue.
-  wq=$(mktemp /tmp/l6-wp-order.XXXXXX 2>/dev/null) && timeout 60 python3 $RR/window-priority.py order $Q > $wq 2>/dev/null </dev/null && qsrc=$wq || qsrc=$Q
+  # L6 23 Dec (XO order, PR-hour cut: a CRIT PR that is SIGNED and QUEUED goes to the front; #89182 lost its base to 8 ordinary
+  # merges): rr/crit-merge-first.py puts lines whose PR heads a rr/crit-prs.txt line first (list order), ORDER ONLY (holds, chain
+  # and stack refusals still apply). Read only on rc 0, else the plain queue; window-priority then runs on that order, so a live
+  # window PR stays first. Off: touch rr/CRIT-MERGE-FIRST-OFF (or L6_CRIT_MERGE_FIRST=0).
+  cq=$(mktemp /tmp/l6-cm-order.XXXXXX 2>/dev/null) && timeout 30 python3 $RR/crit-merge-first.py order $Q > $cq 2>/dev/null </dev/null && qbase=$cq || qbase=$Q
+  wq=$(mktemp /tmp/l6-wp-order.XXXXXX 2>/dev/null) && timeout 60 python3 $RR/window-priority.py order $qbase > $wq 2>/dev/null </dev/null && qsrc=$wq || qsrc=$qbase
   while read -u 3 p h t; do [ -z "$p" ] && continue; case "$p" in \#*) continue;; esac
     if [ "$(python3 $RR/merge-hold-skip.py check $p 2>/dev/null </dev/null)" = SKIP ]; then
       echo "$p $h $(date +%s) HOLD-SKIP: hold label, hold file and release PRs unchanged since its last hold refusal" >> $UD/chain-skip-main.txt
@@ -95,6 +100,6 @@ while [ $(date +%s) -lt $end ]; do
           grep -v "^$p $h " $UD/inorder-wait-main.txt > $UD/inorder-wait-main.txt.n 2>/dev/null; mv $UD/inorder-wait-main.txt.n $UD/inorder-wait-main.txt
           echo "IN-ORDER-TIMEOUT #$p (waited over $(( wm / 60 )) min): left out of the main chain"; fi;;
     esac
-  done 3< $qsrc; [ -n "$wq" ] && rm -f "$wq"   # L6 15 Dec: the window PR's line first while live; else the queue as is
+  done 3< $qsrc; [ -n "$wq" ] && rm -f "$wq"; [ -n "$cq" ] && rm -f "$cq"   # L6 15 Dec: the window PR's line first while live; else the queue as is
   [ $merged = 1 ] && continue
   sleep ${AML_ROUND_SLEEP:-60}; done; echo AUTOMERGE-LOOP-CAP; exit 5
