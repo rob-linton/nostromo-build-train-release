@@ -219,7 +219,10 @@ run = c.execute("select count(*) from rows where state='running'").fetchone()[0]
 q = c.execute("select count(*), min(coalesce(queued_at, launched_at)) from rows where state in ('queued','waiting')").fetchone()
 w = sorted((s - qd) / 60 for s, qd in c.execute("select started_at, coalesce(queued_at, launched_at) from rows where started_at>=?", (T0,)) if s and qd and s >= qd)
 print(f"5 MACHINE {HOST} ({CORES} cores, {SLOTS} slots): running now {run}, queued {q[0]}" + (f" (oldest {int((now-q[1])/60)} min)" if q[0] and q[1] else "")
-      + (f"; wait for a slot: median {w[len(w)//2]:.0f} min, p90 {w[int(len(w)*.9)]:.0f} min" if w else ""))
+      + (f"; wait for a slot: median {w[len(w)//2]:.0f} min, p90 {w[int(len(w)*.9)]:.0f} min" if w else "")
+      # 23 Dec 2026: ~8.5% of rows waited over 10 min in a busy slot's own queue (02:15-19:10Z, 131 of 1,548), under the
+      # p90, so median and p90 both read 0; the count and the longest are the ramp signal's figure
+      + (f"; over 10 min: {sum(1 for x in w if x > 10)} of {len(w)} rows, longest {w[-1]:.0f} min" if w else ""))
 if S:
     rr_ = [x["running"] for _, x in S]; ld = [x["load1"] for _, x in S]; avg = sum(rr_) / len(rr_)
     prev = (f"; previous window avg {sum(x['running'] for _, x in P)/len(P):.0f} rows, load {sum(x['load1'] for _, x in P)/len(P):.0f}" if P else "")
