@@ -1827,6 +1827,13 @@ def gather(c, now=None, inject=None, dry=False):
         f["dead_ends"] = dead_end_heads(inject["signer_verdicts"] if "signer_verdicts" in inject else signer_verdicts(slines), now,
                                         inject["autoone_lines"] if "autoone_lines" in inject else tail_lines(AUTOONE_LOG, 1 << 19),
                                         f.get("head_since"), {h["pr"] for h in f.get("held_changes") or []})
+        lanes = None
+        for d in f["dead_ends"]:
+            if d.get("main_test"):
+                d["main_added"] = inject["main_added"].get(d["main_test"]) if "main_added" in inject else main_added_test(*d["main_test"])
+                if lanes is None:
+                    lanes = inject["pr_lanes"] if "pr_lanes" in inject else pr_owner_lanes()
+                d["owner"] = lanes.get(d["pr"])
     except Exception as e:   # noqa: BLE001  the page line is a report: a parse fault must not take gather down
         f["dead_ends"] = []
         f["errors"].append(f"dead-end heads unreadable: {e}")
@@ -3998,6 +4005,42 @@ def _utc_epoch(s):
         return None
 
 
+# A reader test added on main after the change's base (the observer via the XO, 23 Dec 2026: #88607 and #88779, ab65612d added
+# refused_screens_are_real_labels.rs): the signer's line is "... names <crate>:<test>, which has no test target at this head".
+_DE_MAIN_TEST = re.compile(r"names ([A-Za-z0-9_-]+):([A-Za-z0-9_]+), which has no test target at this head")
+PRODUCT_CLONE = os.environ.get("TRAIN_PRODUCT_CLONE", "/home/reviewer/src/sample_project6")
+_MAIN_ADDED = {}
+
+
+def main_added_test(crate, test, clone=None):
+    """The main commit that added <crate>'s tests/<test>.rs, from the product clone's origin/main (read-only git log):
+    (sha8, path) or None. Cached per process; a git fault is None."""
+    k = (crate, test)
+    if k not in _MAIN_ADDED:
+        try:
+            out = subprocess.run(["git", "-C", clone or PRODUCT_CLONE, "log", "origin/main", "--diff-filter=A", "--format=%h",
+                                  "--name-only", "-1", "--", f"*/{crate}/tests/{test}.rs"],
+                                 capture_output=True, text=True, timeout=15).stdout.split()
+            _MAIN_ADDED[k] = (out[0][:8], out[1]) if len(out) >= 2 else None
+        except (OSError, subprocess.SubprocessError):
+            return None
+    return _MAIN_ADDED[k]
+
+
+def pr_owner_lanes(cache_dir=None):
+    """{pr: 'L<n>'} from the live page's GitHub cache (pr-changes.json, the first lane its description names), or {}."""
+    try:
+        d = json.load(open(os.path.join(cache_dir or os.environ.get("TRAIN_V3_CACHE", T.STATE), "pr-changes.json")))
+    except (OSError, ValueError):
+        return {}
+    out, ps = {}, (d.get("p") if isinstance(d, dict) else None) or {}
+    for n, v in ps.items():
+        m = re.search(r"\bL([0-9]{1,2})\b|\b[Ll]ane ?([0-9]{1,2})\b", (v or {}).get("b") or "")
+        if m and n.isdigit():
+            out[int(n)] = "L" + (m.group(1) or m.group(2))
+    return out
+
+
 def signer_verdicts(lines):
     """Pure. The signer's FINISHED rounds in the given log lines, oldest first: [(t, {pr: (h8, verdict, [reason lines])})].
     A reason line is an indented "<CODE>: ..." line under the change's "#<pr> <h8> base=<b> <verdict>" line; the "S:"
@@ -4071,7 +4114,8 @@ def dead_end_heads(rounds, now, autoone_lines=(), heads=None, held=()):
         # the reason that makes the class: auto-one's own word on it when it gave one, else the signer's
         why = ([n for n in hn if rx and rx.match(n)][-1:] or [r for r in reasons if rx and rx.match(r)][:1]
                or hn[-1:] or reasons[:1] or ["no reason printed"])[0]
-        out.append({"pr": pr, "h8": h8, "secs": secs, "at_least": i == 0, "cls": cls, "reason": one_line(why, 160),
+        mt = next((m.groups() for m in (_DE_MAIN_TEST.search(r) for r in reasons + hn) if m), None)
+        out.append({"pr": pr, "h8": h8, "secs": secs, "at_least": i == 0, "cls": cls, "reason": one_line(why, 160), "main_test": mt,
                     "push_age": now - hd[1] if hd and hd[0] and hd[1] and hd[0].startswith(h8) else None})
     out.sort(key=lambda d: -d["secs"])
     return out
@@ -4088,7 +4132,18 @@ def rule_nothing_placed(f):
                 + (f", pushed {dur(d['push_age'])} ago" if d.get("push_age") is not None else "")
                 + f" ({d['cls']}: {d['reason']})"
                 + (f"; rr/HOLD-{d['pr']}.txt exists, so auto-arm skips its arm: remove the file to let it arm" if d["pr"] in hold_files else ""))
-    out = [Alert(f"NOTHING-PLACED #{d['pr']}", "warn",
+    def needs_main(d):
+        crate, test = d["main_test"]
+        at = d.get("main_added")
+        return (f"NEEDS MAIN MERGED IN: #{d['pr']} {d['h8']}: the test it must run, {crate}:{test}, was added on main"
+                + (f" at {at[0]} ({at[1]})" if at else "") + f", after this change's base, so no row at this head can run it. "
+                f"{('Its owner, ' + d['owner'] + ',') if d.get('owner') else 'Its owner'} merges main in (or rebases); then the "
+                f"launcher places the row. Refused with nothing running for {'over ' if d['at_least'] else ''}{dur(d['secs'])}.")
+    out = [Alert(f"NOTHING-PLACED #{d['pr']}", "warn", needs_main(d),
+                 {"pr": d["pr"], "h8": d["h8"], "secs": d["secs"], "cls": d["cls"], "needs_main": True})
+           for d in des if d.get("main_test")]
+    des = [d for d in des if not d.get("main_test")]
+    out += [Alert(f"NOTHING-PLACED #{d['pr']}", "warn",
                  "NOTHING RUNNING, NOTHING PLACED: " + say(d) + ". The signer wants a row the launcher places and auto-one "
                  f"has placed none at this head. Lane 6 owns auto-one ({AUTOONE_LOG}); the signer's reasons: {SIGNER_LOG}.",
                  {"pr": d["pr"], "h8": d["h8"], "secs": d["secs"], "cls": d["cls"]})

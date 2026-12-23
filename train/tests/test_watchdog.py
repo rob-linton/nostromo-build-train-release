@@ -2022,7 +2022,7 @@ def units_have_the_agreed_settings():
     assert os.path.exists(os.path.join(REPO, "train", "sched", "charges", "chargewin-brake.py"))
     eq(sorted(os.listdir(UNITS)), ["train-caphead-watch.service", "train-charge-watch.service", "train-chargewin-brake.service", "train-disk-janitor.service", "train-disk-janitor.timer", "train-drift.service", "train-drift.timer", "train-evlog.service",
                                    "train-floor-watch.service", "train-live-page.service", "train-live-serve.service", "train-load-sampler.service", "train-next-watch.service", "train-page-forward.service", "train-page-forward.timer", "train-reaper.service",
-                                   "train-sched-guard.service", "train-watchdog.service"])
+                                   "train-sched-guard.service", "train-slot-fill-watch.service", "train-slot-fill-watch.timer", "train-watchdog.service"])
 
 
 def run_install(args, dst, log, extra=None):
@@ -3706,6 +3706,31 @@ def nothing_placed_classes_and_exclusions():
     assert "#2 bbbbbbbb" in a[1].message and "#3 cccccccc" in a[1].message, a[1].message
     # a signer that stopped writing rounds: nothing (SIGNER-ROUND and LOOP-SILENT own that)
     eq(W.dead_end_heads(R, now + W.REFUSAL_LIVE_S + 60, al), [], "stale signer")
+
+
+@case
+def nothing_placed_needs_main_merged_in():
+    """23 Dec 2026 (the observer via the XO; #88607 and #88779): a READY head refused because the reader test it must run was
+    added on main after its base says "needs main merged in" with the main commit and the owner, not "nothing placed"."""
+    rd = ("T: READERS-OWN-T: chat/assets/i18n/en.json changed; scripts/check-tests-lane-readers.tsv names "
+          "sampleci-mcp:refused_screens_are_real_labels, which has no test target at this head: fix the row")
+    gate = "T: unit deploy/x.sh: no green gate row T:test-x at this head (its own test)"
+    R, t0 = _de_rounds(range(0, 46, 5), lambda m: {1: ("aaaaaaaa", "REFUSE", [rd]), 2: ("bbbbbbbb", "REFUSE", [gate])})
+    R = W.signer_verdicts(_de_log(R))
+    got = W.dead_end_heads(R, R[-1][0] + 30, [])
+    g1 = [g for g in got if g["pr"] == 1][0]
+    eq(g1["main_test"], ("sampleci-mcp", "refused_screens_are_real_labels"), "the test named")
+    eq([g for g in got if g["pr"] == 2][0]["main_test"], None, "an ordinary gate dead end is not")
+    g1["main_added"], g1["owner"] = ("ab65612d", "backend/crates/sampleci-mcp/tests/refused_screens_are_real_labels.rs"), "L2"
+    a = W.rule_nothing_placed({"dead_ends": got})
+    m1 = [x for x in a if x.id == "NOTHING-PLACED #1"][0].message
+    assert m1.startswith("NEEDS MAIN MERGED IN: #1 aaaaaaaa") and "added on main at ab65612d" in m1 and "Its owner, L2," in m1, m1
+    assert "NOTHING PLACED" not in m1, m1
+    m2 = [x for x in a if x.id == "NOTHING-PLACED #2"][0].message
+    assert m2.startswith("NOTHING RUNNING, NOTHING PLACED: #2"), m2
+    g1["owner"], g1["main_added"] = None, None
+    m1 = W.rule_nothing_placed({"dead_ends": got})[0].message
+    assert "Its owner merges main in" in m1 and " at " not in m1.split("after")[0], m1
 
 
 @case
