@@ -3152,16 +3152,42 @@ def i18n_edge_t(G_, base_ref, H, newest, sh_fn=None, cmd_fn=None, off_path=None)
 # Captain's per-change rule): the A-TL-NOT-REQUIRED credit (no whole-crate tests-lane run per change, 12 Dec) left the readers
 # table unread for every code PR, so a chat-only change signed without the Rust tests that read the chat's own files. When that
 # credit is taken, each path the head changes (vs its merge-base with the base, --no-renames) that matches a READERS_TSV row at
-# the head OR at the base whose (crate, binary) is in READERS_OWN_T_SET (reader binaries that need no database and no
+# the head OR at the base whose (crate, binary) is in the light set (READERS_LIGHT_FILE, L9 22 Dec; was six binaries that need no database and no
 # sample_project-api build) needs, at this head, a green NEWEST step whose command runs that binary (cargo --test <binary>, or a
 # nextest -E unit of it, crate checked, with >= 1 test run) that is not vacuous, and no newest red step that runs it. Other rows
 # (doc-links tests, sample_project-api builds, '*' rows) are not required (XO (ii): speed). Fails closed: an unreadable table, diff
 # or merge-base, or any exception, is a T: reason. Fixture: /var/tmp/lane-nine/stage-78/test-readers-own-t.sh.
-READERS_OWN_T_SET = frozenset({
-    ('sampleci-agent', 'chat_tools_drift'), ('sampleci-agent', 'trust_cases'),
-    ('sampleci-mcp', 'contract_version_pin'), ('sampleci-mcp', 'contract_goldens_mcp'),
-    ('sampleci-inference', 'contract_goldens_band'), ('sampleci-inference', 'contract_goldens_route'),
-})
+# L9 22 Dec READERS-LIGHT (observer YES 17:12 AEDT 22 Dec 2026 via XO; the optimiser LIGHT variant): the six-binary set is
+# replaced by the ONE light list READERS_LIGHT_FILE, which rr/readers-place.py (auto-one step (g)) reads too. A row is required
+# when its binary is not '*', its crate is not heavy and (crate, binary) is not excluded. A required binary with no test target
+# at the head is its own reason (fix the row). Fails closed: an unreadable or malformed list, or one with no heavy crate, is a
+# T: reason, never "everything light". Fixture: /var/tmp/lane-nine/stage-rlight/test-readers-light.sh.
+READERS_LIGHT_FILE = '/var/tmp/lane-nine/readers-light.tsv'
+
+def readers_light_load(text, name='readers-light.tsv'):
+    """Pure. (None, heavy, excluded) or (reason, None, None). rr/readers-place.py load_light is the same rule (the fixture checks)."""
+    heavy, excl = set(), {}
+    for n_, ln in enumerate(text.splitlines(), 1):
+        if not ln.strip() or ln.startswith('#'): continue
+        c = ln.split('\t')
+        if c[0] == 'heavy' and len(c) == 2 and c[1].strip(): heavy.add(c[1].strip())
+        elif c[0] == 'exclude' and len(c) == 4 and all(x.strip() for x in c[1:]): excl[(c[1].strip(), c[2].strip())] = c[3].strip()
+        else: return f'{name}:{n_} is not heavy<TAB>crate or exclude<TAB>crate<TAB>binary<TAB>why', None, None
+    if not heavy: return f'{name} names no heavy crate', None, None
+    return None, frozenset(heavy), excl
+
+def readers_light_in(crate, binary, heavy, excl):
+    """Pure. Whether a (crate, binary) row of READERS_TSV is in the per-PR reader set."""
+    return binary != '*' and crate not in heavy and (crate, binary) not in excl
+
+def readers_has_target(G_, H, crate, binary, sh_fn):
+    """Whether crate has a test target named binary at H: tests/<binary>.rs, tests/<binary>/main.rs, or a [[test]] name."""
+    base = f'backend/crates/{crate}'
+    for p in (f'{base}/tests/{binary}.rs', f'{base}/tests/{binary}/main.rs'):
+        r_, _o = sh_fn(['git', '-C', G_, 'cat-file', '-e', f'{H}:{p}'])
+        if r_ == 0: return True
+    r_, toml = sh_fn(['git', '-C', G_, 'show', f'{H}:{base}/Cargo.toml'])
+    return r_ == 0 and re.search(r'^name\s*=\s*"' + re.escape(binary) + r'"', toml or '', re.M) is not None
 
 def readers_own_t(G_, base_ref, H, newest, logs, sh_fn=None, cmd_fn=None):
     """([why], [info]). Pure given sh_fn (git) and cmd_fn (step command of (log, label))."""
@@ -3171,15 +3197,22 @@ def readers_own_t(G_, base_ref, H, newest, logs, sh_fn=None, cmd_fn=None):
         if r1 != 0 or not re.fullmatch(r'[0-9a-f]{40}', mb_): return ['T: READERS-OWN-T: the merge-base could not be read: could not look'], []
         r2, fl = sh_fn(['git', '-C', G_, 'diff', '--name-only', '--no-renames', mb_, H]); fs = [x for x in (fl or '').splitlines() if x.strip()]
         if r2 != 0 or not fs: return ['T: READERS-OWN-T: the changed paths could not be read: could not look'], []
+        try: _lt = open(READERS_LIGHT_FILE, encoding='utf-8').read()
+        except OSError as e_: return [f'T: READERS-OWN-T: {READERS_LIGHT_FILE} unreadable ({type(e_).__name__}): could not look'], []
+        e_l, heavy_, excl_ = readers_light_load(_lt, READERS_LIGHT_FILE)
+        if e_l: return [f'T: READERS-OWN-T: {e_l}: could not look'], []
         need = {}
         for side, ref in (('head', H), ('base', base_ref)):
             e_, rows_ = readers_table_rows(G_, ref, side, sh_fn)
             if e_: return [f'T: READERS-OWN-T: {e_}'], []
             for f in fs:
                 for g_, c_, b_ in rows_:
-                    if (c_, b_) in READERS_OWN_T_SET and readers_glob_match(g_, f): need.setdefault((c_, b_), f)
+                    if readers_light_in(c_, b_, heavy_, excl_) and readers_glob_match(g_, f): need.setdefault((c_, b_), f)
         why_, info_ = [], []
         for (c_, b_), f in sorted(need.items()):
+            if not readers_has_target(G_, H, c_, b_, sh_fn):
+                why_.append(f'T: READERS-OWN-T: {f} changed; {READERS_TSV} names {c_}:{b_}, which has no test target at this head: fix the row (auto-one places a READER-ERROR step)')
+                continue
             green, red = [], []
             for labnode_b, v_ in sorted((newest or {}).items()):
                 try:
@@ -3199,7 +3232,7 @@ def readers_own_t(G_, base_ref, H, newest, logs, sh_fn=None, cmd_fn=None):
             if red:
                 why_.append(f'T: READERS-OWN-T: {f} changed; its reader {c_}:{b_} is red at this head: {red[0]}')
             elif not green:
-                why_.append(f'T: READERS-OWN-T: {f} changed; its reader {c_}:{b_} ({READERS_TSV}) has no green step at this head: needs cargo test -p {c_} --test {b_}')
+                why_.append(f'T: READERS-OWN-T: {f} changed; its reader {c_}:{b_} ({READERS_TSV}) has no green step at this head: needs cargo test -p {c_} --test {b_} (with the --features its #![cfg] names; rr/readers-place.py places it)')
             else:
                 info_.append(f'READERS-OWN-T: {f} changed; reader {c_}:{b_} green at this head: {green[0]}')
         return why_, info_
@@ -5046,7 +5079,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-22.tlunres+sec:'   # L9 22 Dec #88687 (the Captain's GO, 00:38 AEDT 23 Dec 2026, relayed by the observer): check-tests-lane-readers success line takes unresolved=N, still VERDICT=PASS problems=0   # was: GRADE_VERSION = '2026-12-21.rsenvmap+sec:'   # L9 21 Dec #88247 (observer 03:41 AEDT 22 Dec via XO): runuser-env VERDICT=PASS (N and checks >= 21) + iceberg-reconcile cases 33 entries, one command each   # was: GRADE_VERSION = '2026-12-21.pgpwmap+sec:'   # L9 21 Dec #88236 (observer 02:23 AEDT 22 Dec via XO): ALL PASS map entry for test-no-secret-through-sudo-pg-password.sh, whole line, checks>=7   # was: GRADE_VERSION = '2026-12-20.lfmap+sec:'   # optimiser 20 Dec (staged for L9): INHERITED reads the cargo failures: block too
+GRADE_VERSION = '2026-12-22.rlight+sec:'   # L9 22 Dec READERS-LIGHT (observer YES 17:12 AEDT 22 Dec via XO): the reader set is the light list, not six binaries   # was: GRADE_VERSION = '2026-12-22.tlunres+sec:'   # L9 22 Dec #88687 (the Captain's GO, 00:38 AEDT 23 Dec 2026, relayed by the observer): check-tests-lane-readers success line takes unresolved=N, still VERDICT=PASS problems=0   # was: GRADE_VERSION = '2026-12-21.rsenvmap+sec:'   # L9 21 Dec #88247 (observer 03:41 AEDT 22 Dec via XO): runuser-env VERDICT=PASS (N and checks >= 21) + iceberg-reconcile cases 33 entries, one command each   # was: GRADE_VERSION = '2026-12-21.pgpwmap+sec:'   # L9 21 Dec #88236 (observer 02:23 AEDT 22 Dec via XO): ALL PASS map entry for test-no-secret-through-sudo-pg-password.sh, whole line, checks>=7   # was: GRADE_VERSION = '2026-12-20.lfmap+sec:'   # optimiser 20 Dec (staged for L9): INHERITED reads the cargo failures: block too
 # was: GRADE_VERSION = '2026-12-18.108+sec:'   # .108 L9 18 Dec FIX-PATH-DECL (observer read 10:29 AEDT; XO install order): a src file reached only through a top-level #[path] mod line takes that line's gate + its declaring file's chain, else UNREADABLE as before   # was: .107   # .107 L9 17 Dec ENOSPC-CLEAN (observer 21:13 AEDT via orchestrator): the ENOSPC text voids a row only when it did NOT finish clean (clean = DETACHED-END rc=0 AND every launched T: step of its .sh has exactly one result line AND each is rc=0)   # was: .106   # .106 L9 17 Dec STATUS-STRICT (observer ruling 17:36 AEDT, grader fix (1)): a flagged word counts only at a line's status position (outermost additive layer; security gates excluded, observer 06:46Z)   # was: .105   # .105 L9 17 Dec #87159 strict line for scripts/test-provision-fetch-retry.sh (standing ruling; PARTIAL word-hit in a passing arm)   # .104 L9 17 Dec SKIP-BODY (observer YES 16 Dec ~22:35Z, #87176): the PR body hash joins skip_sig (body added to both gh --json field lists), so a body edit re-grades at once instead of repeating a cached B: refusal up to SKIP_MAXAGE   # .103 L9 17 Dec #87173 (standing ruling: floor up, arms added): test-appliance-image-vmware.sh + test-bake-provision.sh floor pin 6[14] -> 6[147] (FLOOR 64->67); T_DRACUT_BIN denied on both   # was: .102   # .102 L9 17 Dec #87165: test-appliance-image-vmware.sh + test-bake-provision.sh floor pin 6[01] -> 6[14] (the PR moves FLOOR 61->64)   # was: .101   # .101 L9 17 Dec #87158 (observer YES): strict line for scripts/test-provision-addon-install-log.sh (N/N passed, 0 failed, N>=4; pinned PROVISIONER, STUB_MODE, SAMPLECI_ADDON_INSTALL_LOG)   # was: .100   # .100 L9 17 Dec #87136 (observer YES): strict line for deploy/test-ExampleOrg-gateway-release-gates.sh (N/N passed, 0 failed, N>=65; pinned GW_*, STUB_SKIP, PRE_*_REF, REAL_DEB)   # was: .99   # .99 L9 17 Dec #87048 (observer YES): _SMAP_V2 line for test-wal-archive-conf.sh (N/N passed, 0 failed, N>=10; SAMPLECI_* denied)   # was: .98   # .98 L9 17 Dec OLDBOX: SIGNER-SKIP-worker_b-oldbox stops reading the old worker_b box (signer-only flag; observer ruling 16 Dec 15:3xZ)   # was: .97   # .97 L9 17 Dec #87145 (observer YES): strict line LOCK-TEST VERDICT=PASS for test-provision-vector-rag-lock.sh (security gate; checks>=12; pinned LOCK_TEST_*, PROVISIONER)   # was: .96   # .96 L9 17 Dec #87145 (observer YES): strict line for check-vector-rag-provisioner-selftest.sh (HN VERDICT=PASS, arms_run=floor=pass>=333, fail=0; pinned)   # was: .95   # .95 L9 17 Dec KMS-BAR (observer YES): an rc=1 BAR-MISS step credits when its bar minus exact #[cfg(not(feature = F))] tests (F enabled by the step) at the head = its PASS count, run clean   # was: .94   # .94 L9 16 Dec #87084: test-bake-provision.sh pin floor=6[01] like its target test-appliance-image-vmware.sh (stale since #85669)   # was: .93   # .93 L9 16 Dec #87135: success line LICENCE-REFRESH-UNIT PASS checks=6 for test-licence-refresh-unit-sudo.sh (security gate)   # was: .92   # .92 L9 16 Dec BUILD2604ARM: arm lines host=nostromo-build-2604 bind to the worker_b result name (L6 cutover 13:39:45Z)   # was: .91   # .91 L9 16 Dec BUILD2604: build-2604 (198.51.100.4) rows are read exactly as worker_b's (hard host: unreadable refuses every head; HOST-STOPPED-build-2604 skips it) (Captain via optimiser+XO: cut over at 43's download check)   # was: .90   # .90 L9 16 Dec #86949: success line for test-postinst-feature-units.sh  # was: .89 L9 16 Dec I18N-EDGE: T:i18n-<dir>-<lang> required on assets/i18n/*.json or the validator changing (observer 08:55 AEDT)   # was: .88 L9 16 Dec #86949: E4 self-test key  # .88 L9 16 Dec #86949: E4 self-test key for the renamed test-sampleci-agent-package-runtime-on.sh   # was: .87 L9 16 Dec CUT3 content trigger removed (Captain 03:22: moved checks stay at the cut; only own-file edits keep a gate per PR)   # was: .86 L9 15 Dec REVIEW-VERDICT gate (observer): V: no sign without an L9 CLEAN at exactly the head   # was: .85   # .85 L9 15 Dec #86863: GENPAGES sync exemption for any lane's PR/l<N>-sync-main-into-int (was L1's name only)   # was: .84 L9 15 Dec #86869: selftest-eh.sh --self-test (EH-SELFTEST PASS mutants_red=N of=N, N>=9) and backend/selftest.sh --self-test (BACKEND-SELFTEST PASS) on the strict map   # was: .83 L9 15 Dec #86866: backend-diff.py --self-test on the strict map (SELF-TEST PASS cases>=70 failed=0)   # was: .82 L9 15 Dec #86739: check-no-system-openssl.sh --self-test on the strict map (SELF-TEST PASS, floor 8)   # was: .81 L9 15 Dec WINDOW-CREDIT, RECORD-ONLY by default (window-arm/MODE; Captain 16:08 AEDT order; observer 16:30/16:36/16:44; design window-arm/DESIGN.md)   # was: .80 L9 15 Dec #86776: test-run-ExampleOrg-io-battery.sh moved from gate-map v2 (needs bad 0) to the strict map (sbad 0, pinned, floor 140)   # was: .79 #86776 v2 map
 _GV77 = '2026-12-15.77+sec:'   # .77 L9 15 Dec SHARDMAP (observer + XO minute): GATE_SUCCESS_MAP entry for scripts/test-ci-shard-assign.py (security gate; full arms A-E line only)
 _GV76 = '2026-12-15.76+sec:'   # .76 L9 15 Dec EC2SEND-MAP (observer YES + XO minute): GATE_SUCCESS_MAP entries for keyservice/scripts/test-deploy-ec2-send.sh (new wrapper, listed in rr/security-gates.txt) and test-deploy-ec2-send-binary.sh (n >= 12)

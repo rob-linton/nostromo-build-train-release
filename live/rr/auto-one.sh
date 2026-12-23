@@ -163,37 +163,18 @@ steps() {  # steps <PR> <head40> <base-ref>: the l6one steps, one per line (empt
   # tools/agent-eval/). rr/moved-to-cut.txt strips the same step from any row whose PR edits none of them (same globs).
   if grep -qE "$AEV_RE" <<< "$fl" && ! hv agent-eval-py; then
     if [ -s "$AEV_FILE" ]; then sed "s/@H8@/${H:0:8}/" "$AEV_FILE" | grep -m1 '^T:agent-eval-py|'; else echo "AUTOONE-ERROR T:agent-eval-py: $AEV_FILE missing"; fi; fi
-  # (g) signer .78 READERS-OWN-T (L9 15 Dec 01:32Z, XO ruling (ii); observer 12:41 AEDT; v2 12:5x AEDT after L9's read): a
-  # changed path that a reader binary reads needs that binary run green at the head. The rows come from the repository's own
-  # scripts/check-tests-lane-readers.tsv at the head AND the merge base (as the signer reads it), matched with fnmatch against
-  # the --no-renames file list (the signer's diff: a moved file counts under its old and new path). Only the signer's
-  # READERS_OWN_T_SET binaries (the ARGS table below: crate, binary -> cargo args with the features their cfg gates need) get a
-  # step; one step per binary; a launch record at this head with the same reader-<binary> label covers it (AUTOONE_HAVE).
-  # AUTOONE_READERS=0 = off.
+  # (g) signer .78 READERS-OWN-T (L9 15 Dec 01:32Z, XO ruling (ii); observer 12:41 AEDT), widened to the LIGHT reader set
+  # (L9, observer YES 17:12 AEDT 22 Dec 2026 via XO): a changed path that a reader binary reads needs that binary run green at
+  # the head. rr/readers-place.py derives the steps from the repository's own scripts/check-tests-lane-readers.tsv at the
+  # head AND the merge base (as the signer reads it, the same glob rule) and the ONE light list /var/tmp/lane-nine/readers-light.tsv
+  # (heavy crates and excluded binaries; the signer reads the same file): every light (crate, binary) row a changed path
+  # matches gets one step, with the --features its test file's #![cfg] names. A binary that does not exist or whose cfg is
+  # not a feature form gets a READER-ERROR step (exit 1). A launch record at this head with the same reader-<binary> label
+  # covers it (AUTOONE_HAVE). AUTOONE_READERS=0 = off.
   if [ "${AUTOONE_READERS:-1}" != 0 ]; then local flr
     flr=$(git -C "$G" diff --no-renames --name-only "$mb" "$H" 2>/dev/null) || echo "AUTOONE-ERROR T:reader: changed-file list unreadable (git diff --no-renames ${mb:0:8} ${H:0:8})"
-    { git -C "$G" show "$H:scripts/check-tests-lane-readers.tsv" 2>/dev/null; git -C "$G" show "$mb:scripts/check-tests-lane-readers.tsv" 2>/dev/null; } \
-      | FLR="$flr" HAVE="${AUTOONE_HAVE:-}" python3 -I -c '
-import fnmatch, os, sys
-ARGS = {("sampleci-agent", "chat_tools_drift"): "-p sampleci-agent --test chat_tools_drift",
-        ("sampleci-agent", "trust_cases"): "-p sampleci-agent --test trust_cases",
-        ("sampleci-mcp", "contract_version_pin"): "-p sampleci-mcp --features mcp-server --test contract_version_pin",
-        ("sampleci-mcp", "contract_goldens_mcp"): "-p sampleci-mcp --features mcp-server --test contract_goldens_mcp",
-        ("sampleci-inference", "contract_goldens_band"): "-p sampleci-inference --test contract_goldens_band",
-        ("sampleci-inference", "contract_goldens_route"): "-p sampleci-inference --features inference-engine --test contract_goldens_route"}
-fl = [l for l in os.environ.get("FLR", "").splitlines() if l]
-have = set(os.environ.get("HAVE", "").split()); done = set()
-for line in sys.stdin:
-    c = line.rstrip("\n").split("\t")
-    if line.startswith("#") or len(c) < 3:
-        continue
-    k = (c[1].strip(), c[2].strip())
-    if k not in ARGS or k in done or not any(fnmatch.fnmatchcase(f, c[0].strip()) for f in fl):
-        continue
-    done.add(k); lab = "reader-" + k[1].replace("_", "-")
-    if lab not in have:
-        print("T:%s|( @TL@ cargo test --locked --no-fail-fast %s -- --test-threads=1 )" % (lab, ARGS[k]))
-'
+    G="$G" H="$H" MB="$mb" FLR="$flr" HAVE="${AUTOONE_HAVE:-}" python3 -I "${AUTOONE_READERS_PLACE:-/var/tmp/example-lane/rr/readers-place.py}" </dev/null \
+      || echo "AUTOONE-ERROR T:reader: readers-place.py failed (rc=$?)"
   fi
   # (h) READER EDGE: runner tool definitions -> the chat app's contract tests (L6 16 Dec, XO/observer queue line after #86910
   # merged without them and main went red at c9f10468). A change to sampleci-agent's chat_tools.rs or contract.rs, sampleci-mcp's
