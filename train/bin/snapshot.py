@@ -39,6 +39,9 @@ SOURCES = [
     # 14 Dec 2026: the lanes' WIP checkpoint units (l6-checkpoint, l1-ckpt) run these two scripts
     ("checkpoint-a", "/var/tmp/poc-l6-ckpt-tools", []),
     ("checkpoint-b", "/var/tmp", [], r"poc-l1-ckpt\.sh"),
+    # 23 Dec 2026 (script_coverage MISSING): L6's worker_b load brake (Captain 23:49:05Z 22 Dec, observer YES) runs from the
+    # lane root, whose ~100 other top-level files are one-offs: only this one, by exact name
+    ("example-lane", "/var/tmp/example-lane", [], r"l6-load-brake\.sh"),
     # v3's own state folder holds logs, the store and the status page (rewritten every minute): only its control files, by
     # exact name. 9 Dec 2026: the reaper's never-list and mode, the guard's off switch and the engine's pin had no history.
     ("train-v3", os.path.join(HOME, "train-v3"), ["sched"], r"REAPER-NEVER|REAPER-MODE|SCHED-GUARD-OFF|HUNG-ROW-KNOWN-SLOW|PINNED"),

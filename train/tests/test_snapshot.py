@@ -40,6 +40,7 @@ check("not copied: rr/slotpick-waiters.tsv (state; it made every recorded change
 check("not copied: rr/slotpick-waiters.tsv.v3pre.123", not S.wanted("slotpick-waiters.tsv.v3pre.123", "rr"))
 check("not copied: a log, a json, a lock", not any(S.wanted(n, "rr") for n in ("automerge.log", "class-ready-prs.json", "automerge-queue.txt.lock")))
 # v3's state folder: its control files by exact name, nothing else
+check("L6's load brake is recorded by exact name (example-lane/l6-load-brake.sh, 23 Dec)", any(e[0] == "example-lane" and len(e) > 3 and S.wanted("l6-load-brake.sh", e[0], e[3]) and not S.wanted("autolaunch-d0.sh", e[0], e[3]) for e in S.SOURCES))
 ONLY = [e for e in S.SOURCES if e[0] == "train-v3"]
 check("the train-v3 source exists, takes the sched folder, and has an ONLY pattern", len(ONLY) == 1 and len(ONLY[0]) == 4 and ONLY[0][2] == ["sched"])
 only = ONLY[0][3] if ONLY else None
