@@ -4,14 +4,15 @@
 set -u; cd /home/reviewer/src/sample_project6 || exit 9
 DL=$(date -u -d '2026-12-23 13:15:00' +%s); m=; why=
 while :; do
-  r=$(timeout 30 gh pr view 19079 --json state,mergeCommit --jq '.state+" "+(.mergeCommit.oid // "")' 2>/dev/null)
-  if [ "${r%% *}" = MERGED ] && [[ "${r#* }" =~ ^[0-9a-f]{40}$ ]]; then m=${r#* }; why="first main tip with #89079 (merge commit)"; break; fi
-  if [ $(date +%s) -ge $DL ]; then m=$(timeout 30 git ls-remote origin refs/heads/main | awk '{print $1}'); why="deadline 13:15Z, #89079 not merged: CSV-export row known red on main (#89079)"; break; fi
+  P=$(grep -oE '^[0-9]{5}$' /tmp/lane_six/pkg3-pr.txt 2>/dev/null | head -n1); P=${P:-19079}
+  r=$(timeout 30 gh pr view $P --json state,mergeCommit --jq '.state+" "+(.mergeCommit.oid // "")' 2>/dev/null)
+  if [ "${r%% *}" = MERGED ] && [[ "${r#* }" =~ ^[0-9a-f]{40}$ ]]; then m=${r#* }; why="first main tip with #$P (merge commit)"; break; fi
+  if [ $(date +%s) -ge $DL ]; then m=$(timeout 30 git ls-remote origin refs/heads/main | awk '{print $1}'); why="deadline 13:15Z, #${P:-19079} not merged: CSV-export row known red on main (#89079)"; break; fi
   sleep 30
 done
 [[ "$m" =~ ^[0-9a-f]{40}$ ]] || { echo "PKG3-NO-SHA r=$r"; exit 2; }
 s8=${m:0:8}; echo "$(date -u +%TZ) PKG3 TIP $m ($why)"
-for p in 19081 19082 19084 19089 19079; do
+for p in 19079 19081 19082 19084 19089 ${P:-}; do
   st=$(timeout 30 gh api "repos/ExampleOrg/sample_project/pulls/$p" --jq '.state+" merged="+(.merged|tostring)+" mc="+(.merge_commit_sha // "")' 2>/dev/null)
   mc=$(echo "$st" | grep -oE 'mc=[0-9a-f]{40}' | cut -c4-); inn=NOT-IN
   if echo "$st" | grep -q 'merged=true' && [ -n "$mc" ]; then c=$(timeout 30 gh api "repos/ExampleOrg/sample_project/compare/$mc...$m" -q .status 2>/dev/null); case "$c" in identical|ahead) inn=IN;; esac; fi
