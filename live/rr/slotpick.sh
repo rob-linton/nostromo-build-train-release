@@ -906,7 +906,7 @@ for h in worker_a worker_b; do
   if [ -n "${PGAPMID:-}" ] && [ "$hg" = "$PGAP" ] && [ -n "${L5[$h]:-}" ]; then   # v3 rr/PICK-GAP: the middle gap, only for a host whose load was READ (an unread host keeps the default: L6 review) and is at or under the ceiling line when one is given
     if [ -z "${PGAPCEIL:-}" ] || awk -v a="${L5[$h]}" -v c="$PGAPCEIL" 'BEGIN {exit !(a <= c)}'; then hg=$PGAPMID; fi; fi
   rg=0; rc=0; cs=0; pcv=(); while read -r x t c; do hof "$x"; [ "$_hv" = "$h" ] || continue; [ "$t" -gt $((now - hg)) ] && rg=$((rg + 1)); [ "$t" -gt $((now - PCHS)) ] && { rc=$((rc + 1)); pcv+=("$c"); }; done \
-    < <(awk -v t=$((now - PWIN)) -v d="$PCHG" '$1 == "#" && $3 == "CHARGE" {ch[$4 " " $2] = $5; next} $1 !~ /^#/ && $2 ~ /^[0-9]+$/ && $2 > t {k = $1 " " $2; print $1, $2, ((k in ch) ? ch[k] : d)}' "$LED" 2>/dev/null)
+    < <(awk -v t=$((now - PWIN)) -v d="$PCHG" '$1 == "#" && $3 == "UNPICK" {w[$4 " " $5] = 1; next} $1 == "#" && $3 == "CHARGE" {ch[$4 " " $2] = $5; next} $1 !~ /^#/ && $2 ~ /^[0-9]+$/ && $2 > t {k = $1 " " $2; p[++n] = k; o[n] = $1 " " $2 " " ((k in ch) ? ch[k] : d)} END {for (i = 1; i <= n; i++) if (!(p[i] in w)) print o[i]}' "$LED" 2>/dev/null)   # L6 23 Dec: a withdrawn (UNPICK) pick is not a start (count fix; gap, PICK-GAP-N, charge unchanged)
   [ $rc -gt 0 ] && cs=$(awk 'BEGIN {cs = 0; for (i = 1; i < ARGC; i++) cs = sprintf("%.2f", cs + ARGV[i]); print cs}' "${pcv[@]}")   # the running sum, rounded at each step
   why=; [ $rg -ge $PGN ] && why="$rg start(s) in the last ${hg}s$PGNT"; cwgap=$why   # v3: the gap part alone (a burst is exempt from it only)
   if [ -n "${L5[$h]:-}" ]; then
