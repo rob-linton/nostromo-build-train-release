@@ -2225,6 +2225,43 @@ def review_reader(pr, rr_dir=None, changes=None):
     return reader_by_paths(pr, changes)
 
 
+# 24 Dec 2026 (the observer's order via the XO and L6; a PR-hour cut): an S23 screen-fix reader wait is a WARN, never a page.
+# Pages stay for package-4 items, 44-cut MAJORs and main reds: a PR on rr/crit-prs.txt, or whose hold file names CRIT, pages.
+# S23 screen fix: the reader came from the S23 cross-read rule (frontend screens only), or its branch starts s23- (after any
+# "PR/") or its title carries "[S23" or "fix(s23)".
+_S23_BRANCH = re.compile(r"(?:^|/)s23-", re.I)
+_S23_TITLE = re.compile(r"\[s23|fix\(s23\)", re.I)
+
+
+def _crit_prs(rr_dir=None):
+    """The PR numbers on <rr>/crit-prs.txt (a line starting with the number); empty when unreadable. Never raises."""
+    try:
+        return {int(m.group(1)) for m in re.finditer(r"(?m)^(\d+)\b", open(os.path.join(rr_dir or T.RR, "crit-prs.txt"),
+                                                                              encoding="utf-8", errors="replace").read())}
+    except OSError:
+        return set()
+
+
+def review_wait_severity(pr, src, rr_dir=None, changes=None):
+    """'warn' for an S23 screen fix that is not critical, else 'page'. Never raises."""
+    try:
+        meta = (((pr_changes() if changes is None else changes) or {}).get("p") or {}).get(str(pr)) or {}
+        s23 = bool(src and src.startswith("by paths (frontend only")) or bool(
+            _S23_BRANCH.search(str(meta.get("head") or "")) or _S23_TITLE.search(str(meta.get("t") or "")))
+        if not s23:
+            return "page"
+        if pr in _crit_prs(rr_dir):
+            return "page"
+        try:
+            if "CRIT" in open(os.path.join(rr_dir or T.RR, f"HOLD-{pr}.txt"), encoding="utf-8", errors="replace").read(200000):
+                return "page"
+        except OSError:
+            pass
+        return "warn"
+    except Exception:   # noqa: BLE001  never lose a page to a malformed cache
+        return "page"
+
+
 def rule_review_verdict_wait(f):
     """Pages per PR: on the signer's wait list for REVIEW_VERDICT_WAIT_S or more, still that PR's open head (store), AND no
     verdict line at that head. A HIGH at the head is a review that happened (the change waits for its author's fix, not for L9):
@@ -2247,7 +2284,8 @@ def rule_review_verdict_wait(f):
             routed = f"no hold file names a reader, so {src}"
         else:
             routed = f"routed in {os.path.basename(src)}" if src else "no hold file names a reader, so L9's by default"
-        out.append(Alert(f"REVIEW-VERDICT-WAIT #{pr}", "page",
+        sev = review_wait_severity(pr, src, f.get("rr_dir"), f.get("pr_changes_v"))
+        out.append(Alert(f"REVIEW-VERDICT-WAIT #{pr}", sev,
                          f"Change #{pr} at {head[:8]} has waited {waited // 60} min (since {utc}) for {reader}'s review verdict "
                          f"({routed}): its only refusal is V:, so it signs as soon as {reader}'s CLEAN at this head is filed "
                          f"through verdict.py. If {reader} has been silent over 30 min, the XO names a lane to read it "

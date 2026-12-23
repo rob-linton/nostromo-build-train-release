@@ -3675,6 +3675,31 @@ def review_verdict_reader_backend_tests_are_code():
 
 
 @case
+def review_verdict_wait_s23_screen_fix_warns():
+    """24 Dec 2026 (the observer via the XO and L6): an S23 screen-fix reader wait warns, never pages, unless it is on
+    crit-prs.txt or its hold names CRIT."""
+    d = tempfile.mkdtemp(prefix="rvs-", dir=TMP)
+    ui = "frontend/lib/features/admin/x_screen.dart"
+    open(os.path.join(d, "crit-prs.txt"), "w").write("# header\n86962 L12 44 CRIT package 4\n")
+    open(os.path.join(d, "HOLD-86963.txt"), "w").write("HOLD #86963 (L16 screen): kind b; CRIT cure for a main red\n")
+    ch = {"p": {"86960": {"head": "PR/s23-l18-b21", "t": "fix(s23): L18 batch", "files": [ui], "nfiles": 1},
+                "86961": {"head": "PR/other", "t": "[S23] banner words", "files": ["chat/lib/x.dart"], "nfiles": 1},
+                "86962": {"head": "PR/s23-l16-y", "t": "y", "files": [ui], "nfiles": 1},
+                "86963": {"head": "PR/s23-l16-z", "t": "z", "files": [ui], "nfiles": 1},
+                "86964": {"head": "PR/chat-x", "t": "fix(chat): x", "files": ["chat/lib/x.dart"], "nfiles": 1}}}
+    w = "".join(f"{n}\t{H1}\t2026-12-15T14:24:48Z\t{NOW - 1800}\n" for n in (86960, 86961, 86962, 86963, 86964))
+    f = healthy(review_verdict=_rv_files(RV_HEADER, w), open_heads={n: H1 for n in (86960, 86961, 86962, 86963, 86964)},
+                rr_dir=d, pr_changes_v=ch)
+    got = {a.id: a.severity for a in W.rule_review_verdict_wait(f)}
+    eq(got["REVIEW-VERDICT-WAIT #86960"], "warn", "S23 branch, frontend screens only: warn")
+    eq(got["REVIEW-VERDICT-WAIT #86961"], "warn", "[S23 in the title: warn")
+    eq(got["REVIEW-VERDICT-WAIT #86962"], "page", "S23 but on crit-prs.txt: page")
+    eq(got["REVIEW-VERDICT-WAIT #86963"], "page", "S23 but its hold names CRIT: page")
+    eq(got["REVIEW-VERDICT-WAIT #86964"], "page", "not S23: page")
+    shutil.rmtree(d)
+
+
+@case
 def review_verdict_file_broken_pages_at_once():
     bad = RV_GOOD + f"86999\t{H1}\tMAYBE\t2026-12-15T14:24:48Z\tx\n"
     got = _rv_alerts(_rv_files(bad, ""), {})
