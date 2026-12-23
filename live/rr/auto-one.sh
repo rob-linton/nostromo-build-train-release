@@ -104,6 +104,8 @@ TOOLDEF_RE='^(backend/crates/sampleci-agent/src/(chat_tools|contract)\.rs|backen
 TOOLDEF_STEP='T:reader-chat-contract-tests|bash -o pipefail -c '"'"'export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null || exit 9; o=$(mktemp); flutter test --concurrency=4 test/mcp/mcp_contract_test.dart test/chat/s13_10_every_tool_titled_test.dart test/agents/s13_10_card_edit_test.dart > $o 2>&1; r=$?; grep -E "\[E\]|Expected:|Actual:|Which:" $o | head -n 30; tail -n 8 $o; git checkout -q -- pubspec.lock 2>/dev/null; rm -f $o; exit $r'"'"''
 LICEDGE_RE='^backend/crates/(sample_project-auth/src/license\.rs|sample_project-api/src/(licence_features|routes/license|routes/features|tasks/license_reconcile)\.rs|sample_project-db/src/models/settings\.rs)$'
 I18NEDGE_RE='^((chat|frontend)/assets/i18n/[^/]+\.json|scripts/i18n-seed-validate\.py)$'
+ROUNDSHAPE_RE='^(chat/lib/features/llm/(sampleci_system_prompt|governed_round_shape)\.dart|chat/lib/config/governed_chat_budget\.dart|chat/lib/features/agent/providers/(tool_registry|render_tool_contributor|tool_contributor_composition)\.dart|chat/lib/features/mcp/providers/mcp_tool_contributor\.dart|chat/lib/features/mcp/contract/[^/]+\.dart|chat/lib/features/mcp/dispatch/(mcp_tool_mapping|mcp_name_arg_schemas)\.dart|backend/crates/sampleci-agent/src/(small_round|plain_round|chat_tools|contract)\.rs|backend/crates/sampleci-mcp/src/contract\.rs)$'
+ROUNDSHAPE_STEP='T:reader-round-shape-tests|bash -o pipefail -c '"'"'export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null || exit 9; o=$(mktemp); flutter test --concurrency=4 test/routing_eval/c2_write_offer_test.dart test/routing_eval/routing_cases_offered_test.dart test/routing_eval/routing_eval_tool_text_test.dart test/llm/governed_round_shape_test.dart test/llm/s26_2_plain_actions_round_test.dart test/llm/s26_2_confirm_follow_up_round_test.dart test/llm/s26_2_full_round_route_hints_test.dart test/llm/governed_chat_budget_test.dart test/llm/sampleci_system_prompt_test.dart > $o 2>&1; r=$?; grep -E "\[E\]|Expected:|Actual:|Which:" $o | head -n 30; tail -n 8 $o; git checkout -q -- pubspec.lock 2>/dev/null; rm -f $o; exit $r'"'"''
 AEV_RE='^(backend/crates/sampleci-agent/src/(engine|runner|instructions|effort|contract)\.rs|backend/crates/sampleci-agent/src/bin/|backend/crates/sample_project-inference/src/adapters/common\.rs|backend/crates/sampleci-mcp/skills/|tools/agent-eval/)'
 AEV_FILE=${AUTOONE_AEV_FILE:-$RR/aev-step.txt}
 CHA="T:analyze|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../chat && flutter pub get --enforce-lockfile > /dev/null && flutter analyze --no-pub 2>&1 | tail -n 60'"
@@ -209,6 +211,13 @@ steps() {  # steps <PR> <head40> <base-ref>: the l6one steps, one per line (empt
         lg=$(basename "$f" .json); [ "$lg" = en ] && continue; hv "i18n-$d-$lg" && continue
         echo "T:i18n-$d-$lg|( cd .. && python3 scripts/i18n-seed-validate.py --en $d/assets/i18n/en.json --target $f --lang $lg )"
       done; done; fi
+  # (k) ROUND-SHAPE EDGE (L6 23 Dec, observer's order via XO, install-first): a change to the system prompt, the tool text or
+  # schemas, or the round-shaping code (chat governed_round_shape/budget/tool registry and contributors, sampleci-agent small_round/
+  # plain_round/chat_tools/contract, sampleci-mcp contract) owes the round-shape and routing_eval offer tests, one named flutter step.
+  # Cause: main went red twice on round shape (s26_2_plain_actions_round from #88626; c2_write_offer W2 from #88885) with no row
+  # testing it. Changed parts only. AUTOONE_ROUNDSHAPE=0 = off.
+  if [ "${AUTOONE_ROUNDSHAPE:-1}" != 0 ] && grep -qE "$ROUNDSHAPE_RE" <<< "$fl" && ! hv reader-round-shape-tests; then
+    echo "$ROUNDSHAPE_STEP"; fi
   return 0; }
 # why_round <PR> <head40> <base-branch> (L6 23 Dec, observer's placer idea; rr/PLACE-FROM-ROUND, absent = off): the signer's reasons for
 # this head taken from its newest COMPLETE round in its own log (autosign-timer.log) instead of a fresh grade (35-55 s a head), printed in

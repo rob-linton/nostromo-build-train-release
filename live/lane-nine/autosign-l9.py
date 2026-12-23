@@ -5166,6 +5166,15 @@ def skip_sig(p, m, H, logs):
     glob += [_st(x) for x in sig_data_files(H)]
     glob += [review_verdict_sig(p)]   # .86 REVIEW-VERDICT: a verdict re-grades its own PR only
     return hashlib.sha256(json.dumps([H, m.get('state'), m.get('isDraft'), m.get('baseRefName'), m.get('title'), hashlib.sha256((m.get('body') or '').encode()).hexdigest()[:16], roll, arms, rows, glob, GRADE_VERSION]).encode()).hexdigest()[:16]   # .104 observer 16 Dec: an edited body (merge-bar fix) forces a fresh grade
+# SKIP-CONFLICTING (L9 23 Dec, XO + L6; order only, no rule change): a head GitHub reports CONFLICTING in the round's one
+# list call (the same response as its headRefOid, so at that exact head) would be refused at queue time anyway (queue_tail ->
+# mergeable_refusal: not queued, withdrawn). It is not graded in full this round: REFUSE with one M: line and its queue line
+# withdrawn, as the full grade would. Only a head the skip cache would grade in full is affected (an UNCHANGED or
+# SIGNED-UNCHANGED hit stays as it was). Never cached, so the first round GitHub reports it MERGEABLE grades it in full.
+# MERGEABLE, UNKNOWN or a missing field: graded as before.
+def conflict_skip(m):
+    if not isinstance(m, dict) or m.get('mergeable') != 'CONFLICTING': return None
+    return 'CONFLICTING', [f"M: GitHub says CONFLICTING with {m.get('baseRefName', '?')} at this head: not graded this round (restack; SKIP-CONFLICTING)"]
 def skip_check(p, m, sig, cache, now):
     try: age_d = (now - calendar.timegm(time.strptime(m.get('createdAt') or '', '%Y-%m-%dT%H:%M:%SZ'))) / 86400
     except ValueError: age_d = 0
@@ -7541,7 +7550,7 @@ def main():
     BATCH = {}; CACHE = {}; NOW = time.time()
     if SKIPMODE: wc_helpers_begin()   # observer 11:39: record the two writer helpers' results for whole_crate_view (never raises)
     if SKIPMODE:   # one gh call for every PR's head/state/rollup instead of one per PR (same GraphQL fields as gh pr view)
-        brc, bo = sh(['gh', 'pr', 'list', '-R', REPO, '--state', 'open', '--limit', '400', '--json', 'number,state,isDraft,baseRefName,headRefOid,headRefName,isCrossRepository,statusCheckRollup,title,createdAt,body'], t=120)
+        brc, bo = sh(['gh', 'pr', 'list', '-R', REPO, '--state', 'open', '--limit', '400', '--json', 'number,state,isDraft,baseRefName,headRefOid,headRefName,isCrossRepository,statusCheckRollup,title,createdAt,body,mergeable'], t=120)   # SKIP-CONFLICTING: +mergeable
         try: BATCH = {str(x['number']): x for x in json.loads(bo)} if brc == 0 else {}
         except ValueError: BATCH = {}
         try: CACHE = json.load(open(SKIP_CACHE))
@@ -7651,6 +7660,7 @@ def main():
             sig_logs_ = dict(wa_logs, **dict(rnc_logs, **logs))
             sig_ = skip_sig(p, m, H, sig_logs_) if SKIPMODE else None
             sk = skip_check(p, m, sig_, CACHE, NOW) if SKIPMODE and not COLLECT_FAIL and p in BATCH else None
+            if not sk and SKIPMODE and not COLLECT_FAIL and p in BATCH and not why: sk = conflict_skip(m)   # SKIP-CONFLICTING
             if sk and sk[0] == 'SIGNED-UNCHANGED':   # SIGNED-SKIP (.44): no re-grade; the cheap queue conditions only
                 move_note(p, H, False)
                 res[p] = dict(head=H, base=m['baseRefName'], verdict='SIGN', why=[], skipped=sk[0], need=[], arm=None, green=[], ignored=sk[1], signed=os.path.join(OK, H))
@@ -7659,7 +7669,9 @@ def main():
                 continue
             if sk:
                 move_note(p, H, False)
-                res[p] = dict(head=H, base=m['baseRefName'], verdict='REFUSE', why=sk[1], skipped=sk[0], need=[], arm=None, green=[], ignored=[]); continue
+                res[p] = dict(head=H, base=m['baseRefName'], verdict='REFUSE', why=sk[1], skipped=sk[0], need=[], arm=None, green=[], ignored=[])
+                if sk[0] == 'CONFLICTING' and queue and withdraw(RR + '/' + queue_file(m['baseRefName']), p, H): res[p]['withdrawn'] = 'WITHDRAWN (' + sk[1][0] + ')'   # SKIP-CONFLICTING
+                continue
             rnc_frc = None; rnc_why = []; rnc_notes = []
             if rnc_old:   # RENAME-CREDIT (L9 10 Dec, staged): fetch first (reused below), then credit or not; never raises
                 try:
