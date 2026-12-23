@@ -49,3 +49,20 @@ Pacing: serial, at most 10 restacks a pass, 5 s apart (bulk gh calls trip GitHub
 
 Restacks made, PRs that then signed and merged, and the row-hours of the re-run rows at the new heads (state.db rows
 at the new head shas). The optimiser reports it to the observer.
+
+## As installed (L6, 24 Dec 2026 ~14:04Z): `rr/auto-restack.sh` sha256 ae08100ec18b, units `l6-auto-restack.{service,timer}` every 10 min
+
+Where the build differs from the design above (the build is the source):
+1. Verdict source: the newest signer block at the PR's current head among the last 24 h of rounds; a
+   SKIPPED-UNCHANGED block counts, by the reasons after its S: line.
+2. Also SKIPs: any FEATURE-GATE-MISSING, N: or D: line; 8 or more reasons shown (the signer prints why[:8], so more
+   may be hidden); SKIPPED-CONFLICTING; an R: whose rc is not a number (NOT-RUN).
+3. Shared: each red step label red at the current heads of 3 or more other open PRs, drafts counted.
+4. Main gate: the newest main tip check classed GREEN, LINT-ONLY or RED, its reds mapped to families (clippy*, chat,
+   frontend, other); a PR step in a red family, an unknown step or a tip "other" red SKIPs.
+5. Stamp key: sha8 of the newest GREEN main tip check.
+6. DRY tag `DRY-RESTACK`; cap `AUTO_RESTACK_MAX` (default 10); a PASS summary line per pass.
+7. One log line per open, non-draft, base-main PR per pass, plus OFF, BUSY and PASS-ABORT; drafts and other bases
+   are not logged.
+8. flock `rr/.auto-restack.lock`; the off switch and holds are re-checked just before each PUT.
+First live restack: #89052 14874dbc -> 33e0ed73 at 14:04:28Z (parents 14874dbc ad276e16, own diff identical).
