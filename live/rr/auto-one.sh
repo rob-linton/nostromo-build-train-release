@@ -235,6 +235,16 @@ steps() {  # steps <PR> <head40> <base-ref>: the l6one steps, one per line (empt
   # (drafts refuse a ratchet step). AUTOONE_ENRATCHET=0 = off.
   if [ "${AUTOONE_ENRATCHET:-1}" != 0 ] && [ "${AUTOONE_FILL_DRAFT:-0}" != 1 ] && grep -qE '^(chat|frontend)/assets/i18n/en\.json$' <<< "$fl" && ! hv reader-sentence-case-ratchet; then
     echo "T:reader-sentence-case-ratchet|bash -o pipefail -c 'export PATH=\$HOME/opt/node-v24.22.3/bin:\$HOME/flutter/bin:\$PATH; flutter --version 2>/dev/null | head -n 1 | grep -q 3.44.2 || { echo NO-FLUTTER-3.44.2; exit 7; }; cd ../frontend && flutter pub get --enforce-lockfile > /dev/null || exit 9; o=\$(mktemp); S237_PRINT=1 flutter test test/lint/sentence_case_ratchet_test.dart > \$o 2>&1; r=\$?; grep -E \"S237|\\[E\\]|Expected:|Actual:\" \$o | head -n 30; tail -n 4 \$o; git checkout -q -- pubspec.lock 2>/dev/null; rm -f \$o; exit \$r'"; fi
+  # (n) CHAT-READS EDGE (L6 23 Dec, XO/observer coverage gap, STAGED for L9's read): a change to the runner's direct save path
+  # (sampleci-mcp's whose.rs, api_tool.rs or forwarded.rs, sampleci-agent's engine.rs or runner.rs: #88795's 7.2 runner half) owes api_23's
+  # pr_2026_12_16_chat_reads_level_sweep_tests, the whole file, one nextest step. Cause: #88795 changed what a runner copy of a
+  # level-3 file does (it saves and raises the chat) and no row ran that file: sample_project-api is HEAVY in readers-light.tsv, so its
+  # reader rows run only at the cut and in the daily full run, and the tip check runs no sample_project-api binary. The binary is
+  # read at the head (fold-translate.sh map). Not on a draft fill (drafts refuse nx steps). AUTOONE_CHATREADS=0 = off.
+  if [ "${AUTOONE_CHATREADS:-1}" != 0 ] && [ "${AUTOONE_FILL_DRAFT:-0}" != 1 ] && grep -qE '^backend/crates/(sampleci-mcp/src/(whose|api_tool|forwarded)|sampleci-agent/src/(engine|runner))\.rs$' <<< "$fl" && ! hv edge-chat-reads-level-sweep; then local cb
+    cb=$(bash "$RR/fold-translate.sh" map "$H" pr_2026_12_16_chat_reads_level_sweep_tests 2>/dev/null | awk '/^FOLD-MAP /{print $3; exit}')
+    if [ -n "$cb" ]; then echo "T:edge-chat-reads-level-sweep|( D=\$HOME/review_lane/raw/named; mkdir -p \$D; R=\$(mktemp -p \$D ${H:0:8}-api-XXXXXX.out) || exit 2; ( ../scripts/nextest-lanes.sh --slots 4 --fresh test -- --locked --no-fail-fast -p sample_project-api --features s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test-license-injection,dev-mock-storage,monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness --test $cb -E 'binary(=$cb) & test(/^pr_2026_12_16_chat_reads_level_sweep_tests::/)' ) > \$R 2>&1; l6r=\$?; echo RAW=\$R; grep -aE '^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT) \\[' \$R | sed -E 's/\\[[^]]*\\]//' | sort -u; grep -aE '^ *Starting [0-9]+ tests? |^ *Summary \\[|^nextest-lanes: |^error' \$R | tail -n 8; (exit \$l6r) )"
+    else echo "AUTOONE-ERROR T:edge-chat-reads-level-sweep: fold-translate.sh map gave no binary at ${H:0:8}"; fi; fi
   return 0; }
 # why_round <PR> <head40> <base-branch> (L6 23 Dec, observer's placer idea; rr/PLACE-FROM-ROUND, absent = off): the signer's reasons for
 # this head taken from its newest COMPLETE round in its own log (autosign-timer.log) instead of a fresh grade (35-55 s a head), printed in
