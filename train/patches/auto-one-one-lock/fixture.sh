@@ -19,7 +19,7 @@ bash $T/h.sh 21 $H main & bash $T/h.sh 22 $H main; wait;    chk "two different c
 FAILS=1 bash $T/h.sh 31 $H main; chk "one_'s own return code comes back" 1 $?
 bash $T/h.sh 31 $H main; chk "... and the lock was released" 1 "$(n 31)"
 bash $T/h.sh 41 $H main & sleep 0.3; DRY=1 bash $T/h.sh 41 $H main; wait; [ $nm = one_ ] && chk "a dry read takes no lock" 0 "$(grep -c '^ONE-BUSY #41' $T/log)"
-timeout -s KILL 0.4 bash $T/h.sh 61 $H main 2>/dev/null; r=$?; [ $nm = one_ ] && { chk "a holder killed part-way (137) had placed nothing" "137 0" "$r $(n 61)"
+timeout -s KILL 0.4 bash $T/h.sh 61 $H main 2>/dev/null; [ $nm = one_ ] && { chk "a holder killed (SIGKILL) part-way: nothing placed, no marker" "0 no" "$(n 61) $([ -e $T/rr/launch/.autoone-61-${H:0:8} ] && echo yes || echo no)"
   bash $T/h.sh 61 $H main; chk "... and the next call places the row at once: the lock died with it" "1 0" "$(n 61) $(grep -c '^ONE-BUSY #61' $T/log)"; }
 chmod 500 $T/rr/launch; [ $nm = one_ ] && { bash $T/h.sh 51 $H main 2>/dev/null; chk "an unwritable folder: goes on without the lock" 1 "$(n 51)"; }; chmod 700 $T/rr/launch
 echo "RESULT $pass passed, $fail failed"; [ $fail = 0 ]
