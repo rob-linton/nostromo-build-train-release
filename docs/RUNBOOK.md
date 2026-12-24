@@ -175,12 +175,20 @@ watchdog raises LOOP-STOPPED-ON-PURPOSE; a person reads why before starting it a
 ### After a fleet-box reboot
 
 Enabled `train-*` units and timers come back by themselves. Since 17 Dec 2026 that includes autocover, rampg-avoid-sync and the PR
-head cache (`train-headcache`, which starts after `l6-lane_six-restore` has refilled `/tmp/lane_six`). **Not yet proven by a real reboot.**
+head cache (`train-headcache`, which starts after `l6-lane_six-restore` has refilled `/tmp/lane_six`). **Proven by the crash of 24 Dec 2026**
+(boot 01:02:11Z): the main merge loop, signer, autocover, rampg-avoid-sync, headcache and guest-intake were all up from 01:04Z.
 Units started with `systemd-run` (most `l6-*` and `l8-*` watchers) are transient and stay gone.
 
 Why: on 17 Dec the Proxmox host powered the box off at 08:11:23Z and it booted at 09:59Z. Those three loops were transient then, so
 nothing launched until they were restarted by hand at 10:07Z.
 
+0. **After a crash (not a clean reboot), look for zero-byte git files first.** On 24 Dec 2026 the crash left 2 empty refs
+   (`refs/l6/base-18855`, `refs/l6/pr88855`) and 17 empty loose objects in `/example/review/src/sample_project6`. Every fetch in that clone
+   then failed (`fatal: bad object refs/l6/...`), so the main loop refused every change with `sim: FETCH-FAIL` and the tip check of
+   main could not look. No merge between 00:56:34Z and 01:15:49Z, with 14 signed changes queued, and no alert named it: every loop read UP.
+   Look: `find <clone>/.git/refs <clone>/.git/objects -type f -size 0`, in each clone a loop fetches in. Repair (the clone's owner or
+   the XO): move those files aside to `/var/tmp/git-crash-<date>/`, never delete them, then `git fetch --dry-run origin main` must exit 0.
+   **The load brake `l6-load-brake` is a transient unit and does not come back**: while `rr/LOAD-HOLD` is over 56, have lane 6 start it again.
 1. Read `~/train-v3/STATUS.md` for LOOP-DOWN and STALE alerts, and run `bash train/services/install.sh --check`: autocover,
    rampg-avoid-sync, headcache, merge-main, guest-intake and signer must read `enabled active` with no copy outside the unit.
 2. List what else ran before the reboot: `journalctl --user -b -1 | grep 'Stopped ' | grep -E 'l6-|l8-|l9-|train-'`, against
