@@ -10,7 +10,8 @@ echo "== #$PR $BR <- $BASE sha256=$(sha256sum $B|cut -c1-12) $(git merge-base --
 out=$(timeout 250 bash /tmp/lane_six/pc1.sh $PR $H $B $O $BASE 2>&1); echo "$out" | grep -E 'merge-tree|ai=|CONFLICT=|closing|COMPILE-UN'
 echo "$out" | grep -q 'merge-tree onto base rc=0' || { echo "PC1-FAIL #$PR"; exit 6; }
 echo "$out" | grep -q 'ai=0' || { echo "AI-TRAILER #$PR"; exit 7; }
-[ "$(gh pr view $PR --json isDraft -q .isDraft)" = false ] && gh pr ready $PR --undo | tail -1
+# L6 24 Dec (optimiser via XO): a PR that carries the hold label cannot merge, so it is not flipped to draft for the push (a launch in that gap was refused)
+[ "$(gh pr view $PR --json isDraft,labels -q '(.isDraft|tostring)+" "+([.labels[].name]|index("hold")!=null|tostring)')" = "false false" ] && gh pr ready $PR --undo | tail -1
 git push -q --force-with-lease=refs/heads/$BR:$O origin $H:refs/heads/$BR 2>&1 | tail -1
 [ "$(git ls-remote origin refs/heads/$BR | cut -f1)" = "$H" ] && echo "PUSHED #$PR ${H:0:8}" || echo "PUSH-NOT-SEEN #$PR"
 if [ -n "$BODY" ] && [ -s "$BODY" ]; then T=$(mktemp /var/tmp/l6rd/body.XXXX.md); cp "$BODY" $T
