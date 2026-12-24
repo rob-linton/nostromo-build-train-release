@@ -6,7 +6,11 @@ For lane 6 (`rr/gates34.py`). Built on the live file 78b8180c. Proposed by the o
 signer counts `deploy/sampleci/package-manifest.tsv` as one of them (`PKG_MANIFEST_KEEP` in `autosign-l9.py`). The launcher counts only
 the script itself, logs `GATESC-SCHEDULED skip`, and places nothing. The signer then refuses with "A: arm CB ... needs a green gate row".
 
-**Seen 24 Dec 2026.** #89464 refused from 12:03Z and #89157 from 09:12Z (two heads), until lane 6 placed rows by hand at 13:20Z.
+**Seen 24 Dec 2026** (corrected 25 Dec 00:58 AEDT; the first version said nothing ran until 13:20Z, which was wrong). Lane 6 placed the
+gate by hand within minutes, so the gap itself cost little wait. What cost the time: the gate takes 71 to 111 min, and the hand rows
+(`l6bq-2e04e504-7`, `l6bn-a33813d0-2x`, green at 13:11Z) went through the plain row launcher, whose log has no `GATEEV` lines, so the
+signer could not count them. Both were run again from 13:20Z through `queue-X-gaterow.sh`. With this patch the launcher places the
+gate itself, in the form the signer reads.
 
 **The change.** Five lines in `suite_paths()`: the same three patterns the signer uses. The signer does not change.
 
