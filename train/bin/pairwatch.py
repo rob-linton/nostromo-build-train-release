@@ -30,6 +30,8 @@ ROWS = os.environ.get("PAIRWATCH_ROWS", "/tmp/lane_six/queue-X-l1-rows-run.sh")
 DUPCHK = os.environ.get("PAIRWATCH_DUPCHK", "/tmp/lane_six/live-dup-check.sh")   # L6: run before each launch (XO standing order, 9 Dec)
 GH = "ExampleOrg/sample_project"
 DAY_CAP = int(os.environ.get("PAIRWATCH_DAY_CAP", "32"))   # 16 until 24 Dec 2026: reached every day from 20 Dec, blind for the rest of each
+# 32 is for the 64-slot machine only (the observer, 24 Dec 2026 20:29 AEDT): the Captain's yes was "about 1 % of our build machine", and 32 rows
+# are 0.9 % of 64 slots but 2.1 % of 28. When the machine goes back down, this goes back to 16, or the figure goes to him.
 AVOID = os.environ.get("PAIRWATCH_AVOID", "/var/tmp/example-lane/rr/SLOTPICK-AVOID")   # worker_b named here = the picker gives no slot
 MAX_FILES = int(os.environ.get("PAIRWATCH_MAX_FILES", "40"))
 NO_ROW_S = 3 * 3600          # a launch with no row in the store after 3 h is reported NO-ROW and forgotten
