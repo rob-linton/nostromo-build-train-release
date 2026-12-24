@@ -857,6 +857,9 @@ hours (`train/bin/measure/pr_flow.py`, being built).
    Read in Proxmox at 15:49 AEDT: 102 had `onboot: 1`, 103 (ours) had no `onboot` line, and the kernel killed 103 for memory at 12:38:43.
 2. VM 9600 on node_b (Guest's ESXi machine) off for the Luna rehearsal? A: "Off for the rehearsal (Recommended)": clean shutdown by the
    evening of 28 December, back on once the rehearsal is over on the 29th, nothing deleted. The XO.
+   **Replaced the same hour.** At the observer's terminal he had chosen [private quotation omitted]. Asked which, he told the
+   observer [private quotation omitted] (the observer's report, 15:52 AEDT). The observer's call, reversible by him: clean shutdown now,
+   autostart off, nothing deleted, once lane 8 has read its last 24 h of use; if someone worked on it today, it stays up until the evening of the 28th.
 3. The per-merge compile check (rust-overlap)? A: "On until node_a is back". The recommendation was to keep it off. Lane 6 switches it on
    now, and off again once main's tip check on node_a gives a real verdict on main.
 4. The old build machine `i-revision-515f23c98` and its 8 TB disk, kept until 4 January? A: "Delete it now". Terminated 04:50:34Z, volume
