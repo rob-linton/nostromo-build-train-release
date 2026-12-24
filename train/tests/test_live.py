@@ -1763,8 +1763,8 @@ check("class note: a class-1 line whose comment does not say 39 never renders 39
 # 15 Dec 2026 (the Captain): worker_a is stopped and no longer shown; worker_b shows the slots rr/SLOTS-RETIRED leaves it
 check("hosts: by default only worker_b is shown", DEFAULT_SHOWN == ("worker_b",))
 check("slots: the retired file's names (comments ignored) leave 16 of worker_b's 32",
-      len(L.kept_slots("# L6 half size\n1 2h 2i 2l 2m 2n 2o 5 6 7 8 9 2b 2d 2e 2f  # 15 Dec\n", ("worker_b",))["worker_b"]) == 16)
-check("slots: no retired file keeps all 32", len(L.kept_slots("", ("worker_b",))["worker_b"]) == 32)
+      len(L.kept_slots("# L6 half size\n1 2h 2i 2l 2m 2n 2o 5 6 7 8 9 2b 2d 2e 2f  # 15 Dec\n", ("worker_b",))["worker_b"]) == 48)
+check("slots: no retired file keeps all 64", len(L.kept_slots("", ("worker_b",))["worker_b"]) == 64)
 check("cores: the fallback, when no host has reported, is 48", DEFAULT_CORES == 48)
 # 21 Dec 2026 (the Captain: the page did not follow the machine's size): the host's own count, kept by evlog from rowscan
 kvdb = sqlite3.connect(":memory:")

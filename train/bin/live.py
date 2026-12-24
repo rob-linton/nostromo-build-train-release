@@ -75,7 +75,7 @@ def host_cores(c, host, default):
     return n if n > 0 else default
 SHOWN_HOSTS = ('worker_b',)   # worker_a is stopped and no longer used: not shown since 15 Dec 2026 (the Captain)
 ALL_SLOTS = {'worker_a': 'h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e'.split(),
-             'worker_b': 'l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o'.split()}   # train/sched/pick.py I1, I2
+             'worker_b': 'l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o 2p 2q 2r 2s 2t 2u 2v 2w 2x 2y 2z 4a 4b 4c 4d 4e 4f 4g 4h 4i 4j 4k 4l 4m 4n 4o 4p 4q 4r 4s 4t 4u'.split()}   # train/sched/pick.py I1, I2
 SLOTS = {h: list(ALL_SLOTS[h]) for h in SHOWN_HOSTS}
 
 

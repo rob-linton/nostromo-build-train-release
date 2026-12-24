@@ -89,7 +89,7 @@ mem_lines() {   # <host> <stamp> <pass seconds> <the host's whole answer>: the m
 }
 PRE=${LOAD_SAMPLER_PICKREAD_EVERY:-0}; PRD=${LOAD_SAMPLER_PICKREAD_DIR:-$(dirname "$OUT")}
 PRS1=${LOAD_SAMPLER_SLOTS_worker_a:-h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e}
-PRS2=${LOAD_SAMPLER_SLOTS_worker_b:-l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o}
+PRS2=${LOAD_SAMPLER_SLOTS_worker_b:-l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o 2p 2q 2r 2s 2t 2u 2v 2w 2x 2y 2z 4a 4b 4c 4d 4e 4f 4g 4h 4i 4j 4k 4l 4m 4n 4o 4p 4q 4r 4s 4t 4u}
 # the hosts it reads: worker_b only since 15 Dec 2026 (the Captain terminated worker_a and deleted its disk; it was stopped since
 # 12 Dec and every read of it timed out). LOAD_SAMPLER_HOSTS="worker_a worker_b" is the old pair (the tests' fixtures).
 SHOSTS=${LOAD_SAMPLER_HOSTS:-worker_b}

@@ -219,8 +219,8 @@ def host_cores(conn, host, default=48):
         n = 0
     return n if n > 0 else default
 CORES = int(os.environ.get("TRAIN_CORES") or host_cores(c, HOST))
-def kept_slot_count(retired_text, total=32):
-    """Pure. worker_b's 32 slot names less the ones rr/SLOTS-RETIRED names (L6 moves it: 16, 24, 20 on 15 Dec)."""
+def kept_slot_count(retired_text, total=64):
+    """Pure. worker_b's 64 slot names (32 until 24 Dec 2026) less the ones rr/SLOTS-RETIRED names (L6 moves it: 16, 24, 20 on 15 Dec)."""
     return total - len(set(re.sub(r"#.*", "", retired_text or "").split()))
 try:
     _rt = open("/var/tmp/example-lane/rr/SLOTS-RETIRED").read()

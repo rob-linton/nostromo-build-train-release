@@ -45,12 +45,12 @@ LIVE_LEDGER = '/var/tmp/example-lane/rr/slotpick-recent.txt'
 LIVE_BH = '/var/tmp/lane-fleet/bh.sh'
 HOSTS = ('worker_a', 'worker_b')            # bash:128; also the order bash walks "${!L5[@]}" and "${!HOT[@]}" (measured, bash 5.3)
 I1 = frozenset('h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e'.split())                 # bash:23
-I2 = frozenset('l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o'.split())
+I2 = frozenset('l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o 2p 2q 2r 2s 2t 2u 2v 2w 2x 2y 2z 4a 4b 4c 4d 4e 4f 4g 4h 4i 4j 4k 4l 4m 4n 4o 4p 4q 4r 4s 4t 4u'.split())
 REFUSE = ('REFUSE worker_c (i-00000000000000000) is TERMINATED by Captain order 2 Dec 21:36 AEDT: no row is queued, '
           'moved, started or read there; no third build machine unless the Captain directs it')
-DEFAULT_LETTERS = 'b c d e f g h i j k l m n o p q r s t u v w x y z a 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 1b 1c 1d 1e 2h 2i 2j 2k 2l 2m 2n 2o'.split()
+DEFAULT_LETTERS = 'b c d e f g h i j k l m n o p q r s t u v w x y z a 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 1b 1c 1d 1e 2h 2i 2j 2k 2l 2m 2n 2o 2p 2q 2r 2s 2t 2u 2v 2w 2x 2y 2z 4a 4b 4c 4d 4e 4f 4g 4h 4i 4j 4k 4l 4m 4n 4o 4p 4q 4r 4s 4t 4u'.split()
 DEFAULT_HEAVY = 'g a c 0 1 n b d 2c 2g h i p x 2h 2i 2l'                                           # bash:32
-DEFAULT_HEAVY_OK = 'j k q r s y z e f 2j 2k 2m 2n 2o'                                                    # bash:37
+DEFAULT_HEAVY_OK = 'j k q r s y z e f 2j 2k 2m 2n 2o 2p 2q 2r 2s 2t 2u 2v 2w 2x 2y 2z 4a 4b 4c 4d 4e 4f 4g 4h 4i 4j 4k 4l 4m 4n 4o 4p 4q 4r 4s 4t 4u'                                                    # bash:37
 EXIT_FAULT = 111
 
 

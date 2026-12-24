@@ -18,7 +18,7 @@ print(n, l[0], l[1])
 E
 )
 ret=$(sed 's/#.*//' "$RR/SLOTS-RETIRED" 2>/dev/null | wc -w)
-kept=$((32 - ret))
+kept=$((64 - ret))
 w=$(awk -v n="$now" '{split($0, a, "|"); split(a[2], f, "\t"); if (n - f[4] <= 180) c++} END {print c + 0}' "$RR/slotpick-waiters.tsv" 2>/dev/null)
 tsv=$(timeout 40 bash "$RR/bh-train.sh" worker_b run 'tail -1 /home/builduser/locks/cpu-weight.tsv' 2>/dev/null | tail -1)
 IFS=$'\t' read -r _t wstate _r _c _lo semw psi _a _b <<< "$tsv"
