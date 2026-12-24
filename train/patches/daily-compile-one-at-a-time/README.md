@@ -1,6 +1,7 @@
 # A259: the daily compile job runs one compiler at a time (25 Dec 2026)
 
-**State: built; trial running** (GitHub run 51659579898, main 2d38f8ac, `rest compile` alone). Not installed. Goes on top of A256 and A255 v3.
+**State: trial GREEN 25 Dec 09:30 AEDT: 2 of 2 steps, 136 min, lowest free 407 MB, highest swap 5,647 of 11,263 MB, lowest disk 17 GB** (GitHub run 51659579898, `rest compile` alone). Lane 6 asked to install
+25 Dec 09:31 AEDT, together with A262 as one file (run.sh 8f438169). Goes on top of A256 and A255 v3.
 
 **Why.** On 25 Dec at 07:00 AEDT `rest compile` of the daily run lost its machine: 126 MB free, all 11,263 MB of swap used. Two compilers of
 3.4 to 4.4 GB ran at once on a 7 GB machine, in `check-integration-targets-compile`. It has filled the swap or nearly so on every

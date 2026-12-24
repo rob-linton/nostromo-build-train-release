@@ -1,6 +1,6 @@
 # A260: the fallback if the clippy or compile trial ends red (25 Dec 2026)
 
-**State: built and tested offline; no trial, not installed.** Used only if the A255 or A259 trial ends red. The XO asked for it ready, 25 Dec 08:32 AEDT.
+**State: NOT NEEDED (25 Dec 09:31 AEDT): both trials ended green.** Kept as a fallback; tested offline, no trial, not installed. Used only if the A255 or A259 trial ends red. The XO asked for it ready, 25 Dec 08:32 AEDT.
 
 **What.** On top of A255 v3 and A259 (one compiler at a time), for both possible causes at once:
 - **Memory:** the clippy and compile jobs get 16 GB of extra swap where every job now gets 8, so about 19 GB of swap in all (11.3 today). `rest.yml` gives
