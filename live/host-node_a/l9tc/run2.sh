@@ -286,6 +286,11 @@ TFEAT_PY
   if [ "$M" = main ] && [ -f scripts/check-api-only-build.sh ]; then step rust check-api-only-build bash scripts/check-api-only-build.sh
   elif [ "$M" = main ]; then echo "== rc=ABSENT T:check-api-only-build tier=rust secs=0"; REDS="$REDS check-api-only-build(absent)"
   else echo "TC-NOTE T:check-api-only-build runs on main only (not $M)"; fi
+  # A254 (optimiser 25 Dec, the observer 03:31 AEDT: once per main tip, never on each change): sampleci-agent built alone, as the package
+  # build does. Every other step builds it beside crates that switch its features on, so #89475 left it not compiling alone unseen.
+  if [ "$M" = main ] && [ -f backend/crates/sampleci-agent/Cargo.toml ]; then step rust check-sampleci-agent-alone bash -c "cd backend && cargo check --locked -p sampleci-agent -j8"
+  elif [ "$M" = main ]; then echo "== rc=ABSENT T:check-sampleci-agent-alone tier=rust secs=0"; REDS="$REDS check-sampleci-agent-alone(absent)"
+  else echo "TC-NOTE T:check-sampleci-agent-alone runs on main only (not $M)"; fi
   if [ -n "$FE_PID" ]; then
     wait "$FE_PID"; cat "$L/$M-frontend-test.step" 2>/dev/null
     if [ -r "$L/$M-frontend-test.reds" ]; then fr=$(cat "$L/$M-frontend-test.reds"); [ -n "${fr// /}" ] && REDS="$REDS $fr"
