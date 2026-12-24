@@ -4,7 +4,7 @@
 # L6 1 Dec 16:0xZ (XO: throttling never blocks testing): arm-level ssh cap 3600 -> 7200 s; gates and per-gate timeouts unchanged. Backup .bak-3600.
 while [ -e /var/tmp/example-lane/rr/LAUNCH-PAUSE.txt ]; do sleep 30; done
 set -u; HOSTN=$1; shift
-case $HOSTN in worker_a) IP=198.51.100.66;; worker_b) IP=198.51.100.194;; *) echo "bad host"; exit 2;; esac
+case $HOSTN in worker_a) IP=198.51.100.66;; worker_b) IP=198.51.100.14;; *) echo "bad host"; exit 2;; esac
 # L8 5 Dec (observer 11:30 GUEST ROUTE (c)): arm keys are data. Each "<PR>:<head>" reaches git and the remote ssh command text
 # ("bash -s -- $n ..."), so before any key is fetched or anything shipped: PR 1-7 digits, head 7-40 lowercase hex, else
 # "ARM-KEY-REFUSED" and nothing runs (exit 2). A newline or ; or $(...) can never pass.
