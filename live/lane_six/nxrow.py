@@ -24,6 +24,12 @@ for i,sp in enumerate(sys.argv[3:]):
         m=subprocess.run(['python3','-I',fold+'/scripts/api-test-fold.py','--root',fold,'map',r],capture_output=True,text=True,cwd='/var/tmp').stdout.split('\t'); assert len(m)>1 and m[0]==r,(r,m)
         b=cnt(open(f'{fold}/backend/crates/sample_project-api/tests/{r}.rs').read()); assert b>0,r
         out.append(step('T:%s-%s-nx'%(m[1].replace('_',''),re.sub(r'^pr_\d{4}_\d\d_\d\d_','',r).replace('_','-')[:50]),1,"-p sample_project-api --features %s --test %s -E 'binary(=%s) & test(/^%s::/)'"%(FEAT,m[1],m[1],r),b,i))
+    elif k=='apit':   # apit:<file stem>::<regex of test names>:<bar>  (some tests of one file, by name)
+        f,rest=r.split('::',1); rx,b=rest.rsplit(':',1)
+        if fold is None:
+            fold=tempfile.mkdtemp(prefix='nxfold-',dir='/var/tmp/l6rd'); p=subprocess.Popen(['git','-C',R,'archive',H,'backend/crates/sample_project-api/tests','backend/crates/sample_project-api/Cargo.toml','scripts/api-test-fold.py'],stdout=subprocess.PIPE); subprocess.run(['tar','-x','-C',fold],stdin=p.stdout,check=True)
+        m=subprocess.run(['python3','-I',fold+'/scripts/api-test-fold.py','--root',fold,'map',f],capture_output=True,text=True,cwd='/var/tmp').stdout.split('\t'); assert len(m)>1 and m[0]==f,(f,m)
+        out.append(step('T:%s-%s-nx'%(m[1].replace('_',''),re.sub(r'\W+','-',rx).replace('_','-').strip('-')[:55]),1,"-p sample_project-api --features %s --test %s -E 'binary(=%s) & test(/^%s::%s/)'"%(FEAT,m[1],m[1],f,rx),int(b),i))
     elif k=='lib':
         parts=[x for x in r.split('::') if x and x!='tests']; b=0
         for d in range(len(parts),0,-1):
