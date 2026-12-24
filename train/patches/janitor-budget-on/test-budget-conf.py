@@ -15,6 +15,7 @@ ck("the operator's line is unchanged: over 50 % used, down to 45 %", (cfg["start
 R = {}
 pr = lambda p: D.protected_reason("/home/builduser/" + p, cfg, R)
 ck("a slot's lock queue is never a candidate", bool(pr("review_lane-3g/remote-target-l6.buildlock.queue")))
+ck("a guest folder is never a candidate, whatever its slot does", bool(pr("review_lane-1/remote-target-guest")) and bool(pr("review_lane-n/remote-target-guest")))
 ck("a build folder still is", not pr("review_lane-4t/remote-target-l6"))
 ck("kept worktrees, a cut and a release stay protected", all(pr("review_lane-4t/remote-wt/" + x) for x in ("kept-1", "cut-44", "release-44")))
 inv = D.inventory_script(cfg)

@@ -29,6 +29,13 @@ They are IN USE: `rr/guest_gate.py` sends dependency-update and guest changes th
 Rows with an API step in the last 15 h: 31.4 min at the median from an empty folder (16 rows), 31.0 from one over 30 GiB (131 rows); at the third quarter 55.6 against 40.1.
 So near 0 at the median. If each of 18 cleaned slots cost 15 minutes once an hour, 4.5 build-hours of the 33 an hour. Small sample, rows not matched.
 
+## Fault of 24 Dec 2026, 16:55Z and 17:04Z: two guest folders deleted
+
+The observer had ruled at 03:21 AEDT (16:21Z) that `remote-target-guest` stays. The first settings file did not say so. The scope takes every warm target of an idle slot, and the
+guest folders escaped the first passes only because their slots were busy. Slots 1 and n went idle, and 6.5 GB in each was deleted. No row was live there. The cost is one full build
+for the next guest row in each of those two slots. The optimiser stopped the janitor at 17:07:55Z (`DISK-JANITOR-OFF`). This file now names the folder in `never_patterns`, and the
+test has a line for it, which the first file fails.
+
 ## Install and undo
 
 1. Lane 6: `systemctl --user disable --now l6-reclaim-loop.service`, then check that no `l6-reclaim-idle` process is left on the build machine. (The janitor stands back while one runs.)
