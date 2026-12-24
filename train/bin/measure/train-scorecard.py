@@ -61,6 +61,21 @@ for p in sorted(merged, key=lambda x: x["mergedAt"])[-12:]:
     st = max(push, ready); f = lambda a, b: f"{(b-a)/60:5.0f}" if a and b else "    ?"
     print(f"   #{p['number']} {p['base'][:4]} rows {len(rows):2d} | {f(st, fl)} | {f(fl, fs)} | {f(fs, le)} | {f(le, sg)} | {f(sg, m)} | {f(st, m)}")
 
+# 2a the ramp signal (15 Dec 2026): ready or last commit -> merged, 3 h, over EVERY merge on main or int. The list above stops at 12, and
+# three hourly lists read together left out the busy hours' other merges (24 Dec: 42 min from the lists, 48 over all 53).
+try:
+    d3 = json.loads(gh("api", "graphql", "-f", "q=" + f"repo:{REPO} is:pr is:merged merged:>={iso(now - 3 * 3600)}", "-f", "query=query($q:String!)"
+        "{search(query:$q,type:ISSUE,first:100){issueCount nodes{... on PullRequest{mergedAt baseRefName timelineItems(itemTypes:"
+        "[READY_FOR_REVIEW_EVENT],last:1){nodes{... on ReadyForReviewEvent{createdAt}}} commits(last:1){nodes{commit{committedDate}}}}}}}"))["data"]["search"]
+    tm = sorted((ts(n["mergedAt"]) - max([ts(x["createdAt"]) for x in n["timelineItems"]["nodes"]] + [ts(x["commit"]["committedDate"]) for x in n["commits"]["nodes"]])) / 60
+                for n in d3["nodes"] if n.get("baseRefName") in BASES and n["commits"]["nodes"])
+    if tm:
+        m3 = (tm[(len(tm) - 1) // 2] + tm[len(tm) // 2]) / 2
+        print(f"   TIME TO MERGE, 3 h, all {len(tm)} merges: median {m3:.0f} min, p90 {tm[int(0.9 * (len(tm) - 1))]:.0f}"
+              + (" = OVER the 45 min ramp line" if m3 > 45 else "") + (f" (first 100 of {d3['issueCount']} only)" if d3["issueCount"] > 100 else ""))
+except (ValueError, KeyError, TypeError, IndexError):
+    print("   TIME TO MERGE, 3 h: not read (GitHub)")
+
 # 2b how long the train takes to PLACE a head's rows, against the longest single row (wall time should be the row, not the spread)
 sp = []
 for p in merged:

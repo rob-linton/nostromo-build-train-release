@@ -824,7 +824,8 @@ His word overrides the standing never-stop order for these rows.
    the API with the embedded frontend (`T:api-frontend`). A feature-only break now shows at the daily run.
 2. **The routing-eval evidence gate leaves the per-PR set** (`T:check-routing-eval-evidence`, the signer's own-diff
    arm and `T:routing-eval-base-digests`): 55 runs, all 55 refused; it held about 20 ready PRs on 23 Dec until a live eval
-   was run by hand. In its place, one live routing-eval run a day at main's tip.
+   was run by hand. In its place, one live routing-eval run a day at main's tip. (EVAL-PROMPT-ONLY kept it for prompt and tool edits
+   from 13:26Z that day; withdrawn 24 Dec 07:06Z. Lane 3 owns the daily eval; first scheduled run 23 Dec 17:00Z: PASS, 61 of 69.)
 3. The whole frontend suite, ordered at about 21:20 AEDT (above).
 To build, through the XO, install first: L6 stops placing the gated rows and the base-digest step; L9's signer stops
 requiring `G:` gated rows and routing-eval evidence; the XO names the owner of the daily live eval at main.
