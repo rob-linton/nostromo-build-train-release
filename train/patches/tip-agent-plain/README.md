@@ -1,4 +1,4 @@
-# A254: main's hourly check builds sampleci-agent alone (staged, 25 Dec 2026)
+# A254: main's hourly check builds sampleci-agent alone (LIVE since 24 Dec 2026 17:50:54Z)
 
 **What.** One step in lane 9's `tipcheck/run2.sh` (node_a), main only, once per main tip: `cargo check --locked -p sampleci-agent`. It never runs on a change and holds no merge.
 
