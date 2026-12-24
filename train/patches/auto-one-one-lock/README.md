@@ -13,7 +13,12 @@ the row, and the next sweep looks again. The lock is closed for everything `one_
 dry read takes no lock. A lock file that cannot be opened means no lock, as before. A draft fill that meets a busy change gets the
 filler's usual 30-minute skip stamp. Off: `AUTOONE_ONELOCK=0`.
 
+**If a holder dies** (killed, crash, reboot) the kernel drops the lock with the process; the file left behind means nothing, and the next
+call places the row (in the fixture, a holder killed with SIGKILL part-way). A holder that HANGS keeps the change busy until it ends;
+a sweep hung there would already have stopped every change, as before. Not changed by this patch: a caller that dies between writing the
+placed marker and starting the row leaves a marker with no row, which the re-look (600 s) has to pick up.
+
 **Files.** Built on live sha256 03cee177eacbeb48; patched e97a28c6072c6e32. `fixture.sh <file>`: the live file fails 2 of 5 (it
-places 2 rows), the patched file passes 10. The fixture puts a stand-in in place of the slow function; it does not run a real sweep.
+places 2 rows), the patched file passes 12. The fixture puts a stand-in in place of the slow function; it does not run a real sweep.
 
 **Verify after:** no two `l6one<PR>-<h8>` rows with the same name running at once, and `ONE-BUSY` lines in `rr/auto-one.log`.
