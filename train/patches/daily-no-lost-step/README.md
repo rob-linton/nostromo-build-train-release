@@ -1,6 +1,6 @@
 # A256: no step of a daily job can vanish on a green job (25 Dec 2026)
 
-**State: built; not installed.** Goes in FIRST, on top of A252 v3 (installed, build-train 2b5f0f45); then A255 `v3/`.
+**State: LIVE since 25 Dec 2026 08:19 AEDT** (lane 6, 97a0d242). First used by the run of 26 Dec 05:17 AEDT.
 
 **The fault (lane 9's find).** `run.sh` gave each step the step list as its input. A command that reads its input ate the rest of
 the list: on a private copy the clippy job ran 1 of 21 steps and ended green. On main's daily run of 23 Dec (51405569334) it did

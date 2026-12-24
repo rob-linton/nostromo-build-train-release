@@ -1,0 +1,51 @@
+name: Full run (the rest)
+# The part of the node_d full run that "Full run (tests)" does not cover, in groups, each with buildnode_a's own step commands
+# (.github/full-run/). Started by a push to full-run/**. The Captain, 16 Dec 2026: run the full runs on GitHub, measure the cost.
+on:
+  push:
+    branches: ['full-run/**']
+permissions:
+  contents: read
+concurrency:
+  group: full-run-rest-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: 1
+  # buildcheck's CodeQL defaults to 16 threads (worker_b's size); a runner has 2
+  BUILDCHECK_CODEQL_THREADS: 2
+jobs:
+  rest:
+    name: rest ${{ matrix.group }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [crates-a, crates-b, api-other, gated, tools, flutter, clippy, clippy-api, compile, compile-targets, vector-security, full-surface, package, gates, light, lakekeeper, security]
+    steps:
+      - uses: actions/checkout@9e034e641d0165ae7ba7528c69799d9d8aec6ddc # v4
+        with:
+          fetch-depth: ${{ contains(fromJSON('["light","security","gates","package"]'), matrix.group) && 0 || 1 }}
+      - uses: ./.github/actions/reclaim-runner-disk
+      - uses: dtolnay/rust-toolchain@3530bc03fdfcdc160f3bbf17c8b4656c1ca27112 # stable
+        with:
+          components: clippy, rustfmt
+      - uses: subosito/flutter-action@0ef40882f93d8ae6ca8c403414a4d4a987db8ec1 # v2
+        if: contains(fromJSON('["flutter","package","api-other","security","light"]'), matrix.group)
+        with:
+          flutter-version: '3.44.2'
+          channel: stable
+          cache: true
+      - name: Set up the runner like buildnode_a
+        run: bash .github/full-run/setup.sh ${{ matrix.group }}
+      - name: Run the group
+        run: bash .github/full-run/run.sh ${{ matrix.group }}
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@ef0512eb6efd4ff1c61e66e8f76b370f057c33b0 # v7.0.1
+        with:
+          name: rest-${{ matrix.group }}-attempt-${{ github.run_attempt }}
+          path: ~/fr-out
+          retention-days: 7
+          if-no-files-found: warn

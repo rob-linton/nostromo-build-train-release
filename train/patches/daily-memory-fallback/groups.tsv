@@ -1,0 +1,17 @@
+api-cluster	^api-cluster$
+api-other	^(api-frontend|api-lib-no-zstd-cold-storage|check-api-only-build)$
+gated	^(sampleci-doc|gated-.*|sample_storage-api.test-hooks.)$
+tools	^(fmt-.*|clippy-ctl|ctl-.*|sampleci-.*-tests|keyservice-api-tests|keyservice-sign-store-verify-tests|clippy-tools-.*|check-consumer-workspaces-.*)$
+flutter	^(keyservice-admin-flutter-test|keyservice-cli-dart-test|chat-.*|fe-.*)$
+clippy	^(clippy-workspace.*|clippy-gated-([^s].*|s[^e].*|sample_project-[^a].*|sample_project-a[^p].*))$
+clippy-api	^clippy-gated-sample_project-api-.*$
+compile	^check-bin-target-tests$
+compile-targets	^check-integration-targets-compile$
+vector-security	^(check-vector-security-suites)$
+full-surface	^(full-surface-debug-half)$
+package	^(check-sampleci-package-manifest)$
+gates	^(governance-safety-battery|check-retrieval-eval|config-safety-battery|check-vector-ux-acceptance|check-vector-wire-conformance|milvus-pymilvus-e2e)$
+light	^(check-share-cap-guard|check-gate-nonvacuity-floors|test-secrets-off-argv-s13y|test-sampleci-memory-dropin|check-anchors|check-chat-design-citations|con-.*|img-.*|scr-.*)$
+lakekeeper	^(build-lakekeeper|test-lakekeeper-warehouse-heal)$
+security	^(buildcheck-.*)$
+crates-b	^lane-ignored$
