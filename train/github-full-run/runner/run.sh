@@ -26,7 +26,9 @@ case "$G" in
     export RUST_TEST_THREADS=1
     export DATABASE_URL="postgresql://$(id -un)@localhost:5432/sample_project"
     step "whole-unit-$G" "cd .. && ./scripts/test-lane.sh cargo test --locked --lib $SEL --features '$FEAT' --no-fail-fast --manifest-path backend/Cargo.toml"
-    step "whole-integration-$G" "cd .. && scripts/ci-isolated-test-runner.sh --select '$SEL' --features '$FEAT' --test-args '' ${NOB:+--exclude '$NOB'} --batch 25 --redis-per-slot --keep-logs '$OUT/iso'" ;;
+    step "whole-integration-$G" "cd .. && scripts/ci-isolated-test-runner.sh --select '$SEL' --features '$FEAT' --test-args '' ${NOB:+--exclude '$NOB'} --batch 25 --redis-per-slot --keep-logs '$OUT/iso'"
+    # A252 (25 Dec 2026): the product's switched-off tests, last and in the job that has just built them (25 GB was free there on 23 Dec, 12 GB in gated)
+    LI=$(sed -n 's/^T:lane-ignored|//p' "$H/steps.txt"); if [ "$G" = crates-b ] && [ -n "$LI" ]; then export SEL FEAT; step lane-ignored "$LI"; fi ;;
   *) if [ "$G" = gated ]; then bash "$H/azr/install.sh" > "$OUT/azurite-install.log" 2>&1 || { echo "azurite install failed"; tail -5 "$OUT/azurite-install.log"; }
       # the storage tests expect a migrated database, as buildnode_a's standing one is
       export DATABASE_URL="postgresql://$(id -un)@localhost:5432/sample_project"
