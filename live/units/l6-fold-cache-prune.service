@@ -1,0 +1,6 @@
+[Unit]
+Description=L6: prune /var/tmp/l6-fold-cache entries older than 48 h (rr/fold-cache-prune.sh)
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash /var/tmp/example-lane/rr/fold-cache-prune.sh
+Nice=10

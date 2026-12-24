@@ -1,0 +1,7 @@
+[Unit]
+Description=L6: hourly prune of the fold cache
+[Timer]
+OnCalendar=*:41
+Persistent=true
+[Install]
+WantedBy=timers.target
