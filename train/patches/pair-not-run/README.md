@@ -1,5 +1,7 @@
 # pair-not-run (A250): a pair-watch GREEN means every test program ran
 
+**LIVE since 2026-12-24T16:36:14Z** (lane 6, e931d9d6).
+
 For `train/bin/pairwatch.py` and `train/bin/watchdog.py`, built ON A248 (`train/patches/pair-red-cure/`: 7604df75, 7d544851). **Install only after A248 is live**, with
 `test_pairwatch.py` in the same step.
 
