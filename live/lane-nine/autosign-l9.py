@@ -727,7 +727,9 @@ RSENV_MIN_CHECKS = 21
 _ICEREC = 'deploy/test-sampleci-iceberg-reconcile.sh'
 for _g in (_RSENV, _ICEREC): assert _g not in GATE_SUCCESS_MAP_V2 and _g not in GATE_SUCCESS_MAP, 'rsenv: already mapped'
 GATE_SUCCESS_MAP_V2[_RSENV] = (r'^VERDICT=PASS checks=(?P<n>[1-9][0-9]*) failed=0$', lambda m: _n(m) if _n(m) >= RSENV_MIN_CHECKS else 0)
-GATE_SUCCESS_MAP_V2[_ICEREC] = (r'^cases run=33 pass=33 fail=0$', lambda m: 33)
+# L9 24 Dec #89133 (observer standing floor-pin ruling 16 Dec: a floor going UP): the script holds 42 cases at e8685c54 (RAN must be 42,
+# :215, else exit 2 with another last line); 33 stays for main until #89133 lands. run and pass must be the same number, 0 failed.
+GATE_SUCCESS_MAP_V2[_ICEREC] = (r'^cases run=(?P<n>33|42) pass=(?P=n) fail=0$', lambda m: int(m.group('n')))
 
 # XO 00:0xZ: a mapped gate that EXECUTES tests but whose green line carries no count must also show >= 1 executed test in the
 # same step (the collector's @@V count of that step's 'test result: ok. N passed' / nextest 'Summary ... N passed' lines);
@@ -4005,7 +4007,7 @@ def t_unit_tested(unit, kind, logs, b2u, p2u, feat=None):
                     if feat and unit in feat['req']:   # XO 6 Dec FEATURE-GATE rule (below): a gated crate's credit needs its features
                         if (f, lab) in fgbad: continue   # review LOW: judged once per step
                         why = feat['ok'](f, lab, unit)
-                        if why: fgbad.add((f, lab)); feat['near'].setdefault(unit, []).append(f'{os.path.basename(f)} {lab}: {why}'); continue
+                        if why: fgbad.add((f, lab)); feat['near'].setdefault(unit, []).append(f'{os.path.basename(f)} {lab}: {why}'); feat.setdefault('nears', {}).setdefault(unit, []).append((f, lab)); continue
                     if feat and unit in feat['req'] and feat.get('files') is not None:   # XO 6 Dec MUST-RUN
                         info = feat['req'][unit]; must = fg_must(unit, info, feat['files'])
                         miss = sorted(q for q in must if not any(
@@ -4013,6 +4015,7 @@ def t_unit_tested(unit, kind, logs, b2u, p2u, feat=None):
                             and feat.get('okfile', lambda *_: False)(f2, labnode_b, unit, q) and fg_ran(v2.get('ub', {}).get(labnode_b, {}), unit, info, q)
                             for f2, v2 in sorted(logs.items()) for labnode_b in v2.get('ub', {})))
                         if miss:
+                            feat.setdefault('nears', {}).setdefault(unit, []).append(None)   # FG-CASE1: the change's own gated file: never dropped
                             feat['near'].setdefault(unit, []).append(f'MUST-RUN: {len(miss)} gated test file(s) the change touches ran in no crediting step with their features: ' + ', '.join(x.rsplit('/', 1)[1] + '[' + ','.join(sorted(info['files'][x])) + ']' if info['files'][x] != 'UNREADABLE' else x.rsplit('/', 1)[1] + '[ALL]' for x in miss[:4]) + (f' +{len(miss) - 4} more' if len(miss) > 4 else ''))
                             return False, ''
                     return True, f'{os.path.basename(f)} {lab} {k}={n}'
@@ -4515,6 +4518,91 @@ def fg_ran(ub_lab, unit, info, p):
         elif _tnorm(k) in want: return True
     return False
 
+# FG-CASE1 (observer 24 Dec 12:31 AEDT via XO; signer L9): the FEATURE-GATE line in two cases.
+#   Case 1: a crate's gated tests did not run and the change did NOT edit them. The line is dropped: the daily run on main runs
+#           them. Base main only. A red run still refuses (R:, untouched here).
+#   Case 2: a gated test file THE CHANGE EDITS ran in no green step at its head: the line STAYS, for every crate.
+# Case 1 is proved, never assumed: every changed file of the unit is an ungated .rs it can read at the head (src/**, or a
+# top-level tests/*.rs) that does not mix a feature gate or the licence harness with tests; every gated file the turned-down
+# steps compiled empty is one a DAILY command below runs with its features (XO 24 Dec: only where the daily row really runs that
+# file). Anything it cannot read or place keeps the line.
+# DAILY_FG: the commands of the daily "Full run (the rest)" on main (.github/full-run/steps.txt groups gated, crates-a and
+# crates-b; every one green in run 51405569334, 23 Dec). A crate not here is not covered. sample_project-api is NOT here (XO 24 Dec):
+# five of its ten daily shards are red (run 51405149090) and cluster-mode has no daily step. When a daily step is dropped or
+# narrowed, narrow it here too.
+_DAILY_A = 'sampleci-inference/test-license-injection,sampleci-inference/inference-engine,sampleci-mcp/mcp-server'
+_DAILY_B = ('sample_project-storage/s3,sample_project-storage-construction/s3,sample_project-storage/azure,sample_project-storage-construction/azure,'
+            'sample_project-arrow-flight/engine,sample_project-auth/test-license-injection,vectordrop-api/test-license-injection,vectordrop-core/test-license-injection')
+_DAILY_CL = ['sample_project-cluster-config', 'sample_project-cluster-migration', 'sample_project-cluster-topology', 'sample_project-peer-transport', 'sample_project-redis']
+DAILY_FG = {}
+for _p, _fs in ([(x, _DAILY_A) for x in ('sampleci-mcp', 'sampleci-inference')] + [(x, _DAILY_B) for x in (
+        'sample_project-storage', 'sample_project-storage-construction', 'sample_project-arrow-flight', 'sample_project-auth', 'vectordrop-api', 'vectordrop-core')]):
+    DAILY_FG[_p] = [f'cargo test --locked --lib -p {_p} --features {_fs}', f'cargo test --locked -p {_p} --features {_fs} --test $EVERY']
+for _p in _DAILY_CL:
+    DAILY_FG[_p] = ['cargo test --locked ' + ' '.join('-p ' + x for x in _DAILY_CL) + ' --features ' + ','.join(x + '/cluster-mode' for x in _DAILY_CL)]
+for _p, _c in (('sampleci-agent', '--features runner'), ('sampleci-agent', '--features pg --tests'), ('sampleci-nas', '--features test-fakes'),
+               ('sampleci-gss', '--features test-support'), ('sampleci-connect', '--features service'), ('sample_project-classify', '--features extractors'),
+               ('sample_project-classify-bound', '--features test-fixtures'), ('sample_project-embed-registry', '--features service'),
+               ('sample_project-storage', '--features fault-injection'), ('sample_project-inference', '--features live-cc'),
+               ('sample_project-storage', '--features azurite-test-endpoint --test azure_integration --test pr_2026_11_09_azurite_oauth_primary_ops_tests'),
+               ('ExampleOrg-support-gateway-broker', '--features audit'), ('sample_project-crypto', '--features test-short-key-cache --tests'),
+               ('sample_storage-api', '--features s3,azure,monoio-storage,block_compression_zstd,parquet-select,test-hooks --test pr_2026_10_09_s3_cache_generation_tests '
+                                 '--test pr_2026_10_12_post_object_folder_lookup_fail_closed_tests --test pr_2026_10_12_s3_wal_pending_write_gate_tests')):
+    DAILY_FG.setdefault(_p, []).append(f'cargo test --locked -p {_p} {_c}')
+DAILY_FG['sampleci-ner-sidecar'] = ['cargo test --locked --manifest-path ../tools/sampleci-ner-sidecar/Cargo.toml --features provenance,gliner-onnx']
+FG_TEST_ATTR = re.compile(r'#\s*\[\s*(?:[A-Za-z_]\w*::)*(?:test|rstest|test_case|sqlx_test)\b|\bproptest!|\bcfg_attr\s*\([^)]*\btest\b')
+
+def fg_unrun(cmd, unit, info):
+    """Pure. The gated files in the scope of the step's invocations of unit that did NOT compile with their features, or None
+    when any of it cannot be read (no command, a $VAR, an unreadable gate)."""
+    if cmd is None or not isinstance(info, dict): return None
+    out, hit = set(), False
+    for d in fg_invocations(cmd):
+        how = fg_targets(d, unit, info['pkg'])
+        if how is None: continue
+        hit = True
+        if d['bad'] or d['barevar']: return None
+        on = fg_closure(list(info['table']), info['table']) if d['all'] else _fg_on(d, how, info)
+        for p, g in _fg_scope(d, unit, info['files'], info.get('fold'), info).items():
+            if g == 'UNREADABLE' and not d['all']: return None
+            if not fg_on_ok(g, on, fg_test_ctx(d, unit, p), d['all']): out.add(p)
+    return out if hit else None
+
+def fg_daily_runs(unit, info, p):
+    """Pure. True when a DAILY_FG command of the crate runs gated file p with its features. A binary's own file (src/main.rs,
+    src/bin/**) is run only by a command that names no target."""
+    binf = p == unit + '/src/main.rs' or p.startswith(unit + '/src/bin/')
+    return any(fg_file_ok(c, unit, info, p) for c in DAILY_FG.get(info['pkg'], ())
+               if not (binf and re.search(r' --(lib|test|tests)( |$)', c)))
+
+def fg_case1(unit, info, files, base, cmds, head_text):
+    """Pure given head_text(path) -> text|None. (True, note) when the unit's FEATURE-GATE line is case 1 and is dropped, else
+    (False, why it stays). cmds: the turned-down steps' commands (None = unreadable, or the change's own gated file)."""
+    if base != 'main': return False, f'base is {base}, not main'
+    if not isinstance(info, dict): return False, 'its Cargo.toml could not be read'
+    gated = set(info['files']) | set(info.get('src', {}).values())
+    mine = [f for f in files if f.startswith(unit + '/')]
+    if not mine or not cmds: return False, 'nothing to judge'
+    for f in mine:
+        top = f.startswith(unit + '/tests/') and f.count('/') == unit.count('/') + 2
+        if not f.endswith('.rs') or not (top or f.startswith(unit + '/src/')): return False, f'cannot tell what tests {f} belongs to'
+        if f in gated: return False, f'the change edits the gated file {f}'
+        t = head_text(f)
+        if t is None: return False, f'{f} cannot be read at the head'
+        if FG_LICENSE_USE.search(t): return False, f'{f} uses the licence harness'
+        if re.search(r'#\s*!\s*\[\s*cfg[^\]]*\bfeature\s*=', t): return False, f'{f} has a file-level feature gate'
+        if re.search(r'\bfeature\s*=\s*"', t) and FG_TEST_ATTR.search(t): return False, f'{f} has both tests and a feature gate, so an edited test may be gated'
+    if info['pkg'] not in DAILY_FG: return False, f"{info['pkg']} is not covered by the daily run on main"
+    unrun = set()
+    for c in cmds:
+        u = fg_unrun(c, unit, info)
+        if u is None: return False, 'a turned-down step could not be read'
+        unrun |= u
+    if not unrun: return False, 'no gated file was found that a step left out'
+    bad = sorted(p for p in unrun if not fg_daily_runs(unit, info, p))
+    if bad: return False, f'the daily run on main does not run {bad[0]}' + (f' (+{len(bad) - 1} more)' if len(bad) > 1 else '')
+    return True, f'the change edits none of the {len(unrun)} gated file(s) its steps left out, and the daily run on main runs them all'
+
 # XO 5 Dec (after the release-35 cut; #85708 needed receipts for it; observer 09:25 form): an IMAGE CHECKER is classified
 # by PATH alone: deploy/packer/scripts/**/check-*.sh (the bake runs these against `/`, so run bare they check the build host,
 # not an image; no text read, so no read of the checker can fail open). It is credited ONLY through the fixture gates
@@ -4766,6 +4854,8 @@ def t_own(files, logs, newest, b2u, p2u, has_dir, paths, grep_hit, head_has, ser
         if feat is not None: feat['files'] = files   # XO 6 Dec MUST-RUN: the change's file list
         ok, ev = t_unit_tested(unit, kind, logs, b2u, p2u, feat)
         if ok: notes.append(f'OWN-T: {unit} tested: {ev}' + (' (feature gates covered)' if feat and unit in feat['req'] else ''))
+        elif feat and feat['near'].get(unit) and (lambda r_: (r_[0], notes.append(f'FG-CASE1: {unit}: FEATURE-GATE line ' + ('dropped' if r_[0] else 'kept') + f': {r_[1]}'))[0])(
+                feat['case1'](unit) if callable(feat.get('case1')) else (False, 'no case-1 reader')): pass
         elif feat and feat['near'].get(unit):
             nr = feat['near'][unit]; pk, fs, ts = fg_missing(unit, feat['req'].get(unit), files)
             feat.setdefault('missing', []).append(dict(crate=unit, pkg=pk, features=fs, tests=ts))   # XO 6 Dec: FEATURE-GATE-MISSING (read-only output)
@@ -5172,7 +5262,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+apionly+sec:'   # L9 24 Dec API-ONLY-AT-CUT (staged; Captain GO via XO pending): check-api-only-build MISSING/CB off the per-PR need
+GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+apionly+fgcase1+icerec42+sec:'   # L9 24 Dec FG-CASE1 (observer 12:31 AEDT via XO): a FEATURE-GATE line whose gated files the change does not edit is dropped on main when the daily run covers them
+# was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+apionly+sec:'   # L9 24 Dec API-ONLY-AT-CUT (staged; Captain GO via XO pending): check-api-only-build MISSING/CB off the per-PR need
 # was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+sec:'   # L9 24 Dec RV-CARRY (staged; Captain to answer)
 # was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+sec:'   # L6 24 Dec EVAL-PROMPT-ONLY (XO GO, L9 OK): routing-eval still refuses a change editing the prompt/tools/eval
 # was: GRADE_VERSION = '2026-12-23.cut23+sec:'   # L9 23 Dec CUT-CAPTAIN-23DEC (Captain 21:25 AEDT via XO, install first): a missing gated row, a FEATURE-GATE compile line, routing-eval arm NOT-RUN and NO-DATA no longer refuse; a gate that ran RED still does
@@ -7829,7 +7920,7 @@ def main():
                             if isinstance(i_, dict) and i_.get('pkg') == 'sample_project-api': i_['fold'] = fold_groups_parse((lambda r: r[1] if r[0] == 0 else None)(sh(['git', '-C', G, 'show', f'{H}:{u_}/{FOLD_GROUPS_REL}'])))
                             if isinstance(i_, dict): i_['tpaths'] = [x for x in thi[0] if x.startswith(u_ + '/tests/') and x.endswith('.rs') and x.count('/') == u_.count('/') + 2]; i_['itemf'] = fg_itemf_at(G, H)
                         feat = dict(req=freq, near={}, missing=[], ok=lambda f, lab, u: fg_why(step_cmd(f, lab), u, freq[u]),
-                                    okfile=lambda f, lab, u, q: fg_file_ok(step_cmd(f, lab), u, freq[u], q)); FGM[p] = feat['missing']   # XO 6 Dec FEATURE-GATE (+ its read-only MISSING output, filled by t_own)
+                                    okfile=lambda f, lab, u, q: fg_file_ok(step_cmd(f, lab), u, freq[u], q)); feat['case1'] = lambda u: fg_case1(u, freq.get(u), tfl, m.get('baseRefName'), [step_cmd(*x) if x else None for x in feat.get('nears', {}).get(u, [])], fg_itemf_at(G, H)); FGM[p] = feat['missing']   # XO 6 Dec FEATURE-GATE (+ its read-only MISSING output, filled by t_own)
                         tn, tnotes = t_own(tfl, logs, newest, b2u, p2u, hasd, thi[0], thi[2],
                                            lambda pth: sh(['git', '-C', G, 'cat-file', '-e', f'{H}:{pth}'])[0] == 0,
                                            head_text=lambda pth: (lambda r: r[1] if r[0] == 0 else None)(sh(['git', '-C', G, 'show', f'{H}:{pth}'])), feat=feat, pr=p,

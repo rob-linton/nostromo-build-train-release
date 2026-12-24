@@ -945,7 +945,17 @@ relook_due() { local f="$RR/launch/.autoone-relook-$1-$2" t
   [ "${AUTOONE_RELOOK:-1}" = 1 ] && [ "${AUTOONE_V9:-1}" = 1 ] || return 1; t=$(cat "$f" 2>/dev/null)
   [[ "$t" =~ ^[0-9]+$ ]] || { date +%s > "$f"; return 1; }
   [ $(( $(date +%s) - t )) -ge "${AUTOONE_RELOOK_S:-600}" ]; }
-one() {  # one <PR> <head40> <base-branch> [<mergeable> <mergeStateStatus>]
+# ONE CALLER PER CHANGE (optimiser 24 Dec 2026): one_() checks the placed marker (launch/.autoone-<PR>-<h8>) first and writes it only
+# after the signer's dry read, so a hand call (auto-one.sh <PR> ..., rs-one.sh, a restack) and a sweep that met at the same change both
+# placed its row: 24 twin rows from 23 Dec 03:49Z to 24 Dec 01:39Z, 6.65 row-hours, none in the 5 days before. The second caller now
+# leaves (ONE-BUSY): the first is placing the row, and the next sweep looks again. fd 5 is closed for one_ and all it starts, so a row
+# that waits hours never holds the lock (as fds 7 and 8, below). A dry read takes no lock; a lock file that cannot be opened = no lock,
+# as before. Off: AUTOONE_ONELOCK=0. In plain English: only one launcher at a time may decide about a change.
+one() { local r lk="$RR/launch/.autoone-one-${1//[^0-9]/}.lock"
+  if [ "$DRY" = 1 ] || [ "${AUTOONE_ONELOCK:-1}" != 1 ] || ! { : >> "$lk"; } 2>/dev/null; then one_ "$@"; return; fi
+  exec 5>> "$lk"; flock -n 5 || { exec 5>&-; lg "ONE-BUSY #$1 ${2:0:8}: another auto-one call is deciding about this change"; return 1; }
+  one_ "$@" 5>&-; r=$?; exec 5>&-; return $r; }
+one_() {  # one <PR> <head40> <base-branch> [<mergeable> <mergeStateStatus>]
   local p=$1 H=$2 bb=$3 h8=${2:0:8} mg=${4:-} ms=${5:-} gv o r S lab bm pm rl=0 rla= rp= st cs= x RSJ= cmdl= cmt= rsl= dfr= rline=
   [[ "$p" =~ ^[0-9]{3,6}$ ]] && [[ "$H" =~ ^[0-9a-f]{40}$ ]] || { lg "SKIP #$p bad args"; return 1; }
   st=l6one$p
