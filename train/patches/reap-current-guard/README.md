@@ -12,3 +12,7 @@ At 10:01:27Z on 24 Dec seventeen rows were stopped together, 10.2 row-hours. At 
 - The part that runs on the build machine is byte-identical.
 
 Test: `bash fixture.sh` (15 passed); on the old script it fails 8. Undo: the `.bak` copy back.
+
+The other stop tools have no such check. `ec2-cancel-queued.sh` stops only queued rows, so no work is lost. `ec2-stop-started.sh` stamped none of the
+353 rows stopped in the 48 h to 10:49Z on 24 Dec (all carry `stop=reaper-pgid`); by hand its last uses in `rr/CHANGES` are 17 Dec, each refused.
+The observer read the patch and said yes, 21:49 AEDT 24 Dec.
