@@ -1,6 +1,6 @@
 # janitor-budget-on (A253): the janitor takes over the idle slots' build folders
 
-**LIVE since 2026-12-24T16:18:05Z** (the observer's yes, 25 Dec 03:13 AEDT; lane 6 installed it and stopped its loop first). A settings file, no code: `~/train-v3/disk-janitor.conf` (there was none).
+**LIVE since 2026-12-24T16:18:05Z** (the observer's yes, 25 Dec 03:13 AEDT; lane 6 installed it and stopped its loop first). Corrected file 2422bf94 LIVE since 17:11:27Z. A settings file, no code: `~/train-v3/disk-janitor.conf` (there was none).
 
 ## Why the old loop stopped acting (measured 24 Dec 2026, 15:50Z to 16:05Z)
 
