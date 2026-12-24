@@ -20,7 +20,5 @@ sampleci-agent[runner] 8, sampleci-agent[pg] 1, sampleci-inference[inference-eng
 sampleci-connect[service] 2, sample_project-storage[azure] 1. The other 189 edit only `sample_project-api`'s `src/`, which the patch leaves
 alone; 135 of them were run in full as well, none differed.
 
-**Watch:** `sample_project-docextract[classify-adapter]` is in no daily job, so its first row may show an old red that is not the change's.
-
 **Cost, an estimate:** 0.42 row-hours a day (29 in 7 days, 1.78 heads, 3.4 min), 0.06% of 672 slot-hours. Measure after a day; over
 2% it comes off and goes to the Captain (the observer).
