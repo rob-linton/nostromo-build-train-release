@@ -44,7 +44,7 @@ class Workflows(unittest.TestCase):
     def test_cluster_only_tests_are_not_daily_but_can_be_named(self):
         g = lambda f: yaml.safe_load(f[".github/workflows/full-run-rest.yml"][1])["jobs"]["rest"]["strategy"]["matrix"]["group"]
         self.assertNotIn("api-cluster", g(fr.rest_files("main")))
-        self.assertEqual(len(g(fr.rest_files("main"))), 15)
+        self.assertEqual(len(g(fr.rest_files("main"))), 16)
         self.assertEqual(g(fr.rest_files("main", ["api-cluster"])), ["api-cluster"])
 
     def test_the_key_cache_option_is_asked_for_only_where_the_branch_has_it(self):
@@ -134,7 +134,7 @@ class Workflows(unittest.TestCase):
 
     def test_api_groups_compile_one_at_a_time(self):
         line = next(x for x in fr.read("run.sh").splitlines() if "api-*" in x)
-        for g, want in (("api-cluster", "1"), ("api-other", "1"), ("tools", "2")):
+        for g, want in (("api-cluster", "1"), ("api-other", "1"), ("clippy", "1"), ("clippy-api", "1"), ("tools", "2")):
             self.assertEqual(subprocess.run(["bash", "-c", f"G={g}; J=2; {line}; echo $J"], capture_output=True, text=True).stdout.strip(), want)
 
     def test_the_folder_a_step_logs_to_is_made_first(self):

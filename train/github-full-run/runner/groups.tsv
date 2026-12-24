@@ -3,7 +3,8 @@ api-other	^(api-frontend|api-lib-no-zstd-cold-storage|check-api-only-build)$
 gated	^(sampleci-doc|gated-.*|sample_storage-api.test-hooks.)$
 tools	^(fmt-.*|clippy-ctl|ctl-.*|sampleci-.*-tests|keyservice-api-tests|keyservice-sign-store-verify-tests|clippy-tools-.*|check-consumer-workspaces-.*)$
 flutter	^(keyservice-admin-flutter-test|keyservice-cli-dart-test|chat-.*|fe-.*)$
-clippy	^(clippy-workspace.*|clippy-gated-.*)$
+clippy	^(clippy-workspace.*|clippy-gated-([^s].*|s[^e].*|sample_project-[^a].*|sample_project-a[^p].*))$
+clippy-api	^clippy-gated-sample_project-api-.*$
 compile	^(check-integration-targets-compile|check-bin-target-tests)$
 vector-security	^(check-vector-security-suites)$
 full-surface	^(full-surface-debug-half)$

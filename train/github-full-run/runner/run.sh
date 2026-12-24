@@ -6,7 +6,8 @@ export APIF="s3,azure,iceberg,s3-api,datalake-engine,block_compression_zstd,test
 export PATH="$HOME/opt/bin:$HOME/.cargo/bin:$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH" SAMPLECI_AGENT_TEST_NODE="$HOME/opt/node-v24.22.3/bin/node"
 J=$(nproc)
 # the sample_project-api test builds one compiler at a time: two at once lost the machine twice on 16 Dec 2026, with 8 GB of swap
-case "$G" in api-*) J=1 ;; esac
+# clippy too (25 Dec 2026): from 20 to 23 Dec it ran down to 0.2 GB free with the swap full or nearly so, and on 24 Dec 18:54Z it lost the machine
+case "$G" in api-*|clippy|clippy-api) J=1 ;; esac
 # memory and disk into the live log, so a lost machine still leaves its last readings
 ( while :; do echo "MEM $(date -u +%T) $(free -m | awk '/Mem/{printf "avail=%s ",$7} /Swap/{printf "swapused=%s/%s",$3,$2}') disk=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)G top=$(ps -eo rss,comm --sort=-rss | sed -n 2p | tr -s ' ')"; sleep 60; done ) & MEMPID=$!; trap 'kill $MEMPID 2>/dev/null' EXIT
 export CARGO_BUILD_JOBS=$J FSCHED_SLOTS=$(nproc) CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=false CARGO_PROFILE_DEV_STRIP=symbols CARGO_PROFILE_TEST_DEBUG=false CARGO_PROFILE_TEST_STRIP=symbols
