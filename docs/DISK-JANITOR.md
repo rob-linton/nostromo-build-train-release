@@ -53,8 +53,11 @@ The reviewer's ruling of 13 Dec 2026. A scope that is off plans nothing and dele
   `scopes = reclaim offload gatearm budget`); with no such line, the shipped three. `--scope a,b,c` or `--scope all`
   on the command line overrides it for that run. A word that is no scope is refused.
 - The dry list has one list a scope, and says for each scope that is off how many paths it left unplanned.
-- **`budget` is ON since 24 Dec 2026 16:18:05Z** (A253, `~/train-v3/disk-janitor.conf` revision-9d610491e since 17:11:27Z: load ceiling 240, 30 min pick guard, `remote-target-guest` never), and
+- **`budget` is ON since 24 Dec 2026 16:18:05Z** (A253; settings `~/train-v3/disk-janitor.conf`: load ceiling 240, 30 min pick guard), and
   `l6-reclaim-loop.service` is stopped and disabled. Where this document says the old loop runs, that was before then.
+- **Guest folders go after 24 h without a write since 25 Dec 2026 07:55 AEDT** (A257, settings revision-72cf1f52d, `guest_idle_h = 24`): only in an idle
+  slot, only over 50% used, and then before every other warm target. The age is read again on the host just before the rename; an age that
+  cannot be read keeps the folder. The code knows the setting, an older one does not: on the way back the settings go first.
 - **`budget` replaces `l6-reclaim-loop`.** Enable it and stop that loop the same day: never two cleaners.
 
 ## One owner: never two cleaners of the same thing

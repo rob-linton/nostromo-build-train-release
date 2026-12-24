@@ -1,6 +1,6 @@
 # A257: the janitor cleans a guest folder that has had no write for 24 hours (25 Dec 2026)
 
-**State: 151 of 151 planted faults caught (25 Dec 2026 07:48 AEDT, 58 min); lane 6 asked to install.** The observer said yes at 06:34 AEDT.
+**State: LIVE since 25 Dec 2026 07:55 AEDT** (lane 6, 09edffcf). 151 of 151 planted faults caught; the whole test in the installed checkout: 478 PASS, FAILS 0.
 
 **Why.** On 25 Dec four `remote-target-guest` folders (slots o, 2k, 5, 9) held 183 GiB with no write for 33 h or more. The settings
 of A253 kept every guest folder, whatever its age.
