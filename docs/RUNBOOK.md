@@ -189,6 +189,9 @@ nothing launched until they were restarted by hand at 10:07Z.
    Look: `find <clone>/.git/refs <clone>/.git/objects -type f -size 0`, in each clone a loop fetches in. Repair (the clone's owner or
    the XO): move those files aside to `/var/tmp/git-crash-<date>/`, never delete them, then `git fetch --dry-run origin main` must exit 0.
    **The load brake `l6-load-brake` is a transient unit and does not come back**: while `rr/LOAD-HOLD` is over 56, have lane 6 start it again.
+   **Timers**: `systemctl --user list-timers --all` must show a next run for every `train-` and `l6-` timer; a dash means nothing starts it.
+   On 24 Dec the draft filler stood still from the reboot (01:04Z) to 09:03Z: an empty `OnUnitInactiveSec=` in a drop-in clears every
+   trigger, `OnBootSec` too, so set that again in the same drop-in.
 1. Read `~/train-v3/STATUS.md` for LOOP-DOWN and STALE alerts, and run `bash train/services/install.sh --check`: autocover,
    rampg-avoid-sync, headcache, merge-main, guest-intake and signer must read `enabled active` with no copy outside the unit.
 2. List what else ran before the reboot: `journalctl --user -b -1 | grep 'Stopped ' | grep -E 'l6-|l8-|l9-|train-'`, against

@@ -22,6 +22,9 @@ every guard of a ready head (the marker once per head, live-dup-check, guest gat
 
 `--fill-drafts-list` prints the choice and writes nothing.
 
+**After a reboot (fixed 24 Dec 2026, 09:20Z)**: the drop-in below must also set `OnBootSec=120`, because its empty `OnUnitInactiveSec=` clears the
+base file's. Without it the filler did not run for 8 hours after the reboot of 24 Dec (lane 6 found it).
+
 **A pass every minute since 23 Dec 2026 about 01:45Z** (the Captain: "start them every minute, not every 2 minutes"), by the timer drop-in `train-autoone-filldrafts.timer.d/every-minute.conf` (copy here).
 
 **At most 6 a pass since 23 Dec 2026 about 01:46Z** (the Captain: "and start 6 not 4"; `AUTOONE_FD_MAX=6` in the same drop-in).
