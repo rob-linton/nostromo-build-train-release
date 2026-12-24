@@ -180,8 +180,14 @@ if [ -n "$FAST" ]; then
     FE_PID=$!
   fi
   FQ=$(echo "$F,cluster-mode" | tr ',' '\n' | sed 's#^#sample_project-api/#' | paste -sd, -)
+  # L9 24 Dec (XO YES, on the observer's question): a Rust COMPILE red is written the moment its step ends, as chat-test's
+  # is (TC-EARLY; the pass carries on and TC-VERDICT is unchanged). Only clippy-workspace(compile) and a red
+  # check-shipped-features: a lint-only clippy red and a disk stop are not compile reds. Same off switch: ~/l9tc/early-red.off.
+  early_rust() { [ -n "$FAST" ] && [ ! -e "$T/early-red.off" ] || return 0; local w; for w in $REDS; do [ "$w" = "$1" ] && echo "TC-EARLY RED mode=$M tip=$TIP utc=$(now) reds: $w (the pass carries on)"; done; return 0; }
   step rust clippy-workspace bash -c 'cd backend && cargo clippy --locked --workspace --all-targets --keep-going -j8 -- -D warnings'
+  early_rust "clippy-workspace(compile)"
   step rust check-shipped-features bash -c "cd backend && cargo check --locked --workspace --all-targets --keep-going -j8 --features $FQ"
+  early_rust check-shipped-features
   # L9 20 Dec (observer 20:16 AEDT via XO, delegated; not the Captain's words): compile every TEST feature set the
   # gated-row manifest (scripts/buildtrain/rr/gated-rows.tsv, at this tip) lists, all at once (compile only, beside
   # check-shipped-features, which turns test features on for sample_project-api alone). Why: #87667's sample_storage-api test
@@ -242,6 +248,11 @@ TFEAT_PY
   # L9 23 Dec (XO via L6; observer to read the diff): the NAS share-cap guard (sample_project-acl tests/share_cap_guard.rs,
   # a source scan) ran in no train row, so #88795 and #88773 left it red on main from about 10:16Z unseen.
   step rust share-cap-guard bash -c 'cd backend && cargo test --locked -p sample_project-acl --test share_cap_guard'
+  # L9 24 Dec (the Captain, /blockers 10:43 AEDT, via XO: "Once per main"): the api-only build check runs here once per
+  # main tip; the signer no longer asks it of each change. Main only. Absent on main is red; elsewhere it is noted.
+  if [ "$M" = main ] && [ -f scripts/check-api-only-build.sh ]; then step rust check-api-only-build bash scripts/check-api-only-build.sh
+  elif [ "$M" = main ]; then echo "== rc=ABSENT T:check-api-only-build tier=rust secs=0"; REDS="$REDS check-api-only-build(absent)"
+  else echo "TC-NOTE T:check-api-only-build runs on main only (not $M)"; fi
   if [ -n "$FE_PID" ]; then
     wait "$FE_PID"; cat "$L/$M-frontend-test.step" 2>/dev/null
     if [ -r "$L/$M-frontend-test.reds" ]; then fr=$(cat "$L/$M-frontend-test.reds"); [ -n "${fr// /}" ] && REDS="$REDS $fr"
