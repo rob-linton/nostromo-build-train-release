@@ -941,6 +941,17 @@ PY
 # lastrelook_notrun <PR> <h8>: rc 0 = the newest re-look record at the head (l6one<PR>[r-z] / cover<PR>[r-z]one) is notrun in state.db.
 lastrelook_notrun() { local f; f=$(ls -t "$RR/launch/l6one$1"[r-z]"-$2-"*.json "$RR/launch/cover$1"[r-z]"one-$2-"*.json 2>/dev/null | head -n 1)
   [ -n "$f" ] || return 1; f=${f##*/}; python3 -I -c 'import json,os,sys; RS=json.loads(os.environ.get("AUTOONE_RSJ") or "null") or {}; sys.exit(0 if (RS.get(sys.argv[1]) or ["absent"])[0] == "notrun" else 1)' "${f%.json}"; }
+# REFUSED AS A DRAFT IS NOT PLACED (L6's find, optimiser 24 Dec 2026): one_() writes the placed marker before the launcher runs, and the
+# launcher then refuses a second row on a draft (REFUSE-DRAFT, nothing started). When the draft was made ready at the same head the marker
+# still said "placed", so no row came until a re-look: #89330 lost 16 minutes, #89356 eight. A head whose launch output ends in a
+# REFUSE-DRAFT with no DETACHED-LAUNCH after it has no row: its marker and re-look stamp go, and it is placed as a first look. Called only
+# for a PR that is not a draft now. Off: AUTOONE_DRAFTMARK=0. In plain English: "refused" no longer counts as "done".
+draft_unmark() { local m="$RR/launch/.autoone-$1-$2"
+  [ "${AUTOONE_DRAFTMARK:-1}" = 1 ] && [ "$DRY" != 1 ] && [ -e "$m" ] && [ -r "$m.out" ] || return 0
+  awk '/^REFUSE-DRAFT /{r = 1} /DETACHED-LAUNCH/{r = 0} /^DRAFT-UNMARK /{r = 0} END {exit !r}' "$m.out" || return 0
+  pgrep -f -- "$(basename "$ROWS") l6one$1[a-z]* $3" > /dev/null && return 0   # another row of that look still waits for a slot
+  echo "DRAFT-UNMARK $(date +%s)" >> "$m.out"; rm -f "$m" "$RR/launch/.autoone-relook-$1-$2"
+  lg "DRAFT-UNMARK #$1 $2: its last launch was refused as a draft and it is ready now: placed as a first look"; }
 relook_due() { local f="$RR/launch/.autoone-relook-$1-$2" t
   [ "${AUTOONE_RELOOK:-1}" = 1 ] && [ "${AUTOONE_V9:-1}" = 1 ] || return 1; t=$(cat "$f" 2>/dev/null)
   [[ "$t" =~ ^[0-9]+$ ]] || { date +%s > "$f"; return 1; }
@@ -1294,6 +1305,7 @@ if [ "${1:-}" = --sweep ]; then
       l=$(awk -v r=" $rdy" 'index(r, " " $1 " ") {print; next} {o[++n] = $0} END {for (i = 1; i <= n; i++) print o[i]}' <<< "$l"); fi; fi
   n=0; while read -r p d bb H mg ms; do [ -n "$p" ] || continue; [ "$d" = false ] || continue   # drafts get nothing (rule 1)
     [ "$n" -lt "${AUTOONE_MAX_PER_SWEEP:-12}" ] || { lg "SWEEP cap ${AUTOONE_MAX_PER_SWEEP:-12} reached: the rest next sweep"; break; }
+    draft_unmark "$p" "${H:0:8}" "$H"
     if [ "$DRY" != 1 ] && [ -e "$RR/launch/.autoone-$p-${H:0:8}" ] && ! relook_due "$p" "${H:0:8}"; then continue; fi
     one "$p" "$H" "$bb" "${mg:-}" "${ms:-}" < /dev/null && { [ "$DRY" = 1 ] || n=$((n + 1)); }
   done <<< "$l"; exit 0; fi
