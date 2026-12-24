@@ -97,8 +97,10 @@ class Tick(unittest.TestCase):
         c.execute("CREATE TABLE rows (tag TEXT, state TEXT, steps TEXT, notrun TEXT, launched_at INTEGER, updated_at INTEGER)")
         c.commit()
         self.env = mock.patch.multiple(pw, STATE=self.d, DB=self.db, OFF=os.path.join(self.d, "OFF"),
-                                       dup_free=mock.DEFAULT, unit_active=mock.DEFAULT)
+                                       dup_free=mock.DEFAULT, unit_active=mock.DEFAULT,
+                                       failed_names=mock.DEFAULT)          # never the build machine from a test
         m = self.env.start()
+        m["failed_names"].return_value = None
         m["dup_free"].return_value = (True, "DUP-NONE")
         m["unit_active"].return_value = True
         self.m = m

@@ -4471,13 +4471,16 @@ def rule_memory_brake(f):
 
 
 def pairwatch_reds(now, path=None):
-    """RED lines of the pair watch (train/bin/pairwatch.py) in the last PAIR_RED_SHOW_S: [(t, tag, line, cured by)], the last
-    being the later GREEN rows that between them ran every merge of the red, or None (the observer, 24 Dec 2026)."""
-    out, green = [], []
+    """The pair watch's reds (train/bin/pairwatch.py): [(time of the failure, tag, line, how it ended, row it last failed in, gone, rows
+    that could not prove it since)]. How it ended starts with CURED (a row proved it) or CLOSED (a person's word).
+    A red whose line names its failed tests ("| failed ") stays until a later line of the watch says CURED or CLOSED: the watch writes
+    CURED only for a row that ran those tests. STILL-RED moves its time to the later failure. An older line has no such record and
+    keeps the rule it was written under: shown PAIR_RED_SHOW_S, cured when later GREEN rows ran every merge of it."""
+    reds, green = {}, []
     merges = lambda raw: set(re.findall(r"#\d+", (re.search(r"\| merges ([^|]*)", raw) or [""] * 2)[1]))
     try:
         for raw in open(path or PAIRWATCH_RESULTS, errors="replace"):
-            m = re.match(r"^(\S+Z) RESULT (\S+) \S+ (RED|GREEN)", raw)
+            m = re.match(r"^(\S+Z) (?:RESULT (\S+) \S+ (RED|GREEN)|(CURED|STILL-RED|NOT-PROVED|CLOSED|GONE) (\S+)(?: (?:by|in) (\S+))?)", raw)
             if not m:
                 continue
             try:
@@ -4486,26 +4489,57 @@ def pairwatch_reds(now, path=None):
                 continue
             if m.group(3) == "GREEN":
                 green.append((t, m.group(2), merges(raw)))
-            elif 0 <= now - t <= PAIR_RED_SHOW_S:
-                out.append((t, m.group(2), raw.strip()))
+            elif m.group(3) == "RED":
+                reds[m.group(2)] = {"t": t, "line": raw.strip(), "named": " | failed " in raw, "cured": None, "again": None, "gone": None, "unproved": []}
+            elif m.group(5) in reds:
+                r = reds[m.group(5)]
+                if m.group(4) == "STILL-RED":
+                    r.update(t=t, again=(m.group(6), raw.strip().split(": ", 1)[-1]), unproved=[])
+                elif m.group(4) == "NOT-PROVED":
+                    r["unproved"].append(m.group(6))
+                elif m.group(4) == "GONE":
+                    r["gone"] = raw.strip().split(": ", 1)[-1]
+                else:                          # CURED only when a row proved it; a person's CLOSED says so
+                    r.update(end=t, cured=raw.strip().split(" ", 1)[1] if m.group(4) == "CURED" else
+                             f"CLOSED by hand: {raw.strip().split(' by hand: ', 1)[-1]}")
     except OSError:
         return None
     def cure(t, line):
         want, by = merges(line), [(g, prs) for gt, g, prs in green if gt > t and prs & merges(line)]
         return " and ".join(g for g, _ in by) if want and want <= set().union(*(prs for _, prs in by)) else None
-    return [(t, tag, line, cure(t, line)) for t, tag, line in out]
+    out = []
+    for tag, r in reds.items():
+        if r["named"]:
+            if not r["cured"] or now - r["end"] <= PAIR_RED_SHOW_S:
+                out.append((r["t"], tag, r["line"], r["cured"], r["again"], r["gone"], r["unproved"]))
+        elif 0 <= now - r["t"] <= PAIR_RED_SHOW_S:
+            by = cure(r["t"], r["line"])
+            out.append((r["t"], tag, r["line"], by and f"CURED: every merge of this red has since passed in pair row {by}", None, None, []))
+    return out
 
 
 def rule_pair_red(f):
     """One warn per pair-watch RED (the observer, 20 Dec 2026 18:59 AEDT: pwao-ceaaa03b's red at 14:29 AEDT went unread about
-    four and a half hours because its reds needed a session awake to be relayed). The XO owns a red on main."""
-    return [Alert(f"PAIR-RED {tag}", "info", f"CURED: every merge of this red has since passed in pair row {cured}. The red was: "
-                  f"{line.split(' RESULT ', 1)[1][:300]}", {"tag": tag, "cured_by": cured}) if cured else
-            Alert(f"PAIR-RED {tag}", "warn",
-                  f"The post-merge pair watch found a red on main at {clock(t)}: {line.split(' RESULT ', 1)[1][:400]}. A pair of "
-                  "merges that share Rust files failed together; the XO names an owner (a main red) after reading the names "
-                  "in the gate log the line points to.", {"tag": tag})
-            for t, tag, line, cured in (f.get("pair_reds") or [])]
+    four and a half hours because its reds needed a session awake to be relayed). The XO owns a red on main. A red that failed again
+    on a later main is a new alert, so its age is the age of that failure (the observer, 25 Dec 2026)."""
+    out = []
+    for t, tag, line, cured, again, gone, unproved in (f.get("pair_reds") or []):
+        what = line.split(" RESULT ", 1)[1]
+        if cured:
+            out.append(Alert(f"PAIR-RED {tag}", "info", f"{cured[:300]}. The red was: {what[:300]}", {"tag": tag, "cured_by": cured}))
+            continue
+        msg = f"The post-merge pair watch found a red on main at {clock(t)}: {what[:400]}. "
+        if again:
+            msg = f"Still red on a later main at {clock(t)}, in {again[0]}: {again[1][:300]}. First seen: {what[:300]}. "
+        if gone:
+            msg += f"No row can prove it, because its test is not on main as it was ({gone[:200]}): a person closes it (pairwatch.py close {tag} <why>). "
+        if unproved:
+            msg += (f"{len(unproved)} row{'s' * (len(unproved) > 1)} could not prove it: the failed test did not run in {'them' if len(unproved) > 1 else 'it'} "
+                    f"(last: {unproved[-1]}). If the test was renamed or removed, close it by hand with a reason (pairwatch.py close {tag} <why>). ")
+        out.append(Alert(f"PAIR-RED {tag}" + (f" again in {again[0]}" if again else ""), "warn", msg + "A pair of merges that share Rust files "
+                         "failed together; the XO names an owner (a main red) after reading the names in the gate log the line points to.",
+                         {"tag": tag}))
+    return out
 
 
 # (rule, alert-id prefix, reads the state store's host/row tables)
