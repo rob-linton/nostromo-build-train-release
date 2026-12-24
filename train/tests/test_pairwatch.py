@@ -38,14 +38,39 @@ class Pure(unittest.TestCase):
     def test_verdict(self):
         self.assertEqual(pw.verdict("ended", [[0, "T:a"], [0, "T:b"]], None), "GREEN")
         self.assertEqual(pw.verdict("ended", [[0, "T:a"], [101, "T:pw-x"]], None), "RED: T:pw-x rc=101")
+        one = pw.verdict("ended", [[102, "T:pw-sample_project-api"]], None)
+        self.assertTrue(one.startswith("RED: T:pw-sample_project-api rc=102 (red in one process only"))      # never GREEN (observer, XO 24 Dec)
+        self.assertNotIn("one process", pw.verdict("ended", [[101, "T:pw-sample_project-api"]], None))
         self.assertTrue(pw.verdict("notrun", [], "slot gone").startswith("NOT-RUN"))
         self.assertTrue(pw.verdict("ended", [[None, "T:a"]], None).startswith("NO-RESULT"))
         self.assertTrue(pw.verdict("ended", [], None).startswith("NO-RESULT"))
 
 
 class Steps(unittest.TestCase):
+    def test_api_red_is_labelled_by_a_nextest_run_and_stays_red(self):
+        # 24 Dec 2026: five plan tests red twice in the fold's one process, green in every nextest row
+        with mock.patch.object(pw, "git", fake_git), mock.patch.object(pw, "fold_programs", lambda tip, stems: {s: "api_tli_0" for s in stems}):
+            steps, _ = pw.steps_for("t" * 40, ["backend/crates/sample_project-api/tests/api_a_tests.rs"])
+        self.assertEqual(len(steps), 1)
+        s = steps[0]
+        self.assertEqual(s.count("|"), 1)                                      # the launcher cuts label and command at "|"
+        self.assertLess(s.index("api-fold-ci-run.sh"), s.index("nextest-lanes.sh"))
+        self.assertIn("&& exit 0;", s)                                         # a green fold run is the result: no second run
+        self.assertIn("--fresh test", s)
+        self.assertIn("--test api_tli_0 -E '(binary(=api_tli_0) & test(/^api_a_tests::/))'", s)
+        import subprocess
+        for fold_rc, second_rc, want, runs in ((0, 1, 0, 1), (101, 0, 102, 2), (101, 100, 101, 2)):
+            with tempfile.TemporaryDirectory() as d:
+                os.makedirs(d + "/scripts"); os.makedirs(d + "/backend")
+                for n, rc in (("api-fold-ci-run.sh", fold_rc), ("nextest-lanes.sh", second_rc)):
+                    with open(f"{d}/scripts/{n}", "w") as f:
+                        f.write(f"#!/bin/bash\necho x >> {d}/ran\nexit {rc}\n")
+                    os.chmod(f"{d}/scripts/{n}", 0o755)
+                r = subprocess.run(["bash", "-c", s.split("|", 1)[1].replace("@TL@", "env")], cwd=d + "/backend", capture_output=True)
+                self.assertEqual((r.returncode, len(open(d + "/ran").readlines())), (want, runs))
+
     def test_steps(self):
-        with mock.patch.object(pw, "git", fake_git):
+        with mock.patch.object(pw, "git", fake_git), mock.patch.object(pw, "fold_programs", lambda tip, stems: {}):
             steps, notes = pw.steps_for("t" * 40, list(SRC) + ["backend/crates/sample_storage-api/tests/gone_tests.rs", "docs/x.md"])
         s = {x.split("|", 1)[0]: x for x in steps}
         self.assertEqual(set(s), {"T:pw-sample_storage-api", "T:pw-sample_project-api", "T:pw-sampleci-nas"})

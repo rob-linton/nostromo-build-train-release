@@ -18,8 +18,10 @@ no slot puts its merges back and is not counted; nothing is launched while rr/SL
 most PAIRWATCH_MAX_FILES test files (default 40, the 7-day p90 was 33); more are named in the log as not run.
 Off: the file ~/train-v3/PAIRWATCH-OFF (nothing read, nothing launched). State and logs: ~/train-v3/pairwatch/.
 results.log gets one line per ended row: "<UTC> RESULT <tag> <tip10> GREEN|RED|NOT-RUN ..." (the optimiser session relays them).
+A sample_project-api red is run once more the way the train's rows run it. It stays RED whatever that gives; when the second run is
+green (rc 102) the line says "red in one process only" (24 Dec 2026, the observer and the XO).
 """
-import json, os, re, shlex, sqlite3, subprocess, sys, time, tomllib
+import json, os, re, shlex, sqlite3, subprocess, sys, tempfile, time, tomllib
 
 HOME = os.path.expanduser("~")
 REPO = os.environ.get("PAIRWATCH_REPO", "/home/reviewer/src/sample_project6")          # a lane's clone: fetch and read only
@@ -42,6 +44,7 @@ BASE_FEATS = {
                       "monoio-storage,provenance-topology,test-hooks,e2e-test-aids,test-harness",
     "sample_storage-api": "s3,azure,monoio-storage,block_compression_zstd,parquet-select,test-hooks",
 }
+ONE_PROCESS_RC = 102          # red in one process on one database, green with a process and a fresh database a test
 NEVER_FEATS = {"cluster-mode"}   # off by the Captain's order: a file that needs it is named as not run
 TEST_RS = re.compile(r"^(backend/crates/[^/]+)/tests/([A-Za-z0-9_]+)\.rs$")
 CFG_TOP = re.compile(r"^\s*#!\[cfg\((.*)\)\]\s*$", re.M)
@@ -102,6 +105,22 @@ def crate_info(tip, crate_dir, cache):
     return cache[crate_dir]
 
 
+def fold_programs(tip, stems):
+    """{stem: test program} at this tip, from the product's own scripts/api-test-fold.py. {} when it cannot be read: the step then
+    has no second run, as before 24 Dec 2026."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="pairwatch-fold-") as d:
+            r = subprocess.run(["git", "-C", REPO, "archive", tip, "scripts/api-test-fold.py", "backend/crates/sample_project-api/tests",
+                                "backend/crates/sample_project-api/Cargo.toml"], capture_output=True, timeout=180, check=True)
+            subprocess.run(["tar", "-x", "-C", d], input=r.stdout, timeout=180, check=True)
+            m = subprocess.run([sys.executable, "-I", d + "/scripts/api-test-fold.py", "--root", d, "map"], capture_output=True, text=True,
+                               timeout=180, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    got = {x[0]: x[1] for x in (l.split("\t") for l in m.splitlines()) if len(x) >= 2}
+    return {s: got[s] for s in stems} if all(re.fullmatch(r"[a-z0-9_]+", got.get(s, "")) for s in stems) else {}
+
+
 def steps_for(tip, files):
     """One step per crate: `cargo test -p <pkg> --features <f> --test <name>...` (the row launcher folds sample_project-api's
     names into its test programs). Returns (steps, notes)."""
@@ -138,7 +157,20 @@ def steps_for(tip, files):
     for pkg, e in sorted(by.items()):
         fe = f" --features {','.join(sorted(e['feats']))}" if e["feats"] else ""
         if pkg == "sample_project-api":   # folded test programs: the product's own runner, one file a process (as tests.yml)
-            steps.append(f"T:pw-{pkg}|( @TL@ ../scripts/api-fold-ci-run.sh --locked{fe} --stems \"{' '.join(e['names'])}\" )")
+            fold = f"@TL@ ../scripts/api-fold-ci-run.sh --locked{fe} --stems \"{' '.join(e['names'])}\""
+            prog = fold_programs(tip, e["names"])
+            # The fold runs a file's tests in one process on one database, as the shipped server runs. On 24 Dec 2026 five
+            # s285g_chat_plan tests were red here twice and green in every nextest row. A red is run again as the train's own rows
+            # run it (nextest, a fresh database a test) only to LABEL it: the step stays red either way (the observer 23:46 AEDT and
+            # the XO), with rc 102 when the second run is green. No "|" in the step: it is the row launcher's mark.
+            if prog:
+                # each --test must have its binary(=...) in -E, or the row launcher refuses the step (fold-translate.sh, 2b)
+                pick = " + ".join(f"(binary(={prog[n]}) & test(/^{n}::/))" for n in e["names"])
+                again = (f"../scripts/nextest-lanes.sh --slots 1 --fresh test -- --locked --no-fail-fast -p {pkg}{fe} "
+                         + " ".join(f"--test {x}" for x in sorted(set(prog.values()))) + f" -E '{pick}'")
+                steps.append(f"T:pw-{pkg}|( {fold} && exit 0; f=$?; echo PW-SECOND-RUN with nextest; {again} && exit {ONE_PROCESS_RC}; exit $f )")
+            else:
+                steps.append(f"T:pw-{pkg}|( {fold} )")
             continue
         tests = " ".join(f"--test {n}" for n in e["names"])
         # sample_storage-api's write-ahead tests need a Redis with append-only on: the same `test-lane --aof-redis` form auto-one uses
@@ -211,7 +243,9 @@ def verdict(state, steps, notrun):
         return f"NOT-RUN ({notrun or 'no reason recorded'})"
     red = [f"{lab} rc={rc}" for rc, lab in steps if rc not in (0, None)]
     if red:
-        return "RED: " + "; ".join(red)
+        one = any(rc == ONE_PROCESS_RC and lab == "T:pw-sample_project-api" for rc, lab in steps)
+        return "RED: " + "; ".join(red) + (" (red in one process only: the second run, one process and one fresh database a test, is green; "
+                                           "still a red, for the test file's owner with both logs)" if one else "")
     if not steps or any(rc is None for rc, _ in steps):
         return "NO-RESULT (a step has no end code)"
     return "GREEN"
