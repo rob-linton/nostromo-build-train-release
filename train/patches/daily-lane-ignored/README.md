@@ -14,3 +14,9 @@ Order: lane 9 reads it (in lane 16's place, the XO 05:21 AEDT), then lane 6 inst
 
 Check: `bash test-lane-ignored.sh steps.main.txt ../../github-full-run/runner/groups.tsv` (10 pass; the live file has no such step). Not verified: the step on a GitHub runner.
 Undo: remove the line.
+
+## v2 is the version to install (25 Dec 2026)
+
+Lane 9 read the first file CLEAN and found one hole: `read` drops a last row that has no line end, so such a row would never run and the step would stay green. `v2/steps.main.txt`
+runs it; only the loop's condition differs. `v2/test-lane-ignored.sh` has a case for it (11 pass; the first file fails exactly that case). Today's list does end with a line end.
+Order now: lane 9 reads the difference, the observer answers, lane 6 installs `v2/steps.main.txt`.
