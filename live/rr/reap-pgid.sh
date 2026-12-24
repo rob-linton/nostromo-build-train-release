@@ -28,6 +28,33 @@ case "$H" in worker_a|worker_b) ;; *) echo "REFUSE host '$H' is not worker_a or 
 [[ "$tag" =~ ^[A-Za-z0-9_-]{1,96}$ ]] || { echo "REFUSE tag outside [A-Za-z0-9_-]"; exit 2; }
 [[ "$n8" =~ ^[A-Za-z0-9._-]{1,40}$ ]] || { echo "REFUSE new head word outside [A-Za-z0-9._-]"; exit 2; }
 [[ "$G" =~ ^[0-9]{1,4}$ ]] || G=180
+# v3 (optimiser 24 Dec 2026, the observer's ruling 21:43 AEDT, the XO's ask): a row that has run over REAP_CURRENT_MIN (30) minutes at a head that is
+# STILL an open PR's head (rr/pr-heads.tsv) is not stopped by hand: at 10:01:27Z 24 Dec seventeen rows, 10.2 row-hours, went that way. On purpose:
+# REAP_CURRENT_OK="<why>". Not asked when <new8> ends in another head's 8 hex digits, or is merged/closed (the reaper's own words): that is a replaced head.
+# The heads list missing, or its "# written" stamp over 10 minutes old: the stop goes on, with a NOTE. Age unreadable at a current head: refused.
+# In plain English: do not throw away half an hour of work on a commit somebody still wants tested, unless you say why.
+guard_current() {
+  local s8 hf w pr age now
+  [[ "$tag" =~ -([0-9a-f]{8})-[0-9a-z]{1,2}$ ]] || return 0; s8=${BASH_REMATCH[1]}
+  case "$n8" in merged|closed) return 0;; esac
+  [[ "$n8" =~ (^|[^0-9a-z])([0-9a-f]{8})$ ]] && [ "${BASH_REMATCH[2]}" != "$s8" ] && return 0
+  hf=${REAP_PRHEADS:-/var/tmp/example-lane/rr/pr-heads.tsv}; now=$(date +%s)
+  w=$(head -n 1 "$hf" 2>/dev/null | awk '$1 == "#" && $2 == "written" && $3 ~ /^[0-9]+$/ {print $3}')
+  [ -n "$w" ] && [ $((now - w)) -le 600 ] || { echo "NOTE $hf missing or over 10 minutes old: current head not checked"; return 0; }
+  pr=$(awk -v s="$s8" '$1 ~ /^[0-9]+$/ && index($2, s) == 1 {print $1; exit}' "$hf"); [ -n "$pr" ] || return 0
+  age=$(python3 - "${REAP_DB:-$HOME/train-v3/state.db}" "$H" "$tag" "$now" 2>/dev/null <<'PY'
+import sqlite3, sys
+db, host, tag, now = sys.argv[1:]
+r = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=10).execute("select started_at, state from rows where host=? and tag=?", (host, tag)).fetchone()
+if r: print("queued" if r[0] is None and r[1] == "queued" else "" if r[0] is None else int((int(now) - r[0]) // 60))
+PY
+)
+  [ "$age" = queued ] && return 0
+  if [[ "$age" =~ ^[0-9]+$ ]]; then [ "$age" -gt "${REAP_CURRENT_MIN:-30}" ] || return 0; else age="an unknown number of"; fi
+  if [ -n "${REAP_CURRENT_OK:-}" ]; then echo "NOTE stopping a row $age min old at #$pr's current head on purpose: ${REAP_CURRENT_OK//[^[:print:]]/ }"; return 0; fi
+  echo "REFUSE $tag has run $age min at $s8, still the head of #$pr: let it finish, or set REAP_CURRENT_OK=\"<why>\""; return 1
+}
+guard_current || exit 1
 cat <<EOS | ${REAP_SH:-timeout 330 bash /var/tmp/example-lane/rr/ssh-interim.sh $H}
 set -u; D=\$HOME/review_lane/detached; L=\$D/$tag.log; S=\$D/$tag.sh
 [ -f "\$L" ] || { echo "REFUSE no log \$L"; exit 1; }
