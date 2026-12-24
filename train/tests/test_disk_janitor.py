@@ -82,7 +82,7 @@ def cfg(**kw):
     """The policy with EVERY scope on and no key prefix protected, so each rule is tested; the shipped defaults (three
     scopes, l3* protected) have their own test."""
     c = dict(J.DEFAULTS)
-    c.update(protect=[], allow=[], _ignored=[], scopes="all", offload_protect="")
+    c.update(protect=[], allow=[], _ignored=[], scopes="all", offload_protect="", gatearm_idle_h=24)   # the fixtures' arm worktrees are aged for 24 h
     c.update(kw)
     return c
 
@@ -655,6 +655,7 @@ def t_row_share_and_config():
     ok("the config file overrides a value", c["start_used_pct"] == 60 and c["restore_used_pct"] == 52 and c["never_top"] == "locks x")
     ok("a value of the wrong kind and an unknown key are ignored and named, never applied", c["load_max"] == 80 and "floor" not in c and len(c["_ignored"]) == 2)
     ok("no config file: the defaults", J.load_config(os.path.join(TMP, "none"))["start_used_pct"] == 50)
+    ok("the shipped arm-worktree limit is 4 h (observer, 24 Dec 2026)", J.DEFAULTS["gatearm_idle_h"] == 4)
     ok("the defaults are the ordered policy: row limit 21,600 s plus 600 s, stale 7 days, offload keys and temp entries dead after 24 h, 20,000 temp entries a pass",
        (J.DEFAULTS["row_limit_s"], J.DEFAULTS["worktree_grace_s"], J.DEFAULTS["stale_days"], J.DEFAULTS["offload_idle_h"], J.DEFAULTS["tmp_idle_h"], J.DEFAULTS["tmp_batch"]) == (21600, 600, 7, 24, 24, 20000))
 

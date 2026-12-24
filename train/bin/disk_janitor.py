@@ -139,7 +139,7 @@ DEFAULTS = {
     # 2026, removes only on a normal end. Dead after gatearm_idle_h untouched, with no process inside, no arm unit for
     # its PR active here (arm_units) and no armed-<PR>-* marker under arm_marker_s old in rr/guest-state.
     "containers": "gatearm",
-    "gatearm_idle_h": 24,
+    "gatearm_idle_h": 4,           # was 24 until 24 Dec 2026 (observer, 23:09 AEDT): 407 folders held 478 GiB, 331 of them over 4 h old
     "arm_units": "l6-guestarm-* l6-aa-* l6-arm-*",
     "arm_marker_s": 600,
     # folders with no reader in the code: always LISTED for their owner with a size; one goes only when the allow file names it

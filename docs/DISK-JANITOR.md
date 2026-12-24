@@ -135,7 +135,7 @@ cwd in the key's `wt`, which the scan sees.
 since 9 Dec 2026 and only on a normal end. An entry goes, oldest first, when **all** hold:
 
 - no process has its cwd inside, names it, or holds a file open inside;
-- its folder was last changed over 24 h ago;
+- its folder was last changed over 4 h ago (24 h until 24 Dec 2026; the observer, 23:09 AEDT);
 - no arm unit for its PR is active on the fleet box (a read-only `systemctl --user list-units 'l6-guestarm-*'
   'l6-aa-*' 'l6-arm-*'`; the PR is the first number in the unit's name). If the units cannot be listed, or an active
   one has no PR in its name, no arm worktree goes;
@@ -258,7 +258,7 @@ whatever the config says; nor are `/`, `/dev`, `/proc`, `/sys`, `/run`, `/home`.
 - A worktree at the commit of a release row (`rc*`, `cut*`, `pre-*`, `*pp`) launched in the last 30 days, and any
   path under `/home/builder` with `cut` or `release` in its name.
 - A folder that looks like a worktree but that git does not know (no `.git` file naming a clone).
-- An offload key or an arm worktree written in the last 24 h, one a process names, one a live script names.
+- An offload key written in the last 24 h, or an arm worktree in the last 4 h, one a process names, one a live script names.
 - Any path named in a HOLD file in force (`/var/tmp/example-lane/rr/HOLD-*`, less the released, lifted and backup
   copies), any folder above such a path, and any path in `~/train-v3/disk-janitor-protect.txt`. Protect beats allow.
 - `~/locks`, `~/review_lane` (the row logs the signer reads: this version deletes no log of any age), `~/train-v3`,
