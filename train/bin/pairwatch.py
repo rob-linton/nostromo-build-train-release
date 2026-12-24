@@ -19,7 +19,7 @@ most PAIRWATCH_MAX_FILES test files (default 40, the 7-day p90 was 33); more are
 Off: the file ~/train-v3/PAIRWATCH-OFF (nothing read, nothing launched). State and logs: ~/train-v3/pairwatch/.
 results.log gets one line per ended row: "<UTC> RESULT <tag> <tip10> GREEN|RED|NOT-RUN ..." (the optimiser session relays them).
 A sample_project-api red is run once more the way the train's rows run it. It stays RED whatever that gives; when the second run is
-green (rc 102) the line says "red in one process only" (24 Dec 2026, the observer and the XO).
+green (rc 102) the line says "red as the server runs it" (24 Dec 2026, the XO's word that a red stays red).
 """
 import json, os, re, shlex, sqlite3, subprocess, sys, tempfile, time, tomllib
 
@@ -161,8 +161,9 @@ def steps_for(tip, files):
             prog = fold_programs(tip, e["names"])
             # The fold runs a file's tests in one process on one database, as the shipped server runs. On 24 Dec 2026 five
             # s285g_chat_plan tests were red here twice and green in every nextest row. A red is run again as the train's own rows
-            # run it (nextest, a fresh database a test) only to LABEL it: the step stays red either way (the observer 23:46 AEDT and
-            # the XO), with rc 102 when the second run is green. No "|" in the step: it is the row launcher's mark.
+            # run it (nextest, a fresh database a test) only to LABEL it: the step stays red either way (word: the XO, 24 Dec 2026;
+            # reviewed by the observer 25 Dec 00:19 AEDT), with rc 102 when the second run is green. The first run is the one that
+            # looks like the product, so the label must not read as a lesser red. No "|" in the step: it is the row launcher's mark.
             if prog:
                 # each --test must have its binary(=...) in -E, or the row launcher refuses the step (fold-translate.sh, 2b)
                 pick = " + ".join(f"(binary(={prog[n]}) & test(/^{n}::/))" for n in e["names"])
@@ -244,7 +245,7 @@ def verdict(state, steps, notrun):
     red = [f"{lab} rc={rc}" for rc, lab in steps if rc not in (0, None)]
     if red:
         one = any(rc == ONE_PROCESS_RC and lab == "T:pw-sample_project-api" for rc, lab in steps)
-        return "RED: " + "; ".join(red) + (" (red in one process only: the second run, one process and one fresh database a test, is green; "
+        return "RED: " + "; ".join(red) + (" (red as the server runs it (one process, one database); green with a process and a fresh database a test; "
                                            "still a red, for the test file's owner with both logs)" if one else "")
     if not steps or any(rc is None for rc, _ in steps):
         return "NO-RESULT (a step has no end code)"
