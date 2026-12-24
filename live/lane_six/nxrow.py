@@ -45,4 +45,14 @@ for i,sp in enumerate(sys.argv[3:]):
     elif k=='clippy':
         pkg,f=r.split(':'); fa='' if f=='-' else ' --features '+(FEAT if f=='API' else f)
         out.append("T:clippy-p-%s|( set -o pipefail; cargo clippy --locked -p %s%s --all-targets --keep-going -- -D warnings 2>&1 | grep -av 'generated [0-9]* warning' | grep -aE -A6 '^error|^ *--> ' | head -n 300; r=${PIPESTATUS[0]}; echo \"CLIPPY-RC=$r\"; exit $r )"%(pkg,pkg,fa)); print('T:clippy-p-'+pkg)
+# L6 24 Dec (L1's find): the W1 tripwire compares only with cluster-mode; without it the test skips and nextest prints PASS
+W1='pr_2026_12_08_w1_off_is_main_tripwire_tests'
+# XO 24 Dec: a test that skips itself is not a pass in a named row: its SELF-SKIP line is shown and taken off PASSED
+def sk(l):
+    if 'nextest-lanes' not in l or '--success-output' in l: return l
+    m="; echo \"PASSED=${n:-0} bar="; assert l.count(m)==1,l[:60]
+    l=l.replace(' --no-fail-fast ',' --no-fail-fast --success-output immediate ',1)
+    return l.replace(m,"; k=$(grep -aoE 'SELF-SKIP: [^ ]+' $R | sort -u | wc -l); grep -aE 'SELF-SKIP: ' $R | cut -c1-220 | sort -u | sed 's/^ */SKIPPED /'; n=$(( ${n:-0} - k ))"+m)
+out=[sk(l) for l in out]
+out=[l.replace('test-harness --test ','test-harness,cluster-mode --test ').replace('( ../scripts/nextest-lanes','( export SAMPLECI_TEST_REQUIRE_PREREQS=1; ../scripts/nextest-lanes') if W1 in l and 'nextest-lanes' in l else l for l in out]
 p=f'/tmp/lane_six/s-{stem}-{s8}.txt'; fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o644); os.write(fd,('\n'.join(out)+'\n').encode()); os.close(fd); print(p,len(out))
