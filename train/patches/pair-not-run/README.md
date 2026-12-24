@@ -34,7 +34,7 @@ sample_project-crypto); with this patch 0. Another 102 need cluster-mode, which 
 
 Check: `python3 test-not-run.py` (11 pass; on A248's files all 11 fail). On the new files `test_pairwatch.py` 19 of 19, the status page's `test_watchdog.py` 136 of 136, and
 `test-pair-red.py` 13 of 13 (A248's, with one line changed: the gate log is no longer the FIRST log read).
-**Not verified: a real row.** `optnr-c2fda5f8-l` was stopped by the optimiser at 02:14 AEDT for the 27 December package's row. Its replacement holds one file of each kind:
-an empty one must end 103 and be named; `column_visibility` (all switched off) must end 0 with a PW-OFF line.
+**Verified on a real row**, `optnr-c8eaa704-0` on main c8eaa704, ended 24 Dec 2026 16:23:15Z: the empty file's step ended 103 and named it (`PW-EMPTY`),
+`column_visibility` (all switched off) ended 0 with a `PW-OFF` line, the other three steps ended 0. The observer's final yes: 25 Dec 03:34 AEDT.
 
 Undo: the `.bak` of each file.
