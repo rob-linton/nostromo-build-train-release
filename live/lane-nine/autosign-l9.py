@@ -1214,6 +1214,10 @@ SELFTEST_STRICT = {
     # iceberg adv + leg1 FAILED -> no gap"), so the generic count reads bad=60 on a green run; its own failures print "  FAIL "
     # (sbad). Keyed "+--self-test": it grades ONLY a row whose one launcher line is exactly "<script> --self-test" (selftest_run);
     # the script's plain live-deploy run has no key here and grades exactly as before (:744). Not in STRICT_PINNED.
+    # L9 25 Dec KCR (#89568, L7; XO order 24 Dec 21:2xZ; the observer via XO to clear): key-copy-reach.py --self-test ends on this line only when
+    # every case held (:self_test at 2528ba58: "KEY-COPY-REACH SELF-TEST FAIL" and rc 1 otherwise). Its failures print "FAIL <case>" with no
+    # leading blanks (sbad cannot see them), so SELFTEST_FLAGGED_OK below reads the flagged lines too; floor 33 = its "ok   " lines there.
+    'scripts/release/key-copy-reach.py+--self-test': r'KEY-COPY-REACH SELF-TEST PASS',
     'scripts/verify-post-deploy-readiness.sh+--self-test': r'\u2705 SELF-TEST GREEN \u2014 verdict logic discriminates \(no false-green, no false-red\)\.',
     # #85194 (observer YES 13:36 AEDT 8 Dec (delegated; not the Captain's words), via XO): its passing lines "  PASS  <stem>: ... => FAIL"
     # and "... FAIL signal=TERM ..." name the bad word (bad=18 on the real green at 43377e0e), so the generic count can never be 0; its real
@@ -1289,6 +1293,7 @@ SELFTEST_STRICT.update(_SMAP_ST)
 # 23 top-level arm/sigarm calls + 2 mutant arms + the --list-workspaces check, each printing one "  PASS  " line (real green: checks=26).
 # Recount them (grep -cE '^ *(arm|sigarm) "' + the list check) whenever that script's arms change.
 SELFTEST_STRICT_MIN = {'scripts/test-gate-verdict-lines.sh': 26,
+                       'scripts/release/key-copy-reach.py+--self-test': 33,   # L9 25 Dec KCR: its ok lines at #89568 2528ba58 (52 at cfee4d79)
                        'scripts/ci-test-baseline-grade.py+--self-test': 13,   # L9 13 Dec CTBG-STRICT (keyed like its strict line; the self-test branch reads this key first): its 13 check() calls at #86374 8be4b5c3 (grep -c '^ *check("')
                        'scripts/check-vector-live-tiers-selftest.sh': 44,   # L9 13 Dec VLT-STRICT (XO+observer YES): 44 arms at #86374 8be4b5c3; a gutted self-test refuses
                        # XO GO (a) 9 Dec: each one's arm count at its PR head (checks = its counted PASS lines on the green rows)
@@ -1476,6 +1481,14 @@ def selftest_label(f):
     """The self-test row's own step label, distinct from the plain gate row's T:<stem> (both can stand at one head)."""
     return 'T:' + gate_row_label(f) + '+self-test'
 
+SELFTEST_FLAGGED_OK = ('scripts/release/key-copy-reach.py+--self-test',)   # L9 25 Dec KCR: every line of the run that holds a bad word (GATEEV-BAD) was read whole and is an ok line, else no credit
+def flagged_not_ok(ev):
+    """Pure. None when each flagged line was read and has ok/PASS as its first word (status_pass_line); else the refusal."""
+    b, gb = ev.get('bad'), ev.get('gb') or []
+    if not isinstance(b, int) or b > STATUS_STRICT_CAP or len(gb) != b: return '%s flagged line(s), %d read' % (b, len(gb))
+    x = [l for l in gb if not status_pass_line(l)]
+    return 'a line that is no ok line: ' + x[0].strip()[:60] if x else None
+
 def selftest_run(ev):
     """Pure. True only for a GATEEV filed under "<script>+--self-test" whose step printed exactly ONE launcher line, and that
     line is "GATE-CMD <selftest_label> <script> --self-test"."""
@@ -1504,6 +1517,8 @@ def gate_evidence(ev):
             if not re.fullmatch(pat, fin): return 0, 'final line is not the exact self-test line of %s (%s)' % (os.path.basename(f), fin[:90] or 'none')
             mw = strict_min_why(ev, ev['script']) if ev['script'] in SELFTEST_STRICT_MIN else strict_min_why(ev, f)   # L9 13 Dec CTBG-STRICT: a "+--self-test" floor key first
             if mw: return 0, mw
+            fw = flagged_not_ok(ev) if ev['script'] in SELFTEST_FLAGGED_OK else None   # L9 25 Dec KCR
+            if fw: return 0, fw
             return max(ev.get('checks') or 0, 1), 'ok (self-test run, strict map)'
         m = SELFTEST_FORM.fullmatch(fin)
         if not m or m.group('name') != os.path.basename(f):
