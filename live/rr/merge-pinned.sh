@@ -26,7 +26,15 @@ for c in roll:
     if k not in ("SUCCESS","SKIPPED","NEUTRAL"): bad.append(f"check {c.get('name') or c.get('context')}={k}")
 print("checks:",len(roll)); print("BAR-FAIL: "+"; ".join(bad) if bad else "BAR-PASS"); sys.exit(1 if bad else 0)
 PY
-git fetch -q origin main "+refs/pull/$PR/head:refs/l6/pr$PR"
+# L6 24 Dec: GitHub's refs/pull/N/head can lag or be missing (#88992, #89135, #89241). Fetch it as before; when it is not $HEAD and the API says the
+# PR's live head IS $HEAD (same repo), fetch the head branch instead. The equality check below is unchanged: only the exact $HEAD goes on.
+git fetch -q origin main
+git fetch -q origin "+refs/pull/$PR/head:refs/l6/pr$PR" || echo "PULL-REF-MISSING pull/$PR/head"
+if [ "$(git rev-parse -q --verify refs/l6/pr$PR || true)" != "$HEAD" ]; then
+  l6hv=$(gh pr view "$PR" -R ExampleOrg/sample_project --json headRefOid,headRefName,isCrossRepository -q '[.headRefOid,.headRefName,.isCrossRepository]|@tsv' 2>/dev/null || true)
+  IFS=$'\t' read -r l6ho l6hb l6hx <<<"$l6hv" || true
+  if [ "$l6ho" = "$HEAD" ] && [ "$l6hx" = false ] && [ -n "$l6hb" ]; then git fetch -q origin "+refs/heads/$l6hb:refs/l6/pr$PR" && echo "PULL-REF-STALE: used head branch $l6hb"; fi
+fi
 [ "$(git rev-parse refs/l6/pr$PR)" = "$HEAD" ] || { echo "STOP fetched head differs"; exit 1; }
 want=$(echo "$FILES" | tr ',' '\n' | sort); got=$(git diff --name-only origin/main..."$HEAD" | sort)
 [ "$want" = "$got" ] || { echo "STOP files differ:"; diff <(echo "$want") <(echo "$got") || true; exit 1; }
