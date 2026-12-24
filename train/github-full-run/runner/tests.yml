@@ -174,6 +174,8 @@ jobs:
         working-directory: backend
         run: |
           set +e
+          # what must give a result: every test file, the library and the program (it asked for a fixed 18 until 25 Dec 2026; 113 ran)
+          echo "bins=$(( $(ls crates/sample_project-iceberg/tests/*.rs | wc -l) + 2 ))" | tee -a "$GITHUB_OUTPUT"
           ../scripts/test-lane.sh cargo test -p sample_project-iceberg --tests --no-fail-fast -- --skip tck_ > /tmp/iceberg-tests.log 2>&1
           rc=$?
           set -e
@@ -191,7 +193,7 @@ jobs:
           ' /tmp/iceberg-tests.log
       - name: Non-vacuity floor
         if: always()
-        run: python3 scripts/assert-tests-ran.py --log /tmp/iceberg-tests.log --min-binaries 18 --min-passed 731 --selected 18
+        run: python3 scripts/assert-tests-ran.py --log /tmp/iceberg-tests.log --min-binaries "${{ steps.tests.outputs.bins }}" --min-passed 731 --selected "${{ steps.tests.outputs.bins }}"
       - name: No debug symbols in what this job built
         if: always()
         working-directory: backend
@@ -264,6 +266,8 @@ jobs:
           set +e
           mapfile -t ALL < <(ls crates/sample_storage-api/tests/*.rs | xargs -n1 basename | sed 's/\.rs$//' | LC_ALL=C sort)
           echo "sample_storage-api: ${#ALL[@]} test files"
+          # what must give a result: every test file, the library and the program (it asked for a fixed 207 until 25 Dec 2026; 313 ran)
+          echo "bins=$(( ${#ALL[@]} + 2 ))" | tee -a "$GITHUB_OUTPUT"
           : > /tmp/sample_storage-api-tests.log
           rc=0; pass=0
           for ((start=0; start<${#ALL[@]}; start+=60)); do
@@ -292,7 +296,7 @@ jobs:
           ' /tmp/sample_storage-api-tests.log
       - name: Non-vacuity floor
         if: always()
-        run: python3 scripts/assert-tests-ran.py --log /tmp/sample_storage-api-tests.log --min-binaries 207 --min-passed 1398 --selected 207
+        run: python3 scripts/assert-tests-ran.py --log /tmp/sample_storage-api-tests.log --min-binaries "${{ steps.tests.outputs.bins }}" --min-passed 1398 --selected "${{ steps.tests.outputs.bins }}"
       - name: No debug symbols in what this job built
         if: always()
         working-directory: backend
