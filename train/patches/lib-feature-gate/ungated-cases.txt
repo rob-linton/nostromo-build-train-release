@@ -1,0 +1,7 @@
+# merge commit and crate whose --lib step has no gated src file: old and new output must be the same
+26e8eed31c sampleci-agent
+b69906fae1 sample_project-crypto
+802660ea63 sample_project-db
+44865a5d58 sample_project-docextract
+802660ea63 sample_project-ssrf-guard
+802660ea63 sample_project-storage-construction

@@ -1,0 +1,35 @@
+--- a/rr/named-cover.py
++++ b/rr/named-cover.py
+@@ -114,6 +114,21 @@
+ # to the old cargo step, which the placement-time fold translator then rewrites or refuses as before (NEXTEST-FALLBACK in
+ # autocover.log). The W1 F14 tripwire step and every other crate are unchanged. NAMED_NX_SLOTS overrides the slot count
+ # (default: one per stem, at most 4). In plain English: the API's named tests now run the way the full suite runs them.
++# Optimiser 24 Dec (observer YES 12:35 AEDT, the Captain's 6 Dec "test only what has changed"; #88803): the --lib step ran with no
++# feature, so when the edited src file is behind one (`#[cfg(feature = "mcp-server")] pub mod audit_tool;` in lib.rs) its unit tests
++# compiled to nothing and the signer refused the head for a row nobody places. src_feats gives the features on the `mod` lines from
++# the crate root down to src/<r>, plus the file's own #![cfg(...)] line. A mod line it cannot find adds nothing (as before);
++# sample_project-api is left as it was. In plain English: when a change edits code behind a switch, turn the switch on to test it.
++def src_feats(cd, r, root):
++    parts = r[4:-3].split('/'); parts = parts[:-1] if parts[-1] == 'mod' else parts
++    dc = declared(cd); parent, d, fs = root, 'src', set()
++    for p in parts:
++        m = re.search(r'((?:^[ \t]*#\[[^\n]*\][ \t]*(?://[^\n]*)?\n)*)^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?mod[ \t]+' + re.escape(p) + r'[ \t]*;', show(f'{cd}/{parent}'), re.M)
++        if not m: break
++        fs |= cfg_feats(m.group(1)) & dc
++        parent = f'{d}/{p}.rs' if p + '.rs' in ls(f'{cd}/{d}') else f'{d}/{p}/mod.rs'; d = f'{d}/{p}'
++    m = re.search(r'^#!\[cfg\([^\n]*\)\]', show(f'{cd}/{r}'), re.M)
++    return fs | (cfg_feats(m.group(0)) & dc if m else set())
+ FTX = os.environ.get('L6_FOLD_TX_SH') or '/var/tmp/example-lane/rr/fold-translate.sh'
+ def nx_log(msg):
+     try:
+@@ -205,7 +220,9 @@
+         # L7 12 Dec: a bin-only crate (tools/sampleci-ctl: src/main.rs, no lib target) fails --lib ('no library targets found');
+         # its unit tests are in the binary, so --bins (the signer credits the unittests binaries that ran: t_unit_tested).
+         sel = '--lib' if ('lib.rs' in ls(cd + '/src') or re.search(r'^\[lib\]', toml, re.M)) else '--bins'
+-        out.append(f'T:{pkg}-lib|( @TL@ cargo test --locked --no-fail-fast {mp}-p {pkg} {sel} -- --test-threads=1 )')
++        sf = [] if pkg == 'sample_project-api' else sorted({x for r in srcs for x in src_feats(cd, r, 'src/lib.rs' if sel == '--lib' else 'src/main.rs')})
++        sa = f' --features {",".join(sf)}' if sf else ''
++        out.append(f'T:{pkg}-lib|( @TL@ cargo test --locked --no-fail-fast {mp}-p {pkg}{sa} {sel} -- --test-threads=1 )')
+     # L6 12 Dec (Captain #3/#4 via optimiser: GATES34): with rr/CLIPPY-AT-CUT (CLIPPY_AT_CUT_FILE overrides) no per-PR clippy step (the cut lints the workspace).
+     # The decision goes to autocover.log (NAMED_COVER_LOG overrides), never to stdout or stderr: the caller turns every
+     # output line into a row step. Absent: as before.
