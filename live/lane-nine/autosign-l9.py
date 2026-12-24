@@ -5262,7 +5262,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+apionly+fgcase1+icerec42+sec:'   # L9 24 Dec FG-CASE1 (observer 12:31 AEDT via XO): a FEATURE-GATE line whose gated files the change does not edit is dropped on main when the daily run covers them
+GRADE_VERSION = '2026-12-24.cut23+rvcarry+apionly+fgcase1+icerec42+sec:'   # L9 24 Dec: EVAL-PROMPT-ONLY withdrawn (the observer via XO): routing-eval NOT-RUN and NO-DATA leave every single change
+# was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+apionly+fgcase1+icerec42+sec:'   # L9 24 Dec FG-CASE1 (observer 12:31 AEDT via XO): a FEATURE-GATE line whose gated files the change does not edit is dropped on main when the daily run covers them
 # was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+apionly+sec:'   # L9 24 Dec API-ONLY-AT-CUT (staged; Captain GO via XO pending): check-api-only-build MISSING/CB off the per-PR need
 # was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+sec:'   # L9 24 Dec RV-CARRY (staged; Captain to answer)
 # was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+sec:'   # L6 24 Dec EVAL-PROMPT-ONLY (XO GO, L9 OK): routing-eval still refuses a change editing the prompt/tools/eval
@@ -6593,15 +6594,9 @@ def cut3_filter(why, kept):
 #      FAIL (any other rc, or an arm line with a real rc) keeps its own R:/A: line and still refuses: a red gate is never deferred.
 # Pure: cut23_filter (fixture stage-cut23/test-cut23.py).
 CUT23_NOTE = 'Captain 21:25 AEDT 23 Dec via XO: not required per PR; a gate that ran RED still refuses'
-# EVAL-PROMPT-ONLY (L6 24 Dec; the Captain's "Only the change itself" 05:37Z + the 21:25 cut, via XO 24 Dec 00:2x AEDT): the two
-# routing-eval shapes above leave the per-PR need ONLY for a change whose own diff (vs its merge-base with its base) edits none of
-# the model's prompt or tool definitions (REVAL_PROMPT_RE). A change that edits one keeps both lines: it owes its own eval evidence.
-# Changed files unreadable -> treated as no prompt edit (the cut as before). Base digests are not consulted.
-REVAL_PROMPT_RE = re.compile(r'^(chat/lib/features/llm/(sampleci_system_prompt|governed_round_shape)\.dart|chat/lib/features/mcp/contract/[^/]+\.dart'
-    r'|chat/lib/features/mcp/dispatch/(mcp_tool_mapping|mcp_name_arg_schemas)\.dart|chat/lib/features/agent/providers/tool_registry\.dart'
-    r'|chat/lib/features/[^/]+(/[^/]+)?/providers/[^/]*tool_contributor[^/]*\.dart'
-    r'|backend/crates/sampleci-agent/src/(chat_tools|contract)\.rs|backend/crates/sampleci-mcp/src/contract\.rs'
-    r'|scripts/check-routing-eval-evidence\.sh|chat/test/routing_eval/.+)$')   # L9: the eval's own gate + cases (REVAL_PATHS) redefine the check
+# EVAL-PROMPT-ONLY (L6, 23 Dec 13:26Z to 24 Dec) WITHDRAWN (L9 24 Dec; the observer's direction via XO): it kept the two routing-eval
+# shapes for a change to the prompt or the tools. The Captain's accepted cut took them off every single change, the own-diff arm
+# included; one live eval a day runs at main's tip instead.
 _CUT23_RES = (
     ('gated row missing', re.compile(r'G: gated row \S+ has no rc-0 step at this head \(missing\)')),
     ('FEATURE-GATE compile', re.compile(r'T: unit \S+: FEATURE-GATE \(CLIPPY-AT-CUT H3\): [0-9]+ changed gated file\(s\) compile in no green test/check step at this head, e\.g\. \S+ \(CLIPPY-AT-CUT: a gated change needs a test or check build with its features, not clippy\)')),
@@ -6609,13 +6604,11 @@ _CUT23_RES = (
     ('routing-eval NO-DATA', re.compile(r'R: T:check-routing-eval-evidence newest rc=2 \([^()\s]+\): routing-eval NO-DATA not credited by target-branch evidence: .*', re.S)),
 )
 
-def cut23_filter(why, keep_reval=False):
+def cut23_filter(why):
     """Pure. (why without the four exact shapes above, one 'CUT-CAPTAIN-23DEC: dropped ...' note per dropped line)."""
     out, notes = [], []
     for w in why:
         k = next((n for n, r in _CUT23_RES if r.fullmatch(w)), None)
-        if k and keep_reval and k.startswith('routing-eval'):
-            notes.append(f'EVAL-PROMPT-ONLY: kept {k}: the change edits the model prompt or tool definitions, so it owes its own eval'); out.append(w); continue
         if k: notes.append(f'CUT-CAPTAIN-23DEC: dropped {k}: "{w[:200]}" ({CUT23_NOTE})'); continue
         out.append(w)
     return out, notes
@@ -8117,8 +8110,7 @@ def main():
                     why = crw_; ignored += crn_
             except Exception as e_: ignored.append(f'CUT-RED: not applied ({type(e_).__name__}: {str(e_)[:80]}): a moved gate red still refuses')
             try:   # CUT-CAPTAIN-23DEC (Captain 21:25 AEDT via XO): missing gated rows / FEATURE-GATE compile / routing-eval NOT-RUN + NO-DATA leave the per-PR need
-                c23f_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H) if frc == 0 and any('routing-eval' in w for w in why) else None
-                why, c23n_ = cut23_filter(why, bool(c23f_) and any(REVAL_PROMPT_RE.match(f_) for f_ in c23f_)); ignored += c23n_
+                why, c23n_ = cut23_filter(why); ignored += c23n_
             except Exception as e_: ignored.append(f'CUT-CAPTAIN-23DEC: not applied ({type(e_).__name__}): every line stays')
             try:   # ANCHORS-AT-CUT (Captain 09:06:40Z): line-number checks run at the cut
                 if any(w.startswith(('A: arm ', 'R: T:', 'D: regenerate', 'N: NOT-ARM')) for w in why):
