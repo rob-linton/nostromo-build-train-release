@@ -1,9 +1,9 @@
 # daily-lane-ignored (A252): the switched-off tests run once a day
 
-**Install `v3/`.** The files in this folder's root and in `v2/` are earlier forms, kept for their shas. Do not install them.
+**INSTALLED: `v3/`, 24 Dec 2026 19:09Z, build-train 2b5f0f45 (lane 6; observer yes; trial row 19 of 19).** The files in this folder's root and in `v2/` are earlier forms, kept for their shas. Do not install them.
 
 **What.** Main's daily full run on GitHub gets one step, `T:lane-ignored`. It reads the product's own reviewed list, `scripts/lane-ignored-tests.tsv` (five files, 19 tests), and
-runs only the `#[ignore]`d tests of each file, with `SAMPLECI_TEST_REQUIRE_PREREQS=1` and no `VECTORDROP_M8_*` variable. Nothing runs them today.
+runs only the `#[ignore]`d tests of each file, with `SAMPLECI_TEST_REQUIRE_PREREQS=1` and no `VECTORDROP_M8_*` variable. Nothing ran them before.
 
 **Red when** a test fails; fewer or more tests ran than the file has `#[ignore` lines; a listed file is gone or has nothing switched off any more; the list is missing or empty.
 A red file does not stop the ones after it. Each file prints `LANE-IGNORED ok|RED <crate> <file> rc= ran=N of M`.
