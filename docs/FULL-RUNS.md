@@ -45,6 +45,16 @@ buildnode_a), `run.sh` (one group's steps), `groups.tsv`, `steps.main.txt` and `
 stale when the product's checks change), `symbols.sh`, `azr/` (the Azure stand-in, dummy credentials only), and
 `api-fold-ci-run.sh` (the product's script plus the fresh-database switch, until that is merged there).
 
+**`steps.main.txt` is not the whole run.** The groups `crates-a` and `crates-b` are not in it: `run.sh` runs every other workspace
+crate there, unit and integration, with the features `crates.py` takes from the product's `check-tests-lane.sh --print-features
+--workspace`. On 24 Dec 2026 a ruling was first made on the steps file alone and read four labels as not covered. Read from run
+51405569334 (main revision-306954c30), each `tests/*.rs` file matched to its own log: `sampleci-mcp[mcp-server]` 153 of 153 files, 730 tests passed;
+`sampleci-inference[inference-engine,test-license-injection]` 79 of 79, 506; `sample_project-arrow-flight[engine]` 34 of 34, 93;
+`vectordrop-api[test-license-injection]` 101 of 101, 744. The other `rr/gated-rows.tsv` labels run in `gated` and `api-other`.
+**Not covered by any daily job:** `sample_project-api[cluster-mode]` (below) and `sample_project-storage[monoio-storage]`
+(`src/monoio_bridge.rs`, at least 7 unit tests). MINOR: every test of sampleci-inference `pr_2026_10_g053_real_llama_floor` and
+vectordrop-api `grpc_deployed_conformance_tests` is ignored there.
+
 **Not in the daily run: `api-cluster`** (the XO, 16 Dec: the Captain's order is single server only, and a red that concerns only
 clusters is not graded). It holds only the `api_cluster*` test programs, built with `cluster-mode`. `--groups api-cluster` still runs it by
 name. It lost its machine twice on 16 Dec while compiling two things at once; one at a time is not yet tried to the end.
