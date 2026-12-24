@@ -165,6 +165,11 @@ def suite_paths(script, head):
             if len(c) >= 3 and c[0] == script and c[2].startswith('glob:'):
                 globs += [x.strip() for x in c[2][5:].split(',') if x.strip()]
         return ex, pre, globs
+    elif script == 'scripts/check-sampleci-package-manifest.sh':
+        # the signer keeps this gate per PR for the same files (autosign-l9.py PKG_MANIFEST_KEEP): 24 Dec 2026, #89157 and #89464
+        # edited the .tsv, no row was ever placed, and the signer refused both for hours
+        ex.add('deploy/sampleci/package-manifest.tsv')
+        pre |= {'scripts/check-sampleci-package-manifest', 'scripts/test-check-sampleci-package-manifest'}
     elif script in NAMED_OWN:
         t = git('show', f'{head}:{script}') or ''
         ex |= set(re.findall(r'(?:scripts|Documentation|deploy|docs|\.claude|chat|frontend|backend|tools|reports)/[A-Za-z0-9_./-]+\.[A-Za-z0-9]+', t)) - BAT_SKIP
