@@ -35,11 +35,17 @@ for i,sp in enumerate(sys.argv[3:]):
         for d in range(len(parts),0,-1):
             t=g('show',f"{H}:backend/crates/sample_project-api/src/{'/'.join(parts[:d])}.rs") or g('show',f"{H}:backend/crates/sample_project-api/src/{'/'.join(parts[:d])}/mod.rs")
             if t: b=cnt(t); break
+        if b==0:   # L6 25 Dec: an empty module is a false red (rc 4, 'no tests to run'): count its subfolder, else refuse
+            d='/'.join(parts); b=sum(cnt(g('show',f'{H}:{f}')) for f in g('ls-tree','-r','--name-only',H,f'backend/crates/sample_project-api/src/{d}/').split() if f.endswith('.rs'))
+            assert b>0, f'EMPTY-MODULE {r}: no #[test] in it; name the api: file that tests it'
         out.append(step('T:api-lib-%s-nx'%'-'.join(parts).replace('_','-'),1,"-p sample_project-api --features %s --lib -E 'kind(lib) & test(/^%s/)'"%(FEAT,r),max(b,1),i))
     elif k=='crate':
         pkg,f,kind,x=r.split(':',3); fa='' if f=='-' else ' --features '+f
         a=("--lib -E 'kind(lib)%s'"%('' if x=='-' else ' & test(/%s/)'%x)) if kind=='lib' else "--test %s -E 'binary(=%s)'"%(x,x)
         b=1 if kind=='lib' else cnt(g('show',f'{H}:backend/crates/{pkg}/tests/{x}.rs') or g('show',f'{H}:tools/{pkg}/tests/{x}.rs')); assert b>0,sp
+        if kind=='test':   # L6 25 Dec: a file behind #![cfg(feature = "x")] runs 0 tests without x
+            src=g('show',f'{H}:backend/crates/{pkg}/tests/{x}.rs') or g('show',f'{H}:tools/{pkg}/tests/{x}.rs')
+            miss=[q for q in re.findall(r'(?m)^#!\[cfg\(.*',src) for q in re.findall(r'feature = "([^"]+)"',q) if q not in f.split(',')]; assert not miss, f'FEATURE-GATED {x}: needs {miss}'
         out.append(step('T:%s-%s-nx'%(pkg,'lib' if kind=='lib' else x.replace('_','-')[:45]) if kind=='test' or x=='-' else 'T:%s-lib-%s-nx'%(pkg,re.sub(r'\W+','-',x).strip('-')[:40]),1 if pkg=='sample_project-api' else 4,'-p '+pkg+fa+' '+a,b,i))
     elif k=='fmt': out.append(f'T:fmt-{r}|cargo fmt -p {r} -- --check'); print(out[-1])
     elif k=='clippy':
