@@ -4471,7 +4471,8 @@ def rule_memory_brake(f):
 
 
 def pairwatch_reds(now, path=None):
-    """The pair watch's reds (train/bin/pairwatch.py): [(time of the failure, tag, line, cured by, row it last failed in, gone)].
+    """The pair watch's reds (train/bin/pairwatch.py): [(time of the failure, tag, line, how it ended, row it last failed in, gone, rows
+    that could not prove it since)]. How it ended starts with CURED (a row proved it) or CLOSED (a person's word).
     A red whose line names its failed tests ("| failed ") stays until a later line of the watch says CURED or CLOSED: the watch writes
     CURED only for a row that ran those tests. STILL-RED moves its time to the later failure. An older line has no such record and
     keeps the rule it was written under: shown PAIR_RED_SHOW_S, cured when later GREEN rows ran every merge of it."""
@@ -4479,7 +4480,7 @@ def pairwatch_reds(now, path=None):
     merges = lambda raw: set(re.findall(r"#\d+", (re.search(r"\| merges ([^|]*)", raw) or [""] * 2)[1]))
     try:
         for raw in open(path or PAIRWATCH_RESULTS, errors="replace"):
-            m = re.match(r"^(\S+Z) (?:RESULT (\S+) \S+ (RED|GREEN)|(CURED|STILL-RED|CLOSED|GONE) (\S+)(?: (?:by|in) (\S+))?)", raw)
+            m = re.match(r"^(\S+Z) (?:RESULT (\S+) \S+ (RED|GREEN)|(CURED|STILL-RED|NOT-PROVED|CLOSED|GONE) (\S+)(?: (?:by|in) (\S+))?)", raw)
             if not m:
                 continue
             try:
@@ -4489,15 +4490,18 @@ def pairwatch_reds(now, path=None):
             if m.group(3) == "GREEN":
                 green.append((t, m.group(2), merges(raw)))
             elif m.group(3) == "RED":
-                reds[m.group(2)] = {"t": t, "line": raw.strip(), "named": " | failed " in raw, "cured": None, "again": None, "gone": None}
+                reds[m.group(2)] = {"t": t, "line": raw.strip(), "named": " | failed " in raw, "cured": None, "again": None, "gone": None, "unproved": []}
             elif m.group(5) in reds:
                 r = reds[m.group(5)]
                 if m.group(4) == "STILL-RED":
-                    r.update(t=t, again=(m.group(6), raw.strip().split(": ", 1)[-1]))
+                    r.update(t=t, again=(m.group(6), raw.strip().split(": ", 1)[-1]), unproved=[])
+                elif m.group(4) == "NOT-PROVED":
+                    r["unproved"].append(m.group(6))
                 elif m.group(4) == "GONE":
                     r["gone"] = raw.strip().split(": ", 1)[-1]
-                else:
-                    r.update(end=t, cured=raw.strip().split(" ", 1)[1])
+                else:                          # CURED only when a row proved it; a person's CLOSED says so
+                    r.update(end=t, cured=raw.strip().split(" ", 1)[1] if m.group(4) == "CURED" else
+                             f"CLOSED by hand: {raw.strip().split(' by hand: ', 1)[-1]}")
     except OSError:
         return None
     def cure(t, line):
@@ -4507,10 +4511,10 @@ def pairwatch_reds(now, path=None):
     for tag, r in reds.items():
         if r["named"]:
             if not r["cured"] or now - r["end"] <= PAIR_RED_SHOW_S:
-                out.append((r["t"], tag, r["line"], r["cured"], r["again"], r["gone"]))
+                out.append((r["t"], tag, r["line"], r["cured"], r["again"], r["gone"], r["unproved"]))
         elif 0 <= now - r["t"] <= PAIR_RED_SHOW_S:
             by = cure(r["t"], r["line"])
-            out.append((r["t"], tag, r["line"], by and f"every merge of this red has since passed in pair row {by}", None, None))
+            out.append((r["t"], tag, r["line"], by and f"CURED: every merge of this red has since passed in pair row {by}", None, None, []))
     return out
 
 
@@ -4519,16 +4523,19 @@ def rule_pair_red(f):
     four and a half hours because its reds needed a session awake to be relayed). The XO owns a red on main. A red that failed again
     on a later main is a new alert, so its age is the age of that failure (the observer, 25 Dec 2026)."""
     out = []
-    for t, tag, line, cured, again, gone in (f.get("pair_reds") or []):
+    for t, tag, line, cured, again, gone, unproved in (f.get("pair_reds") or []):
         what = line.split(" RESULT ", 1)[1]
         if cured:
-            out.append(Alert(f"PAIR-RED {tag}", "info", f"CURED: {cured[:300]}. The red was: {what[:300]}", {"tag": tag, "cured_by": cured}))
+            out.append(Alert(f"PAIR-RED {tag}", "info", f"{cured[:300]}. The red was: {what[:300]}", {"tag": tag, "cured_by": cured}))
             continue
         msg = f"The post-merge pair watch found a red on main at {clock(t)}: {what[:400]}. "
         if again:
             msg = f"Still red on a later main at {clock(t)}, in {again[0]}: {again[1][:300]}. First seen: {what[:300]}. "
         if gone:
             msg += f"No row can prove it, because its test is not on main as it was ({gone[:200]}): a person closes it (pairwatch.py close {tag} <why>). "
+        if unproved:
+            msg += (f"{len(unproved)} row{'s' * (len(unproved) > 1)} could not prove it: the failed test did not run in {'them' if len(unproved) > 1 else 'it'} "
+                    f"(last: {unproved[-1]}). If the test was renamed or removed, close it by hand with a reason (pairwatch.py close {tag} <why>). ")
         out.append(Alert(f"PAIR-RED {tag}" + (f" again in {again[0]}" if again else ""), "warn", msg + "A pair of merges that share Rust files "
                          "failed together; the XO names an owner (a main red) after reading the names in the gate log the line points to.",
                          {"tag": tag}))

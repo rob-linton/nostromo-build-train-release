@@ -198,11 +198,11 @@ def again_steps(tip, reds):
     tag}, {red's tag: why it cannot be run}). A step ends 0 only when its command is green AND every test the red names is in the
     output as a test that ran; green without one of them ends 103, which cures nothing (the observer, 25 Dec 2026 01:16 AEDT)."""
     steps, owner, gone, room = [], {}, {}, MAX_FILES
-    for r in reds:
+    for r in sorted(reds, key=lambda r: r.get("tried", 0)):      # never tried first, then the one tried longest ago; else the oldest
         if r["tip"] == tip:          # only a later main can cure a red
             continue
         files = sorted({f for x in r["left"].values() for f in x["files"]})
-        if len(files) > room:        # it waits for the next row; the oldest red goes first
+        if len(files) > room:        # it waits for the next row, where it goes before the ones run in this one
             continue
         by, notes = crates_for(tip, files)
         have = {f for e in by.values() for f in e["files"]}
@@ -285,6 +285,7 @@ def judge_again(st, run, tag, steps):
         rc = rcs.get(label)
         if r is None or rc is None:
             continue                                # closed meanwhile, or the step did not end: nothing is known
+        r["tried"] = st.get("n", 0)                  # the count of rows launched so far
         pkg = label.split("-", 3)[3]
         names = (r["left"].get(pkg) or {}).get("names")
         if rc == 0:

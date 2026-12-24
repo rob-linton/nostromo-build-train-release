@@ -98,7 +98,7 @@ class Reds(Base):
         self.assertTrue(self.lines()[-1].startswith(f"CURED {first} by {self.tag} at {T2[:10]}: "), self.lines()[-1])
         a = self.alerts()
         self.assertEqual([x[:2] for x in a], [(f"PAIR-RED {first}", "info")])
-        self.assertIn(self.tag, a[0][2])
+        self.assertTrue(a[0][2].startswith(f"CURED {first} by {self.tag}"), a[0][2])
         self.assertEqual(pw.load("state.json", {})["open"], [])
         self.assertEqual(set(self.row(T3, [G1], {})), {"T:pw-sampleci-agent"})                    # cured: not run a third time
 
@@ -109,7 +109,12 @@ class Reds(Base):
         self.assertTrue(self.lines()[-1].startswith("NOT-PROVED " + first))
         self.assertEqual([x[:2] for x in self.alerts()], [(f"PAIR-RED {first}", "warn")])
         self.assertEqual(self.alerts(time.time() + 40 * 3600)[0][1], "warn")                  # and time alone never clears it
-        self.assertIn("T:pw-again-pwaa-sample_project-api", self.row(T3, [G1], {}))               # it is asked again
+        m = self.alerts()[0][2]                                                               # and the page says a hand may be needed
+        self.assertIn("1 row could not prove it", m); self.assertIn(f"(last: {self.tag})", m); self.assertIn("close it by hand with a reason", m)
+        self.assertIn("T:pw-again-pwaa-sample_project-api", self.row(T3, [G1], {"T:pw-again-pwaa-sample_project-api": 103}))      # it is asked again
+        self.assertIn("2 rows could not prove it", self.alerts()[0][2]); self.assertIn(f"(last: {self.tag})", self.alerts()[0][2])
+        self.row("d" * 40, [G1], {"T:pw-again-pwaa-sample_project-api": 101})
+        self.assertNotIn("could not prove it", self.alerts()[0][2])                           # it ran and failed: the count starts again
 
     def test_4_red_again_is_a_warning_with_a_fresh_time(self):
         self.row(T1, [F1, F2], self.API_RED); first = self.tag
@@ -150,7 +155,9 @@ class Reds(Base):
         self.assertEqual(sum(l.startswith("GONE ") for l in self.lines()), 1)
         self.assertEqual(self.alerts()[0][1], "warn"); self.assertIn("a person closes it", self.alerts()[0][2])
         self.assertEqual(pw.main(["close", first, "renamed in #9"]), 0)
-        self.assertEqual(self.alerts()[0][1], "info")
+        a = self.alerts()[0]
+        self.assertEqual(a[1], "info"); self.assertTrue(a[2].startswith("CLOSED by hand: renamed in #9."), a[2])
+        self.assertNotIn("CURED", a[2])                                                       # CURED always means a row ran them and they passed
 
     def test_9_two_reds_are_judged_apart(self):
         self.row(T1, [F1, F2], self.API_RED); a = self.tag
@@ -158,6 +165,19 @@ class Reds(Base):
         s = self.row(T3, [G1], {"T:pw-again-pwab-sample_project-api": 101})
         self.assertEqual(sum(x.startswith("T:pw-again-") for x in s), 2)
         self.assertEqual({x[0]: x[1] for x in self.alerts()}, {f"PAIR-RED {a}": "info", f"PAIR-RED {b} again in {self.tag}": "warn"})
+
+    def test_one_red_does_not_starve_the_others(self):
+        """Two reds and room for one: a red that stays red goes behind the one not yet run."""
+        self.log = ""                                                                         # compile breaks: two files each
+        with mock.patch.object(pw, "MAX_FILES", 2):
+            self.row(T1, [F1, F2], self.API_RED); a = self.tag
+            self.row(T1, [F1, F2], self.API_RED); b = self.tag
+            seen, tips = [], [c * 40 for c in "bcdef"]
+            for tip, rc in zip(tips, (101, 103, 101, 101, 0)):
+                s = [x for x in self.row(tip, [G1], {"T:pw-again-pwaa-sample_project-api": rc, "T:pw-again-pwab-sample_project-api": rc}) if "again" in x]
+                self.assertEqual(len(s), 1); seen.append(s[0][11:15])
+        self.assertEqual(seen, ["pwaa", "pwab", "pwaa", "pwab", "pwaa"])
+        self.assertEqual({x[0].split(" ")[1]: x[1] for x in self.alerts()}, {a: "info", b: "warn"})
 
     def test_only_a_later_main_can_cure(self):
         self.row(T1, [F1, F2], self.API_RED)
@@ -173,8 +193,10 @@ class Reds(Base):
                               (ok.replace("nothing ... ok", "nothing ... ignored"), 0, 103), (ok.replace("nothing", "nothing_new"), 0, 103)):
             with tempfile.TemporaryDirectory() as d:
                 os.makedirs(d + "/scripts"); os.makedirs(d + "/backend")
-                open(d + "/out", "w").write(out)
-                open(d + "/scripts/api-fold-ci-run.sh", "w").write(f"#!/bin/bash\ncat {d}/out\nexit {rc}\n"); os.chmod(d + "/scripts/api-fold-ci-run.sh", 0o755)
+                for f, x in ((d + "/out", out), (d + "/scripts/api-fold-ci-run.sh", f"#!/bin/bash\ncat {d}/out\nexit {rc}\n")):
+                    with open(f, "w") as fh:
+                        fh.write(x)
+                os.chmod(d + "/scripts/api-fold-ci-run.sh", 0o755)
                 with mock.patch.object(subprocess, "Popen", POPEN):
                     r = subprocess.run(["bash", "-c", s.replace("@TL@", "env")], cwd=d + "/backend", capture_output=True, text=True, env={**os.environ, "TMPDIR": d})
                 self.assertEqual(r.returncode, want, (out, rc, r.stdout, r.stderr))

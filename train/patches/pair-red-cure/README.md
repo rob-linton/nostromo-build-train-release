@@ -14,7 +14,8 @@ and `pwds-91744d0b` left 11 of its 51 out.
 1. The RED line names its failed tests (`| failed a::b, c::d |`), read from the row's gate log with lane 6's read-only runner. When there is no
    list (a compile break, no answer, or a log cut short), the line says so and every file of the red step counts as failed.
 2. The next pair row also runs the failed files of every open red, one step for each red and crate (`T:pw-again-<red>-<crate>`). No row is added for it.
-   At most 40 such files a row, the oldest red first, on top of the row's own 40.
+   At most 40 such files a row, on top of the row's own 40. A red tried without a cure goes behind the others, so one large red cannot take
+   the room for ever (the observer's third point; `test_one_red_does_not_starve_the_others`).
 3. The watch writes the outcome to `results.log`: `CURED`, `STILL-RED`, `NOT-PROVED`, `GONE`. The page follows those lines.
 
 The observer's three conditions:
@@ -28,14 +29,15 @@ The observer's three conditions:
 Unchanged: the row's own steps, what they must pass, the caps, the signer. A red repeat step is not part of the row's own RED or GREEN.
 
 New: a warning no longer leaves the page after 12 hours. If the failed test's file has left main, no row can prove it: the page says so, and a person
-closes it with `pairwatch.py close <red's tag> "<why>"`. If only the test was renamed or removed inside its file, each row says `NOT-PROVED`, and the same command closes it.
+closes it with `pairwatch.py close <red's tag> "<why>"`. If only the test was renamed or removed inside its file, each row says `NOT-PROVED`: the page then says how many
+rows could not prove it, which was the last, and that a hand may be needed (`test_3`). A hand close reads `CLOSED by hand: <why>`, never CURED (`test_8`).
 
 Reds written before the install keep the old rule and age out within 12 hours.
 
 ## Files
 
 `pairwatch.py`, `watchdog.py` go to `train/bin/`; `test_pairwatch.py` to `train/tests/` (one line: no test may reach the build machine).
-`test-pair-red.py` is the fixture: 12 cases; all but `test_old_lines_keep_the_old_rule` fail on the files live before (`python3 test-pair-red.py ../../bin`).
+`test-pair-red.py` is the fixture: 13 cases; all but `test_old_lines_keep_the_old_rule` fail on the files live before (`python3 test-pair-red.py ../../bin`).
 Checksums: `SHA256SUMS`. The two "before" sums are the files this was built on: if the live ones differ, rebuild first.
 
 ## Install and undo
