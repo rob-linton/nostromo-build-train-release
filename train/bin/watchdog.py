@@ -236,6 +236,10 @@ TIMERS = (
     # L9 10 Dec 19:13Z (XO order): writes /var/tmp/lane-nine/live-signs.tsv every 2 min (oneshot l9-live-signs.service; it exits 2
     # without writing when gh lists under 50 open PRs, which TIMER-RUN-FAILED reports); LIVE-SIGNS-STALE watches the file itself.
     ("l9-live-signs.timer", "live-sign list writer", "writes the signer's live-sign list the skip-signed-head check reads", 120, "Lane 9"),
+    # 24 Dec 2026 (the observer's question): the draft filler stood still from the reboot to 09:03Z, eight hours, and no alert said so. 400 = silent
+    # for 20 min; a pass runs a minute after the last one ENDED and may itself take up to 15 min (TimeoutStartSec 900).
+    ("train-autoone-filldrafts.timer", "draft filler", "puts drafts' test rows into free slots", 400, "the optimiser"),
+    ("train-pairwatch.timer", "post-merge pair watch", "tests recent merges that changed the same files together", 300, "the optimiser"),
 )
 STOP_MEANING = {
     2: "exit 2: the merged tree differed from the tree that was checked (TREE-DIFF), or the script hit a STOP",

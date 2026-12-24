@@ -3430,6 +3430,10 @@ def the_live_sign_list_going_stale_is_a_warning():
     tids = lambda f: sorted((a.id, a.severity) for a in W.rule_timers(healthy(timers=f)))
     eq(tids({"l9-live-signs.timer": T2(), "l9-live-signs.service": S2()}), [], "fired a minute ago, pass ok")
     eq(tids({"l9-live-signs.timer": T2(last=NOW - 361)}), [("TIMER-STOPPED l9-live-signs.timer", "warn")], "silent over 3 periods")
+    # 24 Dec 2026: the draft filler was active and never fired after a reboot, for eight hours, and nothing said so
+    eq(tids({"train-autoone-filldrafts.timer": T2(last=None)}), [("TIMER-STOPPED train-autoone-filldrafts.timer", "warn")], "the filler never fired since the boot")
+    eq(tids({"train-autoone-filldrafts.timer": T2(last=NOW - 900)}), [], "a 15-minute pass of the filler is not a fault")
+    eq(tids({"train-pairwatch.timer": T2(last=NOW - 901)}), [("TIMER-STOPPED train-pairwatch.timer", "warn")], "the pair watch silent over 3 periods")
     eq(tids({"l9-live-signs.timer": T2(), "l9-live-signs.service": S2(result="exit-code", status="2")}),
        [("TIMER-RUN-FAILED l9-live-signs.timer", "warn")], "a pass that exits 2 (under 50 open PRs) is said")
 
