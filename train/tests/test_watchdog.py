@@ -1164,6 +1164,21 @@ def l5_pair_red():
     eq([(x.id, x.severity) for x in a], [("PAIR-RED pwat-cb3dbfed-4", "warn")])
     assert "T:pw-sample_storage-api rc=101" in a[0].message, a[0].message
     eq(W.rule_pair_red(healthy()), [])
+    # 24 Dec 2026: a red whose merges all passed in later pair rows is shown as cured (info), and is not removed
+    row = lambda ago, tag, word, prs: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - ago)) + f" RESULT {tag} fd0499e0fb {word} | merges {prs} | pairs {prs}+#9\n"
+    red = "RED: T:pw-sample_project-api rc=101"
+    def got(*rows):
+        with open(p, "w") as fh:
+            fh.writelines(rows)
+        return [(x.id, x.severity, x.message) for x in W.rule_pair_red(healthy(pair_reds=W.pairwatch_reds(NOW, p)))]
+    a = got(row(900, "pwdg-a-1", red, "#1 #2"), row(300, "pwdj-b-2", "GREEN", "#3 #1 #2"))
+    eq([x[:2] for x in a], [("PAIR-RED pwdg-a-1", "info")])
+    assert a[0][2].startswith("CURED") and "pwdj-b-2" in a[0][2], a[0][2]
+    eq(got(row(900, "r-a-1", red, "#1 #2"), row(300, "g-b-2", "GREEN", "#1"), row(200, "h-b-2", "GREEN", "#2"))[0][1], "info", "two rows between them")
+    eq(got(row(900, "r-a-1", red, "#1 #2"), row(300, "g-b-2", "GREEN", "#1"))[0][1], "warn", "one merge still untested")
+    eq(got(row(300, "g-b-2", "GREEN", "#1"), row(200, "r-a-1", red, "#1"))[0][1], "warn", "a green BEFORE the red cures nothing")
+    eq(got(row(900, "r-a-1", red, "#1"), row(300, "g-b-2", "GREEN", "#12"))[0][1], "warn", "#12 is not #1; a paired merge (#9) is not a merge of the row")
+    eq(got(row(900, "r-a-1", red, "#1"), row(300, "g-b-2", "NOT-RUN", "#1"))[0][1], "warn", "a row that did not run cures nothing")
 
 
 @case

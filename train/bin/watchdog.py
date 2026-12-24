@@ -4467,32 +4467,41 @@ def rule_memory_brake(f):
 
 
 def pairwatch_reds(now, path=None):
-    """RED lines of the pair watch (train/bin/pairwatch.py) in the last PAIR_RED_SHOW_S: [(t, tag, line)]."""
-    out = []
+    """RED lines of the pair watch (train/bin/pairwatch.py) in the last PAIR_RED_SHOW_S: [(t, tag, line, cured by)], the last
+    being the later GREEN rows that between them ran every merge of the red, or None (the observer, 24 Dec 2026)."""
+    out, green = [], []
+    merges = lambda raw: set(re.findall(r"#\d+", (re.search(r"\| merges ([^|]*)", raw) or [""] * 2)[1]))
     try:
         for raw in open(path or PAIRWATCH_RESULTS, errors="replace"):
-            m = re.match(r"^(\S+Z) RESULT (\S+) \S+ RED", raw)
+            m = re.match(r"^(\S+Z) RESULT (\S+) \S+ (RED|GREEN)", raw)
             if not m:
                 continue
             try:
                 t = calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%SZ"))
             except ValueError:
                 continue
-            if 0 <= now - t <= PAIR_RED_SHOW_S:
+            if m.group(3) == "GREEN":
+                green.append((t, m.group(2), merges(raw)))
+            elif 0 <= now - t <= PAIR_RED_SHOW_S:
                 out.append((t, m.group(2), raw.strip()))
     except OSError:
         return None
-    return out
+    def cure(t, line):
+        want, by = merges(line), [(g, prs) for gt, g, prs in green if gt > t and prs & merges(line)]
+        return " and ".join(g for g, _ in by) if want and want <= set().union(*(prs for _, prs in by)) else None
+    return [(t, tag, line, cure(t, line)) for t, tag, line in out]
 
 
 def rule_pair_red(f):
     """One warn per pair-watch RED (the observer, 20 Dec 2026 18:59 AEDT: pwao-ceaaa03b's red at 14:29 AEDT went unread about
     four and a half hours because its reds needed a session awake to be relayed). The XO owns a red on main."""
-    return [Alert(f"PAIR-RED {tag}", "warn",
+    return [Alert(f"PAIR-RED {tag}", "info", f"CURED: every merge of this red has since passed in pair row {cured}. The red was: "
+                  f"{line.split(' RESULT ', 1)[1][:300]}", {"tag": tag, "cured_by": cured}) if cured else
+            Alert(f"PAIR-RED {tag}", "warn",
                   f"The post-merge pair watch found a red on main at {clock(t)}: {line.split(' RESULT ', 1)[1][:400]}. A pair of "
                   "merges that share Rust files failed together; the XO names an owner (a main red) after reading the names "
                   "in the gate log the line points to.", {"tag": tag})
-            for t, tag, line in (f.get("pair_reds") or [])]
+            for t, tag, line, cured in (f.get("pair_reds") or [])]
 
 
 # (rule, alert-id prefix, reads the state store's host/row tables)
