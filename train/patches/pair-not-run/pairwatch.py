@@ -45,7 +45,12 @@ BASE_FEATS = {
     "sample_storage-api": "s3,azure,monoio-storage,block_compression_zstd,parquet-select,test-hooks",
 }
 ONE_PROCESS_RC = 102          # red in one process on one database, green with a process and a fresh database a test
-NOT_RUN_RC = 103              # a step ended green, but a test program in it passed 0 tests, or a repeat step's named test is not in its output
+NOT_RUN_RC = 103              # a step ended green, but a test file in it holds no test as built, or a repeat step's named test is not in its output
+FOLD_ZERO_RC = 4              # the product's fold runner: no test failed, and a named file ran 0 tests (its "FOLD-ZERO <file>" line)
+# Cargo tells the two apart (the observer, 25 Dec 2026): 0 ignored = nothing is in the file as built; N ignored = switched off by design (13 files),
+# which the daily run's list covers: that is said in the line and changes no verdict.
+EMPTY = "^test result: ok[.] 0 passed; 0 failed; 0 ignored"
+SWITCHED_OFF = "^test result: ok[.] 0 passed; 0 failed; [1-9][0-9]* ignored"
 SCAN = "T:pw-scan-"           # T:pw-scan-<crate>: the tests that read every crate, when the row builds that crate anyway
 AGAIN = "T:pw-again-"         # T:pw-again-<red's stem>-<crate>: an open red's failed tests, run again on a later main
 RCMD = os.environ.get("PAIRWATCH_RCMD", "/var/tmp/example-lane/rr/rcmd-l6.sh")   # lane 6's read-only runner (the failed tests' names)
@@ -175,10 +180,12 @@ def scanners_for(tip, pkgs, skip):
 
 
 def step_of(tip, label, pkg, e):
-    """One step: every test program of one crate. A green step in which a program passed 0 tests ends 103 (NOT-RUN), never 0."""
+    """One step: every test program of one crate. A green step with a test file that holds no test ends 103 (NOT-RUN), never 0, and names
+    the file (PW-EMPTY). The words "0 passed" are there because the row's log keeps only lines like that."""
     fe = f" --features {','.join(sorted(e['feats']))}" if e["feats"] else ""
-    # Only the standard output is kept for the look. "ok. 0 passed" is a file switched off, or every test in it ignored.
-    look = (f"z=$(grep -c '^test result: ok[.] 0 passed' $L); rm -f $L; [ $f = 0 ] && [ $z != 0 ] && echo PW-ZERO $z test programs passed 0 tests && exit {NOT_RUN_RC}; ")
+    # Only the standard output is kept for the look: one "test result" line a test file, from cargo (a program a file) and from the fold runner.
+    off = f"o=$(grep -c '{SWITCHED_OFF}' $L); [ $o != 0 ] && echo \"PW-OFF {label} $o: 0 passed, every test switched off\"; "
+    empty = '"PW-EMPTY $n: 0 passed, no test in the file as built"'
     if pkg == "sample_project-api":   # folded test programs: the product's own runner, one file a process (as tests.yml)
         fold = f"@TL@ ../scripts/api-fold-ci-run.sh --locked{fe} --stems \"{' '.join(e['names'])}\""
         prog = fold_programs(tip, e["names"])
@@ -193,12 +200,17 @@ def step_of(tip, label, pkg, e):
             pick = " + ".join(f"(binary(={prog[n]}) & test(/^{n}::/))" for n in e["names"])
             again = (f"[ $f = 0 ] && exit 0; echo PW-SECOND-RUN with nextest; ../scripts/nextest-lanes.sh --slots 1 --fresh test -- --locked --no-fail-fast -p {pkg}{fe} "
                      + " ".join(f"--test {x}" for x in sorted(set(prog.values()))) + f" -E '{pick}' && exit {ONE_PROCESS_RC}; ")
+        look = (f"{off}if [ $f = {FOLD_ZERO_RC} ]; then while read -r a n b; do if [ \"$a\" = FOLD-ZERO ]; then echo {empty}; fi; done < $L; rm -f $L; exit {NOT_RUN_RC}; fi; rm -f $L; ")
         return f"{label}|( L=$(mktemp); {fold} > $L; f=$?; cat $L; {look}{again}exit $f )"
     tests = " ".join(f"--test {n}" for n in e["names"])
     # sample_storage-api's write-ahead tests need a Redis with append-only on: the same `test-lane --aof-redis` form auto-one uses
     # since 19 Dec 23:16Z (20 Dec: pwat-cb3dbfed's sample_storage step read COULD NOT LOOK on 9 WAL tests without it; observer YES)
     aof = " --aof-redis" if pkg == "sample_storage-api" else ""
-    return f"{label}|( L=$(mktemp); @TL@{aof} cargo test --locked --no-fail-fast -p {pkg}{fe} {tests} -- --test-threads=1 > $L; f=$?; cat $L; {look}exit $f )"
+    cargo = f"@TL@{aof} cargo test --locked --no-fail-fast -p {pkg}{fe}"
+    # cargo's result line does not name its program: only then is each built program asked for its list of tests
+    look = (f"{off}if [ $f = 0 ] && grep -q '{EMPTY}' $L; then for n in {' '.join(e['names'])}; do {cargo} --test $n -- --list > $L; "
+            f"if grep -q '^0 tests' $L; then echo {empty}; fi; done; rm -f $L; exit {NOT_RUN_RC}; fi; rm -f $L; ")
+    return f"{label}|( L=$(mktemp); {cargo} {tests} -- --test-threads=1 > $L; f=$?; cat $L; {look}exit $f )"
 
 
 def steps_for(tip, files, ran=None, reds=()):
@@ -251,6 +263,9 @@ def again_steps(tip, reds):
             look = "".join(f"if ! grep -q '^test {n} [.][.][.] ' $L; then echo PW-NOT-RUN {n}; m=1; "
                            f"elif grep -q '^test {n} [.][.][.] ignored' $L; then echo PW-IGNORED {n}; m=1; fi; " for n in names)
             label = f"{AGAIN}{r['tag'].split('-')[0]}-{pkg}"
+            look += f"if grep -q '{EMPTY}' $L; then m=1; fi; "          # a file with no test in it proves nothing, also when the names are not known
+            if pkg == "sample_project-api":
+                look += f"[ $f = {FOLD_ZERO_RC} ] && m=1 && f=0; "
             steps.append(f"{label}|( L=$(mktemp); {run} > $L; f=$?; cat $L; m=0; {look}rm -f $L; [ $f = 0 ] && [ $m = 1 ] && exit {NOT_RUN_RC}; exit $f )")
             owner[label] = r["tag"]
     return steps, owner, gone
@@ -280,6 +295,20 @@ def failed_names(tag, label):
         elif part is not None and l.startswith("    "):
             part.add(l.strip())
     return sorted(names) if names and len(names) >= count else None
+
+
+def said(tag):
+    """What the steps of an ended row said of files that ran nothing, read from its log on the build machine (read-only):
+    (files with no test in them, number of programs that hold only switched-off tests). ([], 0) when the log could not be read."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", tag):
+        return [], 0
+    try:
+        r = subprocess.run(["bash", RCMD, tag], capture_output=True, text=True, timeout=90,
+                           env={**os.environ, "L6CMD": f"grep -ahoE '^PW-(EMPTY [a-z0-9_]+|OFF T:[A-Za-z0-9_-]+ [0-9]+)' ~/review_lane/detached/{tag}.log"})
+    except (OSError, subprocess.SubprocessError):
+        return [], 0
+    w = [l.split() for l in sorted(set(r.stdout.splitlines())) if l.startswith("PW-")]          # the log can hold a line twice
+    return [x[1] for x in w if x[0] == "PW-EMPTY"], sum(int(x[2]) for x in w if x[0] == "PW-OFF" and not x[1].startswith(AGAIN))
 
 
 def short(names, n=6):
@@ -405,8 +434,9 @@ def dup_free(tip, prefix):
     return "DUP-NONE" in o, " | ".join(o.strip().splitlines()[:3])[:300]
 
 
-def verdict(state, steps, notrun, share=""):
-    """`share`: ", 40 of 51 files" when the row left some of its merges' test files out."""
+def verdict(state, steps, notrun, share="", empty=(), off=0):
+    """`share`: ", 40 of 51 files" when the row left some of its merges' test files out. `empty`, `off`: said() of the row."""
+    more = f"; {off} program{'s hold' if off > 1 else ' holds'} only switched-off tests" if off else ""
     if state == "notrun":
         return f"NOT-RUN ({notrun or 'no reason recorded'})"
     red = [f"{lab} rc={rc}" for rc, lab in steps if rc not in (0, None, NOT_RUN_RC)]
@@ -414,12 +444,12 @@ def verdict(state, steps, notrun, share=""):
     if red:
         one = any(rc == ONE_PROCESS_RC and lab == "T:pw-sample_project-api" for rc, lab in steps)
         return "RED: " + "; ".join(red) + (" (red as the server runs it (one process, one database); green with a process and a fresh database a test; "
-                                           "still a red, for the test file's owner with both logs)" if one else "") + (f"; a test program passed 0 tests in {', '.join(zero)}" if zero else "")
+                                           "still a red, for the test file's owner with both logs)" if one else "") + (f"; and a test file with no test in it in {', '.join(zero)}: {short(list(empty)) or 'names not read'}" if zero else "") + more
     if not steps or any(rc is None for rc, _ in steps):
         return "NO-RESULT (a step has no end code)"
     if zero:
-        return f"NOT-RUN (a test program passed 0 tests in {', '.join(zero)}: switched off or all ignored; the row is no green)"
-    return "GREEN" + share
+        return f"NOT-RUN (no test in {short(list(empty)) or 'a test file, name not read'}, as built in {', '.join(zero)}; the row is no green)" + more
+    return "GREEN" + share + more
 
 
 def share_of(run):
@@ -478,7 +508,7 @@ def tick(dry):
         r = row_of(run["prefix"])
         if r and r[0] in ("ended", "notrun"):
             mine = [x for x in r[1] if not x[1].startswith(AGAIN)]      # the repeat steps are judged by themselves, never the row's own result
-            v = verdict(r[0], mine, r[3], share_of(run))
+            v = verdict(r[0], mine, r[3], share_of(run), *(said(r[2]) if r[0] == "ended" else ((), 0)))
             red = open_red(run, r[2], mine, now) if v.startswith("RED") else None
             if red:
                 v += " | failed " + "; ".join(short(x["names"]) if x["names"] else f"names not read in {p}: its {len(x['files'])} files run again"
