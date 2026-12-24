@@ -247,9 +247,14 @@ for d in ('frontend', 'chat'):
     libs = [r[4:] for r in rel if r.startswith('lib/') and r.endswith('.dart')]
     if libs:
         pat = '|'.join(re.escape(f'package:{pk}/{l}') for l in libs)
-        gr = g('grep', '-l', '-E', pat, H, '--', f'{d}/test/').stdout.split('\n')
-        imp = {l.split(':', 1)[1][len(d) + 1:] for l in gr if l.endswith('_test.dart')}
-    tests = own + sorted(imp - set(own))[:60]
+        # Optimiser, 25 Dec 2026: the 60 are the tests that import the MOST of the changed files (then by name), not the first 60 by name.
+        # 156 of 385 chat changes in 7 days had over 60. Of 9 tests that then went red on main, the order by name had picked 4, this one 8.
+        near = {}
+        for l in g('grep', '-o', '-E', pat, H, '--', f'{d}/test/').stdout.split('\n'):
+            x = l.split(':', 2)
+            if len(x) == 3 and x[1].endswith('_test.dart'): near.setdefault(x[1][len(d) + 1:], set()).add(x[2])
+        imp = set(near)
+    tests = own + sorted(imp - set(own), key=lambda t: (-len(near[t]), t))[:60]
     # L6 12 Dec (XO order, PANEL MAJOR: #86243 and #86232 merged green and turned main red): the frontend named step ALSO runs every
     # whole-tree ratchet test frontend/test/lint/*_test.dart (static scans of lib/, seconds each). The glob is expanded by the row's
     # shell in the worktree at run time, so a lint test added later is picked up; a lint file already in the named list is not run
