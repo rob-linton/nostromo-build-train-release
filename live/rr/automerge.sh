@@ -107,7 +107,7 @@ ci=$(gh pr view $P --json statusCheckRollup 2>/dev/null | python3 $RR/ci-grade.p
 [ "$ci" = GREEN ] || { say "REFUSE #$P CI $ci"; exit 1; }
 fi
 sim=$(bash $RR/premerge-sim.sh $P $H $T 2>&1 </dev/null); echo "$sim" > /tmp/l6-am-sim-$P.txt
-B=$(echo "$sim" | awk '/^base /{print $3}'); echo "$sim" | grep -q '^merge-tree rc=0' || { say "REFUSE #$P sim: $(echo "$sim" | grep -m1 -E 'merge-tree|HEAD-MOVED|FETCH')"; exit 1; }
+B=$(echo "$sim" | awk '/^base /{print $3}'); grep -q '^merge-tree rc=0' <<< "$sim" || { say "REFUSE #$P sim: $(echo "$sim" | grep -m1 -E 'merge-tree|HEAD-MOVED|FETCH')"; exit 1; }
 C=$(echo "$sim" | grep -E '^check-anchors ' | tail -n 1 | awk '{print $2}')
 echo "$sim" | grep -E "^check-anchors $C (rc=0 +FAILED : 0|MOVED-TO-CUT$)" >/dev/null || { say "REFUSE #$P anchors on result: $(echo "$sim" | grep -E "^check-anchors $C")"; exit 1; }
 echo "$sim" | grep -E "^regen $C (rc=0 0 pages|MOVED-TO-CUT$)" >/dev/null || { say "REFUSE #$P regen on result: $(echo "$sim" | grep -E "^regen $C")"; exit 1; }
@@ -220,7 +220,7 @@ if [ "$T" = main ]; then
   F=$(git diff --name-only $BF...$H | paste -sd,); o=$(bash $RR/merge-pinned.sh $P $H $BF "$F" 2>&1 </dev/null); m=$(echo "$o" | grep -oE '^MERGED b=[0-9a-f]{40}' | cut -d= -f2)
   # XO 2 Dec (#83758 waited 12 min): 'mergeable UNKNOWN' is GitHub still computing. When it is the ONLY bar failure, re-ask
   # up to 3 times, 20 s apart, in this pass. Any other failure (CONFLICTING, head moved, a check, main moved) stops at once.
-  for ra in 1 2 3; do [ -z "$m" ] && echo "$o" | grep -qx 'BAR-FAIL: mergeable UNKNOWN' || break
+  for ra in 1 2 3; do [ -z "$m" ] && grep -qx 'BAR-FAIL: mergeable UNKNOWN' <<< "$o" || break
     say "RE-ASK #$P mergeable UNKNOWN ($ra/3, 20 s)"; sleep ${L9_REASK_SECS:-20}
     o=$(bash $RR/merge-pinned.sh $P $H $BF "$F" 2>&1 </dev/null); m=$(echo "$o" | grep -oE '^MERGED b=[0-9a-f]{40}' | cut -d= -f2); done
 else
