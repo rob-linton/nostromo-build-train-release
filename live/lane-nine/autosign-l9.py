@@ -4855,7 +4855,12 @@ def t_own(files, logs, newest, b2u, p2u, has_dir, paths, grep_hit, head_has, ser
         if kind == 'other' and os.path.basename(unit) == 'Cargo.lock':   # XO 9 Dec + observer 06:10Z lockfile proof (#86108)
             ln, lo = lockfile_t(unit, newest, logs); need += ln; notes += lo; continue
         if kind == 'other': need.append(f'T: unit {unit} has no tests (no rule maps it to a test row)'); continue
-        if not t_unit_has_tests(unit, kind, paths, has_dir, grep_hit): need.append(f'T: unit {unit} has no tests'); continue
+        if not t_unit_has_tests(unit, kind, paths, has_dir, grep_hit):
+            # LKTOOL, L9 24 Dec (L6's question on #89273 and #89507): t_units names tools/<x>/Cargo.lock by its tool, so a tool with
+            # no tests of its own whose ONLY changed file is its lock never reached the lockfile proof above. The same proof, unchanged.
+            if kind == 'tool' and [f for f in files if f.startswith(unit + '/')] == [unit + '/Cargo.lock']:
+                ln, lo = lockfile_t(unit + '/Cargo.lock', newest, logs); need += ln; notes += lo; continue
+            need.append(f'T: unit {unit} has no tests'); continue
         if feat is not None: feat['files'] = files   # XO 6 Dec MUST-RUN: the change's file list
         ok, ev = t_unit_tested(unit, kind, logs, b2u, p2u, feat)
         if ok: notes.append(f'OWN-T: {unit} tested: {ev}' + (' (feature gates covered)' if feat and unit in feat['req'] else ''))
@@ -5267,7 +5272,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec NXREAD2 (staged; the observer via XO to clear): an off-is-main list with no failed test of the tripwire's name refuses
+GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec LKTOOL (staged; the observer via XO to clear): a testless tool whose only change is its Cargo.lock takes the lockfile proof
+# was: GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec NXREAD2 (staged; the observer via XO to clear): an off-is-main list with no failed test of the tripwire's name refuses
 # was: GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec NXREAD (staged; the observer via XO to clear): INHERITED reads a red nextest step and the tripwire's listed differences
 # was: GRADE_VERSION = '2026-12-24.cut23+rvcarry+apionly+fgcase1+icerec42+rc2nd+lkpin+sec:'   # L9 25 Dec LKPIN (staged; the observer via XO to clear): the T:lk-build pin also knows the launcher text of 24 Dec
 # was: GRADE_VERSION = '2026-12-24.cut23+rvcarry+apionly+fgcase1+icerec42+rc2nd+sec:'   # L9 24 Dec: EVAL-PROMPT-ONLY withdrawn (the observer via XO): routing-eval NOT-RUN and NO-DATA leave every single change
