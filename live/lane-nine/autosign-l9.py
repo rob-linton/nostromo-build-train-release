@@ -5267,7 +5267,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec NXREAD (staged; the observer via XO to clear): INHERITED reads a red nextest step and the tripwire's listed differences
+GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec NXREAD2 (staged; the observer via XO to clear): an off-is-main list with no failed test of the tripwire's name refuses
+# was: GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec NXREAD (staged; the observer via XO to clear): INHERITED reads a red nextest step and the tripwire's listed differences
 # was: GRADE_VERSION = '2026-12-24.cut23+rvcarry+apionly+fgcase1+icerec42+rc2nd+lkpin+sec:'   # L9 25 Dec LKPIN (staged; the observer via XO to clear): the T:lk-build pin also knows the launcher text of 24 Dec
 # was: GRADE_VERSION = '2026-12-24.cut23+rvcarry+apionly+fgcase1+icerec42+rc2nd+sec:'   # L9 24 Dec: EVAL-PROMPT-ONLY withdrawn (the observer via XO): routing-eval NOT-RUN and NO-DATA leave every single change
 # was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+apionly+fgcase1+icerec42+sec:'   # L9 24 Dec FG-CASE1 (observer 12:31 AEDT via XO): a FEATURE-GATE line whose gated files the change does not edit is dropped on main when the daily run covers them
@@ -7080,7 +7081,8 @@ def inh_tripwire(it, ev):
     nothing about WHICH difference is red. It is never an item by its name: each listed difference is. (items, None), or (None,
     why) when the list is absent, is there more than once, is not whole, or more than one test of that file failed."""
     tw = sorted(x for x in it if INH_TRIPWIRE in x)
-    if not tw: return it, None
+    if not tw:   # NXREAD2 (L9 25 Dec): a list with no failed test of that name = the test was renamed; its name alone is no evidence
+        return (None, 'an off-is-main list of differences, and no failed test of the tripwire by its name (renamed?)') if any(k == 'P' for k, _ in ev) else (it, None)
     n = [int(v) for k, v in ev if k == 'P']; q = [re.sub(r'\s+', ' ', v).strip() for k, v in ev if k == 'Q']
     if len(tw) != 1: return None, f'{len(tw)} tests of the off-is-main tripwire failed; only its one listing test can be read'
     if len(n) != 1: return None, f'the off-is-main tripwire is red with {len(n)} list(s) of differences, not one'

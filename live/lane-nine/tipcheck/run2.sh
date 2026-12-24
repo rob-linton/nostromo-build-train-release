@@ -119,6 +119,27 @@ chat_counts() {   # chat_counts <out-file> [<step name>, default chat-test]
   fi
 }
 
+# A249b: one step for the "always" lines of the tip's scanner list. The failing programs are named in the verdict, as chat-test's files are.
+# No list, no line, or a listed file that is gone is red, never skipped: a scanner that stops running must be seen.
+scan_step() {
+  local t=scripts/check-tests-lane-scanners.tsv c b w p= x= n=0 bad= f="$L/$M-scanners.out" g ff
+  while IFS=$'\t' read -r c b w; do
+    [ "$w" = always ] || continue
+    if ! [[ "$c" =~ ^[a-z0-9][a-z0-9_-]*$ && "$b" =~ ^[a-z0-9][a-z0-9_]*$ ]] || [ ! -f "backend/crates/$c/tests/$b.rs" ]; then bad=1; echo "SCANNERS-BAD-LINE ${c:0:60} ${b:0:80}"; continue; fi
+    [[ " $p " == *" -p $c "* ]] || p+=" -p $c"; x+=" --test $b"; n=$((n + 1))
+  done < <(cat "$t" 2>/dev/null)
+  if [ $n = 0 ]; then echo "== rc=ABSENT T:scanners tier=rust secs=0"; REDS="$REDS scanners(absent)"; return; fi
+  step rust scanners bash -c "cd backend && SAMPLECI_TEST_LANE_WAIT=1800 ../scripts/test-lane.sh cargo test --locked --no-fail-fast$p$x -- --test-threads=4"
+  g=$(grep -acE '^test result: (ok|FAILED)\. [1-9]|^test result: FAILED\. 0 passed; [1-9]' "$f" 2>/dev/null); echo "TC-COUNT T:scanners programs=$g of $n"
+  ff=$(grep -aoE 'to rerun pass `[^`]*--test [a-z0-9_]+' "$f" 2>/dev/null | grep -oE '[a-z0-9_]+$' | sort -u | paste -sd, -)
+  case " $REDS " in
+    *" scanners(disk) "*) ;;
+    *" scanners "*) [ -n "$ff" ] && REDS=$(printf '%s' " $REDS " | sed "s# scanners # scanners($ff) #; s/^ *//; s/ *$//") ;;
+    *) [ "${g:-0}" = "$n" ] || { echo "== rc=ZERO-TESTS T:scanners"; REDS="$REDS scanners(ran-$g-of-$n)"; } ;;
+  esac
+  [ -z "$bad" ] || REDS="$REDS scanners-list(bad-line)"
+}
+
 # L9 14 Dec (XO + observer, 21:4xZ): since the test fold (Captain 12 Dec) `--test <stem>` names no target ("no test target
 # named ..."), so these steps went red having run nothing. fold_step translates with the TIP's own scripts/api-test-fold.py
 # `args` (the same rewrite L6's fold-translate.sh uses; a pre-fold tip comes back unchanged) and runs the one line it
@@ -256,7 +277,10 @@ TFEAT_PY
   else echo "TC-NOTE T:check-test-features not run on $M (manifest rc=$tfrc)"; fi
   # L9 23 Dec (XO via L6; observer to read the diff): the NAS share-cap guard (sample_project-acl tests/share_cap_guard.rs,
   # a source scan) ran in no train row, so #88795 and #88773 left it red on main from about 10:16Z unseen.
-  step rust share-cap-guard bash -c 'cd backend && cargo test --locked -p sample_project-acl --test share_cap_guard'
+  # A249b (optimiser 25 Dec, the observer 02:03 AEDT: on main, not on each change): share_cap_guard is one of the product's own list of
+  # tests that read EVERY crate, scripts/check-tests-lane-scanners.tsv; its other "always" lines ran nowhere, and #89306 (lake names)
+  # and #89094 (device trust) left two of them red on main unseen. scan_step runs every "always" line of the tip's list.
+  scan_step
   # L9 24 Dec (the Captain, /blockers 10:43 AEDT, via XO: "Once per main"): the api-only build check runs here once per
   # main tip; the signer no longer asks it of each change. Main only. Absent on main is red; elsewhere it is noted.
   if [ "$M" = main ] && [ -f scripts/check-api-only-build.sh ]; then step rust check-api-only-build bash scripts/check-api-only-build.sh
