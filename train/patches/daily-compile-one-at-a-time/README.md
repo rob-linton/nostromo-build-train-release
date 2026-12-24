@@ -1,0 +1,17 @@
+# A259: the daily compile job runs one compiler at a time (25 Dec 2026)
+
+**State: built; trial running** (GitHub run 51659579898, main 2d38f8ac, `rest compile` alone). Not installed. Goes on top of A256 and A255 v3.
+
+**Why.** On 25 Dec at 07:00 AEDT `rest compile` of the daily run lost its machine: 126 MB free, all 11,263 MB of swap used. Two compilers of
+3.4 to 4.4 GB ran at once on a 7 GB machine, in `check-integration-targets-compile`. It has filled the swap or nearly so on every
+run since 20 Dec (lowest free 256 to 305 MB).
+
+**What.** One word in `run.sh`: `compile` joins the jobs that run one compiler at a time, as the API tests and clippy do.
+
+**Cost.** Not known until the trial ends. The job took 1 h 10 to 2 h 20 from 20 to 23 Dec, against a limit of 5 h 55.
+
+**Others.** On 23 Dec no other job of the daily run filled the swap; `rest package` came nearest, 8,604 of 11,263 MB.
+
+**Check.** `daily-no-lost-step/test-no-lost-step.sh`: 54 of 54 with this `run.sh` beside A255 v3's files; the repo's 22 tests pass.
+
+**Install.** After A255 v3, while `train-fullrun-daily-main.service` is inactive: `run.sh` to `train/github-full-run/runner/`. **Undo:** revert the commit.
