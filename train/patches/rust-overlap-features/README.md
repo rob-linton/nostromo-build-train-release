@@ -1,6 +1,6 @@
 # rust-overlap.sh: compile the code behind a feature too (24 Dec 2026)
 
-**State: the observer's YES 17:09 AEDT 24 Dec; with lane 6 to install.** The check itself is OFF (`rr/RUST-OVERLAP-OFF`), so this is for the next time it is on.
+**State: INSTALLED** 06:11:57Z 24 Dec 2026 (lane 6; the observer's YES 17:09 AEDT). Undo: `rust-overlap.sh.bak-l6-features-20261224T061155Z` beside the live file. The check itself is OFF (`rr/RUST-OVERLAP-OFF`), so this is for the next time it is on.
 
 **Defect.** The per-merge check runs `cargo check --all-targets -p <crates>` with no crate feature. A file behind `#![cfg(feature = "x")]` compiles
 to nothing, so a break in it reads PASS. #89285 merged on #88653 at 04:59:58Z 24 Dec: the check ran on sampleci-agent, said PASS in 303 s, and
