@@ -1,6 +1,7 @@
 # named-cover.py: the `--lib` step turns on the features of the code it tests (24 Dec 2026)
 
-**State: STAGED.** The observer's YES 12:35 AEDT 24 Dec, on the fixture both ways; lane 6 installs it, through the XO. Undo: the `.bak` beside the live file.
+**State: LIVE** since about 02:41Z 24 Dec 2026 (lane 6, through the XO; the observer's YES 12:35 AEDT). Backup and undo:
+`named-cover.py.bak-l6-20261224T024106Z` beside the live file.
 
 **Defect** (#88803). A change that edits only `src/` files, with no test program picked, gets `cargo test -p <crate> --lib` with no
 feature. When the edited file sits behind one (`#[cfg(feature = "mcp-server")] pub mod audit_tool;`), its unit tests compile to

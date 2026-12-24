@@ -1,6 +1,7 @@
 # auto-one.sh: one caller at a time per change (24 Dec 2026)
 
-**State: STAGED** for lane 6, through the XO. A PR-hour cut: installed first, the observer reviews after.
+**State: LIVE** since about 02:41Z 24 Dec 2026 (lane 6, through the XO; the observer reviews after). Backup and undo:
+`auto-one.sh.bak-l6-20261224T024106Z` beside the live file.
 
 **Defect.** `one()` checks the placed marker (`launch/.autoone-<PR>-<h8>`) first and writes it only after the signer's dry read. A hand
 call (`auto-one.sh <PR> <head> <base>`: `rs-one.sh`, the restack and place scripts in `/tmp/lane_six`) and a sweep that meet at the same
