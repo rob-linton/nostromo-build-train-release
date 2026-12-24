@@ -162,7 +162,7 @@ def steps_for(tip, files):
             # The fold runs a file's tests in one process on one database, as the shipped server runs. On 24 Dec 2026 five
             # s285g_chat_plan tests were red here twice and green in every nextest row. A red is run again as the train's own rows
             # run it (nextest, a fresh database a test) only to LABEL it: the step stays red either way (word: the XO, 24 Dec 2026;
-            # reviewed by the observer 25 Dec 00:19 AEDT), with rc 102 when the second run is green. The first run is the one that
+            # reviewed by the observer 25 Dec 00:16 AEDT), with rc 102 when the second run is green. The first run is the one that
             # looks like the product, so the label must not read as a lesser red. No "|" in the step: it is the row launcher's mark.
             if prog:
                 # each --test must have its binary(=...) in -E, or the row launcher refuses the step (fold-translate.sh, 2b)
