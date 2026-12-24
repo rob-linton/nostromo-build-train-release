@@ -281,13 +281,18 @@ try:
     allheads |= set(h for (h,) in c.execute("select new_head from head_moves")) | set(h for (h,) in c.execute("select old_head from head_moves"))
     evf = "/var/tmp/example-lane/rr/train-evidence-tags.txt"
     evs = [l.split()[0] for l in open(evf) if l.strip() and not l.startswith("#")] if os.path.exists(evf) else []
-    pp = ev = 0.0; ppn = evn = 0
+    pp = ev = mn = 0.0; ppn = evn = mnn = 0; onmain = {}      # 25 Dec 2026: a row at a commit already on main is not pre-push (17 of 24 were)
+    def is_main(sha):
+        if sha not in onmain:
+            onmain[sha] = subprocess.run(["git", "-C", "/home/reviewer/src/sample_project6", "merge-base", "--is-ancestor", sha, "origin/main"], capture_output=True).returncode == 0
+        return onmain[sha]
     for tag, sha, sa, ea in c.execute("select tag, sha, started_at, ended_at from rows where pr is null and started_at is not null and coalesce(ended_at, ?) >= ? and started_at <= ?", (now, T0, now)):
         if re.match(r"(gated)?cr", tag or "") or not sha or sha in allheads: continue
         span = max(min(ea or now, now) - max(sa, T0), 0)
         if any((tag or "").startswith(e) for e in evs): ev += span; evn += 1
+        elif is_main(sha): mn += span; mnn += 1
         else: pp += span; ppn += 1
-    print(f"   PRE-PUSH rows (push first, XO 13 Dec; exceptions a-d): {ppn} rows {pp/3600/W:.1f} row-h/h; train evidence (rr/train-evidence-tags.txt): {evn} rows {ev/3600/W:.1f} row-h/h")
+    print(f"   PRE-PUSH rows (push first, XO 13 Dec; exceptions a-d): {ppn} rows {pp/3600/W:.1f} row-h/h; at commits already on main (pair watch, measuring, tripwire proofs): {mnn} rows {mn/3600/W:.1f} row-h/h; train evidence (rr/train-evidence-tags.txt): {evn} rows {ev/3600/W:.1f} row-h/h")
 except Exception as e:
     print(f"   PRE-PUSH rows: could not read ({e})")
 # observer 14 Dec 2026 (~12:42 AEDT): the critical class's width, read every hour. A CRIT pick is a slotpick-answers.log line

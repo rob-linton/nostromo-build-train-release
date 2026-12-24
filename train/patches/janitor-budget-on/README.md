@@ -1,6 +1,6 @@
 # janitor-budget-on (A253): the janitor takes over the idle slots' build folders
 
-**STAGED. Needs the observer's yes; lane 6 stops its own loop first.** A settings file, no code: `~/train-v3/disk-janitor.conf` (there was none).
+**LIVE since 2026-12-24T16:18:05Z** (the observer's yes, 25 Dec 03:13 AEDT; lane 6 installed it and stopped its loop first). A settings file, no code: `~/train-v3/disk-janitor.conf` (there was none).
 
 ## Why the old loop stopped acting (measured 24 Dec 2026, 15:50Z to 16:05Z)
 
@@ -21,7 +21,8 @@ the picker's ledger remembers); a lock-queue folder is never a candidate. The op
 | 16:06Z, this file, all four scopes | 1,609 GB (62.3%) | 18 paths, 15 of them build folders | 282 GB, none unknown | 142 s |
 
 **It does not reach 45 to 50% by itself**: about 1,890 to 1,960 GB free, 54 to 56% used. The busy slots hold the rest: 64 slots held about 1,480 GiB at their last starts.
-The other piece is 14 `remote-target-guest` folders, 244 GiB, newest file 17 to 24 Dec, most in busy slots, which this scope leaves alone. They need lane 6's own step.
+The other piece is 14 `remote-target-guest` folders, 244 GiB, newest file 17 to 24 Dec, most in busy slots, which this scope leaves alone.
+They are IN USE: `rr/guest_gate.py` sends dependency-update and guest changes there (last rows 24 Dec 03:15Z to 03:39Z). A clean costs the next such row a full build; lane 6 stages any step.
 
 ## Cost
 
