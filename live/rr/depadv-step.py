@@ -21,7 +21,7 @@ OSV_VER = "2.7.1"
 OSV_URL = "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64"
 OSV_SHA = "0000000000000000000000000000000000000000000000000000000000000000"
 MAX_NEW_LINES = 20
-MAX_FILE_LINES = 6
+MAX_FILE_LINES = 100
 
 # Compares the head and base scan results. argv: manifest h8 b8 nfiles.
 # Manifest lines: path <TAB> head-json-or-dash <TAB> base-json-or-dash ("-" = empty set).
