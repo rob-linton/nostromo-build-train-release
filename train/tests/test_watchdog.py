@@ -3858,6 +3858,30 @@ def nothing_placed_in_gather_and_rules():
     eq([(d["pr"], d["cls"]) for d in f["dead_ends"]], [(9, "launcher")], "gathered")
 
 
+
+@case
+def merges_stopped():
+    """24 Dec 2026: the crash's two empty git refs. The real lines, their real spacing."""
+    at = lambda hms: calendar.timegm(time.strptime("2026-12-24T" + hms + "Z", "%Y-%m-%dT%H:%M:%SZ"))
+    line = lambda hms, pr, why="REFUSE": (f"2026-12-24T{hms}Z AUTOMERGED #{pr} 6dd6aedf -> main 5d6c69a3" if why == "merge"
+                                          else f"2026-12-24T{hms}Z REFUSE #{pr} {why if why != 'REFUSE' else 'sim: FETCH-FAIL'}")
+    alerts = lambda lines, now: W.rule_merges_stopped(healthy(merge_stall=W.merge_stall(lines, at(now))))
+    real = [line("00:56:34", 19268, "merge"), "\0" * 40 + line("01:04:49", 18855), line("01:05:14", 18669), line("01:05:35", 19141),
+            line("01:05:55", 19172), line("01:06:15", 19281), line("01:06:34", 19006), line("01:08:06", 18855), line("01:08:32", 18669)]
+    eq(alerts(real, "01:08:40"), [], "under five minutes: not yet")
+    a = alerts(real + [line("01:09:52", 19006)], "01:10:00")
+    eq(ids(a), ["MERGES-STOPPED main"])
+    eq(a[0].severity, "page")
+    assert "FETCH-FAIL" in a[0].message and "6 different" in a[0].message, a[0].message
+    eq(alerts(real + [line("01:09:52", 19006), line("01:15:49", 18855, "merge")], "01:16:00"), [], "a merge clears it")
+    eq(alerts(real + [line("01:09:52", 19006)], "01:25:00"), [], "no refusal for ten minutes: the run is over")
+    one = [line(f"01:{m:02d}:00", 87120, "MIGRATION-ORDER BAD") for m in range(4, 24)]
+    eq(alerts(one, "01:24:00"), [], "one stuck change, however long, blocks nobody (16 Dec, #87120, 19 minutes)")
+    held = [line(f"01:{m:02d}:{s:02d}", p, "hold label hold") for m in range(4, 24) for s, p in ((1, 1), (2, 2), (3, 3))]
+    eq(alerts(held, "01:24:00"), [], "deliberate refusals are other alerts' business")
+    eq(alerts(one + held, "01:24:00"), [], "and they do not make up the number")
+
+
 def main():
     fails = 0
     only = set(sys.argv[1:])                 # case names: run only these (the planted-fault runners use it); none = every case

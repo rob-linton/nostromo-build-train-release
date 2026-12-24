@@ -1809,7 +1809,9 @@ def gather(c, now=None, inject=None, dry=False):
     f["prune_idle"] = prune_marker_matches(PRUNE_MARKER, Q_INT, Q_MAIN)
     f["sampler_m"] = inject["sampler_m"] if "sampler_m" in inject else mtime(SAMPLER_LOG)
     f["timers"] = inject["timers"] if "timers" in inject else timer_states()
-    f["merges"] = [merge_line(l) for l in tail_lines(MERGE_LOG, 2 << 20) if " AUTOMERGED #" in l][-5:]
+    merge_lines = tail_lines(MERGE_LOG, 2 << 20)
+    f["merges"] = [merge_line(l) for l in merge_lines if " AUTOMERGED #" in l][-5:]
+    f["merge_stall"] = merge_stall(merge_lines, now)
     procs = inject["procs"] if "procs" in inject else scan_procs()
     units = inject["units"] if "units" in inject else unit_states()
     agent = inject["agent"] if "agent" in inject else agent_rc()
@@ -2847,6 +2849,50 @@ REFUSED_UNION_RUNNING_S = _env("REFUSED_UNION_RUNNING_S", 5400)    # "union pend
 REFUSAL_LIVE_S = 900          # the recorder closes an episode 10 minutes after its last line: older than this is over
 REFUSED_DELIBERATE = ("hold-file", "hold-label", "chain-order", "state", "draft", "head-moved")
 _QNAME = {"main": "main", "int": "integration"}
+
+
+# MERGES-STOPPED (24 Dec 2026, the observer's order): after a power cut, two empty git refs made the main loop refuse all 14
+# signed changes for eleven minutes; every loop read UP and nothing paged. One change refused round after round is ordinary
+# (the loop tries every line each round, so it blocks nobody); several DIFFERENT changes refused with no merge between them
+# is not. Replayed over 12 days of automerge.log: 3 changes over 5 minutes fires twice, 24 Dec 01:04Z (this fault) and
+# 20 Dec 11:17Z (GitHub's API refusing the poster), both real. "First in the queue for N minutes" fired about twice a day.
+MERGES_STOPPED_S = _env("MERGES_STOPPED_S", 300)
+MERGES_STOPPED_N = _env("MERGES_STOPPED_N", 3)
+MERGES_STOPPED_GAP_S = _env("MERGES_STOPPED_GAP_S", 600)   # no refusal for this long: the loop moved on, so the run is over
+_MERGE_EV = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) (REFUSE|AUTOMERGED) #(\d+) ?([^\0]*)")
+_MERGE_DELIBERATE = re.compile(r"hold label|hold file|chain order|draft|state (?:MERGED|CLOSED)|head moved|HEAD-MOVED")
+
+
+def merge_stall(lines, now):
+    """Pure. The run of refusals on main since its last merge, from automerge.log's lines -> {first, last, prs, reason} or None.
+    A deliberate refusal (a hold, the chain order, a draft, a moved head) neither starts nor joins a run."""
+    run = None
+    for line in lines:
+        for stamp, verb, pr, why in _MERGE_EV.findall(line):      # after a crash a line can start with NUL bytes
+            t = calendar.timegm(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ"))
+            if verb == "AUTOMERGED":
+                run = None
+                continue
+            if _MERGE_DELIBERATE.search(why):
+                continue
+            if run is None or t - run["last"] > MERGES_STOPPED_GAP_S:
+                run = {"first": t, "prs": []}
+            run["last"], run["reason"] = t, why.strip()[:120]
+            if int(pr) not in run["prs"]:
+                run["prs"].append(int(pr))
+    return run if run and now - run["last"] <= MERGES_STOPPED_GAP_S else None
+
+
+def rule_merges_stopped(f):
+    r = f.get("merge_stall")
+    if not r or len(r["prs"]) < MERGES_STOPPED_N or r["last"] - r["first"] < MERGES_STOPPED_S:
+        return []
+    return [Alert("MERGES-STOPPED main", "page",
+                  f"Nothing has merged into main since {clock(r['first'])}: the merge loop is running and has refused {len(r['prs'])} "
+                  f"different signed changes one after another ({', '.join('#%d' % p for p in r['prs'][:6])}). Several changes "
+                  f"refused together is a fault in the loop, its git clone or GitHub, not in the changes. The latest reason: "
+                  f"{r['reason']}. Read rr/automerge.log; for 'sim: FETCH-FAIL' see docs/RUNBOOK.md, 'After a fleet-box reboot', step 0.",
+                  {"first": r["first"], "last": r["last"], "prs": r["prs"], "reason": r["reason"]})]
 
 
 def refusal_facts(c, now):
@@ -4466,6 +4512,7 @@ RULES = (
     (rule_review_verdict_file, "REVIEW-VERDICT-FILE-", False),   # optimiser 16 Dec (observer): L9's verdict file and wait list
     (rule_review_verdict_wait, "REVIEW-VERDICT-WAIT #", True),   # L6 15 Dec: chat window priority file (stale = page)
     (rule_signed_not_merging, "SIGNED-NOT-MERGING ", False),
+    (rule_merges_stopped, "MERGES-STOPPED ", False),   # optimiser 24 Dec (observer): several changes refused, no merge between
     (rule_union_not_launched, "UNION-NOT-LAUNCHED ", False),
     (rule_refused_same, "REFUSED-SAME-REASON ", False),
     (rule_stale_hold, "STALE-HOLD ", False),
