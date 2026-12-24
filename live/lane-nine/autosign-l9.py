@@ -218,6 +218,11 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
   awk -v F="$f" 'function em(k, v) { if (n < 1500) b[++n]=k " " v; else ov=1 }
     function an(l,  x) { gsub(/\033\[[0-9;]*[A-Za-z]/, "", l); sub(/\r$/, "", l)
       if (l ~ /^-- tail$/) { em("K", "-"); return }
+      if (l ~ /^ *Summary \[ *[0-9.]+s\] /) { x=l; sub(/^ *Summary \[ *[0-9.]+s\] +/, "", x); sub(/ +$/, "", x); em("M", x); nx=1; return }   # NXREAD: a nextest run and its counts
+      if (l ~ /^ *FAIL \[ *[0-9.]+s\] /) { x=l; sub(/^ *FAIL \[ *[0-9.]+s\] +/, "", x); sub(/^\( *[0-9]+\/[0-9]+\) +/, "", x); em("N", x); nx=1; return }
+      if (l ~ /^ *(FAIL|TIMEOUT|SIG[A-Z0-9]+|ABORT|LEAK|LEAK-FAIL|FLAKY|TERMINATING|TRY [0-9]+ [A-Z-]+)( \+ LEAK)? +\[/) { em("E", "nextest status: " substr(l, 1, 140)); nx=1; return }
+      if (l ~ /^ *off is not main: [0-9]+ failure\(s\):$/) { x=l; sub(/^ *off is not main: /, "", x); em("P", x+0); tw=x+0; return }
+      if (tw > 0) { x=l; sub(/^ +/, "", x); if (x ~ /^\//) { em("Q", x); tw--; return } tw=0 }
       if (l ~ /^ *Running /) { x=l; if (x ~ /\/deps\/[^)]+\)/) { sub(/^.*\/deps\//, "", x); sub(/\).*$/, "", x); sub(/-[0-9a-f]+$/, "", x); em("R", x) } return }
       if (l ~ /^ *Doc-tests /) { em("R", "doctest"); return }
       if (l ~ /^test .+ \.\.\. FAILED$/) { x=l; sub(/^test /, "", x); sub(/ \.\.\. FAILED$/, "", x); em("F", x); return }
@@ -231,8 +236,8 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
       if (l ~ /^GATEEV-VERDICT script=/) { x=l; sub(/^GATEEV-VERDICT /, "", x); em("G", x); return }
       if (l ~ /^ *`-p [^`]+`$/) { x=l; sub(/^ *`/, "", x); sub(/`$/, "", x); em("X", x); return }
       if (l ~ /^error\[E[0-9]+\]|^error: could not compile|\(signal: [0-9]+|^thread .main. panicked|panicked while panicking|^error: (no test target|package ID specification|failed to run|failed to compile)|^Killed$|^memory allocation of [0-9]+ bytes failed/) { em("E", substr(l, 1, 160)); return } }
-    BEGIN { n=0; ov=0; raw=""; fb=0 }
-    /^== rc=[0-9]+ / { if (raw != "") { r=raw; n=0; ov=0; fb=0; while ((getline y < r) > 0) an(y); close(r) } if ($2 != "rc=0") { for (i=1; i<=n; i++) print "@@FI " F " " $3 " " b[i]; if (ov) print "@@FI " F " " $3 " O -" } n=0; ov=0; raw=""; next }
+    BEGIN { n=0; ov=0; raw=""; fb=0; nx=0; tw=0 }
+    /^== rc=[0-9]+ / { if (raw != "") { r=raw; n=0; ov=0; fb=0; nx=0; tw=0; while ((getline y < r) > 0) an(y); close(r); if (nx) em("Z", "raw") } if ($2 != "rc=0") { for (i=1; i<=n; i++) print "@@FI " F " " $3 " " b[i]; if (ov) print "@@FI " F " " $3 " O -" } n=0; ov=0; raw=""; nx=0; tw=0; next }
     { if (match($0, /RAW=\/[^ ;]+/)) { rp=substr($0, RSTART+4, RLENGTH-4); if ((getline rpl < rp) >= 0) { close(rp); raw=rp } }; an($0) }' "$f"   # L9 12 Dec INHERITED (Captain #1): a red step's failing test names, gate bad lines and crash markers
   awk -v F="$f" 'function em(k, v) { if ((k, v) in sn) return; sn[k, v]=1; if (n < 200) b[++n]=k " " v }
     function an(l,  x) { gsub(/\033\[[0-9;]*[A-Za-z]/, "", l); sub(/\r$/, "", l)
@@ -5262,7 +5267,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-24.cut23+rvcarry+apionly+fgcase1+icerec42+rc2nd+lkpin+sec:'   # L9 25 Dec LKPIN (staged; the observer via XO to clear): the T:lk-build pin also knows the launcher text of 24 Dec
+GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec NXREAD (staged; the observer via XO to clear): INHERITED reads a red nextest step and the tripwire's listed differences
+# was: GRADE_VERSION = '2026-12-24.cut23+rvcarry+apionly+fgcase1+icerec42+rc2nd+lkpin+sec:'   # L9 25 Dec LKPIN (staged; the observer via XO to clear): the T:lk-build pin also knows the launcher text of 24 Dec
 # was: GRADE_VERSION = '2026-12-24.cut23+rvcarry+apionly+fgcase1+icerec42+rc2nd+sec:'   # L9 24 Dec: EVAL-PROMPT-ONLY withdrawn (the observer via XO): routing-eval NOT-RUN and NO-DATA leave every single change
 # was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+apionly+fgcase1+icerec42+sec:'   # L9 24 Dec FG-CASE1 (observer 12:31 AEDT via XO): a FEATURE-GATE line whose gated files the change does not edit is dropped on main when the daily run covers them
 # was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+apionly+sec:'   # L9 24 Dec API-ONLY-AT-CUT (staged; Captain GO via XO pending): check-api-only-build MISSING/CB off the per-PR need
@@ -7065,13 +7071,59 @@ INH_PRLESS_RE = re.compile(r'[0-9]{4,}')
 INH_R_RE = re.compile(r'R: (T:\S+) newest rc=([0-9]+) \(([^()\s]+)\)(?:: .*)?', re.S)
 INH_G_RE = re.compile(r'G: gated row (\S+) has no rc-0 step at this head \(red rc=[0-9]+\)')
 
+INH_NXSUM_RE = re.compile(r'([0-9]+) tests? run: [0-9]+ passed(?: \([0-9]+ slow\))?(?:, ([0-9]+) failed)?(?:, [0-9]+ skipped)?')
+INH_NXNAME_RE = re.compile(r'([A-Za-z0-9_.-]+)(?:::(?:(?:bin|example|bench|proc-macro)/)?([A-Za-z0-9_.-]+))? ([A-Za-z0-9_][^ ]*)')
+INH_TRIPWIRE = 'off_is_main_tripwire'
+
+def inh_tripwire(it, ev):
+    """Pure. NXREAD (L9 25 Dec): the off-is-main tripwire is ONE test that lists every difference it finds, so its name says
+    nothing about WHICH difference is red. It is never an item by its name: each listed difference is. (items, None), or (None,
+    why) when the list is absent, is there more than once, is not whole, or more than one test of that file failed."""
+    tw = sorted(x for x in it if INH_TRIPWIRE in x)
+    if not tw: return it, None
+    n = [int(v) for k, v in ev if k == 'P']; q = [re.sub(r'\s+', ' ', v).strip() for k, v in ev if k == 'Q']
+    if len(tw) != 1: return None, f'{len(tw)} tests of the off-is-main tripwire failed; only its one listing test can be read'
+    if len(n) != 1: return None, f'the off-is-main tripwire is red with {len(n)} list(s) of differences, not one'
+    if n[0] < 1 or len(q) != n[0] or len(set(q)) != n[0]: return None, f'the off-is-main tripwire says {n[0]} difference(s) and {len(set(q))} are listed'
+    return (it - set(tw)) | {f'{tw[0]}::{x}' for x in q}, None
+
+def inh_nextest(ev):
+    """Pure. NXREAD: (items, None) or (None, why) for a red step that ran cargo nextest. Items are named as a cargo step names
+    them (<test binary>::<test>, a lib by its crate), so a base row of either form is evidence. Fail closed: only a step read
+    from its whole raw output; every Summary in the exact full-run form (a run nextest stopped early says "n/m tests run");
+    the failures the Summaries count must be exactly the distinct FAIL lines; nothing of another runner in the same step."""
+    kinds = {k for k, _ in ev}
+    if 'Z' not in kinds: return None, 'a nextest step without its whole raw output (no RAW= line)'
+    mixed = sorted(kinds & set('FSTRXVWBGK'))
+    if mixed: return None, f'a nextest step with the output of another runner in it ({"".join(mixed)})'
+    failed = 0; runs = [v for k, v in ev if k == 'M']
+    for v in runs:
+        m = INH_NXSUM_RE.fullmatch(v)
+        if not m: return None, f'a nextest summary that is not a whole plain run: {v[:90]}'
+        failed += int(m.group(2) or 0)
+    it = set()
+    for v in (v for k, v in ev if k == 'N'):
+        m = INH_NXNAME_RE.fullmatch(v)
+        if not m: return None, f'unreadable nextest failure {v[:90]}'
+        it.add(f'{(m.group(2) or m.group(1)).replace("-", "_")}::{m.group(3)}')
+    if not runs or failed < 1 or failed != len(it): return None, f'nextest counts {failed} failed in {len(runs)} run(s) but names {len(it)}'
+    return frozenset(it), None
+
 def inh_items(ev):
+    """Pure. (items, None) or (None, why): [`_inh_items`], with the off-is-main tripwire read by its listed differences."""
+    it, err = _inh_items(ev)
+    if err: return None, err
+    it, err = inh_tripwire(it, ev)
+    return (frozenset(it), None) if not err else (None, err)
+
+def _inh_items(ev):
     """Pure. (frozenset of items, None) or (None, why) for one red step's @@FI events [(kind, payload), ...]."""
     if not ev: return None, 'no failing-item record for this step (a row from before the INHERITED emitter, or nothing printed)'
     ks = [k for k, _ in ev]
     if 'O' in ks: return None, 'more than 1500 failure lines (overflow)'
     e = [v for k, v in ev if k == 'E']
     if e: return None, 'compile error / crash marker: ' + e[0][:100]
+    if 'M' in ks or 'N' in ks: return inh_nextest(ev)
     vit = {v for k, v in ev if k == 'V'}
     wl = [v for k, v in ev if k == 'W']
     if vit or wl:   # the vector suite: per-suite counts must equal its named failures; every bad line must be a suite failure
