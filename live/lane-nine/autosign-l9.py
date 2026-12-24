@@ -5172,7 +5172,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+sec:'   # L9 24 Dec RV-CARRY (staged; Captain to answer)
+GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+apionly+sec:'   # L9 24 Dec API-ONLY-AT-CUT (staged; Captain GO via XO pending): check-api-only-build MISSING/CB off the per-PR need
+# was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+sec:'   # L9 24 Dec RV-CARRY (staged; Captain to answer)
 # was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+sec:'   # L6 24 Dec EVAL-PROMPT-ONLY (XO GO, L9 OK): routing-eval still refuses a change editing the prompt/tools/eval
 # was: GRADE_VERSION = '2026-12-23.cut23+sec:'   # L9 23 Dec CUT-CAPTAIN-23DEC (Captain 21:25 AEDT via XO, install first): a missing gated row, a FEATURE-GATE compile line, routing-eval arm NOT-RUN and NO-DATA no longer refuse; a gate that ran RED still does
 # was: GRADE_VERSION = '2026-12-23.scope+sec+evalown:'   # L6 23 Dec EVALOWN (Captain GO, observer word via XO; value set by L9): routing-eval refuses only a change whose own diff moves a digest (reval_own_diff)
@@ -6912,15 +6913,7 @@ def fgate_keep_fn(p, H, frc, mb, cover=None, gn_notes=None):
         if k == FG_API_ONLY:
             if fbf_ is None: return 'changed files unreadable (fail closed)'
             if FG_API_ONLY in fbf_ or 'scripts/test-check-api-only-build.sh' in fbf_: return 'the PR edits the gate itself'
-            clo_ = api_only_closure(lambda pth: sh(['git', '-C', G, 'show', f'{H}:{pth}']))   # L9 12 Dec API-ONLY-CLOSURE
-            for n_, d_ in fbdirs_.items():
-                if clo_ is not None and n_ not in clo_: continue   # not built by cargo check -p sample_project-api --no-default-features
-                fsrc_ = [f_ for f_ in fbf_ if not re.match(re.escape(d_) + r'/(?:tests|benches|examples)/', f_)]   # lib + bins only: no test target
-                if not any(f_.startswith(d_ + '/') for f_ in fsrc_): continue
-                ct_ = sh(['git', '-C', G, 'show', f'{H}:{d_}/Cargo.toml'])
-                r_ = fgate_touch(d_, '', fsrc_, fbtxt_, ct_[1] if ct_[0] == 0 else None)
-                if r_: return f'{n_}: {r_}'
-            return None if fbdirs_ or not any(f_.endswith('.rs') or f_.endswith('Cargo.toml') for f_ in fbf_) else 'changed Rust outside a known crate (fail closed)'
+            return None   # L9 24 Dec API-ONLY-AT-CUT (Captain GO pending): a MISSING / CB check-api-only-build moves to the cut (daily full run, api-other group); a red run at the head still blocks (FG_R_RE)
         cr_, ft_ = re.fullmatch(r'([A-Za-z0-9_.-]+)\[([^\]]+)\]', k).groups()
         d_ = fbdirs_.get(cr_)
         ct_ = sh(['git', '-C', G, 'show', f'{H}:{d_}/Cargo.toml']) if d_ else (1, '')
