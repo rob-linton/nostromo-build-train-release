@@ -180,8 +180,14 @@ if [ -n "$FAST" ]; then
     FE_PID=$!
   fi
   FQ=$(echo "$F,cluster-mode" | tr ',' '\n' | sed 's#^#sample_project-api/#' | paste -sd, -)
+  # L9 24 Dec (XO YES, on the observer's question): a Rust COMPILE red is written the moment its step ends, as chat-test's
+  # is (TC-EARLY; the pass carries on and TC-VERDICT is unchanged). Only clippy-workspace(compile) and a red
+  # check-shipped-features: a lint-only clippy red and a disk stop are not compile reds. Same off switch: ~/l9tc/early-red.off.
+  early_rust() { [ -n "$FAST" ] && [ ! -e "$T/early-red.off" ] || return 0; local w; for w in $REDS; do [ "$w" = "$1" ] && echo "TC-EARLY RED mode=$M tip=$TIP utc=$(now) reds: $w (the pass carries on)"; done; return 0; }
   step rust clippy-workspace bash -c 'cd backend && cargo clippy --locked --workspace --all-targets --keep-going -j8 -- -D warnings'
+  early_rust "clippy-workspace(compile)"
   step rust check-shipped-features bash -c "cd backend && cargo check --locked --workspace --all-targets --keep-going -j8 --features $FQ"
+  early_rust check-shipped-features
   # L9 20 Dec (observer 20:16 AEDT via XO, delegated; not the Captain's words): compile every TEST feature set the
   # gated-row manifest (scripts/buildtrain/rr/gated-rows.tsv, at this tip) lists, all at once (compile only, beside
   # check-shipped-features, which turns test features on for sample_project-api alone). Why: #87667's sample_storage-api test
