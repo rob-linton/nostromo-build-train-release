@@ -1,3 +1,1 @@
-cd ~/review_lane/detached
-for t in l6q22-62027383-2m l6prn-6eb231f8-n l6one18855-6eb231f8-2i l1kn-b687bd10-2b l3r2b-8a0e01dd-m; do f=$t.log; echo "#### $t $( [ -f $f ] && grep -aE '^== rc=[1-9]' $f | tr '\n' ' ')"; [ -f $f ] || continue
- g=$(ls ~/review_lane/raw/gate-logs/$t-fd-*.log 2>/dev/null | tr '\n' ' '); for x in $f $g; do grep -aE '^ *(FAIL|SIGABRT|SIGSEGV|TIMEOUT) +\[|^test [^ ]+ \.\.\. FAILED|panicked at|^ *[0-9:+-]+ [^:]*: (Expected|Actual)|^ *(Expected|Actual):|Some tests failed|^ +left:|^ +right:|\[E\]$|Error: ' $x | sed -E 's#/home/builduser/[^ ]*/remote-wt/[0-9a-f-]+/##g' | sort -u | head -n 14 | cut -c1-330; done; done
+f=$1; grep -avE 'grep -' $f | grep -aE '^[0-9]+:[0-9]+ \+[0-9]+ (~[0-9]+ )?-[0-9]+' | awk '{m="";for(i=2;i<=4;i++) if($i ~ /^-[0-9]+/) m=$i; sub(/:$/,"",m); if(m!=p){print; p=m}}' | sed -E 's#/home/builder[^ ]*/chat/##' | cut -c1-230 | head -12; grep -aE -A3 'Expected:' $f | grep -v 'grep -' | head -24 | cut -c1-200
