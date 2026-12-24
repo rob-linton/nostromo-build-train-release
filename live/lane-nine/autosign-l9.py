@@ -3624,6 +3624,32 @@ def gate_row_label(key):
     """The step label queue-X-gaterow gives a gate: T:$(basename <script> .sh) (a .py keeps its extension)."""
     b = os.path.basename(key.split()[0]); return b[:-3] if b.endswith('.sh') else b
 
+# L9 25 Dec PQBP (#89507; XO order; the observer via XO to clear): ONE key, "<_PQBP> --build-proof". The script ends that form on its own line
+# (:165 at 58ba3b9d, printed only when the feature build is refused on all three strings, then exit 0), which no generic rule reads. It is
+# credited here and nowhere else, so gate_evidence is unchanged for every form of the script (--manifests, --tree, --self-test, bare).
+_PQBP = 'scripts/check-test-only-pq-keyring-not-shipped.sh'
+_PQBP_CMD = re.compile(r'env -C \.\. bash scripts/check-test-only-pq-keyring-not-shipped\.sh --build-proof')
+_PQBP_LINE = 'TEST-ONLY-PQ-KEYRING-NOT-SHIPPED BUILD-PROOF VERDICT=PASS profile=release the feature build carries all three strings and is refused'
+
+def pq_build_proof_covered(logs):
+    """Pure. The NEWEST record of _PQBP at this head decides; only a record whose one readable command is another form of the script is
+    passed over. It needs: one step command, exactly the --build-proof one; its step rc 0; GATEEV rc 0, src=repo, bad 0, sbad 0;
+    any GATE-CMD line naming exactly --build-proof; no denied header word; and the script's own whole last line."""
+    lab_ = 'T:' + gate_row_label(_PQBP); c = []
+    for f_, v_ in (logs or {}).items():
+        ev = ((v_ or {}).get('gateev') or {}).get(_PQBP)
+        if not ev: continue
+        gi = [x.strip() for x in ev.get('gi') or []]
+        if len(gi) == 1 and _PQBP in gi[0] and '--build-proof' not in gi[0]: continue
+        c.append((v_.get('mtime', 0), f_, ev, gi, [rc_ for l_, rc_ in v_.get('steps', []) if l_ == lab_]))
+    if not c: return False
+    _, _, ev, gi, rcs = max(c, key=lambda x: (x[0], x[1]))
+    if len(gi) != 1 or not _PQBP_CMD.fullmatch(gi[0]) or rcs != [0]: return False
+    if ev.get('rc') != 0 or ev.get('src') != 'repo' or ev.get('bad') != 0 or ev.get('sbad') != 0: return False
+    if any(tuple(g_) != (lab_, _PQBP, '--build-proof') for g_ in ev.get('gcmd') or []) or len(ev.get('gcmd') or []) > 1: return False
+    if ev.get('gw') is None or any(gate_env_denied(_PQBP, w_) for w_ in ev['gw']): return False
+    return (ev.get('final') or '') == _PQBP_LINE
+
 def arm_notrun_covered(key, newest, logs, backend_touched=None, readers_block=NTR_READERS_UNREAD, lock_only=None):
     """XO 2 Dec rule: an arm step that did NOT run (train2 skipped / rc 97) counts only when the same gate has a green
     gate row at THIS head: newest[T:<label>] rc 0 AND that log's GATEEV for the same script passes gate_evidence (the
@@ -3631,6 +3657,7 @@ def arm_notrun_covered(key, newest, logs, backend_touched=None, readers_block=NT
     # L9 13 Dec STV (XO yes, item 2): the five spellings of a self-test run (--self-test, --selftest, self-test, selftest) all take ONLY this route
     if len(key.split()) == 2 and key.split()[1] in SELFTEST_ARG_SPELLINGS: return selftest_row_covered(key.split()[0], newest, logs)   # L9 13 Dec STX (L6 fixture, over-credit): a "<script> --self-test" key is credited ONLY by its +self-test row, never by the plain T:<script> route below (a bare run is not a self-test run)
     # was: L9 6 Dec (XO GO, #85810 gd): an arm "<script> --self-test" step is covered by its green T:<stem>+self-test row (selftest_row_covered: one exact launcher line, gate_evidence); else as before
+    if key == _PQBP + ' --build-proof': return pq_build_proof_covered(logs)   # L9 25 Dec PQBP
     sc = os.path.basename(key.split()[0]); ka = ' '.join(key.split()[1:]); lab_ = 'T:' + gate_row_label(key)
     # L9 13 Dec GC3 (XO (B) + observer review of .50 GC2): an args key, where any record at this head carries GATE-CMD lines,
     # is credited ONLY by the NEWEST record (any row at this head) whose GATE-CMD names exactly the key args: that row's own
