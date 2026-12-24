@@ -538,6 +538,30 @@ def t_budget_longest_idle_slot_first():
     ok("a slot under a REUSE-HOLD reads busy and is treated as live", y_l6["path"] not in paths(J.plan(inv([sx, held], free=1000 * GB), cfg(), refs())))
 
 
+def t_guest_target_only_after_a_day_without_a_write():
+    # the observer, 25 Dec 2026 06:15 AEDT: 23 h ago stays, 25 h goes, a slot with a live row stays whatever the age
+    H = 3600
+    g = lambda s, h, **kw: target(s, "remote-target-guest", used=NOW - h * H, size=20 * GB, **kw)
+    c = cfg(guest_idle_h=24)
+    young, old = g("a", 23), g("b", 25)
+    live, waits, picked, rowed = g("c", 400), g("d", 400), g("e", 400), g("f", 400)
+    warm = target("h", used=NOW - 9 * 86400, size=30 * GB)
+    S = [slot("a", [young], lock_mtime=NOW - 9 * 86400), slot("b", [old], lock_mtime=NOW - 2 * H), slot("c", [live], lock1="busy", lock2="busy", lock_line="HOLDER x"),
+         slot("d", [waits], nproc=1, procs=[7]), slot("e", [picked]), slot("f", [rowed]), slot("h", [warm], lock_mtime=NOW - 9 * 86400)]
+    r = refs(picked={"e": 60}, rows=[{"slot": "f", "tag": "x-12345678-f", "state": "running"}])
+    acts, kept = J._judge(inv(S, free=1000 * GB), c, r)
+    kept, got = dict(kept), paths(acts, "clean-target")
+    ok("GUEST: written 23 h ago stays, and the reason says so", young["path"] not in got and "goes only after 24 h" in kept.get(young["path"], ""))
+    ok("GUEST: 25 h without a write goes, before every other warm target, though its slot was used 2 h ago", got == [old["path"], warm["path"]])
+    ok("GUEST: a slot with a lock holder, a process, a fresh pick or a running row keeps it whatever its age", all("its slot is in use" in kept.get(t["path"], "") for t in (live, waits, picked, rowed)))
+    ok("GUEST: exactly 24 h goes, one second less stays", paths(J.plan(inv([slot("a", [g("a", 24)])], free=1000 * GB), c, refs())) != []
+       and paths(J.plan(inv([slot("a", [dict(g("a", 24), top_mtime=NOW - 24 * H + 1)])], free=1000 * GB), c, refs())) == [])
+    ok("GUEST: a last write that was not read keeps it", paths(J.plan(inv([slot("a", [dict(g("a", 99), top_mtime=0, fp_mtime=0)])], free=1000 * GB), c, refs())) == [])
+    ok("GUEST: under the 50% line nothing goes", paths(J.plan(inv([slot("b", [old])], free=5100 * GB), c, refs())) == [])
+    ok("GUEST: with 0 (the default) it is a warm target like any other", J.DEFAULTS["guest_idle_h"] == 0 and paths(J.plan(inv([slot("a", [young])], free=1000 * GB), cfg(), refs())) == [young["path"]])
+    ok("GUEST: the l6 target of an idle slot is judged as before", paths(J.plan(inv([slot("a", [target("a", used=NOW - 60), young])], free=1000 * GB), c, refs())) == [target("a")["path"]])
+
+
 def t_offload_keys():
     dead, older = okey("l3-wt15000-95d12cf8", idle_h=30), okey("l1-wt14000-11112222", idle_h=300)
     young = okey("l2-wt16000-33334444", idle_h=23)
@@ -1608,6 +1632,32 @@ def t_host_checks_again_before_acting():
        [r["result"] for r in res] == ["skipped", "deleted"] and "ceiling" in res[0]["why"] and not any("override" in r for r in res) and os.path.isdir(P["f_l6"]))
     for p in mine:
         stop(p)
+    c.close()
+
+
+def t_guest_target_is_dated_again_on_the_host():
+    root, P, mine = build(live_procs=False)
+    conf, c, roots = setup(root, P, guest_idle_h=24)
+    one = [{"action": "clean-target", "act": True, "path": P["a_guest"]}]
+    deps = os.path.join(P["a_guest"], "debug", "deps")
+    os.makedirs(deps, exist_ok=True)
+    now = time.time()
+    def written(h):
+        age(P["a_guest"], 40 * 3600); os.utime(deps, (now - h * 3600, now - h * 3600))
+    def result(cf):
+        rc, out, err = runner(HOST, J.apply_script(cf, one))
+        return J.parse_results(out)[0][0]
+    written(23)
+    r = result(conf)
+    ok("GUEST host: written 23 h ago, by its deps folder alone: skipped, and still there", r["result"] == "skipped" and "written since the plan" in r["why"] and os.path.isdir(P["a_guest"]))
+    written(25)
+    lk = os.path.join(root, "locks", "BUILD-VM-IN-USE-A.lock")
+    was = open(lk).read(); open(lk, "w").write("HOLDER {}\n")
+    r = result(conf)
+    ok("GUEST host: 25 h old but a row holds the slot: still there", r["result"] == "skipped" and os.path.isdir(P["a_guest"]))
+    open(lk, "w").write(was)
+    r = result(conf)
+    ok("GUEST host: 25 h old and the slot idle: gone, and the slot's l6 target is not touched", r["result"] == "deleted" and not os.path.exists(P["a_guest"]) and os.path.isdir(P["a_l6"]))
     c.close()
 
 

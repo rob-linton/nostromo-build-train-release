@@ -127,6 +127,9 @@ DEFAULTS = {
     "worktree_grace_s": 600,       # an orphan worktree is older than the row limit plus this
     "stale_days": 7,               # a stale family has had no file activity for this long (read to depth 3)
     "min_target_gb": 1,            # a target measured smaller than this is not worth a cold build
+    # a slot's guest target (GUEST_TARGET) goes only when nothing was written in it for this many hours, and then before every other
+    # warm target (the observer, 25 Dec 2026: four of them, 183 GiB, had no write for 33 h). 0 = like any other target.
+    "guest_idle_h": 0,
     "max_actions": 200,            # actions in one pass, at most (the pass also stops starting them at apply_budget_s)
     # offload keys (~/offload/<key>/{wt,target,tmp,out}, written by the product repo's scripts/buildtrain/offload/
     # offload.sh): nothing removes them. A key no process names, untouched at its top level for offload_idle_h, goes on
@@ -175,6 +178,7 @@ SAFE_PATH = re.compile(r"^/[A-Za-z0-9._@+=/-]+$")
 ROW_WT = re.compile(r"^([0-9a-f]{40})-([0-9]{9,11})$")
 RECLAIM = re.compile(r"\.reclaim-[0-9]{8}T[0-9]{6}Z$")
 TARGET_PREFIX = "remote-target-"
+GUEST_TARGET = "remote-target-guest"
 ACTION_KIND = {"delete-leftover": "reclaim", "remove-offload": "offload", "remove-gatearm": "cwt", "remove-worktree": "worktree",
                "remove-family": "family", "clean-target": "target", "clean-tmp": "tmp"}
 ANY_LOAD = ("reclaim", "offload", "gatearm")      # these act at any load; the IO-BRAKE paces them
@@ -462,13 +466,13 @@ tmp_candidates() {   # $1 temp folder, $2 list|summary: its entries this user ow
       printf "{\"k\":\"tmp\",\"dir\":\"%s\",\"removable\":%d,\"in_use\":%d,\"kept_by_name\":%d,\"odd_names\":%d,\"special\":%d,\"cap\":%d,\"families\":[%s],\"oldest\":[%s]}\n", dir, n, inuse, kept, odd, special, cap, fams, old }
   ' role=inuse <(printf '%s\n' "$INUSE") role=keep <(printf '%s\n' "$TMP_KEEP_NAMES") role=cand -
 }
-target_times() {   # $1 cargo target -> TM (newest time of its top level), FM (newest time of its */.fingerprint folders)
+target_times() {   # $1 cargo target -> TM (newest time of its top level), FM (newest time of its */.fingerprint and */deps folders)
   local m n
   TM=0; FM=0
   while read -r m n; do
     [[ "$m" =~ ^[0-9]+$ ]] || continue
-    case "$n" in */.fingerprint) [ "$m" -gt "$FM" ] && FM=$m;; *) [ "$m" -gt "$TM" ] && TM=$m;; esac
-  done < <(stat -c '%Y %n' -- "$1" "$1"/* "$1"/.[!.]* "$1"/*/.fingerprint 2>/dev/null)
+    case "$n" in */.fingerprint|"$1"/*/deps) [ "$m" -gt "$FM" ] && FM=$m;; *) [ "$m" -gt "$TM" ] && TM=$m;; esac
+  done < <(stat -c '%Y %n' -- "$1" "$1"/* "$1"/.[!.]* "$1"/*/.fingerprint "$1"/*/deps 2>/dev/null)
 }
 scope_on() { [[ " $SCOPES " == *" $1 "* ]]; }
 newest() {   # $1 folder -> NEWEST: the newest modification time to depth 3 (epoch), "" when it was not all read
@@ -723,6 +727,7 @@ exit 0
 '''
 
 APPLY_SH = r'''
+GUEST_IDLE_S=@@GUEST_IDLE_S@@
 RESTORE_FREE_PCT=@@RESTORE_FREE_PCT@@
 URGENT_FREE_PCT=@@URGENT_FREE_PCT@@
 OFF_AGE=@@OFF_AGE@@
@@ -878,6 +883,11 @@ do_target() {   # one warm cargo target of an idle slot: renamed aside (atomic),
   [ $((FREE * 100)) -lt $((TOTAL * RESTORE_FREE_PCT)) ] || { WHY="free space is back at the restore line: the budget needs no more"; return; }
   gate_load || { WHY="load1 $LOAD1 is at or over the ceiling $LOADMAX"; return; }
   slot_idle_now "$d" "$slot" || return
+  if [ "$n" = remote-target-guest ] && [ "$GUEST_IDLE_S" -gt 0 ]; then      # read again here: a row may have built in it since the plan
+    target_times "$p"; [ "$FM" -gt "$TM" ] && TM=$FM
+    [ "$TM" -gt 0 ] || { WHY="its last write could not be read"; return; }
+    [ $(($(printf '%(%s)T' -1) - TM)) -ge "$GUEST_IDLE_S" ] || { WHY="written since the plan: a guest target goes only after $((GUEST_IDLE_S / 3600)) h with no write"; return; }
+  fi
   aside="$p.reclaim-$TS"; bl="$p.buildlock"
   if [ -f "$bl" ] && [ -r "$bl" ]; then
     { if flock -n 9; then rename_aside "$p" "$aside"; rc=$?; else rc=75; fi; } 9<"$bl"
@@ -1210,7 +1220,7 @@ def apply_script(cfg, actions, keep_names=None):
         elif path.startswith(root + "/") and "/../" not in path + "/":
             lines.append(kind + "\t" + path)
     return _common(cfg, keep_names) + _fill(
-        APPLY_SH, RESTORE_FREE_PCT=100 - cfg["restore_used_pct"], URGENT_FREE_PCT=100 - cfg["urgent_used_pct"],
+        APPLY_SH, GUEST_IDLE_S=cfg["guest_idle_h"] * 3600, RESTORE_FREE_PCT=100 - cfg["restore_used_pct"], URGENT_FREE_PCT=100 - cfg["urgent_used_pct"],
         OFF_AGE=cfg["offload_idle_h"] * 3600, TMP_RESERVE=cfg["apply_budget_s"] // 4 if last and lines else 0,
         STALE_S=cfg["stale_days"] * 86400, APPLY_S=cfg["apply_budget_s"], NEVER_TOP=shlex.quote(cfg["never_top"]),
         PSI_FILE=shlex.quote(_abs(cfg["io_pressure_file"])), BRAKE_AVG10=cfg["io_brake_avg10"], BRAKE_SLEEP=cfg["io_brake_sleep_s"],
@@ -1968,10 +1978,15 @@ def _judge(inventory, config, references):
                     why = "its slot is in use: " + whynot
                 if not why and t.get("bytes") is not None and t["bytes"] < config["min_target_gb"] * GB:
                     why = "only %.1f GB: not worth a cold build" % (t["bytes"] / GB)
+                guest = t.get("name") == GUEST_TARGET and config["guest_idle_h"] > 0
+                if not why and guest and last_used(t) is None:
+                    why = "its last write could not be read"
+                if not why and guest and now - last_used(t) < config["guest_idle_h"] * 3600:
+                    why = "written %d s ago: a guest target goes only after %d h with no write" % (now - last_used(t), config["guest_idle_h"])
                 if why:
                     kept.append((t["path"], why))
                 else:
-                    cands.append((slot_last_used(s) or now, last_used(t) or now, -(t.get("bytes") or 0), t["path"], t, ev))
+                    cands.append((0 if guest else 1, slot_last_used(s) or now, last_used(t) or now, -(t.get("bytes") or 0), t["path"], t, ev))
         for e in inventory.get("centries") or []:        # a cargo target in a worktree folder (~/gatearm/target-sampleci-embed)
             if e.get("kind") != "target":
                 continue
@@ -1985,8 +2000,8 @@ def _judge(inventory, config, references):
             if why:
                 kept.append((e["path"], why))
             else:
-                cands.append((last_used(e) or now, last_used(e) or now, -(e.get("bytes") or 0), e["path"], e, {"procs": 0}))
-        for slot_used, used, _, _, t, ev in sorted(cands, key=lambda c: c[:4]):
+                cands.append((1, last_used(e) or now, last_used(e) or now, -(e.get("bytes") or 0), e["path"], e, {"procs": 0}))
+        for _, slot_used, used, _, _, t, ev in sorted(cands, key=lambda c: c[:5]):
             if projected >= restore:
                 kept.append((t["path"], "the budget is met before its turn (its slot was last used %d s ago)" % (now - slot_used)))
                 continue
