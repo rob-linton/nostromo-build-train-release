@@ -55,7 +55,9 @@ while read -r p H au lb; do n=$((n+1)); h8=${H:0:8}
   # reader wait overlap). The `hold` label and rr/autoarm/held-by-name.txt still skip (those are "spend nothing" holds).
   [ -e "$RR/HOLD-$p.txt" ] && say "HELD-ARM #$p $h8 rr/HOLD-$p.txt: armed anyway (a hold stops the merge, not the arm)"
   grep -qxF "$p" $A/held-by-name.txt 2>/dev/null && { s=$((s+1)); say "SKIP #$p $h8 held by name (rr/autoarm/held-by-name.txt)"; continue; }
-  case "$lb" in *",hold,"*) s=$((s+1)); say "SKIP #$p $h8 held by name (hold label)"; continue;; esac
+  # L6 24 Dec (optimiser 22:53 AEDT, install first): the label skips only when there is NO rr/HOLD-<PR>.txt (a label with a file
+  # is the same reader-line hold: armed; the merge stays held). A label alone and held-by-name.txt still skip.
+  [ -e "$RR/HOLD-$p.txt" ] || case "$lb" in *",hold,"*) s=$((s+1)); say "SKIP #$p $h8 held by name (hold label)"; continue;; esac
   [[ $p =~ ^[0-9]+$ && $H =~ ^[0-9a-f]{40}$ ]] || { s=$((s+1)); say "SKIP bad list line ($p ${H:0:12})"; continue; }
   gp=0; case "$au" in app/*|dependabot*) gp=1;; esac; grep -qxF "$au" "$RR/GUESTS" 2>/dev/null && gp=1
   if [ $gp = 1 ]; then GS=$RR/guest-state; mk=$GS/armed-$p-$h8; gu=l6-guestarm-$p-$h8
