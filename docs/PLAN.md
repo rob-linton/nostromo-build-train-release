@@ -874,4 +874,11 @@ hours (`train/bin/measure/pr_flow.py`; live). It lapsed from the crash of 24 Dec
 - In place of raising the slots in steps: "just go straght away with 63 slots and load them up, dont scale up slowly or test or anything
   else", then [private quotation omitted]. He knew the estimate of about 300 of 384 GB.
 - One fixed public address, bound in the same stop. The two automatic brakes stay; the load brake follows its own rule of 3 x processors.
-- The size after the 27 December package is his and not decided.
+- The size after the 27 December package is his. Decided 25 Dec 01:10 AEDT, below.
+
+## The Captain's ruling of 25 Dec 2026, about 01:10 AEDT (/blockers in the optimiser session, answered in text)
+
+1. What size should the build machine be after the 27 December package: stay at 96 processors until release 44 is final, go back to 48, or
+   decide later? A: "keep 96 until release 44 is final". He was shown: list price $6.05 against $3.81 an hour, about $54 a day more; up to
+   38 rows waiting on the morning of 24 December at 28 slots; since 21:00 AEDT almost no waits, load over 48 for 61% of the minutes and
+   more than 28 slots busy for 31%. **Trigger:** 44 FINAL. The size after that is his; ask him then. No resize and no stop before it.
