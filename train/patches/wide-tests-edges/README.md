@@ -1,6 +1,7 @@
 # wide-tests-edges (A249): tests that count a whole folder run when the folder changes
 
-**State: STAGED 25 Dec 2026, about 02:05 AEDT. Not live.** Order: the XO, 25 Dec 01:38 and 01:51 AEDT, from L16's list of tests
+**State: STAGED and OFF. It waits for the Captain's word** (the observer and the XO, 25 Dec 2026 about 02:03 AEDT: what runs on each
+change is widened by the Captain alone). The same tests on main: `train/patches/tip-scanners/`. Order: the XO, 25 Dec 01:38 and 01:51 AEDT, from L16's list of tests
 nobody runs. Route: the observer reads, lane 6 installs.
 
 In plain English: some tests read a whole folder and fail when anything in it breaks a rule. Until now they ran only when their own
@@ -15,11 +16,11 @@ file was edited, so a change could break one and merge green. Two new steps run 
 | (r) `T:edge-backend-scanners` | any `backend/crates/*/src/**.rs` | the `always` lines of the product's `scripts/check-tests-lane-scanners.tsv` (7 programs) | 2 min alone on a quiet machine (build 60 s, run 60 s, most of the run is the 661 migrations of a new test database); about 3 min with load 120 on 96 processors |
 
 **What it would have caught:** #89494 (chat words), #89306 (lake names) and #89094 (device trust) were all red on main on 25 Dec,
-for 1 to 4 hours, with nobody told. The timing rows for this patch found them.
+for 1 to 4 hours, unreported. (#89494 merged after main's last chat pass began, so that check had not yet had its chance.) The timing rows for this patch found them.
 
 **Cost:** over the seven days to 25 Dec, 55 merges a day touched `chat/lib`, 29 the word files, 16 `sampleci-mcp/src` and 90 a backend
-`src` file. Each merge is about 2.4 rows over its heads, so roughly 1.4 h (chat) and 7 h (scanners) of slot time a day, estimated,
-of 1,536. Neither step is the longest in a normal row, so with free slots a change waits no longer.
+`src` file. Each merge is about 2.4 rows over its heads, so roughly 1.4 h (chat) and 7 h (scanners; 11 h at 3 minutes) of slot time a day,
+estimated, of 1,536. In a row that has already built the API's tests the scanners took 1 min 46 s at load 120 (`optsb-c6602ee0-2f`). Neither step is the longest in a normal row, so with free slots a change waits no longer.
 
 **The XO's limits, kept in the code's comment:** (r) reads only the `always` lines, and never takes more than 3 minutes. The
 `if-built` lines need the API's tests (8 to 11 minutes) and stay out.
