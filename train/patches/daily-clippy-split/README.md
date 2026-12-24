@@ -1,6 +1,8 @@
 # A255: the daily run's clippy job in two halves, one compiler at a time (25 Dec 2026)
 
-**State: built, on trial; not installed. Install `v2/`.** The files in this folder's root are the first form, kept for their shas. It sits on top of A252 v3 (`train/patches/daily-lane-ignored/v3/`): `run.sh` and
+**State: built, on trial; not installed. Install `v3/`, after A256
+(`train/patches/daily-no-lost-step/`).** The root and `v2/` are earlier forms, kept for their shas. `v3/run.sh` is A256's with the
+clippy line changed, nothing else; `bash v3/test-clippy-split.sh <folder>` 39 of 39. It sits on top of A252 v3 (`train/patches/daily-lane-ignored/v3/`): `run.sh` and
 `groups.tsv` here contain A252's lines, so install A252 first or both together (with A252's `steps.main.txt`).
 
 **Why.** On 24 Dec at 18:54Z the job `rest clippy` (000000000000, main 2d38f8ac) lost its machine in its first step, exit 143, with
@@ -25,5 +27,5 @@ before. The repo's 22 full-run tests pass with the files in place.
 **Trial.** `full-run/main-clippyhalf-20261224` at main 2d38f8ac: both halves, nothing else. Not proven until it ends: that each half
 stays clear of the memory limit and under the 355-minute stop.
 
-**Install.** When today's run has ended and `train-fullrun-daily-main.service` is inactive: copy `v2/`'s `run.sh`, `groups.tsv` and
+**Install.** When today's run has ended and `train-fullrun-daily-main.service` is inactive: copy `v3/`'s `run.sh`, `groups.tsv` and
 `rest.yml` to `train/github-full-run/runner/` and the test to `train/tests/`, run the test, one commit. **Undo:** revert it.
