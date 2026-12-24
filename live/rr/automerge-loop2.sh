@@ -89,6 +89,10 @@ while [ $(date +%s) -lt $end ]; do
       # base/stacked, head moved, NOT-ARM gate row). Union RED/HELD the chain reads itself. Any other REFUSE (union pending,
       # gh/CI blips) is timed: past AML_WAIT_MAX (90 min; AML_WAIT_MAX_CHAIN 4 h for a pending union) it is written as an
       # IN-ORDER-TIMEOUT skip. This loop still tries every line each round (it never stops at the first refusal).
+      # L6 24 Dec (observer via XO, loop fault #88992 retried every 90 s): "sim: HEAD-MOVED" = the PR head moved after the signer
+      # queued this line. DROP the line (the signer queues the new head when it signs it); never retry it each round.
+      *"REFUSE #$p sim: HEAD-MOVED"*) python3 /var/tmp/lane-nine/qedit.py $Q drop $p $h >/dev/null
+        echo "DROPPED-HEAD-MOVED #$p ${h:0:8} (queue line dropped; the signer re-queues the new head when it signs it)";;
       *"union check launched"*UNION-ERROR*|*"no grading receipt"*|*"REFUSE #$p CI RED"*|*"REFUSE #$p CI FAILURE"*|*"anchors on result"*|*"regen on result"*|*"chain order"*|*"stack carry"*|*"vec row"*|*vecrow*|*"signer recheck: RECHECK-"*|*"sim: merge-tree rc=1"*|*"REFUSE #$p hold label"*|*"REFUSE #$p"*draft*|*"(stacked or wrong target)"*|*"REFUSE #$p"*"head moved"*|*"NOT-ARM gate"*|*"REFUSE #$p state CLOSED"*)
         echo "$p $h $(date +%s) ${o:0:160}" >> $UD/chain-skip-main.txt; echo "SKIP-ITEM #$p (item-specific refusal: left out of the main chain 15 min)"
         case "$o" in *"REFUSE #$p hold label"*) python3 $RR/merge-hold-skip.py record $p </dev/null >/dev/null 2>&1;; esac;;
