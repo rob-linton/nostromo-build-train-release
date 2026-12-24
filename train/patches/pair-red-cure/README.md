@@ -42,6 +42,8 @@ Checksums: `SHA256SUMS`. The two "before" sums are the files this was built on: 
 
 ## Install and undo
 
-Install between two pair rows (`running` is null in `~/train-v3/pairwatch/state.json`): copy the three files in a side worktree, run the fixture,
+Install at any time that `train-pairwatch.service` is not active; a pair row may be running (corrected 25 Dec 02:24 AEDT: one tick reads the ended row and starts the next, so
+`running` is null only when no merge waits. Replayed on a copy of the live state with pwdz running: a row the old code launched is read right as green, red with names, red
+without names, and stopped; a red is recorded with its files): copy the three files in a side worktree, run the fixture,
 `test_pairwatch.py` and `test_watchdog.py`, push to main, pull the installed checkout, restart `train-watchdog`. The pair watch is a timer and needs no restart.
 Undo: `git revert`, pull, restart `train-watchdog`. The old code ignores the new lines and the `open` list.

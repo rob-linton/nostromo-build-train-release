@@ -16,6 +16,12 @@ For `train/bin/pairwatch.py` and `train/bin/watchdog.py`, built ON A248 (`train/
   same features, so there is no second build (measured in an API row: 20 s to run). The observer's yes, 25 Dec 2026 02:08 AEDT: in the pair rows, not on each change and
   not on node_a. A scanner red is an open red of its crate, repeated and cured by A248's rule.
 
+**The observer's condition, 25 Dec 02:21 AEDT:** 12 hours is accepted, but a hole must not close by the clock alone. When a `PAIR-NOT-RUN` line goes up, the optimiser sends the XO
+the row and its files ONCE as a finding, so each empty file has an owner before the line expires. The `RESULT` line in `results.log` is the lasting record.
+
+**How many files are empty today** (read from the source of main at 355ff6c4, all 3,236 test files; no build): with the live reader 4 (three in sampleci-inference, one in
+sample_project-crypto); with this patch 0. Another 102 need cluster-mode, which is off by order; the pair watch does not run them and names them in its launch line.
+
 ## How the count is made
 
 - **The API's step (fold runner, `scripts/api-fold-ci-run.sh`)** starts the program once per test FILE, so there is one `test result` line a file. Read in the script on main,
