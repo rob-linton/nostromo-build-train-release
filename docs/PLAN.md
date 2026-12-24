@@ -849,3 +849,17 @@ hours (`train/bin/measure/pr_flow.py`, being built).
   security property, L9): "Once per main (Recommended)". It runs after each tip check of main (L9's run2.sh Rust tier), not per change.
   L9 drops the per-change need in the signer, install first: a dry read on a cmp-identical copy shows only the changes refused on that
   check move to SIGN; a PR that edits the gate, or whose changed files cannot be read, still runs it; a red that ran still blocks.
+
+## The Captain's rulings of 24 Dec 2026, about 15:48 AEDT (/blockers in the optimiser session)
+
+1. node_a's memory: shut VM 102 (node_a-developer1) down so the crew server node_a-developer2 can run? A: "option 1 and set the autostart so
+   the right VM's start the next time node_a is rebooted". Option 1: clean shutdown, autostart off, restart ours. The XO carries it out.
+   Read in Proxmox at 15:49 AEDT: 102 had `onboot: 1`, 103 (ours) had no `onboot` line, and the kernel killed 103 for memory at 12:38:43.
+2. VM 9600 on node_b (Guest's ESXi machine) off for the Luna rehearsal? A: "Off for the rehearsal (Recommended)": clean shutdown by the
+   evening of 28 December, back on once the rehearsal is over on the 29th, nothing deleted. The XO.
+3. The per-merge compile check (rust-overlap)? A: "On until node_a is back". The recommendation was to keep it off. Lane 6 switches it on
+   now, and off again once main's tip check on node_a gives a real verdict on main.
+4. The old build machine `i-revision-515f23c98` and its 8 TB disk, kept until 4 January? A: "Delete it now". Terminated 04:50:34Z, volume
+   `vol-revision-e079a16df` deleted and read back as not found 04:51Z. This ends the 17 Dec [private quotation omitted]: there is no fallback
+   build machine. A replacement is his decision.
+

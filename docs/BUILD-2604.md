@@ -154,6 +154,10 @@ hosts share: whether product scripts that call `timeout` need the same care is f
 
 ## The old worker_b stopped (16 Dec 2026 17:20:05Z = 04:20:05 AEDT 17 Dec)
 
+**DELETED 24 Dec 2026** on the Captain's word (/blockers about 15:48 AEDT, [private quotation omitted]): instance `i-revision-515f23c98` terminated 04:50:34Z, disk
+`vol-revision-e079a16df` gone 04:51Z, its old row logs with it. The rest of this section is the record.
+Its Elastic IP 198.51.100.14 is still allocated, attached to nothing. `/var/tmp/lane-fleet/bh.sh worker_b` can never work again.
+
 `i-revision-515f23c98` (198.51.100.14, c7i.12xlarge) stopped, not terminated; kept until 4 January (the Captain's /blockers of 16 Dec
 15:35 AEDT and his "authorised in advance" of 17 Dec ~00:4x AEDT). Before the stop: every row there had ended (the 24.04 twins
 `l6b24c1-revision-6deb5a818-w` and `l6b24c2-revision-6deb5a818-l` and five others recorded from the old box into state.db through evlog's own
@@ -184,7 +188,10 @@ an OOM kills a rustc (one re-runnable red row), not a service; (2) MIN_GB 24 to 
 p90 over 10 min at two checks puts MIN_GB back to 24 at once. Before: oom_kill 9 (2 events), slot wait median and p90 0;
 the optimiser reports the 24-hour after. A row red in the kill window is read as OOM until re-run.
 
-## Runbook: starting the old worker_b again on a 26.04 stall (until 4 January 2027)
+## VOID since 24 Dec 2026: starting the old worker_b again on a 26.04 stall
+
+**This machine no longer exists.** If build-2604 fails there is no fallback: tell the observer, the XO and the Captain at once. A replacement is his
+decision (`docs/SETUP-FROM-SCRATCH.md` builds one). The text below is the record only.
 
 **Authority:** the Captain, /blockers in the observer's terminal, 08:45:28 AEDT 17 Dec 2026, [private quotation omitted]:
 the optimiser may START `i-revision-515f23c98` when the train is stalled on build-2604, tells him the minute, and stops it
