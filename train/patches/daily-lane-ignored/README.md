@@ -1,22 +1,27 @@
 # daily-lane-ignored (A252): the switched-off tests run once a day
 
-One line for `train/github-full-run/runner/steps.main.txt`, `T:gated-lane-ignored`, after `T:gated-sample_project-crypto[...]`. The `gated` group's pattern already picks it up:
-no change to `groups.tsv` or `rest.yml`. That job took 56 minutes on 23 Dec, against a limit of 355.
+**Install `v3/`.** The files in this folder's root and in `v2/` are earlier forms, kept for their shas. Do not install them.
 
-The step reads the product's own reviewed list, `scripts/lane-ignored-tests.tsv` (five files, 19 tests), and runs only the ignored tests of each file, with
-`SAMPLECI_TEST_REQUIRE_PREREQS=1` and no `VECTORDROP_M8_*` variable. RED when: a test fails; fewer tests ran than the file has `#[ignore` lines; a listed file is gone or has
-nothing switched off any more; the list is missing or empty. A red file does not stop the ones after it. Each file prints `LANE-IGNORED ok|RED <crate> <file> rc= ran=N of M`.
+**What.** Main's daily full run on GitHub gets one step, `T:lane-ignored`. It reads the product's own reviewed list, `scripts/lane-ignored-tests.tsv` (five files, 19 tests), and
+runs only the `#[ignore]`d tests of each file, with `SAMPLECI_TEST_REQUIRE_PREREQS=1` and no `VECTORDROP_M8_*` variable. Nothing runs them today.
 
-The features are the step's own knowledge: `engine` for sample_project-arrow-flight, none for the others. A new row whose crate needs a feature reads RED until it is added here.
+**Red when** a test fails; fewer or more tests ran than the file has `#[ignore` lines; a listed file is gone or has nothing switched off any more; the list is missing or empty.
+A red file does not stop the ones after it. Each file prints `LANE-IGNORED ok|RED <crate> <file> rc= ran=N of M`.
 
-**Not before `train-fullrun-daily-main.service` of 25 Dec 2026 05:17 AEDT is inactive** (the XO said "has started"; at 05:21 it was still building the `rest` half from the same checkout). `daily.sh` runs from the installed checkout, so this file goes to `runner/` on main only after it.
-Order: lane 9 reads it (in lane 16's place, the XO 05:21 AEDT), then lane 6 installs. #89541 (04:20 AEDT) added an assert to one listed file, on its REMOTE path only; the step unsets the variables that lead there. The 19 tests were not run again since. Integration's list is not changed.
+**Where it runs: last in `crates-b`.** That job builds these five programs already, with the same crates and features (its log of 23 Dec shows them with 19 tests ignored), so little
+is built again, and it ended with 25 GB of disk free (run 51405569334). The first form ran in `gated`, which ended with 12 GB free and would have had to build DataFusion and
+vectordrop-api. Lane 9 found that risk.
 
-Check: `bash test-lane-ignored.sh steps.main.txt ../../github-full-run/runner/groups.tsv` (10 pass; the live file has no such step). Not verified: the step on a GitHub runner.
-Undo: remove the line.
+| File in `v3/` | Goes to `train/github-full-run/runner/` | Change |
+|---|---|---|
+| `steps.main.txt` | same name | one line, `T:lane-ignored` |
+| `run.sh` | same name | `crates-b` runs that line after its two steps, with its own `SEL` and `FEAT`; nothing changes when the line is absent (integration) |
+| `groups.tsv` | same name | one line that names the step's job, for the repo's own check that every step has one |
 
-## v2 is the version to install (25 Dec 2026)
+**Check.** `bash v3/test-lane-ignored.sh v3`: 16 pass, five of them on the real `run.sh` with stubs. The live files fail it. `train/tests/test_github_full_run.py` passes with the
+three files in place (22 tests). Not verified: the step on a GitHub runner, and how long it takes there.
 
-Lane 9 read the first file CLEAN and found one hole: `read` drops a last row that has no line end, so such a row would never run and the step would stay green. `v2/steps.main.txt`
-runs it; only the loop's condition differs. `v2/test-lane-ignored.sh` has a case for it (11 pass; the first file fails exactly that case). Today's list does end with a line end.
-Order now: lane 9 reads the difference, the observer answers, lane 6 installs `v2/steps.main.txt`.
+**Order.** Lane 9 reads the difference, the observer answers, lane 6 installs all three files in one commit, while `train-fullrun-daily-main.service` is inactive.
+**Undo:** revert that commit.
+
+History: v1 dropped a last row with no line end (lane 9's finding); v2 cured it; v3 moved the step out of `gated`.
