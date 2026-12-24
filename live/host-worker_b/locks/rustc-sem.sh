@@ -11,10 +11,14 @@ case " $* " in *" -vV "*|*" --version "*|*" --print"*) exec "$@";; esac
 echo 500 > /proc/self/oom_score_adj 2>/dev/null
 N=${RUSTC_SEM_N:-64}; D=/home/builduser/locks/rustc-sem; [ -d $D ] || mkdir -p $D 2>/dev/null
 o=$((RANDOM % N)); said=
+# L6 24 Dec 2026 (XO: #88810 and main's cures first): a slot named in rustc-sem.first (one id per line, 8 at most) takes no token, so its
+# compiles do not draw lots with 100 waiters; the memory floor below still holds. Absent or empty file = as before. Undo: rm rustc-sem.first
+FS=; [ -s /home/builduser/locks/rustc-sem.first ] && { FS=${CARGO_TARGET_DIR:-$PWD}; FS=${FS#*/review_lane-}; FS=${FS%%/*}; head -n 8 /home/builduser/locks/rustc-sem.first | grep -qxF -- "$FS" || FS=; }
 while :; do
   MIN=${RUSTC_SEM_MIN_GB:-$([ -r /home/builduser/locks/rustc-sem.min ] && tr -dc 0-9 < /home/builduser/locks/rustc-sem.min)}; MIN=${MIN:-34}
   a=$(awk '/MemAvailable/{print int($2/1048576); exit}' /proc/meminfo)
   if [ "${a:-0}" -ge "$MIN" ]; then
+    [ -n "$FS" ] && exec "$@"
     for k in $(seq 0 $((N-1))); do i=$(( (k+o) % N )); exec 9>>"$D/t$i"; flock -n 9 && exec "$@"; exec 9>&-; done
   elif [ -z "$said" ]; then echo "rustc-sem: MemAvailable ${a}G < ${MIN}G, holding this compile" >&2; said=1; fi
   sleep 0.$(( RANDOM % 5 + 2 ))

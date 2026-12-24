@@ -66,6 +66,14 @@ cd "$W" || exit 5
 # L9 14 Dec (observer 14:22 AEDT): a red clippy step whose output holds a rustc COMPILE error (an E-code, or a parse error,
 # which has none) is recorded "clippy-workspace(compile)": the cut-only lint sweep (LINT-ONLY) must never hide a build break.
 clippy_red_name() { local f=$1; if [ ! -r "$f" ] || [ ! -s "$f" ]; then echo "clippy-workspace(no-lint)"; elif grep -aqE '^error\[E[0-9]+\]|^error: (expected |unexpected |this file contains an unclosed delimiter|mismatched closing delimiter|unknown start of token|unterminated |cannot find macro|cannot find derive macro|cannot find attribute|no rules expected)' "$f"; then echo "clippy-workspace(compile)"; elif grep -aqE 'clippy::|implied by `-D warnings`|#!?\[deny\(' "$f"; then echo clippy-workspace; else echo "clippy-workspace(no-lint)"; fi; }   # L9 14 Dec (observer 14:26): plain name ONLY on positive lint proof
+# L9 24 Dec (XO YES): a RED step's full output is kept per commit, compressed, the newest 20 kept (the next run overwrites
+# $L/$M-<step>.out: the text of bb8c0d5f's red chat test was lost that way). Never changes a verdict: a failed keep is only said.
+keep_red() {   # keep_red <step>
+  local d=$L/red f; f=$d/$(date -u +%Y%m%dT%H%M%SZ)-$M-${TIP:0:8}-$1.out.gz
+  if mkdir -p "$d" && gzip -c "$L/$M-$1.out" > "$f.tmp" && mv -f "$f.tmp" "$f"; then echo "RED-KEPT T:$1 $f"; else rm -f "$f.tmp"; echo "RED-NOT-KEPT T:$1"; fi
+  find "$d" -maxdepth 1 -type f -name '20*.out.gz' | sort -r | tail -n +21 | while IFS= read -r f; do rm -f -- "$f"; done
+  return 0
+}
 REDS=""
 step() {   # step <tier> <name> <command...>
   local tier=$1 name=$2; shift 2
@@ -88,6 +96,7 @@ step() {   # step <tier> <name> <command...>
   [ "$g" = 1 ] && rc=DISK-GUARD
   grep -aE '^(error|warning)(\[[a-z0-9_:]+\])?: |^ *--> |FAILED|^FAIL|^PASS|VERDICT|ERROR|^test result|panicked' "$L/$M-$name.out" | grep -avE 'generated [0-9]+ warning|jobserver' | head -n 80
   [ "$rc" = 0 ] || { tail -n 15 "$L/$M-$name.out"; grep -aA300 "off is not main" "$L/$M-$name.out" | head -n 300; }   # L9 14 Dec (XO + L4): keep the whole "off is not main" failure list (tail -n 15 hid 4 of 7)
+  case $rc in 0|DISK-GUARD) ;; *) keep_red "$name" ;; esac
   echo "== rc=$rc T:$name tier=$tier secs=$(( $(date +%s) - s )) yielded=$(( YIELD - w0 ))"
   case $rc in 0) ;; DISK-GUARD) REDS="$REDS $name(disk)" ;; *) if [ "$name" = clippy-workspace ]; then REDS="$REDS $(clippy_red_name "$L/$M-$name.out")"; else REDS="$REDS $name"; fi ;; esac   # L9 14 Dec: a mid-run disk-guard stop is could-not-look, not red
 }
