@@ -98,9 +98,10 @@ class Tick(unittest.TestCase):
         c.commit()
         self.env = mock.patch.multiple(pw, STATE=self.d, DB=self.db, OFF=os.path.join(self.d, "OFF"),
                                        dup_free=mock.DEFAULT, unit_active=mock.DEFAULT,
-                                       failed_names=mock.DEFAULT)          # never the build machine from a test
+                                       failed_names=mock.DEFAULT, said=mock.DEFAULT)          # never the build machine from a test
         m = self.env.start()
         m["failed_names"].return_value = None
+        m["said"].return_value = ([], 0)
         m["dup_free"].return_value = (True, "DUP-NONE")
         m["unit_active"].return_value = True
         self.m = m

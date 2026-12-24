@@ -1771,6 +1771,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["review_verdict"] = inject["review_verdict"] if "review_verdict" in inject else review_verdict_facts()   # optimiser 16 Dec
     f["mem"] = inject["mem"] if "mem" in inject else mem_facts(now)   # optimiser 20 Dec: the slot trial's memory brake
     f["pair_reds"] = inject["pair_reds"] if "pair_reds" in inject else pairwatch_reds(now)
+    f["pair_notrun"] = inject["pair_notrun"] if "pair_notrun" in inject else pairwatch_notrun(now)
     try:   # rows VOIDed by the XO or a lane: never waiting (20 Dec 2026)
         f["void_tags"] = inject["void_tags"] if "void_tags" in inject else {
             l.split()[0] for l in open(os.path.join(T.RR, "void-rows.txt"), errors="replace") if l.strip() and not l.startswith("#")}
@@ -4518,6 +4519,31 @@ def pairwatch_reds(now, path=None):
     return out
 
 
+def pairwatch_notrun(now, path=None):
+    """The pair watch's rows that ended NOT-RUN in the last PAIR_RED_SHOW_S: [(time, tag, what the line says)]. No green and no red: a test
+    file held no test as built, or the row was stopped. The observer, 25 Dec 2026: a result nobody is told of is how pwdo stood GREEN."""
+    out = []
+    try:
+        for raw in open(path or PAIRWATCH_RESULTS, errors="replace"):
+            m = re.match(r"^(\S+Z) RESULT (\S+) \S+ (NOT-RUN .*)", raw)
+            if m:
+                try:
+                    t = calendar.timegm(time.strptime(m.group(1), "%Y-%m-%dT%H:%M:%SZ"))
+                except ValueError:
+                    continue
+                if 0 <= now - t <= PAIR_RED_SHOW_S:
+                    out.append((t, m.group(2), m.group(3).split(" | pairs ")[0].strip()))
+    except OSError:
+        return None
+    return out
+
+
+def rule_pair_notrun(f):
+    """One warn per pair-watch row that ended NOT-RUN, on the page as long as an old RED line is."""
+    return [Alert(f"PAIR-NOT-RUN {tag}", "warn", f"The post-merge pair row {tag} of {clock(t)} did not test all it was asked to: {what[:400]}. "
+                  "The test file's owner looks at its feature switch; a stopped row is run again.", {"tag": tag}) for t, tag, what in (f.get("pair_notrun") or [])]
+
+
 def rule_pair_red(f):
     """One warn per pair-watch RED (the observer, 20 Dec 2026 18:59 AEDT: pwao-ceaaa03b's red at 14:29 AEDT went unread about
     four and a half hours because its reds needed a session awake to be relayed). The XO owns a red on main. A red that failed again
@@ -4597,6 +4623,7 @@ RULES = (
     (rule_nothing_placed, "NOTHING-", True),
     (rule_sched_security, "SECURITY-SCHED-", True),
     (rule_memory_brake, "MEMORY-BRAKE", False),
+    (rule_pair_notrun, "PAIR-NOT-RUN ", False),
     (rule_pair_red, "PAIR-RED ", False),                  # optimiser 20 Dec (observer YES): a pair-watch RED needs no session           # optimiser 20 Dec (observer): the slot trial's brake       # optimiser 20 Dec (observer P2): NO DATA on a scheduled security row              # optimiser 18 Dec (observer): ready heads with nothing running or placed
 )
 
