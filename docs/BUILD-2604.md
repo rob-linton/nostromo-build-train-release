@@ -10,7 +10,7 @@ on 24.04 with PostgreSQL 16. The order, as the observer and the XO relayed it (1
 
 | | worker_b today | nostromo-build-2604 |
 |---|---|---|
-| Size | c7i.12xlarge, 48 cores, 92 GB | the same |
+| Size (as built; m7i.24xlarge, 96 processors, 384 GB since 24 Dec 2026, address 198.51.100.14: `docs/STATE-2026-12-12.md`) | c7i.12xlarge, 48 cores, 92 GB | the same |
 | System | 24.04.5, PostgreSQL 16, Redis 7.0 | 26.04, PostgreSQL 18.7, Redis 8.0 |
 | Other 24.04 machines | node_d buildnode_a (VM 9300, lent to the lanes) | The fleet box, node_a and node_b-1 are already on 26.04.1 (read 03:07Z); node_b-2 did not answer |
 | Disk | 8 TB, 2.6 TB used | 4 TB, the same speed, encrypted |

@@ -867,3 +867,11 @@ hours (`train/bin/measure/pr_flow.py`; live). It lapsed from the crash of 24 Dec
    `vol-revision-e079a16df` deleted and read back as not found 04:51Z. This ends the 17 Dec [private quotation omitted]: there is no fallback
    build machine. A replacement is his decision.
 
+## The Captain's orders of 24 Dec 2026, 19:08 to 19:11 AEDT (terminal, relayed by the XO)
+
+- The build machine's size, asked with the optimiser's readings (26.5 of 28 rows running, idle CPU 0%, 13 of 69 rows waiting over 10
+  minutes): "do the 96". m7i.24xlarge, 96 processors, the same 384 GB; list price $6.048 an hour against $3.8052.
+- In place of raising the slots in steps: "just go straght away with 63 slots and load them up, dont scale up slowly or test or anything
+  else", then [private quotation omitted]. He knew the estimate of about 300 of 384 GB.
+- One fixed public address, bound in the same stop. The two automatic brakes stay; the load brake follows its own rule of 3 x processors.
+- The size after the 27 December package is his and not decided.

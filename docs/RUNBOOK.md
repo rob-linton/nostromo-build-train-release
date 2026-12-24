@@ -84,7 +84,7 @@ Design and switch-on conditions: `docs/SCHEDULER.md`. The first lines of `STATUS
 
 - **The bash picker decides row starts on 12 Dec 2026.** `rr/SCHED-V3-ON` is absent: the guard set the engine aside
   at 10:48:33Z on 9 Dec 2026 (`rr/SCHED-V3-ON.tripped-20261209T104833Z-guard`). The first line of `STATUS.md` says
-  so. In force: `rr/LOAD-HOLD` 90, `rr/PICK-GAP` `gap 20` `above 80`, a flat charge of 10. `rr/TL-CAP`,
+  so. In force (read the file; 240 since 24 Dec 2026, on 96 processors): `rr/LOAD-HOLD`, `rr/PICK-GAP` `gap 20` `above 80`, a flat charge of 10. `rr/TL-CAP`,
   `rr/PICKER-ORDERED`, `rr/PICK-LOAD-WEIGHT`, `rr/SLOT-EXCLUSIVE` and `rr/SLOTPICK-AVOID-DB` were retired at
   08:17:24Z on 12 Dec 2026 (`rr/retired/guards-20261212T081724Z`).
 - **The v3 engine decided row starts from 06:32:13Z on 7 Dec 2026 to 10:48:33Z on 9 Dec 2026** (`docs/SCHEDULER.md`, "The switch-on"). Every
