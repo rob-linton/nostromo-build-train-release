@@ -108,7 +108,15 @@ def remote_kind(host, p, lines):
     return "MISSING", "in no host-mirror.conf line"
 
 
-SCAN = r'''{ grep -h -o -E '(/var/tmp|/tmp|/home/[a-z]+|/opt|/usr/local)/[^ "'"'"']*\.(sh|py)' ~/.config/systemd/user/*.service ~/.config/systemd/user/*.d/*.conf /etc/systemd/system/*.service 2>/dev/null; ps -eo args; crontab -l 2>/dev/null; } | grep -o -E '(/var/tmp|/tmp|/home/[a-z]+|/opt|/usr/local)/[^ ;|&)]*\.(sh|py)' | sort -u'''
+# 24 Dec 2026: a process that only handles files names scripts it does not run. `rm -r /var/tmp/<old folder>/...` during a disk
+# clean-up read as 1,700 and then 627 unrecorded train scripts. Such a command line is left out, here and on the hosts.
+NOT_RUNNING = r"^([^ ]*/)?(sudo |nice (-n ?-?[0-9]+ )?|ionice (-c ?[0-9] )?)*([^ ]*/)?(rm|du|find|tar|cp|mv|ls|stat|chmod|chown|grep|rsync|scp|gzip|sha256sum|cat|tail|head) "
+SCAN = r'''{ grep -h -o -E '(/var/tmp|/tmp|/home/[a-z]+|/opt|/usr/local)/[^ "'"'"']*\.(sh|py)' ~/.config/systemd/user/*.service ~/.config/systemd/user/*.d/*.conf /etc/systemd/system/*.service 2>/dev/null; ps -eo args | grep -vE '__NR__'; crontab -l 2>/dev/null; } | grep -o -E '(/var/tmp|/tmp|/home/[a-z]+|/opt|/usr/local)/[^ ;|&)]*\.(sh|py)' | sort -u'''.replace("__NR__", NOT_RUNNING)
+
+
+def running(ps_text):
+    """Pure. ps's lines without the commands that only handle files."""
+    return "\n".join(l for l in ps_text.splitlines() if not re.search(NOT_RUNNING, l)) + "\n"
 
 
 def named_local():
@@ -119,7 +127,7 @@ def named_local():
             text += open(u, errors="replace").read().replace("%h", os.path.expanduser("~")) + "\n"
         except OSError:
             pass
-    text += subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
+    text += running(subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout)
     text += subprocess.run("crontab -l 2>/dev/null", shell=True, capture_output=True, text=True).stdout
     return sorted({p for p in PATH_RE.findall(text) if os.path.isfile(p)})
 
