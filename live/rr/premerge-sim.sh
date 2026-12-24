@@ -8,6 +8,13 @@
 set -uo pipefail; cd ${PREMERGE_SIM_REPO:-/home/reviewer/src/sample_project6}
 p=$1; h=$2; br=$3
 git fetch -q origin +pull/$p/head:refs/l6/pr$p "+refs/heads/$br:refs/l6/base-$p" || { hb=$(gh pr view $p -R ExampleOrg/sample_project --json headRefName -q .headRefName 2>/dev/null); [ -n "$hb" ] && git fetch -q origin "+refs/heads/$hb:refs/l6/pr$p" "+refs/heads/$br:refs/l6/base-$p" && echo "FETCH-FALLBACK head branch $hb (pull/$p/head missing on GitHub; L6 24 Dec, as premerge-sim-l9.sh)"; } || { echo "FETCH-FAIL"; exit 2; }
+# L6 24 Dec: GitHub's refs/pull/N/head can lag the branch (#88992: branch + API 3d6eacb9, pull ref 3481d06e for 40 min). On a mismatch ask the
+# API for the PR's head; only when it IS $h, fetch the head branch and go on. A real move still prints HEAD-MOVED (the loop then drops the line).
+if [ "$(git rev-parse refs/l6/pr$p)" != "$h" ]; then
+  hv=$(gh pr view $p -R ExampleOrg/sample_project --json headRefOid,headRefName,isCrossRepository -q '[.headRefOid,.headRefName,.isCrossRepository]|@tsv' 2>/dev/null)
+  IFS=$'\t' read -r ho hb hx <<<"$hv"
+  if [ "$ho" = "$h" ] && [ "$hx" = false ] && [ -n "$hb" ]; then git fetch -q origin "+refs/heads/$hb:refs/l6/pr$p" && echo "PULL-REF-STALE pull/$p/head lags; used head branch $hb"; fi
+fi
 [ "$(git rev-parse refs/l6/pr$p)" = "$h" ] || { echo "HEAD-MOVED $(git rev-parse refs/l6/pr$p)"; exit 3; }
 b=$(git rev-parse refs/l6/base-$p); echo "base $br ${b:0:12}"
 t=$(git merge-tree --write-tree $b $h); rc=$?; echo "merge-tree rc=$rc"; [ $rc = 0 ] || exit 4
