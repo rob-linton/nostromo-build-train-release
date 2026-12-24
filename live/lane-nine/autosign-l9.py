@@ -8461,6 +8461,12 @@ def redline_line(w):
     except Exception as e_:
         return f'RED-FILES not shown: {type(e_).__name__}: {str(e_)[:100]}'
 
+LKCREDIT_RE = re.compile(r'LOCKFILE-PROOF: (tools/[^/ ]+)/Cargo\.lock \(only Cargo\.lock changed\): (T:\S+ \([^() ]+\)) DENY-OK, (T:\S+ \([^() ]+\)) cargo --locked build green')
+
+def lkcredit_lines(notes):
+    """Pure, PRINT ONLY (XO 24 Dec): one line per tool credited by the LKTOOL lock-file proof, so the 4-note cut in emit cannot hide it."""
+    return [f'LKTOOL-CREDIT {m.group(1)} {m.group(2)} + {m.group(3)}' for m in map(LKCREDIT_RE.fullmatch, map(str, notes or [])) if m]
+
 def emit(p, r):
         print(f"#{p} {r.get('head','')[:8]} base={r.get('base','')} {r['verdict']}" + (' SIGNED' if r.get('signed') else '') + (' QUEUED' if r.get('queued') else '') + (' NOT-QUEUED: ' + r['not_queued'] if r.get('not_queued') else '') + (' HOLD: ' + r['hold'] if r.get('hold') else '') + (' ' + r['withdrawn'] if r.get('withdrawn') else '') + (' SKIPPED-' + r['skipped'] if r.get('skipped') else ''))
         rest_ = r['why'][8:]   # L9 12 Dec (observer, L6 acgate finding): launch-missing reads these lines; the 8-line cut is for people only
@@ -8468,6 +8474,7 @@ def emit(p, r):
         for w in r['why'][:8]: print('   ' + w[:220])
         for w in [x for x in rest_ if FG_G_RE.fullmatch(x)]: print('   ' + w[:220])   # every missing gated label, not only the first 8 reasons'
         for w in r.get('ignored', [])[:4]: print('   ' + w[:220])
+        for w in lkcredit_lines(r.get('ignored', [])): print('   ' + w[:220])
         for i_, w in enumerate(r['why'][:8], 1):   # r37 item 5 (L6 #85888): the rest of a reason the 220-char cut hides
             for k_ in range(220, min(len(w), 4000), 400): print(f'   (cont. reason {i_}) ' + w[k_:k_ + 400])
         for x in r.get('fgmissing', []): print(f"   FEATURE-GATE-MISSING {p} {r.get('head', '')} {x['pkg']}[{','.join(x['features'])}] {x['tests']}")
