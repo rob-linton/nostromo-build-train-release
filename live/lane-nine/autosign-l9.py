@@ -5262,7 +5262,7 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-24.cut23+rvcarry+apionly+fgcase1+icerec42+sec:'   # L9 24 Dec: EVAL-PROMPT-ONLY withdrawn (the observer via XO): routing-eval NOT-RUN and NO-DATA leave every single change
+GRADE_VERSION = '2026-12-24.cut23+rvcarry+apionly+fgcase1+icerec42+rc2nd+sec:'   # L9 24 Dec: EVAL-PROMPT-ONLY withdrawn (the observer via XO): routing-eval NOT-RUN and NO-DATA leave every single change
 # was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+apionly+fgcase1+icerec42+sec:'   # L9 24 Dec FG-CASE1 (observer 12:31 AEDT via XO): a FEATURE-GATE line whose gated files the change does not edit is dropped on main when the daily run covers them
 # was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+apionly+sec:'   # L9 24 Dec API-ONLY-AT-CUT (staged; Captain GO via XO pending): check-api-only-build MISSING/CB off the per-PR need
 # was: GRADE_VERSION = '2026-12-24.cut23+evalprompt+rvcarry+sec:'   # L9 24 Dec RV-CARRY (staged; Captain to answer)
@@ -6591,7 +6591,7 @@ def cut3_filter(why, kept):
 #  (2) "A: arm bad scripts/check-routing-eval-evidence.sh rc=NOT-RUN (...)" (the gate never ran) and the routing-eval NO-DATA
 #      refusal "R: T:check-routing-eval-evidence newest rc=2 (...): routing-eval NO-DATA not credited by target-branch evidence: ..."
 #      (the gate printed VERDICT=NO-DATA: no evidence for the digests; that is also the own-diff arm's refusal). A routing-eval
-#      FAIL (any other rc, or an arm line with a real rc) keeps its own R:/A: line and still refuses: a red gate is never deferred.
+#      FAIL (rc 1, or any rc but 2) keeps its own R:/A: line and still refuses: a red gate is never deferred.
 # Pure: cut23_filter (fixture stage-cut23/test-cut23.py).
 CUT23_NOTE = 'Captain 21:25 AEDT 23 Dec via XO: not required per PR; a gate that ran RED still refuses'
 # EVAL-PROMPT-ONLY (L6, 23 Dec 13:26Z to 24 Dec) WITHDRAWN (L9 24 Dec; the observer's direction via XO): it kept the two routing-eval
@@ -6602,10 +6602,14 @@ _CUT23_RES = (
     ('FEATURE-GATE compile', re.compile(r'T: unit \S+: FEATURE-GATE \(CLIPPY-AT-CUT H3\): [0-9]+ changed gated file\(s\) compile in no green test/check step at this head, e\.g\. \S+ \(CLIPPY-AT-CUT: a gated change needs a test or check build with its features, not clippy\)')),
     ('routing-eval arm NOT-RUN', re.compile(r'A: arm bad scripts/check-routing-eval-evidence\.sh rc=NOT-RUN \([^()]*\)')),
     ('routing-eval NO-DATA', re.compile(r'R: T:check-routing-eval-evidence newest rc=2 \([^()\s]+\): routing-eval NO-DATA not credited by target-branch evidence: .*', re.S)),
+    # L9 24 Dec (the XO, with the EVAL-PROMPT-ONLY withdrawal): the gate's rc 2 is always VERDICT=NO-DATA ("could not look");
+    # its rc 1 (FAIL) and every other rc keep refusing.
+    ('routing-eval arm rc 2', re.compile(r'A: arm bad scripts/check-routing-eval-evidence\.sh rc=2 \([^()\s]+\)')),
+    ('routing-eval rc 2', re.compile(r'R: T:check-routing-eval-evidence newest rc=2 \([^()\s]+\)')),
 )
 
 def cut23_filter(why):
-    """Pure. (why without the four exact shapes above, one 'CUT-CAPTAIN-23DEC: dropped ...' note per dropped line)."""
+    """Pure. (why without the exact shapes above, one 'CUT-CAPTAIN-23DEC: dropped ...' note per dropped line)."""
     out, notes = [], []
     for w in why:
         k = next((n for n, r in _CUT23_RES if r.fullmatch(w)), None)
