@@ -23,7 +23,7 @@ def log(m):
 
 HOST_OF = {}
 for _x in "h i j k p q r s x y z a b c d e f g 1b 1c 1d 1e".split(): HOST_OF[_x] = "worker_a"   # L6 3 Dec (XO GO, L9): +1b..1e
-for _x in "l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o".split(): HOST_OF[_x] = "worker_b"   # L6 12 Dec (optimiser ask): +2h..2o
+for _x in "l m n o t u v w 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 2h 2i 2j 2k 2l 2m 2n 2o 2p 2q 2r 2s 2t 2u 2v 2w 2x 2y 2z 4a 4b 4c 4d 4e 4f 4g 4h 4i 4j 4k 4l 4m 4n 4o 4p 4q 4r 4s 4t 4u".split(): HOST_OF[_x] = "worker_b"   # L6 12 Dec (optimiser ask): +2h..2o
 for _x in [f"3{c}" for c in "abcdefghijklmnopqrstuvwx"]: HOST_OF[_x] = "worker_c"   # L6 2 Dec 23:4xZ (L9 finding, XO GO)
 
 

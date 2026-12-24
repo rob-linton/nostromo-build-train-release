@@ -1234,7 +1234,7 @@ if [ "${1:-}" = --fill-drafts ] || [ "${1:-}" = --fill-drafts-list ]; then
   ret=$(sed 's/#.*//' "$RR/SLOTS-RETIRED" 2>/dev/null | wc -w)
   run=$(python3 -I -c 'import sqlite3, sys; c = sqlite3.connect("file:%s?mode=ro" % sys.argv[1], uri=True, timeout=10); print(c.execute("select count(*) from rows where state=\"running\" and host=\"worker_b\"").fetchone()[0])' "${AUTOONE_STATE_DB:-$HOME/train-v3/state.db}" 2>/dev/null)
   [[ "$run" =~ ^[0-9]+$ ]] || { lg "FILL-DRAFTS none: the event store could not be read"; exit 0; }
-  free=$(( 32 - ret - run )); room=$(( free - ${AUTOONE_FD_RESERVE:-4} )); mx=${AUTOONE_FD_MAX:-4}; [ "$room" -le "$mx" ] || room=$mx
+  free=$(( 64 - ret - run )); room=$(( free - ${AUTOONE_FD_RESERVE:-4} )); mx=${AUTOONE_FD_MAX:-8}; [ "$room" -le "$mx" ] || room=$mx
   [ "$room" -ge 1 ] || { [ -n "$ls_only" ] && echo "FILL-DRAFTS none: $free free, reserve ${AUTOONE_FD_RESERVE:-4}"; exit 0; }
   l=$(timeout 90 gh pr list -R ExampleOrg/sample_project --state open --draft --limit 300 --json number,baseRefName,headRefOid,mergeable,mergeStateStatus -q '.[] | "\(.number) \(.baseRefName) \(.headRefOid) \(.mergeable) \(.mergeStateStatus)"' 2>/dev/null)
   [ -e "$RR/FILL-DRAFTS-STACKED" ] && l=$(printf '%s\n' "$l" | sort -n)   # stacked fill: oldest first

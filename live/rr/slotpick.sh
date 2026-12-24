@@ -189,10 +189,10 @@ elif [ -e "$_v3d/SCHED-V3-SHADOW" ]; then
   # this script must chain to _v3_shadow (or the two will replace each other): lane 6 review, 6 Dec.
   [ "$_v3n" -gt 0 ] && [ $(( RANDOM % _v3n )) = 0 ] && { _v3sh=1; [ -n "$_spt" ] || trap '_v3_shadow "$@"' EXIT; }   # SLOTPICK-TIMING on: its trap calls _v3_shadow
 fi
-host_of() { case $1 in h|i|j|k|p|q|r|s|x|y|z|a|b|c|d|e|f|g|1b|1c|1d|1e) echo worker_a;; l|m|n|o|t|u|v|w|2|3|4|5|6|7|8|9|0|1|2b|2c|2d|2e|2f|2g|2h|2i|2j|2k|2l|2m|2n|2o) echo worker_b;; 3[a-x]) echo "REFUSE worker_c (i-00000000000000000) is TERMINATED by Captain order 2 Dec 21:36 AEDT: no row is queued, moved, started or read there; no third build machine unless the Captain directs it" >&2; exit 3;; *) echo "";; esac; }
+host_of() { case $1 in h|i|j|k|p|q|r|s|x|y|z|a|b|c|d|e|f|g|1b|1c|1d|1e) echo worker_a;; l|m|n|o|t|u|v|w|2|3|4|5|6|7|8|9|0|1|2b|2c|2d|2e|2f|2g|2h|2i|2j|2k|2l|2m|2n|2o|2p|2q|2r|2s|2t|2u|2v|2w|2x|2y|2z|4a|4b|4c|4d|4e|4f|4g|4h|4i|4j|4k|4l|4m|4n|4o|4p|4q|4r|4s|4t|4u) echo worker_b;; 3[a-x]) echo "REFUSE worker_c (i-00000000000000000) is TERMINATED by Captain order 2 Dec 21:36 AEDT: no row is queued, moved, started or read there; no third build machine unless the Captain directs it" >&2; exit 3;; *) echo "";; esac; }
 L=(); for a in "$@"; do for x in $a; do
   if [ -n "$(host_of "$x")" ]; then L+=("$x"); else echo "slotpick: ignoring unknown slot letter '$x'" >&2; fi; done; done
-[ $# -gt 0 ] || L=(b c d e f g h i j k l m n o p q r s t u v w x y z a 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 1b 1c 1d 1e 2h 2i 2j 2k 2l 2m 2n 2o)
+[ $# -gt 0 ] || L=(b c d e f g h i j k l m n o p q r s t u v w x y z a 2 3 4 5 6 7 8 9 0 1 2b 2c 2d 2e 2f 2g 1b 1c 1d 1e 2h 2i 2j 2k 2l 2m 2n 2o 2p 2q 2r 2s 2t 2u 2v 2w 2x 2y 2z 4a 4b 4c 4d 4e 4f 4g 4h 4i 4j 4k 4l 4m 4n 4o 4p 4q 4r 4s 4t 4u)
 # L9 (XO disk-cause ruling 2): full sample_project-api builds (cut pre-proofs, every-row --all runs) go only to 3 named slots
 # per host, so the other slots' targets stay near 100G. Call those with SLOTPICK_HEAVY=1 (letters passed are then ignored).
 # L6 2 Dec 17:0xZ (XO: heavy rows could not use idle capacity): + b d (worker_a) and 2c 2g (worker_b); disk 37% and 20% used of 7.8T, RAM 185G (106G free on worker_b); heavy only means a big target (cap 260G). Before: 10 heavy jobs on 6 heavy slots with 12 slots free.
@@ -207,7 +207,7 @@ HEAVY=(${SLOTPICK_HEAVY_SLOTS:-g a c 0 1 n b d 2c 2g h i p x 2h 2i 2l})
 # waited 42-52 min): HEAVY_OK = light slots that may ALSO take a heavy row (worker_a's: 6 TB free, ~50% busy; none on
 # worker_b, at 88%). A heavy pick scores HEAVY + HEAVY_OK (HEAVY_OK +1 min on ties, so reserved heavy slots go first);
 # a light pick never takes a HEAVY slot while any non-HEAVY candidate is empty (see the two-pass pick below).
-HEAVY_OK=(${SLOTPICK_HEAVY_OK:-j k q r s y z e f 2j 2k 2m 2n 2o})
+HEAVY_OK=(${SLOTPICK_HEAVY_OK:-j k q r s y z e f 2j 2k 2m 2n 2o 2p 2q 2r 2s 2t 2u 2v 2w 2x 2y 2z 4a 4b 4c 4d 4e 4f 4g 4h 4i 4j 4k 4l 4m 4n 4o 4p 4q 4r 4s 4t 4u})
 LIGHTPICK=1; [ "${SLOTPICK_HEAVY:-0}" = 1 ] && { L=("${HEAVY[@]}" "${HEAVY_OK[@]}"); LIGHTPICK=0; }
 is_heavy() { local h; for h in "${HEAVY[@]}"; do [ "$h" = "$1" ] && return 0; done; return 1; }
 is_heavy_ok() { local h; for h in "${HEAVY_OK[@]}"; do [ "$h" = "$1" ] && return 0; done; return 1; }

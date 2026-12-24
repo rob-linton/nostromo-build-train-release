@@ -1,6 +1,6 @@
 set -u; cd ~; date -u +%T
 IDS="$*"
-S=/home/builduser/review_lane-3/remote-target-l6
+S=/home/builduser/review_lane-0/remote-target-l6
 for i in $IDS; do r=/home/builduser/review_lane-$i; U=${i^^}; [ -e $r/remote-target-l6 ] && { echo "HAVE $i"; continue; }
  mkdir -p $r/remote-wt; touch $r/.remote-clone.lock; for l in ~/locks/BUILD-VM-IN-USE-$U.lock ~/locks/BUILD-VM-IN-USE-$U.lock.edit; do [ -e $l ] || { : > $l; chmod 666 $l; }; done
  [ -d $r/remote-clone ] || git clone -q --shared /home/builduser/sample_project $r/remote-clone || { echo "CLONE-FAIL $i"; continue; }
