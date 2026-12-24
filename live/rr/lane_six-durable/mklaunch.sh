@@ -6,4 +6,5 @@ for x in "$@"; do k=${x%%:*}; r=${x#*:}; st=${r##*:}; r=${r%:*}; H=${r##*:}; lab
  n=$(wc -l < $f); bash /tmp/lane_six/tli-guard.sh $f | grep TLI-MISSING && exit 1; bash /tmp/lane_six/live-dup-check.sh $H $st | grep -qx DUP-NONE || { echo "DUP $st ${H:0:8}"; exit 1; }
  if [ $k = r ]; then c="rowsr $lab $H $st 1"; else c="lr $H $st 1 \"$lab\""; fi
  echo "( mapfile -t S < $f; test \${#S[@]} = $n || exit 1; $c \"\${S[@]}\" </dev/null ) &" >> $F; done; echo wait >> $F
+[ "${ORD:-0}" = 1 ] && sed -i "s/^export SLOTPICK_CRIT=1\$/export SLOTPICK_CRIT=0/" $F   # observer 24 Dec 16:31: expected-red rows are ordinary (ORD=1)
 bash -n $F && systemd-run --user --collect --unit=l6-launch-$N bash -c "bash $F > /var/tmp/l6rd/launch-$N.log 2>&1" 2>&1 | tail -1
