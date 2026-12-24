@@ -15,3 +15,6 @@ run since 20 Dec (lowest free 256 to 305 MB).
 **Check.** `daily-no-lost-step/test-no-lost-step.sh`: 54 of 54 with this `run.sh` beside A255 v3's files; the repo's 22 tests pass.
 
 **Install.** After A255 v3, while `train-fullrun-daily-main.service` is inactive: `run.sh` to `train/github-full-run/runner/`. **Undo:** revert the commit.
+
+**The observer's condition, 25 Dec 2026 08:38 AEDT.** In force when its trial is green: every step of the job ran and passed, the machine was not lost, the job took under
+300 minutes. After A255 v3, never without it. Lane 6 installs on the optimiser's word and reads back run.sh c4dc0209, groups.tsv c22be7d5, rest.yml 3f7d156e, steps.main.txt 2c45f881.
