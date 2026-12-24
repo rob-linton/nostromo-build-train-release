@@ -1,6 +1,6 @@
 # A255: the daily run's clippy job in two halves, one compiler at a time (25 Dec 2026)
 
-**State: built, on trial; not installed. Install `v3/`, after A256
+**State: `v3/` is LIVE since 25 Dec 2026 08:46 AEDT (lane 6, 3dd4aad6); its trial was green, 23 of 23 steps. It went in after A256
 (`train/patches/daily-no-lost-step/`).** The root and `v2/` are earlier forms, kept for their shas. `v3/run.sh` is A256's with the
 clippy line changed, nothing else; `bash v3/test-clippy-split.sh <folder>` 39 of 39. It sits on top of A252 v3 (`train/patches/daily-lane-ignored/v3/`): `run.sh` and
 `groups.tsv` here contain A252's lines, so install A252 first or both together (with A252's `steps.main.txt`).

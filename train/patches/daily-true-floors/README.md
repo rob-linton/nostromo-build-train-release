@@ -1,6 +1,6 @@
 # A258: Iceberg and sample_storage count the test files that are really there (25 Dec 2026)
 
-**State: built; not installed.** After A256 and A255 (the XO, 25 Dec 2026). Lane 9 reads it.
+**State: LIVE since 25 Dec 2026 08:46 AEDT** (lane 6, 01e8a1a6). First used by the run of 26 Dec 05:17 AEDT.
 
 **Why.** The two jobs of the daily run checked their results against fixed numbers: 18 for Iceberg, where 113 gave a result on 23
 Dec, and 207 for sample_storage, where 313 did. A test file lost on a green run would not have shown. No loss is known.
