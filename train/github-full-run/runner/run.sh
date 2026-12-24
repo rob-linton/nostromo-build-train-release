@@ -7,7 +7,8 @@ export PATH="$HOME/opt/bin:$HOME/.cargo/bin:$HOME/opt/node-v24.22.3/bin:$HOME/fl
 J=$(nproc)
 # the sample_project-api test builds one compiler at a time: two at once lost the machine twice on 16 Dec 2026, with 8 GB of swap
 # clippy too (25 Dec 2026): from 20 to 23 Dec it ran down to 0.2 GB free with the swap full or nearly so, and on 24 Dec 18:54Z it lost the machine
-case "$G" in api-*|clippy|clippy-api) J=1 ;; esac
+# compile too: on 24 Dec 20:00Z two compilers of 3.4 to 4.4 GB filled the swap and it lost the machine
+case "$G" in api-*|clippy|clippy-api|compile) J=1 ;; esac
 # memory and disk into the live log, so a lost machine still leaves its last readings
 ( while :; do echo "MEM $(date -u +%T) $(free -m | awk '/Mem/{printf "avail=%s ",$7} /Swap/{printf "swapused=%s/%s",$3,$2}') disk=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)G top=$(ps -eo rss,comm --sort=-rss | sed -n 2p | tr -s ' ')"; sleep 60; done ) & MEMPID=$!; trap 'kill $MEMPID 2>/dev/null' EXIT
 export CARGO_BUILD_JOBS=$J FSCHED_SLOTS=$(nproc) CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=false CARGO_PROFILE_DEV_STRIP=symbols CARGO_PROFILE_TEST_DEBUG=false CARGO_PROFILE_TEST_STRIP=symbols
@@ -56,6 +57,8 @@ echo "steps: $((nw - nl)) of $nw ran"; [ "$nw" -gt 0 ] || { fail=1; echo "::erro
 # 24 Dec 2026: the full-surface check keeps its failing binaries' log tails in /var/tmp/full-surface-failures-*, outside the
 # kept folder, so the 23 Dec main red (g10-sample_project-api-lib) could not be named; keep them with the logs
 for d in /var/tmp/full-surface-failures-*; do [ -d "$d" ] && cp -r "$d" "$OUT/" ; done 2>/dev/null
+# CodeQL's own files too: on 25 Dec 2026 three lines blocked a cut and the scanner's words for them had gone with the machine
+for d in "$HOME"/review_lane/raw/buildcheck/*/codeql; do [ -d "$d" ] && mkdir -p "$OUT/codeql" && find "$d" -maxdepth 1 -type f \( -name '*.sarif' -o -name '*.tsv' \) -exec cp {} "$OUT/codeql/" \; ; done 2>/dev/null
 { echo "### $G"; echo; echo "| Exit | Step | Seconds |"; echo "|---|---|---|"; awk -F'\t' '{print "| "$1" | "substr($2,3)" | "$3" |"}' "$RES"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 cd "$REPO"; bash "$H/symbols.sh" backend/target tools/*/target || fail=1
 exit $fail
