@@ -10,4 +10,4 @@ for p in sys.argv[1:]:
     print(L[best][:150])
     for l in L[best+1:best+80]:
         if not l.startswith('  '): break
-        if re.match(r'\s+(R|T|A|B|V|M|O|H|F|NAME|OBS|[A-Z]): ',l) or re.match(r'\s+KILLED',l): print('  ',l.strip()[:330])
+        if re.match(r'\s+(R|T|A|B|V|M|O|H|F|NAME|OBS|[A-Z]): ',l) or re.match(r'\s+(KILLED|\(cont|FEATURE-GATE)',l): print('  ',l.strip()[:420])
