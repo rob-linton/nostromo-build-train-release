@@ -841,7 +841,7 @@ refusals per lane and refused rows pushed within 15 and 60 minutes, and names an
 
 He also ordered, about 21:45 AEDT: every couple of hours, measure how long a PR takes to get through end to end, find
 the bottleneck in each stage, and think deeply about optimising the whole process. The optimiser runs it every two
-hours (`train/bin/measure/pr_flow.py`, being built).
+hours (`train/bin/measure/pr_flow.py`; live). It lapsed from the crash of 24 Dec (00:57Z) to 06:56Z; `/optimiser` now sets it up at each start.
 
 ## The Captain's ruling of 24 Dec 2026, 10:43 AEDT (/blockers, relayed by the XO)
 
