@@ -246,8 +246,8 @@ if S:
     print(f"   under a quarter of the slots busy for {100*idle/len(rr_):.0f}% of the window")
     d0, d1 = S[0][1]["disk_free_gb"], S[-1][1]["disk_free_gb"]; rate = (d0 - d1) / max((S[-1][0] - S[0][0]) / 3600, 0.01)
     # the operator, 13 Dec 2026: "disk space should be under 50%" (the janitor's budget scope cleans idle warm targets above it);
-    # the old line was the observer's 800 GB free of 12 Dec. Disk size in 10^9 bytes: TRAIN_DISK_GB (worker_b: 7935 GiB = 8520 GB).
-    DISK = float(os.environ.get("TRAIN_DISK_GB", "8520")); half = DISK / 2; used = 100 * (DISK - d1) / DISK
+    # the old line was the observer's 800 GB free of 12 Dec. Disk size in 10^9 bytes: TRAIN_DISK_GB (worker_b since 16 Dec: 3973 GiB = 4265 GB, as the janitor reads it).
+    DISK = float(os.environ.get("TRAIN_DISK_GB", "4265")); half = DISK / 2; used = 100 * (DISK - d1) / DISK
     print(f"   disk free {d1:.0f} GB ({used:.0f}% used), change {-rate:+.0f} GB/h" + (f", {max(d1-half,0)/rate:.1f} h to 50% used (operator 13 Dec; the janitor cleans idle targets over it)" if rate > 1 else ""))
 # what the machine's hours went on: row wall-hours and CPU core-hours, by purpose
 use = collections.Counter(); cpu = collections.Counter()
