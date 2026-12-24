@@ -197,6 +197,28 @@ class Guards(Tick):
         self.assertIn("NOT-LAUNCHED: NOT-LAUNCHED: no slot", res)
         self.assertIsNone(pw.load("state.json", {})["running"])
 
+    def test_a_launch_with_no_slot_keeps_its_merges_and_its_day_count(self):
+        # 24 Dec 2026 (pwdp): the picker gave no slot during a drain, and the two merges of that launch were lost
+        import time
+        now = int(time.time()); day = time.strftime("%Y-%m-%d", time.gmtime(now)); avoid = os.path.join(self.d, "AVOID")
+        open(avoid, "w").write("worker_a\nworker_b\n")
+        pw.save("state.json", {"last": "b" * 40, "days": {day: 5}, "pending": [dict(self.E, pr=3)],
+                               "running": {"prefix": "pwaa", "tip": "b" * 40, "at": now, "prs": [2], "pairs": "#2+#1", "unit": "u", "entries": [self.E]}})
+        open(os.path.join(self.d, "pwaa.out"), "w").write("ERROR: slotpick gave no slot (none)\n")
+        self.m["unit_active"].return_value = False
+        with mock.patch.object(pw, "AVOID", avoid), mock.patch.object(pw, "git", self.git("b" * 40, [])), \
+                mock.patch.object(pw.subprocess, "Popen", side_effect=AssertionError("launched while the picker is closed")):
+            pw.tick(False)
+        st = pw.load("state.json", {})
+        self.assertEqual([e["pr"] for e in st["pending"]], [2, 3])
+        self.assertEqual(st["days"][day], 4)
+        # the picker opens: both go in one row
+        open(avoid, "w").write("worker_a\n"); pop = mock.MagicMock()
+        with mock.patch.object(pw, "AVOID", avoid), mock.patch.object(pw, "git", self.git("b" * 40, [])), mock.patch.object(pw.subprocess, "Popen", pop):
+            pw.tick(False)
+        self.assertEqual(pop.call_count, 1)
+        self.assertEqual(pw.load("state.json", {})["running"]["prs"], [2, 3])
+
     def test_detached_launch_waits_for_its_row(self):
         pw.save("state.json", {"last": "b" * 40, "running": {"prefix": "pwaa", "tip": "b" * 40, "at": 10 ** 10, "prs": [2], "pairs": "#2+#1", "unit": "u"}})
         open(os.path.join(self.d, "pwaa.out"), "w").write("DETACHED-LAUNCH pwaa-bbbbbbbb-m\n")

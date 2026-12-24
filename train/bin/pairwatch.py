@@ -13,7 +13,8 @@ never gates, holds, delays or re-queues a merge, a PR or a row.
     pairwatch.py plan <from> <to>      print what it would run for the merges in <from>..<to> (read-only; replays)
 
 One row at a time; merges that land while it runs wait and go together in the next one, at the newest tip. At most
-PAIRWATCH_DAY_CAP rows a UTC day (default 16, about 1 % of the slots); past it, merges wait for the next day. A row holds at
+PAIRWATCH_DAY_CAP rows a UTC day (default 32, about 1 % of 64 slots); past it, merges wait for the next day. A launch that got
+no slot puts its merges back and is not counted; nothing is launched while rr/SLOTPICK-AVOID names worker_b. A row holds at
 most PAIRWATCH_MAX_FILES test files (default 40, the 7-day p90 was 33); more are named in the log as not run.
 Off: the file ~/train-v3/PAIRWATCH-OFF (nothing read, nothing launched). State and logs: ~/train-v3/pairwatch/.
 results.log gets one line per ended row: "<UTC> RESULT <tag> <tip10> GREEN|RED|NOT-RUN ..." (the optimiser session relays them).
@@ -28,7 +29,8 @@ DB = os.environ.get("PAIRWATCH_DB", HOME + "/train-v3/state.db")
 ROWS = os.environ.get("PAIRWATCH_ROWS", "/tmp/lane_six/queue-X-l1-rows-run.sh")
 DUPCHK = os.environ.get("PAIRWATCH_DUPCHK", "/tmp/lane_six/live-dup-check.sh")   # L6: run before each launch (XO standing order, 9 Dec)
 GH = "ExampleOrg/sample_project"
-DAY_CAP = int(os.environ.get("PAIRWATCH_DAY_CAP", "16"))
+DAY_CAP = int(os.environ.get("PAIRWATCH_DAY_CAP", "32"))   # 16 until 24 Dec 2026: reached every day from 20 Dec, blind for the rest of each
+AVOID = os.environ.get("PAIRWATCH_AVOID", "/var/tmp/example-lane/rr/SLOTPICK-AVOID")   # worker_b named here = the picker gives no slot
 MAX_FILES = int(os.environ.get("PAIRWATCH_MAX_FILES", "40"))
 NO_ROW_S = 3 * 3600          # a launch with no row in the store after 3 h is reported NO-ROW and forgotten
 # The CI feature sets of the two big crates (train/github-full-run/runner/tests.yml); every other crate runs its defaults plus
@@ -213,6 +215,14 @@ def verdict(state, steps, notrun):
     return "GREEN"
 
 
+def picker_closed():
+    """True when rr/SLOTPICK-AVOID names worker_b (a drain). An unreadable or missing file is not a closed picker."""
+    try:
+        return any(l.split("#")[0].strip() == "worker_b" for l in open(AVOID))
+    except OSError:
+        return False
+
+
 def merges_since(last, tip):
     return git("rev-list", "--first-parent", "--reverse", f"{last}..{tip}").split()
 
@@ -270,6 +280,13 @@ def tick(dry):
             if not dry:
                 log("results.log", line)
                 st["running"] = None
+                # 24 Dec 2026 (pwdp, #89387 #89334): the merges of a launch that got no slot were lost. Back they go, first in the line,
+                # and the try does not use up one of the day's rows.
+                if run.get("entries"):
+                    st["pending"] = run["entries"] + st.get("pending", [])
+                    d0 = time.strftime("%Y-%m-%d", time.gmtime(run["at"]))
+                    if st.get("days", {}).get(d0, 0) > 0:
+                        st["days"][d0] -= 1
             busy = False
         elif not r and now - run["at"] > NO_ROW_S:
             tail = ""
@@ -308,6 +325,8 @@ def tick(dry):
         files = sorted({f for e in pend for f in e["tests"]})
         if used >= DAY_CAP:
             print(f"DAY-CAP {used}/{DAY_CAP}: {len(pend)} merges wait for the next UTC day")
+        elif files and picker_closed():
+            print(f"PICKER CLOSED (worker_b in SLOTPICK-AVOID): {len(pend)} merges wait")
         elif not files:
             if not dry:
                 log("pairwatch.log", f"no test files for {' '.join('#%s' % e['pr'] for e in pend)}: nothing to run")
@@ -338,7 +357,7 @@ def tick(dry):
             elif not dry:
                 unit = f"pairwatch-{prefix}-{now}"
                 # the launch is recorded BEFORE the call (observer MINOR, 18 Dec): a call that hangs or raises never launches twice
-                st["running"] = {"prefix": prefix, "tip": tip, "at": now, "prs": prs, "pairs": pairs, "unit": unit}
+                st["running"] = {"prefix": prefix, "tip": tip, "at": now, "prs": prs, "pairs": pairs, "unit": unit, "entries": pend}
                 st["n"] = n + 1
                 st.setdefault("days", {})[day] = used + 1
                 st["days"] = dict(sorted(st["days"].items())[-7:])
