@@ -111,6 +111,37 @@ MT=$(printf '%s\n' "$MT" | head -n 1); CD=$(git log -1 --format=%cI "$TIP")
 MS=$(GIT_AUTHOR_NAME=rust-overlap GIT_AUTHOR_EMAIL=rustov@localhost GIT_COMMITTER_NAME=rust-overlap GIT_COMMITTER_EMAIL=rustov@localhost \
   GIT_AUTHOR_DATE="$CD" GIT_COMMITTER_DATE="$CD" git commit-tree "$MT" -p "$TIP" -p "$HEAD" -m "rustov: #$PR $H8 onto $BR $T8") \
   || finish CANNOT-RUN "$CRS" "reason=commit-tree failed"
+# ---- features (optimiser 24 Dec 2026) ----
+# #89285 merged on #88653 at 04:59:58Z and main's sampleci-agent tests stopped compiling, though this check had run on that crate and said
+# PASS: it built with no crate feature, and the broken test is behind #![cfg(feature = "runner")], so it compiled to nothing. Each checked
+# crate now gets the features its own files name in a file-level #![cfg(...)] line, read on the merged tree. Left out: a line with not(...),
+# a feature the crate does not declare on BOTH the tip and the merged tree (the tip is checked with the same list), cluster-mode and
+# embedded-frontend (never in a per-change build), and crates outside backend/ (their own workspaces, some need fetched libraries).
+# Any trouble reading them = none, as before. Off: RUST_OVERLAP_FEATURES=0. In plain English: code behind a switch is compiled too.
+rov_feats() {   # rov_feats <merged-commit> <tip> <workspace-dir> <package>...: "pkg/feature,pkg/feature" or nothing
+  python3 -I - "$@" <<'FEATS'
+import re, subprocess, sys, tomllib
+ms, tip, ws, pkgs = sys.argv[1], sys.argv[2], sys.argv[3], set(sys.argv[4:])
+g = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True, timeout=60).stdout
+if ws != "backend": sys.exit()
+out = []
+for t in g("ls-tree", "-r", "--name-only", ms, "backend/crates").split("\n"):
+    m = re.fullmatch(r"(backend/crates/[^/]+)/Cargo\.toml", t)
+    if not m: continue
+    try: mt = tomllib.loads(g("show", f"{ms}:{t}")); name = mt["package"]["name"]
+    except Exception: continue
+    if name not in pkgs: continue
+    try: have = set(mt.get("features", {})) & set(tomllib.loads(g("show", f"{tip}:{t}")).get("features", {}))
+    except Exception: continue
+    gates = [l for l in g("grep", "-hE", r"^#!\[cfg\(", ms, "--", m[1] + "/tests", m[1] + "/src").split("\n") if "not(" not in l]
+    fs = set(re.findall(r'feature\s*=\s*"([^"]+)"', "\n".join(gates))) & have - {"cluster-mode", "embedded-frontend"}
+    out += [f"{name}/{f}" for f in sorted(fs)]
+print(",".join(out))
+FEATS
+}
+FE=; [ "${RUST_OVERLAP_FEATURES:-1}" = 1 ] && FE=$(rov_feats "$MS" "$TIP" "$WS" $CR 2>/dev/null)
+[[ "$FE" =~ ^[A-Za-z0-9_/,-]*$ ]] || FE=
+echo "features: ${FE:-none}"
 # ---- 4. ship and check on the host ----
 BH=${RUST_OVERLAP_BH:-$RR/bh-train.sh}; HOSTN=${RUST_OVERLAP_HOST:-worker_b}
 GSW=$(mktemp /tmp/rustov-gitssh-XXXXXX) || finish CANNOT-RUN "$CRS" "reason=mktemp"; trap 'rm -f "$GSW"' EXIT
@@ -120,7 +151,7 @@ timeout -k 10 120 bash "$BH" "$HOSTN" run 'set -u; B=$HOME/review_lane/rustov; m
   | grep -q RUSTOV-PREP-OK || finish CANNOT-RUN "$CRS" "reason=host prep failed"
 GIT_SSH="$GSW" GIT_SSH_VARIANT=simple timeout -k 10 300 git push -q --force "rustov-host:review_lane/rustov/clone" \
   "$MS:refs/rustov/merged" "$TIP:refs/rustov/tip" </dev/null >/dev/null 2>&1 || finish CANNOT-RUN "$CRS" "reason=ship to $HOSTN failed"
-PKA=$(printf '%s\n' "$CR" | sed 's/^/-p /' | paste -sd' ' -)
+PKA=$(printf '%s\n' "$CR" | sed 's/^/-p /' | paste -sd' ' -)${FE:+ --features $FE}
 REMOTE=$(cat <<'RSH'
 set -uo pipefail
 WS=$1 BUDGET=$2; shift 2; B=$HOME/review_lane/rustov; C=$B/clone; W=$B/wt; T0=$(date +%s)
@@ -147,7 +178,7 @@ printf '%s\n' "$ho" | grep -q '^RUSTOV-HOST-DONE' || finish CANNOT-RUN "$CRS" "r
 printf '%s\n' "$ho" | grep '^RUSTOV-RC'
 MRC=$(printf '%s\n' "$ho" | awk '/^RUSTOV-RC merged/{print $3}')
 NM=$(printf '%s\n' "$ho" | grep -c '^RUSTOV-ERR merged ')
-if [ "$MRC" = 0 ]; then finish PASS "$CRS" "files=$FL"; fi
+if [ "$MRC" = 0 ]; then finish PASS "$CRS" "files=$FL${FE:+ features=$FE}"; fi
 [ "$NM" -gt 0 ] || finish CANNOT-RUN "$CRS" "reason=cargo check rc=$MRC with no compile error line (tooling) detail=$DF"
 NEW=$(printf '%s\n' "$ho" | python3 -I -c '
 import sys
