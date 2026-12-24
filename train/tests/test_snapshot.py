@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(HERE), "bin"))
 import snapshot as S   # noqa: E402
 
 fails = []
+ALL_SOURCES = S.SOURCES
 
 
 def check(name, cond):
@@ -207,9 +208,48 @@ check("a scan that fails even with every file left out: blocked (rc 3), nothing 
       and _run(["git", "show", "HEAD:live/rr/a.sh"], R).stdout == "echo a v2\n")
 shutil.rmtree(T)
 
-print("%d failed" % len(fails) if fails else "SNAPSHOT-TEST: PASS")
-sys.exit(1 if fails else 0)
+# 25 Dec 2026: a file that goes between the listing and the copy (a hold lifted at that moment) ended the pass before its commit, 4 times in a week
+T, R, scan = _repo()
+SRC = os.path.join(T, "src-rr"); os.makedirs(SRC)
+for n, text in (("a.sh", "echo a v2\n"), ("b.sh", "echo b v1\n"), ("gone.sh", "echo new and gone\n")):
+    open(os.path.join(SRC, n), "w").write(text)
+real_collect = S.collect
 
+
+def _collect_then_lose(*names):
+    def f():
+        out = real_collect()
+        for n in names:
+            os.remove(os.path.join(SRC, n))
+        return out
+    return f
+
+
+def _try():
+    S.SOURCES = [("rr", SRC, [])]
+    try:
+        return _main(R, scan)
+    except OSError as e:
+        return "crashed: %s" % type(e).__name__, ""
+
+
+S.collect = _collect_then_lose("gone.sh")
+rc, out = _try()
+S.collect = real_collect
+check("a new file that goes before its copy: the pass still commits the rest", rc == 0 and _run(["git", "show", "HEAD:live/rr/a.sh"], R).stdout == "echo a v2\n")
+check("the file that went is in the skip list, and not in the commit's message", "gone.sh" in open(os.path.join(R, "live", "SKIPPED.txt")).read()
+      and "gone.sh" not in _run(["git", "log", "-1", "--format=%B"], R).stdout)
+check("nothing is left staged or changed, so a pull works", _run(["git", "status", "--short"], R).stdout.strip() == "")
+S.collect = _collect_then_lose("b.sh")
+rc, out = _try()
+S.collect = real_collect
+check("a recorded file that goes in the same moment: the pass ends 0 and its last copy stays", rc == 0 and _run(["git", "show", "HEAD:live/rr/b.sh"], R).stdout == "echo b v1\n")
+rc, out = _try()
+check("the next pass records that it was removed", rc == 0 and "REMOVED rr/b.sh" in out and _run(["git", "show", "HEAD:live/rr/b.sh"], R).returncode != 0)
+shutil.rmtree(T)
+
+
+S.SOURCES = ALL_SOURCES      # the made-up passes above put their own in its place
 # 13 Dec 2026: switch files, lane 6's change log and the control lists of rr/ are copied; FLEET-LOGINS and set-aside copies never
 for n in ("CI-OFF", "CLIPPY-AT-CUT", "COVER-ONE-ROW", "GATES34-SCHEDULED", "UNION-STEPS-OFF", "KEPT-WT-OFF", "OVER-BUDGET-ALLOW",
           "CHANGES", "CUT3-KEEP.txt", "HOLD-15502.txt", "moved-to-cut.txt", "anchors-baseline.txt", "headgate-allow.txt",
@@ -223,3 +263,6 @@ check("switch names only in rr: lane-nine/CI-OFF not copied", not S.wanted("CI-O
 check("rr subfolders include lintcut, autoarm, lane_six-durable",
       all(x in [e for e in S.SOURCES if e[0] == "rr"][0][2] for x in ("lintcut", "autoarm", "lane_six-durable")))
 check("the tip check's and the offload folders are recorded (lane-nine/tipcheck, offload, 14 Dec)", all(x in [e for e in S.SOURCES if e[0] == "lane-nine"][0][2] for x in ("tipcheck", "offload")))
+
+print("%d failed" % len(fails) if fails else "SNAPSHOT-TEST: PASS")
+sys.exit(1 if fails else 0)

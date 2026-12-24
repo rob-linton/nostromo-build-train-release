@@ -223,6 +223,9 @@ def main():
             os.replace(dst + ".snap-tmp", dst)
         except OSError as e:   # a file edited or removed while we read it: next pass picks it up
             skipped.append((src, f"copy failed: {e}"))
+            for lst in (added, changed):   # not copied, so not part of this pass (25 Dec 2026: a hold file lifted in between ended the pass before its commit)
+                if rel in lst:
+                    lst.remove(rel)
     for root, _dirs, names in os.walk(live):
         for n in names:
             rel = os.path.relpath(os.path.join(root, n), live)
