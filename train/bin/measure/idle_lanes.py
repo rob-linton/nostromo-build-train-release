@@ -14,6 +14,7 @@ How it judges, from the lane's own transcript (~/.claude/projects) and its proce
   IDLE     its last turn ended and it has no job of its own running: it does nothing until somebody writes to it
   WAITING  its last turn ended, but a command it started still runs; it goes on when that ends. It could do another job meanwhile
   BUSY     in a turn, or one of its agents is
+  LIMIT    its last words are the account's usage limit: work sent to it does nothing until the limit resets or the account changes
 A lane whose session is gone is GONE. Never shown as busy: a machine that does not answer is NOT READ, and its lanes are named.
 In plain English: this only looks. The XO gives lanes their work; send the names there."""
 import base64
@@ -32,6 +33,7 @@ LANES = {
                   "L20": "remote-l20", "L21": "remote-l21"},   # one machine on node_b since 25 Dec 2026; 192.0.2.130 is off and kept
 }
 IDLE_MIN, WAIT_MIN, AGAIN_MIN, EVERY_S = 5, 15, 15, 120
+LIMIT_AGAIN_MIN = 360        # a lane at its limit is told once, then every 6 hours: nobody can give it work
 
 PROBE = r'''
 import calendar, glob, json, os, sys, time
@@ -66,7 +68,9 @@ for d in glob.glob(os.path.expanduser("~/.claude/projects/*")):
     agents = [a for a in glob.glob(f[:-6] + "/subagents/*.jsonl") + glob.glob(f[:-6] + "/subagents/*/*.jsonl") if now - os.path.getmtime(a) < 180]
     job = any(kids.get(p) for p in procs[name])
     w = [(b[0] - a[0]) / 60 for a, b in zip(E, E[1:]) if a[1] == "assistant" and a[2] == "end_turn" and b[1] == "user" and not b[3].startswith("<task-notification") and b[0] - a[0] > 60]
-    out[name] = {"state": "BUSY" if not ended or agents else "WAITING" if job else "IDLE", "min": round((now - E[-1][0]) / 60), "said": " ".join(said[-1].split())[:160] if said else "", "waits": [round(x) for x in w]}
+    last = ([s for _t, k, _r, s in E if k == "assistant"] or [""])[-1].lower().replace("\u2019", "'")     # a tool call after the limit has no text: it works again
+    limit = last.startswith("you've hit your") and "limit" in last[:60]
+    out[name] = {"state": "LIMIT" if limit else "BUSY" if not ended or agents else "WAITING" if job else "IDLE", "min": round((now - E[-1][0]) / 60), "said": " ".join(said[-1].split())[:160] if said else "", "waits": [round(x) for x in w]}
 print("LANES " + json.dumps({"lanes": out, "running": sorted(procs)}))
 '''
 
@@ -100,7 +104,7 @@ def read(hours=0, asker=ask):
         for f in (a or {"running": []})["running"]:
             if f.startswith("remote-l") and f not in lanes.values():
                 rows.append((f, f, host, "extra", 0, "a lane folder that LANES does not list", []))
-    order = {s: i for i, s in enumerate(("NOT READ", "GONE", "UNREAD", "extra", "IDLE", "WAITING", "BUSY"))}
+    order = {s: i for i, s in enumerate(("NOT READ", "GONE", "UNREAD", "extra", "IDLE", "LIMIT", "WAITING", "BUSY"))}
     return sorted(rows, key=lambda r: (order[r[3]], -r[4]))
 
 
@@ -109,10 +113,10 @@ def due(rows, told, now):
     out = []
     for r in rows:
         lane, state, mins = r[0], r[3], r[4]
-        want = state in ("NOT READ", "GONE", "UNREAD", "extra") or (state == "IDLE" and mins >= IDLE_MIN) or (state == "WAITING" and mins >= WAIT_MIN)
+        want = state in ("NOT READ", "GONE", "UNREAD", "extra", "LIMIT") or (state == "IDLE" and mins >= IDLE_MIN) or (state == "WAITING" and mins >= WAIT_MIN)
         if not want:
             told.pop(lane, None)
-        elif lane not in told or told[lane][0] != state or now - told[lane][1] >= AGAIN_MIN * 60:
+        elif lane not in told or told[lane][0] != state or now - told[lane][1] >= (LIMIT_AGAIN_MIN if state == "LIMIT" else AGAIN_MIN) * 60:
             told[lane] = (state, now)
             out.append(r)
     return out
@@ -124,7 +128,7 @@ def line(r):
 
 def tally(rows):
     n = lambda *s: sum(r[3] in s for r in rows)
-    return f"IDLE-LANES {time.strftime('%H:%M', time.localtime())}: idle {n('IDLE')}, waiting {n('WAITING')}, busy {n('BUSY')}, not read or gone {n('NOT READ', 'GONE', 'UNREAD')}, of {len(rows)}"
+    return f"IDLE-LANES {time.strftime('%H:%M', time.localtime())}: idle {n('IDLE')}, at the usage limit {n('LIMIT')}, waiting {n('WAITING')}, busy {n('BUSY')}, not read or gone {n('NOT READ', 'GONE', 'UNREAD')}, of {len(rows)}"
 
 
 def main(argv):

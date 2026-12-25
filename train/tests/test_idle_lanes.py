@@ -25,6 +25,10 @@ class Lanes(unittest.TestCase):
         m.due(r("BUSY", 0), told, 1000); self.assertEqual(told, {})
         self.assertEqual((len(m.due(r("WAITING", 14), told, 0)), len(m.due(r("WAITING", 15), told, 0)), len(m.due(r("NOT READ", 0), told, 0))), (0, 1, 1))
 
+    def test_a_lane_at_its_limit_is_told_once_in_six_hours(self):
+        r = [("L20", "remote-l20", "h", "LIMIT", 1, "", [])]; told = {}
+        self.assertEqual([len(m.due(r, told, t)) for t in (0, 3600, 6 * 3600 - 1, 6 * 3600)], [1, 0, 0, 1])
+
     def test_the_probe_reads_a_real_session_folder(self):
         with tempfile.TemporaryDirectory() as t:
             home, w = t + "/home", t + "/src/remote-l99"; os.makedirs(w); d = home + "/.claude/projects/-x-src-remote-l99"; os.makedirs(d)
@@ -38,6 +42,9 @@ class Lanes(unittest.TestCase):
                 x = probe(6); self.assertEqual((x["state"], x["min"], x["said"], x["waits"]), ("IDLE", 9, "All done.", [12]))
                 open(d + "/a.jsonl", "a").write(rec("user", 1, None, "go") + "\n"); self.assertEqual(probe()["state"], "BUSY")
                 open(d + "/a.jsonl", "a").write(rec("assistant", 0, "end_turn", "ok") + "\n"); os.makedirs(d + "/a/subagents"); open(d + "/a/subagents/x.jsonl", "w").close(); self.assertEqual(probe()["state"], "BUSY")
+                open(d + "/b.jsonl", "w").write(rec("user", 9, None, "job") + "\n" + rec("assistant", 5, "stop_sequence", "You've hit your weekly limit \u00b7 resets Dec 31, 4pm") + "\n"); self.assertEqual(probe()["state"], "LIMIT")
+                open(d + "/b.jsonl", "a").write(rec("user", 1, None, "(next job)") + "\n"); self.assertEqual(probe()["state"], "LIMIT")
+                open(d + "/b.jsonl", "a").write(rec("assistant", 0, "tool_use", "") + "\n"); self.assertEqual(probe()["state"], "BUSY")
             finally:
                 p.kill(); p.wait()
 
