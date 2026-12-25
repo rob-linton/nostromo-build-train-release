@@ -19,7 +19,7 @@ FIND = "cd %s && find . -type f -mmin -1440 -mmin +%s -size -200M -printf '%%s\\
 AGE = os.environ.get('HANDOFF_AGE', '1')
 
 
-MARK = re.compile(r'\.(SUPERSEDED|HELD|HOLD|WITHDRAWN|DEAD|DO-NOT-LAND)')
+MARK = re.compile(r'\.(SUPERSEDED|HELD|HOLD|WITHDRAWN|DEAD|DO-NOT-LAND)', re.I)
 
 
 def gone(name):

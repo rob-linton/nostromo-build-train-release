@@ -24,17 +24,17 @@ class T(unittest.TestCase):
     def test_a_word_holding_red_is_work(self): self.assertEqual(self.w([(99000, 'h', C, D_ + 'l3-shared-folders.bundle')]), [C])
     def test_too_old(self): self.assertEqual(self.w([(100000 - 15 * 3600, 'h', A, D_ + 'l3-x.bundle')]), [])
     def test_a_lanes_mark_takes_it_out(self):
-        m = bw.marked([D_ + 'l16-own-library-kept-fb95a10c12.SUPERSEDED', D_ + 'l15-one-chat.bundle.SUPERSEDED-by-L20-0c868167', D_ + 'l1-x.bundle', D_ + 'l5-share.SUPERSEDED.body.md'])
-        self.assertEqual(m, {'l16-own-library-kept-fb95a10c12', 'l15-one-chat', 'l5-share'})
+        m = bw.marked([D_ + 'l16-own-library-kept-fb95a10c12.SUPERSEDED', D_ + 'l15-one-chat.bundle.SUPERSEDED-by-L20-0c868167', D_ + 'l1-x.bundle', D_ + 'l5-share.SUPERSEDED.body.md', D_ + 'l14-small.bundle.superseded'])
+        self.assertEqual(m, {'l16-own-library-kept-fb95a10c12', 'l15-one-chat', 'l5-share', 'l14-small'})
         b = [(99000, 'h', A, D_ + 'l16-own-library-kept-fb95a10c12.bundle'), (99100, 'local', A, D_ + 'copy-of-it.bundle'), (99000, 'h', B, D_ + 'l1-x.bundle')]
         self.assertEqual([x[2] for x in bw.waiting(b, set(), 100000, 14, m)], [B])
     def test_the_scan_finds_the_marks(self):
         import subprocess, tempfile
         with tempfile.TemporaryDirectory() as d:
-            for n in ('a.SUPERSEDED', 'b.bundle.SUPERSEDED-by-x', 'c.HELD', 'd.bundle', 'eSUPERSEDED'): open(os.path.join(d, n), 'w').close()
+            for n in ('a.SUPERSEDED', 'b.bundle.SUPERSEDED-by-x', 'c.HELD', 'd.bundle', 'eSUPERSEDED', 'f.bundle.superseded'): open(os.path.join(d, n), 'w').close()
             s = bw.SCAN % (60, bw.MARK.replace('\\', '[').replace('[.', '[.]', 1))
             o = subprocess.run(['bash', '-c', s.replace('/var/tmp/xo-handoff /var/tmp/l6-share', d)], capture_output=True, text=True).stdout
-            self.assertEqual(sorted(os.path.basename(l) for l in o.splitlines() if l.startswith('MARK|')), ['a.SUPERSEDED', 'b.bundle.SUPERSEDED-by-x', 'c.HELD'])
+            self.assertEqual(sorted(os.path.basename(l) for l in o.splitlines() if l.startswith('MARK|')), ['a.SUPERSEDED', 'b.bundle.SUPERSEDED-by-x', 'c.HELD', 'f.bundle.superseded'])
             self.assertIn('SCAN-END', o)
     def test_told_by_name_or_head(self):
         b = (99000, 'h', A, D_ + 'l17-job-buttons.bundle')

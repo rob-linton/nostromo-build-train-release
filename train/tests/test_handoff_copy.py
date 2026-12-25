@@ -38,7 +38,7 @@ class T(unittest.TestCase):
         self.put('a', 'x.bundle', '1'); self.run_(); os.remove(self.d['dest'] + '/x.bundle'); self.run_(); self.assertIsNone(self.get('x.bundle'))
         self.put('a', 'x.bundle', '1', age=100); self.run_(); self.assertEqual(self.get('x.bundle'), '1')   # written again there: it is new work
     def test_a_mark_here_keeps_it_out_and_a_mark_there_comes(self):
-        self.put('dest', 'y.bundle.SUPERSEDED', ''); self.put('dest', 'z.HELD', ''); self.put('a', 'y.bundle', '1'); self.put('a', 'z.bundle', '1'); self.put('a', 'y2.bundle', '1'); self.put('b', 'w.bundle', '1'); self.put('b', 'w.SUPERSEDED', 'why'); self.run_()
+        self.put('dest', 'y.bundle.SUPERSEDED', ''); self.put('dest', 'z.held', ''); self.put('a', 'y.bundle', '1'); self.put('a', 'z.bundle', '1'); self.put('a', 'y2.bundle', '1'); self.put('b', 'w.bundle', '1'); self.put('b', 'w.SUPERSEDED', 'why'); self.run_()
         self.assertEqual([self.get(n) for n in ('y.bundle', 'z.bundle', 'y2.bundle', 'w.bundle', 'w.SUPERSEDED')], [None, None, '1', '1', 'why'])
     def test_off_dry_and_unreadable(self):
         self.put('a', 'x', '1'); self.assertIn('WOULD-COPY', self.run_('--dry').stdout); self.assertEqual((self.get('x'), self.log()), (None, ''))

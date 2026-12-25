@@ -19,7 +19,7 @@ L6 = os.path.expanduser('~/.claude/projects/-home-developer-src-sample_project6/
 HEADS = '/var/tmp/example-lane/rr/pr-heads.tsv'
 SCAN = ('for f in $(find /var/tmp/xo-handoff /var/tmp/l6-share -maxdepth 2 -name "*.bundle" -mmin -%d 2>/dev/null); do '
         'echo "$(stat -c %%Y "$f")|$(timeout 5 git bundle list-heads "$f" 2>/dev/null | head -1 | cut -c1-40)|$f"; done; '
-        'find /var/tmp/xo-handoff /var/tmp/l6-share -maxdepth 2 2>/dev/null | grep -E "%s" | sed "s/^/MARK|/"; echo SCAN-END')
+        'find /var/tmp/xo-handoff /var/tmp/l6-share -maxdepth 2 2>/dev/null | grep -iE "%s" | sed "s/^/MARK|/"; echo SCAN-END')
 MARK = r'\.(SUPERSEDED|HELD|HOLD|WITHDRAWN|DEAD|DO-NOT-LAND)'   # a lane's word beside its bundle: x.SUPERSEDED, x.bundle.SUPERSEDED-by-y
 PROOF = re.compile(r'(^|[-_.])(classred|red|pics?|diag|probe|nullprobe|focusprobe|focus|mark|combined|rows|superseded)([-_.]|\d|$)|probe|^view', re.I)
 SHA = re.compile(r'[0-9a-f]{40}$')
@@ -34,7 +34,7 @@ def family(name):
 
 def marked(paths):
     """Bundle names, without .bundle, that a lane marked as not to land. One mark on any machine counts for all."""
-    return {re.split(MARK, os.path.basename(p))[0].removesuffix('.bundle') for p in paths if re.search(MARK, os.path.basename(p))}
+    return {re.split(MARK, os.path.basename(p), flags=re.I)[0].removesuffix('.bundle') for p in paths if re.search(MARK, os.path.basename(p), re.I)}
 
 
 def waiting(bundles, closed, now, hours, dead=()):
