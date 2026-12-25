@@ -12,7 +12,7 @@ Compose the squash message merge-pinned.sh passes to `gh pr merge --squash` (XO 
 Exit 0 and write both files; exit 1 (writing nothing usable) if the composed body still matches a trailer
 pattern (fail closed) or the range has no commits; exit 2 on bad arguments or an unreadable range.
 """
-import argparse, re, subprocess, sys
+import argparse, os, re, subprocess, sys
 
 TRAILER = re.compile(r'^\s*(?:co-authored-by\s*:.*|\S*\s*generated with \[?claude(?: code)?\]?.*)$', re.I)   # any trailer-shaped line
 AI = re.compile(r'claude|anthropic|openai|chatgpt|\bgpt\b|copilot|gemini|\[bot\]', re.I)   # L9 20 Dec: an AI author, by name or address
@@ -62,6 +62,14 @@ def main():
     title = strip_trailers(o.title).strip()
     subject = f'{title} (#{o.pr})'
     body = compose(msgs)
+    # L6 26 Dec (XO): a written squash text for an INTERNAL change: squash-text/<PR>.txt beside this script takes the place of the
+    # commit messages (people's co-author trailers stay). A file that is there but empty or unreadable stops the merge: fail closed.
+    own = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'squash-text', f'{o.pr}.txt')
+    if os.path.lexists(own):
+        try: txt = strip_trailers(open(own).read()).strip()
+        except (OSError, UnicodeError) as e: print(f'SQUASH-MSG STOP: {own} unreadable: {e}', file=sys.stderr); return 1
+        if not txt: print(f'SQUASH-MSG STOP: {own} is empty', file=sys.stderr); return 1
+        hs = humans(msgs); body = txt + ('\n\n' + '\n'.join(hs) if hs else '') + '\n'; print(f'SQUASH-MSG own text for #{o.pr}')
     if any(is_ai(l) for l in (subject + '\n' + body).splitlines()) or any(TRAILER.match(l) for l in subject.splitlines()):
         print('SQUASH-MSG STOP: an AI trailer survived composition', file=sys.stderr); return 1
     tail = body.rstrip('\n').split('\n\n')[-1].splitlines() if body.strip() else []
