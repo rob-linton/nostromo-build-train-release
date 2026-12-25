@@ -1,3 +1,3 @@
 #!/bin/bash
-# L6 25 Dec: red.sh "<tag-glob> ..." : FAIL lines + panic texts, deduped, cut
-for t in $1; do echo "=== $t"; bash /tmp/lane_six/rlog.sh "f=\$(ls -t ~/review_lane/detached/$t*.log | head -1); grep -avE 'RAMPG|^grep|^REMOTE-RUN START' \$f | grep -aE 'FAIL \[|\[E\]|^test .*FAILED|panicked at|left:|right:|Expected:|Actual:|Summary|^== rc=[1-9]|error(\[|:)' -A1 | grep -avE '^--|note: run' | sed -E 's#/home/builduser/[^ ]*/backend/#b/#g' | cut -c1-330 | awk '!s[\$0]++' | head -${2:-24}"; done
+# L6 26 Dec: red.sh <log glob in detached> [n]: the red facts of a row, without the step commands
+bash /tmp/lane_six/rlog.sh "cd ~/review_lane/detached; for f in $1; do echo \"## \$f\"; grep -avE 'l6o\\.|l6fr=|l6r=' \$f | grep -aE '^== rc=[1-9]|^ *FAIL|panicked at|assertion|^ *left:|^ *right:|\\[E\\]|Expected:|Actual:|Which:|^error|error •|info •|SECURITY|DENY|ALLOW' -A${3:-1} | grep -av '^--' | cut -c1-${4:-520} | awk '!s[\$0]++' | head -n ${2:-24}; done"
