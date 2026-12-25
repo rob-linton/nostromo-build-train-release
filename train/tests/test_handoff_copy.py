@@ -1,4 +1,4 @@
-import os, subprocess, sys, tempfile, time, unittest
+import os, re, subprocess, sys, tempfile, time, unittest
 P = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bin', 'handoff_copy.py')
 
 
@@ -13,7 +13,7 @@ class T(unittest.TestCase):
         try: return open(os.path.join(self.d['dest'], name)).read()
         except OSError: return None
     def run_(self, *a):
-        e = dict(os.environ, HANDOFF_DEST=self.d['dest'], HANDOFF_STATE=self.d['st'], HANDOFF_SRC='A=%(a)s,B=%(b)s' % self.d)
+        e = dict(os.environ, HANDOFF_DEST=self.d['dest'], HANDOFF_STATE=self.d['st'], HANDOFF_SRC='A=%(a)s,B=%(b)s' % self.d, HANDOFF_LANES='A=10+13,B=11')
         return subprocess.run([sys.executable, P, *a], env=e, capture_output=True, text=True)
     def log(self):
         try: return open(self.d['st'] + '/handoff-copy.log').read()
@@ -57,6 +57,25 @@ class T(unittest.TestCase):
     def test_the_job_list_waits_for_the_operator(self):
         for n in ('LANE-LISTS-26DEC-2.md', 'LANE-LISTS-25DEC.edition-0546.md', 'plain.md'): self.put('dest', n, 'x')
         self.run_(); self.assertEqual(sorted(os.listdir(self.d['b'])), ['plain.md'])
+    def old(self, w):
+        r = [x for x in os.listdir(self.t.name) if x.startswith(w + '-old-copies-')]
+        return {re.sub(r'\.\d{4}$', '', os.path.relpath(os.path.join(p, n), os.path.join(self.t.name, r[0]))): open(os.path.join(p, n)).read() for p, _, N in os.walk(os.path.join(self.t.name, r[0])) for n in N} if r else {}
+    def test_a_lanes_own_note_comes_again_when_it_is_newer_there(self):
+        for n in ('l10-n.md', 'l13-x/ROW.md'): self.put('dest', n, 'old', age=900); self.put('a', n, 'new, longer', age=300)
+        self.put('dest', 'l13-same.txt', 'aaa', age=900); self.put('a', 'l13-same.txt', 'bbb', age=300); self.run_()   # as long as before: the time says it
+        self.assertEqual([self.get(n) for n in ('l10-n.md', 'l13-x/ROW.md', 'l13-same.txt')], ['new, longer', 'new, longer', 'bbb'])
+        self.assertEqual(self.old('dest'), {'l10-n.md': 'old', 'l13-x/ROW.md': 'old', 'l13-same.txt': 'aaa'}); self.run_()
+        self.assertEqual((self.log().count('UPDATED'), self.log().count('CHANGED-THERE')), (3, 0)); self.assertEqual(self.there('a', 'l10-n.md'), 'new, longer')
+    def test_what_does_not_come_again(self):
+        N = ('l11-other-machine.md', 'l1-ours.md', 'l100-no-lane.md', 'notes.md', 'l10-x.json', 'l10-x.HELD.md', 'l10-marked.md')
+        for n in N: self.put('dest', n, 'old', age=900); self.put('a', n, 'newer there', age=300)
+        self.put('dest', 'l10-marked.md.SUPERSEDED', ''); self.put('dest', 'l10-newer-here.md', 'ours', age=200); self.put('a', 'l10-newer-here.md', 'theirs, older', age=300); self.run_()
+        self.assertEqual([self.get(n) for n in N], ['old'] * 7); self.assertEqual((self.get('l10-newer-here.md'), self.old('dest')), ('ours', {})); self.assertNotIn('UPDATED', self.log())
+    def test_a_local_lanes_note_goes_out_again(self):
+        for n in ('l6-a.md', 'l10-theirs.md', 'l6-k.txt', 'l6-h.HOLD.md', 'l6-p.log', 'plain.md', 'l6-back.md'): self.put('b', n, 'old', age=900); self.put('dest', n, 'new here', age=300)
+        self.put('dest', 'l6-k.txt', 'a gh' + 'p_' + 'A' * 36, age=300); self.put('b', 'l6-back.md', 'newest there', age=100); self.run_(); self.run_()
+        self.assertEqual([self.there('b', n) for n in ('l6-a.md', 'l10-theirs.md', 'l6-k.txt', 'l6-h.HOLD.md', 'l6-p.log', 'plain.md', 'l6-back.md')], ['new here'] + ['old'] * 5 + ['newest there'])
+        self.assertEqual((self.old('b'), self.log().count('SENT-UPDATE'), self.get('l6-back.md')), ({'l6-a.md': 'old'}, 1, 'new here'))
     def test_a_file_gone_since_the_listing_is_no_warning(self):
         import importlib.util
         x = importlib.util.spec_from_file_location('h', P); h = importlib.util.module_from_spec(x); x.loader.exec_module(h); h.DEST = self.d['dest']

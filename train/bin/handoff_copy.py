@@ -10,6 +10,9 @@ rsync writes under a hidden name and renames, so nobody reads half a file. One l
 THE OTHER WAY (the XO, 25 Dec 23:31 AEDT: lane 11 had waited for two files that lay here and on the other machine): after that, new files here go to both
 remote machines, so a file from one reaches the other through here. Also add only, and narrower: changed in the last 3 hours, up to 5 MB, no pictures, logs, archives or packages, never back to
 the machine it came from, never one that is marked there, and never a file whose text looks like a key or a token (logged as KEPT-SECRET, name only). The lanes' job list (LANE-LISTS*) waits too, until the operator clears its copy.
+A LANE'S OWN NOTES ARE KEPT CURRENT (the XO, 26 Dec 2026 08:28 AEDT: 304 were newer on the lane machines and read old here): a text file (md, txt, sh, py, tsv) whose
+path begins with a lane of that machine comes again when it is newer there, and one that begins with l1 to l9 goes out again when it is newer here. The newer one wins, whoever
+wrote it; the old copy is kept on the machine it lay on, in /var/tmp/xo-handoff-old-copies-<AEDT date>/<name>.<hhmm of the pass>. Logged as UPDATED or SENT-UPDATE. All that is left out above stays left out.
 Off: touch ~/train-v3/HANDOFF-COPY-OFF. Log: ~/train-v3/handoff-copy.log."""
 import fcntl, json, os, re, subprocess, sys, time
 HOME = os.path.expanduser('~')
@@ -56,10 +59,34 @@ def have(name):
     return (s.st_size, s.st_mtime)
 
 
-ALL = "cd %s && find . -printf '%%P\\0' && printf 'LIST-END\\0'"   # every name there, of any age
+ALL = "cd %s && find . -printf '%%s\\t%%T@\\t%%P\\0' && printf 'LIST-END\\0'"   # every name there, of any age
 NOT_OUT = re.compile(r'\.(png|jpe?g|gif|webp|mp4|webm|log|out|zip|tgz|gz|xz|zst|tar|deb|iso|qcow2|img|pdf|pptx|docx|xlsx)$|(^|/)\.', re.I)
 WAITS = re.compile(r'(^|/)LANE-LISTS', re.I)   # the lanes' job list, any edition: a guard refused this copy on 26 Dec 2026 02:25 AEDT, and only the operator clears that. Take this out on his yes
 SECRET = re.compile(rb'BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{30}|github_pat_|(AKIA|ASIA)[0-9A-Z]{16}|sk-ant-|xox[bp]-|aws_secret_access_key\s*[=:]\s*\S{20}', re.I)
+
+
+LANES = {'192.0.2.43': (10, 13, 16, 19), '192.0.2.138': (11, 12, 14, 15, 17, 18, 20, 21)}   # the lanes that work there; every other machine: none
+if 'HANDOFF_LANES' in os.environ: LANES = {k: tuple(map(int, v.split('+'))) for k, v in (x.split('=') for x in os.environ['HANDOFF_LANES'].split(','))}   # tests only
+NOTE = re.compile(r'^l(\d{1,2})(?!\d).*\.(md|txt|sh|py|tsv)$', re.I | re.S)
+
+
+def note_of(name, lanes):
+    """A lane's own text, by the first word of its path; never one that says it is held, replaced or the job list."""
+    m = NOTE.match(name); return bool(m and int(m[1]) in lanes and not MARK.search(name) and not WAITS.search(name) and '.NEWER-' not in name and '\n' not in name)
+
+
+def newer(listing, other, lanes):
+    """listing: [(size, mtime, name)] on the side that gives; other(name): (size, mtime) on the side that takes, or None."""
+    return [(z, m, n) for z, m, n in listing if note_of(n, lanes) and z <= 5_000_000 and (h := other(n)) and h[0] >= 0 and m > h[1] + 1]
+
+
+def update(folder, host, names_, out):
+    """rsync: only where the other side is older; the old copy goes to the dated folder of the machine it lay on."""
+    t = time.gmtime(time.time() + 39600); there = (folder if folder else 'developer@%s:%s' % (host, DEST)) + '/'; here = DEST + '/'
+    keep = ((folder if out and folder else DEST) + '-old-copies-' + time.strftime('%Y%m%d', t))
+    a = ['rsync', '-t', '-u', '-s', '--chmod=F664,D775', '--existing', '--backup', '--backup-dir=' + keep, '--suffix=.' + time.strftime('%H%M', t), '--timeout=60', '--from0', '--files-from=-', '--out-format=%n']
+    a += ([] if folder else ['-e', ' '.join(SSH)]) + ([here, there] if out else [there, here])
+    return subprocess.run(a, input='\0'.join(names_).encode(errors='surrogateescape'), capture_output=True, timeout=240)
 
 
 def outgoing(listing, there, came, marked_there):
@@ -106,7 +133,17 @@ def main():
         parts = r.split('\0')
         if 'LIST-END' not in parts: print('HANDOFF-COPY: %s not read' % host); rc = 1; unread.add(host); continue
         L = [(int(a), float(b), n) for a, b, n in (x.split('\t', 2) for x in parts if '\t' in x)]; new, differ = plan(L, have)
+        up = [(z, m, n) for z, m, n in newer(L, have, LANES.get(host, ())) if not gone(n)]; ups = {n for _, _, n in up}
+        if up and dry:
+            for z, _, n in up: log('WOULD-UPDATE', host, z, n)
+        elif up:
+            try: p = update(folder, host, [n for _, _, n in up], False)
+            except subprocess.TimeoutExpired: p = None
+            if p is None or p.returncode not in (0, 24): print('HANDOFF-COPY: update from %s: %s' % (host, p.stderr.decode(errors='replace')[-300:] if p else 'timed out')); rc = 1
+            for n in p.stdout.decode(errors='surrogateescape').splitlines() if p else ():
+                if n in ups: log('UPDATED', host, have(n)[0], n)
         for size, mt, name in differ:
+            if name in ups: continue
             k = '%s|%s|%d|%d' % (host, name, size, mt)
             if k not in seen: seen[k] = int(time.time()); log('CHANGED-THERE', host, size, name)
             if name.endswith('.bundle') and have(name)[0] >= 0 and mt > have(name)[1] + 1 and not gone(name) and not dry:
@@ -133,16 +170,25 @@ def main():
         try: t = subprocess.run((['bash', '-c'] if folder else SSH + ['-n', 'developer@' + host]) + [ALL % (folder or DEST)], capture_output=True, timeout=60).stdout.decode(errors='surrogateescape').split('\0')
         except subprocess.TimeoutExpired: t = []
         if 'LIST-END' not in t: print('HANDOFF-COPY: %s not read' % host); rc = 1; continue
-        there = set(t); m = here | {MARK.split(n)[0].removesuffix('.bundle') for n in there if MARK.search(n)}
+        st = {n: (int(a), float(b)) for a, b, n in (x.split('\t', 2) for x in t if '\t' in x)}; there = set(st); m = here | {MARK.split(n)[0].removesuffix('.bundle') for n in there if MARK.search(n)}
         came = {k.split('|')[1] for k in brought if k.startswith(host + '|')}
         out = [(z, n) for z, n in outgoing(mine, there, came, m) if '%s|%s' % (host, n) not in sent]
         for z, n in list(out):
             k = secret(n)
             if k is None: out.remove((z, n))
             elif k: out.remove((z, n)); sent['%s|%s' % (host, n)] = int(time.time()); log('KEPT-SECRET', host, z, n)
+        up = [(z, x) for z, _, x in newer(mine, st.get, range(1, 10)) if not NOT_OUT.search(x) and x not in m and not secret(x)]
         if dry:
             for z, n in out: log('WOULD-SEND', host, z, n)
+            for z, n in up: log('WOULD-SEND-UPDATE', host, z, n)
             continue
+        if up:
+            try: p = update(folder, host, [n for _, n in up], True)
+            except subprocess.TimeoutExpired: p = None
+            if p is None or p.returncode not in (0, 24): print('HANDOFF-COPY: update to %s: %s' % (host, p.stderr.decode(errors='replace')[-300:] if p else 'timed out')); rc = 1
+            size = {n: z for z, n in up}
+            for n in p.stdout.decode(errors='surrogateescape').splitlines() if p else ():
+                if n in size: log('SENT-UPDATE', host, size[n], n)
         if not out: continue
         try: p = send(folder, host, [n for _, n in out])
         except subprocess.TimeoutExpired: print('HANDOFF-COPY: send to %s timed out' % host); rc = 1; continue
