@@ -17,6 +17,7 @@ def step(label,slots,args,bar,i):
     t=t.replace('528385b2-lane_six3-a23','%s-%s-%d'%(s8,stem,i)); t=re.sub(r'bar=\d+','bar=%d'%bar,t); print(label,'bar=%d'%bar); return label+'|'+t
 fold=None; out=[]
 for i,sp in enumerate(sys.argv[3:]):
+    assert not re.match(r'(all|clippy):sampleci-mcp:-$|crate:sampleci-mcp:-:',sp), 'sampleci-mcp needs mcp-server, not - (L6 25 Dec: without it only the contract part is built)'
     k,*r=sp.split(':',1) ; r=r[0]
     if k=='api':
         if fold is None:
