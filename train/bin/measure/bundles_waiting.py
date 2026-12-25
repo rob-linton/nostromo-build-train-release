@@ -23,6 +23,7 @@ SCAN = ('for f in $(find /var/tmp/xo-handoff /var/tmp/l6-share -maxdepth 2 -name
         'find /var/tmp/xo-handoff /var/tmp/l6-share -maxdepth 2 2>/dev/null | grep -iE "%s" | sed "s/^/MARK|/"; echo SCAN-END')
 MARK = r'\.(SUPERSEDED|HELD|HOLD|WITHDRAWN|DEAD|REPLACED|DO-NOT-LAND)'   # a lane's word beside its bundle: x.SUPERSEDED, x.bundle.SUPERSEDED-by-y
 PROOF = re.compile(r'(^|[-_.])(classred|red|pics?|diag|probe|nullprobe|focusprobe|focus|mark|combined|rows|superseded)([-_.]|\d|$)|probe|^view', re.I)
+SETTLED = '/var/tmp/bt-narrow-stage/bundles-not-to-open.tsv'   # lane 6's answers, written by the optimiser
 SHA = re.compile(r'[0-9a-f]{40}$')
 aedt = lambda t: time.strftime('%H:%M', time.gmtime(t + 39600))
 
@@ -52,6 +53,12 @@ def waiting(bundles, closed, now, hours, dead=()):
         if any(os.path.basename(x[3])[:-len('.bundle')] in dead for x in bundles if x[2] == h): continue   # marked under any name it has
         out.append(b)
     return sorted(out)
+
+
+def settled(lines, heads):
+    """The heads lane 6 answered "not to open": lines of `head<TAB>who, when, why`, 8 characters of the head or more. A newer head of the same work shows again."""
+    pre = [l.split('\t')[0].strip() for l in lines if l.strip() and l[0] != '#']
+    return {h for h in heads if any(len(p) >= 8 and h.startswith(p) for p in pre)}
 
 
 def told(b, lines):
@@ -118,6 +125,7 @@ def main():
     held = [l.split()[0] for l in ok.splitlines() if ' commit ' in l]
     g = subprocess.run(['git', '-C', REPO, 'rev-list', '--parents', '--since=5 days ago', '--stdin'], input='\n'.join(set(have) | set(held)), capture_output=True, text=True).stdout
     for l in g.splitlines(): closed.update(l.split()[1:])   # a parent of any held commit is an older step of it
+    if os.path.exists(SETTLED): closed |= settled(open(SETTLED), heads)
     dead = marked(marks); W = waiting(B, closed, now, a.hours, dead)
     f = max(glob.glob(L6), key=os.path.getmtime); L = []
     for l in open(f, errors='replace'):

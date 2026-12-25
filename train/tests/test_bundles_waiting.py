@@ -51,4 +51,10 @@ class T(unittest.TestCase):
         self.assertEqual(bw.told(b, [(7, 'head aaaaaaaa')]), 7); self.assertEqual(bw.told(b, [(7, 'your nine bundles')]), 0)
 
 
+class Settled(unittest.TestCase):
+    def test_an_answer_drops_its_own_head_only(self):
+        a, b = 'a' * 40, 'aaaaaaab' + 'c' * 32
+        self.assertEqual(bw.settled(['# head\twhy\n', 'aaaaaaaa\tL6: landed\n', '\n', 'aaaa\ttoo short\n'], [a, b]), {a})
+
+
 if __name__ == '__main__': unittest.main()
