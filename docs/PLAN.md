@@ -938,3 +938,11 @@ one VM on node_b and make it 12 CPU and 53GB of memory"; "So All fsp servers sho
 - **One build folder per worktree** (25 Dec 21:16 AEDT, on the XO's question): 192.0.2.138's `~/.cargo/config.toml` sent every lane's builds to `/var/tmp/l11-target` (L11's, 14 Dec). Two
   worktrees that share a folder run each other's code without an error when the second one's files are older than the first one's build (tested, cargo 1.98.1). Now no shared
   `target-dir`, and `jobs = 4`. Undo: `config.toml.bak-opt-20261225T2116` beside it. The same rule goes to all 21 lanes through the XO.
+
+## Hold labels on new changes (the observer, 26 Dec 2026 about 00:50 AEDT, on the optimiser's request)
+
+- A hold label goes on only for a named reason (a named reader, an order between changes, a package). [private quotation omitted] is no
+  reason: the signer already refuses a change without them. The sign bar does not change.
+- The signer reads only the verdict word of a review line, never "kind (a)", "new words" or "e2e" in its note (`autosign-l9.py` from line 2654,
+  read 26 Dec). So the observer's fallback applies: lane 6 keeps the label on heads that touch the listed protection paths, until the observer names the head.
+- State at 00:52 AEDT: asked of lane 6 through the XO; not verified as in use.
