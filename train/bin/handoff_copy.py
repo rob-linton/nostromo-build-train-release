@@ -9,7 +9,7 @@ the old one (25 Dec: three such). A file it brought once and that was then taken
 rsync writes under a hidden name and renames, so nobody reads half a file. One line per file in the log: time (UTC), AEDT, COPIED or SENT, machine, bytes, name.
 THE OTHER WAY (the XO, 25 Dec 23:31 AEDT: lane 11 had waited for two files that lay here and on the other machine): after that, new files here go to both
 remote machines, so a file from one reaches the other through here. Also add only, and narrower: changed in the last 3 hours, up to 5 MB, no pictures, logs, archives or packages, never back to
-the machine it came from, never one that is marked there, and never a file whose text looks like a key or a token (logged as KEPT-SECRET, name only).
+the machine it came from, never one that is marked there, and never a file whose text looks like a key or a token (logged as KEPT-SECRET, name only). The lanes' job list (LANE-LISTS*) waits too, until the operator clears its copy.
 Off: touch ~/train-v3/HANDOFF-COPY-OFF. Log: ~/train-v3/handoff-copy.log."""
 import fcntl, json, os, re, subprocess, sys, time
 HOME = os.path.expanduser('~')
@@ -58,12 +58,13 @@ def have(name):
 
 ALL = "cd %s && find . -printf '%%P\\0' && printf 'LIST-END\\0'"   # every name there, of any age
 NOT_OUT = re.compile(r'\.(png|jpe?g|gif|webp|mp4|webm|log|out|zip|tgz|gz|xz|zst|tar|deb|iso|qcow2|img|pdf|pptx|docx|xlsx)$|(^|/)\.', re.I)
+WAITS = re.compile(r'(^|/)LANE-LISTS', re.I)   # the lanes' job list, any edition: a guard refused this copy on 26 Dec 2026 02:25 AEDT, and only the operator clears that. Take this out on his yes
 SECRET = re.compile(rb'BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{30}|github_pat_|(AKIA|ASIA)[0-9A-Z]{16}|sk-ant-|xox[bp]-|aws_secret_access_key\s*[=:]\s*\S{20}', re.I)
 
 
 def outgoing(listing, there, came, marked_there):
     """Names to send to one machine: not there under that name, not from there, not marked there, small, no picture or package."""
-    return [(z, n) for z, _, n in listing if n not in there and n not in came and '.NEWER-' not in n and z <= 5_000_000 and not NOT_OUT.search(n) and '\n' not in n
+    return [(z, n) for z, _, n in listing if n not in there and n not in came and '.NEWER-' not in n and z <= 5_000_000 and not NOT_OUT.search(n) and not WAITS.search(n) and '\n' not in n
             and (MARK.search(n) or n.removesuffix('.bundle') not in marked_there)]
 
 

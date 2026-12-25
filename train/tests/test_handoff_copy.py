@@ -54,6 +54,9 @@ class T(unittest.TestCase):
         self.put('dest', 'big', 'x' * 5_000_001); self.put('dest', 'k.txt', 'a gh' + 'p_' + 'A' * 36 + ' b'); self.put('dest', 'z.bundle', 'x'); self.put('a', 'z.SUPERSEDED', ''); self.run_()
         self.assertEqual(os.listdir(self.d['a']), ['z.SUPERSEDED']); self.assertEqual(sorted(os.listdir(self.d['b'])), ['z.SUPERSEDED']); L = self.log()
         self.assertEqual(L.count('KEPT-SECRET'), 2); self.assertNotIn('AAAA', L)
+    def test_the_job_list_waits_for_the_operator(self):
+        for n in ('LANE-LISTS-26DEC-2.md', 'LANE-LISTS-25DEC.edition-0546.md', 'plain.md'): self.put('dest', n, 'x')
+        self.run_(); self.assertEqual(sorted(os.listdir(self.d['b'])), ['plain.md'])
     def test_a_file_gone_since_the_listing_is_no_warning(self):
         import importlib.util
         x = importlib.util.spec_from_file_location('h', P); h = importlib.util.module_from_spec(x); x.loader.exec_module(h); h.DEST = self.d['dest']
