@@ -14,7 +14,9 @@ core=re.search(r'\( \.\./scripts/nextest-lanes\.sh .*?\) > \$R',tpl).group(0)
 cnt=lambda t:len(re.findall(r'(?m)^\s*#\[(?:tokio::)?test',t))-len(re.findall(r'(?m)^\s*#\[ignore',t))
 def step(label,slots,args,bar,i):
     t=tpl.replace(core,"( ../scripts/nextest-lanes.sh --slots %d --fresh test -- --locked --no-fail-fast %s ) > $R"%(slots,args))
-    t=t.replace('528385b2-lane_six3-a23','%s-%s-%d'%(s8,stem,i)); t=re.sub(r'bar=\d+','bar=%d'%bar,t); print(label,'bar=%d'%bar); return label+'|'+t
+    t=t.replace('528385b2-lane_six3-a23','%s-%s-%d'%(s8,stem,i)); t=re.sub(r'bar=\d+','bar=%d'%bar,t)
+    if '-p sample_storage-api' in args: t=t.replace('nextest-lanes.sh --slots','nextest-lanes.sh --aof-redis --slots')   # L6 26 Dec: async-WAL tests need AOF, else a false red (l8hp)
+    print(label,'bar=%d'%bar); return label+'|'+t
 fold=None; out=[]
 for i,sp in enumerate(sys.argv[3:]):
     assert not re.match(r'(all|clippy):sampleci-mcp:-$|crate:sampleci-mcp:-:',sp), 'sampleci-mcp needs mcp-server, not - (L6 25 Dec: without it only the contract part is built)'
