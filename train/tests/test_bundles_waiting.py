@@ -1,0 +1,30 @@
+import importlib.util, os, unittest
+P = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bin', 'measure', 'bundles_waiting.py')
+S = importlib.util.spec_from_file_location('bw', P); bw = importlib.util.module_from_spec(S); S.loader.exec_module(bw)
+A, B, C, D = 'a' * 40, 'b' * 40, 'c' * 40, 'd' * 40
+D_ = '/var/tmp/xo-handoff/'
+
+
+class T(unittest.TestCase):
+    def w(self, bundles, closed=()): return [b[2] for b in bw.waiting(bundles, set(closed), 100000, 14)]
+
+    def test_listed(self): self.assertEqual(self.w([(99000, 'h', A, D_ + 'l17-job-buttons.bundle')]), [A])
+    def test_in_a_pull_request(self): self.assertEqual(self.w([(99000, 'h', A, D_ + 'l17-job-buttons.bundle')], [A]), [])
+    def test_only_the_newest_of_a_line(self):
+        self.assertEqual(self.w([(98000, 'h', A, D_ + 'l17-whyrose.bundle'), (99000, 'h', B, D_ + 'l17-whyrose2.bundle')]), [B])
+        self.assertEqual(self.w([(98000, 'h', A, D_ + 'l14-share-aaaaaaaaaa.bundle'), (99000, 'h', B, D_ + 'l14-share-bbbbbbbbbb.bundle')]), [B])
+    def test_a_newer_one_already_opened_retires_the_older(self):
+        self.assertEqual(self.w([(98000, 'h', A, D_ + 'l17-whyrose.bundle'), (99000, 'h', B, D_ + 'l17-whyrose2.bundle')], [B]), [])
+    def test_two_pieces_of_work_stay_two(self):
+        self.assertEqual(sorted(self.w([(98000, 'h', C, D_ + 'l11-index.bundle'), (99000, 'h', D, D_ + 'l11-purview-list.bundle')])), [C, D])
+    def test_proofs_are_not_work(self):
+        for n in ('l5-ls-red-cccccccc.bundle', 'l2-page-pics.bundle', 'l1-focusprobe-cccccccc.bundle', 'l5-x.SUPERSEDED.bundle'): self.assertEqual(self.w([(99000, 'h', C, D_ + n)]), [], n)
+    def test_a_word_holding_red_is_work(self): self.assertEqual(self.w([(99000, 'h', C, D_ + 'l3-shared-folders.bundle')]), [C])
+    def test_too_old(self): self.assertEqual(self.w([(100000 - 15 * 3600, 'h', A, D_ + 'l3-x.bundle')]), [])
+    def test_told_by_name_or_head(self):
+        b = (99000, 'h', A, D_ + 'l17-job-buttons.bundle')
+        self.assertEqual(bw.told(b, [(5, 'open l17-job-buttons please'), (3, 'nothing')]), 5)
+        self.assertEqual(bw.told(b, [(7, 'head aaaaaaaa')]), 7); self.assertEqual(bw.told(b, [(7, 'your nine bundles')]), 0)
+
+
+if __name__ == '__main__': unittest.main()

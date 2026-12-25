@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""bundles_waiting.py [HOURS=14] [--out FILE]: finished bundles that are in no pull request, on all three lane machines. Read-only (with --out it
+writes that one file, by rename).
+
+A lane hands work over as a git bundle in /var/tmp/xo-handoff on its own machine; lane 6 opens the pull request. 25 Dec 2026: of 78 such bundles on the two
+remote machines, lane 6 had never been told of 65. A bundle is listed when its head is in no pull request, is not on main, is no older step of a head lane 6
+holds, is the newest of its line (the file name without its head and number), and its name does not mark it as a proof (red, pics, probe, ...).
+Columns: made (AEDT), minutes, machine, head, path, when lane 6 was first told (its file name or head in lane 6's transcript) or `never`.
+Lane 6 reading this list counts as told: from then on read the `told over 60 min ago` figure.
+Limits: names and heads are compared, not content, so a bundle joined into another under a new name is still listed. A bundle held on purpose is listed too.
+Costs about 6 GitHub GraphQL points."""
+import argparse, calendar, collections, glob, json, os, re, subprocess, sys, time
+REPO = '/home/reviewer/src/sample_project6'
+KEY = os.path.expanduser('~/.review-disabled/identity-unavailable')
+HOSTS = ('192.0.2.43', '192.0.2.138')
+L6 = os.path.expanduser('~/.claude/projects/-home-developer-src-sample_project6/*.jsonl')
+HEADS = '/var/tmp/example-lane/rr/pr-heads.tsv'
+SCAN = ('for f in $(find /var/tmp/xo-handoff /var/tmp/l6-share -maxdepth 2 -name "*.bundle" -mmin -%d 2>/dev/null); do '
+        'echo "$(stat -c %%Y "$f")|$(timeout 5 git bundle list-heads "$f" 2>/dev/null | head -1 | cut -c1-40)|$f"; done; echo SCAN-END')
+PROOF = re.compile(r'(^|[-_.])(classred|red|pics?|diag|probe|nullprobe|focusprobe|focus|mark|combined|rows|superseded)([-_.]|\d|$)|probe|^view', re.I)
+SHA = re.compile(r'[0-9a-f]{40}$')
+aedt = lambda t: time.strftime('%H:%M', time.gmtime(t + 39600))
+
+
+def family(name):
+    """l17-whyrose2.bundle, l17-whyrose.bundle and l17-whyrose-<sha>.bundle are one line of work."""
+    return re.sub(r'[-.][0-9a-f]{8,40}(?=[-.]|$)|\.bundle$', '', re.sub(r'(\.bundle)$', '', name)).rstrip('0123456789').rstrip('-v') or name
+
+
+def waiting(bundles, closed, now, hours):
+    """bundles: (made, machine, head, path). closed: heads in a pull request, on main, or an older step of a held head. Newest of each line only."""
+    first, newest = {}, {}
+    for b in bundles:
+        k = family(os.path.basename(b[3]))
+        if b[2] not in first or b[0] < first[b[2]][0]: first[b[2]] = b
+        if k not in newest or b[0] > newest[k][0]: newest[k] = b
+    out = []
+    for h, b in first.items():
+        n = os.path.basename(b[3])
+        if h in closed or b[0] < now - hours * 3600 or PROOF.search(n) or newest[family(n)][2] != h: continue
+        out.append(b)
+    return sorted(out)
+
+
+def told(b, lines):
+    """The first time lane 6's transcript holds the bundle's file name or its head."""
+    stem = os.path.basename(b[3])[:-len('.bundle')]
+    return min([t for t, l in lines if b[2][:8] in l or stem in l] or [0])
+
+
+def run(a, t=120):
+    return subprocess.run(a, capture_output=True, text=True, timeout=t)
+
+
+def pr_commits(hours):
+    since = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - (hours + 12) * 3600)); out = set()
+    q = ('query($s:String!,$c:String){search(query:$s,type:ISSUE,first:50,after:$c){pageInfo{hasNextPage endCursor} '
+         'nodes{... on PullRequest{commits(last:60){nodes{commit{oid}}}}}}}')
+    for s in ('repo:ExampleOrg/sample_project is:pr is:open', 'repo:ExampleOrg/sample_project is:pr created:>=' + since):
+        c = None
+        while True:
+            r = run(['gh', 'api', 'graphql', '-f', 'query=' + q, '-f', 's=' + s] + (['-f', 'c=' + c] if c else []))
+            if r.returncode: sys.exit('BUNDLES-WAITING: GitHub did not answer; no list made')   # an empty answer would list everything
+            d = json.loads(r.stdout)['data']['search']
+            out |= {x['commit']['oid'] for n in d['nodes'] for x in n['commits']['nodes']}
+            if not d['pageInfo']['hasNextPage']: break
+            c = d['pageInfo']['endCursor']
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(); ap.add_argument('hours', nargs='?', type=float, default=14); ap.add_argument('--out'); a = ap.parse_args()
+    now = time.time(); B = []; bad = []
+    for host in ('local',) + HOSTS:
+        s = SCAN % int(a.hours * 60 + 720)
+        cmd = ['bash', '-c', s] if host == 'local' else ['ssh', '-n', '-i', KEY, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', 'developer@' + host, s]
+        try: o = run(cmd).stdout
+        except subprocess.TimeoutExpired: o = ''
+        if 'SCAN-END' not in o: bad.append(host)
+        for l in o.splitlines():
+            x = l.split('|', 2)
+            if len(x) == 3 and SHA.match(x[1]): B.append((int(x[0]), host, x[1], x[2]))
+    closed = pr_commits(a.hours) | {l.split()[1] for l in open(HEADS) if l[0] != '#'}
+    heads = sorted({b[2] for b in B})
+    have = [l.split()[0] for l in subprocess.run(['git', '-C', REPO, 'cat-file', '--batch-check'], input='\n'.join(heads), capture_output=True, text=True).stdout.splitlines() if l.endswith(tuple('0123456789')) and ' commit ' in l]
+    tip = run(['git', '-C', REPO, 'ls-remote', 'origin', 'refs/heads/main']).stdout[:40]
+    held = [t for t in [tip, *closed] if t] ; ok = subprocess.run(['git', '-C', REPO, 'cat-file', '--batch-check'], input='\n'.join(held), capture_output=True, text=True).stdout
+    held = [l.split()[0] for l in ok.splitlines() if ' commit ' in l]
+    g = subprocess.run(['git', '-C', REPO, 'rev-list', '--parents', '--since=5 days ago', '--stdin'], input='\n'.join(set(have) | set(held)), capture_output=True, text=True).stdout
+    for l in g.splitlines(): closed.update(l.split()[1:])   # a parent of any held commit is an older step of it
+    W = waiting(B, closed, now, a.hours)
+    f = max(glob.glob(L6), key=os.path.getmtime); L = []
+    for l in open(f, errors='replace'):
+        m = re.search(r'"timestamp":"([^"]{19})', l)
+        if m:
+            t = calendar.timegm(time.strptime(m[1], '%Y-%m-%dT%H:%M:%S'))
+            if t > now - (a.hours + 12) * 3600: L.append((t, l))
+    rows = [(b, told(b, L)) for b in W]; never = [r for r in rows if not r[1]]
+    rows.sort(key=lambda r: (bool(r[1]), r[0][0]))
+    txt = '# made(AEDT) minutes machine head path lane-6-told | %s AEDT\n' % aedt(now) + ''.join('%s\t%d\t%s\t%s\t%s\t%s\n' % (aedt(b[0]), (now - b[0]) / 60, b[1], b[2], b[3], aedt(t) if t else 'never') for b, t in rows)
+    if a.out:
+        with open(a.out + '.new', 'w') as o: o.write(txt)
+        os.replace(a.out + '.new', a.out)
+    else: print(txt, end='')
+    by = collections.Counter(re.match(r'[a-zA-Z]+\d*', os.path.basename(b[3]))[0] for b, t in never)
+    late = [r for r in rows if r[1] and now - r[1] > 3600]
+    print('BUNDLES-WAITING %s: in no pull request %d, lane 6 never told %d (oldest %d min), told over 60 min ago %d%s%s' % (aedt(now), len(rows), len(never), max([(now - b[0]) / 60 for b, t in never] or [0]), len(late),
+          ' | never told, by lane: ' + ', '.join('%s %d' % x for x in sorted(by.items())) if by else '', ' | NOT READ: ' + ', '.join(bad) if bad else ''))
+
+
+if __name__ == '__main__': main()
