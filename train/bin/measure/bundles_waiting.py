@@ -140,7 +140,7 @@ def main():
         with open(a.out + '.new', 'w') as o: o.write(txt)
         os.replace(a.out + '.new', a.out)
     else: print(txt, end='')
-    by = collections.Counter(re.match(r'[a-zA-Z]+\d*', os.path.basename(b[3]))[0] for b, t in never)
+    by = collections.Counter((re.match(r'[a-zA-Z]+\d*', os.path.basename(b[3])) or ['?'])[0] for b, t in never)
     late = [r for r in rows if r[1] and now - r[1] > 3600]
     print('BUNDLES-WAITING %s: in no pull request %d, lane 6 never told %d (oldest %d min), told over 60 min ago %d, marked CURRENT by its lane and not opened %d (longest %d min)%s%s%s' % (aedt(now), len(rows), len(never), max([(now - b[0]) / 60 for b, t in never] or [0]), len(late), len(cur), (now - min(cur)) / 60 if cur else 0, ' | CURRENT marks that may mean another head: ' + ', '.join(sorted(wrong)) if wrong else '',
           ' | never told, by lane: ' + ', '.join('%s %d' % x for x in sorted(by.items())) if by else '', ' | NOT READ: ' + ', '.join(bad) if bad else ''))
