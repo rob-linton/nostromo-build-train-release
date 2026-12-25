@@ -24,8 +24,8 @@ class T(unittest.TestCase):
     def test_a_word_holding_red_is_work(self): self.assertEqual(self.w([(99000, 'h', C, D_ + 'l3-shared-folders.bundle')]), [C])
     def test_too_old(self): self.assertEqual(self.w([(100000 - 15 * 3600, 'h', A, D_ + 'l3-x.bundle')]), [])
     def test_a_lanes_mark_takes_it_out(self):
-        m = bw.marked([D_ + 'l16-own-library-kept-fb95a10c12.SUPERSEDED', D_ + 'l15-one-chat.bundle.SUPERSEDED-by-L20-0c868167', D_ + 'l1-x.bundle', D_ + 'l5-share.SUPERSEDED.body.md', D_ + 'l14-small.bundle.superseded'])
-        self.assertEqual(m, {'l16-own-library-kept-fb95a10c12', 'l15-one-chat', 'l5-share', 'l14-small'})
+        m = bw.marked([D_ + 'l16-own-library-kept-fb95a10c12.SUPERSEDED', D_ + 'l15-one-chat.bundle.SUPERSEDED-by-L20-0c868167', D_ + 'l1-x.bundle', D_ + 'l5-share.SUPERSEDED.body.md', D_ + 'l14-small.bundle.superseded', D_ + 'l9-y.bundle.replaced-by-dc1f2988'])
+        self.assertEqual(m, {'l16-own-library-kept-fb95a10c12', 'l15-one-chat', 'l5-share', 'l14-small', 'l9-y'})
         b = [(99000, 'h', A, D_ + 'l16-own-library-kept-fb95a10c12.bundle'), (99100, 'local', A, D_ + 'copy-of-it.bundle'), (99000, 'h', B, D_ + 'l1-x.bundle')]
         self.assertEqual([x[2] for x in bw.waiting(b, set(), 100000, 14, m)], [B])
     def test_the_scan_finds_the_marks(self):
