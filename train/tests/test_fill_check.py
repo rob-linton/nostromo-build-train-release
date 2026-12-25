@@ -23,6 +23,18 @@ class T(unittest.TestCase):
         self.assertEqual(set(m), {'LANES', 'LIST', 'HELD', 'SLOTS'})
         self.assertEqual(set(f.judge(lanes(), 40, 0.5, 95, [])), {'LIST'})      # the stock runs out before the lanes do
 
+    def test_a_dead_lane_is_a_miss_and_never_full(self):
+        x = lanes()
+        x[9] = x[9][:3] + ('GONE',) + tuple(x[9][4:])
+        m = f.judge(x, 40, 1.0, 10, [])
+        self.assertEqual(set(m), {'DEAD'})
+        self.assertIn(x[9][0], m['DEAD'])
+        self.assertIn('idle 1 of', f.say(0, (x, [], None, 10, [], m))[0])
+        mute = [r[:3] + ('NOT READ',) + tuple(r[4:]) if i < 2 else r for i, r in enumerate(lanes())]      # one slow machine is no death yet
+        self.assertEqual(f.judge(mute, 40, 1.0, 10, []), {})
+        mute[2] = mute[2][:3] + ('NOT READ',) + tuple(mute[2][4:])
+        self.assertEqual(set(f.judge(mute, 40, 1.0, 10, [])), {'DEAD'})
+
     def test_full_is_filled(self):
         self.assertEqual(f.judge(lanes(6, 2, 1, 0, 0), 40, 1.5, 40, ['L7']), {})
 

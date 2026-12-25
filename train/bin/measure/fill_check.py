@@ -15,6 +15,8 @@ happened that night: the lists file the lanes are sent to was four hours old and
 out before the lanes do.
 
 A MISS is any of:
+  DEAD    a lane whose session is gone, or 3 or more lanes on a machine that does not answer. 26 Dec 2026 06:11 AEDT: an automatic upgrade ended
+          four lanes on 192.0.2.43, and this said FILLED, 0 idle, until 06:21
   LANES   3 or more lanes idle for 5 minutes now, or over 2 idle on average in the last hour (10% of 21)
   LIST    the lists file is over 90 minutes old
   HELD    the next-job timer has given up on 2 or more lanes: their rows are empty
@@ -35,9 +37,10 @@ OUT, SLOTS = HOME + "/train-v3/fill.tsv", HOME + "/train-v3/slot-fill.tsv"
 LISTS = os.environ.get("FILL_LISTS") or "/var/tmp/xo-handoff/LANE-LISTS-25DEC.md"      # the default of nostromo-next-job.py; both change together
 HELD = HOME + "/src/example-observer/reports/orchestrator/next-job-held.txt"
 PAGE = HOME + "/src/example-observer/bin/nostromo-guard-page.py"
-LANES_NOW, LANES_AVG, LIST_MIN, HELD_MAX, SLOTS_MIN = 3, 2.0, 90, 2, 32
-AGAIN = {"LANES": 15 * 60, "LIST": 30 * 60, "HELD": 15 * 60, "SLOTS": 60 * 60}      # how long a cause stays quiet after it woke somebody
+LANES_NOW, LANES_AVG, LIST_MIN, HELD_MAX, SLOTS_MIN, MUTE_MAX = 3, 2.0, 90, 2, 32, 3
+AGAIN = {"DEAD": 10 * 60, "LANES": 15 * 60, "LIST": 30 * 60, "HELD": 15 * 60, "SLOTS": 60 * 60}      # how long a cause stays quiet after it woke somebody
 DO = {
+    "DEAD": "tell the XO at once, who starts them again; find what ended them (journalctl on that machine), and which machine it can happen to next",
     "LANES": "read what each of them finished; put its next jobs in its row of the lists file (3 or more, longest first)",
     "LIST": "refill the lists file before it is worked off: match each job against main and the open changes first",
     "HELD": "their rows are empty: fill them; a changed lists file lets the timer write to them again",
@@ -89,6 +92,9 @@ def stock(now):
 def judge(lanes, slots_hour, idle_hour, age, held):
     """{cause: what is wrong}; `lanes` are idle_lanes rows"""
     out = {}
+    gone, mute = ([r[0] for r in lanes if r[3] == s] for s in ("GONE", "NOT READ"))
+    if gone or len(mute) >= MUTE_MAX:
+        out["DEAD"] = "; ".join([f"no session: {', '.join(gone)}"] * bool(gone) + [f"machine silent: {', '.join(mute)}"] * bool(mute))
     idle = [r for r in lanes if r[3] == "IDLE" and r[4] >= idle_lanes.IDLE_MIN]
     if len(idle) >= LANES_NOW or (idle_hour is not None and idle_hour > LANES_AVG):
         out["LANES"] = (f"{len(idle)} idle for 5 minutes or more" + (": " + ", ".join(f"{r[0]} {r[4]}" for r in idle) if idle else "")
@@ -113,7 +119,7 @@ def reading(now):
 
 def say(now, r):
     lanes, s, idle_hour, age, held, miss = r
-    n = sum(x[3] == "IDLE" for x in lanes)
+    n = sum(x[3] in ("IDLE", "GONE") for x in lanes)
     head = (f"FILL {time.strftime('%H:%M', time.localtime(now))} {'MISS: ' + ', '.join(miss) if miss else 'FILLED'} | idle {n} of {len(lanes)}"
             + (f", {idle_hour:.1f} on average in the last hour" if idle_hour is not None else "")
             + (f" | slots {s[-1][1]} of 64 now, {mean(int(f[1]) for f in s):.0f} in the last hour, {s[-1][4]} waiting" if s else " | slots not read")
@@ -138,10 +144,10 @@ def page_due(past, now, last):
 
 def sample(now):
     lanes, s, idle_hour, age, held, miss = reading(now)
-    seen = [r for r in lanes if r[3] in ("IDLE", "BUSY", "WAITING", "LIMIT")]
+    seen = [r for r in lanes if r[3] in ("IDLE", "GONE", "BUSY", "WAITING", "LIMIT")]
     if not seen:
         return
-    line = [time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), sum(r[3] == "IDLE" for r in seen), len(seen),
+    line = [time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), sum(r[3] in ("IDLE", "GONE") for r in seen), len(seen),
             s[-1][1] if s else "-", s[-1][4] if s else "-", "-" if age is None else age, len(held), ",".join(miss) or "FILLED"]
     with open(OUT, "a") as f:
         f.write("\t".join(map(str, line)) + "\n")
