@@ -932,3 +932,6 @@ one VM on node_b and make it 12 CPU and 53GB of memory"; "So All fsp servers sho
 - **Way back for node_b:** `/root/vmconf-bak/102.conf.bak-opt-20261225` and `103.conf...` on the server, and `remote-map.conf.bak-202612252046` here. The disk of VM 103 cannot shrink.
 - **Kept on 192.0.2.138:** `/example/review/src/.objects-from-192.0.2.130` is git history that L12's clone borrows. Never delete it while `remote-l12` is in use.
 - **Watched by** `train/bin/measure/vm_load.py`, a step of `/optimiser`.
+- **One build folder per worktree** (25 Dec 21:16 AEDT, on the XO's question): 192.0.2.138's `~/.cargo/config.toml` sent every lane's builds to `/var/tmp/l11-target` (L11's, 14 Dec). Two
+  worktrees that share a folder run each other's code without an error when the second one's files are older than the first one's build (tested, cargo 1.98.1). Now no shared
+  `target-dir`, and `jobs = 4`. Undo: `config.toml.bak-opt-20261225T2116` beside it. The same rule goes to all 21 lanes through the XO.
