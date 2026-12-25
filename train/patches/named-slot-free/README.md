@@ -16,3 +16,9 @@ No row runs more, less or other steps; no pacing figure changes.
 
 **Undo.** `L6_SLOT_KEEP=1` for one row, or the line as it was. **Tests:** `test_slotfree.py` (8).
 **Read again** after a day: rows that waited over 5 min on a slot in use (launched on a slot whose earlier row had not ended, from state.db); expected 0 with free slots.
+
+## Second edition, 26 Dec 2026 10:47 AEDT (sha256 01160fdb5f2bf665)
+
+At 10:25:00 the picker gave slot 3 to #90043; the helper had chosen it for a hand row seconds before. The picker learns of a hand row only when it stands on
+the host, about 5 s after the choice, and both take the warmest free slot. With 8 or more slots free the helper now leaves the three warmest to the picker. The
+gap itself is older than the helper: a slot typed by hand is as invisible. Replaces `rr/slotfree.py` 2c9519f1; nothing else changes.

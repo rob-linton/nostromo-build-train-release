@@ -39,6 +39,11 @@ class T(unittest.TestCase):
         c = sqlite3.connect(self.d / "s.db"); c.execute("delete from rows where slot='9'"); c.commit()      # held by a job without a row
         self.assertEqual([self.run_("7")[0] for _ in range(4)], ["2e", "8", "2o", "9"])
 
+    def test_the_warmest_three_are_left_to_the_picker_when_many_are_free(self):
+        w = " ".join(f"f{i}=0/{900-i}" for i in range(8))
+        (self.d / "slotpick-recent.txt").write_text(f"# {self.now} 7 (score 0 min) [load5] of queue/deps 7=1/500 {w} [none]\n")
+        self.assertEqual([self.run_("7")[0] for _ in range(2)], ["f3", "f0"])      # 8 free: the fourth; 7 free: the warmest again
+
     def test_keep_switch(self): self.assertEqual(self.run_("7", L6_SLOT_KEEP="1")[0], "7")
 
 
