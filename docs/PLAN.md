@@ -882,3 +882,10 @@ hours (`train/bin/measure/pr_flow.py`; live). It lapsed from the crash of 24 Dec
    decide later? A: "keep 96 until release 44 is final". He was shown: list price $6.05 against $3.81 an hour, about $54 a day more; up to
    38 rows waiting on the morning of 24 December at 28 slots; since 21:00 AEDT almost no waits, load over 48 for 61% of the minutes and
    more than 28 slots busy for 31%. **Trigger:** 44 FINAL. The size after that is his; ask him then. No resize and no stop before it.
+
+## The Captain's rulings of 25 Dec 2026, 17:11 AEDT (/blockers in the optimiser session)
+
+1. May the end-to-end browser tests (the product's `e2e/` folder; its rule 13) be updated when a change deliberately rewords a page? A: [private quotation omitted]. A standing yes for wording. Asked with it: seven parked changes (change-revision-98127fe31, change-revision-90de2075a, change-revision-f0b2e55d4, change-revision-cb6b491bb, change-revision-7bfeddd15,
+   change-revision-ab99ac09c, change-revision-f1b643c2a) and four lines. The XO releases them and has rule 13 say so. What a test does or checks was not in the question.
+2. May the check that re-tests recent merges together run up to 48 times a day instead of 32? A: [private quotation omitted]. A264, 1.4 to
+   1.7 % of the build machine. The optimiser installed it the same hour.

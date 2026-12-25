@@ -13,7 +13,7 @@ never gates, holds, delays or re-queues a merge, a PR or a row.
     pairwatch.py plan <from> <to>      print what it would run for the merges in <from>..<to> (read-only; replays)
 
 One row at a time; merges that land while it runs wait and go together in the next one, at the newest tip. At most
-PAIRWATCH_DAY_CAP rows a UTC day (default 32, about 1 % of 64 slots); past it, merges wait for the next day. A launch that got
+PAIRWATCH_DAY_CAP rows a UTC day (default 48, 1.4 to 1.7 % of 64 slots); past it, merges wait for the next day. A launch that got
 no slot puts its merges back and is not counted; nothing is launched while rr/SLOTPICK-AVOID names worker_b. A row holds at
 most PAIRWATCH_MAX_FILES test files (default 40, the 7-day p90 was 33); more are named in the log as not run.
 Off: the file ~/train-v3/PAIRWATCH-OFF (nothing read, nothing launched). State and logs: ~/train-v3/pairwatch/.
@@ -31,9 +31,9 @@ DB = os.environ.get("PAIRWATCH_DB", HOME + "/train-v3/state.db")
 ROWS = os.environ.get("PAIRWATCH_ROWS", "/tmp/lane_six/queue-X-l1-rows-run.sh")
 DUPCHK = os.environ.get("PAIRWATCH_DUPCHK", "/tmp/lane_six/live-dup-check.sh")   # L6: run before each launch (XO standing order, 9 Dec)
 GH = "ExampleOrg/sample_project"
-DAY_CAP = int(os.environ.get("PAIRWATCH_DAY_CAP", "32"))   # 16 until 24 Dec 2026: reached every day from 20 Dec, blind for the rest of each
-# 32 is for the 64-slot machine only (the observer, 24 Dec 2026 20:29 AEDT): the Captain's yes was "about 1 % of our build machine", and 32 rows
-# are 0.9 % of 64 slots but 2.1 % of 28. When the machine goes back down, this goes back to 16, or the figure goes to him.
+DAY_CAP = int(os.environ.get("PAIRWATCH_DAY_CAP", "48"))   # 16 until 24 Dec 2026, then 32: reached every day from 20 to 24 Dec, blind for the rest of each
+# 48 is the Captain's yes of 25 Dec 2026, 17:11 AEDT (1.4 to 1.7 % of the build machine), and is for the 64-slot machine only (the observer,
+# 24 Dec 2026 20:29 AEDT: the same rows are over twice the share of 28 slots). When the machine goes back down, this goes back to 16, or the figure goes to him.
 AVOID = os.environ.get("PAIRWATCH_AVOID", "/var/tmp/example-lane/rr/SLOTPICK-AVOID")   # worker_b named here = the picker gives no slot
 MAX_FILES = int(os.environ.get("PAIRWATCH_MAX_FILES", "40"))
 NO_ROW_S = 3 * 3600          # a launch with no row in the store after 3 h is reported NO-ROW and forgotten
