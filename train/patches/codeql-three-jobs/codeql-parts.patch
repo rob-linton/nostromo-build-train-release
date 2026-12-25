@@ -1,0 +1,57 @@
+--- buildcheck.sh
++++ buildcheck.sh
+@@ -2,7 +2,10 @@
+ # buildcheck.sh: the local home of the CI security checks (GitHub Actions are disabled_manually, Captain 12 Dec).
+ # XO 12 Dec + observer rulings (a) CodeQL in, (b) cosign with an EPHEMERAL key. Owner: L4.
+ # Usage (inside a checkout, cwd backend/ or the repo root): buildcheck.sh <step> [<head40>, default: the checkout HEAD]
+-# Steps: tools trivy spdx cdx cosign audit fips osv dartfmt codeql codeqljs cleanup
++# Steps: tools trivy spdx cdx cosign audit fips osv dartfmt codeql codeqljs cleanup codeqlpart
++# codeqlpart (25 Dec 2026, the GitHub full run): CodeQL Rust on ONE chunk, BUILDCHECK_CODEQL_PART=<id>, in its own job. It scans and grades nothing:
++#  it leaves rust-<id>.sarif and part-<id>.tsv. Then codeql with BUILDCHECK_CODEQL_JOIN=<folder of the parts> scans nothing and gives the ONE verdict,
++#  by the code below, and only when every chunk of the plan is there: a part that is missing, cut off, of another head or changed is a FAIL.
+ # (codeqljs gates on NEW high/critical in SHIPPED hand-written JS only, and prints one BUILDCHECK-REPORT line for the rest;
+ #  codeql's tests/*.rs results are MINOR unless they read a real secret source; observer ruling 12 Dec)
+ # Every step ends with ONE line:  BUILDCHECK-VERDICT step=<s> verdict=<PASS|FAIL> executed=<n> head=<h8> <detail>
+@@ -420,7 +423,10 @@
+ # security-and-quality suite, category /language:rust/chunk-<id>. The verdict is judged against codeql-baseline.tsv
+ # (rule, path, count of every CodeQL alert of any state created up to the last CI analysis, 2026-12-11T08:25:45Z): a
+ # high/critical result whose (rule, path) count exceeds the baseline count is NEW and FAILS. No credential, no upload.
+-codeql)
++codeql|codeqlpart)
++  PART=${BUILDCHECK_CODEQL_PART:-}; JOIN=${BUILDCHECK_CODEQL_JOIN:-}
++  if [ $STEP = codeqlpart ]; then [ -n "$PART" ] && [ -z "$JOIN" ] || v FAIL 0 "reason=codeqlpart-needs-BUILDCHECK_CODEQL_PART-alone" 2
++  else [ -z "$PART" ] || v FAIL 0 "reason=a-part-has-no-verdict(use codeqlpart)" 2; fi
+   CQ=$T_CODEQL; TH=${BUILDCHECK_CODEQL_THREADS:-16}; mkdir -p "$A/codeql"; C=$A/codeql; BL=$(dirname "$0")/codeql-baseline.tsv
+   [ -s "$BL" ] || v FAIL 0 "reason=no-baseline($BL)" 2
+   python3 - "$R" "$C" <<'PY' > "$C/plan.out" 2>&1 || { tail -n 5 "$C/plan.out"; v FAIL 0 reason=chunk-plan 2; }
+@@ -440,18 +446,29 @@
+ print('CHUNKS ' + ' '.join(ids))
+ PY
+   CH=$(grep '^CHUNKS ' "$C/plan.out" | cut -d' ' -f2-); [ -n "$CH" ] || v FAIL 0 reason=no-chunks 2
+-  tot=0; fails=""; sarifs=""; rm -f "$C"/rust-*.sarif "$C/high-critical-rust.tsv"   # never grade a stale file from an earlier run
++  if [ -n "$PART" ]; then case " $CH " in *" $PART "*) CH=$PART ;; *) v FAIL 0 "reason=no-chunk-$PART-in-the-plan($CH)" 2 ;; esac; fi
++  tot=0; fails=""; sarifs=""; rm -f "$C"/rust-*.sarif "$C"/part-*.tsv "$C/high-critical-rust.tsv"   # never grade a stale file from an earlier run
+   for id in $CH; do
++    if [ -n "$JOIN" ]; then # the part's own line must say: this head, this chunk, this chunk's plan, some source files, this very result file
++      nf=""; for m in $(find "$JOIN" -name "part-$id.tsv" -type f | sort -V); do sf=$(dirname "$m")/rust-$id.sarif; [ -s "$sf" ] || continue
++        IFS=$'\t' read -r mh mi mp mn ms < "$m"
++        [ "$mh" = "$H" ] && [ "$mi" = "$id" ] && [ "$mp" = "$(sha256sum < "$C/chunk-$id.yml" | cut -d' ' -f1)" ] && [ "$ms" = "$(sha256sum < "$sf" | cut -d' ' -f1)" ] || continue
++        case $mn in ''|*[!0-9]*) continue ;; esac; nf=$mn; cp "$sf" "$C/rust-$id.sarif"; done
++      [ -n "$nf" ] || { echo "codeql rust chunk $id: NO RESULT from its job (missing, cut off, of another head, or changed)"; fails="$fails part-$id-missing"; continue; }
++    else
+     db=$C/db-rust-$id; rm -rf "$db"
+     "$CQ" database create "$db" --language=rust --build-mode=none --source-root="$R" --codescanning-config="$C/chunk-$id.yml" --threads=$TH --quiet > "$C/create-rust-$id.out" 2>&1 || { tail -n 5 "$C/create-rust-$id.out"; fails="$fails create-$id"; continue; }
+     nf=$(python3 -c 'import zipfile,sys; w=sys.argv[2].strip("/")+"/backend/crates/"; print(sum(1 for n in zipfile.ZipFile(sys.argv[1]).namelist() if not n.endswith("/") and n.lstrip("/").startswith(w)))' "$db/src.zip" "$R" 2>/dev/null)
+     "$CQ" database analyze "$db" --format=sarif-latest --output="$C/rust-$id.sarif" --sarif-category="/language:rust/chunk-$id" --threads=$TH --quiet > "$C/analyze-rust-$id.out" 2>&1 || { tail -n 5 "$C/analyze-rust-$id.out"; fails="$fails analyze-$id"; continue; }
++    fi
+     set -- $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); rs=d.get("runs") or [{}]; print(sum(len(((r.get("tool") or {}).get("driver") or {}).get("rules") or []) for r in rs), sum(len(r.get("results") or []) for r in rs))' "$C/rust-$id.sarif")
+     echo "codeql rust chunk $id: our-source-files=${nf:-0} rules=${1:-0} results=${2:-0}"
+     [ "${nf:-0}" -gt 0 ] && [ "${1:-0}" -gt 0 ] || fails="$fails empty-$id"
+     tot=$((tot + ${nf:-0})); sarifs="$sarifs $C/rust-$id.sarif"
+   done
+   [ -z "$fails" ] && [ "$tot" -gt 0 ] || v FAIL "$tot" "reason=$fails"
++  if [ -n "$PART" ]; then printf '%s\t%s\t%s\t%s\t%s\n' "$H" "$PART" "$(sha256sum < "$C/chunk-$PART.yml" | cut -d' ' -f1)" "$tot" "$(sha256sum < "$C/rust-$PART.sarif" | cut -d' ' -f1)" > "$C/part-$PART.tsv"
++    v PASS "$tot" "part=$PART scanned, NOT GRADED: the verdict is step=codeql, in the job that joins the parts"; fi
+   newcrit "$BL" "$C/high-critical-rust.tsv" - $sarifs; prc=$?
+   [ -s "$C/high-critical-rust.tsv" ] || prc=2
+   [ $prc = 0 ] && v PASS "$tot" "rust-source-files=$tot chunks=$(echo $CH | wc -w) suite=security-and-quality NEW-BLOCK=0 minor-in-tests=$(grep -c '^NEW-MINOR' "$C/high-critical-rust.tsv") (tests/*.rs not reading a secret source are MINOR; list codeql/high-critical-rust.tsv; not uploaded)"

@@ -1,6 +1,6 @@
 # sweep-default-features (A271): the chat reads sweep without its feature list
 
-State: staged 25 Dec 2026 on `rr/auto-one.sh` 81edcdfe1082e577, for lane 6 through the XO. New file: ee060c8f438c6215.
+State: live since 25 Dec 2026 18:38:59 AEDT (lane 6, on `rr/auto-one.sh` 81edcdfe1082e577). New file: ee060c8f438c6215.
 
 The edge `T:edge-chat-reads-level-sweep` lost its 13-feature `--features` list. The file and its harness have no feature gate, and its own header
 gives the command without features. It then tests the code as shipped, and A270 lets it use the row's own sample_project-api build.

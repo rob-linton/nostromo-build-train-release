@@ -1,0 +1,256 @@
+"""train/github-full-run: the workflows it builds, and that a dry run pushes nothing. No network."""
+import importlib.util
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-run")
+spec = importlib.util.spec_from_file_location("fullrun", os.path.join(D, "fullrun.py"))
+fr = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(fr)
+_p = importlib.util.spec_from_file_location("buildcheck_parts", os.path.join(D, "buildcheck_parts.py"))
+parts = importlib.util.module_from_spec(_p)
+_p.loader.exec_module(parts)
+
+
+class Workflows(unittest.TestCase):
+    def test_every_step_lands_in_exactly_one_group(self):
+        groups = [x.split("\t") for x in fr.read("groups.tsv").splitlines()]
+        for b in ("main", "int"):
+            for line in fr.read(f"steps.{b}.txt").splitlines():
+                if line.startswith("T:"):
+                    label = line[2:].split("|")[0]
+                    if label in ("whole", "api"):
+                        continue
+                    self.assertEqual(sum(bool(re.search(r, label)) for _g, r in groups), 1, f"{b} {label}")
+
+    def test_debug_symbols_are_off_in_every_rust_job(self):
+        for job, v in yaml.safe_load(fr.tests_workflow())["jobs"].items():
+            if job.endswith("-tests"):
+                self.assertIn("debuginfo=0 -C strip=symbols", v["env"]["RUSTFLAGS"], job)
+                self.assertIn("symbols.sh target", str(v["steps"]), job)
+        for want in ("CARGO_PROFILE_DEV_DEBUG=false", "CARGO_PROFILE_DEV_STRIP=symbols", "CARGO_PROFILE_TEST_DEBUG=false", "symbols.sh"):
+            self.assertIn(want, fr.read("run.sh"))
+
+    def test_named_jobs_only(self):
+        d = yaml.safe_load(fr.tests_workflow(["shard4", "iceberg-tests"], swap=True, fresh_db=True))["jobs"]
+        self.assertEqual(d["sample_project-api-tests"]["strategy"]["matrix"]["shard"], [4])
+        self.assertIs(d["sample_storage-api-tests"]["if"], False)
+        self.assertIsNot(d["iceberg-tests"]["if"], False)
+        self.assertIn("FOLD_FRESH_DB", str(d["sample_project-api-tests"]))
+        self.assertIn("swap-fr", str(d["iceberg-tests"]))
+
+    def test_cluster_only_tests_are_not_daily_but_can_be_named(self):
+        g = lambda f: yaml.safe_load(f[".github/workflows/full-run-rest.yml"][1])["jobs"]["rest"]["strategy"]["matrix"]["group"]
+        self.assertNotIn("api-cluster", g(fr.rest_files("main")))
+        self.assertEqual(len(g(fr.rest_files("main"))), 19)
+        self.assertEqual(g(fr.rest_files("main", ["api-cluster"])), ["api-cluster"])
+
+    def test_the_key_cache_option_is_asked_for_only_where_the_branch_has_it(self):
+        t = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-run", "runner", "tests.yml")).read()
+        self.assertNotIn('--features "$FEATURES,sample_project-crypto/test-short-key-cache"', t)
+        self.assertIn("grep -q '^test-short-key-cache *=' crates/sample_project-crypto/Cargo.toml", t)
+
+    def test_the_buildcheck_steps_carry_one_pin_and_match_the_cut(self):
+        # 18 Dec 2026: L6 re-pinned the cut's buildcheck bundle a0c8e4da -> cf940004 (4 CodeQL waivers, XO); the template kept
+        # the old pin, so the daily's security job would have shown the same 4 NEW-BLOCK again
+        d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-run", "runner")
+        got = {}
+        for b in ("main", "int"):
+            lines = [l for l in open(os.path.join(d, f"steps.{b}.txt")).read().split("\n") if l.startswith("T:buildcheck-")]
+            self.assertEqual(len(lines), 15, b)
+            pins = {m for l in lines for m in re.findall(r"opt/buildcheck/lib/([0-9a-f]{16})", l)}
+            self.assertEqual(len(pins), 1, (b, pins))
+            got[b] = lines
+        self.assertEqual(got["main"], got["int"])
+        live = "/var/tmp/example-lane/rr/lintcut/buildcheck-steps.txt"   # the cut's copy (lane 6): compared when this box has it
+        if os.path.exists(live):
+            cut = [l for l in open(live).read().split("\n") if l]
+            self.assertEqual(got["main"], parts.parts(cut), "run buildcheck_parts.py --write: it makes these lines from rr/lintcut/buildcheck-steps.txt")
+            old, new = parts.bundle(cut[0])[1], parts.bundle(got["main"][0])[1]
+            self.assertEqual(old["codeql-baseline.tsv"], new["codeql-baseline.tsv"])   # the same waivers, to the byte
+
+    def test_codeql_rust_is_three_jobs_and_one_verdict_job_that_always_runs(self):
+        # 25 Dec 2026: one job for all three parts was near the 355 minutes a job may take
+        wf = lambda f: yaml.safe_load(f[".github/workflows/full-run-rest.yml"][1])["jobs"]
+        d = wf(fr.rest_files("main"))
+        g = d["rest"]["strategy"]["matrix"]["group"]
+        self.assertEqual([x for x in g if x.startswith("security")], ["security", "security-rust-1", "security-rust-2", "security-rust-3"])
+        self.assertEqual((d["join"]["needs"], d["join"]["if"], d["join"]["strategy"]["matrix"]["group"]), ("rest", "${{ always() }}", ["security-verdict"]))
+        self.assertNotIn("fail-fast", str(d["join"]["strategy"]))
+        steps = {l[2:].split("|")[0]: l for l in fr.read("steps.main.txt").splitlines() if l.startswith("T:buildcheck-")}
+        self.assertIn("BUILDCHECK_CODEQL_JOIN=$HOME/fr-parts bash $D/buildcheck.sh codeql)", steps["buildcheck-codeql"])
+        for n in (1, 2, 3):
+            self.assertIn(f"BUILDCHECK_CODEQL_PART={n} bash $D/buildcheck.sh codeqlpart)", steps[f"buildcheck-codeqlpart-{n}"])
+        # a hand run of the security group gets the parts and the verdict; one of other groups gets neither; a part alone is refused
+        h = wf(fr.rest_files("main", ["security"]))
+        self.assertEqual(h["rest"]["strategy"]["matrix"]["group"], ["security", "security-rust-1", "security-rust-2", "security-rust-3"])
+        self.assertIn("join", h)
+        self.assertEqual(list(wf(fr.rest_files("main", ["light"]))), ["rest"])
+        self.assertEqual(list(wf(fr.rest_files("main", steps=["one|cargo test a"]))), ["rest"])
+        for bad in (["security-rust-2"], ["security-verdict"]):
+            with self.assertRaises(SystemExit):
+                fr.rest_files("main", bad)
+
+    def test_the_light_job_knows_the_verdict_job_too(self):
+        # run.sh's own check that each step has exactly one job, on the workflow as built, and with the verdict job taken out
+        body = re.search(r"(?ms)^every_step_has_a_job\(\) \{.*?^    if \(k!=1\).*?$", fr.read("run.sh"))[0]
+        for cut_join, want in ((False, 0), (True, 1)):
+            with tempfile.TemporaryDirectory() as t:
+                files = fr.rest_files("main")
+                for path, (_m, text) in files.items():
+                    if cut_join and path.endswith("full-run-rest.yml"):
+                        text = re.sub(r"\n  # JOIN-BEGIN.*?# JOIN-END", "", text, flags=re.S)
+                    os.makedirs(os.path.dirname(os.path.join(t, path)), exist_ok=True)
+                    with open(os.path.join(t, path), "w") as f:
+                        f.write(text)
+                r = subprocess.run(["bash", "-c", f"REPO={t}; H={t}/.github/full-run\n{body}\nevery_step_has_a_job"], capture_output=True, text=True)
+                self.assertEqual(r.returncode, want, r.stdout[-400:] + r.stderr[-400:])
+                self.assertEqual("buildcheck-codeql::this step is in 0 jobs" in r.stdout, cut_join)
+
+    def test_main_runs_the_crypto_key_cache_files_in_the_gated_group(self):
+        # 18 Dec 2026 look-back: pr_2026_12_16_kms_local_key_cache_tests compiled to nothing in every job (XO)
+        d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-run", "runner")
+        m = open(os.path.join(d, "steps.main.txt")).read()
+        self.assertRegex(m, r"(?m)^T:gated-sample_project-crypto\[test-short-key-cache\]\|.*-p sample_project-crypto --features test-short-key-cache --tests ")
+        self.assertNotIn("gated-sample_project-crypto", open(os.path.join(d, "steps.int.txt")).read())   # integration has no such feature yet
+
+    def test_the_branch_commit_carries_no_ai_attribution_line(self):
+        # the product repo's CLAUDE.md: no AI-attribution lines in commits (L6, 18 Dec 2026)
+        t = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-run", "fullrun.py")).read()
+        self.assertNotIn("Co-Authored-By", t)
+
+    def test_the_key_cache_files_are_found_by_their_call_not_a_hand_list(self):
+        # 18 Dec 2026: a hand list missed the third S18 file, so main's daily ran it without the option (XO)
+        t = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-run", "runner", "tests.yml")).read()
+        self.assertNotRegex(t, r"(?m)^ +SKC_STEMS: ")
+        self.assertIn("grep -l 'allow_short_key_cache_for_tests' crates/sample_project-api/tests/*.rs", t)
+
+    def test_billing_rounds_each_job_up_and_skips_jobs_without_a_machine(self):
+        t = "2026-12-16T00:00:00Z"
+        jobs = [["7", "success", t, "2026-12-16T00:01:01Z"], ["7", "success", t, "2026-12-16T00:00:05Z"], ["7", "skipped", t, t],
+                ["0", "cancelled", t, "2026-12-16T00:09:00Z"], ["7", "null", t, "null"]]
+        self.assertEqual(fr.billed_minutes(jobs, fr.epoch("2026-12-16T00:10:00Z")), 2 + 1 + 10)
+
+    def test_the_monthly_limit_stops_a_push(self):
+        with self.assertRaises(SystemExit):
+            fr.check_limit(False, spent=fr.LIMIT_USD)
+        fr.check_limit(False, spent=fr.LIMIT_USD - 1)
+        fr.check_limit(True, spent=fr.LIMIT_USD * 2)
+        real = fr.month_runs
+        fr.month_runs = lambda m: (_ for _ in ()).throw(RuntimeError("no answer"))
+        try:
+            with self.assertRaises(SystemExit):
+                fr.check_limit(False)
+        finally:
+            fr.month_runs = real
+
+    def test_only_ended_old_or_read_throwaway_branches_can_go(self):
+        self.assertTrue(fr.can_go("full-run/int-a", 8, True, set()))
+        self.assertTrue(fr.can_go("full-run/int-a", 0, True, {"full-run/int-a"}))
+        self.assertFalse(fr.can_go("full-run/int-a", 8, False, {"full-run/int-a"}))
+        self.assertFalse(fr.can_go("full-run/int-a", 6, True, set()))
+        self.assertFalse(fr.can_go("main", 99, True, {"main"}))
+
+    def test_the_system_is_always_named_with_its_own_postgresql(self):
+        for v, pg in (("24.04", "16"), ("26.04", "18")):
+            for text in (fr.tests_workflow(), fr.rest_files("main")[".github/workflows/full-run-rest.yml"][1]):
+                jobs = yaml.safe_load(fr.on_system(text, v))["jobs"].values()
+                self.assertEqual({j["runs-on"] for j in jobs}, {f"ubuntu-{v}"})
+                images = {j["services"]["postgres"]["image"] for j in jobs if "postgres" in j.get("services", {})}
+                self.assertLessEqual(images, {f"postgres:{pg}-alpine"})
+        with self.assertRaises(SystemExit):
+            fr.main(["rest", "main", "a" * 40, "x", "--dry"])
+
+    def test_unknown_names_are_refused(self):
+        for f in (lambda: fr.tests_workflow(["iceberg"]), lambda: fr.rest_files("main", ["nope"]), lambda: fr.rest_files("main", steps=["no bar"])):
+            with self.assertRaises(SystemExit):
+                f()
+
+    def test_only_runs_only_the_given_steps(self):
+        f = fr.rest_files("main", steps=["one|cargo test a", "two|cargo test b"])
+        self.assertEqual(yaml.safe_load(f[".github/workflows/full-run-rest.yml"][1])["jobs"]["rest"]["strategy"]["matrix"]["group"], ["only"])
+        self.assertEqual(f[".github/full-run/steps.txt"][1], "T:one|cargo test a\nT:two|cargo test b\n")
+
+    def test_api_groups_compile_one_at_a_time(self):
+        line = next(x for x in fr.read("run.sh").splitlines() if "api-*" in x)
+        for g, want in (("api-cluster", "1"), ("api-other", "1"), ("clippy", "1"), ("clippy-api", "1"), ("tools", "2")):
+            self.assertEqual(subprocess.run(["bash", "-c", f"G={g}; J=2; {line}; echo $J"], capture_output=True, text=True).stdout.strip(), want)
+
+    def test_the_folder_a_step_logs_to_is_made_first(self):
+        # 16 Dec 2026: integration's chat-tests passed 7,082 tests and ended 1, because its log folder was missing
+        self.assertIn("fsched/logs/$(basename", fr.read("steps.int.txt"))
+        run = fr.read("run.sh")
+        self.assertLess(run.index('mkdir -p "$HOME/fsched/logs/$(basename "$REPO")-$s8"'), run.index('step "$lab"'))
+
+    def test_full_surface_runs_only_its_debug_half_and_says_so(self):
+        # the XO, 16 Dec 2026: --debug-only daily, reported PARTIAL, never green; the release half runs at the cut
+        for b in ("main", "int"):
+            line = [x for x in fr.read(f"steps.{b}.txt").splitlines() if x.startswith("T:full-surface")]
+            self.assertEqual(len(line), 1, b)
+            self.assertIn("--debug-only", line[0])
+            self.assertIn("release:skipped", line[0])
+            self.assertIn("PARTIAL", line[0])
+
+    def test_only_the_runners_own_words_mean_a_lost_machine(self):
+        apt = "After this operation, 647 MB of additional disk space will be used.\nthe usual cause is ENOSPC (No space left on device)"
+        self.assertEqual(fr.machine_lost(apt, "Process completed with exit code 1."), "")
+        self.assertIn("shutdown", fr.machine_lost("##[error]The runner has received a shutdown signal. This can", ""))
+        self.assertIn("lost comm", fr.machine_lost("", "The hosted runner lost communication with the server. Any"))
+        self.assertIn("disk", fr.machine_lost("##[warning]You are running out of disk space. The runner will stop", ""))
+
+    def test_dry_builds_the_commit_and_pushes_nothing(self):
+        with tempfile.TemporaryDirectory() as t:
+            g = lambda *a: subprocess.run(["git", "-C", t + "/r", "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True, text=True).stdout.strip()
+            subprocess.run(["git", "init", "-q", "--bare", t + "/o"], check=True); subprocess.run(["git", "init", "-q", t + "/r"], check=True)
+            g("remote", "add", "origin", t + "/o"); g("config", "user.name", "t"); g("config", "user.email", "t@t"); g("commit", "-q", "--allow-empty", "-m", "x")
+            sha, fr.REPO = g("rev-parse", "HEAD"), t + "/r"
+            c = fr.push("main", sha, "x", {"a/b": ("100755", "hi\n")}, "t", True)
+            self.assertEqual(g("rev-parse", c + "^"), sha)
+            self.assertIn("a/b", g("ls-tree", "-r", "--name-only", c))
+            self.assertEqual(subprocess.run(["git", "-C", t + "/o", "for-each-ref"], capture_output=True, text=True).stdout, "")
+            with self.assertRaises(SystemExit):
+                fr.push("main", "FETCH_HEAD", "x", {}, "t", True)
+
+
+class SkipUnmoved(unittest.TestCase):
+    # the Captain, /blockers 18 Dec 2026: a daily run is skipped when the branch tip is the commit its last daily pair ran on
+    def test_last_daily_is_the_newest_complete_pairs_base(self):
+        with tempfile.TemporaryDirectory() as t:
+            def g(*a, cwd=t + "/r"):
+                return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, check=True).stdout.strip()
+            subprocess.run(["git", "init", "-q", "--bare", t + "/o"], check=True)
+            subprocess.run(["git", "init", "-q", t + "/r"], check=True)
+            g("remote", "add", "origin", t + "/o"); g("config", "user.name", "t"); g("config", "user.email", "t@t")
+            g("commit", "-q", "--allow-empty", "-m", "a"); a = g("rev-parse", "HEAD")
+            g("commit", "-q", "--allow-empty", "-m", "b"); b = g("rev-parse", "HEAD")
+            old, fr.REPO = fr.REPO, t + "/r"
+            try:
+                self.assertIsNone(fr.last_daily("int"), "no daily yet: run")
+                for sha, sfx in ((a, "daily-20261216"), (a, "daily-20261216r"), (b, "daily-20261217")):
+                    fr.push("int", sha, sfx, {"x": ("100644", "1\n")}, "t", True)
+                    c = g("commit-tree", g("write-tree"), "-p", sha, "-m", "run")
+                    g("push", "-q", "origin", f"{c}:refs/heads/full-run/int-{sfx}")
+                self.assertEqual(fr.last_daily("int"), a, "17 Dec has only its tests run: the 16 Dec pair counts")
+                c = g("commit-tree", g("write-tree"), "-p", b, "-m", "run")
+                g("push", "-q", "origin", f"{c}:refs/heads/full-run/int-daily-20261217r")
+                self.assertEqual(fr.last_daily("int"), b, "the newest complete pair")
+                self.assertIsNone(fr.last_daily("main"), "another branch's runs do not count")
+                c = g("commit-tree", g("write-tree"), "-p", a, "-m", "run")
+                g("push", "-q", "-f", "origin", f"{c}:refs/heads/full-run/int-daily-20261217r")
+                self.assertIsNone(fr.last_daily("int"), "a pair on two commits: run")
+            finally:
+                fr.REPO = old
+
+    def test_daily_sh_skips_an_unmoved_tip(self):
+        s = open(os.path.join(D, "daily.sh")).read()
+        self.assertIn('if [ "$last" = "$sha" ] && [ "${FULLRUN_DAILY_FORCE:-}" != 1 ]', s)
+        self.assertLess(s.index("SKIPPED-UNMOVED"), s.index('fullrun.py" tests'))
+
+
+if __name__ == "__main__":
+    unittest.main()
