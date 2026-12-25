@@ -1,0 +1,12 @@
+set -u; R=/home/builduser/opt-rowtest; cd $R; A=$(git -C slot/remote-clone rev-parse HEAD~1); B=$(git -C slot/remote-clone rev-parse HEAD); T=$R/slot/remote-target-x; D=$R/home/demo/detached; mkdir -p $D
+CURE='for i in 1 2 3 4 5 6 7 8 9 10; do n=; for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || continue; case "$c" in /home/builduser/opt-rowtest/slot/remote-wt/*) n="$n ${p#/proc/}";; esac; done; [ -n "$n" ] || break; echo "REMOTE-RUN LEFTOVER ended:$n" >\&2; kill -KILL $n 2>/dev/null; sleep 1; done'
+mk(){ # tag sha pre post cure
+ sed "s/0123456789012345678901234567890123456789/$2/g; s/sleep 71;/sleep $3;/; s/sleep 72'/sleep $4'/" $R/row.tpl > $R/$1.row; [ "$5" = cure ] && { printf '%s\n' "$CURE" | sed 's/>\\&2/>\&2/' > $R/$1.c; cat $R/$1.c $R/$1.row > $R/$1.r2; mv $R/$1.r2 $R/$1.row; }
+ printf '%s\n' "exec 3< <(sleep 900); sp=\$!; env BVM_LOCK=$R/lock2 BVM_LEGACY= BVM_TICK=1 HH=t LN=t FL=t LA=t PU=t MI=5 BVM_CMD=\"\$(cat $R/$1.row)\" bash $R/bvq.sh run <&3; rc=\$?; kill \$sp 2>/dev/null; echo \"DETACHED-END rc=\$rc utc=\$(date -u +%FT%TZ)\"" > $D/$1.sh; setsid -f nohup bash $D/$1.sh > $D/$1.log 2>&1 < /dev/null; }
+w(){ for i in $(seq 1 300); do grep -q "$2" $D/$1.log 2>/dev/null && return; sleep 1; done; echo "TIMEOUT $1 $2"; }
+inwt(){ for p in /proc/[0-9]*; do c=$(readlink $p/cwd 2>/dev/null) || continue; case "$c" in $R/slot/remote-wt/$1*) echo ${p#/proc/};; esac; done; }
+show(){ echo "  $1: $(grep -vE 'REMOTE-RUN|HELD|QUEUE|DETACHED|NOT-RUN' $D/$1.log | tr '\n' ' ' | cut -c1-90) | $(grep -hoE 'REMOTE-RUN (END rc=\S+|REAPED|LEFTOVER ended:.*)|DETACHED-END rc=\S+|stop=\S+' $D/$1.log | tr '\n' ' ')"; }
+clean(){ rm -rf /home/builduser/opt-rowtest/slot/remote-target-x; }
+echo "TEST 4, lane 6's real stop program on A while it is about to build; B is waiting"; clean; mk opttest-a $A 100 0 no; w opttest-a START; sleep 2; mk opttest-b $B 0 0 no; echo "  A's processes before the stop: $(inwt $A | wc -l)"; HOME=$R/home bash $R/reaphost.sh | cut -c1-200 | sed 's/^/  /'; echo "  A's processes after the stop: $(inwt $A | wc -l)"; w opttest-b DETACHED-END; show opttest-a; show opttest-b
+echo "TEST 5, the cure: A's holder killed with -9, its build lives on; B clears the folder first"; clean; mk opttest-c $A 100 0 no; w opttest-c START; sleep 2; H=$(pgrep -f "^bash $R/bvq.sh run" | head -1); W=$(pgrep -f "bash $D/opttest-c.sh" | head -1); kill -9 $W $H; echo "  A's processes after the kill: $(inwt $A | wc -l)"; mk opttest-d $B 110 0 cure; w opttest-d DETACHED-END; show opttest-c; show opttest-d
+echo ALL-DONE2
