@@ -5,8 +5,12 @@ D,out=sys.argv[1:3]; W=lambda t: collections.Counter(re.findall(r'\w{2,}',t.lowe
 R=[json.loads(l) for l in open(D+'/found.jsonl',encoding='utf-8')]; rows=[]; nod=[]; none=0
 for r in R:
     if not r['path'].endswith('.pdf'): continue
-    if not os.path.exists(r['path']): nod.append(r['path']); continue
-    p=subprocess.run(['timeout','20','pdftotext','-q',r['path'],'-'],capture_output=True)
+    q=r['path']
+    if not os.path.exists(q):
+        m=re.search(r'/remote-wt/[^/]+/(.*)',q); g=m and subprocess.run(['git','-C',sys.argv[3],'show',sys.argv[4]+':'+m.group(1)],capture_output=True)
+        if not g or g.returncode: nod.append(q); continue
+        q='/tmp/l6-pw-%d.pdf'%os.getpid(); open(q,'wb').write(g.stdout)
+    p=subprocess.run(['timeout','20','pdftotext','-q',q,'-'],capture_output=True)
     if p.returncode: nod.append(r['path']+' rc=%d'%p.returncode); continue
     a=W(open(f"{D}/{r['text']:04}.txt",encoding='utf-8',errors='replace').read()); b=W(p.stdout.decode('utf-8','replace'))
     n=sum(b.values()); 
