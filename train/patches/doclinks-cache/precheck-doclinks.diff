@@ -1,0 +1,17 @@
+--- /var/tmp/bt-narrow-stage/doclinks-cache/old.sh	2026-12-26 07:52:11.593204082 +1100
++++ /var/tmp/bt-narrow-stage/doclinks-cache/new.sh	2026-12-26 07:54:22.099123118 +1100
+@@ -12,7 +12,13 @@
+   git fetch -q --no-write-fetch-head origin "+refs/heads/main:refs/l2sim/doclinks-main" || { echo "COULD-NOT-LOOK fetch"; exit 2; }
+   git cat-file -e "$M^{commit}" 2>/dev/null || M=$(git rev-parse refs/l2sim/doclinks-main)   # main moved between the two reads
+ fi
+-count(){ local d; d=$(mktemp -d); git archive "$1" | tar -x -C "$d"; (cd "$d" && timeout 180 python3 -I scripts/check-cluster-doc-links.py 2>&1 | grep -oE '^[0-9]+ broken' | grep -oE '^[0-9]+'); rm -rf "$d"; }
++# The count of a tree never changes, so it is kept by the tree's id and the checker's own id is part of the tree (optimiser, 26 Dec 2026): each call
++# unpacked the whole of main again, for every docs change in every signer round. Only a plain number is kept; a failed look or a half-unpacked tree gives no
++# number and is never kept.
++CD=${DOCLINKS_CACHE:-/var/tmp/l2sim-doclinks-cache}; mkdir -p "$CD" 2>/dev/null; find "$CD" -maxdepth 1 -type f -mmin +1440 -delete 2>/dev/null
++count(){ local d t n; t=$(git rev-parse "$1^{tree}") || return; n=$(cat "$CD/$t" 2>/dev/null); [[ "$n" =~ ^[0-9]+$ ]] && { echo "$n"; return; }
++  n=$(count_look "$1"); [[ "$n" =~ ^[0-9]+$ ]] || return; echo "$n" > "$CD/.$t.$$" 2>/dev/null && mv "$CD/.$t.$$" "$CD/$t" 2>/dev/null; echo "$n"; }
++count_look(){ local d; d=$(mktemp -d); ( set -o pipefail; git archive "$1" | tar -x -C "$d" ) 2>/dev/null || { rm -rf "$d"; return; }; (cd "$d" && timeout 180 python3 -I scripts/check-cluster-doc-links.py 2>&1 | grep -oE '^[0-9]+ broken' | grep -oE '^[0-9]+'); rm -rf "$d"; }
+ mb=$(count $M); [ -n "$mb" ] || { echo "COULD-NOT-LOOK main"; exit 2; }
+ echo "DOCLINKS main ${M:0:8} broken=$mb"
+ for ps in "$@"; do pr=${ps%%:*}; s=${ps#*:}
