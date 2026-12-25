@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""hand_and_auto.py: how many merged changes were tested twice, by a hand-launched row and by the automatic one (A277, 25 Dec 2026).
+"""hand_and_auto.py: how many merged changes had both a hand-launched row and the automatic one (A277, 25 Dec 2026).
+ROWS, NOT STEPS: never call these repeats from this count. On 25 Dec 237 of 261 hand rows held a step the automatic row lacked.
 
 Usage: hand_and_auto.py      read-only; prints 2, 8 and 24 h. "Automatic" = a row named l6one<PR> or cover<PR>; anything else at the merged head is by hand.
 The hand hours are the most that can be saved, not a promise: a hand row can hold a step the automatic one does not.
