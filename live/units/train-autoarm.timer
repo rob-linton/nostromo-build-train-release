@@ -1,8 +1,8 @@
 [Unit]
-Description=Build train: auto-arm pass every 5 min (L6)
+Description=Build train: auto-arm pass every 2 min, trial of 26 Dec (L6)
 
 [Timer]
-OnCalendar=*:0/5
+OnCalendar=*:0/2
 AccuracySec=10s
 Persistent=false
 
