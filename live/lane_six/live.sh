@@ -1,0 +1,2 @@
+# live.sh : every live row on the build machine: tag, minutes since start, greens, reds, last step. L6 26 Dec
+bash /tmp/lane_six/rlog.sh 'cat /proc/loadavg; cd ~/review_lane/detached; for f in $(ls -t *.log | head -400); do grep -q "^DETACHED-END" $f && continue; s=$(stat -c %W $f); a=$(( ($(date +%s)-s)/60 )); [ $a -gt 600 ] && continue; echo "${f%.log} ${a}m g=$(grep -oE "^== rc=0 T:[^ ]+" $f | sort -u | wc -l)/$(grep -oE "^T:[^|]+\|" ${f%.log}.in 2>/dev/null | wc -l) $(grep -oE "^== rc=[1-9][0-9]* T:[^ ]+" $f | sort -u | tr "\n" ";")"; done'
