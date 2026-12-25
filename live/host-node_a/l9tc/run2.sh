@@ -22,6 +22,12 @@ exec 7>/tmp/l9-tipcheck.lock
 flock -n 7 || { echo "TC-VERDICT BUSY (another l9 tip check holds /tmp/l9-tipcheck.lock)"; exit 7; }
 free_b() { df --output=avail -B1 "$HOME" | tail -n 1 | tr -dc 0-9; }
 now() { date -u +%FT%TZ; }
+# L9 25 Dec (observer option A via XO; delegated, not the Captain's words): one TC-EARLY RED line per RED step, named by
+# the step (the files/refinement still come at TC-VERDICT). Same switch and exclusions as the old chat-test/early_rust
+# emitters: FAST mode only, off when $T/early-red.off exists, never a disk stop. tc-red-watch fires on it as a RED. This
+# central helper is called from step() for an rc!=0 red and from the post-step red-adds (zero-tests, absent, ran-N,
+# bad-line, fold-tx), so a 2nd red after a 1st in the same pass is no longer silent until TC-VERDICT (#89742, 49 min).
+early_red() { [ -n "$FAST" ] && [ ! -e "$T/early-red.off" ] && case $1 in *"(disk)") ;; *) echo "TC-EARLY RED mode=$M tip=$TIP utc=$(now) reds: $1 (the pass carries on)" ;; esac; return 0; }
 MYSID=$(ps -o sid= -p $$ | tr -d ' ')
 others_busy() {   # 0 = someone else is building: a cargo/rustc outside our sessions, or an offload-l10 lock held
   local mine=" $MYSID ${STEPSID:-} " p s
@@ -98,7 +104,12 @@ step() {   # step <tier> <name> <command...>
   [ "$rc" = 0 ] || { tail -n 15 "$L/$M-$name.out"; grep -aA300 "off is not main" "$L/$M-$name.out" | head -n 300; }   # L9 14 Dec (XO + L4): keep the whole "off is not main" failure list (tail -n 15 hid 4 of 7)
   case $rc in 0|DISK-GUARD) ;; *) keep_red "$name" ;; esac
   echo "== rc=$rc T:$name tier=$tier secs=$(( $(date +%s) - s )) yielded=$(( YIELD - w0 ))"
-  case $rc in 0) ;; DISK-GUARD) REDS="$REDS $name(disk)" ;; *) if [ "$name" = clippy-workspace ]; then REDS="$REDS $(clippy_red_name "$L/$M-$name.out")"; else REDS="$REDS $name"; fi ;; esac   # L9 14 Dec: a mid-run disk-guard stop is could-not-look, not red
+  case $rc in
+    0) ;;
+    DISK-GUARD) REDS="$REDS $name(disk)" ;;   # L9 14 Dec: a mid-run disk-guard stop is could-not-look, not red
+    *) local rn; if [ "$name" = clippy-workspace ]; then rn=$(clippy_red_name "$L/$M-$name.out"); else rn=$name; fi
+       REDS="$REDS $rn"; early_red "$rn" ;;   # L9 25 Dec (observer A): one early line, named by the step
+  esac
 }
 
 # L9 15 Dec (observer 13:36 AEDT): the chat suite's count and failing files, from flutter's expanded reporter. "+N" on the
@@ -113,12 +124,51 @@ chat_counts() {   # chat_counts <out-file> [<step name>, default chat-test]
   echo "TC-COUNT T:$nm passed=$n failed=$x files-failed=$(printf '%s\n' "$ff" | grep -c .)"
   [ -n "$ff" ] && echo "$(echo "$nm" | tr a-z- A-Z_ | sed s/_TEST$//)-FAILED-FILES: $(printf '%s\n' "$ff" | head -n 8 | paste -sd, -)$( [ "$(printf '%s\n' "$ff" | grep -c .)" -gt 8 ] && echo ' (+more)')"
   if [ $((n + x)) -eq 0 ]; then
-    case " $REDS " in *" $nm "*|*" $nm(disk) "*) ;; *) echo "== rc=ZERO-TESTS T:$nm"; REDS="$REDS $nm(zero-tests)" ;; esac
+    case " $REDS " in *" $nm "*|*" $nm(disk) "*) ;; *) echo "== rc=ZERO-TESTS T:$nm"; REDS="$REDS $nm(zero-tests)"; early_red "$nm(zero-tests)" ;; esac
   elif [ -n "$ff" ]; then
     case " $REDS " in *" $nm "*) REDS=$(printf '%s' " $REDS " | sed "s# $nm # $nm($(printf '%s\n' "$ff" | head -n 8 | paste -sd, -)) #"); REDS=${REDS% }; REDS=${REDS# } ;; esac
   fi
 }
 
+# L9 26 Dec: the backend part of the package build, as "cargo check" of the same packages with the same features. The list
+# is every "cargo build $CARGO_PROFILE_FLAG --package ..." of the tip's scripts/build-sampleci-package.sh, with the feature
+# variable's value from the same file. Any line it cannot read whole, or a list without sampleci-inference, is red (absent).
+pkg_step() {
+  local cmd rc f="$L/$M-check-package-build.out" n g
+  cmd=$(python3 - scripts/build-sampleci-package.sh <<'PKG_PY'
+import re, sys
+try:
+    text = open(sys.argv[1], encoding='utf-8').read()
+except OSError as e:
+    sys.exit('TC-NOTE T:check-package-build: %s' % e)
+text = '\n'.join(l for l in text.split('\n') if not l.lstrip().startswith('#')).replace('\\\n', ' ')
+prod = re.findall(r'^PROD_FEATURES="([a-z0-9_,-]+)"$', text, re.M)
+used = re.findall(r'^\s*SAMPLE_STORAGE_FEATURES="\$PROD_FEATURES"$', text, re.M)
+out = []
+for line in re.findall(r'^.*\bcargo build\b.*(?:--package|-p)[ =].*$', text, re.M):
+    m = re.fullmatch(r'\s*cargo build \$CARGO_PROFILE_FLAG +(.*?)\s*', line)
+    args = m.group(1) if m else line
+    if '$SAMPLE_STORAGE_FEATURES' in args and len(prod) == 1 and used:
+        args = args.replace('"$SAMPLE_STORAGE_FEATURES"', prod[0])
+    args = ' '.join(args.split())
+    if not m or not re.fullmatch(r'--package [a-z0-9_-]+(?: (?:--no-default-features|--bin [a-z0-9_-]+|--features [a-z0-9_,-]+))*', args):
+        sys.exit('TC-NOTE T:check-package-build: a build line it cannot read: ' + line.strip()[:160])
+    out.append(args)
+if not any(a.startswith('--package sampleci-inference ') for a in out):
+    sys.exit('TC-NOTE T:check-package-build: no build line for sampleci-inference')
+print('cd backend || exit 1; r=0; ' + ' '.join(
+    's=$SECONDS; if cargo check --locked -j8 %s; then w=ok; else w=BROKEN; r=1; fi; echo "PACKAGE-CRATE $w $((SECONDS - s))s %s";' % (a, a) for a in out) + ' exit $r')
+PKG_PY
+  ); rc=$?
+  if [ $rc != 0 ] || [ -z "$cmd" ]; then echo "== rc=ABSENT T:check-package-build tier=rust secs=0"; REDS="$REDS check-package-build(absent)"; early_red "check-package-build(absent)"; return; fi
+  n=$(grep -o 'cargo check --locked' <<<"$cmd" | grep -c .)
+  step rust check-package-build bash -c "$cmd"
+  g=$(grep -acE '^PACKAGE-CRATE (ok|BROKEN) ' "$f" 2>/dev/null); echo "TC-COUNT T:check-package-build crates=$g of $n"; grep -aE '^PACKAGE-CRATE ' "$f" 2>/dev/null
+  case " $REDS " in
+    *" check-package-build "*|*" check-package-build(disk) "*) ;;
+    *) [ "${g:-0}" = "$n" ] || { echo "== rc=NO-RESULT T:check-package-build"; REDS="$REDS check-package-build(ran-$g-of-$n)"; early_red "check-package-build(ran-$g-of-$n)"; } ;;
+  esac
+}
 # A249b: one step for the "always" lines of the tip's scanner list. The failing programs are named in the verdict, as chat-test's files are.
 # No list, no line, or a listed file that is gone is red, never skipped: a scanner that stops running must be seen.
 scan_step() {
@@ -128,16 +178,16 @@ scan_step() {
     if ! [[ "$c" =~ ^[a-z0-9][a-z0-9_-]*$ && "$b" =~ ^[a-z0-9][a-z0-9_]*$ ]] || [ ! -f "backend/crates/$c/tests/$b.rs" ]; then bad=1; echo "SCANNERS-BAD-LINE ${c:0:60} ${b:0:80}"; continue; fi
     [[ " $p " == *" -p $c "* ]] || p+=" -p $c"; x+=" --test $b"; n=$((n + 1))
   done < <(cat "$t" 2>/dev/null)
-  if [ $n = 0 ]; then echo "== rc=ABSENT T:scanners tier=rust secs=0"; REDS="$REDS scanners(absent)"; return; fi
+  if [ $n = 0 ]; then echo "== rc=ABSENT T:scanners tier=rust secs=0"; REDS="$REDS scanners(absent)"; early_red "scanners(absent)"; return; fi
   step rust scanners bash -c "cd backend && SAMPLECI_TEST_LANE_WAIT=1800 ../scripts/test-lane.sh cargo test --locked --no-fail-fast$p$x -- --test-threads=4"
   g=$(grep -acE '^test result: (ok|FAILED)\. [1-9]|^test result: FAILED\. 0 passed; [1-9]' "$f" 2>/dev/null); echo "TC-COUNT T:scanners programs=$g of $n"
   ff=$(grep -aoE 'to rerun pass `[^`]*--test [a-z0-9_]+' "$f" 2>/dev/null | grep -oE '[a-z0-9_]+$' | sort -u | paste -sd, -)
   case " $REDS " in
     *" scanners(disk) "*) ;;
     *" scanners "*) [ -n "$ff" ] && REDS=$(printf '%s' " $REDS " | sed "s# scanners # scanners($ff) #; s/^ *//; s/ *$//") ;;
-    *) [ "${g:-0}" = "$n" ] || { echo "== rc=ZERO-TESTS T:scanners"; REDS="$REDS scanners(ran-$g-of-$n)"; } ;;
+    *) [ "${g:-0}" = "$n" ] || { echo "== rc=ZERO-TESTS T:scanners"; REDS="$REDS scanners(ran-$g-of-$n)"; early_red "scanners(ran-$g-of-$n)"; } ;;
   esac
-  [ -z "$bad" ] || REDS="$REDS scanners-list(bad-line)"
+  [ -z "$bad" ] || { REDS="$REDS scanners-list(bad-line)"; early_red "scanners-list(bad-line)"; }
 }
 
 # L9 14 Dec (XO + observer, 21:4xZ): since the test fold (Captain 12 Dec) `--test <stem>` names no target ("no test target
@@ -150,14 +200,14 @@ fold_step() {   # fold_step <tier> <name> <features> <stem>
   a=$(python3 -I scripts/api-test-fold.py args "-p sample_project-api --features $feats --no-fail-fast --test $stem -- --test-threads=1" 2>&1); arc=$?
   if [ $arc != 0 ] || [ "$(printf '%s\n' "$a" | grep -c .)" != 1 ] || ! printf '%s\n' "$a" | grep -qE -- "--test [A-Za-z0-9_]+ "; then
     echo "FOLD-TX-REFUSED T:$name rc=$arc out=$(printf '%s' "$a" | head -c 300 | tr '\n' ' ')"
-    echo "== rc=FOLD-TX T:$name tier=$tier secs=0"; REDS="$REDS $name(fold-tx)"; return
+    echo "== rc=FOLD-TX T:$name tier=$tier secs=0"; REDS="$REDS $name(fold-tx)"; early_red "$name(fold-tx)"; return
   fi
   echo "FOLD-TX T:$name $stem -> $(printf '%s\n' "$a" | grep -oE -- '--test [A-Za-z0-9_]+' | cut -d' ' -f2)"
   step "$tier" "$name" bash -c "cd backend && ../scripts/test-lane.sh cargo test --locked $a"
   c=$(grep -aE '^test result: ' "$L/$M-$name.out" | sed -nE 's/.* ([0-9]+) passed; ([0-9]+) failed.*/\1 \2/p' | awk '{s+=$1+$2} END{print s+0}')
   echo "TC-COUNT T:$name tests=$c"
   if [ "$c" -eq 0 ]; then
-    case " $REDS " in *" $name "*|*" $name(disk) "*) ;; *) echo "== rc=ZERO-TESTS T:$name"; REDS="$REDS $name(zero-tests)" ;; esac
+    case " $REDS " in *" $name "*|*" $name(disk) "*) ;; *) echo "== rc=ZERO-TESTS T:$name"; REDS="$REDS $name(zero-tests)"; early_red "$name(zero-tests)" ;; esac
   fi
 }
 
@@ -189,12 +239,8 @@ if [ -n "$FAST" ]; then
   if [ -f chat/pubspec.yaml ]; then
     step flutter chat-test bash -c "cd chat && flutter pub get >/dev/null && flutter test --no-pub --reporter expanded"
     chat_counts "$L/$M-chat-test.out"
-    # L9 24 Dec (observer via XO, delegated; not the Captain's words): option (a), a chat red is written the moment the
-    # chat step ends (about 12 min into a pass), not only at TC-VERDICT. The pass carries on and TC-VERDICT is unchanged;
-    # tc-red-watch fires on this line (a disk stop is not a code red: never written). Off switch: touch ~/l9tc/early-red.off on node_a (rm it = on again).
-    if [ -n "$FAST" ] && [ ! -e "$T/early-red.off" ]; then
-      for w in $REDS; do case $w in "chat-test(disk)") ;; chat-test*) echo "TC-EARLY RED mode=$M tip=$TIP utc=$(now) reds: $w (the pass carries on)" ;; esac; done
-    fi
+    # L9 25 Dec (observer A): the early chat-test line now comes from step()/chat_counts via early_red (named by the step,
+    # not its files; the files still come at TC-VERDICT). Off switch unchanged: touch ~/l9tc/early-red.off on node_a.
   fi
   # L9 20 Dec (observer 18:07 AEDT via XO, delegated; not the Captain's words): the web app's WHOLE unit suite
   # (`cd frontend && flutter test`) in the same form as chat-test: zero tests run is red, a red names its failing files.
@@ -210,14 +256,10 @@ if [ -n "$FAST" ]; then
     FE_PID=$!
   fi
   FQ=$(echo "$F,cluster-mode" | tr ',' '\n' | sed 's#^#sample_project-api/#' | paste -sd, -)
-  # L9 24 Dec (XO YES, on the observer's question): a Rust COMPILE red is written the moment its step ends, as chat-test's
-  # is (TC-EARLY; the pass carries on and TC-VERDICT is unchanged). Only clippy-workspace(compile) and a red
-  # check-shipped-features: a lint-only clippy red and a disk stop are not compile reds. Same off switch: ~/l9tc/early-red.off.
-  early_rust() { [ -n "$FAST" ] && [ ! -e "$T/early-red.off" ] || return 0; local w; for w in $REDS; do [ "$w" = "$1" ] && echo "TC-EARLY RED mode=$M tip=$TIP utc=$(now) reds: $w (the pass carries on)"; done; return 0; }
+  # L9 25 Dec (observer A): a rust compile/lint red now emits its early line from step() via early_red (clippy via
+  # clippy_red_name, so clippy-workspace(compile) OR a lint-only clippy-workspace; check-shipped-features by name).
   step rust clippy-workspace bash -c 'cd backend && cargo clippy --locked --workspace --all-targets --keep-going -j8 -- -D warnings'
-  early_rust "clippy-workspace(compile)"
   step rust check-shipped-features bash -c "cd backend && cargo check --locked --workspace --all-targets --keep-going -j8 --features $FQ"
-  early_rust check-shipped-features
   # L9 20 Dec (observer 20:16 AEDT via XO, delegated; not the Captain's words): compile every TEST feature set the
   # gated-row manifest (scripts/buildtrain/rr/gated-rows.tsv, at this tip) lists, all at once (compile only, beside
   # check-shipped-features, which turns test features on for sample_project-api alone). Why: #87667's sample_storage-api test
@@ -291,6 +333,10 @@ TFEAT_PY
   if [ "$M" = main ] && [ -f backend/crates/sampleci-agent/Cargo.toml ]; then step rust check-sampleci-agent-alone bash -c "cd backend && cargo check --locked -p sampleci-agent -j8"
   elif [ "$M" = main ]; then echo "== rc=ABSENT T:check-sampleci-agent-alone tier=rust secs=0"; REDS="$REDS check-sampleci-agent-alone(absent)"
   else echo "TC-NOTE T:check-sampleci-agent-alone runs on main only (not $M)"; fi
+  # L9 26 Dec (XO via L6): every backend program as the package build compiles it. A crate that compiles only beside others,
+  # which switch its features on, broke the package build unseen (sampleci-inference after #89800). The packages and their features
+  # are read from the tip's own scripts/build-sampleci-package.sh, never copied here; a list that cannot be read is red. Main only.
+  if [ "$M" = main ]; then pkg_step; else echo "TC-NOTE T:check-package-build runs on main only (not $M)"; fi
   if [ -n "$FE_PID" ]; then
     wait "$FE_PID"; cat "$L/$M-frontend-test.step" 2>/dev/null
     if [ -r "$L/$M-frontend-test.reds" ]; then fr=$(cat "$L/$M-frontend-test.reds"); [ -n "${fr// /}" ] && REDS="$REDS $fr"
@@ -307,5 +353,13 @@ echo "TC-DISK target=$(du -sb "$TD" 2>/dev/null | cut -f1) free=$(free_b) yielde
 real=$(printf '%s\n' $REDS | grep -cv '(disk)$')
 if [ -z "$REDS" ]; then echo "TC-VERDICT GREEN mode=$M tip=$TIP utc=$(now)"
 elif [ "$real" = 0 ]; then echo "TC-VERDICT DISK-GUARD (every listed step stopped by the disk guard: could-not-look) mode=$M tip=$TIP utc=$(now) reds:$REDS"
-else echo "TC-VERDICT RED mode=$M tip=$TIP utc=$(now) reds:$REDS"; fi
+else
+  # L9 25 Dec (XO): for a reader, what is red and what the disk guard stopped stand apart. The reds: field stays whole and
+  # last: auto-restack.sh reads a step that is not in it as green, and tcclass.sh would call a lone clippy red LINT-ONLY.
+  look=""
+  if printf '%s\n' $REDS | grep -q '(disk)$'; then
+    look=" RED: $(printf '%s\n' $REDS | grep -v '(disk)$' | paste -sd' ') | DID NOT LOOK (disk): $(printf '%s\n' $REDS | sed -n 's/(disk)$//p' | paste -sd, - | sed 's/,/, /g') |"
+  fi
+  echo "TC-VERDICT RED mode=$M tip=$TIP utc=$(now)$look reds:$REDS"
+fi
 exit 0
