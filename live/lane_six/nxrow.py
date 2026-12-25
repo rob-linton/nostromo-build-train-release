@@ -47,6 +47,11 @@ for i,sp in enumerate(sys.argv[3:]):
             src=g('show',f'{H}:backend/crates/{pkg}/tests/{x}.rs') or g('show',f'{H}:tools/{pkg}/tests/{x}.rs')
             miss=[q for q in re.findall(r'(?m)^#!\[cfg\(.*',src) for q in re.findall(r'feature = "([^"]+)"',q) if q not in f.split(',')]; assert not miss, f'FEATURE-GATED {x}: needs {miss}'
         out.append(step('T:%s-%s-nx'%(pkg,'lib' if kind=='lib' else x.replace('_','-')[:45]) if kind=='test' or x=='-' else 'T:%s-lib-%s-nx'%(pkg,re.sub(r'\W+','-',x).strip('-')[:40]),1 if pkg=='sample_project-api' else 4,'-p '+pkg+fa+' '+a,b,i))
+    elif k=='all':   # all:<pkg>:<features|->   every program of one crate (bar = tests counted in src and tests files the features open, 80 %)
+        pkg,f=r.split(':'); fa='' if f=='-' else ' --features '+f; n=0
+        for q in g('ls-tree','-r','--name-only',H,f'backend/crates/{pkg}/src/',f'backend/crates/{pkg}/tests/').split():
+            if q.endswith('.rs'): n+=cnt(g('show',f'{H}:{q}'))
+        assert n>0,sp; out.append(step('T:%s-all-nx'%pkg,4,'-p '+pkg+fa,int(n*0.8),i)); print('  counted',n)
     elif k=='fmt': out.append(f'T:fmt-{r}|cargo fmt -p {r} -- --check'); print(out[-1])
     elif k=='clippy':
         pkg,f=r.split(':'); fa='' if f=='-' else ' --features '+(FEAT if f=='API' else f)
