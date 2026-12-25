@@ -1,0 +1,12 @@
+# One reading of train/bin/measure/fill_check.py, started by train-fill-check.timer every 10 minutes (the Captain, 26 Dec 2026).
+[Unit]
+Description=Build train: are the lanes and the slots full (one line in ~/train-v3/fill.tsv)
+
+[Service]
+Type=oneshot
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Nice=10
+ExecStart=/usr/bin/python3 -B %h/src/build-train/train/bin/measure/fill_check.py --sample
+TimeoutStartSec=400
