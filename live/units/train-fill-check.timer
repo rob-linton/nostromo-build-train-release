@@ -1,0 +1,10 @@
+[Unit]
+Description=Build train: lanes and slots full or not, every 10 minutes (starts train-fill-check.service)
+
+[Timer]
+OnCalendar=*:4/10
+AccuracySec=10s
+Unit=train-fill-check.service
+
+[Install]
+WantedBy=timers.target
