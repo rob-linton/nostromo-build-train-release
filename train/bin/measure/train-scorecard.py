@@ -34,6 +34,14 @@ def iso(t):
 
 
 c = sqlite3.connect("file:" + os.path.expanduser("~/train-v3/state.db") + "?mode=ro", uri=True)
+# 25 Dec 2026 (lane 6): a row in rr/void-rows.txt that never ended is not waiting for anything; its log has no end line, so the store keeps
+# it "queued" for ever, and it would also hide a launcher gap at its head. Left out of every count below by a view in this connection only.
+try:
+    _void = {l.split()[0] for l in open(os.environ.get("SC_VOID", "/var/tmp/example-lane/rr/void-rows.txt"), errors="replace") if l.strip() and not l.startswith("#")}
+except OSError:
+    _void = set()
+c.execute("create temp table void_tags(tag text primary key)"); c.executemany("insert or ignore into void_tags values (?)", [(t,) for t in _void])
+c.execute("create temp view rows as select * from main.rows where not (state in ('queued','waiting') and tag in (select tag from void_tags))")
 print(f"TRAIN SCORECARD {iso(now)} window {W:g} h")
 
 # 1 merges, and build hours per merge
