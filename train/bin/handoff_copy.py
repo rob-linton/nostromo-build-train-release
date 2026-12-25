@@ -6,8 +6,10 @@ It only adds. A name that exists here is never touched, on either side; when the
 CHANGED-THERE. When that is a bundle and theirs is newer, theirs comes too, as <name>.NEWER-<machine>-<hhmm>.bundle: otherwise lane 6 would open
 the old one (25 Dec: three such). A file it brought once and that was then taken away or renamed here is not brought again, nor is one that is marked here
 (x.SUPERSEDED, x.HELD, ...). Regular files only (no links), changed in the last 24 hours and at least 1 minute ago, so a file still being written waits a pass. Up to 200 MB each.
-rsync writes under a hidden name and renames, so nobody reads half a file. One line per file in the log: time (UTC), AEDT, COPIED, machine, bytes, name.
-It copies one way: what a lane on one remote machine needs from the other, or from here, it does not carry.
+rsync writes under a hidden name and renames, so nobody reads half a file. One line per file in the log: time (UTC), AEDT, COPIED or SENT, machine, bytes, name.
+THE OTHER WAY (the XO, 25 Dec 23:31 AEDT: lane 11 had waited for two files that lay here and on the other machine): after that, new files here go to both
+remote machines, so a file from one reaches the other through here. Also add only, and narrower: changed in the last 3 hours, up to 5 MB, no pictures, logs, archives or packages, never back to
+the machine it came from, never one that is marked there, and never a file whose text looks like a key or a token (logged as KEPT-SECRET, name only).
 Off: touch ~/train-v3/HANDOFF-COPY-OFF. Log: ~/train-v3/handoff-copy.log."""
 import fcntl, json, os, re, subprocess, sys, time
 HOME = os.path.expanduser('~')
@@ -54,6 +56,28 @@ def have(name):
     return (s.st_size, s.st_mtime)
 
 
+ALL = "cd %s && find . -printf '%%P\\0' && printf 'LIST-END\\0'"   # every name there, of any age
+NOT_OUT = re.compile(r'\.(png|jpe?g|gif|webp|mp4|webm|log|out|zip|tgz|gz|xz|zst|tar|deb|iso|qcow2|img|pdf|pptx|docx|xlsx)$|(^|/)\.', re.I)
+SECRET = re.compile(rb'BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{30}|github_pat_|(AKIA|ASIA)[0-9A-Z]{16}|sk-ant-|xox[bp]-|aws_secret_access_key\s*[=:]\s*\S{20}', re.I)
+
+
+def outgoing(listing, there, came, marked_there):
+    """Names to send to one machine: not there under that name, not from there, not marked there, small, no picture or package."""
+    return [(z, n) for z, _, n in listing if n not in there and n not in came and '.NEWER-' not in n and z <= 5_000_000 and not NOT_OUT.search(n) and '\n' not in n
+            and (MARK.search(n) or n.removesuffix('.bundle') not in marked_there)]
+
+
+def secret(name):
+    try: return bool(SECRET.search(open(os.path.join(DEST, name), 'rb').read()))
+    except OSError: return True
+
+
+def send(folder, host, names_):
+    a = ['rsync', '-t', '-s', '-8', '--chmod=F664,D775', '--ignore-existing', '--timeout=60', '--from0', '--files-from=-', '--out-format=%n'] + ([] if folder else ['-e', ' '.join(SSH)])
+    a += [DEST + '/', (folder if folder else 'developer@%s:%s' % (host, DEST)) + '/']
+    return subprocess.run(a, input='\0'.join(names_).encode(errors='surrogateescape'), capture_output=True, timeout=240)
+
+
 def bring(folder, host, extra, listing, name='', to=''):
     a = ['rsync', '-t', '-s', '--chmod=F664,D775', '--ignore-existing', '--timeout=60', *extra] + ([] if folder else ['-e', ' '.join(SSH)])
     a += [(folder if folder else 'developer@%s:%s' % (host, DEST)) + '/' + name, os.path.join(DEST, to)]
@@ -68,7 +92,7 @@ def main():
     dry = '--dry' in sys.argv; rc = 0
     try: seen = json.load(open(STATE + '/handoff-copy-state.json'))
     except (OSError, ValueError): seen = {}
-    brought = seen.pop('brought', {})
+    brought = seen.pop('brought', {}); sent = seen.pop('sent', {}); unread = set()
     def log(kind, host, size, name):
         t = time.time(); l = '%s\t%s\t%s\t%s\t%d\t%s' % (time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t)), time.strftime('%H:%M:%S AEDT', time.gmtime(t + 39600)), kind, host, size, name)
         print(l)
@@ -78,16 +102,16 @@ def main():
         try: r = subprocess.run((['bash', '-c'] if folder else SSH + ['-n', 'developer@' + host]) + [cmd], capture_output=True, timeout=60).stdout.decode(errors='surrogateescape')
         except subprocess.TimeoutExpired: r = ''
         parts = r.split('\0')
-        if 'LIST-END' not in parts: print('HANDOFF-COPY: %s not read' % host); rc = 1; continue
+        if 'LIST-END' not in parts: print('HANDOFF-COPY: %s not read' % host); rc = 1; unread.add(host); continue
         L = [(int(a), float(b), n) for a, b, n in (x.split('\t', 2) for x in parts if '\t' in x)]; new, differ = plan(L, have)
         for size, mt, name in differ:
             k = '%s|%s|%d|%d' % (host, name, size, mt)
             if k not in seen: seen[k] = int(time.time()); log('CHANGED-THERE', host, size, name)
             if name.endswith('.bundle') and have(name)[0] >= 0 and mt > have(name)[1] + 1 and not gone(name) and not dry:
                 to = '%s.NEWER-%s-%s.bundle' % (name[:-7], host, time.strftime('%H%M', time.gmtime(mt + 39600)))
-                if have(to) is None and bring(folder, host, [], '', name, to).returncode == 0 and have(to): log('COPIED', host, have(to)[0], to)
+                if have(to) is None and bring(folder, host, [], '', name, to).returncode == 0 and have(to): brought['%s|%s|%d' % (host, to, mt)] = int(time.time()); log('COPIED', host, have(to)[0], to)
         key = {n: '%s|%s|%d' % (host, n, m) for _, m, n in ((a, int(b), c) for a, b, c in L)}
-        new = [(z, n) for z, n in new if key[n] not in brought and not (gone(n) and not MARK.search(n))]
+        new = [(z, n) for z, n in new if key[n] not in brought and '%s|%s' % (host, n) not in sent and not (gone(n) and not MARK.search(n))]
         if not new: continue
         if dry:
             for size, name in new: log('WOULD-COPY', host, size, name)
@@ -98,8 +122,32 @@ def main():
         for size, name in new:
             h = have(name)
             if h: brought[key[name]] = int(time.time()); log('COPIED', host, h[0], name)   # what is here now, not what was asked for
+    try: r = subprocess.run(['bash', '-c', FIND % (DEST, AGE)], capture_output=True, timeout=60).stdout.decode(errors='surrogateescape').split('\0')
+    except subprocess.TimeoutExpired: r = []
+    mine = [(int(a), int(float(b)), n) for a, b, n in (x.split('\t', 2) for x in r if '\t' in x) if float(b) > time.time() - 3 * 3600]
+    here = {MARK.split(n)[0].removesuffix('.bundle') for _, _, n in mine if MARK.search(n)}
+    for host, folder in SRC.items():
+        if host in unread: continue
+        try: t = subprocess.run((['bash', '-c'] if folder else SSH + ['-n', 'developer@' + host]) + [ALL % (folder or DEST)], capture_output=True, timeout=60).stdout.decode(errors='surrogateescape').split('\0')
+        except subprocess.TimeoutExpired: t = []
+        if 'LIST-END' not in t: print('HANDOFF-COPY: %s not read' % host); rc = 1; continue
+        there = set(t); m = here | {MARK.split(n)[0].removesuffix('.bundle') for n in there if MARK.search(n)}
+        came = {k.split('|')[1] for k in brought if k.startswith(host + '|')}
+        out = [(z, n) for z, n in outgoing(mine, there, came, m) if '%s|%s' % (host, n) not in sent]
+        for z, n in list(out):
+            if secret(n): out.remove((z, n)); sent['%s|%s' % (host, n)] = int(time.time()); log('KEPT-SECRET', host, z, n)
+        if dry:
+            for z, n in out: log('WOULD-SEND', host, z, n)
+            continue
+        if not out: continue
+        try: p = send(folder, host, [n for _, n in out])
+        except subprocess.TimeoutExpired: print('HANDOFF-COPY: send to %s timed out' % host); rc = 1; continue
+        if p.returncode not in (0, 24): print('HANDOFF-COPY: send to %s: %s' % (host, p.stderr.decode(errors='replace')[-300:])); rc = 1
+        size = {n: z for z, n in out}
+        for n in p.stdout.decode(errors='surrogateescape').splitlines():
+            if n in size: sent['%s|%s' % (host, n)] = int(time.time()); log('SENT', host, size[n], n)
     if not dry:
-        cut = time.time() - 3 * 86400; keep = {k: v for k, v in seen.items() if v > cut}; keep['brought'] = {k: v for k, v in brought.items() if v > cut}
+        cut = time.time() - 3 * 86400; keep = {k: v for k, v in seen.items() if v > cut}; keep['brought'] = {k: v for k, v in brought.items() if v > cut}; keep['sent'] = {k: v for k, v in sent.items() if v > cut}
         with open(STATE + '/handoff-copy-state.json.new', 'w') as o: json.dump(keep, o)
         os.replace(STATE + '/handoff-copy-state.json.new', STATE + '/handoff-copy-state.json')
     return rc

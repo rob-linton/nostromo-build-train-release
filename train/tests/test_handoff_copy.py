@@ -21,7 +21,7 @@ class T(unittest.TestCase):
     def test_brings_new_files_and_logs_each_once(self):
         self.put('a', 'x.bundle', '1'); self.put('b', 'pics/two words.png', '22'); r = self.run_(); self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual((self.get('x.bundle'), self.get('pics/two words.png')), ('1', '22'))
-        self.run_(); L = self.log().splitlines(); self.assertEqual(len(L), 2); self.assertTrue(L[0].endswith('COPIED\tA\t1\tx.bundle')); self.assertIn('\tB\t2\tpics/two words.png', L[1])
+        self.run_(); L = [l for l in self.log().splitlines() if 'COPIED' in l]; self.assertEqual(len(L), 2); self.assertEqual(self.log().count('SENT'), 1); self.assertTrue(L[0].endswith('COPIED\tA\t1\tx.bundle')); self.assertIn('\tB\t2\tpics/two words.png', L[1])
     def test_never_changes_or_deletes(self):
         self.put('dest', 'x.md', 'mine'); self.put('dest', 'only-here', 'k'); s = self.put('a', 'x.md', 'theirs, longer'); self.run_(); self.run_()
         self.assertEqual((self.get('x.md'), self.get('only-here'), open(s).read()), ('mine', 'k', 'theirs, longer')); self.assertEqual(self.log().count('CHANGED-THERE'), 1)
@@ -40,6 +40,20 @@ class T(unittest.TestCase):
     def test_a_mark_here_keeps_it_out_and_a_mark_there_comes(self):
         self.put('dest', 'y.bundle.SUPERSEDED', ''); self.put('dest', 'z.held', ''); self.put('a', 'y.bundle', '1'); self.put('a', 'z.bundle', '1'); self.put('a', 'y2.bundle', '1'); self.put('b', 'w.bundle', '1'); self.put('b', 'w.SUPERSEDED', 'why'); self.run_()
         self.assertEqual([self.get(n) for n in ('y.bundle', 'z.bundle', 'y2.bundle', 'w.bundle', 'w.SUPERSEDED')], [None, None, '1', '1', 'why'])
+    def there(self, w, n):
+        try: return open(os.path.join(self.d[w], n)).read()
+        except OSError: return None
+    def test_a_file_from_one_reaches_the_other_and_never_goes_back(self):
+        self.put('a', 'from-a/n.txt', '1'); self.put('dest', 'mine.md', 'm'); self.put('b', 'mine.md', 'theirs'); self.run_()
+        self.assertEqual((self.there('b', 'from-a/n.txt'), self.there('a', 'mine.md'), self.there('b', 'mine.md')), ('1', 'm', 'theirs')); self.assertIn('SENT\tB\t1\tfrom-a/n.txt', self.log())
+        os.remove(self.d['a'] + '/from-a/n.txt'); os.remove(self.d['a'] + '/mine.md'); self.run_()
+        self.assertEqual((self.there('a', 'from-a/n.txt'), self.there('a', 'mine.md')), (None, None))   # taken away there: neither comes back
+    def test_what_is_not_sent(self):
+        for n in ('p.png', 'x.deb', '.hidden', 'w.tar.gz', 'r.log'): self.put('dest', n, 'x')
+        self.put('dest', 'four-hours-old.md', 'x', age=14400)
+        self.put('dest', 'big', 'x' * 5_000_001); self.put('dest', 'k.txt', 'a gh' + 'p_' + 'A' * 36 + ' b'); self.put('dest', 'z.bundle', 'x'); self.put('a', 'z.SUPERSEDED', ''); self.run_()
+        self.assertEqual(os.listdir(self.d['a']), ['z.SUPERSEDED']); self.assertEqual(sorted(os.listdir(self.d['b'])), ['z.SUPERSEDED']); L = self.log()
+        self.assertEqual(L.count('KEPT-SECRET'), 2); self.assertNotIn('AAAA', L)
     def test_off_dry_and_unreadable(self):
         self.put('a', 'x', '1'); self.assertIn('WOULD-COPY', self.run_('--dry').stdout); self.assertEqual((self.get('x'), self.log()), (None, ''))
         open(self.d['st'] + '/HANDOFF-COPY-OFF', 'w').close(); self.run_(); self.assertIsNone(self.get('x')); os.remove(self.d['st'] + '/HANDOFF-COPY-OFF')
