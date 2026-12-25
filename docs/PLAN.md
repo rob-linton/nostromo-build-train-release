@@ -902,3 +902,14 @@ m7i.24xlarge back to **r7i.12xlarge** (48 processors, 384 GiB; list $3.81 an hou
 - **In the same change** (24 Dec values back): 28 kept slots, the other 36 in `rr/SLOTS-RETIRED`; `rr/LOAD-HOLD` 240 -> 120; load brake 288 -> 144 (`LB_BRAKE`, and
   the first number of `rr/FILL-FREE`), landing on 56 (`LB_HOLD`, now 112); compile limiter N 64 -> 36; the draft fill's slot count 64 -> 32;
   `PAIRWATCH_DAY_CAP` 48 -> 16. The fixed address stays. Read each file again on the day: this list is from 25 Dec.
+
+## The Captain's order of 25 Dec 2026, about 19:19 AEDT (in the optimiser terminal): every lane 100% busy until 4 January
+
+His words: "Update your processes to see ALL idle lanes and keep them 100% busy. We have double tokens between now and the 4th of JAN, it is very
+important that you maximise the worker usage in this time", and: "All lans includeding remote lanes should be 100% busy".
+
+- **Why it came up:** he saw nine idle lanes; the optimiser's list (`ListAgents`) showed one, because 12 of the 21 lanes run on other machines.
+- **What changed:** `train/bin/measure/idle_lanes.py` reads all 21; it is a step of `/optimiser`, and its watch runs between passes. Names go to the XO at once.
+- **Measured the same evening:** 632 of 7,560 lane-minutes waited for a next message in the last 6 hours (8.4%). A lane gets one job, reports, and stops.
+- **Asked of the XO:** three jobs ahead for every lane, and [private quotation omitted]. **A harness fix** (a lane takes its next job from its list by
+  itself when a turn ends) is with the Captain: the harness is frozen while the plan is in flight.
