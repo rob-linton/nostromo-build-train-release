@@ -8,4 +8,4 @@ Environment=PYTHONUNBUFFERED=1
 Environment=HOME=%h
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/python3 %h/src/build-train/train/bin/xo_model_guard.py
-TimeoutStartSec=300
+TimeoutStartSec=600

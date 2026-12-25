@@ -15,7 +15,7 @@ DROP = {'type': 'system', 'subtype': 'model_refusal_fallback', 'uuid': 'u1', 'ti
 
 class Fake:
     def __init__(self, **k):
-        self.model, self.status, self.sid, self.line, self.t, self.sent = 'Opus 4.8', 'idle', 'old-session', '', 1e6, []
+        self.model, self.status, self.sid, self.line, self.t, self.sent, self.pages = 'Opus 4.8', 'idle', 'old-session', '', 1e6, [], []
         self.default, self.user, self.drop, self.clear_works, self.model_works, self.esc_works, self.panes = 'claude-opus-5-6', False, [DROP], True, True, True, 1
         self.__dict__.update(k)
 
@@ -51,6 +51,10 @@ class Fake:
         elif text.startswith('[xo-model-guard]'):
             self.status = 'busy'
 
+    def page(self, text):
+        self.pages.append(text)
+        return 'sent'
+
     def now(self):
         return self.t
 
@@ -69,8 +73,12 @@ class T(unittest.TestCase):
         w = Fake()
         r, log, st = go(w)
         self.assertEqual(r, 'restarted')
-        self.assertEqual(w.sent, ['/clear', 'enter', '/model claude-opus-5-6', 'enter', g.RESTART, 'enter'])
+        self.assertEqual(w.sent, ['/clear', 'enter', '/model claude-opus-5-6', 'enter', g.RESTART.format(model='claude-opus-5-6'), 'enter'])
         self.assertIn('RESTARTED', log[-1])
+        self.assertNotIn('{', w.sent[4])
+        self.assertIn('/model claude-opus-5-6,', w.sent[4])   # the lanes too, by the full name
+        self.assertEqual(len(w.pages), 1)
+        self.assertIn('Nothing for you to do', w.pages[0])
         self.assertEqual(st['handled'], ['u1'])
 
     def test_nothing_is_sent_without_a_drop_or_when_it_is_undone_or_chosen_by_hand(self):
@@ -118,19 +126,54 @@ class T(unittest.TestCase):
         self.assertIn('did not end', go(w, st)[0])
         self.assertEqual(w.sent, ['esc'])
 
-    def test_a_clear_without_a_new_session_stops_and_is_not_repeated(self):
+    def test_after_clear_a_failed_proof_is_paged_and_the_xo_is_still_started(self):
         w = Fake(clear_works=False)
         r, log, st = go(w)
-        self.assertEqual(r, 'stopped')
-        self.assertEqual(w.sent, ['/clear', 'enter'])
+        self.assertEqual(r, 'restarted')
+        self.assertEqual(len(w.sent), 6)
+        self.assertIn('NOT PROVEN: /clear showed no new session', log[-1])
+        self.assertIn('Please look at it', w.pages[0])
+        w.model, w.status = 'Opus 4.8', 'idle'
         go(w, st)
-        self.assertEqual(w.sent, ['/clear', 'enter'])
+        self.assertEqual(len(w.sent), 6)   # that drop is not tried again
+
+    def test_a_restart_text_that_starts_nothing_is_paged(self):
+        class Dead(Fake):
+            def key(self, pid, key):
+                super().key(pid, key)
+                self.status = 'idle'
+        w = Dead()
+        r, log, _ = go(w)
+        self.assertEqual(r, 'stopped')
+        self.assertIn('/nostromo-standup', w.pages[0])
+
+    def test_a_person_at_the_pane_after_the_clear_only_delays_it(self):
+        class Person(Fake):
+            def sleep(self, s):
+                super().sleep(s)
+                self.user = self.sid == 'new-session' and self.t < self.until
+        w = Person(until=1e6 + 60)
+        self.assertEqual(go(w)[0], 'restarted')
+        w = Person(until=1e9)
+        self.assertEqual(go(w)[0], 'stopped')
+        self.assertEqual(len(w.pages), 1)
+
+    def test_fifteen_minutes_without_a_restart_are_said_once(self):
+        w, st = Fake(user=True), {}
+        for _ in range(3):
+            go(w, st)
+            self.assertEqual(w.pages, [])
+            w.t += 299
+        for _ in range(3):
+            w.t += 60
+            go(w, st)
+        self.assertEqual(len(w.pages), 1)
 
     def test_a_model_that_does_not_change_is_said_and_the_xo_still_starts(self):
         w = Fake(model_works=False)
         r, log, _ = go(w)
         self.assertEqual(r, 'restarted')
-        self.assertIn('PART DONE', log[0])
+        self.assertIn('does not show claude-opus-5-6', log[0])
 
     def test_the_brakes(self):
         for past in ([1e6 - 60], [1e6 - 80000, 1e6 - 60000, 1e6 - 40000, 1e6 - 20000]):
@@ -141,6 +184,7 @@ class T(unittest.TestCase):
             self.assertEqual(w.sent, [])
             self.assertEqual(len(log), 1)
             self.assertEqual(go(w, st)[1], [])   # said once
+            self.assertEqual(len(w.pages), 1)
         w = Fake()
         self.assertEqual(go(w, {'restarts': [1e6 - 2000]})[0], 'restarted')
 

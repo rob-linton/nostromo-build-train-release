@@ -10,15 +10,20 @@ A DROP is all three of: the broker shows a model for the one controller pane; th
 "model_refusal_fallback" entry this check has not handled; and the pane shows the model that entry fell back to. A model
 somebody chose by hand is never touched: the entry must be newer than the last pass that saw the pane on another model.
 
-What it then does, one step at a time, each proven before the next:
+What it then does, one step at a time, each with its proof:
   1. waits for the XO's turn to end; after BUSY_SECS it presses Esc, which ends the turn (its files stay as they are)
-  2. sends /clear; proof: the session register (~/.claude/sessions/<pid>.json) shows a new session id
+  2. sends /clear; proof: the session register (~/.claude/sessions/<pid>.json) shows a new session id (measured 26 Dec 2026 on a
+     throwaway session: after about 1 s; its CronCreate loop went on firing, and it kept the model it was on, so step 3 is needed)
   3. sends /model <the model it had>; proof: the pane shows that model
   4. sends the restart text: rebuild from the files on disk, then start only the loops that are missing
 It writes nothing while the Captain types in that pane (user_active) or while text stands on its input line.
 
-Brakes: at least COOLDOWN between two restarts, at most DAY_MAX in 24 hours; past them it only logs and says so. A step
-without its proof ends the pass and is logged as STOPPED; that drop is not tried again. Off: ~/train-v3/XO-MODEL-GUARD-OFF.
+After /clear there is no way back, so a proof that fails from there on is logged and paged and the next step still goes out (the
+observer's review, 26 Dec 2026): a blank XO that nobody starts is the worst state. That drop is not tried again.
+
+The Captain is told on the -ask channel (the observer repo's bin/nostromo-guard-page.py): RESTARTED, STOPPED, BRAKE, and a drop not
+restarted after 15 minutes. Brakes: at least COOLDOWN between two restarts, at most DAY_MAX in 24 hours. Off:
+~/train-v3/XO-MODEL-GUARD-OFF. Not seen: a drop to a model that somebody also saved as the default for new sessions reads "ok".
 
 USAGE  xo_model_guard.py            one pass (xo-model-guard.timer, every minute)
        xo_model_guard.py --dry-run  reads only, prints what it would do, sends and writes nothing
@@ -30,6 +35,7 @@ import glob
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.request
@@ -44,7 +50,8 @@ RESTART = (
     "newest files under reports/orchestrator/ (orchestrator-*.jsonl, tick-prelude/, next-job-held.txt); (4) look at every lane through "
     "the broker (list_panes, get_pane_status); (5) bring ORCHESTRATOR_STATUS.md up to date, then run CronList and start only the loops "
     "that are missing (/nostromo-standup starts all three; never two /tick loops). Tell the observer that you were restarted and "
-    "ask what was sent to you in the last 30 minutes."
+    "ask what was sent to you in the last 30 minutes. (6) The terminal app passed the lower model on to the lanes: set every lane to "
+    "{model} with that full name (/model {model}, never the short name), and prove it from each lane's next reply."
 )
 
 
@@ -129,6 +136,15 @@ class World:
             return json.load(open(HOME + '/.claude/settings.json', encoding='utf-8')).get('model') or ''
         except (OSError, ValueError):
             return ''
+
+    def page(self, text):
+        """One line to the Captain's -ask channel. The helper reads the token itself and prints why it could not send."""
+        try:
+            r = subprocess.run([sys.executable, HOME + '/src/example-observer/bin/nostromo-guard-page.py', text],
+                               capture_output=True, text=True, timeout=60)
+            return (r.stdout or r.stderr).strip()[:120]
+        except (OSError, subprocess.SubprocessError) as exc:
+            return f'page failed: {type(exc).__name__}'
 
     now = staticmethod(time.time)
     sleep = staticmethod(time.sleep)
@@ -234,29 +250,47 @@ class Guard:
         self.state['handled'] = (self.state['handled'] + [d['uuid']])[-50:]
         self.state['restarts'] = done + [now]
         self.save()
+        faults = []
         if not self.wait(lambda: (self.w.session(pid) or s)['sessionId'] != s['sessionId'], 30):
-            return self.stop(what, '/clear gave no new session')
+            faults.append('/clear showed no new session in 30 s')
         self.wait(lambda: self.idle(pid) and input_line(self.w.screen(pid)) == '', 30)
-        why = self.send(pid, f'/model {want}')
+        why = self.send_soon(pid, f'/model {want}')
         if why or not self.wait(lambda: norm((self.w.controllers() or [{}])[0].get('model')) == norm(want), 40):
-            self.log(f'{what}: PART DONE, cleared, but the pane does not show {want} ({why or "no change in 40 s"}); restarting it anyway')
+            faults.append(f'the pane does not show {want} ({why or "no change in 40 s"})')
         self.wait(lambda: self.idle(pid) and input_line(self.w.screen(pid)) == '', 30)
-        why = self.send(pid, RESTART)
+        why = self.send_soon(pid, RESTART.format(model=want))
         if why:
-            return self.stop(what, f'cleared, but the restart text was not sent: {why}')
+            return self.stop(what, '; '.join(faults + [f'cleared, but the restart text was not sent: {why}']))
         if not self.wait(lambda: not self.idle(pid), 30):
-            return self.stop(what, 'the restart text started no turn')
-        self.log(f"{what}: RESTARTED, session {self.w.session(pid)['sessionId'][:8]}, model {(self.w.controllers() or [{}])[0].get('model')}")
+            return self.stop(what, '; '.join(faults + ['the restart text started no turn']))
+        shown = (self.w.controllers() or [{}])[0].get('model')
+        self.tell(f"{what}: RESTARTED, session {(self.w.session(pid) or s)['sessionId'][:8]}, model {shown}" + (f"; NOT PROVEN: {'; '.join(faults)}" if faults else ''),
+                  f'The safeguards flagged a message and moved the XO to {norm(d.get("fallbackModel")).title()}. Its session was cleared and restarted; it now shows '
+                  f'{shown}.' + (f" Please look at it: {'; '.join(faults)}." if faults else ' Nothing for you to do.'))
         return 'restarted'
 
+    def send_soon(self, pane_id, text):
+        """send(), tried again for two minutes: the session is blank by now and must not stay so."""
+        last = []
+
+        def once():
+            last[:] = [self.send(pane_id, text)]
+            return last[0] is None
+        self.wait(once, 120)
+        return last[0]
+
+    def tell(self, text, page):
+        self.log(f'{text} [{self.w.page(page)}]')
+
     def stop(self, what, why):
-        self.log(f'{what}: STOPPED, {why}; it needs a person')
+        self.tell(f'{what}: STOPPED, {why}; it needs a person',
+                  f'The XO needs you: its session was cleared after a safeguard drop, but the restart is not proven ({why}). Type /nostromo-standup in it.')
         return 'stopped'
 
     def once(self, d, text, dry):
         if not dry and self.state.get('said') != d['uuid']:
             self.state['said'] = d['uuid']
-            self.log(text)
+            self.tell(text, 'The XO needs you: the safeguards moved it to a lower model and the check has not restarted it. ' + text.split(': ', 1)[-1])
         return text
 
 
