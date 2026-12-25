@@ -938,6 +938,11 @@ one VM on node_b and make it 12 CPU and 53GB of memory"; "So All fsp servers sho
 - **One build folder per worktree** (25 Dec 21:16 AEDT, on the XO's question): 192.0.2.138's `~/.cargo/config.toml` sent every lane's builds to `/var/tmp/l11-target` (L11's, 14 Dec). Two
   worktrees that share a folder run each other's code without an error when the second one's files are older than the first one's build (tested, cargo 1.98.1). Now no shared
   `target-dir`, and `jobs = 4`. Undo: `config.toml.bak-opt-20261225T2116` beside it. The same rule goes to all 21 lanes through the XO.
+- **The nightly system upgrade cuts off the lanes on both lane servers** (seen 26 Dec 2026 AEDT). unattended-upgrade replaced libc6 and restarted the network, SSH and PostgreSQL:
+  192.0.2.43 at 06:11:57 (L10, L13, L16, L19 ended; back 06:20:56), 192.0.2.138 at 06:46:46 (no route until about 06:51; L12, L15, L17, L18 ended, L14 and L20 stopped on a network error;
+  all 21 at work at 06:55). Neither machine restarted, and `Automatic-Reboot` is not set on either. On 192.0.2.138 systemd-networkd came up with `/run/systemd/network/zzzz-dracut-default.network`
+  on eth0 while NetworkManager runs too; both services are on, on both servers. That this is why the route was lost is likely, not proven. Next runs: a random minute, 192.0.2.43 about 06:28 on
+  27 Dec. This fleet box has the upgrade off since 10 Dec (A77, the Captain: [private quotation omitted]). **Asked of the Captain: the same on these two.** Nothing is changed until he says so.
 
 ## Hold labels on new changes (the observer, 26 Dec 2026 about 00:50 AEDT, on the optimiser's request)
 
