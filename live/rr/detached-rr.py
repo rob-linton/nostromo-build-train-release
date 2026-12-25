@@ -242,18 +242,41 @@ sys.exit(1 if r else 0)
 L6_LEFTOVER_EOF
 """
 
+# A276 (L6 25 Dec 2026, with the optimiser; the disk fell 270 GB/h): in the same place (lock held, no checkout yet, leftovers ended) the TEST PROGRAMS of
+# earlier rows go: files in <target>/{debug,release}/deps that are executable, over 20 MB, not .so, with one name only, last written over 4 hours ago. Measured: 391 GB
+# in the 11 big folders. Libraries, metadata and build scripts stay. If a later row does need one, cargo builds that one test program again. Off: ~/review_lane/A276-OFF.
+# In plain English: before a test run starts, old finished test programs are thrown away; the parts they were built from stay.
+L6_PRUNE = r"""
+[ -e "$HOME/review_lane/A276-OFF" ] || python3 -I - "$L6_LO_TGT" >&2 <<"L6_PRUNE_EOF" || true
+import os, stat, sys, time
+t0 = time.time(); n = b = 0
+for prof in ("debug", "release"):
+    d = os.path.join(sys.argv[1], prof, "deps")
+    try: names = list(os.scandir(d))
+    except OSError: continue
+    for e in names:
+        try:
+            if e.is_symlink() or e.name.endswith(".so"): continue
+            s = e.stat(follow_symlinks=False)
+            if stat.S_ISREG(s.st_mode) and s.st_mode & 0o111 and s.st_size > 20000000 and s.st_nlink == 1 and t0 - s.st_mtime > 4 * 3600:
+                os.unlink(e.path); n += 1; b += s.st_blocks * 512
+        except OSError: pass
+print("REMOTE-RUN PRUNED %d old test programs, %.1f GB (%.1fs)" % (n, b / 1e9, time.time() - t0))
+L6_PRUNE_EOF
+"""
+
 
 def leftover_cure(run_cmd):
     """run_cmd with the clearing step put in front of the remote script's own first lines; the folders are the script's own."""
     import re
-    assert "'" not in L6_LEFTOVER
+    assert "'" not in L6_LEFTOVER + L6_PRUNE
     head = "set -u\nsha="
     wt = re.search(r"mkdir -p (/home/builduser/review_lane-[0-9a-z]+/remote-wt) && wt=", run_cmd)
     tg = re.search(r"export CARGO_TARGET_DIR=(/home/builduser/review_lane-[0-9a-z]+/remote-target-[0-9a-z]+) ", run_cmd)
     if run_cmd.count(head) != 1 or not wt or not tg or os.path.dirname(wt[1]) != os.path.dirname(tg[1]):
         sys.stderr.write(f"LEFTOVER-CURE-NOT-IN tag={tag}: the remote script does not have the expected shape (A274)\n")
         return run_cmd
-    new = run_cmd.replace(head, f"set -u\nL6_LO_WT={wt[1]} L6_LO_TGT={tg[1]}" + L6_LEFTOVER + "sha=")
+    new = run_cmd.replace(head, f"set -u\nL6_LO_WT={wt[1]} L6_LO_TGT={tg[1]}" + L6_LEFTOVER + L6_PRUNE.lstrip("\n") + "sha=")
     if len(new.encode()) >= 131072:   # one environment string (BVM_CMD) may not reach 131072 bytes: the row then starts as before, and says so
         sys.stderr.write(f"LEFTOVER-CURE-NOT-IN tag={tag}: the remote script is too long for it (A274)\n")
         return run_cmd
