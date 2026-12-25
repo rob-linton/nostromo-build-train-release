@@ -27,8 +27,11 @@ with tempfile.TemporaryDirectory() as d:
     gh = {"merged": [pr(1, T, "h1", T + 5400, ready=T + 3600, merged=T + 8280)],
           "open": [pr(2, NOW - 7200, "h2", NOW - 7200), pr(3, NOW - 3600, "h3", NOW - 3600), pr(4, NOW - 7200, "h4", NOW - 7200),
                    pr(5, NOW - 100, "h5", NOW - 100, draft=True)]}
+    gh["merged"][0]["holds"] = {"nodes": [{"createdAt": iso(T + 8160), "label": {"name": "hold"}}, {"createdAt": iso(T + 8200), "label": {"name": "other"}}]}
+    gh["open"][2]["labels"] = {"nodes": [{"name": "hold"}]}
+    open(os.path.join(d, "HOLD-4.txt"), "w").write("HOLD #4 (L6): L3. Waits: #1, L9 line. reader: L9\nL6: joined. Waits: the observer reads the sentences. reader: L7\n")
     f = os.path.join(d, "gh.json"); json.dump(gh, open(f, "w"))
-    env = dict(os.environ, PR_FLOW_GH=f, PR_FLOW_DB=db, PR_FLOW_SIGNED=sg, PR_FLOW_NOW=str(NOW))
+    env = dict(os.environ, PR_FLOW_GH=f, PR_FLOW_DB=db, PR_FLOW_SIGNED=sg, PR_FLOW_NOW=str(NOW), PR_FLOW_HOLDS=d)
     out = subprocess.run([sys.executable, TOOL, "6"], env=env, capture_output=True, text=True).stdout
     print(out)
     assert "MERGED 1: opened -> merged median 2.3 h" in out, out
@@ -40,4 +43,7 @@ with tempfile.TemporaryDirectory() as d:
     assert "6 to merged                 1       6m" in out, out
     assert "OPEN now: 3 ready on main or integration, 1 drafts" in out, out
     assert "no row at the head yet      1" in out and "rows running                1" in out and "signed, not merged          1" in out, out
+    # signed T+7920, hold off T+8160, merged T+8280: 4 min held, 2 min after
+    assert "HELD AFTER SIGNING: 1 of 1 merged, 0.1 PR-hours; longest #1(4m); from the later of signature and lifted hold to merged: median 2m" in out, out
+    assert "SIGNED AND STILL HELD: 1," in out and "#4   0.3 h | the observer reads the sentences." in out, out
 print("ok")

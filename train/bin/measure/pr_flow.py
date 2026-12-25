@@ -26,18 +26,19 @@ secondary limit). $PR_FLOW_GH (a JSON file {"merged": [...], "open": [...]} in t
 GitHub, and $PR_FLOW_DB the store, $PR_FLOW_SIGNED the signed-marker folder, $PR_FLOW_NOW the clock: tests only.
 Writes nothing.
 """
-import calendar, json, os, sqlite3, statistics, subprocess, sys, time
+import calendar, json, os, re, sqlite3, statistics, subprocess, sys, time
 
 REPO = "ExampleOrg/sample_project"
 BASES = ("main", "integration/ExampleOrg-agents")
 DB = os.environ.get("PR_FLOW_DB", os.path.expanduser("~/train-v3/state.db"))
 SIGNED = os.environ.get("PR_FLOW_SIGNED", "/var/tmp/example-lane/gated-ok")
+HOLDS = os.environ.get("PR_FLOW_HOLDS", "/var/tmp/example-lane/rr")
 CLONE = "/home/reviewer/src/sample_project6"
 
 Q = """query($q:String!,$after:String){search(query:$q,type:ISSUE,first:50,after:$after){pageInfo{hasNextPage endCursor}
 nodes{... on PullRequest{number createdAt mergedAt isDraft baseRefName headRefOid mergeCommit{oid}
 timelineItems(itemTypes:[READY_FOR_REVIEW_EVENT],first:20){nodes{... on ReadyForReviewEvent{createdAt}}}
-commits(last:1){nodes{commit{committedDate}}}}}}}"""
+holds:timelineItems(itemTypes:[UNLABELED_EVENT],last:20){nodes{... on UnlabeledEvent{createdAt label{name}}}} labels(first:20){nodes{name}} commits(last:1){nodes{commit{committedDate}}}}}}}"""
 
 
 def ts(s):
@@ -104,6 +105,20 @@ def q(xs, f):
     return xs[min(len(xs) - 1, int(len(xs) * f))] if xs else 0
 
 
+def hold_lifted(p):
+    """The last time a hold label came off before the merge, or 0."""
+    m = ts(p.get("mergedAt")) + 60
+    return max([ts(n["createdAt"]) for n in (p.get("holds") or {}).get("nodes", []) if n and "hold" in (n.get("label") or {}).get("name", "") and ts(n["createdAt"]) <= m] or [0])
+
+
+def hold_waits(number):
+    """Who or what an open change's hold file names in its newest `Waits:` (or its newest line when it has none)."""
+    try: t = open(os.path.join(HOLDS, f"HOLD-{number}.txt"), errors="replace").read()
+    except OSError: return "no hold file"
+    w = re.findall(r"Waits?:\s*(.*?)(?=\s*reader:|\n|$)", t)
+    return (w[-1] if w else t.strip().splitlines()[-1] if t.strip() else "empty hold file").strip()[:110]
+
+
 STAGES = ["1 draft", "2 rework after ready", "3 to first row", "4 rows run", "5 to signed", "6 to merged", "7 int -> main"]
 
 
@@ -116,7 +131,7 @@ def main(argv):
     c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     print(f"PR FLOW {iso(t0)} -> {iso(t1)} ({hours:g} h)")
 
-    st = {s: [] for s in STAGES}; tot = []; heads = []; rows = []
+    st = {s: [] for s in STAGES}; tot = []; heads = []; rows = []; held = []; after = []
     for p in data["merged"]:
         if p.get("baseRefName") not in BASES:
             continue
@@ -129,6 +144,8 @@ def main(argv):
         parts = {"1 draft": rd - cr, "2 rework after ready": ht - rd if ht > rd else 0,
                  "3 to first row": fs - go if fs else None, "4 rows run": le - fs if fs and le else None,
                  "5 to signed": sg - le if sg and le else None, "6 to merged": m - sg if sg else None}
+        if sg:
+            h = max(0, min(hold_lifted(p), m) - sg); held.append((h, p["number"])); after.append(m - sg - h)
         for k, v in parts.items():
             if v is not None:
                 st[k].append(max(0, v))
@@ -147,11 +164,14 @@ def main(argv):
             v = st[k]
             if v:
                 print(f"   {k:24s} {len(v):4d} {statistics.median(v)/60:7.0f}m {q(v,.9)/60:7.0f}m {sum(v)/3600:9.1f} {100*sum(v)/allh:5.0f}%")
+        hs = sorted([x for x in held if x[0] > 30], reverse=True)
+        print(f"   HELD AFTER SIGNING: {len(hs)} of {len(held)} merged, {sum(x[0] for x in hs)/3600:.1f} PR-hours; longest " + (" ".join(f"#{x[1]}({x[0]/60:.0f}m)" for x in hs[:5]) or "none")
+              + (f"; from the later of signature and lifted hold to merged: median {statistics.median(after)/60:.0f}m, {sum(after)/3600:.1f} PR-hours" if after else ""))
     else:
         print("MERGED 0")
 
     # open PRs: where each waits now
-    W = {}; drafts = 0
+    W = {}; drafts = 0; HL = []
     for p in data["open"]:
         if p.get("baseRefName") not in BASES:
             continue
@@ -170,6 +190,8 @@ def main(argv):
         else:
             k, since = "rows ended, not signed", le
         W.setdefault(k, []).append((now - since, p["number"]))
+        if sg and any("hold" in n["name"] for n in (p.get("labels") or {}).get("nodes", [])):
+            HL.append((now - sg, p["number"]))
     print(f"OPEN now: {sum(len(v) for v in W.values())} ready on main or integration, {drafts} drafts")
     for k in ("no row at the head yet", "rows running", "rows ended, not signed", "signed, not merged"):
         v = sorted(W.get(k, []), reverse=True)
@@ -177,6 +199,11 @@ def main(argv):
             a = [x[0] for x in v]
             print(f"   {k:24s} {len(v):4d}  waiting median {statistics.median(a)/3600:5.1f} h, p90 {q(a,.9)/3600:5.1f} h,"
                   f" PR-hours {sum(a)/3600:6.0f}; oldest " + " ".join(f"#{x[1]}({x[0]/3600:.0f}h)" for x in v[:5]))
+
+    if HL:
+        print(f"   SIGNED AND STILL HELD: {len(HL)}, {sum(x[0] for x in HL)/3600:.0f} PR-hours so far; each with what its hold file waits for")
+        for a, n in sorted(HL, reverse=True):
+            print(f"      #{n} {a/3600:5.1f} h | {hold_waits(n)}")
 
 
 if __name__ == "__main__":
