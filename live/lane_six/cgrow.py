@@ -1,0 +1,4 @@
+# cgrow.py <sha40> <stem> <n> <T:label> <features> <--test X|--lib> <filter> <bar> : one cargo-form step (one process, one thread) printed
+import sys
+H,st,n,lab,feat,tgt,flt,bar=sys.argv[1:9]; s=H[:8]
+print(f"{lab}|( mkdir -p $HOME/review_lane/raw/named; R=$HOME/review_lane/raw/named/{s}-{st}-cg{n}.out; export SAMPLECI_TEST_REQUIRE_PREREQS=1; ../scripts/test-lane.sh cargo test --locked -p sample_project-api --features {feat} {tgt} -- {flt} --test-threads=1 --nocapture > $R 2>&1; r=$?; echo RAW=$R; grep -aE '^test |^MEASURE|HARNESS|SELF-SKIP|FAILED|^error' $R | cut -c1-300 | head -n 80; grep -aE -A4 'panicked at' $R | cut -c1-500 | head -n 60; n=$(grep -aoE '^test result: .* [0-9]+ passed' $R | tail -n 1 | grep -aoE '[0-9]+ passed' | cut -d' ' -f1); echo PASSED=${{n:-0}} bar={bar}; [ ${{n:-0}} -ge {bar} ] || [ $r != 0 ] || r=5; exit $r )")
