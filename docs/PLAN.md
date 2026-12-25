@@ -37,7 +37,7 @@ by Monday morning.
    the rows cleared in a median 8 min after the resize.
     **How, since 26 Dec 2026 00:30 AEDT (the observer's ruling):** one or two second readers, named by the XO, for plain heads only. Who sees what, labels,
     keys, sign-in, words on a screen and e2e stay with lane 9; manuals with lane 7. The reader sends lane 9 its finding; lane 9 writes the line and names the
-    reader. The verdict file, the signer and the bar do not change. Nobody reads their own lane's work.
+    reader. The verdict file, the signer and the bar do not change. (The optimiser also asked the XO that nobody reads their own lane's work.)
 
 ## 3. Design decision: rebuild the machinery, keep the rules
 
