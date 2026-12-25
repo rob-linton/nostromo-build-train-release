@@ -1,4 +1,4 @@
-# rustc-sem.sh: wait on a place, do not poll (A291, staged 26 Dec 2026 08:40 AEDT)
+# rustc-sem.sh: wait on a place, do not poll (A291, LIVE since 08:40:22 AEDT 26 Dec 2026)
 
 Live file: `/home/builduser/locks/rustc-sem.sh` on the build machine, owner lane 6. d6e96225 -> bfba4f9e.
 
