@@ -37,11 +37,14 @@ class T(unittest.TestCase):
             self.assertEqual(sorted(os.path.basename(l) for l in o.splitlines() if l.startswith('MARK|')), ['a.SUPERSEDED', 'b.bundle.SUPERSEDED-by-x', 'c.HELD', 'f.bundle.superseded'])
             self.assertIn('SCAN-END', o)
     def test_its_lane_says_current(self):
-        import tempfile
+        import tempfile, time
+        now = time.time()
         with tempfile.TemporaryDirectory() as d:
-            for n, t in (('l1-a.CURRENT', A + '\n'), ('l2-b.bundle.CURRENT', A), ('l4-d.CURRENT', ''), ('l5-e.CURRENT', B)): open(os.path.join(d, n), 'w').write(t)
-            v = [bw.current(D_ + n, A, d) for n in ('l1-a.bundle', 'l2-b.bundle', 'l3-c.bundle', 'l4-d.bundle', 'l5-e.bundle')]
-            self.assertEqual([(x > 0) - (x < 0) for x in v], [1, 1, 0, -1, -1])
+            for n, t in (('l1-a.CURRENT', A + '\n'), ('l2-b.bundle.CURRENT', ''), ('l4-d.CURRENT', ''), ('l5-e.CURRENT', B), ('l6-f.bundle.CURRENT', ''), ('l6-f.NEWER-192.0.2.138-2322.bundle', ''), ('l7-g.bundle.CURRENT', A)):
+                open(os.path.join(d, n), 'w').write(t)
+            v = [bw.current((made, 'h', A, D_ + n), d) for made, n in ((now + 99, 'l1-a.bundle'), (now - 99, 'l2-b.bundle'), (now - 99, 'l3-c.bundle'), (now + 99, 'l4-d.bundle'), (now - 99, 'l5-e.bundle'),
+                                                                       (now - 99, 'l6-f.bundle'), (now + 99, 'l7-g.NEWER-192.0.2.138-2322.bundle'))]
+            self.assertEqual([(x > 0) - (x < 0) for x in v], [1, 1, 0, -1, -1, -1, 1])
     def test_told_by_name_or_head(self):
         b = (99000, 'h', A, D_ + 'l17-job-buttons.bundle')
         self.assertEqual(bw.told(b, [(5, 'open l17-job-buttons please'), (3, 'nothing')]), 5)

@@ -8,7 +8,7 @@ holds, is the newest of its line (the file name without its head and number), it
 and no lane put a .SUPERSEDED, .HELD, .WITHDRAWN or like mark beside it (25 Dec: the first list named l16's fb95a10c12, held for the Captain).
 If a machine cannot be read, its marks are unknown too: the last line says NOT READ.
 Columns: made (AEDT), minutes, machine, head, path, when lane 6 was first told (its file name or head in lane 6's transcript) or `never`,
-and whether its lane says it is current (a `.CURRENT` file beside it with the full head sha inside, since 26 Dec 2026): those lines come first, lane 6 can open them.
+and whether its lane says it is current (a `.CURRENT` file beside it, with the full head sha inside or newer than the bundle, since 26 Dec 2026): those lines come first, lane 6 can open them.
 Lane 6 reading this list counts as told: from then on read the `told over 60 min ago` figure.
 Limits: names and heads are compared, not content, so a bundle joined into another under a new name is still listed. A bundle held on purpose is listed too.
 Costs about 6 GitHub GraphQL points."""
@@ -60,15 +60,21 @@ def told(b, lines):
     return min([t for t, l in lines if b[2][:8] in l or stem in l] or [0])
 
 
-def current(path, head, folder='/var/tmp/xo-handoff'):
-    """When its lane marked it current (x.CURRENT or x.bundle.CURRENT holding the full head sha, brought here by handoff_copy.py); 0 = no mark, -1 = a mark
-    without this head in it (lane 6 opens only on the right sha, 26 Dec 2026)."""
-    n = os.path.basename(path)
-    for x in (n, n.removesuffix('.bundle')):
+def current(b, folder='/var/tmp/xo-handoff'):
+    """When its lane marked it current (x.CURRENT or x.bundle.CURRENT, brought here by handoff_copy.py), or 0 = no mark, or -1 = a mark that may mean another head.
+    A mark speaks for this head when it holds the full sha, or when it holds no sha at all and is newer than the bundle, and no newer copy of the bundle lies beside
+    it (lane 6's rule, 26 Dec 2026: an old mark must not pass for a newer bundle; that day l17-rise-reason's mark meant its .NEWER- copy)."""
+    n = os.path.basename(b[3]); plain = re.sub(r'\.NEWER-[\d.]+-\d{4}(?=\.bundle$)', '', n); r = 0
+    for x in dict.fromkeys((n, n.removesuffix('.bundle'), plain, plain.removesuffix('.bundle'))):
         m = os.path.join(folder, x + '.CURRENT')
-        try: return os.stat(m).st_ctime if head in open(m, errors='replace').read(4096) else -1
-        except OSError: pass
-    return 0
+        try:
+            with open(m, errors='replace') as o: t = o.read(4096); st = os.fstat(o.fileno())
+        except OSError: continue
+        if b[2] in t: return st.st_ctime
+        copies = glob.glob(glob.escape(os.path.join(folder, plain.removesuffix('.bundle'))) + '.NEWER-*.bundle')
+        if n == plain and not copies and st.st_mtime >= b[0] and not re.search(r'\b[0-9a-f]{40}\b', t): return st.st_ctime
+        r = -1
+    return r
 
 
 def run(a, t=120):
@@ -120,15 +126,15 @@ def main():
             t = calendar.timegm(time.strptime(m[1], '%Y-%m-%dT%H:%M:%S'))
             if t > now - (a.hours + 12) * 3600: L.append((t, l))
     rows = [(b, told(b, L)) for b in W]; never = [r for r in rows if not r[1]]
-    rows.sort(key=lambda r: (current(r[0][3], r[0][2]) <= 0, bool(r[1]), r[0][0])); C = {r[0][2]: current(r[0][3], r[0][2]) for r in rows}; cur = [t for t in C.values() if t > 0]; wrong = [os.path.basename(r[0][3]).split('-')[0] for r in rows if C[r[0][2]] < 0]
-    txt = '# made(AEDT) minutes machine head path lane-6-told lane-says | %s AEDT\n' % aedt(now) + ''.join('%s\t%d\t%s\t%s\t%s\t%s\t%s\n' % (aedt(b[0]), (now - b[0]) / 60, b[1], b[2], b[3], aedt(t) if t else 'never', 'CURRENT ' + aedt(C[b[2]]) if C[b[2]] > 0 else 'MARK-WITHOUT-ITS-SHA' if C[b[2]] else '-') for b, t in rows)
+    rows.sort(key=lambda r: (current(r[0]) <= 0, bool(r[1]), r[0][0])); C = {r[0][2]: current(r[0]) for r in rows}; cur = [t for t in C.values() if t > 0]; wrong = [os.path.basename(r[0][3]).split('-')[0] for r in rows if C[r[0][2]] < 0]
+    txt = '# made(AEDT) minutes machine head path lane-6-told lane-says | %s AEDT\n' % aedt(now) + ''.join('%s\t%d\t%s\t%s\t%s\t%s\t%s\n' % (aedt(b[0]), (now - b[0]) / 60, b[1], b[2], b[3], aedt(t) if t else 'never', 'CURRENT ' + aedt(C[b[2]]) if C[b[2]] > 0 else 'MARK-FOR-ANOTHER-HEAD?' if C[b[2]] else '-') for b, t in rows)
     if a.out:
         with open(a.out + '.new', 'w') as o: o.write(txt)
         os.replace(a.out + '.new', a.out)
     else: print(txt, end='')
     by = collections.Counter(re.match(r'[a-zA-Z]+\d*', os.path.basename(b[3]))[0] for b, t in never)
     late = [r for r in rows if r[1] and now - r[1] > 3600]
-    print('BUNDLES-WAITING %s: in no pull request %d, lane 6 never told %d (oldest %d min), told over 60 min ago %d, marked CURRENT by its lane and not opened %d (longest %d min)%s%s%s' % (aedt(now), len(rows), len(never), max([(now - b[0]) / 60 for b, t in never] or [0]), len(late), len(cur), (now - min(cur)) / 60 if cur else 0, ' | CURRENT without its sha: ' + ', '.join(sorted(wrong)) if wrong else '',
+    print('BUNDLES-WAITING %s: in no pull request %d, lane 6 never told %d (oldest %d min), told over 60 min ago %d, marked CURRENT by its lane and not opened %d (longest %d min)%s%s%s' % (aedt(now), len(rows), len(never), max([(now - b[0]) / 60 for b, t in never] or [0]), len(late), len(cur), (now - min(cur)) / 60 if cur else 0, ' | CURRENT marks that may mean another head: ' + ', '.join(sorted(wrong)) if wrong else '',
           ' | never told, by lane: ' + ', '.join('%s %d' % x for x in sorted(by.items())) if by else '', ' | NOT READ: ' + ', '.join(bad) if bad else ''))
 
 
