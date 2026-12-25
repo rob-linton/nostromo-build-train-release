@@ -15,6 +15,7 @@ from pathlib import Path
 RR = Path(os.environ.get("SLOTFREE_RR", "/var/tmp/example-lane/rr"))
 DB = os.environ.get("SLOTFREE_DB", os.path.expanduser("~/train-v3/state.db"))
 RECENT_S = 180
+LEAVE = 3   # The picker sees a hand row only when it stands on the host, about 5 s later. 26 Dec 10:25 AEDT both chose slot 3, the warmest: a row waited 20 min
 
 
 def taken(now):
@@ -57,7 +58,7 @@ def choose(want, now):
         if want in used:
             free = sorted((s for s in warm if s not in used), key=warm.get)      # empty at the picker's last look first, then warmest
             if free:
-                got = free[0]
+                got = free[LEAVE if len(free) >= 2 * LEAVE + 2 else 0]           # the picker takes the warmest: leave it those (see LEAVE)
                 print(f"SLOT-MOVED {want} -> {got}: {busy.get(want, 'just given to another row')} is in {want}", file=sys.stderr)
         given.append([got, str(int(now))])
         f.seek(0); f.truncate(); f.write("".join("\t".join(g) + "\n" for g in given))
