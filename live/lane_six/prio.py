@@ -1,5 +1,5 @@
 import os,re,subprocess
-KEEP=re.compile(r'''^(l6one20032|cover20032|l8mc|l8md|l8me|l8mf|l8mg|l6pkd|l8mh|l8mi|l6one20035|cover20035)''')
+KEEP=re.compile(r'''^(l8mc|l8md|l8mf|l8mg|l6pkd|l8lu|l8lv|l6one20005|cover20005|l8mz|l8na|l8nb|l8nc|l8nd|l8ne|l6one20053|l6one20055)''')
 ps={}
 for p in os.listdir('/proc'):
     if not p.isdigit(): continue
