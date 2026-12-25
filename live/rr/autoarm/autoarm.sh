@@ -32,7 +32,7 @@ live=$(systemctl --user list-units --no-legend --state=active 'l6-arm-*' 'l6-aa-
 # Undo: touch rr/autoarm/PACE12-OFF (back to 6). The 144 brake and the flutter --concurrency cap are untouched.
 if [ -z "${ARM_PER_HOST:-}" ]; then ARM_PER_HOST=6; aaLH=$(awk 'NR==1 && $1+0>0 {print $1+0; exit}' $RR/LOAD-HOLD 2>/dev/null)
   aaL5=$(timeout 40 bash /var/tmp/lane-fleet/bh.sh build-2604 run 'cut -d" " -f2 /proc/loadavg' 2>/dev/null | tail -n 1 | grep -oE '^[0-9]+(\.[0-9]+)?$')
-  if [ ! -e $A/PACE12-OFF ] && [ -n "$aaLH" ] && [ -n "$aaL5" ] && awk -v l="$aaL5" -v h="$aaLH" 'BEGIN{exit !(l+0 < h+0)}'; then ARM_PER_HOST=12; fi
+  if [ ! -e $A/PACE12-OFF ] && [ -n "$aaLH" ] && [ -n "$aaL5" ] && awk -v l="$aaL5" -v h="$aaLH" 'BEGIN{exit !(l+0 < h+0)}'; then ARM_PER_HOST=8; fi   # Optimiser 26 Dec: 8, was 12: only as many as can run (arm-par.sh a-h, 8 redis places), so nothing sleeps out of order
   say "PACE load5=${aaL5:-unread} hold=${aaLH:-unread} per_host=$ARM_PER_HOST"; fi
 ARM_HOSTS=${ARM_HOSTS:-1}
 # L6 23 Dec (same ruling): OLDEST FIRST. rr/autoarm/first-seen.tsv keeps "<PR>\t<h8>\t<epoch first seen at that head>"; the open list is
