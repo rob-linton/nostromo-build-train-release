@@ -1,0 +1,38 @@
+--- /var/tmp/bt-narrow-stage/rustc-sem-wait/old.sh	2026-12-26 08:35:52.270667618 +1100
++++ /var/tmp/bt-narrow-stage/rustc-sem-wait/new.sh	2026-12-26 08:36:19.713879298 +1100
+@@ -9,17 +9,26 @@
+ #      echo 24 > /home/builduser/locks/rustc-sem.min (read on every gate check; RUSTC_SEM_MIN_GB in the env still wins).
+ case " $* " in *" -vV "*|*" --version "*|*" --print"*) exec "$@";; esac
+ echo 500 > /proc/self/oom_score_adj 2>/dev/null
+-N=${RUSTC_SEM_N:-64}; D=/home/builduser/locks/rustc-sem; [ -d $D ] || mkdir -p $D 2>/dev/null
+-o=$((RANDOM % N)); said=
++# Optimiser, 26 Dec 2026: WAIT, DO NOT POLL. A waiter tried all N tokens with one flock process each, every half second: 100 waiters started 6,274
++# processes a second, about 13 of the 96 processors. Now it looks once which tokens nobody holds (/proc/locks), tries those, and then sleeps in the
++# kernel on one token for one to two seconds before it looks again. N, the memory floor, rustc-sem.first and the oom score are as they were.
++B=${RUSTC_SEM_BASE:-/home/builduser/locks}; N=${RUSTC_SEM_N:-64}; D=$B/rustc-sem; [ -d $D ] || mkdir -p $D 2>/dev/null; said=
+ # L6 24 Dec 2026 (XO: #88810 and main's cures first): a slot named in rustc-sem.first (one id per line, 8 at most) takes no token, so its
+ # compiles do not draw lots with 100 waiters; the memory floor below still holds. Absent or empty file = as before. Undo: rm rustc-sem.first
+-FS=; [ -s /home/builduser/locks/rustc-sem.first ] && { FS=${CARGO_TARGET_DIR:-$PWD}; FS=${FS#*/review_lane-}; FS=${FS%%/*}; head -n 8 /home/builduser/locks/rustc-sem.first | grep -qxF -- "$FS" || FS=; }
++FS=; [ -s $B/rustc-sem.first ] && { FS=${CARGO_TARGET_DIR:-$PWD}; FS=${FS#*/review_lane-}; FS=${FS%%/*}; head -n 8 $B/rustc-sem.first | grep -qxF -- "$FS" || FS=; }
++room() {   # enough free memory for one more compile? says so once when not
++  local k v x a=0; MIN=${RUSTC_SEM_MIN_GB:-$([ -r $B/rustc-sem.min ] && tr -dc 0-9 < $B/rustc-sem.min)}; MIN=${MIN:-34}
++  while read -r k v x; do [ "$k" = MemAvailable: ] && { a=$((v / 1048576)); break; }; done < /proc/meminfo
++  [ "$a" -ge "$MIN" ] && return 0
++  [ -n "$said" ] || echo "rustc-sem: MemAvailable ${a}G < ${MIN}G, holding this compile" >&2; said=1; return 1; }
++free() {   # the tokens nobody holds or waits on; a token file that is not there yet counts as free
++  awk -v n="$N" -v d="$D" 'FILENAME == "/proc/locks" {for (i = 5; i <= NF; i++) if ($i ~ /^[0-9a-f]+:[0-9a-f]+:[0-9]+$/) {split($i, p, ":"); held[p[3]] = 1}; next}
++    {t = $2; sub(/.*\/t/, "", t); there[t] = 1; if ($1 in held) h[t] = 1} END {for (i = 0; i < n; i++) if (!(i in h)) print i}' /proc/locks <(stat -c '%i %n' $D/t* 2>/dev/null); }
+ while :; do
+-  MIN=${RUSTC_SEM_MIN_GB:-$([ -r /home/builduser/locks/rustc-sem.min ] && tr -dc 0-9 < /home/builduser/locks/rustc-sem.min)}; MIN=${MIN:-34}
+-  a=$(awk '/MemAvailable/{print int($2/1048576); exit}' /proc/meminfo)
+-  if [ "${a:-0}" -ge "$MIN" ]; then
++  if room; then
+     [ -n "$FS" ] && exec "$@"
+-    for k in $(seq 0 $((N-1))); do i=$(( (k+o) % N )); exec 9>>"$D/t$i"; flock -n 9 && exec "$@"; exec 9>&-; done
+-  elif [ -z "$said" ]; then echo "rustc-sem: MemAvailable ${a}G < ${MIN}G, holding this compile" >&2; said=1; fi
+-  sleep 0.$(( RANDOM % 5 + 2 ))
++    f=($(free)); m=${#f[@]}; o=$RANDOM
++    for ((k = 0; k < m && k < 8; k++)); do exec 9>>"$D/t${f[$(( (k + o) % m ))]}"; flock -n 9 && exec "$@"; exec 9>&-; done
++    exec 9>>"$D/t$((RANDOM % N))"; flock -w 1.$((RANDOM % 90 + 10)) 9 && room && exec "$@"; exec 9>&-
++  else sleep 0.$(( RANDOM % 5 + 2 )); fi
+ done
