@@ -199,7 +199,7 @@ Top level:
 | `live/units/` | `~/.config/systemd/user` (unit files named `train-*`, `l6-*`, `l9-*`, `l8-*`) |
 | `live/build-train-gen1/` | `/var/tmp/build-train` (the first-generation train's scripts) |
 | `live/checkpoint-a/`, `live/checkpoint-b/` | The lanes' WIP checkpoint scripts (`/var/tmp/poc-l6-ckpt-tools`, `/var/tmp/poc-l1-ckpt.sh`) |
-| `live/host-<host>/` | The train scripts kept on the hosts themselves (`worker_b`, `node_a`, `node_b-1`, `node_b-2`): `train/bin/host-mirror.sh` copies the folders in `train/bin/host-mirror.conf` to `/var/tmp/bt-host-mirror/` once an hour, read-only, and the recorder takes them from there (14 Dec 2026) |
+| `live/host-<host>/` | The train scripts kept on the hosts themselves (`worker_b`, `node_a`, `node_b-2`; `node_b-1` until it was shut down on 25 Dec 2026): `train/bin/host-mirror.sh` copies the folders in `train/bin/host-mirror.conf` to `/var/tmp/bt-host-mirror/` once an hour, read-only, and the recorder takes them from there (14 Dec 2026) |
 | `live/SKIPPED.txt` | What the recorder saw and did not copy, with the reason. Rewritten each pass. `.gitignore` names it, yet a copy is tracked and was last committed on 8 Dec 2026 |
 
 `train/`:

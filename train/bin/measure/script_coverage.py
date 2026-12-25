@@ -31,6 +31,8 @@ GENERATED = re.compile(r"/review_lane/detached/|^/tmp/l6[a-z]{2,3}\.(?:[0-9]+|\$
 STAGED = re.compile(r"^/var/tmp/bt-narrow-stage/|^/var/tmp/l6-stage/|^/tmp/lane_six/[^/]*-stage/|^/var/tmp/l9-review/")
 # a lane's own work folder: /var/tmp/l7-kit, /tmp/l10_x, /var/tmp/l7/ (14 Dec: lane 7's show-gates.sh)
 LANE = re.compile(r"^/(?:var/)?tmp/l\d+(?:[-_/])")
+# A remote lane's own clone of the product repo (25 Dec 2026): its scripts have the product repo's history; the train runs none of them there.
+LANE_CLONE = re.compile(r"^/home/reviewer/src/remote-l\d+/")
 
 
 def sha(p):
@@ -99,6 +101,8 @@ def remote_kind(host, p, lines):
         return "ELSEWHERE", "generated, product, temp or another repo's tool"
     if LANE.search(p):
         return "LANE", "a lane's scratch work"
+    if LANE_CLONE.search(p):
+        return "ELSEWHERE", "a lane's own clone of the product repo"
     for h, _a, d, g, s in lines:
         rel = p[len(d.rstrip("/")) + 1:] if p.startswith(d.rstrip("/") + "/") else None
         if h == host and rel and rel.count("/") == g.count("/") and glob.fnmatch.fnmatch(rel, g):
