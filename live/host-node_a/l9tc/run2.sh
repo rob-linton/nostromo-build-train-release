@@ -156,7 +156,18 @@ for line in re.findall(r'^.*\bcargo build\b.*(?:--package|-p)[ =].*$', text, re.
     out.append(args)
 if not any(a.startswith('--package sampleci-inference ') for a in out):
     sys.exit('TC-NOTE T:check-package-build: no build line for sampleci-inference')
-print('cd backend || exit 1; r=0; ' + ' '.join(
+# The server: its build line stands in scripts/build-single-binary.sh and names no package (observer YES 26 Dec 09:17 AEDT,
+# via the XO; once per main). #90143: only the tests switched sampleci-agent's runner on, so every step that builds tests was
+# green and the server did not compile. A line it cannot read is red (absent).
+try:
+    one = open('scripts/build-single-binary.sh', encoding='utf-8').read()
+except OSError as e:
+    sys.exit('TC-NOTE T:check-package-build: %s' % e)
+feats = re.findall(r'^FEATURES="([a-z0-9_,-]+)"$', one, re.M)
+if len(feats) != 1 or len(re.findall(r'^cargo build \$BUILD_MODE --features "\$FEATURES"$', one, re.M)) != 1:
+    sys.exit('TC-NOTE T:check-package-build: the build line of the server cannot be read')
+out.insert(0, '--features ' + feats[0])
+print('mkdir -p frontend/build/web && cp -rn frontend/web/. frontend/build/web/; cd backend || exit 1; r=0; ' + ' '.join(
     's=$SECONDS; if cargo check --locked -j8 %s; then w=ok; else w=BROKEN; r=1; fi; echo "PACKAGE-CRATE $w $((SECONDS - s))s %s";' % (a, a) for a in out) + ' exit $r')
 PKG_PY
   ); rc=$?
