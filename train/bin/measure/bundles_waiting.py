@@ -28,6 +28,7 @@ aedt = lambda t: time.strftime('%H:%M', time.gmtime(t + 39600))
 
 def family(name):
     """l17-whyrose2.bundle, l17-whyrose.bundle and l17-whyrose-<sha>.bundle are one line of work."""
+    name = re.sub(r'\.NEWER-[\d.]+-\d{4}(?=\.bundle$)', '', name)   # handoff_copy.py's name for the newer of two
     return re.sub(r'[-.][0-9a-f]{8,40}(?=[-.]|$)|\.bundle$', '', re.sub(r'(\.bundle)$', '', name)).rstrip('0123456789').rstrip('-v') or name
 
 

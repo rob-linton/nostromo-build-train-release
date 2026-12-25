@@ -1,0 +1,49 @@
+import os, subprocess, sys, tempfile, time, unittest
+P = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bin', 'handoff_copy.py')
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory(); self.d = {k: os.path.join(self.t.name, k) for k in ('a', 'b', 'dest', 'st')}
+        for v in self.d.values(): os.mkdir(v)
+    def tearDown(self): self.t.cleanup()
+    def put(self, where, name, text, age=300):
+        p = os.path.join(self.d[where], name); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, 'w').write(text); os.utime(p, (time.time() - age,) * 2); return p
+    def get(self, name):
+        try: return open(os.path.join(self.d['dest'], name)).read()
+        except OSError: return None
+    def run_(self, *a):
+        e = dict(os.environ, HANDOFF_DEST=self.d['dest'], HANDOFF_STATE=self.d['st'], HANDOFF_SRC='A=%(a)s,B=%(b)s' % self.d)
+        return subprocess.run([sys.executable, P, *a], env=e, capture_output=True, text=True)
+    def log(self):
+        try: return open(self.d['st'] + '/handoff-copy.log').read()
+        except OSError: return ''
+    def test_brings_new_files_and_logs_each_once(self):
+        self.put('a', 'x.bundle', '1'); self.put('b', 'pics/two words.png', '22'); r = self.run_(); self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((self.get('x.bundle'), self.get('pics/two words.png')), ('1', '22'))
+        self.run_(); L = self.log().splitlines(); self.assertEqual(len(L), 2); self.assertTrue(L[0].endswith('COPIED\tA\t1\tx.bundle')); self.assertIn('\tB\t2\tpics/two words.png', L[1])
+    def test_never_changes_or_deletes(self):
+        self.put('dest', 'x.md', 'mine'); self.put('dest', 'only-here', 'k'); s = self.put('a', 'x.md', 'theirs, longer'); self.run_(); self.run_()
+        self.assertEqual((self.get('x.md'), self.get('only-here'), open(s).read()), ('mine', 'k', 'theirs, longer')); self.assertEqual(self.log().count('CHANGED-THERE'), 1)
+    def test_same_name_on_both_first_one_stays(self):
+        self.put('a', 'n', 'from a'); self.put('b', 'n', 'from b!'); self.run_(); self.assertEqual(self.get('n'), 'from a')
+    def test_waits_for_a_file_being_written_and_skips_old_and_links(self):
+        self.put('a', 'fresh', 'half', age=0); self.put('a', 'old', 'o', age=90000); os.symlink('/etc/hostname', self.d['a'] + '/link'); self.run_()
+        self.assertEqual(os.listdir(self.d['dest']), [])
+    def test_a_newer_bundle_comes_beside_the_old_one(self):
+        self.put('dest', 'd/x.bundle', 'old', age=900); self.put('a', 'd/x.bundle', 'newer', age=300); self.put('dest', 'q.bundle', 'ours', age=100); self.put('b', 'q.bundle', 'theirs older', age=900); self.run_(); self.run_()
+        self.assertEqual((self.get('d/x.bundle'), self.get('q.bundle')), ('old', 'ours')); n = sorted(os.listdir(self.d['dest'] + '/d') + os.listdir(self.d['dest'])); x = [i for i in n if 'NEWER' in i]
+        self.assertEqual(len(x), 1); self.assertRegex(x[0], r'^x\.NEWER-A-\d{4}\.bundle$'); self.assertEqual(self.get('d/' + x[0]), 'newer'); self.assertEqual(self.log().count('COPIED'), 1)
+    def test_what_was_taken_away_here_stays_away(self):
+        self.put('a', 'x.bundle', '1'); self.run_(); os.remove(self.d['dest'] + '/x.bundle'); self.run_(); self.assertIsNone(self.get('x.bundle'))
+        self.put('a', 'x.bundle', '1', age=100); self.run_(); self.assertEqual(self.get('x.bundle'), '1')   # written again there: it is new work
+    def test_a_mark_here_keeps_it_out_and_a_mark_there_comes(self):
+        self.put('dest', 'y.bundle.SUPERSEDED', ''); self.put('dest', 'z.HELD', ''); self.put('a', 'y.bundle', '1'); self.put('a', 'z.bundle', '1'); self.put('a', 'y2.bundle', '1'); self.put('b', 'w.bundle', '1'); self.put('b', 'w.SUPERSEDED', 'why'); self.run_()
+        self.assertEqual([self.get(n) for n in ('y.bundle', 'z.bundle', 'y2.bundle', 'w.bundle', 'w.SUPERSEDED')], [None, None, '1', '1', 'why'])
+    def test_off_dry_and_unreadable(self):
+        self.put('a', 'x', '1'); self.assertIn('WOULD-COPY', self.run_('--dry').stdout); self.assertEqual((self.get('x'), self.log()), (None, ''))
+        open(self.d['st'] + '/HANDOFF-COPY-OFF', 'w').close(); self.run_(); self.assertIsNone(self.get('x')); os.remove(self.d['st'] + '/HANDOFF-COPY-OFF')
+        os.rmdir(self.d['b']); r = self.run_(); self.assertEqual(r.returncode, 1); self.assertIn('B not read', r.stdout); self.assertEqual(self.get('x'), '1')
+
+
+if __name__ == '__main__': unittest.main()

@@ -13,6 +13,8 @@ class T(unittest.TestCase):
     def test_only_the_newest_of_a_line(self):
         self.assertEqual(self.w([(98000, 'h', A, D_ + 'l17-whyrose.bundle'), (99000, 'h', B, D_ + 'l17-whyrose2.bundle')]), [B])
         self.assertEqual(self.w([(98000, 'h', A, D_ + 'l14-share-aaaaaaaaaa.bundle'), (99000, 'h', B, D_ + 'l14-share-bbbbbbbbbb.bundle')]), [B])
+    def test_the_copiers_newer_name_is_the_same_line(self):
+        self.assertEqual(self.w([(98000, 'local', A, D_ + 'l17-rise-reason.bundle'), (99000, 'local', B, D_ + 'l17-rise-reason.NEWER-192.0.2.138-2231.bundle')]), [B])
     def test_a_newer_one_already_opened_retires_the_older(self):
         self.assertEqual(self.w([(98000, 'h', A, D_ + 'l17-whyrose.bundle'), (99000, 'h', B, D_ + 'l17-whyrose2.bundle')], [B]), [])
     def test_two_pieces_of_work_stay_two(self):
