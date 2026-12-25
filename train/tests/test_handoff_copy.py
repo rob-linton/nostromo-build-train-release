@@ -54,6 +54,10 @@ class T(unittest.TestCase):
         self.put('dest', 'big', 'x' * 5_000_001); self.put('dest', 'k.txt', 'a gh' + 'p_' + 'A' * 36 + ' b'); self.put('dest', 'z.bundle', 'x'); self.put('a', 'z.SUPERSEDED', ''); self.run_()
         self.assertEqual(os.listdir(self.d['a']), ['z.SUPERSEDED']); self.assertEqual(sorted(os.listdir(self.d['b'])), ['z.SUPERSEDED']); L = self.log()
         self.assertEqual(L.count('KEPT-SECRET'), 2); self.assertNotIn('AAAA', L)
+    def test_a_file_gone_since_the_listing_is_no_warning(self):
+        import importlib.util
+        x = importlib.util.spec_from_file_location('h', P); h = importlib.util.module_from_spec(x); x.loader.exec_module(h); h.DEST = self.d['dest']
+        self.put('dest', 'k', 'gh' + 'p_' + 'A' * 36); self.put('dest', 'n', 'x'); self.assertEqual((h.secret('k'), h.secret('n'), h.secret('gone')), (True, False, None))
     def test_off_dry_and_unreadable(self):
         self.put('a', 'x', '1'); self.assertIn('WOULD-COPY', self.run_('--dry').stdout); self.assertEqual((self.get('x'), self.log()), (None, ''))
         open(self.d['st'] + '/HANDOFF-COPY-OFF', 'w').close(); self.run_(); self.assertIsNone(self.get('x')); os.remove(self.d['st'] + '/HANDOFF-COPY-OFF')

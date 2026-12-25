@@ -69,6 +69,7 @@ def outgoing(listing, there, came, marked_there):
 
 def secret(name):
     try: return bool(SECRET.search(open(os.path.join(DEST, name), 'rb').read()))
+    except FileNotFoundError: return None   # taken away or renamed since the listing: no reading, so no warning
     except OSError: return True
 
 
@@ -135,7 +136,9 @@ def main():
         came = {k.split('|')[1] for k in brought if k.startswith(host + '|')}
         out = [(z, n) for z, n in outgoing(mine, there, came, m) if '%s|%s' % (host, n) not in sent]
         for z, n in list(out):
-            if secret(n): out.remove((z, n)); sent['%s|%s' % (host, n)] = int(time.time()); log('KEPT-SECRET', host, z, n)
+            k = secret(n)
+            if k is None: out.remove((z, n))
+            elif k: out.remove((z, n)); sent['%s|%s' % (host, n)] = int(time.time()); log('KEPT-SECRET', host, z, n)
         if dry:
             for z, n in out: log('WOULD-SEND', host, z, n)
             continue

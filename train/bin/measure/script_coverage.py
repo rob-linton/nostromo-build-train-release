@@ -26,7 +26,7 @@ MIRROR = os.environ.get("HOST_MIRROR", "/var/tmp/bt-host-mirror")
 LAG_S = 1200
 PATH_RE = re.compile(r"(?:/var/tmp|/tmp|/home/[a-z]+|/opt|/usr/local)/[^\s\"';|&)]*\.(?:sh|py)")
 GENERATED = re.compile(r"/review_lane/detached/|^/tmp/l6[a-z]{2,3}\.(?:[0-9]+|\$\$)\.sh$|/gatearm/wt-[^/]*/|/REHEARSAL-[^/]+/(?:run/)?wt/|/tmp\.[A-Za-z0-9]{10}/|/remote-wt/|/tmp/tmp[^/]*/|/var/tmp/tmp\.[^/]*/|^/(?:var/)?tmp/[^/]+\.[A-Za-z0-9]{6}/|/\.claude/|"
-                       r"^/tmp/[A-Za-z0-9_.-]+-[a-z0-9_]{8}/|^/tmp/l6pkgcmd\.[^/]*\.sh$|/tmp/claude-|/src/example-observer/|/src/build-train/|/shell-snapshots/|/remote-target[^/]*/|/target/(?:debug|release)/|^/tmp/tmp[^/]*\.(?:sh|py)$|^/tmp/l[0-9][a-z]{2}\.sh$|/prepush/wt/")
+                       r"^/tmp/[A-Za-z0-9_.-]+-[a-z0-9_]{8}/|^/tmp/l6pkgcmd\.[^/]*\.sh$|/tmp/claude-|/src/example-observer/|/src/build-train/|/shell-snapshots/|/remote-target[^/]*/|/target/(?:debug|release)/|^/tmp/tmp[^/]*\.(?:sh|py)$|^/tmp/l[0-9][a-z]{2}(?:[-.](?:[0-9]+|\$\$))?\.sh$|/prepush/wt/")
 # staging areas: a staged change is versioned when it is proposed (train/patches/<name>/), not while it is tried
 STAGED = re.compile(r"^/var/tmp/bt-narrow-stage/|^/var/tmp/l6-stage/|^/tmp/lane_six/[^/]*-stage/|^/var/tmp/l9-review/")
 # a lane's own work folder: /var/tmp/l7-kit, /tmp/l10_x, /var/tmp/l7/ (14 Dec: lane 7's show-gates.sh)
