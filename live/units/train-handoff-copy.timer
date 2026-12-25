@@ -1,0 +1,10 @@
+[Unit]
+Description=Build train: hand-over file copy, every 3 minutes (starts train-handoff-copy.service)
+
+[Timer]
+OnCalendar=*:0/3
+AccuracySec=10s
+Unit=train-handoff-copy.service
+
+[Install]
+WantedBy=timers.target

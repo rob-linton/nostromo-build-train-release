@@ -1,0 +1,12 @@
+# Build train: one add-only pass of train/bin/handoff_copy.py, started by train-handoff-copy.timer every 3 minutes (the XO, 25 Dec 2026).
+[Unit]
+Description=Build train: bring new hand-over files from the two remote lane machines (add only)
+
+[Service]
+Type=oneshot
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Nice=10
+ExecStart=/usr/bin/python3 %h/src/build-train/train/bin/handoff_copy.py
+TimeoutStartSec=600
