@@ -254,7 +254,13 @@ for d in ('frontend', 'chat'):
             x = l.split(':', 2)
             if len(x) == 3 and x[1].endswith('_test.dart'): near.setdefault(x[1][len(d) + 1:], set()).add(x[2])
         imp = set(near)
-    tests = own + sorted(imp - set(own), key=lambda t: (-len(near[t]), t))[:60]
+    # Optimiser, 25 Dec 2026 (observer yes 13:47 AEDT): equal counts go by the test folder closest to a changed file's folder (leading folders in
+    # common, "features" left out), then by name. Same 60. Of three changes whose order let a red through in three days, two are now picked, not one.
+    fold = lambda x: [q for q in x.split('/')[:-1] if q != 'features']
+    def close(t, dirs=[fold(l) for l in libs]):
+        a = fold(t)[1:]
+        return max((next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b))) for b in dirs), default=0)
+    tests = own + sorted(imp - set(own), key=lambda t: (-len(near[t]), -close(t), t))[:60]
     # L6 12 Dec (XO order, PANEL MAJOR: #86243 and #86232 merged green and turned main red): the frontend named step ALSO runs every
     # whole-tree ratchet test frontend/test/lint/*_test.dart (static scans of lib/, seconds each). The glob is expanded by the row's
     # shell in the worktree at run time, so a lint test added later is picked up; a lint file already in the named list is not run
