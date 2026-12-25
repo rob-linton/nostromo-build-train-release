@@ -1,8 +1,0 @@
-[Unit]
-Description=NOSTROMO outside-session guard (disk reclaim + frozen-usage broker bounce)
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/env bash /home/reviewer/src/example-observer/bin/nostromo-outside-guard.sh
-Nice=10
-TimeoutStartSec=600
