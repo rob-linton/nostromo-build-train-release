@@ -881,7 +881,7 @@ hours (`train/bin/measure/pr_flow.py`; live). It lapsed from the crash of 24 Dec
 1. What size should the build machine be after the 27 December package: stay at 96 processors until release 44 is final, go back to 48, or
    decide later? A: "keep 96 until release 44 is final". He was shown: list price $6.05 against $3.81 an hour, about $54 a day more; up to
    38 rows waiting on the morning of 24 December at 28 slots; since 21:00 AEDT almost no waits, load over 48 for 61% of the minutes and
-   more than 28 slots busy for 31%. **Trigger:** 44 FINAL. The size after that is his; ask him then. No resize and no stop before it.
+   more than 28 slots busy for 31%. **Trigger:** 44 FINAL. The size after that is his: answered the same day, last section below. No resize and no stop before it.
 
 ## The Captain's rulings of 25 Dec 2026, 17:11 AEDT (/blockers in the optimiser session)
 
@@ -889,3 +889,16 @@ hours (`train/bin/measure/pr_flow.py`; live). It lapsed from the crash of 24 Dec
    change-revision-ab99ac09c, change-revision-f1b643c2a) and four lines. The XO releases them and has rule 13 say so. What a test does or checks was not in the question.
 2. May the check that re-tests recent merges together run up to 48 times a day instead of 32? A: [private quotation omitted]. A264, 1.4 to
    1.7 % of the build machine. The optimiser installed it the same hour.
+
+## The Captain's order of 25 Dec 2026, about 17:19 AEDT (in the optimiser terminal): the smaller machine once 44 is final
+
+His words: "once 44 is final go make to the smaller build train server you were using previously". Read as: at 44 FINAL the build machine goes from
+m7i.24xlarge back to **r7i.12xlarge** (48 processors, 384 GiB; list $3.81 an hour against $6.05), the size it had from 22 Dec ~23:35Z to
+24 Dec 08:52Z. This answers the question that was to be asked at 44 FINAL.
+
+- **Trigger:** the XO's word that release 44 is final. Nothing is resized or stopped before it.
+- **Who:** as on 24 Dec. The optimiser prepares the settings and gives the observer the minute; lane 6 drains (no row killed), stops, changes the type,
+  starts and brings it up. The Captain gets one line when it starts and one when it is back.
+- **In the same change** (24 Dec values back): 28 kept slots, the other 36 in `rr/SLOTS-RETIRED`; `rr/LOAD-HOLD` 240 -> 120; load brake 288 -> 144 (`LB_BRAKE`, and
+  the first number of `rr/FILL-FREE`), landing on 56 (`LB_HOLD`, now 112); compile limiter N 64 -> 36; the draft fill's slot count 64 -> 32;
+  `PAIRWATCH_DAY_CAP` 48 -> 16. The fixed address stays. Read each file again on the day: this list is from 25 Dec.
