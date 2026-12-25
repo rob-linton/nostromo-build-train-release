@@ -35,6 +35,9 @@ by Monday morning.
 10. A second reviewer on the review queue (the Captain, terminal, 20 Dec 2026 18:08 AEDT: [private quotation omitted]). When PRs wait on the L9 review alone, a second lane named by the XO writes verdicts beside L9 (as L7 did at
    02:50Z 20 Dec); L9 keeps the auth-rule PRs. At the order: 9 open PRs waiting on the review alone, the oldest about 2 h, while
    the rows cleared in a median 8 min after the resize.
+    **How, since 26 Dec 2026 00:30 AEDT (the observer's ruling):** one or two second readers, named by the XO, for plain heads only. Who sees what, labels,
+    keys, sign-in, words on a screen and e2e stay with lane 9; manuals with lane 7. The reader sends lane 9 its finding; lane 9 writes the line and names the
+    reader. The verdict file, the signer and the bar do not change. Nobody reads their own lane's work.
 
 ## 3. Design decision: rebuild the machinery, keep the rules
 
