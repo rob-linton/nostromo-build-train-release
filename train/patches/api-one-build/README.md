@@ -14,6 +14,9 @@ them" (test-hooks, dev-mock-storage, provenance-topology; monoio-storage added b
 They leave out code that customers run. Conditions: the same number and names of tests per step with and without, 0 tests is red, and the row's
 log says the feature set (its `REMOTE-RUN START` line holds each step's full command).
 
+**Measured** on main 85f6cdac, 25 Dec 2026: rows optby (without) and optnx (with) ran the same tests by name in every step: API named 6, audit 4,
+storage 13. The audit built in 34 s against 13 min 3 s. (optnx also shared the storage build, which this package no longer does.)
+
 **What it saves**, by calculation from the row logs and launch records: 27 to 28 row-hours a day, of which 8.8 need the chat reads sweep to lose
 its own list of 13 features (a separate change to `auto-one.sh`, through the XO).
 
