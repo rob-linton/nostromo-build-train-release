@@ -7,7 +7,8 @@ remote machines, lane 6 had never been told of 65. A bundle is listed when its h
 holds, is the newest of its line (the file name without its head and number), its name does not mark it as a proof (red, pics, probe, ...),
 and no lane put a .SUPERSEDED, .HELD, .WITHDRAWN or like mark beside it (25 Dec: the first list named l16's fb95a10c12, held for the Captain).
 If a machine cannot be read, its marks are unknown too: the last line says NOT READ.
-Columns: made (AEDT), minutes, machine, head, path, when lane 6 was first told (its file name or head in lane 6's transcript) or `never`.
+Columns: made (AEDT), minutes, machine, head, path, when lane 6 was first told (its file name or head in lane 6's transcript) or `never`,
+and whether its lane says it is current (a `.CURRENT` file beside it, since 26 Dec 2026): those lines come first, lane 6 can open them.
 Lane 6 reading this list counts as told: from then on read the `told over 60 min ago` figure.
 Limits: names and heads are compared, not content, so a bundle joined into another under a new name is still listed. A bundle held on purpose is listed too.
 Costs about 6 GitHub GraphQL points."""
@@ -59,6 +60,15 @@ def told(b, lines):
     return min([t for t, l in lines if b[2][:8] in l or stem in l] or [0])
 
 
+def current(path, folder='/var/tmp/xo-handoff'):
+    """When its lane marked it current (x.CURRENT or x.bundle.CURRENT, brought here by handoff_copy.py), or 0."""
+    n = os.path.basename(path)
+    for x in (n, n.removesuffix('.bundle')):
+        try: return os.stat(os.path.join(folder, x + '.CURRENT')).st_ctime
+        except OSError: pass
+    return 0
+
+
 def run(a, t=120):
     return subprocess.run(a, capture_output=True, text=True, timeout=t)
 
@@ -108,15 +118,15 @@ def main():
             t = calendar.timegm(time.strptime(m[1], '%Y-%m-%dT%H:%M:%S'))
             if t > now - (a.hours + 12) * 3600: L.append((t, l))
     rows = [(b, told(b, L)) for b in W]; never = [r for r in rows if not r[1]]
-    rows.sort(key=lambda r: (bool(r[1]), r[0][0]))
-    txt = '# made(AEDT) minutes machine head path lane-6-told | %s AEDT\n' % aedt(now) + ''.join('%s\t%d\t%s\t%s\t%s\t%s\n' % (aedt(b[0]), (now - b[0]) / 60, b[1], b[2], b[3], aedt(t) if t else 'never') for b, t in rows)
+    rows.sort(key=lambda r: (not current(r[0][3]), bool(r[1]), r[0][0])); cur = [current(r[0][3]) for r in rows if current(r[0][3])]
+    txt = '# made(AEDT) minutes machine head path lane-6-told lane-says | %s AEDT\n' % aedt(now) + ''.join('%s\t%d\t%s\t%s\t%s\t%s\t%s\n' % (aedt(b[0]), (now - b[0]) / 60, b[1], b[2], b[3], aedt(t) if t else 'never', 'CURRENT ' + aedt(current(b[3])) if current(b[3]) else '-') for b, t in rows)
     if a.out:
         with open(a.out + '.new', 'w') as o: o.write(txt)
         os.replace(a.out + '.new', a.out)
     else: print(txt, end='')
     by = collections.Counter(re.match(r'[a-zA-Z]+\d*', os.path.basename(b[3]))[0] for b, t in never)
     late = [r for r in rows if r[1] and now - r[1] > 3600]
-    print('BUNDLES-WAITING %s: in no pull request %d, lane 6 never told %d (oldest %d min), told over 60 min ago %d%s%s' % (aedt(now), len(rows), len(never), max([(now - b[0]) / 60 for b, t in never] or [0]), len(late),
+    print('BUNDLES-WAITING %s: in no pull request %d, lane 6 never told %d (oldest %d min), told over 60 min ago %d, marked CURRENT by its lane and not opened %d (longest %d min)%s%s' % (aedt(now), len(rows), len(never), max([(now - b[0]) / 60 for b, t in never] or [0]), len(late), len(cur), (now - min(cur)) / 60 if cur else 0,
           ' | never told, by lane: ' + ', '.join('%s %d' % x for x in sorted(by.items())) if by else '', ' | NOT READ: ' + ', '.join(bad) if bad else ''))
 
 

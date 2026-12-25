@@ -36,6 +36,11 @@ class T(unittest.TestCase):
             o = subprocess.run(['bash', '-c', s.replace('/var/tmp/xo-handoff /var/tmp/l6-share', d)], capture_output=True, text=True).stdout
             self.assertEqual(sorted(os.path.basename(l) for l in o.splitlines() if l.startswith('MARK|')), ['a.SUPERSEDED', 'b.bundle.SUPERSEDED-by-x', 'c.HELD', 'f.bundle.superseded'])
             self.assertIn('SCAN-END', o)
+    def test_its_lane_says_current(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            for n in ('l1-a.CURRENT', 'l2-b.bundle.CURRENT'): open(os.path.join(d, n), 'w').close()
+            self.assertEqual([bool(bw.current(D_ + n, d)) for n in ('l1-a.bundle', 'l2-b.bundle', 'l3-c.bundle')], [True, True, False])
     def test_told_by_name_or_head(self):
         b = (99000, 'h', A, D_ + 'l17-job-buttons.bundle')
         self.assertEqual(bw.told(b, [(5, 'open l17-job-buttons please'), (3, 'nothing')]), 5)
