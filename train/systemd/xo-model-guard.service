@@ -1,0 +1,11 @@
+# One pass of train/bin/xo_model_guard.py, started by xo-model-guard.timer every minute (the Captain, 26 Dec 2026).
+[Unit]
+Description=Put the XO back on its own model after a safeguard drop: clear, set the model, restart
+
+[Service]
+Type=oneshot
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 %h/src/build-train/train/bin/xo_model_guard.py
+TimeoutStartSec=300

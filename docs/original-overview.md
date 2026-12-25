@@ -110,6 +110,7 @@ not per change, and a cut is refused while one of them is red or missing (`docs/
     rule watches       take one pacing rule back if it passes its bar
     train-drift.timer  copies the live scripts into live/ every 10 minutes
     train-handoff-copy.timer  brings new hand-over files from the two remote lane machines every 3 minutes, add only
+    xo-model-guard.timer      puts the XO back on its own model after a safeguard drop: clear, set the model, restart
 ```
 
 | Question | Answer | Owner |
@@ -274,6 +275,7 @@ State read on 9 Dec 2026 with `bash train/bin/install-v3.sh --status`.
 | `train-sched-guard.service` | `train/bin/sched_guard.py` | Sets the engine aside on a stall or an overload. Does nothing while `rr/SCHED-V3-ON` is absent | active, enabled | `systemctl --user status train-sched-guard --no-pager` |
 | `train-drift.timer` and `train-drift.service` | `train/bin/drift.sh` | Every 10 minutes: copy the live scripts into `live/`, commit, push; once an hour first mirror the host-side scripts (`host-mirror.sh`) | timer active, enabled | `systemctl --user list-timers train-drift.timer --no-pager` |
 | `train-handoff-copy.timer` and `train-handoff-copy.service` | `train/bin/handoff_copy.py` | Every 3 minutes: bring new hand-over files from the two remote lane machines, add only; off with `~/train-v3/HANDOFF-COPY-OFF` |
+| `xo-model-guard.timer` and `xo-model-guard.service` | `train/bin/xo_model_guard.py` | Every minute: when the safeguards moved the XO to another model, clear its session, set the model back, restart it; off with `~/train-v3/XO-MODEL-GUARD-OFF` |
 | `train-pairwatch.timer` and `train-pairwatch.service` | `train/bin/pairwatch.py tick` | Every 5 minutes: the post-merge pair-break watcher (the Captain, 18 Dec 2026 12:45 AEDT). After a main merge that shares a Rust file with an earlier merge since its PR's base, it runs both sides' test files on main's tip in one ordinary row on worker_b (L6's row launcher, normal priority, one row at a time, at most 16 a day) and writes `~/train-v3/pairwatch/results.log`. Record and report only: it never gates, holds or re-queues a merge. Off: `~/train-v3/PAIRWATCH-OFF` |
 | `train-charge-watch.service` | `train/sched/charges/charge-watch-run.sh` | Takes `rr/PICK-CHARGE-BY-KIND` out on its bar. Waits armed while the file is absent | active, enabled | `systemctl --user status train-charge-watch --no-pager` |
 | `train-floor-watch.service` | `train/sched/watch-run.sh SCHED-V3-FLOOR floor-watch.py` | Puts `rr/SCHED-V3-FLOOR` back to observe on its pulls | active, enabled | `systemctl --user status train-floor-watch --no-pager` |

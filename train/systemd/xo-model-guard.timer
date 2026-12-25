@@ -1,0 +1,10 @@
+[Unit]
+Description=XO model check, every minute (starts xo-model-guard.service)
+
+[Timer]
+OnCalendar=*:0/1
+AccuracySec=5s
+Unit=xo-model-guard.service
+
+[Install]
+WantedBy=timers.target
