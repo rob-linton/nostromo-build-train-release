@@ -1,6 +1,21 @@
 #!/bin/bash
-# L6 24 Dec: op.sh <head40> <bundle> <base> <branch> <title> <body> <hold words>: import, open ready, hold FILE and LABEL in one step; prints N=.
-cd /home/reviewer/src/sample_project6; H=$1; git fetch -q --no-write-fetch-head "$2" "+refs/heads/*:refs/l2sim/op-${H:0:8}/*" || exit 1
-READY=1 bash /tmp/lane_six/open-draft.sh "$H" "$2" "$3" "$4" "$5" "$6" | grep -E 'merge-tree|FAIL|https|EM|CLOS|AI-|BRANCH'
-N=$(gh pr list -R ExampleOrg/sample_project --head $4 --json number -q '.[0].number'); [ -n "$N" ] || { echo "NOT-OPENED $4"; exit 1; }
-gh pr edit $N -R ExampleOrg/sample_project --add-label hold >/dev/null && echo "HOLD #$N at ${H:0:8} ($(date -u +%FT%TZ), L6, XO GO): $7 reader: L9" > /var/tmp/example-lane/rr/HOLD-$N.txt; echo "N=$N ${H:0:8}"
+# L6 25 Dec: op.sh <head40> <branch> "<title>" <body> "<hold words, end reader: Lx>" [draft]: clean the body, joincheck, push the branch, open the PR on hold
+set -u; cd /home/reviewer/src/sample_project6; H=$1 B=$2 T=$3 F=$4 W=$5; [ ${#H} = 40 ] || exit 2
+bash /tmp/lane_six/joincheck.sh $H refs/l2sim/main-now > /tmp/lane_six/op-$$.txt 2>&1 || { echo "JOIN-REFUSED ${H:0:8} $(tail -3 /tmp/lane_six/op-$$.txt|tr '\n' ' ')"; exit 1; }
+git log --format=%B refs/l2sim/main-now..$H | grep -qiE 'co-authored-by: *claude|generated with|noreply@anthropic' && { echo "AI-LINE ${H:0:8}"; exit 1; }
+[ -s "$F" ] || { echo "NO-BODY ${H:0:8} $F"; exit 1; }; O=/tmp/lane_six/opb-${H:0:8}.md
+python3 -I - "$F" "$O" "$T" <<'P'
+import sys,re
+s=open(sys.argv[1]).read();t=sys.argv[3]
+l=s.split('\n');k=0
+while k<len(l) and not l[k].strip():k+=1
+if k<len(l) and re.sub(r'^#+\s*','',l[k]).strip().lower()==t.lower(): l=l[k+1:]
+s='\n'.join(l).lstrip('\n');s=s.replace(' — ',': ').replace('—','-').replace(' – ',': ')
+s=re.sub(r'(?i)\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(\W{0,4})#(\d+)',r'see #\3',s)
+open(sys.argv[2],'w').write(s)
+P
+grep -qiE 'claude|anthropic' $O && { echo "NAMES-AI in body $O"; exit 1; }
+r=$(git ls-remote origin refs/heads/$B | cut -f1); if [ -z "$r" ]; then git push -q --no-verify origin $H:refs/heads/$B 2>&1 | tail -2; elif [ "$r" != $H ]; then echo "BRANCH-EXISTS $B at ${r:0:8}"; exit 1; fi
+if [ "${6:-}" = draft ]; then R=repos/ExampleOrg/sample_project; N=$(gh api $R/pulls -f title="$T" -f head=$B -f base=main -F draft=true -F body=@$O -q .number) || { echo "NOT-OPENED $B"; exit 1; }
+echo "HOLD #$N at ${H:0:8} ($(date -u +%FT%TZ), L6): $W" > /var/tmp/example-lane/rr/HOLD-$N.txt; gh api $R/issues/$N/labels -f 'labels[]=hold' -q '.[].name' | tr '\n' ' '; echo "OPEN-DRAFT ${H:0:8}=$N"
+else bash /tmp/lane_six/openr.sh $H $B "$T" $O "$W"; fi
