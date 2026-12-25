@@ -95,6 +95,23 @@ PKS=$(printf '%s\n' "${PK[@]}" | grep . | sort -u | paste -sd, -)
 [ -n "$PKS" ] || finish NOT-RUN "$FL" "overlap only outside frontend/, chat/ and packages/sampleci_core/ (no Flutter package to analyze): $UNM"
 echo "overlap ($NOV): $FL"; echo "packages: $PKS${UNM:+ (not analyzed, outside the three packages: $UNM)}"
 
+# ---- 2b. receipt (A275, 25 Dec 2026: the check may have run AHEAD, while the PR waited in the merge queue) ----
+# KEY = this head, this branch, the packages, the Flutter pin, and the tip's version of EVERY file the analyzer reads for those packages (.dart, .yaml,
+# .lock, .arb under the package and packages/). The same key = main has changed none of them since the earlier run: same inputs, same answer, so its PASS
+# is used. One such file changed = another key = the check runs as before. Nothing is given up (the observer, 25 Dec 21:58 AEDT, form (a)).
+# Only a PASS leaves a receipt; its age limit is DART_OVERLAP_RECEIPT_MAX_S (21600). The lock is per key: a run that finds the same key running waits for
+# its answer (150 s) instead of starting a second one. Off: rr/DARTOV-RECEIPTS-OFF. A folder that cannot be written = no receipts, the check runs as before.
+RCP= RD=${DART_OVERLAP_RECEIPTS:-/var/tmp/example-lane/dartov-receipts}
+if [ ! -e "${DART_OVERLAP_RECEIPTS_OFF:-/var/tmp/example-lane/rr/DARTOV-RECEIPTS-OFF}" ] && mkdir -p "$RD" 2>/dev/null; then
+  RP=(packages); [[ ",$PKS," == *,frontend,* ]] && RP+=(frontend); [[ ",$PKS," == *,chat,* ]] && RP+=(chat)
+  if LT=$(git ls-tree -r "$TIP" -- "${RP[@]}" 2>/dev/null | grep -E '\.(dart|yaml|lock|arb)$') && [ -n "$LT" ]; then
+    KEY=$(printf '%s\n' "$HEAD" "$BR" "$PKS" "${DART_OVERLAP_FLUTTER_VERSION:-3.44.2}" "$LT" | sha256sum | cut -c1-40); RCP=$RD/$KEY.pass
+    if { exec 7>"$RD/$KEY.lock"; } 2>/dev/null; then flock -w "${DART_OVERLAP_RECEIPT_WAIT:-150}" 7 || echo "DART-OVERLAP-NOTE the same check still runs elsewhere after ${DART_OVERLAP_RECEIPT_WAIT:-150} s: running it here too"; fi
+    if [ -s "$RCP" ] && ra=$(( $(date +%s) - $(stat -c %Y "$RCP") )) && [ "$ra" -ge 0 ] && [ "$ra" -le "${DART_OVERLAP_RECEIPT_MAX_S:-21600}" ]; then
+      finish PASS "$FL" "packages=$PKS receipt of ${ra}s ago: $(head -n 1 "$RCP" | cut -c1-200)"; fi
+  fi
+fi
+
 # ---- 3. merged tree ----
 MT=$(git merge-tree --write-tree "$TIP" "$HEAD" 2>/dev/null); mrc=$?
 [ $mrc = 0 ] || finish STOP-CANNOT-RUN "$FL" "reason=merge-tree conflict (rc=$mrc): the merged tree cannot be built"
@@ -200,4 +217,5 @@ if [ "$NN" -gt 0 ]; then
   printf '%s\n' "$NEW" | sed 's/^/NEW-ERROR /'
   finish STOP-NEW-ERRORS "$FL" "new_errors=$NN packages=$PKS first=\"$(printf '%s\n' "$NEW" | head -n 1 | cut -c1-160)\" detail=$DF"
 fi
+[ -n "$RCP" ] && { printf '#%s head=%s tip=%s merged=%s %s\n' "$PR" "$H8" "$T8" "${MS:0:8}" "$(date -u +%FT%TZ)" > "$RCP.$$" && mv -f "$RCP.$$" "$RCP"; } 2>/dev/null
 finish PASS "$FL" "packages=$PKS no new error lines on the merged tree ${MS:0:8} detail=$DF"
