@@ -23,6 +23,8 @@ eval "$(declare -f q | sed -f /tmp/lane_six/q-rows-run.sed)"   # L6 5 Dec: Runni
 # T:node-fingerprint (a cluster-only source scan) does not run, so no member waits on it. It is REPLACED by an instant
 # step T:node-fingerprint-SKIPPED that prints why, so the row log and every "== rc=" summary show the scan did NOT run
 # (a green row is never read as "the fingerprint scan passed"). Never silent; only-skipped rows do not launch.
+# Optimiser 25 Dec: the row's sample_project-api test steps share one build where only harmless features differ (api-one-build.sh); a missing helper or any doubt: every step as before.
+l6aob=0; . "${L6_AOB_SH:-/var/tmp/example-lane/rr/api-one-build.sh}" 2>/dev/null && l6aob=1 && l6_aob_scan "$H" "$@"
 steps=(); real=0; for s in "$@"; do
   if [ "${s%%|*}" = T:node-fingerprint ] && python3 -I ./cluster-mode-off.py ./gated-rows.py >/dev/null 2>&1; then
     echo "SKIPPED T:node-fingerprint: cluster-mode is off (gated-rows.py PER_PR_EXCLUDE; observer 08:39)"
@@ -30,9 +32,8 @@ steps=(); real=0; for s in "$@"; do
   # L6 13 Dec (XO ruling, fold translator; gates L2's fold PR): at a fold sha (tests/fold/groups.tsv at $H) a `cargo test -p sample_project-api
   # --test <stem>` command becomes one run per stem with the sha's scripts/api-test-fold.py, each after its own "=== fold stem" marker
   # (FOLD-TX line). A pre-fold sha, or a step without sample_project-api + --test: byte-identical. Refused (FOLD-TX-REFUSED): no launch.
+  [ "$l6aob" = 1 ] && { l6_api_one_build "$s"; s=$L6_AOB_STEP; }
   l6_fold_tx "$H" "$s" || { echo "ERROR: fold translation refused for ${T} step ${s%%|*} at ${H:0:8} (FOLD-TX-REFUSED above); nothing launched"; exit 2; }; s=$L6_FTX_STEP
-  # Optimiser 25 Dec: beside a sample_project-api step, a plain sample_storage-api step uses that build (sample_storage-share.sh); missing helper or any doubt: byte-identical.
-  if [ -n "${l6sds+x}" ] || { . "${L6_SDS_SH:-/var/tmp/example-lane/rr/sample_storage-share.sh}" 2>/dev/null && l6sds=1; }; then l6_sample_storage_share "$H" "$s" "$@"; s=$L6_SDS_STEP; fi
   case "$s" in *api-fold-ci-run.sh*) st="${s//@TL@/env FOLD_FRESH_DB=1 $TL}";; *) st="${s//@TL@/$TL}";; esac   # L6 19 Dec (observer ~15:05 via XO, #87681 merged): an api fold step (api-fold-ci-run.sh) runs its lane with FOLD_FRESH_DB=1, a fresh lane DB before each file, as GitHub does
   # L9 10 Dec (observer ruling via XO, wrong-verdict class): a BARE gate step (bash ../scripts/x.sh, python3 ../scripts/x.py or the
   # env -C .. forms, label = the gate's own T:<x>) gets queue-X-gaterow's step shape and its GATEEV lines (l6-gateev.snip), so the
@@ -63,5 +64,5 @@ steps=(); real=0; for s in "$@"; do
 L6_KEEP_X=; case "${steps[*]}" in *api-fold-ci-run*|*"=== fold stem"*) [ "${l6pin:-0}" = 1 ] && { echo "ERROR: pinned and fold steps in one row; split them (${T})"; exit 2; }; L6_KEEP_X='|^=== fold (stem |build: )';; esac
 [ $real -gt 0 ] || { echo "ERROR: no step left to launch for ${T} (only skipped steps)"; exit 2; }
 q ${T}-${H:0:8}-${L6_SLOT} $H "${steps[@]}"
-) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^SKIPPED |^CLIPPY-ALL-TARGETS |^TL-DUP |^GATEEV-WRAP |^CAPTAIN-NO-WHOLECRATE |^OVER-BUDGET |^FOLD-TX'
+) 2>&1 | grep -E 'DETACHED-LAUNCH|ERROR|Error|^SKIPPED |^CLIPPY-ALL-TARGETS |^TL-DUP |^GATEEV-WRAP |^CAPTAIN-NO-WHOLECRATE |^OVER-BUDGET |^FOLD-TX|^API-ONE-BUILD '
 )
