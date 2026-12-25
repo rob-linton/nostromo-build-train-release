@@ -1,0 +1,23 @@
+
+[Unit]
+Description=Build train: Dart overlap check ahead of the merge queue (dart-overlap-ahead.sh, A275) (L6)
+Documentation=file:/home/reviewer/src/build-train/docs/RUNBOOK.md
+After=l6-lane_six-restore.service
+Wants=l6-lane_six-restore.service
+StartLimitIntervalSec=1800
+StartLimitBurst=10
+
+[Service]
+Type=simple
+IgnoreSIGPIPE=no
+WorkingDirectory=/var/tmp/example-lane/rr
+ExecStart=/usr/bin/env -i HOME=/home/reviewer USER=developer LOGNAME=developer LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/1000 PATH=/home/reviewer/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin TRAIN_STOP_WAIT_S=60 /bin/bash /var/tmp/example-lane/rr/one-copy.sh dartov-ahead /bin/bash /var/tmp/example-lane/rr/dart-overlap-ahead.sh
+Restart=on-failure
+RestartSec=60
+KillMode=mixed
+TimeoutStopSec=120
+StandardOutput=append:/var/tmp/example-lane/rr/loop-logs/train-dartov-ahead.out
+StandardError=inherit
+
+[Install]
+WantedBy=default.target
