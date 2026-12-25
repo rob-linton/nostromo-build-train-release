@@ -175,9 +175,94 @@ class Launched:
         return self.returncode
 
 
+# A274 (L6 25 Dec 2026, observer's yes via the XO; test and record: train/patches/leftover-build): when a row's queue program (the lock holder) is
+# killed alone, that row's own build lives on without the slot's lock, and the next row, which makes its checkout meanwhile, can run the OLD row's code
+# with no error from cargo. So a row that has just taken its slot's lock first ends every process that still works in this slot's worktrees or
+# target folder, BEFORE it makes its checkout: TERM, up to 30 s, KILL, read back; one left = exit 96 (NO DATA), never a build beside it.
+# Matched by working folder or open file in THIS slot only; this row's own process and its parents are left out. No single quote in the text: it
+# goes inside the quoted BVM_CMD. In plain English: before a test run starts, it clears away what a broken-off run left in the same folder.
+L6_LEFTOVER = r"""
+python3 -I - "$L6_LO_WT" "$L6_LO_TGT" >&2 <<"L6_LEFTOVER_EOF" || { echo "REMOTE-RUN ERROR: an earlier row still works in this slot: not started" >&2; exit 96; }
+import os, signal, sys, time
+t0 = time.time()
+base, tgt = (a.rstrip("/") + "/" for a in sys.argv[1:3])
+if base.count("/") < 4 or tgt.count("/") < 4:
+    print("REMOTE-RUN LEFTOVER bad folders", base, tgt); sys.exit(1)
+def stat(p):
+    with open("/proc/%d/stat" % p) as f:
+        a = f.read().rsplit(")", 1)[1].split()
+    return a[0], int(a[1]), int(a[2])          # state, parent, group
+own, p = set(), os.getpid()
+while p > 1:
+    own.add(p)
+    try: p = stat(p)[1]
+    except (OSError, IndexError, ValueError): break
+uid = os.getuid()
+def here(p):
+    d = "/proc/%d/" % p
+    try:
+        if os.stat(d).st_uid != uid or stat(p)[0] == "Z": return False
+        c = os.readlink(d + "cwd") + "/"
+    except (OSError, IndexError, ValueError): return False
+    if c.startswith(base) or c.startswith(tgt): return True
+    try:
+        for f in os.listdir(d + "fd"):
+            try:
+                if os.readlink(d + "fd/" + f).startswith(tgt): return True
+            except OSError: pass
+    except OSError: pass
+    return False
+def left(): return [int(x) for x in os.listdir("/proc") if x.isdigit() and int(x) not in own and here(int(x))]
+def send(ps, sig):
+    for p in ps:
+        try: os.kill(p, sig)
+        except OSError: pass
+now = left()
+if not now:
+    print("REMOTE-RUN LEFTOVER none (%.1fs)" % (time.time() - t0)); sys.exit(0)
+groups = {}
+for p in now:
+    try:
+        g = stat(p)[2]; groups.setdefault(g, []).append(p)
+    except (OSError, IndexError, ValueError): pass
+for g, ps in sorted(groups.items()):
+    try: cmd = open("/proc/%d/cmdline" % (g if os.path.exists("/proc/%d" % g) else ps[0])).read().replace(chr(0), " ")[:140]
+    except OSError: cmd = "?"
+    print("REMOTE-RUN LEFTOVER group %d: %d process(es), leader: %s" % (g, len(ps), "".join(c if c.isprintable() else " " for c in cmd)))
+sys.stdout.flush()
+send(now, signal.SIGTERM); end = time.time() + 30
+while left() and time.time() < end: time.sleep(1)
+for _ in range(10):                             # a killed build script can start one more program: look again each second
+    r = left()
+    if not r: break
+    send(r, signal.SIGKILL); time.sleep(1)
+r = left()
+print("REMOTE-RUN LEFTOVER ended: %d, still there: %s (%.1fs)" % (len(now), " ".join(map(str, r)) or "none", time.time() - t0))
+sys.exit(1 if r else 0)
+L6_LEFTOVER_EOF
+"""
+
+
+def leftover_cure(run_cmd):
+    """run_cmd with the clearing step put in front of the remote script's own first lines; the folders are the script's own."""
+    import re
+    assert "'" not in L6_LEFTOVER
+    head = "set -u\nsha="
+    wt = re.search(r"mkdir -p (/home/builduser/review_lane-[0-9a-z]+/remote-wt) && wt=", run_cmd)
+    tg = re.search(r"export CARGO_TARGET_DIR=(/home/builduser/review_lane-[0-9a-z]+/remote-target-[0-9a-z]+) ", run_cmd)
+    if run_cmd.count(head) != 1 or not wt or not tg or os.path.dirname(wt[1]) != os.path.dirname(tg[1]):
+        sys.stderr.write(f"LEFTOVER-CURE-NOT-IN tag={tag}: the remote script does not have the expected shape (A274)\n")
+        return run_cmd
+    new = run_cmd.replace(head, f"set -u\nL6_LO_WT={wt[1]} L6_LO_TGT={tg[1]}" + L6_LEFTOVER + "sha=")
+    if len(new.encode()) >= 131072:   # one environment string (BVM_CMD) may not reach 131072 bytes: the row then starts as before, and says so
+        sys.stderr.write(f"LEFTOVER-CURE-NOT-IN tag={tag}: the remote script is too long for it (A274)\n")
+        return run_cmd
+    return new
+
+
 def popen(args, *a, **kw):
     if kw.get("stdin") is subprocess.PIPE and isinstance(args, list) and args and str(args[-1]).startswith("env BVM_LOCK="):
-        run_cmd = args[-1]
+        run_cmd = leftover_cure(args[-1])
         pre = ""
         if STDIN_DATA is not None:   # L9 4 Dec: the row's input file, written (0600) and checked before the row starts
             import base64, hashlib
