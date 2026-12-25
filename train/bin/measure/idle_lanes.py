@@ -28,8 +28,8 @@ LANES = {
     "local": {"L1": "sample_project", "L2": "sample_project2", "L3": "sample_project3", "L4": "sample_project4", "L5": "sample_project5", "L6": "sample_project6",
               "L7": "ExampleOrg-deployment", "L8": "ExampleOrg-deployment2", "L9": "ExampleOrg-deployment3"},
     "192.0.2.43": {"L10": "remote-l10", "L13": "remote-l13", "L16": "remote-l16", "L19": "remote-l19"},
-    "192.0.2.130": {"L12": "remote-l12", "L14": "remote-l14", "L20": "remote-l20"},
-    "192.0.2.138": {"L11": "remote-l11", "L15": "remote-l15", "L17": "remote-l17", "L18": "remote-l18", "L21": "remote-l21"},
+    "192.0.2.138": {"L11": "remote-l11", "L12": "remote-l12", "L14": "remote-l14", "L15": "remote-l15", "L17": "remote-l17", "L18": "remote-l18",
+                  "L20": "remote-l20", "L21": "remote-l21"},   # one machine on node_b since 25 Dec 2026; 192.0.2.130 is off and kept
 }
 IDLE_MIN, WAIT_MIN, AGAIN_MIN, EVERY_S = 5, 15, 15, 120
 

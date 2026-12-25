@@ -60,7 +60,7 @@ conf = os.path.join(T, "hm.conf"); open(conf, "w").write("# c\nworker_b rcmd:u /
 hs = S.host_sources(conf, "/m")
 check("snapshot: one source per host, live/host-<name>, its subfolders in order", hs == [("host-node_a", "/m/node_a", ["l9tc"]), ("host-worker_b", "/m/worker_b", ["locks", "tools"])])
 check("snapshot: no conf file, no host sources", S.host_sources(os.path.join(T, "none"), "/m") == [])
-check("snapshot: the real conf names worker_b, node_a and both node_b hosts", {e[0] for e in S.host_sources()} >= {"host-worker_b", "host-node_a", "host-node_b-1", "host-node_b-2"})
+check("snapshot: the real conf names worker_b, node_a and node_b", {e[0] for e in S.host_sources()} >= {"host-worker_b", "host-node_a", "host-node_b-2"})
 check("the real conf covers node_a ~/bin (L7's prepush-trim.py and its test, 16 Dec)", C.remote_kind("node_a", "/home/reviewer/bin/prepush-trim.py", C.conf_lines())[0] in ("RECORDED", "LAG"))
 check("the real conf covers worker_b /home/builduser/REHEARSAL-44 (the release-44 rehearsal runner, 18 Dec)", C.remote_kind("worker_b", "/home/builduser/REHEARSAL-44/run-reh44-r1.sh", C.conf_lines())[0] in ("RECORDED", "LAG"))
 check("the real conf covers worker_b REHEARSAL-44-R2/run (the second rehearsal runner, 18 Dec)", C.remote_kind("worker_b", "/home/builduser/REHEARSAL-44-R2/run/run-reh44-r1.sh", C.conf_lines())[0] in ("RECORDED", "LAG"))
