@@ -4,7 +4,9 @@ writes that one file, by rename).
 
 A lane hands work over as a git bundle in /var/tmp/xo-handoff on its own machine; lane 6 opens the pull request. 25 Dec 2026: of 78 such bundles on the two
 remote machines, lane 6 had never been told of 65. A bundle is listed when its head is in no pull request, is not on main, is no older step of a head lane 6
-holds, is the newest of its line (the file name without its head and number), and its name does not mark it as a proof (red, pics, probe, ...).
+holds, is the newest of its line (the file name without its head and number), its name does not mark it as a proof (red, pics, probe, ...),
+and no lane put a .SUPERSEDED, .HELD, .WITHDRAWN or like mark beside it (25 Dec: the first list named l16's fb95a10c12, held for the Captain).
+If a machine cannot be read, its marks are unknown too: the last line says NOT READ.
 Columns: made (AEDT), minutes, machine, head, path, when lane 6 was first told (its file name or head in lane 6's transcript) or `never`.
 Lane 6 reading this list counts as told: from then on read the `told over 60 min ago` figure.
 Limits: names and heads are compared, not content, so a bundle joined into another under a new name is still listed. A bundle held on purpose is listed too.
@@ -16,7 +18,9 @@ HOSTS = ('192.0.2.43', '192.0.2.138')
 L6 = os.path.expanduser('~/.claude/projects/-home-developer-src-sample_project6/*.jsonl')
 HEADS = '/var/tmp/example-lane/rr/pr-heads.tsv'
 SCAN = ('for f in $(find /var/tmp/xo-handoff /var/tmp/l6-share -maxdepth 2 -name "*.bundle" -mmin -%d 2>/dev/null); do '
-        'echo "$(stat -c %%Y "$f")|$(timeout 5 git bundle list-heads "$f" 2>/dev/null | head -1 | cut -c1-40)|$f"; done; echo SCAN-END')
+        'echo "$(stat -c %%Y "$f")|$(timeout 5 git bundle list-heads "$f" 2>/dev/null | head -1 | cut -c1-40)|$f"; done; '
+        'find /var/tmp/xo-handoff /var/tmp/l6-share -maxdepth 2 2>/dev/null | grep -E "%s" | sed "s/^/MARK|/"; echo SCAN-END')
+MARK = r'\.(SUPERSEDED|HELD|HOLD|WITHDRAWN|DEAD|DO-NOT-LAND)'   # a lane's word beside its bundle: x.SUPERSEDED, x.bundle.SUPERSEDED-by-y
 PROOF = re.compile(r'(^|[-_.])(classred|red|pics?|diag|probe|nullprobe|focusprobe|focus|mark|combined|rows|superseded)([-_.]|\d|$)|probe|^view', re.I)
 SHA = re.compile(r'[0-9a-f]{40}$')
 aedt = lambda t: time.strftime('%H:%M', time.gmtime(t + 39600))
@@ -27,7 +31,12 @@ def family(name):
     return re.sub(r'[-.][0-9a-f]{8,40}(?=[-.]|$)|\.bundle$', '', re.sub(r'(\.bundle)$', '', name)).rstrip('0123456789').rstrip('-v') or name
 
 
-def waiting(bundles, closed, now, hours):
+def marked(paths):
+    """Bundle names, without .bundle, that a lane marked as not to land. One mark on any machine counts for all."""
+    return {re.split(MARK, os.path.basename(p))[0].removesuffix('.bundle') for p in paths if re.search(MARK, os.path.basename(p))}
+
+
+def waiting(bundles, closed, now, hours, dead=()):
     """bundles: (made, machine, head, path). closed: heads in a pull request, on main, or an older step of a held head. Newest of each line only."""
     first, newest = {}, {}
     for b in bundles:
@@ -38,6 +47,7 @@ def waiting(bundles, closed, now, hours):
     for h, b in first.items():
         n = os.path.basename(b[3])
         if h in closed or b[0] < now - hours * 3600 or PROOF.search(n) or newest[family(n)][2] != h: continue
+        if any(os.path.basename(x[3])[:-len('.bundle')] in dead for x in bundles if x[2] == h): continue   # marked under any name it has
         out.append(b)
     return sorted(out)
 
@@ -70,14 +80,15 @@ def pr_commits(hours):
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('hours', nargs='?', type=float, default=14); ap.add_argument('--out'); a = ap.parse_args()
-    now = time.time(); B = []; bad = []
+    now = time.time(); B = []; bad = []; marks = []
     for host in ('local',) + HOSTS:
-        s = SCAN % int(a.hours * 60 + 720)
+        s = SCAN % (int(a.hours * 60 + 720), MARK.replace('\\', '[').replace('[.', '[.]', 1))
         cmd = ['bash', '-c', s] if host == 'local' else ['ssh', '-n', '-i', KEY, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', 'developer@' + host, s]
         try: o = run(cmd).stdout
         except subprocess.TimeoutExpired: o = ''
         if 'SCAN-END' not in o: bad.append(host)
         for l in o.splitlines():
+            if l.startswith('MARK|'): marks.append(l[5:]); continue
             x = l.split('|', 2)
             if len(x) == 3 and SHA.match(x[1]): B.append((int(x[0]), host, x[1], x[2]))
     closed = pr_commits(a.hours) | {l.split()[1] for l in open(HEADS) if l[0] != '#'}
@@ -88,7 +99,7 @@ def main():
     held = [l.split()[0] for l in ok.splitlines() if ' commit ' in l]
     g = subprocess.run(['git', '-C', REPO, 'rev-list', '--parents', '--since=5 days ago', '--stdin'], input='\n'.join(set(have) | set(held)), capture_output=True, text=True).stdout
     for l in g.splitlines(): closed.update(l.split()[1:])   # a parent of any held commit is an older step of it
-    W = waiting(B, closed, now, a.hours)
+    dead = marked(marks); W = waiting(B, closed, now, a.hours, dead)
     f = max(glob.glob(L6), key=os.path.getmtime); L = []
     for l in open(f, errors='replace'):
         m = re.search(r'"timestamp":"([^"]{19})', l)
