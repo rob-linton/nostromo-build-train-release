@@ -96,6 +96,28 @@ class Workflows(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 fr.rest_files("main", bad)
 
+    def test_a_run_with_no_codeql_verdict_line_is_red_by_name(self):
+        part = "BUILDCHECK-VERDICT step=codeqlpart verdict=PASS executed=9 head=aaaaaaaa part=1 scanned, NOT GRADED: the verdict is step=codeql, in the job that joins the parts"
+        good = "2026-12-25T01:02:03.1234567Z BUILDCHECK-VERDICT step=codeql verdict=PASS executed=9 head=aaaaaaaa rust-source-files=9"
+        bad = "BUILDCHECK-VERDICT step=codeql verdict=FAIL executed=9 head=aaaaaaaa reason= part-2-missing"
+        row = lambda i, n, st="completed", c="success": [str(i), n, st, c, "", ""]
+        three = [row(1, "rest security")] + [row(n + 1, f"rest security-rust-{n}") for n in (1, 2, 3)]
+        everywhere = lambda t: lambda jid: t if jid == "9" else part
+        for jobs, text, want, words in (
+                (three + [row(9, "rest security-verdict")], good, True, "GREEN"),
+                (three, good, False, "the job rest security-verdict is not in the run"),                            # it never ran
+                (three + [row(9, "rest security-verdict", c="cancelled")], "", False, "printed 0 lines"),           # cut off
+                (three + [row(9, "rest security-verdict")], part, False, "printed 0 lines"),                        # a part's PASS is no verdict
+                (three + [row(9, "rest security-verdict", "in_progress", "null")], good, False, "no verdict"),
+                (three + [row(9, "rest security-verdict", c="failure")], bad, False, "part-2-missing"),
+                (three + [row(9, "rest security-verdict", c="failure")], good, False, "but the job ended failure"),
+                ([], "", False, "the job rest security is not in the run"),
+                ([row(9, "rest security")], good, True, "GREEN")):                                                  # the runs before the split
+            ok, line = fr.codeql_verdict(jobs, everywhere(text))
+            self.assertIs(ok, want, line)
+            self.assertIn(words, line)
+            self.assertTrue(line.startswith("CODEQL GREEN" if want else "CODEQL RED"), line)
+
     def test_the_light_job_knows_the_verdict_job_too(self):
         # run.sh's own check that each step has exactly one job, on the workflow as built, and with the verdict job taken out
         body = re.search(r"(?ms)^every_step_has_a_job\(\) \{.*?^    if \(k!=1\).*?$", fr.read("run.sh"))[0]

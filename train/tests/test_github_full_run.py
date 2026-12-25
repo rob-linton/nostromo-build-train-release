@@ -12,6 +12,9 @@ D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "github-full-
 spec = importlib.util.spec_from_file_location("fullrun", os.path.join(D, "fullrun.py"))
 fr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fr)
+_p = importlib.util.spec_from_file_location("buildcheck_parts", os.path.join(D, "buildcheck_parts.py"))
+parts = importlib.util.module_from_spec(_p)
+_p.loader.exec_module(parts)
 
 
 class Workflows(unittest.TestCase):
@@ -44,7 +47,7 @@ class Workflows(unittest.TestCase):
     def test_cluster_only_tests_are_not_daily_but_can_be_named(self):
         g = lambda f: yaml.safe_load(f[".github/workflows/full-run-rest.yml"][1])["jobs"]["rest"]["strategy"]["matrix"]["group"]
         self.assertNotIn("api-cluster", g(fr.rest_files("main")))
-        self.assertEqual(len(g(fr.rest_files("main"))), 16)
+        self.assertEqual(len(g(fr.rest_files("main"))), 19)
         self.assertEqual(g(fr.rest_files("main", ["api-cluster"])), ["api-cluster"])
 
     def test_the_key_cache_option_is_asked_for_only_where_the_branch_has_it(self):
@@ -59,14 +62,77 @@ class Workflows(unittest.TestCase):
         got = {}
         for b in ("main", "int"):
             lines = [l for l in open(os.path.join(d, f"steps.{b}.txt")).read().split("\n") if l.startswith("T:buildcheck-")]
-            self.assertEqual(len(lines), 12, b)
+            self.assertEqual(len(lines), 15, b)
             pins = {m for l in lines for m in re.findall(r"opt/buildcheck/lib/([0-9a-f]{16})", l)}
             self.assertEqual(len(pins), 1, (b, pins))
             got[b] = lines
         self.assertEqual(got["main"], got["int"])
         live = "/var/tmp/example-lane/rr/lintcut/buildcheck-steps.txt"   # the cut's copy (lane 6): compared when this box has it
         if os.path.exists(live):
-            self.assertEqual(got["main"], [l for l in open(live).read().split("\n") if l], "re-pin from rr/lintcut/buildcheck-steps.txt")
+            cut = [l for l in open(live).read().split("\n") if l]
+            self.assertEqual(got["main"], parts.parts(cut), "run buildcheck_parts.py --write: it makes these lines from rr/lintcut/buildcheck-steps.txt")
+            old, new = parts.bundle(cut[0])[1], parts.bundle(got["main"][0])[1]
+            self.assertEqual(old["codeql-baseline.tsv"], new["codeql-baseline.tsv"])   # the same waivers, to the byte
+
+    def test_codeql_rust_is_three_jobs_and_one_verdict_job_that_always_runs(self):
+        # 25 Dec 2026: one job for all three parts was near the 355 minutes a job may take
+        wf = lambda f: yaml.safe_load(f[".github/workflows/full-run-rest.yml"][1])["jobs"]
+        d = wf(fr.rest_files("main"))
+        g = d["rest"]["strategy"]["matrix"]["group"]
+        self.assertEqual([x for x in g if x.startswith("security")], ["security", "security-rust-1", "security-rust-2", "security-rust-3"])
+        self.assertEqual((d["join"]["needs"], d["join"]["if"], d["join"]["strategy"]["matrix"]["group"]), ("rest", "${{ always() }}", ["security-verdict"]))
+        self.assertNotIn("fail-fast", str(d["join"]["strategy"]))
+        steps = {l[2:].split("|")[0]: l for l in fr.read("steps.main.txt").splitlines() if l.startswith("T:buildcheck-")}
+        self.assertIn("BUILDCHECK_CODEQL_JOIN=$HOME/fr-parts bash $D/buildcheck.sh codeql)", steps["buildcheck-codeql"])
+        for n in (1, 2, 3):
+            self.assertIn(f"BUILDCHECK_CODEQL_PART={n} bash $D/buildcheck.sh codeqlpart)", steps[f"buildcheck-codeqlpart-{n}"])
+        # a hand run of the security group gets the parts and the verdict; one of other groups gets neither; a part alone is refused
+        h = wf(fr.rest_files("main", ["security"]))
+        self.assertEqual(h["rest"]["strategy"]["matrix"]["group"], ["security", "security-rust-1", "security-rust-2", "security-rust-3"])
+        self.assertIn("join", h)
+        self.assertEqual(list(wf(fr.rest_files("main", ["light"]))), ["rest"])
+        self.assertEqual(list(wf(fr.rest_files("main", steps=["one|cargo test a"]))), ["rest"])
+        for bad in (["security-rust-2"], ["security-verdict"]):
+            with self.assertRaises(SystemExit):
+                fr.rest_files("main", bad)
+
+    def test_a_run_with_no_codeql_verdict_line_is_red_by_name(self):
+        part = "BUILDCHECK-VERDICT step=codeqlpart verdict=PASS executed=9 head=aaaaaaaa part=1 scanned, NOT GRADED: the verdict is step=codeql, in the job that joins the parts"
+        good = "2026-12-25T01:02:03.1234567Z BUILDCHECK-VERDICT step=codeql verdict=PASS executed=9 head=aaaaaaaa rust-source-files=9"
+        bad = "BUILDCHECK-VERDICT step=codeql verdict=FAIL executed=9 head=aaaaaaaa reason= part-2-missing"
+        row = lambda i, n, st="completed", c="success": [str(i), n, st, c, "", ""]
+        three = [row(1, "rest security")] + [row(n + 1, f"rest security-rust-{n}") for n in (1, 2, 3)]
+        everywhere = lambda t: lambda jid: t if jid == "9" else part
+        for jobs, text, want, words in (
+                (three + [row(9, "rest security-verdict")], good, True, "GREEN"),
+                (three, good, False, "the job rest security-verdict is not in the run"),                            # it never ran
+                (three + [row(9, "rest security-verdict", c="cancelled")], "", False, "printed 0 lines"),           # cut off
+                (three + [row(9, "rest security-verdict")], part, False, "printed 0 lines"),                        # a part's PASS is no verdict
+                (three + [row(9, "rest security-verdict", "in_progress", "null")], good, False, "no verdict"),
+                (three + [row(9, "rest security-verdict", c="failure")], bad, False, "part-2-missing"),
+                (three + [row(9, "rest security-verdict", c="failure")], good, False, "but the job ended failure"),
+                ([], "", False, "the job rest security is not in the run"),
+                ([row(9, "rest security")], good, True, "GREEN")):                                                  # the runs before the split
+            ok, line = fr.codeql_verdict(jobs, everywhere(text))
+            self.assertIs(ok, want, line)
+            self.assertIn(words, line)
+            self.assertTrue(line.startswith("CODEQL GREEN" if want else "CODEQL RED"), line)
+
+    def test_the_light_job_knows_the_verdict_job_too(self):
+        # run.sh's own check that each step has exactly one job, on the workflow as built, and with the verdict job taken out
+        body = re.search(r"(?ms)^every_step_has_a_job\(\) \{.*?^    if \(k!=1\).*?$", fr.read("run.sh"))[0]
+        for cut_join, want in ((False, 0), (True, 1)):
+            with tempfile.TemporaryDirectory() as t:
+                files = fr.rest_files("main")
+                for path, (_m, text) in files.items():
+                    if cut_join and path.endswith("full-run-rest.yml"):
+                        text = re.sub(r"\n  # JOIN-BEGIN.*?# JOIN-END", "", text, flags=re.S)
+                    os.makedirs(os.path.dirname(os.path.join(t, path)), exist_ok=True)
+                    with open(os.path.join(t, path), "w") as f:
+                        f.write(text)
+                r = subprocess.run(["bash", "-c", f"REPO={t}; H={t}/.github/full-run\n{body}\nevery_step_has_a_job"], capture_output=True, text=True)
+                self.assertEqual(r.returncode, want, r.stdout[-400:] + r.stderr[-400:])
+                self.assertEqual("buildcheck-codeql::this step is in 0 jobs" in r.stdout, cut_join)
 
     def test_main_runs_the_crypto_key_cache_files_in_the_gated_group(self):
         # 18 Dec 2026 look-back: pr_2026_12_16_kms_local_key_cache_tests compiled to nothing in every job (XO)

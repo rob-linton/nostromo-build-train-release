@@ -24,7 +24,7 @@ step() { local n=$1 c=$2 log t0 rc s; log="$OUT/$(echo "$n" | tr -c 'A-Za-z0-9_.
 must_run() { case "$G" in crates-*) printf '%s\n' "whole-unit-$G" "whole-integration-$G" ;; esac
   awk -F'\t' -v g="$G" 'FNR==NR {if ($1==g) r[++n]=$2; next} /^T:/ {l=substr($0,3); sub(/[|].*/,"",l); for (i=1;i<=n;i++) if (l ~ r[i]) print l}' "$H/groups.tsv" "$H/steps.txt"; }
 # a step of the list that no job of a whole run takes, or that two take, is a red, and so is a job list that cannot be read. api-cluster runs by name only.
-every_step_has_a_job() { local m; m=$(sed -n 's/^ *group: \[\(.*\)\]$/ \1 /p' "$REPO/.github/workflows/full-run-rest.yml" | tr -d ,)
+every_step_has_a_job() { local m; m=$(sed -n 's/^ *group: \[\(.*\)\]$/ \1 /p' "$REPO/.github/workflows/full-run-rest.yml" | tr -d ',\n')
   [ -n "${m// /}" ] || { echo "::error::the workflow's list of jobs could not be read"; return 1; }
   case "$m" in *" crates-a "*) ;; *) return 0 ;; esac   # a hand run of some groups
   awk -F'\t' -v m="$m" 'FNR==NR {g[++n]=$1; r[n]=$2; next} /^T:/ {l=substr($0,3); sub(/[|].*/,"",l); if (l=="whole" || l=="api" || l=="api-cluster") next; seen++; k=0; for (i=1;i<=n;i++) if (l ~ r[i] && index(m," " g[i] " ")) k++

@@ -6,6 +6,7 @@
   fullrun.py only  <main|int> <sha> <suffix> --os <24.04|26.04> --step 'label|command' [--step ...] [--dry]
   fullrun.py log   <run> <job name regex> [--out DIR]
   fullrun.py watch <run> [<run> ...]
+  fullrun.py security <run>        the CodeQL Rust verdict of a run, one line; exit 0 only for a verdict line that says PASS
   fullrun.py cost  [--month YYYY-MM]
   fullrun.py clean [--read NAME,NAME] [--delete]
 
@@ -305,6 +306,28 @@ def log(run, regex, out):
         print(f"{name}: {concl}{' | MACHINE: ' + lost if lost else ''} | {path}")
 
 
+def codeql_verdict(jobs, text_of):
+    """(green, one line) for a rest run. The verdict is the ONE line "BUILDCHECK-VERDICT step=codeql verdict=..." printed by the job that joins
+    the parts (before 25 Dec 2026: by the job security). No such line is a red by name; a part's own "step=codeqlpart ... NOT GRADED" never counts."""
+    by = {j[1]: j for j in jobs}
+    split = any(n.startswith("rest security-") for n in by)
+    name = "rest security-verdict" if split else "rest security"
+    if name not in by:
+        return False, f"CODEQL RED: no verdict, the job {name} is not in the run"
+    jid, _n, status, concl = by[name][:4]
+    text = re.sub(r"(?m)^[0-9T:.-]+Z ", "", re.sub(r"\x1b\[[0-9;]*[mK]", "", text_of(jid) or ""))
+    said = set(re.findall(r"(?m)^BUILDCHECK-VERDICT step=codeql verdict=.*$", text))
+    if status != "completed" or len(said) != 1:
+        return False, f"CODEQL RED: no verdict, the job {name} ({concl if status == 'completed' else status}) printed {len(said)} lines BUILDCHECK-VERDICT step=codeql"
+    line = said.pop()
+    ok = line.startswith("BUILDCHECK-VERDICT step=codeql verdict=PASS ") and concl == "success"
+    return ok, f"CODEQL {'GREEN' if ok else 'RED'}: {line}" + ("" if ok or "verdict=FAIL" in line else f" but the job ended {concl}")
+
+
+def security(run):
+    return codeql_verdict(jobs_of(run), lambda jid: gh("api", "--allow-escape-sequences", f"repos/{GH}/actions/jobs/{jid}/logs"))
+
+
 def watch(runs):
     seen = set()
     while True:
@@ -322,6 +345,8 @@ def watch(runs):
                 if run not in seen:
                     seen.add(run)
                     print(f"{time.strftime('%H:%MZ', time.gmtime())} RUN ENDED {branch} {concl} {run}", flush=True)
+                    if any(j[1].startswith("rest security") for j in jobs_of(run)):
+                        print(security(run)[1], flush=True)
         if ended == len(runs):
             return
         time.sleep(90)
@@ -343,6 +368,7 @@ def main(argv):
             q.add_argument("--step", action="append", required=True)
     q = sub.add_parser("log"); q.add_argument("run"); q.add_argument("regex"); q.add_argument("--out", default="/tmp/fullrun-logs")
     q = sub.add_parser("watch"); q.add_argument("runs", nargs="+")
+    q = sub.add_parser("security"); q.add_argument("run")
     q = sub.add_parser("last-daily"); q.add_argument("branch", choices=("main", "int"))
     q = sub.add_parser("cost"); q.add_argument("--month", default=time.strftime("%Y-%m", time.gmtime()))
     q = sub.add_parser("clean"); q.add_argument("--read", default=""); q.add_argument("--delete", action="store_true")
@@ -356,6 +382,10 @@ def main(argv):
         return log(a.run, a.regex, a.out)
     if a.cmd == "watch":
         return watch(a.runs)
+    if a.cmd == "security":
+        ok, line = security(a.run)
+        print(line)
+        sys.exit(0 if ok else 1)
     if a.cmd == "last-daily":
         print(last_daily(a.branch) or "")
         return

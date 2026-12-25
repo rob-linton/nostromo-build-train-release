@@ -12,5 +12,9 @@ package	^(check-sampleci-package-manifest)$
 gates	^(governance-safety-battery|check-retrieval-eval|config-safety-battery|check-vector-ux-acceptance|check-vector-wire-conformance|milvus-pymilvus-e2e)$
 light	^(check-share-cap-guard|check-gate-nonvacuity-floors|test-secrets-off-argv-s13y|test-sampleci-memory-dropin|check-anchors|check-chat-design-citations|con-.*|img-.*|scr-.*)$
 lakekeeper	^(build-lakekeeper|test-lakekeeper-warehouse-heal)$
-security	^(buildcheck-.*)$
+security	^buildcheck-(tools|trivy|spdx|cdx|cosign|audit|fips|osv|dartfmt|codeqljs|cleanup)$
+security-rust-1	^buildcheck-codeqlpart-1$
+security-rust-2	^buildcheck-codeqlpart-2$
+security-rust-3	^buildcheck-codeqlpart-3$
+security-verdict	^buildcheck-codeql$
 crates-b	^lane-ignored$
