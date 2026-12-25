@@ -1,6 +1,6 @@
 # api-one-build (A270): one build of sample_project-api per row
 
-State: staged 25 Dec 2026, measured, not installed. For lane 6.
+State: live since 25 Dec 2026 18:36:53 AEDT (lane 6).
 
 **Why.** Cargo builds sample_project-api again for each different feature set in a row. On 24 to 25 Dec 2026 that was 83.2 row-hours in 24 h of
 second and later builds over 4 minutes. In about 70% of rows the `T:sample_project-api-named` step has `--features test-license-injection`, so an

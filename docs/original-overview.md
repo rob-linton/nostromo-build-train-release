@@ -400,6 +400,7 @@ State at 11:45Z on 12 Dec 2026. What each one changes, in full: `docs/STATE-2026
 | `rr/UNION-SKIP-OFF`, `rr/UNION-SKIP-INT-OFF` (absent) | Present: the union check runs again before a merge into main, or into integration | Absent is the live state: no union check |
 | `rr/AUTO-ONE-OFF` (absent) | Present: auto-one stops placing the one test row per ready head | Absent is the live state |
 | `rr/SAMPLE_STORAGE-SHARE-OFF` (present since 25 Dec 2026, the observer) | Present: the storage test step builds with its own features (A269 off; retired) | Present is the live state; do not remove it |
+| `rr/API-ONE-BUILD-OFF` (absent) | Present: each sample_project-api test step builds with exactly the features it names (A270 off) | Absent is the live state |
 | `rr/STRIP-AT-CUT-OFF` (absent) | Present: rows keep the steps that `rr/moved-to-cut.txt` names | Absent is the live state |
 | `rr/DRAFT-ONE-OFF` (absent) | Present: a draft may get more than its one quick row | Absent is the live state |
 | `rr/KEPT-WT-OFF` (absent) | Present: the kept-worktree trial on slot `n` ends at the next launch | Absent is the live state |
