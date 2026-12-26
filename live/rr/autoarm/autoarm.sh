@@ -45,6 +45,7 @@ if [ ! -e $A/OLDEST-FIRST-OFF ]; then aaFS=$A/first-seen.tsv; aanow=$(date +%s);
   J=$(echo "$J" | while read -r p H rest; do
       e=$(awk -F'\t' -v p="$p" -v h="${H:0:8}" '$1==p && $2==h {print $3; exit}' $aaFS); [ -n "$e" ] || { e=$(grep -m1 -F "#$p ${H:0:8} " $LG 2>/dev/null | cut -c1-20); e=$(date -d "${e:-now}" +%s 2>/dev/null || echo $aanow); printf '%s\t%s\t%s\n' "$p" "${H:0:8}" "$e" >> $aaFS; }
       c=1; awk -v p="$p" '$1==p {f=1} END {exit !f}' $RR/crit-prs.txt 2>/dev/null && c=0
+      [ $c = 1 ] && case "$rest" in *",hold,"*) c=2;; esac   # A309, optimiser 26 Dec: a change with the hold label cannot merge yet, so it takes an arm place after those that can
       echo "$c $e $p $H $rest"; done | sort -k1,1n -k2,2n -k3,3n | cut -d' ' -f3-)
   aak=$(tail -n 2000 $aaFS); printf '%s\n' "$aak" > $aaFS.tmp && mv $aaFS.tmp $aaFS; fi
 nact=$(grep -c . <<< "$live"); free=$(( ARM_PER_HOST * ARM_HOSTS - nact )); [ $free -lt 0 ] && free=0

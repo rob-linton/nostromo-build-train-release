@@ -43,7 +43,11 @@ LONG_CAP = {"scripts/test-monitoring-vector-targets.sh": 2700,
             "scripts/test-ExampleOrg-io-feature-battery-redproof.sh": 2700,
             # L6 23 Dec (XO GO + observer): 79 kept self-test results p90 817 s, max 862 s under the 900 s default; one TIMEOUT
             # (#88918 026348e4, 07:38Z) at worker_b load ~100 on 48 cores. 1800 s = 2.2x p90; the check itself is unchanged.
-            "scripts/full-surface-classification-lane.sh --self-test": 1800}
+            "scripts/full-surface-classification-lane.sh --self-test": 1800,
+            # Optimiser 26 Dec (XO 16:17 AEDT): 7 of these two hit 900 s today and refused finished heads for that alone. The sweep passed at
+            # 738 to 899 s; the provisioner self-test takes 1,865 to 2,038 s as a row of its own. Both checks are unchanged.
+            "scripts/test-pipe-grep-sweep.sh": 3600,
+            "scripts/check-vector-rag-provisioner-selftest.sh": 3600}
 # L6 6 Dec (XO GO): each gate runs in its OWN process group (start_new_session). On timeout the whole group gets SIGTERM, then
 # SIGKILL after GATE_KILL_GRACE s, so a gate's background children (the ExampleOrg-io stub appliance: 3 leaked on worker_a when
 # subprocess.run SIGKILLed only the gate's bash and its EXIT trap never ran) die with it. If the runner itself is stopped
