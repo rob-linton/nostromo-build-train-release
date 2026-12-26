@@ -1,6 +1,6 @@
 # hand-slot-ledger (A295): a hand row's slot is known to the picker at once
 
-**State: STAGED 26 Dec 2026, 11:19 AEDT. Not live.** Direction: the observer, 11:13 AEDT ("a hand launch enters its slot in the picker's ledger: YES to
+**State: LIVE since 26 Dec 2026, 11:25:49 AEDT (lane 6).** Direction: the observer, 11:13 AEDT ("a hand launch enters its slot in the picker's ledger: YES to
 writing it"; reversible by the Captain). Route: the observer reads, then lane 6 installs (`rr/slotdefault.sh`, e73dd1133315753d -> bcb5e256fc417e7b).
 
 In plain English: lane 6 starts some rows by hand on a slot it names. The picker sees such a row only when it stands on the build machine, some seconds
