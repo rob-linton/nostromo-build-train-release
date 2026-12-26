@@ -4368,6 +4368,21 @@ def fg_targets(d, unit, pkg):
     return 'shared'   # no -p and no manifest: the cwd's package or workspace (cannot tell which)
 
 FGM_FILE = '/var/tmp/lane-nine/feature-gate-missing.json'   # XO 6 Dec (L6 autolaunch): written by the timer's --sign --queue round only
+FGM_KEEP_S = 86400
+def fgm_next(old, res, now):
+    """Pure. The next FEATURE-GATE-MISSING entries. A judged change: its own (none when nothing is missing); a skipped one keeps its entry while its head
+    is the same. A change that was not in this round (held ones come every third round, optimiser 26 Dec 2026) keeps its entry for a day from the last
+    round it was in: every reader compares the entry's head with the change's, so an entry of a moved or closed change is never used."""
+    new = {}
+    for p, r in res.items():
+        o = old.get(str(p))
+        if r.get('skipped'):
+            if isinstance(o, dict) and o.get('head') == r.get('head'): new[str(p)] = dict(o, seen=int(now))
+        elif r.get('fgmissing'): new[str(p)] = dict(head=r['head'], missing=r['fgmissing'], seen=int(now))
+    judged = {str(p) for p in res}
+    for p, o in old.items():
+        if p not in judged and isinstance(o, dict) and 0 <= now - o.get('seen', now) < FGM_KEEP_S: new[p] = dict(o, seen=o.get('seen', int(now)))
+    return new
 
 def fg_missing(unit, info, files):
     """Pure. READ-ONLY output for a crate the FEATURE-GATE rule refused (XO 6 Dec, for L6's autolaunch): the row it needs, as
@@ -8316,11 +8331,7 @@ def main():
     if sign and queue:   # XO 6 Dec: the per-run FEATURE-GATE-MISSING file (L6 autolaunch); a skipped PR keeps its entry while its head is unchanged
         try: old = json.load(open(FGM_FILE))
         except (OSError, ValueError): old = {}
-        new = {}
-        for p, r in res.items():
-            if r.get('skipped'):
-                if str(p) in old and old[str(p)].get('head') == r.get('head'): new[str(p)] = old[str(p)]
-            elif r.get('fgmissing'): new[str(p)] = dict(head=r['head'], missing=r['fgmissing'])
+        new = fgm_next(old, res, time.time())
         try:
             with open(FGM_FILE + '.new', 'w') as fh: json.dump(dict(new, _written=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())), fh, indent=1)
             os.replace(FGM_FILE + '.new', FGM_FILE)
