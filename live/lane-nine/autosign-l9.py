@@ -127,6 +127,16 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
     BEGIN{ rst() } /^== rc=[0-9]+ /{ if (raw != "") { r=raw; rst(); while ((getline l < r) > 0) an(l); close(r) } if (nd) print "@@RB " F " " $3 " nd=" nd " " last; rst(); next }
     { if (match($0, /RAW=\/[^ ;]+/)) { rp=substr($0, RSTART+4, RLENGTH-4); if ((getline rpl < rp) >= 0) { close(rp); raw=rp } }; an($0) }' "$f"   # Captain GO 23 Dec (routing-eval own diff): per step, the T:routing-eval-base-digests step's "base digests at <merge-base>:" line(s) (distinct count + the last)
   awk -v F="$f" 'NR==FNR { if ($0 ~ /^== rc=/) p1++; else if ($0 ~ /^GATE-CMD T:[^ ]+ [^ ]+/) { g=$0; sub(/^GATE-CMD /, "", g); split(g, ga, " "); gx[p1 SUBSEP ga[2]]=gx[p1 SUBSEP ga[2]] "\001" g; if (ga[1] ~ /\+self-test$/ && (g == ga[1] " " ga[2] " --self-test" || g == ga[1] " " ga[2] " --selftest" || g == ga[1] " " ga[2] " self-test" || g == ga[1] " " ga[2] " selftest")) stc[p1 SUBSEP ga[2]]=1 }; next } /GATEEV-VERDICT script=/{ l=$0; sub(/^.*GATEEV-VERDICT /, "", l); sc=l; sub(/^script=/, "", sc); sub(/ .*$/, "", sc); s0=sc; if ((p2 SUBSEP s0) in stc) { sc=s0 "+--self-test"; sub(/^script=[^ ]+/, "script=" sc, l) }; if (!(l in seen)) { seen[l]=1; print "@@G " F " " l; print "@@GF " F " " sc " " prev; vq=0; for (k=0; k<rn && k<30; k++) if (rg[k] !~ /^test [^ ]+ \.\.\. ok$/ && tolower(rg[k]) ~ /skip|partial|not-run|not run|(^|[^0-9])0 tests|running 0([^0-9]|$)|executed=0([^0-9]|$)|executed_tests=0([^0-9]|$)|no-op|nothing to|verdict=fail|verdict=partial/) vq++; print "@@GV " F " " sc " vac=" vq " tail=" tb " rn=" rn; for (k in ct) print "@@GC " F " " sc " " k; n=split(gx[p2 SUBSEP s0], gl, "\001"); for (i=2; i<=n; i++) print "@@GX " F " " sc " " gl[i]; for (i=0; i<ngb; i++) print "@@GB " F " " sc " " gb[i] }; ngb=0; next } /^== rc=/{ for (k in ct) delete ct[k]; p2++; tb=0; rn=0; ngb=0 } /^-- tail$/{ tb=1; rn=0 } /^GATE-CMD T:[^ ]+ [^ ]+/{ next } /^ *CANNOT-TELL(: |.+ [0-9]+ workspace\(s\) ran a test)/{ c=$0; sub(/^ +/, "", c); ct[c]=1 } /^ *test [^ ]+ \.\.\. CANNOT-TELL: /{ c=$0; sub(/^.* \.\.\. CANNOT-TELL: /, "CANNOT-TELL: ", c); ct[c]=1 } /^GATEEV-BAD /{ b=$0; sub(/^GATEEV-BAD /, "", b); gb[ngb++]=b; next } /^GATEEV-STRICT script=/{ g=$0; sub(/^.*GATEEV-STRICT /, "", g); s2=g; sub(/^script=/, "", s2); sub(/ .*$/, "", s2); if ((p2 SUBSEP s2) in stc) sub(/^script=[^ ]+/, "script=" s2 "+--self-test", g); print "@@GS " F " " g; next } !/^GATEEV-BAD / && !/^check-tests-lane: restored [^ ]+ \(a test rewrote this tracked file during the run\)$/ && !/^KEEP-TMP dir=[^ ]+ kept=[0-9]+ rc=[0-9]+$/{ prev=$0; if (tb && $0 != "-- tail") { rg[rn %% 30]=$0; rn++ } }' "$f" "$f"   # XO 2 Dec gate-row evidence rule (L6 2 Dec: also the inline 'test X ... CANNOT-TELL: ' form, normalised); @@GF = the step's final output line (exact success map; XO 3 Dec, #85291: check-tests-lane.sh's trailing 'restored <path> (a test rewrote this tracked file during the run)' lines are skipped, CHANGES #385; XO 4 Dec GO (#85194): a keep-tmp row's trailing 'KEEP-TMP dir=<d> kept=<n> rc=<n>' bookkeeping line is skipped too); @@GC = its CANNOT-TELL: lines (route B)
+  # L9 27 Dec DLR: "@@RL <log> <script> n=<kept logs of this run> rl=<fewest distinct REAL CLI ok lines>". The row shows a 30-line tail, so the
+  # count comes from the whole kept output. GATE-LOG-KEPT names no row number and both scripts share one label: a kept log counts
+  # only when it ends on this script its own PASS line and holds as many ok lines as the verdict line says (a run without the real program holds fewer).
+  grep -hoE '^GATEEV-VERDICT script=deploy/(azure|cloudformation)/tests/deploy-lane-refusal-test\.sh rc=0 src=repo checks=[0-9]+ ' "$f" | sort -u | while read -r _ dls _ _ dlc; do
+    dls=${dls#script=}; dlc=${dlc#checks=}; case "$dls" in deploy/azure/*) dlw=azure;; *) dlw=cfn;; esac; dln=0; dlm=-1
+    dlp=$(grep -hE '^GATE-LOG-KEPT [^ ]+-deploy-lane-refusal-test( STEPSECS=[0-9]+)?$' "$f" | cut -d' ' -f2 | sort -u)
+    [ -n "$dlp" ] && [ "$(printf '%%s\n' "$dlp" | grep -c .)" = 1 ] && for dlf in "$dlp"-[0-9][0-9][0-9][0-9][0-9][0-9].log; do
+      [ -r "$dlf" ] && [ "$(tail -n 1 "$dlf")" = "deploy-lane-refusal-test ($dlw): PASS" ] && [ "$(grep -cE '^[[:space:]]*(ok|PASS)[[:space:]]' "$dlf")" = "$dlc" ] || continue
+      dlk=$(grep -E '^  ok   REAL CLI: ' "$dlf" | sort -u | grep -c .); dln=$((dln+1)); { [ "$dlm" = -1 ] || [ "$dlk" -lt "$dlm" ]; } && dlm=$dlk; done
+    echo "@@RL $f $dls n=$dln rl=$dlm"; done
   awk -v F="$f" 'function an(l,  b, n, k, g, gs, q, r2, m, i, a) { gsub(/\033\[[0-9;]*[A-Za-z]/, "", l)
       if (l ~ /^ *Doc-tests /) { cur=""; fcur=""; return }
       if (l ~ /^=== fold stem [A-Za-z0-9_]+ [A-Za-z0-9_]+ ===$/) { split(l, fa, " "); if (fst != "") fpois=1; fst=fa[4]; fpg=fa[5]; cur=""; fcur=""; return }   # L9 12 Dec FOLD (api test fold): the stem the next Running run belongs to
@@ -746,6 +756,18 @@ LLMADD_MIN_ARMS = 37
 assert _LLMADD not in GATE_SUCCESS_MAP_V2 and _LLMADD not in GATE_SUCCESS_MAP and _LLMADD not in GATE_ENV_DENY_V2, 'llmadd: already mapped'
 GATE_SUCCESS_MAP_V2[_LLMADD] = (r'^SAMPLECI-LLM-ADDON VERDICT=PASS arms=(?P<n>[1-9][0-9]*)$', lambda m: _n(m) if _n(m) >= LLMADD_MIN_ARMS else 0)
 GATE_ENV_DENY_V2[_LLMADD] = ['SAMPLECI_LLM_*', 'SYSTEMCTL', 'NO_START', 'NO_SOCKET', 'INF_ACTIVE', 'LLM_ACTIVE', 'AGAIN', 'STATE', 'DIED', 'HEALTH']   # not WAIT: every row header holds that word, and it only sets how many seconds the switch waits
+
+# L9 27 Dec DLR (observer 04:01 and 04:01:43 AEDT via XO; delegated, not the Captain's words): the two deploy-lane-refusal tests, whose own
+# end line is "deploy-lane-refusal-test (cfn): PASS" / "(azure): PASS". That line also ends a run whose real aws / az was missing, so it
+# credits only together with the test's "  ok   REAL CLI: " lines (the layer at _gate_evidence_v7). Being mapped here also takes both
+# out of GATE-INVERT, which would have credited a skip worded without a flagged word. rc 0 / bad 0 / sbad 0 / src=repo / bare command by
+# the v2 path. Denied header words: the tests' own seams. Fixture: stage-dlr/t.py.
+_DLR = {'deploy/cloudformation/tests/deploy-lane-refusal-test.sh': 'cfn', 'deploy/azure/tests/deploy-lane-refusal-test.sh': 'azure'}
+DLR_MIN_REAL = 2   # distinct "  ok   REAL CLI: " lines a full run prints (both scripts on main f5413d70); BASELINE is another line
+for g_ in _DLR:
+    assert g_ not in GATE_SUCCESS_MAP_V2 and g_ not in GATE_SUCCESS_MAP and g_ not in GATE_ENV_DENY_V2, 'dlr: already mapped'
+    GATE_SUCCESS_MAP_V2[g_] = (r'^deploy-lane-refusal-test \(%s\): PASS$' % _DLR[g_], lambda m: 1)
+    GATE_ENV_DENY_V2[g_] = ['SAMPLECI_EVX_HOOK', 'REAL_AWS', 'REAL_AZ', 'STUB_*', 'TD_CONFIRM']
 
 # XO 00:0xZ: a mapped gate that EXECUTES tests but whose green line carries no count must also show >= 1 executed test in the
 # same step (the collector's @@V count of that step's 'test result: ok. N passed' / nextest 'Summary ... N passed' lines);
@@ -1821,6 +1843,20 @@ def gate_evidence(ev):
         return 0, 'VERDICT=PASS with %s check line(s) counted, fewer than its %d arms (observer 03:49 AEDT 22 Dec)' % (k, RSENV_MIN_CHECKS)
     return k, w
 
+_gate_evidence_v7 = gate_evidence
+def gate_evidence(ev):
+    """L9 27 Dec DLR (observer 04:01:43 AEDT via XO): a deploy-lane-refusal step credits only with exactly one step command line and at
+    least DLR_MIN_REAL distinct "  ok   REAL CLI: " lines in its kept log (@@RL). Every other gate: unchanged."""
+    c, w = _gate_evidence_v7(ev)
+    s = ev.get('script')
+    if s not in _DLR or c < 1: return c, w
+    gi = ev.get('gi') or []
+    if len(gi) != 1: return 0, '%d step command line(s) for %s, needs exactly one' % (len(gi), s)
+    rl = ev.get('rl')
+    if not isinstance(rl, dict) or rl.get('n', 0) < 1: return 0, 'its PASS line stands, but no kept log of this very run was found, so its "ok   REAL CLI" lines were not read'
+    if rl['rl'] < DLR_MIN_REAL: return 0, 'its PASS line stands, but with %d "ok   REAL CLI" line(s), needs %d: the real program did not run' % (rl['rl'], DLR_MIN_REAL)
+    return ev.get('checks') or c, 'ok (its exact PASS line and %d "ok   REAL CLI" lines)' % rl['rl']
+
 HOST_STOPPED_DIR = '/var/tmp/lane-nine'   # injectable (fixtures set it to their temp dir, so a live HOST-STOPPED file cannot change them)
 
 # .70 L9 15 Dec NODE_DCOLLECT (XO order, the Captain's 01:00 AEDT node_d order; route (a), install first, observer review after):
@@ -1958,6 +1994,9 @@ def collect(h8s, fail=None):
             elif p[0] == '@@GC' and p[1] in logs and len(p) >= 3:   # XO 3 Dec route B: a gate step's CANNOT-TELL: lines
                 g = logs[p[1]].get('gateev', {}).get(p[2])
                 if g is not None: g.setdefault('ct', set()).add(' '.join(p[3:]))
+            elif p[0] == '@@RL' and p[1] in logs and len(p) == 5 and re.fullmatch(r'n=\d+', p[3]) and re.fullmatch(r'rl=-?\d+', p[4]):   # L9 27 Dec DLR
+                g = logs[p[1]].get('gateev', {}).get(p[2])
+                if g is not None and 'rl' not in g: g['rl'] = {'n': int(p[3][2:]), 'rl': int(p[4][3:])}
             elif p[0] == '@@GX' and p[1] in logs and len(p) >= 5:   # L9 5 Dec (observer 15:34/15:46): the step's "GATE-CMD T:<label> <script> <args>" lines
                 g = logs[p[1]].get('gateev', {}).get(p[2])
                 if g is not None: g.setdefault('gcmd', []).append((p[3], p[4], ' '.join(p[5:])))
@@ -5340,7 +5379,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-26.OMITTED_EMBEDDED_PAYLOAD:'   # L9 26 Dec LLMADD (observer via XO): a success-map entry for scripts/check-sampleci-llm-addon.sh, at least 37 arms
+GRADE_VERSION = '2026-12-27.OMITTED_EMBEDDED_PAYLOAD:'   # L9 27 Dec DLR (observer via XO): deploy-lane-refusal credits only on its exact PASS line with its REAL CLI lines
+# was: GRADE_VERSION = '2026-12-26.OMITTED_EMBEDDED_PAYLOAD:'   # L9 26 Dec LLMADD (observer via XO): a success-map entry for scripts/check-sampleci-llm-addon.sh, at least 37 arms
 # was: GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec LKTOOL (staged; the observer via XO to clear): a testless tool whose only change is its Cargo.lock takes the lockfile proof
 # was: GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec NXREAD2 (staged; the observer via XO to clear): an off-is-main list with no failed test of the tripwire's name refuses
 # was: GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec NXREAD (staged; the observer via XO to clear): INHERITED reads a red nextest step and the tripwire's listed differences
