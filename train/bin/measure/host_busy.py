@@ -2,8 +2,8 @@
 """host_busy.py [minutes]: how busy the build machine's processors are, from the load sampler's minute lines (~/train-v3/load-spikes.log). Read only.
 
 A free slot is not a free processor (the XO and lane 6, 26 Dec 2026 18:01 AEDT: 25 slots free, processors at 100%, more rows ordered because of the slots).
-Measured 24 to 26 Dec on the 96 processors: finished rows an hour stop growing at 28 to 31 server rows at once (about 42 rows in all, 83% busy);
-over that each row only takes longer. So from FULL percent on, more rows add nothing."""
+Measured 24 to 26 Dec on the 96 processors: finished rows an hour hardly grow over 28 to 31 server rows at once (about 42 rows in all, 83% busy):
+91 an hour there, 77 to 96 above it (96 from two half hours only), while each row takes longer. A record, not a trial. So from FULL percent on, more rows add nothing."""
 import calendar
 import os
 import re
