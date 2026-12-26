@@ -942,7 +942,8 @@ one VM on node_b and make it 12 CPU and 53GB of memory"; "So All fsp servers sho
   192.0.2.43 at 06:11:57 (L10, L13, L16, L19 ended; back 06:20:56), 192.0.2.138 at 06:46:46 (no route until about 06:51; L12, L15, L17, L18 ended, L14 and L20 stopped on a network error;
   all 21 at work at 06:55). Neither machine restarted, and `Automatic-Reboot` is not set on either. On 192.0.2.138 systemd-networkd came up with `/run/systemd/network/zzzz-dracut-default.network`
   on eth0 while NetworkManager runs too; both services are on, on both servers. That this is why the route was lost is likely, not proven. Next runs: a random minute, 192.0.2.43 about 06:28 on
-  27 Dec. This fleet box has the upgrade off since 10 Dec (A77, the Captain: [private quotation omitted]). **Asked of the Captain: the same on these two.** Nothing is changed until he says so.
+  27 Dec. This fleet box has the upgrade off since 10 Dec (A77, the Captain: [private quotation omitted]). **The same on these two:** the Captain's "Q92: yes" on Slack, 26 Dec 13:42 to 13:48 AEDT; the XO turned
+  `apt-daily-upgrade.timer` off on both at 13:55 and owes turning it on again on 4 January.
 
 ## Hold labels on new changes (the observer, 26 Dec 2026 about 00:50 AEDT, on the optimiser's request)
 
@@ -951,3 +952,12 @@ one VM on node_b and make it 12 CPU and 53GB of memory"; "So All fsp servers sho
 - The signer reads only the verdict word of a review line, never "kind (a)", "new words" or "e2e" in its note (`autosign-l9.py` from line 2654,
   read 26 Dec). So the observer's fallback applies: lane 6 keeps the label on heads that touch the listed protection paths, until the observer names the head.
 - State at 00:52 AEDT: asked of lane 6 through the XO; not verified as in use.
+
+## The Captain's rulings of 26 Dec 2026, between 18:53 and 18:56 AEDT (/blockers in the optimiser session)
+
+1. May the lanes' job list be copied to the two servers that run 12 of the 21 lanes? A: [private quotation omitted]. It clears one text file, `LANE-LISTS-25DEC.md`,
+   sent again whenever it changes. The freeze guard that refused the XO's copy at 02:25 stays as it is. Done the same hour: A311.
+2. May the build machine's disk fill to 65% before its clean-up starts, not 50%, until release 44 is final? A: "65% until 44 is final (Recommended)". The
+   observer's yes 18:58 to two lines in `~/train-v3/disk-janitor.conf` (start 65, stop at 60): A312. **At 44 FINAL the two lines come out** (50 and 45 again), the optimiser, and the observer is told.
+3. node_d: one full-size machine as on the other fsp servers? A: [private quotation omitted]. **Trigger:** the release test walks have ended, 3 January at the earliest. The
+   small test machines are shut down with their disks kept; nothing is deleted. He gets one line before it starts. Nothing before that.

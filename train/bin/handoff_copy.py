@@ -9,7 +9,8 @@ the old one (25 Dec: three such). A file it brought once and that was then taken
 rsync writes under a hidden name and renames, so nobody reads half a file. One line per file in the log: time (UTC), AEDT, COPIED or SENT, machine, bytes, name.
 THE OTHER WAY (the XO, 25 Dec 23:31 AEDT: lane 11 had waited for two files that lay here and on the other machine): after that, new files here go to both
 remote machines, so a file from one reaches the other through here. Also add only, and narrower: changed in the last 3 hours, up to 5 MB, no pictures, logs, archives or packages, never back to
-the machine it came from, never one that is marked there, and never a file whose text looks like a key or a token (logged as KEPT-SECRET, name only). The lanes' job list (LANE-LISTS*) waits too, until the operator clears its copy.
+the machine it came from, never one that is marked there, and never a file whose text looks like a key or a token (logged as KEPT-SECRET, name only). Of the lanes' job lists (LANE-LISTS*) none goes, but for the one below.
+THE LANES' JOB LIST, LANE-LISTS-25DEC.md, goes out again whenever it is newer here (the operator, 26 Dec 2026 18:56 AEDT, /blockers: "Yes, copy it"): that one name, one way only, the old copy kept as below.
 A LANE'S OWN NOTES ARE KEPT CURRENT (the XO, 26 Dec 2026 08:28 AEDT: 304 were newer on the lane machines and read old here): a text file (md, txt, sh, py, tsv) whose
 path begins with a lane of that machine comes again when it is newer there, and one that begins with l1 to l9 goes out again when it is newer here. The newer one wins, whoever
 wrote it; the old copy is kept on the machine it lay on, in /var/tmp/xo-handoff-old-copies-<AEDT date>/<name>.<hhmm of the pass>. Logged as UPDATED or SENT-UPDATE. All that is left out above stays left out.
@@ -63,7 +64,8 @@ def have(name):
 
 ALL = "cd %s && find . -printf '%%s\\t%%T@\\t%%P\\0' && printf 'LIST-END\\0'"   # every name there, of any age
 NOT_OUT = re.compile(r'\.(png|jpe?g|gif|webp|mp4|webm|log|out|zip|tgz|gz|xz|zst|tar|deb|iso|qcow2|img|pdf|pptx|docx|xlsx)$|(^|/)\.', re.I)
-WAITS = re.compile(r'(^|/)LANE-LISTS', re.I)   # the lanes' job list, any edition: a guard refused this copy on 26 Dec 2026 02:25 AEDT, and only the operator clears that. Take this out on his yes
+WAITS = re.compile(r'(^|/)LANE-LISTS', re.I)   # the lanes' job lists, any edition: a guard refused this copy on 26 Dec 2026 02:25 AEDT. The operator cleared ONE file, 18:56 AEDT:
+JOBS = 'LANE-LISTS-25DEC.md'   # the list that counts; the next-job timer sends every lane to this name. A list under another name needs a line here
 SECRET = re.compile(rb'BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{30}|github_pat_|(AKIA|ASIA)[0-9A-Z]{16}|sk-ant-|xox[bp]-|aws_secret_access_key\s*[=:]\s*\S{20}', re.I)
 
 
@@ -223,6 +225,8 @@ def main():
             if k is None: out.remove((z, n))
             elif k: out.remove((z, n)); sent['%s|%s' % (host, n)] = int(time.time()); log('KEPT-SECRET', host, z, n)
         up = [(z, x) for z, _, x in newer(mine, st.get, range(1, 10)) if not NOT_OUT.search(x) and x not in m and not secret(x)]
+        j = have(JOBS)   # of any age, so a pass that failed is made good later; never while it is still being written
+        if j and 0 <= j[0] <= 5_000_000 and j[1] < time.time() - 60 * int(AGE) and (JOBS not in st or j[1] > st[JOBS][1] + 1) and not secret(JOBS): (up if JOBS in st else out).append((j[0], JOBS))
         if dry:
             for z, n in out: log('WOULD-SEND', host, z, n)
             for z, n in up: log('WOULD-SEND-UPDATE', host, z, n)

@@ -180,7 +180,7 @@ removed**. When a slot's target is wiped its kept tree stays in place; the runne
 
 ### `budget`: warm targets
 
-The operator, 13 Dec 2026: [private quotation omitted]. One budget over the whole disk, as shares of the file
+The operator, 13 Dec 2026: [private quotation omitted]; on 26 Dec 2026: [private quotation omitted], set in `disk-janitor.conf` (start 65, stop at 60; A312). The table shows the defaults. One budget over the whole disk, as shares of the file
 system's size **as the host reads it** (`df`: size, and the space a non-root writer can still use), not as fixed GB.
 
 | Line | Disk used | On a 7,935 GB disk | What happens |

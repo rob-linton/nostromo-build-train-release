@@ -54,9 +54,16 @@ class T(unittest.TestCase):
         self.put('dest', 'big', 'x' * 5_000_001); self.put('dest', 'k.txt', 'a gh' + 'p_' + 'A' * 36 + ' b'); self.put('dest', 'z.bundle', 'x'); self.put('a', 'z.SUPERSEDED', ''); self.run_()
         self.assertEqual(os.listdir(self.d['a']), ['z.SUPERSEDED']); self.assertEqual(sorted(os.listdir(self.d['b'])), ['z.SUPERSEDED']); L = self.log()
         self.assertEqual(L.count('KEPT-SECRET'), 2); self.assertNotIn('AAAA', L)
-    def test_the_job_list_waits_for_the_operator(self):
+    def test_no_other_job_list_goes(self):
         for n in ('LANE-LISTS-26DEC-2.md', 'LANE-LISTS-25DEC.edition-0546.md', 'plain.md'): self.put('dest', n, 'x')
         self.run_(); self.assertEqual(sorted(os.listdir(self.d['b'])), ['plain.md'])
+    def test_the_one_job_list_goes_out_whenever_it_is_newer_here(self):
+        J = 'LANE-LISTS-25DEC.md'; self.put('dest', J, 'today', age=14400); self.put('a', J, 'of the night', age=60000); self.put('dest', 'LANE-LISTS-26DEC-5.md', 'x'); self.assertIn('WOULD-SEND', self.run_('--dry').stdout); self.assertEqual(self.there('a', J), 'of the night'); self.run_()
+        self.assertEqual((self.there('a', J), self.there('b', J), self.old('a')), ('today', 'today', {J: 'of the night'})); self.assertIsNone(self.there('a', 'LANE-LISTS-26DEC-5.md')); self.run_(); self.assertEqual([l.split('\t')[2:4] for l in self.log().splitlines() if J in l], [['CHANGED-THERE', 'A'], ['SENT-UPDATE', 'A'], ['SENT', 'B']])      # each once
+        os.remove(self.d['b'] + '/' + J); self.put('dest', J, 'later', age=200); self.run_(); self.assertEqual((self.there('a', J), self.there('b', J)), ('later', 'later'))
+        self.put('a', J, 'a lane wrote here', age=100); self.run_(); self.assertEqual((self.get(J), self.there('a', J)), ('later', 'a lane wrote here'))      # one way only, and the newer one is not written over
+        self.put('dest', J, 'half', age=0); self.run_(); self.assertEqual(self.there('b', J), 'later')      # still being written
+        self.put('dest', J, 'gh' + 'p_' + 'A' * 36, age=70); self.run_(); self.assertEqual((self.there('a', J), self.there('b', J)), ('a lane wrote here', 'later'))
     def old(self, w):
         r = [x for x in os.listdir(self.t.name) if x.startswith(w + '-old-copies-')]
         return {re.sub(r'\.\d{4}$', '', os.path.relpath(os.path.join(p, n), os.path.join(self.t.name, r[0]))): open(os.path.join(p, n)).read() for p, _, N in os.walk(os.path.join(self.t.name, r[0])) for n in N} if r else {}
