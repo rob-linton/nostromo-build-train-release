@@ -66,6 +66,8 @@ vectordrop-api `grpc_deployed_conformance_tests` is ignored there.
 (35 tests); 112 script tests under `deploy/` and `keyservice/scripts` (5 may need a live cloud, 24 docker, sudo or a database; by a word search).
 The observer's yes, 27 Dec 02:19 AEDT: `flutter test` of the three packages becomes one step at the end of `rest flutter`, after L10 has run them once on
 main and its reds have an owner; no step for the others.
+**Closed the same night:** the 28 tests of `sample_project-storage/src/monoio_bridge.rs` (feature `monoio-storage`) ran in no daily step. Since the run of 05:17 AEDT 27 Dec
+they have their own line in `rest gated`, `gated-sample_project-storage[monoio-storage]`, the library tests with that feature alone (A315). First result: read that run.
 
 **Not in the daily run: `api-cluster`** (the XO, 16 Dec: the Captain's order is single server only, and a red that concerns only
 clusters is not graded). It holds only the `api_cluster*` test programs, built with `cluster-mode`. `--groups api-cluster` still runs it by

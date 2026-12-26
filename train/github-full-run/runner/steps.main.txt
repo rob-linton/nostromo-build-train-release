@@ -10,6 +10,7 @@ T:gated-sample_project-classify[extractors]|cargo test --locked -p sample_projec
 T:gated-sample_project-classify-bound[test-fixtures]|cargo test --locked -p sample_project-classify-bound --features test-fixtures --no-fail-fast
 T:gated-sample_project-embed-registry[service]|../scripts/test-lane.sh cargo test --locked -p sample_project-embed-registry --features service --no-fail-fast
 T:gated-sample_project-storage[fault-injection]|cargo test --locked -p sample_project-storage --features fault-injection --no-fail-fast
+T:gated-sample_project-storage[monoio-storage]|cargo test --locked -p sample_project-storage --features monoio-storage --lib --no-fail-fast
 T:gated-sample_project-storage[azurite-test-endpoint]|( A=$HOME/opt/azurite-standin/azure-gated-row.sh; if [ -x "$A" ]; then bash "$A" cargo test --locked -p sample_project-storage --features azurite-test-endpoint --test azure_integration --test pr_2026_11_09_azurite_oauth_primary_ops_tests --no-fail-fast; else echo "AZURE-ENDPOINT-MISSING: no Azurite harness at $A on $(hostname), so TEST_AZURITE_BLOB_ENDPOINT and TEST_AZURE_BLOB_ENDPOINT are unset and every Azure test would opt out: failing instead of passing vacuously"; false; fi )
 T:gated-ExampleOrg-support-gateway-broker[audit]|../scripts/test-lane.sh cargo test --locked -p ExampleOrg-support-gateway-broker --features audit --no-fail-fast
 T:gated-sample_project-inference[live-cc]|cargo test --locked -p sample_project-inference --features live-cc --no-fail-fast
