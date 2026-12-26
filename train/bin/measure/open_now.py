@@ -54,7 +54,7 @@ def main(argv=None):
     open(tmp, "wb").write(new); shutil.copymode(a.list, tmp)
     if open(a.list, "rb").read() != old:
         os.unlink(tmp); print("OPEN-NOW REFUSED: the list moved meanwhile; nothing written"); return 3
-    shutil.copy2(a.list, os.path.join(os.path.dirname(os.path.abspath(a.jobs)), os.path.basename(a.list) + ".bak-" + time.strftime("%H%M%S")))
+    shutil.copy2(a.list, os.path.join(os.path.dirname(os.path.abspath(a.jobs)), os.path.basename(a.list) + ".bak-opennow-" + time.strftime("%H%M%S")))
     os.replace(tmp, a.list)
     print(f"OPEN-NOW WRITTEN {time.strftime('%H:%M')} list sha {hashlib.sha256(new).hexdigest()[:16]}"); return 0
 
