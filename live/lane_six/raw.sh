@@ -1,3 +1,3 @@
 #!/bin/bash
-# L6 24 Dec: raw.sh <sha8>-<stem> ...: panics (12 lines each) and summary from the raw nextest files only.
-for t in "$@"; do bash /tmp/lane_six/rlog.sh "for f in \$(ls ~/review_lane/raw/named/$t-*.out 2>/dev/null); do grep -qE '^ +(FAIL|TIMEOUT|SIGABRT) ' \$f || continue; echo \"## \$f\"; grep -aE -A9 'panicked at' \$f | grep -v RUST_BACKTRACE | cut -c1-900 | awk '!s[\$0]++' | head -40; grep -aE '^ +Summary' \$f | head -1; done"; done
+# raw.sh <sha8> <stem> [lines]: the errors out of a row's raw outputs (no step text). L6 27 Dec
+bash /tmp/lane_six/rlog.sh "for f in \$(ls ~/review_lane/raw/named/$1-$2-*.out); do echo \"## \$(basename \$f)\"; grep -aE '^ *FAIL|Summary|^error(\\[|:)' \$f | sort -u | cut -c1-260 | head -12; grep -aE -A${3:-6} '^error\\[|panicked at' \$f | cut -c1-500 | head -40; done"

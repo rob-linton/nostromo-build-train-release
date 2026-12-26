@@ -43,7 +43,7 @@ for i,sp in enumerate(sys.argv[3:]):
             assert b>0, f'EMPTY-MODULE {r}: no #[test] in it; name the api: file that tests it'
         out.append(step('T:api-lib-%s-nx'%'-'.join(parts).replace('_','-'),1,"-p sample_project-api --features %s --lib -E 'kind(lib) & test(/^%s/)'"%(FEAT,r),max(b,1),i))
     elif k=='crate':
-        pkg,f,kind,x=r.split(':',3); fa='' if f=='-' else ' --features '+f
+        pkg,f,kind,x=r.split(':',3); assert kind!='lib' or x=='-' or re.search(r'\w',x), f'EMPTY-NAME {sp}: the filter names nothing; - for the whole lib, all:<pkg>: for the crate'; fa='' if f=='-' else ' --features '+f
         a=("--lib -E 'kind(lib)%s'"%('' if x=='-' else ' & test(/%s/)'%x)) if kind=='lib' else "--test %s -E 'binary(=%s)'"%(x,x)
         b=1 if kind=='lib' else cnt(g('show',f'{H}:backend/crates/{pkg}/tests/{x}.rs') or g('show',f'{H}:tools/{pkg}/tests/{x}.rs')); assert b>0,sp
         if kind=='test':   # L6 25 Dec: a file behind #![cfg(feature = "x")] runs 0 tests without x
