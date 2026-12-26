@@ -18,14 +18,16 @@ class T(unittest.TestCase):
         j = lambda t, h="e41349c7", m=(): s.judge(20142, h, "HOLD #90142 at e41349c7 (2026-12-26T00:57:27Z, L6" + t, set(m))[0]
         for t in ("): named, name carries (one test line, XO 11:5x); its one file first, then its whole row; L9's line. reader: L9",
                   "): INTERNAL, name carries (no product line moved, XO 11:5x); L13's test red on main and green here; L9's line. reader: L9",
-                  "): order: none; the name carries from 34e619a8 (observer 12:47, through the XO); one import line joined by hand; off when its row and red side are green. reader: L9",
+                  "): order: none; the name carries from 34e619a8 (observer 12:47, through the XO); one import line joined by hand; off when its row is green. reader: L9",
                   "): waits for L9's line at this head and its green row (no name owed, XO 12:07). reader: L9"): self.assertEqual(j(t), "MET", t)
         self.assertEqual(j("): words YES (observer 06:28). ONLY after #90020, L9's line. reader: L9", m=(20020,)), "ORDER #90020=merged MET")
         self.assertEqual(j("): words YES (observer 06:28). ONLY after #90020, L9's line. reader: L9"), "ORDER #90020=open")
         for t in ("): landing order by migration number: #89709, then #90142 (221530). reader: L9", "): contained in the family head #90571 (93474d3b), closed after its landing. reader: L9",
                   "): L4's cure of the red storage_router test on top, then a reader's line and the row there.", "): NOT named and must not land as it is; a new head comes. reader: L9",
                   "): ONLY after #90020; the count of the chain; L9's line, green rows. reader: L9", "): L5. Behind the 27th. Waits: L9 line, rows. reader: L9",
-                  "): HIGH (L4, a copy continued after a restart): nothing lands here before L1's new id. reader: L9", "): #90020 is lifted; this one follows it."):
+                  "): HIGH (L4, a copy continued after a restart): nothing lands here before L1's new id. reader: L9", "): #90020 is lifted; this one follows it.",
+                  "): waits for L9's line (and the Captain's word on q99); green rows", "): green rows (L14 counts the 84,000 again first)", "): named 16:40; green rows (the red side must be shown red first)",
+                  "): named; green rows (after #90020 (XO 12:07))", "): named; green rows (", "): off when its row and red side are green. reader: L9"):
             self.assertNotIn("MET", j(t, m=(20020, 89709, 20571)), t)
         self.assertNotIn("MET", j("): named; its green row; L9's line. reader: L9", h="79790802")); self.assertNotIn("MET", s.judge(20142, "e41349c7", "", set())[0])
     def test_a_finished_change_on_a_label_is_read_and_others_are_not(self):

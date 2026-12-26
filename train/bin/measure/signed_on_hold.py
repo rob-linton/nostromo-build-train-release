@@ -32,14 +32,20 @@ def judge(n, head, text, merged):
 def met(text):
     """does the text ask only for what a signature already proves (green rows, lane 9's line, the name it says it has)? 26 Dec 2026, flow review 31: four changes
     stood signed 1 to 4.7 h like that, 13 PR-hours of the last two hours' merges. An order counts as met only when judge() found every number merged."""
-    t = re.sub(r"\([^()]*\)", "", re.sub(r"^.*?L6(?:, XO GO)?(?:; DRAFT)?\):|reader: L\d+", " ", text)); c = [x.strip(" .") for x in re.split(r"[;,.]|\band (?=its)", t)]
-    return bool(text) and all(re.fullmatch(MET, x) for x in c if x)
+    t = re.sub(r"^.*?L6(?:, XO GO)?(?:; DRAFT)?\):|reader: L\d+", " ", text); b = re.findall(r"\(([^()]*)\)", t); t = re.sub(r"\([^()]*\)", "", t)
+    parts = lambda x: [y for y in (z.strip(" .") for z in re.split(r"[;,.]|\band (?=its)", x)) if y]
+    return bool(text) and not re.search(r"[()]", t) and all(re.fullmatch(MET, x) for x in parts(t)) and all(re.fullmatch(IN_BRACKETS, x) for y in b for x in parts(y))
+
+
+# what a bracket may say: who gave a name and when, a commit, that no product line moved. Anything else is a condition (the observer, 26 Dec 2026: "(and the Captain's word on q99)")
+IN_BRACKETS = (r"(?ix) (?:observer|XO|L\d+)?\ ?\d\d:\d[\dx](?:\ through\ the\ XO)? | through\ the\ XO | observer | a | [0-9a-f]{7,10} | address:\ the\ XO | no\ name\ owed"
+               r"| one\ test\ line | no\ product\ line\ moved | read | no\ HIGH | it\ files\ itself")
 
 
 # every part of the text must be one of these (a list of what may be there, not of what may not: the first try let "landing order by number: ..., then #89706" through)
 MET = (r"(?ix) INTERNAL(?:\ docs)?(?::\ waits\ for\ L9's\ line\ on\ this\ id)? | 44\ BLOCKER | L\d+ | XO\ GO | order:\ none | (?:named|name\ carries|the\ name\ carries)(?:\ from\ \w+)?(?:\ \d\d:\d\d)? | carried\ \d\d:\d\d | words\ YES | no\ name\ owed"
        r"| (?:only\ )?(?:after|behind)\ (?:\#\d{5}(?:\ and)?\s*)+ | (?:(?:waits?(?:\ for|:)|off\ when)\ )?(?:its\ |the\ |then\ )*(?:L9's\ line|L9\ line)(?:\ (?:here|at\ this\ head|on\ this\ id))?"
-       r"| (?:(?:waits?(?:\ for|:)|off\ when|then|and)\ )*(?:its|the|a)?\ ?(?:whole\ |green\ |automatic\ )*rows?(?:\ l\d\w+)?(?:\ and\ red\ side)?(?:\ (?:is|are)\ green)?"
+       r"| (?:(?:waits?(?:\ for|:)|off\ when|then|and)\ )*(?:its|the|a)?\ ?(?:whole\ |green\ |automatic\ )*rows?(?:\ l\d\w+)?(?:\ (?:is|are)\ green)?"
        r"| its\ one\ file\ first | one\ import\ line\ joined\ by\ hand | L\d+'s\ test\ red\ on\ main\ and\ green\ here | its\ Rust\ was\ never\ compiled:\ the\ automatic\ row")
 
 
