@@ -56,6 +56,10 @@ class T(unittest.TestCase):
             self.sh('w/scripts/nextest-lanes.sh', f"echo \"$@\" > {self.p('args')}; printf '%s' '{text}'; exit {rc}")
             r = subprocess.run(['bash', '-c', O.step('sampleci-mcp').split('|', 1)[1]], cwd=self.p('w', 'backend'), capture_output=True, text=True)
             self.assertEqual((r.returncode, [l[13:] for l in r.stdout.splitlines() if l.startswith('failed test: ')]), (rc, want)); self.assertIn(text, r.stdout); self.assertIn('-p sampleci-mcp --features mcp-server', self.read('args'))
+    def test_a_red_before_any_green_blames_nobody(self):
+        self.tag = self.start(); self.end(0, 100); r = self.read('st/results.log'); self.assertIn('| merges not named: no green run yet, the cause is not narrowed | failed names not read', r); self.assertNotIn('#', r)
+        sys.path.insert(0, B); import watchdog as W; m = lambda: W.rule_pair_red({'pair_reds': W.pairwatch_reds(time.time(), self.p('st/results.log'))})[0].message
+        self.assertIn('no lane is blamed', m()); self.assertNotIn('broke it', m()); open(self.p('st/results.log'), 'w').write(r.replace('not named: no green run yet, the cause is not narrowed', '#90001 #90002')); self.assertIn('One of the merges named broke it', m())
     def test_gives_way(self):
         self.tag = self.start(); me = (self.tag, 'running', []); self.fill(62, me); self.assertIn('RUNNING', self.tick()); self.assertEqual(self.read('stopped'), '')
         self.fill(63, me); self.assertIn('WOULD-STOP', self.tick('--dry')); self.assertEqual(self.read('stopped'), ''); self.assertIn('GAVE-WAY', self.tick()); self.assertEqual(self.read('stopped'), f'{self.tag} optional-gives-way\n')

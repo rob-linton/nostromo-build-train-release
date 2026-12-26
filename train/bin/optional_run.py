@@ -7,7 +7,7 @@ the last run, and 55 minutes have passed. When every slot is taken while it runs
 anything and no change waits for it. "Once an hour" is a wish: a full train means no run. It makes no GitHub API call (git fetch only).
 
 A red gets one line in results.log (RESULT <tag> <tip> RED: ... | merges ... | failed ...) and stays in the status page until a later run is green
-(CURED) or a person closes it. The merges named are those since the last green run; one alone is the cause, several are suspects.
+(CURED) or a person closes it. The merges named are those since the last green run; one alone is the cause, several are suspects. Before the first green run none is named.
 On: the file ~/train-v3/OPTIONAL-RUN-ON. Without it nothing is read and nothing starts. State and logs: ~/train-v3/optional-run/."""
 import os, re, subprocess, sys, time
 HOME = os.path.expanduser("~")
@@ -67,7 +67,7 @@ def tick(dry):
             if red:
                 names = failed(tag); old = next((t for t, x in st.get("open", []) if names and x == names), None)
                 if old: say("results.log", f"STILL-RED {old} in {tag} at {run['tip'][:10]}: {'; '.join(red)}, failed {P.short(names, 12)}")
-                else: say("results.log", f"RESULT {tag} {run['tip'][:10]} RED: {'; '.join(red)} | merges {' '.join(merges(st.get('green') or run['tip'] + '^1', run['tip'])) or 'none'} | failed {P.short(names, 12) if names else 'names not read'}")
+                else: say("results.log", f"RESULT {tag} {run['tip'][:10]} RED: {'; '.join(red)} | merges {(' '.join(merges(st['green'], run['tip'])) or 'none') if st.get('green') else 'not named: no green run yet, the cause is not narrowed'} | failed {P.short(names, 12) if names else 'names not read'}")
                 if not old: st.setdefault("open", []).append([tag, names])
             else:
                 say("runs.log", f"GREEN {tag} {run['tip'][:10]}"); st["green"] = run["tip"]

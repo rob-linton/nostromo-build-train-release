@@ -4564,7 +4564,7 @@ def rule_pair_red(f):
         if unproved:
             msg += (f"{len(unproved)} row{'s' * (len(unproved) > 1)} could not prove it: the failed test did not run in {'them' if len(unproved) > 1 else 'it'} "
                     f"(last: {unproved[-1]}). If the test was renamed or removed, close it by hand with a reason (pairwatch.py close {tag} <why>). ")
-        out.append(Alert(f"PAIR-RED {tag}" + (f" again in {again[0]}" if again else ""), "warn", msg + ("One of the merges named broke it; " if opt else "A pair of merges that share Rust files "
+        out.append(Alert(f"PAIR-RED {tag}" + (f" again in {again[0]}" if again else ""), "warn", msg + (("One of the merges named broke it; " if "| merges #" in line else "It names no merge, so no lane is blamed; ") if opt else "A pair of merges that share Rust files "
                          "failed together; ") + "the XO names an owner (a main red) after reading the names in the gate log the line points to.",
                          {"tag": tag}))
     return out
