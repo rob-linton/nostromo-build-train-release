@@ -133,7 +133,11 @@ for s in %s; do for f in *-"$s"-*.log; do [ -e "$f" ] || continue
   grep -hoE '^GATEEV-VERDICT script=deploy/(azure|cloudformation)/tests/deploy-lane-refusal-test\.sh rc=0 src=repo checks=[0-9]+ ' "$f" | sort -u | while read -r _ dls _ _ dlc; do
     dls=${dls#script=}; dlc=${dlc#checks=}; case "$dls" in deploy/azure/*) dlw=azure;; *) dlw=cfn;; esac; dln=0; dlm=-1
     dlp=$(grep -hE '^GATE-LOG-KEPT [^ ]+-deploy-lane-refusal-test( STEPSECS=[0-9]+)?$' "$f" | cut -d' ' -f2 | sort -u)
-    [ -n "$dlp" ] && [ "$(printf '%%s\n' "$dlp" | grep -c .)" = 1 ] && for dlf in "$dlp"-[0-9][0-9][0-9][0-9][0-9][0-9].log; do
+    # case (f), 27 Dec: the name is tag + head + test + clock time, so an older run of the same head can stand under it. Written inside this
+    # very run only: not before its end minus its seconds, not after its end (REMOTE-RUN END utc= secs=; without that line nothing counts).
+    dle=$(grep -hE '^REMOTE-RUN END rc=[0-9]+ secs=[0-9]+ utc=[0-9TZ:-]+ ' "$f" | tail -n 1); dls1=${dle#* secs=}; dls1=${dls1%%%% *}; dlu=${dle#* utc=}; dlu=${dlu%%%% *}; dlu=$(date -u -d "$dlu" +%%s 2>/dev/null)
+    [ -n "$dle" ] && [ -n "$dlu" ] && [ -n "$dlp" ] && [ "$(printf '%%s\n' "$dlp" | grep -c .)" = 1 ] && for dlf in "$dlp"-[0-9][0-9][0-9][0-9][0-9][0-9].log; do
+      dlt=$(stat -c %%Y "$dlf" 2>/dev/null) && [ "$dlt" -ge $((dlu-dls1-1)) ] && [ "$dlt" -le $((dlu+1)) ] || continue
       [ -r "$dlf" ] && [ "$(tail -n 1 "$dlf")" = "deploy-lane-refusal-test ($dlw): PASS" ] && [ "$(grep -cE '^[[:space:]]*(ok|PASS)[[:space:]]' "$dlf")" = "$dlc" ] || continue
       dlk=$(grep -E '^  ok   REAL CLI: ' "$dlf" | sort -u | grep -c .); dln=$((dln+1)); { [ "$dlm" = -1 ] || [ "$dlk" -lt "$dlm" ]; } && dlm=$dlk; done
     echo "@@RL $f $dls n=$dln rl=$dlm"; done
