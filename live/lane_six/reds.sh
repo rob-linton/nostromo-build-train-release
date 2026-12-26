@@ -1,3 +1,2 @@
-#!/bin/bash
-# L6 24 Dec: reds.sh <full tag>... : red steps, failed test names once, and the panic text (cut), without the echoed step scripts
-for t in "$@"; do echo "#### $t"; bash /tmp/lane_six/rlog.sh "cd ~/review_lane/detached; grep -vE '^(grep|cd|export|: ) ' $t.log | awk '/^== rc=[1-9]/{print} / FAIL \\[/{s=\$0; sub(/.*\\) /,\"\",s); if(!(s in f)){f[s]=1; print \"FAIL \" s}} /^test .* FAILED\$/{if(!(\$0 in f)){f[\$0]=1; print}} /panicked at/{k=\$0; sub(/.*backend\\//,\"\",k); if(!(k in p)){p[k]=1; print \"  @\" k; n=3}; next} n>0{n--; print \"    \" substr(\$0,1,330)}'"; done
+# reds.sh <minutes>: red steps in logs that changed in the last N minutes, with the row's end state
+bash /tmp/lane_six/rlog.sh "find . -maxdepth 1 -name '*.log' -mmin -$1 | sed 's#./##' | while read f; do r=\$(grep -aoE '^== rc=[1-9][0-9]* .*' \$f | cut -c4-90 | tr '\n' ' '); [ -n \"\$r\" ] && echo \"\${f%.log} \$(grep -ac '^DETACHED-END' \$f) \$r\"; done"
