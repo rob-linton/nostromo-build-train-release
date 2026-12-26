@@ -17,6 +17,10 @@ echo "DAILY $b $ref tip=$sha at $(date -u +%FT%TZ)"
 last=$(python3 "$here/fullrun.py" last-daily "$b" 2>/dev/null)
 if [ "$last" = "$sha" ] && [ "${FULLRUN_DAILY_FORCE:-}" != 1 ]; then
   echo "DAILY $b SKIPPED-UNMOVED: $ref is still $sha, which its last daily full run already tested; nothing run"; exit 0; fi
+# One daily pair per UTC date (the XO, 26 Dec 2026: a run started by hand in the evening takes the place of the 05:17 run of the next morning, which
+# has the same UTC date and would push over its branches). Only a whole pair counts; an unreadable answer runs. FULLRUN_DAILY_FORCE=1 runs anyway.
+if [ "${FULLRUN_DAILY_FORCE:-}" != 1 ] && [ "$(git -C "$repo" ls-remote origin "refs/heads/full-run/$b-daily-$d" "refs/heads/full-run/$b-daily-${d}r" 2>/dev/null | grep -c .)" = 2 ]; then
+  echo "DAILY $b SKIPPED-HAS-RUN: full-run/$b-daily-$d and -${d}r exist, so today's run was started already; nothing run"; exit 0; fi
 rc=0
 python3 "$here/fullrun.py" tests "$b" "$sha" "daily-$d" --os 26.04 --swap --fresh-db "${dry[@]}" || rc=$?
 python3 "$here/fullrun.py" rest "$b" "$sha" "daily-${d}r" --os 26.04 "${dry[@]}" || rc=$?

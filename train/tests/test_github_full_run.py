@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import tempfile
+import shutil
 import unittest
 
 import yaml
@@ -272,6 +273,32 @@ class SkipUnmoved(unittest.TestCase):
         s = open(os.path.join(D, "daily.sh")).read()
         self.assertIn('if [ "$last" = "$sha" ] && [ "${FULLRUN_DAILY_FORCE:-}" != 1 ]', s)
         self.assertLess(s.index("SKIPPED-UNMOVED"), s.index('fullrun.py" tests'))
+
+    def test_daily_sh_runs_one_pair_per_utc_date(self):
+        # 26 Dec 2026: a pair started in the evening is not started again (and pushed over) by the timer of the same UTC date
+        with tempfile.TemporaryDirectory() as t:
+            g = lambda *a: subprocess.run(["git", "-C", t + "/r", "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True, text=True).stdout.strip()
+            subprocess.run(["git", "init", "-q", "--bare", t + "/o"], check=True); subprocess.run(["git", "init", "-q", "-b", "main", t + "/r"], check=True)
+            g("remote", "add", "origin", t + "/o"); g("commit", "-q", "--allow-empty", "-m", "x"); g("push", "-q", "origin", "main")
+            os.mkdir(t + "/d"); shutil.copy(os.path.join(D, "daily.sh"), t + "/d/daily.sh")
+            with open(t + "/d/fullrun.py", "w") as f:      # stands in for fullrun.py: says what it was asked to start
+                f.write("import sys\nif sys.argv[1] != 'last-daily': print('START', sys.argv[1], sys.argv[4])\n")
+            day = subprocess.run(["date", "-u", "+%Y%m%d"], capture_output=True, text=True).stdout.strip()
+
+            def run(**env):
+                r = subprocess.run(["bash", t + "/d/daily.sh", "main"], capture_output=True, text=True, env=dict(os.environ, FULLRUN_PRODUCT_REPO=t + "/r", **env))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                return r.stdout.count("START"), "SKIPPED-HAS-RUN" in r.stdout
+            branch = lambda b: g("push", "-q", "origin", "main:refs/heads/full-run/" + b)
+            self.assertEqual(run(), (2, False), "nothing yet: both start")
+            for b in (f"main-daily-{day}n", f"main-daily-{day}nr", "main-daily-20200101", "main-daily-20200101r", f"int-daily-{day}", f"int-daily-{day}r"):
+                branch(b)
+            self.assertEqual(run(), (2, False), "a noon run, another day and another branch do not count")
+            branch(f"main-daily-{day}")
+            self.assertEqual(run(), (2, False), "half a pair does not count")
+            branch(f"main-daily-{day}r")
+            self.assertEqual(run(), (0, True), "the pair of this date exists")
+            self.assertEqual(run(FULLRUN_DAILY_FORCE="1"), (2, False))
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ within the hour.
 
 - One commit per run, for all of its jobs. A run on a moving tip proves nothing about one commit.
 - **Skipped when unmoved** (the Captain, /blockers 18 Dec 2026 about 10:27 AEDT, [private quotation omitted]): `daily.sh` asks `fullrun.py last-daily <branch>` for the commit its newest complete daily pair ran on; when the tip is still that commit it logs `DAILY <b> SKIPPED-UNMOVED` and runs nothing. `FULLRUN_DAILY_FORCE=1` runs anyway; an unreadable pair runs.
+- **One daily pair per UTC date** (A304, the XO's ask and the observer's yes, 26 Dec 2026 16:21 AEDT): `daily.sh` starts nothing and prints `SKIPPED-HAS-RUN` when both branches of that date exist. A pair started in the evening (`systemctl --user start train-fullrun-daily-main.service`) so takes the place of the next 05:17 AEDT run, which has the same UTC date and would push over it. Half a pair, or no answer from GitHub, still runs. A proof run by hand goes through `fullrun.py tests` and `rest` with its own suffix; `FULLRUN_DAILY_FORCE=1` runs anyway, but pushes over that date's branches.
 - Debug symbols are off in every build. `symbols.sh` reads the built programs in each Rust job and fails it on debug info.
 - `ci.yml` stays disabled: its `pull_request` trigger would start a run on every PR.
 
