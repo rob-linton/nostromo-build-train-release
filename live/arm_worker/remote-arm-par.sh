@@ -90,6 +90,9 @@ echo "ARM-DONE $n secs=$(( $(date +%s)-t0 ))"; grep -E "GATE rc=|SUMMARY" /tmp/l
 # L6 9 Dec (XO/observer DISK order): the arm removes its own worktree when it ends. Results live in /tmp/l6-$n-*.json/log, not in
 # $W, and the next arm of this PR re-adds the worktree (line 5). Only this arm's own $W; a failure to remove is logged, never fatal.
 # A second arm of the same PR (a moved head) may share $W on this host: then keep it (the last one to end removes it).
-if [ "$(ps -eo args= | grep -cE "^bash -s -- $n [0-9a-f]{40}")" -gt 1 ]; then echo "ARM-WT-KEPT $n (another arm of #$n runs here)"; exit 0; fi
+# A305, 26 Dec (optimiser): the count above saw this arm's own $( ) copy too, so it was never under 2 and no arm removed its folder (3,938 KEPT lines,
+# 149 folders, about 180 GB). Each arm has its own session (its ssh login), so another arm = the same change in another session.
+_me=$(ps -o sess= -p $$ | tr -d ' ')
+if [ -z "$_me" ] || [ "$(ps -eo sess=,args= | awk -v me="$_me" -v n="$n" '$1 != me && $2 == "bash" && $3 == "-s" && $4 == "--" && $5 == n && length($6) == 40 && $6 ~ /^[0-9a-f]+$/ { s[$1] } END { print length(s) }')" != 0 ]; then echo "ARM-WT-KEPT $n (another arm of #$n runs here)"; exit 0; fi
 cd ~/sample_project && { git worktree remove --force "$W" 2>/dev/null || rm -rf --one-file-system "$W"; git worktree prune 2>/dev/null; }
 [ -e "$W" ] && echo "ARM-WT-KEPT $n (remove failed)" || echo "ARM-WT-REMOVED $n"
