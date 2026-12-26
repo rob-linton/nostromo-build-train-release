@@ -69,4 +69,5 @@ def sk(l):
     return l.replace(m,"; k=$(grep -aoE 'SELF-SKIP: [^ ]+' $R | sort -u | wc -l); grep -aE 'SELF-SKIP: ' $R | cut -c1-220 | sort -u | sed 's/^ */SKIPPED /'; n=$(( ${n:-0} - k ))"+m)
 out=[sk(l) for l in out]
 out=[l.replace('test-harness --test ','test-harness,cluster-mode --test ').replace('( ../scripts/nextest-lanes','( export SAMPLECI_TEST_REQUIRE_PREREQS=1; ../scripts/nextest-lanes') if W1 in l and 'nextest-lanes' in l else l for l in out]
+out=[l.replace('test-harness --test ','test-harness,cluster-mode --test ') if '--test api_cluster' in l and 'cluster-mode' not in l else l for l in out]  # L6 27 Dec: api_cluster_* files are cfg(cluster-mode); without it 0 tests (l9gd rc=4)
 p=f'/tmp/lane_six/s-{stem}-{s8}.txt'; fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o644); os.write(fd,('\n'.join(out)+'\n').encode()); os.close(fd); print(p,len(out))
