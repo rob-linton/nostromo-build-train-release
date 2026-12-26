@@ -18,8 +18,9 @@ KEY = os.path.expanduser('~/.review-disabled/identity-unavailable')
 HOSTS = ('192.0.2.43', '192.0.2.138')
 L6 = os.path.expanduser('~/.claude/projects/-home-developer-src-sample_project6/*.jsonl')
 HEADS = '/var/tmp/example-lane/rr/pr-heads.tsv'
-SCAN = ('for f in $(find /var/tmp/xo-handoff /var/tmp/l6-share -maxdepth 2 -name "*.bundle" -mmin -%d 2>/dev/null); do '
-        'echo "$(stat -c %%Y "$f")|$(timeout 5 git bundle list-heads "$f" 2>/dev/null | head -1 | cut -c1-40)|$f"; done; '
+# A bundle names its heads in its first lines, so one grep reads them all. 26 Dec 2026: a `git bundle list-heads` for each of 6,000 files took over three minutes.
+SCAN = ('L=$(find /var/tmp/xo-handoff /var/tmp/l6-share -maxdepth 2 -name "*.bundle" -mmin -%d -printf "TIME|%%T@|%%p\\n" 2>/dev/null); echo "$L"; '
+        'echo "$L" | cut -d"|" -f3 | xargs -r -d "\\n" -n 500 grep -m1 -aHoE "^[0-9a-f]{40} " 2>/dev/null | sed "s/^/HEAD|/"; '
         'find /var/tmp/xo-handoff /var/tmp/l6-share -maxdepth 2 2>/dev/null | grep -iE "%s" | sed "s/^/MARK|/"; echo SCAN-END')
 MARK = r'\.(SUPERSEDED|HELD|HOLD|WITHDRAWN|DEAD|REPLACED|DO-NOT-LAND)'   # a lane's word beside its bundle: x.SUPERSEDED, x.bundle.SUPERSEDED-by-y
 PROOF = re.compile(r'(^|[-_.])(classred|red|pics?|diag|probe|nullprobe|focusprobe|focus|mark|combined|rows|superseded)([-_.]|\d|$)|probe|^view', re.I)
@@ -84,6 +85,13 @@ def current(b, folder='/var/tmp/xo-handoff'):
     return r
 
 
+def heads_of(out):
+    """[(made, head, path)] from SCAN's TIME and HEAD lines."""
+    made = {l.split('|', 2)[2]: int(float(l.split('|', 2)[1])) for l in out.splitlines() if l.startswith('TIME|')}
+    got = [l[5:].rstrip().rsplit(':', 1) for l in out.splitlines() if l.startswith('HEAD|')]
+    return [(made[p], h, p) for p, h in got if p in made and SHA.match(h)]
+
+
 def run(a, t=120):
     return subprocess.run(a, capture_output=True, text=True, timeout=t)
 
@@ -113,10 +121,8 @@ def main():
         try: o = run(cmd).stdout
         except subprocess.TimeoutExpired: o = ''
         if 'SCAN-END' not in o: bad.append(host)
-        for l in o.splitlines():
-            if l.startswith('MARK|'): marks.append(l[5:]); continue
-            x = l.split('|', 2)
-            if len(x) == 3 and SHA.match(x[1]): B.append((int(x[0]), host, x[1], x[2]))
+        marks += [l[5:] for l in o.splitlines() if l.startswith('MARK|')]
+        B += [(t, host, h, p) for t, h, p in heads_of(o)]
     closed = pr_commits(a.hours) | {l.split()[1] for l in open(HEADS) if l[0] != '#'}
     heads = sorted({b[2] for b in B})
     have = [l.split()[0] for l in subprocess.run(['git', '-C', REPO, 'cat-file', '--batch-check'], input='\n'.join(heads), capture_output=True, text=True).stdout.splitlines() if l.endswith(tuple('0123456789')) and ' commit ' in l]

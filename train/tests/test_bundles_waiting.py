@@ -36,6 +36,19 @@ class T(unittest.TestCase):
             o = subprocess.run(['bash', '-c', s.replace('/var/tmp/xo-handoff /var/tmp/l6-share', d)], capture_output=True, text=True).stdout
             self.assertEqual(sorted(os.path.basename(l) for l in o.splitlines() if l.startswith('MARK|')), ['a.SUPERSEDED', 'b.bundle.SUPERSEDED-by-x', 'c.HELD', 'f.bundle.superseded'])
             self.assertIn('SCAN-END', o)
+    def test_the_scan_reads_each_head_as_git_does(self):
+        import subprocess, tempfile
+        g = lambda d, *a: subprocess.run(['git', '-C', d, '-c', 'user.name=t', '-c', 'user.email=t@t', *a], capture_output=True, text=True, check=True).stdout.strip()
+        with tempfile.TemporaryDirectory() as d:
+            r = os.path.join(d, 'r'); os.mkdir(r); g(r, 'init', '-q', '-b', 'x'); want = {}
+            for i in range(3): g(r, 'commit', '-q', '--allow-empty', '-m', 'c%d' % i)
+            for n, a in (('whole', ['x']), ('since', ['HEAD~1..x']), ('two-behind', ['HEAD~2..x'])):   # the last two begin with "-<older id>" lines
+                g(r, 'bundle', 'create', os.path.join(d, n + '.bundle'), *a); want[n + '.bundle'] = g(r, 'bundle', 'list-heads', os.path.join(d, n + '.bundle')).split()[0]
+            open(os.path.join(d, 'half.bundle'), 'w').write('# v2 git bundle\n')   # still being copied: no head, no line
+            s = bw.SCAN % (60, bw.MARK.replace('\\', '[').replace('[.', '[.]', 1))
+            o = subprocess.run(['bash', '-c', s.replace('/var/tmp/xo-handoff /var/tmp/l6-share', d)], capture_output=True, text=True).stdout
+            got = {os.path.basename(p): h for t, h, p in bw.heads_of(o)}
+            self.assertEqual(got, want); self.assertTrue(all(t > 1.7e9 for t, h, p in bw.heads_of(o)))
     def test_its_lane_says_current(self):
         import tempfile, time
         now = time.time()
