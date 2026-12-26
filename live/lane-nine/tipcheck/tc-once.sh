@@ -41,7 +41,9 @@ case "$1" in
         fi
         [ -n "$ok" ] || { echo "$(t) node_a slow SKIP: a fast tier's tip is not yet checked (int-fast and main-fast go first)${why/#; / (}${why:+)}" >> "$L"; continue; }
       fi
-      out=$(TC2_NOYIELD=$NY timeout 5700 bash "$D/tc2.sh" $m 2>&1); rc=$?; line="$(t) node_a $m rc=$rc $(printf '%s' "$out" | tail -n 2 | tr '\n' ' ' | cut -c1-260)"; echo "$line" >> "$L"; [ $rc = 1 ] && { echo "$(t) TC2-$m-RED (recorded, continuing)" >> "$L"; echo "$line" >> "$D/red.log"; }
+      # L9 27 Dec (observer YES 02:30 AEDT via XO): 7500 / 7800, until the optimiser's lasting cure. UNDO, one line: take out
+      # "TC2_OWN_CAP=7500" (tc2.sh's own value for main is 5400) and put "timeout 5700" back.
+      out=$(TC2_OWN_CAP=7500 TC2_NOYIELD=$NY timeout 7800 bash "$D/tc2.sh" $m 2>&1); rc=$?; line="$(t) node_a $m rc=$rc $(printf '%s' "$out" | tail -n 2 | tr '\n' ' ' | cut -c1-260)"; echo "$line" >> "$L"; [ $rc = 1 ] && { echo "$(t) TC2-$m-RED (recorded, continuing)" >> "$L"; echo "$line" >> "$D/red.log"; }
     done;;
   *) echo "usage: $0 main|int|node_a" >&2; exit 2;;
 esac
