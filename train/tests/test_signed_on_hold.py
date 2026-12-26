@@ -23,6 +23,9 @@ class T(unittest.TestCase):
     def test_the_reasons_come_from_the_last_round_without_the_notes(self):
         r = "== 2026-12-26T01:00:00Z round 1 ready: 1\n#90001 aaaaaaaa base=main REFUSE\n   T: x\n== 2026-12-26T02:00:00Z round 2 ready: 1\n#90001 aaaaaaaa base=main REFUSE\n   A: no arm result at head aaaaaaaa\n   OWN-T: chat tested\nGRADE-TIME #90001 5s\n#90002 bbbbbbbb base=main SIGN\n"
         self.assertEqual(s.refused(r), {20001: ("aaaaaaaa", ["A: no arm result at head aaaaaaaa"]), 20002: ("bbbbbbbb", [])})
+    def test_the_descriptions_own_condition_is_shown(self):
+        self.assertEqual(s.condition("x\n**On hold for:** #90500 on main first: its sentence is true only then.\ny"), "On hold for: #90500 on main first: its sentence is true only then.")
+        self.assertIn("Rust rows", s.condition("**On hold until its Rust rows are green.**")); self.assertEqual(s.condition("the hold of a held file\nwaits for no one"), ""); self.assertEqual(s.condition(None), "")
     def test_only_the_missing_arm_counts(self):
         self.assertTrue(s.only_the_arm(["A: no arm result at head ab"])); self.assertFalse(s.only_the_arm([]))
         self.assertFalse(s.only_the_arm(["A: no arm result at head ab", "P: GENPAGES: x"]))

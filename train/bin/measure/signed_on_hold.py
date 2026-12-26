@@ -46,6 +46,12 @@ def refused(text):
     return v
 
 
+def condition(body):
+    """the description's own line on its hold ("" when it names none): 26 Dec 2026, three of four READY-ON-HOLD changes had one"""
+    m = re.search(r"(?im)^.*(?:\bon hold (?:for|until)\b|`?hold`? label waits|\bit waits for\b|\bwaiting for \(label|\blands? (?:only |last|after )|\bonly after #).*$", body or "")
+    return re.sub(r"[*`]", "", m[0]).strip()[:200] if m else ""
+
+
 def on_label(P, done, R):
     V = open(STAGE89 + "/review-verdicts.tsv", errors="replace").read().splitlines(); k = 0
     c = sqlite3.connect("file:%s?mode=ro" % os.path.expanduser("~/train-v3/state.db"), uri=True)
@@ -54,7 +60,7 @@ def on_label(P, done, R):
         if n in done or not ready(p, V, [x[0] for x in r]): continue
         if R.get(n, ("",))[0] != h[:8] or not only_the_arm(R[n][1]): continue
         f = "%s/HOLD-%d.txt" % (RR, n); t = " ".join(open(f, errors="replace").read().split())[-200:] if os.path.exists(f) else "no hold file"; k += 1
-        print("#%d %s %4d min  READY-ON-HOLD %s%s" % (n, h[:8], (time.time() - max(x[1] or 0 for x in r)) / 60, "CONFLICTS " if p.get("mergeable") == "CONFLICTING" else "", t))
+        print("#%d %s %4d min  READY-ON-HOLD %s%s" % (n, h[:8], (time.time() - max(x[1] or 0 for x in r)) / 60, "CONFLICTS " if p.get("mergeable") == "CONFLICTING" else "", t + "; its description: " + (condition(p.get("body")) or "names no condition")))
     print("READY-ON-HOLD %s: %d changes wait only for their hold to be lifted, no arm and no signature yet; read each one's own condition first" % (time.strftime("%H:%M"), k))
 
 
@@ -65,7 +71,7 @@ def gh(state, limit, fields):
 def main():
     with open(LOG, "rb") as f:
         f.seek(0, 2); f.seek(max(0, f.tell() - 6_000_000)); t = f.read().decode(errors="replace"); s = signed(t); R = refused(t)
-    P = {p["number"]: p for p in gh("open", 200, "number,headRefOid,labels,isDraft,mergeable")}; M = {p["number"] for p in gh("merged", 200, "number")}; k = 0; done = set()
+    P = {p["number"]: p for p in gh("open", 200, "number,headRefOid,labels,isDraft,mergeable,body")}; M = {p["number"] for p in gh("merged", 200, "number")}; k = 0; done = set()
     for n, h in sorted(s.items()):
         p = P.get(n); f = "%s/HOLD-%d.txt" % (RR, n)
         if not p or not p["headRefOid"].startswith(h) or not any(l["name"] == "hold" for l in p["labels"]): continue
