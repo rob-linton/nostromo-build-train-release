@@ -917,7 +917,7 @@ STRIP_PY=$(cat <<'PY'
 # list <target>: the paths (below the target) that belong to OUR crates. move <target> <aside> <build lock>: those on stdin go aside.
 # A unit is <name>-<hash>; ours when the first source in its deps/<unit>.d is not in cargo's registry or a git checkout. (cargo's own
 # fingerprint files do not tell the two apart.) A unit without a .d file stays. Whatever is missing afterwards, cargo builds again.
-import fcntl, os, re, sys
+import fcntl, os, re, sys, time
 mode, t = sys.argv[1], sys.argv[2]
 def profiles():
     for a in sorted(os.scandir(t), key=lambda e: e.name):
@@ -948,7 +948,7 @@ if mode == "list":
     for x in out:
         if "\n" not in x: print(x[len(t) + 1:])
 else:
-    aside, bl = sys.argv[3], sys.argv[4]; held = []
+    aside, bl = sys.argv[3], sys.argv[4]; held = []; t0 = time.monotonic()
     for f in [bl] + [q + "/.cargo-lock" for q in P]:       # ours and cargo's own: a build that starts now waits the second this takes
         if os.path.isfile(f):
             held.append(open(f))
@@ -965,7 +965,7 @@ else:
     new = max([was[d].st_mtime_ns for d in was if d.endswith(("/deps", "/.fingerprint"))])
     os.utime(m, ns=(new, new))                             # a build after this is newer than the marker
     for d, s in was.items(): os.utime(d, ns=(s.st_atime_ns, s.st_mtime_ns))      # the target keeps its age in the plan's order
-    print("MOVED %d" % n)
+    print("MOVED %d %d" % (n, (time.monotonic() - t0) * 1000))
 PY
 )
 do_strip() {   # A296: our own crates out of an idle slot's target; the outside crates, which are slow to build and never change, stay
@@ -989,7 +989,7 @@ do_strip() {   # A296: our own crates out of an idle slot's target; the outside 
   own="$p.own.reclaim-$TS"
   out=$(printf '%s\n' "$list" | python3 -I -c "$STRIP_PY" move "$p" "$own" "$p.buildlock" 2>/dev/null); rc=$?
   if [ "$rc" = 75 ]; then WHY="a build holds its lock (${out#HELD })"; return; fi
-  [[ "$out" =~ MOVED\ ([0-9]+)$ ]] && EV+=",\"moved\":${BASH_REMATCH[1]}"
+  [[ "$out" =~ MOVED\ ([0-9]+)\ ([0-9]+)$ ]] && EV+=",\"moved\":${BASH_REMATCH[1]},\"locked_ms\":${BASH_REMATCH[2]}"
   [ "$rc" = 0 ] || { RESULT=failed; WHY="the move ended $rc; what is missing is built again"; }
   [ -d "$own" ] || return
   remove_tree "$own" "$2"

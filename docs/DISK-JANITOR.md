@@ -440,7 +440,7 @@ emptying really cost was the outside crates. On three folders read on 26 Decembe
 With `strip_own = 1` in `disk-janitor.conf`:
 
 - An idle slot's `remote-target-*` first gets the action `strip-target`: the units whose first source file is not in cargo's registry or a git checkout go,
-  with their fingerprints and the finished programs; the outside crates stay. The log line has `own_units`, `kept_units` and `moved`.
+  with their fingerprints and the finished programs; the outside crates stay. The log line has `own_units`, `kept_units`, `moved` and `locked_ms`.
 - A folder is emptied whole (`clean-target`, as before) only when no unstripped idle one is left and the disk is still over the line, or past
   `urgent_used_pct`. The guest targets and the folders of worktree containers are emptied whole as before. The lines (50% and 45%) are the same.
 - Nothing is moved while the slot's build lock or cargo's own `.cargo-lock` is held, or when a row took the slot while the units were read. A pass cut short
@@ -449,3 +449,7 @@ With `strip_own = 1` in `disk-janitor.conf`:
 
 It makes no test green: the outside crates it keeps are the ones the next row in that slot uses today when nobody empties the folder.
 Test: `train/tests/test_janitor_strip.py` (a real cargo build, about 6 s). Undo: take the line out of the conf.
+
+The brake (the observer, 26 Dec 2026 14:35 AEDT): `strip_own` back to 0 at once if a row after a strip differs from its twin at the same commit, if
+`locked_ms` goes over 5000, or if a pass overruns its time budget twice running. Counted with `python3 train/bin/measure/slot_empties.py`, which gives whole
+emptyings and strips apart; no alert, page or scorecard line reads the janitor's actions by name.

@@ -83,7 +83,7 @@ def cargo_tests(tmp):
     ok("a row takes the slot while the units are read: skipped, every file still there", r["result"] == "skipped" and "while its units" in r["why"] and tree() == before)
     open(lock, "w").close()
     r = strip(); after = tree()
-    ok("stripped: %s" % json.dumps(r["evidence"]), r["result"] == "deleted" and r["evidence"]["moved"] > 8)
+    ok("stripped: %s" % json.dumps(r["evidence"]), r["result"] == "deleted" and r["evidence"]["moved"] > 8 and 0 <= r["evidence"]["locked_ms"] < 5000)
     ok("every file of the outside crate stayed", [x for x in after if x in third] == third)
     ok("nothing of ours is left in deps or beside it", not [x for x in after if re.search(r"(^|/)(lib)?(app|mid|seven)(-|\.|$)", x) and ".fingerprint" not in x])
     ok("... nor in cargo's records", not [x for x in after if re.search(r"\.fingerprint/(app|mid)-", x)])
