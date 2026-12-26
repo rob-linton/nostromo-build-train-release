@@ -87,6 +87,7 @@ class T(unittest.TestCase):
         self.put('dest', 'kit.json', 'new, longer', age=300); self.run_(); self.assertEqual(len(self.differs()), 2)      # copied by hand: the line goes
         for n in ('a.png', 'a.bundle.READY'): self.put('dest', n, 'old', age=900); self.put('a', n, 'other', age=100)
         self.run_(); self.assertEqual([l.split('\t')[0] for l in self.get('COPY-DIFFERS.txt').splitlines()[2:]], ['1 file', '1 file', '2 mark', '3 picture'])
+        self.assertIn(': 4 file(s)', self.get('COPY-DIFFERS.txt')); self.assertIn('LINES: 2;', self.get('COPY-DIFFERS.txt'))
     def test_the_list_itself_stays_here(self):
         self.run_(); p = self.d['dest'] + '/COPY-DIFFERS.txt'; os.utime(p, (time.time() - 300,) * 2); self.run_()      # old enough to be sent
         self.assertEqual([os.listdir(self.d[k]) for k in 'ab'], [[], []])

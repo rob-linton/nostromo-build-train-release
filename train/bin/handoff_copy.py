@@ -242,8 +242,8 @@ def main():
         for n in p.stdout.decode(errors='surrogateescape').splitlines():
             if n in size: sent['%s|%s' % (host, n)] = int(time.time()); log('SENT', host, size[n], n)
     blind += sorted(unread); t = time.strftime('%d %b %H:%M:%S AEDT', time.gmtime(time.time() + 39600))
-    text = '# %s: %d file(s) newer on a lane machine than here, with other bytes, changed there in the last 24 h. Not copied: the name was taken here.%s\n# kind\tmachine\tthere (AEDT)\tbytes\there (AEDT)\tbytes\tname\n' % (
-        t, len(D), ' NOT READ this pass: ' + ', '.join(blind) if blind else '') + ''.join(x + '\n' for x in sorted(D, key=lambda x: x[0]))
+    text = '# %s: %d file(s) newer on a lane machine than here, with other bytes, changed there in the last 24 h. Not copied: the name was taken here. READ THE "1 file" LINES: %d; the rest are marks, sum files and pictures.%s\n# kind\tmachine\tthere (AEDT)\tbytes\there (AEDT)\tbytes\tname\n' % (
+        t, len(D), sum(x.startswith('1 file') for x in D), ' NOT READ this pass: ' + ', '.join(blind) if blind else '') + ''.join(x + '\n' for x in sorted(D, key=lambda x: x[0]))
     if dry: print(text)
     else:
         with open(os.path.join(STATE, DIFFERS + '.new'), 'w', errors='surrogateescape') as o: o.write(text)
