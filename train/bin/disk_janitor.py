@@ -130,6 +130,9 @@ DEFAULTS = {
     # a slot's guest target (GUEST_TARGET) goes only when nothing was written in it for this many hours, and then before every other
     # warm target (the observer, 25 Dec 2026: four of them, 183 GiB, had no write for 33 h). 0 = like any other target.
     "guest_idle_h": 0,
+    # 1 = an idle slot's target first loses only OUR OWN crates (every row builds those again anyway) and keeps the outside crates; it goes
+    # whole only when no unstripped one is left, or past urgent_used_pct. A296, 26 Dec 2026: 59 of a folder's 82 GB were ours. 0 = whole, as before.
+    "strip_own": 0,
     "max_actions": 200,            # actions in one pass, at most (the pass also stops starting them at apply_budget_s)
     # offload keys (~/offload/<key>/{wt,target,tmp,out}, written by the product repo's scripts/buildtrain/offload/
     # offload.sh): nothing removes them. A key no process names, untouched at its top level for offload_idle_h, goes on
@@ -180,10 +183,11 @@ RECLAIM = re.compile(r"\.reclaim-[0-9]{8}T[0-9]{6}Z$")
 TARGET_PREFIX = "remote-target-"
 GUEST_TARGET = "remote-target-guest"
 ACTION_KIND = {"delete-leftover": "reclaim", "remove-offload": "offload", "remove-gatearm": "cwt", "remove-worktree": "worktree",
-               "remove-family": "family", "clean-target": "target", "clean-tmp": "tmp"}
+               "remove-family": "family", "clean-target": "target", "strip-target": "strip", "clean-tmp": "tmp"}
+STRIP_SHARE = 0.6      # the part of a target planned as freed by a strip (measured 0.70 to 0.73 on three, 26 Dec 2026); the host reads free space again
 ANY_LOAD = ("reclaim", "offload", "gatearm")      # these act at any load; the IO-BRAKE paces them
 SCOPE_OF = {"delete-leftover": "reclaim", "remove-offload": "offload", "remove-gatearm": "gatearm", "remove-worktree": "worktrees",
-            "remove-family": "owners", "needs-owner-confirmation": "owners", "clean-target": "budget", "clean-tmp": "tmp"}
+            "remove-family": "owners", "needs-owner-confirmation": "owners", "clean-target": "budget", "strip-target": "budget", "clean-tmp": "tmp"}
 GATEARM_PR = re.compile(r"^wt-(\d{4,6})(?:-par)?$")
 NEVER_TMP = ("/", "/dev", "/dev/shm", "/proc", "/sys", "/run", "/home")
 
@@ -474,6 +478,10 @@ target_times() {   # $1 cargo target -> TM (newest time of its top level), FM (n
     case "$n" in */.fingerprint|"$1"/*/deps) [ "$m" -gt "$FM" ] && FM=$m;; *) [ "$m" -gt "$TM" ] && TM=$m;; esac
   done < <(stat -c '%Y %n' -- "$1" "$1"/* "$1"/.[!.]* "$1"/*/.fingerprint "$1"/*/deps 2>/dev/null)
 }
+stripped() {   # $1 cargo target, FM read by target_times: 0 = do_strip has been here and nothing was built since
+  local m
+  [ -f "$1/.janitor-stripped" ] && m=$(stat -c %Y -- "$1/.janitor-stripped" 2>/dev/null) && [[ "$m" =~ ^[0-9]+$ ]] && [ "$m" -ge "$FM" ]
+}
 scope_on() { [[ " $SCOPES " == *" $1 "* ]]; }
 newest() {   # $1 folder -> NEWEST: the newest modification time to depth 3 (epoch), "" when it was not all read
   NEWEST=$( { timeout "$FIND_T" "${IDLE[@]}" find "$1" -maxdepth 3 -printf '%T@\n' 2>/dev/null; echo "rc $?"; } |
@@ -600,10 +608,10 @@ main() {
       case "$tn" in remote-target-*) ;; *) continue;; esac
       [ -d "$t" ] || continue
       sym=0; [ -L "$t" ] && sym=1
-      tm=0; fm=0
-      if [ "$sym" = 0 ]; then target_times "$t"; tm=$TM; fm=$FM; fi
-      printf '{"k":"target","dir":"%s","name":"%s","path":"%s","top_mtime":%s,"fp_mtime":%s,"symlink":%s}\n' \
-        "$name" "$tn" "$t" "$tm" "$fm" "$sym"
+      tm=0; fm=0; st=0
+      if [ "$sym" = 0 ]; then target_times "$t"; tm=$TM; fm=$FM; stripped "$t" && st=1; fi
+      printf '{"k":"target","dir":"%s","name":"%s","path":"%s","top_mtime":%s,"fp_mtime":%s,"symlink":%s,"stripped":%s}\n' \
+        "$name" "$tn" "$t" "$tm" "$fm" "$sym" "$st"
       if [ "$idle" = 1 ] && [ "$sym" = 0 ] && scope_on budget; then
         if [ "$SIZE_TARGETS" = all ] || [ "$under" = 1 ]; then
           [ "$fm" -gt "$tm" ] && tm=$fm
@@ -905,6 +913,88 @@ do_target() {   # one warm cargo target of an idle slot: renamed aside (atomic),
   remove_tree "$aside" "$2"
 }
 
+STRIP_PY=$(cat <<'PY'
+# list <target>: the paths (below the target) that belong to OUR crates. move <target> <aside> <build lock>: those on stdin go aside.
+# A unit is <name>-<hash>; ours when the first source in its deps/<unit>.d is not in cargo's registry or a git checkout. (cargo's own
+# fingerprint files do not tell the two apart.) A unit without a .d file stays. Whatever is missing afterwards, cargo builds again.
+import fcntl, os, re, sys
+mode, t = sys.argv[1], sys.argv[2]
+def profiles():
+    for a in sorted(os.scandir(t), key=lambda e: e.name):
+        if a.is_dir(follow_symlinks=False):
+            for q in [a.path] + [b.path for b in os.scandir(a.path) if b.is_dir(follow_symlinks=False)]:
+                if os.path.isdir(q + "/deps") and os.path.isdir(q + "/.fingerprint"):
+                    yield q
+P = list(profiles())
+if mode == "list":
+    own_n = third_n = 0; out = []
+    for q in P:
+        own = set(); names = os.listdir(q + "/deps")
+        for n in names:
+            if n.endswith(".d"):
+                with open(q + "/deps/" + n, errors="replace") as f:
+                    m = re.search(r"\S+\.rs(?=\s|$)", f.read(65536))
+                if m and ("/registry/src/" in m[0] or "/git/checkouts/" in m[0]): third_n += 1
+                elif m: own.add(n[:-2]); own_n += 1
+        h = {u.rsplit("-", 1)[1] for u in own if re.search(r"-[0-9a-f]{16}$", u)}
+        for n in names:
+            b = n.split(".")[0]
+            if b in own or (b.startswith("lib") and b[3:] in own): out.append(q + "/deps/" + n)
+        out += [q + "/.fingerprint/" + n for n in os.listdir(q + "/.fingerprint") if n.rsplit("-", 1)[-1] in h]
+        for d in ("examples", "incremental"):
+            if os.path.isdir(q + "/" + d): out += [q + "/" + d + "/" + n for n in os.listdir(q + "/" + d)]
+        out += [e.path for e in os.scandir(q) if e.is_file(follow_symlinks=False) and not e.name.startswith(".")]     # the finished programs, links into deps
+    print("UNITS %d %d" % (own_n, third_n))
+    for x in out:
+        if "\n" not in x: print(x[len(t) + 1:])
+else:
+    aside, bl = sys.argv[3], sys.argv[4]; held = []
+    for f in [bl] + [q + "/.cargo-lock" for q in P]:       # ours and cargo's own: a build that starts now waits the second this takes
+        if os.path.isfile(f):
+            held.append(open(f))
+            try: fcntl.flock(held[-1], fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError: print("HELD " + f); sys.exit(75)
+    dirs = [t] + P + [q + "/" + d for q in P for d in ("deps", ".fingerprint")]
+    was = {d: os.stat(d) for d in dirs}
+    os.mkdir(aside); n = 0
+    for x in sys.stdin.read().split("\n"):
+        if not x or x.startswith("/") or ".." in x.split("/"): continue
+        try: os.rename(t + "/" + x, aside + "/%d" % n); n += 1
+        except FileNotFoundError: pass
+    m = t + "/.janitor-stripped"; open(m, "w").close()
+    new = max([was[d].st_mtime_ns for d in was if d.endswith(("/deps", "/.fingerprint"))])
+    os.utime(m, ns=(new, new))                             # a build after this is newer than the marker
+    for d, s in was.items(): os.utime(d, ns=(s.st_atime_ns, s.st_mtime_ns))      # the target keeps its age in the plan's order
+    print("MOVED %d" % n)
+PY
+)
+do_strip() {   # A296: our own crates out of an idle slot's target; the outside crates, which are slow to build and never change, stay
+  local p=$1 n=${1##*/} d=${1%/*} dn slot own list head out rc
+  dn=${d##*/}
+  [ "${d%/*}" = "$ROOT" ] && [[ "$dn" =~ $SLOT_RE ]] || { refuse "not inside a slot folder"; return; }
+  slot=${BASH_REMATCH[1]}
+  case "$n" in remote-target-guest) refuse "a guest target is not stripped"; return;; remote-target-*) ;; *) refuse "not a remote-target-* folder"; return;; esac
+  [[ "$n" =~ $RECLAIM_RE ]] && { refuse "a leftover is not a target"; return; }
+  [ -d "$p" ] && [ ! -L "$p" ] || { WHY="gone, or not a real folder"; return; }
+  [ -n "$FREE" ] && [ -n "$TOTAL" ] || { WHY="free space could not be read"; return; }
+  [ $((FREE * 100)) -lt $((TOTAL * RESTORE_FREE_PCT)) ] || { WHY="free space is back at the restore line: the budget needs no more"; return; }
+  gate_load || { WHY="load1 $LOAD1 is at or over the ceiling $LOADMAX"; return; }
+  slot_idle_now "$d" "$slot" || return
+  list=$(timeout "$2" "${IDLE[@]}" python3 -I -c "$STRIP_PY" list "$p" 2>/dev/null) || { RESULT=failed; WHY="its units could not be read; nothing was moved"; return; }
+  head=${list%%$'\n'*}; list=${list#"$head"}
+  [[ "$head" =~ ^UNITS\ ([0-9]+)\ ([0-9]+)$ ]] || { RESULT=failed; WHY="its units could not be read; nothing was moved"; return; }
+  EV+=",\"own_units\":${BASH_REMATCH[1]},\"kept_units\":${BASH_REMATCH[2]}"
+  slot_lock "$d" "$slot"      # reading took some seconds: is the slot still free
+  [ "$LS" = idle ] || { WHY="a row took the slot while its units were read; nothing was moved"; return; }
+  own="$p.own.reclaim-$TS"
+  out=$(printf '%s\n' "$list" | python3 -I -c "$STRIP_PY" move "$p" "$own" "$p.buildlock" 2>/dev/null); rc=$?
+  if [ "$rc" = 75 ]; then WHY="a build holds its lock (${out#HELD })"; return; fi
+  [[ "$out" =~ MOVED\ ([0-9]+)$ ]] && EV+=",\"moved\":${BASH_REMATCH[1]}"
+  [ "$rc" = 0 ] || { RESULT=failed; WHY="the move ended $rc; what is missing is built again"; }
+  [ -d "$own" ] || return
+  remove_tree "$own" "$2"
+}
+
 do_worktree() {   # an orphan row worktree: through git on its parent clone, never rm
   local p=$1 n=${1##*/} wd=${1%/*} d dn slot common out rc
   d=${wd%/*}; dn=${d##*/}
@@ -1064,6 +1154,7 @@ main() {
       case "$kind" in
         reclaim) do_reclaim "$path" "$left";;
         target) do_target "$path" "$left";;
+        strip) do_strip "$path" "$left";;
         worktree) do_worktree "$path" "$left";;
         family) do_family "$path" "$left";;
         offload) do_offload "$path" "$left";;
@@ -2001,9 +2092,19 @@ def _judge(inventory, config, references):
                 kept.append((e["path"], why))
             else:
                 cands.append((1, last_used(e) or now, last_used(e) or now, -(e.get("bytes") or 0), e["path"], e, {"procs": 0}))
-        for _, slot_used, used, _, _, t, ev in sorted(cands, key=lambda c: c[:5]):
+        strips = config["strip_own"] and used_pct < config["urgent_used_pct"]
+        can = lambda t: bool(strips and t.get("dir") and t.get("name") != GUEST_TARGET and not t.get("stripped"))     # noqa: E731
+        # an emptied one goes whole only after every other slot's target has given up our own crates
+        for _, slot_used, used, _, _, t, ev in sorted(cands, key=lambda c: (c[0], bool(strips and c[5].get("stripped"))) + c[1:5]):
             if projected >= restore:
                 kept.append((t["path"], "the budget is met before its turn (its slot was last used %d s ago)" % (now - slot_used)))
+                continue
+            if can(t):
+                part = int((t.get("bytes") or 0) * STRIP_SHARE)
+                add("strip-target", dict(t, bytes=part), "%.1f%% of the disk is used, over %d%%: our own crates go from this warm target, the outside crates stay; its "
+                    "slot idle for %d s (the longest-idle slot first, until %d%% is used)" % (used_pct, config["start_used_pct"], now - slot_used, config["restore_used_pct"]),
+                    dict(ev, last_used_s=now - used, slot_idle_s=now - slot_used, used_pct=round(used_pct, 1), target_bytes=t.get("bytes")))
+                projected += part
                 continue
             add("clean-target", t, "%.1f%% of the disk is used, over %d%%: warm target, its slot idle for %d s and itself last built into "
                 "%d s ago (the longest-idle slot first, until %d%% is used)" % (used_pct, config["start_used_pct"], now - slot_used, now - used, config["restore_used_pct"]),

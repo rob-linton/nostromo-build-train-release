@@ -430,3 +430,22 @@ last good pass, is over 30 minutes old. It is a patch file, not applied.
 - A HOLD file protects what it names as a path or a folder name. A HOLD on a PR number does not by itself protect a
   worktree at that PR's head.
 - Row logs are not pruned.
+
+## Our own crates first (`strip_own`, A296, 26 Dec 2026; OFF by default)
+
+Why: the budget scope emptied 258 slot folders in 24 hours, and the next two server rows in an emptied slot took about 10 minutes longer (40 and 42
+against 31, median of 122, 90 and 816 rows). A row builds our own crates again in any case (each worktree is new, and cargo goes by file times); what the
+emptying really cost was the outside crates. On three folders read on 26 December our own crates were 70 to 73% of the space (59 of 82 GB on the largest).
+
+With `strip_own = 1` in `disk-janitor.conf`:
+
+- An idle slot's `remote-target-*` first gets the action `strip-target`: the units whose first source file is not in cargo's registry or a git checkout go,
+  with their fingerprints and the finished programs; the outside crates stay. The log line has `own_units`, `kept_units` and `moved`.
+- A folder is emptied whole (`clean-target`, as before) only when no unstripped idle one is left and the disk is still over the line, or past
+  `urgent_used_pct`. The guest targets and the folders of worktree containers are emptied whole as before. The lines (50% and 45%) are the same.
+- Nothing is moved while the slot's build lock or cargo's own `.cargo-lock` is held, or when a row took the slot while the units were read. A pass cut short
+  leaves `<target>.own.reclaim-<stamp>`, which the next pass deletes, and a folder in which cargo builds what is missing.
+- `.janitor-stripped` in the folder says it was done; a later build makes it void by its time.
+
+It makes no test green: the outside crates it keeps are the ones the next row in that slot uses today when nobody empties the folder.
+Test: `train/tests/test_janitor_strip.py` (a real cargo build, about 6 s). Undo: take the line out of the conf.
