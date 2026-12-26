@@ -43,7 +43,7 @@ lm_bg() {   # lm_bg <RR> <W> <P> <h8> <lab> <sfx> <re> <H> <mb> <PG> <LB> <ANS>:
   esac
   rm -f "$W" "$W.out"
 }
-s=$(grep -n '^== .* round .* ready' $L | tail -n 1 | cut -d: -f1); [ -n "$s" ] || exit 0
+s=$(grep -an '^== .* round .* ready' $L | tail -n 1 | cut -d: -f1); [ -n "$s" ] || exit 0
 tail -n +$s $L | awk '/^#[0-9]+ [0-9a-f]{8} /{p=$1; h=$2} /^   R: still running\/queued/{busy[p]=1} /^   G: gated row .* \(missing\)/{if (busy[p]) next; sub(/^   G: gated row /,""); sub(/ has no rc-0 step.*/,""); print substr(p,2), h, $0}' | sort -u |
 awk -v r="$(sed -n "${s}p" "$L" | sed -nE 's/.* round ([0-9]+) ready.*/\1/p')" -v t="$TRIES" '{a[NR] = $0} END {if (!NR) exit; o = ((r + 0) * t) % NR; for (i = 0; i < NR; i++) print a[(o + i) % NR + 1]}' |
 while read -r P h8 lab; do
