@@ -431,7 +431,7 @@ last good pass, is over 30 minutes old. It is a patch file, not applied.
   worktree at that PR's head.
 - Row logs are not pruned.
 
-## Our own crates first (`strip_own`, A296, 26 Dec 2026; OFF by default)
+## Our own crates first (`strip_own`, A296, 26 Dec 2026; the code's default is off, ON in the live conf since 16:14 AEDT)
 
 Why: the budget scope emptied 258 slot folders in 24 hours, and the next two server rows in an emptied slot took about 10 minutes longer (40 and 42
 against 31, median of 122, 90 and 816 rows). A row builds our own crates again in any case (each worktree is new, and cargo goes by file times); what the
@@ -453,3 +453,5 @@ Test: `train/tests/test_janitor_strip.py` (a real cargo build, about 6 s). Undo:
 The brake (the observer, 26 Dec 2026 14:35 AEDT): `strip_own` back to 0 at once if a row after a strip differs from its twin at the same commit, if
 `locked_ms` goes over 5000, or if a pass overruns its time budget twice running. Counted with `python3 train/bin/measure/slot_empties.py`, which gives whole
 emptyings and strips apart; no alert, page or scorecard line reads the janitor's actions by name.
+
+The first pass with it on (26 Dec 2026, 16:23 to 16:25 AEDT): four idle folders, 34.8 GB, the lock held 0.12 to 0.72 s, no folder emptied whole and no running row's folder touched. The proof before it: a row of eight steps, all green, in the folder stripped by hand (`l9cw-revision-f61b97945-4s`). Not proved yet: that rows after a strip are quicker than after a whole emptying (`slot_empties.py 24`, about 27 Dec 15:30 AEDT).
