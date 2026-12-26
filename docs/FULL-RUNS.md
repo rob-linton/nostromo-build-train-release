@@ -59,6 +59,14 @@ crate there, unit and integration, with the features `crates.py` takes from the 
 (`src/monoio_bridge.rs`, at least 7 unit tests). MINOR: every test of sampleci-inference `pr_2026_10_g053_real_llama_floor` and
 vectordrop-api `grpc_deployed_conformance_tests` is ignored there.
 
+**What no step of the daily run covers, read from run reference-revision-06ab0ba0b (main revision-3bb39e7b2) on 27 Dec 2026.** Every test file of the 78 crates of `crates-a` and
+`crates-b` was matched to its own log: 846 of 850. The other four need a feature: the three of sampleci-gss ran in `gated`, sampleci-agent `kms_openssl_run` has no log.
+`sampleci-nas` runs twice (crates-a: 1,956 + 69 library tests and 30 files; gated with `test-fakes`: 2,249). Not covered: the own tests of
+`packages/sampleci_core` (49 files), `packages/ExampleOrg_ui` (29) and `packages/policy_stream_client` (12); `portal-auth` and the two support-gateway crates
+(35 tests); 112 script tests under `deploy/` and `keyservice/scripts` (5 may need a live cloud, 24 docker, sudo or a database; by a word search).
+The observer's yes, 27 Dec 02:19 AEDT: `flutter test` of the three packages becomes one step at the end of `rest flutter`, after L10 has run them once on
+main and its reds have an owner; no step for the others.
+
 **Not in the daily run: `api-cluster`** (the XO, 16 Dec: the Captain's order is single server only, and a red that concerns only
 clusters is not graded). It holds only the `api_cluster*` test programs, built with `cluster-mode`. `--groups api-cluster` still runs it by
 name. It lost its machine twice on 16 Dec while compiling two things at once; one at a time is not yet tried to the end.
