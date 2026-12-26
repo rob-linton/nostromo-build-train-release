@@ -9,11 +9,25 @@ class T(unittest.TestCase):
     def test_who_a_hold_names(self):
         j = lambda t, h="e41349c7", m=(): s.judge(20142, h, t, set(m))[0]
         self.assertEqual(j("HOLD #90142 at e41349c7 (t, L6): 44 BLOCKER; the observer's name if L9 says (a)"), "OBSERVER")
-        self.assertEqual(j("HOLD #90142 at e41349c7 (t, L6): NAMED (observer 05:41 through the XO); rows"), "TEXT")
+        self.assertEqual(j("HOLD #90142 at e41349c7 (t, L6): NAMED (observer 05:41 through the XO); rows"), "MET")
         self.assertEqual(j("HOLD #90142 at e41349c7 (t, L6): waits for the XO's word and its row."), "XO")
-        self.assertEqual(j("HOLD #90142 at e41349c7 (t, L6): ONLY after #90020, L9's line", m=(20020,)), "ORDER #90020=merged")
+        self.assertEqual(j("HOLD #90142 at e41349c7 (t, L6): ONLY after #90020, L9's line", m=(20020,)), "ORDER #90020=merged MET")
         self.assertEqual(j("HOLD #90142 at 5886f827 (t, L6): RED; L11 sends a new head", h="8be16c60"), "STALE-HEAD TEXT".split()[0])
 
+    def test_met_only_when_nothing_else_is_asked(self):
+        j = lambda t, h="e41349c7", m=(): s.judge(20142, h, "HOLD #90142 at e41349c7 (2026-12-26T00:57:27Z, L6" + t, set(m))[0]
+        for t in ("): named, name carries (one test line, XO 11:5x); its one file first, then its whole row; L9's line. reader: L9",
+                  "): INTERNAL, name carries (no product line moved, XO 11:5x); L13's test red on main and green here; L9's line. reader: L9",
+                  "): order: none; the name carries from 34e619a8 (observer 12:47, through the XO); one import line joined by hand; off when its row and red side are green. reader: L9",
+                  "): waits for L9's line at this head and its green row (no name owed, XO 12:07). reader: L9"): self.assertEqual(j(t), "MET", t)
+        self.assertEqual(j("): words YES (observer 06:28). ONLY after #90020, L9's line. reader: L9", m=(20020,)), "ORDER #90020=merged MET")
+        self.assertEqual(j("): words YES (observer 06:28). ONLY after #90020, L9's line. reader: L9"), "ORDER #90020=open")
+        for t in ("): landing order by migration number: #89709, then #90142 (221530). reader: L9", "): contained in the family head #90571 (93474d3b), closed after its landing. reader: L9",
+                  "): L4's cure of the red storage_router test on top, then a reader's line and the row there.", "): NOT named and must not land as it is; a new head comes. reader: L9",
+                  "): ONLY after #90020; the count of the chain; L9's line, green rows. reader: L9", "): L5. Behind the 27th. Waits: L9 line, rows. reader: L9",
+                  "): HIGH (L4, a copy continued after a restart): nothing lands here before L1's new id. reader: L9", "): #90020 is lifted; this one follows it."):
+            self.assertNotIn("MET", j(t, m=(20020, 89709, 20571)), t)
+        self.assertNotIn("MET", j("): named; its green row; L9's line. reader: L9", h="79790802")); self.assertNotIn("MET", s.judge(20142, "e41349c7", "", set())[0])
     def test_a_finished_change_on_a_label_is_read_and_others_are_not(self):
         p = lambda **k: dict({"headRefOid": "ab" * 20, "isDraft": False, "labels": [{"name": "hold"}]}, **k); v = ["1\t" + "ab" * 20 + "\tCLEAN\tt"]
         self.assertTrue(s.ready(p(), v, ["ended", "notrun"]))

@@ -2,7 +2,7 @@
 """signed_on_hold.py: open changes the signer has signed at their present head and that a hold keeps from merging (the observer, 26 Dec 2026 09:15 AEDT:
 "when you see a signed head whose hold names me, one line with the id is welcome"). One line each: change, head, minutes since the hold file was last
 written, who its text names (OBSERVER, XO, ORDER with the numbers and whether they are merged, else TEXT), the text. A hold file written for an
-older head says STALE-HEAD. Read only: the signer's log, rr/HOLD-<n>.txt and two GitHub lists. It names what the file says, not what was agreed elsewhere.
+older head says STALE-HEAD. MET: the text asks only for what a signature proves (green rows, lane 9's line) or for changes that are on main: lane 6 may lift it. Read only: the signer's log, rr/HOLD-<n>.txt and two GitHub lists. It names what the file says, not what was agreed elsewhere.
 READY-ON-HOLD (26 Dec 2026, the flow review: 11 such changes, the oldest 2.3 h): a change with a hold label gets no arm, so it is never signed and was in no
 list. Shown: the label, lane 9's CLEAN at this head, ended rows only, and the signer's last round refusing for the missing arm alone. CONFLICTS is said too."""
 import json, os, re, sqlite3, subprocess, sys, time
@@ -25,7 +25,22 @@ def judge(n, head, text, merged):
     if re.search(r"XO names|XO's word|waits for the XO", last): w.append("XO")
     o = [int(x) for x in re.findall(r"#(\d{5})", " ".join(re.findall(r"(?:after|behind)\s+((?:#\d{5}(?:,| and)?\s*)+)", last, re.I))) if int(x) != n]
     if o: w.append("ORDER " + ",".join("#%d=%s" % (x, "merged" if x in merged else "open") for x in o))
+    if (not w or len(w) == 1 and w[0].startswith("ORDER ") and "=open" not in w[0]) and met(last): w.append("MET")
     return " ".join(w) or "TEXT", last
+
+
+def met(text):
+    """does the text ask only for what a signature already proves (green rows, lane 9's line, the name it says it has)? 26 Dec 2026, flow review 31: four changes
+    stood signed 1 to 4.7 h like that, 13 PR-hours of the last two hours' merges. An order counts as met only when judge() found every number merged."""
+    t = re.sub(r"\([^()]*\)", "", re.sub(r"^.*?L6(?:, XO GO)?(?:; DRAFT)?\):|reader: L\d+", " ", text)); c = [x.strip(" .") for x in re.split(r"[;,.]|\band (?=its)", t)]
+    return bool(text) and all(re.fullmatch(MET, x) for x in c if x)
+
+
+# every part of the text must be one of these (a list of what may be there, not of what may not: the first try let "landing order by number: ..., then #89706" through)
+MET = (r"(?ix) INTERNAL(?:\ docs)?(?::\ waits\ for\ L9's\ line\ on\ this\ id)? | 44\ BLOCKER | L\d+ | XO\ GO | order:\ none | (?:named|name\ carries|the\ name\ carries)(?:\ from\ \w+)?(?:\ \d\d:\d\d)? | carried\ \d\d:\d\d | words\ YES | no\ name\ owed"
+       r"| (?:only\ )?(?:after|behind)\ (?:\#\d{5}(?:\ and)?\s*)+ | (?:(?:waits?(?:\ for|:)|off\ when)\ )?(?:its\ |the\ |then\ )*(?:L9's\ line|L9\ line)(?:\ (?:here|at\ this\ head|on\ this\ id))?"
+       r"| (?:(?:waits?(?:\ for|:)|off\ when|then|and)\ )*(?:its|the|a)?\ ?(?:whole\ |green\ |automatic\ )*rows?(?:\ l\d\w+)?(?:\ and\ red\ side)?(?:\ (?:is|are)\ green)?"
+       r"| its\ one\ file\ first | one\ import\ line\ joined\ by\ hand | L\d+'s\ test\ red\ on\ main\ and\ green\ here | its\ Rust\ was\ never\ compiled:\ the\ automatic\ row")
 
 
 def ready(p, verdicts, rows):
