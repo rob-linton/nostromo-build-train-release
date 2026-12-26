@@ -14,7 +14,8 @@ s='\n'.join(l).lstrip('\n');s=s.replace(' — ',': ').replace('—','-').replace
 s=re.sub(r'(?i)\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(\W{0,4})#(\d+)',r'see #\3',s)
 open(sys.argv[2],'w').write(s)
 P
-grep -viE '\.claude/' $O | grep -qiE 'claude|anthropic' && { echo "NAMES-AI in body $O"; exit 1; }
+if [ "${OKNAMES:-}" = 1 ]; then pat='co-authored|generated (with|by)|assisted by|claude code'; else pat='claude|anthropic'; fi  # OKNAMES=1: product text of #90401 only (the operator's order), attribution still refused
+grep -viE '\.claude/' $O | grep -qiE "$pat" && { echo "NAMES-AI in body $O"; exit 1; }
 r=$(git ls-remote origin refs/heads/$B | cut -f1); if [ -z "$r" ]; then git push -q --no-verify origin $H:refs/heads/$B 2>&1 | tail -2; elif [ "$r" != $H ]; then echo "BRANCH-EXISTS $B at ${r:0:8}"; exit 1; fi
 if [ "${6:-}" = draft ]; then R=repos/ExampleOrg/sample_project; N=$(gh api $R/pulls -f title="$T" -f head=$B -f base=main -F draft=true -F body=@$O -q .number) || { echo "NOT-OPENED $B"; exit 1; }
 echo "HOLD #$N at ${H:0:8} ($(date -u +%FT%TZ), L6): $W" > /var/tmp/example-lane/rr/HOLD-$N.txt; gh api $R/issues/$N/labels -f 'labels[]=hold' -q '.[].name' | tr '\n' ' '; echo "OPEN-DRAFT ${H:0:8}=$N"
