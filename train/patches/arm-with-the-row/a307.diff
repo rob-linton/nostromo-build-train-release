@@ -1,0 +1,25 @@
+--- live.sh	2026-12-26 16:49:48.582729704 +1100
++++ autoarm.sh	2026-12-26 16:49:48.601093617 +1100
+@@ -49,6 +49,10 @@
+   aak=$(tail -n 2000 $aaFS); printf '%s\n' "$aak" > $aaFS.tmp && mv $aaFS.tmp $aaFS; fi
+ nact=$(grep -c . <<< "$live"); free=$(( ARM_PER_HOST * ARM_HOSTS - nact )); [ $free -lt 0 ] && free=0
+ n=0; a=0; s=0; g=0; gused=
++# the heads that have a row in state.db (read only, 3 days). Not readable, or rr/autoarm/HELD-ROW-ARM-OFF: none, and the label skips as before (A307)
++rowshas=; [ -e "$A/HELD-ROW-ARM-OFF" ] || rowshas=" $(timeout 20 python3 -I -c 'import os, sqlite3, time
++c = sqlite3.connect("file:" + os.environ.get("AA_STATE", os.path.expanduser("~/train-v3/state.db")) + "?mode=ro", uri=True, timeout=10)
++print(*{r[0] for r in c.execute("SELECT sha FROM rows WHERE state IN (\"running\", \"ended\") AND started_at > ?", (time.time() - 259200,)) if r[0]})' 2>/dev/null) "
+ while read -r p H au lb; do n=$((n+1)); h8=${H:0:8}
+   # L6 23 Dec 16:5xZ (XO priority, observer: 11 of 80 refusals were "A: no arm result" while worker_b sat 8/28 busy): an rr/HOLD
+   # file waits on a reader line or a named YES and stops the MERGE, not the proof, so a held head is ARMED here (the arm and the
+@@ -57,7 +61,10 @@
+   grep -qxF "$p" $A/held-by-name.txt 2>/dev/null && { s=$((s+1)); say "SKIP #$p $h8 held by name (rr/autoarm/held-by-name.txt)"; continue; }
+   # L6 24 Dec (optimiser 22:53 AEDT, install first): the label skips only when there is NO rr/HOLD-<PR>.txt (a label with a file
+   # is the same reader-line hold: armed; the merge stays held). A label alone and held-by-name.txt still skip.
+-  [ -e "$RR/HOLD-$p.txt" ] || case "$lb" in *",hold,"*) s=$((s+1)); say "SKIP #$p $h8 held by name (hold label)"; continue;; esac
++  # A307, optimiser 26 Dec (XO 16:48 AEDT): a label alone no longer skips a head that already has a row (running or ended). In 24 h 96 of 155 such
++  # heads had one, and those signed later waited a median 21 min, up to 161, for an arm that began when the label came off. No row: skipped, as before.
++  [ -e "$RR/HOLD-$p.txt" ] || case "$lb" in *",hold,"*) case "$rowshas" in *" $H "*) say "HELD-ARM #$p $h8 hold label, but a row ran at this head: armed (a hold stops the merge, not the arm)";;
++      *) s=$((s+1)); say "SKIP #$p $h8 held by name (hold label)"; continue;; esac;; esac
+   [[ $p =~ ^[0-9]+$ && $H =~ ^[0-9a-f]{40}$ ]] || { s=$((s+1)); say "SKIP bad list line ($p ${H:0:12})"; continue; }
+   gp=0; case "$au" in app/*|dependabot*) gp=1;; esac; grep -qxF "$au" "$RR/GUESTS" 2>/dev/null && gp=1
+   if [ $gp = 1 ]; then GS=$RR/guest-state; mk=$GS/armed-$p-$h8; gu=l6-guestarm-$p-$h8
