@@ -736,6 +736,17 @@ GATE_SUCCESS_MAP_V2[_RSENV] = (r'^VERDICT=PASS checks=(?P<n>[1-9][0-9]*) failed=
 # :215, else exit 2 with another last line); 33 stays for main until #89133 lands. run and pass must be the same number, 0 failed.
 GATE_SUCCESS_MAP_V2[_ICEREC] = (r'^cases run=(?P<n>33|42) pass=(?P=n) fail=0$', lambda m: int(m.group('n')))
 
+# L9 26 Dec #90643 (observer YES <via XO>; delegated, not the Captain's words): check-sampleci-llm-addon.sh is a security gate, so GATE-INVERT
+# will not credit it. At 9acfd760 its last line is VERDICT=PASS only when no arm failed (exit 1 with FAIL otherwise, 2 with NO-DATA for a
+# missing tool or too few arms). Its 37 arms without the optional P9 are all unconditional, so fewer than 37 means one did not run. Main's
+# older script holds fewer and stays uncredited, as before. rc 0 / bad 0 / sbad 0 / src=repo / bare command by the v2 path, one step
+# command by the layer below. Denied header words: the seams of the script, of its stand-ins and of the switch. Fixture: stage-llmadd/t.py.
+_LLMADD = 'scripts/check-sampleci-llm-addon.sh'
+LLMADD_MIN_ARMS = 37
+assert _LLMADD not in GATE_SUCCESS_MAP_V2 and _LLMADD not in GATE_SUCCESS_MAP and _LLMADD not in GATE_ENV_DENY_V2, 'llmadd: already mapped'
+GATE_SUCCESS_MAP_V2[_LLMADD] = (r'^SAMPLECI-LLM-ADDON VERDICT=PASS arms=(?P<n>[1-9][0-9]*)$', lambda m: _n(m) if _n(m) >= LLMADD_MIN_ARMS else 0)
+GATE_ENV_DENY_V2[_LLMADD] = ['SAMPLECI_LLM_*', 'SYSTEMCTL', 'NO_START', 'NO_SOCKET', 'INF_ACTIVE', 'LLM_ACTIVE', 'AGAIN', 'STATE', 'DIED', 'HEALTH']   # not WAIT: every row header holds that word, and it only sets how many seconds the switch waits
+
 # XO 00:0xZ: a mapped gate that EXECUTES tests but whose green line carries no count must also show >= 1 executed test in the
 # same step (the collector's @@V count of that step's 'test result: ok. N passed' / nextest 'Summary ... N passed' lines);
 # a run that found or ran zero tests refuses. Compile, guard and fixed-case self-test gates stay bare-verdict.
@@ -1801,10 +1812,10 @@ def gate_evidence(ev):
     line, and the runuser gate only with >= RSENV_MIN_CHECKS check lines (it then counts them). Every other gate: unchanged."""
     c, w = _gate_evidence_v6(ev)
     s = ev.get('script')
-    if s not in (_RSENV, _ICEREC) or c < 1: return c, w
+    if s not in (_RSENV, _ICEREC, _LLMADD) or c < 1: return c, w
     gi = ev.get('gi') or []
     if len(gi) != 1: return 0, '%d step command line(s) for %s, needs exactly one (observer 03:41 AEDT 22 Dec)' % (len(gi), s)
-    if s == _ICEREC: return c, w
+    if s in (_ICEREC, _LLMADD): return c, w
     k = ev.get('checks')
     if not isinstance(k, int) or k < RSENV_MIN_CHECKS:
         return 0, 'VERDICT=PASS with %s check line(s) counted, fewer than its %d arms (observer 03:49 AEDT 22 Dec)' % (k, RSENV_MIN_CHECKS)
@@ -5329,7 +5340,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec LKTOOL (staged; the observer via XO to clear): a testless tool whose only change is its Cargo.lock takes the lockfile proof
+GRADE_VERSION = '2026-12-26.OMITTED_EMBEDDED_PAYLOAD:'   # L9 26 Dec LLMADD (observer via XO): a success-map entry for scripts/check-sampleci-llm-addon.sh, at least 37 arms
+# was: GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec LKTOOL (staged; the observer via XO to clear): a testless tool whose only change is its Cargo.lock takes the lockfile proof
 # was: GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec NXREAD2 (staged; the observer via XO to clear): an off-is-main list with no failed test of the tripwire's name refuses
 # was: GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec NXREAD (staged; the observer via XO to clear): INHERITED reads a red nextest step and the tripwire's listed differences
 # was: GRADE_VERSION = '2026-12-24.cut23+rvcarry+apionly+fgcase1+icerec42+rc2nd+lkpin+sec:'   # L9 25 Dec LKPIN (staged; the observer via XO to clear): the T:lk-build pin also knows the launcher text of 24 Dec
