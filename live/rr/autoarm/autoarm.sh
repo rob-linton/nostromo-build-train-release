@@ -63,7 +63,8 @@ while read -r p H au lb; do n=$((n+1)); h8=${H:0:8}
   # is the same reader-line hold: armed; the merge stays held). A label alone and held-by-name.txt still skip.
   # A307, optimiser 26 Dec (XO 16:48 AEDT): a label alone no longer skips a head that already has a row (running or ended). In 24 h 96 of 155 such
   # heads had one, and those signed later waited a median 21 min, up to 161, for an arm that began when the label came off. No row: skipped, as before.
-  [ -e "$RR/HOLD-$p.txt" ] || case "$lb" in *",hold,"*) case "$rowshas" in *" $H "*) say "HELD-ARM #$p $h8 hold label, but a row ran at this head: armed (a hold stops the merge, not the arm)";;
+  heldok=
+  [ -e "$RR/HOLD-$p.txt" ] || case "$lb" in *",hold,"*) case "$rowshas" in *" $H "*) heldok=1; say "HELD-ARM #$p $h8 hold label, but a row ran at this head: armed (a hold stops the merge, not the arm)";;
       *) s=$((s+1)); say "SKIP #$p $h8 held by name (hold label)"; continue;; esac;; esac
   [[ $p =~ ^[0-9]+$ && $H =~ ^[0-9a-f]{40}$ ]] || { s=$((s+1)); say "SKIP bad list line ($p ${H:0:12})"; continue; }
   gp=0; case "$au" in app/*|dependabot*) gp=1;; esac; grep -qxF "$au" "$RR/GUESTS" 2>/dev/null && gp=1
@@ -114,7 +115,7 @@ while read -r p H au lb; do n=$((n+1)); h8=${H:0:8}
   a=$((a+1))
   if [ "${AUTOARM_DRY:-0}" = 1 ]; then say "DRY would arm #$p $h8 ($au)"; continue; fi
   u=l6-aa-$p-$h8; [ -n "$l6rr" ] && { u=l6-aa-$p-$h8$(date +%H%M); echo "$u $(date -u +%FT%TZ)" > "$A/rust-rearming-$p-$h8"; rm -f "$A/rust-rearm-$p-$h8"; }
-  systemd-run --user -q --unit $u -p RuntimeMaxSec=infinity -E ARM_PER_HOST=$ARM_PER_HOST /usr/bin/bash -c "bash $X/arm-first-seq-noc.sh $p:$H > $X/arm-$p-aa$h8.out 2>&1" </dev/null \
+  systemd-run --user -q --unit $u -p RuntimeMaxSec=infinity -E ARM_PER_HOST=$ARM_PER_HOST -E ARM_HELD_OK=$heldok /usr/bin/bash -c "bash $X/arm-first-seq-noc.sh $p:$H > $X/arm-$p-aa$h8.out 2>&1" </dev/null \
     && say "ARMED #$p $h8 unit $u" || say "ARM-START-FAIL #$p $h8"
 done <<< "$J"
 say "PASS open-nondraft=$n armed=$a guest-armed=$g skipped=$s free=$free dry=${AUTOARM_DRY:-0}"

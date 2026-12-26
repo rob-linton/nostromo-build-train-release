@@ -16,7 +16,8 @@ for a in "$@"; do p=${a%%:*}; H=${a#*:}
   info=$(prinfo $p)
   case "$info" in "$H "*) ;; *) echo "FS-SKIP #$p head moved ($info)"; continue;; esac
   # L6 24 Dec (optimiser): the label skips only when there is no rr/HOLD-<PR>.txt; a hold with a file stops the merge, not the arm
-  [ -e "${ARM_RR:-/var/tmp/example-lane/rr}/HOLD-$p.txt" ] || case "$info" in *",hold,"*) echo "FS-SKIP #$p hold"; continue;; esac
+  # A307, optimiser 26 Dec: ARM_HELD_OK=1 comes from autoarm.sh when a row ran at this head: the label then skips neither here nor after the wait
+  [ -n "${ARM_HELD_OK:-}" ] || [ -e "${ARM_RR:-/var/tmp/example-lane/rr}/HOLD-$p.txt" ] || case "$info" in *",hold,"*) echo "FS-SKIP #$p hold"; continue;; esac
   # -54 review HIGH: two arms for the SAME change share arm_worker/run-<PR>-par.log and /tmp/lane_six/arm<PR>.out; a per-change lock (fd 6,
   # blocking) is held from here to the end, so a second arm for one change waits for the first and then its head re-check decides.
   exec 6>"$LD/arm-pr-$p.lock"; flock 6
@@ -45,7 +46,7 @@ for a in "$@"; do p=${a%%:*}; H=${a#*:}
   for r in 1 2 3 4; do info=$(prinfo $p); [[ "$info" =~ ^[0-9a-f]{40}\ , ]] && break; [ $r -lt 4 ] && sleep "${ARM_REREAD_S:-20}"; done
   if [[ "$info" =~ ^[0-9a-f]{40}\ , ]]; then
     case "$info" in "$H "*) ;; *) exec 7>&- 6>&-; echo "FS-SKIP #$p head moved while waiting ($info); lock $lk released, nothing run"; continue;; esac
-    [ -e "${ARM_RR:-/var/tmp/example-lane/rr}/HOLD-$p.txt" ] || case "$info" in *",hold,"*) exec 7>&- 6>&-; echo "FS-SKIP #$p hold (after the wait); lock $lk released"; continue;; esac
+    [ -n "${ARM_HELD_OK:-}" ] || [ -e "${ARM_RR:-/var/tmp/example-lane/rr}/HOLD-$p.txt" ] || case "$info" in *",hold,"*) exec 7>&- 6>&-; echo "FS-SKIP #$p hold (after the wait); lock $lk released"; continue;; esac
   else echo "FS-UNREAD #$p head not readable after the wait (4 tries: ${info:0:60}); running at ${H:0:8}, as read before the wait"; fi
   echo "FS-ARM #$p ${H:0:8} on $hit load5=$l lock=$lk $(date -u +%TZ)"
   runarm $hit $p $H > ${ARM_OUTDIR:-/tmp/lane_six}/arm$p.out 2>&1 7>&- 6>&-
