@@ -25,6 +25,13 @@ os.environ.update(TRAIN_V3_STATE=STATE, TRAIN_RR=RR, TRAIN_STAGE89=STAGE89, TRAI
 for k in [k for k in os.environ if k.startswith("TRAIN_WD_")]:
     del os.environ[k]   # the tests assert the default thresholds
 os.environ["TRAIN_WD_PAIRWATCH_RESULTS"] = os.path.join(STATE, "pairwatch-results.log")   # never the live pair-watch file
+os.environ["TRAIN_WD_OPTIONAL_RESULTS"] = os.path.join(STATE, "optional-results.log")     # never the live optional run's file
+# no test asks GitHub: until 26 Dec 2026 one run of this file made 18 GraphQL and 18 REST requests of the allowance the signer lives on
+os.mkdir(os.path.join(TMP, "bin"))
+with open(os.path.join(TMP, "bin", "gh"), "w") as fh:
+    fh.write("#!/bin/sh\nexit 1\n")
+os.chmod(os.path.join(TMP, "bin", "gh"), 0o755)
+os.environ["PATH"] = os.path.join(TMP, "bin") + os.pathsep + os.environ["PATH"]
 os.environ["TRAIN_WD_MEM_SAMPLES"] = os.path.join(STATE, "mem-samples.log")               # never the live sampler file
 
 HERE = os.path.dirname(os.path.abspath(__file__))
