@@ -143,6 +143,14 @@ gates = json.load(open(selp))["gates"]
 for g in gates:
     if g["key"] in NOT_ARM: print(f"NOT-ARM {g['key']} (needs real cargo: runs as its own gate row)", flush=True)
 gates = [g for g in gates if g["key"] not in NOT_ARM]
+# A310, optimiser 26 Dec: the vector suite needs cargo, which the arm blocks: 853 kept results with rows in scope, none ever a pass (NOT-RUN, rc 2).
+# It still took a test lane and the host-wide lock below for a median 46 s (up to 143 s), and every other arm waited behind it. Its own --plan
+# says in seconds whether any row is in scope (no lane, no lock, no cargo): none = its normal pass; some = NOT-RUN, as before, beside its own row.
+VEC = "scripts/check-vector-security-suites.sh"
+def vec_plan(g):
+    if g["key"] != VEC or g["script"] != VEC or g["args"]: return False
+    try: return "--plan)" in open(os.path.join(wt, VEC), errors="replace").read()   # an older head without the flag runs as before
+    except OSError: return False
 res = [None] * len(gates)
 plock = threading.Lock()
 
@@ -172,6 +180,8 @@ def run(i, private_tmp):
             except OSError:
                 pass
     cmd = (["python3", s] if s.endswith(".py") else ["bash", s]) + args
+    vp = vec_plan(g)
+    if vp: cmd.append("--plan")
     env = dict(base_env); td = None
     if private_tmp:
         td = tempfile.mkdtemp(prefix="l6arm-"); env["TMPDIR"] = td
@@ -198,6 +208,7 @@ def run(i, private_tmp):
     except OSError: pass
     try: os.remove(mark)
     except OSError: pass
+    if vp and rc == 0 and "PLAN only:" in o: rc, cb, o = 2, 1, "L6-CARGO-BLOCKED: rows are in scope and need cargo; only --plan was run (A310)\n" + o
     if rc == 97:  # L6 2 Dec (XO rule): rc 97 = the arm's blocked cargo stub exited: the gate did NOT run (never a pass, never a red)
         res[i] = {"key": g["key"], "rc": "NOT-RUN", "rc_raw": 97, "secs": round(time.time() - t, 1), "cargo_blocked": cb, "tail": "NOT RUN: rc 97 (cargo is blocked in the arm); counts only beside a green gate row at this head\n" + o[-1400:]}
     elif rc == 2:  # standing XO rule: a BLOCKED or rc 2 step is NOT RUN (a gate's exit 2 = could not look / NO DATA), never a red
@@ -214,7 +225,8 @@ def run(i, private_tmp):
     with plock:
         print(f"GATE rc={res[i]['rc']} {round(time.time()-t,1)}s cargo_blocked={cb} {g['key']} [{'par' if private_tmp else 'serial'}]", flush=True)
 
-ser = [i for i, g in enumerate(gates) if any(k in g["key"] for k in SERIAL)]
+# A310: only a gate that runs takes the host-wide lock; one that train2 skipped, or the vector suite's --plan, shares nothing.
+ser = [i for i, g in enumerate(gates) if any(k in g["key"] for k in SERIAL) and not (g.get("skipped") or g.get("not_applicable") or vec_plan(g))]
 par = [i for i in range(len(gates)) if i not in ser]
 t0 = time.time()
 # L6 1 Dec: several arms may share a host, so the SERIAL gates take a host-wide flock (one serial gate per host at a time).
