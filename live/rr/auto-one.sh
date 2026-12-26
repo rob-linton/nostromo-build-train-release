@@ -1308,6 +1308,24 @@ if [ "${1:-}" = --sweep ]; then
     [ "$DRY" = 1 ] || { awk '$2 == "true" {print $1}' <<< "$l" > "$pf.new" && mv -f "$pf.new" "$pf"; }
     if [ -n "$rdy" ]; then lg "READY ${rdy% }: a draft at the last sweep, ready now: first in this sweep"
       l=$(awk -v r=" $rdy" 'index(r, " " $1 " ") {print; next} {o[++n] = $0} END {for (i = 1; i <= n; i++) print o[i]}' <<< "$l"); fi; fi
+  # FIRST-LOOK (optimiser, observer ruling 27 Dec 2026 01:40 AEDT; A314): the list comes newest number first and the sweep stops at its
+  # placement cap, so an older change with a new version was never reached while newer ones kept coming (four waited 40 to 60 min with 27
+  # slots free, 27 Dec). A ready version never looked at (no placed marker, no skip reason) now goes next after the READY ones, oldest
+  # first: by the epoch this sweep first saw it (launch/.autoone-firstseen, "<PR>-<h8> <epoch>", open changes only; no GitHub call), then
+  # by number. Order only: the cap, the checks and the steps are the same. Anything unexpected = the old order. Off: AUTOONE_FIRSTLOOK=0.
+  # In plain English: a change nobody has looked at yet goes before one that was looked at already.
+  if [ "${AUTOONE_FIRSTLOOK:-1}" = 1 ]; then fk_f="$RR/launch/.autoone-firstseen"; fk_e=$(date +%s); fk_s=; fk_r=; fk_c=; fk_o=
+    declare -A FSN=(); while read -r k t; do [[ "$t" =~ ^[0-9]+$ ]] && FSN[$k]=$t; done < <(cat "$fk_f" 2>/dev/null)
+    while read -r p d bb H mg ms; do [ -n "$p" ] || continue; k="$p-${H:0:8}"; x="$p $d $bb $H $mg $ms"
+      if [ "$d" = false ]; then t=${FSN[$k]:-$fk_e}; fk_s+="$k $t"$'\n'; fi
+      if [ "$d" = false ] && [[ " ${rdy:-}" == *" $p "* ]]; then fk_r+="$x"$'\n'
+      elif [ "$d" = false ] && [ ! -e "$RR/launch/.autoone-$k" ] && [ ! -e "$RR/launch/.autoone-skip-$k" ]; then fk_c+="$t $x"$'\n'
+      else fk_o+="$x"$'\n'; fi; done <<< "$l"
+    fk_l=$(printf '%s' "$fk_c" | sort -k1,1n -k2,2n); fk_n=$(printf '%s' "$fk_r"; [ -z "$fk_l" ] || cut -d' ' -f2- <<< "$fk_l"; printf '%s' "$fk_o")
+    if [ "$(sed 's/ *$//' <<< "$fk_n" | sort)" = "$(sed 's/ *$//' <<< "$l" | sort)" ]; then l=$fk_n
+      [ -z "$fk_l" ] || lg "FIRST-LOOK $(awk '{printf "%s%s", (NR > 1 ? " " : ""), $2}' <<< "$fk_l"): never looked at, oldest first (after the READY ones)"
+      [ "$DRY" = 1 ] || { printf '%s' "$fk_s" > "$fk_f.new" && mv -f "$fk_f.new" "$fk_f"; }
+    else lg "FIRST-LOOK order not used: the list came out different"; fi; fi
   n=0; while read -r p d bb H mg ms; do [ -n "$p" ] || continue; [ "$d" = false ] || continue   # drafts get nothing (rule 1)
     [ "$n" -lt "${AUTOONE_MAX_PER_SWEEP:-12}" ] || { lg "SWEEP cap ${AUTOONE_MAX_PER_SWEEP:-12} reached: the rest next sweep"; break; }
     draft_unmark "$p" "${H:0:8}" "$H"
