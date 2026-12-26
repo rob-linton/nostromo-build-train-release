@@ -1,0 +1,11 @@
+[Unit]
+Description=Build train: look for free places for the optional run every 3 min (the operator, 26 Dec 2026; on: ~/train-v3/OPTIONAL-RUN-ON)
+
+[Timer]
+OnBootSec=7min
+OnUnitInactiveSec=3min
+AccuracySec=30s
+Unit=train-optional-run.service
+
+[Install]
+WantedBy=timers.target

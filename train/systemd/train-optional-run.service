@@ -1,0 +1,11 @@
+[Unit]
+Description=Build train: optional tests of sampleci-mcp and sampleci-agent on main, only in free places (optional_run.py; on: ~/train-v3/OPTIONAL-RUN-ON)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/src/build-train
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -B %h/src/build-train/train/bin/optional_run.py tick
+TimeoutStartSec=600

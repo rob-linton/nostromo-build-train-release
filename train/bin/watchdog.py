@@ -76,6 +76,7 @@ GH_MIN_REMAINING = _env("GH_MIN_REMAINING", 800)
 GH_EVERY_S = _env("GH_EVERY_S", 300)
 MEM_SAMPLES = os.path.expanduser(os.environ.get("TRAIN_WD_MEM_SAMPLES", "~/train-v3/mem-samples.log"))   # load-sampler.sh MEMOUT
 MEM_ZERO_S = _env("MEM_ZERO_S", 600)
+OPTIONAL_RESULTS = os.path.expanduser(os.environ.get("TRAIN_WD_OPTIONAL_RESULTS", "~/train-v3/optional-run/results.log"))     # optional_run.py: tags mo..
 PAIRWATCH_RESULTS = os.path.expanduser(os.environ.get("TRAIN_WD_PAIRWATCH_RESULTS", "~/train-v3/pairwatch/results.log"))
 PAIR_RED_SHOW_S = _env("PAIR_RED_SHOW_S", 12 * 3600)   # a pair-watch RED stays on the page this long          # effective free memory at 0 this long running: the slot trial's brake (observer 20 Dec)
 SCHED_SECURITY_TAGS = ("l6dnsched",)   # scheduled security rows (the nightly cargo-deny + cargo-audit row, rr/lintcut/sched-deny-audit.sh)
@@ -1770,7 +1771,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["window_priority"] = inject["window_priority"] if "window_priority" in inject else window_priority_facts()   # L6 15 Dec
     f["review_verdict"] = inject["review_verdict"] if "review_verdict" in inject else review_verdict_facts()   # optimiser 16 Dec
     f["mem"] = inject["mem"] if "mem" in inject else mem_facts(now)   # optimiser 20 Dec: the slot trial's memory brake
-    f["pair_reds"] = inject["pair_reds"] if "pair_reds" in inject else pairwatch_reds(now)
+    f["pair_reds"] = inject["pair_reds"] if "pair_reds" in inject else (lambda a, b: None if a is None and b is None else (a or []) + (b or []))(pairwatch_reds(now), pairwatch_reds(now, OPTIONAL_RESULTS))
     f["pair_notrun"] = inject["pair_notrun"] if "pair_notrun" in inject else pairwatch_notrun(now)
     try:   # rows VOIDed by the XO or a lane: never waiting (20 Dec 2026)
         f["void_tags"] = inject["void_tags"] if "void_tags" in inject else {
@@ -4554,7 +4555,8 @@ def rule_pair_red(f):
         if cured:
             out.append(Alert(f"PAIR-RED {tag}", "info", f"{cured[:300]}. The red was: {what[:300]}", {"tag": tag, "cured_by": cured}))
             continue
-        msg = f"The post-merge pair watch found a red on main at {clock(t)}: {what[:400]}. "
+        opt = tag.startswith("mo")      # the optional hourly run, not the pair watch
+        msg = f"{'The optional run of all sampleci-mcp and sampleci-agent tests' if opt else 'The post-merge pair watch'} found a red on main at {clock(t)}: {what[:400]}. "
         if again:
             msg = f"Still red on a later main at {clock(t)}, in {again[0]}: {again[1][:300]}. First seen: {what[:300]}. "
         if gone:
@@ -4562,8 +4564,8 @@ def rule_pair_red(f):
         if unproved:
             msg += (f"{len(unproved)} row{'s' * (len(unproved) > 1)} could not prove it: the failed test did not run in {'them' if len(unproved) > 1 else 'it'} "
                     f"(last: {unproved[-1]}). If the test was renamed or removed, close it by hand with a reason (pairwatch.py close {tag} <why>). ")
-        out.append(Alert(f"PAIR-RED {tag}" + (f" again in {again[0]}" if again else ""), "warn", msg + "A pair of merges that share Rust files "
-                         "failed together; the XO names an owner (a main red) after reading the names in the gate log the line points to.",
+        out.append(Alert(f"PAIR-RED {tag}" + (f" again in {again[0]}" if again else ""), "warn", msg + (("One of the merges named broke it; " if "| merges #" in line else "It names no merge, so no lane is blamed; ") if opt else "A pair of merges that share Rust files "
+                         "failed together; ") + "the XO names an owner (a main red) after reading the names in the gate log the line points to.",
                          {"tag": tag}))
     return out
 
