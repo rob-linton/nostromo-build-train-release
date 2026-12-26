@@ -29,7 +29,7 @@ class T(unittest.TestCase):
         self.put('a', 'n', 'from a'); self.put('b', 'n', 'from b!'); self.run_(); self.assertEqual(self.get('n'), 'from a')
     def test_waits_for_a_file_being_written_and_skips_old_and_links(self):
         self.put('a', 'fresh', 'half', age=0); self.put('a', 'old', 'o', age=90000); os.symlink('/etc/hostname', self.d['a'] + '/link'); self.run_()
-        self.assertEqual(os.listdir(self.d['dest']), [])
+        self.assertEqual(os.listdir(self.d['dest']), ['COPY-DIFFERS.txt'])
     def test_a_newer_bundle_comes_beside_the_old_one(self):
         self.put('dest', 'd/x.bundle', 'old', age=900); self.put('a', 'd/x.bundle', 'newer', age=300); self.put('dest', 'q.bundle', 'ours', age=100); self.put('b', 'q.bundle', 'theirs older', age=900); self.run_(); self.run_()
         self.assertEqual((self.get('d/x.bundle'), self.get('q.bundle')), ('old', 'ours')); n = sorted(os.listdir(self.d['dest'] + '/d') + os.listdir(self.d['dest'])); x = [i for i in n if 'NEWER' in i]
@@ -76,6 +76,19 @@ class T(unittest.TestCase):
         self.put('dest', 'l6-k.txt', 'a gh' + 'p_' + 'A' * 36, age=300); self.put('b', 'l6-back.md', 'newest there', age=100); self.run_(); self.run_()
         self.assertEqual([self.there('b', n) for n in ('l6-a.md', 'l10-theirs.md', 'l6-k.txt', 'l6-h.HOLD.md', 'l6-p.log', 'plain.md', 'l6-back.md')], ['new here'] + ['old'] * 5 + ['newest there'])
         self.assertEqual((self.old('b'), self.log().count('SENT-UPDATE'), self.get('l6-back.md')), ({'l6-a.md': 'old'}, 1, 'new here'))
+    def differs(self): return [l.split('\t')[1::5] for l in (self.get('COPY-DIFFERS.txt') or '').splitlines()[2:]]
+    def test_what_is_newer_there_and_not_brought_is_listed(self):
+        for w, n, x, age in (('dest', 'kit.json', 'old', 900), ('a', 'kit.json', 'new, longer', 300), ('dest', 'same-length', 'aaa', 900), ('a', 'same-length', 'bbb', 300), ('dest', 'saved-again', 'ccc', 900), ('a', 'saved-again', 'ccc', 300),
+                             ('dest', 'ours-newer', 'new', 300), ('a', 'ours-newer', 'older one', 900), ('dest', 'l10-n.md', 'old', 900), ('a', 'l10-n.md', 'comes', 300), ('dest', 'x.bundle', 'old', 900), ('a', 'x.bundle', 'newer', 300),
+                             ('dest', 'LANE-LISTS-1.md', 'new edition', 90000), ('a', 'LANE-LISTS-1.md', 'old', 300), ('dest', 'week', 'old', 90000), ('a', 'week', 'also old', 88000), ('dest', 'two words\t.json', 'old', 900), ('b', 'two words\t.json', 'other', 300)): self.put(w, n, x, age=age)
+        r = self.run_(); self.assertEqual(r.returncode, 0, r.stdout + r.stderr); want = ['kit.json', 'same-length', 'two words']
+        self.assertEqual(sorted(l[1] for l in self.differs()), want); self.assertEqual((self.get('kit.json'), self.get('same-length')), ('old', 'aaa'))
+        self.run_(); self.assertEqual(sorted(l[1] for l in self.differs()), want); self.assertIn(': 3 file(s)', self.get('COPY-DIFFERS.txt')); self.assertNotIn('COPY-DIFFERS.txt', os.listdir(self.d['a']) + os.listdir(self.d['b'])); self.assertNotIn('DIFFERS', self.log())
+        self.put('dest', 'kit.json', 'new, longer', age=300); self.run_(); self.assertEqual(len(self.differs()), 2)      # copied by hand: the line goes
+        for n in ('a.png', 'a.bundle.READY'): self.put('dest', n, 'old', age=900); self.put('a', n, 'other', age=100)
+        self.run_(); self.assertEqual([l.split('\t')[0] for l in self.get('COPY-DIFFERS.txt').splitlines()[2:]], ['1 file', '1 file', '2 mark', '3 picture'])
+    def test_a_machine_that_was_not_read_is_named(self):
+        import shutil; self.put('dest', 'k', 'old', age=900); self.put('b', 'k', 'newer', age=300); shutil.rmtree(self.d['a']); self.run_(); self.assertIn('NOT READ this pass: A', self.get('COPY-DIFFERS.txt')); self.assertEqual(len(self.differs()), 1); os.mkdir(self.d['a'])
     def test_a_file_gone_since_the_listing_is_no_warning(self):
         import importlib.util
         x = importlib.util.spec_from_file_location('h', P); h = importlib.util.module_from_spec(x); x.loader.exec_module(h); h.DEST = self.d['dest']

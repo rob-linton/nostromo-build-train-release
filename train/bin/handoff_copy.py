@@ -13,8 +13,10 @@ the machine it came from, never one that is marked there, and never a file whose
 A LANE'S OWN NOTES ARE KEPT CURRENT (the XO, 26 Dec 2026 08:28 AEDT: 304 were newer on the lane machines and read old here): a text file (md, txt, sh, py, tsv) whose
 path begins with a lane of that machine comes again when it is newer there, and one that begins with l1 to l9 goes out again when it is newer here. The newer one wins, whoever
 wrote it; the old copy is kept on the machine it lay on, in /var/tmp/xo-handoff-old-copies-<AEDT date>/<name>.<hhmm of the pass>. Logged as UPDATED or SENT-UPDATE. All that is left out above stays left out.
+WHAT DOES NOT ARRIVE IS LISTED (the XO, 26 Dec 2026 14:50 AEDT: a question kit lay changed on 192.0.2.138 for ten hours under its old name): /var/tmp/xo-handoff/COPY-DIFFERS.txt,
+written whole every pass, names every file that is newer on a lane machine with other bytes than here and was changed there in the last 24 hours. A list only: nothing is overwritten for it.
 Off: touch ~/train-v3/HANDOFF-COPY-OFF. Log: ~/train-v3/handoff-copy.log."""
-import fcntl, json, os, re, subprocess, sys, time
+import fcntl, hashlib, json, os, re, stat, subprocess, sys, time
 HOME = os.path.expanduser('~')
 DEST = os.environ.get('HANDOFF_DEST', '/var/tmp/xo-handoff')
 STATE = os.environ.get('HANDOFF_STATE', HOME + '/train-v3')
@@ -91,8 +93,49 @@ def update(folder, host, names_, out):
 
 def outgoing(listing, there, came, marked_there):
     """Names to send to one machine: not there under that name, not from there, not marked there, small, no picture or package."""
-    return [(z, n) for z, _, n in listing if n not in there and n not in came and '.NEWER-' not in n and z <= 5_000_000 and not NOT_OUT.search(n) and not WAITS.search(n) and '\n' not in n
+    return [(z, n) for z, _, n in listing if n not in there and n not in came and n != DIFFERS and '.NEWER-' not in n and z <= 5_000_000 and not NOT_OUT.search(n) and not WAITS.search(n) and '\n' not in n
             and (MARK.search(n) or n.removesuffix('.bundle') not in marked_there)]
+
+
+DIFFERS = 'COPY-DIFFERS.txt'
+
+
+def kind(n): return '1 file' if not re.search(r'\.(png|jpe?g|gif|READY|CURRENT|SUPERSEDED|HELD|SHA256SUMS|sha256)$', n) else '3 picture' if re.search(r'\.(png|jpe?g|gif)$', n) else '2 mark'
+
+
+def newer_there(st):
+    """[(mtime there, size there, mtime here, size here, name)] for the names newer there, changed there in the last 24 hours; st: every name there -> (size, mtime)"""
+    out = []; now = time.time()
+    for n, (z, m) in st.items():
+        if m < now - 86400 or m > now - 60 or '\n' in n or n == DIFFERS or WAITS.search(n) or n.startswith('.') or '/.' in n: continue
+        try: s = os.lstat(os.path.join(DEST, n))
+        except OSError: continue
+        if stat.S_ISREG(s.st_mode) and m > s.st_mtime + 1: out.append((m, z, s.st_mtime, s.st_size, n))
+    return out
+
+
+def sums(folder, host, names_):
+    """{name: sha1} on that machine"""
+    c = "cd '%s' && xargs -0 -r sha1sum -z -- 2>/dev/null; true" % (folder or DEST)
+    r = subprocess.run((['bash', '-c'] if folder else SSH + ['developer@' + host]) + [c], input='\0'.join(names_).encode(errors='surrogateescape'), capture_output=True, timeout=90)
+    return {x[42:]: x[:40] for x in r.stdout.decode(errors='surrogateescape').split('\0') if len(x) > 42}
+
+
+def differs(folder, host, st, same, brought):
+    """The lines of one machine. A file as long as ours is read once on both sides (up to 100 MB, 400 a pass); same: {key: when it was found to hold the same bytes}"""
+    L = newer_there(st); key = lambda x: '%s|%s|%d|%d' % (host, x[4], x[0], x[2])
+    ask = [x for x in L if x[1] == x[3] and key(x) not in same and x[1] <= 100_000_000][:400]
+    if ask:
+        there = sums(folder, host, [x[4] for x in ask])
+        for x in ask:
+            try: mine = hashlib.sha1(open(os.path.join(DEST, x[4]), 'rb').read()).hexdigest()
+            except OSError: continue
+            if there.get(x[4]) == mine: same[key(x)] = int(time.time())
+    came = {k.split('|')[1] for k in brought if k.startswith(host + '|') and '.NEWER-' in k}       # a newer bundle came under its own name: nothing is missing
+    new = lambda x: '%s.NEWER-%s-%s.bundle' % (x[4][:-7], host, time.strftime('%H%M', time.gmtime(x[0] + 39600)))
+    t = lambda v: time.strftime('%d %b %H:%M', time.gmtime(v + 39600))
+    return [kind(n) + '\t%s\t%s\t%d\t%s\t%d\t%s' % (host, t(m), z, t(h), hz, n) for m, z, h, hz, n in sorted(L, reverse=True)
+            if key((m, z, h, hz, n)) not in same and not (n.endswith('.bundle') and new((m, z, h, hz, n)) in came)]
 
 
 def secret(name):
@@ -121,7 +164,7 @@ def main():
     dry = '--dry' in sys.argv; rc = 0
     try: seen = json.load(open(STATE + '/handoff-copy-state.json'))
     except (OSError, ValueError): seen = {}
-    brought = seen.pop('brought', {}); sent = seen.pop('sent', {}); unread = set()
+    brought = seen.pop('brought', {}); sent = seen.pop('sent', {}); same = seen.pop('same', {}); unread = set(); D = []; blind = []
     def log(kind, host, size, name):
         t = time.time(); l = '%s\t%s\t%s\t%s\t%d\t%s' % (time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(t)), time.strftime('%H:%M:%S AEDT', time.gmtime(t + 39600)), kind, host, size, name)
         print(l)
@@ -169,8 +212,10 @@ def main():
         if host in unread: continue
         try: t = subprocess.run((['bash', '-c'] if folder else SSH + ['-n', 'developer@' + host]) + [ALL % (folder or DEST)], capture_output=True, timeout=60).stdout.decode(errors='surrogateescape').split('\0')
         except subprocess.TimeoutExpired: t = []
-        if 'LIST-END' not in t: print('HANDOFF-COPY: %s not read' % host); rc = 1; continue
+        if 'LIST-END' not in t: print('HANDOFF-COPY: %s not read' % host); rc = 1; blind.append(host); continue
         st = {n: (int(a), float(b)) for a, b, n in (x.split('\t', 2) for x in t if '\t' in x)}; there = set(st); m = here | {MARK.split(n)[0].removesuffix('.bundle') for n in there if MARK.search(n)}
+        try: D += differs(folder, host, st, same, brought)
+        except (subprocess.TimeoutExpired, OSError) as e: print('HANDOFF-COPY: %s, files that differ not read: %s' % (host, e)); blind.append(host)
         came = {k.split('|')[1] for k in brought if k.startswith(host + '|')}
         out = [(z, n) for z, n in outgoing(mine, there, came, m) if '%s|%s' % (host, n) not in sent]
         for z, n in list(out):
@@ -196,8 +241,14 @@ def main():
         size = {n: z for z, n in out}
         for n in p.stdout.decode(errors='surrogateescape').splitlines():
             if n in size: sent['%s|%s' % (host, n)] = int(time.time()); log('SENT', host, size[n], n)
-    if not dry:
-        cut = time.time() - 3 * 86400; keep = {k: v for k, v in seen.items() if v > cut}; keep['brought'] = {k: v for k, v in brought.items() if v > cut}; keep['sent'] = {k: v for k, v in sent.items() if v > cut}
+    blind += sorted(unread); t = time.strftime('%d %b %H:%M:%S AEDT', time.gmtime(time.time() + 39600))
+    text = '# %s: %d file(s) newer on a lane machine than here, with other bytes, changed there in the last 24 h. Not copied: the name was taken here.%s\n# kind\tmachine\tthere (AEDT)\tbytes\there (AEDT)\tbytes\tname\n' % (
+        t, len(D), ' NOT READ this pass: ' + ', '.join(blind) if blind else '') + ''.join(x + '\n' for x in sorted(D, key=lambda x: x[0]))
+    if dry: print(text)
+    else:
+        with open(os.path.join(STATE, DIFFERS + '.new'), 'w', errors='surrogateescape') as o: o.write(text)
+        subprocess.run(['install', '-m', '664', os.path.join(STATE, DIFFERS + '.new'), os.path.join(DEST, '.' + DIFFERS)]); os.replace(os.path.join(DEST, '.' + DIFFERS), os.path.join(DEST, DIFFERS))
+        cut = time.time() - 3 * 86400; keep = {k: v for k, v in seen.items() if v > cut}; keep['brought'] = {k: v for k, v in brought.items() if v > cut}; keep['sent'] = {k: v for k, v in sent.items() if v > cut}; keep['same'] = {k: v for k, v in same.items() if v > cut}
         with open(STATE + '/handoff-copy-state.json.new', 'w') as o: json.dump(keep, o)
         os.replace(STATE + '/handoff-copy-state.json.new', STATE + '/handoff-copy-state.json')
     return rc
