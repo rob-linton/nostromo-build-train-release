@@ -2,14 +2,17 @@
 """signed_on_hold.py: open changes the signer has signed at their present head and that a hold keeps from merging (the observer, 26 Dec 2026 09:15 AEDT:
 "when you see a signed head whose hold names me, one line with the id is welcome"). One line each: change, head, minutes since the hold file was last
 written, who its text names (OBSERVER, XO, ORDER with the numbers and whether they are merged, else TEXT), the text. A hold file written for an
-older head says STALE-HEAD. Read only: the signer's log, rr/HOLD-<n>.txt and two GitHub lists. It names what the file says, not what was agreed elsewhere."""
-import json, os, re, subprocess, sys, time
+older head says STALE-HEAD. Read only: the signer's log, rr/HOLD-<n>.txt and two GitHub lists. It names what the file says, not what was agreed elsewhere.
+READY-ON-HOLD (26 Dec 2026, the flow review: 11 such changes, the oldest 2.3 h): a change with a hold label gets no arm, so it is never signed and was in no
+list. Shown: the label, lane 9's CLEAN at this head, ended rows only, and the signer's last round refusing for the missing arm alone. CONFLICTS is said too."""
+import json, os, re, sqlite3, subprocess, sys, time
 LOG = os.environ.get("SIGNER_LOG", "/var/tmp/lane-nine/autosign-timer.log"); RR = os.environ.get("RR", "/var/tmp/example-lane/rr")
+STAGE89 = "/var/tmp/lane-nine"
 
 
 def signed(text):
-    """the last verdict per change in the last two rounds: {number: head8} where it is SIGN"""
-    parts = re.split(r"(?m)^(?=== \S+ round \d+ ready)", text)[-2:]; v = {}
+    """the last verdict per change in the last four rounds (a held change is graded every third): {number: head8} where it is SIGN"""
+    parts = re.split(r"(?m)^(?=== \S+ round \d+ ready)", text)[-4:]; v = {}
     for n, h, w in re.findall(r"(?m)^#(\d{5}) ([0-9a-f]{8}) base=\S+ (SIGN|REFUSE)", "".join(parts)): v[int(n)] = (h, w)
     return {n: h for n, (h, w) in v.items() if w == "SIGN"}
 
@@ -25,20 +28,51 @@ def judge(n, head, text, merged):
     return " ".join(w) or "TEXT", last
 
 
+def ready(p, verdicts, rows):
+    """may be ready: on the hold label, CLEAN at this head as its last verdict, and at least one row ended with none still to come"""
+    v = [l for l in verdicts if p["headRefOid"] in l]
+    return (not p["isDraft"] and any(l["name"] == "hold" for l in p["labels"]) and bool(v) and "\tCLEAN" in v[-1]
+            and "ended" in rows and not {"running", "queued", "waiting"} & set(rows))
+
+
+def only_the_arm(why): return bool(why) and all(w.startswith("A: no arm result") for w in why)
+
+
+def refused(text):
+    """{number: (head8, [reasons])} of the signer's last verdict in its last four rounds, where it is REFUSE; a reason starts with one letter, a note with a word"""
+    parts = re.split(r"(?m)^(?=== \S+ round \d+ ready)", text)[-4:]; v = {}
+    for n, h, w, b in re.findall(r"(?m)^#(\d{5}) ([0-9a-f]{8}) base=\S+ (SIGN|REFUSE)[^\n]*\n((?:   [^\n]*\n)*)", "".join(parts)):
+        v[int(n)] = (h, re.findall(r"(?m)^   ([A-Z]: .*)$", b) if w == "REFUSE" else [])
+    return v
+
+
+def on_label(P, done, R):
+    V = open(STAGE89 + "/review-verdicts.tsv", errors="replace").read().splitlines(); k = 0
+    c = sqlite3.connect("file:%s?mode=ro" % os.path.expanduser("~/train-v3/state.db"), uri=True)
+    for n, p in sorted(P.items()):
+        h = p["headRefOid"]; r = c.execute("select state, ended_at from rows where sha=?", (h,)).fetchall()
+        if n in done or not ready(p, V, [x[0] for x in r]): continue
+        if R.get(n, ("",))[0] != h[:8] or not only_the_arm(R[n][1]): continue
+        f = "%s/HOLD-%d.txt" % (RR, n); t = " ".join(open(f, errors="replace").read().split())[-200:] if os.path.exists(f) else "no hold file"; k += 1
+        print("#%d %s %4d min  READY-ON-HOLD %s%s" % (n, h[:8], (time.time() - max(x[1] or 0 for x in r)) / 60, "CONFLICTS " if p.get("mergeable") == "CONFLICTING" else "", t))
+    print("READY-ON-HOLD %s: %d changes wait only for their hold to be lifted, no arm and no signature yet; read each one's own condition first" % (time.strftime("%H:%M"), k))
+
+
 def gh(state, limit, fields):
     return json.loads(subprocess.run(["gh", "pr", "list", "-R", "ExampleOrg/sample_project", "--state", state, "--limit", str(limit), "--json", fields], capture_output=True, text=True, check=True).stdout)
 
 
 def main():
     with open(LOG, "rb") as f:
-        f.seek(0, 2); f.seek(max(0, f.tell() - 6_000_000)); s = signed(f.read().decode(errors="replace"))
-    P = {p["number"]: p for p in gh("open", 200, "number,headRefOid,labels,isDraft")}; M = {p["number"] for p in gh("merged", 200, "number")}; k = 0
+        f.seek(0, 2); f.seek(max(0, f.tell() - 6_000_000)); t = f.read().decode(errors="replace"); s = signed(t); R = refused(t)
+    P = {p["number"]: p for p in gh("open", 200, "number,headRefOid,labels,isDraft,mergeable")}; M = {p["number"] for p in gh("merged", 200, "number")}; k = 0; done = set()
     for n, h in sorted(s.items()):
         p = P.get(n); f = "%s/HOLD-%d.txt" % (RR, n)
         if not p or not p["headRefOid"].startswith(h) or not any(l["name"] == "hold" for l in p["labels"]): continue
-        t = open(f, errors="replace").read() if os.path.exists(f) else ""; w, last = judge(n, h, t, M); k += 1
+        done.add(n); t = open(f, errors="replace").read() if os.path.exists(f) else ""; w, last = judge(n, h, t, M); k += 1
         print("#%d %s %4d min  %-22s %s" % (n, h, (time.time() - os.path.getmtime(f)) / 60 if t else -1, w, last[:230] or "no hold file"))
     print("SIGNED-ON-HOLD %s: %d signed changes stand on a hold" % (time.strftime("%H:%M"), k))
+    on_label(P, done, R)
 
 
 if __name__ == "__main__": sys.exit(main())
