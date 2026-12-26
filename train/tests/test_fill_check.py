@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import importlib.util
 import pathlib
+import tempfile
 import time
 import unittest
 
@@ -37,6 +38,23 @@ class T(unittest.TestCase):
 
     def test_full_is_filled(self):
         self.assertEqual(f.judge(lanes(6, 2, 1, 0, 0), 40, 1.5, 40, ['L7']), {})
+
+    def test_free_slots_on_full_processors_are_no_cause(self):
+        self.assertEqual(set(f.judge(lanes(), 20, 0.5, 5, [], 72)), {'SLOTS'})
+        self.assertEqual(f.judge(lanes(), 20, 0.5, 5, [], 94), {})
+        self.assertIn('FULL', f.say(0, (lanes(), [], None, 10, [], {}), (99, 94.0, 60))[0])
+        self.assertNotIn('FULL', f.say(0, (lanes(), [], None, 10, [], {}), (99, 72.0, 60))[0])
+
+    def test_the_processors_are_read_from_the_newest_lines_of_the_right_machine(self):
+        now = 1798268664      # 26 Dec 2026 07:04:24Z
+        with tempfile.NamedTemporaryFile('w', suffix='.log') as g:
+            g.write('\0' * 50 + '2026-12-26T05:04:24Z worker_b LOAD 90.1 1 1 PSI 1 CPU busy=20% nice=0%\n')      # over an hour old
+            g.write('2026-12-26T07:02:24Z worker_b LOAD 160.1 1 1 PSI 1 CPU busy=80% nice=0%\n2026-12-26T07:03:24Z worker_a LOAD 1.0 1 1 PSI 1 CPU busy=5% nice=0%\n')
+            g.write('2026-12-26T07:04:24Z worker_b LOAD 163.4 1 1 PSI 1 CPU busy=98% nice=0%\n')
+            g.flush()
+            self.assertEqual(f.host_busy.busy(now, path=g.name), (98, 89.0, 2))
+            self.assertIsNone(f.host_busy.busy(now + 900, path=g.name))      # the sampler stands still: not read, never full
+        self.assertIsNone(f.host_busy.busy(now, path='/nowhere'))
 
     def test_an_hour_of_short_gaps_is_a_miss_too(self):
         self.assertIn('LANES', f.judge(lanes(1, 1), 40, 5.0, 10, []))

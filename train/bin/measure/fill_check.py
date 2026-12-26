@@ -30,6 +30,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_busy  # noqa: E402
 import idle_lanes  # noqa: E402
 
 HOME = os.path.expanduser("~")
@@ -89,8 +90,8 @@ def stock(now):
     return age, held
 
 
-def judge(lanes, slots_hour, idle_hour, age, held):
-    """{cause: what is wrong}; `lanes` are idle_lanes rows"""
+def judge(lanes, slots_hour, idle_hour, age, held, cpu_hour=None):
+    """{cause: what is wrong}; `lanes` are idle_lanes rows. Few slots busy on full processors is no cause: more rows would add nothing"""
     out = {}
     gone, mute = ([r[0] for r in lanes if r[3] == s] for s in ("GONE", "NOT READ"))
     if gone or len(mute) >= MUTE_MAX:
@@ -103,7 +104,7 @@ def judge(lanes, slots_hour, idle_hour, age, held):
         out["LIST"] = "the lists file is missing" if age is None else f"the lists file is {age} minutes old"
     if len(held) >= HELD_MAX:
         out["HELD"] = f"the next-job timer has given up on {len(held)}: {', '.join(held)}"
-    if slots_hour is not None and slots_hour < SLOTS_MIN:
+    if slots_hour is not None and slots_hour < SLOTS_MIN and (cpu_hour is None or cpu_hour < host_busy.FULL):
         out["SLOTS"] = f"{slots_hour:.0f} of 64 slots busy on average in the last hour"
     return out
 
@@ -114,15 +115,17 @@ def reading(now):
     past = rows(OUT, now, 3600, 8)
     age, held = stock(now)
     idle_hour = mean(int(f[1]) for f in past) if len(past) >= 4 else None      # under 40 minutes of record says nothing about an hour
-    return lanes, s, idle_hour, age, held, judge(lanes, mean(int(f[1]) for f in s), idle_hour, age, held)
+    b = host_busy.busy(now)
+    return lanes, s, idle_hour, age, held, judge(lanes, mean(int(f[1]) for f in s), idle_hour, age, held, b and b[1])
 
 
-def say(now, r):
+def say(now, r, b=None):
     lanes, s, idle_hour, age, held, miss = r
     n = sum(x[3] in ("IDLE", "GONE") for x in lanes)
     head = (f"FILL {time.strftime('%H:%M', time.localtime(now))} {'MISS: ' + ', '.join(miss) if miss else 'FILLED'} | idle {n} of {len(lanes)}"
             + (f", {idle_hour:.1f} on average in the last hour" if idle_hour is not None else "")
             + (f" | slots {s[-1][1]} of 64 now, {mean(int(f[1]) for f in s):.0f} in the last hour, {s[-1][4]} waiting" if s else " | slots not read")
+            + f" | {host_busy.say(b)}"
             + f" | list {'missing' if age is None else str(age) + ' min old'}, held {len(held)}")
     return [head] + [f"  {k}: {v}. DO: {DO[k]}" for k, v in miss.items()]
 
@@ -184,11 +187,11 @@ def main(argv):
             with open(argv[1], "w") as f:
                 json.dump(told, f)
             if new:
-                print("\n".join(say(now, r)))
+                print("\n".join(say(now, r, host_busy.busy(now))))
                 print("WORK ORDER: follow .claude/commands/fill.md now. Names sent to the XO do not close it; a reading that says FILLED does.", flush=True)
                 return None
             time.sleep(120)
-    print("\n".join(say(now, reading(now))))
+    print("\n".join(say(now, reading(now), host_busy.busy(now))))
     return None
 
 

@@ -10,6 +10,7 @@ alerts and failed units; 9 holds and merge refusals; 10 the scheduled run; 11 su
 faults and signer rounds.
 """
 import calendar, collections, json, os, re, sqlite3, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import host_busy
 
 W = float(sys.argv[1]) if len(sys.argv) > 1 else 1.0
 now = time.time(); T0 = now - W * 3600
@@ -251,6 +252,7 @@ if S:
     prev = (f"; previous window avg {sum(x['running'] for _, x in P)/len(P):.0f} rows, load {sum(x['load1'] for _, x in P)/len(P):.0f}" if P else "")
     print(f"   rows running: avg {avg:.0f}, min {min(rr_)}, max {max(rr_)} = {100*avg/SLOTS:.0f}% of slots; load avg {sum(ld)/len(ld):.0f}, max {max(ld):.0f} = {100*sum(ld)/len(ld)/CORES:.0f}% of cores{prev}")
     idle = sum(1 for r in rr_ if r < SLOTS / 4)
+    print(f"   {host_busy.say(host_busy.busy(now, max(1, int(W * 60))))} (a free slot is not a free processor; most rows finish at 28 to 31 server rows at once)")
     print(f"   under a quarter of the slots busy for {100*idle/len(rr_):.0f}% of the window")
     d0, d1 = S[0][1]["disk_free_gb"], S[-1][1]["disk_free_gb"]; rate = (d0 - d1) / max((S[-1][0] - S[0][0]) / 3600, 0.01)
     # the operator, 13 Dec 2026: "disk space should be under 50%" (the janitor's budget scope cleans idle warm targets above it);
