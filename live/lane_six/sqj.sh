@@ -1,7 +1,8 @@
-# sqj.sh <head> <landed parent head> "<merge message>" : join a stacked head with main after its parent was squashed: git joins with the parent as the common base; prints the new sha when no conflict and the own +/- lines are identical. L6 26 Dec
-cd /home/reviewer/src/sample_project6; git fetch -q --no-tags origin +refs/heads/main:refs/l2sim/main; M=$(git rev-parse refs/l2sim/main); H=$(git rev-parse $1); P=$(git rev-parse $2)
-git merge-base --is-ancestor $P $H || { echo "NOT-STACKED: $2 is not in $1"; exit 1; }
-o=$(git merge-tree --write-tree --merge-base=$P $M $H); rc=$?; T=$(head -1 <<<"$o"); [ $rc = 0 ] || { grep CONFLICT <<<"$o"; exit 1; }
-f(){ git diff "$1" "$2" | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' | sort | sha256sum | cut -c1-12; }; a=$(f $P $H); b=$(f $M $T); s1=$(git diff --shortstat $P $H); s2=$(git diff --shortstat $M $T)
-echo "own:$s1 / joined:$s2 lines-same=$([ $a = $b ] && echo yes || echo NO) deleted=$(git diff --diff-filter=D --no-renames --name-only $M $T | wc -l) main=${M:0:8}"
-[ $a = $b ] && echo "SHA $(git commit-tree $T -p $H -p $M -m "$3")"
+#!/bin/bash
+# sqj.sh <PR> <head40> <landed head40>...: machine join of a head with main, where changes it contains landed as squash commits (each landed head is told to git as that commit). L6 26 Dec
+set -u; cd /home/reviewer/src/sample_project6; P=$1 H=$(git rev-parse $2); shift 2; git fetch -q --no-write-fetch-head origin +refs/heads/main:refs/l6o/mainnow; git update-ref refs/l2sim/main-now refs/l6o/mainnow; M=$(git rev-parse refs/l6o/mainnow)
+export GIT_AUTHOR_NAME="$(git log -1 --format=%an $H)" GIT_AUTHOR_EMAIL="$(git log -1 --format=%ae $H)"; export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+C=$H; for L in "$@"; do n=${L%%:*} h=${L##*:}; S=$(git log --format=%H -1 --grep="(#$n)\$" $M); [ -n "$S" ] || { echo "NO-SQUASH #$n"; exit 1; }
+ G=$(git commit-tree $S^{tree} -p $h -p $S -m "join: #$n as it is on main"); O=$(git merge-tree --write-tree $C $G); grep CONFLICT <<<"$O" && exit 1; C=$(git commit-tree $(head -1 <<<"$O") -p $C -p $G -m "Merge main ${S:0:8} (no hand line)"); done
+O=$(git merge-tree --write-tree $C $M); grep CONFLICT <<<"$O" && exit 1; J=$(git commit-tree $(head -1 <<<"$O") -p $C -p $M -m "Merge main ${M:0:8} (no hand line)")
+git update-ref refs/heads/l6tmp-$P $J; B=/var/tmp/l6-share/mj-$P-${J:0:8}.bundle; git bundle create -q $B refs/heads/l6tmp-$P ^$M; echo "JOIN #$P $J $B"; git diff --shortstat $M $J
