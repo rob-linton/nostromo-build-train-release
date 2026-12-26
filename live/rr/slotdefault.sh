@@ -114,6 +114,16 @@ if [ -z "${L6_SLOT:-}" ]; then
        fi ;;
   esac
   export L6_SLOT
+# Optimiser 26 Dec 2026 (observer yes 11:13 AEDT): a launch that comes WITH its slot (a hand row) enters it in the picker's ledger at once.
+# The picker sees a hand row only when it stands on the host, some seconds later, and gave its slot away in between: 6 picker rows in 24 h
+# waited 149 min behind one. The line keeps the slot for 90 s and counts as a start, as a pick does; withdrawn when the launch is refused below.
+elif [[ "$L6_SLOT" =~ ^[0-9a-z]{1,3}$ && "$0" != */l6-dryq.* && "$0" != */l6-dryp.* ]]; then
+  _sd_l=${SLOTPICK_LEDGER:-$(dirname "${BASH_SOURCE[0]}")/slotpick-recent.txt}; _sd_e=$(date +%s)
+  _sd_unpick() { [ -n "${_sd_e:-}" ] && echo "# $(date +%s) UNPICK $L6_SLOT $_sd_e ${1:-refused}" >> "$_sd_l" 2>/dev/null; _sd_e=; }
+  # a pick of this slot in the last 90 s is there already (a caller that asked the picker itself): no second line
+  if [ ! -f "$_sd_l" ] || awk -v s="$L6_SLOT" -v t=$((_sd_e - 90)) '$1 == "#" && $3 == "UNPICK" && $4 == s {u[$5] = 1; next} $1 == s && $2 ~ /^[0-9]+$/ && $2 > t {p[$2] = 1} END {for (k in p) if (!(k in u)) exit 1}' "$_sd_l"; then
+    ( flock -w 5 9; echo "$L6_SLOT $_sd_e" >> "$_sd_l" ) 9>> "$_sd_l.lock" 2>/dev/null || true
+  else _sd_e=; fi
 fi
 # DUPCHECK v2/v3 (optimiser 13 Dec 2026; v1 Captain "get the duplicate test fix installed now"; v2 narrowing on the observer's
 # direction 21:41 AEDT after L9's review; install first): at the moment a lane-row or gated launch has its slot, rr/dupcheck.py

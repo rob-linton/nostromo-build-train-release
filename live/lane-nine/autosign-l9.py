@@ -485,7 +485,7 @@ GATE_CMD_V2 = {
 "scripts/check-sampleci-embed-loopback-only.sh": "env -C \\.\\. bash scripts/check-sampleci-embed-loopback-only\\.sh",
 "scripts/check-vector-ocr-doc-claims.sh": "env -C \\.\\. bash scripts/check-vector-ocr-doc-claims\\.sh",
 "scripts/collate-doc-fragments.py": "env -C \\.\\. python3 scripts/collate-doc-fragments\\.py --check",
-"scripts/test-build-update-iso.sh": "env SAMPLECI_CTL_TEST_BIN=\\$\\(cargo test --locked --manifest-path \\.\\./tools/sampleci-ctl/Cargo\\.toml --no-run 2>&1 \\| sed -n '\\\"'\\\"'s/\\^ \\*Executable unittests src\\\\/main\\.rs \\(\\\\\\(\\.\\*\\\\\\)\\)\\$/\\\\1/p'\\\"'\\\"' \\| tail -n 1\\) bash \\.\\./scripts/test-build-update-iso\\.sh"
+"scripts/test-build-update-iso.sh": "env SAMPLECI_CTL_TEST_BIN=\\$\\(cargo test --locked --manifest-path \\.\\./tools/sampleci-ctl/Cargo\\.toml --no-run 2>&1 \\| sed -n (?P<q>'|'\\\"'\\\"')s/\\^ \\*Executable unittests src\\\\/main\\.rs \\(\\\\\\(\\.\\*\\\\\\)\\)\\$/\\\\1/p(?P=q) \\| tail -n 1\\) bash \\.\\./scripts/test-build-update-iso\\.sh"
 }
 GATE_OUT_V3 = {
 "scripts/config-safety-battery.sh": "OUT (env census): passes its whole environment to 13 sub-gates; verify-post-deploy-readiness.sh alone reads ~25 names (:1518-1542) and the set moves with every sub-gate, and CONFIG_DEFAULTS_* / CONFIG_DB_SETTINGS_* reach its real-repo GREEN runs (:622, :650) before its own exports (:635, :658): no fixed name list protects it",
