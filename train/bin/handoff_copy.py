@@ -100,7 +100,7 @@ def outgoing(listing, there, came, marked_there):
 DIFFERS = 'COPY-DIFFERS.txt'
 
 
-def kind(n): return '1 file' if not re.search(r'\.(png|jpe?g|gif|READY|CURRENT|SUPERSEDED|HELD|SHA256SUMS|sha256)$', n) else '3 picture' if re.search(r'\.(png|jpe?g|gif)$', n) else '2 mark'
+def kind(n): return '1 file' if not re.search(r'\.(png|jpe?g|gif|READY|CURRENT|SUPERSEDED|HELD|sha256)$|SHA256SUMS[^/]*$', n) else '3 picture' if re.search(r'\.(png|jpe?g|gif)$', n) else '2 mark'
 
 
 def newer_there(st):

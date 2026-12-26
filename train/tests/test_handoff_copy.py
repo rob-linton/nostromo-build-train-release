@@ -87,6 +87,10 @@ class T(unittest.TestCase):
         self.put('dest', 'kit.json', 'new, longer', age=300); self.run_(); self.assertEqual(len(self.differs()), 2)      # copied by hand: the line goes
         for n in ('a.png', 'a.bundle.READY'): self.put('dest', n, 'old', age=900); self.put('a', n, 'other', age=100)
         self.run_(); self.assertEqual([l.split('\t')[0] for l in self.get('COPY-DIFFERS.txt').splitlines()[2:]], ['1 file', '1 file', '2 mark', '3 picture'])
+    def test_the_list_itself_stays_here(self):
+        self.run_(); p = self.d['dest'] + '/COPY-DIFFERS.txt'; os.utime(p, (time.time() - 300,) * 2); self.run_()      # old enough to be sent
+        self.assertEqual([os.listdir(self.d[k]) for k in 'ab'], [[], []])
+        self.put('dest', 'd/SHA256SUMS', 'old', age=900); self.put('a', 'd/SHA256SUMS', 'other', age=300); self.run_(); self.assertIn('2 mark\tA\t', self.get('COPY-DIFFERS.txt'))
     def test_a_machine_that_was_not_read_is_named(self):
         import shutil; self.put('dest', 'k', 'old', age=900); self.put('b', 'k', 'newer', age=300); shutil.rmtree(self.d['a']); self.run_(); self.assertIn('NOT READ this pass: A', self.get('COPY-DIFFERS.txt')); self.assertEqual(len(self.differs()), 1); os.mkdir(self.d['a'])
     def test_a_file_gone_since_the_listing_is_no_warning(self):
