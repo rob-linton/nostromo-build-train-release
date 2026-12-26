@@ -27,7 +27,7 @@ worker_b, disk 7,935 GB, 5,425 GB used (68%).
 | A leftover `remote-target-l6.reclaim-<stamp>` | 171 GB | `reclaim` |
 | `~/rampg-evidence` | 93 GB, one capture from 1 Dec | `owners` (listed) |
 | `~/review_lane` (raw 21 GB, lab-deb 18 GB, l1-lk 5 GB, logs) | 56 GB | `owners` (listed); logs never |
-| Slot `remote-wt` | 30 GB (kept worktrees since 13:41:55Z on 12 Dec: one a target a slot, about 1.1 GB each) | kept: never; orphans: `worktrees` |
+| Slot `remote-wt` | 30 GB (kept worktrees since 13:41:55Z on 12 Dec: one a target a slot, about 1.1 GB each). On 26 Dec 2026: 591 GiB, 508 row worktrees, 449 of them of ended rows (377 of the 527 rows stopped in 20 h left theirs) | kept: never; orphans: `worktrees` |
 | Slot `remote-clone` | 30 GB | never |
 | `/tmp` | 207,087 entries; at least 61 GB in the first 25,451 measured; 15,000 to 25,000 new a day since the boot of 1 Dec | `tmp` |
 | `/var/tmp` | 1,148 entries, 9 GB | `tmp` |
@@ -42,7 +42,7 @@ The reviewer's ruling of 13 Dec 2026. A scope that is off plans nothing and dele
 | `reclaim` | leftovers a cleaner renamed aside and never finished deleting | **on** |
 | `offload` | dead offload keys | **on** |
 | `gatearm` | dead check-arm worktrees | **on** |
-| `worktrees` | orphan row worktrees of idle slots | off |
+| `worktrees` | orphan row worktrees of idle slots | off; **on in the live conf since 26 Dec 2026, 21:28 AEDT (A313)** |
 | `owners` | stale families and evidence folders: listed; one goes only when the allow file names it | off |
 | `budget` | warm targets of idle slots, over 50% of the disk used | off |
 | `tmp` | dead entries of the host's `/tmp` and `/var/tmp` | off |
