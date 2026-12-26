@@ -7778,6 +7778,16 @@ def grade_gateev_cli(h8s, collect_fn=None):
     if COLLECT_FAIL: print('GATEEV-GRADE COULD-NOT-LOOK ' + ' '.join(COLLECT_FAIL)); return 2
     return 0
 
+CI_READ_S = 300
+def ci_from_read(m, t, now=None):
+    """A301 (optimiser, 26 Dec 2026): ci-grade.py's word on the checks this change was already read with, instead of a second GitHub request for
+    the same field. None = ask again: read over CI_READ_S ago, no list in the answer, 100 entries or more (gh pr list stops there), or the grader failed."""
+    r = (m or {}).get('statusCheckRollup'); now = time.time() if now is None else now
+    if not isinstance(r, list) or len(r) >= 100 or not t or not 0 <= now - t <= CI_READ_S: return None
+    rc, o = sh(['python3', RR + '/ci-grade.py'], json.dumps({'statusCheckRollup': r}))
+    w = o.strip().splitlines()[-1:] if rc == 0 else []
+    return w[0] if w and re.match(r'(GREEN|PENDING|NONE|RED:)', w[0]) else None
+
 def main():
     a = sys.argv[1:]; sign = '--sign' in a; queue = '--queue' in a; js = '--json' in a
     if sys.argv[1:2] == ['--gated-decide']:   # L9 12 Dec: read-only; for rr/gates34.py signer_says_gated(). Prints one line per gated row
@@ -7813,7 +7823,7 @@ def main():
     if queue and not AT:   # .72 SYNC1: a spent gate names the sync-1 holds still in place, every round until each is lifted
         try: sync1_spent_report(sh)
         except Exception: pass
-    BATCH = {}; CACHE = {}; NOW = time.time()
+    BATCH = {}; CACHE = {}; NOW = T_BATCH = time.time()
     if SKIPMODE: wc_helpers_begin()   # observer 11:39: record the two writer helpers' results for whole_crate_view (never raises)
     if SKIPMODE:   # one gh call for every PR's head/state/rollup instead of one per PR (same GraphQL fields as gh pr view)
         brc, bo = sh(['gh', 'pr', 'list', '-R', REPO, '--state', 'open', '--limit', '400', '--json', 'number,state,isDraft,baseRefName,headRefOid,headRefName,isCrossRepository,statusCheckRollup,title,createdAt,body,mergeable'], t=120)   # SKIP-CONFLICTING: +mergeable
@@ -7821,8 +7831,10 @@ def main():
         except ValueError: BATCH = {}
         try: CACHE = json.load(open(SKIP_CACHE))
         except (OSError, ValueError): CACHE = {}
+    T_META = {p: T_BATCH for p in BATCH}   # A301: when each change was read, taken before the read
     for p in prs:
         if p in BATCH: meta[p] = dict(BATCH[p]); CUR[p] = meta[p]['headRefOid']; continue
+        T_META[p] = time.time()
         rc, o = sh(['gh', 'pr', 'view', p, '-R', REPO, '--json', 'state,isDraft,baseRefName,headRefOid,headRefName,isCrossRepository,statusCheckRollup,title,body'])
         try: meta[p] = json.loads(o) if rc == 0 else None
         except ValueError: meta[p] = None   # landing review HIGH 2: unparseable gh output is a failed look, not a crash (exit 1 = withdraw)
@@ -8251,7 +8263,8 @@ def main():
                 cl = [l.split() for l in cr.splitlines() if l.strip()]
                 ci = 'GREEN' if cl and all(c[0] == 'completed' and len(c) > 1 and c[1] in ('success', 'skipped', 'neutral') for c in cl) else f'NOT-GREEN({len(cl)} runs)'
             else:
-                _, ci = sh(f"gh pr view {p} -R {REPO} --json statusCheckRollup | python3 {RR}/ci-grade.py | tail -n 1")
+                ci = ci_from_read(m, T_META.get(p))   # A301: the checks this change was read with, when that read is under 5 minutes old
+                if ci is None: _, ci = sh(f"gh pr view {p} -R {REPO} --json statusCheckRollup | python3 {RR}/ci-grade.py | tail -n 1")
             if ci.strip() == 'NONE' and os.path.exists(f'{HOST_STOPPED_DIR}/{CI_DISABLED_FLAG_NAME}'):   # L9 12 Dec CI-DISABLED (see ci_disabled_decide)
                 cdn_, cdo_ = ci_disabled_decide(e2e_changed_files(G, f'refs/l9s/base-{p}', H), newest, logs, step_cmd,
                                                 lambda d: sh(['git', '-C', G, 'cat-file', '-e', f'{H}:{d}/Cargo.toml'])[0] == 0,
