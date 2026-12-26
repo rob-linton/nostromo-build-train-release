@@ -8,7 +8,8 @@ Usage: pr_flow.py HOURS [--ago H]      read-only; window = [now-ago-HOURS, now-a
 
 MERGED PRs in the window: each one's life is cut into stages that add up to opened -> merged:
   1 draft        opened -> first ready (0 if opened ready)
-  2 rework       first ready -> the merged head's commit time (rebases, red fixes, review changes after ready)
+  2 rework       first ready -> the merged head's commit time (rebases, red fixes, review changes after ready, a later spell as a draft, and any
+                 wait before the last join)
   3 to first row the later of ready and that commit -> the first row at the merged head starts (launcher + picker;
                  the store writes a row only once it has a slot)
   4 rows run     first row start -> last row end at the merged head (includes rows placed one after another)
@@ -37,7 +38,7 @@ CLONE = "/home/reviewer/src/sample_project6"
 
 Q = """query($q:String!,$after:String){search(query:$q,type:ISSUE,first:50,after:$after){pageInfo{hasNextPage endCursor}
 nodes{... on PullRequest{number createdAt mergedAt isDraft baseRefName headRefOid mergeCommit{oid}
-timelineItems(itemTypes:[READY_FOR_REVIEW_EVENT],first:20){nodes{... on ReadyForReviewEvent{createdAt}}}
+timelineItems(itemTypes:[READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT],first:20){nodes{__typename ... on ReadyForReviewEvent{createdAt} ... on ConvertToDraftEvent{createdAt}}}
 holds:timelineItems(itemTypes:[UNLABELED_EVENT],last:20){nodes{... on UnlabeledEvent{createdAt label{name}}}} labels(first:20){nodes{name}} commits(last:1){nodes{commit{committedDate}}}}}}}"""
 
 
@@ -73,8 +74,10 @@ def load(t0, t1):
 
 
 def first_ready(p):
-    ev = sorted(ts(n["createdAt"]) for n in p.get("timelineItems", {}).get("nodes", []) if n)
-    return ev[0] if ev else ts(p["createdAt"])
+    """When the change was first ready: opened ready when it has no such event, or when the first one turned it INTO a draft
+    (26 Dec 2026: three changes made drafts for a minute counted 18.6 PR-hours of "draft")."""
+    ev = sorted((ts(n["createdAt"]), n.get("__typename") == "ConvertToDraftEvent") for n in p.get("timelineItems", {}).get("nodes", []) if n)
+    return ev[0][0] if ev and not ev[0][1] else ts(p["createdAt"])
 
 
 def head_time(p):

@@ -46,4 +46,8 @@ with tempfile.TemporaryDirectory() as d:
     # signed T+7920, hold off T+8160, merged T+8280: 4 min held, 2 min after
     assert "HELD AFTER SIGNING: 1 of 1 merged, 0.1 PR-hours; longest #1(4m); from the later of signature and lifted hold to merged: median 2m" in out, out
     assert "SIGNED AND STILL HELD: 1," in out and "#4   0.3 h | the observer reads the sentences." in out, out
+    # made a draft for a minute after three hours as a ready change: those hours are rework, not draft
+    gh["merged"][0]["timelineItems"] = {"nodes": [{"__typename": "ConvertToDraftEvent", "createdAt": iso(T + 3540)}, {"__typename": "ReadyForReviewEvent", "createdAt": iso(T + 3600)}]}
+    json.dump(gh, open(f, "w")); out = subprocess.run([sys.executable, TOOL, "6"], env=env, capture_output=True, text=True).stdout
+    assert "1 draft                     1       0m" in out and "2 rework after ready        1      90m" in out, out
 print("ok")
