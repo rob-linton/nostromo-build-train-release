@@ -249,10 +249,15 @@ jobs:
       - uses: actions/checkout@9e034e641d0165ae7ba7528c69799d9d8aec6ddc # v4
       - uses: ./.github/actions/reclaim-runner-disk
       - uses: dtolnay/rust-toolchain@3530bc03fdfcdc160f3bbf17c8b4656c1ca27112 # stable
+      # redis-server: pr_2026_12_27_s3_starts_before_redis_tests (#90900) starts its own; policy-rc.d as in the Iceberg job.
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake golang clang libclang-dev pkg-config redis-tools postgresql-client
+          printf '#!/bin/sh\nexit 101\n' | sudo tee /usr/sbin/policy-rc.d >/dev/null
+          sudo chmod +x /usr/sbin/policy-rc.d
+          sudo apt-get install -y cmake golang clang libclang-dev pkg-config redis-tools postgresql-client redis-server
+          sudo rm -f /usr/sbin/policy-rc.d
+          command -v redis-server
       - name: Enable and verify Redis AOF (async-WAL suites)
         run: |
           redis-cli -h localhost CONFIG SET appendonly yes
