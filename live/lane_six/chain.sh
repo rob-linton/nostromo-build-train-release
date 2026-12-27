@@ -1,4 +1,4 @@
-#!/bin/bash
-# chain.sh <sha>... : land the heads one after another on main as squashes, in memory only: CLEAN or the files that clash. L6 26 Dec
-cd /home/reviewer/src/sample_project6; M=$(git rev-parse refs/l6o/mainnow)
-for h in "$@"; do O=$(git merge-tree --write-tree $M $h); r=$?; T=$(head -1 <<<"$O"); [ $r = 0 ] && { M=$(git commit-tree $T -p $M -m x); echo "CLEAN ${h:0:8}"; } || echo "CLASH ${h:0:8}: $(grep -oE 'conflict in .*' <<<"$O" | sed 's/conflict in //' | xargs -n1 basename | tr '\n' ' ')"; done
+# chain.sh <head> <old base commit (same tree as new parent)> <new parent> <ref name>: the commits above old base again on the new parent, same trees, same texts, authors, dates. L6 27 Dec
+set -eu; cd /home/reviewer/src/sample_project6; H=$(git rev-parse $1); O=$(git rev-parse $2); P=$(git rev-parse $3); git diff --quiet $O $P || { echo BASE-TREES-DIFFER; exit 1; }
+for c in $(git rev-list --reverse $O..$H); do IFS=$'\t' read an ae ad < <(git log -1 --format='%an%x09%ae%x09%aI' $c); git log -1 --format=%B $c > /tmp/lane_six/m.t; P=$(GIT_AUTHOR_NAME="$an" GIT_AUTHOR_EMAIL="$ae" GIT_AUTHOR_DATE="$ad" GIT_COMMITTER_NAME="$an" GIT_COMMITTER_EMAIL="$ae" git commit-tree $c^{tree} -p $P -F /tmp/lane_six/m.t); done
+git diff --quiet $H $P; git update-ref refs/l6o/$4 $P; git bundle create -q /tmp/lane_six/$4.bundle refs/l6o/$4 --not refs/l6o/mainnow; echo "CHAIN $P"
