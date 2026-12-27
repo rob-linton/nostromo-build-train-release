@@ -36,3 +36,10 @@ out, no test ran" steps (seven between 11:48 and 12:40 AEDT) are the same wait. 
 **Before and after.** Mean and worst reset per hour, `resets.sh` beside this file, against the resets of the same hour; rc 3 "NO DATA" steps.
 **Stated brake:** the mean of the first full hour is not lower than 1.5 s with 10,000 resets or more, or the machine's system share
 of the processors rises by 5 points: undo, and look at `shared_buffers` (1 GB) next.
+
+## Result, 27 Dec 2026 14:10 AEDT: kept
+
+Rows that ended 12:03 to 13:03: 13,393 databases, 2.42 s on average, worst 28.9 s, 4 rows with "no test ran". Rows started after 13:03:15: 5,244, 0.35 s, worst 3.0 s,
+none. System share of the processors 10 -> 9.5 %. The load was lighter in the second half of the hour, so part of the gain can be the load. Read again at 20:00.
+Ruled out as the cause of the rise: connections, rows side by side, the template's size, the size of `pg_shdepend`'s index (a lookup takes 1 ms). What began about
+09:00 AEDT on 27 December is not known.
