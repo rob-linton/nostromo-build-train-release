@@ -184,6 +184,7 @@ case " $G " in *" scripts/test-secrets-gate.sh "*) P="$P|^L6-GITLEAKS-BIN";; esa
 # (+--selftest, +self-test, +selftest; local-gates.tsv uses them for 6 scripts) keeps its GATE-CMD line too, flag or not.
 case " $G " in *"+--selftest "*|*"+self-test "*|*"+selftest "*) l6stv=1;; *) l6stv=0;; esac
 [ "${L6_GATEROW_CMDLINE:-0}" != 1 ] && [ $l6stv = 1 ] && P="$P|^GATE-CMD "
+case " $G " in *"/tests/deploy-lane-refusal-test.sh "*) P="$P|^L6-CLOUD-CLI|REAL CLI";; esac   # optimiser 27 Dec: that row's log keeps the lines
 # L6 5 Dec 01:0xZ (XO OK, L9 row-evidence fix; evidence only): the per-step result grep also keeps cargo's 'Running'/'Doc-tests' lines, so the signer can tie each 'test result' to its binary and crate (a green --all row then credits db/audit/iceberg). No test selection or verdict change.
 eval "$(declare -f q | sed 's/head -n 40/head -n 400/; s/grep -E -A4/grep -E -A6/; s/tail -n 8/tail -n 30/; s#grep -E '\''^test result'\'' /tmp/l6o#grep -E '\''^ *Running |^ *Doc-tests |^test result'\'' /tmp/l6o#')"
 # L6 12 Dec (XO minute 12:2xZ, disk mid-row; STAGED): a whole-suite row (check-tests-lane.sh +--all) starts the DISK-MIDROW watcher (rr/l6-diskmid.snip) right after
@@ -368,6 +369,13 @@ print(base64.b64encode(json.dumps(d).encode()).decode())' 2>/dev/null) || l6rcb=
     gx="PATH=/home/builduser/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin $gx"; }
   l6nb=; l6nbr=; case "$g" in scripts/check-tests-lane.sh|scripts/check-bin-target-tests.sh|scripts/check-vector-security-suites.sh) [ "$ga" = " --self-test" ] || { l6nb=$L6NB_PRE; l6nbr=$L6NB_POST; };; esac   # build-train optimiser 12 Dec: base-tip closure overlay (above)
   l6tlx=; l6tly=; case "$g" in scripts/check-tests-lane.sh) l6tlx=$l6tlb; l6tly=$l6tlc;; esac   # L6 6 Dec: tl-base prefix, the tests-lane gate only (not its self-test)
+  # Build-train optimiser 27 Dec (observer + XO 27 Dec; #90537, #90962, #90043): the TWO deploy-lane-refusal tests only find the real aws 2.31.35 and
+  # az 2.90.0 through PATH= in their own command, last, so strace, python3 and all else come from the system. Before the test the whole program
+  # folder (every file and link, 33,537 files, about 2 s) is hashed and compared, and no system folder may hold either name; folder (its name has the versions) and
+  # sha256 are printed. The signer refuses a row with the word P-A-T-H anywhere but in the command (lane 9), so the check does without it. Anything else: the step is RED (rc 1) and the test does not run. The folder is made by install-cloud-cli.sh, which checks both archives.
+  case "$g" in deploy/cloudformation/tests/deploy-lane-refusal-test.sh|deploy/azure/tests/deploy-lane-refusal-test.sh)
+    l6mon="ccd=/home/builduser/opt/cloud-cli-aws2.31.35-az2.90.0; ccs=\$(cd \$ccd 2>/dev/null && { find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum; find . -type l -printf '%p -> %l\\n' | LC_ALL=C sort; } | sha256sum | cut -c1-64); ccb=; for ccf in /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin; do for ccn in aws az; do [ -x \$ccf/\$ccn ] && ccb=\$ccf/\$ccn; done; done; if [ \"\$ccs\" = 0000000000000000000000000000000000000000000000000000000000000000 ] && [ -z \"\$ccb\" ] && [ -x \$ccd/bin/aws ] && [ -x \$ccd/bin/az ]; then echo L6-CLOUD-CLI folder=\$ccd sha256=\$ccs match; else echo \"L6-CLOUD-CLI RED folder=\$ccd sha256=\${ccs:-no folder} system-copy=\${ccb:-none}: not the pinned programs, the test did not run\"; exit 1; fi; "
+    gx="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/builduser/opt/cloud-cli-aws2.31.35-az2.90.0/bin $gx";; esac
   l6st=; case "$(basename "$g")" in test-*) l6st="unset CHECK_TESTS_LANE_BATCH RUST_TEST_THREADS LC_DB_PREFIX CARGO_TARGET_DIR; ";; esac   # L6 2 Dec 09:3xZ (XO): +LC_DB_PREFIX CARGO_TARGET_DIR (test-ci-isolated-test-runner failed 10+1 arms on the slot values). L6 2 Dec: a self-test asserts the gate DEFAULTS (test-check-tests-lane wants --batch 25); the slot-wide batch-100 export must not reach it
   # L6 15 Dec (XO + L7, S19.7; same as build-train train/node_d/sched-loop.sh:85-113): the whole-crate --all row of the release
   # pre-cut (crall) and the scheduled runs (crsched, crschedi) runs the KMIP test server for the S19 KMIP suites: a separate
