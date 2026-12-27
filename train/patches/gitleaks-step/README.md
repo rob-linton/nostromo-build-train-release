@@ -1,6 +1,6 @@
 # gitleaks-step: the pinned gitleaks for one gate step
 
-State: STAGED. The observer read it and said yes, 27 Dec 2026 11:01 AEDT. Lane 6 installs it after the proving run's rows are placed. Not installed yet.
+State: LIVE since 27 Dec 2026 11:12 AEDT (lane 6; installed file 83178e6a16626437). Proof row l6gr20827g-ebd4b71d-6: 26 arms, 0 failures, the "match" line in its log.
 
 - **Fault.** `scripts/test-secrets-gate.sh` fails one arm on the build machine: `/usr/bin/gitleaks` (Ubuntu's own build) blocks Amazon's published
   sample key, which the pinned 8.30.1 allows. #90827 waits for this gate only (row `l6gt20827-ebd4b71d-o`).
@@ -10,5 +10,5 @@ State: STAGED. The observer read it and said yes, 27 Dec 2026 11:01 AEDT. Lane 6
 - **The number** 1a7c0f8b753934c6...: the program unpacked from `gitleaks_8.30.1_linux_x64.tar.gz` after its sha256 4cfbd04267c0c8fb... was checked.
 - **Test.** `fixture.sh <launcher>` with `base.sh` (the live file) beside it, `GL=` the real program and `WT=` a checkout of #90827's head.
   Patch 13 of 13; the live file fails 10 of the 13.
-- **Still needed.** One signer line (lane 9): the bare-command rule does not match a command with a `PATH=` prefix. Lane 9 drafts it (asked 11:02); the observer reads it before it is installed.
+- **Still needed.** One signer line (lane 9): the bare-command rule does not match a command with a `PATH=` prefix. Drafted by lane 9; the observer reads it before it is installed. The gate is a security gate, so it needs an entry of its own.
 - **Undo.** Put the `.bak` back.
