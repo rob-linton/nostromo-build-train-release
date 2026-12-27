@@ -75,6 +75,7 @@ DRIFT_STALE_S = _env("DRIFT_STALE_S", 1800)
 GH_MIN_REMAINING = _env("GH_MIN_REMAINING", 800)
 GH_EVERY_S = _env("GH_EVERY_S", 300)
 MEM_SAMPLES = os.path.expanduser(os.environ.get("TRAIN_WD_MEM_SAMPLES", "~/train-v3/mem-samples.log"))   # load-sampler.sh MEMOUT
+BUILD_HOST_SH = os.environ.get("TRAIN_WD_BH", "/var/tmp/lane-fleet/bh.sh")   # the sampler's way to the build machine
 MEM_ZERO_S = _env("MEM_ZERO_S", 600)
 OPTIONAL_RESULTS = os.path.expanduser(os.environ.get("TRAIN_WD_OPTIONAL_RESULTS", "~/train-v3/optional-run/results.log"))     # optional_run.py: tags mo..
 PAIRWATCH_RESULTS = os.path.expanduser(os.environ.get("TRAIN_WD_PAIRWATCH_RESULTS", "~/train-v3/pairwatch/results.log"))
@@ -1771,6 +1772,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["window_priority"] = inject["window_priority"] if "window_priority" in inject else window_priority_facts()   # L6 15 Dec
     f["review_verdict"] = inject["review_verdict"] if "review_verdict" in inject else review_verdict_facts()   # optimiser 16 Dec
     f["mem"] = inject["mem"] if "mem" in inject else mem_facts(now)   # optimiser 20 Dec: the slot trial's memory brake
+    f["oom_own"] = inject["oom_own"] if "oom_own" in inject else oom_own_units(f["mem"], now)   # 27 Dec: the memory test's own kills
     f["pair_reds"] = inject["pair_reds"] if "pair_reds" in inject else (lambda a, b: None if a is None and b is None else (a or []) + (b or []))(pairwatch_reds(now), pairwatch_reds(now, OPTIONAL_RESULTS))
     f["pair_notrun"] = inject["pair_notrun"] if "pair_notrun" in inject else pairwatch_notrun(now)
     try:   # rows VOIDed by the XO or a lane: never waiting (20 Dec 2026)
@@ -4446,6 +4448,20 @@ def mem_facts(now, path=None):
     return out
 
 
+def oom_own_units(m, now, run=None):
+    """When the kill counter rose in the last hour: the times at which a unit of the memory test (sampleci-over-memory-*) was ended by a
+    memory kill, from the build machine's own journal. [] when nothing rose (no call is made); None when the journal could not be read:
+    then every kill counts."""
+    ks = [k for t, _, k in m or [] if now - t <= 3600]
+    if not any(b > a for a, b in zip(ks, ks[1:])):
+        return []
+    rc, out, _ = (run or T.run)(["bash", BUILD_HOST_SH, "worker_b", "run",
+                                 "journalctl --user --since '-75 min' --no-pager -o short-unix && echo OOM-READ-OK"], timeout=25)
+    if rc != 0 or "OOM-READ-OK" not in out:
+        return None
+    return [float(x) for x in re.findall(r"^(\d+\.\d+) \S+ systemd\[\d+\]: sampleci-over-memory-\S+\.service: Failed with result 'oom-kill'\.", out, re.M)]
+
+
 def rule_memory_brake(f):
     """The slot trial's brake (the observer, 20 Dec 2026 10:25 AEDT: slots 17 -> 19 -> 21 on worker_b): a memory kill in the
     last hour (oom_kill rose), or effective free memory (avail_eff_g, after the floor and the shm reserve) at 0 on every
@@ -4456,8 +4472,23 @@ def rule_memory_brake(f):
     out = []
     # kills = the RISES between consecutive samples. A counter that goes DOWN is a reboot, not kills (20 Dec 2026: the resize
     # reboot took oom_kill 10 -> 0 and the old max-min reading called it 10 kills for an hour).
-    ks = [k for t, _, k in m if now - t <= 3600]
-    rises = sum(b - a for a, b in zip(ks, ks[1:]) if b > a)
+    hour = [(t, k) for t, _, k in m if now - t <= 3600]
+    ks = [k for _, k in hour]
+    # Not counted (the observer, 27 Dec 2026): a kill in a unit of the memory test, sampleci-over-memory-*, which fills its own memory on
+    # purpose. One kill a unit at most, and only in the sample gap the unit's own journal line falls in; every other kill counts as before.
+    own, rises, spared = sorted(f.get("oom_own") or []), 0, 0
+    for (t0, a), (t1, b) in zip(hour, hour[1:]):
+        if b <= a:
+            continue
+        mine = [u for u in own if t0 - 5 < u <= t1 + 5][:b - a]
+        for u in mine:
+            own.remove(u)
+        spared += len(mine)
+        rises += b - a - len(mine)
+    if spared:
+        out.append(Alert("MEMORY-BRAKE own-test", "info",
+                         f"{spared} kill{'' if spared == 1 else 's'} in the memory test's own units, not counted "
+                         "(sampleci-over-memory-*; the test fills its own memory on purpose).", {"spared": spared}))
     if rises:
         out.append(Alert("MEMORY-BRAKE oom", "warn",
                          f"worker_b had {rises} memory kill(s) in the last hour (oom_kill rose by {rises}; now {ks[-1]}). "

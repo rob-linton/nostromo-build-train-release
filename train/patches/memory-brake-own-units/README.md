@@ -1,6 +1,6 @@
 # A325: a kill in the memory test's own unit is said, not counted
 
-State: STAGED 27 Dec 2026, waits for the observer's yes. Not installed.
+State: LIVE since 27 Dec 2026 15:56 AEDT (the observer's yes 15:56 AEDT to patch sha256 3d0c8abb9fa7fe51).
 
 **Why.** The memory test (`sampleci-over-memory-*.service`, a user unit on the build machine) fills its own memory until the kernel ends it.
 `MEMORY-BRAKE oom` counted that as a kill of the train and told lane 6 to take slots back. On 27 Dec 2026 it fired falsely at 09:33 and at 15:31 AEDT.
@@ -16,3 +16,7 @@ unit, a second kill in the same gap, a journal that could not be read.
 **Tests.** `python3 train/tests/test_watchdog.py`: 136 passed with the patch; the new cases are in `l4_memory_brake`.
 
 **Install.** `git apply train/patches/memory-brake-own-units/watchdog.patch`, push, pull; the watchdog reads its file at each pass. Undo: `git apply -R`.
+
+**Two limits, taken by the observer.** (1) The rule trusts a unit's name: anything that runs as the build user could carry it. That is enough here,
+because the brake is advice to lane 6 and a killed row ends red by itself; it is no reason to let another rule rest on a name. (2) The machine's
+name (`worker_b`) stands in the call as in the alert: when the machine changes, both change.

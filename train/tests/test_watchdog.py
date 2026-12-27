@@ -1199,6 +1199,32 @@ def l4_memory_brake():
     eq(W.rule_memory_brake(healthy(mem=reboot)), [], "a counter that goes down is a reboot, not kills")
     reboot_kill = calm[:-5] + [(t, e, 0) for t, e, _ in calm[-5:-2]] + [(t, e, 1) for t, e, _ in calm[-2:]]
     eq(W.rule_memory_brake(healthy(mem=reboot_kill))[0].evidence["rises"], 1, "a kill after the reboot still counts")
+    # 27 Dec 2026 (observer): a kill in the memory test's own unit is said, not counted; any other kill counts as before
+    at = kill[-5][0] - 8
+    got = lambda mem, own: [(x.id, x.severity, x.evidence.get("rises", x.evidence.get("spared"))) for x in W.rule_memory_brake(healthy(mem=mem, oom_own=own))]
+    OWN, OOM = lambda n: ("MEMORY-BRAKE own-test", "info", n), lambda n: ("MEMORY-BRAKE oom", "warn", n)
+    eq(got(kill, [at]), [OWN(1)], "the test's own kill")
+    eq(got(kill, []), [OOM(1)], "a kill no unit of the test explains")
+    eq(got(kill, None), [OOM(1)], "an unread journal excuses nothing")
+    eq(got(kill, [at - 300]), [OOM(1)], "a test's kill at another time excuses nothing")
+    two = calm[:-5] + [(t, e, 12) for t, e, _ in calm[-5:]]
+    eq(got(two, [at]), [OWN(1), OOM(1)], "two kills in one gap, one of them the test's")
+    eq(got(two, [at, at + 1, at + 2]), [OWN(2)], "never more than the counter rose")
+    eq(got(calm, [at]), [], "no rise, nothing to say")
+    # the journal's reader, on the lines of 27 Dec 2026 15:31:30 AEDT
+    unit = lambda t, u: f"{t:.6f} nostromo-build-2604 systemd[2107]: {u}"
+    page = "\n".join([unit(at, "sampleci-over-memory-4015785-shipped.service: The kernel OOM killer killed some processes in this unit."),
+                      unit(at, "sampleci-over-memory-4015785-shipped.service: Failed with result 'oom-kill'."),
+                      unit(at, "app.slice: The kernel OOM killer killed some processes in this unit."),
+                      unit(at, "l6-row.service: Failed with result 'oom-kill'."), "OOM-READ-OK"])
+    calls = []
+    run = lambda rc, out: lambda argv, timeout=0: (calls.append(argv), (rc, out, ""))[1]
+    eq([round(x) for x in W.oom_own_units(kill, NOW, run(0, page))], [round(at)])
+    eq(W.oom_own_units(kill, NOW, run(0, page.replace("OOM-READ-OK", ""))), None, "a cut-off answer is no answer")
+    eq(W.oom_own_units(kill, NOW, run(255, "")), None)
+    n = len(calls)
+    eq(W.oom_own_units(calm, NOW, run(0, page)), []); eq(W.oom_own_units(None, NOW, run(0, page)), [])
+    eq(len(calls), n, "nothing rose: the build machine is not asked")
     zero = [(t, 0.0 if t > NOW - 700 else 19.0, 10) for t, _, _ in calm]
     eq(ids(W.rule_memory_brake(healthy(mem=zero))), ["MEMORY-BRAKE zero"])
     short = [(t, 0.0 if t > NOW - 300 else 19.0, 10) for t, _, _ in calm]
