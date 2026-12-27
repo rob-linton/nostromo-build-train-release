@@ -2,12 +2,13 @@
 """Finished heads (bundle with its .READY) of the last 45 minutes (or `heads_without_row.py <minutes>`) that have no row yet, oldest first. Read only.
 Left out: marked SUPERSEDED, safe copies, drafts for after 44, red sides never to push, and every id for which a page or a later bundle
 of the same name says a newer one takes its place. The last column names the ROW page; without one the steps are asked for at the lane.
-The number is HOW FAR BACK it looks (at most 120), not the least age: `3` shows only the last three minutes (28 Dec 2026: read that way, ten heads stood unseen).
+The number is HOW FAR BACK it looks (120 for a usual pass, up to 720), not the least age: `3` shows only the last three minutes (28 Dec 2026: read that way, ten heads stood unseen).
 `--content` (about 2 minutes, one fetch) also compares each head's added lines with main and every open change: ON-MAIN and IN #n are done, START is not.
 It cannot see that a head was withdrawn in a message: read its page first."""
 import json, os, re, sqlite3, subprocess, sys, time
 D = '/var/tmp/xo-handoff/'
-OUT = re.compile('KEEP|NOT-FOR|NEVER|ARCHIVE|DRAFT|LOOK-ONLY|AFTER-44|ON-HOLD', re.I)
+# KEEP and NEVER only in capitals, as the lanes mark them: "keeps-its-bytes" and "never-ask" are names of changes (28 Dec 2026: they hid a finished cure for 50 minutes).
+OUT = re.compile('KEEP|NEVER|(?i:NOT-FOR|ARCHIVE|DRAFT|LOOK-ONLY|AFTER-44|ON-HOLD)')
 
 
 def waiting(names, mtime, have, now, win):
@@ -16,7 +17,7 @@ def waiting(names, mtime, have, now, win):
     P, B = [n for n in N if n.endswith('.md')], []
     for g in N:
         m = re.fullmatch(r'(l\d+-.*?)-?([0-9a-f]{8,40})(?:-on-[0-9a-f]+)?\.bundle', g)
-        if m and g + '.READY' in S and now - mtime(g) < 7200: B.append((mtime(g), m[1], m[2][:8], g))
+        if m and g + '.READY' in S and now - mtime(g) < max(win, 7200): B.append((mtime(g), m[1], m[2][:8], g))
     newest = {stem: h for t, stem, h, g in sorted(B)}
     text, out = ' '.join(P), []
     for t, stem, h, g in sorted(B):
@@ -65,11 +66,11 @@ def contents(heads):
 
 if __name__ == '__main__':
     nums = [a for a in sys.argv[1:] if a.isdigit()]
-    win = int(nums[0]) * 60 if nums else 2700
+    win = min(int(nums[0]), 720) * 60 if nums else 2700
     db = sqlite3.connect('file:%s?mode=ro' % os.path.expanduser('~/train-v3/state.db'), uri=True)
     have = [s for s, in db.execute('select distinct sha8 from rows')]
     W = waiting(os.listdir(D), lambda n: os.path.getmtime(D + n), have, time.time(), win)
     V = contents([(h, g) for m, h, g, p in W]) if '--content' in sys.argv else {}
     for m, h, g, p in W:
         print(f'{m:4.0f} min  {h}  {V.get(h, "")}  {g[:88]}  | {p[:110]}')
-    print(f'HEADS-WITHOUT-ROW {len(W)} in the last {min(win // 60, 120)} min' + (f', {sum(v.startswith("START") for v in V.values())} to start' if V else ''))
+    print(f'HEADS-WITHOUT-ROW {len(W)} in the last {win // 60} min' + (f', {sum(v.startswith("START") for v in V.values())} to start' if V else ''))

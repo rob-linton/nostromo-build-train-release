@@ -28,6 +28,16 @@ class Heads(unittest.TestCase):
         f = {f'l5-one-{A}.bundle': 9000, **head('l5-two', B, 9000), f'l5-x-{C}-in-place-of-{B[:8]}.md': 9000, **head('l5-RED-SIDE-NEVER-PUSH', C, 9000)}
         self.assertEqual(run(f), [])
 
+    def test_keep_and_never_hide_a_head_only_as_the_lanes_mark(self):
+        for name in ('l13-a-text-file-keeps-its-bytes', 'l11-a-switch-for-never-ask'):
+            self.assertEqual([h for h, p in run(head(name, A, 9000))], [A[:8]], name)
+        for name in ('l10-KEEP-the-old-one', 'l17-JOIN-NEVER-PUSH', 'l9-draft-of-it', 'l14-after-44-it'):
+            self.assertEqual(run(head(name, A, 9000)), [], name)
+
+    def test_older_than_two_hours_when_asked(self):
+        self.assertEqual(len(run(head('l5-one', A, 0), win=11000)), 1)
+        self.assertEqual(run(head('l5-one', A, 0), win=7200), [])
+
     def test_older_than_the_window(self):
         self.assertEqual(run(head('l5-one', A, 7000)), [])
         self.assertEqual(len(run(head('l5-one', A, 7000), win=3600)), 1)
