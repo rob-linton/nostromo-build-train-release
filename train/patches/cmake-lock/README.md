@@ -1,4 +1,4 @@
-# A329 (DRAFT, not installed): one configure of aws-lc-fips-sys at a time
+# A329 (the observer's YES of 27 Dec 2026 20:49 AEDT, on the file 61d15171df7d; NOT YET INSTALLED): one configure of aws-lc-fips-sys at a time
 
 **The fault.** A row ends on `CMake Error at aws-lc/CMakeLists.txt:1471 (configure_file): No such file or directory`. The CMake file of the crate
 (0.14.1, lines 1470 and 1471) writes two headers into the crate's own source folder, and all rows of the build machine share that folder
@@ -33,6 +33,14 @@ ended by SIGKILL and a helper left behind do not keep the lock; other projects d
 **It has an end.** Version 0.14.2 of the crate writes the two headers only when `ENABLE_SOURCE_MODIFICATION` is on, and its build script turns that off: with that version
 the fault is gone, and this file can go.
 
-**Install (lane 6; not before the 05:17 run and the package of 28 December are through; the observer's word first).** Copy to `~/.cargo/bin/cmake`, mode 755, read the sha
-back, `cmake --version` once, a CHANGES line, the path into `train/bin/host-mirror.conf`. Undo: remove the file.
+**The match on a real row** (the observer's condition 2). cargo printed for `l9Bf-468b3aec-1`, `~/review_lane/raw/named/468b3aec-l9Bf-0-yDYEyF.out`, line 903 (its folder shortened to `<slot>`):
+`running: cd "<slot>/debug/build/aws-lc-fips-sys-9e50d57fd8c7562e/out/build" && CMAKE_PREFIX_PATH="" LC_ALL="C" "cmake" "/home/builduser/.cargo/registry/src/index.crates.io-f3df1c1be751f313/aws-lc-fips-sys-0.14.1" "-B" "<slot>/..." ...`
+The program is called by its bare name, so the `PATH` decides, and the first word is the crate's folder: it matches.
+
+**Install (lane 6; not before the 05:17 run and the package of 28 December are through).**
+1. On each machine it goes to, first: `/usr/bin/cmake` exists, and `command -v cmake` with a row's `PATH` says `/usr/bin/cmake`. Both lines into the CHANGES entry. Where it is not so, do not install.
+2. Copy `cmake` to `~/.cargo/bin/cmake`, mode 755, read the sha back (61d15171df7d), `cmake --version` once. The path goes into `train/bin/host-mirror.conf` (the optimiser).
+3. The first row that builds the crate cold leaves a lock file in `~/.cache/l6-cmake-lock`: one line to the observer.
+
+Undo: remove the file.
 **After a day:** outputs with the line (wanted 0), lines in `gave-up.log` (wanted 0). **Brake:** any row that ends on the file itself, or three lines in `gave-up.log` in a day: remove it.
