@@ -3776,6 +3776,37 @@ def pq_build_proof_covered(logs):
     if ev.get('gw') is None or any(gate_env_denied(_PQBP, w_) for w_ in ev['gw']): return False
     return (ev.get('final') or '') == _PQBP_LINE
 
+# L9 27 Dec GPUSTUB (#91134, #91336; the observer via XO to clear): TWO keys of one script, credited here and nowhere else, so
+# gate_evidence is unchanged for every form of it. The script counts no arms (checks=0) and ends each form on a line of its own that no
+# generic rule reads: the bare form reads the source (:133 at b33b6d02: the guard is there), --oracle runs the compiler (:165: the default
+# build passed, then the build with the feature failed WITH the guard's words; printed only then, exit 0; every other end is exit 1 or 2).
+# exit 101 is cargo's own "did not compile". Both forms share one row label, so each key looks only at rows of its own command.
+_GPUS = 'scripts/check-sampleci-embed-gpu-stub.sh'
+_GPUS_RUN = r'(?:env -C \.\. )?bash (?:\.\./)?scripts/check-sampleci-embed-gpu-stub\.sh'
+_GPUS_FORMS = {'': (re.compile(_GPUS_RUN), 'check-sampleci-embed-gpu-stub: PASS \u2014 the gpu feature is guarded by compile_error! (V1 stub).'),
+               '--oracle': (re.compile(_GPUS_RUN + ' --oracle'), "check-sampleci-embed-gpu-stub: PASS \u2014 cargo check --features gpu failed (exit 101) with the guard's message.")}
+
+def gpu_stub_covered(form, logs):
+    """Pure. The NEWEST record of _GPUS at this head decides; only a record whose one readable command is exactly the OTHER form is
+    passed over. It needs: one step command, exactly this form's; its step rc 0; GATEEV rc 0, src=repo, bad 0, sbad 0; no GATE-CMD line
+    or one that names this form; no denied header word, nor SAMPLECI_EMBED_DIR (it points the check at another tree); and this form's own
+    whole last line."""
+    if form not in _GPUS_FORMS: return False
+    lab_ = 'T:' + gate_row_label(_GPUS); cmd, line = _GPUS_FORMS[form]; other = _GPUS_FORMS['--oracle' if form == '' else ''][0]; c = []
+    for f_, v_ in (logs or {}).items():
+        ev = ((v_ or {}).get('gateev') or {}).get(_GPUS)
+        if not ev: continue
+        gi = [x.strip() for x in ev.get('gi') or []]
+        if len(gi) == 1 and other.fullmatch(gi[0]): continue
+        c.append((v_.get('mtime', 0), f_, ev, gi, [rc_ for l_, rc_ in v_.get('steps', []) if l_ == lab_]))
+    if not c: return False
+    _, _, ev, gi, rcs = max(c, key=lambda x: (x[0], x[1]))
+    if len(gi) != 1 or not cmd.fullmatch(gi[0]) or rcs != [0]: return False
+    if ev.get('rc') != 0 or ev.get('src') != 'repo' or ev.get('bad') != 0 or ev.get('sbad') != 0: return False
+    if len(ev.get('gcmd') or []) > 1 or any(tuple(g_) != (lab_, _GPUS, form) for g_ in ev.get('gcmd') or []): return False
+    if ev.get('gw') is None or 'SAMPLECI_EMBED_DIR' in ev['gw'] or any(gate_env_denied(_GPUS, w_) for w_ in ev['gw']): return False
+    return (ev.get('final') or '') == line
+
 def arm_notrun_covered(key, newest, logs, backend_touched=None, readers_block=NTR_READERS_UNREAD, lock_only=None):
     """XO 2 Dec rule: an arm step that did NOT run (train2 skipped / rc 97) counts only when the same gate has a green
     gate row at THIS head: newest[T:<label>] rc 0 AND that log's GATEEV for the same script passes gate_evidence (the
@@ -3784,6 +3815,7 @@ def arm_notrun_covered(key, newest, logs, backend_touched=None, readers_block=NT
     if len(key.split()) == 2 and key.split()[1] in SELFTEST_ARG_SPELLINGS: return selftest_row_covered(key.split()[0], newest, logs)   # L9 13 Dec STX (L6 fixture, over-credit): a "<script> --self-test" key is credited ONLY by its +self-test row, never by the plain T:<script> route below (a bare run is not a self-test run)
     # was: L9 6 Dec (XO GO, #85810 gd): an arm "<script> --self-test" step is covered by its green T:<stem>+self-test row (selftest_row_covered: one exact launcher line, gate_evidence); else as before
     if key == _PQBP + ' --build-proof': return pq_build_proof_covered(logs)   # L9 25 Dec PQBP
+    if key.split()[0] == _GPUS: return gpu_stub_covered(' '.join(key.split()[1:]), logs)   # L9 27 Dec GPUSTUB (its --self-test took the line above)
     sc = os.path.basename(key.split()[0]); ka = ' '.join(key.split()[1:]); lab_ = 'T:' + gate_row_label(key)
     # L9 13 Dec GC3 (XO (B) + observer review of .50 GC2): an args key, where any record at this head carries GATE-CMD lines,
     # is credited ONLY by the NEWEST record (any row at this head) whose GATE-CMD names exactly the key args: that row's own
@@ -5440,7 +5472,8 @@ def _st(fn):
 _GV32 = '2026-12-12.32+sec:'
 _GV33 = '2026-12-12.33+sec:'
 _GV34 = '2026-12-12.34+sec:'
-GRADE_VERSION = '2026-12-27.OMITTED_EMBEDDED_PAYLOAD:'   # L9 27 Dec LANE-END (staged; the observer via XO to clear): the test lane's own closing line after a mapped gate's success line is passed over
+GRADE_VERSION = '2026-12-27.OMITTED_EMBEDDED_PAYLOAD:'   # L9 27 Dec GPUSTUB (staged; the observer via XO to clear): the two forms of check-sampleci-embed-gpu-stub.sh credit on their own exact end lines
+# was: GRADE_VERSION = '2026-12-27.OMITTED_EMBEDDED_PAYLOAD:'   # L9 27 Dec LANE-END (staged; the observer via XO to clear): the test lane's own closing line after a mapped gate's success line is passed over
 # was: GRADE_VERSION = '2026-12-27.OMITTED_EMBEDDED_PAYLOAD:'   # L9 27 Dec DLR (observer via XO): deploy-lane-refusal credits only on its exact PASS line with its REAL CLI lines
 # was: GRADE_VERSION = '2026-12-26.OMITTED_EMBEDDED_PAYLOAD:'   # L9 26 Dec LLMADD (observer via XO): a success-map entry for scripts/check-sampleci-llm-addon.sh, at least 37 arms
 # was: GRADE_VERSION = '2026-12-25.OMITTED_EMBEDDED_PAYLOAD:'   # L9 25 Dec LKTOOL (staged; the observer via XO to clear): a testless tool whose only change is its Cargo.lock takes the lockfile proof
