@@ -1,0 +1,57 @@
+--- a/train/bin/pairwatch.py
++++ b/train/bin/pairwatch.py
+@@ -19,7 +19,9 @@
+ Off: the file ~/train-v3/PAIRWATCH-OFF (nothing read, nothing launched). State and logs: ~/train-v3/pairwatch/.
+ results.log gets one line per ended row: "<UTC> RESULT <tag> <tip10> GREEN|RED|NOT-RUN ..." (the optimiser session relays them).
+ A sample_project-api red is run once more the way the train's rows run it. It stays RED whatever that gives; when the second run is
+-green (rc 102) the line says "red as the server runs it" (24 Dec 2026, the XO's word that a red stays red).
++green (rc 102) the line says "red as the server runs it" (24 Dec 2026, the XO's word that a red stays red). Since 28 Dec 2026 the
++second run takes only the tests that failed (SECOND_MAX below); when their names cannot all be read it runs every file, as before.
++    PW_DRY=<file> bash -c "<the step's command>"     tries a step on a kept first run: neither run starts, it says what the second would take
+ """
+ import json, os, re, shlex, sqlite3, subprocess, sys, tempfile, time, tomllib
+ 
+@@ -45,6 +47,15 @@
+     "sample_storage-api": "s3,azure,monoio-storage,block_compression_zstd,parquet-select,test-hooks",
+ }
+ ONE_PROCESS_RC = 102          # red in one process on one database, green with a process and a fresh database a test
++SECOND_MAX = 20               # the second run takes only the failed tests up to this many (most seen in 14 second runs, 23 to 28 Dec 2026: 4)
++# The names of the failed tests in the first run's output (the last list of each "failures:" pair), one blank before each. Prints nothing,
++# and the second run then runs every file, unless all of it adds up: every file began and has its result line, as many names as failures
++# counted, at least one and at most SECOND_MAX. A compile break, a program that died, a name of another shape: nothing. No "|" in it.
++FAILED_AWK = (r"""/^=== fold stem / {b++} /^failures:$/ {p=1; split("",t); next} """
++              r"""/^test result: / {r++; if (match($0, /; [0-9]+ failed;/)) c += substr($0, RSTART+2, RLENGTH-10); for (k in t) if (!(k in s)) {s[k]; n++; o = o " " k}; p=0; split("",t); next} """
++              r"""p && /^    [A-Za-z0-9_:]+$/ {t[$1]} END {if (b==F && r==F && n==c && n>0 && n<=M) print o}""")
++# "<ran> <passed>" of a nextest run, from its last Summary line; "0 0" when there is none.
++RAN_AWK = r"""/^ *Summary \[/ {for (i=2; i<NF; i++) if ($i=="run:") {a=$(i-2); g=0; if ($(i+2) ~ /^passed/) g=$(i+1)}} END {print a+0, g+0}"""
+ NOT_RUN_RC = 103              # a step ended green, but a test file in it holds no test as built, or a repeat step's named test is not in its output
+ FOLD_ZERO_RC = 4              # the product's fold runner: no test failed, and a named file ran 0 tests (its "FOLD-ZERO <file>" line)
+ # Cargo tells the two apart (the observer, 25 Dec 2026): 0 ignored = nothing is in the file as built; N ignored = switched off by design (13 files),
+@@ -194,14 +205,23 @@
+         # run it (nextest, a fresh database a test) only to LABEL it: the step stays red either way (word: the XO, 24 Dec 2026;
+         # reviewed by the observer 25 Dec 00:16 AEDT), with rc 102 when the second run is green. The first run is the one that
+         # looks like the product, so the label must not read as a lesser red. No "|" in the step: it is the row launcher's mark.
+-        again = ""
++        again = names = ""
+         if prog:
+             # each --test must have its binary(=...) in -E, or the row launcher refuses the step (fold-translate.sh, 2b)
+             pick = " + ".join(f"(binary(={prog[n]}) & test(/^{n}::/))" for n in e["names"])
+-            again = (f"[ $f = 0 ] && exit 0; echo PW-SECOND-RUN with nextest; ../scripts/nextest-lanes.sh --slots 1 --fresh test -- --locked --no-fail-fast -p {pkg}{fe} "
+-                     + " ".join(f"--test {x}" for x in sorted(set(prog.values()))) + f" -E '{pick}' && exit {ONE_PROCESS_RC}; ")
++            # Only the tests that failed, named exactly, inside the same filter as before (nextest takes what is in both); K = how many, 0 = every
++            # file. "Green" is then said only when that many ran and passed: a filter that finds nothing must never turn a red into a 102.
++            names = f"N=$(awk -v F={len(set(e['names']))} -v M={SECOND_MAX} '{FAILED_AWK}' $L); "
++            again = (f"[ $f = 0 ] && exit 0; K=0; X=; if [ -n \"$N\" ]; then set -- $N; K=$#; X=\"-- --exact$N\"; fi; "
++                     f"echo PW-SECOND-RUN with nextest, named $K; if [ -n \"$PW_DRY\" ]; then echo \"PW-DRY second run: $X\"; exit $f; fi; "
++                     f"S=$(mktemp); exec 3>&1; if [ $K != 0 ]; then exec 3>$S; fi; "
++                     f"../scripts/nextest-lanes.sh --slots 1 --fresh test -- --locked --no-fail-fast -p {pkg}{fe} "
++                     + " ".join(f"--test {x}" for x in sorted(set(prog.values()))) + f" -E '{pick}' $X >&3 2>&1; g=$?; exec 3>&-; "
++                     f"if [ $K != 0 ]; then cat $S; fi; R=$(awk '{RAN_AWK}' $S); rm -f $S; "
++                     f"if [ $g = 0 ]; then if [ $K = 0 ]; then exit {ONE_PROCESS_RC}; fi; if [ \"$R\" = \"$K $K\" ]; then exit {ONE_PROCESS_RC}; fi; echo \"PW-SECOND-SHORT ran and passed $R of $K named\"; fi; ")
+         look = (f"{off}if [ $f = {FOLD_ZERO_RC} ]; then while read -r a n b; do if [ \"$a\" = FOLD-ZERO ]; then echo {empty}; fi; done < $L; rm -f $L; exit {NOT_RUN_RC}; fi; rm -f $L; ")
+-        return f"{label}|( L=$(mktemp); {fold} > $L; f=$?; cat $L; {look}{again}exit $f )"
++        first = f"if [ -n \"$PW_DRY\" ]; then cat \"$PW_DRY\" > $L; f=101; else {fold} > $L; f=$?; fi"
++        return f"{label}|( L=$(mktemp); {first}; cat $L; {names}{look}{again}exit $f )"
+     tests = " ".join(f"--test {n}" for n in e["names"])
+     # sample_storage-api's write-ahead tests need a Redis with append-only on: the same `test-lane --aof-redis` form auto-one uses
+     # since 19 Dec 23:16Z (20 Dec: pwat-cb3dbfed's sample_storage step read COULD NOT LOOK on 9 WAL tests without it; observer YES)
