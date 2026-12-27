@@ -247,29 +247,50 @@ def push(branch, sha, suffix, files, what, dry, over=False):
     return commit
 
 
+def daily_pairs(branch):
+    """{(date, "" or "n"): {"": (commit, ref), "r": (commit, ref)}} of the COMPLETE daily pairs of `branch` on GitHub. "n" is a second pair of one
+    date, started by hand (28 Dec 2026: daily-20261227n and -nr)."""
+    out = subprocess.run(["git", "-C", REPO, "ls-remote", "origin", f"refs/heads/full-run/{branch}-daily-*"],
+                         capture_output=True, text=True, timeout=120, check=True).stdout
+    refs = {}
+    for line in out.splitlines():
+        c, ref = line.split("\t")
+        m = re.fullmatch(rf"refs/heads/full-run/{branch}-daily-(\d{{8}})(n?)(r?)", ref)
+        if m:
+            refs.setdefault((m.group(1), m.group(2)), {})[m.group(3)] = (c, ref)
+    return {k: v for k, v in refs.items() if set(v) == {"", "r"}}
+
+
+def fetched(c, ref, fmt):
+    subprocess.run(["git", "-C", REPO, "fetch", "-q", "origin", ref], capture_output=True, timeout=120, check=True)
+    return subprocess.run(["git", "-C", REPO, "show", "-s", f"--format={fmt}", c], capture_output=True, text=True, check=True).stdout.strip()
+
+
 def last_daily(branch):
     """The commit the newest daily pair of `branch` ran on, or None. The Captain, /blockers 18 Dec 2026 10:2x AEDT: "Skip when
     unmoved": daily.sh runs nothing when the branch tip is the commit its last daily full run already tested. A pair counts only
-    when both runs of one day (full-run/<b>-daily-<D> and -<D>r) were pushed on the same commit; anything unreadable = None (run)."""
+    when both runs (full-run/<b>-daily-<D> and -<D>r) were pushed on the same commit; anything unreadable = None (run)."""
     try:
-        out = subprocess.run(["git", "-C", REPO, "ls-remote", "origin", f"refs/heads/full-run/{branch}-daily-*"],
-                             capture_output=True, text=True, timeout=120, check=True).stdout
-        refs = {}
-        for line in out.splitlines():
-            c, ref = line.split("\t")
-            m = re.fullmatch(rf"refs/heads/full-run/{branch}-daily-(\d{{8}})(r?)", ref)
-            if m:
-                refs.setdefault(m.group(1), {})[m.group(2)] = (c, ref)
-        days = sorted(d for d, v in refs.items() if set(v) == {"", "r"})
-        if not days:
-            return None
-        base = set()
-        for c, ref in refs[days[-1]].values():
-            subprocess.run(["git", "-C", REPO, "fetch", "-q", "origin", ref], capture_output=True, timeout=120, check=True)
-            base.add(subprocess.run(["git", "-C", REPO, "rev-parse", c + "^"], capture_output=True, text=True, check=True).stdout.strip())
+        pairs = daily_pairs(branch)
+        base = {fetched(c, ref, "%P") for c, ref in pairs[max(pairs)].values()} if pairs else set()
         return base.pop() if len(base) == 1 else None
     except Exception:
         return None
+
+
+def recent_pair(branch, hours=12.0, now=None):
+    """"<name>, started <h> h ago" when a complete daily pair of `branch` STARTED less than `hours` ago, or None. The run's own commit is made when it
+    is pushed, so its time is the start. The date in the name says nothing about the age: on 28 Dec 2026 the 05:17 AEDT run was skipped because one
+    started by hand 18 hours before had the same UTC date. Anything unreadable = None (run)."""
+    try:
+        pairs = daily_pairs(branch); now = now or time.time()
+        for k in sorted(pairs, reverse=True)[:3]:
+            age = (now - min(int(fetched(c, ref, "%ct")) for c, ref in pairs[k].values())) / 3600
+            if age < hours:
+                return f"full-run/{branch}-daily-{k[0]}{k[1]}, started {age:.1f} h ago"
+    except Exception:
+        pass
+    return None
 
 
 def gh(*a):
@@ -370,6 +391,7 @@ def main(argv):
     q = sub.add_parser("watch"); q.add_argument("runs", nargs="+")
     q = sub.add_parser("security"); q.add_argument("run")
     q = sub.add_parser("last-daily"); q.add_argument("branch", choices=("main", "int"))
+    q = sub.add_parser("recent-pair"); q.add_argument("branch", choices=("main", "int")); q.add_argument("--hours", type=float, default=12.0)
     q = sub.add_parser("cost"); q.add_argument("--month", default=time.strftime("%Y-%m", time.gmtime()))
     q = sub.add_parser("clean"); q.add_argument("--read", default=""); q.add_argument("--delete", action="store_true")
     a = p.parse_args(argv)
@@ -388,6 +410,9 @@ def main(argv):
         sys.exit(0 if ok else 1)
     if a.cmd == "last-daily":
         print(last_daily(a.branch) or "")
+        return
+    if a.cmd == "recent-pair":
+        print(recent_pair(a.branch, a.hours) or "")
         return
     if a.cmd == "tests":
         files = {".github/workflows/full-run-tests.yml": ("100644", tests_workflow(a.jobs.split(",") if a.jobs else None, a.swap, a.fresh_db))}

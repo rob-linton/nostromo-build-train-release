@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import shutil
 import unittest
 
@@ -274,31 +275,45 @@ class SkipUnmoved(unittest.TestCase):
         self.assertIn('if [ "$last" = "$sha" ] && [ "${FULLRUN_DAILY_FORCE:-}" != 1 ]', s)
         self.assertLess(s.index("SKIPPED-UNMOVED"), s.index('fullrun.py" tests'))
 
-    def test_daily_sh_runs_one_pair_per_utc_date(self):
-        # 26 Dec 2026: a pair started in the evening is not started again (and pushed over) by the timer of the same UTC date
+    def test_daily_sh_not_twice_within_twelve_hours(self):
+        # 26 Dec 2026: a pair started in the evening is not started again by the next morning's timer. 28 Dec 2026: a pair started 18 h before must
+        # not stop it, though its name has the same UTC date (that morning main's run was skipped, and only the service's log said so).
         with tempfile.TemporaryDirectory() as t:
-            g = lambda *a: subprocess.run(["git", "-C", t + "/r", "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True, text=True).stdout.strip()
+            g = lambda *a, **e: subprocess.run(["git", "-C", t + "/r", "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True, text=True, env=dict(os.environ, **e)).stdout.strip()
             subprocess.run(["git", "init", "-q", "--bare", t + "/o"], check=True); subprocess.run(["git", "init", "-q", "-b", "main", t + "/r"], check=True)
             g("remote", "add", "origin", t + "/o"); g("commit", "-q", "--allow-empty", "-m", "x"); g("push", "-q", "origin", "main")
-            os.mkdir(t + "/d"); shutil.copy(os.path.join(D, "daily.sh"), t + "/d/daily.sh")
-            with open(t + "/d/fullrun.py", "w") as f:      # stands in for fullrun.py: says what it was asked to start
-                f.write("import sys\nif sys.argv[1] != 'last-daily': print('START', sys.argv[1], sys.argv[4])\n")
-            day = subprocess.run(["date", "-u", "+%Y%m%d"], capture_output=True, text=True).stdout.strip()
+            os.mkdir(t + "/d"); os.mkdir(t + "/tell")
+            for f in ("daily.sh", "fullrun.py"):
+                shutil.copy(os.path.join(D, f), t + "/d/real-" + f)
+            shutil.copy(os.path.join(D, "daily.sh"), t + "/d/daily.sh")
+            with open(t + "/d/fullrun.py", "w") as f:      # the real reading of the pairs; a start only says what it was asked to start
+                f.write("import sys, os, runpy\nh = os.path.dirname(os.path.abspath(__file__))\nif sys.argv[1] in ('tests', 'rest'): print('START', sys.argv[1], sys.argv[4])\n"
+                        "elif sys.argv[1] == 'recent-pair':\n    m = runpy.run_path(h + '/real-fullrun.py'); m['recent_pair'].__globals__['REPO'] = os.environ['FULLRUN_PRODUCT_REPO']\n"
+                        "    print(m['recent_pair'](sys.argv[2], float(sys.argv[4])) or '')\n")
+            utc = lambda h: time.strftime("%Y%m%d", time.gmtime(time.time() - h * 3600))
 
             def run(**env):
-                r = subprocess.run(["bash", t + "/d/daily.sh", "main"], capture_output=True, text=True, env=dict(os.environ, FULLRUN_PRODUCT_REPO=t + "/r", **env))
+                r = subprocess.run(["bash", t + "/d/daily.sh", "main"], capture_output=True, text=True, env=dict(os.environ, FULLRUN_PRODUCT_REPO=t + "/r", FULLRUN_TELL_DIR=t + "/tell", **env))
                 self.assertEqual(r.returncode, 0, r.stderr)
-                return r.stdout.count("START"), "SKIPPED-HAS-RUN" in r.stdout
-            branch = lambda b: g("push", "-q", "origin", "main:refs/heads/full-run/" + b)
-            self.assertEqual(run(), (2, False), "nothing yet: both start")
-            for b in (f"main-daily-{day}n", f"main-daily-{day}nr", "main-daily-20200101", "main-daily-20200101r", f"int-daily-{day}", f"int-daily-{day}r"):
-                branch(b)
-            self.assertEqual(run(), (2, False), "a noon run, another day and another branch do not count")
-            branch(f"main-daily-{day}")
-            self.assertEqual(run(), (2, False), "half a pair does not count")
-            branch(f"main-daily-{day}r")
-            self.assertEqual(run(), (0, True), "the pair of this date exists")
-            self.assertEqual(run(FULLRUN_DAILY_FORCE="1"), (2, False))
+                return r.stdout.count("START"), "SKIPPED-HAS-RUN" in r.stdout, len(os.listdir(t + "/tell"))
+
+            def branch(name, hours):
+                at = f"@{int(time.time() - hours * 3600)} +0000"
+                c = g("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "run", GIT_COMMITTER_DATE=at, GIT_AUTHOR_DATE=at)
+                g("push", "-q", "-f", "origin", f"{c}:refs/heads/full-run/{name}")
+            self.assertEqual(run(), (2, False, 0), "nothing yet: both start, nobody is told")
+            for b in (f"main-daily-{utc(0)}", f"main-daily-{utc(0)}r"):
+                branch(b, 18)
+            self.assertEqual(run(), (2, False, 0), "28 Dec: today's UTC date in the name, but started 18 hours ago")
+            for b in (f"main-daily-{utc(24)}n", f"main-daily-{utc(24)}nr"):
+                branch(b, 23.7)
+            self.assertEqual(run(), (2, False, 0), "yesterday's hand pair does not stop today's run")
+            for b in (f"int-daily-{utc(0)}", f"int-daily-{utc(0)}r", f"main-daily-{utc(0)}n"):
+                branch(b, 1)
+            self.assertEqual(run(), (2, False, 0), "another branch, and half a pair, do not count")
+            branch(f"main-daily-{utc(0)}nr", 1)
+            self.assertEqual(run(), (0, True, 1), "a whole pair of an hour ago: skipped, and a page says so")
+            self.assertEqual(run(FULLRUN_DAILY_FORCE="1"), (2, False, 1))
 
 
 if __name__ == "__main__":
