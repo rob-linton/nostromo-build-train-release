@@ -32,6 +32,8 @@ with open(os.path.join(TMP, "bin", "gh"), "w") as fh:
     fh.write("#!/bin/sh\nexit 1\n")
 os.chmod(os.path.join(TMP, "bin", "gh"), 0o755)
 os.environ["PATH"] = os.path.join(TMP, "bin") + os.pathsep + os.environ["PATH"]
+os.environ["TRAIN_WD_MODELCHECK_LOG"] = os.path.join(TMP, "modelcheck.log")             # never the observer's live log
+open(os.environ["TRAIN_WD_MODELCHECK_LOG"], "w").close()
 os.environ["TRAIN_WD_MEM_SAMPLES"] = os.path.join(STATE, "mem-samples.log")               # never the live sampler file
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -2227,6 +2229,48 @@ def status_says_which_engine_decides_and_the_pacing_in_force():
     f = healthy(pacing=line)
     page = W.render_status(f, {}, [])
     assert "Row starts are decided by the old picker (rr/slotpick.sh)" in page and ("Pacing in force: " + line) in page
+
+
+
+@case
+def the_xo_model_check_is_late_after_20_minutes_and_a_page_after_45():
+    """The observer's 15-minute check of the XO's model: late after 20 minutes (the page), stopped after 45 (the operator)."""
+    def r(age):
+        return [(a.id, a.severity) for a in W.rule_model_check(healthy(modelcheck_age=age))]
+    eq(r(0), [])
+    eq(r(1200), [], "20 minutes to the second is still in time")
+    eq(r(1201), [("MODEL-CHECK-LATE", "warn")])
+    eq(r(2700), [("MODEL-CHECK-LATE", "warn")], "45 minutes to the second: not to the operator yet")
+    eq(r(2701), [("MODEL-CHECK-STOPPED", "page")])
+    eq(r(None), [("MODEL-CHECK-STOPPED", "page")], "no log: nobody checks")
+    eq(W.rule_model_check(healthy()), [], "fact not gathered: no alarm on a guess")
+    page = W.rule_model_check(healthy(modelcheck_age=3000))[0].message
+    eq("50" in page and "observer's session" in page, True, page)
+    eq([p for fn, p, st in W.RULES if fn is W.rule_model_check], ["MODEL-CHECK-"], "the rule is in the list, or it never runs")
+    # the age is read from the file itself
+    log = W.MODELCHECK_LOG
+    eq(log, os.path.join(TMP, "modelcheck.log"))
+    now = int(time.time())
+    try:
+        os.utime(log, (now - 1500, now - 1500))
+        eq(W.modelcheck_age(now), 1500)
+        os.rename(log, log + ".away")
+        eq(W.modelcheck_age(now), None)
+    finally:
+        if os.path.exists(log + ".away"):
+            os.rename(log + ".away", log)
+        os.utime(log)
+    # a whole pass: raised once, said no second time in the same gap, cleared by the next line of the check
+    c = fresh_state()
+    try:
+        os.utime(log, (NOW - 3000, NOW - 3000))
+        said = [[x.id for x, _ in tick(c, NOW + i)[2] if x.id.startswith("MODEL-CHECK")] for i in (0, 60)]
+        eq(said, [["MODEL-CHECK-STOPPED"], []])
+        os.utime(log, (NOW + 100, NOW + 100))
+        eq([x for x in tick(c, NOW + 120)[1] if x.startswith("MODEL-CHECK")], [])
+    finally:
+        os.utime(log)
+        c.close()
 
 
 @case

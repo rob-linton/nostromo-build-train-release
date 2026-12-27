@@ -1862,6 +1862,7 @@ def gather(c, now=None, inject=None, dry=False):
     f["head_unsafe"] = inject["head_unsafe"] if "head_unsafe" in inject else head_unsafe_facts(now)
     f["head_rule"] = inject["head_rule"] if "head_rule" in inject else head_rule_mode(T.RR)
     f["rule_watches"] = inject["rule_watches"] if "rule_watches" in inject else rule_watch_facts(T.RR, now)
+    f["modelcheck_age"] = inject["modelcheck_age"] if "modelcheck_age" in inject else modelcheck_age(now)
     f["launcher_drops"] = inject["launcher_drops"] if "launcher_drops" in inject else launcher_drops(now)
     f["stacks"] = inject["stacks"] if "stacks" in inject else stack_bottoms(c, now)
     f["hold_file"] = inject["hold_file"] if "hold_file" in inject else hold_file_prs(T.RR)
@@ -2574,6 +2575,35 @@ def rule_watch_facts(rr, now, cmdlines=None, watches=RULE_WATCHES, sched=None):
         out.append({"file": name, "watch": os.path.basename(script), "running": running, "beat_age": age, "beat_kept": beat is not None,
                     "dead": (not running) or stale, "step": step.format(rr=rr, sched=sched or INSTALLED_SCHED)})
     return out
+
+
+MODELCHECK_LOG = os.environ.get("TRAIN_WD_MODELCHECK_LOG") or (
+    "/home/reviewer/src/example-observer/reports/orchestrator/observer-model-check/modelcheck.log")
+MODELCHECK_WARN_S = _env("MODELCHECK_WARN_S", 1200)     # the observer, 27 Dec 2026: a line on the page after 20 minutes
+MODELCHECK_PAGE_S = _env("MODELCHECK_PAGE_S", 2700)     # to the operator after 45: at 20 it was 33 false pages in 3 days, at 45 one
+
+
+def modelcheck_age(now):
+    """Seconds since the check's last line, None when there is no log."""
+    m = mtime(MODELCHECK_LOG)
+    return None if m is None else now - m
+
+
+def rule_model_check(f):
+    """The observer's session checks the XO's model every 15 minutes (the operator, 27 Dec 2026, 19:40 AEDT) and writes a
+    line each time, "ok" included. The check ends with that session, and nothing else looks (the guard is off). Its log's
+    age is the check's age. Only said: nothing is done to any pane."""
+    if "modelcheck_age" not in f:
+        return []
+    age = f["modelcheck_age"]
+    if age is not None and age <= MODELCHECK_WARN_S:
+        return []
+    what = "its log is missing" if age is None else f"its last line is {dur(age)} old"
+    if age is not None and age <= MODELCHECK_PAGE_S:
+        return [Alert("MODEL-CHECK-LATE", "warn", f"The observer's check of the XO's model is late: {what} (one every 15 minutes is "
+                      "expected; a long turn of the observer makes it late).", {"age": age})]
+    return [Alert("MODEL-CHECK-STOPPED", "page", f"Nobody is checking the XO's model: {what} (one every 15 minutes is expected). The check "
+                  "runs in the observer's session: look whether that session is alive and has its job.", {"age": age})]
 
 
 def rule_rule_watch_dead(f):
@@ -4624,6 +4654,7 @@ RULES = (
     (rule_stale_hold, "STALE-HOLD ", False),
     (rule_head_rule_slow_decision, "HEAD-RULE-", False),
     (rule_rule_watch_dead, "RULE-WATCH-DEAD ", False),
+    (rule_model_check, "MODEL-CHECK-", False),   # optimiser 27 Dec (observer)
     (rule_rows_dropped_and_owed, "ROWS-DROPPED-AND-OWED", False),
     (rule_row_not_launched, "ROW-NOT-LAUNCHED ", False),
     (rule_placements_unread, "PLACEMENTS-UNREAD", False),
