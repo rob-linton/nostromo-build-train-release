@@ -133,10 +133,33 @@ class T(unittest.TestCase):
         self.bundle(1); open(self.launch, 'w').write('#!/bin/sh\necho no slot; exit 3\n')
         self.assertIn('LAUNCH-FAILED', self.run_it()); self.assertNotIn('LAUNCH-FAILED', self.run_it())
 
-    def test_dry_starts_and_writes_nothing(self):
-        self.bundle(1); before = open(self.t + '/state/seen.json').read()
-        self.assertIn('WOULD-START', self.run_it('--dry')); self.assertEqual(self.calls(), [])
-        self.assertEqual(open(self.t + '/state/seen.json').read(), before)
+    def test_the_lane_sees_a_launch_that_failed(self):
+        _, b = self.bundle(1); open(self.launch, 'w').write('#!/bin/sh\nexit 3\n'); self.run_it()
+        self.assertIn('ended with 3', open(b + '.steps.REFUSED').read())
+        _, b = self.bundle(2); os.remove(self.launch); self.run_it()
+        self.assertIn('did not answer', open(b + '.steps.REFUSED').read())
+
+    def test_the_lane_sees_a_refusal_in_one_plain_line_and_nothing_is_written_over(self):
+        _, b = self.bundle(1, ['api:$(id)\x1b[31m']); _, c = self.bundle(2, ['api:nothing']); _, d = self.bundle(3, ['api:nothing']); _, e = self.bundle(4)
+        os.symlink(self.t + '/victim', c + '.steps.REFUSED'); open(d + '.steps.REFUSED', 'w').write('older')
+        self.run_it(); s = open(b + '.steps.REFUSED').read()
+        self.assertEqual(s.count('\n'), 1); self.assertIn('not a step of the list', s); self.assertNotIn('\x1b', s)
+        self.assertFalse(os.path.exists(self.t + '/victim')); self.assertEqual(open(d + '.steps.REFUSED').read(), 'older')
+        self.assertFalse(os.path.exists(e + '.steps.REFUSED'))
+
+    def test_the_store_is_emptied_after_seven_days_and_not_before(self):
+        self.bundle(1); self.run_it(); born = self.t + '/state/objects.git/born'
+        self.bundle(2); os.utime(born, (time.time() - 6 * 86400,) * 2); self.assertNotIn('STORE-EMPTIED', self.run_it())
+        self.bundle(3); os.utime(born, (time.time() - 8 * 86400,) * 2); self.assertIn('STORE-EMPTIED', self.run_it())
+        self.assertEqual(len(self.calls()), 3); self.assertLess(time.time() - os.stat(born).st_mtime, 60)
+
+    def test_dry_starts_nothing_says_each_head_once_and_takes_none_from_the_real_program(self):
+        self.run_it('--dry')              # its own first pass
+        h, b = self.bundle(1); _, c = self.bundle(2, ['api:nothing']); before = sorted(os.listdir(self.t + '/hand')), open(self.t + '/state/seen.json').read()
+        out = self.run_it('--dry'); self.assertIn('WOULD-START ' + h, out); self.assertIn('WOULD-REFUSE', out)
+        self.assertNotIn('WOULD-', self.run_it('--dry')); self.assertEqual(self.calls(), [])
+        self.assertEqual((sorted(os.listdir(self.t + '/hand')), open(self.t + '/state/seen.json').read()), before)
+        self.run_it(); self.assertEqual([x[0] for x in self.calls()], [h])
 
     def test_the_product_repo_is_not_written(self):
         self.bundle(1); r = f'{self.t}/src'

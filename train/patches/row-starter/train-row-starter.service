@@ -1,0 +1,7 @@
+[Unit]
+Description=Start the proof row of a finished head from its .steps file (A330). DRY until the observer's word: --dry starts nothing
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B %h/src/build-train/train/bin/row_starter.py --dry
+TimeoutStartSec=900

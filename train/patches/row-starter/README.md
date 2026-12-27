@@ -22,16 +22,26 @@ step fmt:vectordrop-api
 | 3. A head that waits for a reader or a word is started all the same | It reads no hold and no reading |
 | 4. One off file, one line per start, the same figure before and after | `rr/ROW-STARTER-OFF`, lane 6's; `log` in `~/train-v3/row-starter/`; before = the figures above, after = the same count (`handover_wait.py`) a day later |
 
-**Not in it, on purpose.** It stops no row of a replaced head (lane 6 asked for that; the observer's condition 2 says it cancels nothing). Red sides stay
+**Not in it, on purpose.** Red sides stay
 with lane 6: their expected number of failures is not a step of the list.
 
 **What it covers.** Of the 1,247 step files lane 6 wrote for hand rows in the same 24 hours, 674 (54 %) hold only steps of these five forms; of 6,084
 steps, 5,064. Most of the rest are clippy steps (none belongs in a row for one change since the observer's rule of 27 Dec, 15:52), then the chat and web app steps.
 
-**Still open before an install**
-1. `rr/start-proof-row.sh`, lane 6's own: brings the bundle into its repository, calls `nxrow.py`, launches with its picker. It does not exist yet.
-2. The timer, once a minute. 3. The observer's reading. Not before the package of 28 December is through.
-4. A line for the lanes: the `.steps` file is written before the `.READY`.
+**The observer read it whole (27 Dec, 21:23 AEDT, at 7f72b4816ce9): yes to the design, not yet to an install. Its five points**
 
-**Test:** `python3 -B -m unittest test_row_starter` in this folder: 14 of 14 on 27 Dec, 21:21 AEDT, on a made-up repository; not run against the live folder.
+| Point | State |
+|---|---|
+| 1. A refusal and a failed launch are seen by the lane | Built: `<name>.bundle.steps.REFUSED` beside the bundle, one line; the copy job brings it to the lanes' machines (a new file name, no rule changed). Lane 6's ten-minute line lists them: OPEN, a change of `held_line.py` (A327) after that one is live |
+| 2. `rr/start-proof-row.sh` is read by the observer with this draft | OPEN, lane 6 writes it: arguments as an array, no eval, no string built into a command; refuses an id that is not 40 hex characters and a bundle outside the handoff folder |
+| 3. The disk cleaner does not take the look into `rr/launch` for a second cleaner | OPEN, one line from lane 6 |
+| 4. One dry day first, after the package of 28 December | Built: `--dry` keeps its own folder and log (`~/train-v3/row-starter-dry/`), starts nothing, puts nothing beside a bundle. Its WOULD-START lines then go beside the rows lane 6 placed for the same ids: same steps or not, how many minutes earlier |
+| 5. One of the train's services, in `docs/STATE`; who empties its store | The two unit files lie here, the service with `--dry`. The program empties `objects.git` itself once it is 7 days old. The lines in STATE, README and RUNBOOK, and the watchdog's heartbeat, go in with the install |
+
+**Stopping the row of a replaced head:** not in this program and not built (the observer, 27 Dec, 21:23): a mark can be taken back, and with 27 of 64 slots busy such
+a row took no slot from anybody. If two flow reviews running show rows waiting while rows of replaced heads run, the figure goes to the observer.
+
+**The line to the lanes, when it is live:** write the `.steps` file before the `.READY`; the change's own row at lane 6 is unchanged; see `.REFUSED` beside your bundle.
+
+**Test:** `python3 -B -m unittest test_row_starter` in this folder: 17 of 17 on 27 Dec, 21:24 AEDT, on a made-up repository; not run against the live folder.
 **Undo:** the off file; then the timer.

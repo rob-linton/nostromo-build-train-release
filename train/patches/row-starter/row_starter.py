@@ -9,19 +9,24 @@ A lane puts <name>.bundle.steps beside <name>.bundle and its .READY:
     step crate:<crate>:<features|->:test:<test file>
     step fmt:<crate>
 That is all a file may hold. It is DATA: every name is matched against a strict pattern AND looked up in the head itself, so no text of a
-lane reaches a shell. One bad line refuses the whole file, once, in the log, and lane 6 places the row by hand as before.
+lane reaches a shell. One bad line refuses the whole file. A refused file, and a launch that failed, is said once in the log and in
+<name>.bundle.steps.REFUSED beside the bundle, one line, so that the lane sees it; lane 6 then places that row by hand as before.
 
 It only STARTS rows. It opens, signs, lands, cancels, stops and moves nothing. The launcher (ROWSTART_LAUNCH, lane 6's own program) gets
-`<id> <bundle> <spec>...` as separate arguments and asks lane 6's picker for the slot. Off: the file OFF in ROWSTART_DIR's place, below.
+`<id> <bundle> <spec>...` as separate arguments and asks lane 6's picker for the slot. Off: the file ROW-STARTER-OFF in lane 6's folder.
+--dry: judges the live folder and writes WOULD-START and WOULD-REFUSE lines, but starts nothing and puts nothing beside a bundle. It keeps
+its own folder (the same name with -dry), so a dry day takes no head from the real program.
+Its own store of borrowed objects (objects.git) is emptied by the program itself, once it is 7 days old.
 """
-import json, os, re, sqlite3, subprocess, sys, time
+import json, os, re, shutil, sqlite3, subprocess, sys, time
 
 E = os.environ.get
 HAND = E('ROWSTART_HANDOFF', '/var/tmp/xo-handoff')
 RR = E('ROWSTART_RR', '/var/tmp/example-lane/rr')
 DB = E('ROWSTART_DB', os.path.expanduser('~/train-v3/state.db'))
 SRC = E('ROWSTART_SRC', '/home/reviewer/src/sample_project6')          # read only: its objects are borrowed
-DIR = E('ROWSTART_DIR', os.path.expanduser('~/train-v3/row-starter'))   # own store, seen-list, log
+DRY = '--dry' in sys.argv[1:]
+DIR = E('ROWSTART_DIR', os.path.expanduser('~/train-v3/row-starter')) + ('-dry' if DRY else '')   # own store, seen-list, log
 OFF = E('ROWSTART_OFF', RR + '/ROW-STARTER-OFF')
 LAUNCH = E('ROWSTART_LAUNCH', RR + '/start-proof-row.sh')
 SLOTS = int(E('ROWSTART_SLOTS', '64'))
@@ -30,6 +35,7 @@ PER_PASS = int(E('ROWSTART_PER_PASS', '3'))
 SETTLE = 60                                   # seconds a file must be old: it may still be written
 MAX_AGE = 6 * 3600
 MAX_STEPS = 12
+STORE_AGE = 7 * 86400
 NAME = r'[A-Za-z0-9_]{1,120}'
 CRATE = r'[a-z0-9][a-z0-9-]{0,60}'
 FEATS = r'(?:-|[a-z0-9_-]{1,60}(?:,[a-z0-9_-]{1,60}){0,20})'
@@ -51,9 +57,20 @@ def git(*a, ok=True):
 def log(*a):
     line = time.strftime('%Y-%m-%dT%H:%M:%SZ ', time.gmtime()) + ' '.join(str(x) for x in a)
     print(line)
-    if not DRY:
-        with open(DIR + '/log', 'a') as f:
-            f.write(line + '\n')
+    with open(DIR + '/log', 'a') as f:
+        f.write(line + '\n')
+
+
+def refused(steps_file, why):
+    """The lane's own sight of it. A new file only: never written over, never through a link."""
+    if DRY:
+        return
+    line = ' '.join(''.join(c if 32 <= ord(c) < 127 else '?' for c in str(why)).split())[:300]
+    try:
+        with os.fdopen(os.open(f'{HAND}/{steps_file}.REFUSED', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o664), 'w') as f:
+            f.write(f'The row was not started by itself: {line}. Lane 6 places it by hand.\n')
+    except OSError as e:
+        log('NO-REFUSED-FILE', steps_file, type(e).__name__)
 
 
 def parse(text):
@@ -139,11 +156,18 @@ def check(head, s):
 
 
 def fetch(bundle, head):
+    try:
+        if time.time() - os.stat(DIR + '/objects.git/born').st_mtime > STORE_AGE:
+            shutil.rmtree(DIR + '/objects.git')
+            log('STORE-EMPTIED', 'over 7 days old')
+    except FileNotFoundError:
+        pass
     if not os.path.isdir(DIR + '/objects.git'):
         subprocess.run(['git', 'init', '-q', '--bare', DIR + '/objects.git'], check=True)
         with open(DIR + '/objects.git/objects/info/alternates', 'w') as f:
             f.write(subprocess.run(['git', '-C', SRC, 'rev-parse', '--path-format=absolute', '--git-path', 'objects'],
                                    capture_output=True, text=True, check=True).stdout)
+        open(DIR + '/objects.git/born', 'w').close()
     heads = [l.split()[0] for l in git('bundle', 'list-heads', bundle).split('\n') if l.strip()]
     if head not in heads:
         raise Refuse('the id is not the head of this bundle')
@@ -207,14 +231,16 @@ def main():
                 check(head, s)
         except (Refuse, UnicodeDecodeError) as e:
             seen[n] = 'refused'
-            log('LEFT-TO-L6', b, '|', str(e)[:200])
+            log('WOULD-REFUSE' if DRY else 'LEFT-TO-L6', b, '|', str(e)[:200])
+            refused(n, e)
             continue
         if n_started >= PER_PASS or busy + n_started >= SLOTS - KEEP:
             print('WAITS', head[:10], b, f'busy={busy + n_started}')
             continue
         n_started += 1
         if DRY:
-            print('WOULD-START', head[:10], b, *steps)
+            seen[n] = 'would start'
+            log('WOULD-START', head, b, f'wait={round(age / 60)}m', *steps)
             continue
         seen[n] = 'started'               # written before the launch: a launch that hangs is never made twice
         save(seen_p, seen)
@@ -222,10 +248,12 @@ def main():
             r = subprocess.run([LAUNCH, head, f'{HAND}/{b}', *steps], capture_output=True, text=True, timeout=240, stdin=subprocess.DEVNULL)
             out = ' '.join((r.stdout + r.stderr).split())[-160:]
             log('STARTED' if r.returncode == 0 else 'LAUNCH-FAILED', head[:10], b, f'wait={round(age / 60)}m', f'steps={len(steps)}', 'rc=%d' % r.returncode, out)
+            if r.returncode:
+                refused(n, f'the launcher ended with {r.returncode}')
         except (OSError, subprocess.TimeoutExpired) as e:
             log('LAUNCH-FAILED', head[:10], b, type(e).__name__)
-    if not DRY:
-        save(seen_p, {k: v for k, v in seen.items() if k in names})
+            refused(n, f'the launcher did not answer ({type(e).__name__})')
+    save(seen_p, {k: v for k, v in seen.items() if k in names})
     return 0
 
 
@@ -235,6 +263,5 @@ def save(p, d):
     os.replace(p + '.tmp', p)
 
 
-DRY = '--dry' in sys.argv[1:]
 if __name__ == '__main__':
     sys.exit(main())

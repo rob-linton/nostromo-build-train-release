@@ -1,0 +1,10 @@
+[Unit]
+Description=Every minute: train-row-starter.service (A330)
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=60
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target
