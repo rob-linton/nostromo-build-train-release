@@ -13,7 +13,7 @@ class T(unittest.TestCase):
         open(self.p('on'), 'w').close(); open(self.p('avoid'), 'w').close(); self.open(); self.busy(50)
         self.sh('bin/systemd-run', 'printf "%s\\n" "$@" > $OUTDIR/launched'); self.sh('bin/systemctl', 'echo "$@" >> $OUTDIR/systemctl')
         self.sh('rr/ec2-stop-started.sh', 'echo "$@" >> $OUTDIR/stopped; echo STOPPED'); self.sh('rcmd', 'cat $OUTDIR/log 2>/dev/null')
-        self.env = dict(os.environ, PATH=self.p('bin') + ':' + os.environ['PATH'], OUTDIR=t, OPTLOOK_STATE=self.p('st'), OPTLOOK_ON=self.p('on'), OPTLOOK_LOAD=self.p('load'), OPTRUN_RR=self.p('rr'), PAIRWATCH_REPO=self.p('c'), PAIRWATCH_DB=self.p('db'),
+        self.env = dict(os.environ, PATH=self.p('bin') + ':' + os.environ['PATH'], OUTDIR=t, OPTLOOK_STATE=self.p('st'), OPTLOOK_ON=self.p('on'), OPTRUN_LOAD=self.p('load'), OPTRUN_RR=self.p('rr'), PAIRWATCH_REPO=self.p('c'), PAIRWATCH_DB=self.p('db'),
                         PAIRWATCH_AVOID=self.p('avoid'), PAIRWATCH_RCMD=self.p('rcmd'), PAIRWATCH_ROWS='ROWS')
 
     def tearDown(self): self.t.cleanup()
@@ -53,9 +53,17 @@ class T(unittest.TestCase):
     def test_not_over_90_percent_busy_nor_when_that_is_not_read(self):
         self.open((1, self.words('{"a":1}'))); self.busy(90); self.assertIn('NO-PLACE: processors 90% busy now', self.tick()); self.busy(40, 900); self.assertIn('NO-PLACE: processors not read', self.tick())
         self.assertEqual(self.read('launched'), ''); self.busy(89); self.assertIn('LAUNCH mwaa', self.tick())
+    def test_a_change_that_waits_on_a_full_machine_stops_it(self):
+        self.open((1, self.words('{"a":1}'))); self.tick(); me = ('mwaa-1-2', 'running', []); self.rows(me)
+        self.busy(90); self.assertIn('RUNNING', self.tick()); self.assertEqual(self.read('stopped'), '')      # nobody waits: full processors alone stop nothing
+        self.rows(me, ('l9', 'queued', [])); self.assertIn('WOULD-STOP', self.tick('--dry')); self.busy(89); self.assertIn('RUNNING', self.tick()); self.busy(90); self.tick(); self.assertIn('optional-gives-way', self.read('stopped'))
     def test_gives_way_to_a_change(self):
-        self.open((1, self.words('{"a":1}'))); self.tick(); tag = 'mwaa-1-2'; self.rows((tag, 'running', [])); self.assertIn('RUNNING', self.tick()); self.rows((tag, 'running', []), ('l9', 'queued', [])); self.tick()
-        self.assertIn(f'{tag} optional-gives-way', self.read('stopped')); self.assertIn('GAVE-WAY', self.read('st/runs.log'))
+        self.open((1, self.words('{"a":1}'))); self.tick(); tag = 'mwaa-1-2'; self.rows((tag, 'running', [])); self.assertIn('RUNNING', self.tick()); self.rows((tag, 'running', []), ('l9', 'queued', [])); self.assertIn('RUNNING', self.tick()); self.assertEqual(self.read('stopped'), '')     # places enough for both
+        self.rows((tag, 'running', []), *[(f'l{i}-x', 'running', []) for i in range(63)]); self.tick()
+        self.assertIn(f'{tag} optional-gives-way', self.read('stopped')); self.assertIn('GAVE-WAY', self.read('st/runs.log')); self.assertIsNotNone(self.state()['running'])
+        self.rows((tag, 'ended', [])); self.tick(); self.assertIn('NO-RESULT', self.read('st/runs.log')); self.assertEqual([p for p, _ in self.state()['todo']], ['1'])      # not lost: the next row looks at it
+        for n in (1, 2): self.rows(); self.state(at=0); self.tick(); self.rows((self.state()['running']['prefix'] + '-1-2', 'ended', [])); self.tick()
+        self.assertEqual(self.state()['todo'], []); self.assertIn('let go', self.read('st/runs.log'))      # three rows without a result: no fourth
     def test_mains_own_red_is_told_apart(self):
         H = [self.words('{"%d":1}' % i) for i in range(5)]; self.open(*enumerate(H, 1)); self.tick(); m, h = self.main[:10], [x[:10] for x in H]; w = 'opt-words '
         self.end(f'{w}{m} tests failed\n{w}{m} failed test: sv: one word\n{w}{h[0]} all passed\n{w}{h[1]} tests failed\n{w}{h[1]} failed test: sv: one word\n'

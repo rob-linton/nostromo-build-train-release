@@ -9,10 +9,10 @@ class T(unittest.TestCase):
         g = lambda *a, c='o': subprocess.run(['git', '-C', self.p(c), '-c', 'user.name=t', '-c', 'user.email=t@t', *a], check=True, capture_output=True, text=True).stdout.strip()
         self.g = g; subprocess.run(['git', 'init', '-q', '-b', 'main', self.p('o')], check=True); self.merge(1, 'backend/a.rs'); subprocess.run(['git', 'clone', '-q', self.p('o'), self.p('c')], check=True)
         c = sqlite3.connect(self.p('db')); c.execute('CREATE TABLE rows (tag TEXT, host TEXT, state TEXT, steps TEXT, notrun TEXT, launched_at INT, updated_at INT)'); c.commit(); c.close()
-        open(self.p('on'), 'w').close(); open(self.p('avoid'), 'w').close()
+        open(self.p('on'), 'w').close(); open(self.p('avoid'), 'w').close(); self.busy(50)
         self.sh('bin/systemd-run', 'printf "%s\\n" "$@" > $OUTDIR/launched'); self.sh('bin/systemctl', 'echo "$@" >> $OUTDIR/systemctl')
         self.sh('rr/ec2-stop-started.sh', 'echo "$@" >> $OUTDIR/stopped; echo STOPPED'); self.sh('rcmd', 'cat $OUTDIR/names 2>/dev/null')
-        self.env = dict(os.environ, PATH=self.p('bin') + ':' + os.environ['PATH'], OUTDIR=t, OPTRUN_STATE=self.p('st'), OPTRUN_ON=self.p('on'), OPTRUN_RR=self.p('rr'), PAIRWATCH_REPO=self.p('c'), PAIRWATCH_DB=self.p('db'),
+        self.env = dict(os.environ, PATH=self.p('bin') + ':' + os.environ['PATH'], OUTDIR=t, OPTRUN_STATE=self.p('st'), OPTRUN_ON=self.p('on'), OPTRUN_RR=self.p('rr'), OPTRUN_LOAD=self.p('load'), PAIRWATCH_REPO=self.p('c'), PAIRWATCH_DB=self.p('db'),
                         PAIRWATCH_AVOID=self.p('avoid'), PAIRWATCH_RCMD=self.p('rcmd'), PAIRWATCH_ROWS='ROWS'); self.env.pop('PAIRWATCH_STATE', None)
     def tearDown(self): self.t.cleanup()
     def sh(self, n, body): open(self.p(n), 'w').write('#!/bin/bash\n' + body + '\n'); os.chmod(self.p(n), 0o755)
@@ -30,6 +30,10 @@ class T(unittest.TestCase):
         s = json.loads(self.read('st/state.json') or '{}'); s.update(k); json.dump(s, open(self.p('st/state.json'), 'w')); return s
     def test_off_reads_nothing(self):
         os.remove(self.p('on')); self.assertIn('off', self.tick()); self.assertEqual(self.read('launched'), '')
+    def busy(self, n, ago=60): open(self.p('load'), 'w').write(time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - ago)) + f' worker_b LOAD 50.0 x CPU busy={n}%\n')
+    def test_not_over_90_percent_busy_nor_when_that_is_not_read(self):
+        self.busy(90); self.assertIn('NO-PLACE: processors 90% busy now', self.tick()); self.busy(40, 900); self.assertIn('NO-PLACE: processors not read', self.tick()); self.assertEqual(self.read('launched'), '')
+        self.busy(89); self.assertIn('LAUNCH moaa', self.tick())
     def test_starts_only_in_free_places(self):
         self.fill(49); self.assertIn('NO-PLACE', self.tick()); self.rows(('q', 'queued', [])); self.assertIn('NO-PLACE', self.tick())
         self.rows(); open(self.p('rr/slotpick-waiters.tsv'), 'w').write('id\t1\t1\t%d\t5\t0\thint\n' % time.time()); self.assertIn('NO-PLACE', self.tick()); os.remove(self.p('rr/slotpick-waiters.tsv'))
@@ -60,13 +64,19 @@ class T(unittest.TestCase):
         self.tag = self.start(); self.end(0, 100); r = self.read('st/results.log'); self.assertIn('| merges not named: no green run yet, the cause is not narrowed | failed names not read', r); self.assertNotIn('#', r)
         sys.path.insert(0, B); import watchdog as W; m = lambda: W.rule_pair_red({'pair_reds': W.pairwatch_reds(time.time(), self.p('st/results.log'))})[0].message
         self.assertIn('no lane is blamed', m()); self.assertNotIn('broke it', m()); open(self.p('st/results.log'), 'w').write(r.replace('not named: no green run yet, the cause is not narrowed', '#90001 #90002')); self.assertIn('One of the merges named broke it', m())
+    def test_a_change_that_waits_on_a_full_machine_stops_it(self):
+        self.tag = self.start(); me = (self.tag, 'running', []); self.rows(me)
+        self.busy(90); self.assertIn('RUNNING', self.tick()); self.assertEqual(self.read('stopped'), '')      # nobody waits: full processors alone stop nothing
+        self.rows(me, ('l1-q', 'queued', [])); self.busy(89); self.assertIn('RUNNING', self.tick()); self.busy(90); self.assertIn('WOULD-STOP', self.tick('--dry'))
+        self.busy(40, 900); self.assertIn('WOULD-STOP', self.tick('--dry')); self.assertEqual(self.read('stopped'), ''); self.busy(90); self.tick(); self.assertEqual(self.read('stopped'), f'{self.tag} optional-gives-way\n')
     def test_gives_way(self):
         self.tag = self.start(); me = (self.tag, 'running', []); self.fill(62, me); self.assertIn('RUNNING', self.tick()); self.assertEqual(self.read('stopped'), '')
         self.fill(63, me); self.assertIn('WOULD-STOP', self.tick('--dry')); self.assertEqual(self.read('stopped'), ''); self.assertIn('GAVE-WAY', self.tick()); self.assertEqual(self.read('stopped'), f'{self.tag} optional-gives-way\n')
         self.rows((self.tag, 'queued', [])); self.assertIn('RUNNING', self.tick())      # my own row in the queue is no change that waits
         self.rows((self.tag, 'notrun', [])); self.tick(); self.assertEqual((self.read('st/results.log'), json.loads(self.read('st/state.json'))['running']), ('', None))
-    def test_a_change_that_waits_stops_it_and_a_launch_without_a_row_is_stopped(self):
-        self.tag = self.start(); self.rows((self.tag, 'running', []), ('l1-q', 'queued', [])); self.tick(); self.assertIn(self.tag, self.read('stopped'))
+    def test_more_changes_waiting_than_places_stop_it_and_a_launch_without_a_row_is_stopped(self):
+        self.tag = self.start(); self.rows((self.tag, 'running', []), ('l1-q', 'queued', [])); self.assertIn('RUNNING', self.tick()); self.assertEqual(self.read('stopped'), '')      # one waits, 62 places are free
+        self.rows((self.tag, 'running', []), *[(f'l{i}-x', 'running', []) for i in range(61)], ('l1-q', 'queued', []), ('l2-q', 'queued', [])); self.tick(); self.assertIn(self.tag, self.read('stopped'))
         self.st(running=None, at=0); self.merge(9, 'backend/g.rs'); self.start(); self.assertIn('RUNNING', self.tick()); s = self.st(); s['running']['at'] -= 700; self.st(running=s['running']); self.tick(); self.assertIn('--user stop optional-run-', self.read('systemctl'))
 
 

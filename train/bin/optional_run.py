@@ -3,7 +3,8 @@
 
 The operator, 26 Dec 2026 (q94, through the XO, 15:11 AEDT): "only if it doesn't slow down the build train. Use optional runs as availability dictates."
 So: a run starts only when at least FREE of the build machine's slots are free and nobody waits for one, main has changed something under backend/ since
-the last run, and 55 minutes have passed. When every slot is taken while it runs, or a change waits, it is stopped and forgotten. It is no condition for
+the last run, 55 minutes have passed and the processors are under 90 % (host_busy.FULL; not read = no start). When no slot is free while it runs, or more
+changes wait than slots are free, or one waits and the processors are at 90 % or not read, it is stopped and forgotten (until 28 Dec 2026 one change waiting was enough: 24 of 36 runs, each time with more places free than waiting). It is no condition for
 anything and no change waits for it. "Once an hour" is a wish: a full train means no run. It makes no GitHub API call (git fetch only).
 
 A red gets one line in results.log (RESULT <tag> <tip> RED: ... | merges ... | failed ...) and stays in the status page until a later run is green
@@ -13,7 +14,8 @@ import os, re, subprocess, sys, time
 HOME = os.path.expanduser("~")
 os.environ.setdefault("PAIRWATCH_STATE", os.environ.get("OPTRUN_STATE", HOME + "/train-v3/optional-run"))     # before the import: load, save and log write there
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import pairwatch as P
+sys.path.insert(1, os.path.join(os.path.dirname(os.path.abspath(__file__)), "measure"))
+import host_busy as B, pairwatch as P
 ON = os.environ.get("OPTRUN_ON", HOME + "/train-v3/OPTIONAL-RUN-ON")
 RR = os.environ.get("OPTRUN_RR", "/var/tmp/example-lane/rr")
 SLOTS, FREE, EVERY = 64, int(os.environ.get("OPTRUN_FREE", "16")), 55 * 60
@@ -38,6 +40,17 @@ def places(mine=None):
     except (sqlite3.Error, OSError, ValueError):
         return None
     return SLOTS - out - len(used), len(queued) + len(wait)
+
+
+def room(p, now):
+    """May an optional row go on? p = places(); None (not read) = no. While a change waits the processors count too: places can be free on a full machine."""
+    return bool(p) and p[0] > 0 and p[1] <= p[0] and not (p[1] and busy(now))
+
+
+def busy(now):
+    """None when the processors are under FULL percent, else what to say; not read = too busy"""
+    b = B.busy(now, 10, path=os.environ.get("OPTRUN_LOAD", B.LOG))
+    return None if b and b[0] < B.FULL else f"NO-PLACE: {B.say(b)}, needs under {B.FULL}%"
 
 
 def failed(tag):
@@ -75,7 +88,7 @@ def tick(dry):
         elif r and r[0] in ("ended", "notrun"): say("runs.log", f"NO-RESULT {tag} ({r[3] or 'a step has no end code'})")
         else:
             p = places(tag if r else None)
-            if p and p[0] > 0 and not p[1] and (r or now - run["at"] < 600): print(f"RUNNING {tag}, {p[0]} free"); return 0
+            if room(p, now) and (r or now - run["at"] < 600): print(f"RUNNING {tag}, {p[0]} free"); return 0
             if dry: print(f"WOULD-STOP {tag}: {p}"); return 0
             if r and r[0] == "running": how = subprocess.run(["bash", RR + "/ec2-stop-started.sh", tag, "optional-gives-way"], capture_output=True, text=True, timeout=330)
             elif r: how = subprocess.run(["bash", RR + "/ec2-cancel-queued.sh", tag], capture_output=True, text=True, timeout=150, env={**os.environ, "L6_CANCEL_REASON": "optional-gives-way"})
@@ -86,6 +99,7 @@ def tick(dry):
         return 0
     p = places()
     if not p or p[0] < FREE or p[1]: print(f"NO-PLACE: free and waiting {p}, needs {FREE} free and none waiting"); return 0
+    if busy(now): print(busy(now)); return 0
     if now - st.get("at", 0) < EVERY or P.picker_closed(): print("NOT-YET"); return 0
     P.git("fetch", "-q", "origin", "main"); tip = P.git("rev-parse", "origin/main").strip()
     if st.get("tip") and not merges(st["tip"], tip): print(f"SAME-CODE: nothing under backend/ since {st['tip'][:10]}"); return 0

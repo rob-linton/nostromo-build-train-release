@@ -6,7 +6,7 @@ The operator, 26 Dec 2026 (q93 and q94): "only if it doesn't slow down the build
   WORDS  a change of chat/assets/i18n/en.json: the nine word tests of the chat, about 20 s. One row for up to MAX changes, placed at MAIN's tip and never at
          the change's own commit (the signer refuses a commit while a row runs there). It runs the nine at main first, then at each change: a test that
          main fails too is main's own. The row starts only in places nobody needs (optional_run.places) and with the processors under 90 % (host_busy.FULL; not read =
-         no start), and gives way as optional_run.py does.
+         no start), and gives way as optional_run.py does: its changes go into the next row.
 The row ends 0 when it looked, reds or not, and each line it prints begins with "opt-words": the signer takes failing tests of a row at main's tip for main's own
 (INHERITED), and must never read a change's red there. The result stands in results.log:
   WORDS #<pr> <commit> CLEAN | OWN-RED: <tests> | MAIN-TOO: <tests> | NOT-LOOKED: <why>      LIST #<pr> <commit> MISSING: <file>
@@ -15,7 +15,7 @@ import os, re, subprocess, sys, time
 HOME = os.path.expanduser("~"); HERE = os.path.dirname(os.path.abspath(__file__))
 os.environ["OPTRUN_STATE"] = os.environ["PAIRWATCH_STATE"] = os.environ.get("OPTLOOK_STATE", HOME + "/train-v3/optional-looks")      # before the imports
 sys.path[:0] = [HERE, os.path.join(HERE, "measure")]
-import host_busy as B, optional_run as O, pairwatch as P, quick_manifest as Q
+import optional_run as O, pairwatch as P, quick_manifest as Q
 ON = os.environ.get("OPTLOOK_ON", HOME + "/train-v3/OPTIONAL-LOOKS-ON")
 EN, SHIPS = "chat/assets/i18n/en.json", "deploy/sampleci/"
 EVERY, MAX, KEEP = 10 * 60, 12, 600
@@ -99,13 +99,16 @@ def tick(dry):
     if run:
         r = P.row_of(run["prefix"]); tag = r[2] if r else run["prefix"]; st["running"] = None
         if r and r[0] == "ended" and r[1] and all(rc is not None for rc, _ in r[1]):
-            got = read_row(tag); m = got.get(run["tip"][:10])
+            st["miss"] = 0; got = read_row(tag); m = got.get(run["tip"][:10])
             say("runs.log", f"ENDED {tag} main {run['tip'][:10]} " + (m if isinstance(m, str) else "CLEAN" if m == [] else "not read" if m is None else "RED: " + P.short(m, 9)))
             for pr, h in run["heads"]: say("results.log", f"WORDS #{pr} {h[:10]} {judge(m, got.get(h[:10]))} | {tag}")
-        elif r and r[0] in ("ended", "notrun"): say("runs.log", f"NO-RESULT {tag} ({r[3] or 'a step has no end code'})")
+        elif r and r[0] in ("ended", "notrun"):
+            st["miss"] = st.get("miss", 0) + 1; again = st["miss"] < 3      # a row that never gives a result must not start for ever
+            say("runs.log", f"NO-RESULT {tag} ({r[3] or 'a step has no end code'}): its changes " + ("go into the next row" if again else "are let go, the third time running"))
+            if again: st["todo"] = [x for x in run["heads"] if not live or x[1] in live] + todo
         else:
             p = O.places(tag if r else None)
-            if p and p[0] > 0 and not p[1] and (r or now - run["at"] < 600):
+            if O.room(p, now) and (r or now - run["at"] < 600):
                 st["running"] = run; print(f"RUNNING {tag}, {p[0]} free")
             elif dry: print(f"WOULD-STOP {tag}: {p}")
             else:
@@ -120,9 +123,8 @@ def tick(dry):
     elif now - st.get("at", 0) < EVERY or P.picker_closed(): print("NOT-YET")
     else:
         p = O.places()
-        b = B.busy(now, 10, path=os.environ.get("OPTLOOK_LOAD", B.LOG))
         if not p or p[0] < O.FREE or p[1]: print(f"NO-PLACE: free and waiting {p}, needs {O.FREE} free and none waiting")
-        elif not b or b[0] >= B.FULL: print(f"NO-PLACE: {B.say(b)}, needs under {B.FULL}%")
+        elif O.busy(now): print(O.busy(now))
         else:
             now_, st["todo"] = todo[:MAX], todo[MAX:]
             n = st.get("n", 0); prefix = "mw" + P.next_stem(n)[2:]; unit = f"optional-looks-{prefix}-{now}"; s = step([h for _, h in now_])
