@@ -40,6 +40,20 @@ TEST_JOBS = ("fmt", "analyze", "iceberg-tests", "sample_storage-api-tests", "sam
 SWAP = """      - name: More swap
         run: sudo fallocate -l 8G /swap-fr && sudo chmod 600 /swap-fr && sudo mkswap -q /swap-fr >/dev/null && sudo swapon /swap-fr; free -m
 """
+# Iceberg builds the most on the smallest disk: 1 GB was left on 26 and 27 Dec 2026, none on 28 Dec (job 000000000000, "No space left on device").
+# Its swap was never used above 6.0 of 11.2 GB, so it gets 4 GB here (7.2 in all) and the disk gets the other 4. The observer's yes 28 Dec 2026 on
+# one trial: above 6.2 GB used it goes back to 8. ROOM says both figures by name; its readings are kept in memory, so a full disk does not lose them.
+SWAP_ICEBERG = SWAP.replace("-l 8G", "-l 4G") + """      - name: Watch swap and disk
+        run: |
+          nohup bash -c 'while :; do echo "$(free -m | awk "/Swap/{print \\$3}") $(df --output=avail -BM / | tail -1 | tr -dc 0-9)" >> /dev/shm/room; sleep 5; done' >/dev/null 2>&1 &
+"""
+ROOM = """      - name: Swap and disk, the two figures
+        if: always()
+        run: |
+          awk -v total="$(free -m | awk '/Swap/{print $2}')" -v now="$(df --output=avail -BM / | tail -1 | tr -dc 0-9)" '
+            NR == 1 { least = $2 } $1 > most { most = $1 } $2 < least { least = $2 }
+            END { printf "ROOM iceberg: most swap used %d of %d MB; free disk at the end %d MB; least free disk %d MB; %d readings\\n", most, total, now, least, NR }' /dev/shm/room || echo "ROOM iceberg: no readings"
+"""
 
 
 MEM = """          ( while :; do echo "MEM $(date -u +%T) $(free -m | awk '/Mem/{printf "avail=%s ",$7} /Swap/{printf "swapused=%s/%s",$3,$2}') disk=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)G top=$(ps -eo rss,comm --sort=-rss | sed -n 2p | tr -s ' ')"; sleep 60; done ) & MEMPID=$!; trap 'kill $MEMPID 2>/dev/null' EXIT
@@ -70,7 +84,10 @@ def tests_workflow(jobs=None, swap=False, fresh_db=False):
     s = read("tests.yml")
     if swap:
         a = "      - uses: ./.github/actions/reclaim-runner-disk\n"
-        s = once(s, a, a + SWAP, 3)
+        i = s.index("\n  iceberg-tests:\n"); j = s.index("\n  sample_storage-api-tests:\n")
+        reraise = "      - name: Re-raise the cargo test verdict\n"
+        ice = once(once(s[i:j], a, a + SWAP_ICEBERG), reraise, ROOM + reraise)
+        s = once(s[:i], a, a, 0) + ice + once(s[j:], a, a + SWAP, 2)
         # memory and disk into the live log, so a lost machine still leaves its last readings
         s = once(s, "          set +e\n", "          set +e\n" + MEM, 3)
     if fresh_db:

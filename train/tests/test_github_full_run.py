@@ -46,6 +46,18 @@ class Workflows(unittest.TestCase):
         self.assertIn("FOLD_FRESH_DB", str(d["sample_project-api-tests"]))
         self.assertIn("swap-fr", str(d["iceberg-tests"]))
 
+    def test_iceberg_has_the_small_swap_file_and_says_both_figures(self):
+        d = yaml.safe_load(fr.tests_workflow(swap=True))["jobs"]
+        for job, size in (("iceberg-tests", "4G"), ("sample_storage-api-tests", "8G"), ("sample_project-api-tests", "8G")):
+            self.assertEqual(re.findall(r"fallocate -l (\w+) /swap-fr", str(d[job]["steps"])), [size], job)
+        room = [s for s in d["iceberg-tests"]["steps"] if s.get("name") == "Swap and disk, the two figures"]
+        self.assertEqual([s["if"] for s in room], ["always()"])
+        with tempfile.TemporaryDirectory() as tmp:
+            open(os.path.join(tmp, "room"), "w").write("10 9000\n6100 4000\n50 5000\n")
+            out = subprocess.run(["bash", "-ec", room[0]["run"].replace("/dev/shm/room", os.path.join(tmp, "room"))], capture_output=True, text=True)
+        self.assertRegex(out.stdout, r"^ROOM iceberg: most swap used 6100 of \d+ MB; free disk at the end \d+ MB; least free disk 4000 MB; 3 readings$", out.stderr)
+        self.assertNotIn("/dev/shm/room", str(yaml.safe_load(fr.tests_workflow())["jobs"]))
+
     def test_cluster_only_tests_are_not_daily_but_can_be_named(self):
         g = lambda f: yaml.safe_load(f[".github/workflows/full-run-rest.yml"][1])["jobs"]["rest"]["strategy"]["matrix"]["group"]
         self.assertNotIn("api-cluster", g(fr.rest_files("main")))
