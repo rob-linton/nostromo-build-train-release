@@ -35,6 +35,11 @@ else: print('GREEN %d rows' % len(r))" "$h" 2>/dev/null) || g="state.db unreadab
   if [ $live = 0 ]; then echo "$now WOULD-FLIP #$p $h8 ($g; base main; no hold; no wip) DRY" >> $LOG; continue; fi
   cur=$(cd $G && timeout 30 gh pr view $p --json headRefOid,isDraft -q '.headRefOid+" "+(.isDraft|tostring)' 2>/dev/null)
   [ "$cur" = "$h true" ] || { echo "$now KEEP #$p $h8 moved or flipped since the list ($cur)" >> $LOG; continue; }
+  # XO 27 Dec 20:01 (#91486): a PR that somebody MADE a draft stays one, whatever its rows say; only its author sets it ready again.
+  # The last draft/ready event decides; no such event = opened as a draft (this backstop's own case); unreadable = KEEP.
+  ev=$(cd $G && timeout 60 gh api --paginate "repos/ExampleOrg/sample_project/issues/$p/timeline?per_page=100" -q '.[]|select(.event=="convert_to_draft" or .event=="ready_for_review")|.event' 2>/dev/null; echo "rc=$?")
+  [ "${ev##*rc=}" = 0 ] || { echo "$now KEEP #$p $h8 timeline unreadable" >> $LOG; continue; }
+  [ "$(grep -v '^rc=' <<< "$ev" | tail -n 1)" = convert_to_draft ] && { echo "$now KEEP #$p $h8 made a draft by hand (XO 27 Dec)" >> $LOG; continue; }
   if (cd $G && timeout 30 gh pr ready $p >/dev/null 2>&1); then echo "$now FLIPPED #$p $h8 READY ($g; base main; no hold; no wip)" >> $LOG
   else echo "$now FLIP-FAILED #$p $h8 gh pr ready rc!=0" >> $LOG; fi
 done
