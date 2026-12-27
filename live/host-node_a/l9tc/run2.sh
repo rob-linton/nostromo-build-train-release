@@ -200,6 +200,13 @@ scan_step() {
   esac
   [ -z "$bad" ] || { REDS="$REDS scanners-list(bad-line)"; early_red "scanners-list(bad-line)"; }
 }
+vector_lib_step() {   # zero tests run is red: a green cargo says nothing when no test was in the program
+  local n=sample_project-vector-lib c
+  if [ ! -f backend/crates/sample_project-vector/Cargo.toml ]; then echo "== rc=ABSENT T:$n tier=rust secs=0"; REDS="$REDS $n(absent)"; early_red "$n(absent)"; return; fi
+  step rust "$n" bash -c "cd backend && SAMPLECI_TEST_LANE_WAIT=1800 ../scripts/test-lane.sh cargo test --locked --no-fail-fast -p sample_project-vector --lib -- --test-threads=4"
+  c=$(grep -aE '^test result: ' "$L/$M-$n.out" 2>/dev/null | awk '{p+=$4; f+=$6} END{print p+f+0}'); echo "TC-COUNT T:$n tests=$c"
+  case " $REDS " in *" $n "*|*" $n(disk) "*) ;; *) [ "$c" -gt 0 ] || { echo "== rc=ZERO-TESTS T:$n"; REDS="$REDS $n(zero-tests)"; early_red "$n(zero-tests)"; } ;; esac
+}
 
 # L9 14 Dec (XO + observer, 21:4xZ): since the test fold (Captain 12 Dec) `--test <stem>` names no target ("no test target
 # named ..."), so these steps went red having run nothing. fold_step translates with the TIP's own scripts/api-test-fold.py
@@ -348,6 +355,10 @@ TFEAT_PY
   # which switch its features on, broke the package build unseen (sampleci-inference after #89800). The packages and their features
   # are read from the tip's own scripts/build-sampleci-package.sh, never copied here; a list that cannot be read is red. Main only.
   if [ "$M" = main ]; then pkg_step; else echo "TC-NOTE T:check-package-build runs on main only (not $M)"; fi
+  # L9 27 Dec (optimiser, the observer 21:09 AEDT): the unit tests of sample_project-vector, which read SQL text that sample_project-db writes.
+  # #91474 changed that text, and main was red with no check saying so. Once per main tip, never per change. Last of the Rust
+  # steps, so a run that is cut off still has the older ones.
+  if [ "$M" = main ]; then vector_lib_step; else echo "TC-NOTE T:sample_project-vector-lib runs on main only (not $M)"; fi
   if [ -n "$FE_PID" ]; then
     wait "$FE_PID"; cat "$L/$M-frontend-test.step" 2>/dev/null
     if [ -r "$L/$M-frontend-test.reds" ]; then fr=$(cat "$L/$M-frontend-test.reds"); [ -n "${fr// /}" ] && REDS="$REDS $fr"
