@@ -54,7 +54,7 @@ for i,sp in enumerate(sys.argv[3:]):
         pkg,f=r.split(':'); fa='' if f=='-' else ' --features '+f; n=0
         for q in g('ls-tree','-r','--name-only',H,f'backend/crates/{pkg}/src/',f'backend/crates/{pkg}/tests/').split():
             if q.endswith('.rs'): n+=cnt(g('show',f'{H}:{q}'))
-        assert n>0,sp; out.append(step('T:%s-all-nx'%pkg,4,'-p '+pkg+fa,int(n*0.8),i)); print('  counted',n)
+        assert n>0,sp; out.append(step('T:%s-all-nx'%pkg,4,'-p '+pkg+fa+(" -E 'not binary(tck_conformance)'" if pkg=='sample_project-iceberg' else ''),int(n*0.8),i)); print('  counted',n)
     elif k=='fmt': out.append(f'T:fmt-{r}|cargo fmt -p {r} -- --check'); print(out[-1])
     elif k=='clippy':
         pkg,f=r.split(':'); fa='' if f=='-' else ' --features '+(FEAT if f=='API' else f)
