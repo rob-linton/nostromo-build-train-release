@@ -4863,6 +4863,8 @@ def render_status(f, open_now, recent, note=None):
             state = f"UP, {lp['how'] or 'answers'}" + (f", since {clock(lp['since'])} ({dur(now - lp['since'])})" if lp["since"] else "")
         elif name == "merge-int" and not f["queues"]["integration"]:
             state = "idle: the integration queue is empty, and the runner exits on an empty queue (the signer starts it again)"
+        elif loop_retired(name):
+            state = f"off on purpose: {loop_retired(name)[:160]}"
         else:
             held = f["held"].get("loop-absent:" + name)
             state = "DOWN" + (f" for at least {dur(held)}" if held is not None else "") + (f" ({lp['detail']})" if lp["detail"] else "")

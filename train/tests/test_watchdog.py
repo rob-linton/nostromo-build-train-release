@@ -1693,6 +1693,17 @@ def status_renders_plain_and_short_on_a_busy_day():
 
 
 @case
+def status_says_a_retired_loop_is_off_on_purpose_and_a_lost_one_down():
+    """28 Dec 2026 (the XO): the page called the union prune loop DOWN for 15 days, though the Captain's cut of 12 Dec retired it."""
+    f = healthy(without=("union-prune", "autocover"))
+    f["held"] = {"loop-absent:union-prune": 15 * 86400, "loop-absent:autocover": 900}
+    lines = W.render_status(f, {}, []).splitlines()
+    union = next(l for l in lines if l.startswith("- union prune loop"))
+    assert "off on purpose: UNION-SKIP" in union and "DOWN" not in union, union
+    assert "DOWN for at least 15 min" in next(l for l in lines if l.startswith("- autocover loop")), "a loop nobody retired still reads DOWN"
+
+
+@case
 def status_renders_on_empty_facts():
     f = healthy(hosts=[], gh=None, store_stale=True, kv={"evlog.heartbeat": None, "drift.last_commit_t": None})
     text = W.render_status(f, {}, [])
