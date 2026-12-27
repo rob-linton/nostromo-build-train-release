@@ -1,4 +1,4 @@
-# A319: more read helpers for the RAM test database (proposed 27 Dec 2026, 13:01 AEDT; NOT installed)
+# A319: more read helpers for the RAM test database (LIVE since 27 Dec 2026, 13:03:15 AEDT)
 
 **What.** The test database in memory on the build machine (127.0.0.12, `/dev/shm/l6-rampg`, PostgreSQL 18.7) runs with
 `io_method=worker` and the default `io_workers=3`. All 64 slots share those three processes for file reads. Raise it to 16.
