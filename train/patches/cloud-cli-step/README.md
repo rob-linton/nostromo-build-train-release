@@ -1,7 +1,7 @@
 # cloud-cli-step: the real aws and az for the two deploy-lane-refusal tests
 
-State: STAGED. The observer's yes, 27 Dec 2026 11:13 AEDT, with one condition (az reaches nothing outside), met at 11:16. Lane 9 read it as second
-reader. Lane 6 installs it after noon. Nothing installed yet.
+State: LIVE since 27 Dec 2026 11:29 AEDT (lane 6, on the observer's yes of 11:19 and the XO's of 11:25; installed file 65355b1689509212; folder hash
+db1b93f8 read back on the build machine). The first six rows were green at 11:36 (the XO's word).
 
 - **Fault.** `deploy/cloudformation/tests/deploy-lane-refusal-test.sh` and `deploy/azure/tests/deploy-lane-refusal-test.sh` pass on the build
   machine but skip their arm with the real program: neither `aws` nor `az` is there. The signer wants two "REAL CLI" lines, so #90537, #90962 and
@@ -17,6 +17,6 @@ reader. Lane 6 installs it after noon. Nothing installed yet.
   sends every other address to a closed port of the machine itself. Without that it downloads Microsoft's newest version number on its first run in an
   empty home folder, and it has no switch for it. Traced 27 Dec 11:16: only 127.0.0.1.
 - **Test.** `fixture.sh <launcher>` with `base.sh` (the live file) beside it, `CC=` an installed folder, `WT=` a checkout of #90962's head: patch 35 of
-  35, with both real tests. Not proven yet: that both programs start on the build machine itself; the first row there shows it.
+  35, with both real tests.
 - **Still needed.** Two signer literals (lane 9): the bare-command rule does not match a `PATH=` prefix.
 - **Undo.** Put the `.bak` back. The folder harms nobody and can stay.
