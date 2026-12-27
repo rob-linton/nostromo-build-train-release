@@ -1,0 +1,53 @@
+--- signer-live.py	2026-12-28 05:49:39.427791805 +1100
++++ signer-draft.py	2026-12-28 05:49:39.450288622 +1100
+@@ -6739,6 +6739,19 @@
+ PKG_MANIFEST = 'scripts/check-sampleci-package-manifest.sh'   # PKG-NARROW (observer ruling, (delegated; not the Captain's words), via XO 12 Dec ~21:3xZ, install-first): kept per PR ONLY when the PR edits the check's own scripts or deploy/sampleci/package-manifest.tsv; build-sampleci-package.sh and deploy/sampleci/debian/* no longer keep it
+ PKG_MANIFEST_KEEP = ('scripts/check-sampleci-package-manifest*', 'scripts/test-check-sampleci-package-manifest*', 'deploy/sampleci/package-manifest.tsv')
+ 
++# --- QUICK-LIST (A326, DRAFT; the observer's terms 27 Dec 16:16 AEDT): a PR that edits the package list needed the two-hour package build only to show
++# that the list holds every file the package ships. quick_manifest.py answers that from git in under a second. Asked ONLY when the two-hour check is
++# missing at this head; rc 0 = the edit of the list no longer keeps that check per PR; rc 1 (a file is missing) and rc 2 (could not read) = it stays.
++PKG_LIST = 'deploy/sampleci/package-manifest.tsv'
++PKG_QUICK = '/var/tmp/lane-nine/quick_manifest.py'
++def pkg_quick(why, files, ask):
++    """(the changed files as the keep rules shall see them, lines for why, notes). `ask()` runs the script: (rc, text)."""
++    if not files or PKG_LIST not in files or not any(os.path.basename(PKG_MANIFEST) in w for w in why): return files, [], []
++    rc, txt = ask(); said = [l for l in (txt or '').splitlines() if l.startswith('QUICK-LIST MISSING ')]
++    if rc == 0: return [f for f in files if f != PKG_LIST], [], ['QUICK-LIST: clean (every new file the package ships is in the list); the two-hour package check runs in the daily full run and before the cut']
++    if rc == 1 and said: return files, ['A: ' + l for l in said[:4]], []
++    return files, [], [f'QUICK-LIST: no answer (rc {rc}): the two-hour package check stays per PR']
++
+ def mtc_keep_globs(script, keep):
+     """Pure. The moved-to-cut.txt keep-if-edits globs that still apply to a gate: none for the vector suite (VEC-NARROW), the
+     check's own files for bin-target (BIN-NARROW, whatever moved-to-cut.txt lists), else the file's own list."""
+@@ -8342,9 +8355,13 @@
+                             if not ibf_ and not ib_idx_: ib_ok_ = f'no PR-less ended row with a red step at the base tip or merge-base ({" ".join(sorted(x[:8] for x in shas_))})'
+                     why, ibn_ = inh_apply(why, logs, newest, ib_idx_, ib_ok_); ignored += ibn_
+             except Exception as e_: ignored.append(f'INHERITED: not applied ({type(e_).__name__}: {str(e_)[:80]}): every red stays')
++            pkgq_clean_ = False   # QUICK-LIST: this PR's answer only
+             c3kp_ = None   # CUT-RED reads this PR's CUT3 keep decision only (never a previous PR's)
+             try:   # CUT3 (Captain 08:01:41Z #3/#4): three gates leave the per-PR need (observer exception (b) keeps them)
+                 c3f_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H) if frc == 0 else None
++                try: c3f_, pql_, pqn_ = pkg_quick(why, c3f_, lambda: sh(['python3', '-B', PKG_QUICK, '--repo', G, '--base', sh(['git', '-C', G, 'merge-base', f'refs/l9s/base-{p}', H])[1].strip(), '--head', H])[:2])
++                except Exception as e_: pql_, pqn_ = [], [f'QUICK-LIST: not applied ({type(e_).__name__}): the two-hour package check stays per PR']
++                ignored += pqn_; pkgq_clean_ = c3f_ is not None and PKG_LIST not in c3f_
+                 c3m_ = (lambda r: r[1] if r[0] == 0 else None)(sh(['git', '-C', G, 'show', f'{H}:scripts/vector-security-suites.tsv'])) if frc == 0 else None
+                 try: c3k_ = open(CUT3_KEEP_FILE).read()
+                 except OSError: c3k_ = ''
+@@ -8354,7 +8371,7 @@
+                     rb = sh(['git', '-C', G, 'show', f'{_mb}:{pth}']); rh = sh(['git', '-C', G, 'show', f'{H}:{pth}'])
+                     return (rb[1] if rb[0] == 0 else '', rh[1] if rh[0] == 0 else '') if (rb[0] == 0 or rh[0] == 0) else None
+                 c3kp_ = cut3_kept(p, c3f_, c3m_, c3k_, c3txt_)
+-                why, c3n_ = cut3_filter(why, c3kp_); ignored += c3n_
++                why, c3n_ = cut3_filter(why, c3kp_); ignored += c3n_; why += pql_
+                 if all(c3kp_.get(g_) is None for g_ in CUT3_NOTARM):   # option (i): no NOT-ARM gate is asked per PR, so gaterow-need's could-not-look asks nothing
+                     ignored += [f'GATE-AT-CUT: NOT-ARM: dropped "{w[:160]}" (no NOT-ARM gate is required per PR; option (i))' for w in why if w.startswith('N: gaterow-need.py could not look')]
+                     why = [w for w in why if not w.startswith('N: gaterow-need.py could not look')]
+@@ -8374,6 +8391,7 @@
+                     try: mtk_ = open(CUT3_KEEP_FILE).read()
+                     except OSError: mtk_ = ''
+                     mtf_ = e2e_changed_files(G, f'refs/l9s/base-{p}', H) if frc == 0 else None
++                    if pkgq_clean_ and mtf_: mtf_ = [f_ for f_ in mtf_ if f_ != PKG_LIST]   # QUICK-LIST
+                     why, mtn_ = mtc_filter(why, mtc_rules(mtx_), mtf_, p, mtk_, lambda f_: os.path.isfile(os.path.join(RR, os.path.basename(f_))))
+                     ignored += mtn_
+             except Exception as e_: ignored.append(f'MOVED-TO-CUT: not applied ({type(e_).__name__}): every moved gate stays required')
