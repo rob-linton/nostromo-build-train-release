@@ -10,5 +10,5 @@ State: LIVE since 27 Dec 2026 11:12 AEDT (lane 6; installed file 83178e6a1662643
 - **The number** 1a7c0f8b753934c6...: the program unpacked from `gitleaks_8.30.1_linux_x64.tar.gz` after its sha256 4cfbd04267c0c8fb... was checked.
 - **Test.** `fixture.sh <launcher>` with `base.sh` (the live file) beside it, `GL=` the real program and `WT=` a checkout of #90827's head.
   Patch 13 of 13; the live file fails 10 of the 13.
-- **Still needed.** One signer line (lane 9): the bare-command rule does not match a command with a `PATH=` prefix. Drafted by lane 9; the observer reads it before it is installed. The gate is a security gate, so it needs an entry of its own.
+- **Signer.** One entry of its own (a security gate), live since 27 Dec 2026 11:35 AEDT (lane 9, `autosign-l9.py` 065beb4243eb). #90827 merged on it at 11:39.
 - **Undo.** Put the `.bak` back.

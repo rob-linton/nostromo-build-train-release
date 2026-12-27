@@ -18,5 +18,5 @@ db1b93f8 read back on the build machine). The first six rows were green at 11:36
   empty home folder, and it has no switch for it. Traced 27 Dec 11:16: only 127.0.0.1.
 - **Test.** `fixture.sh <launcher>` with `base.sh` (the live file) beside it, `CC=` an installed folder, `WT=` a checkout of #90962's head: patch 35 of
   35, with both real tests.
-- **Still needed.** Two signer literals (lane 9): the bare-command rule does not match a `PATH=` prefix.
+- **Signer.** Two literals, live since 27 Dec 2026 11:35 AEDT (lane 9, `autosign-l9.py` 065beb4243eb): the bare-command rule does not match a `PATH=` prefix.
 - **Undo.** Put the `.bak` back. The folder harms nobody and can stay.
