@@ -25,6 +25,7 @@ def keys(c):
         S={(p,'lib:'+k[1]) for k in S} or {(p,'lib:*')}
     return S or None
 def whole(c):
+    if '--no-run' in c or 'nextest' not in c: return set()   # L9, 27 Dec: NXONLY wants a nextest pass per changed file; a compile-only step proves nothing
     p=re.findall(r'(?:^|\s)-p\s+([\w-]+)',c)
     if len(set(p))!=1 or re.search(r'not\s*test|--skip|!\s*test|- test|--exact',c): return set()
     p=p[0]; S=set(); lib='--lib' in c
