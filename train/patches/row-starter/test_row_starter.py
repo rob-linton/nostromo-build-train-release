@@ -20,9 +20,9 @@ class T(unittest.TestCase):
         sh('git', 'init', '-q', '-b', 'main', s)
         sh('git', '-C', s, 'config', 'user.email', 't@example.invalid'); sh('git', '-C', s, 'config', 'user.name', 't')
         for p, x in {'backend/crates/sample_project-api/Cargo.toml': '[features]\ns3 = []\n', 'backend/crates/sample_project-api/tests/pr_2026_a_tests.rs': '',
-                     'backend/crates/sample_project-api/tests/pr_2026_12_04_s1325_guide_timing_tests.rs': '', 'backend/crates/sample_project-api/src/routes/files.rs': '',
+                     'backend/crates/sample_project-api/tests/pr_2026_12_04_s1325_guide_timing_tests.rs': '', 'backend/crates/sample_project-api/src/routes/files.rs': '', 'backend/crates/sample_project-api/src/lib.rs': '',
                      'backend/crates/sample_project-vector/Cargo.toml': '[features]\nqdrant = []\n', 'backend/crates/sampleci-mcp/Cargo.toml': '[features]\nmcp-server = []\n[dependencies]\nserde = "1"\n',
-                     'backend/crates/sampleci-mcp/tests/words_tests.rs': ''}.items():
+                     'backend/crates/sampleci-mcp/tests/words_tests.rs': '', 'backend/crates/sampleci-mcp/src/lib.rs': ''}.items():
             os.makedirs(os.path.dirname(f'{s}/{p}'), exist_ok=True)
             open(f'{s}/{p}', 'w').write(x)
         sh('git', '-C', s, 'add', '.'); sh('git', '-C', s, 'commit', '-qm', 'base')
@@ -83,7 +83,7 @@ class T(unittest.TestCase):
 
     def test_a_name_that_is_not_in_the_head_is_left_to_lane_6(self):
         bad = ['api:pr_2026_b_tests', 'lib:routes::nothing', 'crate:nothing:-:lib:-', 'crate:sampleci-mcp:serde:lib:-', 'crate:sampleci-mcp:-:test:other', 'crate:sample_project-api:-:lib:-',
-               'api:pr_2026_12_04_s1325_guide_timing_tests']
+               'api:pr_2026_12_04_s1325_guide_timing_tests', 'lib:lib', 'crate:sampleci-mcp:-:lib:lib']
         for i, s in enumerate(bad):
             self.bundle(i, [s])
         self.assertEqual(self.run_it().count('LEFT-TO-L6'), len(bad)); self.assertEqual(self.calls(), [])

@@ -105,6 +105,8 @@ def module(head, crate, path):
     parts = path.split('::')
     if parts[-1] == 'tests' and len(parts) > 1:
         parts = parts[:-1]
+    if parts[-1] in ('lib', 'main', 'mod'):      # files of every crate, no module: the filter would match nothing (dry day, 28 Dec 2026)
+        return False
     b = f'backend/crates/{crate}/src/' + '/'.join(parts)
     return has(head, b + '.rs') or has(head, b + '/mod.rs')
 
