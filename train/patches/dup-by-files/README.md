@@ -1,4 +1,8 @@
-# A331: the duplicate check compares the test files, not only the step's name (DRAFT, nothing built, nothing installed)
+# A331: the duplicate check compares the test files, not only the step's name (PARKED, nothing built, nothing installed)
+
+**Parked by the observer, 27 Dec 2026 23:29 AEDT:** at most 4 % of the row-hours, no row waited, and a wrong match is a test that silently did not run.
+It reopens when one of these is measured: rows wait more than 10 minutes in two flow reviews running, or the same-files share (`twice.py`, A plus B, against all row-hours) passes 10 %.
+Then: L9's dry read of one real pair on a copy of the signer, then the patch to the observer, then lane 6 installs. The smaller build machine after 44 FINAL (28 slots) is the likely time to look.
 
 **What happens now.** A change usually gets two rows at one commit: the lane's proof row (`T:api18-...-nx`) and the change's own row
 (`T:sample_project-api-named`). Both run the same test files. `rr/dupcheck.py` drops a step only when label and command are the same, so it never sees this pair.
