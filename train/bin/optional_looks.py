@@ -24,14 +24,17 @@ NINE = ["i18n_de_addresses_sie", "i18n_de_level_is_stufe", "i18n_de_sensitivity_
 
 
 def step(heads):
-    """The row's one step. Every line of its own starts with "opt-words" and holds "passed" or "failed": the row's log keeps only such lines."""
+    """The row's one step. Every line of its own starts with "opt-words" and holds "passed" or "failed": the row's log keeps only such lines.
+    Never write a name in braces here: systemd-run takes it out before the shell sees it (28 Dec 2026: no file names arrived, and each look ran the whole chat suite until its 240 s were over).
+    A look ended by a signal ends the row: the stop script reaches only the inner timeout (the same day: a row "stopped" at 06:12 went on until 06:41)."""
     return ("T:opt-words|( export PATH=$HOME/opt/node-v24.22.3/bin:$HOME/flutter/bin:$PATH; V=$(flutter --version 2>/dev/null); case $V in *3.44.2*) ;; *) echo \"opt-words look failed: no flutter 3.44.2\"; exit 7;; esac; cd ../chat || exit 9; M=$(git rev-parse HEAD); L=$(mktemp); "
             f"for h in $M {' '.join(heads)}; do k=${{h:0:10}}; git checkout -q -f --detach $h 2>/dev/null || {{ echo \"opt-words $k look failed: no commit\"; continue; }}; "
-            f"T=; for f in {' '.join(NINE)}; do [ -f test/${{f}}_test.dart ] && T=\"$T test/${{f}}_test.dart\"; done; "
+            f"T=; for f in {' '.join(n + '_test.dart' for n in NINE)}; do [ -f test/$f ] && T=\"$T test/$f\"; done; "
+            "[ -n \"$T\" ] || { echo \"opt-words $k look failed: no test file\"; continue; }; "
             "flutter pub get --enforce-lockfile > $L 2>&1 || { echo \"opt-words $k look failed: pub get\"; continue; }; "
             "timeout 240 flutter test --no-pub --concurrency=4 --reporter expanded $T > $L 2>&1; r=$?; "
             "case $r in 0) echo \"opt-words $k all passed\";; 1) echo \"opt-words $k tests failed\"; sed -n \"s/^.*_test[.]dart: \\(.*\\) [[]E[]]$/opt-words $k failed test: \\1/p\" $L > $L.r; sort -u $L.r; rm -f $L.r;; "
-            "*) echo \"opt-words $k look failed: rc $r\";; esac; done; git checkout -q -f --detach $M; rm -f $L; exit 0 )")
+            "*) echo \"opt-words $k look failed: rc $r\"; [ $r -gt 128 ] && break;; esac; done; git checkout -q -f --detach $M; rm -f $L; exit 0 )")
 
 
 def read_row(tag):

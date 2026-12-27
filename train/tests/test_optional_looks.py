@@ -81,11 +81,23 @@ class T(unittest.TestCase):
         os.environ['OPTLOOK_STATE'] = self.p('st'); sys.path.insert(0, HERE); import optional_looks as L
         self.git('checkout', '-q', '-f', '--detach', self.main); self.put('chat/test/i18n_no_capitals_test.dart', ''); self.put('backend/x', ''); m = self.commit(); self.put(EN, '{"red":1}'); a = self.commit(); self.git('checkout', '-q', m)
         self.sh('bin/flutter', '''[ "$1" = --version ] && { echo Flutter 3.44.2; exit 0; }; [ "$1" = pub ] && exit 0
+echo "$*" >> $HOME/asked
 grep -q red assets/i18n/en.json || { echo "00:01 +1: All tests passed!"; exit 0; }
 printf '00:09 +66 -1: test/i18n_one_word_test.dart: sv: one word for one thing [E]\\n00:09 +66 -1: Some tests failed.\\n'; exit 1''')
-        r = subprocess.run(['bash', '-c', L.step([a, 'f' * 40]).split('|', 1)[1]], cwd=self.p('o', 'backend'), capture_output=True, text=True, env=dict(self.env, HOME=self.p('home')))
+        os.makedirs(self.p('home'), exist_ok=True); run = lambda heads: subprocess.run(['systemd-run', '--user', '--collect', '--quiet', '--pipe', '--wait', '--setenv=HOME=' + self.p('home'), '--setenv=PATH=' + self.env['PATH'], '--working-directory=' + self.p('o', 'backend'),
+            'bash', '-c', L.step(heads).split('|', 1)[1]], capture_output=True, text=True)      # as the row is launched: systemd-run changes a command line before the shell sees it
+        r = run([a, 'f' * 40])
         self.assertEqual(r.stdout.splitlines(), [f'opt-words {m[:10]} all passed', f'opt-words {a[:10]} tests failed', f'opt-words {a[:10]} failed test: sv: one word for one thing', 'opt-words ffffffffff look failed: no commit'])
         self.assertEqual((r.returncode, self.git('rev-parse', 'HEAD')), (0, m))
+        asked = self.read('home/asked').splitlines(); self.assertEqual(len(asked), 2); self.assertTrue(all(l.endswith('--reporter expanded test/i18n_no_capitals_test.dart') for l in asked), asked)
+        self.git('rm', '-q', 'chat/test/i18n_no_capitals_test.dart'); none = self.commit(); self.git('checkout', '-q', m)
+        self.assertEqual(run([none]).stdout.splitlines()[1:], [f'opt-words {none[:10]} look failed: no test file']); self.assertEqual(len(self.read('home/asked').splitlines()), 3)      # an empty list would run the whole suite
+        self.sh('bin/flutter', '''[ "$1" = --version ] && { echo Flutter 3.44.2; exit 0; }; [ "$1" = pub ] && exit 0
+exit 143''')
+        self.assertEqual(run([a]).stdout.splitlines(), [f'opt-words {m[:10]} look failed: rc 143']); self.assertEqual(self.git('rev-parse', 'HEAD'), m)      # stopped: no next look
+    def test_no_step_holds_a_name_in_braces(self):
+        os.environ['OPTLOOK_STATE'] = self.p('st'); sys.path.insert(0, HERE); import optional_looks as L, optional_run as O
+        for t in [L.step(['a' * 40])] + [O.step(c) for c in O.CRATES]: self.assertNotRegex(t, r'\$\{\w+\}')
 
 
 if __name__ == '__main__': unittest.main()
