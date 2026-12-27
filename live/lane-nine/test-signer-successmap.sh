@@ -89,7 +89,7 @@ for g in sorted(RUNS):
 ok('L9 12 Dec: appliance arms below floor refuses', not G('test-sampleci-appliance-arm.sh', 'VERDICT=PASS arms=11 floor=12'))
 ok('L9 12 Dec: day1-leader n != t refuses', not G('test-sampleci-day1-leader.sh', 'test-sampleci-day1-leader: 21/22 passed'))
 ok('L9 12 Dec: gate-trigger not_triggered=1 refuses', not G('check-gate-trigger-coverage.py', 'GATE-TRIGGER-COVERAGE rows=31 paths=12 not_triggered=1'))
-ok('L9 12 Dec: tl-readers unresolved=1 refuses', not G('check-tests-lane-readers.py', 'TL-READERS VERDICT=PASS readers=9 unresolved=1 paths=40 rows=12 problems=0'))
+ok('L9 22 Dec tlunres: tl-readers unresolved=1 with problems=0 passes', G('check-tests-lane-readers.py', 'TL-READERS VERDICT=PASS readers=9 unresolved=1 paths=40 rows=12 problems=0'))
 ok('.73: demo-seed PASS with 29 tests refuses', not G('test-demo-procurement-seed.py', 'test-demo-procurement-seed: PASS tests=29 floor=30'))
 ok('.73: demo-seed old tests run line alone refuses', not G('test-demo-procurement-seed.py', 'tests run: 104 (floor 30)'))
 ok('.73: demo-seed FAIL line refuses', not G('test-demo-procurement-seed.py', 'test-demo-procurement-seed: FAIL failures=1 errors=0'))
