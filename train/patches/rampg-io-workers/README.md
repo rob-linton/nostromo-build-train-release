@@ -43,3 +43,20 @@ Rows that ended 12:03 to 13:03: 13,393 databases, 2.42 s on average, worst 28.9 
 none. System share of the processors 10 -> 9.5 %. The load was lighter in the second half of the hour, so part of the gain can be the load. Read again at 20:00.
 Ruled out as the cause of the rise: connections, rows side by side, the template's size, the size of `pg_shdepend`'s index (a lookup takes 1 ms). What began about
 09:00 AEDT on 27 December is not known.
+
+## Second reading, 27 Dec 2026 20:32 AEDT: stays
+
+| Hour (AEDT, by the row's last write) | Resets | Mean | Worst | System share of the processors |
+|---|---|---|---|---|
+| 14 | 13,889 | 0.36 s | 14.7 s | 7.6 % |
+| 15 | 20,406 | 0.35 s | 2.8 s | 8.6 % |
+| 16 | 8,310 | 0.34 s | 3.1 s | 6.3 % |
+| 17 | 12,210 | 0.36 s | 2.3 s | 9.1 % |
+| 18 | 11,228 | 0.33 s | 2.4 s | 7.8 % |
+| 19 | 8,029 | 0.26 s | 2.2 s | 6.0 % |
+| 20, to 20:32 | 4,290 | 0.26 s | 1.8 s | 4.1 % |
+
+No step ended with "no test ran" (rc 3, pool timed out) in these hours; before the change there were six between 10:00 and 13:00. The hour from 15:00 made more
+databases than any of the bad hours (20,406 against 12,733 to 18,886) at 66 % user time against 73 %, so the gain is not the lighter load alone. The 14.7 s of the
+hour from 14:00 is one row that may have started before the change (not checked). The limit for looking further was 1 s on average: not reached, so what began
+about 09:00 on 27 December is not taken up. `SHOW io_workers` says 16.
