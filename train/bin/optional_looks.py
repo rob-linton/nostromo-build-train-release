@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""optional_looks.py tick [--dry]: two looks at the newest commit of each open change, which NO landing waits for and nothing but this log reads. DRAFT.
+"""optional_looks.py tick [--dry]: two looks at the newest commit of each open change, which NO landing waits for and nothing but this log reads.
 
 The operator, 26 Dec 2026 (q93 and q94): "only if it doesn't slow down the build train. Use optional runs as availability dictates." The observer, 28 Dec 2026.
   LIST   a change that adds a file under deploy/sampleci: quick_manifest.py (git only, under a second, no slot): is the new file in the package list?
   WORDS  a change of chat/assets/i18n/en.json: the nine word tests of the chat, about 20 s. One row for up to MAX changes, placed at MAIN's tip and never at
          the change's own commit (the signer refuses a commit while a row runs there). It runs the nine at main first, then at each change: a test that
-         main fails too is main's own. The row starts only in places nobody needs (optional_run.places), and gives way as optional_run.py does.
-The row ends 0 when it looked; the result stands in results.log:
+         main fails too is main's own. The row starts only in places nobody needs (optional_run.places) and with the processors under 90 % (host_busy.FULL; not read =
+         no start), and gives way as optional_run.py does.
+The row ends 0 when it looked, reds or not, and each line it prints begins with "opt-words": the signer takes failing tests of a row at main's tip for main's own
+(INHERITED), and must never read a change's red there. The result stands in results.log:
   WORDS #<pr> <commit> CLEAN | OWN-RED: <tests> | MAIN-TOO: <tests> | NOT-LOOKED: <why>      LIST #<pr> <commit> MISSING: <file>
 On: the file ~/train-v3/OPTIONAL-LOOKS-ON; without it nothing is read and nothing starts. State: ~/train-v3/optional-looks/. No GitHub API call."""
 import os, re, subprocess, sys, time
 HOME = os.path.expanduser("~"); HERE = os.path.dirname(os.path.abspath(__file__))
 os.environ["OPTRUN_STATE"] = os.environ["PAIRWATCH_STATE"] = os.environ.get("OPTLOOK_STATE", HOME + "/train-v3/optional-looks")      # before the imports
-sys.path[:0] = [HERE, os.environ.get("OPTLOOK_BIN", "/home/reviewer/src/build-train/train/bin"), os.path.join(HERE, "..", "quick-manifest")]
-import optional_run as O, pairwatch as P, quick_manifest as Q
+sys.path[:0] = [HERE, os.path.join(HERE, "measure")]
+import host_busy as B, optional_run as O, pairwatch as P, quick_manifest as Q
 ON = os.environ.get("OPTLOOK_ON", HOME + "/train-v3/OPTIONAL-LOOKS-ON")
 EN, SHIPS = "chat/assets/i18n/en.json", "deploy/sampleci/"
 EVERY, MAX, KEEP = 10 * 60, 12, 600
@@ -118,7 +120,9 @@ def tick(dry):
     elif now - st.get("at", 0) < EVERY or P.picker_closed(): print("NOT-YET")
     else:
         p = O.places()
+        b = B.busy(now, 10, path=os.environ.get("OPTLOOK_LOAD", B.LOG))
         if not p or p[0] < O.FREE or p[1]: print(f"NO-PLACE: free and waiting {p}, needs {O.FREE} free and none waiting")
+        elif not b or b[0] >= B.FULL: print(f"NO-PLACE: {B.say(b)}, needs under {B.FULL}%")
         else:
             now_, st["todo"] = todo[:MAX], todo[MAX:]
             n = st.get("n", 0); prefix = "mw" + P.next_stem(n)[2:]; unit = f"optional-looks-{prefix}-{now}"; s = step([h for _, h in now_])

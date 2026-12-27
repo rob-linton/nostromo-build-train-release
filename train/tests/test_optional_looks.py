@@ -1,5 +1,5 @@
 import json, os, sqlite3, subprocess, sys, tempfile, time, unittest
-HERE = os.path.dirname(os.path.abspath(__file__)); P = os.path.join(HERE, 'optional_looks.py'); EN = 'chat/assets/i18n/en.json'
+HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bin'); P = os.path.join(HERE, 'optional_looks.py'); EN = 'chat/assets/i18n/en.json'
 
 
 class T(unittest.TestCase):
@@ -10,10 +10,10 @@ class T(unittest.TestCase):
         self.put('deploy/sampleci/package-manifest.tsv', 'deb\tf\t0644\tusr/x/a.service\n'); self.put('scripts/build-sampleci-package.sh', 'cp deploy/sampleci/a.service x\n'); self.put(EN, '{}'); self.main = self.commit()
         subprocess.run(['git', 'clone', '-q', self.p('o'), self.p('c')], check=True)
         c = sqlite3.connect(self.p('db')); c.execute('CREATE TABLE rows (tag TEXT, host TEXT, state TEXT, steps TEXT, notrun TEXT, launched_at INT, updated_at INT)'); c.commit(); c.close()
-        open(self.p('on'), 'w').close(); open(self.p('avoid'), 'w').close(); self.open()
+        open(self.p('on'), 'w').close(); open(self.p('avoid'), 'w').close(); self.open(); self.busy(50)
         self.sh('bin/systemd-run', 'printf "%s\\n" "$@" > $OUTDIR/launched'); self.sh('bin/systemctl', 'echo "$@" >> $OUTDIR/systemctl')
         self.sh('rr/ec2-stop-started.sh', 'echo "$@" >> $OUTDIR/stopped; echo STOPPED'); self.sh('rcmd', 'cat $OUTDIR/log 2>/dev/null')
-        self.env = dict(os.environ, PATH=self.p('bin') + ':' + os.environ['PATH'], OUTDIR=t, OPTLOOK_STATE=self.p('st'), OPTLOOK_ON=self.p('on'), OPTRUN_RR=self.p('rr'), PAIRWATCH_REPO=self.p('c'), PAIRWATCH_DB=self.p('db'),
+        self.env = dict(os.environ, PATH=self.p('bin') + ':' + os.environ['PATH'], OUTDIR=t, OPTLOOK_STATE=self.p('st'), OPTLOOK_ON=self.p('on'), OPTLOOK_LOAD=self.p('load'), OPTRUN_RR=self.p('rr'), PAIRWATCH_REPO=self.p('c'), PAIRWATCH_DB=self.p('db'),
                         PAIRWATCH_AVOID=self.p('avoid'), PAIRWATCH_RCMD=self.p('rcmd'), PAIRWATCH_ROWS='ROWS')
 
     def tearDown(self): self.t.cleanup()
@@ -30,6 +30,7 @@ class T(unittest.TestCase):
     def open(self, *prs): open(self.p('rr/pr-heads.tsv'), 'w').write('# written\n' + ''.join(f'{p}\t{h}\n' for p, h in prs))
     def rows(self, *R):
         c = sqlite3.connect(self.p('db')); c.execute('DELETE FROM rows'); c.executemany('INSERT INTO rows VALUES (?,?,?,?,?,1,1)', [(t, 'worker_b', s, json.dumps(x), None) for t, s, x in R]); c.commit(); c.close()
+    def busy(self, n, ago=60): open(self.p('load'), 'w').write(time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - ago)) + f' worker_b LOAD 50.0 x CPU busy={n}%\n')
     def tick(self, *a):
         r = subprocess.run([sys.executable, '-B', P, 'tick', *a], env=self.env, capture_output=True, text=True); self.assertEqual(r.returncode, 0, r.stdout + r.stderr); return r.stdout
     def read(self, n):
@@ -49,6 +50,9 @@ class T(unittest.TestCase):
     def test_only_in_free_places_and_a_replaced_commit_is_dropped(self):
         a = self.words('{"a":1}'); self.open((1, a)); self.rows(*[(f'l{i}-x', 'running', []) for i in range(49)]); self.assertIn('NO-PLACE', self.tick()); self.rows(('q', 'queued', [])); self.assertIn('NO-PLACE', self.tick())
         self.assertEqual(self.state()['todo'], [[ '1', a]]); b = self.words('{"b":2}'); self.open((1, b)); self.rows(); self.tick(); L = self.read('launched'); self.assertIn(b, L); self.assertNotIn(a, L)
+    def test_not_over_90_percent_busy_nor_when_that_is_not_read(self):
+        self.open((1, self.words('{"a":1}'))); self.busy(90); self.assertIn('NO-PLACE: processors 90% busy now', self.tick()); self.busy(40, 900); self.assertIn('NO-PLACE: processors not read', self.tick())
+        self.assertEqual(self.read('launched'), ''); self.busy(89); self.assertIn('LAUNCH mwaa', self.tick())
     def test_gives_way_to_a_change(self):
         self.open((1, self.words('{"a":1}'))); self.tick(); tag = 'mwaa-1-2'; self.rows((tag, 'running', [])); self.assertIn('RUNNING', self.tick()); self.rows((tag, 'running', []), ('l9', 'queued', [])); self.tick()
         self.assertIn(f'{tag} optional-gives-way', self.read('stopped')); self.assertIn('GAVE-WAY', self.read('st/runs.log'))

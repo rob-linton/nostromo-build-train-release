@@ -1,0 +1,11 @@
+[Unit]
+Description=Build train: the optional looks every 3 min (the observer, 28 Dec 2026; on: ~/train-v3/OPTIONAL-LOOKS-ON)
+
+[Timer]
+OnBootSec=8min
+OnUnitInactiveSec=3min
+AccuracySec=30s
+Unit=train-optional-looks.service
+
+[Install]
+WantedBy=timers.target
