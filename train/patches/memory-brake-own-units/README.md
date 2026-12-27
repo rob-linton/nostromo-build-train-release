@@ -11,7 +11,7 @@ on the page: `MEMORY-BRAKE own-test`, a note, "3 kills in the memory test's own 
 unit, a second kill in the same gap, a journal that could not be read.
 
 **On the record.** Since the machine's start the counter rose four times (27 Dec 09:33, 09:34, 09:38 and 15:31 AEDT); each has its
-`sampleci-over-memory-` unit in the journal, at most 20 s before the sample. On the live record at 15:55 the old rule warns, the new one notes.
+`sampleci-over-memory-` unit in the journal, at most 20 s before the sample. On the live record, read before 15:54, the old rule warns, the new one notes.
 
 **Tests.** `python3 train/tests/test_watchdog.py`: 136 passed with the patch; the new cases are in `l4_memory_brake`.
 
