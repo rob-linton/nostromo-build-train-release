@@ -15,7 +15,8 @@ unit, a second kill in the same gap, a journal that could not be read.
 
 **Tests.** `python3 train/tests/test_watchdog.py`: 136 passed with the patch; the new cases are in `l4_memory_brake`.
 
-**Install.** `git apply train/patches/memory-brake-own-units/watchdog.patch`, push, pull; the watchdog reads its file at each pass. Undo: `git apply -R`.
+**Install.** `git apply train/patches/memory-brake-own-units/watchdog.patch`, push, pull, then `systemctl --user restart train-watchdog` (it keeps the code it started
+with) and read its first journal lines. Undo: `git apply -R`, push, pull, the same restart.
 
 **Two limits, taken by the observer.** (1) The rule trusts a unit's name: anything that runs as the build user could carry it. That is enough here,
 because the brake is advice to lane 6 and a killed row ends red by itself; it is no reason to let another rule rest on a name. (2) The machine's
