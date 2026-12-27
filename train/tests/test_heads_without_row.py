@@ -32,6 +32,13 @@ class Heads(unittest.TestCase):
         self.assertEqual(run(head('l5-one', A, 7000)), [])
         self.assertEqual(len(run(head('l5-one', A, 7000), win=3600)), 1)
 
+    def test_by_content_whole_in_main_or_an_open_change_is_done(self):
+        L = {f'line {i}' for i in range(100)}
+        self.assertEqual(H.verdict(L, L, {}), 'ON-MAIN')
+        self.assertEqual(H.verdict(L, set(), {7: L, 8: set()}), 'IN #7')
+        self.assertEqual(H.verdict(L, set(), {7: {f'line {i}' for i in range(80)}}), 'START (100 lines, 80 of them in #7)')
+        self.assertEqual(H.verdict(L, {'line 1'}, {}), 'START (100 lines)')
+
 
 if __name__ == '__main__':
     unittest.main()
