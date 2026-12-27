@@ -1,0 +1,11 @@
+hold texts 4513 label lists 657
+rounds 1492
+REPLAY 23 Dec 00:00 to 27 Dec 18:00: 684 passes of ten minutes, 0 without a fresh signer round; 106 lines on 78 pages
+  JOIN-MAIN   59 lines | stood   93 h after ten minutes | {'new head': 48, 'open or closed': 11}
+  NO-ARM      18 lines | stood   16 h after ten minutes | {'new head': 7, 'landed': 10, 'open or closed': 1}
+  HOLD-MET     9 lines | stood   16 h after ten minutes | {'new head': 1, 'landed': 8}
+  ORDER-ASK    7 lines | stood    7 h after ten minutes | {'landed': 3, 'new head': 4}
+  KEYWORD      5 lines | stood   15 h after ten minutes | {'landed': 2, 'open or closed': 1, 'new head': 2}
+  SELF-TEST    4 lines | stood    5 h after ten minutes | {'landed': 2, 'new head': 2}
+  INSIDE       3 lines | stood    4 h after ten minutes | {'open or closed': 3}
+  OUTLIVED     1 lines | stood    2 h after ten minutes | {'new head': 1}

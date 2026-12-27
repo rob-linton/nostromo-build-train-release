@@ -1,0 +1,12 @@
+# One pass of train/bin/measure/held_line.py, started by train-held-line.timer every 10 minutes (the observer's yes, 27 Dec 2026).
+[Unit]
+Description=Build train: held or unsigned changes that wait for nothing, each said once to lane 6 and the XO
+
+[Service]
+Type=oneshot
+Environment=PYTHONUNBUFFERED=1
+Environment=HOME=%h
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Nice=10
+ExecStart=/usr/bin/python3 -B %h/src/build-train/train/bin/measure/held_line.py --write
+TimeoutStartSec=300

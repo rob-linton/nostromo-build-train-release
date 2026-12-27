@@ -112,6 +112,7 @@ not per change, and a cut is refused while one of them is red or missing (`docs/
     train-handoff-copy.timer  brings new hand-over files from the two remote lane machines every 3 minutes, add only
     xo-model-guard.timer      puts the XO back on its own model after a safeguard drop: clear, set the model, restart
     train-fill-check.timer    are the lanes and the slots full, every 10 minutes  ->  ~/train-v3/fill.tsv
+    train-held-line.timer     held or unsigned changes that wait for nothing, each said once to lane 6 and the XO, every 10 minutes
 ```
 
 | Question | Answer | Owner |
@@ -278,6 +279,7 @@ State read on 9 Dec 2026 with `bash train/bin/install-v3.sh --status`.
 | `train-handoff-copy.timer` and `train-handoff-copy.service` | `train/bin/handoff_copy.py` | Every 3 minutes: bring new hand-over files from the two remote lane machines, add only, and list what is newer there and did not come (`COPY-DIFFERS.txt`); off with `~/train-v3/HANDOFF-COPY-OFF` |
 | `xo-model-guard.timer` and `xo-model-guard.service` | `train/bin/xo_model_guard.py` | Every minute: when the safeguards moved the XO to another model, clear its session, set the model back, restart it; off with `~/train-v3/XO-MODEL-GUARD-OFF`. OFF since 27 Dec 2026 19:47 AEDT, see `docs/RUNBOOK.md` |
 | `train-fill-check.timer` and `train-fill-check.service` | `train/bin/measure/fill_check.py --sample` | Every 10 minutes: one reading of idle lanes, busy slots and the age of the lanes' job list; tells the Captain when lanes stood idle for two hours |
+| `train-held-line.timer` and `train-held-line.service` | `train/bin/measure/held_line.py --write` | Every 10 minutes: held or unsigned changes whose reason is over, one page to lane 6 and the XO, each once per head. It changes no hold, label or row |
 | `train-pairwatch.timer` and `train-pairwatch.service` | `train/bin/pairwatch.py tick` | Every 5 minutes: the post-merge pair-break watcher (the Captain, 18 Dec 2026 12:45 AEDT). After a main merge that shares a Rust file with an earlier merge since its PR's base, it runs both sides' test files on main's tip in one ordinary row on worker_b (L6's row launcher, normal priority, one row at a time, at most 16 a day) and writes `~/train-v3/pairwatch/results.log`. Record and report only: it never gates, holds or re-queues a merge. Off: `~/train-v3/PAIRWATCH-OFF` |
 | `train-optional-run.timer` and `train-optional-run.service` | `train/bin/optional_run.py tick` | Every 3 minutes: look for free places; all tests of sampleci-mcp and sampleci-agent on the newest main, at most about once an hour, stopped when a change needs the place (the operator, 26 Dec 2026). On only while `~/train-v3/OPTIONAL-RUN-ON` exists |
 | `train-charge-watch.service` | `train/sched/charges/charge-watch-run.sh` | Takes `rr/PICK-CHARGE-BY-KIND` out on its bar. Waits armed while the file is absent | active, enabled | `systemctl --user status train-charge-watch --no-pager` |
