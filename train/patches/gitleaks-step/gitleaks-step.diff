@@ -1,0 +1,33 @@
+--- base.sh	2026-12-27 11:00:02.204929185 +1100
++++ queue-X-gaterow.sh	2026-12-27 11:00:02.221536534 +1100
+@@ -178,6 +178,7 @@
+ # L6_STEP_ENV, env only. A caller's own LK_RT_PG_PORT wins. A mover relaunch re-runs this and draws a fresh port.
+ case " $G " in *test-lakekeeper-fips-runtime*) case " ${L6_STEP_ENV:-} " in *" LK_RT_PG_PORT="*) ;; *) L6_STEP_ENV="${L6_STEP_ENV:+$L6_STEP_ENV }LK_RT_PG_PORT=$((61000 + RANDOM % 4500))"; echo "GATEROW-LKPORT $L6_STEP_ENV";; esac;; esac
+ ( . ./slot${L6_SLOT}-q.sh; P="$P|STEPSECS|LOAD|VERDICT|FAILED|COULD NOT LOOK|floor|^test result|PASS|FAIL|^GATEEV|^RCC-CONTEXTS-SHIPPED|^L6-LAKEKEEPER-BIN|^CHECK-TESTS-LANE-BASE|^TL-BASE-PRIOR|^TL-BASE-RESTORED|^NARROW-BASE-SCRIPTS "
++case " $G " in *" scripts/test-secrets-gate.sh "*) P="$P|^L6-GITLEAKS-BIN";; esac   # optimiser 27 Dec: that row's log keeps the line
+ [ "${L6_GATEROW_CMDLINE:-0}" = 1 ] && P="$P|^GATE-CMD "   # L6 5 Dec (c): the row log keeps the GATE-CMD line (flag only)
+ # L6 13 Dec (XO install-first, observer on signer .49 STV): a row holding a self-test token in one of the other spellings
+ # (+--selftest, +self-test, +selftest; local-gates.tsv uses them for 6 scripts) keeps its GATE-CMD line too, flag or not.
+@@ -358,6 +359,13 @@
+   # deploy/sampleci/monitoring pins) first on PATH, ONLY when both files hash to -54's verified sha256; otherwise the step prints COULD NOT LOOK
+   # and exits 3 (NO DATA) without running the gate. Nothing fetched or written on the host. Every other gate: l6mon empty, step text unchanged.
+   l6mon=; [ "$g" = scripts/test-monitoring-vector-targets.sh ] && l6mon="M=\$HOME/review_lane/tools/monitoring-bin; if [ \"\$(sha256sum < \$M/promtool 2>/dev/null | cut -c1-64)\" = 64368ba986bc32db76171bd483f7512e7ea8c577ccb5b97892e3993408924412 ] && [ \"\$(sha256sum < \$M/amtool 2>/dev/null | cut -c1-64)\" = 130d0650c378b1b9df1d2d47d656538aa9b17e7622ed1933f8de06f258751bac ]; then export PATH=\"\$M:\$PATH\"; echo L6-MONITORING-BIN LOADED \$M promtool+amtool sha256 match; else echo L6-MONITORING-BIN NOT LOADED: COULD NOT LOOK, promtool/amtool sha256 mismatch or missing in \$M: NO DATA; exit 3; fi; "
++  # Build-train optimiser 27 Dec (observer 10:40:41 AEDT; #90827): ONE gate only, scripts/test-secrets-gate.sh, finds the pinned gitleaks 8.30.1
++  # in /home/builduser/bin first, through PATH= in its own command. The number is the PROGRAM's sha256, taken by unpacking the release archive
++  # gitleaks_8.30.1_linux_x64.tar.gz after its own sha256 4cfbd04267c0c8fb...2470eb (#90827's recipe, train-host-user-data.yaml) was checked.
++  # Path, version and sha256 are printed before the test. Any other bytes, or no file: the step is RED (rc 1) and the gate does not run; it
++  # never falls back to /usr/bin/gitleaks. The program is asked for its version only after its bytes matched. Every other gate: text unchanged.
++  l6gl=; [ "$g" = scripts/test-secrets-gate.sh ] && { l6gl="glb=/home/builduser/bin/gitleaks; gls=\$(sha256sum < \$glb 2>/dev/null | cut -c1-64); if [ \"\$gls\" = 88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509 ] && glv=\$(timeout 10 \$glb version 2>&1) && [ \"\$glv\" = 8.30.1 ]; then echo L6-GITLEAKS-BIN path=\$glb version=\$glv sha256=\$gls match; else echo \"L6-GITLEAKS-BIN RED path=\$glb version=\${glv:-not asked} sha256=\${gls:-no file}: not the pinned 8.30.1, the gate did not run\"; exit 1; fi; "
++    gx="PATH=/home/builduser/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin $gx"; }
+   l6nb=; l6nbr=; case "$g" in scripts/check-tests-lane.sh|scripts/check-bin-target-tests.sh|scripts/check-vector-security-suites.sh) [ "$ga" = " --self-test" ] || { l6nb=$L6NB_PRE; l6nbr=$L6NB_POST; };; esac   # build-train optimiser 12 Dec: base-tip closure overlay (above)
+   l6tlx=; l6tly=; case "$g" in scripts/check-tests-lane.sh) l6tlx=$l6tlb; l6tly=$l6tlc;; esac   # L6 6 Dec: tl-base prefix, the tests-lane gate only (not its self-test)
+   l6st=; case "$(basename "$g")" in test-*) l6st="unset CHECK_TESTS_LANE_BATCH RUST_TEST_THREADS LC_DB_PREFIX CARGO_TARGET_DIR; ";; esac   # L6 2 Dec 09:3xZ (XO): +LC_DB_PREFIX CARGO_TARGET_DIR (test-ci-isolated-test-runner failed 10+1 arms on the slot values). L6 2 Dec: a self-test asserts the gate DEFAULTS (test-check-tests-lane wants --batch 25); the slot-wide batch-100 export must not reach it
+@@ -398,7 +406,7 @@
+       l6mcq="cd \"\$mcO\" 2>/dev/null; [ -n \"\${mcT:-}\" ] && { git worktree remove --force \"\$mcT\" 2>/dev/null || rm -rf \"\$mcT\"; git worktree prune 2>/dev/null; }; "
+     fi
+   fi
+-  A+=("T:$lb|( export SAMPLECI_TEST_LANES=10-33 SAMPLECI_TEST_LANE_WAIT=1800; ${l6lk}${l6mon}${l6st}${l6se}${l6km}echo LOAD-START \$(cut -d' ' -f1-3 /proc/loadavg); t0=\$(date +%s); o=\$(mktemp); ${l6rc}${l6gc}${l6mf}${l6nb}${l6tlx}${l6mcp}${pre}$gx > \$o 2>&1; r=\$?; ${l6mcr}${l6nbr}${l6tly} cat \$o; G=$g; $(cat /var/tmp/example-lane/rr/l6-gateev.snip); mkdir -p \$HOME/review_lane/raw/gate-logs; cp \$o \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh)-\$(date -u +%H%M%S).log 2>/dev/null; echo GATE-LOG-KEPT \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh); rm -f \$o; echo STEPSECS=\$(( \$(date +%s)-t0 )) LOAD-END \$(cut -d' ' -f1-3 /proc/loadavg); ${l6mcq}exit \$r )")
++  A+=("T:$lb|( export SAMPLECI_TEST_LANES=10-33 SAMPLECI_TEST_LANE_WAIT=1800; ${l6lk}${l6mon}${l6gl}${l6st}${l6se}${l6km}echo LOAD-START \$(cut -d' ' -f1-3 /proc/loadavg); t0=\$(date +%s); o=\$(mktemp); ${l6rc}${l6gc}${l6mf}${l6nb}${l6tlx}${l6mcp}${pre}$gx > \$o 2>&1; r=\$?; ${l6mcr}${l6nbr}${l6tly} cat \$o; G=$g; $(cat /var/tmp/example-lane/rr/l6-gateev.snip); mkdir -p \$HOME/review_lane/raw/gate-logs; cp \$o \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh)-\$(date -u +%H%M%S).log 2>/dev/null; echo GATE-LOG-KEPT \$HOME/review_lane/raw/gate-logs/${TP}-${H:0:8}-\$(basename $g .sh); rm -f \$o; echo STEPSECS=\$(( \$(date +%s)-t0 )) LOAD-END \$(cut -d' ' -f1-3 /proc/loadavg); ${l6mcq}exit \$r )")
+   [ -n "$l6km" ] && A+=("T:kmip-stop|( cd .. && timeout 300 bash scripts/kmip-test-server/start.sh stop )")
+ done
+ . "${L6_FOLD_TX_SH:-/var/tmp/example-lane/rr/fold-translate.sh}" && l6_fold_wrap_q || { echo "ERROR: fold translator (fold-translate.sh) missing or no q(); nothing launched"; exit 2; }   # L6 13 Dec (XO ruling): q translates `cargo test -p sample_project-api --test <stem>` at a fold sha (FOLD-TX), sets L6_KEEP_X for fold markers, refuses = ERROR, no launch; pre-fold: byte-identical
