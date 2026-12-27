@@ -46,10 +46,13 @@ class Workflows(unittest.TestCase):
         self.assertIn("FOLD_FRESH_DB", str(d["sample_project-api-tests"]))
         self.assertIn("swap-fr", str(d["iceberg-tests"]))
 
-    def test_iceberg_has_the_small_swap_file_and_says_both_figures(self):
+    def test_iceberg_takes_off_unused_tool_sets_and_says_swap_and_disk(self):
         d = yaml.safe_load(fr.tests_workflow(swap=True))["jobs"]
-        for job, size in (("iceberg-tests", "4G"), ("sample_storage-api-tests", "8G"), ("sample_project-api-tests", "8G")):
+        for job, size in (("iceberg-tests", "8G"), ("sample_storage-api-tests", "8G"), ("sample_project-api-tests", "8G")):
             self.assertEqual(re.findall(r"fallocate -l (\w+) /swap-fr", str(d[job]["steps"])), [size], job)
+        names = {job: [s.get("name") for s in d[job]["steps"]] for job in ("iceberg-tests", "sample_storage-api-tests")}
+        off = "Take off tool sets this job never calls"
+        self.assertEqual((names["iceberg-tests"].count(off), names["sample_storage-api-tests"].count(off)), (1, 0))
         room = [s for s in d["iceberg-tests"]["steps"] if s.get("name") == "Swap and disk, the two figures"]
         self.assertEqual([s["if"] for s in room], ["always()"])
         with tempfile.TemporaryDirectory() as tmp:

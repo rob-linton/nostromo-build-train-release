@@ -41,9 +41,16 @@ SWAP = """      - name: More swap
         run: sudo fallocate -l 8G /swap-fr && sudo chmod 600 /swap-fr && sudo mkswap -q /swap-fr >/dev/null && sudo swapon /swap-fr; free -m
 """
 # Iceberg builds the most on the smallest disk: 1 GB was left on 26 and 27 Dec 2026, none on 28 Dec (job 000000000000, "No space left on device").
-# Its swap was never used above 6.0 of 11.2 GB, so it gets 4 GB here (7.2 in all) and the disk gets the other 4. The observer's yes 28 Dec 2026 on
-# one trial: above 6.2 GB used it goes back to 8. ROOM says both figures by name; its readings are kept in memory, so a full disk does not lose them.
-SWAP_ICEBERG = SWAP.replace("-l 8G", "-l 4G") + """      - name: Watch swap and disk
+# With a swap file of 4 GB (one trial, run 52164143704, 28 Dec) it passed and 3.8 GB stayed free, but its build used 6.5 of 7.2 GB of swap: above the
+# 6.2 the observer allows. So it keeps the 8 GB, and the disk comes from tool sets of the runner that this job never calls (its python3 may be the one in
+# /opt/hostedtoolcache, so that one stays). It says how much that gave.
+# ROOM says swap and disk by name; its readings are kept in memory, so a full disk does not lose them.
+SWAP_ICEBERG = """      - name: Take off tool sets this job never calls
+        run: |
+          a=$(df --output=avail -BM / | tail -1 | tr -dc 0-9)
+          sudo rm -rf /opt/hostedtoolcache/{go,Ruby,PyPy,node,Java_*} /usr/lib/jvm /opt/microsoft /opt/google /usr/share/gradle* /usr/share/kotlinc /usr/local/julia* /usr/local/share/chromium /usr/local/share/chromedriver-linux64 /usr/local/share/edge_driver /usr/share/gecko_driver /usr/lib/firefox || true
+          echo "ROOM iceberg: tool sets gave $(( $(df --output=avail -BM / | tail -1 | tr -dc 0-9) - a )) MB"
+""" + SWAP + """      - name: Watch swap and disk
         run: |
           nohup bash -c 'while :; do echo "$(free -m | awk "/Swap/{print \\$3}") $(df --output=avail -BM / | tail -1 | tr -dc 0-9)" >> /dev/shm/room; sleep 5; done' >/dev/null 2>&1 &
 """
