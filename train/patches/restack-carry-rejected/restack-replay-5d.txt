@@ -1,0 +1,33 @@
+5 days: later tested heads 2121 (object missing 0) | same patch 346 | and git's own join 345 | steps repeated that would carry 2923 | row-hours 157.0
+HIDDEN REDS 15
+   18594 f723a17d 7a634b11 T:frontend-unit (1, 'l6one18594-f723a17d-2g') red only
+   18618 3f5b05c0 c08bfd89 T:chat-named-tests (1, 'l6one18618-3f5b05c0-2') red only
+   18618 437d5350 3f5b05c0 T:sampleci-inference[inference-engine,test-license-injection] (101, 'gated88618g1e9e-437d5350-3') later green here
+   18626 8ba14445 f59ae701 T:sampleci-mcp[mcp-server] (101, 'l6one18626-8ba14445-n') red only
+   18626 8ba14445 f59ae701 T:sampleci-agent[runner] (101, 'l6one18626-8ba14445-n') red only
+   18626 8ba14445 f59ae701 T:reader-our-instructions-carry-no-marking (101, 'l6one18626-8ba14445-n') red only
+   18635 5427b13a 281ac839 T:sample_project-api-named (100, 'l6one18635-5427b13a-t') red only
+   18635 5427b13a 281ac839 T:api-list_within_level-nx (100, 'l6ct18635-5427b13a-5') red only
+   18651 1d12e008 669b27bb T:mcp-lib-kms_type_tests (1, 'l6kt18651-1d12e008-3') later green here
+   18600 c00b7f59 4a5e11f1 T:sampleci-mcp[mcp-server] (101, 'l6one18600-c00b7f59-2k') red only
+   18749 6c201834 3fcdad44 T:chat-named-tests (1, 'l6one18749-6c201834-l') red only
+   18793 b2f5f9e5 baa46424 T:sampleci-mcp[mcp-server] (101, 'l6one18793-b2f5f9e5-l') red only
+   18884 97dc4439 cf543245 T:analyze (1, 'l6one18884-97dc4439-9') red only
+   19007 c16c7054 a0573cab T:sample_project-api-named (101, 'l6one19007r-c16c7054-2b') red only
+   21015 0f5a15e9 37efd3c2 T:chat-named-tests (1, 'l6one21015-0f5a15e9-u') red only
+deny or protection steps by name 90
+   18618 cbae5804 T:sampleci-inference[inference-engine]-delegated_token_refused
+   18618 cbae5804 T:chat-file-run_above_clearance_line
+   18669 c0ccb193 T:reader-refused-screens-are-real-labels
+   18669 242be767 T:reader-refused-screens-are-real-labels
+   18766 6e23a79d T:reader-refused-screens-are-real-labels
+   18766 ed0127ae T:reader-refused-screens-are-real-labels
+   18778 cab3db37 T:reader-refused-screens-are-real-labels
+   18810 95520702 T:reader-refused-screens-are-real-labels
+   18773 28c86c46 T:reader-refused-screens-are-real-labels
+   18773 92ca6ea7 T:reader-refused-screens-are-real-labels
+   18837 9589323d T:reader-refused-screens-are-real-labels
+   18640 4fa47f40 T:reader-refused-screens-are-real-labels
+   18910 ea51bf8e T:reader-refused-screens-are-real-labels
+   18910 933a334f T:reader-refused-screens-are-real-labels
+   18769 344bb485 T:reader-refused-screens-are-real-labels
