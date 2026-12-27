@@ -3,7 +3,8 @@
 
   open_now.py [--jobs FILE] [--list FILE] [--dry]
 
-FILE of jobs: one line a lane, `L5<TAB>newest job; next job; ...`. The table goes above `## Rules` and replaces the one before it; no other line of the
+FILE of jobs: one line a lane, `L5<TAB>newest job; next job; ...`, and as many lines `ALL<TAB>sentence` as are for everybody: they stand above the
+table. The table goes above `## Rules` and replaces the one before it; no other line of the
 list changes. Refused, and nothing written: a lane missing or twice, a `|` in a job, no single `## Rules` line, or a list that moved meanwhile.
 The rows read `| L5: |`, so a search for `| L5 |` still finds the lane's long row. Keeps a backup beside the jobs file.
 """
@@ -16,24 +17,30 @@ HEAD = ('## OPEN NOW ({hm}, kept by the optimiser on the XO\'s yes of 27 Decembe
 
 
 def jobs(text):
-    out = {}
+    out, every = {}, []
     for l in text.splitlines():
         if not l.strip() or l.startswith("#"):
             continue
         k, _, v = l.partition("\t")
+        if k == "ALL" and v.strip() and "|" not in v:
+            every.append(v.strip()); continue
         if k not in LANES or k in out or not v.strip() or "|" in v:
             raise ValueError(f"bad job line: {l[:80]!r}")
         out[k] = v.strip()
     if len(out) != len(LANES):
         raise ValueError("no line for " + ", ".join(k for k in LANES if k not in out))
-    return out
+    return out, every
 
 
 def with_table(s, j, hm):
+    j, every = j
     s = re.sub(r"^## OPEN NOW .*?(?=^## Rules$)", "", s, flags=re.S | re.M)
     if len(re.findall(r"^## Rules$", s, flags=re.M)) != 1:
         raise ValueError("the list has not exactly one '## Rules' line")
-    t = HEAD.format(hm=hm) + "".join(f"| {k}: | {j[k]} |\n" for k in LANES) + "\n"
+    head = HEAD.format(hm=hm)
+    if every:
+        head = head.replace("\n\n| Lane |", "\n\n" + "\n".join(f"**For everybody: {x}**" for x in every) + "\n\n| Lane |")
+    t = head + "".join(f"| {k}: | {j[k]} |\n" for k in LANES) + "\n"
     return re.sub(r"^## Rules$", lambda m: t + "## Rules", s, flags=re.M)
 
 

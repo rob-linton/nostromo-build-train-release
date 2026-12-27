@@ -28,6 +28,13 @@ class T(unittest.TestCase):
         open(self.j, "w").write(JOBS); open(self.l, "w").write("no rules line\n")
         self.assertEqual(self.run_(), 2); self.assertEqual(open(self.l).read(), "no rules line\n")
 
+    def test_a_line_for_everybody_stays_and_goes(self):
+        open(self.j, "w").write("ALL\tno build under 140 GB\n" + JOBS); self.assertEqual(self.run_(), 0); self.assertEqual(self.run_(), 0)
+        s = open(self.l).read(); self.assertEqual(s.count("**For everybody: no build under 140 GB**"), 1)
+        self.assertLess(s.index("For everybody"), s.index("| Lane | Open now |")); self.assertEqual(s.count("| L5: |"), 1)
+        open(self.j, "w").write(JOBS); self.assertEqual(self.run_(), 0); self.assertNotIn("For everybody", open(self.l).read())
+        open(self.j, "w").write("ALL\ta | b\n" + JOBS); self.assertEqual(self.run_(), 2)
+
     def test_dry_writes_nothing(self):
         self.assertEqual(self.run_("--dry"), 0); self.assertEqual(open(self.l).read(), LIST)
 
