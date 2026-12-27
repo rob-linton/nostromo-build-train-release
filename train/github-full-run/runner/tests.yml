@@ -368,11 +368,17 @@ jobs:
       - uses: ./.github/actions/reclaim-runner-disk
       - uses: dtolnay/rust-toolchain@3530bc03fdfcdc160f3bbf17c8b4656c1ca27112 # stable
       # As ci.yml, plus the census prerequisites a runner can have: softhsm2 (the S18 PKCS#11 files), tesseract-ocr
-      # and poppler-utils (pdftocairo; the vector OCR unit tests). libcrypto 3, libz and pg_dump are on the image.
+      # and poppler-utils (pdftocairo; the vector OCR unit tests), and redis-server (two tests of #90900 start their own,
+      # 27 Dec 2026). policy-rc.d as in the Iceberg job: apt must not start the system redis-server on port 6379.
+      # libcrypto 3, libz and pg_dump are on the image.
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake golang clang libclang-dev pkg-config redis-tools postgresql-client softhsm2 tesseract-ocr poppler-utils
+          printf '#!/bin/sh\nexit 101\n' | sudo tee /usr/sbin/policy-rc.d >/dev/null
+          sudo chmod +x /usr/sbin/policy-rc.d
+          sudo apt-get install -y cmake golang clang libclang-dev pkg-config redis-tools postgresql-client softhsm2 tesseract-ocr poppler-utils redis-server
+          sudo rm -f /usr/sbin/policy-rc.d
+          command -v redis-server
       - name: Provide SoftHSM2 to the tests
         run: |
           set -euo pipefail
