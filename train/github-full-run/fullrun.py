@@ -41,9 +41,9 @@ SWAP = """      - name: More swap
         run: sudo fallocate -l 8G /swap-fr && sudo chmod 600 /swap-fr && sudo mkswap -q /swap-fr >/dev/null && sudo swapon /swap-fr; free -m
 """
 # Iceberg builds the most on the smallest disk: 1 GB was left on 26 and 27 Dec 2026, none on 28 Dec (job 000000000000, "No space left on device").
-# With a swap file of 4 GB (one trial, run 52164143704, 28 Dec) it passed and 3.8 GB stayed free, but its build used 6.5 of 7.2 GB of swap: above the
-# 6.2 the observer allows. So it keeps the 8 GB, and the disk comes from tool sets of the runner that this job never calls (its python3 may be the one in
-# /opt/hostedtoolcache, so that one stays). It says how much that gave.
+# It keeps the 8 GB of swap (with 4 GB, run 52164143704, its build used 6.5 of 7.2 GB in all), and the disk comes from tool sets of the runner that this
+# job never calls (its python3 may be the one in /opt/hostedtoolcache, so that one stays). Proven in run 52174123903, 28 Dec: 1,920 tests passed, most swap
+# used 6,414 of 11,263 MB, least free disk 5,957 MB; the observer's yes to these two figures, 28 Dec. The step says how much disk it gave.
 # ROOM says swap and disk by name; its readings are kept in memory, so a full disk does not lose them.
 SWAP_ICEBERG = """      - name: Take off tool sets this job never calls
         run: |
