@@ -1,0 +1,26 @@
+#!/bin/bash
+# Build train, A329 (draft): one configure of aws-lc-fips-sys at a time.
+# Its CMakeLists.txt (0.14.1, lines 1470 and 1471) writes two headers into the crate's own source folder, which every row of this
+# machine shares (~/.cargo/registry/src). CMake writes them through one fixed temporary name, so two configures at once take the file from
+# under each other: "CMake Error at aws-lc/CMakeLists.txt:1471 (configure_file): No such file or directory".
+# Everything else (cmake --build, --version, every other project) goes straight to the real cmake.
+# The lock is waited for L6_CMAKE_WAIT seconds at most; then, or when it cannot be opened, the configure runs WITHOUT it, as before.
+# Nothing is printed: cargo keeps the output. A wait that gave up is one line in $LOCKDIR/gave-up.log. Undo: remove this file.
+real=${L6_CMAKE_REAL:-/usr/bin/cmake}
+case "${1-}" in
+  */aws-lc-fips-sys-[0-9]*) [ -f "$1/aws-lc/CMakeLists.txt" ] || exec "$real" "$@" ;;
+  *) exec "$real" "$@" ;;
+esac
+wait_s=${L6_CMAKE_WAIT:-120}
+LOCKDIR=${L6_CMAKE_LOCKDIR:-$HOME/.cache/l6-cmake-lock}
+key=$(printf %s "$1" | cksum) || exec "$real" "$@"
+mkdir -p "$LOCKDIR" 2>/dev/null
+{ exec 9>>"$LOCKDIR/${1##*/}-${key%% *}.lock"; } 2>/dev/null || exec "$real" "$@"
+if ! flock -w "$wait_s" 9 2>/dev/null; then
+  { printf '%s pid %s went on without the lock after %s s: %s\n' "$(date -u +%FT%TZ)" $$ "$wait_s" "$PWD" >>"$LOCKDIR/gave-up.log"; } 2>/dev/null
+  exec 9>&-
+  exec "$real" "$@"
+fi
+# the child does not inherit the lock: a helper it leaves behind cannot keep it
+"$real" "$@" 9>&-
+exit $?
