@@ -1,3 +1,3 @@
 #!/bin/bash
-# w.sh <tag> <secs>: wait until the row prints a new "== rc" line or ends (bounded). L6
-bash /tmp/lane_six/rlog.sh "f=~/review_lane/detached/$1.log; n=\$(grep -ac '^== rc' \$f); for i in \$(seq 1 $(( ${2:-80}/5 ))); do [ \$(grep -ac '^== rc' \$f) != \$n ] && break; grep -aq '^DETACHED-END' \$f && break; sleep 5; done; grep -aE '^== rc|^DETACHED-END' \$f | tail -2; grep -a '^test ' /tmp/l6o.2227961 2>/dev/null | wc -l"
+# w.sh <seconds> <stop-regex>: wait up to N s; print new non-zero steps/row ends; leave when one matches the regex
+cd /tmp/lane_six; E=$(( $(date +%s) + $1 )); while [ $(date +%s) -lt $E ]; do sed -E 's/-[a-z0-9]+$//' <(bash live.sh | awk 'NR>1{print $1}') | sort -u > pw.set2; o=$(timeout 65 bash pwq.sh 55 2>/dev/null | grep -E '== rc=[1-9]|DETACHED-END' | cut -c1-130); [ -n "$o" ] && echo "$o"; echo "$o" | grep -qE "$2" && break; done; date; tail -n 1 /var/tmp/example-lane/rr/automerge.log | cut -c1-110
