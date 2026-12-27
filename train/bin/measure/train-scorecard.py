@@ -509,7 +509,7 @@ try:
         elif _b: _sf.append(f"{_t} {_b[0][:40]}")
     _m = _n - _red
     print(f"   STEP FAILURES (by step, not row code; RED-named and stopped steps left out): {len(_sf)} of {_m} ended rows"
-          f" = {100.0 * len(_sf) / _m if _m else 0:.1f} per 100; {_red} deliberate red sides not counted: {_sf[:5]}")
+          f" = {100.0 * len(_sf) / _m if _m else 0:.1f} per 100; the first five: {_sf[:5]}; {_red} deliberate red sides left out")
     rs = [(t, json.loads(d)) for t, d in c.execute("select t, data from events where kind='signer.round' and t>=? order by t", (T0,))]
     if len(rs) > 1:
         gaps = sorted((b[1]["started"] - a[0]) / 60 for a, b in zip(rs, rs[1:])); secs = sorted(x["secs"] for _, x in rs)
