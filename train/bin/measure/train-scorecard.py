@@ -499,12 +499,17 @@ try:
     # judged by STEPS, never the row's end code (CLAUDE.md; the observer 20 Dec 2026: rows ended rc 0 with failed steps inside):
     # a step whose rc is not 0 or 143 (stopped) and whose name does not end in RED (a deliberate red-first step)
     _sf = []; _n = 0
-    for _t, _st in c.execute("select tag, steps from rows where ended_at>=? and ended_at<=?", (T0, now)):
+    # and a deliberate red side (the new test on the old code, on a commit no pull request has) is no failure: redside.py
+    import redside
+    _hd = [p.get("headRefOid") or "" for p in A]; _red = 0
+    for _t, _sha, _pr, _st in c.execute("select tag, sha, pr, steps from rows where ended_at>=? and ended_at<=?", (T0, now)).fetchall():
         _n += 1
         _b = [x[1] for x in json.loads(_st or "[]") if x[0] not in (0, 143) and not x[1].upper().endswith("-RED")]
-        if _b: _sf.append(f"{_t} {_b[0][:40]}")
-    print(f"   STEP FAILURES (by step, not row code; RED-named and stopped steps left out): {len(_sf)} of {_n} ended rows"
-          f" = {100.0 * len(_sf) / _n if _n else 0:.1f} per 100: {_sf[:5]}")
+        if _b and redside.is_red_side(_sha, _hd, _pr): _red += 1
+        elif _b: _sf.append(f"{_t} {_b[0][:40]}")
+    _m = _n - _red
+    print(f"   STEP FAILURES (by step, not row code; RED-named and stopped steps left out): {len(_sf)} of {_m} ended rows"
+          f" = {100.0 * len(_sf) / _m if _m else 0:.1f} per 100; {_red} deliberate red sides not counted: {_sf[:5]}")
     rs = [(t, json.loads(d)) for t, d in c.execute("select t, data from events where kind='signer.round' and t>=? order by t", (T0,))]
     if len(rs) > 1:
         gaps = sorted((b[1]["started"] - a[0]) / 60 for a, b in zip(rs, rs[1:])); secs = sorted(x["secs"] for _, x in rs)
