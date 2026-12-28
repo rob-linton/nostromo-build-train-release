@@ -155,11 +155,14 @@ Under the Captain's once-a-day order, the GitHub daily run of each branch runs t
 One 2-core machine cannot also run the release half: on 16 Dec it reached 40 of 218 release programs in 3.2 h, and on main the machine
 was lost.
 
-- The step is `full-surface-debug-half`. It passes only when the lane reports `VERDICT=PARTIAL arms=debug:pass,release:skipped`
+- The step is `full-surface-debug-half-NOT-RUN-release-half` (its name since 28 Dec 2026, A342; the job's last line says the same). It passes only when the lane reports `VERDICT=PARTIAL arms=debug:pass,release:skipped`
   (exit 2), and then prints `FULL-SURFACE-DAILY PARTIAL`. Any other result fails the step.
 - **It is reported as PARTIAL, never as green**: "debug half N/N passed; release half not run".
-- The release half runs at each cut on worker_b, as the cut's whole run already requires (L6). There is no product change for a
-  release-only switch.
+- **Until 28 Dec 2026 this page said that the release half runs at each cut. It did not:** it was last started on 19 Dec, by hand, and at
+  least four API groups did not build. The observer's order of 28 Dec, 18:15 AEDT: the whole release half runs that evening on main plus the
+  tests' new set-up, once a day after that as an OPTIONAL row on the build machine (it gives way to every change's row, stays out above
+  90 % processor use and is never a condition for a landing), and as it stands, both halves, on the release candidate. Its date and result
+  are one line of the optimiser's hourly page. The daily row's script goes to the observer first; **not built yet.**
 - A red in the debug half is a red like any other, and gets an owner within the hour.
 
 ## Cleaning the throwaway branches
