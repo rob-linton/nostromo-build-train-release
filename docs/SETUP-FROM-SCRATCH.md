@@ -791,7 +791,7 @@ Read, in order:
 |---|---|---|
 | the pick | the newest line of `rr/slotpick-recent.txt` | the slot given |
 | the launch | `rr/launch/<tag>.json` and `rr/<tag>.launch.out` | a `DETACHED-LAUNCH` line |
-| the row | `poll-detached.sh <tag> [lines]` (`live/rr/poll-detached.sh`) | `REMOTE-RUN START`, then one `== rc=0 <label>` a step, then `DETACHED-END rc=0` |
+| the row | `poll-detached.sh <tag> [lines]` (`live/rr/poll-detached.sh`) | `REMOTE-RUN START`, then one `== rc=0 <label>` a step, then `STEPS-RED=0 of <m>` or the red steps by name, then `DETACHED-END rc=0` |
 | the store | `~/train-v3/STATUS.md`, "Build hosts" | the host shows one row running, then none |
 
 Judge the row by its steps, not by the launcher's end code (product repo: `.claude/skills/BuildTrain/Scheduler.md`,
