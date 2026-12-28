@@ -15,6 +15,11 @@ class T(unittest.TestCase):
         for d in ("test/chat/", "test/agent/", "test/artifacts/", "test/skills/"):
             self.assertTrue([x for x in l if x.startswith(d)], d)
 
+    def test_users_come_from_the_files_themselves_also_through_a_helper(self):
+        i = {"test/a_test.dart": ["agent_loop_controller.dart"], "test/support/rig.dart": ["agent_loop_controller.dart"],
+             "test/support/rig2.dart": ["rig.dart"], "test/b_test.dart": ["rig2.dart"], "test/c_test.dart": ["composer.dart"]}
+        self.assertEqual(c.users(i), ["test/a_test.dart", "test/b_test.dart"])
+
     def test_which_change_touches_the_loop(self):
         self.assertTrue(c.touches(["chat/lib/features/chat/providers/agent_loop_controller.dart"]))
         self.assertTrue(c.touches(["docs/x.md", "chat/lib/features/agent/trust/a.dart"]))
