@@ -29,6 +29,7 @@ max_wal_size = 1GB
 min_wal_size = 80MB
 archive_mode = off
 io_workers = 16   # L6 27 Dec (observer): 3 -> 16, a fresh test database 2.42 s -> 0.35 s on average. Undo: delete this line; live: ALTER SYSTEM RESET io_workers; SELECT pg_reload_conf();
+jit = off   # as the package sets it for its role; copies of the template lose it (observer 29 Dec 00:59). Undo: delete this line; live: ALTER SYSTEM RESET jit; SELECT pg_reload_conf();
 timezone = 'Etc/UTC'
 C
 $B/pg_ctl -D $DD -l $R/pg.log -w -t 60 start </dev/null > $R/pgctl.out 2>&1; rc=$?
