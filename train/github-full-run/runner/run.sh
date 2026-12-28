@@ -61,4 +61,10 @@ for d in /var/tmp/full-surface-failures-*; do [ -d "$d" ] && cp -r "$d" "$OUT/" 
 for d in "$HOME"/review_lane/raw/buildcheck/*/codeql; do [ -d "$d" ] && mkdir -p "$OUT/codeql" && find "$d" -maxdepth 1 -type f \( -name '*.sarif' -o -name '*.tsv' \) -exec cp {} "$OUT/codeql/" \; ; done 2>/dev/null
 { echo "### $G"; echo; echo "| Exit | Step | Seconds |"; echo "|---|---|---|"; awk -F'\t' '{print "| "$1" | "substr($2,3)" | "$3" |"}' "$RES"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 cd "$REPO"; bash "$H/symbols.sh" backend/target tools/*/target || fail=1
+# 28 Dec 2026 (the observer): this job runs one half of the check, and its green hid that. The words are the job's last line, whatever its
+# result; they change no result. After a run of the other half, whoever ran it writes its day, id and result here.
+if [ "$G" = full-surface ]; then
+  NOTRUN="NOT RUN: release half (the same tests in the build we ship). No timer and no job starts it: it runs only by hand on the build machine, scripts/full-surface-classification-lane.sh without --debug-only. Last run: 19 Dec 2026 at 1c71aafe, RED, the API test programs did not build."
+  printf '\n%s\n' "$NOTRUN" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; echo "$NOTRUN"
+fi
 exit $fail
