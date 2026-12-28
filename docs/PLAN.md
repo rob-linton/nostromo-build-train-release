@@ -961,3 +961,10 @@ one VM on node_b and make it 12 CPU and 53GB of memory"; "So All fsp servers sho
    observer's yes 18:58 to two lines in `~/train-v3/disk-janitor.conf` (start 65, stop at 60): A312. **At 44 FINAL the two lines come out** (50 and 45 again), the optimiser, and the observer is told.
 3. node_d: one full-size machine as on the other fsp servers? A: [private quotation omitted]. **Trigger:** the release test walks have ended, 3 January at the earliest. The
    small test machines are shut down with their disks kept; nothing is deleted. He gets one line before it starts. Nothing before that.
+
+## 28 Dec 2026: the plan from the second research paper
+
+The operator, 28 Dec 2026 (in the build-train session): a research paper on how git and CI/CD change under agent-paced coding, then [private quotation omitted]: throughput first, no safety at the cost of throughput, no pedantic checks, and the train more packagable
+for other projects with the specific and the generic parts told apart. The paper is `docs/whitepaper-2026-12-28/agentic-git-and-cicd.md`; the plan is
+`docs/whitepaper-2026-12-28/IMPLEMENTATION-PLAN.md`. **PROPOSED: nothing in it is installed.** Its phase 0 is read-only measures; its decisions are listed in
+its section 7.

@@ -674,6 +674,8 @@ bash train/patches/main-batch-trial/test-main-batch-paths.sh <script dir>   # fa
 | `docs/handover/` | Lane 6's guest-intake cut-over notes, a rollback line and a read-back script |
 | `docs/skill-drafts/` | Two drafts for other repos: `V3Train.md` (the product repo's BuildTrain skill) and `observer-train-check.md` (the harness `/observer` skill). Their `STATE:` lines date from 7 Dec 2026 |
 | `docs/whitepaper-2026-12-06/` | The first white paper (markdown and PDF) with its figures, research notes and tools |
+| `docs/whitepaper-2026-12-28/agentic-git-and-cicd.md` | The second research paper (28 Dec 2026; markdown, PDF and two figures): how git and CI/CD change under agent-paced coding, the published evidence of 2026, this train's measured state and where its time goes now |
+| `docs/whitepaper-2026-12-28/IMPLEMENTATION-PLAN.md` | The plan from that paper (PROPOSED, nothing installed): six throughput packages T1 to T6 with their measures and drop lines, and seven steps P1 to P7 that separate the train's core, site profile, project adapter and operating model for a second project |
 | `train/sched/README.md` | The engine's design and what the parity claim rests on |
 | `train/services/OBSERVER-RUNBOOK.md` | The observer's commands for loops, waiting rows, priority and holds |
 | `train/patches/*/README.md` | One per proposed change to a lane-owned file |
