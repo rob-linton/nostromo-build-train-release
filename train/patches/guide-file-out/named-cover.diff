@@ -1,0 +1,26 @@
+--- named-cover.old.py	2026-12-25 13:53:20.954815759 +1100
++++ named-cover.new.py	2026-12-28 13:10:56.116733901 +1100
+@@ -178,6 +178,9 @@
+             f'( ../scripts/nextest-lanes.sh --slots {k} --fresh test -- --locked -p {pkg}{fa}{ts} -E \'{fs}\' --no-fail-fast ) > $R 2>&1; l6r=$?; '
+             "echo RAW=$R; grep -aE '^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT) \\[' $R | sed -E 's/\\[[^]]*\\]//' | sort -u; "
+             "grep -aE '^ *Starting [0-9]+ tests? |^ *Summary \\[|^nextest-lanes: |^error' $R | tail -n 8; (exit $l6r) )")
++# The observer, 27 Dec 2026 04:31 AEDT: this file measures time to 0.05 us and is placed on the build machine for no change (4,053 s in one row on
++# 28 Dec). Main's daily run on GitHub runs it; a change to the guide's own code runs it once there before landing, by lane 9's one-off line.
++NEVER_FILES = {'pr_2026_12_04_s1325_guide_timing_tests'}
+ out = []
+ ORT_MP = set()  # L6 16 Dec: manifest paths of tools/ crates that link ort (see ORT_PRE below)
+ crates = {}
+@@ -188,11 +191,12 @@
+     toml = show(cd + '/Cargo.toml'); nm = re.search(r'^name\s*=\s*"([^"]+)"', toml, re.M)
+     if not nm: continue
+     pkg = nm.group(1); progs = sorted({r[6:-3] for r in rel if re.fullmatch(r'tests/[^/]+\.rs', r)})
++    if NEVER_FILES & set(progs): nx_log('NEVER-FILE left out: ' + ' '.join(sorted(NEVER_FILES & set(progs)))); progs = [p for p in progs if p not in NEVER_FILES]
+     if cd.startswith('tools/') and re.search(r'^\s*(ort|orp|gline-rs)\s*=', toml, re.M): ORT_MP.add(f'--manifest-path ../{cd}/Cargo.toml ')
+     srcs = [r for r in rel if r.startswith('src/') and r.endswith('.rs')]
+     if not progs and srcs:
+         stems = {re.sub(r'\.rs$', '', s.split('/')[-1]) for s in srcs} - {'mod', 'lib', 'main'}
+-        cand = [t[:-3] for t in ls(cd + '/tests') if t.endswith('.rs')]
++        cand = [t[:-3] for t in ls(cd + '/tests') if t.endswith('.rs') and t[:-3] not in NEVER_FILES]
+         hits = [t for t in cand if not gate(f'{cd}/tests/{t}.rs') and any(re.search(r'\b' + re.escape(s) + r'\b', show(f'{cd}/tests/{t}.rs')) for s in stems)]
+         progs = sorted(hits)[:3]
+     feats = sorted({x for p in progs for x in needs(f'{cd}/tests/{p}.rs')})
