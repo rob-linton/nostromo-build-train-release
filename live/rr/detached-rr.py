@@ -283,6 +283,16 @@ def leftover_cure(run_cmd):
     return new
 
 
+def steps_red(tag):
+    """L9 28 Dec (observer's yes, XO 18:29): a row of steps closes with rc=0 on purpose, also when one step is red, because each
+    step is judged by itself. For a person that reads as green. So one line for people stands before the closing line and names
+    the red steps. No script reads it, it holds no "rc=", it changes no code, and a row without steps gets no line."""
+    return ("LC_ALL=C timeout 20 awk '/^== rc=[0-9]+ T:/ { n++; c = substr($2, 4); if (c + 0 != 0) { r++; "
+            "if (r <= 12) l = l (r > 1 ? \", \" : \"\") substr($3, 3) \" (code \" c \")\" } } "
+            "END { if (n) print \"STEPS-RED=\" r + 0 \" of \" n (r ? \": \" l : \"\") (r > 12 ? \", and \" r - 12 \" more\" : \"\") }' "
+            f'"$HOME/review_lane/detached/{tag}.log" 2>/dev/null; ')
+
+
 def popen(args, *a, **kw):
     if kw.get("stdin") is subprocess.PIPE and isinstance(args, list) and args and str(args[-1]).startswith("env BVM_LOCK="):
         run_cmd = leftover_cure(args[-1])
@@ -300,7 +310,7 @@ def popen(args, *a, **kw):
         # `setsid timeout --kill-after=60 ...` runs GNU timeout through a shim that drops itself from PATH before exec, so the
         # row starts with 24.04's signal state and its own steps still see the host's timeout. A no-op on a GNU host.
         inner = pre + L6_GNUT + ("exec 3< <(sleep 86400); sp=$!; " + run_cmd +
-                 ' <&3; rc=$?; kill $sp 2>/dev/null; echo "DETACHED-END rc=$rc utc=$(date -u +%FT%TZ)"')
+                 ' <&3; rc=$?; kill $sp 2>/dev/null; ' + steps_red(tag) + 'echo "DETACHED-END rc=$rc utc=$(date -u +%FT%TZ)"')
         log = f"$HOME/review_lane/detached/{tag}.log"; scr = f"$HOME/review_lane/detached/{tag}.sh"
         # L6 2 Dec 23:1xZ (XO MAJOR, #85120 class; L9 note (a)): the script travels on ssh's STDIN, not in the ssh argument.
         # The old outer `bash -c {shlex.quote(inner)}` re-wrapped build_train's checked command AFTER its ssh_arg_problem()
