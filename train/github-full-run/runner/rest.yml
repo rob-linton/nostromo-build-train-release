@@ -28,6 +28,15 @@ jobs:
         with:
           fetch-depth: ${{ contains(fromJSON('["light","security","security-rust-1","security-rust-2","security-rust-3","gates","package"]'), matrix.group) && 0 || 1 }}
       - uses: ./.github/actions/reclaim-runner-disk
+      # 29 Dec 2026 (run 52357393983): the package build lost its machine with 11.2 of 11.3 GB of swap in use, while sample_project-api and sample_storage-api
+      # compiled side by side. 6 GB more swap; the disk for it comes from tool sets this job never calls (the iceberg job takes off the same ones):
+      # on 28 Dec this job had 24 GB free at its peak of memory, but 5 GB at its end.
+      - name: Take off tool sets the package build never calls
+        if: matrix.group == 'package'
+        run: |
+          a=$(df --output=avail -BM / | tail -1 | tr -dc 0-9)
+          sudo rm -rf /opt/hostedtoolcache/{go,Ruby,PyPy,node,Java_*} /usr/lib/jvm /opt/microsoft /opt/google /usr/share/gradle* /usr/share/kotlinc /usr/local/julia* /usr/local/share/chromium /usr/local/share/chromedriver-linux64 /usr/local/share/edge_driver /usr/share/gecko_driver /usr/lib/firefox || true
+          echo "ROOM package: tool sets gave $(( $(df --output=avail -BM / | tail -1 | tr -dc 0-9) - a )) MB"
       - uses: dtolnay/rust-toolchain@3530bc03fdfcdc160f3bbf17c8b4656c1ca27112 # stable
         with:
           components: clippy, rustfmt
@@ -39,6 +48,9 @@ jobs:
           cache: true
       - name: Set up the runner like buildnode_a
         run: bash .github/full-run/setup.sh
+      - name: 6 GB more swap for the package build
+        if: matrix.group == 'package'
+        run: sudo fallocate -l 6G /swap-fr-package && sudo chmod 600 /swap-fr-package && sudo mkswap -q /swap-fr-package >/dev/null && sudo swapon /swap-fr-package && free -m
       - name: Run the group
         run: bash .github/full-run/run.sh ${{ matrix.group }}
       - name: Keep the logs
