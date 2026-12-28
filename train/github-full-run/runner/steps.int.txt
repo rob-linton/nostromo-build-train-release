@@ -56,7 +56,7 @@ T:test-sampleci-memory-dropin|bash ../scripts/test-sampleci-memory-dropin.sh
 T:check-bin-target-tests|bash ../scripts/check-bin-target-tests.sh --all
 T:check-integration-targets-compile|bash ../scripts/check-integration-targets-compile.sh
 T:check-consumer-workspaces-compile|bash ../scripts/check-consumer-workspaces-compile.sh
-T:check-consumer-workspaces-test|bash ../scripts/check-consumer-workspaces-test.sh
+T:check-consumer-workspaces-test|REDIS_URL=redis://127.0.0.1:6379/0 bash ../scripts/check-consumer-workspaces-test.sh
 T:check-anchors|python3 ../Documentation/verification/check-anchors.py
 T:check-chat-design-citations|python3 ../scripts/check-chat-design-citations.py ../chat/design/model-output-render-contract.md ../chat/design/CURRENT-ARCHITECTURE.md
 T:con-test-sampleci-console|bash ../scripts/test-sampleci-console.sh
