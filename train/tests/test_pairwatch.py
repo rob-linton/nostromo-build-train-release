@@ -148,6 +148,16 @@ class Steps(unittest.TestCase):
         self.assertIn(f"PW-DRY second run: -- --exact {self.ONE}", out)
         self.assertIn("PW-DRY second run: \n", self.run_step("error: x\n", env={"PW_DRY": "@d@/kept"})[1])
 
+    def test_a_file_that_measures_time_is_left_out_and_said(self):
+        name = next(iter(pw.NEVER_FILES))
+        guide = f"backend/crates/sample_project-api/tests/{name}.rs"
+        other = "backend/crates/sample_project-api/tests/api_a_tests.rs"
+        with mock.patch.object(pw, "git", fake_git), mock.patch.object(pw, "fold_programs", lambda tip, stems: {}):
+            steps, notes = pw.steps_for("t" * 40, [guide, other])
+            self.assertEqual(steps, pw.steps_for("t" * 40, [other])[0])            # the rest of the row stays as it was
+            self.assertTrue(any(name in n and "not run" in n for n in notes))      # and the plan says so
+            self.assertEqual(pw.steps_for("t" * 40, [guide])[0], [])
+
     def test_steps(self):
         with mock.patch.object(pw, "git", fake_git), mock.patch.object(pw, "fold_programs", lambda tip, stems: {}):
             steps, notes = pw.steps_for("t" * 40, list(SRC) + ["backend/crates/sample_storage-api/tests/gone_tests.rs", "docs/x.md"])
