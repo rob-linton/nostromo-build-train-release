@@ -15,7 +15,7 @@ case $M in main|int) FAST=1 ;; *) FAST= ;; esac
 NOYIELD=; [ "${3:-}" = noyield ] && NOYIELD=1
 T=$HOME/l9tc; R=$T/repo.git; W=$T/wt-$M; TD=$T/target-$M; L=$T/logs
 FLOOR=$((120 * 1024 * 1024 * 1024))   # XO 14 Dec: on node_a stop under 120 GB free
-export PATH=$HOME/.cargo/bin:$PATH CARGO_TARGET_DIR=$TD CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=never
+export PATH=$HOME/flutter/bin:$HOME/.cargo/bin:$PATH CARGO_TARGET_DIR=$TD CARGO_INCREMENTAL=0 CARGO_TERM_COLOR=never
 export FLUTTER_SUPPRESS_ANALYTICS=true DART_SUPPRESS_ANALYTICS=true
 mkdir -p "$L"
 exec 7>/tmp/l9-tipcheck.lock
@@ -44,6 +44,7 @@ ylog() { if [ $((YIELD - YP)) -ge 60 ]; then YP=$YIELD; echo "TC-YIELD total=$YI
 onstop() { if [ -n "${STEPSID:-}" ]; then kill -CONT -- -"$STEPSID" 2>/dev/null; kill -TERM -- -"$STEPSID" 2>/dev/null; fi; echo "TC-VERDICT CAPPED-STOPPED (stopped by tc2.sh) mode=$M tip=$TIP utc=$(now)"; exit 9; }
 trap onstop TERM HUP
 echo "TC-START mode=$M tip=$TIP utc=$(now) free=$(free_b) nproc=$(nproc)"
+echo "TC-NOTE flutter --version: $(flutter --version 2>/dev/null | head -n 1)"
 if [ "$(free_b)" -lt $FLOOR ]; then echo "TC-VERDICT DISK-GUARD (free under 120 GB before start)"; exit 4; fi
 if [ ! -d "$R" ]; then
   git init -q --bare "$R" && echo "$HOME/src/sample_project/.git/objects" > "$R/objects/info/alternates" \
