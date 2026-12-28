@@ -21,6 +21,8 @@ A MISS is any of:
   LIST    the lists file is over 90 minutes old
   HELD    the next-job timer has given up on 2 or more lanes: their rows are empty
   SLOTS   under 32 of 64 slots busy on average in the last hour (half: the optimiser's figure, not a measured one)
+"Without work" (the XO, 28 Dec 2026 13:38 AEDT) is the figure for reports: idle, and WAITING too. Seven lanes said "nothing open" that day and stood as
+waiting, because a timer or a command of theirs still ran, and this said 1.5 idle. The causes and the word to the Captain still count idle alone.
 Read-only, but for its own files. The rule for filling is .claude/commands/fill.md."""
 import calendar
 import json
@@ -119,10 +121,18 @@ def reading(now):
     return lanes, s, idle_hour, age, held, judge(lanes, mean(int(f[1]) for f in s), idle_hour, age, held, b and b[1])
 
 
+def free_hour(past):
+    """lanes without work (idle and waiting) on average in the readings of the last hour, or None: older lines have no waiting count"""
+    v = [int(f[1]) + int(f[8]) for f in past if len(f) > 8 and f[8].isdigit()]
+    return mean(v) if len(v) >= 4 else None
+
+
 def say(now, r, b=None):
     lanes, s, idle_hour, age, held, miss = r
-    n = sum(x[3] in ("IDLE", "GONE") for x in lanes)
-    head = (f"FILL {time.strftime('%H:%M', time.localtime(now))} {'MISS: ' + ', '.join(miss) if miss else 'FILLED'} | idle {n} of {len(lanes)}"
+    n, w = sum(x[3] in ("IDLE", "GONE") for x in lanes), sum(x[3] == "WAITING" for x in lanes)
+    free = free_hour(rows(OUT, now, 3600, 8))
+    head = (f"FILL {time.strftime('%H:%M', time.localtime(now))} {'MISS: ' + ', '.join(miss) if miss else 'FILLED'} | without work {n + w} of {len(lanes)}"
+            + (f", {free:.1f} on average in the last hour" if free is not None else "") + f" (waiting {w}) | idle {n} of {len(lanes)}"
             + (f", {idle_hour:.1f} on average in the last hour" if idle_hour is not None else "")
             + (f" | slots {s[-1][1]} of 64 now, {mean(int(f[1]) for f in s):.0f} in the last hour, {s[-1][4]} waiting" if s else " | slots not read")
             + f" | {host_busy.say(b)}"
@@ -151,7 +161,8 @@ def sample(now):
     if not seen:
         return
     line = [time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), sum(r[3] in ("IDLE", "GONE") for r in seen), len(seen),
-            s[-1][1] if s else "-", s[-1][4] if s else "-", "-" if age is None else age, len(held), ",".join(miss) or "FILLED"]
+            s[-1][1] if s else "-", s[-1][4] if s else "-", "-" if age is None else age, len(held), ",".join(miss) or "FILLED",
+            sum(r[3] == "WAITING" for r in seen)]
     with open(OUT, "a") as f:
         f.write("\t".join(map(str, line)) + "\n")
     mark = HOME + "/train-v3/fill-paged"
@@ -172,7 +183,8 @@ def main(argv):
             hours.setdefault(time.strftime("%d %b %H:00", time.localtime(when(f[0]))), []).append(f)
         for h, v in hours.items():
             sl = mean(int(f[3]) for f in v if f[3].isdigit())
-            print(f"{h}  idle {mean(int(f[1]) for f in v):4.1f} of {v[-1][2]}   slots {'-' if sl is None else round(sl)}   {len(v)} readings")
+            free = free_hour(v)
+            print(f"{h}  idle {mean(int(f[1]) for f in v):4.1f} of {v[-1][2]}   {'' if free is None else f'without work {free:4.1f}   '}slots {'-' if sl is None else round(sl)}   {len(v)} readings")
         return None
     if argv[:1] == ["--watch"]:
         try:

@@ -71,6 +71,17 @@ class T(unittest.TestCase):
         f.due({}, told, 5000)
         self.assertEqual(f.due({'LANES': ''}, told, 5001), ['LANES'])      # it ended and came back
 
+    def test_a_waiting_lane_has_no_work_either(self):
+        x = lanes()
+        x[1] = x[1][:3] + ("WAITING",) + x[1][4:]
+        x[2] = x[2][:3] + ("IDLE",) + x[2][4:]
+        h = f.say(0, (x, [], None, 10, [], {}))[0]
+        self.assertIn('without work 2 of', h)
+        self.assertIn('(waiting 1) | idle 1 of', h)
+        z = '2026-12-28T02:34:00Z'
+        self.assertEqual(3, f.free_hour([[z, '1', '21', '20', '0', '3', '0', 'SLOTS', '2']] * 4))
+        self.assertIsNone(f.free_hour([[z, '1', '21', '20', '0', '3', '0', 'SLOTS']] * 6))      # the lines before the change do not count as none waiting
+
     def test_he_is_told_only_after_two_hours_and_once_in_six(self):
         now = 1.7e9
         self.assertTrue(f.page_due(past(now, 7), now, 0))
