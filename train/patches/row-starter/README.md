@@ -1,5 +1,9 @@
 # A330: the proof row of a finished head starts by itself (DRAFT, not installed)
 
+**PARKED on 28 December 2026, 22:00 AEDT, never installed.** By hand a head had its row a median of 3 minutes later than the starter would have placed it, and more than a third
+of its 238 starts were heads that nobody ran. The count: `compare.py` (it reads the dry run's scratch folder); the table: `/var/tmp/bt-narrow-stage/a330-compare.tsv`. It is looked at again when nights without an
+optimiser session leave heads waiting over 30 minutes. Nothing below is live.
+
 **Why.** 26 to 27 Dec 2026, 24 hours: 676 finished heads waited a median of 10 minutes from the bundle to their first row, 84 of them over
 30 minutes, 216 head-hours together, with slots free. Lane 6 (27 Dec, 21:18 AEDT): it takes three to five minutes of its turn to read a page,
 name the steps and write the row, one after another. The figure is a floor: heads that never got a row are not in it.
