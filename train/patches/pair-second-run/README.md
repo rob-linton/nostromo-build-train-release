@@ -1,6 +1,6 @@
 # The pair check's second run takes only the failed tests
 
-State: **draft for the observer, 28 December 2026. NOT installed.** The observer's yes to bring the diff: 28 Dec 09:56:57 AEDT, three conditions.
+State: **LIVE since 28 December 2026 (A339), the observer's yes 11:03:41 AEDT; not yet proven by a real red.** The observer's yes to bring the diff: 28 Dec 09:56:57 AEDT, three conditions.
 Applies to `train/bin/pairwatch.py` eef5f6dc6392 (main) and gives 85fa9b1dd62a; tests `train/tests/test_pairwatch.py` f1c175fcb425.
 Only `step_of` changes, in its sample_project-api branch: the text of the step. No rule of what is watched, how often, or what a red is.
 

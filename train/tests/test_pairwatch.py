@@ -69,6 +69,85 @@ class Steps(unittest.TestCase):
                 r = subprocess.run(["bash", "-c", s.split("|", 1)[1].replace("@TL@", "env")], cwd=d + "/backend", capture_output=True)
                 self.assertEqual((r.returncode, len(open(d + "/ran").readlines())), (want, runs))
 
+    STEMS = ("api_a_tests", "api_b_tests")
+
+    def api_step(self):
+        src = {**SRC, "backend/crates/sample_project-api/tests/api_b_tests.rs": "fn t() {}\n"}
+        with mock.patch.dict(SRC, src), mock.patch.object(pw, "git", fake_git), \
+                mock.patch.object(pw, "fold_programs", lambda tip, stems: {s: "api_tli_0" for s in stems}):
+            return pw.steps_for("t" * 40, [f"backend/crates/sample_project-api/tests/{s}.rs" for s in self.STEMS])[0][0]
+
+    @staticmethod
+    def first_run(failed, counted=None, ends=2, noise=""):
+        """What the fold runner prints for two files, api_a_tests holding `failed`."""
+        n = len(failed) if counted is None else counted
+        lists = "failures:\n\n---- x stdout ----\n" + noise + "\n\nfailures:\n" + "".join(f"    {x}\n" for x in failed) + "\n"
+        return ("=== fold stem api_a_tests api_tli_0 ===\n" + (lists if failed or n else "")
+                + (f"test result: FAILED. 3 passed; {n} failed; 0 ignored; 0 measured; 9 filtered out; finished in 1s\n" if ends > 1 else "")
+                + "=== fold stem api_b_tests api_tli_0 ===\ntest result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 1s\n")
+
+    def run_step(self, first, second="", second_rc=0, first_rc=101, env=None):
+        """Runs the step as the launcher would, with both runners replaced. Gives (rc, output, the second runner's arguments or None)."""
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(d + "/scripts"); os.makedirs(d + "/backend")
+            for n, text, rc in (("api-fold-ci-run.sh", first, first_rc), ("nextest-lanes.sh", second, second_rc)):
+                open(f"{d}/{n}.out", "w").write(text)
+                open(f"{d}/scripts/{n}", "w").write(f"#!/bin/bash\nprintf '%s\\n' \"$@\" > {d}/{n}.args\ncat {d}/{n}.out\nexit {rc}\n")
+                os.chmod(f"{d}/scripts/{n}", 0o755)
+            open(d + "/kept", "w").write(first)
+            r = subprocess.run(["bash", "-c", self.api_step().split("|", 1)[1].replace("@TL@", "env")], cwd=d + "/backend", capture_output=True, text=True,
+                               env={**os.environ, **{k: v.replace("@d@", d) for k, v in (env or {}).items()}})
+            args = {n: open(f"{d}/{n}.args").read().split("\n")[:-1] if os.path.exists(f"{d}/{n}.args") else None for n in ("api-fold-ci-run.sh", "nextest-lanes.sh")}
+        return r.returncode, r.stdout, args["nextest-lanes.sh"], args["api-fold-ci-run.sh"]
+
+    ONE = "sample::tests::case_006"
+    SUM = "     Summary [   1.2s] {} run: {}, 90 skipped\n"
+
+    def test_the_second_run_takes_only_the_failed_tests(self):
+        rc, out, args, _ = self.run_step(self.first_run([self.ONE, "api_a_tests::b"]), self.SUM.format("2 tests", "2 passed (1 slow)"))
+        self.assertEqual(rc, pw.ONE_PROCESS_RC)
+        self.assertEqual(sorted(args[args.index("--exact") + 1:]), sorted([self.ONE, "api_a_tests::b"]))
+        self.assertIn("(binary(=api_tli_0) & test(/^api_a_tests::/)) + (binary(=api_tli_0) & test(/^api_b_tests::/))", args)      # the fixed filter stays
+        self.assertEqual(args[args.index("--exact") - 1], "--")
+        self.assertIn("Summary", out)                                          # its output still reaches the row's log
+        self.assertEqual(self.api_step().count("|"), 1)
+        self.assertEqual(self.api_step().count("-E '"), 1)                     # fold-translate.sh, 2b: one filter, or the launcher refuses the step
+
+    def test_red_in_the_second_run_too_stays_the_first_runs_code(self):
+        self.assertEqual(self.run_step(self.first_run([self.ONE]), self.SUM.format("1 test", "0 passed, 1 failed"), 100)[0], 101)
+
+    def test_condition_1_fewer_ran_than_named_is_never_passed_alone(self):
+        two = self.first_run([self.ONE, "api_a_tests::b"])
+        for summary in (self.SUM.format("1 test", "1 passed"), self.SUM.format("0 tests", "0 passed"), "", self.SUM.format("2 tests", "1 passed, 1 failed"),
+                        self.SUM.format("3 tests", "3 passed")):
+            rc, out, args, _ = self.run_step(two, summary, 0)
+            self.assertEqual(rc, 101, summary)
+            self.assertIn("PW-SECOND-SHORT", out)
+
+    def test_condition_2_names_that_do_not_add_up_run_every_file(self):
+        many = [f"api_a_tests::t{i}" for i in range(pw.SECOND_MAX + 1)]
+        whole = {"a compile break": "error[E0425]: cannot find value\n", "nothing printed": "", "too many": self.first_run(many),
+                 "a name of another shape": self.first_run([self.ONE, "api_a_tests::b - should panic"]), "fewer names than failures": self.first_run([self.ONE], counted=2),
+                 "an empty list": self.first_run([], counted=1), "a file that died without its result line": self.first_run([self.ONE], ends=1),
+                 "a file that never began": self.first_run([self.ONE]).split("=== fold stem api_b_tests")[0]}
+        for why, first in whole.items():
+            rc, out, args, _ = self.run_step(first, "")
+            self.assertNotIn("--exact", args, why)
+            self.assertEqual(rc, pw.ONE_PROCESS_RC, why)                       # as before: every file ran again and was green
+            self.assertEqual(self.run_step(first, "", 100)[0], 101, why)
+        self.assertIn("--exact", self.run_step(self.first_run(many[:-1]), "")[2])          # the number itself is still taken
+
+    def test_a_tests_own_output_is_no_name(self):
+        rc, out, args, _ = self.run_step(self.first_run([self.ONE], noise="    left\n    api_a_tests::not_me\n"), self.SUM.format("1 test", "1 passed"))
+        self.assertEqual((rc, args[args.index("--exact") + 1:]), (pw.ONE_PROCESS_RC, [self.ONE]))
+
+    def test_condition_3_a_dry_step_starts_neither_run(self):
+        rc, out, second, first = self.run_step(self.first_run([self.ONE]), "", env={"PW_DRY": "@d@/kept"})
+        self.assertEqual((rc, second, first), (101, None, None))
+        self.assertIn(f"PW-DRY second run: -- --exact {self.ONE}", out)
+        self.assertIn("PW-DRY second run: \n", self.run_step("error: x\n", env={"PW_DRY": "@d@/kept"})[1])
+
     def test_steps(self):
         with mock.patch.object(pw, "git", fake_git), mock.patch.object(pw, "fold_programs", lambda tip, stems: {}):
             steps, notes = pw.steps_for("t" * 40, list(SRC) + ["backend/crates/sample_storage-api/tests/gone_tests.rs", "docs/x.md"])
