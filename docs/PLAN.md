@@ -968,3 +968,7 @@ The operator, 28 Dec 2026 (in the build-train session): a research paper on how 
 for other projects with the specific and the generic parts told apart. The paper is `docs/whitepaper-2026-12-28/agentic-git-and-cicd.md`; the plan is
 `docs/whitepaper-2026-12-28/IMPLEMENTATION-PLAN.md`. **PROPOSED: nothing in it is installed.** Its phase 0 is read-only measures; its decisions are listed in
 its section 7.
+
+The operator's answers, 28 Dec 2026, 12:02 AEDT (question dialog): the plan's phase 0 (its read-only measures) does not start yet, [private quotation omitted]; a
+machine lifting a hold whose own condition is met is built record-only and he decides after the week, "Record-only, decide later". Both are in the plan's
+head and its section 7.

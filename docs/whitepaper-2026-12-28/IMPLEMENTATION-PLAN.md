@@ -2,7 +2,12 @@
 
 Written 28 Dec 2026, 00:29Z (11:29 AEDT) by the build-train session, on the operator's order of 28 Dec 2026: [private quotation omitted]
 
-**Status: PROPOSED. Nothing in this plan is installed.** It follows from the research paper beside it,
+**Status: PROPOSED. Nothing in this plan is installed, and nothing in it has started.** The operator's answers of
+28 Dec 2026, 12:02 AEDT (question dialog, in the build-train session): phase 0 does **not** start yet ("Not yet"); it
+waits for his word. T1's automatic lift is built in record-only form only, and switching it on is his ruling after he
+has seen the week ("Record-only, decide later").
+
+**Nothing in this plan is installed.** It follows from the research paper beside it,
 `agentic-git-and-cicd.md`. Every figure is from that paper, from `docs/CHANGE-TRACKER.md` or from a command run on
 28 Dec 2026; where a figure is older its date is given. A step marked *hypothesis* has no measurement yet.
 
@@ -343,7 +348,7 @@ that points at the porting page, the profile, the contracts and the steps table.
 
 | Phase | When | Work | Changes the live train |
 |---|---|---|---|
-| 0. Measure | Now | T1 step 1, T2 step 1, T3 step 1, T4 step 2, T5 step 1, T6 step 1, P1 | No: read-only tools, each with a test, each run over 5 days or more |
+| 0. Measure | On the operator's word (not yet, 28 Dec) | T1 step 1, T2 step 1, T3 step 1, T4 step 2, T5 step 1, T6 step 1, P1 | No: read-only tools, each with a test, each run over 5 days or more |
 | 1. Finish what is agreed | After the package of 28 Dec | A330 the row starter (T4), A133's shadow trial (T3), launcher v9 and the shared moved-check file (T2, P4) | Yes, each by its existing route |
 | 2. Build by measured size | As each measure of phase 0 lands | T1 steps 2 to 5, T5 steps 2 to 4, T4 step 3, T2 step 2, in the order of their measured hours | Yes: record-only first, then on, each with an off file |
 | 3. Portability documents | Any time, beside the rest | P3, P5 | No |
@@ -368,7 +373,8 @@ This list is the plan's starting estimate. P1 replaces it with a page made from 
 | Decision | Whose | Needed for |
 |---|---|---|
 | The hold classes, each one's default (land or keep) and time limit | The operator, with the observer | T1 steps 3 and 4 |
-| May a machine lift a hold whose own condition is met, after one record-only week? | The observer | T1 step 3 |
+| May a machine lift a hold whose own condition is met? **Answered 28 Dec 2026, 12:02 AEDT: record-only, he decides after the week** | The operator | T1 step 3 |
+| When phase 0 starts. **Answered 28 Dec 2026, 12:02 AEDT: not yet** | The operator | Phase 0 |
 | A minute for A133's shadow trial on one slot | The XO | T3 step 2 |
 | A standing join lane for conflicts | The XO | T5 step 3 |
 | May a machine open a pull request, on hold, for a finished head with a green proof row? | The observer and lane 6 | T4 step 3 |
