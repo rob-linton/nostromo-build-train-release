@@ -227,13 +227,18 @@ class Workflows(unittest.TestCase):
         self.assertLess(run.index('mkdir -p "$HOME/fsched/logs/$(basename "$REPO")-$s8"'), run.index('step "$lab"'))
 
     def test_full_surface_runs_only_its_debug_half_and_says_so(self):
-        # the XO, 16 Dec 2026: --debug-only daily, reported PARTIAL, never green; the release half runs at the cut
+        # the XO, 16 Dec 2026: --debug-only daily, reported PARTIAL. The observer, 28 Dec 2026: the step's name and the job's last line say that the
+        # release half did not run, and where it runs; the text said "at each cut", and it had not run since 19 Dec
         for b in ("main", "int"):
             line = [x for x in fr.read(f"steps.{b}.txt").splitlines() if x.startswith("T:full-surface")]
             self.assertEqual(len(line), 1, b)
             self.assertIn("--debug-only", line[0])
             self.assertIn("release:skipped", line[0])
             self.assertIn("PARTIAL", line[0])
+            self.assertTrue(line[0].startswith("T:full-surface-debug-half-NOT-RUN-release-half|"), b)
+            self.assertNotIn("each cut", line[0])
+        end = fr.read("run.sh").rstrip().splitlines()[-5:]
+        self.assertIn('"$G" = full-surface', end[0]); self.assertIn("NOT RUN: release half", end[1]); self.assertEqual(end[-1], "exit $fail")
 
     def test_only_the_runners_own_words_mean_a_lost_machine(self):
         apt = "After this operation, 647 MB of additional disk space will be used.\nthe usual cause is ENOSPC (No space left on device)"
