@@ -163,6 +163,12 @@ was lost.
   tests' new set-up, once a day after that as an OPTIONAL row on the build machine (it gives way to every change's row, stays out above
   90 % processor use and is never a condition for a landing), and as it stands, both halves, on the release candidate. Its date and result
   are one line of the optimiser's hourly page. The daily row's script goes to the observer first; **not built yet.**
+- **28 Dec 2026, 21:48 AEDT: the release half has run through, for the first time since 19 Dec,** on the build machine, by hand, on two commits of main of that day:
+  revision-773aec932 (row opH3: 71 files of sample_project-api, all other groups, all unit tests) and revision-7efa65b51 (row opM7: the 140 files of sample_project-api that had no data at
+  revision-773aec932, because one program of each block of 20 did not compile). Files run of files in the half: 318 of 318; 315 green, 3 red: `lg_authzen_tests` (no test passphrase
+  in a release build; cure change-revision-6654cdcdc), `pr_2026_12_04_share_activity_accessor_email_tests` (no licence; cure change-revision-92b7f6077), `pr_2026_10_07_autoclass_release_real_license_tests`
+  (older words; cure in change-revision-92b7f6077's branch). All three are the test's set-up, none a fault of the product (lane 4's reading). Unit tests: sample_project-api 3,248, db 345,
+  docextract 197, classify 140, classify-banks 58, no red. It is a first reading; the run that counts for release 44 is the one on its candidate.
 - A red in the debug half is a red like any other, and gets an owner within the hour.
 
 ## Cleaning the throwaway branches
