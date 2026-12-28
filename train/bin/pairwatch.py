@@ -66,6 +66,9 @@ SCAN = "T:pw-scan-"           # T:pw-scan-<crate>: the tests that read every cra
 AGAIN = "T:pw-again-"         # T:pw-again-<red's stem>-<crate>: an open red's failed tests, run again on a later main
 RCMD = os.environ.get("PAIRWATCH_RCMD", "/var/tmp/example-lane/rr/rcmd-l6.sh")   # lane 6's read-only runner (the failed tests' names)
 NEVER_FEATS = {"cluster-mode"}   # off by the Captain's order: a file that needs it is named as not run
+# The observer, 27 Dec 2026 04:31 AEDT: this file measures time to 0.05 us and is placed on the build machine for no change; on 28 Dec it was 4,053 s
+# of one pair check. Main's daily run on GitHub runs it (tests run, API shard 3 on 28 Dec: 9 of 9).
+NEVER_FILES = {"pr_2026_12_04_s1325_guide_timing_tests"}
 TEST_RS = re.compile(r"^(backend/crates/[^/]+)/tests/([A-Za-z0-9_]+)\.rs$")
 CFG_TOP = re.compile(r"^#!\[cfg\((.*?)\)\]", re.M | re.S)     # the file's own switch: at the margin, on one line or several
 FEAT = re.compile(r'feature\s*=\s*"([^"]+)"')
@@ -149,6 +152,9 @@ def crates_for(tip, files):
         if not m:
             continue
         crate_dir, stem = m.groups()
+        if stem in NEVER_FILES:
+            notes.append(f"{f}: measures time, main's daily run has it, not run")
+            continue
         try:
             src = git("show", f"{tip}:{f}", check=True)
         except Exception:
