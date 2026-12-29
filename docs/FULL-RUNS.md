@@ -173,6 +173,11 @@ was lost.
   (older words; cure in change-revision-92b7f6077's branch). All three are the test's set-up, none a fault of the product (lane 4's reading). Unit tests: db 345 of 345,
   docextract 197 of 197, classify 140 of 140, classify-banks 58 of 58, sample_project-api 3,248 of 3,250; the two reds are `kms_passphrase_guard_tests::every_kms_type_refuses_a_set_placeholder_passphrase`
   and `appliance_name::tests::a_submission_needs_a_name_and_both_halves_of_a_pair`, both the test's own set-up by lane 4's reading (cure revision-b04133198, not proven yet). (Until 21:56 this line said no red: wrong.) It is a first reading; the run that counts for release 44 is the one on its candidate.
+- **29 Dec 2026, 18:01 AEDT: the release half passed in ONE run on ONE commit, for the first time:** main revision-9cbe46841 (the package commit of that morning), by hand on
+  the build machine (row opdk, 4 h 2 min). Files run of files in the half: 327 of 331, none red; 6,695 tests (sample_project-api 213 of 213 files and 3,367 unit
+  tests); calibration PASS. The four left out are on the script's own list: three for debug builds only (`pr_2026_10_09_classification_engine_stop_diagnostics_tests`,
+  `pr_2026_10_09_classification_webhook_scope_tests`, `pr_2026_10_09_m4_safe_window_engine_stop_both_halves`) and the one file of group g06 (`canary-baseline`);
+  the 318 of the day before were counted without them. The script's last line says `VERDICT=FAIL` because the row left the debug half out; read `release:pass`. The run that counts for 44 is the one on its candidate.
 - A red in the debug half is a red like any other, and gets an owner within the hour.
 
 ## Cleaning the throwaway branches
