@@ -12,5 +12,5 @@ if [ "${LIC:-}" = 1 ]; then   # the licence goes as a file through a pipe, never
 fi
 bash pkg18v.sh $N $S l6-pkg-$s $V "44's server package"
 bash pkgnas.sh $((N+1)) $S $V
-. ./addons.sh; mk $S $V; timeout 50 bash -c '. ./mkf.sh; mkf "$@"' _ $((N+2)) "gateway and OCR add-on" $S l6gwo > mk.$((N+2)) 2>&1; grep -hE '^slot|NO-F' mk.$((N+2))
+. ./addons.sh; mk $S $V; bash locks-step.sh s-l6gwo-$s.txt; timeout 50 bash -c '. ./mkf.sh; mkf "$@"' _ $((N+2)) "gateway and OCR add-on" $S l6gwo > mk.$((N+2)) 2>&1; grep -hE '^slot|NO-F' mk.$((N+2))
 sed -e "s/4148fcae2feb1bb210d1a54d0057fa5728e526f0/$S/g; s/2026\.12\.30\.071000/$V/g; s/5947b3fe/$s/g" s-l6llm-5947b3fe.txt | grep '^T:sampleci-llm-deb' > s-l6llm-$s.txt; timeout 50 bash -c '. ./mkf.sh; mkf "$@"' _ $((N+3)) "engine add-on" $S l6llm > mk.$((N+3)) 2>&1; grep -hE '^slot|NO-F' mk.$((N+3))
