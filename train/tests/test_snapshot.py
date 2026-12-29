@@ -111,7 +111,7 @@ def _pass(R, scan, edits):
     if scanned().returncode == 0:
         return "clean", []
     _run(git + ["reset", "-q", "--", "live"], R)
-    fl = S.isolate_flagged(git, R, added, changed, [], scanned)
+    fl = S.isolate_flagged(git, R, changed + added, scanned)
     return "flagged", fl
 
 
@@ -136,11 +136,10 @@ check("two flagged files: both are named", (kind, sorted(fl or [])) == ("flagged
 for rel in fl:
     S.put_back(["git", "-C", R], R, rel)
 check("with every changed file flagged the checkout is back to the record", _run(["git", "status", "--short"], R).stdout.strip() == "")
-old_max = S.ISOLATE_MAX; S.ISOLATE_MAX = 1
-kind, fl = _pass(R, scan, {"rr/a.sh": "FLAGME x\n", "rr/b.sh": "fine\n"})
-check("more files than the limit: it does not try, and says it cannot (the pass is blocked as before)", (kind, fl) == ("flagged", None))
-S.ISOLATE_MAX = old_max
-for rel in ("rr/a.sh", "rr/b.sh"):
+many = {f"rr/m{i}.sh": "fine\n" for i in range(150)}; many["rr/m77.sh"] = "FLAGME x\n"
+kind, fl = _pass(R, scan, many)
+check("one flagged file among 150 is found (30 Dec 2026: over 80 files the pass was blocked)", (kind, fl) == ("flagged", ["rr/m77.sh"]))
+for rel in many:
     S.put_back(["git", "-C", R], R, rel)
 open(scan, "w").write("#!/bin/bash\n[ $(git diff --cached --name-only | wc -l) -lt 2 ]\n")      # flags only when two or more files are staged together
 kind, fl = _pass(R, scan, {"rr/a.sh": "one\n", "rr/b.sh": "two\n"})
@@ -246,6 +245,13 @@ S.collect = real_collect
 check("a recorded file that goes in the same moment: the pass ends 0 and its last copy stays", rc == 0 and _run(["git", "show", "HEAD:live/rr/b.sh"], R).stdout == "echo b v1\n")
 rc, out = _try()
 check("the next pass records that it was removed", rc == 0 and "REMOVED rr/b.sh" in out and _run(["git", "show", "HEAD:live/rr/b.sh"], R).returncode != 0)
+# 30 Dec 2026: a pass that was blocked leaves its copies in live/; the next pass finds the flagged one unchanged, so it is in none of its lists
+open(os.path.join(SRC, "left.sh"), "w").write("FLAGME\n"); open(os.path.join(R, "live", "rr", "left.sh"), "w").write("FLAGME\n")
+open(os.path.join(SRC, "a.sh"), "w").write("echo a v3\n")
+rc, out = _try()
+check("a flagged file left by a blocked pass is named, and the rest is recorded", rc == 0 and "SNAPSHOT-SECRET-SCAN-SKIPPED rr/left.sh" in out
+      and _run(["git", "show", "HEAD:live/rr/a.sh"], R).stdout == "echo a v3\n" and _run(["git", "show", "HEAD:live/rr/left.sh"], R).returncode != 0)
+check("and the checkout is clean, so a pull works again", _run(["git", "status", "--short"], R).stdout.strip() == "")
 shutil.rmtree(T)
 
 

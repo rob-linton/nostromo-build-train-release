@@ -166,24 +166,25 @@ def collect():
     return out, skipped
 
 
-ISOLATE_MAX = 80          # more added or changed files than this in one pass: too many to try one by one; the pass is blocked as before
 
 
-def isolate_flagged(git, repo, added, changed, removed, scanned):
-    """Which of this pass's added or changed files does the staged-secret scan flag when staged ALONE? -> their paths
-    relative to live/ (never the flagged text), or None when it cannot say: more than ISOLATE_MAX files, or no single
-    file is flagged. Leaves nothing staged. Removed files cannot carry a secret into the record and are not tried."""
-    cand = list(changed) + list(added)
-    if len(cand) > ISOLATE_MAX:
-        return None
-    flagged = []
-    for rel in cand:
-        subprocess.run(git + ["add", "--", os.path.join("live", rel)], check=True)
+def isolate_flagged(git, repo, cand, scanned):
+    """Which of these files (relative to live/) does the staged-secret scan flag? -> their paths (never the flagged
+    text), or None when it cannot say: a group is flagged and neither of its halves is. By halves, so one flagged file
+    among 150 takes about 16 scans and not 150. Leaves nothing staged."""
+    def flagged(part):
+        paths = [os.path.join("live", r) for r in part]
+        subprocess.run(git + ["add", "--", *paths], check=True)
         bad = scanned().returncode != 0
-        subprocess.run(git + ["reset", "-q", "--", os.path.join("live", rel)])
-        if bad:
-            flagged.append(rel)
-    return flagged or None
+        subprocess.run(git + ["reset", "-q", "--", *paths])
+        if not bad:
+            return []
+        if len(part) == 1:
+            return list(part)
+        m = len(part) // 2
+        a, b = flagged(part[:m]), flagged(part[m:])
+        return None if a is None or b is None or not (a or b) else a + b
+    return (flagged(list(cand)) or None) if cand else None
 
 
 def put_back(git, repo, rel):
@@ -256,15 +257,22 @@ def main():
     # recorded form), named in live/SKIPPED.txt, and the rest is committed. 9 Dec 2026 03:40Z: one false match in one of
     # lane 6's scripts (a row name ending in "key" beside a commit id) stopped every file's record for twenty minutes and
     # left the checkout with uncommitted files, which stops an ordinary pull. Fail closed where it cannot isolate: if
-    # no single file is flagged yet the whole set is, or there are too many files to try, nothing is committed (rc 3).
+    # no single file is flagged yet the whole set is, nothing is committed (rc 3).
     scan = os.environ.get("SNAPSHOT_SECRET_SCAN") or os.path.expanduser("~/src/sample_project/scripts/secret-scan-staged.sh")
     if os.path.exists(scan):
         def scanned():
             return subprocess.run(["bash", scan], cwd=a.repo, capture_output=True, text=True)
         r = scanned()
         if r.returncode != 0:
+            # every file that differs from the record, not only this pass's: a pass that was blocked leaves its copies in
+            # live/, the next pass finds them unchanged and would never name the flagged one (30 Dec 2026, 02:30 to
+            # 02:50 AEDT: 86 files in one pass, then three passes blocked by one script of the first). Removed files
+            # cannot carry a secret into the record and are not tried.
+            out = subprocess.run(git + ["diff", "--cached", "--name-only", "-z", "--no-renames", "--diff-filter=d", "--", "live"],
+                                 capture_output=True, text=True, check=True).stdout
+            cand = [os.path.relpath(x, "live") for x in out.split("\0") if x and x != "live/SKIPPED.txt"]
             subprocess.run(git + ["reset", "-q", "--", "live"])
-            flagged = isolate_flagged(git, a.repo, added, changed, removed, scanned)
+            flagged = isolate_flagged(git, a.repo, cand, scanned)
             if flagged is None:
                 print("SNAPSHOT-SECRET-SCAN-BLOCKED rc", r.returncode, "files in this pass:", len(added) + len(changed),
                       "(no single file could be named; the scan's own text is never printed here: run it by hand to read it)")
