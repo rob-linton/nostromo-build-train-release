@@ -1,4 +1,4 @@
-# A329 (the observer's YES of 27 Dec 2026 20:49 AEDT, on the file 61d15171df7d; NOT YET INSTALLED): one configure of aws-lc-fips-sys at a time
+# A329 (the observer's YES of 27 Dec 2026 20:49 AEDT, on the file 61d15171df7d; INSTALLED on the build machine by lane 6, 29 Dec 2026 12:48 AEDT): one configure of aws-lc-fips-sys at a time
 
 **The fault.** A row ends on `CMake Error at aws-lc/CMakeLists.txt:1471 (configure_file): No such file or directory`. The CMake file of the crate
 (0.14.1, lines 1470 and 1471) writes two headers into the crate's own source folder, and all rows of the build machine share that folder

@@ -78,7 +78,9 @@ CONTROL_NAMES = re.compile(
     # copy set aside (.reverted-<time>, .withdrawn-<time>, .tripped-<time>, .off-<time>, .bak-<who>-<time>) is not a match.
     r"SCHED-V3-(ON|SHADOW|READ|HEAD|FLOOR|PLACE|NEXT|CAPHEAD|LOAD1)|PICK-CHARGE-BY-KIND|PICK-GAP|PICK-LOAD-WEIGHT|"
     r"WHOLECRATE-WHEN-READY|WHOLECRATE-GATEROW|BACKLOG-CAP|TL-HOLD-INT|HOLD-INTEGRATION|HOLD-MAIN|"
-    r"class-(release|members|onething)\.txt|hold-exempt\.txt|required-rows\.txt|automerge-stopped(\.int)?\.txt)$")
+    r"class-(release|members|onething)\.txt|hold-exempt\.txt|required-rows\.txt|automerge-stopped(\.int)?\.txt|"
+    # 29 Dec 2026, A329: the CMake lock on the build machine has the program's own name, so no ending says what it is
+    r"cmake)$")
 SKIP_NAME = re.compile(
     r"(\.bak|\.pre-|\.prev|\.orig|\.new\d*$|\.tmp$|\.swp$|~$|\.log$|\.out$|\.json$|\.rc$|\.status$|\.lock|\.pid$|"
     r"^credentials|key|\.pem$|known_hosts|^seen-|^tags-|^waiting-|\.launch\.|^b[0-9a-z]*\.bundle$|"

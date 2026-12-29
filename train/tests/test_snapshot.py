@@ -259,6 +259,8 @@ for n in ("FLEET-LOGINS", "CI-OFF.bak-l6-20261212T000000Z", "HOLD-16411.released
           "tags-interim.txt", "automerge-merged.txt"):
     check("not copied: rr/%s" % n, not S.wanted(n, "rr"))
 check("13 Dec 2026: a NEW all-capitals switch in rr/ is copied too (was refused when only exact names were copied)", S.wanted("SCHED-V3-XYZ", "rr"))
+check("29 Dec 2026, A329: the build machine's cmake file is copied, a name beside it is not", S.wanted("cmake", "host-worker_b") and not S.wanted("cmake.bak-l6-20261229T014800Z", "host-worker_b") and not S.wanted("cargo", "host-worker_b"))
+check("A329: host-mirror.conf names that one file, never the whole folder", any(l.split()[2:5] == ["/home/builduser/.cargo/bin", "cmake", "cargo-bin"] for l in open(os.path.join(os.path.dirname(S.__file__), "host-mirror.conf")) if len(l.split()) >= 5) and "/home/builduser/.cargo/bin *" not in open(os.path.join(os.path.dirname(S.__file__), "host-mirror.conf")).read())
 check("switch names only in rr: lane-nine/CI-OFF not copied", not S.wanted("CI-OFF", "lane-nine"))
 check("rr subfolders include lintcut, autoarm, lane_six-durable",
       all(x in [e for e in S.SOURCES if e[0] == "rr"][0][2] for x in ("lintcut", "autoarm", "lane_six-durable")))
