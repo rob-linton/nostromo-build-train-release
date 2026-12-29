@@ -12,7 +12,9 @@ P={
 15:('b71e75b2',['Webhooks: in New and Edit webhook the plus stands level with its box, the slider is as wide as the fields and the names look alike; the window with the new secret keeps its width, and the question before a deletion is as wide as the other questions.'],
  ['`s23_webhook_windows_test.dart`: the four windows at 390 and 1280, and the form at 200 % text.'],'1.2 1.5 2.2 2.8 3.8 5.1 6.2 10.4'),
 16:('2cca5c78',['The sliders for the sampling ratio and for the declared device trust are as wide as the fields, and the device trust window has the frame of the other forms.'],
- ['`s23_sliders_as_wide_as_the_fields_test.dart`: a press on the rendered slider, at 390 and 1280.'],'2.2 5.1 6.2 10.4')}
+ ['`s23_sliders_as_wide_as_the_fields_test.dart`: a press on the rendered slider, at 390 and 1280.'],'2.2 5.1 6.2 10.4'),
+17:('2f8e8b10',['Storage, Replication: every card heading has one look and the cards stand 24 apart, also with another location and with the "Since last view" card. Without traffic the chart no longer shows the same number on several lines of its axis; below four units it has one step for each whole unit.'],
+ ['Two new files for the Replication page: eight page tests at 390 and 1280, and three for the scale of the chart.'],'4.2 5.1')}
 def g(*a): 
     r=subprocess.run(['git','-C',G,*a],capture_output=True,text=True)
     if r.returncode: sys.exit('git '+' '.join(a)+'\n'+r.stdout+r.stderr)
