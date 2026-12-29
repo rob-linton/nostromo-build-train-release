@@ -240,9 +240,10 @@ class Workflows(unittest.TestCase):
         self.assertIn("$G = full-surface-*", end[0]); self.assertIn("NOT RUN: release half", end[1]); self.assertEqual(end[-1], "exit $fail")
 
     def test_the_package_job_takes_lakekeeper_only_as_the_package_builds_it(self):
-        """A353: the taken program must be built with the package's settings, and its FIPS module's flags checked where it is built."""
+        """A353: the taken program must be built with the package's settings, and its FIPS module's flags checked where it is built.
+        A358: the mark is made before the build and handed over with --since, so BOTH of its module's records are judged, not only the newest."""
         step = next(x for x in fr.read("steps.main.txt").splitlines() if x.startswith("T:build-lakekeeper|"))
-        order = ["x86_baseline_c_env ours-v3", "build-lakekeeper.sh --arch x86_64", "check-fips-module-cflags.sh tools/lakekeeper-src"]
+        order = ["mk=$(mktemp)", "x86_baseline_c_env ours-v3", "build-lakekeeper.sh --arch x86_64", "check-fips-module-cflags.sh --since \"$mk\" tools/lakekeeper-src"]
         at = [step.find(x) for x in order]
         self.assertTrue(-1 not in at and at == sorted(at), step)
         y = fr.read("rest.yml")
