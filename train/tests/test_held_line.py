@@ -160,6 +160,9 @@ class Speak(unittest.TestCase):
         m = {}; g = [('NO-ARM', 20114, 'cc61c6f5', 'x')]
         for t in (0, 600, 5400): self.assertEqual(h.speak(g, m, NOW + t), [])
         self.assertEqual(m['stood'], {'NO-ARM|20114|cc61c6f5': [NOW, NOW + 5400]})
+        m = {}; g = [('JOIN-MAIN', 20114, 'cc61c6f5', 'x')]             # a figure since the count of 29 Dec 2026
+        for t in (0, 600, 5400): self.assertEqual(h.speak(g, m, NOW + t), [])
+        self.assertEqual(m['stood'], {'JOIN-MAIN|20114|cc61c6f5': [NOW, NOW + 5400]})
 
     def test_a_case_that_went_away_starts_its_ten_minutes_again(self):
         m = {}

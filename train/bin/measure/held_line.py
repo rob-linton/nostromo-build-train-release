@@ -16,7 +16,8 @@ THE CASES (a case must stand for ten minutes before it is said)
   NO-ARM       (a figure, never said; the observer, same hour) no hold, no row running for 30 minutes, and the signer misses the arm alone. In the replay 10 of 18
                landed by themselves, some within ten minutes; how long each stood is kept in said.json, to judge a longer wait
   KEYWORD      the merge bar found a closing keyword: only new words cure it, no row does
-  JOIN-MAIN    every red of the head is in a test file that main has changed since this head left it: join main first
+  JOIN-MAIN    (a figure since the count of 29 Dec 2026) every red of the head is in a test file that main has changed since this head left it: join main first.
+               Said twice in two days: once lane 6 had joined main two minutes before, once it did so 205 minutes later
   INSIDE       merging the head changes nothing on main: all of it is there
   SELF-TEST    scripts only, the signer finds no self-test, and the script has one (--self-test): it needs its line in rr/script-serves.txt
   ONLY-ROWS    (a figure, never said) rows of a lane still run at the head and nothing else is missing. No row is stopped, so nobody could act on it; and in
@@ -39,7 +40,7 @@ PAGES = os.environ.get('HANDOFF_DIR', '/var/tmp/xo-handoff')
 OWN = os.environ.get('HELD_LINE_DIR', os.path.expanduser('~/.local/state/train-held-line'))
 STAND, ROUNDS, STALE = 600, 4, 1800
 ARM_STAND = 1800   # the automatic arm comes by itself within about 20 minutes: 14 of 26 such lines in the replay were cured before anybody could read them
-FIGURE = {'ONLY-ROWS', 'NO-ARM'}   # counted in the last line, not said
+FIGURE = {'ONLY-ROWS', 'NO-ARM', 'JOIN-MAIN'}   # counted in the last line, not said
 OPERATOR = re.compile(r'\b(operator|captain)', re.I)
 
 ROUND = re.compile(r'^== (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) round \d+ ready')
