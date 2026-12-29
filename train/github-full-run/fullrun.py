@@ -117,6 +117,7 @@ def tests_workflow(jobs=None, swap=False, fresh_db=False):
 
 
 SECURITY_PARTS = ["security-rust-1", "security-rust-2", "security-rust-3"]
+FULL_SURFACE_PARTS = ["full-surface-1", "full-surface-2", "full-surface-3"]
 
 
 def rest_files(branch, groups=None, steps=None):
@@ -130,6 +131,8 @@ def rest_files(branch, groups=None, steps=None):
         steps_txt = "".join(f"T:{x}\n" for x in steps)
         groups = ["only"]
     if groups:
+        if set(groups) & {"full-surface", *FULL_SURFACE_PARTS}:      # one check in three jobs: a hand run gets all of it
+            groups = [g for g in groups if g not in ["full-surface", *FULL_SURFACE_PARTS]] + FULL_SURFACE_PARTS
         if "security" in groups:      # CodeQL Rust is three jobs and the one that joins them; a hand run gets all of it or none
             groups = [g for g in groups if g not in SECURITY_PARTS] + SECURITY_PARTS
         if set(groups) & set(SECURITY_PARTS + ["security-verdict"]) and not set(SECURITY_PARTS) <= set(groups):
@@ -143,7 +146,8 @@ def rest_files(branch, groups=None, steps=None):
             sys.exit(f"fullrun.py: unknown group {sorted(set(groups) - set(known))}; one of {known}")
         wf = wf.replace(m.group(0), "        group: [%s]" % ", ".join(groups))
     out = {".github/workflows/full-run-rest.yml": ("100644", wf), ".github/full-run/groups.tsv": ("100644", tsv),
-           ".github/full-run/steps.txt": ("100644", steps_txt), ".github/full-run/crates.py": ("100644", read("crates.py"))}
+           ".github/full-run/steps.txt": ("100644", steps_txt), ".github/full-run/crates.py": ("100644", read("crates.py")),
+           ".github/full-run/fsl_part.py": ("100644", read("fsl_part.py"))}
     for f in ("setup.sh", "run.sh", "azr/install.sh", "azr/azure-gated-row.sh"):
         out[".github/full-run/" + f] = ("100755", read(f))
     for f in ("azr/token-standin.py", "azr/package-lock.json"):

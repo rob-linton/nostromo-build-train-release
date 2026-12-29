@@ -63,7 +63,7 @@ for d in "$HOME"/review_lane/raw/buildcheck/*/codeql; do [ -d "$d" ] && mkdir -p
 cd "$REPO"; bash "$H/symbols.sh" backend/target tools/*/target || fail=1
 # 28 Dec 2026 (the observer): this job runs one half of the check, and its green hid that. The words are the job's last line, whatever its
 # result; they change no result. After a run of the other half, whoever ran it writes its day, id and result here.
-if [ "$G" = full-surface ]; then
+if [[ $G = full-surface-* ]]; then
   NOTRUN="NOT RUN: release half (the same tests in the build we ship). No timer and no job starts it: it runs only by hand on the build machine, scripts/full-surface-classification-lane.sh without --debug-only. Last run: 28 Dec 2026, in two parts at 0ce17b36 and 27aa401b, 318 of 318 test files run, 315 green, 3 RED (test set-up: lg_authzen, share_activity, autoclass_release_real_license); unit tests of all 5 groups run, 2 of 3,990 RED (sample_project-api, the tests' own set-up)."
   printf '\n%s\n' "$NOTRUN" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; echo "$NOTRUN"
 fi

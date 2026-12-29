@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [crates-a, crates-b, api-other, gated, tools, flutter, clippy, clippy-api, compile, vector-security, full-surface, package, gates, light, lakekeeper, security, security-rust-1, security-rust-2, security-rust-3]
+        group: [crates-a, crates-b, api-other, gated, tools, flutter, clippy, clippy-api, compile, vector-security, full-surface-1, full-surface-2, full-surface-3, package, gates, light, lakekeeper, security, security-rust-1, security-rust-2, security-rust-3]
     steps:
       - uses: actions/checkout@9e034e641d0165ae7ba7528c69799d9d8aec6ddc # v4
         with:

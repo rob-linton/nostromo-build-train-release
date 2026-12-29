@@ -3,6 +3,7 @@ import importlib.util
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import shutil
@@ -64,7 +65,7 @@ class Workflows(unittest.TestCase):
     def test_cluster_only_tests_are_not_daily_but_can_be_named(self):
         g = lambda f: yaml.safe_load(f[".github/workflows/full-run-rest.yml"][1])["jobs"]["rest"]["strategy"]["matrix"]["group"]
         self.assertNotIn("api-cluster", g(fr.rest_files("main")))
-        self.assertEqual(len(g(fr.rest_files("main"))), 19)
+        self.assertEqual(len(g(fr.rest_files("main"))), 21)
         self.assertEqual(g(fr.rest_files("main", ["api-cluster"])), ["api-cluster"])
 
     def test_the_key_cache_option_is_asked_for_only_where_the_branch_has_it(self):
@@ -228,17 +229,68 @@ class Workflows(unittest.TestCase):
 
     def test_full_surface_runs_only_its_debug_half_and_says_so(self):
         # the XO, 16 Dec 2026: --debug-only daily, reported PARTIAL. The observer, 28 Dec 2026: the step's name and the job's last line say that the
-        # release half did not run, and where it runs; the text said "at each cut", and it had not run since 19 Dec
+        # release half did not run, and where it runs; the text said "at each cut", and it had not run since 19 Dec. 29 Dec 2026: three jobs, one part each
         for b in ("main", "int"):
             line = [x for x in fr.read(f"steps.{b}.txt").splitlines() if x.startswith("T:full-surface")]
-            self.assertEqual(len(line), 1, b)
-            self.assertIn("--debug-only", line[0])
-            self.assertIn("release:skipped", line[0])
-            self.assertIn("PARTIAL", line[0])
-            self.assertTrue(line[0].startswith("T:full-surface-debug-half-NOT-RUN-release-half|"), b)
-            self.assertNotIn("each cut", line[0])
+            self.assertEqual([x.split("|", 1)[0] for x in line], [f"T:full-surface-debug-half-NOT-RUN-release-half-part-{k}" for k in (1, 2, 3)], b)
+            for k, x in enumerate(line, 1):
+                self.assertIn("--debug-only", x); self.assertIn("release:skipped", x); self.assertIn("PARTIAL", x); self.assertIn(f"FSL_PART={k}/3", x)
+                self.assertNotIn("each cut", x)
         end = fr.read("run.sh").rstrip().splitlines()[-5:]
-        self.assertIn('"$G" = full-surface', end[0]); self.assertIn("NOT RUN: release half", end[1]); self.assertEqual(end[-1], "exit $fail")
+        self.assertIn("$G = full-surface-*", end[0]); self.assertIn("NOT RUN: release half", end[1]); self.assertEqual(end[-1], "exit $fail")
+
+    def test_a_hand_run_of_full_surface_gets_all_its_parts(self):
+        for name in ("full-surface", "full-surface-2"):
+            wf = yaml.safe_load(fr.rest_files("main", [name, "light"])[".github/workflows/full-run-rest.yml"][1])
+            self.assertEqual(wf["jobs"]["rest"]["strategy"]["matrix"]["group"], ["light", "full-surface-1", "full-surface-2", "full-surface-3"])
+
+    # the cut of the full-surface list (29 Dec 2026): a small repo with its own list, its own map of test files to programs and a lane that runs what it is given
+    LIST = {"sample_project-api": 23, "sample_project-db": 4}
+
+    def surface(self, d, prog="int(t[1:]) % 5", lane_drops=""):
+        for p in ("scripts/classification-bench", "backend", ".github/full-run", "home/fr-out"):
+            os.makedirs(os.path.join(d, p))
+        w = lambda p, s: open(os.path.join(d, p), "w").write(s)
+        w("scripts/classification-bench/full_surface.py", "import sys\nif sys.argv[1] != 'groups': print('OWN', *sys.argv[1:]); sys.exit(7)\n"
+          "print('\\t'.join(['g00-sample_project-api', 'sample_project-api', 'x,y', 'test', ' '.join(f't{i}' for i in range(23))]))\n"
+          "print('\\t'.join(['g01-sample_project-db', 'sample_project-db', '-', 'test', 'a b c d']))\nprint('\\t'.join(['g02-sample_project-api-lib', 'sample_project-api', '-', 'lib', '--lib']))\n")
+        w("scripts/api-test-fold.py", f"import sys\nfor t in sys.argv[4:]: print(t, 'api_%d' % ({prog}), '-', '-', sep='\\t')\n")
+        w("scripts/full-surface-classification-lane.sh", 'python3 "$FSL_HELPER" groups > g.tsv || exit 2\nn=$(cut -f5 g.tsv | wc -w); [ -n "' + lane_drops + '" ] && n=$((n-1))\n'
+          'echo "TOTALS executed_binaries=$n executed_tests=99 failed_targets=[]"; echo "FULL-SURFACE VERDICT=PARTIAL arms=debug:pass,release:skipped"; exit 2\n')
+        w(".github/full-run/fsl_part.py", fr.read("fsl_part.py"))
+        return d
+
+    def part(self, d, k, *a):
+        return subprocess.run([sys.executable, os.path.join(d, ".github/full-run/fsl_part.py"), *a], env=dict(os.environ, FSL_PART=k), capture_output=True, text=True)
+
+    def test_the_parts_of_full_surface_are_the_uncut_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.surface(d)
+            got, programs = [], []
+            for k in ("1/3", "2/3", "3/3"):
+                r = self.part(d, k, "groups"); self.assertEqual(r.returncode, 0, r.stderr)
+                rows = [x.split("\t") for x in r.stdout.splitlines()]
+                got += [(x[0], t) for x in rows for t in x[4].split()]
+                programs.append({int(t[1:]) % 5 for x in rows if x[0].startswith("g00") for t in x[4].split()})
+            self.assertEqual(sorted(got), sorted([("g00-sample_project-api", f"t{i}") for i in range(23)] + [("g01-sample_project-db", t) for t in "abcd"] + [("g02-sample_project-api-lib", "--lib")]))
+            self.assertEqual(programs[0] & programs[1], set()); self.assertEqual(programs[2], set())   # a program is built on one machine only
+            self.assertEqual(self.part(d, "1/3", "coverage", "--floor", "3").stdout, "OWN coverage --floor 3\n")   # everything else is the commit's own
+            for bad in ("", "0/3", "4/3", "1/4"):
+                self.assertNotEqual(self.part(d, bad, "groups").returncode, 0)
+
+    def test_a_file_without_a_program_is_a_red_never_a_shorter_list(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.surface(d); p = os.path.join(d, "scripts/api-test-fold.py"); s = open(p).read(); open(p, "w").write(s.replace("sys.argv[4:]", "sys.argv[5:]"))
+            r = self.part(d, "1/3", "groups"); self.assertNotEqual(r.returncode, 0); self.assertEqual(r.stdout, "")
+
+    def test_each_part_says_how_many_files_it_had_and_how_many_ran(self):
+        for drops, want, words in (("", 0, "10 files ran of 10 files"), ("x", 1, "9 files ran of 10 files")):
+            with tempfile.TemporaryDirectory() as d:
+                self.surface(d, lane_drops=drops)
+                line = next(x for x in fr.read("steps.main.txt").splitlines() if "part-1|" in x and "full-surface" in x).split("|", 1)[1]
+                r = subprocess.run(["bash", "-c", line], cwd=os.path.join(d, "backend"), env=dict(os.environ, HOME=os.path.join(d, "home")), capture_output=True, text=True)
+                self.assertEqual(r.returncode, want, r.stdout + r.stderr); self.assertIn(words, r.stdout); self.assertIn("the uncut list has 28", r.stdout)
+                self.assertEqual(len(open(os.path.join(d, "home/fr-out/uncut.files")).read().split("\n")) - 1, 28)
 
     def test_only_the_runners_own_words_mean_a_lost_machine(self):
         apt = "After this operation, 647 MB of additional disk space will be used.\nthe usual cause is ENOSPC (No space left on device)"

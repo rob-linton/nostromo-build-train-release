@@ -36,7 +36,7 @@ within the hour.
 
 ```
 python3 train/github-full-run/fullrun.py tests main <40-char sha> tests --os 24.04 --swap     # API, Iceberg, sample_storage, format, analyze
-python3 train/github-full-run/fullrun.py rest  main <40-char sha> rest --os 24.04             # the other checks, 19 jobs and the code scan's verdict job
+python3 train/github-full-run/fullrun.py rest  main <40-char sha> rest --os 24.04             # the other checks, 21 jobs and the code scan's verdict job
 python3 train/github-full-run/fullrun.py only  int  <40-char sha> hsm --os 24.04 --step 'crypto|cargo test --locked -p sample_project-crypto --lib'
 python3 train/github-full-run/fullrun.py log   <run> 'shard 4'                     # saves the log; says MACHINE when GitHub lost it
 python3 train/github-full-run/fullrun.py watch <run> <run>
@@ -157,6 +157,9 @@ was lost.
 
 - The step is `full-surface-debug-half-NOT-RUN-release-half` (its name since 28 Dec 2026, A342; the job's last line says the same). It passes only when the lane reports `VERDICT=PARTIAL arms=debug:pass,release:skipped`
   (exit 2), and then prints `FULL-SURFACE-DAILY PARTIAL`. Any other result fails the step.
+- **Since 29 Dec 2026 13:03 AEDT it is three jobs, `rest full-surface-1`, `-2`, `-3`** (A352; it took 344 of its 355 minutes): the same uncut list, whole test
+  programs together, each file in exactly one part. Each job ends "N files ran of M in this part" and is red when they differ; it keeps `uncut.files` and
+  `part-N.files` for the comparison. The three together are the debug half: name all three before you say it passed. A hand run gets all three.
 - **It is reported as PARTIAL, never as green**: "debug half N/N passed; release half not run".
 - **Until 28 Dec 2026 this page said that the release half runs at each cut. It did not:** it was last started on 19 Dec, by hand, and at
   least four API groups did not build. The observer's order of 28 Dec, 18:15 AEDT: the whole release half runs that evening on main plus the
