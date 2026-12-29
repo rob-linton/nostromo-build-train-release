@@ -906,6 +906,10 @@ m7i.24xlarge back to **r7i.12xlarge** (48 processors, 384 GiB; list $3.81 an hou
   the first number of `rr/FILL-FREE`), landing on 56 (`LB_HOLD`, now 112); compile limiter N 64 -> 36; the draft fill's slot count 64 -> 32;
   `PAIRWATCH_DAY_CAP` 48 -> 16. The fixed address stays. Read each file again on the day: this list is from 25 Dec.
 
+- **Confirmed on 30 Dec 2026, about 00:15 AEDT** (in the optimiser terminal). He asked: [private quotation omitted]
+  The figures he was given: 264 merges in 24 hours, processors 47% busy on average, more than 28 slots busy for 29% of the minutes, about $54 a day saved;
+  the advice was to wait for 44 FINAL. His answer: [private quotation omitted]. Trigger, owners and settings stay as above.
+
 ## The Captain's order of 25 Dec 2026, about 19:19 AEDT (in the optimiser terminal): every lane 100% busy until 4 January
 
 His words: "Update your processes to see ALL idle lanes and keep them 100% busy. We have double tokens between now and the 4th of JAN, it is very
