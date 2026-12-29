@@ -202,6 +202,9 @@ def main():
             continue
         try: p = bring(folder, host, ['--from0', '--files-from=-'], '\0'.join(n for _, n in new))
         except subprocess.TimeoutExpired: p = None
+        if p and p.returncode == 4 and b'unrequested file-list name' in p.stderr:   # rsync 3.5.2 refuses a name it asked for itself, 32 passes of 1,148 in two days: ask once more, here and not in 3 min
+            try: p = bring(folder, host, ['--from0', '--files-from=-'], '\0'.join(n for _, n in new if have(n) is None)); print('HANDOFF-COPY: rsync from %s refused a name of its own list, asked again: code %d' % (host, p.returncode))
+            except subprocess.TimeoutExpired: p = None
         if p is None or p.returncode not in (0, 24): print('HANDOFF-COPY: rsync from %s: %s' % (host, p.stderr.decode(errors='replace')[-300:] if p else 'timed out')); rc = 1
         for size, name in new:
             h = have(name)

@@ -105,6 +105,15 @@ class T(unittest.TestCase):
         import importlib.util
         x = importlib.util.spec_from_file_location('h', P); h = importlib.util.module_from_spec(x); x.loader.exec_module(h); h.DEST = self.d['dest']
         self.put('dest', 'k', 'gh' + 'p_' + 'A' * 36); self.put('dest', 'n', 'x'); self.assertEqual((h.secret('k'), h.secret('n'), h.secret('gone')), (True, False, None))
+    def refusing(self, times):   # an rsync that refuses the first <times> calls with a list, as 3.5.2 does now and then, and is the real one after that
+        b = os.path.join(self.t.name, 'bin'); os.mkdir(b); n = os.path.join(b, 'n'); open(n, 'w').write('0'); real = subprocess.run(['which', 'rsync'], capture_output=True, text=True).stdout.strip()
+        open(b + '/rsync', 'w').write('#!/bin/bash\ncase "$*" in *--files-from=-*"%s/"*"%s/") i=$(cat %s); echo $((i+1)) > %s; if [ $i -lt %d ]; then cat > /dev/null; echo "ERROR: rejecting unrequested file-list name: x.md" >&2; exit 4; fi;; esac\nexec %s "$@"\n' % (self.d['a'], self.d['dest'], n, n, times, real))
+        os.chmod(b + '/rsync', 0o755); e = os.environ['PATH']; os.environ['PATH'] = b + ':' + e; self.addCleanup(os.environ.__setitem__, 'PATH', e); return n
+    def test_a_refused_list_is_asked_once_more(self):
+        self.put('a', 'x.md', '1'); n = self.refusing(1); r = self.run_(); self.assertEqual((r.returncode, self.get('x.md'), open(n).read().strip()), (0, '1', '2'), r.stdout + r.stderr); self.assertIn('asked again: code 0', r.stdout)
+    def test_a_list_refused_twice_is_an_error_and_comes_in_the_next_pass(self):
+        self.put('a', 'x.md', '1'); n = self.refusing(2); r = self.run_(); self.assertEqual((r.returncode, self.get('x.md'), open(n).read().strip()), (1, None, '2'), r.stdout + r.stderr); self.assertIn('rejecting unrequested', r.stdout)
+        self.assertEqual((self.run_().returncode, self.get('x.md')), (0, '1'))
     def test_off_dry_and_unreadable(self):
         self.put('a', 'x', '1'); self.assertIn('WOULD-COPY', self.run_('--dry').stdout); self.assertEqual((self.get('x'), self.log()), (None, ''))
         open(self.d['st'] + '/HANDOFF-COPY-OFF', 'w').close(); self.run_(); self.assertIsNone(self.get('x')); os.remove(self.d['st'] + '/HANDOFF-COPY-OFF')
