@@ -84,13 +84,19 @@ def newer(listing, other, lanes):
     return [(z, m, n) for z, m, n in listing if note_of(n, lanes) and z <= 5_000_000 and (h := other(n)) and h[0] >= 0 and m > h[1] + 1]
 
 
+def filelist(names_):
+    """The names for --files-from, each CLOSED by a NUL, the last one too: without that rsync 3.5.2 now and then refuses the last name of its own list ("rejecting unrequested
+    file-list name", 12 of 260 made-up lists, each time again for the same list; with it none of the 260)."""
+    return ''.join(n + '\0' for n in names_)
+
+
 def update(folder, host, names_, out):
     """rsync: only where the other side is older; the old copy goes to the dated folder of the machine it lay on."""
     t = time.gmtime(time.time() + 39600); there = (folder if folder else 'developer@%s:%s' % (host, DEST)) + '/'; here = DEST + '/'
     keep = ((folder if out and folder else DEST) + '-old-copies-' + time.strftime('%Y%m%d', t))
     a = ['rsync', '-t', '-u', '-s', '--chmod=F664,D775', '--existing', '--backup', '--backup-dir=' + keep, '--suffix=.' + time.strftime('%H%M', t), '--timeout=60', '--from0', '--files-from=-', '--out-format=%n']
     a += ([] if folder else ['-e', ' '.join(SSH)]) + ([here, there] if out else [there, here])
-    return subprocess.run(a, input='\0'.join(names_).encode(errors='surrogateescape'), capture_output=True, timeout=240)
+    return subprocess.run(a, input=filelist(names_).encode(errors='surrogateescape'), capture_output=True, timeout=240)
 
 
 def outgoing(listing, there, came, marked_there):
@@ -149,7 +155,7 @@ def secret(name):
 def send(folder, host, names_):
     a = ['rsync', '-t', '-s', '-8', '--chmod=F664,D775', '--ignore-existing', '--timeout=60', '--from0', '--files-from=-', '--out-format=%n'] + ([] if folder else ['-e', ' '.join(SSH)])
     a += [DEST + '/', (folder if folder else 'developer@%s:%s' % (host, DEST)) + '/']
-    return subprocess.run(a, input='\0'.join(names_).encode(errors='surrogateescape'), capture_output=True, timeout=240)
+    return subprocess.run(a, input=filelist(names_).encode(errors='surrogateescape'), capture_output=True, timeout=240)
 
 
 def bring(folder, host, extra, listing, name='', to=''):
@@ -200,11 +206,8 @@ def main():
         if dry:
             for size, name in new: log('WOULD-COPY', host, size, name)
             continue
-        try: p = bring(folder, host, ['--from0', '--files-from=-'], '\0'.join(n for _, n in new))
+        try: p = bring(folder, host, ['--from0', '--files-from=-'], filelist(n for _, n in new))
         except subprocess.TimeoutExpired: p = None
-        if p and p.returncode == 4 and b'unrequested file-list name' in p.stderr:   # rsync 3.5.2 refuses a name it asked for itself, 32 passes of 1,148 in two days: ask once more, here and not in 3 min
-            try: p = bring(folder, host, ['--from0', '--files-from=-'], '\0'.join(n for _, n in new if have(n) is None)); print('HANDOFF-COPY: rsync from %s refused a name of its own list, asked again: code %d' % (host, p.returncode))
-            except subprocess.TimeoutExpired: p = None
         if p is None or p.returncode not in (0, 24): print('HANDOFF-COPY: rsync from %s: %s' % (host, p.stderr.decode(errors='replace')[-300:] if p else 'timed out')); rc = 1
         for size, name in new:
             h = have(name)

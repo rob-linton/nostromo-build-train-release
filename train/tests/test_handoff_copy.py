@@ -105,15 +105,13 @@ class T(unittest.TestCase):
         import importlib.util
         x = importlib.util.spec_from_file_location('h', P); h = importlib.util.module_from_spec(x); x.loader.exec_module(h); h.DEST = self.d['dest']
         self.put('dest', 'k', 'gh' + 'p_' + 'A' * 36); self.put('dest', 'n', 'x'); self.assertEqual((h.secret('k'), h.secret('n'), h.secret('gone')), (True, False, None))
-    def refusing(self, times):   # an rsync that refuses the first <times> calls with a list, as 3.5.2 does now and then, and is the real one after that
-        b = os.path.join(self.t.name, 'bin'); os.mkdir(b); n = os.path.join(b, 'n'); open(n, 'w').write('0'); real = subprocess.run(['which', 'rsync'], capture_output=True, text=True).stdout.strip()
-        open(b + '/rsync', 'w').write('#!/bin/bash\ncase "$*" in *--files-from=-*"%s/"*"%s/") i=$(cat %s); echo $((i+1)) > %s; if [ $i -lt %d ]; then cat > /dev/null; echo "ERROR: rejecting unrequested file-list name: x.md" >&2; exit 4; fi;; esac\nexec %s "$@"\n' % (self.d['a'], self.d['dest'], n, n, times, real))
-        os.chmod(b + '/rsync', 0o755); e = os.environ['PATH']; os.environ['PATH'] = b + ':' + e; self.addCleanup(os.environ.__setitem__, 'PATH', e); return n
-    def test_a_refused_list_is_asked_once_more(self):
-        self.put('a', 'x.md', '1'); n = self.refusing(1); r = self.run_(); self.assertEqual((r.returncode, self.get('x.md'), open(n).read().strip()), (0, '1', '2'), r.stdout + r.stderr); self.assertIn('asked again: code 0', r.stdout)
-    def test_a_list_refused_twice_is_an_error_and_comes_in_the_next_pass(self):
-        self.put('a', 'x.md', '1'); n = self.refusing(2); r = self.run_(); self.assertEqual((r.returncode, self.get('x.md'), open(n).read().strip()), (1, None, '2'), r.stdout + r.stderr); self.assertIn('rejecting unrequested', r.stdout)
-        self.assertEqual((self.run_().returncode, self.get('x.md')), (0, '1'))
+    def test_every_list_for_rsync_closes_its_last_name(self):   # an rsync that keeps the lists it is given and passes them on
+        b = os.path.join(self.t.name, 'bin'); os.mkdir(b); real = subprocess.run(['which', 'rsync'], capture_output=True, text=True).stdout.strip()
+        open(b + '/rsync', 'w').write('#!/bin/bash\ncase "$*" in *--files-from=-*) f=$(mktemp %s/list.XXXXXX); cat > $f; exec %s "$@" < $f;; esac\nexec %s "$@"\n' % (b, real, real)); os.chmod(b + '/rsync', 0o755)
+        e = os.environ['PATH']; os.environ['PATH'] = b + ':' + e; self.addCleanup(os.environ.__setitem__, 'PATH', e)
+        self.put('a', 'x.md', '1'); self.put('a', 'y.md', '2'); self.put('dest', 'l11-note.md', 'old', age=900); self.put('b', 'l11-note.md', 'newer', age=300); r = self.run_(); self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        L = [open(os.path.join(b, f)).read() for f in os.listdir(b) if f.startswith('list.')]; self.assertGreaterEqual(len(L), 3, L)   # brought, sent, brought again because newer
+        self.assertEqual([x for x in L if not x.endswith('\0')], []); self.assertTrue(any('x.md\0' in x and 'y.md\0' in x for x in L)); self.assertEqual((self.get('x.md'), self.get('l11-note.md')), ('1', 'newer'))
     def test_off_dry_and_unreadable(self):
         self.put('a', 'x', '1'); self.assertIn('WOULD-COPY', self.run_('--dry').stdout); self.assertEqual((self.get('x'), self.log()), (None, ''))
         open(self.d['st'] + '/HANDOFF-COPY-OFF', 'w').close(); self.run_(); self.assertIsNone(self.get('x')); os.remove(self.d['st'] + '/HANDOFF-COPY-OFF')
