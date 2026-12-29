@@ -239,6 +239,16 @@ class Workflows(unittest.TestCase):
         end = fr.read("run.sh").rstrip().splitlines()[-5:]
         self.assertIn("$G = full-surface-*", end[0]); self.assertIn("NOT RUN: release half", end[1]); self.assertEqual(end[-1], "exit $fail")
 
+    def test_the_package_job_takes_lakekeeper_only_as_the_package_builds_it(self):
+        """A353: the taken program must be built with the package's settings, and its FIPS module's flags checked where it is built."""
+        step = next(x for x in fr.read("steps.main.txt").splitlines() if x.startswith("T:build-lakekeeper|"))
+        order = ["x86_baseline_c_env ours-v3", "build-lakekeeper.sh --arch x86_64", "check-fips-module-cflags.sh tools/lakekeeper-src"]
+        at = [step.find(x) for x in order]
+        self.assertTrue(-1 not in at and at == sorted(at), step)
+        y = fr.read("rest.yml")
+        self.assertLess(y.index('"$b.fips-stamp" dist/'), y.index('mv "$b" dist/lakekeeper-bin-x86_64'), "the fingerprint first, then the program")
+        self.assertIn("lakekeeper-for-package-", y)
+
     def test_a_hand_run_of_full_surface_gets_all_its_parts(self):
         for name in ("full-surface", "full-surface-2"):
             wf = yaml.safe_load(fr.rest_files("main", [name, "light"])[".github/workflows/full-run-rest.yml"][1])

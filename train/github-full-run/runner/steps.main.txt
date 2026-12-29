@@ -76,7 +76,7 @@ T:scr-test-pipe-grep-sweep|bash ../scripts/test-pipe-grep-sweep.sh
 T:scr-test-bootstrap-lakekeeper-sa-clearance|bash ../scripts/test-bootstrap-lakekeeper-sa-clearance.sh
 T:scr-test-first-boot-portal-licence|bash ../scripts/test-first-boot-portal-licence.sh
 T:scr-test-postinst-portal-token-leftover|bash ../scripts/test-postinst-portal-token-leftover.sh
-T:build-lakekeeper|(cd .. && bash scripts/build-lakekeeper.sh --arch x86_64 && ln -sf lakekeeper-bin-x86_64 dist/lakekeeper-bin-native && ls -la dist/lakekeeper-bin-native)
+T:build-lakekeeper|(cd .. && . scripts/lib/x86-baseline.sh && x86_baseline_c_env ours-v3 && bash scripts/build-lakekeeper.sh --arch x86_64 && bash scripts/check-fips-module-cflags.sh tools/lakekeeper-src && ln -sf lakekeeper-bin-x86_64 dist/lakekeeper-bin-native && ls -la dist/lakekeeper-bin-native)
 T:test-lakekeeper-warehouse-heal|(cd .. && export L6KEEP=$HOME/review_lane/keep/fschedlkh-__M8__ && mkdir -p $L6KEEP && export LAKEKEEPER_BIN=$PWD/dist/lakekeeper-bin-native && rm() { if [ "$1" = -rf ] && [ -d "$2" ] && [ -e "$2/flow-calls" ]; then cp -a "$2"/f*.out "$2"/flow-calls "$L6KEEP"/ 2>/dev/null; echo "KEEP-COPIED $2 -> $L6KEEP" >&2; fi; command rm "$@"; } && export -f rm && bash scripts/test-lakekeeper-warehouse-heal.sh; r=$?; unset -f rm; for f in $L6KEEP/f6.out $L6KEEP/flow-calls; do echo "--- KEEP $f ($(wc -c < $f 2>/dev/null) bytes)"; cat $f 2>/dev/null; done; echo "KEEP-DIR $L6KEEP"; exit $r)
 T:clippy-workspace|( cargo clippy --locked --workspace --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )
 T:clippy-workspace-s3-azure|( cargo clippy --locked --all --features "s3,azure" --all-targets --keep-going -- -D warnings && echo CLIPPY-OK )

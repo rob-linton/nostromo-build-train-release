@@ -19,6 +19,9 @@ jobs:
     name: rest ${{ matrix.group }}
     runs-on: ubuntu-latest
     timeout-minutes: 355
+    permissions:
+      contents: read
+      actions: read   # the package job takes Lakekeeper from this same run (below)
     strategy:
       fail-fast: false
       matrix:
@@ -51,8 +54,42 @@ jobs:
       - name: 6 GB more swap for the package build
         if: matrix.group == 'package'
         run: sudo fallocate -l 6G /swap-fr-package && sudo chmod 600 /swap-fr-package && sudo mkswap -q /swap-fr-package >/dev/null && sudo swapon /swap-fr-package && free -m
+      # In plain English: this run's own lakekeeper job builds the same Lakekeeper with the same settings in 40 minutes, and the package job built it
+      # a second time, 4 hours in. Now the package job looks every two minutes, beside its own work, and lays the finished one where the build script
+      # keeps its own. The script decides: only with the same fingerprint of every input, and after its FIPS check, is it used. Else it builds, as before.
+      # The flags of Lakekeeper's FIPS module are then checked where it is built, in the lakekeeper job (steps.main.txt; lane 9's find).
+      - name: Take Lakekeeper from this run's own job when it is ready
+        if: matrix.group == 'package'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p ~/fr-out dist
+          cat > ~/lk-take.sh <<'E'
+          for i in $(seq 100); do
+            [ -e dist/lakekeeper-bin-x86_64 ] && { echo "LK-TAKE $(date -u +%T) the package build made its own"; exit 0; }
+            rm -rf ~/lk-got; gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p 'lakekeeper-for-package-*' -D ~/lk-got >/dev/null 2>&1
+            b=$(find ~/lk-got -name lakekeeper-bin-x86_64 2>/dev/null | sort -V | tail -n 1)
+            if [ -n "$b" ] && [ -s "$b.fips-stamp" ]; then
+              chmod 755 "$b"; mv "$b.fips-stamp" dist/lakekeeper-bin-x86_64.fips-stamp; mv "$b" dist/lakekeeper-bin-x86_64
+              echo "LK-TAKE $(date -u +%T) taken, fingerprint $(cat dist/lakekeeper-bin-x86_64.fips-stamp)"; exit 0
+            fi
+            sleep 120
+          done
+          echo "LK-TAKE $(date -u +%T) none came; the package build makes its own"
+          E
+          nohup bash ~/lk-take.sh > ~/fr-out/lk-take.log 2>&1 &
       - name: Run the group
         run: bash .github/full-run/run.sh ${{ matrix.group }}
+      - name: Keep Lakekeeper for the package job
+        if: always() && matrix.group == 'lakekeeper'
+        uses: actions/upload-artifact@ef0512eb6efd4ff1c61e66e8f76b370f057c33b0 # v7.0.1
+        with:
+          name: lakekeeper-for-package-${{ github.run_attempt }}
+          path: |
+            dist/lakekeeper-bin-x86_64
+            dist/lakekeeper-bin-x86_64.fips-stamp
+          retention-days: 1
+          if-no-files-found: warn
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@ef0512eb6efd4ff1c61e66e8f76b370f057c33b0 # v7.0.1

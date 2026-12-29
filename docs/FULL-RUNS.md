@@ -160,6 +160,9 @@ was lost.
 - **Since 29 Dec 2026 13:03 AEDT it is three jobs, `rest full-surface-1`, `-2`, `-3`** (A352; it took 344 of its 355 minutes): the same uncut list, whole test
   programs together, each file in exactly one part. Each job ends "N files ran of M in this part" and is red when they differ; it keeps `uncut.files` and
   `part-N.files` for the comparison. The three together are the debug half: name all three before you say it passed. A hand run gets all three.
+- **Since 29 Dec 2026 the package job takes Lakekeeper from the same run's `lakekeeper` job** (A353), when it is ready and the build script's fingerprint and
+  FIPS check accept it; else it builds its own. `lk-take.log` in its logs says which. Its minutes grow by about 30 a week on GitHub's slow machines (313 of 355
+  on 29 Dec); Lakekeeper is the same code every day, so its own build time shows how fast a machine was: compare jobs with it.
 - **It is reported as PARTIAL, never as green**: "debug half N/N passed; release half not run".
 - **Until 28 Dec 2026 this page said that the release half runs at each cut. It did not:** it was last started on 19 Dec, by hand, and at
   least four API groups did not build. The observer's order of 28 Dec, 18:15 AEDT: the whole release half runs that evening on main plus the
