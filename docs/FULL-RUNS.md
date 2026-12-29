@@ -178,6 +178,10 @@ was lost.
   tests); calibration PASS. The four left out are on the script's own list: three for debug builds only (`pr_2026_10_09_classification_engine_stop_diagnostics_tests`,
   `pr_2026_10_09_classification_webhook_scope_tests`, `pr_2026_10_09_m4_safe_window_engine_stop_both_halves`) and the one file of group g06 (`canary-baseline`);
   the 318 of the day before were counted without them. The script's last line says `VERDICT=FAIL` because the row left the debug half out; read `release:pass`. The run that counts for 44 is the one on its candidate.
+- **The last line of the release-half row, from the next row on (the observer's order of 29 Dec 2026, 18:09 AEDT; L9's yes 18:21, sum revision-754012c28):** the product's script ends in
+  `VERDICT=FAIL` whenever the debug half is left out, although the release half passed. The row now ends with a line of its own, `RELEASE-HALF-ONLY`: PASSED, FAILED or NO RESULT, with
+  the files run of the files in the half. PASSED needs release:pass, no failed file, as many files run as wanted, a known commit and no changed file, and the debug half as the only gap.
+  It says nothing of the debug half: for the final build both must have passed on the same commit. The product's script is not changed. The row's script: `/var/tmp/bt-narrow-stage/relhalf-row.sh`.
 - A red in the debug half is a red like any other, and gets an owner within the hour.
 
 ## Cleaning the throwaway branches
