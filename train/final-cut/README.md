@@ -10,6 +10,8 @@ One command starts one half on the build machine, from any lane's terminal on th
 - `--again` allows one second start on the same commit, and only after the first row has ended without a verdict.
 - The last line is the verdict: `RELEASE-HALF-ONLY:` or `DEBUG-HALF-ONLY:`, then `PASSED`, `FAILED` or `NO RESULT`.
 - `debug` is the fallback for the day GitHub does not start. It has never run as a whole here: the XO refused a measuring run on
-  30 December 2026, because the operator's rule is one whole run on the train, the one before the final cut. Reckoned from 173 files in
+  30 December 2026, because GitHub can run it. The operator's word of 19 December 2026, 22:24 AEDT: "Run it on the build train if you
+  have to. I guess rehearsals for the Final Cut are technically final cuts." So a rehearsal counts as a final cut, but only where it has to
+  run here: the release half's two trials of 31 December (08:30 and 20:00) stand, the debug half's does not (the XO, 30 December, 14:11). Reckoned from 173 files in
   1,277 runs: 1 h 15 min to 2 h 30 min.
 - `oprow.sh` starts the row through lane 6's `/tmp/lane_six/mkf.sh`. Launch numbers 30260 to 30279 are for these rows.
