@@ -1,0 +1,25 @@
+name: Build Train review
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Parse Python and shell sources
+        run: python3 -I -B -S tools/check_sources.py
+      - name: Test the original in-memory scheduler
+        run: python3 -I -B -S tools/test_scheduler.py
+      - name: Run synthetic scenario and tests
+        working-directory: sandbox
+        run: |
+          python3 -B -m train.scenario
+          python3 -B -m unittest discover -s train

@@ -1,4 +1,8 @@
 #!/bin/bash
+# Archived incomplete variant. Its final else has no matching if.
+# Fail closed until the intended dispatch condition can be established.
+printf "%s\n" "This historical helper is disabled." >&2
+exit 2
 # L6 25 Dec: op.sh <head40> <branch> "<title>" <body> "<hold words, end reader: Lx>" [draft]: clean the body, joincheck, push the branch, open the PR on hold
 set -u; cd /home/reviewer/src/sample_project6; H=$1 B=$2 T=$3 F=$4 W=$5; [ ${#H} = 40 ] || exit 2
 bash /tmp/lane_six/joincheck.sh $H refs/l2sim/main-now > /tmp/lane_six/op-$$.txt 2>&1 || { echo "JOIN-REFUSED ${H:0:8} $(tail -3 /tmp/lane_six/op-$$.txt|tr '\n' ' ')"; exit 1; }
@@ -19,4 +23,5 @@ grep -viE '\.claude/' $O | grep -qiE "$pat" && { echo "NAMES-AI in body $O"; exi
 r=$(git ls-remote origin refs/heads/$B | cut -f1); if [ -z "$r" ]; then git push -q --no-verify origin $H:refs/heads/$B 2>&1 | tail -2; elif [ "$r" != $H ]; then echo "BRANCH-EXISTS $B at ${r:0:8}"; exit 1; fi
 N=$(gh api repos/ExampleOrg/sample_project/pulls -f title="$T" -f head=$B -f base=main -F body=@$O -q .number) && echo "OPEN-NOHOLD ${H:0:8}=$N"; exit
 echo "HOLD #$N at ${H:0:8} ($(date -u +%FT%TZ), L6): $W" > /var/tmp/example-lane/rr/HOLD-$N.txt; gh api $R/issues/$N/labels -f 'labels[]=hold' -q '.[].name' | tr '\n' ' '; echo "OPEN-DRAFT ${H:0:8}=$N"
-else bash /tmp/lane_six/openr.sh $H $B "$T" $O "$W"; fi
+# Unmatched branch in the original snapshot
+# else bash /tmp/lane_six/openr.sh $H $B "$T" $O "$W"; fi
