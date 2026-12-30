@@ -1,4 +1,9 @@
 #!/bin/bash
+if [ "${NOSTROMO_BUILD_TRAIN_LIVE_OPT_IN:-}" != "1" ]; then
+  printf "%s\n" 'This command is part of the historical build system. Use sandbox/WALKTHROUGH.md for the offline example.' >&2
+  return 78 2>/dev/null || exit 78
+fi
+
 # auto-one.sh (NEW; installs as rr/auto-one.sh). L6 12 Dec (optimiser and Captain throughput order via L6: AUTO l6one for every
 # ready PR head, no hand step; Captain ONE BUILD PER PR HEAD). Usage:
 #   auto-one.sh --sweep                 every open, ready (non-draft) FLEET PR on main or integration/ExampleOrg-agents, at its current

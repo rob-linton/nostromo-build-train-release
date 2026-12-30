@@ -11,7 +11,11 @@ def main():
     if sys.version_info < (3, 12):
         raise SystemExit("Use Python 3.12 or later for the application sources.")
     bash = shutil.which("bash")
-    if not bash:
+    if not bash or subprocess.run(
+        [bash, "--noprofile", "--norc", "-c",
+         "(( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 2) ))"],
+        env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin"},
+    ).returncode:
         raise SystemExit("Bash 5.2 or later is required for the shell checks.")
     root = Path(__file__).resolve().parents[1]
     files = sorted(path for directory in ("train", "lanes", "docs", "live", "sandbox", "tools")

@@ -1,4 +1,9 @@
 #!/bin/bash
+if [ "${NOSTROMO_BUILD_TRAIN_LIVE_OPT_IN:-}" != "1" ]; then
+  printf "%s\n" 'This command is part of the historical build system. Use sandbox/WALKTHROUGH.md for the offline example.' >&2
+  return 78 2>/dev/null || exit 78
+fi
+
 # L6 1 Dec (XO S8.9 lever 4, Captain order): auto-merge ONE PR on full green, using the SAME steps as a hand merge.
 # usage: automerge.sh <PR> <head40> <main|integration/ExampleOrg-agents>
 # Refuses (exit 1, one REFUSE line) unless ALL hold, in this order:

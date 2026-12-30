@@ -4,6 +4,8 @@ Build Train schedules work across build workers, tracks the evidence for each pr
 
 The [original technical overview](docs/original-overview.md) describes the operating model, scheduling rules, state store, rollout sequence and known gaps. The [research index](docs/README.md) links to both papers, the underlying measurements and the team's engineering records.
 
+**[Run the offline walkthrough](#try-the-offline-walkthrough)** with Python and synthetic data. The links in the table below are for reading the original code. Operational commands can modify workspaces, contact services and merge changes.
+
 ## Follow a build
 
 | Stage | Source | What to follow |
@@ -22,8 +24,7 @@ Different revisions and experiments coexist here. The [change tracker](docs/CHAN
 Use Python 3.12 and a clean checkout. The example needs only the standard library. Start in the repository root.
 
 ```sh
-cd sandbox
-python3 -B -m train.scenario
+(cd sandbox && python3 -B -m train.scenario)
 ```
 
 Three changes share two simulated workers. Alpha's first build fails and gets a retry. Beta advances while a build is in flight. A passing result for the old revision cannot clear the new one. Gamma fails twice and stays blocked. The event stream records each dispatch, hold, retry and proposed merge. See the [expected sequence and limits](sandbox/WALKTHROUGH.md).
@@ -50,4 +51,4 @@ This edition preserves application source and historical evidence. Private host 
 
 ## Maintainer and licence
 
-Rob Linton maintains this edition. The [MIT licence](LICENSE) covers the first-party software. The papers preserve their own sources, assumptions and experimental limitations. Their workload measurements describe the recorded workers and queue. The [offline walkthrough](docs/history.md) explains how the example relates to the original application. Any third-party software remains subject to its own terms.
+Rob Linton maintains this edition. The [MIT licence](LICENSE) covers the first-party software. The papers preserve their own sources, assumptions and experimental limitations. Their workload measurements describe the recorded workers and queue. The [history notes](docs/history.md) explain how the [offline walkthrough](sandbox/WALKTHROUGH.md) relates to the original application. Any third-party software remains subject to its own terms.

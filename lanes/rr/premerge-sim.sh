@@ -1,4 +1,9 @@
 #!/bin/bash
+if [ "${NOSTROMO_BUILD_TRAIN_LIVE_OPT_IN:-}" != "1" ]; then
+  printf "%s\n" 'This command is part of the historical build system. Use sandbox/WALKTHROUGH.md for the offline example.' >&2
+  return 78 2>/dev/null || exit 78
+fi
+
 # L6 1 Dec: premerge-sim.sh <PR> <head40> <base-branch>: merge-tree vs base tip, check-anchors on the merge result vs on base tip, gated rows list.
 # L8 5 Dec (observer 11:30 GUEST ROUTE (a)): no file a guest authored is ever executed on the fleet box. For a PR that
 # rr/guest_gate.py does not call FLEET (a guest's, one a guest pushed to, or no answer: fail closed), the sim (1) refuses (GUEST-TOOLING-CHANGED, exit 5) unless every

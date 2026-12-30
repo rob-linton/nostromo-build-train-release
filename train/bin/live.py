@@ -51,6 +51,11 @@ import sqlite3
 import sys
 import time
 
+if __name__ == "__main__" and os.environ.get("NOSTROMO_BUILD_TRAIN_LIVE_OPT_IN") != "1":
+    print("This command is part of the historical build system. "
+          "Use sandbox/WALKTHROUGH.md for the offline example.", file=sys.stderr)
+    raise SystemExit(78)
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'lib'))
 # Who is a guest, and what became of each of the guest arm's standard checks: ONE definition, in train/lib/guests.py,
 # shared with the planner of a guest's own rows and the watchdog. The names are used below as they always were.

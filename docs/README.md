@@ -32,4 +32,4 @@ The [observer study](whitepaper-2026-12-06/research-notes/04_observer_model_in_t
 
 These historical documents describe the original operating environment. Names and private references have been replaced, and private quotations and operational material have been withheld. Labels such as `revision-…` and `change-…` refer to historical evidence. They are not Git objects in the review copy. Some references point to internal sources that cannot accompany the papers.
 
-The Markdown manuscripts are the review editions of both papers. The original PDF exports contained unredacted information and are omitted. For a local run, use the [current README](../README.md). Treat commands in the historical papers, deployment notes and runbooks as descriptions of the original system.
+Both papers are available as Markdown manuscripts. The original PDF exports contained unredacted information and are omitted. For a local run, use the [current README](../README.md). Treat commands in the historical papers, deployment notes and runbooks as descriptions of the original system.

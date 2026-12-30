@@ -1,4 +1,9 @@
 #!/bin/bash
+if [ "${NOSTROMO_BUILD_TRAIN_LIVE_OPT_IN:-}" != "1" ]; then
+  printf "%s\n" 'This command is part of the historical build system. Use sandbox/WALKTHROUGH.md for the offline example.' >&2
+  return 78 2>/dev/null || exit 78
+fi
+
 # slotpick.sh (L9, S8.9 lever 5, XO GO 1 Dec): print the slot letter with the SHORTEST queue right now, for
 #   L6_SLOT=$(bash slotpick.sh [letters...]) bash queue-X-<kind>.sh $H
 # instead of a slot letter fixed in the command file. Read-only: it reads each slot's lock file on its build host

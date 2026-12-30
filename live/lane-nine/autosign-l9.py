@@ -18,6 +18,12 @@ SIGN only when ALL hold; anything else REFUSE (it stays with the lane / hand gra
  evidence): a refuse names the reason so the lane or L9 can apply them.
 """
 import json, os, re, subprocess, sys, time, collections, hashlib, calendar, signal, tomllib
+
+if __name__ == "__main__" and os.environ.get("NOSTROMO_BUILD_TRAIN_LIVE_OPT_IN") != "1":
+    print("This command is part of the historical build system. "
+          "Use sandbox/WALKTHROUGH.md for the offline example.", file=sys.stderr)
+    raise SystemExit(78)
+
 RR = '/var/tmp/example-lane/rr'; HA = '/var/tmp/example-lane/arm_worker'; OK = '/var/tmp/example-lane/gated-ok'
 G = '/home/reviewer/src/sample_project'; BH = '/var/tmp/lane-fleet/bh.sh'; REPO = 'ExampleOrg/sample_project'
 TARGET = 'integration/ExampleOrg-agents'; BASEARM = HA + '/l6-15029-res-worker_b.json'

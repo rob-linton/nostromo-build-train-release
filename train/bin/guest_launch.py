@@ -53,6 +53,11 @@ import subprocess
 import sys
 import time
 
+if __name__ == "__main__" and os.environ.get("NOSTROMO_BUILD_TRAIN_LIVE_OPT_IN") != "1":
+    print("This command is part of the historical build system. "
+          "Use sandbox/WALKTHROUGH.md for the offline example.", file=sys.stderr)
+    raise SystemExit(78)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'lib'))
 if HERE not in sys.path:

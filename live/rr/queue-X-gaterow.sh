@@ -1,4 +1,9 @@
 #!/bin/bash
+if [ "${NOSTROMO_BUILD_TRAIN_LIVE_OPT_IN:-}" != "1" ]; then
+  printf "%s\n" 'This command is part of the historical build system. Use sandbox/WALKTHROUGH.md for the offline example.' >&2
+  return 78 2>/dev/null || exit 78
+fi
+
 # L8 5 Dec (observer 11:30 GUEST ROUTE (c)): the keys are data, never shell. Each gate token goes into the row's step text,
 # so allowlist before anything runs (before slotdefault.sh picks a slot): head 40 hex; tagprefix [A-Za-z0-9_-]; gate list only "<top>/<path>.sh|.py" tokens, <top> one of scripts, Documentation, deploy, docs (L3 #85717, XO 5 Dec), .claude (the record of real keys, 48 h to 5 Dec 01:0xZ: stage-guest-l8-docs/RECORD-KEYS.txt),
 # each with optional "+arg" parts of [A-Za-z0-9._=:,/-], one space apart, no "..". Anything else: ERROR ... refused, exit 2.
