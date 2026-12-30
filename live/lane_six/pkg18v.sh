@@ -16,6 +16,6 @@ assert s.count('tee SHA256SUMS; exit 0 )')==1; s=s.replace('tee SHA256SUMS; exit
 open(p,'w').write(s)
 PY
 fi
-bash locks-step.sh s-l6pkd-$s.txt
+bash locks-step.sh s-l6pkd-$s.txt; bash share-step.sh s-l6pkd-$s.txt
 [ "${DRY:-}" = 1 ] && { echo DRY-OK; exit 0; }
 set +eu; . ./mkf.sh; mkf $N "$P" $S l6pkd > mk.$N 2>&1; grep -hE '^slot|NO-F' mk.$N
