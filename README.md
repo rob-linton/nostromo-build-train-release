@@ -47,3 +47,7 @@ python3 -I -B -S tools/test_scheduler.py
 This edition preserves application source and historical evidence. Private host settings, identities, key lookups and individual job records have been removed or replaced. The original workers, external project, private configuration and service state are outside the checkout.
 
 **Use the offline commands above for evaluation.** The application directories contain operational programs that can start processes, change files, call external services and push or merge code if run in a configured environment. Do not install historical units or run the deployment and merge scripts against a real account. See [data handling](SECURITY.md) and [history and omissions](docs/history.md).
+
+## Maintainer and licence
+
+Rob Linton maintains this edition. The [MIT licence](LICENSE) covers the first-party software. The papers preserve their own sources, assumptions and experimental limitations. Their workload measurements describe the recorded workers and queue. The [offline walkthrough](docs/history.md) explains how the example relates to the original application. Any third-party software remains subject to its own terms.
